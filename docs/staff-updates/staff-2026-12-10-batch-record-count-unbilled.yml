@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-10-batch-record-count-unbilled
+    published_at: "2026-12-10"
+    audiences:
+      - director
+    importance: digest
+    title: 堂數制合約也能批次登記
+    summary: 帳單清單裡還沒開帳單的堂數制合約，可以和未繳帳單一起打勾批次登記。
+    items:
+      - category: improved
+        text: 堂數制、還沒開帳單的合約可以批次登記，金額為合約價。
+    source_refs:
+      - "changelog:2026-12-10:batch-record-count-unbilled"

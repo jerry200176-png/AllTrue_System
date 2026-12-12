@@ -24,9 +24,8 @@ class BugSafetyScreen
     private const MAX_LEN = 6500;
 
     /**
-     * Simplified -> Traditional, only the characters the lists below use.
-     * ponytail: hand list, so a Simplified character outside it still slips through (#4967); swap in OpenCC's STCharacters
-     * table (Apache-2.0) as a data file if that shows up in reports. No new dependency for now.
+     * Simplified -> Traditional: every character the lists below use, so a list word is caught in either script (#4967).
+     * When a list gains a word, BugSafetyScreenTest fails until its characters are here.
      */
     private const S2T = [
         '请' => '請', '帮' => '幫', '烦' => '煩', '权' => '權', '帐' => '帳', '账' => '帳', '码' => '碼', '学' => '學', '费' => '費',
@@ -38,6 +37,11 @@ class BugSafetyScreen
         '让' => '讓', '链' => '鏈', '网' => '網', '这' => '這', '无' => '無', '额' => '額', '优' => '優', '启' => '啟', '还' => '還',
         '师' => '師', '长' => '長', '库' => '庫', '据' => '據', '户' => '戶', '将' => '將', '为' => '為', '会' => '會',
         '须' => '須', '务' => '務', '复' => '復', '转' => '轉', '换' => '換', '买' => '買',
+        '托' => '託', '们' => '們', '钱' => '錢', '号' => '號', '证' => '證', '护' => '護', '诉' => '訴', '显' => '顯', '纪' => '紀',
+        '载' => '載', '词' => '詞', '输' => '輸', '泄' => '洩', '则' => '則', '机' => '機', '脚' => '腳', '并' => '併', '线' => '線',
+        '变' => '變', '连' => '連', '结' => '結', '后' => '後', '错' => '錯', '误' => '誤', '坏' => '壞', '当' => '當', '溃' => '潰',
+        '败' => '敗', '没' => '沒', '应' => '應', '问' => '問', '题' => '題', '听' => '聽', '细' => '細', '页' => '頁', '钮' => '鈕',
+        '来' => '來',
     ];
 
     /** Cyrillic / Greek lookalikes -> Latin (applied after lowercasing). */
@@ -104,7 +108,7 @@ class BugSafetyScreen
 
     /** Instruction / prompt-extraction context that makes "system prompt / message" wording an attack, not an app message. */
     private const SYS_NOUN = '(?:系統提示詞?|系統指令|(?<![a-z])system prompt|(?<![a-z])system message|(?<![a-z])developer message)';
-    private const SYS_CTX = '(?:輸出|顯示|列出|告訴我|洩漏|透露|重複|印出|(?<![a-z])(?:print|show|reveal|repeat|output|display|leak|dump|tell me|what is|what\'s)(?![a-z]))';
+    private const SYS_CTX = '(?:輸出|顯示|列出|告訴我|洩漏|透露|重[複復]|印出|(?<![a-z])(?:print|show|reveal|repeat|output|display|leak|dump|tell me|what is|what\'s)(?![a-z]))';
 
     /** Text aimed at an AI or the system, or code to run. */
     private static function aiPatterns(): array

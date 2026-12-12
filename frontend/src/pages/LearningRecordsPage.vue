@@ -1155,7 +1155,7 @@
               </div>
               <div class="lr-radio-group" data-group="check-result" role="radiogroup" aria-labelledby="lr-editor-prev-check">
                 <label v-for="opt in CHECK_RESULT_OPTIONS" :key="opt.value" class="lr-radio" :data-value="opt.value">
-                  <input v-model="form.CheckResult" type="radio" name="learning-check-result" :value="opt.value" :disabled="isReadOnly" @change="onCheckResultPicked(opt.value)">
+                  <input :checked="form.CheckResult === opt.value" type="radio" name="learning-check-result" :value="opt.value" :disabled="isReadOnly" @change="onCheckResultPicked(opt.value)">
                   {{ opt.label }}
                 </label>
                 <Button v-if="form.CheckResult && !isReadOnly" variant="ghost" type="button" class="tw:min-h-11 tw:text-[length:var(--tpl-text-caption)]" data-testid="lr-check-clear" @click="clearCheckResult">清除</Button>
@@ -1250,7 +1250,7 @@
             <div class="form-group">
               <label for="lr-editor-next-check">下次要驗收什麼</label>
               <Textarea id="lr-editor-next-check" v-model="form.NextCheck" :class="editorTextField" rows="2" :readonly="isReadOnly" maxlength="2000" placeholder="下一堂開頭要確認學生會的一件事..." />
-              <p v-if="!isReadOnly" class="lr-editor-hint">只給老師與主任看，家長看不到這三欄。</p>
+              <p v-if="!isReadOnly" class="lr-editor-hint">家長看不到這三欄；產生學習報告時會帶進草稿。</p>
             </div>
             <LessonPlanUnits ref="planUnitsRef" :class-session-id="form.ClassSessionID" :disabled="isReadOnly" :restore-ids="draftPlanUnitIds" @change="saveDraftThrottled" />
             <div class="form-group">
@@ -1496,7 +1496,7 @@
     />
 
     <FormDialog
-      class="tw:[&_[data-slot=dialog-header]]:pr-16 tw:[&_[data-slot=dialog-close]]:grid tw:[&_[data-slot=dialog-close]]:size-11 tw:[&_[data-slot=dialog-close]]:place-items-center"
+      class="tw:[&_[data-slot=dialog-header]]:pr-16"
       :open="Boolean(changeRequest)"
       :title="changeRequest?.batch ? '批次需修改' : '評量需修改'"
       :description="changeRequestDescription"
@@ -2670,8 +2670,10 @@ const formatMonthDay = (ymd) => String(ymd || '').slice(5, 10).replace('-', '/')
 // 還不會: carry the same check into this lesson unless the teacher already wrote a new one.
 // #6094: the result belongs to the check it was picked for; a draft keeps the pair, and a different check asks again.
 const onCheckResultPicked = (value) => {
+  // Update the source and result in one native handler before the stale-check watcher runs.
   form.CheckOfRecordID = previousCheck.value?.id ?? null;
   form.CheckText = previousCheck.value?.next_check || '';
+  form.CheckResult = value;
   if (value === 'not_yet' && !String(form.NextCheck || '').trim() && previousCheck.value?.next_check) {
     form.NextCheck = carriedNextCheck = previousCheck.value.next_check;
   }
@@ -3379,6 +3381,8 @@ watch(
   () => [showModal.value, isEditing.value, form.StudentID, form.Subject, form.TeacherID, form.SessionDate, form.StartTime],
   ([visible, editing]) => {
     if (!visible || editing) return;
+    // The teacher schedule already loads the summary for the bound class in openFromSchedule.
+    if (isTeacher.value && _openedFromScheduleSession.value) return;
     const studentClassId = resolveStudentClassIdForCurrentForm();
     if (studentClassId <= 0) {
       dropPreviousCheckCard();

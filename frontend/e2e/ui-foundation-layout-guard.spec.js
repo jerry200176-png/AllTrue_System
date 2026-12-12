@@ -44,6 +44,7 @@ const NAMES = ['林宥辰', '陳品妤', '王子謙', '張育豪', '李欣怡', 
 const BINDING_HEALTH_NAMES = [...NAMES.slice(0, 11), '歐陽子安'];
 const SUBJECTS = ['國中數學', '高中英文', '國小自然', '高二物理（先修班）', '國中理化與生物綜合複習衝刺班', '一對一作文'];
 
+const FEE_LEDGER_NAMES = ['歐陽子安', '林宥辰', '范姜宜蓁', '陳品妤'];
 const COURSE_NAMES = ['林宥辰', '歐陽子晴', '范姜宜蓁', '司馬文傑', '陳品妤', '曾翊'];
 const COURSE_MGMT = {
   // 課程查找, slices 1-4 (issue 4989): header, toolbar, 課程分布 strip, the student group cards and the course rows inside them.
@@ -54,7 +55,7 @@ const COURSE_MGMT = {
   names: COURSE_NAMES,
   allNames: true,
   rows: ['.course-workbench__intro, .course-header-card, .course-stats-disclosure__label, .student-group-card', '.contract-item'],
-  touch: ['.student-group-toggle', '.focus-btn', '.student-group-view-tab', '[data-testid="course-row-primary"]', '.course-row .action-menu-trigger', '.paused-notice__btn', '.tag-usage-review--action'],
+  touch: ['.student-group-toggle', '.focus-btn', '.student-group-view-tab', '[data-testid="course-row-primary"]', '.course-row .action-menu-trigger', '.paused-notice__btn', '[data-testid="course-usage-review"] button'],
   // Slice 3: the five facts of a course row sit in one line under the column header at desktop (same left edges, same top),
   // and on a phone no fact or action sticks out of its row.
   extra: {
@@ -78,13 +79,13 @@ const COURSE_MGMT = {
         };
       });
       const rgbOf = (el) => getComputedStyle(el).color.match(/\d+(\.\d+)?/g).map(Number);
-      const usageRed = [...document.querySelectorAll('.course-row .tag-usage-review--action')].filter(visible).map((b) => { const [r, g, bl] = rgbOf(b); return r > g + 80 && bl > g + 20; });
+      const usageRed = [...document.querySelectorAll('.course-row [data-testid="course-usage-review"]')].filter(visible).map((notice) => { const [r, g, bl] = rgbOf(notice); return r > g + 80 && bl > g + 20; });
       return { headLefts, rows, usageRed };
     },
     assert: (r, vp) => {
       expect(r.rows.length, 'course rows must be on screen').toBeGreaterThan(0);
       expect(r.usageRed.length, 'the fixture has a course with a usage review').toBeGreaterThan(0);
-      expect(r.usageRed.every(Boolean), 'the 堂數待對帳 button of a course row is red').toBe(true);
+      expect(r.usageRed.every(Boolean), 'the 堂數待對帳 notice of a course row is red').toBe(true);
       for (const row of r.rows) {
         expect(row.count, 'a row has five cells: subject, next, remaining, payment, actions').toBe(5);
         expect(row.overflow, 'a cell of a course row sticks out of its row').toBe(0);
@@ -120,7 +121,7 @@ const COURSE_MGMT_HELP_OPEN = {
 
 // 課程查找 slice 4 (issue 4989): the history cards. Five closed courses of one student, one per closed state, one with a usage review.
 // Checks that every card keeps its facts inside the card, that each closed state carries its tone (settled = success, owed = danger,
-// completed / package = neutral) and that only the 堂數待對帳 button is red.
+// completed / package = neutral) and that the 堂數待對帳 notice stays red.
 const HISTORY_CARD_CASES = [
   { id: 200, reason: 'completed', over: {} },
   { id: 201, reason: 'settled', over: { class_type: 'one_on_two', usage_balance_status: 'review_required' } },
@@ -134,7 +135,7 @@ const COURSE_MGMT_HISTORY = {
   names: ['林宥辰'],
   allNames: false,
   rows: ['.history-course-card'],
-  touch: ['.history-section__toggle', '.history-course-card .btn-toggle', '.history-course-card .action-menu-trigger', '.history-course-card .tag-usage-review--action'],
+  touch: ['.history-section__toggle', '.history-course-card .btn-toggle', '.history-course-card .action-menu-trigger', '.history-course-card [data-testid="course-usage-review"] button'],
   setup: async (page) => {
     await page.getByText('林宥辰', { exact: true }).first().waitFor({ state: 'attached' });
     for (const toggle of await page.locator('.history-section__toggle').all()) await toggle.click();
@@ -149,12 +150,12 @@ const COURSE_MGMT_HISTORY = {
       return [...document.querySelectorAll('.history-course-card')].filter(visible).map((card) => {
         const box = card.getBoundingClientRect();
         const inside = [...card.querySelectorAll('*')].filter(visible).filter((el) => { const r = el.getBoundingClientRect(); return r.right > box.right + 1 || r.left < box.left - 1; }).length;
-        const button = card.querySelector('.tag-usage-review--action');
+        const notice = card.querySelector('[data-testid="course-usage-review"]');
         return {
           id: Number(card.getAttribute('data-contract-id')), outside: inside, oldTags: card.querySelectorAll('.tag, .status-tag').length,
           facts: card.querySelectorAll('.history-course-card__details dt').length,
           badges: [...card.querySelectorAll('[data-slot="status-badge"]')].map((b) => ({ text: b.textContent.trim(), tone: b.getAttribute('data-tone'), red: isRed(rgb(b)), green: isGreen(rgb(b)) })),
-          button: button ? { red: isRed(rgb(button)), h: Math.round(button.getBoundingClientRect().height) } : null,
+          notice: notice ? { red: isRed(rgb(notice)), heights: [...notice.querySelectorAll('button')].map((button) => Math.round(button.getBoundingClientRect().height)) } : null,
         };
       });
     },
@@ -165,7 +166,7 @@ const COURSE_MGMT_HISTORY = {
         expect(c.outside, `a part of history card ${c.id} sticks out of the card`).toBe(0);
         expect(c.oldTags, `history card ${c.id} still uses the old .tag / .status-tag`).toBe(0);
         expect(c.facts, `history card ${c.id} shows 開課, 老師, 費用 and 堂數`).toBeGreaterThanOrEqual(4);
-        // red: a badge whose tone is danger (an owed 未收 course) and the 堂數待對帳 button; every other history badge is not red.
+        // An owed 未收 course uses the danger tone, and the 堂數待對帳 notice is checked separately.
         // Keyed on the tone, not on the badge's words, so rewording a label cannot flip a colour check.
         for (const b of c.badges) expect(b.red, `badge 「${b.text}」 (tone ${b.tone}) on history card ${c.id} is red exactly when its tone is danger`).toBe(b.tone === 'danger');
       }
@@ -178,9 +179,11 @@ const COURSE_MGMT_HISTORY = {
       expect(tone(204, '未繳')?.tone, 'ended with money owed (未繳) is danger, like 未繳 on an active row').toBe('danger');
       expect(tone(200, '已完課')?.tone, 'a completed course is neutral').toBe('neutral');
       expect(tone(200, '已完課')?.green, 'neutral is not green').toBe(false);
-      expect(byId[201].button?.red, 'the 堂數待對帳 button is red').toBe(true);
-      expect(byId[201].button?.h, 'the 堂數待對帳 button is at least 44px tall').toBeGreaterThanOrEqual(44);
-      expect(byId[200].button, 'only the course with a usage review has the button').toBeNull();
+      const notice = byId[201].notice;
+      expect(notice?.red, 'the 堂數待對帳 notice is red').toBe(true);
+      expect(notice.heights).toHaveLength(2);
+      for (const height of notice.heights) expect(height, 'each review action is at least 44px tall').toBeGreaterThanOrEqual(44);
+      expect(byId[200].notice, 'only the course with a usage review has the notice').toBeNull();
     },
   },
   mock: async (page) => {
@@ -1439,7 +1442,7 @@ const PAGES = [
     url: '/refund-dialog-pilot-mount.html',
     names: ['建議退'],
     rows: [],
-    touch: ['[data-testid="refund-dialog"] button:not([data-slot="dialog-close"])', '[data-testid="refund-dialog"] input', '[data-testid="refund-dialog"] select', '[data-testid="refund-dialog"] textarea'],
+    touch: ['[data-testid="refund-dialog"] button', '[data-testid="refund-dialog"] input', '[data-testid="refund-dialog"] select', '[data-testid="refund-dialog"] textarea'],
     mock: async (page) => {
       await page.route('**/api/v1/student-classes/9/refund/preview', (r) => json(r, { paid: 12345678, used_lessons: 13, rate: 1250, refundable: 9876543 }));
     },
@@ -1453,11 +1456,16 @@ const PAGES = [
         const box = dialog.getBoundingClientRect();
         const facts = ['refund-paid', 'refund-suggested'].map((id) => { const dd = document.querySelector(`[data-testid="${id}"] dd`); return { id, text: dd.textContent.trim(), oneLine: dd.getBoundingClientRect().height < parseFloat(getComputedStyle(dd).lineHeight) * 1.6, clipped: dd.scrollWidth > dd.clientWidth + 1 }; });
         const buttons = [...dialog.querySelectorAll('button')].map((b) => b.getBoundingClientRect());
+        const close = dialog.querySelector('[data-slot="dialog-close"]');
+        const closeBox = close.getBoundingClientRect();
+        const closeEdgesReachable = [closeBox.left + 3, closeBox.right - 3].every(x =>
+          [closeBox.top + 3, closeBox.bottom - 3].every(y => document.elementFromPoint(x, y) === close));
         const scroller = [...dialog.querySelectorAll('*')].find((el) => getComputedStyle(el).overflowY === 'auto');
         return {
           facts, inView: box.left >= 0 && box.right <= window.innerWidth && box.top >= 0 && box.bottom <= window.innerHeight + 1,
           bodyOverflowX: scroller ? scroller.scrollWidth - scroller.clientWidth : 0, dialogOverflowX: dialog.scrollWidth - dialog.clientWidth,
           footerOnScreen: buttons.every((r) => r.bottom <= window.innerHeight && r.top >= box.top),
+          closeEdgesReachable,
           focusInside: dialog.contains(document.activeElement),
           labelled: !!dialog.getAttribute('aria-labelledby') && !!dialog.getAttribute('aria-describedby'),
         };
@@ -1469,11 +1477,109 @@ const PAGES = [
         expect(r.bodyOverflowX, 'the dialog body does not scroll sideways').toBeLessThanOrEqual(1);
         expect(r.dialogOverflowX, 'the dialog does not scroll sideways').toBeLessThanOrEqual(1);
         expect(r.footerOnScreen, 'the buttons stay on screen').toBe(true);
+        expect(r.closeEdgesReachable, 'the expanded close target receives taps at its edges').toBe(true);
         expect(r.focusInside, 'focus is inside the dialog').toBe(true);
         expect(r.labelled, 'the dialog has a name and a description').toBe(true);
       },
     },
   },
+  {
+    // 帳務中心 sub-panel: 改成未繳 dialog (FormDialog) opened from the 需核對 card's two actions. Every control is 44px, the footer stays on screen.
+    key: 'tuition-legacy-flag-dialog',
+    url: '/legacy-flag-pilot-mount.html',
+    names: ['改成未繳'],
+    rows: [],
+    touch: ['[data-testid="legacy-backfill-open"]', '[data-testid="legacy-clear-dialog"] button:not([data-slot="dialog-close"])', '[data-testid="legacy-clear-dialog"] textarea'],
+    mock: async (page) => {
+      await page.route('**/api/v1/payment-reports/legacy-flag-clear', (r) => r.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ message: '這門課已有收款紀錄，不是只有舊標記；請重新整理後在學生帳務核對。沒有變更任何資料。', code: 'legacy_flag_has_payment' }) }));
+    },
+    setup: async (page) => {
+      await page.getByTestId('legacy-clear-open').click();
+      await expect(page.getByTestId('legacy-clear-reason')).toBeVisible();
+      await page.getByTestId('legacy-clear-reason').fill('家長說這門課還沒繳，舊標記是系統搬資料時帶過來的');
+      await page.getByTestId('legacy-clear-submit').click(); // the mocked refusal shows inside the dialog
+      await expect(page.getByTestId('legacy-error')).toBeVisible();
+      await page.waitForTimeout(400); // open animation
+    },
+    extra: {
+      run: () => {
+        const dialog = document.querySelector('[data-testid="legacy-clear-dialog"]');
+        const box = dialog.getBoundingClientRect();
+        const buttons = [...dialog.querySelectorAll('button')].map((b) => b.getBoundingClientRect());
+        const scroller = [...dialog.querySelectorAll('*')].find((el) => getComputedStyle(el).overflowY === 'auto');
+        return {
+          inView: box.left >= 0 && box.right <= window.innerWidth && box.top >= 0 && box.bottom <= window.innerHeight + 1,
+          bodyOverflowX: scroller ? scroller.scrollWidth - scroller.clientWidth : 0, dialogOverflowX: dialog.scrollWidth - dialog.clientWidth,
+          footerOnScreen: buttons.every((r) => r.bottom <= window.innerHeight && r.top >= box.top),
+          sharedNote: !!dialog.querySelector('[data-testid="legacy-shared-note"]'),
+          errorShown: !!dialog.querySelector('[data-testid="legacy-error"]'),
+          labelled: !!dialog.getAttribute('aria-labelledby') && !!dialog.getAttribute('aria-describedby'),
+        };
+      },
+      assert: (r) => {
+        expect(r.inView, 'the dialog sits inside the viewport').toBe(true);
+        expect(r.bodyOverflowX, 'the dialog body does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.dialogOverflowX, 'the dialog does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.footerOnScreen, 'the buttons stay on screen').toBe(true);
+        expect(r.sharedNote, 'a shared package says every member is cleared').toBe(true);
+        expect(r.errorShown, 'the failure sentence stays inside the dialog').toBe(true);
+        expect(r.labelled, 'the dialog has a name and a description').toBe(true);
+      },
+    },
+  },
+  ...[false, true].map((withDialog) => ({
+    // 帳務中心 sub-panel: 代收代付. Names stay on one line, money columns never wrap, rows and dialog controls are 44px, the dialog fits the screen.
+    key: withDialog ? 'tuition-fee-ledger-dialog' : 'tuition-fee-ledger',
+    url: '/pilot-mount.html?page=tuition',
+    names: withDialog ? ['歐陽子安'] : FEE_LEDGER_NAMES,
+    allNames: !withDialog,
+    rows: withDialog ? [] : ['[data-testid="fee-charges"] tbody tr td:first-child'],
+    touch: withDialog
+      ? ['[data-testid="fee-dialog"] button:not([data-slot="dialog-close"]):not([data-slot="checkbox"])', '[data-testid="fee-dialog"] input:not([type="hidden"])', '[data-testid="fee-dialog"] select', '[data-testid="fee-dialog"] label:has([data-slot="checkbox"])']
+      : ['[data-testid="fee-ledger"] tbody button', '[data-testid="fee-add-charge"]', '[data-testid="fee-add-payout"]', 'label:has([data-testid="fee-unpaid-only"])'],
+    mock: async (page) => {
+      await PAGES.find((p) => p.key === 'tuition-monthly-summary').mock(page);
+      const charge = (id, name, status) => ({ id, student_name: name, category: 'books', category_label: '書籍費', title: '國中數學第三冊講義與習作', amount: 1234567, charged_on: '2026-11-03', status, ...(status === 'paid' ? { paid_on: '2026-11-04', paid_method: 'transfer' } : {}) });
+      await page.route('**/api/v1/fee-ledger**', (r) => json(r, {
+        charges: [charge(1, FEE_LEDGER_NAMES[0], 'unpaid'), charge(2, FEE_LEDGER_NAMES[1], 'paid'), charge(3, FEE_LEDGER_NAMES[2], 'voided'), charge(4, FEE_LEDGER_NAMES[3], 'unpaid')],
+        payouts: [{ id: 5, category_label: '書籍費', title: '書商十一月書款（含運費）', amount: 9876543, paid_on: '2026-11-05', status: 'active' }],
+        summary: { rows: [{ category: 'books', label: '書籍費', charged: 4938268, collected: 1234567, outstanding: 3703701, paid_out: 9876543, balance: -8641976 }], total: { charged: 4938268, collected: 1234567, outstanding: 3703701, paid_out: 9876543, balance: -8641976 } },
+        categories: { books: '書籍費', materials: '教材費', sundry: '雜費', other: '其他' },
+        methods: { cash: '現金', transfer: '匯款' },
+      }));
+    },
+    setup: async (page) => {
+      await page.getByRole('tab', { name: '代收代付', exact: true }).click();
+      await expect(page.getByTestId('fee-charges')).toBeVisible();
+      if (withDialog) {
+        await page.getByTestId('fee-add-charge').click();
+        await expect(page.getByTestId('fee-dialog')).toBeVisible();
+        await waitForDialogMotion(page);
+      }
+    },
+    extra: withDialog ? {
+      run: () => {
+        const dialog = document.querySelector('[data-testid="fee-dialog"]');
+        const box = dialog.getBoundingClientRect();
+        const scroller = [...dialog.querySelectorAll('*')].find((el) => getComputedStyle(el).overflowY === 'auto');
+        const buttons = [...dialog.querySelectorAll('[data-slot="dialog-footer"] button')].map((b) => b.getBoundingClientRect());
+        return { inView: box.left >= 0 && box.right <= window.innerWidth && box.top >= 0 && box.bottom <= window.innerHeight + 1, bodyOverflowX: scroller ? scroller.scrollWidth - scroller.clientWidth : 0, dialogOverflowX: dialog.scrollWidth - dialog.clientWidth, footerOnScreen: buttons.every((r) => r.bottom <= window.innerHeight), focusInside: dialog.contains(document.activeElement) };
+      },
+      assert: (r) => {
+        expect(r.inView, 'the dialog sits inside the viewport').toBe(true);
+        expect(r.bodyOverflowX, 'the dialog body does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.dialogOverflowX, 'the dialog does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.footerOnScreen, 'the buttons stay on screen').toBe(true);
+        expect(r.focusInside, 'focus is inside the dialog').toBe(true);
+      },
+    } : {
+      run: () => [...document.querySelectorAll('[data-testid="fee-ledger"] td')].filter((td) => /NT\$/.test(td.textContent) && td.getBoundingClientRect().width > 0).map((td) => ({ text: td.textContent.trim(), oneLine: td.getBoundingClientRect().height < parseFloat(getComputedStyle(td).lineHeight) * 1.9 || td.scrollWidth <= td.clientWidth + 1, clipped: td.scrollWidth > td.clientWidth + 1 })),
+      assert: (cells) => {
+        expect(cells.length, 'money cells are on screen').toBeGreaterThan(0);
+        for (const c of cells) expect(c.clipped, `${c.text} is clipped`).toBe(false);
+      },
+    },
+  })),
   COURSE_MGMT,
   COURSE_MGMT_HELP_OPEN,
   COURSE_MGMT_HISTORY,
@@ -2062,9 +2168,8 @@ test('layout guard: course-mgmt (edit dialog) focus trap, outside click, Esc and
   await expect(dialog).toHaveCount(0);
 });
 
-// While 補課 or 轉課 is open, the editor steps aside. It comes back with the same unsaved text.
+// While 轉課 is open, the editor steps aside. It comes back with the same unsaved text.
 for (const child of [
-  { name: '補課 form', open: (dialog) => dialog.getByRole('button', { name: /補課 \/ 補登/ }).click(), locate: (page) => page.getByRole('dialog', { name: '補課／補登（總堂數不變）' }), field: 'input[type="date"]' },
   { name: '轉課 form', open: (dialog) => dialog.getByRole('button', { name: /轉課/ }).first().click(), locate: (page) => page.locator('.modal-overlay').filter({ hasText: '轉課（改科目／老師／時段）' }), field: '#ct-start' },
 ]) {
   test(`layout guard: course-mgmt (edit dialog) ${child.name} opens on top and the editor comes back`, async ({ page }) => {
@@ -2090,7 +2195,6 @@ for (const child of [
     expect(onTop, 'the form field is the topmost element, not covered by the editor').toBe(true);
     await field.focus();
     await expect(field).toBeFocused();
-    if (child.field === 'input[type="date"]') { await field.fill('2026-12-01'); await expect(field).toHaveValue('2026-12-01'); }
     await overlay.getByRole('button', { name: '取消', exact: true }).click();
     await expect(overlay).toHaveCount(0);
     await expect(dialog).toBeVisible();

@@ -10,7 +10,7 @@ authority and does not initialize or replace the existing harness store.
 | Runtime | Local `/opt/codex/bin/codex`: **0.163.0**, Node **24.19.0**. Hosted chat/app build and root model are not exposed. |
 | Models | Current collaboration tool advertises five GPT choices. A real native CLI `model/list` recheck returned eight visible picker entries with supported efforts. These are different client inventories, not inference/entitlement proof; actual per-agent model/effort is not exposed. No Opus/Sonnet routing. |
 | Subagents | This task used two existing reviewers through native tool messages with exact heads, source paths and read-only boundaries. Initial fork arguments are not recoverable here. |
-| Skills/MCP | Native CLI `multi_agent` and `skill_search` enabled; no local configured MCP servers. Host-injected connector tools are a separate capability. Existing Repomix **1.19.0** / ast-grep **0.51.1** are reused. |
+| Skills/MCP | Native CLI `multi_agent` and `skill_search` enabled; no local configured MCP servers. Host-injected connector tools are a separate capability. |
 | Memory/session | CLI `memories=false`; experimental step switching/effort override disabled. Native `resume`/`fork` commands exist; machine/session recovery of this hosted chat was not tested. |
 | Existing harness | SQLite tasks, checkpoints and fenced leases already exist in `scripts/harness`. `HARNESS_DB` is unset and the default store is absent here. Historical WSL dogfood is not current cloud activation. Do not create an empty replacement store. |
 
@@ -22,9 +22,6 @@ schema rather than assuming all current web features apply:
 - [Config reference](https://learn.chatgpt.com/docs/config-file/config-reference)
 - [Codex 0.163.0](https://github.com/openai/codex/releases/tag/rust-v0.163.0),
   source commit `83086188ae0614bd882818ff1aa23f3194962012`.
-- Existing tools: [Repomix](https://github.com/yamadashy/repomix),
-  [ast-grep](https://github.com/ast-grep/ast-grep), MIT; pinned in
-  [`tools/agent-context`](../../tools/agent-context/README.md).
 - Harness ownership: [`scripts/harness/README.md`](../../scripts/harness/README.md)
   and [`HARNESS_STATUS`](../harness/HARNESS_STATUS.md); historical state must be revalidated.
 

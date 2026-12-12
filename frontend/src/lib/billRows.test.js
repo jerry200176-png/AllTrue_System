@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { billCounts, billMenuGroups, billRows } from './billRows.js';
+import { billCounts, billMenuGroups, billRows, billWarningActions } from './billRows.js';
+import { REVIEW_REASON_FIX, REVIEW_REASON_LABELS } from './courseMoneyState.js';
 
 const T = '2026-11-05';
 const r = (o) => ({ id: 1, student_id: 1, student_name: 'S', subject: '數學', schedule_mode: 'count', remaining_sessions: 4, payment_status: 'unpaid', payable_status: 'invoiced', payable_outstanding: 1000, ...o });
@@ -103,12 +104,19 @@ describe('billRows 已收 regressions (#4114)', () => {
     expect(kinds([r({ id: 281, payment_status: 'paid', payable_status: 'paid', payable_outstanding: 0 }), r({ id: 282, payment_status: 'unpaid', due_date: '2026-10-01' })])).toEqual({ c281: 'paid', c282: 'owing' });
   });
 
-  it('a 需核對 row says why and what to do', () => {
+  it('a 需核對 row says only why; the one next step is kept for the guide', () => {
     const [b] = billRows([r({ payment_status: 'amount_review', amount_pending_confirmation: true, pending_confirmation_amount: 4400, payable_outstanding: 4400,
       review_reasons: ['contract_not_covered_to_end', 'not_a_known_code'] })], T);
     expect(b.kind).toBe('review');
     expect(b.warnings).toHaveLength(1); // an unknown code adds nothing
-    expect(b.warnings[0]).toMatch(/^數學：需核對：合約後段沒有帳單涵蓋。怎麼處理：/);
+    expect(b.warnings[0]).toBe('合約後段沒有帳單涵蓋。');
+    expect(b.fix_step).toBe(REVIEW_REASON_FIX.contract_not_covered_to_end.text);
+    // Several reasons: still one line, and the step is the one only HQ can do.
+    const [m] = billRows([r({ payment_status: 'amount_review', amount_pending_confirmation: true, pending_confirmation_amount: 4400, payable_outstanding: 4400,
+      review_reasons: ['shared_or_multi_line_bill', 'unbilled_month', 'amount_discrepancy'] })], T);
+    expect(m.warnings).toHaveLength(1);
+    expect(m.warnings[0]).toBe('帳單含多個項目或其他課程、有上課月份還沒開帳單、帳單金額和堂數算出的金額不同。');
+    expect(m.fix_step).toBe(REVIEW_REASON_FIX.unbilled_month.text);
     // No reasons from the server: nothing is invented.
     expect(billRows([r({ payment_status: 'amount_review', amount_pending_confirmation: true })], T)[0].warnings).toEqual([]);
   });
@@ -130,5 +138,28 @@ describe('billMenuGroups 改成不收 (#5721)', () => {
     expect(waive({ waive: true, waiveBlock: '此合約已有收款紀錄，請先到帳務更正後再處理' })).toMatchObject({ disabled: true, reason: '此合約已有收款紀錄，請先到帳務更正後再處理' });
     expect(waive({ waive: true, waiveBlock: '' })).toMatchObject({ disabled: false, reason: '' });
     expect(waive({ waive: false, waiveBlock: 'x' })).toBeUndefined();
+  });
+});
+
+describe('billWarningActions (#6124: no warning without a button)', () => {
+  const ids = (codes, o = {}) => billWarningActions(billRows([r({ payment_status: 'amount_review', amount_pending_confirmation: true, review_reasons: codes, ...o })], T)[0]).map((a) => a.id);
+  it('gives every reason a button, and the very button its text names', () => {
+    for (const code of Object.keys(REVIEW_REASON_LABELS)) {
+      const got = ids([code]);
+      expect(got.length, code).toBeGreaterThan(0);
+      if (REVIEW_REASON_FIX[code].text.includes('回報給總部')) expect(got, code).toContain('ask-hq');
+      if (REVIEW_REASON_FIX[code].text.includes('到課程處理')) expect(got, code).toContain('course');
+    }
+  });
+  it('offers 已核對 only when nothing is owed, course buttons only with a course, and nothing without a reason', () => {
+    expect(ids(['amount_discrepancy'])).toEqual(['ask-hq']);
+    expect(ids(['amount_discrepancy'], { outstanding: 0 })).toEqual(['ask-hq', 'checked']);
+    expect(ids(['amount_discrepancy'], { payable_outstanding: 0, outstanding: 900 })).toEqual(['ask-hq']); // another period is owed
+    expect(ids(['unbilled_month'], { outstanding: 0 })).toEqual(['ask-hq']);
+    expect(ids(['month_double_counted'], { outstanding: 0 })).toEqual(['student']);
+    expect(ids(['outside_contract_sessions'], { outstanding: 0 })).toEqual(['course']);
+    expect(ids(['no_held_lesson'], { outstanding: 0 })).toEqual(['course']);
+    expect(ids(['outside_contract_sessions'], { id: null, package_id: 7 })).toEqual(['student']);
+    expect(ids([])).toEqual([]);
   });
 });

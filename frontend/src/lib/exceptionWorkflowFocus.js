@@ -3,7 +3,8 @@
 // (applyFocusFromInbox) can never drift apart again (see GitHub #1625 / in-app #215:
 // a closed workflow fetched by id was unconditionally spliced back into the
 // visible queue, making an already-approved/rejected leave case look stuck).
-export const PENDING_WORKFLOW_STATUSES = Object.freeze(['open', 'candidate_ready']);
+// Same list as the backend's ActionInboxService::OPEN_CASE_STATUSES: the cases that wait for the director.
+export const PENDING_WORKFLOW_STATUSES = Object.freeze(['open', 'candidate_ready', 'teacher_confirmed', 'escalated']);
 
 export function isPendingWorkflowStatus(status) {
   return PENDING_WORKFLOW_STATUSES.includes(String(status || ''));

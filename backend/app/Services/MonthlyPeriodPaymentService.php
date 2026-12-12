@@ -94,6 +94,11 @@ final class MonthlyPeriodPaymentService
             }
             $start = $items->whereNotNull('PeriodStart')->min('PeriodStart') ?: $month->copy()->startOfMonth()->toDateString();
             $end = $items->whereNotNull('PeriodEnd')->max('PeriodEnd') ?: $month->copy()->endOfMonth()->toDateString();
+            // #5382: a total that pays the whole month covers the lessons its older line dates leave out. Two bills for the month stay in review.
+            if ($invoices->where('billing_period', $period)->count() === 1 && $sessions->contains(fn ($s) => str_starts_with((string) $s->SessionDate, $period) && (substr((string) $s->SessionDate, 0, 10) < $start
+                || substr((string) $s->SessionDate, 0, 10) > $end)) && $this->billing->billsWholeMonth($invoice, $course, $period)) {
+                [$start, $end] = MonthlyBillingService::boundByContract($course, $month->copy()->startOfMonth()->toDateString(), $month->copy()->endOfMonth()->toDateString());
+            }
             $contractStart = substr((string) $course->getAttribute('StartDate'), 0, 10);
             // #4799 (Founder A): a mid-month start billed for that whole first month is normal; an item that starts in an earlier month is not.
             if ($start > $end || ($items->isNotEmpty() && (($start < $contractStart && substr($start, 0, 7) !== substr($contractStart, 0, 7))

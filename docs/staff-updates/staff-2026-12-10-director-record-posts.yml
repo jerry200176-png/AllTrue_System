@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-10-director-record-posts
+    published_at: "2026-12-10"
+    audiences:
+      - director
+    importance: digest
+    title: 登記收款送出就入帳
+    summary: 主任登記收款後直接算已收，不用再按「現在確認入帳」；家長回報的仍要確認。
+    items:
+      - category: improved
+        text: 登記收款少按一下，送出後直接出收據。
+    source_refs:
+      - "changelog:2026-12-10:director-record-posts"

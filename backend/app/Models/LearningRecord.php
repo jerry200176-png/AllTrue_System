@@ -2,7 +2,6 @@
 
 namespace App\Models;
 
-use App\Services\UserEngagementXpAwardService;
 use App\Support\AttendanceStatus;
 use App\Support\LearningRecordMutableOwnership;
 use App\Support\SessionStatus;
@@ -258,13 +257,6 @@ class LearningRecord extends Model
 
     protected static function booted(): void
     {
-        static::updating(function (self $lr) {
-            if (!$lr->isDirty('VoidedAt') || $lr->VoidedAt === null) {
-                return;
-            }
-            app(UserEngagementXpAwardService::class)->revokeLearningRecordApproved((int) $lr->id);
-        });
-
         // TD-074: changing a teacher-written body keeps the previous version. new_teacher_id=0 rows are history only:
         // never authorship evidence, never the 「原內容已保存」 note (both read new_teacher_id > 0).
         static::updating(function (self $record): void {

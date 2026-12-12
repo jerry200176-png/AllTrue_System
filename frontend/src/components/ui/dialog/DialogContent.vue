@@ -56,9 +56,9 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits);
       <DialogClose
         v-if="showCloseButton"
         data-slot="dialog-close"
-        class="tw:ring-offset-background tw:focus:ring-ring tw:data-[state=open]:bg-accent tw:data-[state=open]:text-muted-foreground tw:absolute tw:top-4 tw:right-4 tw:rounded-xs tw:opacity-70 tw:transition-opacity tw:hover:opacity-100 tw:focus:ring-2 tw:focus:ring-offset-2 tw:focus:outline-hidden tw:disabled:pointer-events-none tw:[&_svg]:pointer-events-none tw:[&_svg]:shrink-0 tw:[&_svg:not([class*='size-'])]:size-4"
+        class="tw:absolute tw:top-0.5 tw:right-0.5 tw:grid tw:size-11 tw:place-items-center tw:rounded-xs tw:opacity-70 tw:motion-safe:transition-opacity tw:hover:opacity-100 tw:focus-visible:opacity-100 tw:focus-visible:ring-2 tw:focus-visible:ring-inset tw:focus-visible:ring-ring tw:focus-visible:outline-hidden tw:disabled:pointer-events-none tw:data-[state=open]:text-muted-foreground tw:data-[state=open]:[&_svg]:bg-accent"
       >
-        <X />
+        <X aria-hidden="true" class="tw:pointer-events-none tw:size-4 tw:rounded-xs" />
         <span class="tw:sr-only">關閉</span>
       </DialogClose>
     </DialogContent>

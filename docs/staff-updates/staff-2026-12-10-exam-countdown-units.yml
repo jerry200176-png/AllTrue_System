@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-10-exam-countdown-units
+    published_at: "2026-12-10"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 學習檔案會提醒考前還沒教完的單元
+    summary: 學生的學習檔案在下一次校考旁邊，會顯示還有幾天，以及這次段考範圍裡還沒教完的單元。
+    items:
+      - category: added
+        text: 打開學生的學習檔案，下一次校考會顯示倒數天數和考前還沒教完的單元，方便安排接下來的課。
+    source_refs:
+      - "changelog:2026-12-10:exam-countdown-units"

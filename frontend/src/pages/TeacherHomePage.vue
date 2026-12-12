@@ -111,7 +111,8 @@
       </div>
     </section>
 
-    <!-- Clock-in Status Card -->
+    <!-- Clock-in Status Card (sibling button below: never nest a button inside the card button) -->
+    <div class="th-clockin-wrap">
     <button
       type="button"
       class="th-clockin-card card"
@@ -160,6 +161,18 @@
         <span>第一堂課：{{ clockinRecord.first_class_start_time }}</span>
       </span>
     </button>
+    <Alert v-if="clockinPunchError" tone="danger" :title="clockinPunchError" class="tw:mb-3 tw:text-tpl-body" />
+    <Button
+      v-if="canWebClock"
+      type="button"
+      :class="control.row"
+      class="tw:mb-3 tw:w-full"
+      :disabled="clockinPunching"
+      @click="webClock"
+    >
+      {{ clockinOpen ? '下班打卡' : '上班打卡' }}
+    </Button>
+    </div>
 
     <details :class="surface.card" class="tw:group tw:mb-3 tw:min-w-0">
       <AttendanceDisclosureSummary title="我的本月打卡紀錄" />
@@ -194,14 +207,11 @@
       </div>
     </section>
 
-    <div v-if="streakChipVisible || engagementChipVisible" class="th-secondary-motivation" aria-label="工作進度與品牌資訊">
+    <div v-if="streakChipVisible" class="th-secondary-motivation" aria-label="工作進度與品牌資訊">
       <span v-if="streakChipVisible" class="th-streak-chip" role="status">
         <span class="material-symbols-outlined th-streak-icon" aria-hidden="true">local_fire_department</span>
         連續使用 <strong>{{ streakCurrent }}</strong> 天
         <span v-if="streakLongest > streakCurrent" class="th-streak-longest">（累積最高 {{ streakLongest }}）</span>
-      </span>
-      <span v-if="engagementChipVisible" class="th-engagement-chip" role="status">
-        <EngagementRankStrip :engagement="effectiveEngagement" :reduced-motion="engagementReducedMotion" />
       </span>
     </div>
 
@@ -356,16 +366,11 @@ import { resolveLearningSessionState } from '../lib/sessionConsistency.js';
 import { dedupeSessionsByStudentSlot } from '../lib/classSessionPick';
 import ReportDiscrepancyModal from '../components/ReportDiscrepancyModal.vue';
 import TeacherMonthlyAttendance from '../components/TeacherMonthlyAttendance.vue';
-import EngagementRankStrip from '../components/EngagementRankStrip.vue';
 import AttendanceDisclosureSummary from '../components/AttendanceDisclosureSummary.vue';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { PageHeader, control, surface } from '@/components/ui/page';
 import { Skeleton } from '@/components/ui/skeleton';
-import {
-  isUserEngagementRankDisplayEnabled,
-  USER_ENGAGEMENT_DISPLAY_REFRESH_EVENT,
-} from '../lib/userEngagementDisplay';
 import { fetchActiveForSession } from '../lib/scheduleDiscrepanciesApi.js';
 import { trackAdoptionEvent } from '../lib/adoptionTelemetry';
 import { buildTeacherTasks, countTeacherTasks } from '../lib/teacherDailyWorkflow.js';
@@ -383,7 +388,6 @@ const props = defineProps({
   teacherBranchIds: { type: Array, default: () => [] },
   unreadFeedbackCount: { type: Number, default: 0 },
   feedbackQueueEpoch: { type: Number, default: 0 },
-  initialEngagement: { type: Object, default: null },
 });
 
 const emit = defineEmits(['navigate', 'navigate-learning', 'navigate-exam']);
@@ -398,36 +402,6 @@ const streakCurrent = ref(0);
 const streakLongest = ref(0);
 const streakDisplayOn = ref(false);
 const streakChipVisible = computed(() => streakDisplayOn.value && streakCurrent.value > 0);
-
-const engagementSnapshot = ref(null);
-const engagementDisplayOn = ref(true);
-const engagementReducedMotion = ref(false);
-
-const effectiveEngagement = computed(() => engagementSnapshot.value ?? props.initialEngagement ?? null);
-
-function refreshEngagementUi() {
-  engagementDisplayOn.value = isUserEngagementRankDisplayEnabled();
-}
-
-const engagementChipVisible = computed(
-  () => Boolean(effectiveEngagement.value) && engagementDisplayOn.value,
-);
-
-function setupEngagementReducedMotion() {
-  try {
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    engagementReducedMotion.value = mq.matches;
-    mq.addEventListener?.('change', () => {
-      engagementReducedMotion.value = mq.matches;
-    });
-  } catch {
-    /* ignore */
-  }
-}
-
-function onEngagementDisplayRefreshEvent() {
-  refreshEngagementUi();
-}
 
 function refreshTeacherStreakUi() {
   streakDisplayOn.value = isTeacherStreakDisplayEnabled();
@@ -473,6 +447,47 @@ const clockinCardClass = computed(() => {
   if (s === 'normal') return clockinRecord.value.sign_out_dt ? 'th-ckin-done' : 'th-ckin-working';
   return 'th-ckin-empty';
 });
+
+// 手機打卡：只在 web_clock_campus_ids 含目前分校時出現（後端同一份規則）。
+// ponytail: no offline queue — a failed punch shows an error and the teacher retries; add a queue only if poor networks keep failing.
+const clockinPunching = ref(false);
+const clockinPunchError = ref(''); // 空字串 = 沒有錯誤
+const canWebClock = computed(() => !clockinLoading.value && !clockinError.value
+  && (clockinRecord.value.web_clock_campus_ids || []).includes(Number(props.branchId)));
+// 「下班」只對在這間分校開著的那筆；在別的分校上班中 → 這裡是「上班」（後端會先把那邊簽退）。
+const clockinOpen = computed(() => !!clockinRecord.value.sign_in_dt && !clockinRecord.value.sign_out_dt
+  && Number(clockinRecord.value.sign_in_campus_id ?? props.branchId) === Number(props.branchId));
+
+async function webClock() {
+  if (clockinPunching.value) return;
+  clockinPunching.value = true;
+  clockinPunchError.value = '';
+  try {
+    const token = await getToken();
+    const res = await fetch('/api/v1/teacher-attendance/clock', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ campus_id: Number(props.branchId), intent: clockinOpen.value ? 'out' : 'in' }),
+    });
+    if (res.status === 409) {
+      // 卡片是舊的（例如剛在別的分校刷卡）：再按也沒用，顯示原因並重新讀狀態。
+      clockinPunchError.value = (await res.json().catch(() => ({}))).message || '目前不能打卡，請重新整理';
+      fetchClockinStatus();
+      return;
+    }
+    if (!res.ok) throw new Error('clock failed');
+    // 回應就是今日狀態（含 already_in / already_out）：直接更新卡片，不再多打一次 today。
+    const body = await res.json();
+    if (!body || typeof body !== 'object' || !body.status) throw new Error('invalid clock response');
+    clockinLoadSequence++;
+    clockinError.value = false;
+    clockinRecord.value = body;
+  } catch {
+    clockinPunchError.value = '打卡沒有成功，請再按一次';
+  } finally {
+    clockinPunching.value = false;
+  }
+}
 
 async function fetchClockinStatus() {
   const sequence = ++clockinLoadSequence;
@@ -1051,7 +1066,6 @@ function onVisibilityChange() {
   if (document.visibilityState === 'visible') {
     todayStr.value = localTodayYmd();
     refreshTeacherStreakUi();
-    refreshEngagementUi();
     fetchPendingAttendance();
     fetchAwaitingReplyCount();
     fetchOverdueLearning();
@@ -1150,8 +1164,6 @@ function onTeacherStreakRefreshEvent() {
 
 onMounted(() => {
   refreshTeacherStreakUi();
-  refreshEngagementUi();
-  setupEngagementReducedMotion();
   trackAdoptionEvent('dashboard_opened', props.branchId, { role: 'teacher', page: 'teacher-home' });
   Promise.all([
     fetchPendingAttendance(),
@@ -1164,7 +1176,6 @@ onMounted(() => {
   startPolling();
   document.addEventListener('visibilitychange', onVisibilityChange);
   window.addEventListener(TEACHER_STREAK_REFRESH_EVENT, onTeacherStreakRefreshEvent);
-  window.addEventListener(USER_ENGAGEMENT_DISPLAY_REFRESH_EVENT, onEngagementDisplayRefreshEvent);
 });
 
 watch(() => props.branchId, () => {
@@ -1184,7 +1195,6 @@ onBeforeUnmount(() => {
   stopPolling();
   document.removeEventListener('visibilitychange', onVisibilityChange);
   window.removeEventListener(TEACHER_STREAK_REFRESH_EVENT, onTeacherStreakRefreshEvent);
-  window.removeEventListener(USER_ENGAGEMENT_DISPLAY_REFRESH_EVENT, onEngagementDisplayRefreshEvent);
 });
 </script>
 
@@ -1396,23 +1406,12 @@ onBeforeUnmount(() => {
   font-size: 12px;
 }
 
-.th-engagement-chip {
-  display: block;
-  margin: 8px 0 0;
-  padding: 8px 12px;
-  border-radius: 12px;
-  font-size: 13px;
-  color: var(--text);
-  background: color-mix(in srgb, var(--ds-primary) 8%, transparent);
-  border: 1px solid color-mix(in srgb, var(--ds-primary) 18%, transparent);
-}
 .th-secondary-motivation {
   display: grid;
   gap: 8px;
   margin-top: 12px;
 }
-.th-secondary-motivation .th-streak-chip,
-.th-secondary-motivation .th-engagement-chip { margin: 0; }
+.th-secondary-motivation .th-streak-chip { margin: 0; }
 
 /* ──────── Section Titles ──────── */
 .th-section-title {

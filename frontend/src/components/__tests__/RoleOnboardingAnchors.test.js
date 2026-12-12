@@ -35,16 +35,12 @@ describe('role onboarding spotlight anchors', () => {
     expect(pageSource('TeacherHomePage.vue')).toContain('data-guide="teacher-home-today"');
   });
 
-  it('renders mission objectives, explicit completion copy, and the existing rank strip', () => {
+  it('renders mission objectives, explicit completion copy', () => {
     expect(appSource).toContain('onboardingPromptMission.eyebrow');
     expect(appSource).toContain('guide-tour-objective');
     expect(appSource).toContain('guide-tour-completion-prompt');
     expect(appSource).toContain('currentStep.value.completionPrompt');
     expect(appSource).toContain('我完成了，下一步');
-    expect(appSource).toContain('<EngagementRankStrip');
-    expect(appSource).toContain('onboardingPromptMission.rankNote');
-    expect(pageSource('DirectorDashboard.vue')).toContain('<EngagementRankStrip');
-    expect(pageSource('TeacherHomePage.vue')).toContain('<EngagementRankStrip');
   });
 
   it('unifies onboarding entry in account menu and eliminates duplicate authenticated guide FAB', () => {
@@ -66,26 +62,20 @@ describe('role onboarding spotlight anchors', () => {
   });
 });
 
-describe('tuition-collect page guide', () => {
-  it('has steps whose data-guide targets exist in the page or billing list', async () => {
-    const { resolvePageGuideSteps } = await import('../../lib/pageGuideConfig.js');
-    const steps = resolvePageGuideSteps('tuition-collect');
-    expect(steps.length).toBeGreaterThanOrEqual(5);
-    const source = pageSource('TuitionCollectionPage.vue')
-      + readFileSync(resolve(__dirname, '../tuition/BillList.vue'), 'utf8');
-    for (const step of steps) {
-      const guide = step.target.match(/^\[data-guide="(.+)"\]$/)?.[1];
-      expect(guide, `${step.title} target shape`).toBeTruthy();
-      expect(source, step.title).toContain(`data-guide="${guide}"`);
-      expect(step.title && step.description && step.icon).toBeTruthy();
-    }
-  });
-
-  it('directors can open it from the page (the help button opens role onboarding instead)', () => {
+describe('tuition-collect has one guide (#6124 item 7)', () => {
+  it('the page offers only 登帳引導; the separate 操作導覽 tour is gone', () => {
     const page = pageSource('TuitionCollectionPage.vue');
-    expect(page).toMatch(/:disabled="loading" @click="startGuide"><CircleHelp[^>]*\/>操作導覽/);
-    // Other tabs don't render the student list the steps point at.
-    expect(page).toMatch(/async function startGuide\(\) \{\s+activeAccountingTab\.value = 'students';\s+await nextTick\(\);\s+emit\('start-guide'\);/);
-    expect(appSource).toContain("@start-guide=\"guideTour.startTour('tuition-collect', { role })\"");
+    expect(page).not.toContain('操作導覽');
+    expect(page).toContain('billing-guide-start');
+    expect(appSource).not.toContain("startTour('tuition-collect'");
+  });
+});
+
+describe('page tours', () => {
+  // 18 page tours had no way to open them, yet their text and tests kept being maintained (deleted 2026-12-10).
+  it('every page tour in pageGuideConfig is started somewhere in App.vue', async () => {
+    const { pageGuideKeys } = await import('../../lib/pageGuideConfig.js');
+    expect(pageGuideKeys.length).toBeGreaterThan(0);
+    for (const key of pageGuideKeys) expect(appSource, key).toContain(`startTour('${key}'`);
   });
 });

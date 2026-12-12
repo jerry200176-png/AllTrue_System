@@ -105,7 +105,7 @@ test('parent portal: primary navigation remains usable through loading and error
   await expect(page.locator('.pp-skeleton-card').first()).toBeVisible();
   await page.screenshot({ path: '/tmp/parent-tab-focus-loading-390.png', fullPage: false });
   releaseDashboard();
-  await expect(page.getByRole('alert')).toContainText('目前無法載入家長資料');
+  await expect(page.getByRole('alert')).toContainText('資料暫時載入不了，請稍後再看');
   await expect(page.getByRole('button', { name: '重新載入', exact: true })).toBeVisible();
   await page.screenshot({ path: '/tmp/parent-tab-focus-error-390.png', fullPage: false });
 

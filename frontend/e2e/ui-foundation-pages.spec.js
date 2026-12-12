@@ -1388,11 +1388,11 @@ test.describe('UI foundation — real Vue page evidence', () => {
   test('manual booking keeps the latest date after a stale 422 response', async ({ page }) => {
     await openPilot(page, { pageName: 'course', mode: 'booking-race', viewport: { width: 1440, height: 900 } });
 
-    // 課程查找 C-PR2: the row is one primary + ⋯, so 新增下一堂 now lives in the ⋯ menu.
+    // 課程查找 C-PR2: the row is one primary + ⋯, so 排課 now lives in the ⋯ menu.
     const moreMenu = page.locator('.am__trigger').first();
     await expect(moreMenu).toBeVisible({ timeout: 10_000 });
     await moreMenu.click();
-    await page.getByRole('menuitem', { name: '＋新增下一堂' }).click();
+    await page.getByRole('menuitem', { name: '排課' }).click();
 
     const dateInput = page.locator('.manual-session-modal input[type="date"]');
     await expect(dateInput).toBeVisible();
@@ -2054,7 +2054,6 @@ test('course page: 新增課程 opens the shared create-course form @create-cour
   await page.locator('[data-testid="course-header-create"]').click();
   const form = page.locator('.universal-scheduler-modal').first();
   await expect(form).toBeVisible();
-  await form.getByText('一般課程').first().click(); // same type step as from 學生管理
   await expect(form.locator('label:visible', { hasText: '學生 *' }).first()).toBeVisible();
 });
 
@@ -2074,6 +2073,13 @@ test.describe('Visual regression @visual', () => {
     ['billing-center', 'tuition', 'normal'],
     ['login', 'login', 'normal'],
   ];
+  test('login-dark @390', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+    await page.clock.setFixedTime(new Date('2026-09-15T10:00:00+08:00'));
+    await openPilot(page, { pageName: 'login', mode: 'normal', viewport: { width: 390, height: 844 } });
+    await page.locator('html').evaluate(root => root.setAttribute('data-theme', 'dark'));
+    await expect(page.locator('.login-card')).toHaveScreenshot('login-dark-390.png');
+  });
   for (const vp of [
     { name: '1280', width: 1280, height: 900, scenarios: pages },
     { name: '375', width: 375, height: 812, scenarios: pages },
@@ -2528,7 +2534,9 @@ for (const scenario of [
     } else {
       await expect(manager).toHaveCount(0);
     }
-    await expect(page.locator('.course-row').filter({ has: page.locator('[data-course-id="30"]') }).getByRole('button', { name: '堂數待對帳', exact: true })).toBeVisible();
+    const usageNotice = page.locator('.course-row').filter({ has: page.locator('[data-course-id="30"]') }).getByTestId('course-usage-review');
+    await expect(usageNotice.getByRole('button', { name: '查看上課紀錄', exact: true })).toBeVisible();
+    await expect(usageNotice.getByRole('button', { name: '查看學生帳務', exact: true })).toBeVisible();
     const overflow = await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) > innerWidth + 1);
     expect(overflow).toBe(false);
     fs.mkdirSync(outDir, { recursive: true });

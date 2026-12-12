@@ -28,7 +28,7 @@ describe('DirectorDashboard 繳費單 gate', () => {
       ok: true, status: 200,
       json: () => Promise.resolve(String(url).includes('/v1/alerts/tuition') ? ALERTS : []),
     }));
-    const w = mount(DirectorDashboard, { props: { branchId: 1 }, global: { stubs: { teleport: true, OperationsQuickStart: true, TodayProgressCard: true, RecentSubstitutesCard: true, TeacherAssessmentFillRateCard: true, EngagementRankStrip: true, PaymentSlipModal: true } } });
+    const w = mount(DirectorDashboard, { props: { branchId: 1 }, global: { stubs: { teleport: true, OperationsQuickStart: true, TodayProgressCard: true, RecentSubstitutesCard: true, TeacherAssessmentFillRateCard: true, PaymentSlipModal: true } } });
     await flushPromises();
     const operationsTab = w.get('button[role="tab"][aria-selected="false"]');
     expect(operationsTab.text()).toBe('完整營運');

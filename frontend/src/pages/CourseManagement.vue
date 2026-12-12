@@ -307,22 +307,16 @@
                       <div v-else-if="isClosedReason(effectiveClosedReason(c))" class="settled-course-callout tw:mb-2 tw:flex tw:flex-wrap tw:items-baseline tw:gap-x-2 tw:gap-y-0.5 tw:rounded-2xl tw:bg-[var(--ds-success-wash)] tw:px-3 tw:py-2 tw:text-tpl-caption tw:text-[var(--ds-success-text)]" role="status">
                         <span class="settled-course-callout__icon" aria-hidden="true">✅</span>
                         <span class="settled-course-callout__main tw:font-semibold">{{ effectiveClosedReason(c) === 'contract_amended' ? '合約已提前結束' : '已結案' }}</span>
-                        <span class="settled-course-callout__sub tw:min-w-0 tw:text-pretty">{{ effectiveClosedReason(c) === 'converted_trial' ? '已轉正式，試聽紀錄保留' : (closedPaymentState(c) === 'unknown' ? PAYMENT_STATUS_LOADING_LABEL : closedPaymentState(c) === 'pending' ? `尚未完成繳費，請到帳務中心「${TUITION_STATUS_CONFIG.pending_reconciliation.label}」確認` : (effectiveClosedReason(c) === 'waived' ? `欠款：${WAIVED_LABEL}` : effectiveClosedReason(c) === 'settled' ? '手動結案，無需續報' : (effectiveClosedReason(c) === 'contract_amended' ? '堂數已調整結束' : '堂數已用完'))) }}</span>
+                        <span class="settled-course-callout__sub tw:min-w-0 tw:text-pretty">{{ effectiveClosedReason(c) === 'converted_trial' ? '已轉正式，試聽紀錄保留' : (closedPaymentState(c) === 'unknown' ? PAYMENT_STATUS_LOADING_LABEL : closedPaymentState(c) === 'pending' ? '尚未完成繳費' : (effectiveClosedReason(c) === 'waived' ? `欠款：${WAIVED_LABEL}` : effectiveClosedReason(c) === 'settled' ? '手動結案，無需續報' : (effectiveClosedReason(c) === 'contract_amended' ? '堂數已調整結束' : '堂數已用完'))) }}</span>
+                        <button v-if="canWaiveClosed(c)" :class="rowAction.secondary" type="button" :data-testid="`course-waive-${c.id}`" @click.stop="openWaive(c, group)">改成「{{ WAIVED_LABEL }}」</button>
                       </div>
                       <div class="subject-line tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1.5">
                         <span :class="['subject-name', factRow.value, 'tw:text-tpl-body', { 'tw:text-tpl-secondary': c.status === 'inactive' }]">{{ getSubjectLabel(c.subject) }}</span><span class="subject-teacher tw:text-tpl-body tw:font-normal tw:whitespace-nowrap tw:text-tpl-secondary">{{ c.teacher_name || '待指派' }}</span>
                         <StatusBadge v-if="classificationUnknown(c)" tone="warning" :title="UNKNOWN_CLASSIFICATION_HINT">分類資料不足</StatusBadge>
                         <StatusBadge v-if="isPackageMember(c)" tone="neutral" :title="c.PackageName || '多科方案'">方案</StatusBadge>
                         <StatusBadge v-else-if="isClosedReason(effectiveClosedReason(c)) && closedPaymentState(c) !== 'review'" tone="success">{{ effectiveClosedReason(c) === 'waived' ? WAIVED_LABEL : closedPaymentState(c) === 'unknown' ? PAYMENT_STATUS_LOADING_LABEL : closedPaymentState(c) === 'pending' ? ENDED_PENDING_LABEL : '已結案' }}</StatusBadge>
-                        <button
-                          v-if="c.usage_balance_status === 'review_required'"
-                          type="button"
-                          :class="[rowAction.dangerWrap, 'tag-usage-review tag-usage-review--action']"
-                          :title="usageBalanceWarningTitle(c)"
-                          aria-label="堂數待對帳"
-                          @click.stop="openLedgerForCourse(c)"
-                        >⚠ 堂數待對帳 <span class="tag-usage-review__action tw:ml-1 tw:underline tw:underline-offset-2">查看對帳明細</span></button>
                       </div>
+                      <CourseUsageReviewNotice v-if="c.usage_balance_status === 'review_required'" :course="c" @sessions="openUsageReviewSessions(c)" @ledger="openLedgerForCourse(c)" />
                       <div class="tw:mt-1 tw:flex tw:flex-wrap tw:gap-x-3 tw:text-tpl-caption tw:text-tpl-secondary">
                         <small class="class-type-line tw:inline-block tw:whitespace-nowrap">{{ classTypeLabel(c.class_type) }}</small>
                         <small class="class-type-line tw:inline-block tw:whitespace-nowrap">開課 {{ contractStartDate(c) || '未填' }}</small>
@@ -455,7 +449,7 @@
                         </div>
                         <div class="dates-panel">
                           <div class="dates-panel-heading">
-                            <strong class="dates-panel-title">上課日期（{{ courseSessionSummaryText(c) }}）</strong>
+                            <strong :id="`course-usage-session-heading-${c.id}`" class="dates-panel-title" tabindex="-1">上課日期（{{ courseSessionSummaryText(c) }}）</strong>
                           <button v-if="monthlySummaryState(c)?.status === 'error'" type="button" class="small primary" @click.stop="refreshMonthlySummary(c)">重新載入出席</button>
                             <span
                               v-if="sessionDataLoadFailed || planningStatusVisible(c)"
@@ -479,6 +473,7 @@
                                 @click.stop="openQuickAddSessionModal(c)"
                               >{{ planningStatusFor(c)?.action === 'arrange_makeup' ? '安排補課' : '補排堂次' }}</button>
                             </span>
+                            <SharedPoolRebalanceButton v-if="c.PackageID && (c.ScheduleMode || 'count') === 'count'" :package-id="Number(c.PackageID)" @done="reloadCoursesQuietly()" />
                             <span v-if="primarySessionUnits(c).length === 0" class="hint">無法計算（請確認排課設定）</span>
                             <button
                               v-if="cancelledSessionCount(c) > 0"
@@ -509,7 +504,6 @@
                             :sessions="primarySessionUnits(c)"
                             :create-enabled="resolveCourseSessionCreateWriter(c) !== 'none'"
                             @create-day="(payload) => openCourseSessionCalendarCreate(c, payload)"
-                            @quick-add="openQuickAddSessionModal(c)"
                           />
                           <div v-if="primarySessionUnits(c).length > 0" class="session-chip-filter" role="group" aria-label="篩選堂次" data-testid="session-chip-filter">
                             <Button
@@ -612,15 +606,9 @@
                       <StatusBadge v-if="closedPaymentState(hc) === 'settled' || effectiveClosedReason(hc) === 'settled' || effectiveClosedReason(hc) === 'contract_amended'" tone="success">已結算</StatusBadge>
                       <StatusBadge v-else tone="neutral">已完課</StatusBadge>
                     </template>
-                    <button
-                      v-if="hc.usage_balance_status === 'review_required'"
-                      type="button"
-                      :class="[rowAction.dangerWrap, 'tag-usage-review tag-usage-review--action']"
-                      :title="usageBalanceWarningTitle(hc)"
-                      @click.stop="openLedgerForCourse(hc)"
-                    >⚠ 堂數待對帳 <span class="tag-usage-review__action tw:ml-1 tw:underline tw:underline-offset-2">查看對帳明細</span></button>
                   </div>
                   <CoursePaymentReviewNotice v-if="closedPaymentState(hc) === 'review'" :course="hc" @review="openClosedCoursePaymentReview" />
+                  <CourseUsageReviewNotice v-if="hc.usage_balance_status === 'review_required'" :course="hc" class="tw:mb-3" @sessions="openUsageReviewSessions(hc)" @ledger="openLedgerForCourse(hc)" />
                   <dl :class="['history-course-card__details', HISTORY_FACT_GRID]">
                     <div><dt :class="factRow.label">開課</dt><dd :class="[factRow.value, 'tw:m-0 tw:tabular-nums']">{{ contractStartDate(hc) || '未填' }}</dd></div>
                     <div><dt :class="factRow.label">老師</dt><dd :class="[factRow.value, 'tw:m-0']">{{ hc.teacher_name || '—' }}</dd></div>
@@ -657,6 +645,7 @@
                         <button class="action-dropdown-item" role="menuitem" @click="duplicateCourseForTeacher(hc); closeActionMenu()"><span class="material-symbols-outlined action-icon" aria-hidden="true">content_copy</span> {{ DUAL_TEACHER_COPY_LABEL }}</button>
                         <p class="action-section-label">狀態管理</p>
                         <button v-if="hc.status === 'inactive' && hc.closed_reason !== 'waived'" class="action-dropdown-item action-dropdown-resume" role="menuitem" @click="requestCoursePause(hc); closeActionMenu()"><span class="material-symbols-outlined action-icon" aria-hidden="true">play_circle</span> 恢復課程</button>
+                        <button v-if="canWaiveClosed(hc)" class="action-dropdown-item" role="menuitem" :data-testid="`course-waive-${hc.id}`" @click="openWaive(hc, group); closeActionMenu()"><span class="material-symbols-outlined action-icon" aria-hidden="true">money_off</span> 改成「{{ WAIVED_LABEL }}」</button>
                         <button v-if="effectiveClosedReason(hc) === 'contract_amended'" class="action-dropdown-item" role="menuitem" @click="runRowAction(hc, 'contract-revert'); closeActionMenu()"><span class="material-symbols-outlined action-icon" aria-hidden="true">undo</span> 撤銷調整</button>
                         <hr class="action-dropdown-divider" />
                         <p class="action-section-label action-section-label--danger">危險操作</p>
@@ -668,7 +657,7 @@
                     <div class="detail-panel tw:rounded-2xl">
                       <div class="dates-panel">
                         <div class="dates-panel-heading">
-                          <strong class="dates-panel-title">上課日期（{{ courseSessionSummaryText(hc) }}）</strong>
+                          <strong :id="`course-usage-session-heading-${hc.id}`" class="dates-panel-title" tabindex="-1">上課日期（{{ courseSessionSummaryText(hc) }}）</strong>
                           <button v-if="monthlySummaryState(hc)?.status === 'error'" type="button" class="small primary" @click.stop="refreshMonthlySummary(hc)">重新載入出席</button>
                         </div>
                         <div v-if="primarySessionUnits(hc).length > 0" class="dates-chip-grid">
@@ -847,7 +836,7 @@
 
     <UniversalClassScheduler
       v-if="showBackfillModal"
-      :title="schedulerMode === 'create' ? '新增排課（統一排課介面）' : '新增課程（統一排課介面）'"
+      title="新增課程"
       :submit-label="schedulerMode === 'create' ? '建立課程並寫入堂次' : '建立課程'"
       :branch-id="props.branchId"
       :branch-name="currentBranchName"
@@ -891,7 +880,7 @@
       :show-cancelled="showCancelledSessions.has(courseManagerCourse.id)"
       :show-session-notes="showSessionNotes" :session-load-failed="sessionDataLoadFailed"
       :planning-status="planningStatusVisible(courseManagerCourse) ? planningStatusFor(courseManagerCourse) : null"
-      :can-quick-add="canQuickAddSession(courseManagerCourse)" :can-close="canCloseCourse(courseManagerCourse)"
+      :can-quick-add="canQuickAddSession(courseManagerCourse)"
       :is-session-mode="isSessionMode(courseManagerCourse)" :is-monthly-mode="isMonthlyMode(courseManagerCourse)"
       :is-manual-occurrence="isManualOccurrenceCourse(courseManagerCourse)"
       :purchase-label="purchaseActionLabel(courseManagerCourse)"
@@ -1007,12 +996,6 @@
               :slot-conflicts="editSaveError?.conflicts || []"
               @open-billing="openEditabilityAction('void_payment')"
             />
-          </div>
-          <div
-            v-if="editForm.payment_type === 'session' && editingCourseFromLaravel"
-            class="quick-add-session-link tw:mt-3 tw:text-right"
-          >
-            <Button type="button" variant="ghost" :class="control.row" @click="openQuickAddSessionFromEditModal">＋ 補課 / 補登（總堂數不變）</Button>
           </div>
         </div>
         <div :class="sheetDialog.footer">
@@ -1374,7 +1357,6 @@
       @start-reschedule="startSessionReschedule"
       @do-reschedule="doSessionReschedule"
       @fetch-makeup="fetchMakeupSlotsForEdit"
-      @add-session="addSessionFromModal"
       @start-substitute="startSubstitute"
       @do-substitute="doSubstitute"
       @open-substitute-v2="openSubstituteV2FromEdit"
@@ -1431,6 +1413,7 @@
       @changed="reloadCoursesQuietly"
     />
 
+    <WaiveCourseDialog :course="waiveTarget" @close="waiveTarget = null" @waived="onCourseWaived" />
     <RestoreCancelledSessionDialog :unit="restoreCancelledUnit" @close="restoreCancelledUnit = null" @restored="onCancelledRestored" />
 
     <Dialog :open="!!pauseConfirmTarget" @update:open="(v) => { if (!v && !pauseConfirmSubmitting) pauseConfirmTarget = null; }">
@@ -1477,7 +1460,7 @@
             {{ confirmDeleteTarget.subject_name || confirmDeleteTarget.subject }}<template v-if="confirmDeleteTarget.student_name"> — {{ confirmDeleteTarget.student_name }}</template>
           </p>
           <p v-if="deleteCourseError" class="tw:m-0 tw:text-tpl-body tw:text-pretty" role="alert" data-testid="delete-course-refusal">{{ deleteCourseError.message }}</p>
-          <p v-if="deleteCourseError?.code === 'course_has_history'" class="tw:m-0 tw:text-tpl-body tw:text-tpl-secondary">結束課程會取消未來排課，已上課與收款紀錄仍保留；尚未收款的費用不會自動免除。還有沒收的錢，課程會留在「帳務中心」，狀態是「未繳」；確定不收，在那一列的「•••」選「改成不收」。</p>
+          <p v-if="deleteCourseError?.code === 'course_has_history'" class="tw:m-0 tw:text-tpl-body tw:text-tpl-secondary">結束課程會取消未來排課，已上課與收款紀錄仍保留；沒收的錢不會自動免除。</p>
           <p v-else class="tw:m-0 tw:text-tpl-body tw:font-semibold tw:text-[var(--ds-danger-text)]">刪除後無法復原，所有堂次紀錄將一併移除，未繳帳單會一併作廢。</p>
         </template>
         <DialogFooter>
@@ -1576,6 +1559,7 @@ import { lessonPickerKey, useCourseRowActions } from '../composables/course-mana
 import ActionMenu from '../components/ActionMenu.vue';
 import { courseLessonCountLabel } from '../lib/courseLessonCountLabel.js';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
+import SharedPoolRebalanceButton from '../components/course-management/SharedPoolRebalanceButton.vue';
 import RestoreCancelledSessionDialog from '../components/course-management/RestoreCancelledSessionDialog.vue';
 import { isVisibleCancelledSession } from '../lib/sessionOccurrenceFilter.js';
 import { askConfirm } from '../composables/useConfirmDialog';
@@ -1621,6 +1605,7 @@ import QuickAddSessionModal from '../components/course-management/QuickAddSessio
 import ManualSessionModal from '../components/course-management/ManualSessionModal.vue';
 import CourseSessionCalendar from '../components/course-management/CourseSessionCalendar.vue';
 import CourseManager from '../components/course-management/CourseManager.vue';
+import CourseUsageReviewNotice from '../components/course-management/CourseUsageReviewNotice.vue';
 import {
   isCourseSessionCalendarEnabled,
   resolveCourseSessionCreateWriter,
@@ -1635,6 +1620,7 @@ import SessionEditModal from '../components/course-management/SessionEditModal.v
 import SubstituteTeacherPickerModal from '../components/substitute/SubstituteTeacherPickerModal.vue';
 import PaymentSlipModal from '../components/PaymentSlipModal.vue';
 import AccountingLedgerModal from '../components/AccountingLedgerModal.vue';
+import WaiveCourseDialog from '../components/tuition/WaiveCourseDialog.vue';
 import ToastWithUndo from '../components/substitute/ToastWithUndo.vue';
 import {
   buildStudentsCommercialNav,
@@ -2345,7 +2331,7 @@ async function onEnrollmentConflictDecision(decision) {
         ? '已建立下一期續報'
         : '已建立獨立課程';
     alert(`${label}（${created} 堂）`);
-    // in-app #382: a forced manual course also starts with no lesson — open 新增下一堂 for it.
+    // in-app #382: a forced manual course also starts with no lesson — open 排課 for it.
     if (payload.scheduling_policy === 'manual_occurrence' && result?.student_class_id) {
       pendingManualSessionId.value = Number(result.student_class_id);
       convertTrialStudentId.value = result.student_id ?? payload.student_id ?? null;
@@ -2381,7 +2367,7 @@ function interceptGoToPurchaseCM(conflict) {
 
 async function handleUniversalBackfillSuccess(result) {
   showBackfillModal.value = false;
-  // in-app #382: a manual course starts with no lesson — open 新增下一堂 for it right away.
+  // in-app #382: a manual course starts with no lesson — open 排課 for it right away.
   if (result?.scheduling_policy === 'manual_occurrence' && result.student_class_id) {
     pendingManualSessionId.value = Number(result.student_class_id);
     convertTrialStudentId.value = result.student_id ?? null;
@@ -2982,7 +2968,7 @@ function courseManagerOverviewNeeds(c) {
   }
   const makeups = pendingMakeupsByCourse.value?.[c.id] ?? [];
   if (makeups.length) needs.push({ id: 'makeup', title: `${makeups.length} 堂待補課`, action: 'quick-add', actionLabel: '安排補課' });
-  if (c.usage_balance_status === 'review_required') needs.push({ id: 'ledger', title: '堂數待對帳', action: 'ledger', actionLabel: '查看對帳明細' });
+  if (c.usage_balance_status === 'review_required') needs.push({ id: 'usage-review', title: '堂數待對帳', action: 'review-usage-sessions', actionLabel: '查看上課紀錄' });
   return needs;
 }
 async function openCourseManager(c, tab = 'overview', options = {}) {
@@ -3005,6 +2991,17 @@ async function openCourseManager(c, tab = 'overview', options = {}) {
     editCourse(c, { ...options, openModal: false });
   }
 }
+
+async function openUsageReviewSessions(course) {
+  if (courseManagerEnabled && !isCourseManagementHistory(course)) {
+    await openCourseManager(course, 'sessions');
+    return;
+  }
+  if (!expandedDates.value.has(course.id)) toggleDatesAndMakeups(course);
+  await nextTick();
+  document.getElementById(`course-usage-session-heading-${course.id}`)?.focus();
+}
+
 function closeCourseManager() {
   courseManagerOpen.value = false;
   editScheduleOnly.value = false;
@@ -3117,6 +3114,11 @@ function onCourseManagerAction({ name, payload } = {}) {
     'retry-sessions': () => retryLoadCourseSessions(c),
     'cancel-makeup': () => { if (payload) cancelMakeupSchedule(payload, c); },
     invoice: () => openTuitionLedger(c), tuition: () => openTuitionLedger(c), ledger: () => openLedgerForCourse(c),
+    'review-usage-sessions': async () => {
+      await onCourseManagerTab('sessions');
+      await nextTick();
+      if (courseManagerTab.value === 'sessions') document.getElementById('cm-tab-sessions')?.focus();
+    },
     purchase: () => openCommercialPurchaseEntry(c), 'contract-adjust': () => openContractAdjustmentModal(c),
     'package-preview': () => openPackageConversionPreview(c), 'payment-slip': () => openPaymentSlip(c),
     duplicate: () => duplicateCourseForTeacher(c),
@@ -3687,21 +3689,6 @@ async function runQuickAddCheck(courseIdOverride) {
       if (quickAddCheckController === controller) quickAddCheckController = null;
     }
   }, 300);
-}
-
-/** 編輯課程彈窗內開啟補課/補登（與列表補課同一支 API） */
-function openQuickAddSessionFromEditModal() {
-  const id = editingId.value;
-  if (!id || !editingCourseFromLaravel.value) return;
-  const row = courses.value.find((x) => String(x.id) === String(id));
-  const form = editForm.value;
-  openQuickAddSessionModal({
-    id,
-    student_name: row?.student_name || '—',
-    subject: form.subject || row?.subject || 'Math',
-    start_time: form.start_time || row?.start_time || '16:00',
-    duration_hours: form.duration_hours ?? row?.duration_hours ?? 2,
-  });
 }
 
 async function submitQuickAddSession() {
@@ -4859,6 +4846,16 @@ const onCancelledRestored = async () => {
   await reloadCoursesQuietly();
 };
 const reloadCoursesQuietly = () => { quietRefreshNext = true; return loadCourses(pagination.value.page); };
+// in-app #610: an ended contract that still owes can be waived right here (same dialog and request as 帳務中心).
+// Package members are waived as a whole in 帳務中心; the server still decides (WaiveGate) and its refusal shows in the dialog.
+const waiveTarget = ref(null);
+const canWaiveClosed = (c) => isDirectorRole(props.userRole) && closedPaymentState(c) === 'pending' && !isPackageMember(c);
+const openWaive = (c, group) => { waiveTarget.value = { id: c.id, student_name: c.student_name || group?.student_name || '', subject: getSubjectLabel(c.subject) }; };
+function onCourseWaived() {
+  waiveTarget.value = null;
+  toastRef.value?.show?.({ title: `已改成「${WAIVED_LABEL}」`, variant: 'success' });
+  reloadCoursesQuietly();
+}
 const loadCourses = async (page = 1) => {
   const requestId = ++courseLoadRequestId;
   closedCourseNotice.value = null;
@@ -5082,7 +5079,7 @@ const {
   SESSION_STATUS_TRANSITIONS, SESSION_STATUS_LABELS,
   sessionStatusLabel, canTransitionTo, applySecondaryStatus,
   openSessionEdit, openSessionEditFromAction, closeSessionEdit,
-  addSessionFromModal, doStatusChange,
+  doStatusChange,
   startRetroLeave, doRetroLeave,
   startSessionReschedule, fetchMakeupSlotsForEdit, doSessionReschedule,
   startSubstitute, doSubstitute,
@@ -6115,7 +6112,7 @@ watch(coursesLoading, (loading) => {
     openManualSessionModal(course);
     return;
   }
-  alert('找不到這門課，請清除篩選後在課程卡按「新增下一堂」。');
+  alert('找不到這門課，請清除篩選後在課程卡按「排課」。');
   loadCourses(1);
 });
 watch(coursesLoading, (loading) => {

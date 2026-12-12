@@ -14,11 +14,8 @@ describe('tuition 確認不收 (waive) action', () => {
     expect(source).toContain('return isDirectorRole(role);'); // canVoid: the one director check
   });
 
-  it('requires a reason and posts it to the waive endpoint, then refreshes', () => {
-    expect(source).toContain(':disabled="waiveReason.trim().length < 2 || waiveLoading || waivableAmount === null"');
-    expect(source).toContain('/api/v1/accounting/courses/${waiveTarget.value.id}/waive');
-    expect(source).toContain('JSON.stringify({ reason, expected_amount: waivableAmount.value })');
-    expect(source).toContain('waivable_amount');
+  it('opens the shared dialog and refreshes after a waive (the dialog itself: WaiveCourseDialog.test.js)', () => {
+    expect(source).toContain('<WaiveCourseDialog :course="waiveTarget" @close="waiveTarget = null" @waived="onWaived" />');
     expect(source).not.toContain('waiveTarget.payable_outstanding');
     expect(source).toMatch(/已改成「\$\{WAIVED_LABEL\}」[\s\S]{0,120}loadAlerts\(\), loadSettledCourses\(\)/);
   });
@@ -31,7 +28,8 @@ describe('tuition 確認不收 (waive) action', () => {
     expect(source).toContain(`<StatusBadge v-if="row.pending_reconciliation" tone="warning">{{ row.closed_reason ? ENDED_PENDING_LABEL : PAUSED_PENDING_LABEL }}</StatusBadge>`);
     expect(source).toContain(`<StatusBadge v-if="row.payment_review_required" tone="warning" :title="REVIEW_REQUIRED_LABEL">{{ REVIEW_REQUIRED_SHORT_LABEL }}</StatusBadge>`);
     expect(source).toContain(`!row.pending_reconciliation && !row.payment_review_required" class="tw:text-tpl-caption tw:text-tpl-secondary">正常`);
-    expect(source).toContain('需核對：{{ r.label }}。怎麼處理：{{ r.text }}'); // #4797, in-app #469
+    expect(source).toContain('{{ reviewReasonsText(row.review_reasons) }}'); // #4797; #6124 item 5: reasons in one line, the how-to stays on the course's review notice
+    expect(source).not.toContain('怎麼處理');
   });
 
   it('hides 確認不收 on paused rows (no closed_reason) because the waive endpoint rejects them', () => {
@@ -39,8 +37,9 @@ describe('tuition 確認不收 (waive) action', () => {
   });
 
   it('refuses to batch-select or submit rows whose payable is null or 0', () => {
-    expect(source).toContain("const hasBatchAmount = (r) => Number(r?.payable_outstanding ?? r?.payable_amount ?? 0) > 0;");
-    expect(source).toContain("r.payable_status === 'invoiced' && hasBatchAmount(r)"); // what the student list may pick
+    expect(source).toContain("const batchAmount = (r) => Number(r?.payable_outstanding ?? r?.payable_amount ?? (r?.can_record_unbilled_count ? r?.charge : 0) ?? 0);");
+    expect(source).toContain("const hasBatchAmount = (r) => batchAmount(r) > 0;");
+    expect(source).toContain("(r.payable_status === 'invoiced' || r.can_record_unbilled_count === true) && hasBatchAmount(r)"); // what the student list may pick
     expect(source.match(/&& hasBatchAmount\(r\)\)/g)).toHaveLength(3); // preview rows, submit rows, open-preview rows
   });
 });

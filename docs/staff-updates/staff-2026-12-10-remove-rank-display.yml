@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-10-remove-rank-display
+    published_at: "2026-12-10"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 移除軍階與經驗值顯示
+    summary: 軍階與經驗值的顯示已移除，因為對使用沒有幫助。其他功能不變，點名與評量照常使用。
+    items:
+      - category: improved
+        text: 教學工作台、主任總覽、老師列表和設定頁不再顯示軍階與經驗值。
+    source_refs:
+      - "changelog:2026-12-10:remove-rank-display"

@@ -32,6 +32,7 @@ use App\Services\BillingPayableResolver;
 use App\Services\ExceptionWorkflowService;
 use App\Services\SessionDeductionService;
 use App\Services\StudentIdentityService;
+use App\Support\DeadlockRetry;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -649,7 +650,7 @@ class ParentPortalController extends Controller
 
             $attendedThisMonth = ClassSession::whereIn('StudentClassID', $monthlyClassIds)
                 ->whereBetween('SessionDate', [$queryStart, $queryEnd])
-                ->whereIn('Status', ['completed', 'attended', 'late'])
+                ->whereIn('Status', ClassSession::HELD_STATUSES)
                 ->get(['StudentClassID', 'SessionDate'])
                 ->filter(function ($session) use ($monthlyBillingPeriods) {
                     $classId = (int) $session->StudentClassID;
@@ -1258,7 +1259,7 @@ class ParentPortalController extends Controller
         $weeklyAttended = ClassSession::query()
             ->whereIn('StudentClassID', $weekClassIds)
             ->whereBetween('SessionDate', [$weekStart->toDateString(), $weekEnd->toDateString()])
-            ->whereIn('Status', ['attended', 'completed', 'late'])
+            ->whereIn('Status', ClassSession::HELD_STATUSES)
             ->count();
 
         $weeklyScheduled = ClassSession::query()
@@ -1780,7 +1781,7 @@ class ParentPortalController extends Controller
 
         if ($now->greaterThanOrEqualTo($sessionStart)) {
             return response()->json([
-                'message' => '已達或超過開課時間，無法於家長端線上請假，請直接聯絡分校處理。',
+                'message' => '這堂課已經開始了，請直接和分校聯絡，由分校幫您處理。',
                 'error_code' => 'SESSION_ALREADY_STARTED',
             ], 422);
         }
@@ -1810,7 +1811,7 @@ class ParentPortalController extends Controller
                 $lockedStart = Carbon::parse("{$lockedDateStr} {$lockedTimeStr}", $tz);
                 $lockedNow = Carbon::now($tz);
                 if ($lockedNow->greaterThanOrEqualTo($lockedStart)) {
-                    throw new SessionAlreadyStartedException('已達或超過開課時間，無法於家長端線上請假，請直接聯絡分校處理。');
+                    throw new SessionAlreadyStartedException('這堂課已經開始了，請直接和分校聯絡，由分校幫您處理。');
                 }
 
                 $lockedCutoff = $lockedStart->copy()->subHours(24);
@@ -1818,9 +1819,11 @@ class ParentPortalController extends Controller
                 $lockedLeaveType = $lockedIsLate ? 'late' : 'standard';
                 $lockedNotice = $lockedIsLate ? '已超過一般請假期限（開課前 24 小時），補課／扣堂處理需由分校主任確認。' : null;
 
-                $workflow = app(ExceptionWorkflowService::class)->createOrGet([
+                $leaveCampusId = (int) ($studentClass->student->CampusID ?? $this->studentCampusId($session->StudentID));
+                $teacherStage = app(\App\Services\LeaveTeacherStageService::class);
+                $workflow = app(ExceptionWorkflowService::class)->createOrGet(array_merge([
                     'source_key' => "parent_leave:class_session:{$classSession->id}",
-                    'campus_id' => (int) ($studentClass->student->CampusID ?? $this->studentCampusId($session->StudentID)),
+                    'campus_id' => $leaveCampusId,
                     'student_id' => (int) $studentClass->StudentID,
                     'student_class_id' => (int) $studentClass->ID,
                     'class_session_id' => (int) $classSession->id,
@@ -1844,7 +1847,10 @@ class ParentPortalController extends Controller
                         'start_time' => $this->trimToHM((string) $classSession->getAttribute('StartTime')),
                         'end_time' => $this->trimToHM((string) $classSession->getAttribute('EndTime')),
                     ],
-                ]);
+                ], $teacherStage->initialAttributes($leaveCampusId, $studentClass, $classSession, $lockedIsLate)));
+                if ($workflow->wasRecentlyCreated || $workflow->wasChanged('closed_at')) { // new, or a closed case asked again
+                    $teacherStage->onCreated($workflow);
+                }
 
                 if ($classSession->getAttribute('Status') !== 'leave_requested') {
                     $classSession->setAttribute('Status', 'leave_requested');
@@ -1852,7 +1858,7 @@ class ParentPortalController extends Controller
                 }
 
                 return [$workflow, $classSession];
-            });
+            }, DeadlockRetry::ATTEMPTS);
         } catch (\Throwable $e) {
             if ($e instanceof SessionAlreadyStartedException) {
                 return response()->json([

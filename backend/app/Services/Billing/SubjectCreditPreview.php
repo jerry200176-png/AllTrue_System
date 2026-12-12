@@ -85,7 +85,9 @@ final class SubjectCreditPreview
         if ((int) $student->enable !== 1) {
             $this->refuse('subject_credit_student_inactive', '請先確認學生仍為在籍狀態。');
         }
-        $this->assertUnits($source, $target);
+        // #6188: the direct transfer may cross prices and lesson lengths (whole lessons on both sides only);
+        // the existing-course allocation path keeps the same-unit rule.
+        $this->assertUnits($source, $target, !$sourceEvidenceOnly);
         if ((int) $source->Stop !== 0 || (string) ($source->closed_reason ?? '') !== '') {
             $this->refuse('subject_credit_source_closed', '來源合約已停課或結案，請先核對原合約。');
         }
@@ -148,7 +150,7 @@ final class SubjectCreditPreview
         }
         $rate = BigRational::of((string) $source->Rate);
         if (!$rate->multipliedBy((int) $source->SessionCount)->isEqualTo($paid)
-            || !$rate->multipliedBy((int) $target->SessionCount)->isEqualTo((int) $target->Charge)) {
+            || !BigRational::of((string) $target->Rate)->multipliedBy((int) $target->SessionCount)->isEqualTo((int) $target->Charge)) {
             $this->refuse('subject_credit_price_unproven', '合約單價、堂數與學費未能完全對上，請先核對原約定價格。');
         }
 
@@ -163,7 +165,7 @@ final class SubjectCreditPreview
         $reserved = 0;
         foreach ($sessions as $session) {
             $status = strtolower((string) $session->Status);
-            if (in_array($status, ['completed', 'attended', 'late'], true)) {
+            if (in_array($status, ClassSession::HELD_STATUSES, true)) {
                 // Canonical usage excludes future-linked evidence. It must not disappear from both
                 // usage and reservations when an early status update marked the future lesson taught.
                 if (!$session->SessionDate || Carbon::parse($session->SessionDate)->toDateString() > Carbon::today()->toDateString()) {
@@ -195,6 +197,19 @@ final class SubjectCreditPreview
         } catch (MathException) {
             $this->refuse('subject_credit_fractional_amount', '這個堂數換算會產生零碎金額，請調整堂數或先核對帳務。');
         }
+        // #6188 (Founder 2026-12-11): money moves only as whole lessons on both sides. No remainder is created, so
+        // nothing becomes stored value; what does not fit stays in the source contract as its own whole lessons.
+        $perTarget = BigRational::of((string) $target->Rate);
+        $destinationSessions = $moving;
+        if (!$sourceEvidenceOnly && !$perTarget->isEqualTo($rate)) {
+            $converted = BigRational::of($amount)->dividedBy($perTarget)->simplified();
+            if (!$converted->getDenominator()->isEqualTo(1)) {
+                $step = $rate->dividedBy($perTarget)->simplified();
+                $this->refuse('subject_credit_uneven', '兩科單價不同：來源每 ' . $step->getDenominator() . ' 堂剛好換目的科 '
+                    . $step->getNumerator() . ' 堂。請把轉出堂數改成 ' . $step->getDenominator() . ' 的倍數；換不完的堂數留在來源科。');
+            }
+            $destinationSessions = $converted->toInt();
+        }
         $destinationMoney = $this->verdict->forCourse($target);
         $state = [
             'source' => $source->getAttributes(), 'target' => $target->getAttributes(),
@@ -212,6 +227,8 @@ final class SubjectCreditPreview
                 'purchased_sessions' => $purchased, 'used_sessions' => $used, 'remaining_sessions' => $remaining,
                 'reserved_sessions' => $reserved, 'available_sessions' => $available, 'moved_sessions' => $moving,
                 'unit_price' => (string) $rate->simplified(), 'lesson_minutes' => (int) $source->SessionDuration,
+                'destination_sessions' => $destinationSessions, 'destination_unit_price' => (string) $perTarget->simplified(),
+                'destination_lesson_minutes' => (int) $target->SessionDuration,
                 'amount' => $amount, 'source_keeps_amount' => $paid - $amount,
                 'destination_existing_outstanding' => $destinationMoney?->outstanding,
                 'stored_remaining_sessions' => (int) $source->RemainingSessions,
@@ -221,7 +238,7 @@ final class SubjectCreditPreview
         ]];
     }
 
-    public function assertUnits(StudentClass $source, StudentClass $target): void
+    public function assertUnits(StudentClass $source, StudentClass $target, bool $allowDifferentUnits = false): void
     {
         foreach ([$source, $target] as $course) {
             if ($course->ScheduleMode !== 'count' || $course->getRawOriginal('rate_unit') !== 'session'
@@ -238,8 +255,8 @@ final class SubjectCreditPreview
                 }
             }
         }
-        if ((int) $source->SessionDuration !== (int) $target->SessionDuration
-            || !BigRational::of((string) $source->Rate)->isEqualTo((string) $target->Rate)) {
+        if (!$allowDifferentUnits && ((int) $source->SessionDuration !== (int) $target->SessionDuration
+            || !BigRational::of((string) $source->Rate)->isEqualTo((string) $target->Rate))) {
             $this->refuse('subject_credit_units_differ', '跨科轉用限相同原約定單價與堂長，不能換算不同價格或時長。');
         }
     }

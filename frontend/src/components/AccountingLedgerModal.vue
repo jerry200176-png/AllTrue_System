@@ -1461,12 +1461,15 @@ async function onEntryRecorded(result) {
   const offer = entryMode.value === 'record' && result?.status === 'pending' && reportId > 0 && canManageInvoices();
   const scope = drawerScope();
   await onPanelChanged();
-  // 儲存並看下一筆未繳: the report stays pending (D9, confirm later from the list); hand over to the next row.
+  // 儲存並看下一筆未繳: hand over to the next row.
   if (result?.save_and_next && sheetOnly.value && scope === drawerScope()) { emit('save-next'); return; }
   // The director may have stepped to another student while the ledger reloaded: offer only for a drawer that still shows this report.
   const stillHere = scope === drawerScope()
     && (payload.value?.receipts || []).some((r) => Number(r.report_id) === reportId && r.status === 'pending');
   if (offer && stillHere) justRecorded.value = { reportId, busy: false, error: '' };
+  // #6124 item 2: the director's record came back posted; show its receipt, only on the ledger that holds that report.
+  else if (!sheetOnly.value && entryMode.value === 'record' && result?.status === 'confirmed' && scope === drawerScope()
+    && (payload.value?.receipts || []).some((r) => Number(r.report_id) === reportId)) openReceipt(reportId);
   else if (sheetOnly.value && scope === drawerScope()) emit('close'); // sheet flow: no confirm offer (same conditions as the ledger prompt), nothing left to show
 }
 function dismissRecorded() {
@@ -1568,7 +1571,10 @@ async function voidInvoice(invoice, mode) {
   if (!invoice?.id || !canManageInvoices()) return;
   const isException = mode === 'exception';
   const actionLabel = isException ? '更正並作廢' : '作廢';
-  const reason = await askReason(`請輸入${actionLabel}原因（至少 2 個字，會保留稽核紀錄）`, actionLabel, 2);
+  // #6124: an old month cannot be billed again from the app, so say it where the bill is voided, not in the list's warning.
+  const month = String(invoice.billing_period || '').slice(0, 7);
+  const oldMonth = month && month < todayStr().slice(0, 7) ? '舊月份作廢後不能自己重開，金額要改請先「回報給總部」。' : '';
+  const reason = await askReason(`${oldMonth}請輸入${actionLabel}原因（至少 2 個字，會保留稽核紀錄）`, actionLabel, 2);
   if (reason == null) return; // cancelled
 
   busyInvoiceId.value = invoice.id;

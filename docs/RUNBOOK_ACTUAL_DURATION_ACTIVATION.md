@@ -40,7 +40,7 @@ last_reviewed: 2026-07-31
 | 開關 | 位置 | 意義 | 預設 |
 |---|---|---|---|
 | `PERF_ACTUAL_DURATION_DEDUCTION` | Pi `/home/admin/backend/.env` → `config/perfflags.php` | 這個環境有沒有這個功能 | **false** |
-| `PERF_ACTUAL_DURATION_CAMPUS_IDS` | `config/perfflags.php` → `actual_duration_campus_ids`（可由 `.env` 覆寫） | 哪些分校可以**新開**這個選項（試辦名單，#3834） | **`11,13`**（新莊分校、新莊中平分校）；`*`＝全部；空白＝全部不開 |
+| `PERF_ACTUAL_DURATION_CAMPUS_IDS` | `config/perfflags.php` → `actual_duration_campus_ids`（可由 `.env` 覆寫） | 哪些分校可以**新開**這個選項（#3834） | **`*`**＝全部（Founder 2026-12-10；試辦期為 `11,13`）；空白＝全部不開 |
 | `StudentClass.deduction_basis` | 每門課一列 | 這門課要不要用 | `fixed_session` |
 | `ACTUAL_DURATION_DEDUCTION_ENABLED` | `frontend/src/lib/perfFlags.js`（編譯期） | 建課表單要不要顯示這個選項 | **false** |
 

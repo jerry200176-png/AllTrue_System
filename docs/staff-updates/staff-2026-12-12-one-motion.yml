@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-12-one-motion
+    published_at: "2026-12-12"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 開場和待機畫面，一次只動一個地方
+    summary: 有同事說動畫太多、眼睛跟不上，所以只留下標誌會動。
+    items:
+      - category: improved
+        text: 登入後的歡迎畫面和待機畫面只剩標誌會動，閃光、光圈和文字不再一起動；新手任務視窗也不再閃爍。
+    source_refs:
+      - "changelog:2026-12-12:one-motion"

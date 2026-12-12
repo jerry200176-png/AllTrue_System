@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Helpers\FeatureFlag;
 use App\Models\Student;
 use App\Services\Line\LinePush;
 use App\Models\StudentLineBinding;
@@ -9,6 +10,7 @@ use App\Models\SecurityAuditEvent;
 use App\Models\SystemSetting;
 use App\Services\ParentBinding\ParentBindingObservability;
 use App\Services\ParentBinding\GuardianSyncService;
+use App\Services\ParentBinding\LinePairingService;
 use App\Support\ParentBinding\ParentBindingCodes;
 use App\Support\LineNotifySettings;
 use App\Support\StudentContactPhone;
@@ -16,6 +18,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\RateLimiter;
 
 class LineWebhookController extends Controller
 {
@@ -158,6 +161,12 @@ class LineWebhookController extends Controller
             return;
         }
 
+        // PB-05: one-time code from the staff-issued chat link. Never logged or echoed.
+        if (preg_match('/^綁定碼\s*([0-9A-Za-z]{16})$/u', $trimmed, $m)) {
+            $this->handleBindingByCode($lineUserId, $m[1], $replyToken, $campus);
+            return;
+        }
+
         // 綁定 {StudentID} {Phone}
         if (preg_match('/^綁定\s+(\d+)\s+([\d\-\+]+)$/', $trimmed, $m)) {
             $this->handleBindingById($lineUserId, (int) $m[1], $m[2], $replyToken, $campus);
@@ -167,7 +176,7 @@ class LineWebhookController extends Controller
         if (preg_match('/^綁定\s+(\d+)$/', $trimmed, $m)) {
             $this->replyMessage(
                 $replyToken,
-                '為保護學生資料，綁定時必須同時提供家長手機，例如：「綁定 1234 0912345678」。',
+                '為保護學生資料，綁定時請一起附上家長手機，例如：「綁定 1234 0912345678」。',
                 $campus
             );
             return;
@@ -181,7 +190,7 @@ class LineWebhookController extends Controller
         if (preg_match('/^綁定\s+(.+)$/u', $trimmed, $m)) {
             $this->replyMessage(
                 $replyToken,
-                '為保護學生資料，綁定時必須同時提供家長手機，例如：「綁定 王小明 0912345678」。',
+                '為保護學生資料，綁定時請一起附上家長手機，例如：「綁定 王小明 0912345678」。',
                 $campus
             );
             return;
@@ -207,7 +216,7 @@ class LineWebhookController extends Controller
             // 精確原因仍由 ParentBindingObservability 記錄給分校（綁定管理）。
             // 格式錯誤只看輸入本身（手機沒有任何數字），不看查詢結果，否則回覆差異會洩漏學生是否存在。
             $message = $normalized === ''
-                ? "綁定格式錯誤，請輸入「綁定 學生姓名 手機號碼」，例如：綁定 王小明 0912345678。"
+                ? "還差一點，請照這個格式輸入「綁定 學生姓名 手機號碼」，例如：綁定 王小明 0912345678。"
                 : $this->bindMismatchReply($campus, '綁定 王小明 0912345678');
             $this->replyMessage($replyToken, $message, $campus);
             return;
@@ -245,7 +254,7 @@ class LineWebhookController extends Controller
         if ($c['outcome'] === ParentBindingCodes::OUTCOME_FAILURE) {
             // 格式錯誤只看輸入本身（手機沒有任何數字），不看查詢結果，否則回覆差異會洩漏學生是否存在。
             $message = $normalized === ''
-                ? "綁定格式錯誤，請輸入「綁定 學生代號 手機號碼」，例如：綁定 1234 0912345678。"
+                ? "還差一點，請照這個格式輸入「綁定 學生代號 手機號碼」，例如：綁定 1234 0912345678。"
                 : $this->bindMismatchReply($campus, '綁定 1234 0912345678');
             $this->replyMessage($replyToken, $message, $campus);
             return;
@@ -267,7 +276,53 @@ class LineWebhookController extends Controller
         );
     }
 
-    private function bindStudent(Student $student, string $lineUserId): void
+    private function handleBindingByCode(string $lineUserId, string $code, ?string $replyToken, object $campus): void
+    {
+        $campusId = (int) $campus->id;
+        $fail = fn () => $this->replyMessage($replyToken, "這個綁定碼已經不能用了，請向 {$campus->name} 索取新的 QR code。", $campus);
+        if (!FeatureFlag::enabled(LinePairingService::FLAG, $campusId)) {
+            $fail();
+            return;
+        }
+        // 10 attempts / 10 min per LINE user (as Telegram), so a code cannot be guessed.
+        if (!RateLimiter::attempt('line-pair:' . $campusId . ':' . hash('sha256', $lineUserId), 10, static fn () => true, 600)) {
+            $this->replyMessage($replyToken, '嘗試次數過多，請 10 分鐘後再試。', $campus);
+            return;
+        }
+        $pairing = app(LinePairingService::class);
+        $credential = $pairing->find($code, $campusId);
+        $student = $credential ? Student::where('id', $credential->student_id)->where('enable', 1)->where('CampusID', $campusId)->first() : null;
+        if (!$credential || !$student) {
+            $fail();
+            return;
+        }
+        if ($this->isAlreadyBound((int) $student->id, $lineUserId, $campusId)) {
+            $this->replyMessage($replyToken, "「{$student->name}」已經綁定過了喔！如需綁定其他孩子，請輸入「綁定 學生姓名 家長手機」。", $campus);
+            return;
+        }
+        try {
+            // Bind and consume commit together: a lost race on the code rolls the binding back.
+            DB::transaction(function () use ($student, $lineUserId, $pairing, $credential) {
+                $binding = $this->bindStudent($student, $lineUserId, 'pairing_code');
+                if (!$pairing->consume($credential, (int) $binding->getKey())) {
+                    throw new \RuntimeException('pairing code already consumed');
+                }
+            });
+        } catch (\Throwable $e) {
+            Log::warning('line.pairing_code.bind_failed', ['campus_id' => $campusId, 'error_class' => $e::class]);
+            $fail();
+            return;
+        }
+        $this->replyFlexMessage(
+            $replyToken,
+            "✅ 綁定成功！",
+            "{$student->name} 的帳號已連結至 {$campus->name}，點選下方按鈕查看學習狀況 📚",
+            $this->getPortalUrl($campus),
+            $campus
+        );
+    }
+
+    private function bindStudent(Student $student, string $lineUserId, string $method = 'contact_phone'): StudentLineBinding
     {
         $binding = StudentLineBinding::query()->firstOrNew([
             'student_id' => $student->id,
@@ -277,7 +332,7 @@ class LineWebhookController extends Controller
             'campus_id' => $student->CampusID,
             'bound_at' => now(),
             'verified_at' => now(),
-            'verification_method' => 'contact_phone',
+            'verification_method' => $method,
         ]);
         $binding->save();
         SecurityAuditEvent::append(
@@ -289,7 +344,7 @@ class LineWebhookController extends Controller
                 'subject_id' => $student->getKey(),
                 'binding_id' => $binding->getKey(),
             ],
-            ['method' => 'line_webhook', 'verification_method' => 'contact_phone']
+            ['method' => 'line_webhook', 'verification_method' => $method]
         );
         // Canonical parent LINE identity is student_line_bindings (multi-parent).
         // Do not overwrite legacy Student.LineID — last-writer-wins misleads when
@@ -297,12 +352,19 @@ class LineWebhookController extends Controller
         try {
             app(GuardianSyncService::class)->linkFromLineBinding($student, $lineUserId, (int) $binding->getKey());
         } catch (\Throwable $e) {
+            // Inside the pairing-code transaction a deadlock has already rolled the binding back: let it out, so the
+            // code is not consumed with no binding behind it. The name+phone flow runs outside a transaction and keeps its binding.
+            if ($e instanceof \Illuminate\Database\DeadlockException && DB::transactionLevel() > 0) {
+                throw $e;
+            }
             Log::warning('guardian.dual_write.line_bind_failed', [
                 'student_id' => (int) $student->getKey(),
                 'binding_id' => (int) $binding->getKey(),
                 'error' => $e->getMessage(),
             ]);
         }
+
+        return $binding;
     }
 
     /**
@@ -388,6 +450,7 @@ class LineWebhookController extends Controller
         $update = [];
         if (array_key_exists('messaging_channel_token', $data)) {
             $update['messaging_channel_token'] = $data['messaging_channel_token'] ?? '';
+            \Illuminate\Support\Facades\Cache::forget('line_basic_id:' . $campusId); // a new channel means a new bot id for pairing links
         }
         if (array_key_exists('messaging_channel_secret', $data)) {
             $update['messaging_channel_secret'] = $data['messaging_channel_secret'] ?? '';

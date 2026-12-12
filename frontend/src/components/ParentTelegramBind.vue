@@ -17,7 +17,7 @@ async function request() {
   try {
     code.value = (await createParentTelegramBindCode(props.token)).code;
   } catch (e) {
-    error.value = e?.message || '無法取得綁定碼';
+    error.value = e?.message || '綁定碼還沒準備好，請再試一次';
   } finally {
     busy.value = false;
   }

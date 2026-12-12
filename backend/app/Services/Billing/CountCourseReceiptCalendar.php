@@ -17,7 +17,7 @@ final class CountCourseReceiptCalendar
                 if (is_array($saved)) return $saved;
             }
         }
-        $attended = ClassSession::where('StudentClassID', $course->ID)->whereIn('Status', ['attended', 'completed', 'late'])
+        $attended = ClassSession::where('StudentClassID', $course->ID)->whereIn('Status', ClassSession::HELD_STATUSES)
             ->orderBy('SessionDate')->pluck('SessionDate')->map(fn ($d) => Carbon::parse((string) $d)->format('Y/m/d'))->all();
         $dates = array_map(fn ($d) => ['date' => $d, 'expected' => false], $attended);
         $purchased = (int) $course->SessionCount;

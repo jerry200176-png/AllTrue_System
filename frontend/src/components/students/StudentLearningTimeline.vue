@@ -11,6 +11,10 @@ import { Button } from '../ui/button';
 import StudentLearningPlanGantt from './StudentLearningPlanGantt.vue';
 import StudentStudyWeek from './StudentStudyWeek.vue';
 import ScoreTrendChart from './ScoreTrendChart.vue';
+import ExamTranscript from '../exams/ExamTranscript.vue';
+import StudentDiagnosisReport from './StudentDiagnosisReport.vue';
+import { examKind } from '../../lib/examTranscript';
+import { gradedChecks, latestPerCheck } from '../../lib/diagnosisReport';
 const props = defineProps({ show: Boolean, studentId: { type: [Number, String], default: null }, studentName: { type: String, default: '' }, branchId: { type: [Number, String], default: null }, studentGrade: { type: String, default: '' }, userRole: { type: String, default: '' } });
 const emit = defineEmits(['close']);
 const items = ref([]), subject = ref(''), from = ref(''), until = ref(''), tab = ref('overview');
@@ -20,7 +24,9 @@ const subjects = computed(() => [...new Set(items.value.map(i => i.subject).filt
 const visible = computed(() => items.value.filter(i => (!subject.value || i.subject === subject.value)
   && (!from.value || i.date >= from.value) && (!until.value || i.date <= until.value)));
 const history = computed(() => visible.value.filter(i => ['evaluation', 'attendance'].includes(i.type)));
-const scores = computed(() => visible.value.filter(i => ['assessment', 'exam_score'].includes(i.type)));
+const exams = computed(() => visible.value.filter(i => i.type === 'exam_score'));
+const schoolExams = computed(() => exams.value.filter(i => examKind(i.title) === '段考')); // the trend never mixes 段考 with 模考 or 小考
+const assessments = computed(() => visible.value.filter(i => i.type === 'assessment'));
 const latest = computed(() => history.value.find(i => i.session_status !== 'cancelled' && i.has_substantive_progress === true));
 const STATUS = { approved: '已核准', pending: '待審', submitted: '已送出', reviewed: '已覆核', rejected: '已退回', changes_requested: '待修改' };
 const scoreText = i => i.is_absent ? '缺考' : i.score == null ? '未登記' : `${i.score}/${i.max_score}`;
@@ -30,23 +36,29 @@ const scoreText = i => i.is_absent ? '缺考' : i.score == null ? '未登記' : 
 // mastered vs not yet.
 const CHECK_LABEL = { independent: '獨立完成', hinted: '需要提示', not_yet: '還不會' };
 const plans = ref([]), plansState = ref('loading');
-const checks = computed(() => {
-  const out = [];
-  for (const r of items.value) {
-    if (r.type !== 'evaluation' || !CHECK_LABEL[r.check_result] || !r.check_of_record_id || r.session_status === 'cancelled') continue;
-    const text = String(r.checked_text || '').trim();
-    if (text) out.push({ id: r.id, course: r.course_id, subject: r.subject, date: r.date, start: String(r.start_time || ''), result: r.check_result, text, remedy: String(r.checked_remedy || '').trim() });
-  }
-  return out.filter(c => !subject.value || c.subject === subject.value).sort((a, b) => b.date.localeCompare(a.date) || b.start.localeCompare(a.start) || b.id - a.id); // same day: later lesson wins
-});
-const latestChecks = computed(() => {
-  const seen = new Set();
-  return checks.value.filter(c => { const k = `${c.course}|${c.text}`; if (seen.has(k)) return false; seen.add(k); return true; });
-});
+const checks = computed(() => gradedChecks(items.value).filter(c => !subject.value || c.subject === subject.value));
+const latestChecks = computed(() => latestPerCheck(checks.value));
 const mastered = computed(() => latestChecks.value.filter(c => c.result === 'independent'));
 const notYet = computed(() => latestChecks.value.filter(c => c.result !== 'independent'));
 const remedies = computed(() => checks.value.filter(c => c.result === 'independent' && c.remedy));
 const taughtUnits = computed(() => plans.value.map(p => ({ id: p.id, title: p.title, units: (p.units || []).filter(u => u.completed_at).map(u => u.title) })).filter(p => p.units.length));
+// #6165 段考倒數: units of the student's current plans that belong to the next school exam and are not ticked yet.
+// A unit with no exam of its own belongs to the one before it, the same rule LearningPlanScheduler dates them by;
+// units ahead of the plan's first exam number come before any exam, so they always count. A plan that does not cover
+// the exam's date (last term's, left active) is not about this exam.
+const beforeExam = computed(() => {
+  const { seq, start_date: day } = nextExam.value || {};
+  if (!seq) return [];
+  return plans.value.filter(p => p.status !== 'archived' && p.plan_start <= day && day <= p.plan_end).map(p => {
+    let cur = null;
+    const units = [...(p.units || [])].sort((x, y) => x.sort_order - y.sort_order)
+      .filter(u => { cur = u.exam_sequence ?? cur; return (cur ?? seq) === seq && !u.completed_at; }).map(u => u.title);
+    return { id: p.id, title: p.title, units };
+  }).filter(p => p.units.length);
+});
+const daysToExam = computed(() => (nextExam.value ? Math.round((Date.parse(nextExam.value.start_date) - Date.parse(ymdInTaipei(new Date()))) / 86400000) : null));
+const reportDrafts = ref({}); // #6225 v3: one text per subject, gone when another student is opened
+const reportSource = computed(() => ({ studentName: props.studentName, subject: subject.value, today: ymdInTaipei(new Date()), items: items.value, plans: plans.value, nextExam: nextExam.value }));
 const md = ymd => String(ymd || '').slice(5, 10).replace('-', '/');
 let seq = 0;
 let opener;
@@ -68,7 +80,7 @@ function restoreFocus(event) { event.preventDefault(); if (opener?.isConnected) 
 async function load() {
   const mine = ++seq, id = props.studentId;
   loading.value = true; error.value = ''; schoolError.value = false; schoolLoading.value = false;
-  items.value = []; plans.value = []; plansState.value = 'loading'; plansSeq += 1; nextExam.value = null; subject.value = ''; from.value = ''; until.value = ''; tab.value = 'overview';
+  items.value = []; plans.value = []; plansState.value = 'loading'; plansSeq += 1; nextExam.value = null; subject.value = ''; reportDrafts.value = {}; from.value = ''; until.value = ''; tab.value = 'overview';
   try {
     const res = await authedFetch(`/api/v1/students/${id}/learning-timeline`, { headers: { Accept: 'application/json' } });
     if (!res.ok) throw new Error('refused');
@@ -109,12 +121,12 @@ watch(() => [props.show, props.studentId], () => { if (props.show && props.stude
           <label class="tw:grid tw:gap-1">科目
             <select v-model="subject" aria-label="科目" data-testid="timeline-subject" class="profile-filter"><option value="">全部</option><option v-for="s in subjects" :key="s" :value="s">{{ s }}</option></select>
           </label>
-          <label class="tw:grid tw:gap-1">起始日期<input v-model="from" aria-label="起始日期" type="date" class="profile-filter" /></label>
-          <label class="tw:grid tw:gap-1">結束日期<input v-model="until" aria-label="結束日期" type="date" class="profile-filter" /></label>
+          <label v-if="tab !== 'report'" class="tw:grid tw:gap-1">起始日期<input v-model="from" aria-label="起始日期" type="date" class="profile-filter" /></label>
+          <label v-if="tab !== 'report'" class="tw:grid tw:gap-1">結束日期<input v-model="until" aria-label="結束日期" type="date" class="profile-filter" /></label>
         </div>
         <p v-if="coverage.capped_sources?.length" role="status" class="tw:text-muted-foreground">各來源最多顯示最近 {{ coverage.limit_per_source }} 筆，較早紀錄未包含在本頁。</p>
         <Tabs v-model="tab" activation-mode="manual" class="tw:min-w-0">
-          <TabsList class="tw:h-auto tw:min-h-12 tw:w-full tw:min-w-0 tw:max-w-full tw:justify-start tw:overflow-x-auto" data-testid="profile-tabs"><TabsTrigger value="overview" class="tw:text-tpl-body tw:min-h-11">總覽</TabsTrigger><TabsTrigger value="plan" class="tw:text-tpl-body tw:min-h-11">學習計畫</TabsTrigger><TabsTrigger value="study" class="tw:text-tpl-body tw:min-h-11">讀書計畫</TabsTrigger><TabsTrigger value="history" class="tw:text-tpl-body tw:min-h-11">上課紀錄</TabsTrigger><TabsTrigger value="scores" class="tw:text-tpl-body tw:min-h-11">成績</TabsTrigger></TabsList>
+          <TabsList class="tw:h-auto tw:min-h-12 tw:w-full tw:min-w-0 tw:max-w-full tw:justify-start tw:overflow-x-auto" data-testid="profile-tabs"><TabsTrigger value="overview" class="tw:text-tpl-body tw:min-h-11">總覽</TabsTrigger><TabsTrigger value="plan" class="tw:text-tpl-body tw:min-h-11">學習計畫</TabsTrigger><TabsTrigger value="study" class="tw:text-tpl-body tw:min-h-11">讀書計畫</TabsTrigger><TabsTrigger value="history" class="tw:text-tpl-body tw:min-h-11">上課紀錄</TabsTrigger><TabsTrigger value="scores" class="tw:text-tpl-body tw:min-h-11">成績</TabsTrigger><TabsTrigger value="report" class="tw:text-tpl-body tw:min-h-11">報告</TabsTrigger></TabsList>
           <TabsContent value="overview" class="tw:space-y-3">
             <Card><CardHeader><CardTitle class="tw:text-tpl-list">最近上課進度</CardTitle></CardHeader><CardContent class="tw:space-y-2 tw:break-words">
               <template v-if="latest"><p>{{ latest.date }} · {{ latest.subject }}</p><p v-if="latest.progress" class="tw:whitespace-pre-wrap">{{ latest.progress }}</p><p v-if="latest.content" class="tw:whitespace-pre-wrap">{{ latest.content }}</p></template>
@@ -137,7 +149,9 @@ watch(() => [props.show, props.studentId], () => { if (props.show && props.stude
             <Card><CardHeader><CardTitle class="tw:text-tpl-list">下一次校考</CardTitle></CardHeader><CardContent>
               <p v-if="schoolLoading" role="status">校考日期載入中…</p>
               <p v-else-if="schoolError" role="status">校考日期暫時無法載入；上課與成績紀錄仍可查閱。</p>
-              <template v-else-if="nextExam"><p>{{ nextExam.label }}</p><p>{{ nextExam.start_date }} 至 {{ nextExam.end_date }}</p></template>
+              <template v-else-if="nextExam"><p>{{ nextExam.label }}<template v-if="daysToExam > 0">・還有 {{ daysToExam }} 天</template></p><p>{{ nextExam.start_date }} 至 {{ nextExam.end_date }}</p>
+                <section v-if="beforeExam.length" data-testid="before-exam"><h3 class="tw:font-semibold">考前還沒教完</h3>
+                  <p v-for="p in beforeExam" :key="p.id">{{ p.title }}：{{ p.units.join('、') }}</p></section></template>
               <p v-else>目前沒有符合學校、年級與本學期的後續校考日期。</p>
             </CardContent></Card>
           </TabsContent>
@@ -154,12 +168,14 @@ watch(() => [props.show, props.studentId], () => { if (props.show && props.stude
               </li>
             </ul>
           </TabsContent>
+          <TabsContent value="report"><StudentDiagnosisReport v-model:drafts="reportDrafts" :subject="subject" :subjects="subjects" :source="reportSource" :ready="plansState !== 'loading' && !schoolLoading" :partial="plansState === 'error' || schoolError" @pick="s => { subject = s; }" /></TabsContent>
           <TabsContent value="scores">
-            <p v-if="!scores.length">尚無符合篩選的可見成績。</p>
-            <ScoreTrendChart v-if="scores.length" :items="scores" class="tw:mb-3" />
-            <ul v-if="scores.length" class="tw:space-y-3 tw:list-none tw:p-0">
-              <li v-for="i in scores" :key="`${i.type}-${i.id}`" data-testid="timeline-row" class="tw:rounded-lg tw:border tw:p-3 tw:space-y-2 tw:break-words">
-                <strong>{{ i.date }}</strong><div class="tw:flex tw:flex-wrap tw:gap-2"><Badge class="tw:text-tpl-caption" variant="secondary">{{ i.type === 'exam_score' ? '段考' : '單元測驗' }}</Badge><Badge class="tw:text-tpl-caption" v-if="i.subject" variant="outline">{{ i.subject }}</Badge><Badge class="tw:text-tpl-caption" v-if="i.type === 'assessment' && i.approval_status" variant="outline">{{ STATUS[i.approval_status] || i.approval_status }}</Badge></div>
+            <p v-if="!exams.length && !assessments.length">尚無符合篩選的可見成績。</p>
+            <ExamTranscript :items="exams" class="tw:mb-3" />
+            <ScoreTrendChart v-if="schoolExams.length" :items="schoolExams" class="tw:mb-3" />
+            <ul v-if="assessments.length" class="tw:space-y-3 tw:list-none tw:p-0">
+              <li v-for="i in assessments" :key="`${i.type}-${i.id}`" data-testid="timeline-row" class="tw:rounded-lg tw:border tw:p-3 tw:space-y-2 tw:break-words">
+                <strong>{{ i.date }}</strong><div class="tw:flex tw:flex-wrap tw:gap-2"><Badge class="tw:text-tpl-caption" variant="secondary">單元測驗</Badge><Badge class="tw:text-tpl-caption" v-if="i.subject" variant="outline">{{ i.subject }}</Badge><Badge class="tw:text-tpl-caption" v-if="i.approval_status" variant="outline">{{ STATUS[i.approval_status] || i.approval_status }}</Badge></div>
                 <p>{{ i.title }}</p><p class="tw:text-lg tw:font-semibold">{{ scoreText(i) }}</p>
               </li>
             </ul>

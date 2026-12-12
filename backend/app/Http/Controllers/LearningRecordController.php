@@ -21,7 +21,6 @@ use App\Services\ClassSessionMaterializationService;
 use App\Services\LearningRecordBackfillService;
 use App\Services\LearningRecordResurrectionPolicy;
 use App\Services\NotificationSyncService;
-use App\Services\UserEngagementXpAwardService;
 use App\Services\SessionDeductionService;
 use App\Services\RescheduleSessionService;
 use App\Services\SubstituteScheduleService;
@@ -1695,7 +1694,6 @@ class LearningRecordController extends Controller
         DB::transaction(function () use ($learningRecord, $reviewerId) {
             // Same rollback as rollbackApproval(), for any approved record (blank body + director comment included).
             if (strtolower(trim((string) $learningRecord->Status)) === 'approved') {
-                app(UserEngagementXpAwardService::class)->revokeLearningRecordApproved((int) $learningRecord->id);
                 // System-created approved rows (auto-approval / back-fill) never added to the count.
                 if (!LearningRecordMutableOwnership::isSystemFillContent((string) $learningRecord->Content)) {
                     User::where('id', $learningRecord->TeacherID)->where('TeachingSessionCount', '>', 0)->decrement('TeachingSessionCount');
@@ -1750,8 +1748,6 @@ class LearningRecordController extends Controller
                 ApprovalSessionSyncService::syncOnApprove($learningRecord, $sc, (int) ($reviewerId ?? 0));
             }
 
-            app(UserEngagementXpAwardService::class)->awardOnLearningRecordApprovedIfEligible($learningRecord->fresh());
-
             return response()->json($learningRecord->fresh());
         }, DeadlockRetry::ATTEMPTS); // #4939: a deadlocked approval re-runs (the closure re-reads the row under lock)
 
@@ -1792,8 +1788,6 @@ class LearningRecordController extends Controller
             if ($refusal = ContractMoneyState::waivedRefusal($sc, '此合約已確認不收，不能退回核准', 'course_waived')) {
                 return $refusal;
             }
-
-            app(UserEngagementXpAwardService::class)->revokeLearningRecordApproved((int) $learningRecord->id);
 
             $learningRecord->Status = 'pending';
             $learningRecord->ReviewNote = $data['ReviewNote'] ?? null;
@@ -1924,8 +1918,6 @@ class LearningRecordController extends Controller
                 if ($sc) {
                     ApprovalSessionSyncService::syncOnApprove($learningRecord, $sc, (int) ($reviewerId ?? 0));
                 }
-
-                app(UserEngagementXpAwardService::class)->awardOnLearningRecordApprovedIfEligible($learningRecord->fresh());
 
                 $approved++;
             }
@@ -2074,7 +2066,6 @@ class LearningRecordController extends Controller
                     $existing->TeacherID = (int) ($data['TeacherID'] ?? $existing->TeacherID);
                     $this->syncRecordWithClassSession($existing, $classSession, (int) ($data['TeacherID'] ?? 0));
                     $existing->save();
-                    app(UserEngagementXpAwardService::class)->awardOnLearningRecordApprovedIfEligible($existing->fresh());
                 } elseif (!LearningRecordMutableOwnership::isFilledAndApproved($existing)) { // #3824
                     $this->syncRecordWithClassSession($existing, $classSession, (int) ($data['TeacherID'] ?? 0));
                 }
@@ -2101,7 +2092,6 @@ class LearningRecordController extends Controller
                 $recordPayload['ExcludeFromSubjectCount'] = 1; // 補登空白評量(單一課程) 不算入老師科目數
             }
             $record = LearningRecord::create($recordPayload);
-            app(UserEngagementXpAwardService::class)->awardOnLearningRecordApprovedIfEligible($record->fresh());
 
             return response()->json($record->fresh(), 201);
         });

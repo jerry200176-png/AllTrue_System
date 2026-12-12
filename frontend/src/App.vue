@@ -305,6 +305,7 @@
       v-if="showMoreMenu"
       id="mobile-more-sheet"
       class="more-sheet open"
+      data-theme="dark"
       role="dialog"
       aria-modal="true"
       aria-labelledby="mobile-more-title"
@@ -549,7 +550,7 @@
         :badge-count="getItemBadgeCount"
         @select="setActivePage"
       />
-      <KeepAlive><DirectorDashboard v-if="!isPasswordChangeLocked && directorBranchReady && active === 'director'" :branch-id="currentBranch" :unread-feedback-count="unreadFeedbackCount" :initial-engagement="userProfile?.engagement ?? null" :focus-workflow-id="directorFocusWorkflowId" :focus-section="directorFocusSection" @navigate="onNavigateFromNotifications" /></KeepAlive>
+      <KeepAlive><DirectorDashboard v-if="!isPasswordChangeLocked && directorBranchReady && active === 'director'" :branch-id="currentBranch" :unread-feedback-count="unreadFeedbackCount" :focus-workflow-id="directorFocusWorkflowId" :focus-section="directorFocusSection" @navigate="onNavigateFromNotifications" /></KeepAlive>
       <NotificationsCenter
         v-if="!isPasswordChangeLocked && directorBranchReady && active === 'notifications'"
         :branch-id="currentBranch"
@@ -558,7 +559,7 @@
       />
       <KeepAlive><SmartCalendar v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && active === 'calendar'" :branch-id="currentBranch" :branch-name="currentBranchName" :user-role="role" :user-id="session.user.id" :initial-teacher-id="initialTeacherIdForNav" :initial-student-id="calendarInitialStudentId" :initial-course-id="calendarInitialCourseId" :initial-date="calendarInitialDate" :reset-week-token="calendarResetToken" :initial-intent="calendarInitialIntent" @clear-initial-teacher="initialTeacherIdForNav = null" @clear-initial-intent="calendarInitialIntent = ''" @clear-initial-context="clearCalendarNavigationContext" @navigate="onNavigateFromNotifications" /></KeepAlive>
       <KeepAlive><StudentsList v-if="!isPasswordChangeLocked && directorBranchReady && active === 'students'" :branch-id="currentBranch" :initial-student-id="studentFocusIdForNav" :initial-course-id="studentFocusCourseIdForNav" :initial-student-intent="studentFocusIntentForNav" :user-role="role" :can-open-course-sessions="canOpenStudentCourseSessions" @clear-initial-student="clearStudentNavigationContext" @navigate="onNavigateFromNotifications" /></KeepAlive>
-      <KeepAlive><TuitionCollectionPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'tuition-collect'" :branch-id="currentBranch" :initial-tab="tuitionInitialTab" :initial-student-id="tuitionInitialStudentId" :initial-course-id="tuitionInitialCourseId" @clear-initial-tab="tuitionInitialTab = ''" @clear-initial-context="clearTuitionNavigationContext" @navigate="onNavigateFromCourseManagement" @start-guide="guideTour.startTour('tuition-collect', { role })" /></KeepAlive>
+      <KeepAlive><TuitionCollectionPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'tuition-collect'" :branch-id="currentBranch" :initial-tab="tuitionInitialTab" :initial-student-id="tuitionInitialStudentId" :initial-course-id="tuitionInitialCourseId" @clear-initial-tab="tuitionInitialTab = ''" @clear-initial-context="clearTuitionNavigationContext" @navigate="onNavigateFromCourseManagement" /></KeepAlive>
       <ParttimePayrollPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'parttime-payroll' && !pinModalActive" :branch-id="currentBranch" :branch-name="currentBranchName" :user-role="role" />
       <TeacherEligibilityPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'teacher-eligibility' && !pinModalActive" :branch-id="currentBranch" :user-role="role" />
       <TeachersList v-if="!isPasswordChangeLocked && directorBranchReady && active === 'teachers' && !pinModalActive" :branch-id="currentBranch" @navigate-to-schedule="onNavigateToSchedule" />
@@ -580,7 +581,6 @@
           :teacher-branch-ids="teacherBranches.map(b => b.id)"
           :unread-feedback-count="unreadFeedbackCount"
           :feedback-queue-epoch="feedbackQueueEpoch"
-          :initial-engagement="userProfile?.engagement ?? null"
           @navigate="setActivePage($event)"
           @navigate-learning="onNavigateLearningFromTeacherHome"
           @navigate-exam="onNavigateExamFromTeacherHome"
@@ -704,14 +704,6 @@
           <span class="onboarding-launch-kicker">{{ onboardingPromptIsResume ? '接續你的任務' : onboardingPromptMission.eyebrow }}</span>
           <h2 id="onboarding-launch-title">{{ onboardingPromptIsResume ? '要繼續上次的任務嗎？' : onboardingPromptMission.title }}</h2>
           <p>{{ onboardingPromptIsResume ? '你上次停在中途，現在可以從原本的位置繼續。' : onboardingPromptMission.description }}</p>
-          <div v-if="onboardingPromptEngagement" class="onboarding-launch-rank">
-            <div class="onboarding-launch-rank-head">
-              <span>目前軍階</span>
-              <span class="material-symbols-outlined" aria-hidden="true">military_tech</span>
-            </div>
-            <EngagementRankStrip :engagement="onboardingPromptEngagement" :reduced-motion="onboardingReducedMotion" :overlay-z-index="2147483200" />
-            <p>{{ onboardingPromptMission.rankNote }}</p>
-          </div>
           <div class="onboarding-launch-progress" aria-label="新手任務清單">
             <div class="onboarding-launch-progress-head">
               <span>任務路線</span>
@@ -851,10 +843,6 @@
         <span class="onboarding-launch-kicker">任務完成</span>
         <h2>{{ roleLabel }}新手教學完成</h2>
         <p>你已經掌握最常用的工作路線，接下來可以直接開始今天的任務，或探索下方功能地圖。</p>
-        <div v-if="onboardingCompletionEngagement" class="onboarding-complete-rank">
-          <EngagementRankStrip :engagement="onboardingCompletionEngagement" :reduced-motion="onboardingReducedMotion" :overlay-z-index="2147483200" />
-          <span>{{ onboardingPromptMission.rankNote }}</span>
-        </div>
 
         <RoleFeatureMapSection
           :role="role"
@@ -944,7 +932,6 @@ const NightlyReconcilePanel  = asyncPage(() => import('./pages/NightlyReconcileP
 const BillCorrectionLogPage  = asyncPage(() => import('./pages/BillCorrectionLogPage.vue'));
 const DuplicateSessionReviewPage = asyncPage(() => import('./pages/DuplicateSessionReviewPage.vue'));
 import AmbientMusicPlayer from './components/AmbientMusicPlayer.vue';
-import EngagementRankStrip from './components/EngagementRankStrip.vue';
 import RoleFeatureMapSection from './components/RoleFeatureMapSection.vue';
 import BugReportLauncher from './components/BugReportLauncher.vue';
 import PinLockModal from './components/PinLockModal.vue';
@@ -956,7 +943,7 @@ import { useToast } from './composables/useToast';
 import { fetchChatUnreadCount } from './lib/chatApi';
 import { buildInboxDeepLinkQuery, deepLinkTargetPage, hasInboxDeepLink, inboxScopeKey, mergeInboxCountState, parseInboxCount, parseInboxDeepLinkSearch, resolveAuthorizedBranchId } from './lib/actionInboxContract.js';
 import perfFlags from './lib/perfFlags';
-import { playTeacherUiSfx } from './lib/teacherUiSfx';
+import { installUiSfxClickListener, playUiSfx } from './lib/uiSfx';
 import { recordTeacherVisitToday } from './lib/teacherLoginStreak';
 import { clearAllDraftsByTeacher } from './lib/learningRecordDrafts';
 import { clearUiBreadcrumbs } from './lib/recentApiFailures';
@@ -974,7 +961,6 @@ import ActingContextChip from './components/ActingContextChip.vue';
 import { buildAppPageUrl, parseAppPage, parseCourseFocusSearch, COURSE_FOCUS_QUERY_KEYS } from './lib/appNavigationHistory.js';
 import { resolveActiveAfterProfileLoad } from './lib/resolveActiveAfterProfileLoad';
 import { createDashboardReturnContext } from './lib/dashboardReturnContext';
-import { isUserEngagementRankDisplayEnabled } from './lib/userEngagementDisplay';
 import GlobalSearchResults from './components/GlobalSearchResults.vue';
 import { createLatestRequestGuard, fetchGlobalSearch, MIN_QUERY_LENGTH } from './lib/globalSearchApi';
 import { getSessionUserId, isCurrentAuthRevision, shouldClearLocalIdentity } from './lib/authSessionIdentity';
@@ -1137,13 +1123,6 @@ const onboardingPromptMission = computed(() => getRoleOnboardingMission(role.val
 const onboardingMissionSceneUrl = computed(() => (
   role.value === 'teacher' ? teacherMissionSceneUrl : directorMissionSceneUrl
 ));
-const onboardingPromptEngagement = computed(() => (
-  isUserEngagementRankDisplayEnabled() ? userProfile.value?.engagement ?? null : null
-));
-const onboardingCompletionEngagement = computed(() => (
-  onboardingCompletionVisible.value ? onboardingPromptEngagement.value : null
-));
-const onboardingReducedMotion = computed(() => prefersReducedMotion());
 const releaseNudgeOpen = ref(false);
 const releaseNudgeVersion = ref('');
 const RELEASE_NOTES_SEEN_KEY = 'alltrue_release_notes_seen';
@@ -1485,9 +1464,6 @@ applyTheme(themePreference.value);
 function toggleSidebarCollapsed() {
   sidebarCollapsed.value = !sidebarCollapsed.value;
   localStorage.setItem('sidebar_collapsed', sidebarCollapsed.value);
-  if (isTeacher.value) {
-    playTeacherUiSfx('tap');
-  }
 }
 
 // The bottom nav renders inline icons so its buttons stay usable if a font fails to load.
@@ -1548,8 +1524,6 @@ const directorFocusSection = ref(null);
 const profileFocusTab = ref(null);
 const badgeByType = ref({});
 let unreadPollingTimer = null;
-let chatBadgePollingTimer = null;
-let feedbackBadgePollingTimer = null;
 let _badgePollingPaused = false;
 
 function _startBadgePolling() {
@@ -1557,33 +1531,18 @@ function _startBadgePolling() {
   _badgePollingPaused = false;
 
   const notifInterval = perfFlags.NOTIFICATION_POLL_INTERVAL;
-  const badgeInterval = perfFlags.BADGE_POLL_INTERVAL;
-  const feedbackInterval = perfFlags.FEEDBACK_BADGE_POLL_INTERVAL;
   const pauseOnHidden = perfFlags.PAUSE_POLLING_ON_HIDDEN;
 
+  // refreshUnreadNotifications refreshes every badge; separate timers for chat or feedback only asked the server twice.
   unreadPollingTimer = window.setInterval(() => {
     if (pauseOnHidden && document.visibilityState !== 'visible') return;
     if (_badgePollingPaused) return;
     quietly(refreshUnreadNotifications);
   }, notifInterval);
-
-  chatBadgePollingTimer = window.setInterval(() => {
-    if (pauseOnHidden && document.visibilityState !== 'visible') return;
-    if (_badgePollingPaused) return;
-    quietly(mergeChatUnreadBadge, mergeBugUnreadBadge, mergeDirectorPendingBadge, mergeScheduleDiscrepancyBadge);
-  }, badgeInterval);
-
-  feedbackBadgePollingTimer = window.setInterval(() => {
-    if (pauseOnHidden && document.visibilityState !== 'visible') return;
-    if (_badgePollingPaused) return;
-    quietly(mergeParentFeedbackBadge, mergeTeacherLearningPendingBadge);
-  }, feedbackInterval);
 }
 
 function _stopBadgePolling() {
   if (unreadPollingTimer) { clearInterval(unreadPollingTimer); unreadPollingTimer = null; }
-  if (chatBadgePollingTimer) { clearInterval(chatBadgePollingTimer); chatBadgePollingTimer = null; }
-  if (feedbackBadgePollingTimer) { clearInterval(feedbackBadgePollingTimer); feedbackBadgePollingTimer = null; }
 }
 
 function _onVisibilityChangeForPolling() {
@@ -2015,7 +1974,7 @@ function clearCourseMgmtNavigationContext() {
   courseMgmtFocusIntent.value = '';
 }
 
-let skipTeacherNavSfxOnce = false;
+let skipNavSfxOnce = false;
 
 function onNavigateLearningFromTeacherHome(payload = {}) {
   const targetBranchId = Number(payload?.branchId || 0);
@@ -2040,12 +1999,11 @@ function onNavigateLearningFromTeacherHome(payload = {}) {
   if (payload?.focus === 'awaiting_reply' || payload?.focus === 'feedback') {
     learningFeedbackFocusToken.value += 1;
   }
-  const isTaskJump = isTeacher.value
-    && !payload?.listOnly
+  const isTaskJump = !payload?.listOnly
     && Boolean(payload?.classSessionId || payload?.recordId);
   if (isTaskJump) {
-    playTeacherUiSfx('action');
-    skipTeacherNavSfxOnce = true;
+    playUiSfx('action');
+    skipNavSfxOnce = true;
   }
   setActivePage('learning');
 }
@@ -2102,11 +2060,11 @@ function setActivePage(page, { history = 'push', preserveInboxContext = false } 
   if (isPasswordChangeLocked.value && page !== 'profile') {
     active.value = 'profile';
     syncAppPageUrl('profile', { mode: 'replace' });
-    if (isTeacher.value && prev !== 'profile') {
-      if (skipTeacherNavSfxOnce) {
-        skipTeacherNavSfxOnce = false;
+    if (prev !== 'profile') {
+      if (skipNavSfxOnce) {
+        skipNavSfxOnce = false;
       } else {
-        playTeacherUiSfx('nav');
+        playUiSfx('nav');
       }
     }
     return;
@@ -2137,14 +2095,14 @@ function setActivePage(page, { history = 'push', preserveInboxContext = false } 
       });
     }
   }
-  if (isTeacher.value && page !== prev) {
-    if (skipTeacherNavSfxOnce) {
-      skipTeacherNavSfxOnce = false;
+  if (page !== prev) {
+    if (skipNavSfxOnce) {
+      skipNavSfxOnce = false;
     } else {
-      playTeacherUiSfx('nav');
+      playUiSfx('nav');
     }
-  } else if (skipTeacherNavSfxOnce && page === prev) {
-    skipTeacherNavSfxOnce = false;
+  } else if (skipNavSfxOnce && page === prev) {
+    skipNavSfxOnce = false;
   }
   if (page === 'release-notes') {
     markReleaseNotesSeen();
@@ -2454,6 +2412,7 @@ function scheduleGlobalSearch(query, { immediate = false } = {}) {
       const result = await fetchGlobalSearch(normalized, session.value.access_token, { signal: controller.signal });
       if (!globalSearchRequestGuard.isCurrent(requestId)) return;
       globalSearchState.value = { groups: result.groups, loading: false, error: '' };
+      globalSearchActiveIndex.value = -1; // results go in above the features: a kept index would now point at a person
     } catch (error) {
       if (error?.name === 'AbortError' || !globalSearchRequestGuard.isCurrent(requestId)) return;
       globalSearchState.value = { groups: [], loading: false, error: 'search_failed' };
@@ -2675,9 +2634,11 @@ async function retryDirectorBranches() {
 }
 
 // Auth Listener
+let removeUiSfxClickListener = () => {};
 onMounted(async () => {
     // 系統主題監聽
     systemThemeMq?.addEventListener('change', onSystemThemeChange);
+    removeUiSfxClickListener = installUiSfxClickListener();
     window.addEventListener('popstate', onPopStateDeepLink);
 
     // Branches and session are independent: start both so a slow public branch
@@ -2801,7 +2762,6 @@ const fetchProfile = async (_uid, revision = authRevision) => {
             role: me.role,
             branch_ids: Array.isArray(me.campuses) ? me.campuses : [],
             must_change_password: mustChangePassword,
-            engagement: me.engagement ?? null,
             capabilities: caps,
             acting_as: me.acting_as ?? null,
             capability_campuses: me.capability_campuses ?? null,
@@ -3039,6 +2999,7 @@ function onRefreshBadgesEvent() {
 
 onBeforeUnmount(() => {
   systemThemeMq?.removeEventListener('change', onSystemThemeChange);
+  removeUiSfxClickListener();
   window.removeEventListener('popstate', onPopStateDeepLink);
   guideTour.closeTour();
   clearOnboardingPrompt();
@@ -3526,13 +3487,11 @@ function formatBuildTime(rawIso) {
   background:
     radial-gradient(circle at 50% 42%, rgba(255, 179, 0, 0.3), transparent 38%),
     rgba(15, 23, 42, 0.28);
-  animation: brandIntroBackdropFlash 2.4s ease-out both;
 }
 
 .brand-idle-layer--intro .brand-idle-logo-wrap {
   width: 196px;
   height: 196px;
-  animation: brandIntroOrbPulse 2.4s cubic-bezier(0.18, 1, 0.32, 1) both;
 }
 
 .brand-idle-layer--intro .brand-idle-logo {
@@ -3543,10 +3502,6 @@ function formatBuildTime(rawIso) {
 
 .brand-idle-layer--intro .brand-idle-copy strong {
   font-size: 26px;
-}
-
-.brand-idle-layer--intro .brand-idle-copy {
-  animation: brandIntroTextRise 2.4s cubic-bezier(0.2, 1, 0.3, 1) both;
 }
 
 .brand-idle-card {
@@ -3565,7 +3520,6 @@ function formatBuildTime(rawIso) {
   display: grid;
   place-items: center;
   isolation: isolate;
-  animation: brandFloat 5.5s ease-in-out infinite;
 }
 
 .brand-idle-ring {
@@ -3576,16 +3530,12 @@ function formatBuildTime(rawIso) {
   box-shadow: 0 0 30px rgba(255, 179, 0, 0.18);
 }
 
-.brand-idle-ring--outer {
-  animation: brandRingPulse 3.8s ease-in-out infinite;
-}
-
 .brand-idle-ring--inner {
   inset: 16px;
   border-color: rgba(255, 179, 0, 0.42);
-  animation: brandRingPulse 3.8s ease-in-out infinite reverse;
 }
 
+/* One moving thing at a time (in-app 670): only the logo moves here. */
 .brand-idle-logo {
   position: relative;
   z-index: 1;
@@ -3596,39 +3546,6 @@ function formatBuildTime(rawIso) {
   transform: scale(1.08);
   box-shadow: 0 18px 52px rgba(0, 0, 0, 0.24), 0 0 0 8px rgba(255, 255, 255, 0.88);
   animation: brandLogoBreathe 3.4s ease-in-out infinite;
-}
-
-.brand-idle-logo-wrap::after {
-  content: '';
-  position: absolute;
-  inset: 18px;
-  border-radius: 50%;
-  background: linear-gradient(110deg, transparent 22%, rgba(255,255,255,0.42) 48%, transparent 72%);
-  transform: translateX(-72%) rotate(12deg);
-  animation: brandLogoShine 4.8s ease-in-out infinite;
-  z-index: 2;
-  pointer-events: none;
-  mix-blend-mode: screen;
-}
-
-.brand-idle-logo-wrap::before {
-  content: '';
-  position: absolute;
-  inset: -12px;
-  border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.55);
-  opacity: 0;
-  transform: scale(0.65);
-  z-index: 0;
-  pointer-events: none;
-}
-
-.brand-idle-layer--intro .brand-idle-logo-wrap::before {
-  animation: brandIntroShockwave 1.1s cubic-bezier(0.22, 1, 0.36, 1) 0.12s both;
-}
-
-.brand-idle-layer--intro .brand-idle-logo-wrap::after {
-  animation: brandIntroShineBurst 2.4s ease-out both;
 }
 
 .brand-idle-copy {
@@ -3668,55 +3585,9 @@ function formatBuildTime(rawIso) {
   transform: translateY(10px) scale(0.96);
 }
 
-@keyframes brandFloat {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-8px); }
-}
-
-@keyframes brandRingPulse {
-  0%, 100% { transform: scale(0.94); opacity: 0.5; }
-  50% { transform: scale(1.04); opacity: 0.92; }
-}
-
 @keyframes brandLogoBreathe {
   0%, 100% { transform: scale(1.06); }
   50% { transform: scale(1.12); }
-}
-
-@keyframes brandLogoShine {
-  0%, 42% { transform: translateX(-78%) rotate(12deg); opacity: 0; }
-  54% { opacity: 0.85; }
-  70%, 100% { transform: translateX(78%) rotate(12deg); opacity: 0; }
-}
-
-@keyframes brandIntroBackdropFlash {
-  0% {
-    background:
-      radial-gradient(circle at 50% 40%, rgba(255, 232, 187, 0.8), transparent 22%),
-      rgba(10, 14, 25, 0.06);
-    backdrop-filter: blur(2px);
-    -webkit-backdrop-filter: blur(2px);
-  }
-  18% {
-    background:
-      radial-gradient(circle at 50% 42%, rgba(255, 194, 84, 0.52), transparent 35%),
-      rgba(11, 18, 32, 0.2);
-  }
-  100% {
-    background:
-      radial-gradient(circle at 50% 42%, rgba(255, 179, 0, 0.3), transparent 38%),
-      rgba(15, 23, 42, 0.28);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
-  }
-}
-
-@keyframes brandIntroOrbPulse {
-  0% { transform: scale(0.52); filter: brightness(1.2) saturate(1.1); }
-  16% { transform: scale(1.32); filter: brightness(1.4) saturate(1.2); }
-  36% { transform: scale(0.86); filter: brightness(1.1) saturate(1.05); }
-  56% { transform: scale(1.08); }
-  100% { transform: scale(1); filter: brightness(1) saturate(1); }
 }
 
 @keyframes brandIntroLogoPunch {
@@ -3728,31 +3599,8 @@ function formatBuildTime(rawIso) {
   100% { transform: scale(1.08); opacity: 1; }
 }
 
-@keyframes brandIntroShockwave {
-  0% { transform: scale(0.62); opacity: 0.95; }
-  100% { transform: scale(1.56); opacity: 0; }
-}
-
-@keyframes brandIntroShineBurst {
-  0% { transform: translateX(-115%) rotate(12deg); opacity: 0; }
-  10% { opacity: 1; }
-  34% { transform: translateX(108%) rotate(12deg); opacity: 0.95; }
-  52% { opacity: 0; }
-  100% { transform: translateX(118%) rotate(12deg); opacity: 0; }
-}
-
-@keyframes brandIntroTextRise {
-  0% { opacity: 0; transform: translateY(12px) scale(0.96); }
-  28% { opacity: 1; transform: translateY(0) scale(1.02); }
-  100% { opacity: 1; transform: translateY(0) scale(1); }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .brand-idle-logo-wrap,
-  .brand-idle-ring,
-  .brand-idle-logo,
-  .brand-idle-logo-wrap::before,
-  .brand-idle-logo-wrap::after {
+  .brand-idle-logo {
     animation: none;
   }
 }
@@ -4491,7 +4339,6 @@ function formatBuildTime(rawIso) {
   height: 190px;
   border-radius: 50%;
   background: color-mix(in srgb, var(--ds-primary) 16%, transparent);
-  animation: onboarding-orb-pulse 3s ease-in-out infinite;
 }
 
 .onboarding-launch-art img {
@@ -4501,7 +4348,6 @@ function formatBuildTime(rawIso) {
   max-height: 270px;
   object-fit: contain;
   filter: drop-shadow(0 14px 16px color-mix(in srgb, var(--ds-ink) 20%, transparent));
-  animation: onboarding-companion-float 3.6s ease-in-out infinite;
 }
 
 .onboarding-launch-art img.onboarding-launch-scene {
@@ -4519,11 +4365,10 @@ function formatBuildTime(rawIso) {
   z-index: 2;
   color: var(--ds-accent, var(--ds-primary));
   font-size: 24px;
-  animation: onboarding-sparkle 2.2s ease-in-out infinite;
 }
 
 .onboarding-launch-spark--one { top: 22%; left: 17%; }
-.onboarding-launch-spark--two { right: 15%; bottom: 25%; animation-delay: 0.7s; }
+.onboarding-launch-spark--two { right: 15%; bottom: 25%; }
 
 .onboarding-launch-content {
   padding: 32px 34px 28px;
@@ -4558,40 +4403,6 @@ function formatBuildTime(rawIso) {
   line-height: 1.7;
 }
 
-.onboarding-launch-rank {
-  display: grid;
-  gap: 7px;
-  margin-top: 18px;
-  padding: 12px 14px;
-  border: 1px solid var(--ds-hairline);
-  border-radius: 14px;
-  background: var(--ds-canvas-soft);
-}
-
-.onboarding-launch-rank-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  color: var(--ds-ink-mute);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.onboarding-launch-rank-head .material-symbols-outlined {
-  color: var(--ds-primary-text);
-  font-size: 18px;
-}
-
-.onboarding-launch-rank .ers {
-  gap: 5px 8px;
-}
-
-.onboarding-launch-rank > p {
-  margin: 0;
-  color: var(--ds-ink-mute);
-  font-size: 11px;
-  line-height: 1.5;
-}
 
 .onboarding-launch-progress {
   margin-top: 22px;
@@ -4714,21 +4525,6 @@ function formatBuildTime(rawIso) {
   animation: onboarding-complete-pop 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.onboarding-complete-rank {
-  display: grid;
-  justify-items: center;
-  gap: 7px;
-  margin-top: 18px;
-  padding: 10px 14px;
-  border-radius: 14px;
-  background: var(--ds-canvas-soft);
-}
-
-.onboarding-complete-rank > span {
-  color: var(--ds-ink-mute);
-  font-size: 11px;
-}
-
 .onboarding-complete-burst {
   position: absolute;
   top: 20px;
@@ -4768,21 +4564,6 @@ function formatBuildTime(rawIso) {
 .onboarding-complete-enter-from .onboarding-complete-card,
 .onboarding-complete-leave-to .onboarding-complete-card { transform: translateY(14px) scale(0.98); opacity: 0; }
 
-@keyframes onboarding-companion-float {
-  0%, 100% { transform: translateY(2px) rotate(-1deg); }
-  50% { transform: translateY(-8px) rotate(1deg); }
-}
-
-@keyframes onboarding-orb-pulse {
-  0%, 100% { transform: scale(0.92); opacity: 0.7; }
-  50% { transform: scale(1.08); opacity: 1; }
-}
-
-@keyframes onboarding-sparkle {
-  0%, 100% { transform: scale(0.75) rotate(0deg); opacity: 0.45; }
-  50% { transform: scale(1.15) rotate(18deg); opacity: 1; }
-}
-
 @keyframes onboarding-complete-pop {
   from { transform: scale(0.55) rotate(-8deg); opacity: 0; }
   to { transform: scale(1) rotate(0); opacity: 1; }
@@ -4816,9 +4597,6 @@ function formatBuildTime(rawIso) {
   .onboarding-complete-enter-active .onboarding-complete-card,
   .onboarding-complete-leave-active .onboarding-complete-card,
   .guide-tour-trail span { transition: none; }
-  .onboarding-launch-art::before,
-  .onboarding-launch-art img,
-  .onboarding-launch-spark,
   .onboarding-complete-art,
   .onboarding-complete-burst { animation: none; }
 }

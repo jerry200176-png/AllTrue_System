@@ -4,6 +4,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { courseActions } from '../../lib/courseActions.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(resolve(__dirname, '../../pages/CourseManagement.vue'), 'utf8');
@@ -12,8 +13,10 @@ const drawerActions = source.slice(source.indexOf('function onCourseManagerActio
 const closeFlow = source.slice(source.indexOf('const closedCourseNotice = ref(null);'), source.indexOf('const courses = ref([]);'));
 
 describe('Course Manager 結束課程 (in-app #415)', () => {
-  it('drawer 結束課程 emits the close action', () => {
-    expect(managerSource).toContain("@click=\"act('close')\">結束課程</Button>");
+  it('the drawer menu offers 結束課程 and sends the picked action on', () => {
+    const items = courseActions({ status: 'active' }, { isSession: true, canClose: true }).groups.flatMap((g) => g.items.map((i) => i.id));
+    expect(items).toContain('close');
+    expect(managerSource).toMatch(/:groups="actionModel\.groups"[\s\S]*?@select="act"/);
   });
 
   it('closes in place through the single-flight flow and never navigates to 學生管理', () => {

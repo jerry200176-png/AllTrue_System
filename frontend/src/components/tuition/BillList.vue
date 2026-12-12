@@ -40,7 +40,7 @@
         <slot name="actions" />
         <div v-show="!receiptSearchOpen" role="group" aria-label="篩選"
           class="tw:-mx-4 tw:flex tw:max-w-[100vw] tw:min-w-0 tw:flex-1 tw:items-center tw:gap-2 tw:px-4 tw:md:max-lg:order-3 tw:max-lg:basis-full tw:max-md:overflow-x-auto tw:md:mx-0 tw:md:flex-wrap tw:md:px-0"
-          :class="{ 'tw:lg:shrink-0 tw:lg:basis-[min(100%,24rem)]': $slots.actions }" data-guide="tuition-chips">
+          :class="{ 'tw:lg:shrink-0 tw:lg:basis-[min(100%,24rem)]': $slots.actions }">
           <FilterChip
             v-for="c in CHIPS"
             :key="c.key"
@@ -88,7 +88,7 @@
           </template>
         </SelectionBar>
 
-        <div v-if="!visible.length && !noRowStudents.length" class="tw:flex tw:flex-col tw:items-center tw:gap-2 tw:px-5 tw:py-12 tw:text-center" data-testid="bill-empty" data-guide="tuition-rows">
+        <div v-if="!visible.length && !noRowStudents.length" class="tw:flex tw:flex-col tw:items-center tw:gap-2 tw:px-5 tw:py-12 tw:text-center" data-testid="bill-empty">
           <SearchX class="tw:size-8 tw:text-tpl-secondary" :stroke-width="1.75" aria-hidden="true" />
           <p class="tw:m-0 tw:text-tpl-body tw:font-semibold tw:text-pretty">{{ query.trim() ? '找不到符合的帳單' : `目前沒有「${chipLabel}」的帳單` }}</p>
           <p class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary tw:text-pretty">{{ query.trim() ? `找不到符合「${query.trim()}」的學生。請調整搜尋。` : '可以切換上方的狀態看其他帳單。' }}</p>
@@ -103,6 +103,7 @@
                   :class="checkBox"
                   aria-label="全選"
                   data-testid="bill-select-all"
+                  :disabled="!allRows.length && !picked.length"
                   @update:model-value="(v) => pickAll(v === true)"
                 />
               </TableHead>
@@ -123,7 +124,7 @@
               <TableCell :class="[t.cell, pc, 'tw:text-tpl-secondary']" colspan="5">沒有待收款項</TableCell>
             </TableRow>
           </TableBody>
-          <TableBody v-if="visible.length" class="tw:max-md:block" data-guide="tuition-rows">
+          <TableBody v-if="visible.length" class="tw:max-md:block">
             <TableRow
               v-for="b in visible"
               :key="b.key"
@@ -137,8 +138,8 @@
                 <Checkbox
                   v-if="selectable(b)"
                   :model-value="selected.has(b.key)"
-                  :disabled="Boolean(pickedKind) && pickedKind !== b.kind"
-                  :title="pickedKind && pickedKind !== b.kind ? '一次只能選同一種' : undefined"
+                  :disabled="Boolean(pickedKind) && pickedKind !== modeOf(b)"
+                  :title="pickedKind && pickedKind !== modeOf(b) ? '一次只能選同一種' : undefined"
                   :class="['bl__check', checkBox]"
                   :aria-label="`選取 ${b.student_name} ${b.subject}`"
                   :data-testid="`bill-pick-${b.key}`"
@@ -154,6 +155,9 @@
                 <Button v-if="canDocs" variant="link" :class="[control.row, 'tw:justify-start tw:px-0 tw:text-tpl-caption']" :data-testid="`bill-documents-${b.key}`" :aria-label="`收款與收據：${b.student_name} ${b.subject}`" @click.stop="$emit('documents', b)">收款與收據</Button>
                 <span v-if="b.hint" :class="[t.sub, 'bl__hint']">{{ b.hint }}</span>
                 <span v-for="w in b.warnings" :key="w" :class="[t.sub, 'bl__warn tw:max-w-sm tw:text-[var(--ds-warning-text)]']" role="note" :data-testid="`bill-warn-${b.key}`">{{ w }}</span>
+                <span v-if="billWarningActions(b).length" class="tw:mt-1 tw:flex tw:flex-wrap tw:gap-1.5" @click.stop>
+                  <Button v-for="a in billWarningActions(b)" :key="a.id" variant="outline" :class="control.row" :data-testid="`bill-fix-${a.id}-${b.key}`" :aria-label="`${a.label}：${b.student_name} ${b.subject}`" @click="$emit('menu', b, a.id)">{{ a.label }}</Button>
+                </span>
               </TableCell>
               <TableCell :class="[t.cell, 'bl__period tw:max-lg:hidden tw:whitespace-nowrap tw:tabular-nums']">{{ periodText(b.period) }}</TableCell>
               <TableCell :class="[t.cell, pc, 'tw:max-md:col-start-2 tw:max-md:row-start-2 tw:max-md:pt-0 tw:max-md:pb-3']"><StatusBadge :tone="TONES[b.kind]" :title="b.help || undefined">{{ b.label }}</StatusBadge></TableCell>
@@ -212,7 +216,7 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { FilterChip, SectionCard, SelectionBar, StatItem, StatStrip, StatusBadge, control, dataTable as t } from '@/components/ui/page';
-import { billCounts, billDueText as dueText, billMenuGroups, billRows, TODO_KINDS, isPaidCountRenewal } from '../../lib/billRows.js';
+import { billCounts, billDueText as dueText, billMenuGroups, billRows, billWarningActions, TODO_KINDS, isPaidCountRenewal } from '../../lib/billRows.js';
 import { slipAvailability } from '../../lib/billingDocState.js';
 import { courseNumberFromSearch } from '../../lib/studentBillingRows.js';
 
@@ -370,9 +374,11 @@ const exportPayload = () => ({
 
 const menuGroups = (b) => billMenuGroups(b, props);
 
-// Batch: only rows of the same kind can be picked together, and only contracts the page's batch preview accepts.
+// Batch: only rows of the same action (登記 or 確認入帳) can be picked together, and only contracts the page's batch
+// preview accepts. A count contract with no bill yet is 登記 too (in-app #622), so it can go with the unpaid bills.
 const selected = ref(new Set());
-const selectable = (b) => (b.kind === 'confirm' || b.kind === 'owing') && b.class_id != null && Boolean(props.batchModes[b.class_id]);
+const modeOf = (b) => (b?.class_id != null && props.batchModes[b.class_id]) || '';
+const selectable = (b) => Boolean(modeOf(b)) && (b.kind === 'confirm' || b.kind === 'owing' || canRecordUnbilled(b));
 // Why a row has no checkbox while others do (the column stays reserved so every row lines up).
 const noPickReason = (b) => (b.kind === 'confirm' || b.kind === 'owing'
   ? '這一筆目前不能批次處理（缺少帳單或金額）'
@@ -382,16 +388,18 @@ const anyCheck = computed(() => selectableRows.value.length > 0);
 // Derived from every selected row (not just the visible ones), and cleared on any view change, so the bar never mixes kinds.
 const picked = computed(() => rows.value.filter((b) => selected.value.has(b.key) && selectable(b)));
 const pickedOwed = computed(() => sumOwed(picked.value));
-const pickedKind = computed(() => picked.value[0]?.kind || '');
-const pickedMode = computed(() => (pickedKind.value === 'confirm' ? 'confirm' : 'report'));
-const allKind = computed(() => pickedKind.value || selectableRows.value[0]?.kind);
-const allPicked = computed(() => { const same = selectableRows.value.filter((b) => b.kind === allKind.value); return same.length > 0 && picked.value.length === same.length; });
+const pickedKind = computed(() => modeOf(picked.value[0])); // the picked action, '' when nothing is picked
+const pickedMode = computed(() => pickedKind.value || 'report');
+const allKind = computed(() => pickedKind.value || modeOf(selectableRows.value.find((b) => b.kind !== 'issue')));
+// 全選 takes issued bills only. A contract with no bill yet is recorded at its full price, so it is ticked one by one.
+const allRows = computed(() => selectableRows.value.filter((b) => modeOf(b) === allKind.value && b.kind !== 'issue'));
+const allPicked = computed(() => allRows.value.length > 0 && allRows.value.every((b) => selected.value.has(b.key)));
 function pick(key, on) {
   const next = new Set(selected.value);
   if (on) next.add(key); else next.delete(key);
   selected.value = next;
 }
-const pickAll = (on) => { selected.value = on ? new Set(selectableRows.value.filter((b) => b.kind === allKind.value).map((b) => b.key)) : new Set(); };
+const pickAll = (on) => { selected.value = on ? new Set([...picked.value, ...allRows.value].map((b) => b.key)) : new Set(); };
 const clearSelection = () => { selected.value = new Set(); };
 // Adjacent student in the list as filtered (drawer ↑/↓): the first visible contract of the next/previous student.
 function neighbor(studentId, dir) {

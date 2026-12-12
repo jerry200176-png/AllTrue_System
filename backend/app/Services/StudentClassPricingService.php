@@ -24,6 +24,25 @@ class StudentClassPricingService
     private array $amendmentsByCourse = [];
 
     /**
+     * #6110: one query for every listed course's non-voided amendments, so a list that prices many courses
+     * (tuition alerts, 22 courses = 22 queries) reads them once. Courses already read are left alone.
+     *
+     * @param  list<int>  $courseIds
+     */
+    public function preloadAmendments(array $courseIds): void
+    {
+        $ids = array_values(array_diff(array_unique(array_map('intval', $courseIds)), array_keys($this->amendmentsByCourse)));
+        if ($ids === []) {
+            return;
+        }
+        $grouped = StudentClassPricingAmendment::query()->whereIn('student_class_id', $ids)->whereNull('voided_at')->get()
+            ->groupBy(fn (StudentClassPricingAmendment $row) => (int) $row->getAttribute('student_class_id'));
+        foreach ($ids as $id) {
+            $this->amendmentsByCourse[$id] = $grouped->get($id, collect());
+        }
+    }
+
+    /**
      * @return array{rate:int, rate_unit:string, source:string, amendment_id:int|null}
      */
     public function forDate(Model $course, string|CarbonInterface $date): array

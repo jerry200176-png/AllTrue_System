@@ -11,6 +11,7 @@ use App\Models\PaymentReport;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Services\Billing\ContractMoneyState;
+use App\Services\Billing\RecordGate;
 use App\Services\InvoiceAmountReconciliationService;
 use App\Services\MonthlyBillingService;
 use App\Services\BillingPayableResolver;
@@ -249,7 +250,7 @@ class AlertController extends Controller
             // Count attended sessions this month (start of month to today) per member
             $startOfMonth = $today->copy()->startOfMonth()->toDateString();
             $todayStr = $today->toDateString();
-            $attendedStatuses = ['attended', 'completed', 'late'];
+            $attendedStatuses = ClassSession::HELD_STATUSES;
 
             $memberSessionCounts = DB::table('ClassSession')
                 ->whereBetween('SessionDate', [$startOfMonth, $todayStr])
@@ -772,6 +773,21 @@ class AlertController extends Controller
     }
 
     /**
+     * The contract's lesson count when price x lessons is exactly this amount, else null (#5379). The amount does not
+     * always follow the count: a discount, an hourly contract cut from 8 to 6, an ended contract (#6071), a package.
+     */
+    private function lessonsPricedBy(StudentClass $course, int $amount): ?int
+    {
+        $lessons = (int) ($course->SessionCount ?? 0);
+        $units = strtolower(trim((string) ($course->rate_unit ?? 'session'))) === 'hour'
+            ? $lessons * max(30, (int) ($course->SessionDuration ?: 120)) / 60
+            : $lessons;
+
+        return $lessons > 0 && $amount > 0 && !$course->isPartOfPackage()
+            && (int) round((float) ($course->Rate ?? 0) * $units) === $amount ? $lessons : null;
+    }
+
+    /**
      * Founder Q3 (2026-10-11): a count-mode contract with no invoice owes StudentClass.Charge on every screen, the amount
      * ContractMoneyVerdict reports for it (this used to be Rate x sessions, #230). Where the two differ the director
      * confirms the contract. Two shapes keep the Rate x sessions figure, as an ESTIMATE only: a package member (its package
@@ -1059,8 +1075,11 @@ class AlertController extends Controller
         if ($payable['payable_status'] === 'review_required') {
             return response()->json(['message' => '這門課已列在共用帳單，請在原帳單查看繳費單。', 'code' => 'course_on_shared_bill'], 422);
         }
-        // in-app #432 (#4573 review): a settled bill does not hold the slip while a later month is still unbilled.
-        if ($mode === 'date' && (int) ($payable['payable_outstanding'] ?? 0) <= 0 && $this->monthlyBilling->unbilledPeriodFor($sc) !== null) {
+        // With no owing bill, use the same uncovered month as the collection ledger (#432, #666).
+        $unbilledPeriod = $mode === 'date' && (int) ($payable['payable_outstanding'] ?? 0) <= 0
+            ? $this->monthlyBilling->unbilledPeriodFor($sc)
+            : null;
+        if ($unbilledPeriod !== null) {
             $payable = $this->payableResolver->unbilled();
         }
         $payablePeriod = (string) ($payable['payable_billing_period'] ?? '');
@@ -1076,6 +1095,11 @@ class AlertController extends Controller
                 ->orderByDesc('id')
                 ->first())
             : null;
+        // Only ignore a fallback bill if a new director payment would also skip it (#666).
+        if ($unbilledPeriod !== null && $openInvoice !== null
+            && app(RecordGate::class)->pickOpenInvoice($studentClassId, $sc, newEntry: true) === null) {
+            $openInvoice = null;
+        }
         $invoiceProjection = $payableInvoice
             ? $this->invoiceAmounts->resolve($payableInvoice->setRelation('studentClass', $sc), $sc)
             : null;
@@ -1083,7 +1107,7 @@ class AlertController extends Controller
             ? $this->monthlyBilling->invoiceSlipBillingPeriod($openInvoice, $invoiceProjection['billing_period'] ?? $payablePeriod)
             : null;
         $billingPeriod = $mode === 'date'
-            ? ($openBillingPeriod ?? $this->monthlyBilling->collectionPeriodFor($sc, $today)) // in-app #432: oldest unbilled month first
+            ? ($openBillingPeriod ?? $unbilledPeriod ?? $this->monthlyBilling->collectionPeriodFor($sc, $today))
             : null;
         $billing = $mode === 'date'
             ? $this->monthlyBilling->summarizePeriod($sc, $billingPeriod)
@@ -1164,6 +1188,7 @@ class AlertController extends Controller
             'schedule_mode'    => $mode,
             // Planning metadata only: never cap dates or change payable amounts on a slip read (#548).
             'sessions_purchased' => (int) ($sc->SessionCount ?? 0),
+            'charged_sessions' => $mode === 'count' && $settlement === 'unbilled' ? $this->lessonsPricedBy($sc, $charge) : null,
             ...$unitPrice,
             'package_id' => $sc->PackageID,
             'scheduling_policy' => (string) ($sc->scheduling_policy ?? 'auto_recurrence'),

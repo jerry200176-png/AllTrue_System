@@ -21,7 +21,7 @@ const course = (id, extra = {}) => ({
 let wrapper;
 async function open() {
   wrapper = shallowMount(CourseManagement, { props: { branchId: 15, userRole: 'director' },
-    global: { stubs: { Card: false, Badge: false, Button: false, Primitive: false, ActionMenu: false, TextSizeToggle: false, PageHeader: false, StatStrip: false, StatItem: false, SectionCard: false, CollapsibleGroup: false, StatusBadge: false } } });
+    global: { stubs: { Card: false, Badge: false, Button: false, Primitive: false, ActionMenu: false, TextSizeToggle: false, PageHeader: false, StatStrip: false, StatItem: false, SectionCard: false, CollapsibleGroup: false, StatusBadge: false, CourseUsageReviewNotice: false } } });
   await flushPromises();
   return wrapper.vm.$.setupState;
 }
@@ -68,7 +68,9 @@ describe('#527 course workbench layout', () => {
     expect(row.get('.contract-count-source').text()).toContain('購買 8 堂');
     expect(row.find('[data-testid="course-row-primary"]').exists()).toBe(true);
     expect(row.find('button[aria-haspopup="menu"]').exists()).toBe(true);
-    await row.get('button[aria-label="堂數待對帳"]').trigger('click');
+    const notice = row.get('[data-testid="course-usage-review"]');
+    expect(notice.get('[data-testid="course-usage-review-sessions"]').text()).toBe('查看上課紀錄');
+    await notice.get('[data-testid="course-usage-review-ledger"]').trigger('click');
     expect(state.ledgerOpen).toBe(true);
     expect(wrapper.emitted('navigate')).toBeUndefined();
   });

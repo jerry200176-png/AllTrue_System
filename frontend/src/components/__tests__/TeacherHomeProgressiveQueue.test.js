@@ -61,7 +61,7 @@ describe('Teacher Home progressive work queue', () => {
 
     const wrapper = mount(TeacherHomePage, {
       props: { branchId: 9, teacherBranchIds: [9], userRole: 'teacher' },
-      global: { stubs: { ReportDiscrepancyModal: true, EngagementRankStrip: true } },
+      global: { stubs: { ReportDiscrepancyModal: true } },
     });
     try {
       await flushPromises();
@@ -99,7 +99,7 @@ describe('Teacher Home progressive work queue', () => {
 
     const wrapper = mount(TeacherHomePage, {
       props: { userId: 7, branchId: 1, teacherBranchIds: [1], userRole: 'teacher' },
-      global: { stubs: { ReportDiscrepancyModal: true, EngagementRankStrip: true } },
+      global: { stubs: { ReportDiscrepancyModal: true } },
     });
     try {
       await flushPromises();
@@ -137,7 +137,7 @@ describe('Teacher Home progressive work queue', () => {
 
     const wrapper = mount(TeacherHomePage, {
       props: { userId: 7, branchId: 1, teacherBranchIds: [1], userRole: 'teacher' },
-      global: { stubs: { ReportDiscrepancyModal: true, EngagementRankStrip: true } },
+      global: { stubs: { ReportDiscrepancyModal: true } },
     });
     try {
       await flushPromises();

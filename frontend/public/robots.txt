@@ -1,0 +1,3 @@
+# Internal staff and parent system: nothing here is for search engines or AI crawlers (#6195).
+User-agent: *
+Disallow: /

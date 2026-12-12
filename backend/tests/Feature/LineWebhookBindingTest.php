@@ -260,8 +260,8 @@ class LineWebhookBindingTest extends TestCase
         $this->assertCount(4, $captured);
         $this->assertSame($captured[0], $captured[1], 'existing vs missing student ID must get the same reply');
         $this->assertSame($captured[2], $captured[3], 'existing vs missing name must get the same reply');
-        $this->assertStringContainsString('綁定格式錯誤', $captured[0]);
-        $this->assertStringContainsString('綁定格式錯誤', $captured[2]);
+        $this->assertStringContainsString('請照這個格式輸入', $captured[0]);
+        $this->assertStringContainsString('請照這個格式輸入', $captured[2]);
     }
 
     public function test_failure_by_name_student_not_found_replies_uniform_hint(): void
@@ -298,7 +298,7 @@ class LineWebhookBindingTest extends TestCase
         // 手機號碼全為非數字 → INVALID_INPUT
         $this->postBindingMessage($campus, 'U' . str_repeat('f', 32), '綁定 王小明 +++')->assertOk();
 
-        $this->assertReplyText('綁定格式錯誤，請輸入「綁定 學生姓名 手機號碼」，例如：綁定 王小明 0912345678。');
+        $this->assertReplyText('還差一點，請照這個格式輸入「綁定 學生姓名 手機號碼」，例如：綁定 王小明 0912345678。');
     }
 
     public function test_failure_by_name_cross_campus_student_replies_uniform_hint(): void
@@ -369,7 +369,7 @@ class LineWebhookBindingTest extends TestCase
 
         $this->postBindingMessage($campus, 'U' . str_repeat('m', 32), "綁定 {$student->id} +++")->assertOk();
 
-        $this->assertReplyText("綁定格式錯誤，請輸入「綁定 學生代號 手機號碼」，例如：綁定 1234 0912345678。");
+        $this->assertReplyText("還差一點，請照這個格式輸入「綁定 學生代號 手機號碼」，例如：綁定 1234 0912345678。");
     }
 
     public function test_failure_by_name_missing_stored_phone_replies_uniform_hint(): void

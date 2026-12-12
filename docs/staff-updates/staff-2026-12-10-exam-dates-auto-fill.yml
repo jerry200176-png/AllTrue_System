@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-10-exam-dates-auto-fill
+    published_at: "2026-12-10"
+    audiences:
+      - director
+    importance: digest
+    title: 段考日期會自動帶入
+    summary: 系統每天會把對得上的學校段考日期先填好，主任只要補對不上的學校。
+    items:
+      - category: improved
+        text: 段考日期頁還空著的格子，系統每天自動填入參考日期；日期不對請直接修改。
+    source_refs:
+      - "changelog:2026-12-10:exam-dates-auto-fill"

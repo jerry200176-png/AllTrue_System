@@ -54,9 +54,6 @@
       <span class="csc-chip"><i class="csc-dot csc-dot--warn" aria-hidden="true" />請假／取消</span>
       <span v-if="canMove" class="csc-chip">可拖拉改期</span>
     </div>
-    <div v-if="showQuickAdd && createEnabled && canQuickAdd" class="tw:mt-3">
-      <Button variant="secondary" class="tw:h-14 tw:px-5 tw:text-[length:var(--tpl-text-body)]" data-testid="csc-quick-add" @click="$emit('quick-add')">補課／補登…</Button>
-    </div>
   </section>
 </template>
 
@@ -64,7 +61,6 @@
 import { computed, ref, watch } from 'vue';
 import {
   buildCourseSessionCalendarCells,
-  canOfferQuickAddFromCalendar,
   courseSessionCalendarMonthLabel,
   courseSessionCalendarWeekdayLabels,
   toYmd,
@@ -76,8 +72,6 @@ const props = defineProps({
   course: { type: Object, required: true },
   sessions: { type: Array, default: () => [] },
   createEnabled: { type: Boolean, default: true },
-  /** When false (Course Manager sessions), toolbar owns quick-add — no calendar duplicate. */
-  showQuickAdd: { type: Boolean, default: true },
   todayYmd: { type: String, default: () => toYmd(new Date()) },
   initialYear: { type: Number, default: null },
   initialMonth: { type: Number, default: null },
@@ -86,7 +80,7 @@ const props = defineProps({
   /** (session) => true when the parent's isLessonMovable() allows moving it; absent = no drag. */
   canMoveSession: { type: Function, default: null },
 });
-const emit = defineEmits(['create-day', 'quick-add', 'select-day', 'move-session']);
+const emit = defineEmits(['create-day', 'select-day', 'move-session']);
 const canMove = computed(() => typeof props.canMoveSession === 'function');
 const dropDate = ref('');
 let dragFrom = null; // { id, date } of the lesson being dragged
@@ -143,7 +137,6 @@ watch(() => [props.initialYear, props.initialMonth], ([y, m]) => {
 
 const weekdayLabels = courseSessionCalendarWeekdayLabels();
 const monthLabel = computed(() => courseSessionCalendarMonthLabel(viewYear.value, viewMonth.value));
-const canQuickAdd = computed(() => canOfferQuickAddFromCalendar(props.course));
 const cells = computed(() => buildCourseSessionCalendarCells({
   year: viewYear.value, month: viewMonth.value, sessions: props.sessions, todayYmd: props.todayYmd,
 }));

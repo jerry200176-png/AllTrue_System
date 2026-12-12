@@ -21,9 +21,6 @@
             </div>
           </div>
           <div class="tw:flex tw:max-w-full tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-2">
-            <span v-if="engagementVisible && initialEngagement" class="dash-engagement-chip" data-guide="director-engagement-rank">
-              <EngagementRankStrip :engagement="initialEngagement" :reduced-motion="engagementReducedMotion" />
-            </span>
             <TextSizeToggle />
             <Button
               class="director-workbench-v2__refresh tw:size-11"
@@ -257,7 +254,7 @@
                 <div v-else-if="!exceptionWorkflows.length" class="director-state director-state--compact"><span class="material-symbols-outlined" aria-hidden="true">task_alt</span><span>目前沒有待處理的家長請假。</span></div>
                 <div v-else class="director-leave-list">
                   <article v-for="workflow in exceptionWorkflows" :key="workflow.id" :id="`exception-workflow-${workflow.id}`" class="director-leave-case">
-                    <header class="director-leave-case__header"><div><strong>{{ workflow.student?.name || '未命名學生' }}</strong><span v-if="workflow.payload?.is_late" class="badge-amber" style="margin-left:6px;">臨時請假</span><span>{{ workflowStatusLabel(workflow.status) }}</span></div><span>案件 #{{ workflow.id }}</span></header>
+                    <header class="director-leave-case__header"><div><strong>{{ workflow.student?.name || '未命名學生' }}</strong><span v-if="workflow.payload?.is_late" class="badge-amber" style="margin-left:6px;">臨時請假</span><span v-if="workflow.payload?.existing_makeup" class="badge-amber" style="margin-left:6px;">已有補課 {{ workflow.payload.existing_makeup.date }} {{ workflow.payload.existing_makeup.start_time }}</span><span>{{ workflowStatusLabel(workflow.status) }}</span></div><span>案件 #{{ workflow.id }}</span></header>
                     <dl class="director-leave-case__details"><div><dt>原堂次</dt><dd>{{ workflow.class_session?.date || '未提供日期' }} {{ workflow.class_session?.start_time || '' }}–{{ workflow.class_session?.end_time || '' }}</dd></div><div><dt>原因</dt><dd><span v-if="workflow.payload?.is_late" style="color:var(--ds-warning);font-weight:700;margin-right:4px;">【臨時請假】</span>{{ workflow.payload?.reason || '未提供原因' }}</dd></div></dl>
                     <p class="director-leave-case__window">
                       <span class="material-symbols-outlined" aria-hidden="true">date_range</span>
@@ -381,7 +378,6 @@ import { owedCard, renewalCount, oldestEvaluationAge, plainTaskTitle, sevenDayEv
 import TextSizeToggle from '../components/TextSizeToggle.vue';
 import RecentSubstitutesCard from '../components/substitute/RecentSubstitutesCard.vue';
 import TeacherAssessmentFillRateCard from '../components/TeacherAssessmentFillRateCard.vue';
-import EngagementRankStrip from '../components/EngagementRankStrip.vue';
 import OperationsQuickStart from '../components/OperationsQuickStart.vue';
 import PaymentSlipModal from '../components/PaymentSlipModal.vue';
 import { recentSubstitutes as fetchRecentSubstitutes } from '../lib/substituteApi.js';
@@ -412,22 +408,15 @@ import { formatDirectorPersonName } from '../lib/studentClassDisplay.js';
 import { formatCourseRef } from '../lib/studentBillingRows.js';
 import { buildDirectorDashboardTasks, isLiveScheduleRow } from '../lib/directorDashboardTasks.js';
 import { runDashboardLoaders } from '../lib/dashboardLoadPlan.js';
-import { isUserEngagementRankDisplayEnabled } from '../lib/userEngagementDisplay';
 import { trackedFetch } from '../lib/loadingBar';
 
 const props = defineProps({
   branchId: [String, Number],
   unreadFeedbackCount: { type: Number, default: 0 },
-  initialEngagement: { type: Object, default: null },
   focusWorkflowId: { type: [Number, String], default: null },
   focusSection: { type: String, default: null },
 });
 const emit = defineEmits(['navigate']);
-const engagementVisible = computed(() => isUserEngagementRankDisplayEnabled());
-const engagementReducedMotion = computed(() => (
-  typeof window !== 'undefined'
-  && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
-));
 const workflowFocusError = ref('');
 
 const todaySchedules = ref([]);
@@ -1025,6 +1014,10 @@ const getBaseUrl = () => import.meta.env.VITE_API_BASE || '/api';
 const workflowStatusLabel = (status) => ({
   open: '待主任處理',
   candidate_ready: '候選已產生，待確認',
+  teacher_pending: '等老師確認',
+  teacher_confirmed: '老師已確認，待安排補課',
+  parent_choosing: '等家長選補課時段',
+  escalated: '卡住了，待主任處理',
   confirmed: '已確認',
   closed: '已關閉',
 }[String(status || '')] || String(status || '—'));
@@ -1934,14 +1927,6 @@ onBeforeUnmount(() => {
   font-size: 14px;
   font-weight: 500;
   max-width: 42rem;
-}
-.dash-engagement-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 10px;
-  border-radius: var(--ds-radius-pill);
-  border: 1px solid var(--ds-hairline);
-  background: var(--ds-canvas);
 }
 .dash-date-panel {
   display: grid;

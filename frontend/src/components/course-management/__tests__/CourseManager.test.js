@@ -9,8 +9,8 @@ import CourseManager from '../CourseManager.vue'
 vi.mock('../CourseSessionCalendar.vue', () => ({
   default: {
     name: 'CourseSessionCalendar',
-    template: '<div class="csc" data-testid="csc-mock" :data-show-quick-add="String(showQuickAdd)" />',
-    props: ['course', 'sessions', 'createEnabled', 'showQuickAdd'],
+    template: '<div class="csc" data-testid="csc-mock" />',
+    props: ['course', 'sessions', 'createEnabled'],
   },
 }))
 
@@ -85,7 +85,6 @@ function mountCm(extra = {}) {
       calendarEnabled: true,
       createEnabled: true,
       canQuickAdd: true,
-      canClose: true,
       isSessionMode: true,
       isMonthlyMode: false,
       isManualOccurrence: false,
@@ -174,12 +173,15 @@ describe('CourseManager polish', () => {
     w.unmount()
   })
 
-  it('quick-add lives only in sessions toolbar; calendar suppresses duplicate', async () => {
+  it('暫停／結束課程 live only in the ⋯ menu and quick-add only in the sessions toolbar (#6126)', async () => {
+    const overview = mountCm({ tab: 'overview' })
+    expect(overview.findAll('button').filter((b) => /^(暫停|恢復|結束)課程/.test(b.text()))).toHaveLength(0)
+    overview.unmount()
     const w = mountCm({ tab: 'sessions' })
-    expect(w.find('[data-testid="course-manager-quick-add"]').exists()).toBe(true)
+    expect(w.findAll('button').filter((b) => /補課|補登/.test(b.text()))).toHaveLength(1)
     await w.find('[data-testid="course-manager-view-calendar"]').trigger('click')
     await nextTick()
-    expect(w.find('[data-testid="csc-mock"]').attributes('data-show-quick-add')).toBe('false')
+    expect(w.findAll('button').filter((b) => /補課|補登/.test(b.text()))).toHaveLength(1)
     const settingsSlot = pageSource.slice(pageSource.indexOf('<template #settings>'), pageSource.indexOf('</template>', pageSource.indexOf('<template #settings>')) + 11)
     expect(settingsSlot).toContain('@click="leaveCourseManagerSettings"')
     expect(settingsSlot).toContain('返回總覽')
@@ -200,6 +202,14 @@ describe('CourseManager polish', () => {
     await invoice[0].trigger('click')
     expect(w.emitted('action').at(-1)).toEqual([{ name: 'invoice' }])
     expect(w.text()).toContain('產生繳費單')
+    w.unmount()
+  })
+
+  it('routes the usage review action from billing to the lesson list', async () => {
+    const w = mountCm({ tab: 'billing', course: { ...baseCourse(), usage_balance_status: 'review_required' } })
+    const review = w.findAll('button').find((button) => button.text() === '查看上課紀錄')
+    await review.trigger('click')
+    expect(w.emitted('action').at(-1)).toEqual([{ name: 'review-usage-sessions' }])
     w.unmount()
   })
 

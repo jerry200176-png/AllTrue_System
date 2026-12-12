@@ -45,11 +45,11 @@ class CollectionQueueRequestShapeTest extends TestCase
     {
         [$sc, $older, $newer] = $this->newerCoveredOlderOwing();
         $case = $this->fixtureCase('item1_modal_owing_bill', ['course' => $sc->ID, 'invoice:older' => $older->id, 'invoice:newer' => $newer->id]);
-        $res = $this->report($case['endpoint'], $case['request'])->assertOk()->assertJsonPath('invoice_id', $older->id);
-        $this->confirm($res->json('report_id'))->assertOk();
-        // Idempotent: a second confirm and a resubmitted body write nothing more.
+        // #6124 item 2: the form's body carries post + a key, so intake and 確認入帳 are this one request.
+        $res = $this->report($case['endpoint'], $case['request'])->assertOk()->assertJsonPath('invoice_id', $older->id)->assertJsonPath('status', 'confirmed');
+        // Idempotent: a confirm of the posted report and a resubmitted body (same key) write nothing more.
         $this->confirm($res->json('report_id'))->assertStatus(422);
-        $this->report($case['endpoint'], $case['request'])->assertStatus(422)->assertJsonPath('code', 'course_already_paid');
+        $this->report($case['endpoint'], $case['request'])->assertOk()->assertJsonPath('replayed', true)->assertJsonPath('report_id', $res->json('report_id'));
         $this->assertLedger($older, 3000, 'paid');
         $this->assertSame(5000, (int) Payment::where('InvoiceID', $newer->id)->sum('Amount'), 'covered bill untouched');
         $this->assertSame(0, Payment::where('Amount', 0)->count(), 'no NT$0 Payment row');
@@ -77,8 +77,7 @@ class CollectionQueueRequestShapeTest extends TestCase
     {
         [$sc, $inv] = $this->storedPaidLedgerPartial();
         $case = $this->fixtureCase('item3_modal_stored_paid_owing', ['course' => $sc->ID, 'invoice:paid' => $inv->id]);
-        $res = $this->report($case['endpoint'], $case['request'])->assertOk()->assertJsonPath('invoice_id', $inv->id);
-        $this->confirm($res->json('report_id'))->assertOk();
+        $this->report($case['endpoint'], $case['request'])->assertOk()->assertJsonPath('invoice_id', $inv->id)->assertJsonPath('status', 'confirmed');
         $this->assertLedger($inv, 6000, 'paid');
     }
 
@@ -87,10 +86,9 @@ class CollectionQueueRequestShapeTest extends TestCase
     {
         [$sc, $older, $newer] = $this->twoHistoricalOpen(olderOwes: 1000, newerOwes: 800);
         $case = $this->fixtureCase('item4_batch_newer_smaller_amount', ['course' => $sc->ID, 'invoice:older' => $older->id, 'invoice:newer' => $newer->id]);
-        $res = $this->report($case['endpoint'], $case['request'])->assertOk()->assertJsonPath('accepted', 1);
+        $res = $this->report($case['endpoint'], $case['request'])->assertOk()->assertJsonPath('accepted', 1)->assertJsonPath('results.0.status', 'confirmed');
         $report = PaymentReport::findOrFail($res->json('results.0.report_id'));
-        $this->assertSame($newer->id, (int) $report->InvoiceID, 'the pending report targets the displayed bill');
-        $this->confirm($report->id)->assertOk();
+        $this->assertSame($newer->id, (int) $report->InvoiceID, 'the posted report targets the displayed bill');
         $this->assertLedger($newer, 800, 'paid');
         $this->assertLedger($older, 0, 'unpaid');
     }

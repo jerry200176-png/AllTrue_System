@@ -2,6 +2,7 @@
 
 namespace App\Services\Scheduling;
 
+use App\Models\ClassSession;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -27,7 +28,7 @@ final class NonstandardDurationInventoryReporter
     private const LEGACY_ENGINE_FALLBACK_MINUTES = 60;
 
     /** Statuses meaning the session actually took place / is still upcoming. */
-    private const HAPPENED_STATUSES = ['completed', 'attended', 'late'];
+    private const HAPPENED_STATUSES = ClassSession::HELD_STATUSES;
     private const PLANNED_STATUSES = ['scheduled'];
 
     /** Ledger sources representing consumption (mirrors SessionDeductionService). */

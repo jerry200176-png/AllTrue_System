@@ -411,9 +411,6 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
         const cards = ['SYNTHETIC-CARD-A', 'SYNTHETIC-CARD-B', 'SYNTHETIC-CARD-LATE'];
         return route.fulfill({ json: { data: { rfid: cards[read - 1] } } });
       }
-      if (request.method() === 'POST' && url.pathname.endsWith('/engagement/ranks-for')) {
-        return route.fulfill({ json: { ranks: [] } });
-      }
       if (request.method() === 'PUT' && url.pathname.endsWith('/profiles/502')) {
         const update = request.postDataJSON();
         updates.push(update);
@@ -559,11 +556,6 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     await page.route('**/api/v1/**', route => {
       const request = route.request();
       const url = new URL(request.url());
-      if (request.method() === 'POST' && url.pathname.endsWith('/engagement/ranks-for')) {
-        const { user_ids } = request.postDataJSON();
-        expect(user_ids.every(id => teachers.some(teacher => teacher.id === id))).toBe(true);
-        return route.fulfill({ json: { ranks: [] } });
-      }
       if (request.method() === 'PUT' && url.pathname.endsWith('/profiles/501')) {
         const update = request.postDataJSON();
         profileUpdates.push(update);
@@ -790,7 +782,6 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     await page.route('**/api/v1/**', async route => {
       const request = route.request();
       const path = new URL(request.url()).pathname;
-      if (path.endsWith('/engagement/ranks-for')) return route.fulfill({ json: { ranks: [] } });
       if (request.method() !== 'GET') {
         writes.push([request.method(), path]);
         if (path !== '/api/v1/profiles/501/campus-links/1/reject') return route.fulfill({ status: 405, json: {} });
@@ -862,7 +853,6 @@ test('invalidates campus review on a directory switch and keeps a pending result
   await page.route('**/api/v1/**', async route => {
     const request = route.request();
     const url = new URL(request.url());
-    if (url.pathname.endsWith('/engagement/ranks-for')) return route.fulfill({ json: { ranks: [] } });
     if (request.method() !== 'GET') {
       writes.push([request.method(), url.pathname]);
       await release.promise;
@@ -1035,7 +1025,6 @@ test('keeps existing subject and level assignments through a directory outage', 
       Object.assign(profile, update);
       return route.fulfill({ json: profile });
     }
-    if (request.method() === 'POST' && pathname.endsWith('/engagement/ranks-for')) return route.fulfill({ json: { ranks: [] } });
     if (request.method() !== 'GET') return route.fulfill({ status: 405, json: {} });
     if (pathname.endsWith('/teachers')) return route.fulfill({ json: [profile] });
     if (pathname.endsWith('/branches')) return route.fulfill({ json: [{ id: 1, name: '內湖分校' }] });

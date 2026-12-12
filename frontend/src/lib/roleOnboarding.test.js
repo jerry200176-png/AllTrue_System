@@ -46,7 +46,7 @@ assert.deepEqual(
 for (const role of ['teacher', 'director']) {
   const mission = getRoleOnboardingMission(role);
   assert.equal(mission.steps.length, 4);
-  assert.ok(mission.eyebrow && mission.title && mission.description && mission.rankNote);
+  assert.ok(mission.eyebrow && mission.title && mission.description);
   for (const step of mission.steps) {
     assert.ok(step.objective, `${role} ${step.id} needs an operational objective`);
     assert.ok(step.completionPrompt, `${role} ${step.id} needs a completion prompt`);

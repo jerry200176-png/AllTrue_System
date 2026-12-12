@@ -87,6 +87,40 @@ describe('BillList', () => {
     expect(w.emitted('batch')[0]).toEqual(['report', [2, 6]]);
   });
 
+  it('in-app #622: a count contract with no bill yet is picked together with unpaid bills, never with 確認入帳', async () => {
+    const unbilled = row({ id: 21, student_id: 7, student_name: '學生庚', payable_status: 'unbilled', payable_outstanding: null, charge: 4400, can_record_unbilled_count: true });
+    const w = mountList({ alertRows: [...ROWS, unbilled, { ...unbilled, id: 22, student_id: 8, package_id: 8 }], batchModes: { 1: 'confirm', 2: 'report', 21: 'report', 22: 'report' }, canDocs: true, presetFilter: { key: 'all' } });
+    expect(w.find('[data-testid="bill-pick-c22"]').exists()).toBe(false); // a shared-plan member has no direct record
+    await w.get('[data-testid="bill-pick-c21"]').trigger('click');
+    expect(w.get('[data-testid="bill-pick-c1"]').attributes('disabled')).toBeDefined();
+    await w.get('[data-testid="bill-pick-c2"]').trigger('click');
+    await w.get('[data-testid="bill-batch"]').trigger('click');
+    expect(w.emitted('batch')[0][0]).toBe('report');
+    expect([...w.emitted('batch')[0][1]].sort()).toEqual([2, 21]);
+  });
+
+  it('in-app #622: 全選 ticks issued bills only; a no-bill contract (full price) is ticked by hand', async () => {
+    const unbilled = row({ id: 21, student_id: 7, student_name: '學生庚', payable_status: 'unbilled', payable_outstanding: null, charge: 4400, can_record_unbilled_count: true });
+    const w = mountList({ alertRows: [ROWS[1], ROWS[5], unbilled], batchModes: { 2: 'report', 6: 'report', 21: 'report' }, canDocs: true, presetFilter: { key: 'all' } });
+    await w.get('[data-testid="bill-select-all"]').trigger('click');
+    await w.get('[data-testid="bill-batch"]').trigger('click');
+    expect([...w.emitted('batch')[0][1]].sort()).toEqual([2, 6]);
+  });
+
+  it('in-app #622: 全選 still takes 確認入帳 rows when a no-bill contract sorts first, and keeps a hand-ticked one', async () => {
+    const unbilled = row({ id: 21, student_id: 7, student_name: '0先', payable_status: 'unbilled', payable_outstanding: null, charge: 4400, can_record_unbilled_count: true });
+    const w = mountList({ alertRows: [unbilled, ROWS[0]], batchModes: { 1: 'confirm', 21: 'report' }, canDocs: true, presetFilter: { key: 'all' } });
+    await w.get('[data-testid="bill-select-all"]').trigger('click');
+    await w.get('[data-testid="bill-batch"]').trigger('click');
+    expect(w.emitted('batch')[0]).toEqual(['confirm', [1]]);
+
+    const w2 = mountList({ alertRows: [ROWS[1], ROWS[5], unbilled], batchModes: { 2: 'report', 6: 'report', 21: 'report' }, canDocs: true, presetFilter: { key: 'all' } });
+    await w2.get('[data-testid="bill-pick-c21"]').trigger('click');
+    await w2.get('[data-testid="bill-select-all"]').trigger('click');
+    await w2.get('[data-testid="bill-batch"]').trigger('click');
+    expect([...w2.emitted('batch')[0][1]].sort()).toEqual([2, 21, 6]);
+  });
+
   it('emits the clicked row, so the page opens that contract and not the first owing one', async () => {
     const w = mountList({ alertRows: [row({ id: 10 }), row({ id: 11, subject: '英文' })] });
     await w.get('[data-testid="bill-action-c11"]').trigger('click');
@@ -198,6 +232,15 @@ describe('BillList', () => {
     ] });
     expect(w.get('[data-testid="bill-warn-c1"]').text()).toContain('這一期和下一期的日期疊在一起');
     expect(w.get('[data-testid="bill-review-c4"]').text()).toBe('需核對 NT$ 3,400');
+  });
+
+  it('a 需核對 reason comes with its button, which does not open the row (#6124)', async () => {
+    const w = mountList({ alertRows: [
+      row({ id: 4, payment_status: 'amount_review', amount_pending_confirmation: true, review_reasons: ['unbilled_month'] }),
+    ] });
+    await w.get('[data-testid="bill-fix-ask-hq-c4"]').trigger('click');
+    expect(w.emitted('menu')[0][1]).toBe('ask-hq');
+    expect(w.emitted('quick')).toBeUndefined();
   });
 
   it('keeps sorting, defaulting 要開帳單 to fewest lessons first', async () => {

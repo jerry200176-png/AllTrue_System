@@ -15,7 +15,8 @@ class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        //
+        // #6165: the committed reference exam-date table; tests swap in their own rows.
+        $this->app->bind(\App\Services\SchoolExamPeriodReference::class, fn () => \App\Services\SchoolExamPeriodReference::load());
     }
 
     public const BUG_LIMIT_MESSAGE = '回報有點多，請稍後再送；急事請直接找主任。';

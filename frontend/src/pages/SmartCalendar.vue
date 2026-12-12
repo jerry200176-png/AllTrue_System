@@ -426,7 +426,7 @@
     <!-- ===== Quick Add / Edit Modal ===== -->
     <UniversalClassScheduler
       v-if="showModal && !editingCourseId"
-      title="快速排課（統一排課介面）"
+      title="快速排課"
       submit-label="建立課程"
       :branch-id="props.branchId"
       :branch-name="props.branchName || currentBranchName"
@@ -626,6 +626,7 @@
 <script setup>
 import { ymdInTaipei } from '@/lib/sessionDates.js';
 import { ref, shallowReactive, computed, onMounted, onUnmounted, onActivated, onDeactivated, watch, nextTick } from 'vue';
+import { registerPageDiagnostics } from '@/lib/pageDiagnostics';
 import { isDirectorRole } from '../lib/roleCapabilities.js';
 import { toCalendarEvalRecords } from '../lib/calendarEvalRecords.js';
 import { ConfirmDialog } from '@/components/app-overlay';
@@ -646,7 +647,7 @@ import { SUBJECTS, getSubjectLabel as getSubjectText } from '../lib/constants';
 import { fetchSubjectOptions } from '../lib/subjectsApi';
 import { dedupeCalendarRowsByStudentSlot, mergeWeekCalendarOccurrences } from '../lib/calendarOccurrenceMerge';
 import { hasLeaveExceptionForCourseDate } from '../lib/calendarExceptionMerge.js';
-import { hasCrossCampusBusySlot, normalizeCrossCampusBusySlots } from '../lib/crossCampusBusySlots.js';
+import { hasCrossCampusBusySlot, loadCrossCampusBusyByTeacher } from '../lib/crossCampusBusySlots.js';
 import { resolveTeacherAliasIds, courseBelongsToTeacherAlias } from '../lib/teacherAliasMatch';
 import { buildAttendanceNav, buildCourseMgmtOpsNav, buildManualSessionNav, buildStudentsCommercialNav } from '../lib/authoritativeMutationRoutes.js';
 import { lessonStatusBadge, LESSON_STATUS_LEGEND } from '../lib/lessonStatusBadge.js';
@@ -679,6 +680,7 @@ import CalendarExtraLessonModal from '../components/calendar/modals/CalendarExtr
 import CalendarPrintDialog from '../components/calendar/CalendarPrintDialog.vue';
 import {
   fetchTeacherAvailability,
+  fetchTeachersAvailability,
   previewTeacherLeaves,
   batchSubstitute as batchSubstituteApi,
 } from '../lib/substituteApi.js';
@@ -1886,18 +1888,10 @@ async function loadCrossCampusBusySlots() {
     .filter((id) => id > 0);
   if (teacherIds.length === 0) return;
 
-  const entries = await Promise.all(teacherIds.map(async (teacherId) => {
-    try {
-      const response = await fetchTeacherAvailability(teacherId, date);
-      return [String(teacherId), normalizeCrossCampusBusySlots(response?.busy_slots, props.branchId)];
-    } catch {
-      // Availability is advisory; a failed request must not alter the
-      // existing calendar or booking behavior.
-      return [String(teacherId), []];
-    }
-  }));
+  // #5061: one batch request for every column instead of one per teacher.
+  const byTeacher = await loadCrossCampusBusyByTeacher(teacherIds, date, props.branchId, fetchTeachersAvailability);
   if (requestId !== crossCampusAvailabilityRequest) return;
-  crossCampusBusyByTeacher.value = Object.fromEntries(entries);
+  crossCampusBusyByTeacher.value = byTeacher;
 }
 
 function isCrossCampusBusyAt(teacherId, hour) {
@@ -2271,7 +2265,7 @@ const currentSessionChargeDisplay = computed(() => {
 });
 
 // in-app #382: a manual course starts with no lesson, so the calendar can't show it; schedule the first one there.
-const TEACHER_MANUAL_HANDOFF_MESSAGE = '手動排課的第一堂需由主任在「課程查找」按「新增下一堂」排入，排好後就會出現在行事曆。';
+const TEACHER_MANUAL_HANDOFF_MESSAGE = '手動排課的第一堂需由主任在「課程查找」按「排課」排入，排好後就會出現在行事曆。';
 const openManualSessionInCourseMgmt = (studentId, courseId) => emit('navigate', buildManualSessionNav(studentId, courseId));
 // in-app #342: the calendar shows a week; the contract's full lesson list lives in course management (排課與堂次).
 function openAllLessonsInCourseMgmt() {
@@ -3046,6 +3040,12 @@ onDeactivated(() => {
   showCalendarPrint.value = false; // CalendarPrintDialog has its own Teleport + keydown listener; close via its normal path
 });
 onUnmounted(removeContextMenuListeners);
+// #6189: a report sent from this page names the week, day and lesson that was open (ids and dates only).
+onUnmounted(registerPageDiagnostics('calendar', () => ({
+  weekOffset: weekOffset.value,
+  day: selectedDateStr.value,
+  open: showModal.value ? { studentClassId: editingCourseId.value, date: editingActionDate.value || null, sessionId: editingCourseId.value ? historySessionId.value : null } : null, // a new-lesson dialog has no lesson yet
+})));
 </script>
 
 <style scoped>

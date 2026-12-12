@@ -4,7 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\FeeCharge;
 use App\Models\FeePayout;
-use App\Models\Student;
+use App\Services\Billing\FeeLedgerRequests;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -65,30 +65,34 @@ class FeeLedgerController extends Controller
             'charged_on' => 'nullable|date|before_or_equal:today',
         ]);
         $campusId = $this->allowedCampus($request, (int) $data['campus_id']);
-        $ids = array_map('intval', $data['student_ids']);
-        if (Student::query()->whereIn('id', $ids)->where('CampusID', $campusId)->count() !== count($ids)) {
-            return response()->json(['message' => '有學生不在這個分校，請重新選擇。', 'code' => 'student_not_in_campus'], 422);
-        }
+        $ids = array_values(array_map('intval', $data['student_ids']));
         $userId = (int) $request->attributes->get('auth_user')->id;
-        $created = DB::transaction(function () use ($ids, $campusId, $data, $userId) {
+        $canonicalIds = $ids;
+        sort($canonicalIds, SORT_NUMERIC);
+        $fields = ['category' => $data['category'], 'title' => trim($data['title']), 'amount' => (int) $data['amount'],
+            'charged_on' => $data['charged_on'] ?? null];
+        $payload = ['operation' => 'charges', 'student_ids' => $canonicalIds] + $fields;
+        $created = FeeLedgerRequests::store($request->header('Idempotency-Key'), $campusId, $userId, $payload, function () use ($ids, $campusId, $fields, $userId) {
             // Same Student row lock (id order) as StudentController's purge, so a concurrent delete can't slip between
-            // its money check and this insert; re-check inside the lock.
+            // its money check and this insert. Check campus membership inside the same lock.
             $locked = DB::table('Student')->whereIn('id', $ids)->where('CampusID', $campusId)->orderBy('id')->lockForUpdate()->pluck('id');
             if ($locked->count() !== count($ids)) {
                 return null;
             }
 
-            return collect($ids)->map(fn (int $id) => FeeCharge::create([
-                'campus_id' => $campusId, 'student_id' => $id, 'category' => $data['category'], 'title' => trim($data['title']),
-                'amount' => (int) $data['amount'], 'charged_on' => $data['charged_on'] ?? Carbon::today()->toDateString(),
-                'created_by' => $userId,
-            ]));
+            $fields['charged_on'] ??= Carbon::today()->toDateString();
+
+            return array_map(fn (int $id) => (int) FeeCharge::create([
+                'campus_id' => $campusId, 'student_id' => $id, 'created_by' => $userId,
+            ] + $fields)->id, $ids);
         });
         if ($created === null) {
             return response()->json(['message' => '有學生不在這個分校，請重新選擇。', 'code' => 'student_not_in_campus'], 422);
         }
 
-        return response()->json(['charges' => $created->map(fn (FeeCharge $c) => $this->chargeRow($c->load('student:id,name')))], 201);
+        $charges = FeeCharge::query()->with('student:id,name')->where('campus_id', $campusId)->whereIn('id', $created)->orderBy('id')->get();
+
+        return response()->json(['charges' => $charges->map(fn (FeeCharge $charge) => $this->chargeRow($charge))], 201);
     }
 
     public function pay(Request $request, int $id): JsonResponse
@@ -134,11 +138,14 @@ class FeeLedgerController extends Controller
             'amount' => 'required|integer|min:1|max:2000000',
             'paid_on' => 'required|date|before_or_equal:today',
         ]);
-        $payout = FeePayout::create([
-            'campus_id' => $this->allowedCampus($request, (int) $data['campus_id']), 'category' => $data['category'],
+        $campusId = $this->allowedCampus($request, (int) $data['campus_id']);
+        $userId = (int) $request->attributes->get('auth_user')->id;
+        $fields = ['category' => $data['category'],
             'title' => trim($data['title']), 'amount' => (int) $data['amount'], 'paid_on' => $data['paid_on'],
-            'created_by' => (int) $request->attributes->get('auth_user')->id,
-        ]);
+        ];
+        [$payoutId] = FeeLedgerRequests::store($request->header('Idempotency-Key'), $campusId, $userId, ['operation' => 'payout'] + $fields,
+            fn () => [(int) FeePayout::create(['campus_id' => $campusId, 'created_by' => $userId] + $fields)->id]);
+        $payout = FeePayout::query()->where('campus_id', $campusId)->findOrFail($payoutId);
 
         return response()->json(['payout' => $this->payoutRow($payout)], 201);
     }

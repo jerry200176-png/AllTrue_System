@@ -35,7 +35,7 @@ final class SubjectUnitsTimelineService
         $subjectIds = [];
 
         // in-app #488: courses with a lesson in range scheduled to someone other than the contract teacher. Only their
-        // lessons are re-resolved (one lookup each); every other lesson keeps its recorded / contract teacher.
+        // lessons are re-resolved (one batched lookup, #6142); every other lesson keeps its recorded / contract teacher.
         $substituted = DB::table('schedules as sch')->join('StudentClass as sc', 'sc.ID', '=', 'sch.student_course_id')
             ->whereBetween('sch.schedule_date', [$start->toDateString(), $end->toDateString()])
             ->whereNotNull('sch.teacher_id')->whereColumn('sch.teacher_id', '<>', 'sc.TeacherID')
@@ -271,12 +271,20 @@ final class SubjectUnitsTimelineService
      */
     private function taughtBy(iterable $rows, ?int $teacherId, array $substituted): array
     {
+        // #6142: one batched lookup for all rows (was one query per lesson).
+        $lookup = [];
+        foreach ($rows as $row) {
+            if (isset($substituted[(int) $row->course_id]) && (int) $row->teacher_id === (int) $row->contract_teacher_id) {
+                $lookup[] = ['course_id' => (int) $row->course_id, 'date' => substr((string) $row->event_date, 0, 10),
+                    'start_time' => $row->start_time !== null ? (string) $row->start_time : null, 'contract_teacher_id' => (int) $row->contract_teacher_id];
+            }
+        }
+        $teachers = SubstituteScheduleService::teachersForOccurrences($lookup);
         $out = [];
         foreach ($rows as $row) {
-            $contract = (int) $row->contract_teacher_id;
-            if (isset($substituted[(int) $row->course_id]) && (int) $row->teacher_id === $contract) {
-                $row->teacher_id = SubstituteScheduleService::teacherForOccurrence((int) $row->course_id, (string) $row->event_date,
-                    $contract, $row->start_time !== null ? (string) $row->start_time : null);
+            $key = SubstituteScheduleService::occurrenceKey((int) $row->course_id, (string) $row->event_date, $row->start_time !== null ? (string) $row->start_time : null);
+            if (isset($substituted[(int) $row->course_id]) && (int) $row->teacher_id === (int) $row->contract_teacher_id && isset($teachers[$key])) {
+                $row->teacher_id = $teachers[$key];
             }
             if ($teacherId === null || (int) $row->teacher_id === $teacherId) {
                 $out[] = $row;

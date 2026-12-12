@@ -54,16 +54,12 @@ ops-stranded-classify-refresh.yml
 ops-td059-monitor.yml
 ops-unattended-session-29212.yml
 ops-unpaid-history-audit.yml
-pop-contract-charge-correction-3868.yml
 pop-execute.yml
 pop-founder-scoped-repair.yml
-pop-invoice1997-stale-values.yml
-pop-invoice-header-item-repair.yml
 pop-mount-reviewed-financial-once.yml
 pop-package-ledger-net-repair-4455.yml
 pop-duplicate-attended-cancel.yml
 pop-forward-extra-cancel.yml
-pop-duplicate-history-pin-repair.yml
 pop-taught-lesson-signin-repair.yml
 pop-forward-overdeduct-reassign.yml
 pop-past-scheduled-cancel.yml
@@ -71,10 +67,6 @@ pop-td076-occurrence-repairs.yml
 pop-telegram-webhook-secret.yml
 pop-shared-pool-trim.yml
 pop-unbilled-backlog-catchup.yml
-pop-billing-period-rekey.yml
-pop-unpaid-hidden-closures.yml
-pop-unused-lessons-closeout-5617.yml
-pop-backfilled-past-lessons-5803.yml
 pop-lesson-reassign-48562.yml
 pop-package-reassign-2219.yml
 production-case-dump.yml

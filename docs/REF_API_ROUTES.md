@@ -285,6 +285,7 @@
 | PUT | `api/v1/course-packages/{id}` | `CoursePackageController@update` | role+campus |
 | POST | `api/v1/course-packages/{id}/bind-courses` | `CoursePackageController@bindCourses` | role+campus |
 | POST | `api/v1/course-packages/{id}/month-bill` | `CoursePackageController@monthBill` | role+campus |
+| POST | `api/v1/course-packages/{id}/rebalance` | `CoursePackageController@rebalance` | role+campus |
 | POST | `api/v1/course-packages/{id}/rebuild-ledger` | `CoursePackageController@rebuildLedger` | role+campus |
 | POST | `api/v1/course-packages/{id}/recompute` | `CoursePackageController@recompute` | role+campus |
 
@@ -325,19 +326,6 @@
 | GET | `api/v1/dunning/history` | `DunningController@history` | role+campus |
 | GET | `api/v1/dunning/rules` | `DunningController@rules` | role+campus |
 | POST | `api/v1/dunning/trigger` | `DunningController@trigger` | role+campus |
-
-## /api/v1/engagement
-
-| Method | URI | Action | Auth |
-|--------|-----|--------|------|
-| POST | `api/v1/engagement/award-xp` | `EngagementController@awardXp` | role |
-| GET | `api/v1/engagement/badges` | `EngagementController@badges` | role |
-| POST | `api/v1/engagement/badges/{key}/toggle-visibility` | `EngagementController@toggleBadgeVisibility` | role |
-| GET | `api/v1/engagement/event-types` | `EngagementController@eventTypes` | role |
-| GET | `api/v1/engagement/my-progress` | `EngagementController@myProgress` | role |
-| GET | `api/v1/engagement/rank-thresholds` | `EngagementController@rankThresholds` | role |
-| POST | `api/v1/engagement/ranks-for` | `EngagementController@ranksFor` | role |
-| GET | `api/v1/engagement/xp-history` | `EngagementController@xpHistory` | role |
 
 ## /api/v1/enrollments
 
@@ -559,6 +547,13 @@
 | PATCH | `api/v1/learning-records/{learningRecord}/teacher` | `LearningRecordController@updateTeacher` | role+campus |
 | PUT | `api/v1/learning-records/{learningRecord}/teacher-comment` | `LearningRecordTeacherCommentController@upsert` | role+campus |
 
+## /api/v1/leave-cases
+
+| Method | URI | Action | Auth |
+|--------|-----|--------|------|
+| GET | `api/v1/leave-cases/pending` | `LeaveTeacherStageController@teacherIndex` | role+campus |
+| POST | `api/v1/leave-cases/{id}/teacher-confirm` | `LeaveTeacherStageController@teacherConfirm` | role+campus |
+
 ## /api/v1/line
 
 | Method | URI | Action | Auth |
@@ -590,6 +585,7 @@
 | POST | `api/v1/me/pin/verify` | `PinVerificationController@verify` | public |
 | GET | `api/v1/me/security` | `AuthController@security` | public |
 | POST | `api/v1/me/security/logout-others` | `AuthController@logoutOtherSessions` | public |
+| DELETE | `api/v1/me/security/sessions/{id}` | `AuthController@revokeSession` | public |
 | GET | `api/v1/me/unread-feedback-count` | `LearningRecordFeedbackController@unreadCount` | role+campus |
 
 ## /api/v1/notifications
@@ -622,11 +618,15 @@
 | GET | `api/v1/parent/billing-history` | `ParentPortalController@billingHistory` | public |
 | GET | `api/v1/parent/dashboard` | `ParentPortalController@dashboard` | public |
 | POST | `api/v1/parent/events` | `ParentPortalController@recordParentEvent` | public |
+| GET | `api/v1/parent/exam-reportable` | `ParentExamResultController@reportable` | public |
 | GET | `api/v1/parent/exam-results` | `ParentExamResultController@index` | public |
+| POST | `api/v1/parent/exam-rounds/{examRound}/self-report` | `ParentExamResultController@report` | public |
 | POST | `api/v1/parent/feedback` | `ParentFeedbackController@store` | public |
 | GET | `api/v1/parent/learning-records/{learningRecord}/feedback` | `LearningRecordFeedbackController@parentShow` | public |
 | PUT | `api/v1/parent/learning-records/{learningRecord}/feedback` | `LearningRecordFeedbackController@parentUpsert` | public |
 | POST | `api/v1/parent/learning-records/{learningRecord}/feedback/reply` | `LearningRecordFeedbackController@parentReply` | public |
+| POST | `api/v1/parent/leave-cases/{id}/pick` | `LeaveTeacherStageController@parentPick` | public |
+| GET | `api/v1/parent/leave-cases/{id}/slots` | `LeaveTeacherStageController@parentSlots` | public |
 | POST | `api/v1/parent/login` | `ParentPortalController@login` | public |
 | POST | `api/v1/parent/login-line` | `ParentPortalController@loginWithLine` | public |
 | GET | `api/v1/parent/notification-preferences` | `ParentPortalController@getNotificationPreferences` | public |
@@ -871,6 +871,9 @@
 | GET | `api/v1/students/{student}/learning-timeline` | `LearningRecordStudentTimelineController@show` | role+campus |
 | GET | `api/v1/students/{student}/line-bindings` | `StudentController@lineBindings` | role+campus |
 | DELETE | `api/v1/students/{student}/line-bindings/{binding}` | `StudentController@removeLineBinding` | role+campus |
+| GET | `api/v1/students/{student}/line-pairing-codes` | `StudentController@linePairingCodes` | role+campus |
+| POST | `api/v1/students/{student}/line-pairing-codes` | `StudentController@issueLinePairingCode` | role+campus |
+| DELETE | `api/v1/students/{student}/line-pairing-codes/{code}` | `StudentController@revokeLinePairingCode` | role+campus |
 | GET | `api/v1/students/{student}/study-classmates` | `StudentStudyTaskBulkController@classmates` | role+campus |
 | GET | `api/v1/students/{student}/study-tasks` | `StudentStudyTaskController@index` | role+campus |
 | POST | `api/v1/students/{student}/study-tasks` | `StudentStudyTaskController@store` | role+campus |
@@ -933,6 +936,7 @@
 | Method | URI | Action | Auth |
 |--------|-----|--------|------|
 | GET | `api/v1/teacher-attendance` | `TeacherAttendanceController@index` | role+campus |
+| POST | `api/v1/teacher-attendance/clock` | `TeacherAttendanceController@clock` | role+campus |
 | GET | `api/v1/teacher-attendance/export` | `TeacherAttendanceController@export` | role+campus |
 | GET | `api/v1/teacher-attendance/export-monthly` | `TeacherAttendanceController@exportMonthly` | role+campus |
 | POST | `api/v1/teacher-attendance/month-close` | `TeacherAttendanceController@closeMonth` | role+campus |
@@ -962,6 +966,7 @@
 | Method | URI | Action | Auth |
 |--------|-----|--------|------|
 | GET | `api/v1/teachers` | `Closure` | role+campus |
+| GET | `api/v1/teachers/availability` | `SubstituteController@availabilityBatch` | role+campus |
 | GET | `api/v1/teachers/{id}/availability` | `SubstituteController@availability` | role+campus |
 
 ## /api/v1/teaching-logs

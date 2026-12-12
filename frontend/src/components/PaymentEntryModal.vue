@@ -10,11 +10,17 @@
       <div class="pe-info">
         <span class="pe-info-item"><strong>學生</strong>{{ row?.student_name }}</span>
         <span class="pe-info-item"><strong>科目</strong>{{ row?.subject }}</span>
-        <span v-if="row?.billing_period" class="pe-info-item"><strong>期別</strong>{{ row.billing_period }}<small v-if="periodRange" class="pe-period-range">（{{ periodRange }}）</small></span>
-        <span v-if="row?.payable_status !== 'unbilled'" class="pe-info-item"><strong>{{ row?.payable_status === 'invoiced' ? '帳單應繳' : '應繳' }}</strong>NT$ {{ Number(row?.payable_amount ?? 0).toLocaleString('zh-TW') }}</span>
-        <span v-else class="pe-info-item pe-info-item--pending"><strong>應繳</strong>還沒開帳單</span>
-        <span v-if="row?.estimated_amount != null" class="pe-info-item pe-info-item--muted"><strong>估算</strong>NT$ {{ Number(row.estimated_amount).toLocaleString('zh-TW') }}</span>
-        <span v-if="row?.billing_period" class="pe-info-item"><strong>帳務期間</strong>{{ periodRange || row.billing_period }}</span>
+        <template v-if="monthlyQuote">
+          <span class="pe-info-item"><strong>期別</strong>{{ monthlyQuote.period }}</span>
+          <span v-if="monthlyQuote.amount !== null" class="pe-info-item"><strong>送出時應收</strong>NT$ {{ monthlyQuote.amount.toLocaleString('zh-TW') }}</span>
+        </template>
+        <template v-else>
+          <span v-if="row?.billing_period" class="pe-info-item"><strong>期別</strong>{{ row.billing_period }}<small v-if="periodRange" class="pe-period-range">（{{ periodRange }}）</small></span>
+          <span v-if="row?.payable_status !== 'unbilled'" class="pe-info-item"><strong>{{ row?.payable_status === 'invoiced' ? '帳單應繳' : '應繳' }}</strong>NT$ {{ Number(row?.payable_amount ?? 0).toLocaleString('zh-TW') }}</span>
+          <span v-else class="pe-info-item pe-info-item--pending"><strong>應繳</strong>還沒開帳單</span>
+          <span v-if="row?.estimated_amount != null" class="pe-info-item pe-info-item--muted"><strong>估算</strong>NT$ {{ Number(row.estimated_amount).toLocaleString('zh-TW') }}</span>
+          <span v-if="row?.billing_period" class="pe-info-item"><strong>帳務期間</strong>{{ periodRange || row.billing_period }}</span>
+        </template>
       </div>
 
       <form @submit.prevent="submit">
@@ -65,13 +71,13 @@
               step="1"
             />
           </div>
-          <div v-if="amountMismatch" class="pe-workflow-hint" role="alert" data-testid="pe-amount-mismatch">
+          <div v-if="receiptMismatch" class="pe-workflow-hint" role="alert" data-testid="pe-amount-mismatch">
             <span class="material-symbols-outlined" aria-hidden="true">warning</span>
             <div>
-              <p>{{ amountMismatch }}</p>
+              <p>{{ receiptMismatch }}</p>
               <label class="pe-check tw:min-h-11">
                 <input v-model="amountAcknowledged" type="checkbox" data-testid="pe-amount-ack" />
-                我已核對本次登記金額
+                {{ monthlyQuote ? '我已核對這筆付款的月份' : '我已核對本次登記金額' }}
               </label>
             </div>
           </div>
@@ -87,7 +93,7 @@
           <span class="material-symbols-outlined" aria-hidden="true">info</span>
           <span v-if="legacyBackfill" data-testid="pe-legacy-hint">送出即入帳，不需要再確認：會建立已確認的收款紀錄（沒有帳單時一併開帳單）。收齊時維持已收；少於帳單未收額時，剩下的會列為未繳。</span>
           <span v-else-if="form.free_gift">送出後直接留下一張 NT$ 0「{{ FREE_GIFT_LABEL }}」帳單，不是收款，不需要確認入帳。</span>
-          <span v-else>送出後是「{{ TUITION_STATUS_CONFIG.pending_report.label }}」，按「確認入帳」才算已收。</span>
+          <span v-else>送出就算已收。</span>
         </div>
 
         <div class="pe-field">
@@ -101,8 +107,8 @@
 
         <div class="pe-actions">
           <button type="button" class="ghost" :disabled="submitting" @click="requestClose">取消</button>
-          <button v-if="nextOffer && !legacyBackfill" type="button" class="ghost" :disabled="submitting" data-testid="pe-save-next" @click="submit(true)">儲存並看下一筆未繳</button>
-          <button type="submit" class="primary" :disabled="submitting">
+          <button v-if="nextOffer && !legacyBackfill" type="button" class="ghost" :disabled="saveDisabled" data-testid="pe-save-next" @click="submit(true)">儲存並看下一筆未繳</button>
+          <button type="submit" class="primary" :disabled="saveDisabled">
             <span v-if="submitting" class="material-symbols-outlined spin" style="font-size:16px">progress_activity</span>
             {{ submitting ? '處理中…' : (form.free_gift ? `登錄${FREE_GIFT_LABEL}帳單` : '登記收款') }}
           </button>
@@ -117,8 +123,8 @@ import { ref, reactive, watch, computed, h } from 'vue';
 import AtDialog from './design-system/AtDialog.vue';
 import BillCorrectionDialog from './BillCorrectionDialog.vue';
 import { Button } from '@/components/ui/button';
-import { backfillLegacyPayment, recordPayment } from '../lib/paymentActions.js';
-import { FREE_GIFT_LABEL, REPORT_STATUS_LABELS, TUITION_STATUS_CONFIG } from '../lib/courseMoneyState.js';
+import { backfillLegacyPayment, newKey, recordPayment } from '../lib/paymentActions.js';
+import { FREE_GIFT_LABEL, REPORT_STATUS_LABELS } from '../lib/courseMoneyState.js';
 
 const props = defineProps({
   show: { type: Boolean, default: false },
@@ -139,18 +145,12 @@ const PlainShell = (p, { slots, emit }) => (p.open
 PlainShell.props = ['open', 'placement', 'title', 'panelClass'];
 PlainShell.emits = ['close'];
 const LEGACY_ZERO_FEE_HELP = '這門課費用是 0，無須繳費，不需要補登收款，也不需要改成未繳。若這門課其實要收費，請先到課程管理設定費用，再回來補登。';
+const BILLING_MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const periodRange = computed(() => (props.row?.billing_period_start && props.row?.billing_period_end ? `${props.row.billing_period_start.replaceAll("-", "/")}–${props.row.billing_period_end.replaceAll("-", "/")}` : ""));
 const legacyBackfill = computed(() => props.mode === 'legacy-backfill');
 const formTitle = computed(() => (legacyBackfill.value ? '補登收款' : '登記收款'));
 // One key per opened form, kept across failed submits: a retry after a lost response replays instead of paying twice.
 const idempotencyKey = ref('');
-function newKey() {
-  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
-  const b = globalThis.crypto.getRandomValues(new Uint8Array(16));
-  b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
-  const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
-}
 
 const emit = defineEmits(['close', 'confirmed', 'pending', 'conflict']);
 
@@ -170,6 +170,19 @@ const form = reactive({
 
 const submitting = ref(false);
 const submitError = ref('');
+const monthlyQuote = ref(null);
+const targetInvoiceId = computed(() => props.row?.payable_invoice_id ?? props.row?.invoice_id);
+const saveDisabled = computed(() => {
+  const quote = monthlyQuote.value;
+  if (submitting.value || !quote) return submitting.value;
+  if (quote.amount === null) return true;
+  return quote.amount === 0 ? !form.free_gift : Number(form.amount) !== quote.amount;
+});
+watch([() => props.show, () => props.row?.id, targetInvoiceId, () => props.mode, () => form.payment_date], () => {
+  if (!monthlyQuote.value) return;
+  monthlyQuote.value = null;
+  submitError.value = '';
+});
 const correctableInvoiceId = ref(null); // the refusal's pointer to the bill a director may correct (只有開放更正的分校才會有)
 const correctOpen = ref(false);
 function onBillCorrected() {
@@ -195,9 +208,14 @@ const amountComparison = computed(() => {
   return Number.isFinite(amount) && amount >= 0 ? { amount, unbilled } : null;
 });
 const amountAcknowledged = ref(false);
-const amountMismatch = computed(() => {
-  const comparison = amountComparison.value;
+const receiptMismatch = computed(() => {
   const entered = Number(form.amount);
+  const quote = monthlyQuote.value;
+  if (quote) {
+    if (quote.amount === 0 || entered !== quote.amount || !quote.previousPeriod || quote.previousPeriod === quote.period) return '';
+    return `應收期別從 ${quote.previousPeriod} 更新為 ${quote.period}，請核對這筆付款的月份。`;
+  }
+  const comparison = amountComparison.value;
   if (!comparison || form.amount === '' || form.amount == null || !Number.isFinite(entered)
     || entered <= 0 || entered === comparison.amount) return '';
   const money = value => `NT$ ${Number(value).toLocaleString('zh-TW')}`;
@@ -212,7 +230,7 @@ const amountMismatch = computed(() => {
 watch([
   () => props.show,
   () => props.row?.id,
-  () => props.row?.payable_invoice_id ?? props.row?.invoice_id,
+  targetInvoiceId,
   () => props.mode,
   () => form.amount,
   () => amountComparison.value?.amount,
@@ -234,13 +252,13 @@ watch(() => props.show, (val) => {
     form.free_gift = false;
     submitError.value = '';
     correctableInvoiceId.value = null;
-    idempotencyKey.value = legacyBackfill.value ? newKey() : '';
+    idempotencyKey.value = newKey(); // one key per opened form: a resend of the same press cannot record twice
   }
 });
 
 
 async function submit(andNext = false) {
-  if (submitting.value) return;
+  if (saveDisabled.value) return;
   andNext = andNext === true; // the form's submit event also lands here
   submitError.value = '';
   correctableInvoiceId.value = null;
@@ -270,15 +288,18 @@ async function submit(andNext = false) {
     return;
   }
 
-  if (amountMismatch.value && !amountAcknowledged.value) {
-    submitError.value = '登記金額與目前顯示的金額不同，請先核對並勾選確認。';
+  if (receiptMismatch.value && !amountAcknowledged.value) {
+    submitError.value = monthlyQuote.value
+      ? '請先核對這筆付款的月份並勾選確認。'
+      : '登記金額與目前顯示的金額不同，請先核對並勾選確認。';
     return;
   }
 
+  const row = props.row;
   submitting.value = true;
   try {
     const body = {
-      student_class_id: props.row.id,
+      student_class_id: row.id,
       payment_date: form.payment_date,
       payment_method: form.payment_method,
       amount,
@@ -287,9 +308,14 @@ async function submit(andNext = false) {
       body.free_gift = true;
     }
     // Pay the bill whose outstanding prefilled the amount (payable_invoice_id), not a display invoice_id (#3875, #3888).
-    const invoiceId = props.row.payable_invoice_id ?? props.row.invoice_id;
+    const invoiceId = targetInvoiceId.value;
     if (invoiceId) { // the backfill pays the bill shown too (#4367), so the server cannot pick another
       body.invoice_id = invoiceId;
+    }
+    const unbilledRecord = !invoiceId && !legacyBackfill.value && !form.free_gift && row.payable_status === 'unbilled';
+    const shownPeriod = monthlyQuote.value?.period ?? row.billing_period;
+    if (unbilledRecord && BILLING_MONTH.test(shownPeriod)) {
+      body.billing_period = shownPeriod;
     }
     if (form.payment_method === 'transfer' && form.account_last5) {
       body.account_last5 = form.account_last5;
@@ -298,10 +324,25 @@ async function submit(andNext = false) {
       body.note = form.note.trim();
     }
 
+    // #6124 item 2 (Founder 2026-12-09): the director's own record is posted by the server in the same request.
     const res = legacyBackfill.value
       ? await backfillLegacyPayment({ ...body, idempotency_key: idempotencyKey.value })
-      : await recordPayment(body);
+      : await recordPayment(form.free_gift ? body : { ...body, post: true, idempotency_key: idempotencyKey.value });
     if (!res.ok) {
+      if (unbilledRecord && ['monthly_amount_stale', 'monthly_period_changed'].includes(res.code)) {
+        // The rejection is a quote for this attempt, which may have used a different payment date.
+        if (props.show && props.row?.id === row.id && !targetInvoiceId.value && !legacyBackfill.value && form.payment_date === body.payment_date) {
+          const { billing_period: period, expected_amount: expected } = res.data ?? {};
+          if (BILLING_MONTH.test(period)) {
+            const amount = Number.isInteger(expected) && expected >= 0 ? expected : null;
+            monthlyQuote.value = { period, amount, previousPeriod: body.billing_period };
+            amountAcknowledged.value = false;
+          }
+          submitError.value = res.message || '登錄失敗';
+        }
+        emit('conflict', res.data);
+        return;
+      }
       if (res.code === 'pending_report_exists') {
         submitError.value = `這門課已有${REPORT_STATUS_LABELS.pending}的回報。請先「確認入帳」或「退回」，再登記。`;
         // Refresh authoritative owner data without closing or resetting the entered amount.

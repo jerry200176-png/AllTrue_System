@@ -2,72 +2,14 @@
   <div class="modal-overlay">
     <div class="modal universal-scheduler-modal">
       <header class="scheduler-header">
-        <h3>{{ showTypeChooser && step === 1 ? '新增課程' : title }}</h3>
-        <p class="scheduler-subtitle">
-          <template v-if="showTypeChooser && step === 1">請先選擇要建立的課程類型，下一步再填寫詳細資料。</template>
-          <template v-else>
-            {{ packageMode
-              ? '建立多科共用堂數方案：多個科目共享同一份堂數池，每次上課（不論科目）扣 1 堂。'
-              : '一般課程可在同一份課程中設定不同固定時段、科目與老師；多科固定上課請優先使用此流程。'
-            }}
-          </template>
-        </p>
-        <div v-if="showTypeChooser && step === 2" class="usw-stepper" role="navigation" aria-label="步驟指示">
-          <button type="button" class="usw-stepper-back" @click="goBack">
-            <span class="material-symbols-outlined">arrow_back</span>
-            返回
-          </button>
-          <ol class="usw-stepper-bar" aria-label="步驟">
-            <li class="usw-stepper-item is-done">
-              <span class="usw-stepper-dot material-symbols-outlined">check</span>
-              <span class="usw-stepper-label">選擇類型</span>
-            </li>
-            <li class="usw-stepper-separator" aria-hidden="true"></li>
-            <li class="usw-stepper-item is-active">
-              <span class="usw-stepper-dot">2</span>
-              <span class="usw-stepper-label">{{ packageMode ? '填寫方案資料' : '填寫課程資料' }}</span>
-            </li>
-          </ol>
+        <h3>{{ title }}</h3>
+        <div v-if="allowPackageMode" class="usw-mode" role="group" aria-label="課程類型">
+          <button type="button" :class="{ active: !packageMode }" :aria-pressed="!packageMode" :disabled="submitting" @click="packageMode = false">一般課程</button>
+          <button type="button" :class="{ active: packageMode }" :aria-pressed="packageMode" :disabled="submitting" @click="packageMode = true">多科共用方案</button>
         </div>
+        <p v-if="packageMode" class="scheduler-subtitle">多個科目共用同一份堂數，每上一堂扣 1 堂。</p>
       </header>
 
-      <transition name="usw-step" mode="out-in">
-        <div v-if="showTypeChooser && step === 1" key="step1" class="usw-step1">
-          <div class="usw-step1-cards">
-            <button
-              type="button"
-              class="usw-type-card usw-type-card--general"
-              @click="selectType('general')"
-            >
-              <span class="usw-type-card-icon material-symbols-outlined">menu_book</span>
-              <h4 class="usw-type-card-title">一般課程</h4>
-              <p class="usw-type-card-sub">單一科目、固定排課時間，或一次買斷 N 堂</p>
-              <span class="usw-type-card-tags">
-                <span class="usw-type-card-tag">堂數制</span>
-                <span class="usw-type-card-tag">月結制</span>
-              </span>
-            </button>
-            <button
-              v-if="props.allowPackageMode"
-              type="button"
-              class="usw-type-card usw-type-card--package"
-              @click="selectType('package')"
-            >
-              <span class="usw-type-card-icon material-symbols-outlined">layers</span>
-              <h4 class="usw-type-card-title">多科共用方案（進階）</h4>
-              <p class="usw-type-card-sub">多個科目共用同一份堂數池；續課會加到方案總堂數，不拆成單科契約</p>
-              <span class="usw-type-card-tags">
-                <span class="usw-type-card-tag">堂數制</span>
-                <span class="usw-type-card-tag">月結制</span>
-              </span>
-            </button>
-          </div>
-          <div class="usw-step1-actions">
-            <button class="ghost" type="button" @click="$emit('cancel')">取消</button>
-          </div>
-        </div>
-
-        <div v-else key="step2" class="usw-step2-wrapper">
       <div v-if="packageMode" class="scheduler-layout package-layout">
         <section class="panel-stack">
           <article class="scheduler-card">
@@ -78,7 +20,7 @@
                 role="tab"
                 :aria-selected="pkgForm.payment_type === 'session'"
                 :class="['pkg-billing-option', { active: pkgForm.payment_type === 'session' }]"
-                @click="setPkgPaymentType('session')"
+                @click="setPkgPaymentType('session', $event.currentTarget)"
               >
                 <span class="pkg-billing-title">堂數制</span>
                 <span class="pkg-billing-tag badge-gray">一次購入 N 堂共用池</span>
@@ -88,7 +30,7 @@
                 role="tab"
                 :aria-selected="pkgForm.payment_type === 'monthly'"
                 :class="['pkg-billing-option', { active: pkgForm.payment_type === 'monthly' }]"
-                @click="setPkgPaymentType('monthly')"
+                @click="setPkgPaymentType('monthly', $event.currentTarget)"
               >
                 <span class="pkg-billing-title">月結制</span>
                 <span class="pkg-billing-tag badge-blue">按實際出席堂數計費</span>
@@ -203,7 +145,7 @@
                   type="button"
                   class="pkg-remove-btn"
                   title="移除此科目"
-                  @click.stop="pkgForm.subjects.splice(idx, 1); if (pkgActiveSubjectIdx >= pkgForm.subjects.length) pkgActiveSubjectIdx = Math.max(0, pkgForm.subjects.length - 1)"
+                  @click.stop="removePkgSubject(idx)"
                 >✕</button>
               </div>
               <div class="pkg-card-schedule" @click.stop>
@@ -215,9 +157,14 @@
                   />
                   <span>固定星期／時間預排</span>
                 </label>
-                <span v-if="pkgForm.payment_type === 'session' && subj.fixed_schedule !== true" class="pkg-flexible-hint">
-                  不固定：建立方案時只補登已知日期，不自動預排未來堂次
-                </span>
+                <div v-if="pkgForm.payment_type === 'session' && subj.fixed_schedule !== true" class="pkg-manual-schedule-row">
+                  <select v-model="subj.start_time" class="pkg-inline-time" title="逐堂預設上課時間" aria-label="逐堂預設上課時間" @click.stop>
+                    <option v-for="t in halfHourTimeOptions" :key="'pkg-mt-' + idx + '-' + t" :value="t">{{ t }}</option>
+                  </select>
+                  <span class="pkg-flexible-hint">
+                    在月曆點日期排課，或先留空之後再排
+                  </span>
+                </div>
                 <div v-if="pkgForm.payment_type === 'monthly' || subj.fixed_schedule === true" class="pkg-fixed-schedule-fields">
                   <div class="pkg-weekday-row">
                   <label
@@ -239,17 +186,25 @@
                   </select>
                 </div>
               </div>
-              <div v-if="subj.confirmed_dates.length > 0" class="pkg-card-dates">
-                <span class="pkg-card-count">{{ subj.confirmed_dates.length }} 堂已補登</span>
-                <span
-                  v-for="(d, di) in subj.confirmed_dates"
-                  :key="d"
-                  class="pkg-date-chip"
-                  :style="{ borderColor: pkgSubjectColor(idx), color: pkgSubjectColor(idx) }"
-                >{{ d.slice(5) }}<button type="button" @click.stop="removePkgConfirmedDate(idx, di)">✕</button></span>
-              </div>
-              <div v-else-if="pkgForm.payment_type !== 'monthly'" class="pkg-card-dates">
-                <span class="field-note">點選右側月曆補登已上課日期</span>
+              <div v-if="subj.confirmed_dates.length > 0 || (subj.planned_dates && subj.planned_dates.length > 0)" class="pkg-card-dates">
+                <template v-if="subj.confirmed_dates.length > 0">
+                  <span class="pkg-card-count">{{ subj.confirmed_dates.length }} 堂已補登</span>
+                  <span
+                    v-for="(d, di) in subj.confirmed_dates"
+                    :key="'c-' + d"
+                    class="pkg-date-chip"
+                    :style="{ borderColor: pkgSubjectColor(idx), color: pkgSubjectColor(idx) }"
+                  >{{ d.slice(5) }}<button type="button" :aria-label="`移除補登 ${d}`" @click.stop="removePkgConfirmedDate(idx, di)"><X :size="14" aria-hidden="true" /></button></span>
+                </template>
+                <template v-if="subj.planned_dates && subj.planned_dates.length > 0">
+                  <span class="pkg-card-count">{{ subj.planned_dates.length }} 堂已排課（{{ subj.start_time || '16:00' }}）</span>
+                  <span
+                    v-for="(d, di) in subj.planned_dates"
+                    :key="'p-' + d"
+                    class="pkg-date-chip"
+                    :style="{ borderColor: pkgSubjectColor(idx) }"
+                  >{{ d.slice(5) }}<button type="button" :aria-label="`移除預排 ${d}`" @click.stop="removePkgPlannedDate(idx, di)"><X :size="14" aria-hidden="true" /></button></span>
+                </template>
               </div>
             </div>
             <button
@@ -269,7 +224,13 @@
               <button class="ghost small" type="button" @click="shiftPkgMonth(1)">下個月</button>
             </div>
             <div class="pkg-cal-active-label">
-              點選日期補登至：<strong :style="{ color: pkgSubjectColor(pkgActiveSubjectIdx) }">{{ pkgSubjectLabel(pkgForm.subjects[pkgActiveSubjectIdx]?.subject) }}</strong>
+              <template v-if="pkgAlternatingMode && pkgManualSubjectIndices.length >= 2">
+                下一堂：<strong :style="{ color: pkgSubjectColor(pkgActiveSubjectIdx) }">{{ pkgSubjectLabel(pkgForm.subjects[pkgActiveSubjectIdx]?.subject) }}</strong>（點一次換一科）
+              </template>
+              <template v-else>
+                點選日期排至：<strong :style="{ color: pkgSubjectColor(pkgActiveSubjectIdx) }">{{ pkgSubjectLabel(pkgForm.subjects[pkgActiveSubjectIdx]?.subject) }}</strong>
+                <span v-if="pkgForm.payment_type === 'session' && pkgForm.subjects[pkgActiveSubjectIdx]?.fixed_schedule !== true" class="pkg-cal-mode-hint">（過去＝補登／未來＝預排）</span>
+              </template>
             </div>
             <div class="pkg-cal-tabs">
               <button
@@ -277,9 +238,31 @@
                 :key="idx"
                 type="button"
                 :class="['pkg-cal-tab', { active: pkgActiveSubjectIdx === idx }]"
+                :aria-pressed="pkgActiveSubjectIdx === idx"
                 :style="pkgActiveSubjectIdx === idx ? { background: pkgSubjectColor(idx), borderColor: pkgSubjectColor(idx) } : { borderColor: pkgSubjectColor(idx), color: pkgSubjectColor(idx) }"
                 @click="pkgActiveSubjectIdx = idx"
-              >{{ pkgSubjectLabel(subj.subject) }}</button>
+              >{{ pkgSubjectLabel(subj.subject) }}<span v-if="(subj.planned_dates?.length || 0) > 0"> ({{ subj.planned_dates.length }})</span></button>
+              <button
+                v-if="pkgForm.payment_type === 'session' && pkgManualSubjectIndices.length >= 2"
+                type="button"
+                data-testid="pkg-ab-toggle"
+                :class="['pkg-cal-tab', 'pkg-cal-tab--ab', { active: pkgAlternatingMode }]"
+                :aria-pressed="pkgAlternatingMode"
+                @click="togglePkgAlternatingMode"
+              >輪流點</button>
+            </div>
+            <div v-if="pkgForm.payment_type === 'session' && pkgManualSubjectIndices.length >= 1" class="pkg-quick-draft" data-testid="pkg-quick-draft">
+              <div class="pkg-quick-draft-row">
+                <input v-model="pkgQuickFill.start_date" type="date" class="pkg-quick-date" aria-label="第一堂日期" />
+                <select v-model="pkgQuickFill.pattern" class="pkg-quick-select" aria-label="怎麼排">
+                  <option v-if="pkgManualSubjectIndices.length >= 2" value="alternating">每週一堂，各科輪流</option>
+                  <option value="biweekly">只排這一科，隔週一堂</option>
+                  <option value="weekly">只排這一科，每週一堂</option>
+                </select>
+                <input v-model.number="pkgQuickFill.count" type="number" min="1" :max="Math.max(1, pkgForm.total_sessions)" class="pkg-quick-count" aria-label="排幾堂" />
+                <button type="button" class="ghost small" data-testid="pkg-quick-fill-btn" @click="applyPkgQuickDraft">排到月曆</button>
+                <button v-if="pkgTotalPlannedCount > 0" type="button" class="ghost small" data-testid="pkg-clear-planned-btn" @click="clearPkgPlannedDates">清空</button>
+              </div>
             </div>
             <div class="calendar-weekdays">
               <span v-for="wd in weekdayText" :key="wd">{{ wd }}</span>
@@ -289,17 +272,27 @@
                 v-for="cell in pkgCalendarCells"
                 :key="cell.key"
                 type="button"
-                :class="['calendar-cell', { muted: !cell.inMonth || !cell.isPast, 'pkg-cell-disabled': !cell.isPast }]"
-                :disabled="!cell.isPast"
+                :data-ymd="cell.ymd"
+                :aria-label="pkgCalendarCellLabel(cell)"
+                :class="['calendar-cell', { muted: !cell.inMonth || cell.disabled, 'pkg-cell-disabled': cell.disabled, 'pkg-cell-has-planned': cell.plannedIndices.length > 0 }]"
+                :disabled="cell.disabled"
                 @click="onPkgDateClick(cell)"
               >
                 <span>{{ cell.day }}</span>
-                <div v-if="cell.subjectIndices.length > 0" class="pkg-cell-dots">
+                <div v-if="cell.subjectIndices.length > 0 || cell.plannedIndices.length > 0" class="pkg-cell-dots">
                   <span
                     v-for="si in cell.subjectIndices"
-                    :key="si"
+                    :key="'c-' + si"
+                    class="pkg-cell-dot pkg-cell-dot--past"
+                    :style="{ borderColor: pkgSubjectColor(si) }"
+                    :title="`${pkgSubjectLabel(pkgForm.subjects[si]?.subject)}（補登）`"
+                  ></span>
+                  <span
+                    v-for="si in cell.plannedIndices"
+                    :key="'p-' + si"
                     class="pkg-cell-dot"
                     :style="{ background: pkgSubjectColor(si) }"
+                    :title="`${pkgSubjectLabel(pkgForm.subjects[si]?.subject)} ${pkgForm.subjects[si]?.start_time || '16:00'}（預排）`"
                   ></span>
                 </div>
               </button>
@@ -326,7 +319,7 @@
                 <div class="pkg-summary-lbl">科目數</div>
               </div>
             </div>
-            <div v-else class="pkg-summary-grid">
+            <div v-else class="pkg-summary-grid pkg-summary-grid--4">
               <div class="pkg-summary-item pkg-summary-total">
                 <div class="pkg-summary-num">{{ pkgForm.total_sessions }}</div>
                 <div class="pkg-summary-lbl">總堂數</div>
@@ -335,9 +328,13 @@
                 <div class="pkg-summary-num">{{ pkgTotalConfirmedCount }}</div>
                 <div class="pkg-summary-lbl">已補登</div>
               </div>
+              <div class="pkg-summary-item pkg-summary-planned">
+                <div class="pkg-summary-num">{{ pkgTotalPlannedCount }}</div>
+                <div class="pkg-summary-lbl">已排未來</div>
+              </div>
               <div class="pkg-summary-item pkg-summary-remain">
-                <div class="pkg-summary-num">{{ Math.max(0, pkgForm.total_sessions - pkgTotalConfirmedCount) }}</div>
-                <div class="pkg-summary-lbl">剩餘</div>
+                <div class="pkg-summary-num">{{ Math.max(0, pkgForm.total_sessions - pkgAllocatedSlotCount) }}</div>
+                <div class="pkg-summary-lbl">尚餘可排</div>
               </div>
             </div>
             <div class="pkg-summary-meta">
@@ -372,23 +369,6 @@
                 />
               </div>
 
-              <div v-if="partnerCampuses.length > 0" class="form-group">
-                <label for="ucs-teaching-campus">上課分校</label>
-                <select
-                  id="ucs-teaching-campus"
-                  v-model="form.teaching_campus_id"
-                  aria-label="上課分校"
-                  data-testid="scheduler-teaching-campus"
-                  :disabled="!form.student_id || partnerPickersLoading"
-                >
-                  <option value="">{{ (branchName || getBranchName(props.branchId) || '原報名分校') }}（原分校）</option>
-                  <option v-for="p in partnerCampuses" :key="p.id" :value="Number(p.id)">{{ p.name }}</option>
-                </select>
-                <p class="field-note">
-                  {{ !form.student_id ? '請先選擇學生，再切換合作上課分校。' : (partnerPickersLoading ? '載入合作分校老師與教室中…' : '學費與帳單留在原分校；排課、老師與教室依上課分校。') }}
-                </p>
-              </div>
-
               <div class="form-group">
                 <label>老師 *</label>
                 <SearchableSelect
@@ -399,11 +379,10 @@
               </div>
 
               <div class="form-group">
-                <label>預設科目 *</label>
+                <label>科目 *</label>
                 <select v-model="form.subject">
                   <option v-for="s in subjectOptions" :key="s.value" :value="s.value">{{ s.label }}</option>
                 </select>
-                <p v-if="!isManual" class="field-note">新增星期／新增時段時的預設科目；下方各時段可改為不同科目（會建立多筆學生課程）。</p>
               </div>
 
               <div v-if="scopeWarning" class="scope-warning-banner" style="grid-column: 1 / -1;">
@@ -446,54 +425,12 @@
                 </select>
               </div>
 
-              <div class="form-group">
-                <label>排課方式 *</label>
-                <select v-model="form.scheduling_policy">
-                  <option value="auto_recurrence">自動固定排課</option>
-                  <option value="manual_occurrence">逐堂手動排課</option>
-                </select>
-                <p v-if="form.scheduling_policy === 'manual_occurrence'" class="field-note">
-                  建立課程時不預先產生堂次，之後每次只新增下一堂；v1 不支援共用方案。
-                </p>
-              </div>
-
               <div v-if="form.payment_type === 'session'" class="form-group">
                 <label>購買總堂數 *</label>
                 <input v-model.number="form.total_classes" type="number" min="1" />
               </div>
 
-              <div v-if="canUseActualDuration" class="form-group duration-basis-group">
-                <label>扣堂方式 *</label>
-                <div class="duration-basis-options">
-                  <label class="duration-basis-option">
-                    <input v-model="form.deduction_basis" type="radio" value="fixed_session" />
-                    <span>每次上課扣一堂</span>
-                  </label>
-                  <label class="duration-basis-option">
-                    <input v-model="form.deduction_basis" type="radio" value="actual_duration" />
-                    <span>依實際上課時長換算</span>
-                  </label>
-                </div>
-              </div>
-
-              <template v-if="isActualDuration">
-                <div class="form-group">
-                  <label>這門課的標準一堂時長 *</label>
-                  <input v-model.number="form.standard_lesson_minutes" type="number" min="30" max="480" step="10" />
-                  <p class="hint-text">
-                    這是<strong>這門課自己</strong>的定義，不是全公司的規定；不同課程可以不一樣。
-                    購買 {{ form.total_classes || 0 }} 堂 =
-                    {{ (Number(form.total_classes) || 0) * (courseStandardLessonMinutes || 0) }} 分鐘。
-                  </p>
-                </div>
-
-                <div class="form-group">
-                  <label>預計排課次數 *</label>
-                  <input v-model.number="form.planned_occurrences" type="number" min="1" />
-                </div>
-              </template>
-
-              <template v-else-if="form.payment_type === 'monthly'">
+              <template v-if="form.payment_type === 'monthly'">
                 <div class="form-group">
                   <label>結算日 *</label>
                   <select v-model.number="form.settlement_day">
@@ -515,22 +452,90 @@
               </template>
 
               <div class="form-group">
-                <label>上課教室</label>
-                <select v-model="form.room_id">
-                  <option value="">未指定</option>
-                  <option v-for="r in activeRooms" :key="r.id" :value="r.id">{{ r.name }}</option>
-                </select>
-              </div>
-
-              <CoursePaymentDateField v-if="!isTutoring" v-model="form.paid_at" />
-
-              <div class="form-group">
                 <label>開課日 *</label>
                 <input v-model="form.course_start_date" type="date" />
                 <p v-if="pastCourseStartAutoAddHint && !isManual" class="field-note warning-text">{{ pastCourseStartAutoAddHint }}</p>
                 <p v-if="courseStartDateFarWarning" class="field-note warning-text">{{ courseStartDateFarWarning }}</p>
               </div>
             </div>
+            <details class="usw-more" data-testid="scheduler-more">
+              <summary>更多設定</summary>
+              <div class="scheduler-grid">
+                <div v-if="form.payment_type === 'session'" class="form-group">
+                  <label>排課方式 *</label>
+                  <select v-model="form.scheduling_policy">
+                    <option value="auto_recurrence">自動固定排課</option>
+                    <option value="manual_occurrence">逐堂手動排課</option>
+                  </select>
+                  <p v-if="form.scheduling_policy === 'manual_occurrence'" class="field-note">
+                    先不排課，之後一堂一堂加。
+                  </p>
+                </div>
+
+                <div v-if="canUseActualDuration" class="form-group duration-basis-group">
+                  <label>扣堂方式 *</label>
+                  <div class="duration-basis-options">
+                    <label class="duration-basis-option">
+                      <input v-model="form.deduction_basis" type="radio" value="fixed_session" />
+                      <span>每次上課扣一堂</span>
+                    </label>
+                    <label class="duration-basis-option">
+                      <input v-model="form.deduction_basis" type="radio" value="actual_duration" />
+                      <span>依實際上課時長換算</span>
+                    </label>
+                  </div>
+                </div>
+
+                <template v-if="isActualDuration">
+                  <div class="form-group">
+                    <label>這門課的標準一堂時長 *</label>
+                    <input v-model.number="form.standard_lesson_minutes" type="number" min="30" max="480" step="10" />
+                    <p class="hint-text">
+                      這是<strong>這門課自己</strong>的定義，不是全公司的規定；不同課程可以不一樣。
+                      購買 {{ form.total_classes || 0 }} 堂 =
+                      {{ (Number(form.total_classes) || 0) * (courseStandardLessonMinutes || 0) }} 分鐘。
+                    </p>
+                  </div>
+
+                  <div class="form-group">
+                    <label>預計排課次數 *</label>
+                    <input v-model.number="form.planned_occurrences" type="number" min="1" />
+                  </div>
+                </template>
+
+                <div v-if="partnerCampuses.length > 0" class="form-group">
+                  <label for="ucs-teaching-campus">上課分校</label>
+                  <select
+                    id="ucs-teaching-campus"
+                    v-model="form.teaching_campus_id"
+                    aria-label="上課分校"
+                    data-testid="scheduler-teaching-campus"
+                    :disabled="!form.student_id || partnerPickersLoading"
+                  >
+                    <option value="">{{ (branchName || getBranchName(props.branchId) || '原報名分校') }}（原分校）</option>
+                    <option v-for="p in partnerCampuses" :key="p.id" :value="Number(p.id)">{{ p.name }}</option>
+                  </select>
+                  <p class="field-note">
+                    {{ !form.student_id ? '請先選擇學生，再切換合作上課分校。' : (partnerPickersLoading ? '載入合作分校老師與教室中…' : '學費與帳單留在原分校；排課、老師與教室依上課分校。') }}
+                  </p>
+                </div>
+
+                <div class="form-group">
+                  <label>上課教室</label>
+                  <select v-model="form.room_id">
+                    <option value="">未指定</option>
+                    <option v-for="r in activeRooms" :key="r.id" :value="r.id">{{ r.name }}</option>
+                  </select>
+                </div>
+
+                <CoursePaymentDateField v-if="!isTutoring" v-model="form.paid_at" />
+
+                <div class="form-group" style="grid-column: 1 / -1;">
+                  <label for="ucs-memo">備註</label>
+                  <textarea id="ucs-memo" v-model="form.memo" rows="2" :maxlength="STUDENT_CLASS_MEMO_MAX_LENGTH"></textarea>
+                </div>
+              </div>
+            </details>
           </article>
 
           <article class="scheduler-card">
@@ -641,17 +646,6 @@
             </template>
           </article>
 
-          <article class="scheduler-card">
-            <h4>備註</h4>
-            <div class="form-group">
-              <textarea
-                v-model="form.memo"
-                rows="2"
-                placeholder="可選填"
-                :maxlength="STUDENT_CLASS_MEMO_MAX_LENGTH"
-              ></textarea>
-            </div>
-          </article>
         </section>
 
         <section v-if="form.payment_type === 'monthly'" class="panel-stack">
@@ -845,26 +839,22 @@
           {{ submitting ? '送出中...' : (packageMode ? '建立方案' : submitLabel) }}
         </button>
       </div>
-        </div>
-      </transition>
-
-      <div v-if="confirmBackOpen" class="usw-back-confirm-overlay" @click.self="cancelGoBack">
-        <div class="usw-back-confirm-dialog" role="alertdialog" aria-labelledby="usw-back-confirm-title">
-          <h4 id="usw-back-confirm-title">確認返回</h4>
-          <p>返回將清空已填入的資料，確定返回類型選擇？</p>
-          <div class="usw-back-confirm-actions">
-            <button class="ghost" type="button" @click="cancelGoBack">取消</button>
-            <button class="danger" type="button" @click="confirmGoBack">確認返回</button>
-          </div>
-        </div>
-      </div>
     </div>
+    <ConfirmDialog
+      :open="Boolean(pendingPkgPaymentType)"
+      title="切換計費方式？"
+      description="切換後會清空已補登與預排的日期。"
+      confirm-label="切換計費方式"
+      destructive
+      @confirm="confirmPkgPaymentType"
+      @update:open="onPkgPaymentConfirmationOpen"
+      @close-auto-focus="restorePkgPaymentFocus"
+    />
     <transition name="pkg-toast">
       <div
         v-if="pkgToast.show"
         :class="['pkg-toast', pkgToast.kind === 'error' ? 'pkg-toast--error' : 'pkg-toast--success']"
-        role="status"
-        aria-live="polite"
+        :role="pkgToast.kind === 'error' ? 'alert' : 'status'"
       >
         <span class="material-symbols-outlined">{{ pkgToast.kind === 'error' ? 'error' : 'check_circle' }}</span>
         <span>{{ pkgToast.message }}</span>
@@ -876,9 +866,12 @@
 <script setup>
 import { useToast } from '../composables/useToast';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { X } from '@lucide/vue';
+import ConfirmDialog from './app-overlay/ConfirmDialog.vue';
 import AtNumberStepper from './design-system/AtNumberStepper.vue';
 import { createUniversalClassSchedule } from '../lib/universalSchedulerApi';
 import { createMultiSubjectPackage } from '../lib/coursePackagesApi';
+import { usePackageDatePainting } from '../composables/usePackageDatePainting';
 import { checkTeacherScope, STUDENT_CLASS_MEMO_MAX_LENGTH } from '../lib/constants';
 import { calculateCoverage, lessonEquivalent } from '../lib/lessonCoverage';
 import perfFlags from '../lib/perfFlags';
@@ -1064,80 +1057,6 @@ function setEndDateQuickSelect(months) {
 
 const packageMode = ref(false);
 
-// ── Step wizard state ──
-const showTypeChooser = computed(() => props.allowPackageMode);
-const step = ref(showTypeChooser.value ? 1 : 2);
-const confirmBackOpen = ref(false);
-
-function selectType(type) {
-  if (type === 'package' && !props.allowPackageMode) {
-    return;
-  }
-  packageMode.value = type === 'package';
-  step.value = 2;
-}
-
-function goBack() {
-  if (!showTypeChooser.value) {
-    return;
-  }
-  confirmBackOpen.value = true;
-}
-
-function cancelGoBack() {
-  confirmBackOpen.value = false;
-}
-
-function confirmGoBack() {
-  resetForm();
-  resetPkgForm();
-  packageMode.value = false;
-  step.value = showTypeChooser.value ? 1 : 2;
-  confirmBackOpen.value = false;
-}
-
-function resetForm() {
-  form.student_id = props.initialStudentId ? Number(props.initialStudentId) : '';
-  form.teacher_id = props.initialTeacherId ? Number(props.initialTeacherId) : '';
-  form.subject = 'Math';
-  form.class_type = 'one_on_one';
-  form.trial_target_class_type = null;
-  form.confirmed_dates = [];
-  form.excluded_dates = [];
-  form.total_classes = 8;
-  form.deduction_basis = 'fixed_session';
-  form.standard_lesson_minutes = 120;
-  form.planned_occurrences = 8;
-  form.overage_confirmed = false;
-  form.settlement_day = null;
-  form.monthly_sessions = 4;
-  form.days_of_week = normalizeInitialDaysOfWeek(props.initialDaysOfWeek);
-  form.day_time_slots = [];
-  form.start_time = seededStart;
-  form.duration_hours = 2;
-  form.price_per_session = DEFAULT_PRICE_PER_SESSION;
-  form.payment_type = 'session';
-  form.teaching_campus_id = '';
-  form.room_id = '';
-  form.memo = '';
-  form.paid_at = '';
-  form.course_start_date = toYmd(new Date());
-}
-
-function resetPkgForm() {
-  pkgForm.student_id = props.initialStudentId ? Number(props.initialStudentId) : '';
-  pkgForm.name = '';
-  pkgForm.payment_type = 'session';
-  pkgForm.total_sessions = 24;
-  pkgForm.rate = DEFAULT_PRICE_PER_SESSION;
-  pkgForm.settlement_day = 5;
-  pkgForm.class_type = 'one_on_one';
-  pkgForm.paid_at = '';
-  pkgForm.subjects = [
-    { subject: 'Math', teacher_id: '', duration_hours: 2, start_date: '', fixed_schedule: false, days_of_week: [], start_time: '16:00', confirmed_dates: [] },
-  ];
-}
-
 const pkgForm = reactive({
   student_id: props.initialStudentId ? Number(props.initialStudentId) : '',
   name: '',
@@ -1149,7 +1068,7 @@ const pkgForm = reactive({
   paid_at: '',
   end_date: '',
   subjects: [
-    { subject: 'Math', teacher_id: '', duration_hours: 2, start_date: '', confirmed_dates: [], days_of_week: [], start_time: '16:00' },
+    { subject: 'Math', teacher_id: '', duration_hours: 2, start_date: '', confirmed_dates: [], planned_dates: [], days_of_week: [], start_time: '16:00' },
   ],
 });
 
@@ -1170,9 +1089,12 @@ function togglePkgSubjectFixed(subjectIdx, enabled) {
   const subj = pkgForm.subjects[subjectIdx];
   if (!subj) return;
   subj.fixed_schedule = Boolean(enabled);
-  if (subj.fixed_schedule && (!Array.isArray(subj.days_of_week) || subj.days_of_week.length === 0)) {
-    const anchor = subj.start_date ? new Date(`${subj.start_date}T12:00:00`) : new Date();
-    subj.days_of_week = [weekdayOneToSeven(anchor)];
+  if (subj.fixed_schedule) {
+    subj.planned_dates = [];
+    if (!Array.isArray(subj.days_of_week) || subj.days_of_week.length === 0) {
+      const anchor = subj.start_date ? new Date(`${subj.start_date}T12:00:00`) : new Date();
+      subj.days_of_week = [weekdayOneToSeven(anchor)];
+    }
   }
   if (!subj.fixed_schedule) {
     subj.days_of_week = [];
@@ -1196,7 +1118,7 @@ function showPkgToast(message, kind = 'success') {
   pkgToast.kind = kind;
   pkgToast.show = true;
   if (pkgToastTimer) clearTimeout(pkgToastTimer);
-  pkgToastTimer = setTimeout(() => { pkgToast.show = false; }, 3000);
+  pkgToastTimer = setTimeout(() => { pkgToast.show = false; }, kind === 'error' ? 5000 : 3000);
 }
 
 const pkgRateError = computed(() => {
@@ -1212,17 +1134,47 @@ const pkgSettlementDayError = computed(() => {
   return '';
 });
 
-function setPkgPaymentType(mode) {
+const pendingPkgPaymentType = ref(null);
+let pkgPaymentTrigger;
+
+watch(() => form.payment_type, (type) => { // 逐堂手動排課 is for lesson-count courses only
+  if (type === 'monthly') form.scheduling_policy = 'auto_recurrence';
+});
+
+watch(packageMode, (on) => { // both forms keep what was typed; the chosen student follows
+  if (on) pkgForm.student_id ||= form.student_id;
+  else form.student_id ||= pkgForm.student_id;
+});
+
+function setPkgPaymentType(mode, trigger) {
   if (mode !== 'session' && mode !== 'monthly') return;
   if (pkgForm.payment_type === mode) return;
-  // 若已填入堂數資料（補登日期），切換前提醒使用者
-  const hasConfirmedDates = pkgForm.subjects.some((s) => (s.confirmed_dates || []).length > 0);
-  if (hasConfirmedDates) {
-    const ok = confirm('切換計費方式將清空已補登的堂數設定，確定繼續？');
-    if (!ok) return;
-    pkgForm.subjects.forEach((s) => { s.confirmed_dates = []; });
+  if (pkgForm.subjects.some((s) => s.confirmed_dates.length || s.planned_dates?.length)) {
+    pendingPkgPaymentType.value = mode;
+    pkgPaymentTrigger = trigger;
+    return;
   }
   pkgForm.payment_type = mode;
+}
+
+function confirmPkgPaymentType() {
+  if (!pendingPkgPaymentType.value) return;
+  pkgForm.subjects.forEach((s) => { s.confirmed_dates = []; s.planned_dates = []; });
+  pkgForm.payment_type = pendingPkgPaymentType.value;
+  pendingPkgPaymentType.value = null;
+}
+
+function onPkgPaymentConfirmationOpen(open) {
+  // The shared dialog can emit its close event before emitting confirm.
+  if (!open) queueMicrotask(() => { pendingPkgPaymentType.value = null; });
+}
+
+function restorePkgPaymentFocus(event) {
+  if (pkgPaymentTrigger?.isConnected) {
+    event.preventDefault();
+    pkgPaymentTrigger.focus();
+  }
+  pkgPaymentTrigger = undefined;
 }
 
 const PKG_SUBJECT_COLORS = [
@@ -1230,83 +1182,18 @@ const PKG_SUBJECT_COLORS = [
   '#ec4899', '#06b6d4', '#84cc16', '#f97316', '#6366f1',
 ];
 
-const pkgCurrentMonth = ref(new Date(nowAtOpen.getFullYear(), nowAtOpen.getMonth(), 1));
-const pkgActiveSubjectIdx = ref(0);
-
-const pkgTotalConfirmedCount = computed(() =>
-  pkgForm.subjects.reduce((sum, s) => sum + (s.confirmed_dates?.length || 0), 0)
-);
-
-const pkgAllConfirmedMap = computed(() => {
-  const map = {};
-  pkgForm.subjects.forEach((s, idx) => {
-    for (const d of (s.confirmed_dates || [])) {
-      if (!map[d]) map[d] = [];
-      map[d].push(idx);
-    }
-  });
-  return map;
-});
-
-const pkgCalendarCells = computed(() => {
-  const first = new Date(pkgCurrentMonth.value.getFullYear(), pkgCurrentMonth.value.getMonth(), 1);
-  const firstWeekday = ((first.getDay() + 6) % 7);
-  const start = new Date(first);
-  start.setDate(first.getDate() - firstWeekday);
-  const todayYmd = toYmd(new Date());
-  const cells = [];
-  for (let i = 0; i < 42; i++) {
-    const d = new Date(start);
-    d.setDate(start.getDate() + i);
-    const ymd = toYmd(d);
-    const inMonth = d.getMonth() === pkgCurrentMonth.value.getMonth();
-    const isPast = ymd < todayYmd;
-    const subjectIndices = pkgAllConfirmedMap.value[ymd] || [];
-    cells.push({ key: ymd, ymd, day: d.getDate(), inMonth, isPast, subjectIndices });
-  }
-  return cells;
-});
-
-function shiftPkgMonth(delta) {
-  const base = pkgCurrentMonth.value;
-  pkgCurrentMonth.value = new Date(base.getFullYear(), base.getMonth() + delta, 1);
-}
-
-const pkgMonthLabel = computed(() => {
-  const y = pkgCurrentMonth.value.getFullYear();
-  const m = String(pkgCurrentMonth.value.getMonth() + 1).padStart(2, '0');
-  return `${y}-${m}`;
-});
-
-function onPkgDateClick(cell) {
-  if (!cell?.ymd || !cell.isPast) return;
-  const idx = pkgActiveSubjectIdx.value;
-  const subj = pkgForm.subjects[idx];
-  if (!subj) return;
-  const pos = subj.confirmed_dates.indexOf(cell.ymd);
-  if (pos >= 0) {
-    subj.confirmed_dates.splice(pos, 1);
-    return;
-  }
-  if (pkgTotalConfirmedCount.value + 1 > pkgForm.total_sessions) {
-    alert(`補登堂數合計不可超過總堂數 ${pkgForm.total_sessions}`);
-    return;
-  }
-  subj.confirmed_dates.push(cell.ymd);
-  subj.confirmed_dates.sort();
-}
-
-function removePkgConfirmedDate(idx, dateIdx) {
-  const subj = pkgForm.subjects[idx];
-  if (!subj) return;
-  subj.confirmed_dates.splice(dateIdx, 1);
-}
+const {
+  pkgActiveSubjectIdx, pkgAlternatingMode, pkgQuickFill, pkgManualSubjectIndices, pkgTotalConfirmedCount,
+  pkgTotalPlannedCount, pkgAllocatedSlotCount, pkgCalendarCells, pkgMonthLabel, shiftPkgMonth, togglePkgAlternatingMode,
+  onPkgDateClick, pkgCalendarCellLabel, removePkgConfirmedDate, removePkgPlannedDate, clearPkgPlannedDates, applyPkgQuickDraft,
+  removePkgSubject,
+} = usePackageDatePainting({ pkgForm, toYmd, showPkgToast, pkgSubjectLabel });
 
 function addPkgSubject() {
   if (pkgForm.subjects.length >= 10) return;
   const existing = pkgForm.subjects.map((s) => s.subject);
   const next = ['English', 'Science', 'Chinese', 'Physics', 'Chemistry', 'Biology', 'Social'].find((s) => !existing.includes(s)) || 'English';
-  pkgForm.subjects.push({ subject: next, teacher_id: '', duration_hours: 2, start_date: '', fixed_schedule: false, confirmed_dates: [], days_of_week: [], start_time: '16:00' });
+  pkgForm.subjects.push({ subject: next, teacher_id: '', duration_hours: 2, start_date: '', fixed_schedule: false, confirmed_dates: [], planned_dates: [], days_of_week: [], start_time: '16:00' });
 }
 
 function pkgSubjectColor(idx) {
@@ -1330,7 +1217,8 @@ const partnerPickersLoading = ref(false);
 let partnerFetchSeq = 0;
 
 const effectiveBranchId = computed(() => (form.teaching_campus_id ? Number(form.teaching_campus_id) : props.branchId));
-const activeTeachers = computed(() => (form.teaching_campus_id ? partnerTeachers.value : (props.teachers || [])));
+// 多科共用方案 has no teaching campus: it always uses the home campus's teachers.
+const activeTeachers = computed(() => (form.teaching_campus_id && !packageMode.value ? partnerTeachers.value : (props.teachers || [])));
 const activeRooms = computed(() => (form.teaching_campus_id ? partnerRooms.value : (props.rooms || [])));
 
 watch(
@@ -2342,15 +2230,15 @@ async function submitPackage() {
     const s = pkgForm.subjects[i];
     if (!s.subject) { alert(`第 ${i + 1} 科目未選擇科目`); return; }
     if (!s.teacher_id) { alert(`第 ${i + 1} 科目未選擇老師`); return; }
-    if (!s.start_date) { alert(`第 ${i + 1} 科目未填寫開始日期`); return; }
+    if (!s.start_date && !s.planned_dates?.length) { alert(`第 ${i + 1} 科目未填寫開始日期`); return; }
   }
   const subjectNames = pkgForm.subjects.map((s) => s.subject);
   const dupes = subjectNames.filter((v, i) => subjectNames.indexOf(v) !== i);
   if (dupes.length > 0) {
     if (!confirm(`科目「${[...new Set(dupes)].join('、')}」重複出現，確定要繼續嗎？`)) return;
   }
-  if (!isMonthly && pkgTotalConfirmedCount.value > pkgForm.total_sessions) {
-    alert(`補登堂數合計（${pkgTotalConfirmedCount.value}）超過總堂數（${pkgForm.total_sessions}）`);
+  if (!isMonthly && pkgAllocatedSlotCount.value > pkgForm.total_sessions) {
+    showPkgToast(`補登與逐堂預排堂數合計（${pkgAllocatedSlotCount.value}）超過總堂數（${pkgForm.total_sessions}）`, 'error');
     return;
   }
 
@@ -2367,11 +2255,14 @@ async function submitPackage() {
         subject_name: s.subject,
         teacher_id: Number(s.teacher_id),
         duration_hours: Number(s.duration_hours) || 2,
-        start_date: s.start_date || null,
+        start_date: [s.start_date, s.planned_dates?.[0]].filter(Boolean).sort()[0] || null, // a picked lesson may be earlier
+        start_time: s.start_time || '16:00',
         confirmed_dates: (s.confirmed_dates || []).filter(Boolean),
         ...((isMonthly || s.fixed_schedule === true) && (s.days_of_week || []).length > 0
-          ? { days_of_week: s.days_of_week.map(Number).filter((d) => d >= 1 && d <= 7), start_time: s.start_time || '16:00' }
-          : {}
+          ? { days_of_week: s.days_of_week.map(Number).filter((d) => d >= 1 && d <= 7) }
+          : (!isMonthly && (s.planned_dates || []).length > 0
+            ? { planned_dates: s.planned_dates.filter(Boolean).map((d) => ({ date: d, start_time: s.start_time || '16:00' })) }
+            : {})
         ),
       })),
     };
@@ -2437,8 +2328,9 @@ async function submit() {
     alert('所選老師未綁定目前分校，請改選其他老師');
     return;
   }
-  const slotDurList = (form.day_time_slots || []).length
-    ? (form.day_time_slots || []).map((s) => durationHoursToMinutes(Number(s.duration_hours) || form.duration_hours))
+  const activeSlots = isManual.value ? [] : (form.day_time_slots || []);
+  const slotDurList = activeSlots.length
+    ? activeSlots.map((s) => durationHoursToMinutes(Number(s.duration_hours) || form.duration_hours))
     : [durationHoursToMinutes(form.duration_hours)];
   const minSlotM = Math.min(...slotDurList);
   const maxSlotM = Math.max(...slotDurList);
@@ -2452,13 +2344,11 @@ async function submit() {
   }
   const durationMinutes = maxSlotM;
 
-  if (form.scheduling_policy === 'manual_occurrence') {
+  if (isManual.value) {
     if (form.payment_type !== 'session') {
       alert('逐堂手動排課目前只支援獨立堂數課程。');
       return;
     }
-    const manualMinutes = durationHoursToMinutes(form.duration_hours); // the same value the payload sends
-    if (!(manualMinutes >= 30 && manualMinutes <= 480)) { alert('上課時長請填 0.5 到 8 小時。'); return; }
     const manualTotal = Number(form.total_classes || 0);
     if (!Number.isInteger(manualTotal) || manualTotal < 1) {
       alert('請輸入至少 1 堂的購買堂數。');
@@ -2479,7 +2369,7 @@ async function submit() {
         days_of_week: [],
         day_time_slots: [],
         start_time: normalizeHalfHourTime(form.start_time || '16:00'),
-        duration_minutes: durationHoursToMinutes(form.duration_hours), // the visible 上課時長, not a hidden weekday slot,
+        duration_minutes: durationMinutes,
         rate_unit: 'session',
         ...(!isTutoring.value ? { price_per_session: Math.max(0, Number(form.price_per_session) || 0) } : {}),
         payment_type: 'session',
@@ -3330,19 +3220,6 @@ async function submit() {
   .summary-row {
     grid-template-columns: 1fr;
   }
-
-  .usw-step1-cards {
-    grid-template-columns: 1fr;
-  }
-
-  .usw-stepper {
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .usw-stepper-bar {
-    flex-basis: 100%;
-    order: 2;
-  }
 }
 
 .scope-warning-banner {
@@ -3355,236 +3232,39 @@ async function submit() {
   line-height: 1.5;
 }
 
-/* --- Step wizard --- */
-.usw-stepper {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px dashed var(--ds-canvas-soft);
-}
-.usw-stepper-back {
+.usw-mode {
   display: inline-flex;
-  align-items: center;
   gap: 4px;
-  padding: 6px 10px;
-  border: none;
+  margin-top: 8px;
+  padding: 4px;
+  border-radius: var(--ds-radius-lg);
+  background: var(--ds-canvas-soft);
+}
+.usw-mode button {
+  min-height: var(--ds-control-height-touch);
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--ds-radius-md);
   background: transparent;
-  color: var(--ds-ink);
-  font-size: 13px;
-  font-weight: 500;
+  color: var(--ds-ink-secondary);
+  font-size: var(--ds-font-size-sm);
   cursor: pointer;
-  border-radius: 8px;
-  transition: background 0.15s, color 0.15s;
 }
-.usw-stepper-back:hover {
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink);
-}
-.usw-stepper-back .material-symbols-outlined {
-  font-size: 18px;
-}
-.usw-stepper-bar {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: 1;
-}
-.usw-stepper-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  color: var(--ds-ink-mute);
-  font-weight: 500;
-}
-.usw-stepper-dot {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink-mute);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 13px;
-  font-weight: 600;
-}
-.usw-stepper-item.is-done .usw-stepper-dot {
-  background: var(--ds-success);
-  color: var(--ds-canvas);
-  font-size: 14px;
-}
-.usw-stepper-item.is-done {
-  color: var(--ds-success);
-}
-.usw-stepper-item.is-active .usw-stepper-dot {
-  background: var(--ds-primary, var(--ds-primary));
-  color: var(--ds-canvas);
-}
-.usw-stepper-item.is-active {
-  color: var(--ds-primary-text);
-}
-.usw-stepper-separator {
-  flex: 0 0 24px;
-  height: 2px;
-  background: linear-gradient(90deg, var(--ds-canvas-soft), var(--ds-canvas-soft));
-  border-radius: 2px;
-}
-
-/* Step 1 type selection cards */
-.usw-step1 {
-  padding: 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-.usw-step1-cards {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-}
-.usw-type-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 24px;
-  border: 1px solid var(--ds-canvas-soft);
-  border-radius: 14px;
+.usw-mode button.active {
   background: var(--ds-canvas);
-  text-align: left;
-  cursor: pointer;
-  transition: box-shadow 0.2s, border-color 0.2s, transform 0.1s;
-}
-.usw-type-card:hover {
-  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.08);
-  border-color: var(--ds-canvas-soft);
-  transform: translateY(-2px);
-}
-.usw-type-card:active {
-  transform: scale(0.97);
-}
-.usw-type-card--general:hover {
-  border-color: var(--ds-primary, var(--ds-primary));
-}
-.usw-type-card--package:hover {
-  border-color: var(--ds-success);
-}
-.usw-type-card-icon {
-  font-size: 36px;
-  width: 48px;
-  height: 48px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 12px;
-  background: var(--ds-primary-wash, var(--ds-primary-wash));
-  color: var(--ds-primary-text);
-}
-.usw-type-card--package .usw-type-card-icon {
-  background: var(--ds-success-wash);
-  color: var(--ds-success);
-}
-.usw-type-card-title {
-  margin: 0;
-  font-size: 16px;
+  color: var(--ds-ink);
   font-weight: 600;
-  color: var(--ds-ink);
-}
-.usw-type-card-sub {
-  margin: 0;
-  font-size: 13px;
-  color: var(--ds-ink-mute);
-  line-height: 1.55;
-}
-.usw-type-card-tags {
-  display: inline-flex;
-  gap: 6px;
-  margin-top: 4px;
-  flex-wrap: wrap;
-}
-.usw-type-card-tag {
-  display: inline-flex;
-  padding: 2px 8px;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--ds-ink);
-  background: var(--ds-canvas-soft);
-  border-radius: 999px;
-}
-.usw-step1-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }
 
-/* Step transition */
-.usw-step-enter-active,
-.usw-step-leave-active {
-  transition: opacity 0.18s ease, transform 0.18s ease;
+.usw-more {
+  margin-top: 12px;
+  border-top: 1px solid var(--ds-border);
 }
-.usw-step-enter-from {
-  opacity: 0;
-  transform: translateX(12px);
-}
-.usw-step-leave-to {
-  opacity: 0;
-  transform: translateX(-12px);
-}
-
-/* Back confirm dialog */
-.usw-back-confirm-overlay {
-  position: absolute;
-  inset: 0;
-  background: rgba(15, 23, 42, 0.4);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: inherit;
-  z-index: 10;
-}
-.usw-back-confirm-dialog {
-  background: var(--ds-canvas);
-  border-radius: 12px;
-  padding: 20px 24px;
-  width: min(360px, 90%);
-  box-shadow: 0 20px 40px rgba(15, 23, 42, 0.2);
-}
-.usw-back-confirm-dialog h4 {
-  margin: 0 0 10px;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--ds-ink);
-}
-.usw-back-confirm-dialog p {
-  margin: 0 0 18px;
-  font-size: 14px;
-  color: var(--ds-ink);
-  line-height: 1.6;
-}
-.usw-back-confirm-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-.usw-back-confirm-actions .danger {
-  background: var(--ds-danger);
-  color: var(--ds-canvas);
-  border: none;
-  padding: 8px 14px;
-  border-radius: 8px;
-  font-size: 13px;
+.usw-more summary {
+  min-height: var(--ds-control-height-touch);
+  line-height: var(--ds-control-height-touch);
   font-weight: 600;
   cursor: pointer;
-  transition: background 0.15s;
-}
-.usw-back-confirm-actions .danger:hover {
-  background: var(--ds-danger);
 }
 
 .package-layout {
@@ -3704,6 +3384,8 @@ async function submit() {
   font-size: 11px;
   padding: 0 2px;
   line-height: 1;
+  display: inline-grid;
+  place-items: center;
 }
 .pkg-add-btn {
   margin-top: 8px;
@@ -3751,9 +3433,60 @@ async function submit() {
 .pkg-cal-tab.active {
   color: var(--ds-canvas) !important;
 }
+.pkg-cal-tab--ab {
+  border-color: var(--ds-ink-mute);
+  color: var(--ds-ink-secondary);
+}
+.pkg-cal-tab--ab.active {
+  background: var(--ds-accent);
+  border-color: var(--ds-accent);
+}
+.pkg-cal-mode-hint {
+  font-weight: 400;
+  color: var(--ds-ink-mute);
+  font-size: var(--ds-font-size-xs);
+}
+.pkg-manual-schedule-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+.pkg-quick-draft {
+  background: var(--ds-canvas-soft);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-lg);
+  padding: 6px 8px;
+  margin-bottom: 8px;
+}
+.pkg-quick-draft-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.pkg-quick-date,
+.pkg-quick-select,
+.pkg-quick-count {
+  min-width: 0;
+  max-width: 100%;
+  font-size: var(--ds-font-size-sm);
+  padding: 3px 6px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-canvas);
+}
+.pkg-quick-count {
+  width: 54px;
+  text-align: center;
+}
 .pkg-cell-disabled {
   opacity: .35;
   cursor: default !important;
+}
+.pkg-cell-has-planned {
+  border-color: var(--ds-accent);
 }
 .pkg-cell-dots {
   display: flex;
@@ -3766,6 +3499,11 @@ async function submit() {
   height: 6px;
   border-radius: 50%;
 }
+.pkg-cell-dot--past {
+  background: transparent;
+  border: 1.5px solid;
+  box-sizing: border-box;
+}
 
 /* --- Package summary --- */
 .pkg-summary-grid {
@@ -3773,6 +3511,9 @@ async function submit() {
   grid-template-columns: 1fr 1fr 1fr;
   gap: 8px;
   margin-bottom: 10px;
+}
+.pkg-summary-grid--4 {
+  grid-template-columns: repeat(4, 1fr);
 }
 .pkg-summary-item {
   text-align: center;
@@ -3916,7 +3657,7 @@ async function submit() {
   to   { transform: rotate(360deg); }
 }
 
-/* Toast（右上角，綠色成功／紅色錯誤，3 秒） */
+/* Toast（右上角，成功／錯誤） */
 .pkg-toast {
   position: fixed;
   top: 24px;
@@ -3930,12 +3671,13 @@ async function submit() {
   font-size: 14px;
   font-weight: 500;
   box-shadow: 0 6px 18px rgba(15, 23, 42, 0.18);
-  max-width: 420px;
+  max-width: min(420px, calc(100% - 48px));
+  overflow-wrap: anywhere;
   line-height: 1.5;
 }
 .pkg-toast .material-symbols-outlined { font-size: 20px; }
 .pkg-toast--success { background: var(--ds-success-wash); color: var(--ds-success); }
-.pkg-toast--error   { background: var(--ds-danger-wash); color: var(--ds-danger); }
+.pkg-toast--error   { background: var(--ds-danger-wash); color: var(--ds-danger-text); }
 .pkg-toast-enter-active,
 .pkg-toast-leave-active { transition: opacity 200ms ease, transform 200ms ease; }
 .pkg-toast-enter-from,
@@ -4035,7 +3777,7 @@ async function submit() {
 
 @media (max-width: 760px) {
   .package-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .pkg-card-fields {
     flex-direction: column;
@@ -4050,6 +3792,21 @@ async function submit() {
   }
   .pkg-billing-switch {
     grid-template-columns: 1fr;
+  }
+  .pkg-quick-date,
+  .pkg-quick-select,
+  .pkg-quick-count,
+  .pkg-manual-schedule-row .pkg-inline-time {
+    min-height: var(--ds-control-height-touch);
+    font-size: var(--ds-font-size-lg);
+  }
+  .pkg-quick-draft-row button,
+  .pkg-cal-tab,
+  .pkg-date-chip button {
+    min-height: var(--ds-control-height-touch);
+  }
+  .pkg-date-chip button {
+    min-width: var(--ds-control-height-touch);
   }
 }
 

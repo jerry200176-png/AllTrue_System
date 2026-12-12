@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-12-paid-month-covers-lessons
+    published_at: "2026-12-12"
+    audiences:
+      - director
+    importance: digest
+    title: 已繳清的月結課不再寫「還沒開帳單」
+    summary: 整個月的錢都收了，某一堂卻顯示還沒開帳單的情況修好了。
+    items:
+      - category: fixed
+        text: 當月的課都點完名、帳單金額也等於這些課的總額時，每一堂都會顯示「已收」，不會再請你把課補進帳單。
+    source_refs:
+      - "changelog:2026-12-12:paid-month-covers-lessons"

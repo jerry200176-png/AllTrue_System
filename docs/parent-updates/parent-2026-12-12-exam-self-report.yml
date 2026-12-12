@@ -1,0 +1,8 @@
+updates:
+  - id: parent-2026-12-12-exam-self-report
+    published_at: "2026-12-12"
+    expires_at: "2027-01-12"
+    kind: improvement
+    title: 段考分數可以自己填了
+    summary: 到「學習」分頁的「填段考分數」，選科目填分數就好，老師會收到通知。
+    details: 家長或學生都可以填。如果和別人填的分數不同，兩個分數都會先留著，等老師核對。

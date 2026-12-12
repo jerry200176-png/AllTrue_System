@@ -121,6 +121,8 @@ describe('BillingGuide', () => {
     expect(hits('slip')).toEqual([]);
     expect(w.get('[data-testid="bg-slip-reason"]').text()).toContain('金額需核對，不能產生繳費單');
     expect(w.get('[data-testid="bg-money"]').text()).toContain('金額需核對');
+    expect(w.get('[data-testid="bg-warnings"]').text()).toContain('不要先作廢');
+    expect(w.get('[data-testid="bg-fixes"]').text()).toContain('回報給總部');
     await w.get('[data-testid="bg-review"]').trigger('click');
     expect(w.emitted('ledger')[0][1]).toBeNull();
   });
@@ -142,6 +144,23 @@ describe('BillingGuide', () => {
     expect(w.get('[data-testid="bg-money"]').text()).toContain('預估NT$ 7,200');
     await w.get('[data-testid="bg-issue"]').trigger('click');
     expect(w.emitted('ledger')[0][1]).toBe('issue');
+  });
+
+  it('#6124 item 2: a record the server posted goes straight to that payment\'s receipt; 登記 is off meanwhile', async () => {
+    const w = await mountGuide([row()]);
+    await w.setProps({ reload: reloadTo(w, [row({ payment_status: 'partial', paid_amount: 3000, payable_outstanding: 3000, has_confirmed_receipt: true, receipt_report_id: 55 })]) });
+    await w.get('[data-testid="bg-record"]').trigger('click');
+    ledger.receipts = [{ report_id: 55, student_class_id: 7, status: 'confirmed', amount: 3000, payment_date: '2026-11-18', payment_method: 'cash' }];
+    ledger.invoices = [invoice({ status: 'partial', calculated_applied_amount: 3000, outstanding_amount: 3000 })];
+    w.getComponent(EntryStub).vm.$emit('confirmed', { report_id: 55, status: 'confirmed', invoice_id: 9 });
+    await nextTick();
+    expect(w.get('[data-testid="bg-record"]').attributes('disabled')).toBeDefined(); // no second 登記 while this one's result loads
+    await flushPromises();
+    expect(w.find('[data-testid="bg-confirm"]').exists()).toBe(false);
+    expect(w.find('[data-testid="bg-notice"]').exists()).toBe(false);
+    expect(writes()).toEqual([]); // the guide sends no 確認入帳
+    expect(w.get('[data-testid="bg-step"]').text()).toContain('本次實收 NT$ 3,000');
+    expect(w.get('[data-testid="bg-remaining"]').text()).toContain('未繳 NT$ 3,000');
   });
 
   it('登記 → 現在確認入帳 → the receipt of that payment; a part payment shows this payment and what is still 未繳', async () => {

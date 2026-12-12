@@ -6,6 +6,7 @@ use App\Models\AuthToken;
 use App\Models\ExamRound;
 use App\Models\ExamRoundSubject;
 use App\Models\ExamScore;
+use App\Models\GradePromotionResult;
 use App\Models\ParentSession;
 use App\Models\Student;
 use App\Models\User;
@@ -15,7 +16,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
-/** 家長端段考成績: closed rounds only, the session's child only, own campus only, fixed field set, latest 3. Fake data. */
+/** 家長端段考成績: closed rounds plus the family's own numbers, the session's child only, own campus only, fixed field set, all years. Fake data. */
 class ParentExamResultApiTest extends TestCase
 {
     use RefreshDatabase;
@@ -67,7 +68,7 @@ class ParentExamResultApiTest extends TestCase
         $data = $this->asParentOf($child)->getJson(self::URL)->assertOk()->json('data');
 
         $this->assertSame(['第一次段考'], array_column($data, 'title'));
-        $this->assertSame(['exam_date', 'id', 'subjects', 'title'], collect(array_keys($data[0]))->sort()->values()->all());
+        $this->assertSame(['exam_date', 'grade', 'id', 'subjects', 'title'], collect(array_keys($data[0]))->sort()->values()->all());
         $this->assertSame('2026-10-15', $data[0]['exam_date']);
         $this->assertSame(['國文', '英文'], array_column($data[0]['subjects'], 'name'));
         foreach ($data[0]['subjects'] as $row) {
@@ -119,16 +120,39 @@ class ParentExamResultApiTest extends TestCase
         $this->withHeaders(['Authorization' => "Bearer {$staffToken}", 'Accept' => 'application/json'])->getJson(self::URL)->assertStatus(401);
     }
 
-    public function test_only_the_latest_three_closed_rounds(): void
+    public function test_all_years_show_newest_exam_first_with_the_grade_at_that_time(): void
     {
         $campus = (int) CampusFactory::new()->create()->id;
         $child = $this->makeStudent($campus);
-        foreach (['2026-03-01', '2026-06-01', '2026-10-01', '2026-11-20'] as $i => $day) {
-            [, [$s]] = $this->makeRound($campus, 'closed', "第 {$i} 場", "{$day} 10:00:00");
+        $child->update(['ClassID' => 9]);
+        foreach ([2025 => ['J1', 'J2'], 2026 => ['J2', 'J3']] as $year => [$from, $to]) {
+            GradePromotionResult::create(['batch_id' => $year, 'student_id' => $child->id, 'season_year' => $year,
+                'from_grade' => $from, 'to_grade' => $to, 'graduated' => false, 'created_at' => "{$year}-09-01 10:00:00"]);
+        }
+        // [exam date, grades the exam was for]; the last one was not for the grade the child was in then: no label.
+        foreach ([['2025-03-20', [7]], ['2025-10-15', [7, 8, 9]], ['2026-08-20', [9]], ['2026-11-20', [7, 8, 9]], ['2024-11-20', [1]]] as [$day, $grades]) {
+            [$round, [$s]] = $this->makeRound($campus, 'closed', $day);
+            $round->update(['exam_date' => $day, 'grade_ids' => $grades]);
             $this->score($s, $child);
         }
 
         $data = $this->asParentOf($child)->getJson(self::URL)->assertOk()->json('data');
-        $this->assertSame(['第 3 場', '第 2 場', '第 1 場'], array_column($data, 'title'));
+        $this->assertSame(['2026-11-20' => 9, '2026-08-20' => 9, '2025-10-15' => 8, '2025-03-20' => 7, '2024-11-20' => null],
+            array_column($data, 'grade', 'title'));
+    }
+
+    public function test_a_published_round_shows_only_what_the_family_filled_in(): void
+    {
+        $campus = (int) CampusFactory::new()->create()->id;
+        $child = $this->makeStudent($campus);
+        [, [$math, $english]] = $this->makeRound($campus, 'published', '第二次段考', null, ['數學', '英文']);
+        $this->score($math, $child, ['score' => 72, 'source' => 'student', 'parent_comment' => '老師還沒公布的話']);
+        $this->score($english, $child, ['score' => 55]);
+
+        $data = $this->asParentOf($child)->getJson(self::URL)->assertOk()->json('data');
+        $this->assertEquals([['name' => '數學', 'max_score' => 100, 'score' => 72, 'is_absent' => false, 'parent_comment' => null]], $data[0]['subjects']);
+
+        ExamScore::query()->where('exam_round_subject_id', $math->id)->update(['score' => 75, 'source' => 'teacher']); // staff settled it
+        $this->assertSame([], $this->asParentOf($child)->getJson(self::URL)->assertOk()->json('data'));
     }
 }

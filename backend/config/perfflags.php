@@ -49,9 +49,9 @@ return [
     // (no in-app Notification rows, no parent LINE push) — production behaviour unchanged.
     // Flip to true (PERF_FEEDBACK_PUSH=true) only after notification cadence/opt-out copy is confirmed.
     'feedback_push_enabled' => (bool) env('PERF_FEEDBACK_PUSH', false),
-    // Per-campus pilot while the global switch above stays off (Founder GO 2026-11-19, TD-063: 板橋 = 25 only,
-    // every other campus off). "25,26" lists campuses, "*" = all, "" = none.
-    'feedback_push_campus_ids' => env('PERF_FEEDBACK_PUSH_CAMPUS_IDS', '25'),
+    // Per-campus pilot while the global switch above stays off (TD-063, Founder 2026-12-12: 新莊中平 = 13 only,
+    // moved from 板橋 = 25; every other campus off). "25,26" lists campuses, "*" = all, "" = none.
+    'feedback_push_campus_ids' => env('PERF_FEEDBACK_PUSH_CAMPUS_IDS', '13'),
 
     // Merge window (seconds): within this window, repeated feedback/reply events on the same
     // thread+direction are merged into a single push (anti-notification-fatigue). Default 600 = 10 min.
@@ -68,12 +68,15 @@ return [
     // back off is a complete rollback with no data migration.
     'actual_duration_deduction_enabled' => (bool) env('PERF_ACTUAL_DURATION_DEDUCTION', false),
 
-    // Pilot boundary for that feature (Founder GO 2026-10-13, #3834): the campuses where a course may NEWLY opt in
-    // to deduction_basis=actual_duration. "11,13" = 新莊分校 + 新莊中平分校 (campus ids as in frontend useBranches),
-    // "*" = every campus, "" = none. An unknown campus (0) never passes. Creating or editing a course at any other
-    // campus answers 422. Courses that already are actual_duration are not touched by this list, so deploying it
-    // only narrows what can be created and changes no balance.
-    'actual_duration_campus_ids' => env('PERF_ACTUAL_DURATION_CAMPUS_IDS', '11,13'),
+    // Campuses where a course may NEWLY opt in to deduction_basis=actual_duration (#3834). "*" = every campus
+    // (Founder 2026-12-10, after the 新莊 11 + 中平 13 pilot from 2026-10-13), "11,13" = a list, "" = none. An unknown
+    // campus (0) never passes. Courses that already are actual_duration are not touched by this list, so changing
+    // it only changes what can be created or switched and changes no balance.
+    'actual_duration_campus_ids' => env('PERF_ACTUAL_DURATION_CAMPUS_IDS', '*'),
+
+    // Campuses whose teachers may clock in/out from the phone (no RFID) — 17 興隆分校: its network is too poor for the
+    // reader (Founder 2026-12-10). "*" = every campus, "" = none. Phone punches are stored with Source 'manual'.
+    'teacher_web_clock_campus_ids' => env('TEACHER_WEB_CLOCK_CAMPUS_IDS', '17'),
 
     // Founder 2026-12-02 (#5855): campus pairs that are one place, as "a-b,c-d" ("" = none). "11-13" = 新莊分校 +
     // 新莊中平分校 (same building; teachers teach mixed classes, students attend at both). The schedule guard reads a

@@ -32,6 +32,10 @@ class Kernel extends ConsoleKernel
                 SchedulerEvidence::recordExecutorCompletion('failed');
             });
 
+        // #6224: teacher-stage leave cases that need the director (flag off = no rows to look at).
+        $schedule->command('leave:escalate')->everyFifteenMinutes()->withoutOverlapping(10)
+            ->timezone(SchedulerEvidence::TIMEZONE);
+
         $this->scheduleObservedCommand($schedule, 'teacher-signin-close-orphans');
         // Founder 2026-12-06: monthly 預估 bills whose month has ended become the formal bill (before the 02:00 reconcile reads them).
         $this->scheduleObservedCommand($schedule, 'monthly-estimate-finalize');
@@ -77,6 +81,11 @@ class Kernel extends ConsoleKernel
         // ADR-004 Phase 1-3: nightly orphan binding cleanup — remove bindings for
         // deleted/disabled students, report students with >3 LINE user bindings.
         $this->scheduleObservedCommand($schedule, 'bindings-cleanup-orphans');
+        // #6165: blank 段考 dates of the current term filled from the reference table (insert-only, campus by campus).
+        $this->scheduleObservedCommand($schedule, 'exam-periods-fill-reference');
+        // #6187 (Founder 2026-12-11): finished, paid count-mode courses idle 30 days close themselves.
+        // First rollout runs --dry-run: check the listed ids in the scheduler evidence, then drop the flag.
+        $this->scheduleObservedCommand($schedule, 'courses-auto-close-finished');
         $this->scheduleObservedCommand($schedule, 'grade-promotion-scheduled-preview');
         $this->scheduleObservedCommand($schedule, 'bugs-reporter-timeout')
             ->environments(['production'])

@@ -51,7 +51,6 @@ export default {
     sessionLoadFailed: { type: Boolean, default: false },
     planningStatus: { type: Object, default: null },
     canQuickAdd: { type: Boolean, default: false },
-    canClose: { type: Boolean, default: false },
     isSessionMode: { type: Boolean, default: false },
     isMonthlyMode: { type: Boolean, default: false },
     isManualOccurrence: { type: Boolean, default: false },
@@ -160,10 +159,6 @@ export default {
       if (typeof evt === 'string') emit('action', { name: evt });
       else emit('action', evt && typeof evt === 'object' ? evt : { name: evt });
     };
-    const primaryScheduleCta = () => {
-      if (props.isManualOccurrence) return '＋新增下一堂';
-      return '排課';
-    };
     const billingType = () => (props.course.payment_type === 'session' ? '堂數制' : '月結');
     const statusTone = computed(() => {
       if (props.course?.usage_balance_status === 'review_required') return 'warn';
@@ -210,7 +205,7 @@ export default {
     const badgeCls = { ok: 'tw:bg-[var(--ds-success-wash)] tw:text-foreground', warn: 'tw:bg-[var(--ds-warning-wash)] tw:text-foreground', neutral: 'tw:bg-secondary tw:text-tpl-secondary' };
     return {
       courseLink, copyLinkFailed, copyLinkSucceeded, copyLinkBusy, copyCourseLink,
-      cls, badgeCls, cat, CalendarClock, Wallet, Repeat, Hash, panelRef, titleRef, onKeydown, onTabKey, tabs: TABS, activeTab, act, primaryScheduleCta, billingType, statusTone,
+      cls, badgeCls, cat, CalendarClock, Wallet, Repeat, Hash, panelRef, titleRef, onKeydown, onTabKey, tabs: TABS, activeTab, act, billingType, statusTone,
       sessionsView, focusedSessionId, clearSessionFocus, visibleCancelledUnits,
       dangerOpen, listUnits, sessionNo, onSelectDay, onMoveSession, monthlySummary, gapMonths, selectedPeriod, effectivePaymentLabel, periodPaymentLabel,
     };
@@ -341,15 +336,6 @@ export default {
               <Button v-if="n.action" :class="cls.primary" @click="act(n.action)">{{ n.actionLabel || '前往' }}</Button>
             </div>
           </BlurFade>
-          <BlurFade :delay="180" class="cmw__card--life tw:p-5" :class="cls.group">
-            <h3 class="tw:text-[length:var(--tpl-text-list)] tw:font-bold">課程狀態</h3>
-            <p class="tw:text-tpl-secondary">目前：{{ statusLabel }}</p>
-            <div class="tw:mt-3 tw:flex tw:flex-wrap tw:gap-3">
-              <Button v-if="course.status !== 'inactive'" variant="secondary" :class="cls.second" @click="act('pause')">暫停課程</Button>
-              <Button v-else :class="cls.primary" @click="act('resume')">恢復課程</Button>
-              <Button v-if="canClose" variant="secondary" :class="cls.second" @click="act('close')">結束課程</Button>
-            </div>
-          </BlurFade>
         </div>
 
         <div
@@ -367,7 +353,7 @@ export default {
                 :class="cls.primary"
                 data-testid="course-manager-schedule-cta"
                 @click="act('manual-session')"
-              >{{ primaryScheduleCta() }}</Button>
+              >排課</Button>
               <Button
                 v-if="isSessionMode && canQuickAdd"
                 variant="secondary"
@@ -396,7 +382,6 @@ export default {
               :course="course"
               :sessions="sessionUnits"
               :create-enabled="createEnabled"
-              :show-quick-add="false"
               @create-day="(p) => $emit('create-day', p)"
               :state-label="(u) => getSessionStateLabel(course, (u.date || '').slice(0, 10), u.id)"
               :can-move-session="canMoveLesson"
@@ -479,7 +464,7 @@ export default {
             </dl>
             <div class="tw:mt-4 tw:flex tw:flex-wrap tw:gap-3">
               <Button variant="secondary" :class="cls.second" data-testid="course-manager-invoice" @click="act('invoice')">在這裡看帳務</Button>
-              <Button v-if="course.usage_balance_status === 'review_required'" :class="cls.primary" @click="act('ledger')">堂數待對帳</Button>
+              <Button v-if="course.usage_balance_status === 'review_required'" :class="cls.primary" @click="act('review-usage-sessions')">查看上課紀錄</Button>
             </div>
           </section>
           <section class="cmw__card tw:p-5" :class="cls.group">

@@ -11,7 +11,9 @@ use App\Models\Subject;
 use App\Services\ClassSessionMaterializationService;
 use App\Services\EnrollmentService;
 use App\Services\FrontendSubjectIdResolver;
+use App\Services\ManualSessionBookingService;
 use App\Services\PackageDeductionService;
+use App\Services\PackagePlannedDates;
 use App\Services\SessionDeductionService;
 use App\Services\SharedPackagePlanningService;
 use App\Models\UserCampus;
@@ -63,7 +65,7 @@ class CoursePackageController extends Controller
         $allMembers = empty($packageIds)
             ? collect()
             : StudentClass::whereIn('PackageID', $packageIds)
-                ->select(['ID', 'PackageID', 'SubjectID', 'TeacherID', 'ClassType', 'Stop', 'week'])
+                ->select(['ID', 'PackageID', 'SubjectID', 'TeacherID', 'ClassType', 'Stop', 'week', 'time', 'time1', 'SessionDuration', 'scheduling_policy'])
                 ->get();
 
         $memberIds = $allMembers->pluck('ID')->map(fn ($v) => (int) $v)->all();
@@ -162,9 +164,13 @@ class CoursePackageController extends Controller
                     return [
                         'student_class_id' => $id,
                         'subject'          => $subjectNameByMember[$id] ?? '',
+                        'teacher_id'       => (int) $m->TeacherID,
                         'teacher_name'     => $teacherNameMap[(int) $m->TeacherID] ?? '',
                         'class_type'       => $m->ClassType,
                         'stop'             => (bool) $m->Stop,
+                        'scheduling_policy' => (string) ($m->scheduling_policy ?? 'auto_recurrence'),
+                        'duration_minutes' => (int) ($m->SessionDuration ?: 120),
+                        'start_time'       => substr((string) ($m->time ?: $m->time1 ?: '16:00'), 0, 5),
                         'scheduled_count'  => $scheduledCountMap[$id] ?? 0,
                         'has_schedule'     => $week >= 1 && $week <= 7,
                         'next_sessions'    => $nextSessionsMap[$id] ?? [],
@@ -209,6 +215,9 @@ class CoursePackageController extends Controller
                 'teacher_name'       => DB::table('User')->where('id', (int) $m->TeacherID)->value('Name') ?? '',
                 'class_type'         => $m->ClassType,
                 'stop'               => (bool) $m->Stop,
+                'scheduling_policy'  => (string) ($m->scheduling_policy ?? 'auto_recurrence'),
+                'duration_minutes'   => (int) ($m->SessionDuration ?: 120),
+                'start_time'         => substr((string) ($m->time ?: $m->time1 ?: '16:00'), 0, 5),
                 'subject_used'       => max(0, (int) ($perSubjectUsed[$m->ID] ?? 0)),
             ];
         });
@@ -265,6 +274,7 @@ class CoursePackageController extends Controller
             'subjects.*.start_date'      => 'nullable|date',
             'subjects.*.confirmed_dates'   => 'nullable|array',
             'subjects.*.confirmed_dates.*' => 'date',
+            'subjects.*.planned_dates'     => 'nullable|array|max:999',
             'subjects.*.days_of_week'    => 'nullable|array|max:6',
             'subjects.*.days_of_week.*'  => 'integer|min:1|max:7',
             'subjects.*.day_time_slots'  => 'nullable|array|max:6',
@@ -383,6 +393,8 @@ class CoursePackageController extends Controller
             $memberCampuses = [];
             $packageSlots = [];
             $packageOpenings = [];
+            $plannedToMaterialize = [];
+            $isGroupPackage = in_array((string) ($data['class_type'] ?? 'one_on_one'), SharedPackagePlanningService::GROUP_CLASS_TYPES, true);
             $rejectCrossCampus = static function (string $date, int $campusId): never {
                 $message = '同一位學生的方案科目不能在同一時段排在兩個分校。';
                 throw new HttpResponseException(response()->json(['message' => $message,
@@ -398,7 +410,8 @@ class CoursePackageController extends Controller
                 [$teachingCampus, $refusal] = TeachingCampus::requested($subjectSpec['teaching_campus_id'] ?? null, $branchId, $role);
                 $roomId = isset($subjectSpec['room_id']) ? (int) $subjectSpec['room_id'] : null;
                 $location = $teachingCampus ?? $branchId;
-                $refusal ??= $teachingCampus ? TeachingCampus::teacherRefusal($teacherId, $location) : null;
+                // Dates picked by hand follow ManualSessionBookingService: the teacher must belong to the campus of the lesson.
+                $refusal ??= $teachingCampus || !empty($subjectSpec['planned_dates']) ? TeachingCampus::teacherRefusal($teacherId, $location) : null;
                 $refusal ??= TeachingCampus::roomRefusal($roomId, $location);
                 if ($refusal) {
                     throw new HttpResponseException(response()->json(['message' => $refusal], 422));
@@ -417,6 +430,13 @@ class CoursePackageController extends Controller
 
                 $dayTimeSlots = $subjectSpec['day_time_slots'] ?? [];
                 $daysOfWeek = $subjectSpec['days_of_week'] ?? [];
+                $rawPlannedDates = $subjectSpec['planned_dates'] ?? [];
+                if ($isMonthly && !empty($rawPlannedDates)) {
+                    throw new HttpResponseException(response()->json(['message' => '逐堂自訂日期僅支援堂數制多科方案'], 422));
+                }
+                if (!empty($rawPlannedDates) && (!empty($dayTimeSlots) || !empty($daysOfWeek))) {
+                    throw new HttpResponseException(response()->json(['message' => '同一科目不可同時使用固定每週排課與逐堂自訂日期'], 422));
+                }
 
                 if (!empty($dayTimeSlots)) {
                     foreach ($dayTimeSlots as $slot) {
@@ -546,6 +566,7 @@ class CoursePackageController extends Controller
                     'TotalHours'        => 0,
                     'room_id'           => $roomId,
                     'ScheduleMode'      => $isMonthly ? 'date' : 'count',
+                    'scheduling_policy' => $rawPlannedDates !== [] ? ManualSessionBookingService::POLICY : 'auto_recurrence',
                     'SessionCount'      => $totalSessions,
                     'RemainingSessions' => $totalSessions,
                     'UsedSessions'      => 0,
@@ -567,6 +588,9 @@ class CoursePackageController extends Controller
                     $createPayload['EndDate'] = $pkgEndDate;
                 }
                 $createPayload = array_merge($createPayload, $scheduleFields);
+                if ($rawPlannedDates !== []) {
+                    $createPayload['time'] = $startTimeStr;
+                }
 
                 $sc = new StudentClass($createPayload);
                 $sc->forceFill(['teaching_campus_id' => $teachingCampus])->save();
@@ -603,6 +627,11 @@ class CoursePackageController extends Controller
                     );
                 }
 
+                if (!$isMonthly && !empty($rawPlannedDates)) {
+                    array_push($plannedToMaterialize, ...app(PackagePlannedDates::class)
+                        ->slots($sc, $subjectId, $rawPlannedDates, $startDate, $startTimeStr, $durationMinutes));
+                }
+
                 $subjectName = DB::table('Subject')->where('id', $subjectId)->value('Subject_Name')
                     ?? DB::table('BaseData')->where('Name', '課程')->where('id', $subjectId)->value('Val')
                     ?? '課程';
@@ -633,11 +662,12 @@ class CoursePackageController extends Controller
                 }
 
                 $createdMembers[] = [
-                    'student_class_id' => $sc->ID,
-                    'subject_id'       => $subjectId,
-                    'subject_name'     => $subjectName,
-                    'teacher_id'       => $teacherId,
-                    'confirmed_count'  => count($confirmedDates),
+                    'student_class_id'  => $sc->ID,
+                    'subject_id'        => $subjectId,
+                    'subject_name'      => $subjectName,
+                    'teacher_id'        => $teacherId,
+                    'scheduling_policy' => (string) ($sc->scheduling_policy ?? 'auto_recurrence'),
+                    'confirmed_count'   => count($confirmedDates),
                 ];
 
                 $membersScheduled[] = [
@@ -647,10 +677,15 @@ class CoursePackageController extends Controller
                 ];
             }
 
-            if ($poolMembers !== []) {
-                $scController->fillSharedPool($pkg->fresh(), $poolMembers, $totalSessions);
+            foreach ($plannedToMaterialize as $plannedSlot) {
+                $materializer->upsertSlot($plannedSlot);
             }
-            if (count(array_unique($memberCampuses)) > 1) {
+            if ($poolMembers !== []) {
+                // Hand-picked members gain no lessons here, but a weekly sibling joins their group slots for free.
+                $handPicked = array_filter($locationMembers, fn ($m) => $m->scheduling_policy === ManualSessionBookingService::POLICY);
+                $scController->fillSharedPool($pkg->fresh(), [...$poolMembers, ...$handPicked], $totalSessions);
+            }
+            if (count(array_unique($memberCampuses)) > 1 || $plannedToMaterialize !== []) {
                 $now = Carbon::now();
                 $byDate = [];
                 $materialized = ClassSession::whereIn('StudentClassID', array_keys($memberCampuses))
@@ -664,8 +699,17 @@ class CoursePackageController extends Controller
                     $et = substr((string) $session->EndTime, 0, 5);
                     $campus = $memberCampuses[(int) $session->StudentClassID];
                     foreach ($byDate[$d] ?? [] as $prior) {
-                        if ($prior['campus'] !== $campus && $st < $prior['end'] && $et > $prior['start']) {
+                        if ($st >= $prior['end'] || $et <= $prior['start']) {
+                            continue;
+                        }
+                        if ($prior['campus'] !== $campus) {
                             $rejectCrossCampus($d, $prior['campus']);
+                        }
+                        if ($plannedToMaterialize !== [] && (!$isGroupPackage || $prior['start'] !== $st || $prior['end'] !== $et)) {
+                            throw new HttpResponseException(response()->json([
+                                'message' => "方案內科目於 {$d} {$st}–{$et} 時段重疊，請調整日期或時間。",
+                                'conflicts' => [['type' => 'student_conflict', 'schedule_date' => $d, 'message' => "方案內科目於 {$d} {$st}–{$et} 時段重疊"]],
+                            ], 409));
                         }
                     }
                     $byDate[$d][] = ['campus' => $campus, 'start' => $st, 'end' => $et];
@@ -675,7 +719,7 @@ class CoursePackageController extends Controller
                 $now = Carbon::now();
                 $slots = ClassSession::where('StudentClassID', $course->ID)->where('Status', 'scheduled')
                     ->where(fn ($q) => $q->where('SessionDate', '>', $now->toDateString())
-                        ->orWhere(fn ($q) => $q->where('SessionDate', $now->toDateString())->where('StartTime', '>=', $now->toTimeString())))
+                        ->orWhere(fn ($q) => $q->where('SessionDate', $now->toDateString())->where('EndTime', '>', $now->toTimeString())))
                     ->toBase()->get(['SessionDate as date', 'StartTime as start_time', 'EndTime as end_time'])
                     ->map(fn ($slot) => (array) $slot);
                 $conflicts = app(ScheduleGuardService::class)->validateOccurrences([
@@ -698,6 +742,15 @@ class CoursePackageController extends Controller
 
             $pkg->recomputeCounters();
             $planning = app(SharedPackagePlanningService::class)->summarize($pkg->fresh());
+            // Counted from the rows: a weekly subject's lessons that already ended are backfilled without a ledger debit (#4757).
+            if ($plannedToMaterialize !== [] && ClassSession::whereIn('StudentClassID', array_keys($memberCampuses))
+                ->toBase()->get(['StudentClassID', 'SessionDate', 'StartTime'])
+                ->unique(fn ($s) => ($isGroupPackage ? '' : $s->StudentClassID . '|') . substr((string) $s->SessionDate, 0, 10) . '|' . substr((string) $s->StartTime, 0, 5))
+                ->count() > $totalSessions) {
+                throw new HttpResponseException(response()->json([
+                    'message' => "已補登與逐堂預排合計超過方案總堂數（{$totalSessions} 堂）",
+                ], 422));
+            }
 
             Log::info('CoursePackage createMultiSubject', [
                 'package_id'       => $pkg->id,
@@ -770,6 +823,93 @@ class CoursePackageController extends Controller
         ]);
 
         return response()->json(array_merge(['message' => '重算完成'], $result));
+    }
+
+    /**
+     * POST /api/v1/course-packages/{id}/rebalance   { "dry_run": bool }
+     *
+     * Founder 2026-12-11: subjects of a shared count pool planned one after another let the first ones take every lesson left
+     * (one subject planned to next June, another with nothing). This re-plans the pool's lessons that can still move so the
+     * subjects alternate by date (ContractSessionSchedule::fillSharedPool, the rule a total change uses), up to what the pool
+     * has left. A lesson that cannot move keeps its place: today's, marked, a contract exception, or one anything points at
+     * (SharedPackagePlanningService::plannedSlots, the #4734 rule). Moved rows never happened, so they are deleted, not
+     * cancelled (a cancelled date stays taken; SharedPoolTrimStrategy). A dry run does the same work and rolls it back, so
+     * the preview is exactly what the confirm writes. No bill, payment, ledger or price is touched.
+     */
+    public function rebalance(Request $request, int $id): JsonResponse
+    {
+        $role = $request->attributes->get('auth_role');
+        if (!in_array($role, ['director', 'admin', 'super_admin'], true)) {
+            return response()->json(['message' => 'Forbidden'], 403);
+        }
+        $pkg = CoursePackage::find($id);
+        if (!$pkg) {
+            return response()->json(['message' => '找不到方案'], 404);
+        }
+        if ($role !== 'super_admin') {
+            $campusIds = $request->attributes->get('auth_campus_ids', []);
+            if (!empty($campusIds) && !in_array((int) $pkg->campus_id, $campusIds, true)) {
+                return response()->json(['message' => 'Forbidden'], 403);
+            }
+        }
+        $planning = app(SharedPackagePlanningService::class);
+        if ($pkg->billing_mode !== CoursePackage::BILLING_MODE_SESSION || !$planning->isSharedPackage($pkg)) {
+            return response()->json(['message' => '只有多科共用的堂數方案可以平均排課。', 'code' => 'not_shared_count_pool'], 422);
+        }
+        $dryRun = $request->boolean('dry_run');
+        $members = StudentClass::where('PackageID', $pkg->id)->where(static fn ($q) => $q->where('Stop', 0)->orWhereNull('Stop'))
+            ->where(static fn ($q) => $q->where('ScheduleMode', 'count')->orWhereNull('ScheduleMode'))->orderBy('ID')->get();
+        $names = Subject::whereIn('id', $members->pluck('SubjectID')->filter()->all())->pluck('Subject_Name', 'id');
+        $today = Carbon::today()->toDateString();
+        $planned = static fn (): array => ClassSession::whereIn('StudentClassID', $members->pluck('ID'))->whereDate('SessionDate', '>=', $today)
+            ->whereIn('Status', ['scheduled', 'rescheduled', 'leave_requested'])->selectRaw('StudentClassID, COUNT(*) as n')
+            ->groupBy('StudentClassID')->pluck('n', 'StudentClassID')->map(fn ($n) => (int) $n)->all();
+        $before = $planned();
+
+        DB::beginTransaction();
+        try {
+            $pkg = CoursePackage::whereKey($pkg->id)->lockForUpdate()->first();
+            // Only lessons fillSharedPool plans again may go: a date-mode, manually booked or slot-less member is never refilled.
+            $refillable = $members->filter(fn (StudentClass $m) => (string) ($m->scheduling_policy ?? '') !== \App\Services\ManualSessionBookingService::POLICY
+                && \App\Services\Scheduling\ContractSessionSchedule::resolveScheduleSlotsForRebuild($m) !== [])->keyBy('ID');
+            [$free] = $planning->plannedSlots($pkg, true);
+            $ids = $free->filter(fn ($slot) => $slot->every(fn (ClassSession $s) => $refillable->has((int) $s->StudentClassID)))
+                ->flatten(1)->pluck('id')->all();
+            ClassSession::query()->whereIn('id', $ids)->get()->each->delete(); // ClassSessionObserver::deleted audits each row
+            // fillSharedPool backfills a member with no lessons at all from its start date as already-taught lessons (package
+            // creation). A started subject left with no rows here would be debited for lessons that never happened: refuse.
+            $bare = $members->first(fn (StudentClass $m) => substr((string) $m->StartDate, 0, 10) <= $today
+                && !ClassSession::where('StudentClassID', $m->ID)->exists());
+            if ($bare !== null) {
+                DB::rollBack();
+
+                return response()->json(['message' => '有科目已經開始但還沒有任何一堂課，請先在該科排好第一堂再平均排課。', 'code' => 'member_without_lessons'], 422);
+            }
+            app(\App\Services\Scheduling\ContractSessionSchedule::class)->fillSharedPool($pkg->fresh(), $members->all(), (int) $pkg->total_sessions);
+            $after = $planned();
+            $summary = $planning->summarize($pkg->fresh());
+            $dryRun ? DB::rollBack() : DB::commit();
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            throw $e;
+        }
+        if (!$dryRun) {
+            Log::info('CoursePackage rebalance', ['package_id' => $pkg->id, 'by_user' => $request->attributes->get('auth_user')->id ?? 0,
+                'moved' => count($ids), 'before' => $before, 'after' => $after]);
+        }
+
+        return response()->json([
+            'message' => $dryRun ? '預覽，尚未變更。' : '已改成各科輪流排課。',
+            'dry_run' => $dryRun,
+            'remaining_sessions' => (int) $summary['remaining_sessions'],
+            'planned_after' => (int) $summary['future_planned_sessions'],
+            'subjects' => $members->map(fn (StudentClass $m) => [
+                'student_class_id' => (int) $m->ID,
+                'subject' => (string) ($names[$m->SubjectID] ?? '科目'),
+                'before' => $before[$m->ID] ?? 0,
+                'after' => $after[$m->ID] ?? 0,
+            ])->values(),
+        ]);
     }
 
     /**
@@ -960,7 +1100,7 @@ class CoursePackageController extends Controller
                 $requestId = (string) ($request->header('Idempotency-Key') ?: ('course-conversion-' . $sourceId . '-' . $package->id));
                 $note = '單科轉多科共用；保留原合約及帳務；方案 #' . $package->id;
                 $sessions = ClassSession::where('StudentClassID', $sourceId)
-                    ->whereIn('Status', ['attended', 'completed', 'late'])
+                    ->whereIn('Status', ClassSession::HELD_STATUSES)
                     ->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')->get(['id']);
                 foreach ($sessions as $session) {
                     PackageDeductionService::deductForSession(

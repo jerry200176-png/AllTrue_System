@@ -79,18 +79,10 @@ export function courseSessionCalendarWeekdayLabels() {
   return WEEKDAY_LABELS;
 }
 
-/** Primary create path matches CM row CTA (排課 / ＋新增下一堂). */
+/** Primary create path matches CM row CTA (排課). */
 export function resolveCourseSessionCreateWriter(course) {
   if (!course || String(course.status || '') === 'inactive') return 'none';
   return 'manual-sessions';
-}
-
-export function canOfferQuickAddFromCalendar(course) {
-  if (!course) return false;
-  if ((course.payment_type || 'session') !== 'session') return false;
-  if (String(course.scheduling_policy || 'auto_recurrence') === 'manual_occurrence') return false;
-  if (String(course.status || '') === 'inactive') return false;
-  return true;
 }
 
 export function buildManualSessionCreatePayload({ session_date, start_time }) {

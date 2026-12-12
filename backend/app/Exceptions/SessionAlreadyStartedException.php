@@ -6,7 +6,7 @@ use RuntimeException;
 
 class SessionAlreadyStartedException extends RuntimeException
 {
-    public function __construct(string $message = '已達或超過開課時間，無法於家長端線上請假，請直接聯絡分校處理。')
+    public function __construct(string $message = '這堂課已經開始了，請直接和分校聯絡，由分校幫您處理。')
     {
         parent::__construct($message);
     }

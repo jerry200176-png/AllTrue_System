@@ -32,7 +32,11 @@
 
       <ul v-if="bill.warnings?.length" class="tw:m-0 tw:grid tw:gap-1 tw:pl-5 tw:text-tpl-secondary" data-testid="bg-warnings">
         <li v-for="w in bill.warnings" :key="w">{{ w }}</li>
+        <li v-if="bill.fix_step">{{ bill.fix_step }}</li>
       </ul>
+      <div v-if="billWarningActions(bill).length && !confirmedId && !gone" class="tw:flex tw:flex-wrap tw:gap-2" data-testid="bg-fixes">
+        <Button v-for="a in billWarningActions(bill)" :key="a.id" variant="outline" class="tw:min-h-11" :disabled="busy" @click="$emit('menu', bill, a.id)">{{ a.label }}</Button>
+      </div>
 
       <section v-if="report && !confirmedId" class="tw:grid tw:gap-1 tw:rounded-lg tw:border tw:border-border tw:px-3 tw:py-2" aria-label="付款回報" data-testid="bg-report">
         <h5 class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary">付款回報（還沒確認入帳）</h5>
@@ -87,7 +91,7 @@
 
         <template v-else-if="bill.kind === 'owing'">
           <p class="tw:m-0 tw:font-bold">家長繳了嗎？</p>
-          <Button class="tw:min-h-11 tw:justify-self-start" data-testid="bg-record" @click="entryOpen = true">繳了，登記收款</Button>
+          <Button class="tw:min-h-11 tw:justify-self-start" data-testid="bg-record" :disabled="busy" @click="entryOpen = true">繳了，登記收款</Button>
         </template>
 
         <template v-else-if="renewal">
@@ -149,7 +153,7 @@ import BillingDocument from '../BillingDocument.vue';
 import PaymentEntryModal from '../PaymentEntryModal.vue';
 import { askConfirm } from '../../composables/useConfirmDialog';
 import { authedFetch } from '../../lib/authedFetch.js';
-import { TODO_KINDS, isPaidCountRenewal } from '../../lib/billRows.js';
+import { TODO_KINDS, billWarningActions, isPaidCountRenewal } from '../../lib/billRows.js';
 import { NO_DATA, guideFacts, guideQueue, nextBill } from '../../lib/billingGuide.js';
 import { slipAvailability } from '../../lib/billingDocState.js';
 import { STATUS_ZH, formatSessionDate, paymentMethodLabel, paymentSlipView, receiptView, slipPlainText } from '../../lib/billingDocumentView.js';
@@ -168,7 +172,7 @@ const props = defineProps({
   rowActions: { type: Object, default: () => ({}) },
   reload: { type: Function, default: async () => true }, // the page rereads /alerts/tuition; false = it failed
 });
-defineEmits(['close', 'ledger', 'reject', 'renew', 'settle', 'waive']);
+defineEmits(['close', 'ledger', 'reject', 'renew', 'settle', 'waive', 'menu']);
 
 const money = (v) => `NT$ ${Number(v || 0).toLocaleString('zh-TW')}`;
 const done = reactive(new Set());
@@ -323,9 +327,23 @@ function advance(how) {
 // ── 登記 (existing form) → 現在確認入帳 → 收據 ──
 async function onRecorded(result) {
   entryOpen.value = false;
-  recordedId.value = Number(result?.report_id) || null;
+  const id = Number(result?.report_id) || null;
+  recordedId.value = id;
+  if (id && result?.status === 'confirmed') {
+    // #6124 item 2: the server posted the record. Busy and frozen through the reread and the receipt, as confirmNow:
+    // 登記 and 處理下一筆 stay off, so this bill's receipt cannot land on the next one.
+    busy.value = true; actionError.value = ''; notice.value = '';
+    snapshot.value = bill.value;
+    frozen.value = true;
+    await refresh();
+    busy.value = false;
+    paidInvoiceId.value = result.invoice_id ?? null;
+    confirmedId.value = id;
+    await openReceipt(id);
+    return;
+  }
   // 免費／贈送 needs no confirmation and has no report: repeat what the server said.
-  notice.value = recordedId.value ? '已登記，還沒確認入帳。確認入帳後才算已收。' : (result?.message || '已登記。');
+  notice.value = id ? '已登記，還沒確認入帳。確認入帳後才算已收。' : (result?.message || '已登記。');
   await refresh();
 }
 async function onConflict(data) {

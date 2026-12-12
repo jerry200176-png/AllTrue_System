@@ -246,8 +246,10 @@ describe('ContractCard payment steps (PRD v2 D2/D9/D20)', () => {
     expect(w.emitted('record')[0][0]).toEqual({ id: 9 });
   });
 
-  it('asks before confirming a pending report (取消 focused), then confirms in place', async () => {
-    authedFetch.mockResolvedValueOnce(respond(COVERAGE)).mockResolvedValueOnce(respond({}));
+  it('asks before confirming, announces a failed request and retries the same report', async () => {
+    authedFetch.mockResolvedValueOnce(respond(COVERAGE))
+      .mockResolvedValueOnce(respond({ message: '暫時無法確認入帳，請稍後再試' }, 503))
+      .mockResolvedValueOnce(respond({}));
     const w = mount(ContractCard, { props: { focused: true, course: { id: 9 }, outstanding: 3000, pendingReport: { report_id: 77, amount: 1000 } }, attachTo: document.body });
     await flushPromises();
     expect(w.find('[data-testid="contract-record"]').exists()).toBe(false);
@@ -268,6 +270,18 @@ describe('ContractCard payment steps (PRD v2 D2/D9/D20)', () => {
     const [url, init] = authedFetch.mock.calls[1];
     expect(url).toBe('/api/v1/payment-reports/77/confirm');
     expect(init.method).toBe('PUT');
+    expect(w.get('[role="alert"]').text()).toBe('暫時無法確認入帳，請稍後再試');
+    expect(w.emitted('changed')).toBeUndefined();
+    expect(w.emitted('confirmed')).toBeUndefined();
+    await w.get('[data-testid="contract-confirm"]').trigger('click');
+    await flushPromises();
+    expect(authedFetch).toHaveBeenCalledTimes(2);
+    document.body.querySelector('[data-testid="contract-confirm-submit"]').click();
+    await flushPromises();
+    expect(authedFetch).toHaveBeenCalledTimes(3);
+    expect(authedFetch.mock.calls[2][0]).toBe(url);
+    expect(authedFetch.mock.calls[2][1].method).toBe('PUT');
+    expect(w.find('[role="alert"]').exists()).toBe(false);
     expect(w.emitted('changed')).toHaveLength(1);
     // #398/#405: a confirmed report is handed on so the receipt step opens right away
     expect(w.emitted('confirmed')).toEqual([[77]]);
@@ -299,7 +313,7 @@ describe('ContractCard payment steps (PRD v2 D2/D9/D20)', () => {
     expect(authedFetch.mock.calls[1][0]).toBe('/api/v1/payment-reports/77/reject');
     expect(JSON.parse(authedFetch.mock.calls[1][1].body)).toEqual({ rejection_note: '金額不對' });
     expect(w.emitted('confirmed')).toBeUndefined();
-    expect(w.text()).toContain('已處理過');
+    expect(w.get('[role="alert"]').text()).toBe('已處理過');
     expect(w.emitted('changed')).toBeUndefined();
     w.unmount();
     vi.unstubAllGlobals();
@@ -757,7 +771,7 @@ describe('AccountingLedgerModal drawer (spec B-PR6)', () => {
 describe('AccountingLedgerModal allocation step (PRD D18/D19)', () => {
   it('lists every open contract oldest invoice first, records through one batch and reloads the ledger', async () => {
     const { default: AccountingLedgerModal } = await import('../AccountingLedgerModal.vue');
-    authedFetch.mockResolvedValue(respond({ results: [{ student_class_id: 3, http_status: 201 }, { student_class_id: 2, http_status: 201 }] }));
+    authedFetch.mockResolvedValue(respond({ results: [{ student_class_id: 3, http_status: 201, status: 'confirmed' }, { student_class_id: 2, http_status: 201, status: 'confirmed' }] }));
     localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 't', user: { role: 'director' } }));
     let ledgerLoads = 0;
     vi.stubGlobal('fetch', vi.fn(async (url) => {

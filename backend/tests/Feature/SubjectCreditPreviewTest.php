@@ -104,7 +104,7 @@ class SubjectCreditPreviewTest extends TestCase
 
     public function test_agreed_units_are_exact_and_no_catalogue_or_default_is_inferred(): void
     {
-        foreach ([['Rate' => 1501], ['SessionDuration' => 60], ['Rate' => 0], ['SessionDuration' => 0],
+        foreach ([['Rate' => 1501], ['Rate' => 0], ['SessionDuration' => 0],
             ['rate_unit' => 'hour'], ['deduction_basis' => 'actual_duration'], ['Disconunt' => 100], ['duration1' => 60]] as $change) {
             [$token, $source, $target] = $this->fixture();
             $target->forceFill($change)->save();
@@ -114,6 +114,19 @@ class SubjectCreditPreviewTest extends TestCase
         $source->forceFill(['Rate' => 1499.99])->save();
         $target->forceFill(['Rate' => 1499.99])->save();
         $this->preview($token, $source, $target)->assertStatus(422)->assertJsonPath('code', 'subject_credit_price_unproven');
+    }
+
+    /** #6188 (Founder 2026-12-11): different prices may convert, but only as whole lessons on both sides. */
+    public function test_different_price_and_lesson_length_convert_only_as_whole_lessons(): void
+    {
+        [$token, $source, $target] = $this->fixture();
+        $target->forceFill(['Rate' => 1000, 'Charge' => 8000, 'SessionDuration' => 60])->save();
+
+        $this->preview($token, $source, $target, 2)->assertOk()
+            ->assertJsonPath('plan.amount', 3000)->assertJsonPath('plan.moved_sessions', 2)
+            ->assertJsonPath('plan.destination_sessions', 3)->assertJsonPath('plan.destination_lesson_minutes', 60)
+            ->assertJsonPath('plan.source_keeps_amount', 9000);
+        $this->preview($token, $source, $target, 1)->assertStatus(422)->assertJsonPath('code', 'subject_credit_uneven');
     }
 
     public function test_exact_decimal_price_requires_an_integer_transfer_amount_without_rounding(): void

@@ -2,12 +2,11 @@
   <div ref="pageEl" :class="['tc-page', pageShell]">
     <PageHeader title="帳務中心" :context="`處理未繳、${REPORT_STATUS_LABELS.pending}與確認入帳。`" data-guide="tuition-header">
       <template #actions>
-        <Button variant="outline" :class="[control.page, 'tw:max-md:flex-1']" :disabled="loading" @click="startGuide"><CircleHelp class="tw:size-4" :stroke-width="2" aria-hidden="true" />操作導覽</Button>
         <Button variant="outline" size="icon" :class="control.pageIcon" aria-label="重新整理" :aria-busy="activeTabLoading ? 'true' : undefined" :disabled="activeTabLoading" @click="refreshActiveTab()"><RefreshCw :class="['tw:size-5', { 'tw:animate-spin': activeTabLoading }]" :stroke-width="2" aria-hidden="true" /></Button>
       </template>
     </PageHeader>
 
-    <div :class="pageTabs.list" role="tablist" aria-label="帳務中心分頁" data-guide="tuition-tabs">
+    <div :class="pageTabs.list" role="tablist" aria-label="帳務中心分頁">
       <button
         v-for="tab in visibleAccountingTabs"
         :key="tab.key"
@@ -71,6 +70,7 @@
         @renew="(b) => onBillAction(b, 'renew')"
         @settle="(b) => onLedgerRowAction({ kind: 'settle', courseId: b.class_id })"
         @waive="(b) => onLedgerRowAction({ kind: 'waive', courseId: b.class_id })"
+        @menu="onBillMenu"
       />
       <!-- The list has several root nodes, so the wrapper hides it. -->
       <div v-show="!billingGuideOpen">
@@ -466,9 +466,7 @@
                     <StatusBadge v-if="row.closed_reason === 'waived'" tone="neutral">{{ WAIVED_LABEL }}</StatusBadge>
                     <span v-else-if="!row.legacy_paid_without_invoice && !row.has_exception && !row.pending_reconciliation && !row.payment_review_required" class="tw:text-tpl-caption tw:text-tpl-secondary">正常</span>
                   </div>
-                  <template v-if="row.payment_review_required">
-                    <div v-for="r in reviewReasonFixes(row.review_reasons)" :key="r.code" :class="[dataTable.sub, 'tw:mt-1']" :data-testid="`tc-review-fix-${row.student_class_id}-${r.code}`">需核對：{{ r.label }}。怎麼處理：{{ r.text }}</div>
-                  </template>
+                  <div v-if="row.payment_review_required && reviewReasonsText(row.review_reasons)" :class="[dataTable.sub, 'tw:mt-1']" :data-testid="`tc-review-why-${row.student_class_id}`">{{ reviewReasonsText(row.review_reasons) }}</div>
                 </TableCell>
                 <TableCell :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide, 'tw:pr-4 tw:md:pr-5']">
                   <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-1.5 tw:lg:flex-nowrap tw:lg:justify-end">
@@ -509,7 +507,7 @@
         <DialogHeader>
           <DialogTitle class="tw:text-tpl-list tw:font-bold">送出前確認</DialogTitle>
           <DialogDescription class="tw:text-tpl-caption tw:text-tpl-secondary">
-            {{ batchPreviewMode === 'confirm' ? '確認後算「已收」。' : '請先核對本批次資料；送出後先列為待確認入帳，不會直接算已收。' }}
+            {{ batchPreviewMode === 'confirm' ? '確認後算「已收」。' : '請先核對本批次資料；送出就算已收。' }}
           </DialogDescription>
         </DialogHeader>
 
@@ -567,7 +565,7 @@
             </div>
             <div class="tw:flex tw:shrink-0 tw:items-center tw:gap-2">
               <StatusBadge :tone="row.payment_status === 'pending_report' ? 'warning' : 'danger'" :title="legacyPaidOnly(row) ? LEGACY_FLAG_UNVERIFIED_HELP : undefined">{{ statusLabel(row) }}</StatusBadge>
-              <strong class="tw:text-tpl-body tw:font-semibold tw:tabular-nums tw:text-foreground">{{ formatCurrency(row.payable_outstanding ?? row.payable_amount ?? 0) }}</strong>
+              <strong class="tw:text-tpl-body tw:font-semibold tw:tabular-nums tw:text-foreground">{{ formatCurrency(batchAmount(row)) }}</strong>
             </div>
           </div>
         </div>
@@ -646,31 +644,7 @@
       </DialogContent>
     </Dialog>
 
-    <!-- Waive (確認不收) Dialog -->
-    <Dialog :open="waiveDialogOpen" @update:open="(v) => { if (!v && !waiveLoading) waiveDialogOpen = false; }">
-      <DialogContent v-if="waiveDialogOpen" data-testid="tc-waive-dialog" class="tw:flex tw:flex-col tw:gap-4 tw:sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle class="tw:text-tpl-list tw:font-bold">改成「{{ WAIVED_LABEL }}」</DialogTitle>
-          <DialogDescription class="tw:text-tpl-caption tw:text-tpl-secondary">這筆改成「{{ WAIVED_LABEL }}」，不再列入未繳。紀錄會保留。</DialogDescription>
-        </DialogHeader>
-        <div v-if="waiveTarget" class="tw:flex tw:flex-col tw:gap-1 tw:rounded-2xl tw:bg-muted tw:px-4 tw:py-3">
-          <span class="tw:text-tpl-body tw:font-semibold tw:text-foreground">{{ waiveTarget.student_name }} — {{ waiveTarget.subject }}</span>
-          <small class="tw:text-tpl-caption tw:tabular-nums tw:text-tpl-secondary">{{ waivableAmount === null ? '金額載入中…' : `不收金額 ${formatCurrency(waivableAmount)}` }}</small>
-        </div>
-        <div class="tw:flex tw:flex-col tw:gap-1.5">
-          <label class="tw:text-tpl-caption tw:font-semibold tw:text-foreground" for="tc-waive-reason">不收原因（必填）</label>
-          <textarea id="tc-waive-reason" v-model="waiveReason" class="tw:w-full tw:rounded-xl tw:border tw:border-border tw:bg-card tw:p-3 tw:text-tpl-body tw:text-foreground tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50" placeholder="請輸入不收原因…" maxlength="200" rows="3"></textarea>
-          <div class="tw:text-right tw:text-tpl-caption tw:tabular-nums tw:text-tpl-secondary">{{ waiveReason.length }} / 200</div>
-        </div>
-        <DialogFooter class="tw:gap-2">
-          <Button variant="outline" :class="[control.row, 'tw:text-foreground']" :disabled="waiveLoading" @click="waiveDialogOpen = false">取消</Button>
-          <Button variant="destructive" :class="control.row" :disabled="waiveReason.trim().length < 2 || waiveLoading || waivableAmount === null" @click="confirmWaive">
-            <Loader2 v-if="waiveLoading" class="tw:size-4 tw:animate-spin" :stroke-width="2" aria-hidden="true" />
-            改成「{{ WAIVED_LABEL }}」
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <WaiveCourseDialog :course="waiveTarget" @close="waiveTarget = null" @waived="onWaived" />
 
     <!-- Settle (Close) Confirmation Dialog -->
     <Dialog :open="settleDialogOpen" @update:open="(v) => { if (!v && !settleLoading) settleDialogOpen = false; }">
@@ -771,11 +745,13 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, nextTick, onActivated } from 'vue';
+import { ref, computed, watch, nextTick, onActivated, onUnmounted } from 'vue';
+import { registerPageDiagnostics } from '@/lib/pageDiagnostics';
 import { isDirectorRole } from '../lib/roleCapabilities.js';
 import { summarizeBatchResults } from '../lib/batchResultSummary.js';
 import { useToast } from '../composables/useToast';
 import { authedFetch } from '../lib/authedFetch.js';
+import WaiveCourseDialog from '../components/tuition/WaiveCourseDialog.vue';
 import { exportBillsXlsx } from '../lib/billExport.js';
 import * as paymentActions from '../lib/paymentActions.js';
 import MonthlyBillingReview from '../components/MonthlyBillingReview.vue';
@@ -797,7 +773,7 @@ import { useSelection } from '../composables/useSelection';
 import { askConfirm } from '../composables/useConfirmDialog';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
 import ActionMenu from '../components/ActionMenu.vue';
-import { ArrowLeft, CalendarCog, CalendarOff, CheckCircle2, CircleHelp, Crosshair, Download, Headset, Info, Landmark, Loader2, ReceiptText, RefreshCw, SlidersHorizontal, Undo2 } from '@lucide/vue';
+import { ArrowLeft, CalendarCog, CalendarOff, CheckCircle2, Crosshair, Download, Headset, Info, Landmark, Loader2, ReceiptText, RefreshCw, SlidersHorizontal, Undo2 } from '@lucide/vue';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -820,7 +796,7 @@ import {
 } from '../lib/studentClassDisplay.js';
 import { humanizeApiErrorMessage } from '../lib/humanizeApiErrorMessage.js';
 import { normalizeNavigationId, resolveTuitionFocusRow } from '../lib/workflowNavigationContext.js';
-import { isLegacyPaidFlagOnly, LEGACY_FLAG_UNVERIFIED_LABEL, TUITION_STATUS_CONFIG, REPORT_STATUS_LABELS, REVIEW_REQUIRED_LABEL, REVIEW_REQUIRED_SHORT_LABEL, LEGACY_FLAG_UNVERIFIED_HELP, reviewReasonFixes, WAIVED_LABEL, ENDED_PENDING_LABEL, PAUSED_PENDING_LABEL } from '../lib/courseMoneyState.js';
+import { isLegacyPaidFlagOnly, LEGACY_FLAG_UNVERIFIED_LABEL, TUITION_STATUS_CONFIG, REPORT_STATUS_LABELS, REVIEW_REQUIRED_LABEL, REVIEW_REQUIRED_SHORT_LABEL, LEGACY_FLAG_UNVERIFIED_HELP, reviewReasonFixes, reviewReasonsText, WAIVED_LABEL, ENDED_PENDING_LABEL, PAUSED_PENDING_LABEL } from '../lib/courseMoneyState.js';
 
 const props = defineProps({
   branchId: { type: [Number, String], default: null },
@@ -829,7 +805,7 @@ const props = defineProps({
   initialCourseId: { type: [Number, String], default: null },
 });
 
-const emit = defineEmits(['navigate', 'clear-initial-tab', 'clear-initial-context', 'start-guide']);
+const emit = defineEmits(['navigate', 'clear-initial-tab', 'clear-initial-context']);
 
 const loading = ref(false);
 const error = ref('');
@@ -1029,8 +1005,10 @@ const batchForm = ref({
 
 const selectedIdSet = computed(() => new Set(selectedIds.value));
 
-// A batch report needs a real amount: unbilled rows with a null/0 payable would be sent as amount 0.
-const hasBatchAmount = (r) => Number(r?.payable_outstanding ?? r?.payable_amount ?? 0) > 0;
+// What one batch row records: the bill's outstanding; a count contract with no bill yet (in-app #622) records its
+// contract price, the most the server accepts for it. Anything else unbilled has no amount and stays out.
+const batchAmount = (r) => Number(r?.payable_outstanding ?? r?.payable_amount ?? (r?.can_record_unbilled_count ? r?.charge : 0) ?? 0);
+const hasBatchAmount = (r) => batchAmount(r) > 0;
 
 const selectedRows = computed(() => rows.value.filter((r) => selectedIdSet.value.has(r.id)));
 const batchMode = computed(() => {
@@ -1044,7 +1022,7 @@ const batchPreviewRows = computed(() => {
   }
   return selectedRows.value.filter((r) => (r.payment_status === 'unpaid' || r.payment_status === 'partial' || r.payment_status === 'pending_reconciliation') && hasBatchAmount(r));
 });
-const batchPreviewTotal = computed(() => batchPreviewRows.value.reduce((total, row) => total + Number(row.payable_outstanding ?? row.payable_amount ?? 0), 0));
+const batchPreviewTotal = computed(() => batchPreviewRows.value.reduce((total, row) => total + batchAmount(row), 0));
 
 const batchRowLabel = (r) => [r.student_name, r.subject].filter(Boolean).join(' ') || `課程 ${r.id}`;
 
@@ -1102,8 +1080,8 @@ watch(activeAccountingTab, () => {
 });
 
 // F-5a2: batch actions from the student list. Which contracts a student brings follows the table's rules:
-// 回報 = invoiced and still owing with an amount; 確認入帳 = a parent report is waiting.
-const isBatchReportable = (r) => ['unpaid', 'partial', 'pending_reconciliation'].includes(r.payment_status) && r.payable_status === 'invoiced' && hasBatchAmount(r);
+// 回報 = invoiced and still owing with an amount, or a count contract with no bill yet; 確認入帳 = a parent report is waiting.
+const isBatchReportable = (r) => ['unpaid', 'partial', 'pending_reconciliation'].includes(r.payment_status) && (r.payable_status === 'invoiced' || r.can_record_unbilled_count === true) && hasBatchAmount(r);
 const isBatchConfirmable = (r) => r.payment_status === 'pending_report' && Boolean(r.latest_payment_report_id);
 // Billing v3: { [contractId]: 'confirm' | 'report' } for the contracts the batch preview accepts (BillList picks same-kind rows).
 const billBatchModes = computed(() => {
@@ -1212,6 +1190,9 @@ function onBillMenu(b, id) {
   else if (id === 'report-bill') openBillReport(b);
   else if (id === 'slip') openBillSlip(b);
   else if (id === 'refund') refundCourseId.value = b.class_id;
+  else if (id === 'course') emit('navigate', { target: 'course-mgmt', studentId: b.student_id, courseId: b.class_id, studentName: b.student_name });
+  else if (id === 'ask-hq') askHq({ ...b.src, student_class_id: b.class_id ?? `共用方案 ${b.package_id}` });
+  else if (id === 'checked') checkReviewed({ student_class_id: b.class_id });
   else onLedgerRowAction({ kind: id, courseId: b.class_id });
 }
 
@@ -1242,6 +1223,7 @@ function openCourseReport({ branchId, studentId, courseId, packageId, descriptio
   window.dispatchEvent(new CustomEvent('alltrue-open-bug-report', { detail: { relatedReference, description } }));
 }
 
+let batchRecordKey = '';
 async function submitBatchReport() {
   const workflowStep = 'report';
   if (!batchPreviewOpen.value) return;
@@ -1268,9 +1250,13 @@ async function submitBatchReport() {
         payment_date: batchForm.value.payment_date,
         payment_method: batchForm.value.payment_method,
         note: batchForm.value.note || undefined,
+        // #6124 item 2: the server records and posts each row. The key lives until an answer arrives, so pressing
+        // again after a lost answer returns the first result instead of recording twice.
+        post: true,
+        idempotency_key: (batchRecordKey ||= paymentActions.newKey()),
         entries: rows.map((r) => ({
           student_class_id: Number(r.payable_class_id) || r.id, // #4011: the course the shown bill belongs to
-          amount: Number(r.payable_outstanding ?? r.payable_amount ?? 0),
+          amount: batchAmount(r),
           // #3875: the bill this row shows; without it the backend fallback may pick an older one.
           invoice_id: r.payable_invoice_id || undefined,
           account_last5: batchForm.value.payment_method === 'transfer' ? (batchLast5ById.value[r.id] || undefined) : undefined,
@@ -1279,11 +1265,12 @@ async function submitBatchReport() {
     }, token);
     responseStatus = resp.status;
     const json = await resp.json().catch(() => ({}));
+    if (resp.status < 500) batchRecordKey = ''; // the server answered: the next press is a new record (a 5xx may still have recorded)
     if (!resp.ok && resp.status !== 207) {
       throw new Error(humanizeApiErrorMessage(json.message || `送出失敗（${resp.status}）`));
     }
     const partial = resp.status === 207 ? summarizeBatchResults(json, rows, (r) => Number(r.payable_class_id) || r.id, batchRowLabel) : null;
-    showToast(partial?.text ? `${json.message}\n${partial.text}` : (json.message || `已送出，狀態改為「${REPORT_STATUS_LABELS.pending}」`), partial?.text ? 'warning' : 'success');
+    showToast(partial?.text ? `${json.message}\n${partial.text}` : (json.message || '已收'), partial?.text ? 'warning' : 'success');
     batchPreviewOpen.value = false;
     // Keep the entries that did not go through selected so the director can see and retry them.
     if (partial?.failedRowIds.length) selectedIds.value = partial.failedRowIds; else clearSelection();
@@ -1384,14 +1371,6 @@ function openReceiptByReport(reportId) {
   receiptOpen.value = true;
 }
 
-// The guide's steps point at the student list; other tabs don't render it, and the tour drops absent targets (Codex P2 on #4889).
-// The button is disabled while the list loads, since the list hides its targets until then.
-async function startGuide() {
-  activeAccountingTab.value = 'students';
-  await nextTick();
-  emit('start-guide');
-}
-
 const roster = ref(null);
 function refreshActiveTab() {
   if (activeAccountingTab.value === 'roster') {
@@ -1455,6 +1434,13 @@ const ledgerStudentClassId = ref(null);
 const ledgerReportId = ref(null);
 const ledgerStudentId = ref(null);
 const ledgerInitialAction = ref(null);
+// #6189: a report sent from this page names the record that was open (numeric ids only, no names).
+onUnmounted(registerPageDiagnostics('tuition-collect', () => ({
+  tab: activeAccountingTab.value,
+  ledger: ledgerOpen.value ? { studentClassId: ledgerStudentClassId.value, reportId: ledgerReportId.value, studentId: ledgerStudentId.value } : null,
+  slip: slipOpen.value ? { studentClassId: slipClassId.value, invoiceId: slipInvoiceId.value } : null,
+  refundCourseId: refundCourseId.value,
+})));
 const ledgerSheetEntry = ref(false); // 登記收款 from the bill list: only the right-side form shows (the #4905 sheet), for that one contract
 // Closing returns focus to the row of the student last viewed, not the one first opened.
 watch(ledgerOpen, async (open) => {
@@ -1757,28 +1743,13 @@ function showToast(msg, type = 'success') {
   ({ error: _toast.error, warning: _toast.warning, success: _toast.success }[type] || _toast.success)(msg);
 }
 
-// ═══ Waive (確認不收) Dialog — director only ═══
-const waiveDialogOpen = ref(false);
+// ═══ Waive (確認不收) — director only; the dialog owns the amount and the request ═══
 const waiveTarget = ref(null);
-const waiveReason = ref('');
-const waiveLoading = ref(false);
-const waivableAmount = ref(null); // 由後端 settled-courses 的 waivable_amount 提供（與確認不收同一算法）
-
-async function openWaiveDialog(row) {
-  waiveTarget.value = row;
-  waiveReason.value = '';
-  waivableAmount.value = null;
-  waiveDialogOpen.value = true;
-  try {
-    const resp = await authedFetch(`/api/v1/accounting/settled-courses?course_id=${encodeURIComponent(row.id)}`, {
-      headers: { Accept: 'application/json' },
-    }, getToken());
-    const match = resp.ok ? ((await resp.json()).data || [])[0] : null;
-    if (match) waivableAmount.value = Number(match.waivable_amount ?? 0);
-    else showToast('無法取得不收金額', 'error');
-  } catch (e) {
-    showToast('無法取得不收金額', 'error');
-  }
+function openWaiveDialog(row) { waiveTarget.value = row; }
+async function onWaived() {
+  waiveTarget.value = null;
+  showToast(`已改成「${WAIVED_LABEL}」，移至歷史`, 'warning');
+  await Promise.all([loadAlerts(), loadSettledCourses()]);
 }
 
 const reviewNeeds = (row, action) => reviewReasonFixes(row.review_reasons).some((r) => r.action === action);
@@ -1804,30 +1775,6 @@ async function checkReviewed(row) {
     await Promise.all([loadAlerts(), loadSettledCourses()]);
   } catch (e) {
     showToast(e.message || '操作失敗', 'error');
-  }
-}
-
-async function confirmWaive() {
-  const reason = waiveReason.value.trim();
-  if (!waiveTarget.value || reason.length < 2 || waivableAmount.value === null) return;
-  waiveLoading.value = true;
-  try {
-    const resp = await authedFetch(`/api/v1/accounting/courses/${waiveTarget.value.id}/waive`, {
-      method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reason, expected_amount: waivableAmount.value }),
-    }, getToken());
-    if (!resp.ok) {
-      const err = await resp.json().catch(() => ({}));
-      throw new Error(err.message || `操作失敗（${resp.status}）`);
-    }
-    waiveDialogOpen.value = false;
-    showToast(`已改成「${WAIVED_LABEL}」，移至歷史`, 'warning');
-    await Promise.all([loadAlerts(), loadSettledCourses()]);
-  } catch (e) {
-    showToast(e.message || `改成「${WAIVED_LABEL}」失敗`, 'error');
-  } finally {
-    waiveLoading.value = false;
   }
 }
 
@@ -1921,7 +1868,7 @@ const settleSummary = computed(() => formatTuitionSettleSummary(settleTarget.val
 const settleNewerHint = computed(() => formatTuitionNewerCourseHint(settleTarget.value || {}));
 const settleTargetStillOwesSessions = computed(() => Number(settleTarget.value?.remaining_sessions ?? 0) > 0);
 // The drawer shows the money state, so it rereads after one of those dialogs closes (done or cancelled).
-watch([waiveDialogOpen, voidDialogOpen, settleDialogOpen], (now, before) => {
+watch([() => Boolean(waiveTarget.value), voidDialogOpen, settleDialogOpen], (now, before) => {
   if (!ledgerOpen.value || !now.some((open, i) => !open && before[i])) return;
   ledgerModal.value?.reload();
   ledgerModal.value?.focus(); // keyboard goes back to the drawer, where Esc and Tab work again

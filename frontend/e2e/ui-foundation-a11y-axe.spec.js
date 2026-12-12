@@ -15,6 +15,44 @@ const BLOCKING_IMPACTS = new Set(['serious', 'critical']);
 // Mobile reveals controls hidden on desktop (e.g. .att-mobile-only). Same baseline at both widths today.
 const VIEWPORTS = [{ name: 'desktop', width: 1280, height: 900 }, { name: 'mobile', width: 390, height: 844 }];
 
+for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
+  test(`dark login field boundaries and labels have contrast at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+    await page.route('**/api/**', route => route.fulfill({ json: {} }));
+    await page.goto('/pilot-mount.html?page=login');
+    await expect(page.locator('[data-pilot-ready="1"]')).toHaveCount(1);
+    await page.locator('html').evaluate(root => root.setAttribute('data-theme', 'dark'));
+
+    async function checkFields(labels) {
+      const { violations } = await new AxeBuilder({ page }).include('.login-card').withTags(WCAG_TAGS).analyze();
+      expect(violations.map(({ id }) => id)).toEqual([]);
+      for (const label of labels) {
+        const field = page.getByLabel(label, { exact: true });
+        await expect(field).toBeVisible();
+        const borderContrast = () => field.evaluate(async input => {
+          await Promise.all(input.getAnimations().map(animation => animation.finished));
+          const { Color, getContrast } = window.axe.commons.color;
+          const parse = value => { const color = new Color(); color.parseString(value); return color; };
+          const border = parse(getComputedStyle(input).borderTopColor);
+          const cardBackground = parse(getComputedStyle(input.closest('.login-card')).backgroundColor);
+          return getContrast(cardBackground, border);
+        });
+        expect(await borderContrast(), `${label} border against its card`).toBeGreaterThanOrEqual(3);
+        await field.focus();
+        expect(await borderContrast(), `${label} focus border against its card`).toBeGreaterThanOrEqual(3);
+      }
+    }
+    await checkFields(['帳號', '密碼']);
+    await page.getByRole('button', { name: '登入', exact: true }).click();
+    await expect(page.getByRole('alert')).toHaveText('請輸入帳號與密碼');
+    const { violations: alertViolations } = await new AxeBuilder({ page }).include('.login-error').withTags(WCAG_TAGS).analyze();
+    expect(alertViolations.map(({ id }) => id)).toEqual([]);
+    await page.getByRole('button', { name: '忘記密碼', exact: true }).click();
+    await checkFields(['帳號（登入帳號或姓名）', '身份', '補充說明（選填）']);
+  });
+}
+
 // Baseline 2026-10-03 (axe-core 4.13 via @axe-core/playwright 4.13).
 // Remaining color-contrast nodes are hardcoded hex / non-token colors (tokens now AA-safe).
 const BASELINE = {
