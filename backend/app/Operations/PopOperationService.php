@@ -243,6 +243,12 @@ final class PopOperationService
             throw new RuntimeException('POP request catalog version is stale; create a new draft.');
         }
 
+        // Recheck the live decision for both approval endpoints before acquiring either database lock.
+        if (in_array($request->operation_id, InappAgentClients::HUMAN_APPROVED_OPERATIONS, true)) {
+            if (!preg_match('/^founder-go-[A-Za-z0-9_.:#\/-]+$/D', $approvalReference)) throw new RuntimeException('Logged review requires a case reference.');
+            if (!($this->safePlan($entry, $parameters, $requestId)['ok'] ?? false)) throw new RuntimeException('Logged review no longer eligible.');
+        }
+
         return DB::transaction(function () use ($requestId, $entry, $approvalReference, $approver, $approverRole, $commitSha, $approverId, $approverCampusIds, $ttlMinutes, $parameters, $requiredRoles, $byStandingPolicy, $reviewedCaseContinuation): array {
             $locked = DB::table('pop_operation_requests')->where('id', $requestId)->lockForUpdate()->first();
             if (!$locked || ($byStandingPolicy && (string) $locked->status !== 'awaiting_approval')) {
@@ -426,16 +432,10 @@ final class PopOperationService
         if (!$preview || $preview['request_id'] !== $input['request_id'] || $preview['commit_sha'] !== $input['commit_sha']) {
             throw new RuntimeException('Logged review changed.');
         }
-        // Recheck the issue remotely before taking either database lock.
-        $request = $this->request($preview['request_id']);
-        $entry = $this->catalog->operation($request->operation_id);
-        $parameters = json_decode($request->parameters, true, 512, JSON_THROW_ON_ERROR);
-        if (!($this->safePlan($entry, $parameters, $request->id)['ok'] ?? false)) throw new RuntimeException('Logged review no longer eligible.');
-
-        $approval = $this->approve($request->id, $input['approval_reference'], 'user:'.$actorId, $role, $preview['commit_sha'], $actorId, $campusIds);
+        $approval = $this->approve($preview['request_id'], $input['approval_reference'], 'user:'.$actorId, $role, $preview['commit_sha'], $actorId, $campusIds);
         if (!$approval['ready']) throw new RuntimeException('Logged approval incomplete.');
 
-        return ['request_id' => $request->id, 'status' => $approval['status']];
+        return ['request_id' => $preview['request_id'], 'status' => $approval['status']];
     }
 
     /** Read-only phase receipt, never parameters, snapshots, approvers or approval tokens. */
@@ -633,6 +633,7 @@ final class PopOperationService
         ], $actor, $approval, $commitSha, $this->durationMs($startedAt), 'execution_failed');
         // #5236 P1: a nested "Lock wait timeout" gets no ROLLBACK TO SAVEPOINT from Laravel, so recording inside run()'s transaction would commit the moves made before it. This strategy alone leaves that transaction first; run() then writes the receipt.
         $this->phaseFailure = (string) $entry['strategy_class'] === \App\Operations\Strategies\CourseContractChainRebalanceStrategy::class
+            || $entry['strategy_class'] === InappReportMarkAnsweredStrategy::class
             || (string) $entry['strategy_class'] === Strategies\HistoricalOrphanInvoiceCloseoutStrategy::class
             || (string) $entry['strategy_class'] === Strategies\SettledPackageRetirementStrategy::class
             || $this->dbOnlyExactRepair((string) $entry['strategy_class'])

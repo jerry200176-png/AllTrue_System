@@ -387,19 +387,30 @@ class BugReportService
 
     public static function updateCommentVisibility(int $bugId, int $commentId, bool $isInternal): ?BugReportComment
     {
-        $comment = BugReportComment::query()
-            ->where('id', $commentId)
-            ->where('bug_report_id', $bugId)
-            ->first();
+        return DB::transaction(function () use ($bugId, $commentId, $isInternal) {
+            // Same parent-first order as status changes and reviewed closes. Only the supporting
+            // answer is protected. Other comments can still be hidden independently.
+            $bug = BugReport::whereKey($bugId)->lockForUpdate()->first();
+            if (!$bug) return null;
+            $comment = BugReportComment::whereKey($commentId)->where('bug_report_id', $bugId)->lockForUpdate()->first();
+            if (!$comment) return null;
+            if ($isInternal && !$comment->is_internal_note) {
+                if ($bug->status === 'resolved' && (int) BugReportComment::where('bug_report_id', $bugId)
+                    ->where('is_internal_note', false)->latest('id')->lockForUpdate()->value('id') === $commentId) {
+                    throw new \DomainException('cannot_hide_reply_while_resolved');
+                }
+                if ($bug->status === 'closed') {
+                    $close = self::loggedCloseDisposition($bugId);
+                    if (($close['kind'] ?? null) === 'answered' && ($close['answer_comment_id'] ?? null) === $commentId) {
+                        throw new \DomainException('cannot_hide_recorded_answer');
+                    }
+                }
+            }
+            $comment->is_internal_note = $isInternal;
+            $comment->save();
 
-        if (!$comment) {
-            return null;
-        }
-
-        $comment->is_internal_note = $isInternal;
-        $comment->save();
-
-        return $comment;
+            return $comment;
+        });
     }
 
     /**

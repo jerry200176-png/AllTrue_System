@@ -87,7 +87,7 @@ final class InappReportMarkAnsweredStrategy
                 return ['ok' => false, 'errors' => ['inapp_answer_changed']];
             }
             $marker = ['kind' => 'answered', 'engineering_required' => false, 'github_issue_url' => $p['github_issue_url'],
-                'github_pr_url' => null, 'recorded_at' => now()->toIso8601String()];
+                'github_pr_url' => null, 'answer_comment_id' => $p['answer_comment_id'], 'recorded_at' => now()->toIso8601String()];
             $log = BugReportStatusLog::create(['bug_report_id' => $p['bug_id'], 'changed_by' => $actor,
                 'from_status' => 'closed', 'to_status' => 'closed', 'created_at' => now(),
                 'note' => BugReportService::DISPOSITION_MARKER.json_encode($marker, JSON_THROW_ON_ERROR)
@@ -105,6 +105,7 @@ final class InappReportMarkAnsweredStrategy
         $ok = ($result['ok'] ?? false) === true && BugReport::whereKey($id)->value('status') === 'closed'
             && ($close['id'] ?? null) === ($result['answer_log_id'] ?? false)
             && ($close['disposition']['kind'] ?? null) === 'answered'
+            && ($close['disposition']['answer_comment_id'] ?? null) === ($result['answer_comment_id'] ?? false)
             && ($close['disposition']['github_issue_url'] ?? null) === ($result['issue_url'] ?? false)
             && !BugReportService::loggedNotDoneIds([$id]) && $answer
             && (int) $answer->id === ($result['answer_comment_id'] ?? null)
