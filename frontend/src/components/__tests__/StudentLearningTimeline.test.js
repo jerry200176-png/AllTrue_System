@@ -36,7 +36,7 @@ describe('student learning profile (#4970 step3a)', () => {
   it('distinguishes zero points from absence and shows both score sources', async () => {
     const w = profile(); await flushPromises(); await activate(w, '成績');
     expect(w.get('[data-testid="exam-transcript"]').findAll('td').map(c => c.text())).toEqual(expect.arrayContaining(['0', '缺考', '—']));
-    expect(w.findAll('[data-testid="timeline-row"]')).toHaveLength(1); expect(w.text()).toContain('單元檢測');
+    expect(w.findAll('[data-testid="timeline-row"]')).toHaveLength(1); expect(w.text()).toContain('單元檢測'); expect(w.text()).toContain('第一次');
   });
   it('draws a 段考 trend only when a subject has two or more, as percent of full marks, and never mixes in 模考 or unit tests', async () => {
     const w = profile(); await flushPromises(); await activate(w, '成績');
@@ -75,6 +75,7 @@ describe('student learning profile (#4970 step3a)', () => {
     ] }));
     const w = profile(); await flushPromises(); await activate(w, '成績');
     const rows = w.findAll('[data-testid="timeline-row"]'); expect(rows[0].text()).toContain('已送出'); expect(rows[1].text()).toContain('已覆核');
+    expect(w.get('[data-testid="exam-transcript"]').text()).toContain('缺考');
     expect(w.get('[data-testid="exam-transcript"]').text()).not.toMatch(/已送出|已覆核/);
   });
   it('keeps class history usable when school-date reading fails and explains the cap', async () => {

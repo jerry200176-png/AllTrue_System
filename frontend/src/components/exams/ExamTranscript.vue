@@ -16,8 +16,8 @@ const terms = computed(() => buildTranscript(props.items));
         <table class="tw:w-full tw:border-collapse tw:text-tpl-body">
           <thead>
             <tr>
-              <th scope="col" class="tw:py-2 tw:pr-3 tw:text-left tw:text-tpl-caption tw:font-normal tw:text-tpl-secondary">科目</th>
-              <th v-for="e in t.exams" :key="e.id" scope="col" class="tw:py-2 tw:pl-3 tw:text-right tw:text-tpl-caption tw:font-normal tw:text-tpl-secondary">
+              <th scope="col" class="tw:py-2 tw:pr-3 tw:text-left tw:font-normal tw:text-tpl-secondary">科目</th>
+              <th v-for="e in t.exams" :key="e.id" scope="col" class="tw:py-2 tw:pl-3 tw:text-right tw:font-normal tw:text-tpl-secondary">
                 {{ e.label }}<span v-if="formatMd(e.date)" class="tw:block tw:whitespace-nowrap tw:tabular-nums">{{ formatMd(e.date) }}</span>
               </th>
             </tr>
