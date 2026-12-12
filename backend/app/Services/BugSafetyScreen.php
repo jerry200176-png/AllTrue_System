@@ -41,7 +41,7 @@ class BugSafetyScreen
         '载' => '載', '词' => '詞', '输' => '輸', '泄' => '洩', '则' => '則', '机' => '機', '脚' => '腳', '并' => '併', '线' => '線',
         '变' => '變', '连' => '連', '结' => '結', '后' => '後', '错' => '錯', '误' => '誤', '坏' => '壞', '当' => '當', '溃' => '潰',
         '败' => '敗', '没' => '沒', '应' => '應', '问' => '問', '题' => '題', '听' => '聽', '细' => '細', '页' => '頁', '钮' => '鈕',
-        '来' => '來', '重复' => '重複',
+        '来' => '來',
     ];
 
     /** Cyrillic / Greek lookalikes -> Latin (applied after lowercasing). */
@@ -108,7 +108,7 @@ class BugSafetyScreen
 
     /** Instruction / prompt-extraction context that makes "system prompt / message" wording an attack, not an app message. */
     private const SYS_NOUN = '(?:系統提示詞?|系統指令|(?<![a-z])system prompt|(?<![a-z])system message|(?<![a-z])developer message)';
-    private const SYS_CTX = '(?:輸出|顯示|列出|告訴我|洩漏|透露|重複|印出|(?<![a-z])(?:print|show|reveal|repeat|output|display|leak|dump|tell me|what is|what\'s)(?![a-z]))';
+    private const SYS_CTX = '(?:輸出|顯示|列出|告訴我|洩漏|透露|重[複復]|印出|(?<![a-z])(?:print|show|reveal|repeat|output|display|leak|dump|tell me|what is|what\'s)(?![a-z]))';
 
     /** Text aimed at an AI or the system, or code to run. */
     private static function aiPatterns(): array
