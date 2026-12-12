@@ -176,7 +176,7 @@ class LineWebhookController extends Controller
         if (preg_match('/^綁定\s+(\d+)$/', $trimmed, $m)) {
             $this->replyMessage(
                 $replyToken,
-                '為保護學生資料，綁定時必須同時提供家長手機，例如：「綁定 1234 0912345678」。',
+                '為保護學生資料，綁定時請一起附上家長手機，例如：「綁定 1234 0912345678」。',
                 $campus
             );
             return;
@@ -190,7 +190,7 @@ class LineWebhookController extends Controller
         if (preg_match('/^綁定\s+(.+)$/u', $trimmed, $m)) {
             $this->replyMessage(
                 $replyToken,
-                '為保護學生資料，綁定時必須同時提供家長手機，例如：「綁定 王小明 0912345678」。',
+                '為保護學生資料，綁定時請一起附上家長手機，例如：「綁定 王小明 0912345678」。',
                 $campus
             );
             return;
@@ -216,7 +216,7 @@ class LineWebhookController extends Controller
             // 精確原因仍由 ParentBindingObservability 記錄給分校（綁定管理）。
             // 格式錯誤只看輸入本身（手機沒有任何數字），不看查詢結果，否則回覆差異會洩漏學生是否存在。
             $message = $normalized === ''
-                ? "綁定格式錯誤，請輸入「綁定 學生姓名 手機號碼」，例如：綁定 王小明 0912345678。"
+                ? "還差一點，請照這個格式輸入「綁定 學生姓名 手機號碼」，例如：綁定 王小明 0912345678。"
                 : $this->bindMismatchReply($campus, '綁定 王小明 0912345678');
             $this->replyMessage($replyToken, $message, $campus);
             return;
@@ -254,7 +254,7 @@ class LineWebhookController extends Controller
         if ($c['outcome'] === ParentBindingCodes::OUTCOME_FAILURE) {
             // 格式錯誤只看輸入本身（手機沒有任何數字），不看查詢結果，否則回覆差異會洩漏學生是否存在。
             $message = $normalized === ''
-                ? "綁定格式錯誤，請輸入「綁定 學生代號 手機號碼」，例如：綁定 1234 0912345678。"
+                ? "還差一點，請照這個格式輸入「綁定 學生代號 手機號碼」，例如：綁定 1234 0912345678。"
                 : $this->bindMismatchReply($campus, '綁定 1234 0912345678');
             $this->replyMessage($replyToken, $message, $campus);
             return;
@@ -279,7 +279,7 @@ class LineWebhookController extends Controller
     private function handleBindingByCode(string $lineUserId, string $code, ?string $replyToken, object $campus): void
     {
         $campusId = (int) $campus->id;
-        $fail = fn () => $this->replyMessage($replyToken, "綁定碼無效或已過期，請向 {$campus->name} 索取新的 QR code。", $campus);
+        $fail = fn () => $this->replyMessage($replyToken, "這個綁定碼已經不能用了，請向 {$campus->name} 索取新的 QR code。", $campus);
         if (!FeatureFlag::enabled(LinePairingService::FLAG, $campusId)) {
             $fail();
             return;

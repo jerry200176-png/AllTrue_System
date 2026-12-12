@@ -91,7 +91,7 @@ class TelegramWebhookController extends Controller
 
         $student = app(TelegramBindCodeService::class)->redeem($m[1], (int) $campus->id);
         if (!$student) {
-            $sendMessage($chatId, '綁定碼無效或已過期，請回到家長入口重新取得。');
+            $sendMessage($chatId, '這個綁定碼已經不能用了，請回到家長入口重新取得。');
             return response('ok', 200);
         }
         $recvText = (string) $student->name;
@@ -121,7 +121,7 @@ class TelegramWebhookController extends Controller
             $sendMessage($chatId, $recvText . ' 綁定成功');
         } catch (\Throwable $e) {
             Log::error('Telegram bind save failed: ' . $e->getMessage());
-            $sendMessage($chatId, $recvText . ' 綁定失敗，請稍後再試或洽櫃台');
+            $sendMessage($chatId, $recvText . ' 還沒綁定成功，請稍後再試，或請櫃台幫忙');
         }
 
         return response('ok', 200);
