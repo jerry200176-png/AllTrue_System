@@ -27,7 +27,8 @@ final class McpGate
                 return response()->json(['message' => 'Forbidden'], 403);
             }
 
-            return $next($request);
+            // Same rule and answer as the app's routes: no approved campus (and not super_admin) = nothing, for every tool.
+            return app(RequireCampus::class)->handle($request, $next);
         });
     }
 }

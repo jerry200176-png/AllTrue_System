@@ -277,6 +277,18 @@ class McpConnectorTest extends TestCase
         $this->assertNotContains($theirs->id, array_column($out['reports'], 'id'));
     }
 
+    public function test_user_without_an_approved_campus_gets_nothing_from_any_tool(): void
+    {
+        $me = $this->allowedUser('D', []);
+        BugReport::create(['CampusID' => 1, 'reporter_user_id' => $me->id, 'title' => 'old', 'description' => 'old', 'severity' => 'low', 'status' => 'new']);
+        $access = $this->connect($me)['access_token'];
+
+        foreach (['my_reports', 'whoami', 'search_help'] as $tool) {
+            $this->postJson('/mcp', $this->rpc($tool, $tool === 'search_help' ? ['query' => 'x'] : []), $this->bearer($access))
+                ->assertStatus(403)->assertJsonPath('message', 'No campus assigned. Contact administrator.');
+        }
+    }
+
     public function test_my_reports_hides_a_left_campus_and_tells_recorded_from_closed(): void
     {
         $me = $this->allowedUser('D', [1]); // member of campus 1 only
