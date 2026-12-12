@@ -11,6 +11,7 @@ use App\Support\ClassTypeCapacity;
 use App\Support\SessionStatus;
 use Carbon\Carbon;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -90,12 +91,16 @@ class SubstituteService
             ->select(
                 'cs.id as class_session_id',
                 'sc.ID as course_id',
+                'sc.TeacherID as teacher_id',
+                'cs.SessionDate as d',
+                'st.id as joined_student_id',
+                'st.CampusID as enrollment_campus_id',
                 'cs.StartTime as start_time',
                 'cs.EndTime as end_time',
                 DB::raw(StudentClass::teachingCampusSql().' as campus_id')
             )
-            ->get()
-            ->reject(fn ($r) => $this->substitutedAway($r, $ymd));
+            ->get();
+        $sessionRows = $this->keepContractTeacherSessions($sessionRows);
 
         [$sessionRows, $scheduleRows] = $this->applyGuardLiveRowRules($teacherId, $ymd, $excludeScheduleIds, $sessionRows, $scheduleRows);
         // #3590 item 9 (flag on): a substitute on a makeup occurrence is busy too.
@@ -191,12 +196,16 @@ class SubstituteService
                 'cs.EndTime as end_time',
                 'cs.id as class_session_id',
                 'sc.ID as course_id',
+                'sc.TeacherID as teacher_id',
+                'cs.SessionDate as d',
+                'st.id as joined_student_id',
+                'st.CampusID as enrollment_campus_id',
                 'sc.StudentID as student_id',
                 'sc.ClassType as class_type',
                 DB::raw(StudentClass::teachingCampusSql().' as campus_id')
             )
-            ->get()
-            ->reject(fn ($r) => $this->substitutedAway($r, $ymd));
+            ->get();
+        $sessionRows = $this->keepContractTeacherSessions($sessionRows);
 
         // 來源 2：schedules (status=scheduled)，透過 StudentClass 取得 ClassType
         // 使用 Query Builder（非 Eloquent），避免 join 後 student_id alias 被 Model 丟棄。
@@ -349,9 +358,13 @@ class SubstituteService
     }
 
     /** TD-076 flag on: the occurrence's live row (or makeup LearningRecord) names another teacher, so the contract teacher is free. */
-    private function substitutedAway(object $sessionRow, string $ymd): bool
+    private function keepContractTeacherSessions(Collection $sessions): Collection
     {
-        return SubstituteScheduleService::isSubstitutedAway((int) $sessionRow->course_id, $ymd, (string) $sessionRow->start_time);
+        $away = SubstituteScheduleService::substitutedAwayOccurrences($sessions);
+
+        return $sessions->reject(fn ($row) => isset($away[
+            SubstituteScheduleService::occurrenceKey((int) $row->course_id, $row->d, $row->start_time)
+        ]));
     }
 
     /**

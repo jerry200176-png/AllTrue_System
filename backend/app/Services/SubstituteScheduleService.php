@@ -251,11 +251,11 @@ class SubstituteScheduleService
     }
 
     /**
-     * Read-side isSubstitutedAway() for calendar rows already joined to their contract and campus.
-     * @param iterable<object> $sessions Rows with course_id, teacher_id, joined_student_id, campus_id, d and start_time.
+     * Read-side isSubstitutedAway() for sessions already joined to their contract and enrollment campus.
+     * @param iterable<object> $sessions Rows with course_id, teacher_id, joined_student_id, enrollment_campus_id, d and start_time.
      * @return array<string, true> occurrenceKey() of sessions taught by another teacher
      */
-    public static function substitutedAwayInCalendar(iterable $sessions): array
+    public static function substitutedAwayOccurrences(iterable $sessions): array
     {
         if (!self::anyCampusOn()) {
             return [];
@@ -263,7 +263,7 @@ class SubstituteScheduleService
 
         $enabled = $items = $contracts = [];
         foreach ($sessions as $row) {
-            $campus = (int) $row->campus_id;
+            $campus = (int) $row->enrollment_campus_id;
             if ($row->joined_student_id === null || !($enabled[$campus] ??= OccurrenceAssignmentService::enabledFor($campus))) {
                 continue;
             }
