@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Models\UserCampus;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Tests\TestCase;
 
 /** 老師手機打卡（無 RFID）：只限 perfflags.teacher_web_clock_campus_ids 的分校。CI only. */
@@ -139,5 +140,20 @@ class TeacherWebClockTest extends TestCase
         $this->clock($t, 17, 'out')->assertStatus(409);
         $this->assertSame(1, TeacherSignIn::count());
         $this->assertNull($row->fresh()->SignOutDT);
+    }
+
+    /** @test */
+    public function a_press_that_arrives_while_another_is_running_never_opens_a_second_record(): void
+    {
+        $t = $this->teacher(17);
+        $running = Cache::lock("teacher-clock:{$t['user']->id}", 10);
+        $this->assertTrue($running->get());
+
+        $this->clock($t, 17)->assertStatus(409);
+        $this->assertSame(0, TeacherSignIn::count());
+
+        $running->release();
+        $this->clock($t, 17)->assertOk()->assertJsonPath('action', 'sign_in');
+        $this->assertSame(1, TeacherSignIn::count());
     }
 }
