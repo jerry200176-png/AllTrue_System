@@ -156,6 +156,8 @@ describe('billWarningActions (#6124: no warning without a button)', () => {
     expect(ids(['amount_discrepancy'], { outstanding: 0 })).toEqual(['ask-hq', 'checked']);
     expect(ids(['amount_discrepancy'], { payable_outstanding: 0, outstanding: 900 })).toEqual(['ask-hq']); // another period is owed
     expect(ids(['unbilled_month'], { outstanding: 0 })).toEqual(['ask-hq']);
+    expect(ids(['month_double_counted'], { outstanding: 0 })).toEqual(['student']);
+    expect(ids(['outside_contract_sessions'], { outstanding: 0 })).toEqual(['course']);
     expect(ids(['outside_contract_sessions'], { id: null, package_id: 7 })).toEqual(['student']);
     expect(ids([])).toEqual([]);
   });
