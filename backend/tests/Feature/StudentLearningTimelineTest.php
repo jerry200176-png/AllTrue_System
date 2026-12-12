@@ -200,6 +200,12 @@ class StudentLearningTimelineTest extends TestCase
         $read = fn () => collect($this->withAuth($teacher['token'])
             ->getJson("/api/v1/students/{$student->id}/learning-timeline")->assertOk()->json('items'))->where('type', 'exam_score');
         $this->assertSame([$visible->id], $read()->pluck('id')->all());
+        // #6225: after a promotion the teacher keeps last year's score, shown with the grade the student was in then.
+        $student->update(['ClassID' => 2]);
+        $later = \App\Models\GradePromotionResult::create(['batch_id' => 1, 'student_id' => $student->id, 'season_year' => 2027,
+            'from_grade' => 'P1', 'to_grade' => 'P2', 'graduated' => false, 'created_at' => '2027-08-01 10:00:00']);
+        $this->assertSame([[$visible->id, 1]], $read()->map(fn ($r) => [$r['id'], $r['grade']])->values()->all());
+        $later->delete(); $student->update(['ClassID' => 1]);
         $this->schoolScore($student, $campus, 'published', '歷史探究');
         DB::table('Subject')->where('id', 1)->update(['Subject_Name' => '歷史探究']);
         $this->assertCount(0, $read()); // matching unknown text is not a canonical subject grant

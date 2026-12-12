@@ -8,6 +8,7 @@ use App\Models\Scopes\OperationalTenantScope;
 use App\Models\Student;
 use App\Services\ExamScoreSelfReportService;
 use App\Services\ParentBinding\ParentGuardianAccessService;
+use App\Support\StudentGradeOn;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -15,12 +16,13 @@ use Illuminate\Http\Request;
  * 家長端：孩子的段考分數和老師的話. Read only.
  *
  * Scoping follows ParentStudyTaskController: the bearer token is a live ParentSession and the child is that session's student; no
- * student id is read from the request. Rounds: `closed` only (draft / published / void never), on the child's current campus,
- * and only those where the child has a score row (a score row is the proof they sat it; grade_ids is not re-checked, so a round
- * from before a grade promotion still shows). Latest 3 by closing time.
+ * student id is read from the request. Rounds: on the child's current campus and only those where the child has a score row (a
+ * score row is the proof they sat it, so a round from before a grade promotion still shows). `closed` rounds show every score;
+ * `published` ones only the numbers the family filled in itself (#6225), staff numbers and words wait for the close; draft and
+ * void never. Newest exam first, all years (the multi-year transcript).
  *
- * Exposed per round: id, title, exam_date; per subject the child has a score for: name, max_score, score, is_absent,
- * parent_comment. `notes` (internal), user ids, other students and timestamps never leave here.
+ * Exposed per round: id, title, exam_date, grade (then, not now); per subject the child has a score for: name, max_score,
+ * score, is_absent, parent_comment. `notes` (internal), user ids, other students and timestamps never leave here.
  */
 class ParentExamResultController extends Controller
 {
@@ -35,19 +37,27 @@ class ParentExamResultController extends Controller
             return response()->json(['message' => 'Student not found'], 404);
         }
 
+        $own = fn () => ExamScore::query()->select('exam_round_id')->where('student_id', $student->id);
+        // ponytail: capped at 60 rounds (about ten years of 段考); page it if a child ever has more.
         $rounds = ExamRound::query()
-            ->where('campus_id', (int) $student->CampusID)->where('status', 'closed')
-            ->whereIn('id', ExamScore::query()->select('exam_round_id')->where('student_id', $student->id))
-            ->orderByDesc('closed_at')->orderByDesc('id')->limit(3)
+            ->where('campus_id', (int) $student->CampusID)
+            ->where(fn ($q) => $q->where(fn ($c) => $c->where('status', 'closed')->whereIn('id', $own()))
+                ->orWhere(fn ($p) => $p->where('status', 'published')
+                    ->whereIn('id', $own()->whereIn('source', ExamScoreSelfReportService::REPORTERS))))
+            ->orderByDesc('exam_date')->orderByDesc('id')->limit(60)
             ->with('subjects')->get();
+        $closed = $rounds->where('status', 'closed')->pluck('id')->all();
+        $grades = new StudentGradeOn($student);
         $scores = ExamScore::query()->where('student_id', $student->id)
             ->whereIn('exam_round_id', $rounds->pluck('id')->all() ?: [0])
-            ->get()->keyBy(fn (ExamScore $s) => $s->exam_round_id . ':' . $s->exam_round_subject_id);
+            ->get()->filter(fn (ExamScore $s) => in_array($s->exam_round_id, $closed) || in_array($s->source, ExamScoreSelfReportService::REPORTERS, true))
+            ->keyBy(fn (ExamScore $s) => $s->exam_round_id . ':' . $s->exam_round_subject_id);
 
         return response()->json(['data' => $rounds->map(fn (ExamRound $r) => [
             'id' => (int) $r->id,
             'title' => (string) $r->title,
             'exam_date' => $r->exam_date?->toDateString(),
+            'grade' => $grades->at($r->exam_date?->toDateString(), $r->grade_ids),
             'subjects' => $r->subjects->filter(fn ($sub) => $scores->has($r->id . ':' . $sub->id))->map(function ($sub) use ($r, $scores) {
                 $s = $scores->get($r->id . ':' . $sub->id);
                 return [
@@ -55,7 +65,7 @@ class ParentExamResultController extends Controller
                     'max_score' => (float) $sub->max_score,
                     'score' => $s->is_absent || $s->score === null ? null : (float) $s->score,
                     'is_absent' => (bool) $s->is_absent,
-                    'parent_comment' => $s->parent_comment,
+                    'parent_comment' => $r->status === 'closed' ? $s->parent_comment : null,
                 ];
             })->values()->all(),
         ])->values()->all()]);

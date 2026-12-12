@@ -7,6 +7,7 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Support\AttendanceStatus;
 use App\Support\LearningRecordMutableOwnership;
+use App\Support\StudentGradeOn;
 use App\Services\TeacherScopeService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -120,18 +121,22 @@ class LearningRecordStudentTimelineController extends Controller
                 && (int) $c->by1 === (int) $student->CampusID)
                 ->flatMap(fn ($c) => TeacherScopeService::subjectNameAliases((string) ($subjectNames[$c->SubjectID] ?? '')))
                 ->unique()->values()->all();
-            $scores->whereIn('part.name', $names)->whereJsonContains('round.grade_ids', (int) $student->ClassID);
+            $scores->whereIn('part.name', $names);
             if ((int) ($student->getAttribute('enable') ?? 1) !== 1) $scores->whereRaw('1 = 0');
         }
         $scoreRows = $scores->orderByRaw('COALESCE(round.exam_date, score_item.recorded_at, score_item.created_at) DESC')
             ->orderByDesc('score_item.id')->limit(self::PER_SOURCE_LIMIT + 1)
             ->get(['score_item.id', 'score_item.score', 'score_item.is_absent', 'score_item.recorded_at', 'score_item.created_at',
-                'round.exam_date', 'round.title', 'part.name', 'part.max_score']);
+                'round.exam_date', 'round.title', 'round.id as round_id', 'round.grade_ids', 'part.name', 'part.max_score']);
+        $grades = new StudentGradeOn($student);
+        foreach ($scoreRows as $s) $s->grade = $grades->at($s->exam_date, json_decode((string) $s->grade_ids, true));
+        // A teacher sees exams set for the grade the student was in then, so last year's scores stay after a promotion (#6225).
+        if ($teacherId !== null) $scoreRows = $scoreRows->filter(fn ($s) => $s->grade !== null)->values();
         if ($scoreRows->count() > self::PER_SOURCE_LIMIT) $capped[] = 'exam_score';
         foreach ($scoreRows->take(self::PER_SOURCE_LIMIT) as $s) {
             $items[] = ['type' => 'exam_score', 'id' => (int) $s->id,
                 'date' => substr((string) ($s->exam_date ?? $s->recorded_at ?? $s->created_at), 0, 10),
-                'title' => $s->title, 'subject' => $s->name, 'score' => $s->score === null ? null : (float) $s->score,
+                'title' => $s->title, 'round_id' => (int) $s->round_id, 'grade' => $s->grade, 'subject' => $s->name, 'score' => $s->score === null ? null : (float) $s->score,
                 'max_score' => (float) $s->max_score, 'is_absent' => (bool) $s->is_absent];
         }
         foreach ($items as &$item) {

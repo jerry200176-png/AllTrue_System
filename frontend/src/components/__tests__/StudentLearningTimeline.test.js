@@ -35,25 +35,27 @@ describe('student learning profile (#4970 step3a)', () => {
   });
   it('distinguishes zero points from absence and shows both score sources', async () => {
     const w = profile(); await flushPromises(); await activate(w, '成績');
-    expect(w.text()).toContain('0/100'); expect(w.text()).toContain('缺考'); expect(w.text()).toContain('段考'); expect(w.text()).toContain('單元檢測');
-    expect(w.findAll('[data-testid="timeline-row"]')).toHaveLength(3);
+    expect(w.get('[data-testid="exam-transcript"]').findAll('td').map(c => c.text())).toEqual(expect.arrayContaining(['0', '缺考', '—']));
+    expect(w.findAll('[data-testid="timeline-row"]')).toHaveLength(1); expect(w.text()).toContain('單元檢測');
   });
-  it('draws a score trend only when a subject has two or more scores, as percent of full marks', async () => {
+  it('draws a 段考 trend only when a subject has two or more, as percent of full marks, and never mixes in 模考 or unit tests', async () => {
     const w = profile(); await flushPromises(); await activate(w, '成績');
     expect(w.find('[data-testid="score-trend"]').exists()).toBe(false);
     authedFetch.mockImplementation(async url => response(url.endsWith('/exam-periods') ? { data: [] } : { items: [
       { type: 'exam_score', id: 31, date: '2026-11-20', subject: '數學', title: '第二次段考', score: 45, max_score: 50 },
+      { type: 'exam_score', id: 32, date: '2026-11-25', subject: '數學', title: '第一次模擬考', score: 10, max_score: 100 },
       { type: 'assessment', id: 30, date: '2026-10-20', subject: '數學', title: '單元檢測', score: 70, max_score: 100 }, ...ITEMS,
     ] }));
     const again = profile(); await flushPromises(); await activate(again, '成績');
     const chart = again.get('[data-testid="score-trend"]');
     expect(chart.get('svg').attributes('aria-label')).toContain('數學 最近 90 分');
-    expect(chart.text()).toContain('↑20'); expect(chart.findAll('circle')).toHaveLength(4);
+    expect(chart.text()).toContain('↑90'); expect(chart.findAll('circle')).toHaveLength(2);
+    expect(again.findAll('[data-testid="transcript-term"] summary').map(s => s.text())).toEqual(['上學期・115 學年', '上學期・115 學年・模考']);
   });
   it('orders two scores of the same day by id so the later one is the latest', async () => {
     authedFetch.mockImplementation(async url => response(url.endsWith('/exam-periods') ? { data: [] } : { items: [
-      { type: 'assessment', id: 41, date: '2026-11-20', subject: '數學', title: '第二張', score: 90, max_score: 100 },
-      { type: 'assessment', id: 40, date: '2026-11-20', subject: '數學', title: '第一張', score: 60, max_score: 100 },
+      { type: 'exam_score', id: 41, date: '2026-11-20', subject: '數學', title: '第二張', score: 90, max_score: 100 },
+      { type: 'exam_score', id: 40, date: '2026-11-20', subject: '數學', title: '第一張', score: 60, max_score: 100 },
     ] }));
     const w = profile(); await flushPromises(); await activate(w, '成績');
     expect(w.get('[data-testid="score-trend"] svg').attributes('aria-label')).toContain('數學 最近 90 分');
@@ -73,7 +75,7 @@ describe('student learning profile (#4970 step3a)', () => {
     ] }));
     const w = profile(); await flushPromises(); await activate(w, '成績');
     const rows = w.findAll('[data-testid="timeline-row"]'); expect(rows[0].text()).toContain('已送出'); expect(rows[1].text()).toContain('已覆核');
-    expect(rows[2].text()).not.toMatch(/已送出|已覆核/);
+    expect(w.get('[data-testid="exam-transcript"]').text()).not.toMatch(/已送出|已覆核/);
   });
   it('keeps class history usable when school-date reading fails and explains the cap', async () => {
     authedFetch.mockImplementation(async url => url.endsWith('/exam-periods') ? { ok: false } : response({ items: ITEMS, coverage: { limit_per_source: 300, capped_sources: ['evaluation'] } }));

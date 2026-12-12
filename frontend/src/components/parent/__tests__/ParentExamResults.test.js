@@ -24,18 +24,23 @@ beforeEach(() => { getParentExamResults.mockReset(); getParentExamResults.mockRe
 afterEach(() => { wrappers.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = ''; });
 
 describe('ParentExamResults', () => {
-  it('shows each subject with 85 / 100 or 缺考, and the teacher\'s words as plain text with line breaks kept', async () => {
+  it('shows every year as a transcript: newest term first, old terms kept, blanks never 0, then the teacher\'s words', async () => {
+    getParentExamResults.mockResolvedValue({ data: [
+      { id: 9, title: '115-1 第二次段考', exam_date: '2026-12-01', grade: 8, subjects: [{ name: '數學', max_score: 100, score: 72, is_absent: false, parent_comment: null }] },
+      { ...ROUNDS[0], grade: 8 },
+      { id: 3, title: '114-2 第一次段考', exam_date: '2026-03-20', grade: 7, subjects: [{ name: '數學', max_score: 100, score: 0, is_absent: false, parent_comment: null }] },
+    ] });
     const w = await mountIt();
     expect(getParentExamResults).toHaveBeenCalledWith('tok-a');
-    const round = w.find('[data-testid="exam-round"]');
-    expect(round.find('h4').text()).toContain('第一次段考');
-    expect(round.find('h4').text()).toContain('10/15');
-    const subjects = w.findAll('[data-testid="exam-subject"]');
-    expect(subjects.map((s) => s.findAll('p span').map((x) => x.text()))).toEqual([['國文', '85 / 100'], ['英文', '缺考']]);
-    const comment = w.find('[data-testid="exam-comment"]');
-    expect(comment.element.textContent).toBe('老師的話：閱讀進步。\n作文再加油。');
-    expect(comment.classes()).toContain('tw:whitespace-pre-line');
-    expect(subjects[1].find('[data-testid="exam-comment"]').exists()).toBe(false);
+    const terms = w.findAll('[data-testid="transcript-term"]');
+    expect(terms.map((t) => t.find('summary').text())).toEqual(['國二上學期・115 學年', '國一下學期・114 學年']);
+    expect(terms.map((t) => t.element.open)).toEqual([true, false]);
+    expect(terms[0].findAll('tbody tr').map((r) => r.findAll('th,td').map((c) => c.text()))).toEqual([['數學', '—', '72'], ['國文', '85', '—'], ['英文', '缺考', '—']]);
+    expect(terms[1].findAll('td').map((c) => c.text())).toEqual(['0']);
+    const comment = w.findAll('[data-testid="exam-comment"]');
+    expect(comment).toHaveLength(1);
+    expect(comment[0].element.textContent).toBe('國文：閱讀進步。\n作文再加油。');
+    expect(comment[0].classes()).toContain('tw:whitespace-pre-line');
   });
 
   it('renders a comment as text, never as HTML', async () => {
