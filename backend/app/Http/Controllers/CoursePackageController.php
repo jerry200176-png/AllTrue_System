@@ -1621,7 +1621,7 @@ class CoursePackageController extends Controller
                     }
 
                     $beforeActive[(int) $member->ID] = $beforeAll->count();
-                    if (empty($member->Stop) && (string) ($member->scheduling_policy ?? 'auto_recurrence') !== ManualSessionBookingService::POLICY) {
+                    if (empty($member->Stop)) {
                         $countMembers[] = $member;
                     }
 

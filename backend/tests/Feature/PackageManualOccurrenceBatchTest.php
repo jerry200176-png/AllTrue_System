@@ -272,6 +272,16 @@ final class PackageManualOccurrenceBatchTest extends TestCase
         ])->assertStatus(201);
 
         $this->assertSame(4, (int) $res->json('planning.future_planned_sessions'));
+
+        // Two more hand-picked slots past the weekly ones; a raise by three must join both and add one more week.
+        $picked = StudentClass::where('PackageID', $res->json('package_id'))->where('scheduling_policy', ManualSessionBookingService::POLICY)->firstOrFail();
+        foreach ([4, 5] as $week) {
+            ClassSession::create(['StudentClassID' => $picked->ID, 'SessionDate' => $first->copy()->addWeeks($week)->toDateString(),
+                'StartTime' => '17:00:00', 'EndTime' => '19:00:00', 'Status' => 'scheduled']);
+        }
+        $this->withHeaders($this->headers($this->createDirectorToken([1])))
+            ->putJson('/api/v1/course-packages/' . $res->json('package_id'), ['total_sessions' => 7])->assertOk();
+        $this->assertSame(7, ClassSession::where('StudentClassID', '!=', $picked->ID)->where('Status', 'scheduled')->count());
     }
 
     public function test_hand_picked_dates_refuse_a_teacher_already_teaching_another_student(): void
