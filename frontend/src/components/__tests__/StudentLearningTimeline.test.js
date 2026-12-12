@@ -97,7 +97,7 @@ describe('student learning profile (#4970 step3a)', () => {
     await report.findAll('button').find(b => b.text() === '數學').trigger('click');
     const start = () => report.findAll('button').find(b => b.text() === '產生報告');
     expect(start().attributes('disabled')).toBeDefined();
-    finish(); await flushPromises();
+    expect(report.text()).not.toContain('待審'); finish(); await flushPromises();
     expect(start().attributes('disabled')).toBeUndefined(); expect(report.text()).toContain('報告可能少一段');
   });
   it('keeps the latest system placeholder in history without replacing older real progress', async () => {

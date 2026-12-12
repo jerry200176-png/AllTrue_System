@@ -38,6 +38,10 @@ function read({ items, subject }) {
   return { lessons, latest, note, exam: exams[0], before: exams.find((e) => e.round_id !== exams[0].round_id && e.exam_subject === exams[0].exam_subject) };
 }
 
+/** Written evaluations still waiting for the director: left out, so the reader is told. Blank ones made in advance do not count. */
+export const pendingCount = ({ items, subject }) => (items || []).filter((r) => r.type === 'evaluation' && r.subject === subject && r.approval_status === 'pending'
+  && r.session_status !== 'cancelled' && [r.progress, r.stuck_points, r.remedy, r.next_check, r.check_result].some(line)).length;
+
 /** Only asked when no record says how the child works; a low score alone is no reason to guess. */
 export const needsAnswer = (source) => { const { latest, note } = read(source); return !latest.length && !line(note?.stuck_points); };
 
@@ -54,7 +58,7 @@ export function buildReport({ answer = '', ...source }) {
     .flatMap((p) => [...(p.units || [])].sort((x, y) => x.sort_order - y.sort_order).filter((u) => !u.completed_at).map((u) => line(u.title)));
 
   const seen = [
-    exam && `段考：${exam.title} ${points(exam)}${before ? `，上一次 ${before.title} ${points(before)}` : ''}。`,
+    exam && `${exam.exam_subject && exam.exam_subject !== subject ? `段考（${exam.exam_subject}）` : '段考'}：${exam.title} ${points(exam)}${before ? `，上一次 ${before.title} ${points(before)}` : ''}。`,
     named(true) && `已經能獨立完成：${named(true)}。`,
     named(false) && `還在練：${named(false)}。`,
     line(note?.stuck_points) && `${day(note.date)} 上課時卡在：${line(note.stuck_points)}`,

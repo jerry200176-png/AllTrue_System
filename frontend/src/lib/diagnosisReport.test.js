@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildReport, gradedChecks, needsAnswer } from './diagnosisReport.js';
+import { buildReport, gradedChecks, needsAnswer, pendingCount } from './diagnosisReport.js';
 
 let id = 0;
 const base = { studentName: '測試學生', subject: '數學', today: '2026-12-12' };
@@ -53,6 +53,12 @@ test('only approved evaluations on lessons that happened reach a parent', () => 
   assert.deepEqual(gradedChecks([graded('配方法', 'independent', { approval_status: 'rejected' }), graded('配方法', 'hinted', { date: '2026-11-01' })]).map((c) => c.result), ['hinted']);
 });
 
+test('written evaluations waiting for review are counted, blank ones made in advance are not', () => {
+  const pending = { approval_status: 'pending' };
+  assert.equal(pendingCount({ ...base, items: [lesson({ ...pending, stuck_points: '列式' }), lesson({ ...pending, check_result: 'hinted' }), lesson(pending), lesson({ ...pending, progress: ' ' }),
+    lesson({ ...pending, progress: '英文', subject: '英文' }), lesson({ ...pending, progress: '取消', session_status: 'cancelled' }), lesson({ progress: '已核准' })] }), 2);
+});
+
 test('a check the child already passed is not asked for again', () => {
   const items = [lesson({ id: 700, date: '2026-11-28', stuck_points: '列式', remedy: '畫圖', next_check: '獨立列兩題' }),
     graded('獨立列兩題', 'independent', { check_of_record_id: 700, progress: '相似形' })];
@@ -65,5 +71,6 @@ test('an exam under way is not called upcoming, one round is one exam, and last 
   const items = [exam(2, '2026-12-01', '第二次段考', 70, { exam_subject: '理化' }), exam(2, '2026-12-01', '第二次段考', 82, { exam_subject: '自然' }), lesson({ date: '2025-12-03', stuck_points: '單位換算' })];
   const text = buildReport({ ...base, items, nextExam: { label: '第三次段考', start_date: '2026-12-11', end_date: '2026-12-13' } });
   assert.doesNotMatch(text, /上一次|前再看一次/);
+  assert.match(text, /段考（自然）：第二次段考 82 分。/);
   assert.match(text, /2025\/12\/03 上課時卡在：單位換算/);
 });

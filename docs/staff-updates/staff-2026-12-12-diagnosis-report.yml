@@ -9,7 +9,7 @@ updates:
     summary: 學生的「學習檔案 → 報告」，選科目再按「產生報告」。
     items:
       - category: added
-        text: 用已經填過的段考和評量寫成三段，不用再填一張表。
+        text: 用段考和已核准的評量寫成三段，不用再填一張表。
       - category: added
         text: 可以修改再複製給家長，系統不會自動傳出去。
     source_refs:
