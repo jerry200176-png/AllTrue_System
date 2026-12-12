@@ -210,4 +210,46 @@ class PackageLedgerNetIdempotencyTest extends TestCase
         $this->assertSame(9, (int) $pkg->remaining_sessions);
         $this->assertSame(-1, $this->sessionNet($pkg->id, $firstSession->id));
     }
+
+    /** #4470: a lesson already taught when the package was created is debited in the package only. */
+    public function test_unmarking_a_lesson_debited_only_in_the_package_credits_it_once(): void
+    {
+        [$pkg, $sc] = $this->oneOnOnePackage(10);
+        $session = $this->makeSession($sc->ID);
+        PackageDeductionService::deductUnderSlotRule($pkg->id, $sc->ID, $session->id, 'attended');
+
+        $this->assertTrue(SessionDeductionService::reverseForSession($sc->ID, $session->id, 'retro_leave'));
+        $this->assertFalse(SessionDeductionService::reverseForSession($sc->ID, $session->id, 'retro_leave'));
+
+        $pkg->refresh();
+        $this->assertSame(0, $this->sessionNet($pkg->id, $session->id));
+        $this->assertSame(10, (int) $pkg->remaining_sessions);
+        $this->assertSame(0, (int) $pkg->used_sessions);
+        $this->assertDatabaseMissing('session_deduction_ledger', ['class_session_id' => $session->id]);
+    }
+
+    /** #4470: the slot another member still attends stays debited once, and is credited when that member leaves too. */
+    public function test_unmarking_a_package_only_carrier_keeps_the_slot_debited_while_a_sibling_attends(): void
+    {
+        $teacherId = $this->makeTeacher()->id;
+        $student = $this->makeStudent();
+        $pkg = $this->makePackage($student->id, 'one_on_two', 10);
+        $carrier = $this->makeMember($pkg, $student->id, $teacherId, 'one_on_two');
+        $sibling = $this->makeMember($pkg, $student->id, $teacherId, 'one_on_two');
+        $carrierSession = $this->makeSession($carrier->ID);
+        $siblingSession = $this->makeSession($sibling->ID);
+        PackageDeductionService::deductUnderSlotRule($pkg->id, $carrier->ID, $carrierSession->id, 'attended');
+        PackageDeductionService::deductUnderSlotRule($pkg->id, $sibling->ID, $siblingSession->id, 'attended');
+
+        $this->assertTrue(SessionDeductionService::reverseForSession($carrier->ID, $carrierSession->id, 'retro_leave'));
+        $carrierSession->update(['Status' => 'leave_adjusted']);
+        $pkg->refresh();
+        $this->assertSame(9, (int) $pkg->remaining_sessions);
+        $this->assertSame(0, $this->sessionNet($pkg->id, $carrierSession->id));
+        $this->assertSame(-1, $this->sessionNet($pkg->id, $siblingSession->id));
+
+        $this->assertTrue(SessionDeductionService::reverseForSession($sibling->ID, $siblingSession->id, 'retro_leave'));
+        $pkg->refresh();
+        $this->assertSame(10, (int) $pkg->remaining_sessions);
+    }
 }

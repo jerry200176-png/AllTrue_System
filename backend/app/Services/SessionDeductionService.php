@@ -442,7 +442,8 @@ class SessionDeductionService
 
     /**
      * Record a reverse (undo-deduction) event in the ledger.
-     * Idempotent: skips when net deduct count for the class_session_id is already 0.
+     * Idempotent: when the net deduct count for the class_session_id is already 0, only a debit its package still
+     * carries is credited (#4470). True = something was credited.
      */
     public static function reverseForSession(
         int $studentClassId,
@@ -459,7 +460,7 @@ class SessionDeductionService
 
             if ($classSessionId && $classSessionId > 0
                 && self::sessionLedgerNet($studentClassId, $classSessionId, true) <= 0) {
-                return false;
+                return PackageDeductionService::reversePackageOnlyDebit($studentClassId, $classSessionId, $source, $createdBy, $note);
             }
 
             // #613 A1：還原必須沖回「對應 deduct 當初記錄的分鐘」，否則部分扣堂的淨值會漂移。

@@ -219,6 +219,34 @@ class PackageDeductionService
     }
 
     /**
+     * #4470: credit a debit that exists only in the package (a lesson already taught when the package was created, or a
+     * conversion): the course ledger never knew it, so SessionDeductionService::reverseForSession() has nothing to reverse
+     * there. A group slot still charged by another member keeps one debit, moved to that member. Idempotent.
+     */
+    public static function reversePackageOnlyDebit(int $studentClassId, int $classSessionId, string $source,
+        ?int $recordedBy = null, ?string $note = null): bool
+    {
+        $packageId = (int) StudentClass::where('ID', $studentClassId)->value('PackageID');
+        if ($packageId <= 0) {
+            return false;
+        }
+
+        return (bool) DB::transaction(function () use ($packageId, $studentClassId, $classSessionId, $source, $recordedBy, $note) {
+            if (!self::reverseForSession($packageId, $studentClassId, $classSessionId, $source, $recordedBy, $note)) {
+                return false;
+            }
+            $slot = self::groupSlot($packageId, $classSessionId);
+            $heir = $slot === null ? null : self::chargedLessons($packageId, $slot)->firstWhere('id', '!=', $classSessionId);
+            if ($heir !== null) {
+                self::deductUnderSlotRule($packageId, (int) $heir->StudentClassID, (int) $heir->id, $source, $recordedBy, $note);
+            }
+            self::recomputeCounters($packageId);
+
+            return true;
+        }, DeadlockRetry::ATTEMPTS);
+    }
+
+    /**
      * FR-003: debit one charged lesson unless its group slot (SessionDate, HH:MM) is already debited; other packages debit
      * per lesson. Attendance and package creation both debit through here, so neither debits a slot twice (#4455).
      */
@@ -425,7 +453,7 @@ class PackageDeductionService
             return ['error' => 'Package not found', 'package_id' => $packageId];
         }
 
-        // One attended slot per (SessionDate, StartTime) of the member lessons. The real rebuild reads them under the package
+        // One attended slot per (SessionDate, HH:MM) of the member lessons. The real rebuild reads them under the package
         // lock (#5739), so a lesson marked attended through deductForSession() (same lock) cannot fall between read and write.
         $buildRows = static function () use ($packageId): array {
             $memberClassIds = StudentClass::where('PackageID', $packageId)
@@ -435,17 +463,17 @@ class PackageDeductionService
 
             $rebuiltRows = [];
             if (!empty($memberClassIds)) {
-                // Group attended sessions by (SessionDate, StartTime); pick the earliest id as
+                // Group attended sessions by (SessionDate, HH:MM), the slot deductions use (#4470); pick the earliest id as
                 // the representative class_session_id for the ledger row.
                 $attended = ClassSession::whereIn('StudentClassID', $memberClassIds)
                     ->where('Status', 'attended')
                     ->orderBy('id')
-                    ->get(['id', 'StudentClassID', 'SessionDate', 'StartTime']);
+                    ->get(['id', 'StudentClassID', 'SessionDate', 'StartTimeHM']);
 
                 $slotMap = [];
                 foreach ($attended as $cs) {
                     $date = (string) ($cs->SessionDate ?? '');
-                    $time = (string) ($cs->StartTime ?? '');
+                    $time = (string) ($cs->StartTimeHM ?? '');
                     if ($date === '' || $time === '') {
                         continue;
                     }
