@@ -60,10 +60,13 @@
                 今天的課
               </div>
               <div class="tw:mt-3 tw:flex tw:items-center tw:gap-5">
-                <ActivityRing :done="attendedCount" :total="todaySchedules.length" :label="`${todaySchedules.length} 堂已點名 ${attendedCount} 堂`" />
+                <ActivityRing v-if="!scheduleError" :done="attendedCount" :total="rollCallTotal" :label="`正式 ${rollCallTotal} 堂已點名 ${attendedCount} 堂`" />
                 <div>
-                  <p class="director-num tw:text-tpl-num tw:font-bold tw:leading-none tw:tracking-tighter" data-testid="hero-total"><template v-if="heroLoading"><span aria-hidden="true">—</span><span class="tw:sr-only">載入中</span></template><NumberTicker v-else :value="todaySchedules.length" /><span class="tw:ml-1 tw:text-tpl-unit tw:font-bold">堂</span></p>
-                  <p class="tw:mt-1 tw:text-tpl-body tw:text-tpl-secondary" data-testid="hero-marked">{{ heroLoading ? '載入中…' : pendingAttendanceCount ? `還有 ${pendingAttendanceCount} 堂沒點名` : (todaySchedules.length ? '都點名了' : '今天沒有課') }}</p>
+                  <p class="director-num tw:text-tpl-num tw:font-bold tw:leading-none tw:tracking-tighter" data-testid="hero-total">
+                    <span v-if="heroLoading || scheduleError" aria-hidden="true">—</span>
+                    <NumberTicker v-else :value="todaySchedules.length" /><span class="tw:ml-1 tw:text-tpl-unit tw:font-bold">堂</span>
+                  </p>
+                  <p class="tw:mt-1 tw:text-tpl-body tw:text-tpl-secondary" data-testid="hero-marked" role="status">{{ scheduleSummary }}</p>
                 </div>
               </div>
               <ShineBorder class="tw:mt-4" radius="1rem">
@@ -232,10 +235,13 @@
           <div class="director-workbench-v2__full-grid">
             <div class="director-workbench-v2__full-main">
               <section id="schedule-sec" class="surface-panel" aria-labelledby="director-schedule-title">
-                <header class="surface-panel__header"><div><h3 id="director-schedule-title">今日課表</h3><p>先看今天的課務節奏與未完成點名。</p></div><span class="surface-panel__count">{{ todaySchedules.length }} 堂</span></header>
-                <div v-if="!todaySchedules.length" class="director-state director-state--compact"><span class="material-symbols-outlined" aria-hidden="true">calendar_today</span><span>今天沒有課程。</span></div>
+                <header class="surface-panel__header"><div><h3 id="director-schedule-title">今日課表</h3></div><span v-if="!heroLoading && !scheduleError" class="surface-panel__count">{{ todaySchedules.length }} 堂</span></header>
+                <div v-if="!todaySchedules.length" role="status" class="director-state director-state--compact">
+                  <span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>
+                  <span>{{ heroLoading || scheduleError ? scheduleSummary : '今天沒有課程。' }}</span>
+                </div>
                 <div v-else class="director-schedule-list">
-                  <div v-for="schedule in todaySchedules.slice(0, 12)" :key="schedule.id" class="director-schedule-row">
+                  <div v-for="schedule in todaySchedules.slice(0, 12)" :key="schedule.key" class="director-schedule-row">
                     <time>{{ formatTime(schedule.start_time) }}</time>
                     <strong>{{ schedule.student_name || '未命名學生' }}</strong>
                     <span>{{ schedule.subject || schedule.subject_name || '—' }}</span>
@@ -358,7 +364,7 @@
 
 <script setup>
 import { ref, onMounted, onBeforeUnmount, onActivated, watch, computed, nextTick } from 'vue';
-import { supabase } from '../supabase';
+import { ymdInTaipei } from '../lib/sessionDates.js';
 import { isPaymentNoticeStatus, paymentCenterIntentFor } from '../lib/paymentStatus.js';
 import { getBranchName } from '../lib/useBranches';
 import { getSubjectLabel as getSubjectText } from '../lib/constants';
@@ -406,7 +412,7 @@ import {
 import { parseInboxCount } from '../lib/actionInboxContract.js';
 import { formatDirectorPersonName } from '../lib/studentClassDisplay.js';
 import { formatCourseRef } from '../lib/studentBillingRows.js';
-import { buildDirectorDashboardTasks, isLiveScheduleRow } from '../lib/directorDashboardTasks.js';
+import { buildDirectorDashboardTasks, directorDayRows } from '../lib/directorDashboardTasks.js';
 import { runDashboardLoaders } from '../lib/dashboardLoadPlan.js';
 import { trackedFetch } from '../lib/loadingBar';
 
@@ -420,6 +426,9 @@ const emit = defineEmits(['navigate']);
 const workflowFocusError = ref('');
 
 const todaySchedules = ref([]);
+const scheduleError = ref(false);
+const heroLoading = ref(true);
+let daySequence = 0;
 const pendingEvaluations = ref([]);
 // 伺服器全量筆數（列表只載入前 100 筆，不能用 length 當總數）
 const pendingEvaluationsTotal = ref(0);
@@ -651,11 +660,18 @@ const pendingAttendanceCount = computed(() =>
   todaySchedules.value.filter(s => s.status === 'scheduled').length
 );
 
-// 已完成 = 今日課程中「不是待點名」的堂數；與 pendingAttendanceCount、側欄出缺勤 badge 同一口徑，
-// 避免 total - attended 把 absent/completed 等已結案狀態誤算成待完成。
-const attendedCount = computed(() =>
-  todaySchedules.value.length - pendingAttendanceCount.value
-);
+// Leave and absence are settled. A preview has no ClassSession ID and cannot be marked.
+const previewCount = computed(() => todaySchedules.value.filter(s => s.status === 'projected').length);
+const rollCallTotal = computed(() => todaySchedules.value.length - previewCount.value);
+const attendedCount = computed(() => rollCallTotal.value - pendingAttendanceCount.value);
+const scheduleSummary = computed(() => {
+  if (heroLoading.value) return '載入中…';
+  if (scheduleError.value) return '今日課表暫時無法載入';
+  const parts = [];
+  if (pendingAttendanceCount.value) parts.push('還有 ' + pendingAttendanceCount.value + ' 堂沒點名');
+  if (previewCount.value) parts.push(previewCount.value + ' 堂預排待核對');
+  return parts.join('，') || (rollCallTotal.value ? '都點名了' : '今天沒有課');
+});
 
 // Bento cards (#4949 Phase A): presentation of values already loaded above; no new fetches.
 const owed = computed(() => owedCard(tuitionAlertRows.value));
@@ -673,7 +689,6 @@ const evalAgeLabel = computed(() => {
   const prefix = pendingEvaluationsTotal.value > pendingEvaluations.value.length ? '最近 100 筆中最久' : '最久';
   return oldestEvalDays.value === 0 ? `${prefix}是今天` : `${prefix}等 ${oldestEvalDays.value} 天`;
 });
-const heroLoading = computed(() => dashboardLoading.value && !todaySchedules.value.length);
 const evalSpark = computed(() => pendingEvaluationsComplete.value
   ? sevenDayEvalCounts(pendingEvaluations.value, localTodayYmd()) : null);
 const kpiCards = computed(() => [
@@ -990,7 +1005,7 @@ const formatTime = (timeStr) => timeStr || '--:--';
 
 const formatScheduleStatus = (status) => {
   const map = {
-    scheduled: '待到班', attended: '已到班', completed: '已下課',
+    scheduled: '待到班', attended: '已到班', completed: '已下課', projected: '預排待核對',
     cancelled: '已取消', leave: '請假', leave_adjusted: '請假(順延)',
     excused: '請假', absent: '缺席', late: '遲到',
   };
@@ -1202,6 +1217,29 @@ const submitWorkflowDecision = async () => {
   await waiveWorkflow(modal.workflow);
 };
 
+async function loadTodaySchedule(token, baseUrl) {
+  const mine = ++daySequence;
+  const branch = Number(props.branchId);
+  const current = () => mine === daySequence && Number(props.branchId) === branch;
+  heroLoading.value = !todaySchedules.value.length;
+  scheduleError.value = false;
+  try {
+    const res = await authedFetchRetry401(baseUrl + '/v1/director/today-sessions?branch_id=' + branch, {
+      headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
+    });
+    if (!res.ok) throw new Error('Director day unavailable');
+    const payload = await res.json();
+    if (current()) todaySchedules.value = directorDayRows(payload, branch, ymdInTaipei());
+  } catch {
+    if (current()) {
+      todaySchedules.value = [];
+      scheduleError.value = true;
+    }
+  } finally {
+    if (current()) heroLoading.value = false;
+  }
+}
+
 const loadData = async ({ quiet = false } = {}) => {
   if (!props.branchId) return;
 
@@ -1279,60 +1317,13 @@ const loadData = async ({ quiet = false } = {}) => {
     })();
 
     await runDashboardLoaders({
+      schedules: () => loadTodaySchedule(token, baseUrl),
       alerts: () => alertsPromise,
       trust: () => trustPromise,
       notifications: () => loadNotificationSummary(token, baseUrl),
       workflows: () => loadExceptionWorkflows(),
     });
 
-  const today = localTodayYmd();
-  try {
-    const params = new URLSearchParams({
-      branch_id: String(props.branchId), start: today, end: today, per_page: '500',
-    });
-    const res = await authedFetchRetry401(`${baseUrl}/v1/class-sessions?${params}`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }
-    });
-    if (res.ok) {
-      const json = await res.json().catch(() => ({}));
-      const rows = Array.isArray(json?.data) ? json.data : [];
-      todaySchedules.value = rows
-        .map(row => ({
-          id: Number(row?.id || 0),
-          class_session_id: Number(row?.id || 0),
-          student_class_id: Number(row?.student_class_id || 0),
-          student_name: row?.student_name || '',
-          teacher_name: row?.teacher_name || '',
-          start_time: String(row?.start_time || '').slice(0, 5),
-          end_time: String(row?.end_time || '').slice(0, 5),
-          status: String(row?.status || '').toLowerCase(),
-          subject: row?.subject || '',
-          subject_name: row?.subject_name || '',
-        }))
-        .filter(s => s.id > 0 && !['cancelled'].includes(s.status))
-        .sort((a, b) => (a.start_time || '').localeCompare(b.start_time || ''));
-    } else {
-      todaySchedules.value = [];
-    }
-  } catch (_) {
-    const todayDow = new Date().getDay() || 7;
-    const { data: dateSchedules } = await supabase
-      .from('schedules').select('*')
-      .eq('branch_id', props.branchId).eq('schedule_date', today);
-    const { data: dowSchedules } = await supabase
-      .from('schedules').select('*')
-      .eq('branch_id', props.branchId).eq('day_of_week', todayDow)
-      .is('schedule_date', null);
-    const allToday = [...(dateSchedules || []), ...(dowSchedules || [])];
-    const seenIds = new Set();
-    todaySchedules.value = allToday
-      .filter(s => {
-        if (seenIds.has(s.id)) return false;
-        seenIds.add(s.id);
-        return isLiveScheduleRow(s);
-      })
-      .sort((a, b) => (a.start_time || '').localeCompare(b.start_time || ''));
-  }
 
   try {
     const pendingRes = await authedFetchRetry401(
@@ -1623,6 +1614,8 @@ const applyFocusFromInbox = async () => {
 watch(() => [props.focusWorkflowId, props.focusSection, exceptionWorkflows.value.length], () => { applyFocusFromInbox(); });
 
 watch(() => props.branchId, () => {
+  daySequence += 1;
+  todaySchedules.value = [];
   teardownTrustImpressions();
   secondaryLoaded.value = false;
   analysisOpen.value = false;

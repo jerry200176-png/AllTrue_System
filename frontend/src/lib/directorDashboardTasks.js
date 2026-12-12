@@ -6,9 +6,26 @@ export const DASHBOARD_TASK_SEVERITY_ORDER = Object.freeze({
   neutral: 3,
 });
 
-// Raw `schedules` rows (legacy fallback) that are not a live session; 'superseded' = TD-076 retired row.
-export const isLiveScheduleRow = (row) =>
-  !['cancelled', 'leave', 'superseded'].includes(String(row?.status || '').toLowerCase());
+// A server without the read model must never look like a successful empty day.
+export function directorDayRows(payload, branch, date) {
+  if (payload?.api_kind !== 'director_today' || payload.completeness !== 'full'
+      || payload.branch_id !== branch || payload.date !== date || !Array.isArray(payload.data)) {
+    throw new Error('Incomplete director day');
+  }
+  const keys = new Set();
+  return payload.data.map(row => {
+    const projected = row?.status === 'projected';
+    if (!Number.isSafeInteger(row?.student_class_id) || row.student_class_id <= 0
+        || (projected ? row.id !== null : !Number.isSafeInteger(row.id) || row.id <= 0)
+        || !row.status || ['cancelled', 'voided', 'superseded'].includes(row.status)) {
+      throw new Error('Invalid director lesson');
+    }
+    const key = projected ? 'preview-' + row.student_class_id + '-' + row.start_time : 'lesson-' + row.id;
+    if (keys.has(key)) throw new Error('Repeated director lesson');
+    keys.add(key);
+    return { ...row, key };
+  });
+}
 
 const numericCount = (value) => Math.max(0, Number(value || 0));
 

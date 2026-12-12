@@ -307,6 +307,7 @@
 | Method | URI | Action | Auth |
 |--------|-----|--------|------|
 | GET | `api/v1/director/operations-trust` | `DirectorOperationsTrustController@show` | role+campus |
+| GET | `api/v1/director/today-sessions` | `DirectorTodaySessionsController` | role+campus |
 
 ## /api/v1/directors
 

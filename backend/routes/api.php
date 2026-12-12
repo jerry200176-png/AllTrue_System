@@ -66,6 +66,7 @@ use App\Http\Controllers\AccountingController;
 use App\Http\Controllers\AdoptionInsightsController;
 use App\Http\Controllers\SystemTrustController;
 use App\Http\Controllers\DirectorOperationsTrustController;
+use App\Http\Controllers\DirectorTodaySessionsController;
 use App\Http\Controllers\BranchHealthController;
 use App\Http\Controllers\AdminReconcileController;
 use App\Http\Controllers\AdminDuplicateSessionController;
@@ -943,6 +944,7 @@ Route::prefix('v1')->group(function () {
 
     Route::middleware(['role:director,super_admin', 'require_campus', 'require_password_change'])->group(function () {
         Route::get('director/operations-trust', [DirectorOperationsTrustController::class, 'show']);
+        Route::get('director/today-sessions', DirectorTodaySessionsController::class);
         // POP control plane: draft/dry-run/approve only; execution remains Pi-local.
         Route::post('pop/operations/reviewed-paid-invoice-charge-alignment/preview', [PopOperationController::class, 'previewPaidInvoiceAlignment'])->middleware('throttle:20,1');
         Route::post('pop/operations/{operationId}/draft', [PopOperationController::class, 'storeDraft'])->where('operationId', '[a-z0-9-]+');

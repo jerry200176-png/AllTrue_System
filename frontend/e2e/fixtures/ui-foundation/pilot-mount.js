@@ -120,6 +120,13 @@ createApp({
       return () => h(PageComponent, { branchId: 1 });
     }
     if (page === 'director') {
+      if (mode === 'day-switch') {
+        const branchId = ref(1);
+        return () => [
+          h('button', { onClick: () => { branchId.value = 2; } }, '切換至分校二'),
+          h(PageComponent, { branchId: branchId.value }),
+        ];
+      }
       return () => h(PageComponent, { branchId: 1 });
     }
     if (page === 'tuition') {

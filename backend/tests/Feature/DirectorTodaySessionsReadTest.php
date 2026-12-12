@@ -6,10 +6,12 @@ use App\Models\{AuthToken, ClassSession, LearningRecord, Schedule, ScheduleAudit
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Tests\Concerns\AssertsQueryBudget;
 use Tests\TestCase;
 
 class DirectorTodaySessionsReadTest extends TestCase
 {
+    use AssertsQueryBudget;
     use RefreshDatabase;
 
     private const DAY = '2026-06-20';
@@ -63,6 +65,7 @@ class DirectorTodaySessionsReadTest extends TestCase
         foreach (DB::getQueryLog() as $query) {
             $this->assertDoesNotMatchRegularExpression('/^\s*(update|insert|delete|replace)\b.*\b(ClassSession|LearningRecord|StudentClass|StudentSingIn|schedules)\b/i', $query['query']);
         }
+        DB::disableQueryLog();
         // Positive control: the old single-day GET on this exact fixture creates business rows.
         $this->withToken($this->director)->getJson('/api/v1/class-sessions?branch_id=1&start=' . self::DAY . '&end=' . self::DAY)
             ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.start_time', '10:00');
@@ -92,11 +95,72 @@ class DirectorTodaySessionsReadTest extends TestCase
             'subject_name', 'start_time', 'end_time', 'status'], array_keys($data));
     }
 
+    public function test_head_office_can_read_another_teaching_campus_only_when_that_campus_is_selected(): void
+    {
+        $user = User::create(['LoginName' => 'day-hq@example.com', 'Name' => '總部', 'PSW' => 'secret',
+            'type' => 'S', 'phone' => '0911000554', 'MustChangePassword' => false]);
+        $token = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $user->id, 'token' => $token, 'expires_at' => now()->addDay()]);
+        $this->course->forceFill(['teaching_campus_id' => 2])->save();
+        $path = '/api/v1/director/today-sessions?branch_id=2';
+        $this->withToken($token)->getJson(self::PATH)->assertOk()->assertJsonCount(0, 'data');
+        $this->withToken($token)->getJson($path)->assertOk()->assertJsonPath('data.0.status', 'projected');
+        $id = $this->lesson('scheduled');
+        $this->withToken($token)->getJson($path)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $id);
+    }
+
+    public function test_monthly_course_needs_a_real_or_dated_lesson_and_no_caller_supplied_date_is_used(): void
+    {
+        $this->course->forceFill(['ScheduleMode' => 'date', 'EndDate' => '2026-06-30'])->save();
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(0, 'data');
+        $this->scheduled();
+        $this->withToken($this->director)->getJson(self::PATH . '&start=2026-06-21&end=2026-06-21')
+            ->assertOk()->assertJsonPath('date', self::DAY)->assertJsonPath('data.0.status', 'projected');
+        $this->assertSame(0, ClassSession::count());
+    }
+
+    public function test_explicit_slots_at_different_times_do_not_collapse_one_another_and_repeat_rows_are_deduplicated(): void
+    {
+        $this->lesson('attended');
+        $this->scheduled(['start_time' => '14:00', 'end_time' => '16:00']);
+        $this->scheduled(['start_time' => '14:00', 'end_time' => '16:00']);
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.status', 'attended')->assertJsonPath('data.1.start_time', '14:00')
+            ->assertJsonPath('data.1.status', 'projected');
+    }
+
     public function test_a_cancelled_lesson_cannot_be_revived_by_either_schedule_or_recurrence(): void
     {
         $this->lesson('cancelled');
         $this->scheduled();
         $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(0, 'data');
+    }
+
+    public function test_moving_the_only_paid_lesson_off_today_does_not_preview_an_extra_lesson(): void
+    {
+        $this->course->forceFill(['SessionCount' => 1, 'RemainingSessions' => 1])->save();
+        ClassSession::create([
+            'StudentClassID' => $this->course->ID, 'SessionDate' => '2026-06-24', 'SubjectID' => 1,
+            'StartTime' => '10:00:00', 'EndTime' => '12:00:00', 'Status' => 'scheduled', 'IsContractException' => 1,
+        ]);
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(0, 'data');
+    }
+
+    public function test_today_is_not_truncated_at_the_legacy_page_size(): void
+    {
+        $rows = [];
+        for ($i = 0; $i < 501; $i++) {
+            $rows[] = [
+                'StudentClassID' => $this->course->ID, 'SessionDate' => self::DAY,
+                'StartTime' => sprintf('%02d:%02d', 8 + intdiv($i, 60), $i % 60),
+                'EndTime' => '18:00', 'Status' => 'attended', 'Note' => '',
+            ];
+        }
+        DB::table('ClassSession')->insert($rows);
+        $this->assertQueryCountAtMost(25, function () {
+            $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(501, 'data')
+                ->assertJsonPath('data.500.start_time', '16:20');
+        });
     }
 
     public function test_same_day_substitution_without_a_lesson_is_visible_once_as_a_preview(): void

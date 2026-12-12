@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   buildDirectorDashboardTasks,
-  isLiveScheduleRow,
+  directorDayRows,
   sortDirectorDashboardTasks,
 } from './directorDashboardTasks.js';
 
@@ -29,12 +29,23 @@ assert.deepEqual(sorted.map((item) => item.id), ['urgent', 'late']);
 
 assert.equal(buildDirectorDashboardTasks({}).length, 0);
 
-// TD-076: a superseded schedules row is not live; scheduled/rescheduled keep their behavior.
-assert.equal(isLiveScheduleRow({ status: 'scheduled' }), true);
-assert.equal(isLiveScheduleRow({ status: 'rescheduled' }), true);
-assert.equal(isLiveScheduleRow({ status: 'superseded' }), false);
-assert.equal(isLiveScheduleRow({ status: 'Leave' }), false);
-assert.equal(isLiveScheduleRow({ status: 'cancelled' }), false);
+const date = '2026-06-20';
+const day = { api_kind: 'director_today', completeness: 'full', branch_id: 1, date, data: [] };
+const real = { id: 9, student_class_id: 3, status: 'scheduled', start_time: '10:00' };
+const preview = { ...real, id: null, status: 'projected', start_time: '14:00' };
+assert.deepEqual(directorDayRows(day, 1, date), []);
+assert.deepEqual(directorDayRows({ ...day, data: [real, preview] }, 1, date).map(r => r.key), ['lesson-9', 'preview-3-14:00']);
+for (const status of ['scheduled', 'rescheduled', 'leave']) {
+  assert.equal(directorDayRows({ ...day, data: [{ ...real, status }] }, 1, date).length, 1);
+}
+for (const invalid of [{ ...real, status: 'superseded' }, { ...real, status: 'cancelled' }, { ...real, status: 'voided' },
+  { ...preview, id: 12 }, { ...real, id: null }, { status: 'Leave' }]) {
+  assert.throws(() => directorDayRows({ ...day, data: [invalid] }, 1, date));
+}
+for (const fields of [{ date: '2026-06-19' }, { branch_id: 2 }, { api_kind: 'projection' },
+  { completeness: 'partial' }, { data: [preview, preview] }, { data: null }]) {
+  assert.throws(() => directorDayRows({ ...day, ...fields }, 1, date));
+}
 
 // Sidebar IA: schedule reports, duplicate review and the inbox live in the to-do list, only while pending.
 const todo = buildDirectorDashboardTasks({ scheduleDiscrepancyCount: 2, duplicateReviewCount: 3, inboxCount: 5 });
