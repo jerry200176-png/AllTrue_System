@@ -15,15 +15,21 @@ use Symfony\Component\Yaml\Yaml;
 #[IsReadOnly]
 class SearchHelpTool extends AuditedTool
 {
+    protected array $args = ['query', 'limit'];
+
     protected function run(Request $request, HttpRequest $http): array
     {
-        $terms = array_values(array_filter(preg_split('/\s+/u', mb_strtolower(trim((string) $request->get('query')))) ?: []));
+        $terms = array_values(array_filter(preg_split('/\s+/u', mb_strtolower(mb_substr(trim((string) $request->get('query')), 0, 100))) ?: []));
         $limit = min(max((int) ($request->get('limit') ?? 5), 1), 10);
         if ($terms === []) {
             return ['results' => []];
         }
         $hits = [];
+        $role = (string) $http->attributes->get('auth_role');
         foreach ($this->notes() as $note) {
+            if (!self::visibleTo($note['audiences'], $role)) {
+                continue;
+            }
             $haystack = mb_strtolower($note['title'] . ' ' . $note['text']);
             $score = count(array_filter($terms, fn (string $t) => str_contains($haystack, $t)));
             if ($score > 0) {
@@ -35,17 +41,28 @@ class SearchHelpTool extends AuditedTool
         return ['results' => array_map(fn ($h) => ['title' => $h[1]['title'], 'date' => $h[1]['date'], 'text' => mb_substr($h[1]['text'], 0, 300)], array_slice($hits, 0, $limit))];
     }
 
+    /** The app's rule (frontend/src/lib/staffReleasePolicy.js roleMatchesNoteAudience): no audience = everyone staff; elevated roles also see director/teacher/super_admin cards. */
+    private static function visibleTo(array $audiences, string $role): bool
+    {
+        if ($role === 'parent') {
+            return false;
+        }
+
+        return $audiences === [] || in_array($role, $audiences, true)
+            || ($role === 'super_admin' && array_intersect($audiences, ['director', 'teacher', 'super_admin']) !== []);
+    }
+
     /**
-     * Staff-facing release notes only. Every docs/changes/*.md fragment that is user-visible points at one of these cards
-     * (staff_update marker), so the cards are the whole staff-facing set; silent-ship and engineering docs never appear.
-     * ponytail: re-read per call (about 700 small files); cache if it shows up in traces.
+     * Staff-facing release-note cards only (docs/staff-updates/*.yml plus the frozen docs/STAFF_UPDATES.yml): the user-visible
+     * docs/changes fragments point at these cards, so fragment text is not searched. Silent-ship notes and engineering docs never appear.
+     * ponytail: re-read per call (about 1000 cards); cache if it shows up in traces.
      *
-     * @return list<array{title: string, date: string, text: string}>
+     * @return list<array{title: string, date: string, text: string, audiences: list<string>}>
      */
     private function notes(): array
     {
         $notes = [];
-        foreach (glob(base_path('../docs/staff-updates/*.yml')) ?: [] as $file) {
+        foreach ([...(glob(base_path('../docs/staff-updates/*.yml')) ?: []), base_path('../docs/STAFF_UPDATES.yml')] as $file) {
             try {
                 $data = Yaml::parseFile($file);
             } catch (\Throwable) {
@@ -56,7 +73,7 @@ class SearchHelpTool extends AuditedTool
                     continue;
                 }
                 $items = array_map(fn ($i) => is_array($i) ? (string) ($i['text'] ?? '') : '', (array) ($u['items'] ?? []));
-                $notes[] = ['title' => $u['title'], 'date' => (string) ($u['published_at'] ?? ''), 'text' => trim((string) ($u['summary'] ?? '') . ' ' . implode(' ', $items))];
+                $notes[] = ['title' => $u['title'], 'date' => (string) ($u['published_at'] ?? ''), 'text' => trim((string) ($u['summary'] ?? '') . ' ' . implode(' ', $items)), 'audiences' => array_map('strval', (array) ($u['audiences'] ?? []))];
             }
         }
         return $notes;

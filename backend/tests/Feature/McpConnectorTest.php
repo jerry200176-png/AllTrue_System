@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Models\AuthToken;
 use App\Models\BugReport;
 use App\Models\BugReportComment;
+use App\Models\BugReportStatusLog;
+use App\Services\BugReportService;
 use App\Models\User;
 use App\Models\UserCampus;
 use Database\Factories\CampusFactory;
@@ -273,6 +275,33 @@ class McpConnectorTest extends TestCase
         $this->assertNotNull($out['reports'][0]['last_staff_reply_at']);
         $this->assertStringNotContainsString('secret', $raw);
         $this->assertNotContains($theirs->id, array_column($out['reports'], 'id'));
+    }
+
+    public function test_my_reports_hides_a_left_campus_and_tells_recorded_from_closed(): void
+    {
+        $me = $this->allowedUser('D', [1]); // member of campus 1 only
+        $kept = BugReport::create(['CampusID' => 1, 'reporter_user_id' => $me->id, 'title' => 'a', 'description' => 'a', 'severity' => 'low', 'status' => 'closed']);
+        $left = BugReport::create(['CampusID' => 2, 'reporter_user_id' => $me->id, 'title' => 'b', 'description' => 'b', 'severity' => 'low', 'status' => 'new']);
+        BugReportStatusLog::create(['bug_report_id' => $kept->id, 'changed_by' => $me->id, 'from_status' => 'triaged', 'to_status' => 'closed',
+            'note' => BugReportService::CLOSED_AS_LOGGED_NOTE . ' {"kind":"suggestion"}', 'created_at' => now()]);
+
+        $out = $this->tool($this->connect($me)['access_token'], 'my_reports');
+
+        $this->assertSame([$kept->id], array_column($out['reports'], 'id'));
+        $this->assertTrue($out['reports'][0]['logged_not_done']); // written down, not built: not plain "closed"
+        $this->assertNotContains($left->id, array_column($out['reports'], 'id'));
+    }
+
+    public function test_search_help_follows_the_audience_rule_and_logs_declared_arguments_only(): void
+    {
+        $title = '結案欠款可確認不收'; // a director-only card
+        $teacher = $this->tool($this->connect($this->allowedUser('T'))['access_token'], 'search_help', ['query' => $title]);
+        $director = $this->tool($this->connect($this->allowedUser('D'))['access_token'], 'search_help', ['query' => $title, 'personal_note' => '0912345678']);
+
+        $this->assertNotContains($title, array_column($teacher['results'], 'title'));
+        $this->assertContains($title, array_column($director['results'], 'title'));
+        $meta = json_decode(DB::table('security_audit_events')->where('event_type', 'mcp.call')->latest('id')->value('metadata'), true);
+        $this->assertSame('query', $meta['arg_keys']); // the undeclared key is not stored
     }
 
     public function test_search_help_returns_staff_release_notes_and_logs_argument_names_only(): void
