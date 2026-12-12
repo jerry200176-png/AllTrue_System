@@ -110,9 +110,8 @@ class PoolCoveragePlanTest extends TestCase
 
     private function member(int $pkgId): int
     {
-        $studentId = 98600 + random_int(1, 8999);
-        DB::table('Student')->insert([
-            'id' => $studentId, 'name' => 'P3 member', 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1,
+        $studentId = (int) DB::table('Student')->insertGetId([
+            'name' => 'P3 member', 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1,
         ]);
         $sc = (int) DB::table('StudentClass')->insertGetId([
             'StudentID' => $studentId, 'GradeID' => 1, 'SubjectID' => 1, 'TeacherID' => 1,

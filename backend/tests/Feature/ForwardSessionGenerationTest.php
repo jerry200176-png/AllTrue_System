@@ -469,9 +469,8 @@ class ForwardSessionGenerationTest extends TestCase
 
     private function course(int $remaining): int
     {
-        $studentId = 96000 + random_int(1, 8999);
-        DB::table('Student')->insert([
-            'id' => $studentId, 'name' => 'FWD Test', 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1,
+        $studentId = (int) DB::table('Student')->insertGetId([
+            'name' => 'FWD Test', 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1,
         ]);
         return (int) DB::table('StudentClass')->insertGetId([
             'StudentID' => $studentId, 'GradeID' => 1, 'SubjectID' => 1, 'TeacherID' => 1,

@@ -40,6 +40,13 @@ if touched '\.php$' && command -v php >/dev/null; then
   while IFS= read -r f; do php -l "$f" >/dev/null 2>>"$log" || lint=1; done < <(git diff --name-only --diff-filter=d "$base"..HEAD -- '*.php')
   [ "$lint" = 0 ] || bad php-lint
 fi
+# 2026-12-13 measure: an undeclared write route was the test that failed on the most branches (7 in two weeks).
+# A route only in + or only in - is new or gone; the same route on both sides is an edit and needs no new line.
+if touched '^backend/routes/' && ! touched '/write_route_inverses\.txt$'; then
+  git diff -U0 "$base"..HEAD -- backend/routes | grep -oE "^[+-].*(Route::|->)(post|put|patch|delete)\('[^']+'" \
+    | sed -E "s/^([+-]).*(Route::|->)(post|put|patch|delete)/\1\3/" | sort -k1.2 | uniq -u -s1 >"$log"
+  [ ! -s "$log" ] || bad 'write-routes (add or remove the line in backend/tests/Fixtures/write_route_inverses.txt)'
+fi
 # Presubmit checks that read the PR body (0b, 0d, 0e, 4A, 4B), before the PR exists. CI reads the PR body; here
 # commit messages count too, so the first push can pass. Put the same lines in the PR body when you open it.
 # 2026-12-11 measure: these five were 81 of the 163 branches that failed CI at least once in two weeks.

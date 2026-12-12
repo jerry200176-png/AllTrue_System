@@ -23,6 +23,7 @@ class ParentPortalProgressSummaryTest extends TestCase
 
     public function test_dashboard_returns_progress_summary_block(): void
     {
+        $this->travelTo(Carbon::today()->setTime(12, 0)); // the 23:00 lesson below must still be ahead of now
         $student = $this->createStudent(1, '進度中心學生', '0913000111');
         $course = $this->createStudentClass($student->id, [
             'SessionCount' => 8,
