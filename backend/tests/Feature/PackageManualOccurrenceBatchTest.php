@@ -212,4 +212,76 @@ final class PackageManualOccurrenceBatchTest extends TestCase
         ])->assertStatus(422);
         $this->assertSame(0, CoursePackage::where('student_id', $student2->id)->count());
     }
+
+    public function test_hand_picked_dates_refuse_a_teacher_of_another_campus(): void
+    {
+        $this->seedSubjects();
+        $student = $this->makeStudent(1);
+        $spec = ['start_time' => '17:00', 'planned_dates' => [Carbon::today()->addDays(4)->toDateString()]];
+
+        $this->withHeaders($this->headers($this->createDirectorToken([1])))->postJson('/api/v1/course-packages/create-multi-subject', [
+            'student_id' => $student->id, 'branch_id' => 1, 'name' => 'Other campus', 'total_sessions' => 4, 'rate' => 1500, 'class_type' => 'one_on_one',
+            'subjects' => [
+                ['subject_id' => 1, 'teacher_id' => $this->makeTeacher(2)->id] + $spec,
+                ['subject_id' => 2, 'teacher_id' => $this->makeTeacher(1)->id, 'start_time' => '17:00'],
+            ],
+        ])->assertStatus(422)->assertJsonPath('message', '所選老師沒有綁定上課分校。沒有變更任何資料。');
+        $this->assertSame(0, CoursePackage::where('student_id', $student->id)->count());
+    }
+
+    /** @param list<array<string, mixed>> $subjects */
+    private function createPackage(int $total, string $classType, array $subjects, ?Student $student = null): \Illuminate\Testing\TestResponse
+    {
+        $this->seedSubjects();
+
+        return $this->withHeaders($this->headers($this->createDirectorToken([1])))->postJson('/api/v1/course-packages/create-multi-subject', [
+            'student_id' => ($student ?? $this->makeStudent(1))->id, 'branch_id' => 1, 'name' => 'Package', 'total_sessions' => $total,
+            'rate' => 1500, 'class_type' => $classType, 'subjects' => $subjects,
+        ]);
+    }
+
+    public function test_a_flexible_subject_without_hand_picked_dates_keeps_its_current_policy(): void
+    {
+        $res = $this->createPackage(4, 'one_on_one', [
+            ['subject_id' => 1, 'teacher_id' => $this->makeTeacher(1)->id],
+            ['subject_id' => 2, 'teacher_id' => $this->makeTeacher(1)->id],
+        ])->assertStatus(201);
+
+        $this->assertSame(['auto_recurrence'], StudentClass::where('PackageID', $res->json('package_id'))->pluck('scheduling_policy')->unique()->values()->all());
+    }
+
+    public function test_an_already_ended_weekly_lesson_counts_against_the_total_with_hand_picked_dates(): void
+    {
+        $yesterday = Carbon::yesterday();
+        $student = $this->makeStudent(1);
+        $this->createPackage(2, 'one_on_one', [
+            ['subject_id' => 1, 'teacher_id' => $this->makeTeacher(1)->id, 'start_date' => $yesterday->toDateString(), 'days_of_week' => [$yesterday->dayOfWeekIso], 'start_time' => '10:00'],
+            ['subject_id' => 2, 'teacher_id' => $this->makeTeacher(1)->id, 'start_time' => '17:00',
+                'planned_dates' => [Carbon::today()->addDays(3)->toDateString(), Carbon::today()->addDays(10)->toDateString()]],
+        ], $student)->assertStatus(422);
+        $this->assertSame(0, CoursePackage::where('student_id', $student->id)->count());
+    }
+
+    public function test_a_weekly_group_sibling_joins_hand_picked_slots_for_free(): void
+    {
+        $first = Carbon::today()->addDays(3);
+        $res = $this->createPackage(4, 'one_on_two', [
+            ['subject_id' => 1, 'teacher_id' => $this->makeTeacher(1)->id, 'start_time' => '17:00',
+                'planned_dates' => [$first->toDateString(), $first->copy()->addWeek()->toDateString()]],
+            ['subject_id' => 2, 'teacher_id' => $this->makeTeacher(1)->id, 'start_date' => $first->toDateString(), 'days_of_week' => [$first->dayOfWeekIso], 'start_time' => '17:00'],
+        ])->assertStatus(201);
+
+        $this->assertSame(4, (int) $res->json('planning.future_planned_sessions'));
+    }
+
+    public function test_hand_picked_dates_refuse_a_teacher_already_teaching_another_student(): void
+    {
+        $teacher = $this->makeTeacher(1);
+        $subjects = [
+            ['subject_id' => 1, 'teacher_id' => $teacher->id, 'start_time' => '17:00', 'planned_dates' => [Carbon::today()->addDays(4)->toDateString()]],
+            ['subject_id' => 2, 'teacher_id' => $this->makeTeacher(1)->id],
+        ];
+        $this->createPackage(4, 'one_on_one', $subjects)->assertStatus(201);
+        $this->createPackage(4, 'one_on_one', $subjects)->assertStatus(409);
+    }
 }

@@ -410,7 +410,8 @@ class CoursePackageController extends Controller
                 [$teachingCampus, $refusal] = TeachingCampus::requested($subjectSpec['teaching_campus_id'] ?? null, $branchId, $role);
                 $roomId = isset($subjectSpec['room_id']) ? (int) $subjectSpec['room_id'] : null;
                 $location = $teachingCampus ?? $branchId;
-                $refusal ??= $teachingCampus ? TeachingCampus::teacherRefusal($teacherId, $location) : null;
+                // Dates picked by hand follow ManualSessionBookingService: the teacher must belong to the campus of the lesson.
+                $refusal ??= $teachingCampus || !empty($subjectSpec['planned_dates']) ? TeachingCampus::teacherRefusal($teacherId, $location) : null;
                 $refusal ??= TeachingCampus::roomRefusal($roomId, $location);
                 if ($refusal) {
                     throw new HttpResponseException(response()->json(['message' => $refusal], 422));
@@ -565,7 +566,7 @@ class CoursePackageController extends Controller
                     'TotalHours'        => 0,
                     'room_id'           => $roomId,
                     'ScheduleMode'      => $isMonthly ? 'date' : 'count',
-                    'scheduling_policy' => (!$isMonthly && !$hasSchedule) ? ManualSessionBookingService::POLICY : 'auto_recurrence',
+                    'scheduling_policy' => $rawPlannedDates !== [] ? ManualSessionBookingService::POLICY : 'auto_recurrence',
                     'SessionCount'      => $totalSessions,
                     'RemainingSessions' => $totalSessions,
                     'UsedSessions'      => 0,
@@ -587,7 +588,7 @@ class CoursePackageController extends Controller
                     $createPayload['EndDate'] = $pkgEndDate;
                 }
                 $createPayload = array_merge($createPayload, $scheduleFields);
-                if (!$hasSchedule && !empty($subjectSpec['start_time'])) {
+                if ($rawPlannedDates !== []) {
                     $createPayload['time'] = $startTimeStr;
                 }
 
@@ -680,7 +681,9 @@ class CoursePackageController extends Controller
                 $materializer->upsertSlot($plannedSlot);
             }
             if ($poolMembers !== []) {
-                $scController->fillSharedPool($pkg->fresh(), $poolMembers, $totalSessions);
+                // Hand-picked members gain no lessons here, but a weekly sibling joins their group slots for free.
+                $handPicked = array_filter($locationMembers, fn ($m) => $m->scheduling_policy === ManualSessionBookingService::POLICY);
+                $scController->fillSharedPool($pkg->fresh(), [...$poolMembers, ...$handPicked], $totalSessions);
             }
             if (count(array_unique($memberCampuses)) > 1 || $plannedToMaterialize !== []) {
                 $now = Carbon::now();
@@ -739,7 +742,11 @@ class CoursePackageController extends Controller
 
             $pkg->recomputeCounters();
             $planning = app(SharedPackagePlanningService::class)->summarize($pkg->fresh());
-            if ($plannedToMaterialize !== [] && (int) ($planning['overage_sessions'] ?? 0) > 0) {
+            // Counted from the rows: a weekly subject's lessons that already ended are backfilled without a ledger debit (#4757).
+            if ($plannedToMaterialize !== [] && ClassSession::whereIn('StudentClassID', array_keys($memberCampuses))
+                ->toBase()->get(['StudentClassID', 'SessionDate', 'StartTime'])
+                ->unique(fn ($s) => ($isGroupPackage ? '' : $s->StudentClassID . '|') . substr((string) $s->SessionDate, 0, 10) . '|' . substr((string) $s->StartTime, 0, 5))
+                ->count() > $totalSessions) {
                 throw new HttpResponseException(response()->json([
                     'message' => "已補登與逐堂預排合計超過方案總堂數（{$totalSessions} 堂）",
                 ], 422));
