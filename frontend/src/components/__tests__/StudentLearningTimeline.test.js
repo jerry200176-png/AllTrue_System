@@ -52,7 +52,7 @@ describe('student learning profile (#4970 step3a)', () => {
   it('uses the course, even without a lesson, for taught units and the next exam across all plans', async () => {
     const plan = { plan_start: '2026-09-01', plan_end: '2027-01-12', title: '第一冊' };
     const plans = [
-      { ...plan, id: 1, student_class_id: 7, course_subject: '自然', units: [{ title: '原子', completed_at: '2026-10-03' }, { title: '分子' }] },
+      { ...plan, id: 1, student_class_id: 7, course_subject: '理化', units: [{ title: '原子', completed_at: '2026-10-03' }, { title: '分子' }] },
       { ...plan, id: 2, student_class_id: 10, units: [{ title: '整數', completed_at: '2026-10-03' }, { title: '分數' }] },
     ];
     authedFetch.mockImplementation(async url => response(url.endsWith('/learning-timeline')
@@ -64,8 +64,8 @@ describe('student learning profile (#4970 step3a)', () => {
     await select.setValue('數學');
     expect(w.text()).not.toContain('原子');
     expect(w.get('[data-testid="before-exam"]').text()).toBe('考前還沒教完第一冊：分數');
-    expect(select.text()).toContain('自然');
-    await select.setValue('自然');
+    expect(select.text()).toContain('理化');
+    await select.setValue('理化');
     expect(w.text()).toContain('原子');
     expect(w.text()).not.toContain('整數');
     expect(w.get('[data-testid="before-exam"]').text()).toBe('考前還沒教完第一冊：分子');
