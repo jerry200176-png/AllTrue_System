@@ -48,8 +48,15 @@ async function open(r, s) {
   document.getElementById(`exam-report-${openKey.value}`)?.focus();
 }
 
+async function close() {
+  const key = openKey.value;
+  openKey.value = '';
+  await nextTick();
+  document.getElementById(`exam-report-open-${key}`)?.focus();
+}
+
 async function submit(r, s) {
-  if (saving.value) return;
+  if (saving.value || (!absent.value && String(score.value ?? '').trim() === '')) return; // never Number('') = 0
   const token = props.token;
   saving.value = true;
   error.value = '';
@@ -58,10 +65,10 @@ async function submit(r, s) {
       exam_round_subject_id: s.id, score: absent.value ? null : Number(score.value), is_absent: absent.value, reporter: reporter.value,
     });
     if (token !== props.token) return;
-    openKey.value = '';
     done.value = `${s.name}：${res?.message || '已送出。'}`;
     emit('saved');
     await load();
+    await close();
   } catch (e) {
     if (token === props.token) error.value = e?.message || '沒有送出，請再試一次。';
   } finally {
@@ -79,7 +86,7 @@ load();
       <CardTitle class="tw:m-0 tw:text-tpl-list tw:font-bold">填段考分數</CardTitle>
     </CardHeader>
     <CardContent class="tw:flex tw:flex-col tw:gap-2 tw:px-5">
-      <p v-if="done" role="status" class="tw:m-0 tw:text-tpl-body tw:font-semibold" data-testid="exam-report-done">{{ done }}</p>
+      <p role="status" class="tw:m-0 tw:text-tpl-body tw:font-semibold tw:empty:hidden" data-testid="exam-report-done">{{ done }}</p>
       <details v-for="(r, i) in rounds" :key="r.id" :open="i === 0" class="tw:border-t tw:border-border">
         <summary class="tw:flex tw:min-h-11 tw:cursor-pointer tw:flex-wrap tw:items-center tw:gap-x-2 tw:text-tpl-body tw:font-bold">
           <span class="tw:break-words">{{ r.title }}</span>
@@ -95,7 +102,8 @@ load();
                   另一個是 {{ valueText(s.pending_score, s.pending_is_absent, s.pending_source) }}，等老師核對
                 </p>
               </div>
-              <Button v-if="openKey !== keyOf(r, s)" type="button" variant="outline" class="tw:min-h-11 tw:shadow-none" :disabled="saving" :aria-label="`${isFilled(s) ? '更正' : '填分數'} ${s.name}`" @click="open(r, s)">
+              <span v-if="s.staff_entered" class="tw:text-right tw:text-tpl-secondary" data-testid="exam-report-staff">老師已登記，之後公布</span>
+              <Button v-else-if="openKey !== keyOf(r, s)" :id="`exam-report-open-${keyOf(r, s)}`" type="button" variant="outline" class="tw:min-h-11 tw:shadow-none" :disabled="saving" :aria-label="`${isFilled(s) ? '更正' : '填分數'} ${s.name}`" @click="open(r, s)">
                 {{ isFilled(s) ? '更正' : '填分數' }}
               </Button>
             </div>
@@ -112,7 +120,7 @@ load();
               </div>
               <p v-if="error" role="alert" class="tw:m-0 tw:text-tpl-body tw:text-[var(--ds-danger-text)]">{{ error }}</p>
               <div class="tw:flex tw:gap-2">
-                <Button type="button" variant="outline" class="tw:min-h-11 tw:shadow-none" :disabled="saving" @click="openKey = ''">取消</Button>
+                <Button type="button" variant="outline" class="tw:min-h-11 tw:shadow-none" :disabled="saving" @click="close">取消</Button>
                 <Button type="submit" class="tw:min-h-11 tw:flex-1 tw:shadow-none" :disabled="saving || (!absent && String(score) === '')">{{ saving ? '送出中…' : '送出' }}</Button>
               </div>
             </form>

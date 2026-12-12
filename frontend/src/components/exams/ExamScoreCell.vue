@@ -23,8 +23,7 @@
       </label>
       <button type="button" class="score-cell__btn" :disabled="cleared || (score == null && !isAbsent)" @click="emit('clear')">清除</button>
     </template>
-    <button v-if="edited" type="button" class="score-cell__edited" @click="emit('history')">改過</button>
-    <span v-if="reported" class="score-cell__note">{{ WHO[source] }}填的</span>
+    <button v-if="edited || check || reported" type="button" class="score-cell__edited" @click="emit('history')">{{ reported ? `${WHO[source]}填的` : edited ? '改過' : '紀錄' }}</button>
     <!-- #6225: two people gave different numbers. Picking one is a normal edit; the row's 儲存 settles it. -->
     <div v-if="check" role="group" :aria-label="`${label} 兩個分數不同`" class="score-cell__check" data-testid="exam-score-check">
       <span class="score-cell__diff">分數不同</span>
@@ -72,7 +71,6 @@ const emit = defineEmits(['change', 'clear', 'history']);
 .score-cell__btn[aria-pressed='true'] { background: var(--ds-ink); color: var(--ds-canvas); }
 .score-cell__check { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-basis: 100%; }
 .score-cell__diff { flex-basis: 100%; color: var(--ds-warning-text); }
-.score-cell__note { color: var(--text-light); }
 .score-cell__btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .score-cell__ro { margin: 0; display: grid; }
 .score-cell__ro small { color: var(--text-light); }

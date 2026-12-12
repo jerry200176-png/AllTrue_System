@@ -53,6 +53,37 @@ describe('ParentExamReport', () => {
     expect(wrapper.find('[data-testid=exam-report-check]').text()).toContain('75（家長填）');
   });
 
+  it('a subject the teacher already entered says so, without a number and without a button', async () => {
+    getParentExamReportable.mockResolvedValue(rounds({ staff_entered: true }));
+    await mountIt();
+    expect(wrapper.find('[data-testid=exam-report-staff]').text()).toBe('老師已登記，之後公布');
+    expect(button('填分數')).toBeUndefined();
+  });
+
+  it('an empty score is never sent, not even as 0', async () => {
+    getParentExamReportable.mockResolvedValue(rounds());
+    await mountIt();
+    await button('填分數').trigger('click');
+    await wrapper.find('form').trigger('submit');
+    expect(reportParentExamScore).not.toHaveBeenCalled();
+  });
+
+  it('a save that finishes after the child was switched changes nothing on the new child\'s card', async () => {
+    getParentExamReportable.mockResolvedValue(rounds());
+    let finish;
+    reportParentExamScore.mockReturnValue(new Promise((r) => { finish = r; }));
+    await mountIt();
+    await button('填分數').trigger('click');
+    await wrapper.find('input[type=number]').setValue('72');
+    await wrapper.find('form').trigger('submit');
+    await wrapper.setProps({ token: 'tok-b' });
+    finish({ message: '已送出。' });
+    await flushPromises();
+    expect(reportParentExamScore.mock.calls[0][0]).toBe('tok-a');
+    expect(wrapper.find('[data-testid=exam-report-done]').text()).toBe('');
+    expect(wrapper.emitted('saved')).toBeUndefined();
+  });
+
   it('a refused score keeps the form open and says why', async () => {
     getParentExamReportable.mockResolvedValue(rounds());
     reportParentExamScore.mockRejectedValue(new Error('分數超出這一科的範圍'));

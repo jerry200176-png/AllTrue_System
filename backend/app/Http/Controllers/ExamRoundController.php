@@ -415,6 +415,8 @@ class ExamRoundController extends Controller
                             $record->only(['score', 'is_absent', 'notes', 'parent_comment', 'student_id', 'exam_round_subject_id']),
                             null, $payload['reason'] ?? null);
                         $record->delete();
+                        Notification::query()->where('SourceKey', 'exam_score_check:' . $record->id)
+                            ->whereNull('ResolvedAt')->update(['ResolvedAt' => now()]);
                     }
                     $saved[] = [
                         'exam_round_id' => (int) $locked->id, 'exam_round_subject_id' => $row['exam_round_subject_id'],

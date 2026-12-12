@@ -45,7 +45,7 @@ const examCell = (score, source, pending) => ({
   pending_score: pending ?? null, pending_is_absent: false, pending_source: pending != null ? 'parent' : null,
 });
 const EXAM_SUBJECTS = [{ id: 21, name: '國文', max_score: 100 }, { id: 22, name: '數學', max_score: 100 }, { id: 23, name: '英文', max_score: 100 }];
-const EXAM_CELLS = { 21: examCell(null, null), 22: examCell(72, 'student'), 23: examCell(81, 'teacher', 85) };
+const EXAM_CELLS = { 21: examCell(null, null), 22: examCell(72, 'student'), 23: examCell(81, 'student', 85) };
 const EXAM_ROUND = { id: 2, title: '八上第二次段考', exam_date: '2026-12-01', status: 'published', grade_ids: [8], entry_deadline: null, subjects: EXAM_SUBJECTS };
 const cache = new Map();
 async function handlerFor(mode, page) {

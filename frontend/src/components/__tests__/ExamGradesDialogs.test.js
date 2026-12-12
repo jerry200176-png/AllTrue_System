@@ -62,6 +62,7 @@ describe('段考成績 dialogs on the overlay templates', () => {
       await flushPromises();
       await wrapper.findAll('.exam-round-card__actions button').find((b) => /登分/.test(b.text())).trigger('click');
       await flushPromises();
+      expect(document.body.querySelector('.score-cell__edited').textContent.trim()).toBe('紀錄'); // who said what, before deciding
       const check = document.body.querySelector('[data-testid=exam-score-check]');
       expect([...check.querySelectorAll('button')].map((b) => [b.textContent.trim(), b.getAttribute('aria-pressed')])).toEqual([['老師 72', 'false'], ['家長 75', 'false']]);
       button('家長 75').click();

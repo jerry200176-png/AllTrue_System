@@ -179,6 +179,7 @@ class ExamScoreSelfReportTest extends TestCase
         $math = fn () => collect($this->family()->getJson('/api/v1/parent/exam-reportable')->assertOk()->json('data.0.subjects'))->firstWhere('name', '數學');
 
         $this->assertNull($math()['score']);
+        $this->assertTrue($math()['staff_entered']); // the family learns that a number exists, not which
         $this->report(['score' => 70, 'reporter' => 'parent'])->assertOk()->assertJsonPath('status', 'received');
         $this->report(['score' => 71, 'reporter' => 'student'])->assertOk()->assertJsonPath('status', 'received');
         foreach ([70, 72] as $guess) { // student's 71 is parked now; a parent probing must get the same answer either way
@@ -187,5 +188,16 @@ class ExamScoreSelfReportTest extends TestCase
         $this->assertSame([71.0, 'student'], [(float) $this->row()->pending_score, $this->row()->pending_source]);
         $this->round->update(['status' => 'closed']);
         $this->assertSame(70.0, (float) $math()['score']);
+        $this->assertFalse($math()['staff_entered']);
+    }
+
+    public function test_two_family_numbers_waiting_for_a_check_refuse_a_third_try_openly(): void
+    {
+        $this->report(['score' => 72, 'reporter' => 'student'])->assertOk();
+        $this->report(['score' => 75, 'reporter' => 'parent'])->assertOk()->assertJsonPath('status', 'needs_check');
+
+        // Both numbers are on the family's screen, so "sent" would be a lie and there is nothing to hide.
+        $this->report(['score' => 75, 'reporter' => 'student'])->assertStatus(409);
+        $this->assertSame([72.0, 75.0], [(float) $this->row()->score, (float) $this->row()->pending_score]);
     }
 }
