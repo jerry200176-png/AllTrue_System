@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-13-kang-social
+    published_at: "2026-12-13"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 教材範本可帶入康軒社會目錄
+    summary: 七、八年級上下學期和九年級下學期都能選，帶入後可逐課調整。
+    items:
+      - category: added
+        text: 在教材範本選社會和年級，新增範本後選康軒，核對課名再儲存。
+    source_refs:
+      - "changelog:2026-12-13:kang-social"

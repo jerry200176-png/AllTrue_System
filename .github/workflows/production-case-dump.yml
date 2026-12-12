@@ -13,7 +13,7 @@ on:
           - legacy
           - case5124
       expected_backend_sha:
-        description: 'Exact current backend SHA for case5124 and four_campus_integrity'
+        description: 'Exact current backend SHA for case5124, four_campus_integrity and pop_catalog_inventory'
         required: false
         default: ''
         type: string
@@ -23,6 +23,7 @@ on:
         type: choice
         options:
           - inapp_515
+          - pop_catalog_inventory
           - schedule_241
           - billing_campus9_student
           - fixed_slot_campus9_student
@@ -116,6 +117,9 @@ jobs:
             echo "::error::secret DUMP_ARTIFACT_KEY is missing or shorter than 16 chars; refusing to dump (see docs/sop/BUG_INTAKE_TO_PRODUCTION.md)"
             exit 1
           fi
+      - name: Require main for catalog inventory
+        if: inputs.case_key == 'pop_catalog_inventory' && github.ref != 'refs/heads/main'
+        run: exit 1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
@@ -173,7 +177,7 @@ jobs:
           php -r 'eval(substr(base64_decode(getenv("PREFLIGHT_B64"), true), 5)); Laravel2833Preflight::run(json_decode(base64_decode(getenv("REQUEST_B64"), true), true, 512, JSON_THROW_ON_ERROR));'
           PREFLIGHT
           else
-          if [[ "$CASE_KEY" == four_campus_integrity ]]; then
+          if [[ "$CASE_KEY" == four_campus_integrity || "$CASE_KEY" == pop_catalog_inventory ]]; then
             [[ "$READER_PROFILE" == legacy && "$EXPECTED_BACKEND_SHA" =~ ^[a-f0-9]{40}$ ]]
             [[ -z "$TARGET_STUDENT_ID" && -z "$TARGET_STUDENT_CLASS_ID" && -z "$EXPECTED_TEACHER_IDS" && "$TARGET_SUBJECT_NAME" == "數學" ]]
           fi
@@ -182,12 +186,19 @@ jobs:
           import json
           case = os.environ['CASE_KEY']
           private_reader = os.environ.get('READER_PROFILE', 'legacy') == 'case5124'
-          if case not in {'inapp_515', 'schedule_241', 'billing_campus9_student', 'fixed_slot_campus9_student', 'billing_campus9_subject', 'parent_student_probe', 'parent_binding', 'transfer_capacity_student', 'course_2817_incident', 'contract_xindian_student', 'contract_muzha_student', 'swipe_line_path', 'monthly_slip_student', 'unpaid_months_muzha', 'unpaid_hidden_candidates', 'unbilled_monthly_sessions', 'inapp_514_coverage_impact', 'f7_prod_discrepancy', 'paid_flag_open_invoice', 'paid_flag_vs_invoice_rows', 'charge_vs_rate_count', 'confirmed_report_void_blocked', 'class_sessions_explain_319', 'substitute_calendar_xinzhuang', 'substitute_slot_conflicts', 'occurrence_identity_health', 'four_campus_integrity', 'teacher_scope_probe', 'occurrence_identity_shadow', 'td076_r2_plan_probe', 'paid_status_shadow_log', 'paid_status_shadow_courses', 'inapp_333_multi_teacher_templates', 'billing_correction_past_session_impact', 'inapp_414_amount_source', 'xinzhuang_fee_cases', 'contract_4131_stale_teacher', 'migration_4283_preconditions', 'review_4554_4753', 'inapp_458_receipt_courses', 'settled_pending_paid_scan', 'inapp_521_swallowed_receipts', 'inapp_460_payroll_1031', 'inapp_461_464_billing', 'inapp_460_payroll_teacher', 'inapp_466_count_contract', 'billing_student_numbers', 'inapp_468_teacher_calendar', 'inapp_516_projected_slot'}:
+          if case not in {'pop_catalog_inventory', 'inapp_515', 'schedule_241', 'billing_campus9_student', 'fixed_slot_campus9_student', 'billing_campus9_subject', 'parent_student_probe', 'parent_binding', 'transfer_capacity_student', 'course_2817_incident', 'contract_xindian_student', 'contract_muzha_student', 'swipe_line_path', 'monthly_slip_student', 'unpaid_months_muzha', 'unpaid_hidden_candidates', 'unbilled_monthly_sessions', 'inapp_514_coverage_impact', 'f7_prod_discrepancy', 'paid_flag_open_invoice', 'paid_flag_vs_invoice_rows', 'charge_vs_rate_count', 'confirmed_report_void_blocked', 'class_sessions_explain_319', 'substitute_calendar_xinzhuang', 'substitute_slot_conflicts', 'occurrence_identity_health', 'four_campus_integrity', 'teacher_scope_probe', 'occurrence_identity_shadow', 'td076_r2_plan_probe', 'paid_status_shadow_log', 'paid_status_shadow_courses', 'inapp_333_multi_teacher_templates', 'billing_correction_past_session_impact', 'inapp_414_amount_source', 'xinzhuang_fee_cases', 'contract_4131_stale_teacher', 'migration_4283_preconditions', 'review_4554_4753', 'inapp_458_receipt_courses', 'settled_pending_paid_scan', 'inapp_521_swallowed_receipts', 'inapp_460_payroll_1031', 'inapp_461_464_billing', 'inapp_460_payroll_teacher', 'inapp_466_count_contract', 'billing_student_numbers', 'inapp_468_teacher_calendar', 'inapp_516_projected_slot'}:
               raise SystemExit('unsupported case')
           target_student_id = os.environ.get('TARGET_STUDENT_ID') or ''
           if target_student_id and not target_student_id.isdigit():
               raise SystemExit('student_id must be numeric')
           target_student_class_id = os.environ.get('TARGET_STUDENT_CLASS_ID') or ''
+          if case == 'pop_catalog_inventory':
+              import re
+              if (private_reader or target_student_id or target_student_class_id or os.environ.get('EXPECTED_TEACHER_IDS')
+                      or os.environ.get('TARGET_SUBJECT_NAME', '數學') != '數學'):
+                  raise SystemExit('catalog inventory takes no target')
+              if not re.fullmatch('[a-f0-9]{40}', os.environ.get('EXPECTED_BACKEND_SHA', '')):
+                  raise SystemExit('catalog inventory requires the deployed SHA')
           if private_reader:
               # Fixed selector only; recipient/policy never comes from dispatch input.
               if case != 'transfer_capacity_student' or target_student_id or target_student_class_id or os.environ.get('EXPECTED_TEACHER_IDS') or os.environ.get('TARGET_SUBJECT_NAME', '數學') != '數學':
@@ -1011,6 +1022,38 @@ jobs:
                 ->map(fn ($x) => ['class_id' => $refs[$x->subject_ref] ?? null, 'event_type' => (string)$x->event_type, 'outcome' => (string)$x->outcome,
                   'occurred_at' => (string)$x->occurred_at])->values()->all();
             }}
+          }} elseif ($case === 'pop_catalog_inventory') {{
+            $expected = {json.dumps(os.environ.get('EXPECTED_BACKEND_SHA', '') if case == 'pop_catalog_inventory' else '')};
+            if (!hash_equals($expected, $out['prod_head'])) {{ throw new \\RuntimeException('inventory_revision_mismatch'); }}
+            $catalog = app(\\App\\Operations\\PopOperationCatalog::class);
+            $version = $catalog->version();
+            if ($version < 1) {{ throw new \\RuntimeException('inventory_version_missing'); }}
+            $counts = array_fill_keys(['draft', 'awaiting_approval', 'approved', 'verifying', 'verification_failed',
+              'failed', 'finished', 'unknown'], 0);
+            $conn = $db::connection();
+            $conn->select('SET TRANSACTION READ ONLY', [], false);
+            $conn->beginTransaction();
+            try {{
+              $rows = $conn->table('pop_operation_requests')->where('catalog_version', $version)
+                ->selectRaw('status, COUNT(*) AS total')->groupBy('status')->get();
+              foreach ($rows as $row) {{
+                $key = match ($row->status) {{
+                  'draft', 'awaiting_approval', 'approved', 'verifying', 'verification_failed', 'failed' => $row->status,
+                  'succeeded', 'cancelled', 'rolled_back' => 'finished',
+                  default => 'unknown',
+                }};
+                $counts[$key] += (int)$row->total;
+              }}
+            }} finally {{
+              $conn->rollBack();
+            }}
+            if ($version !== $catalog->version() || !hash_equals($expected, trim((string)@shell_exec('git rev-parse HEAD')))) {{
+              throw new \\RuntimeException('inventory_revision_changed');
+            }}
+            $out['catalog_version'] = $version;
+            $out['counts'] = $counts;
+            $out['snapshot_complete'] = true;
+            $out['completeness'] = 'complete';
           }} elseif ($case === 'four_campus_integrity') {{
             $expected = {json.dumps(os.environ.get('EXPECTED_BACKEND_SHA', ''))};
             if (!hash_equals($expected, $out['prod_head'])) {{
@@ -3622,7 +3665,7 @@ jobs:
               echo 'if timeout --signal=TERM --kill-after=5s 120s php artisan tinker "--execute=require '"'"'$probe_file'"'"';"; then :; else'
               echo '  probe_rc=$?; echo "remote_execution_failed_or_timed_out" >&2; exit "$probe_rc"'
               echo 'fi'
-            elif [[ "$CASE_KEY" == 'xinzhuang_fee_cases' || "$CASE_KEY" == 'four_campus_integrity' ]]; then
+            elif [[ "$CASE_KEY" == 'xinzhuang_fee_cases' || "$CASE_KEY" == 'four_campus_integrity' || "$CASE_KEY" == 'pop_catalog_inventory' ]]; then
               echo 'command -v timeout >/dev/null'
               echo 'timeout --signal=TERM --kill-after=5s 120s php artisan tinker "--execute=require '"'"'$probe_file'"'"';"'
             else
@@ -3641,6 +3684,15 @@ jobs:
           Path('raw/production-case.json').write_text(json.dumps(obj or {'ok': False, 'log_chars': len(text)}, ensure_ascii=False, indent=2), encoding='utf-8')
           if not obj or not obj.get('ok'):
               raise SystemExit('probe did not return ok JSON')
+          if os.environ.get('CASE_KEY') == 'pop_catalog_inventory':
+              counts = obj.get('counts')
+              if (obj.get('case') != 'pop_catalog_inventory' or obj.get('ok') is not True or obj.get('read_only') is not True
+                  or obj.get('snapshot_complete') is not True or obj.get('prod_head') != os.environ.get('EXPECTED_BACKEND_SHA')
+                  or type(obj.get('catalog_version')) is not int or obj['catalog_version'] < 1
+                  or not isinstance(counts, dict) or set(counts) != {'draft', 'awaiting_approval', 'approved', 'verifying',
+                      'verification_failed', 'failed', 'finished', 'unknown'}
+                  or not all(type(n) is int and n >= 0 for n in counts.values())):
+                  raise SystemExit('catalog inventory incomplete')
           if os.environ.get('CASE_KEY') == 'four_campus_integrity':
               if (obj.get('case') != 'four_campus_integrity' or obj.get('read_only') is not True
                   or obj.get('snapshot_complete') is not True or obj.get('prod_head') != os.environ['EXPECTED_BACKEND_SHA']
@@ -3746,6 +3798,18 @@ jobs:
               }
               published = token(obj.get('completeness'))
               status['completeness'] = published if published in fee_completeness else 'withheld'
+          if case == 'pop_catalog_inventory':
+              status.pop('reason')
+              status.pop('completeness')
+              if (status['probe_outcome'] == 'success' and status['case_matches'] and status['snapshot_complete'] is True
+                  and status['ok'] is True and obj.get('read_only') is True):
+                  counts = obj.get('counts', {})
+                  keys = ['draft', 'awaiting_approval', 'approved', 'verifying', 'verification_failed', 'failed', 'finished', 'unknown']
+                  if (isinstance(counts, dict) and set(counts) == set(keys)
+                          and type(obj.get('catalog_version')) is int and obj['catalog_version'] > 0
+                          and all(type(counts.get(k)) is int and counts[k] >= 0 for k in keys)):
+                      status['catalog_version'] = obj['catalog_version']
+                      status['counts'] = {k: counts[k] for k in keys}
           print('case status:', json.dumps(status, sort_keys=True))
           PY
           tar -C raw -czf - . | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass env:DUMP_ARTIFACT_KEY -out out/production-case.full.tar.gz.enc

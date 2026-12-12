@@ -278,13 +278,21 @@ class PopInappFollowupCommentTest extends TestCase
         } finally { DB::disableQueryLog(); DB::flushQueryLog(); }
     }
 
-    public function test_execute_receipt_failure_rolls_back_the_support_comment_with_its_native_transaction(): void
+    public static function receiptFailures(): array
+    {
+        return [[false], [true]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('receiptFailures')]
+    public function test_execute_receipt_failure_rolls_back_the_support_comment_with_its_native_transaction(bool $timeout): void
     {
         $id = $this->draft($this->params()); $this->policy->approvePending($this->service);
         $injected = false;
-        DB::connection()->beforeExecuting(function ($query, $bindings) use (&$injected): void {
+        DB::connection()->beforeExecuting(function ($query, $bindings) use (&$injected, $timeout): void {
             if (!$injected && str_starts_with(strtolower($query), 'insert') && str_contains($query, '`pop_execution_records`') && in_array('execute', $bindings, true)) {
                 $injected = true;
+                if ($timeout) throw new \Illuminate\Database\QueryException('mysql', $query, [],
+                    new \PDOException('SQLSTATE[HY000]: General error: 1205 Lock wait timeout exceeded; try restarting transaction'));
                 throw new \RuntimeException('synthetic execute receipt persistence failure');
             }
         });

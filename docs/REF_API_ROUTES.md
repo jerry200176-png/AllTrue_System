@@ -284,6 +284,8 @@
 | GET | `api/v1/course-packages/{id}` | `CoursePackageController@show` | role+campus |
 | PUT | `api/v1/course-packages/{id}` | `CoursePackageController@update` | role+campus |
 | POST | `api/v1/course-packages/{id}/bind-courses` | `CoursePackageController@bindCourses` | role+campus |
+| POST | `api/v1/course-packages/{id}/manual-sessions/batch` | `PackageSessionBatchController@store` | role+campus |
+| POST | `api/v1/course-packages/{id}/manual-sessions/batch-check` | `PackageSessionBatchController@check` | role+campus |
 | POST | `api/v1/course-packages/{id}/month-bill` | `CoursePackageController@monthBill` | role+campus |
 | POST | `api/v1/course-packages/{id}/rebalance` | `CoursePackageController@rebalance` | role+campus |
 | POST | `api/v1/course-packages/{id}/rebuild-ledger` | `CoursePackageController@rebuildLedger` | role+campus |
@@ -679,6 +681,8 @@
 |--------|-----|--------|------|
 | POST | `api/v1/pop/machine/operations/requests/{requestId}/dry-run` | `PopOperationController@machineDryRun` | role |
 | POST | `api/v1/pop/machine/operations/{operationId}/draft` | `PopOperationController@storeMachineDraft` | role |
+| GET | `api/v1/pop/operations/inapp-decline-reviews/{bugId}` | `PopOperationController@pendingDecline` | role+campus |
+| POST | `api/v1/pop/operations/inapp-decline-reviews/{bugId}/approvals` | `PopOperationController@approveDecline` | role+campus |
 | POST | `api/v1/pop/operations/requests/{requestId}/approvals` | `PopOperationController@approve` | role+campus |
 | POST | `api/v1/pop/operations/requests/{requestId}/dry-run` | `PopOperationController@dryRun` | role+campus |
 | GET | `api/v1/pop/operations/requests/{requestId}/status` | `PopOperationController@status` | role+campus |

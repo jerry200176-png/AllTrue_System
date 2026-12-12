@@ -2,10 +2,13 @@
 
 namespace App\Operations;
 
+use App\Models\BugReport;
 use App\Models\SecurityAuditEvent;
 use App\Operations\Deployment\DeploymentManifest;
 use App\Operations\Inapp\InappStandingPolicy;
+use App\Operations\Strategies\InappReportDeclineLoggedStrategy;
 use App\Operations\Strategies\InappReportTriageStrategy;
+use App\Services\BugReportService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -15,6 +18,12 @@ use Throwable;
 /** Durable request/approval/execution boundary for the POP self-hosted runner. */
 final class PopOperationService
 {
+    /** The support write and its receipt must also roll back together on a nested lock timeout (#5236). */
+    private const SUPPORT_ACTIONS = [
+        Strategies\InappReportFollowupCommentStrategy::class,
+        InappReportDeclineLoggedStrategy::class,
+    ];
+
     private const COMMIT_SHA_PATTERN = '/^[0-9a-f]{40}$/i';
     private const ACTOR_PATTERN = '/^[A-Za-z0-9:_-]{1,128}$/';
     private const REFERENCE_PATTERN = '/^[A-Za-z0-9_.:#\/-]{3,128}$/';
@@ -237,7 +246,13 @@ final class PopOperationService
             throw new RuntimeException('POP request catalog version is stale; create a new draft.');
         }
 
-        return DB::transaction(function () use ($requestId, $entry, $approvalReference, $approver, $approverRole, $commitSha, $approverId, $ttlMinutes, $parameters, $requiredRoles, $byStandingPolicy, $reviewedCaseContinuation): array {
+        // Recheck the live decision for both approval endpoints before acquiring either database lock.
+        if ($request->operation_id === InappReportDeclineLoggedStrategy::OPERATION) {
+            if (!preg_match('/^founder-go-[A-Za-z0-9_.:#\/-]+$/D', $approvalReference)) throw new RuntimeException('Decline review requires a case reference.');
+            if (!($this->safePlan($entry, $parameters, $requestId)['ok'] ?? false)) throw new RuntimeException('Decline review no longer eligible.');
+        }
+
+        return DB::transaction(function () use ($requestId, $entry, $approvalReference, $approver, $approverRole, $commitSha, $approverId, $approverCampusIds, $ttlMinutes, $parameters, $requiredRoles, $byStandingPolicy, $reviewedCaseContinuation): array {
             $locked = DB::table('pop_operation_requests')->where('id', $requestId)->lockForUpdate()->first();
             if (!$locked || ($byStandingPolicy && (string) $locked->status !== 'awaiting_approval')) {
                 throw new RuntimeException('POP request not found; fail closed.');
@@ -246,6 +261,14 @@ final class PopOperationService
                 throw new RuntimeException('POP standing-policy daily cap is exhausted; fail closed.');
             }
             $lockedParameters = json_decode((string) $locked->parameters, true, 512, JSON_THROW_ON_ERROR);
+            if ($locked->operation_id === InappReportDeclineLoggedStrategy::OPERATION) {
+                // Serialize every human approval path for this report before the first snapshot read.
+                $bugId = (int) $lockedParameters['bug_id'];
+                BugReport::whereKey($bugId)->lockForUpdate()->first();
+                $current = $this->pendingDecline($bugId, (int) $approverId, $approverRole, $approverCampusIds);
+                if (!$current || $current['request_id'] !== $requestId || $current['commit_sha'] !== $commitSha
+                    || $approver !== 'user:'.$approverId) throw new RuntimeException('Decline review changed.');
+            }
             $this->assertRequestIntegrity($locked, $entry, $lockedParameters, null, false);
             if ($this->isExactLegacyVoidLink($entry)) {
                 if ($approverId === null || $approver !== 'user:' . $approverId
@@ -356,6 +379,55 @@ final class PopOperationService
                 'expires_at' => $expiresAt?->toIso8601String(),
             ];
         });
+    }
+
+    /** Only the public text of one successful, still-current decline dry-run can be reviewed in the report. */
+    public function pendingDecline(int $bugId, int $actorId, string $role, array $campusIds): ?array
+    {
+        if ($role !== 'super_admin' || $actorId <= 0) throw new RuntimeException('Human reviewer required.');
+        $bug = BugReport::find($bugId);
+        if (!$bug || $bug->status !== 'closed' || (int) $bug->reporter_user_id === $actorId) return null;
+        $closeId = BugReportService::latestLoggedClose($bugId)['id'] ?? null;
+        if (!$closeId) return null;
+        $operation = InappReportDeclineLoggedStrategy::OPERATION;
+        $cycle = DB::table('pop_operation_requests')->where('operation_id', $operation)
+            ->where('parameters->bug_id', $bugId)
+            ->whereExists(fn ($q) => $q->selectRaw('1')->from('pop_execution_records')
+                ->whereColumn('operation_id', 'pop_operation_requests.id')->where('phase', 'dry-run')
+                ->where('result', 'succeeded')->where('payload->plan->close_id', (int) $closeId))
+            ->where('catalog_version', $this->catalog->version());
+        $requests = (clone $cycle)->where('status', 'awaiting_approval')->limit(2)->get();
+        if ($requests->isEmpty()) return null;
+        $deployed = $this->localDeploymentSha();
+        if ($cycle->where('status', 'approved')->whereExists(fn ($q) => $q->selectRaw('1')->from('pop_approval_events')
+            ->whereColumn('operation_id', 'pop_operation_requests.id')->where('event_type', 'approved')
+            ->where('phase', 'execute')->where('commit_sha', $deployed)
+            ->where('token_hash', '<>', '')->where('expires_at', '>', now()))->exists()) return null;
+        if ($requests->count() !== 1) throw new RuntimeException('Ambiguous decline review.');
+        $request = $requests->first();
+        $entry = $this->catalog->operation($operation);
+        if ($entry['lifecycle'] !== 'active' || $request->actor === 'user:'.$actorId) return null;
+        $parameters = json_decode($request->parameters, true, 512, JSON_THROW_ON_ERROR);
+        $this->assertCampusScope($parameters, $role, $campusIds);
+        $this->assertRequestIntegrity($request, $entry, $parameters, null, false);
+        $receipt = $this->latest($request, 'dry-run');
+        if ($receipt?->result !== 'succeeded') return null;
+        $review = json_decode($receipt->payload, true)['plan'] ?? [];
+        if (!app(InappReportDeclineLoggedStrategy::class)->matchesReview($bug, $parameters, $review)) return null;
+
+        return ['request_id' => $request->id, 'commit_sha' => $deployed, 'public_reply' => $parameters['public_reply']];
+    }
+
+    public function approveDecline(int $bugId, array $input, int $actorId, string $role, array $campusIds): array
+    {
+        $preview = $this->pendingDecline($bugId, $actorId, $role, $campusIds);
+        if (!$preview || $preview['request_id'] !== $input['request_id'] || $preview['commit_sha'] !== $input['commit_sha']) {
+            throw new RuntimeException('Decline review changed.');
+        }
+        $approval = $this->approve($preview['request_id'], $input['approval_reference'], 'user:'.$actorId, $role, $preview['commit_sha'], $actorId, $campusIds);
+        if (!$approval['ready']) throw new RuntimeException('Decline approval incomplete.');
+
+        return ['request_id' => $preview['request_id'], 'status' => $approval['status']];
     }
 
     /** Read-only phase receipt, never parameters, snapshots, approvers or approval tokens. */
@@ -551,8 +623,10 @@ final class PopOperationService
             'ok' => false,
             'errors' => ['execution_failed'],
         ], $actor, $approval, $commitSha, $this->durationMs($startedAt), 'execution_failed');
-        // #5236 P1: a nested "Lock wait timeout" gets no ROLLBACK TO SAVEPOINT from Laravel, so recording inside run()'s transaction would commit the moves made before it. This strategy alone leaves that transaction first; run() then writes the receipt.
+        // #5236: Laravel skips savepoint rollback on nested lock timeouts. Let run() roll back the
+        // entire phase before it writes a failure record, including for in-app support actions.
         $this->phaseFailure = (string) $entry['strategy_class'] === \App\Operations\Strategies\CourseContractChainRebalanceStrategy::class
+            || in_array($entry['strategy_class'], self::SUPPORT_ACTIONS, true)
             || (string) $entry['strategy_class'] === Strategies\HistoricalOrphanInvoiceCloseoutStrategy::class
             || (string) $entry['strategy_class'] === Strategies\SettledPackageRetirementStrategy::class
             || $this->dbOnlyExactRepair((string) $entry['strategy_class'])
@@ -616,8 +690,8 @@ final class PopOperationService
 
         return $this->atomicFinancialRepair($strategy) || $this->dbOnlyExactRepair($strategy)
             || ($request !== null && $this->isNativePastScheduledRecovery($request))
-            || in_array(is_object($strategy) ? get_class($strategy) : $strategy, [\App\Operations\Strategies\CourseContractChainRebalanceStrategy::class,
-                \App\Operations\Strategies\InappReportFollowupCommentStrategy::class, Strategies\InappReportDeclineLoggedStrategy::class], true); // a support reply commits with its receipt
+            || in_array(is_object($strategy) ? get_class($strategy) : $strategy,
+                [\App\Operations\Strategies\CourseContractChainRebalanceStrategy::class, ...self::SUPPORT_ACTIONS], true);
     }
 
     /**

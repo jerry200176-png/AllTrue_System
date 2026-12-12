@@ -725,9 +725,10 @@ class ScheduleGuardService
      *
      * @return array<string, mixed>|null
      */
-    public function studentOverlapConflict(\App\Models\StudentClass $course, string $date, string $startTime, string $endTime): ?array
+    public function studentOverlapConflict(\App\Models\StudentClass $course, string $date, string $startTime, string $endTime, array $sharedIds = []): ?array
     {
         $entries = $this->studentOverlapEntries($course, $date, $startTime, $endTime);
+        if ($sharedIds) $entries = array_values(array_filter($entries, fn ($e) => !in_array($e['source_id'], $sharedIds, true)));
         if ($entries === []) {
             return null;
         }

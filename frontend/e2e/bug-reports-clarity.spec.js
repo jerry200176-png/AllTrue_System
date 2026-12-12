@@ -69,7 +69,10 @@ async function expectNoOverflowAndReachableControls(page) {
     const rect = node.getBoundingClientRect();
     const style = getComputedStyle(node);
     return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden';
-  }).map((node) => ({ height: node.getBoundingClientRect().height })));
+  }).map((node) => {
+    const target = node.matches('input[type="checkbox"]') ? node.closest('label') || node : node;
+    return { height: target.getBoundingClientRect().height };
+  }));
   expect(controls.filter((control) => control.height < 44)).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2)).toBe(true);
 }
@@ -299,6 +302,52 @@ test.describe('installed App home-screen attachment flow', () => {
 });
 
 test.describe('Bug reports clarity browser verification', () => {
+  for (const width of [375, 1280]) {
+    test(`a logged report displays only a pending decline and confirms once at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 812 });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await installMock(page, { ...detail, status: 'closed', product_loop: { logged_not_done: true } });
+      const draft = {
+        request_id: '9250938d-a39f-42ba-b202-cdb0b1bb179c',
+        commit_sha: 'a'.repeat(40),
+        public_reply: '謝謝您的提案，經評估後決定暫不採用。\nhttps://example.test/issues/' + 'A'.repeat(72),
+      };
+      const submissions = [];
+      await page.route('**/api/v1/pop/operations/inapp-decline-reviews/101**', route => {
+        const request = route.request();
+        if (request.method() === 'GET') return route.fulfill({ json: { data: submissions.length ? null : draft } });
+        expect(request.method()).toBe('POST');
+        expect(new URL(request.url()).pathname).toBe('/api/v1/pop/operations/inapp-decline-reviews/101/approvals');
+        submissions.push(request.postDataJSON());
+        return route.fulfill({ json: { data: { request_id: draft.request_id, status: 'approved' } } });
+      });
+      await page.goto('/bug-reports-pilot-mount.html?mode=admin');
+      const row = page.getByRole('button', { name: new RegExp(normalBug.title) });
+      await row.click();
+      const form = page.getByRole('form', { name: '核准不採用回覆' });
+      await expect(form).toContainText(draft.public_reply);
+      await expectNoOverflowAndReachableControls(page);
+      const input = form.getByLabel('核准依據');
+      await expect(input).toHaveValue('');
+      const approval_reference = 'founder-go-synthetic';
+      await input.fill(approval_reference);
+      const submit = form.getByRole('button', { name: '核准回覆' });
+      await submit.click();
+      await page.getByRole('button', { name: '取消', exact: true }).click();
+      expect(submissions).toHaveLength(0);
+      await submit.click();
+      await page.getByRole('button', { name: '確認核准' }).click();
+      await expect(page.getByText('已核准，等待系統送出回覆。')).toBeVisible();
+      expect(submissions).toEqual([{ request_id: draft.request_id, commit_sha: draft.commit_sha, approval_reference }]);
+      await page.reload();
+      const refreshed = page.waitForResponse(res => res.url().endsWith('inapp-decline-reviews/101'));
+      await row.click();
+      await refreshed;
+      await expect(form).toHaveCount(0);
+      await expect(page.getByText('無法確認草稿狀態')).toHaveCount(0);
+    });
+  }
+
   for (const [model, width, height] of [['iPhone 17', 402, 874], ['iPhone 17e', 390, 844]]) {
     test(`report heading and status filters follow large text on ${model}`, async ({ page }) => {
       await page.setViewportSize({ width, height });

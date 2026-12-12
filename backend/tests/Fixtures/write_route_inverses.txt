@@ -117,6 +117,8 @@ POST api/v1/course-contract-groups
 POST api/v1/course-contract-groups/{id}/members
 POST api/v1/course-packages/create-multi-subject
 POST api/v1/course-packages/{id}/bind-courses
+POST api/v1/course-packages/{id}/manual-sessions/batch => PATCH api/v1/class-sessions/{id} (cancel each newly planned lesson with status cancelled)
+POST api/v1/course-packages/{id}/manual-sessions/batch-check => none: previews concrete dates and writes no lessons or ledger entries
 POST api/v1/course-packages/{id}/rebuild-ledger
 POST api/v1/course-packages/{id}/recompute
 POST api/v1/curriculum-templates
@@ -225,6 +227,7 @@ POST api/v1/pending-swipes/{pendingSwipe}/assign-student
 POST api/v1/pending-swipes/{pendingSwipe}/match
 POST api/v1/pop/machine/operations/requests/{requestId}/dry-run
 POST api/v1/pop/machine/operations/{operationId}/draft
+POST api/v1/pop/operations/inapp-decline-reviews/{bugId}/approvals => none: approval is an audit record. Unused authority expires. A delivered reply cannot be recalled.
 POST api/v1/pop/operations/requests/{requestId}/approvals
 POST api/v1/pop/operations/requests/{requestId}/dry-run
 POST api/v1/pop/operations/reviewed-paid-invoice-charge-alignment/preview

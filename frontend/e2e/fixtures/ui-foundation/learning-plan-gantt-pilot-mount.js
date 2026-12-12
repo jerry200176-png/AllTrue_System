@@ -6,7 +6,7 @@ localStorage.setItem('alltrue_session', JSON.stringify({
   user: { id: 9001, role: 'director', name: 'E2E 主任' },
 }));
 localStorage.setItem('app_branch', '1');
-localStorage.setItem('alltrue_text_size', params.get('size') === 'large' ? 'large' : 'standard');
+localStorage.setItem('alltrue_text_size', params.get('size') || 'standard');
 
 const [{ createApp, h }, styles, ui, { initTextSize }, { default: Profile }] = await Promise.all([
   import('vue'),

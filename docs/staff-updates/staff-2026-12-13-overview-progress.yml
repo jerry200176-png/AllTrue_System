@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-13-overview-progress
+    published_at: "2026-12-13"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 學習檔案總覽看進度和出席
+    summary: 選好科目，直接看計畫完成比例、落後幾個單元和本月出席堂數。
+    items:
+      - category: improved
+        text: 查過去的紀錄時會收起目前的數字。手機可以並排選擇起訖日期。
+    source_refs:
+      - "changelog:2026-12-13:overview-progress"

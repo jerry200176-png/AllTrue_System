@@ -35,6 +35,35 @@ final class PopOperationController extends Controller
         return response()->json(['data' => $preview], $preview['ok'] ? 200 : 409);
     }
 
+    public function pendingDecline(Request $request, int $bugId, PopOperationService $service)
+    {
+        try {
+            $draft = $service->pendingDecline($bugId, (int) $request->attributes->get('auth_user')?->id,
+                (string) $request->attributes->get('auth_role'), (array) $request->attributes->get('auth_campus_ids', []));
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => '目前無法核對待審草稿。'], 409);
+        }
+
+        return response()->json(['data' => $draft])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function approveDecline(Request $request, int $bugId, PopOperationService $service)
+    {
+        $input = $request->validate([
+            'request_id' => ['required', 'uuid'],
+            'commit_sha' => ['required', 'string', 'regex:/^[0-9a-f]{40}$/D'],
+            'approval_reference' => ['required', 'string', 'max:128', 'regex:/^founder-go-[A-Za-z0-9_.:#\/-]+$/D'],
+        ]);
+        try {
+            $result = $service->approveDecline($bugId, $input, (int) $request->attributes->get('auth_user')?->id,
+                (string) $request->attributes->get('auth_role'), (array) $request->attributes->get('auth_campus_ids', []));
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => '未核准。請重新開啟回報核對草稿。'], 409);
+        }
+
+        return response()->json(['data' => $result]);
+    }
+
     public function status(Request $request, string $requestId, PopOperationService $service)
     {
         if (!$request->attributes->get('auth_user')) return response()->json(['message' => 'Unauthenticated'], 401);

@@ -30,7 +30,7 @@ const attendance = computed(() => attendanceThisMonth(props.attendanceItems, pro
 const planFigure = computed(() => {
   const p = plan.value;
   if (props.plansLoading) return { loading: true };
-  if (props.plansError) return { reason: '學習計畫暫時載入不了' };
+  if (props.plansError || p.status === 'unavailable') return { reason: '學習計畫暫時載入不了' };
   if (p.status === 'none') return { reason: '還沒有學習計畫' };
   if (p.status === 'no-units') return { reason: '學習計畫還沒排單元' };
   const sub = `${p.behind > 0 ? `落後 ${p.behind} 個單元` : '沒有落後的單元'}${p.plans > 1 ? `（共 ${p.plans} 個計畫）` : ''}`;

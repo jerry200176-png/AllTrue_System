@@ -14,7 +14,8 @@ import ScoreTrendChart from './ScoreTrendChart.vue';
 import ExamTranscript from '../exams/ExamTranscript.vue';
 import StudentDiagnosisReport from './StudentDiagnosisReport.vue';
 import { examKind } from '../../lib/examTranscript';
-import { gradedChecks, latestPerCheck } from '../../lib/diagnosisReport';
+import { gradedChecks, latestPerCheck, plansForSubject } from '../../lib/diagnosisReport';
+import { attendanceThisMonth, planProgress } from '../../lib/studyWeek';
 const props = defineProps({ show: Boolean, studentId: { type: [Number, String], default: null }, studentName: { type: String, default: '' }, branchId: { type: [Number, String], default: null }, studentGrade: { type: String, default: '' }, userRole: { type: String, default: '' } });
 const emit = defineEmits(['close']);
 const profileTabs = {
@@ -24,9 +25,14 @@ const profileTabs = {
 const items = ref([]), subject = ref(''), from = ref(''), until = ref(''), tab = ref('overview');
 const loading = ref(false), error = ref(''), schoolError = ref(false), schoolLoading = ref(false), nextExam = ref(null);
 const coverage = ref({ limit_per_source: 300, capped_sources: [] });
-const subjects = computed(() => [...new Set(items.value.map(i => i.subject).filter(Boolean))]);
-const visible = computed(() => items.value.filter(i => (!subject.value || i.subject === subject.value)
-  && (!from.value || i.date >= from.value) && (!until.value || i.date <= until.value)));
+const plans = ref([]), plansState = ref('loading');
+const subjects = computed(() => [...new Set([...items.value.map(i => i.subject), ...plans.value.map(p => p.course_subject)].filter(Boolean))]);
+const subjectPlans = computed(() => plansForSubject(plans.value, items.value, subject.value));
+const progress = computed(() => plansState.value === 'ready' ? planProgress(subjectPlans.value) : null);
+const attendance = computed(() => attendanceThisMonth(items.value, ymdInTaipei(), coverage.value.capped_sources, subject.value));
+const showSummary = computed(() => !from.value && !until.value && (progress.value?.status === 'ok' || attendance.value.status === 'ok'));
+const inPeriod = day => (!from.value || day >= from.value) && (!until.value || day <= until.value);
+const visible = computed(() => items.value.filter(i => (!subject.value || i.subject === subject.value) && inPeriod(i.date)));
 const history = computed(() => visible.value.filter(i => ['evaluation', 'attendance'].includes(i.type)));
 const exams = computed(() => visible.value.filter(i => i.type === 'exam_score'));
 const schoolExams = computed(() => exams.value.filter(i => examKind(i.title) === '段考')); // the trend never mixes 段考 with 模考 or 小考
@@ -39,13 +45,15 @@ const scoreText = i => i.is_absent ? '缺考' : i.score == null ? '未登記' : 
 // edits). Rows without them, and results on cancelled lessons, are skipped. The latest result per check text decides
 // mastered vs not yet.
 const CHECK_LABEL = { independent: '獨立完成', hinted: '需要提示', not_yet: '還不會' };
-const plans = ref([]), plansState = ref('loading');
-const checks = computed(() => gradedChecks(items.value).filter(c => !subject.value || c.subject === subject.value));
+const checks = computed(() => gradedChecks(visible.value));
 const latestChecks = computed(() => latestPerCheck(checks.value));
 const mastered = computed(() => latestChecks.value.filter(c => c.result === 'independent'));
 const notYet = computed(() => latestChecks.value.filter(c => c.result !== 'independent'));
 const remedies = computed(() => checks.value.filter(c => c.result === 'independent' && c.remedy));
-const taughtUnits = computed(() => plans.value.map(p => ({ id: p.id, title: p.title, units: (p.units || []).filter(u => u.completed_at).map(u => u.title) })).filter(p => p.units.length));
+const taughtUnits = computed(() => subjectPlans.value.map(p => ({
+  id: p.id, title: p.title,
+  units: (p.units || []).filter(u => u.completed_at && inPeriod(u.completed_on)).map(u => u.title),
+})).filter(p => p.units.length));
 // #6165 段考倒數: units of the student's current plans that belong to the next school exam and are not ticked yet.
 // A unit with no exam of its own belongs to the one before it, the same rule LearningPlanScheduler dates them by;
 // units ahead of the plan's first exam number come before any exam, so they always count. A plan that does not cover
@@ -53,7 +61,7 @@ const taughtUnits = computed(() => plans.value.map(p => ({ id: p.id, title: p.ti
 const beforeExam = computed(() => {
   const { seq, start_date: day } = nextExam.value || {};
   if (!seq) return [];
-  return plans.value.filter(p => p.status !== 'archived' && p.plan_start <= day && day <= p.plan_end).map(p => {
+  return subjectPlans.value.filter(p => p.status !== 'archived' && p.plan_start <= day && day <= p.plan_end).map(p => {
     let cur = null;
     const units = [...(p.units || [])].sort((x, y) => x.sort_order - y.sort_order)
       .filter(u => { cur = u.exam_sequence ?? cur; return (cur ?? seq) === seq && !u.completed_at; }).map(u => u.title);
@@ -115,7 +123,7 @@ watch(() => [props.show, props.studentId], () => { if (props.show && props.stude
     <DialogContent :show-close-button="false" @close-auto-focus="restoreFocus" :class="tab === 'plan' || tab === 'study' ? 'tw:sm:max-w-6xl' : 'tw:sm:max-w-3xl'" class="tw:max-w-[calc(100vw-1rem)] tw:max-h-[calc(100dvh-1rem)] tw:overflow-y-auto tw:p-4 tw:text-tpl-body tw:tabular-nums">
       <DialogHeader class="tw:flex-row tw:items-start tw:justify-between tw:gap-3">
         <div class="tw:min-w-0 tw:space-y-2"><DialogTitle class="tw:text-tpl-list tw:break-words">{{ studentName }} 學習檔案</DialogTitle>
-        <DialogDescription class="tw:text-tpl-caption">依新到舊整理上課進度、出席與成績，並可安排每週讀書計畫。</DialogDescription></div>
+        <DialogDescription class="tw:sr-only">依新到舊整理上課進度、出席與成績，並可安排每週讀書計畫。</DialogDescription></div>
         <Button variant="outline" aria-label="關閉學習檔案" class="tw:min-h-11 tw:shrink-0 tw:text-tpl-body" @click="emit('close')">關閉</Button>
       </DialogHeader>
       <p v-if="loading" role="status">載入中…</p>
@@ -127,25 +135,33 @@ watch(() => [props.show, props.studentId], () => { if (props.show && props.stude
               {{ label }}
             </TabsTrigger>
           </TabsList>
-          <div v-if="tab !== 'study' && tab !== 'plan'" class="tw:grid tw:gap-3 tw:sm:grid-cols-3">
-            <label class="tw:grid tw:gap-1">科目
+          <div v-if="tab !== 'study' && tab !== 'plan'" class="tw:grid tw:gap-3 tw:min-[375px]:grid-cols-2 tw:sm:grid-cols-3">
+            <label class="tw:grid tw:min-w-0 tw:gap-1 tw:min-[375px]:max-sm:col-span-2">科目
               <select v-model="subject" aria-label="科目" data-testid="timeline-subject" class="profile-filter"><option value="">全部</option><option v-for="s in subjects" :key="s" :value="s">{{ s }}</option></select>
             </label>
-            <label v-if="tab !== 'report'" class="tw:grid tw:gap-1">起始日期<input v-model="from" aria-label="起始日期" type="date" class="profile-filter" /></label>
-            <label v-if="tab !== 'report'" class="tw:grid tw:gap-1">結束日期<input v-model="until" aria-label="結束日期" type="date" class="profile-filter" /></label>
+            <label v-if="tab !== 'report'" class="tw:grid tw:min-w-0 tw:gap-1">起始日期<input v-model="from" aria-label="起始日期" type="date" class="profile-filter" /></label>
+            <label v-if="tab !== 'report'" class="tw:grid tw:min-w-0 tw:gap-1">結束日期<input v-model="until" aria-label="結束日期" type="date" class="profile-filter" /></label>
           </div>
           <p v-if="coverage.capped_sources?.length" role="status" class="tw:text-muted-foreground">各來源最多顯示最近 {{ coverage.limit_per_source }} 筆，較早紀錄未包含在本頁。</p>
           <TabsContent value="overview" class="tw:space-y-3">
             <Card><CardHeader><CardTitle class="tw:text-tpl-list">最近上課進度</CardTitle></CardHeader><CardContent class="tw:space-y-2 tw:break-words">
+              <div v-if="showSummary" data-testid="overview-progress"
+                class="tw:flex tw:flex-wrap tw:gap-x-4 tw:gap-y-1 tw:tabular-nums">
+                <template v-if="progress?.status === 'ok'">
+                  <span>計畫完成 <strong>{{ progress.percent }}%</strong></span>
+                  <span v-if="progress.behind" class="tw:text-[color:var(--ds-warning-text)]">落後 {{ progress.behind }} 個單元</span>
+                </template>
+                <span v-if="attendance.status === 'ok'">{{ userRole === 'teacher' ? '我的課' : '' }}本月出席 <strong>{{ attendance.came }}/{{ attendance.total }}</strong> 堂</span>
+              </div>
               <template v-if="latest"><p>{{ latest.date }} · {{ latest.subject }}</p><p v-if="latest.progress" class="tw:whitespace-pre-wrap">{{ latest.progress }}</p><p v-if="latest.content" class="tw:whitespace-pre-wrap">{{ latest.content }}</p></template>
-              <p v-else>尚無符合篩選的上課進度。</p>
+              <p v-else-if="!showSummary">尚無符合篩選的上課進度。</p>
             </CardContent></Card>
-            <Card data-testid="mastery"><CardHeader><CardTitle class="tw:text-tpl-list">掌握狀況</CardTitle></CardHeader><CardContent class="tw:space-y-3 tw:break-words">
+            <Card data-testid="mastery"><CardHeader><CardTitle class="tw:text-tpl-list">{{ from || until ? '期間內的掌握狀況' : '掌握狀況' }}</CardTitle></CardHeader><CardContent class="tw:space-y-3 tw:break-words">
               <section><h3 class="tw:font-semibold">已教過的單元</h3>
                 <p v-for="p in taughtUnits" :key="p.id">{{ p.title }}：{{ p.units.join('、') }}</p>
                 <p v-if="plansState === 'loading'" role="status" class="tw:text-muted-foreground">學習計畫載入中…</p>
                 <p v-else-if="plansState === 'error'" role="status" class="tw:text-muted-foreground">學習計畫暫時無法完整載入，已教過的單元可能不齊。</p>
-                <p v-else-if="!taughtUnits.length" class="tw:text-muted-foreground">學習計畫還沒有勾選完成的單元。</p></section>
+                <p v-else-if="!taughtUnits.length" class="tw:text-muted-foreground">{{ subject || from || until ? '沒有符合篩選的已完成單元。' : '學習計畫還沒有勾選完成的單元。' }}</p></section>
               <section><h3 class="tw:font-semibold">已掌握</h3>
                 <ul v-if="mastered.length" class="tw:list-none tw:p-0 tw:space-y-1"><li v-for="c in mastered" :key="c.id">{{ md(c.date) }} · {{ c.text }}</li></ul>
                 <p v-else class="tw:text-muted-foreground">還沒有「獨立完成」的驗收。</p></section>

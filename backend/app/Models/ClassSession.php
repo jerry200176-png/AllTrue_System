@@ -65,6 +65,9 @@ class ClassSession extends Model
 
     private ?StudentClass $preloadedStudentClass = null;
 
+    /** Transient creation receipt for the schedule audit observer. Never a database column. */
+    public ?string $manualBatchDigest = null;
+
     /**
      * Explicitly authorised parallel-course write (EnrollmentService force flow).
      * This is transient model state; direct ClassSession::create() remains

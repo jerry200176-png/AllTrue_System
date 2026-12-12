@@ -63,12 +63,17 @@ describe('LearningRecords review queue accessibility', () => {
     const sharedChip = readFileSync(resolve(__dirname, '../ui/page/FilterChip.vue'), 'utf8');
     const filterButtons = [...quickFilters.matchAll(/<FilterChip\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/g)].map((match) => match[0]);
     const scopeChip = filterButtons.filter((openingTag) => openingTag.includes('data-testid="lr-target-student-scope"'));
-    const toggles = filterButtons.filter((openingTag) => !scopeChip.includes(openingTag));
+    const historyChip = filterButtons.filter((openingTag) => openingTag.includes('data-testid="lr-history-student"'));
+    const toggles = filterButtons.filter((openingTag) => !scopeChip.includes(openingTag) && !historyChip.includes(openingTag));
 
     expect(sharedChip).toMatch(/<button\s+type="button"/);
     expect(sharedChip).toContain(':aria-pressed="props.toggle ? props.active : undefined"');
     expect(sharedChip).toContain('toggle: { type: Boolean, default: true }');
     expect(scopeChip).toHaveLength(1);
+    expect(historyChip).toHaveLength(1);
+    expect(historyChip[0]).toContain(':toggle="false"');
+    expect(historyChip[0]).not.toContain('aria-pressed');
+    expect(historyChip[0]).not.toContain('aria-label');
     expect(toggles.length).toBeGreaterThan(0);
     for (const openingTag of toggles) {
       expect(openingTag).toContain(':active=');
@@ -145,6 +150,6 @@ describe('LearningRecords review queue accessibility', () => {
     expect(group).toContain(':open="openGroupKeys.has(group.key)"');
     expect(group).toContain('@update:open="setGroupOpen(group.key, $event)"');
     expect(group).toContain('<template #actions>');
-    expect(group).toContain('@click="filterByStudent(group.student_name)"');
+    expect(group).toContain('@click="filterByStudent(group)"');
   });
 });

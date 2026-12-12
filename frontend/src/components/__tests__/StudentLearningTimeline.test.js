@@ -24,6 +24,88 @@ beforeEach(() => {
 });
 afterEach(() => { wrappers.splice(0).forEach(w => w.unmount()); });
 describe('student learning profile (#4970 step3a)', () => {
+  it('summarises the current subject in the existing progress card without fetching again or mixing dates', async () => {
+    const sign = { type: 'attendance', date: '2026-11-09', attended: true, subject: '數學' };
+    const items = [{ ...sign, id: 1 }, { ...sign, id: 2, subject: '英文', attended: false },
+      { ...sign, id: 3, session_status: 'cancelled', attended: false }];
+    const plan = { status: 'active', course_subject: '數學', units: [{}, {}], percent_done: 50, units_behind: 1 };
+    const plans = [{ ...plan, id: 1 }, { ...plan, id: 2, course_subject: '英文', percent_done: 100, units_behind: 0 }];
+    authedFetch.mockImplementation(async url => response(url.endsWith('/learning-timeline') ? { items }
+      : { data: url.endsWith('/learning-plans') ? plans : url.includes('archived') ? [{ ...plan, id: 3, status: 'archived' }] : [] }));
+    const w = profile(); await w.setProps({ userRole: 'teacher' }); await flushPromises();
+    const summary = () => w.find('[data-testid="overview-progress"]');
+    expect(summary().text()).toContain('計畫完成 75%');
+    expect(summary().text()).toContain('落後 1 個單元');
+    expect(summary().text()).toContain('我的課本月出席 1/2 堂');
+    await w.get('[aria-label="科目"]').setValue('數學');
+    expect(summary().text()).toContain('計畫完成 50%');
+    expect(summary().text()).toContain('我的課本月出席 1/1 堂');
+    await w.get('[aria-label="結束日期"]').setValue('2026-10-01');
+    expect(summary().exists()).toBe(false);
+    await w.get('[aria-label="結束日期"]').setValue('');
+    await w.get('[aria-label="科目"]').setValue('英文');
+    expect(summary().text()).toContain('計畫完成 100%');
+    expect(summary().text()).not.toContain('落後');
+    expect(summary().text()).toContain('出席 0/1 堂');
+    expect(authedFetch).toHaveBeenCalledTimes(4);
+  });
+  it('does not show fabricated totals for a cut-off month or a missing plan', async () => {
+    const items = [{ type: 'evaluation', id: 1, date: '2026-11-04', attended: true }];
+    authedFetch.mockImplementation(async url => response(url.endsWith('/learning-timeline')
+      ? { items, coverage: { limit_per_source: 300, capped_sources: ['evaluation'] } } : { data: [] }));
+    const w = profile(); await flushPromises();
+    expect(w.find('[data-testid="overview-progress"]').exists()).toBe(false);
+    expect(w.text()).toContain('較早紀錄未包含');
+  });
+  it('applies both date limits before choosing the latest check and uses the actual Taipei teaching day', async () => {
+    const check = { type: 'evaluation', subject: '數學', course_id: 10, checked_text: '通分', check_of_record_id: 2 };
+    const items = [
+      { ...check, id: 3, date: '2026-10-01', check_result: 'independent', checked_remedy: '舊做法' },
+      { ...check, id: 4, date: '2026-10-02', check_result: 'hinted' },
+      { ...check, id: 5, date: '2026-10-03', check_result: 'independent', checked_remedy: '後來的做法' },
+    ];
+    const plans = [{ id: 1, student_class_id: 10, title: '第一冊', units: [
+      { title: '公因數', completed_at: '2026-10-01T15:00:00Z', completed_on: '2026-10-01' },
+      { title: '公倍數', completed_at: '2026-10-01T16:00:00Z', completed_on: '2026-10-02' },
+    ] }];
+    authedFetch.mockImplementation(async url => response(url.endsWith('/learning-timeline') ? { items }
+      : { data: url.endsWith('/learning-plans') ? plans : [] }));
+    const w = profile(); await flushPromises();
+    const mastery = () => w.get('[data-testid="mastery"]').text();
+    await w.get('[aria-label="起始日期"]').setValue('2026-10-02');
+    await w.get('[aria-label="結束日期"]').setValue('2026-10-02');
+    expect(mastery()).toContain('10/02 · 通分（需要提示）');
+    expect(mastery()).not.toContain('做法');
+    expect(mastery()).toContain('公倍數');
+    expect(mastery()).not.toContain('公因數');
+    await w.get('[aria-label="結束日期"]').setValue('');
+    expect(mastery()).toContain('後來的做法');
+    expect(mastery()).not.toContain('舊做法');
+  });
+  it('uses the course, even without a lesson, for taught units and the next exam across all plans', async () => {
+    const plan = { plan_start: '2026-09-01', plan_end: '2027-01-12', title: '第一冊' };
+    const plans = [
+      { ...plan, id: 1, student_class_id: 7, course_subject: '理化', units: [{ title: '原子', completed_at: '2026-10-03' }, { title: '分子' }] },
+      { ...plan, id: 2, student_class_id: 10, units: [{ title: '整數', completed_at: '2026-10-03' }, { title: '分數' }] },
+    ];
+    authedFetch.mockImplementation(async url => response(url.endsWith('/learning-timeline')
+      ? { items: [{ ...ITEMS[2], course_id: 10 }] }
+      : { data: url.endsWith('/learning-plans') ? plans : url.endsWith('/exam-periods')
+        ? [{ seq: 1, start_date: '2026-11-13', end_date: '2026-11-15', label: '段考' }] : [] }));
+    const w = profile(); await flushPromises();
+    const select = w.get('[data-testid="timeline-subject"]');
+    await select.setValue('數學');
+    expect(w.text()).not.toContain('原子');
+    expect(w.get('[data-testid="before-exam"]').text()).toBe('考前還沒教完第一冊：分數');
+    expect(select.text()).toContain('理化');
+    await select.setValue('理化');
+    expect(w.text()).toContain('原子');
+    expect(w.text()).not.toContain('整數');
+    expect(w.get('[data-testid="before-exam"]').text()).toBe('考前還沒教完第一冊：分子');
+    await select.setValue('');
+    expect(w.text()).toContain('原子');
+    expect(w.text()).toContain('整數');
+  });
   it('shows real progress and school dates, then filters class history', async () => {
     const w = profile(); await flushPromises();
     expect(w.text()).toContain('學習檔案'); expect(w.text()).toContain('完成第二單元'); expect(w.text()).toContain('第二次段考');
