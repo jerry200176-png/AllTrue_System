@@ -5,4 +5,4 @@ updates:
     kind: improvement
     title: 段考成績可以並排看
     summary: 「學習」分頁的段考成績改成一張表，每次段考並排，以前學期的也看得到。
-    details: 沒填的科目顯示「—」，不會當成 0 分。
+    details: 沒填的科目顯示「—」，不會當成零分。
