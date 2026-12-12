@@ -4,17 +4,19 @@ namespace App\Support;
 
 use App\Models\GradePromotionResult;
 use App\Models\Student;
+use App\Services\GradePromotionService;
 
 /**
  * #6225: the grade (Student.ClassID 1..12 = P1..H3) a student was in on a past date. Student only stores today's grade, so
  * the yearly promotions that came after the date are undone: the earliest later one says what the grade was before it.
- * Null when the result is not one of the grades the exam was for (grade edited by hand since): no label beats a wrong one.
+ * Null when the result is not one of the grades the exam was for. A grade edited by hand leaves no promotion record, so for an
+ * exam set for several grades the answer can then still be the later grade.
  */
 final class StudentGradeOn
 {
     private const CODES = ['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'J1', 'J2', 'J3', 'H1', 'H2', 'H3'];
 
-    /** @var array<int, string> season year => grade before that year's promotion (effective 1 August) */
+    /** @var array<int, string> season year => grade before that year's promotion (effective on GradePromotionService's date) */
     private array $before;
 
     public function __construct(private readonly Student $student)
@@ -28,7 +30,7 @@ final class StudentGradeOn
     {
         $grade = (int) $this->student->getAttribute('ClassID');
         foreach ($date ? $this->before : [] as $year => $from) {
-            if ($date < $year . '-08-01') {
+            if ($date < app(GradePromotionService::class)->adminDateForYear((int) $year)->toDateString()) {
                 $i = array_search((string) $from, self::CODES, true);
                 $grade = $i === false ? 0 : $i + 1;
                 break;

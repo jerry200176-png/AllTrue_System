@@ -17,5 +17,13 @@ test('段考, 模考 and 小考 of the same term stay in separate tables', () =>
   const t = buildTranscript([row({ round_id: 3, title: '隨堂小考' }), row({ round_id: 2, title: '第一次模考' }), row({ round_id: 1, title: '115第二次段考' })]);
   assert.deepEqual(t.map((x) => x.title), ['國三上學期・115 學年', '國三上學期・115 學年・模考', '國三上學期・115 學年・小考']);
   assert.equal(t[0].exams[0].label, '第二次');
+  const mixed = buildTranscript([row({ round_id: 4, title: '國三第一次複習考' }), row({ round_id: 5, title: '第一次段考' })]);
+  assert.deepEqual(mixed.map((x) => x.exams[0].label), ['第一次', '國三第一次複習考']);
   assert.equal(examKind('115(上) - 國中 - 第二次段考'), '段考');
+});
+
+test('subjects keep the school order, and 自然 and 理化 of one exam both show', () => {
+  const row = (subject, score, exam_subject) => ({ round_id: 1, title: '第一次段考', date: '2026-10-15', subject, exam_subject, score, max_score: 100 });
+  const [t] = buildTranscript([row('理化', 70, '理化'), row('數學', 60), row('國文', 90), row('理化', 55, '自然')]);
+  assert.deepEqual(t.subjects, [{ name: '國文', cells: ['90'] }, { name: '數學', cells: ['60'] }, { name: '自然', cells: ['55'] }, { name: '理化', cells: ['70'] }]);
 });

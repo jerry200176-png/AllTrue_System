@@ -205,6 +205,10 @@ class StudentLearningTimelineTest extends TestCase
         $later = \App\Models\GradePromotionResult::create(['batch_id' => 1, 'student_id' => $student->id, 'season_year' => 2027,
             'from_grade' => 'P1', 'to_grade' => 'P2', 'graduated' => false, 'created_at' => '2027-08-01 10:00:00']);
         $this->assertSame([[$visible->id, 1]], $read()->map(fn ($r) => [$r['id'], $r['grade']])->values()->all());
+        // An exam with no date uses the day the score was entered, for the date and the grade alike.
+        ExamRound::findOrFail($visible->exam_round_id)->update(['exam_date' => null]);
+        $visible->update(['recorded_at' => '2026-10-20 09:00:00']);
+        $this->assertSame([['2026-10-20', 1]], $read()->map(fn ($r) => [$r['date'], $r['grade']])->values()->all());
         $later->delete(); $student->update(['ClassID' => 1]);
         $this->schoolScore($student, $campus, 'published', '歷史探究');
         DB::table('Subject')->where('id', 1)->update(['Subject_Name' => '歷史探究']);

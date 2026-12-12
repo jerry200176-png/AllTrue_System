@@ -151,5 +151,8 @@ class ParentExamResultApiTest extends TestCase
 
         $data = $this->asParentOf($child)->getJson(self::URL)->assertOk()->json('data');
         $this->assertEquals([['name' => '數學', 'max_score' => 100, 'score' => 72, 'is_absent' => false, 'parent_comment' => null]], $data[0]['subjects']);
+
+        ExamScore::query()->where('exam_round_subject_id', $math->id)->update(['score' => 75, 'source' => 'teacher']); // staff settled it
+        $this->assertSame([], $this->asParentOf($child)->getJson(self::URL)->assertOk()->json('data'));
     }
 }

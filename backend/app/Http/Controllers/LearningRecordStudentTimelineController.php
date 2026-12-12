@@ -129,14 +129,19 @@ class LearningRecordStudentTimelineController extends Controller
             ->get(['score_item.id', 'score_item.score', 'score_item.is_absent', 'score_item.recorded_at', 'score_item.created_at',
                 'round.exam_date', 'round.title', 'round.id as round_id', 'round.grade_ids', 'part.name', 'part.max_score']);
         $grades = new StudentGradeOn($student);
-        foreach ($scoreRows as $s) $s->grade = $grades->at($s->exam_date, json_decode((string) $s->grade_ids, true));
+        if ($scoreRows->count() > self::PER_SOURCE_LIMIT) $capped[] = 'exam_score';
+        foreach ($scoreRows as $s) {
+            $s->on = substr((string) ($s->exam_date ?? $s->recorded_at ?? $s->created_at), 0, 10);
+            $s->grade = $grades->at($s->on, json_decode((string) $s->grade_ids, true));
+        }
         // A teacher sees exams set for the grade the student was in then, so last year's scores stay after a promotion (#6225).
         if ($teacherId !== null) $scoreRows = $scoreRows->filter(fn ($s) => $s->grade !== null)->values();
-        if ($scoreRows->count() > self::PER_SOURCE_LIMIT) $capped[] = 'exam_score';
         foreach ($scoreRows->take(self::PER_SOURCE_LIMIT) as $s) {
             $items[] = ['type' => 'exam_score', 'id' => (int) $s->id,
-                'date' => substr((string) ($s->exam_date ?? $s->recorded_at ?? $s->created_at), 0, 10),
-                'title' => $s->title, 'round_id' => (int) $s->round_id, 'grade' => $s->grade, 'subject' => $s->name, 'score' => $s->score === null ? null : (float) $s->score,
+                'date' => $s->on,
+                'title' => $s->title, 'round_id' => (int) $s->round_id, 'grade' => $s->grade,
+                'subject' => $s->name, 'exam_subject' => $s->name, // subject is normalized below for the filter; exam_subject stays as typed
+                'score' => $s->score === null ? null : (float) $s->score,
                 'max_score' => (float) $s->max_score, 'is_absent' => (bool) $s->is_absent];
         }
         foreach ($items as &$item) {

@@ -621,7 +621,7 @@ test.describe('4970 student learning profile', () => {
       await expect(profile.getByRole('tab', { name: '成績', exact: true })).toBeFocused();
       await page.keyboard.press('Enter');
       await expect(profile.getByRole('tab', { name: '成績', exact: true })).toHaveAttribute('aria-selected', 'true');
-      await expect(profile).toContainText('0/100'); await expect(profile).toContainText('缺考');
+      await expect(profile.getByRole('cell', { name: '0', exact: true })).toBeVisible(); await expect(profile).toContainText('缺考');
       await page.screenshot({ path: info.outputPath(`profile-scores-${width}.png`), fullPage: true, animations: 'disabled' });
       await profile.getByLabel('科目', { exact: true }).selectOption('數學');
       await expect(profile).not.toContainText('缺考');

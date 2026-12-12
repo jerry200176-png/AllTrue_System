@@ -24,7 +24,7 @@ const terms = computed(() => buildTranscript(props.items));
           </thead>
           <tbody>
             <tr v-for="s in t.subjects" :key="s.name" class="tw:border-t tw:border-border">
-              <th scope="row" class="tw:py-2.5 tw:pr-3 tw:text-left tw:font-normal tw:break-words">{{ s.name }}</th>
+              <th scope="row" class="tw:border-0 tw:bg-transparent tw:py-2.5 tw:pr-3 tw:text-left tw:font-normal tw:break-words">{{ s.name }}</th>
               <td v-for="(c, k) in s.cells" :key="k" class="tw:py-2.5 tw:pl-3 tw:text-right tw:whitespace-nowrap tw:tabular-nums" :class="/\d/.test(c) ? 'tw:font-semibold' : 'tw:text-tpl-secondary'">{{ c }}</td>
             </tr>
           </tbody>
