@@ -32,6 +32,7 @@
 
       <ul v-if="bill.warnings?.length" class="tw:m-0 tw:grid tw:gap-1 tw:pl-5 tw:text-tpl-secondary" data-testid="bg-warnings">
         <li v-for="w in bill.warnings" :key="w">{{ w }}</li>
+        <li v-if="bill.fix_step">{{ bill.fix_step }}</li>
       </ul>
       <div v-if="billWarningActions(bill).length && !confirmedId && !gone" class="tw:flex tw:flex-wrap tw:gap-2" data-testid="bg-fixes">
         <Button v-for="a in billWarningActions(bill)" :key="a.id" variant="outline" class="tw:min-h-11" :disabled="busy" @click="$emit('menu', bill, a.id)">{{ a.label }}</Button>

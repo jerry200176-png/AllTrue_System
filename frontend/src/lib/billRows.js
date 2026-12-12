@@ -52,12 +52,15 @@ function warningsOf(r) {
   const overlap = formatNewerCourseOverlapWarning(r);
   if (overlap.show) out.push(`${who}${overlap.primary}`);
   if (r.invoice_amount_discrepancy) out.push(`${who}依實際 ${r.invoice_period_sessions} 堂計算（原始帳單 ${money(r.invoice_stored_amount)}；實際計算 ${money(r.invoice_computed_amount)}）`);
-  // #6124 item 5: the reasons in one line and one next step (the one only HQ can do first), not a paragraph per reason.
-  // billWarningActions() gives the buttons it names.
+  // #6124: only the reasons; billWarningActions() gives the buttons and the guide shows the step (fixStepOf).
   const fixes = reviewReasonFixes(r.review_reasons);
-  const step = (fixes.find((f) => f.hq) || fixes[0])?.text;
-  if (fixes.length) out.push(`${who}需核對：${fixes.map((f) => f.label).join('、')}。${step ? `怎麼處理：${step}` : ''}`);
+  if (fixes.length) out.push(`${fixes.map((f) => f.label).join('、')}。`);
   return out;
+}
+/** One next step for a 需核對 row, the one only HQ can do first. Too long for a list row: the billing guide shows it. */
+function fixStepOf(r) {
+  const fixes = reviewReasonFixes(r.review_reasons);
+  return (fixes.find((f) => f.hq) || fixes[0])?.text || '';
 }
 
 /**
@@ -95,6 +98,7 @@ export function billRows(alertRows, today = ymdInTaipei()) {
       sort_remaining: r.renewed_by_newer_course === true ? null : remaining, // in-app #495: a renewed contract is not the lessons-left signal
       review_amount: pendingReviewAmount(r),
       warnings: warningsOf(r),
+      fix_step: fixStepOf(r),
       label: labelOf(kind, r, owed),
       hint: hintOf(kind, r),
       help: kind === 'review' && isLegacyPaidFlagOnly(r) ? LEGACY_FLAG_UNVERIFIED_HELP : '',
