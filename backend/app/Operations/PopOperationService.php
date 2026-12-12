@@ -240,7 +240,7 @@ final class PopOperationService
             throw new RuntimeException('POP request catalog version is stale; create a new draft.');
         }
 
-        return DB::transaction(function () use ($requestId, $entry, $approvalReference, $approver, $approverRole, $commitSha, $approverId, $ttlMinutes, $parameters, $requiredRoles, $byStandingPolicy, $reviewedCaseContinuation): array {
+        return DB::transaction(function () use ($requestId, $entry, $approvalReference, $approver, $approverRole, $commitSha, $approverId, $approverCampusIds, $ttlMinutes, $parameters, $requiredRoles, $byStandingPolicy, $reviewedCaseContinuation): array {
             $locked = DB::table('pop_operation_requests')->where('id', $requestId)->lockForUpdate()->first();
             if (!$locked || ($byStandingPolicy && (string) $locked->status !== 'awaiting_approval')) {
                 throw new RuntimeException('POP request not found; fail closed.');
@@ -249,6 +249,14 @@ final class PopOperationService
                 throw new RuntimeException('POP standing-policy daily cap is exhausted; fail closed.');
             }
             $lockedParameters = json_decode((string) $locked->parameters, true, 512, JSON_THROW_ON_ERROR);
+            if ($locked->operation_id === InappReportDeclineLoggedStrategy::OPERATION) {
+                // Serialize every human approval path for this report before the first snapshot read.
+                $bugId = (int) $lockedParameters['bug_id'];
+                BugReport::whereKey($bugId)->lockForUpdate()->first();
+                $current = $this->pendingDecline($bugId, (int) $approverId, $approverRole, $approverCampusIds);
+                if (!$current || $current['request_id'] !== $requestId || $current['commit_sha'] !== $commitSha
+                    || $approver !== 'user:'.$approverId) throw new RuntimeException('Decline review changed.');
+            }
             $this->assertRequestIntegrity($locked, $entry, $lockedParameters, null, false);
             if ($this->isExactLegacyVoidLink($entry)) {
                 if ($approverId === null || $approver !== 'user:' . $approverId
@@ -370,13 +378,19 @@ final class PopOperationService
         $closeId = BugReportService::latestLoggedClose($bugId)['id'] ?? null;
         if (!$closeId) return null;
         $operation = InappReportDeclineLoggedStrategy::OPERATION;
-        $requests = DB::table('pop_operation_requests')->where('operation_id', $operation)
-            ->where('status', 'awaiting_approval')->where('parameters->bug_id', $bugId)
+        $cycle = DB::table('pop_operation_requests')->where('operation_id', $operation)
+            ->where('parameters->bug_id', $bugId)
             ->whereExists(fn ($q) => $q->selectRaw('1')->from('pop_execution_records')
                 ->whereColumn('operation_id', 'pop_operation_requests.id')->where('phase', 'dry-run')
                 ->where('result', 'succeeded')->where('payload->plan->close_id', (int) $closeId))
-            ->where('catalog_version', $this->catalog->version())->limit(2)->get();
+            ->where('catalog_version', $this->catalog->version());
+        $requests = (clone $cycle)->where('status', 'awaiting_approval')->limit(2)->get();
         if ($requests->isEmpty()) return null;
+        $deployed = $this->localDeploymentSha();
+        if ($cycle->where('status', 'approved')->whereExists(fn ($q) => $q->selectRaw('1')->from('pop_approval_events')
+            ->whereColumn('operation_id', 'pop_operation_requests.id')->where('event_type', 'approved')
+            ->where('phase', 'execute')->where('commit_sha', $deployed)
+            ->where('token_hash', '<>', '')->where('expires_at', '>', now()))->exists()) return null;
         if ($requests->count() !== 1) throw new RuntimeException('Ambiguous decline review.');
         $request = $requests->first();
         $entry = $this->catalog->operation($operation);
@@ -389,7 +403,7 @@ final class PopOperationService
         $review = json_decode($receipt->payload, true)['plan'] ?? [];
         if (!app(InappReportDeclineLoggedStrategy::class)->matchesReview($bug, $parameters, $review)) return null;
 
-        return ['request_id' => $request->id, 'commit_sha' => $this->localDeploymentSha(), 'public_reply' => $parameters['public_reply']];
+        return ['request_id' => $request->id, 'commit_sha' => $deployed, 'public_reply' => $parameters['public_reply']];
     }
 
     public function approveDecline(int $bugId, array $input, int $actorId, string $role, array $campusIds): array
@@ -404,15 +418,10 @@ final class PopOperationService
         $parameters = json_decode($request->parameters, true, 512, JSON_THROW_ON_ERROR);
         if (!($this->safePlan($entry, $parameters, $request->id)['ok'] ?? false)) throw new RuntimeException('Decline no longer eligible.');
 
-        return DB::transaction(function () use ($request, $bugId, $input, $preview, $actorId, $role, $campusIds) {
-            DB::table('pop_operation_requests')->where('id', $request->id)->lockForUpdate()->first();
-            BugReport::whereKey($bugId)->lockForUpdate()->first();
-            if ($preview !== $this->pendingDecline($bugId, $actorId, $role, $campusIds)) throw new RuntimeException('Decline review changed.');
-            $approval = $this->approve($request->id, $input['approval_reference'], 'user:'.$actorId, $role, $preview['commit_sha'], $actorId, $campusIds);
-            if (!$approval['ready']) throw new RuntimeException('Decline approval incomplete.');
+        $approval = $this->approve($request->id, $input['approval_reference'], 'user:'.$actorId, $role, $preview['commit_sha'], $actorId, $campusIds);
+        if (!$approval['ready']) throw new RuntimeException('Decline approval incomplete.');
 
-            return ['request_id' => $request->id, 'status' => $approval['status']];
-        });
+        return ['request_id' => $request->id, 'status' => $approval['status']];
     }
 
     /** Read-only phase receipt, never parameters, snapshots, approvers or approval tokens. */
