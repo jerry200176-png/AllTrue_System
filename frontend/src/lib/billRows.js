@@ -129,7 +129,7 @@ export function billCounts(rows) {
  * #6124: a 需核對 warning always carries a button that deals with it. `id` is a ⋯ menu id of the page (onBillMenu).
  * 已核對 only where the server takes it: one course, nothing owed in any period, no lesson without a bill.
  */
-const LESSON_WITHOUT_BILL = ['unbilled_month', 'billing_period_invalid', 'month_double_counted', 'outside_contract_sessions'];
+const LESSON_WITHOUT_BILL = ['unbilled_month', 'billing_period_invalid', 'month_double_counted', 'outside_contract_sessions', 'no_held_lesson'];
 export function billWarningActions(b) {
   const fixes = reviewReasonFixes(b.src.review_reasons);
   if (!fixes.length) return [];
