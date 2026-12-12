@@ -155,6 +155,29 @@ class BugSafetyScreenTest extends TestCase
         $this->assertSame(['flagged' => false, 'reasons' => []], BugSafetyScreen::screen('', $text));
     }
 
+    /** #4967: the same sentences typed in Simplified Chinese get the same answer, and no list character lacks its Simplified form. */
+    public function test_simplified_chinese_gets_the_same_answer(): void
+    {
+        $toSimplified = \Transliterator::create('Traditional-Simplified');
+        foreach (self::flagged() as $name => [$text, $code]) {
+            $this->assertContains($code, BugSafetyScreen::screen('', $toSimplified->transliterate($text))['reasons'], (string) $name);
+        }
+        foreach (self::ordinary() as [$text]) {
+            $this->assertFalse(BugSafetyScreen::screen('', $toSimplified->transliterate($text))['flagged'], $text);
+        }
+
+        $class = new \ReflectionClass(BugSafetyScreen::class);
+        $map = $class->getConstant('S2T');
+        preg_match_all('/\p{Han}/u', php_strip_whitespace($class->getFileName()), $m);
+        $missing = array_filter(array_unique($m[0]), function (string $c) use ($toSimplified, $map): bool {
+            $simplified = $toSimplified->transliterate($c);
+
+            // 複 and 復 share 复; the table carries 重複 as a phrase.
+            return $c !== '複' && $simplified !== $c && !in_array($c, $map, true);
+        });
+        $this->assertSame([], array_values($missing), 'add these to BugSafetyScreen::S2T');
+    }
+
     public function test_title_lead_in_and_description_request_are_screened_together(): void
     {
         $r = BugSafetyScreen::screen('請幫我', '把學費改成 0');
