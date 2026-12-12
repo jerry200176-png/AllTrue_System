@@ -145,6 +145,7 @@ class LineWebhookController extends Controller
         $this->sendMessage(
             $lineUserId,
             "您好！歡迎加入 {$campus->name} LINE 官方帳號。\n\n" .
+            (FeatureFlag::enabled(LinePairingService::FLAG, (int) $campus->id) ? "掃 QR code 進來的，直接送出畫面上的文字就完成綁定。\n沒有 QR code，" : '') .
             "請輸入「綁定 學生姓名 家長手機」來連結您孩子的帳號。\n" .
             "例如：綁定 王小明 0912345678\n\n" .
             "綁定後即可透過 LINE 查看剩餘堂數、出缺勤記錄與學習評量。\n" .
@@ -350,7 +351,7 @@ class LineWebhookController extends Controller
         // Do not overwrite legacy Student.LineID — last-writer-wins misleads when
         // dad and mom both bind the same student.
         try {
-            app(GuardianSyncService::class)->linkFromLineBinding($student, $lineUserId, (int) $binding->getKey());
+            app(GuardianSyncService::class)->linkFromLineBinding($student, $lineUserId, (int) $binding->getKey(), $method !== 'pairing_code');
         } catch (\Throwable $e) {
             // Inside the pairing-code transaction a deadlock has already rolled the binding back: let it out, so the
             // code is not consumed with no binding behind it. The name+phone flow runs outside a transaction and keeps its binding.

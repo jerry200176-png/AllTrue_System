@@ -3,11 +3,14 @@
 namespace Tests\Feature;
 
 use App\Models\Campus;
+use App\Models\Guardian;
 use App\Models\PairingCredential;
 use App\Models\Student;
 use App\Models\StudentLineBinding;
 use App\Models\User;
+use App\Services\ParentBinding\GuardianSyncService;
 use App\Services\ParentBinding\LinePairingService;
+use App\Services\ParentBinding\ParentGuardianAccessService;
 use Database\Factories\CampusFactory;
 use Database\Factories\StudentFactory;
 use Database\Factories\UserCampusFactory;
@@ -32,7 +35,7 @@ class LinePairingCodeTest extends TestCase
         parent::setUp();
         config(['feature_flags.values' => ['FEATURE_PARENT_BINDING_PAIRING' => true]]);
         $this->campus = CampusFactory::new()->create();
-        DB::table('Campus')->where('id', $this->campus->id)->update(['messaging_channel_token' => 'pair-test-token']);
+        DB::table('Campus')->where('id', $this->campus->id)->update(['messaging_channel_token' => 'pair-test-token', 'messaging_channel_secret' => 'pair-test-secret']);
         $this->campus->refresh();
         $this->director = $this->userFor($this->campus, UserFactory::new()->director());
     }
@@ -184,6 +187,63 @@ class LinePairingCodeTest extends TestCase
 
         $this->issue($this->student())->assertStatus(503);
         $this->assertSame(0, PairingCredential::count());
+    }
+
+    public function test_no_code_when_the_webhook_could_not_answer_or_the_student_is_disabled(): void
+    {
+        $this->fakeLine();
+        $this->issue(StudentFactory::new()->create(['CampusID' => $this->campus->id, 'enable' => 0]))->assertStatus(422);
+        DB::table('Campus')->where('id', $this->campus->id)->update(['messaging_channel_secret' => null]);
+        $this->issue($this->student())->assertStatus(503);
+        $this->assertSame(0, PairingCredential::count());
+    }
+
+    public function test_scanning_one_childs_code_never_opens_a_sibling_who_shares_the_registered_phone(): void
+    {
+        config(['perfflags.multi_guardian_enabled' => true]);
+        $this->fakeLine();
+        [$child, $sibling] = $this->siblings('0911222333');
+
+        $this->send($this->campus, $this->line('a'), '綁定碼 ' . $this->code($child));
+
+        $this->assertSame([(int) $child->id], $this->reachable('a'));
+        $this->assertNull(Guardian::where('phone_normalized', '0911222333')->sole()->line_user_id);
+        $this->assertFalse(app(ParentGuardianAccessService::class)->lineMayAccessStudent($this->line('a'), (int) $sibling->id));
+    }
+
+    public function test_scanning_another_familys_code_keeps_the_scanners_own_phone(): void
+    {
+        config(['perfflags.multi_guardian_enabled' => true]);
+        $this->fakeLine();
+        [$own] = $this->siblings('0911222333');
+        [$cousin] = $this->siblings('0955666777');
+        $this->send($this->campus, $this->line('a'), "綁定 {$own->name} 0911222333");
+        $this->assertContains((int) $own->id, $this->reachable('a'));
+
+        $this->send($this->campus, $this->line('a'), '綁定碼 ' . $this->code($cousin));
+
+        $this->assertSame('0911222333', Guardian::where('line_user_id', $this->line('a'))->sole()->phone_normalized);
+        $this->assertContains((int) $cousin->id, $this->reachable('a'));
+        $access = app(ParentGuardianAccessService::class);
+        $this->assertTrue($access->phoneMayAccessStudent('0911222333', (int) $own->id));
+        $this->assertFalse($access->phoneMayAccessStudent('0955666777', (int) $own->id));
+    }
+
+    /** @return list<Student> two students whose shared registered phone is one phone-only guardian */
+    private function siblings(string $phone): array
+    {
+        return array_map(function (int $i) use ($phone) {
+            $student = StudentFactory::new()->create(['CampusID' => $this->campus->id, 'enable' => 1, 'parent_phone' => $phone, 'name' => '測試' . ['甲', '乙'][$i - 1] . substr($phone, -3)]);
+            app(GuardianSyncService::class)->syncPrimaryFromStudent($student);
+
+            return $student;
+        }, [1, 2]);
+    }
+
+    /** @return list<int> */
+    private function reachable(string $line): array
+    {
+        return app(ParentGuardianAccessService::class)->studentsForLineUser($this->line($line))->map(fn ($s) => (int) $s->id)->all();
     }
 
     public function test_lines_bindings_flag_key_only_when_flag_is_on(): void

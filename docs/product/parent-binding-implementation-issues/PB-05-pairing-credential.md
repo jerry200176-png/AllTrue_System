@@ -12,4 +12,4 @@
 
 **AC:** No raw in DB/logs; concurrent consume ≤1; CODE_* + inspect no PII; no cross-campus issue; 5th→`ACTIVE_CREDENTIAL_CAP`.  
 **Tests:** hash/expiry/cap; issue/consume/revoke/replay/IDOR/concurrent; log PII scan.  
-**Rollback:** `parent_binding_pairing=off`.
+**Rollback:** set `FEATURE_PARENT_BINDING_PAIRING_CAMPUS_<id>=false` for each campus switched on in `config/feature_flags.php`, then rebuild the config cache. The campus value wins over the global one.

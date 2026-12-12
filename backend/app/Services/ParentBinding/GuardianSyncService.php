@@ -374,7 +374,11 @@ final class GuardianSyncService
         });
     }
 
-    public function linkFromLineBinding(Student $student, string $lineUserId, int $bindingId): ?StudentGuardian
+    /**
+     * $contactProven false (pairing QR): whoever holds the code never showed they own the student's registered phone, so
+     * match by LINE subject only. Matching by that phone would open the siblings sharing it to the scanner (#1441).
+     */
+    public function linkFromLineBinding(Student $student, string $lineUserId, int $bindingId, bool $contactProven = true): ?StudentGuardian
     {
         if (!self::dualWriteEnabled()) {
             return null;
@@ -388,6 +392,9 @@ final class GuardianSyncService
             $phone = trim((string) ($student->getAttribute('Phone') ?? ''));
         }
         $name = trim((string) ($student->getAttribute('parent_name') ?? ''));
+        if (!$contactProven) {
+            $phone = $name = '';
+        }
         $studentId = (int) $student->getKey();
 
         return DB::transaction(function () use ($student, $studentId, $lineUserId, $bindingId, $phone, $name) {

@@ -58,9 +58,9 @@ watch(() => props.student?.id, async (id) => {
   try {
     const res = await authedFetch(base(), { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: '{}' });
     const json = await res.json().catch(() => ({}));
-    if (props.student?.id !== id) return;
+    const { default: qrcode } = await import('qrcode-generator');
+    if (props.student?.id !== id) return; // after every await, so another student's QR is never shown
     if (res.status === 201) {
-      const { default: qrcode } = await import('qrcode-generator');
       const qr = qrcode(0, 'M');
       qr.addData(json.url);
       qr.make();

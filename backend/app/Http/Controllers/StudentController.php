@@ -774,7 +774,11 @@ class StudentController extends Controller
 
         // Look the bot id up before creating the row, so an unavailable link leaves nothing behind.
         $campus = \App\Models\Campus::find($campusId);
-        if (!$campus || $pairing->basicId($campus) === null) {
+        if (!$student->enable) {
+            return response()->json(['message' => 'Student is not active'], 422);
+        }
+        // Without the channel secret the webhook refuses every message, so the parent would scan and hear nothing.
+        if (!$campus || (string) ($campus->messaging_channel_secret ?? '') === '' || $pairing->basicId($campus) === null) {
             return response()->json(['message' => 'LINE link not available'], 503);
         }
         $actorId = $request->attributes->get('auth_user_id') ?? $request->attributes->get('auth_user')?->getKey(); // bearer logins set only auth_user
