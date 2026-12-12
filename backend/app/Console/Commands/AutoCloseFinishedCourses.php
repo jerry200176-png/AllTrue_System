@@ -50,35 +50,45 @@ class AutoCloseFinishedCourses extends Command
         $failed = 0;
         foreach ($ids as $id) {
             try {
-                $this->closeOne((int) $id, $activity, $closed);
+                $basis = $this->closeOne((int) $id, $activity);
+                if ($basis !== null) {
+                    $closed[(int) $id] = $basis;
+                }
             } catch (\Throwable $e) {
                 $failed++;   // one bad legacy row must not stop the rest
                 report($e);
             }
         }
 
+        $preview = '';
+        if ($this->option('dry-run')) {
+            $counts = array_count_values($closed);
+            $preview = sprintf(' dry_run=1 zero_fee=%d legacy_flag=%d invoice=%d other=%d',
+                $counts['zero_fee'] ?? 0, $counts['legacy_flag'] ?? 0, $counts['invoice'] ?? 0, $counts['other'] ?? 0);
+        }
         $this->line(sprintf('closed=%d checked=%d failed=%d%s ids=%s', count($closed), count($ids), $failed,
-            $this->option('dry-run') ? ' dry_run=1' : '', implode(',', $closed)));
+            $preview, implode(',', array_keys($closed))));
 
         return self::SUCCESS;
     }
 
-    /** @param list<int> $closed */
-    private function closeOne(int $id, StudentClassActivity $activity, array &$closed): void
+    private function closeOne(int $id, StudentClassActivity $activity): ?string
     {
-        DB::transaction(function () use ($id, $activity, &$closed) {
+        return DB::transaction(function () use ($id, $activity): ?string {
             $sc = StudentClass::query()->whereKey($id)->lockForUpdate()->first();
             if (!$sc || (int) $sc->Stop !== 0 || (int) $sc->RemainingSessions > 0 || $sc->isPartOfPackage()
-                || (string) ($sc->closed_reason ?? '') !== ''
-                || ($activity->evaluate(collect([$sc]))[$id]['history_reason'] ?? null) !== 'completed'
+                || (string) ($sc->closed_reason ?? '') !== '') {
+                return null;
+            }
+            $basis = $activity->completedPaymentBasis($sc);
+            if ($basis === null
                 || PaymentReport::query()->where('StudentClassID', $id)->where('status', 'pending')->exists()
                 || DB::table('security_audit_events')->where('event_type', 'student_class.close_reopened')
                     ->where('subject_ref', SecurityAuditEvent::ref('student_class', $id))->exists()) {
-                return;
+                return null;
             }
             if ($this->option('dry-run')) {
-                $closed[] = $id;
-                return;
+                return $basis;
             }
             $sc->Stop = 1;
             $sc->closed_reason = 'completed';
@@ -88,7 +98,7 @@ class AutoCloseFinishedCourses extends Command
                 'subject_type' => 'student_class', 'subject_id' => (int) $id,
                 'campus_id' => (int) (optional($sc->student)->CampusID ?: 0) ?: null,
             ], ['reason_code' => 'completed']);
-            $closed[] = $id;
+            return $basis;
         });
     }
 }

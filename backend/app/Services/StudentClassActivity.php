@@ -115,9 +115,33 @@ final class StudentClassActivity
      */
     public function evaluate(Collection $courses): array
     {
+        return $this->activityAndSettlements($courses)[0];
+    }
+
+    /** null means the existing activity check does not consider this course complete. */
+    public function completedPaymentBasis(StudentClass $course): ?string
+    {
+        $id = (int) $course->ID;
+        [$activity, $settlements] = $this->activityAndSettlements(collect([$course]));
+        if (($activity[$id]['history_reason'] ?? null) !== 'completed') {
+            return null;
+        }
+        $status = $settlements[$id]['status'] ?? null;
+        $source = $settlements[$id]['source'] ?? null;
+        return match (true) {
+            $status === 'free' && (int) $course->Charge <= 0 && (float) $course->Rate <= 0 => 'zero_fee',
+            $status === 'paid' && $source === 'legacy_flag' => 'legacy_flag',
+            $status === 'paid' && $source === 'invoice' => 'invoice',
+            default => 'other',
+        };
+    }
+
+    /** Keep the exact resolver snapshot used to decide activity private to this service. */
+    private function activityAndSettlements(Collection $courses): array
+    {
         $ids = $courses->map(fn (StudentClass $c) => (int) $c->ID)->filter()->values()->all();
         if ($ids === []) {
-            return [];
+            return [[], []];
         }
         $diagnostics = SessionDeductionService::batchExpectedUsedSessionDiagnostics($ids);
         $statuses = app(BillingPayableResolver::class)->courseStatusesByStudentClassIds($ids, $courses->all());
@@ -144,6 +168,6 @@ final class StudentClassActivity
             ];
         }
 
-        return $out;
+        return [$out, $statuses];
     }
 }
