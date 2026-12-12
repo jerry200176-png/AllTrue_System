@@ -194,10 +194,16 @@ class ManualSessionBookingService
         }
 
         if ($isSharedPackage && !$isMonthly) {
-            $base = array_merge($base, app(SharedPackagePlanningService::class)->summarize($package, 1));
-            if (app(SharedPackagePlanningService::class)->overPlanIfAdded($package, $sessionDate, $startTime)) { // Founder 2026-12-04: past what the plan has left, renew first
-                return $this->blocked($base, 'package_limit', '共用方案剩餘堂數已排滿，請先續課再排課');
+            $planning = app(SharedPackagePlanningService::class);
+            $base = array_merge($base, $planning->summarize($package, 1));
+            $base['available_sessions'] = $planning->manualAvailable($package, $base);
+            if ($planning->overPlanIfAdded($package, $sessionDate, $startTime, $base['available_sessions'])) {
+                return $this->blocked($base, 'package_limit', $base['renewal_warning'] ? '共用方案剩餘堂數已排滿，請先續課再排課'
+                    : '共用方案已排滿，請先核對已排和未點名的課堂。');
             }
+            $base['overage_sessions'] = 0;
+            $base['renewal_warning'] = false;
+            $base['renewal_message'] = null;
         }
 
         $studentConflict = $this->scheduleGuardService->studentOverlapConflict($course, $date, $startHm, $end->format('H:i'));

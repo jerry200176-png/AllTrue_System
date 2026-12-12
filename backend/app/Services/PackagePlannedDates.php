@@ -11,6 +11,30 @@ final class PackagePlannedDates
 {
     public function __construct(private ScheduleGuardService $guard) {}
 
+    /** Sibling subjects share one student seat, but each teacher in the same room needs a seat. */
+    public static function conflicts(array $meta, array $rows, bool $lock): array
+    {
+        // A new guard per plan avoids reusing its campus/room caches on commit or a transaction retry.
+        $guard = app(ScheduleGuardService::class);
+        $rooms = $keys = $conflicts = [];
+        foreach ($rows as $i => $s) {
+            $course = $meta[$s['StudentClassID']];
+            if (!$course['room_id']) continue;
+            $key = $course['room_id'].'|'.$s['SessionDate'];
+            $keys[$i] = $key;
+            $rooms[$key][] = ['room_teacher_id' => (int) $course['teacher_id'],
+                'start_time' => substr($s['StartTime'], 0, 5), 'end_time' => substr($s['EndTime'], 0, 5)];
+        }
+        foreach ($rows as $i => $s) {
+            $issues = $guard->validateOccurrences($meta[$s['StudentClassID']], [[
+                'date' => $s['SessionDate'], 'start_time' => $s['StartTime'], 'end_time' => $s['EndTime'],
+            ]], true, $lock, isset($keys[$i]) ? $rooms[$keys[$i]] : []);
+            if ($issues) $conflicts[$i] = $issues;
+        }
+
+        return $conflicts;
+    }
+
     /**
      * Refuses (422) a bad or past date or time and (409) an overlap with another lesson of the student.
      * Nothing is written here: the caller materializes the slots of every subject together.

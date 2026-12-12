@@ -909,7 +909,12 @@ class ContractSessionSchedule
      */
     public static function countPoolPastUnrecorded(int $packageId): int
     {
-        return (int) DB::table('ClassSession as cs')
+        return (int) self::poolPastUnrecordedQuery($packageId)->count();
+    }
+
+    public static function poolPastUnrecordedQuery(int $packageId): \Illuminate\Database\Query\Builder
+    {
+        return DB::table('ClassSession as cs')
             ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
             ->where('sc.PackageID', $packageId)
             ->where(static fn ($q) => $q->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
@@ -924,8 +929,7 @@ class ContractSessionSchedule
                     ));
             })
             ->whereRaw("COALESCE((SELECT SUM(CASE WHEN l.event_type = 'deduct' THEN 1 ELSE -1 END)
-                                  FROM session_deduction_ledger l WHERE l.class_session_id = cs.id), 0) <= 0")
-            ->count();
+                                  FROM session_deduction_ledger l WHERE l.class_session_id = cs.id), 0) <= 0");
     }
 
     /**
