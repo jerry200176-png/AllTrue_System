@@ -589,6 +589,7 @@
 | GET | `api/v1/me/security` | `AuthController@security` | public |
 | POST | `api/v1/me/security/logout-others` | `AuthController@logoutOtherSessions` | public |
 | DELETE | `api/v1/me/security/sessions/{id}` | `AuthController@revokeSession` | public |
+| GET | `api/v1/me/today-attendance` | `TeacherTodaySessionsController` | role+campus |
 | GET | `api/v1/me/unread-feedback-count` | `LearningRecordFeedbackController@unreadCount` | role+campus |
 
 ## /api/v1/notifications

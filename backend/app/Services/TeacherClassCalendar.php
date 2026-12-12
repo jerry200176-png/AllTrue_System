@@ -181,14 +181,19 @@ class TeacherClassCalendar
     }
 
     /** Active courses by the campus where lessons are taught. The billing campus cannot widen this scope. */
-    public static function activeTeachingContracts(int $branch): \Illuminate\Database\Query\Builder
+    public static function activeTeachingContracts(array $branches): \Illuminate\Database\Query\Builder
     {
-        $campus = TeachingCampus::listCampusSql('r.campus_id', 's.CampusID');
         return DB::table('StudentClass as sc')
             ->join('Student as s', 's.id', '=', 'sc.StudentID')
             ->leftJoin('rooms as r', 'r.id', '=', 'sc.room_id')
-            ->whereRaw("COALESCE(sc.teaching_campus_id, {$campus}) = ?", [$branch])
+            ->whereIn(DB::raw(self::teachingCampusSql()), $branches)
             ->where(fn ($q) => $q->whereNull('sc.Stop')->orWhere('sc.Stop', 0));
+    }
+
+    private static function teachingCampusSql(): string
+    {
+        $campus = TeachingCampus::listCampusSql('r.campus_id', 's.CampusID');
+        return "COALESCE(sc.teaching_campus_id, {$campus})";
     }
 
     /** Include the full same-day chain so a moved monthly lesson still covers its original time.
@@ -203,12 +208,18 @@ class TeacherClassCalendar
     }
 
     /** A dated change takes precedence over recurrence, including a cancellation or a move off this day. */
-    public static function datedPreviewSlots(int $branch, string $date, array $occupied): array
+    public static function datedPreviewSlots(array $branches, string $date, array $occupied, ?int $teacherId): array
     {
-        $changes = self::activeTeachingContracts($branch)
+        $changes = self::activeTeachingContracts($branches)
             ->join('schedules as d', 'd.student_course_id', '=', 'sc.ID')
             ->leftJoin('schedules as a', 'a.id', '=', 'd.original_schedule_id')
-            ->where('d.schedule_date', $date)->where('d.branch_id', $branch)
+            ->where('d.schedule_date', $date)->whereIn('d.branch_id', $branches)
+            ->whereRaw('d.branch_id = ' . self::teachingCampusSql())
+            ->when($teacherId, fn ($q) => $q->where(fn ($scope) => $scope
+                ->where('sc.TeacherID', $teacherId)
+                ->orWhereExists(fn ($sub) => $sub->selectRaw('1')->from('schedules as assigned')
+                    ->whereColumn('assigned.student_course_id', 'sc.ID')
+                    ->where('assigned.schedule_date', $date)->where('assigned.teacher_id', $teacherId))))
             ->whereColumn('d.student_id', 'sc.StudentID')
             ->where('d.status', '!=', Schedule::STATUS_SUPERSEDED)
             ->where(fn ($q) => $q->whereNull('d.type')->orWhere('d.type', '!=', 'extra'))

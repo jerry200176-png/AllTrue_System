@@ -20,16 +20,18 @@ for (const field of staleFields) {
   assert.equal(source.includes(field), false, `TeacherHomePage must not read stale class-session field ${field}`);
 }
 
-assert.match(
-  source,
-  /todayAllSessions\.value = rows/,
-  'today attendance rows must be stored after SessionViewModel mapping',
-);
-assert.match(
-  source,
-  /fetchClassSessions\(\{ token, start: today, end: today/,
-  'today attendance must reuse fetchClassSessions, not a second raw class-sessions contract',
-);
+// #5177: a single-day class-sessions GET can create records. Both login reads must use the
+// same read-only attendance contract. SessionViewModel checks below still apply to the week.
+const app = readFileSync(new URL('../App.vue', import.meta.url), 'utf8');
+const today = source.match(/async function fetchPendingAttendance\(\) \{[\s\S]*?\n\}/)?.[0];
+const badge = app.match(/async function mergeTeacherAttendanceBadge\(\) \{[\s\S]*?\n\}/)?.[0];
+for (const reader of [today, badge]) {
+  assert.match(reader, /await fetchTeacherTodayAttendance\(token[,)]/, 'both attendance reads must use the shared client');
+  assert.doesNotMatch(reader, /fetchClassSessions\(|class-sessions\b/, 'login must not materialize lessons');
+}
+assert.match(today, /pendingAttendance\.value = rows/, 'keep the validated lessons for the task queue');
+assert.match(today, /projectedAttendanceCount\.value = projectedCount/, 'keep projections separate from real lessons');
+assert.match(badge, /attendance: \{ total, urgent: total \}/, 'the badge must include both task sources');
 assert.match(
   source,
   /fetchClassSessionsProjection\(\{ token, start: startStr, end: endStr \}\)/,

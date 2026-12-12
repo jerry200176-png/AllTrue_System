@@ -5,6 +5,7 @@ import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { teacherWorkQueuePhase } from '../../lib/teacherWorkQueuePresentation.js';
 import { localTodayYmd } from '../../lib/learningRecordDate.js';
+import { ymdInTaipei } from '../../lib/sessionDates.js';
 import TeacherHomePage from '../../pages/TeacherHomePage.vue';
 import { fetchClassSessions, fetchClassSessionsProjection } from '../../lib/classSessionsApi';
 
@@ -47,16 +48,17 @@ describe('Teacher Home progressive work queue', () => {
   it('renders a real attendance action while overdue reminders are still pending', async () => {
     let finishOverdue;
     const overdue = new Promise((resolve) => { finishOverdue = resolve; });
-    const today = new Date();
-    const todayYmd = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-    fetchClassSessions.mockImplementation(({ start, end }) => start === end
-      ? Promise.resolve({ items: [{ id: 17, kind: 'materialized', status: 'scheduled', date: todayYmd, startTime: '10:00', endTime: '12:00', studentName: '測試學生', subjectName: '數學', branchId: 9 }] })
-      : overdue);
+    const todayYmd = ymdInTaipei();
+    fetchClassSessions.mockReturnValue(overdue);
     fetchClassSessionsProjection.mockResolvedValue({ items: [] });
     const originalFetch = globalThis.fetch;
     globalThis.fetch = vi.fn(async (url) => ({
       ok: true,
-      json: async () => url.includes('awaiting-reply-count') ? { awaiting_reply_count: 0 } : { status: 'no_record' },
+      json: async () => url.endsWith('/me/today-attendance')
+        ? { api_kind: 'teacher_today_attendance', date: todayYmd, projected_count: 0, data: [{
+          id: 17, status: 'scheduled', session_date: todayYmd, start_time: '10:00', end_time: '12:00', student_name: '測試學生', subject_name: '數學',
+        }] }
+        : url.includes('awaiting-reply-count') ? { awaiting_reply_count: 0 } : { status: 'no_record' },
     }));
 
     const wrapper = mount(TeacherHomePage, {
@@ -69,6 +71,7 @@ describe('Teacher Home progressive work queue', () => {
       expect(queue.text()).toContain('至少 1 項');
       expect(queue.text()).toContain('其他待辦仍在整理，項目與順序可能變動。');
       expect(queue.text()).toContain('待點名');
+      expect(fetchClassSessions.mock.calls.every(([q]) => q.start !== q.end)).toBe(true);
       expect(queue.text()).not.toContain('今天沒有待完成工作');
       await queue.get('.th-next-action__cta').trigger('click');
       expect(wrapper.emitted('navigate')?.[0]).toEqual(['attendance']);
@@ -95,7 +98,9 @@ describe('Teacher Home progressive work queue', () => {
       .mockReturnValueOnce(earlierProjection.promise)
       .mockResolvedValueOnce({ items: [{ ...session, studentName: '完整分校名單學生', branchId: 9 }] });
     const originalFetch = globalThis.fetch;
-    globalThis.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ status: 'no_record' }) }));
+    globalThis.fetch = vi.fn(async (url) => ({ ok: true, json: async () => url.endsWith('/me/today-attendance')
+      ? { api_kind: 'teacher_today_attendance', date: ymdInTaipei(), projected_count: 0, data: [] }
+      : { status: 'no_record' } }));
 
     const wrapper = mount(TeacherHomePage, {
       props: { userId: 7, branchId: 1, teacherBranchIds: [1], userRole: 'teacher' },
@@ -133,7 +138,9 @@ describe('Teacher Home progressive work queue', () => {
       .mockResolvedValueOnce({ items: [] })
       .mockRejectedValue(new Error('Synthetic projection failure'));
     const originalFetch = globalThis.fetch;
-    globalThis.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ status: 'no_record' }) }));
+    globalThis.fetch = vi.fn(async (url) => ({ ok: true, json: async () => url.endsWith('/me/today-attendance')
+      ? { api_kind: 'teacher_today_attendance', date: ymdInTaipei(), projected_count: 0, data: [] }
+      : { status: 'no_record' } }));
 
     const wrapper = mount(TeacherHomePage, {
       props: { userId: 7, branchId: 1, teacherBranchIds: [1], userRole: 'teacher' },

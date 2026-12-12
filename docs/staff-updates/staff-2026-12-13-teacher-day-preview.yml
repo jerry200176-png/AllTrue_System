@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-13-teacher-day-preview
+    published_at: "2026-12-13"
+    audiences:
+      - teacher
+    importance: digest
+    title: 從今日待辦核對預排課
+    summary: 老師首頁分開顯示待點名和預排。開啟或重新整理首頁都不會新增堂次。
+    items:
+      - category: fixed
+        text: 看到「預排待核對」時，按「核對預排」到點名頁確認。已建立的堂次照常點名。
+    source_refs:
+      - "changelog:2026-12-13:teacher-day-preview"

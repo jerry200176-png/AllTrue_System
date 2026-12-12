@@ -4,6 +4,8 @@ import AxeBuilder from '@axe-core/playwright';
 import { isFontCdn } from './fixtures/fontCdn.js';
 import { openPageFromSidebarSearch } from './fixtures/openPageFromSidebarSearch.js';
 
+test.use({ timezoneId: 'Asia/Taipei' });
+
 const session = {
   access_token: 'e2e-teacher-token',
   token: 'e2e-teacher-token',
@@ -28,10 +30,11 @@ async function installTeacherMocks(page, mode = 'normal') {
       && url.searchParams.get('end') !== localToday) {
       return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ message: '補填提醒資料暫時無法載入' }) });
     }
-    if (mode === 'error' && path.includes('/class-sessions')) {
+    const attendance = path.endsWith('/me/today-attendance');
+    if (mode === 'error' && (attendance || path.includes('/class-sessions'))) {
       return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ message: '今日課表暫時無法載入' }) });
     }
-    if (path.includes('/class-sessions')) {
+    if (attendance || path.includes('/class-sessions')) {
       const rows = mode === 'empty' ? [] : mode === 'time-order' ? [
         { id: 110, class_session_id: 110, student_id: 410, student_class_id: 210, branch_id: 1, session_date: localToday, start_time: '10:00', end_time: '12:00', student_name: '上午課程學生', subject_name: '數學', status: 'scheduled', learning_record_status: 'approved', learning_record_id: 310 },
         { id: 113, class_session_id: 113, student_id: 413, student_class_id: 213, branch_id: 1, session_date: localToday, start_time: '13:00', end_time: '15:00', student_name: '下午課程學生', subject_name: '化學', status: 'scheduled', learning_record_status: 'missing' },
@@ -45,7 +48,10 @@ async function installTeacherMocks(page, mode = 'normal') {
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ api_kind: 'projection', completeness: 'full', data: rows, by_class: {} }),
+        body: JSON.stringify(attendance
+          ? { api_kind: 'teacher_today_attendance', date: localToday, projected_count: 0,
+            data: rows.filter(row => row.status === 'scheduled') }
+          : { api_kind: 'projection', completeness: 'full', data: rows, by_class: {} }),
       });
     }
     if (path.includes('/teacher-attendance/today')) {
@@ -372,10 +378,47 @@ test.describe('Teacher daily workflow real Vue page', () => {
 });
 
 async function installTeacherWorkbenchMocks(page, mode = 'normal') {
-  await page.clock.setFixedTime(new Date(2026, 10, 24, 16));
+  await page.clock.setFixedTime(new Date('2026-11-24T16:00:00+08:00'));
   await installTeacherMocks(page, mode);
   await page.route('**/api/v1/me', route => route.fulfill({ json: { ...session.user, campuses: [1] } }));
   await page.route('**/api/v1/branches', route => route.fulfill({ json: { data: [{ id: 1, name: '測試分校' }] } }));
+}
+
+for (const width of [375, 1280]) {
+  test(`teacher home checks today's projected lessons without creating sessions @${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await installTeacherWorkbenchMocks(page, 'empty');
+    const attendanceReads = [];
+    const mutations = [];
+    const singleDay = [];
+    page.on('request', request => {
+      const { pathname, searchParams } = new URL(request.url());
+      if (pathname.endsWith('/me/today-attendance')) attendanceReads.push(request.method());
+      if (!pathname.includes('/class-sessions')) return;
+      if (request.method() !== 'GET') mutations.push(request.method());
+      if (searchParams.has('start') && searchParams.get('start') === searchParams.get('end')) singleDay.push(pathname);
+    });
+    await page.route('**/api/v1/me/today-attendance', route => route.fulfill({ json: {
+      api_kind: 'teacher_today_attendance', date: '2026-11-24', projected_count: 2, data: [],
+    } }));
+    await page.goto('/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1');
+
+    const queue = page.getByRole('region', { name: '今天要完成', exact: true });
+    const review = queue.getByRole('button', { name: '核對預排', exact: true });
+    await expect(review).toBeVisible();
+    await expect(queue).toContainText('今天有 2 堂預排');
+    await expect(queue).toContainText('2 項');
+    await expect(queue.getByText('今天沒有待完成工作')).toHaveCount(0);
+    await expect(queue.getByRole('button', { name: '開始點名' })).toHaveCount(0);
+    await expect(page.getByText('今天的課務完成了', { exact: true })).toHaveCount(0);
+    expect(await queue.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    expect(attendanceReads.length).toBeGreaterThan(0);
+    expect(attendanceReads.every(method => method === 'GET')).toBe(true);
+    expect(singleDay).toEqual([]);
+    expect(mutations).toEqual([]);
+    await review.click();
+    await expect(page).toHaveURL(/app_page=attendance/);
+  });
 }
 
 test('teacher opens subject statistics through the staff search used by UI smoke', async ({ page }) => {
@@ -518,7 +561,7 @@ test.describe('installed teacher workbench in iPhone portrait', () => {
       await installTeacherWorkbenchMocks(page);
       let unavailable = true;
       const retryMethods = [];
-      await page.route('**/api/v1/class-sessions**', route => {
+      await page.route(/\/api\/v1\/(class-sessions|me\/today-attendance)/, route => {
         if (unavailable) return route.fulfill({ status: 503, json: { message: '合成課表暫時無法載入' } });
         retryMethods.push(route.request().method());
         return route.fallback();

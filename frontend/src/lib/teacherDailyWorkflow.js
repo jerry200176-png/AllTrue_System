@@ -145,6 +145,7 @@ const taskForExam = (row) => {
 
 export function buildTeacherTasks({
   pendingAttendance = [],
+  projectedAttendanceCount = 0,
   pendingLearning = [],
   overdueLearning = [],
   awaitingReplies = [],
@@ -177,6 +178,15 @@ export function buildTeacherTasks({
     if (!row || isLeaveRow(row)) continue;
     const task = taskForAttendance(row);
     addTask(task);
+  }
+  if (Number.isSafeInteger(projectedAttendanceCount) && projectedAttendanceCount > 0) {
+    addTask({
+      id: 'attendance-projected', type: 'attendance', severity: 'normal',
+      title: '預排待核對', summary: `今天有 ${projectedAttendanceCount} 堂預排，請到點名頁核對。`,
+      count: projectedAttendanceCount, owner: '老師', actionLabel: '核對預排',
+      target: { type: 'attendance' },
+      _sortRank: 2, _sortTime: Number.MAX_SAFE_INTEGER, _stableKey: 'attendance-projected',
+    });
   }
   const feedbackRows = Array.isArray(awaitingReplies) ? awaitingReplies : [awaitingReplies];
   for (const row of feedbackRows) {

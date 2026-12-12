@@ -374,6 +374,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { fetchActiveForSession } from '../lib/scheduleDiscrepanciesApi.js';
 import { trackAdoptionEvent } from '../lib/adoptionTelemetry';
 import { buildTeacherTasks, countTeacherTasks } from '../lib/teacherDailyWorkflow.js';
+import { fetchTeacherTodayAttendance } from '../lib/teacherTodayAttendance.js';
 import { teacherWorkQueuePhase } from '../lib/teacherWorkQueuePresentation.js';
 import {
   readTeacherStreak,
@@ -536,8 +537,9 @@ const awaitingReplyLoadError = ref('');
 
 // ── Today's pending attendance ──
 const loadingAttendance = ref(true);
-const pendingAttendanceCount = ref(0);
-const todayAllSessions = ref([]);
+const pendingAttendance = ref([]);
+const projectedAttendanceCount = ref(0);
+let attendanceLoadSequence = 0;
 const attendanceLoadError = ref('');
 
 function localTodayYmd() {
@@ -546,23 +548,23 @@ function localTodayYmd() {
 }
 
 async function fetchPendingAttendance() {
+  const sequence = ++attendanceLoadSequence;
   loadingAttendance.value = true;
   attendanceLoadError.value = '';
   try {
     const token = await getToken();
-    if (!token) {
-      attendanceLoadError.value = '今日點名資料暫時無法載入';
-      return;
-    }
-    const today = localTodayYmd();
-    const result = await fetchClassSessions({ token, start: today, end: today, perPage: 500 });
-    const rows = result.items || [];
-    pendingAttendanceCount.value = rows.filter((r) => String(r?.status || '').toLowerCase() === 'scheduled').length;
-    todayAllSessions.value = rows;
+    if (sequence !== attendanceLoadSequence) return;
+    const { rows, projectedCount } = await fetchTeacherTodayAttendance(token);
+    if (sequence !== attendanceLoadSequence) return;
+    pendingAttendance.value = rows;
+    projectedAttendanceCount.value = projectedCount;
   } catch {
+    if (sequence !== attendanceLoadSequence) return;
+    pendingAttendance.value = [];
+    projectedAttendanceCount.value = 0;
     attendanceLoadError.value = '今日點名資料暫時無法載入';
   } finally {
-    loadingAttendance.value = false;
+    if (sequence === attendanceLoadSequence) loadingAttendance.value = false;
   }
 }
 
@@ -874,7 +876,8 @@ const todayPendingEvents = computed(() => eventsOnDate(currentWeekState.value.se
   .sort((a, b) => (a.startTime || '').localeCompare(b.startTime || '')));
 
 const teacherTasks = computed(() => buildTeacherTasks({
-  pendingAttendance: todayAllSessions.value.filter((row) => String(row?.status || '').toLowerCase() === 'scheduled'),
+  pendingAttendance: pendingAttendance.value,
+  projectedAttendanceCount: projectedAttendanceCount.value,
   pendingLearning: todayPendingEvents.value,
   overdueLearning: overdueRecords.value,
   awaitingReplies: [{ count: Math.max(Number(props.unreadFeedbackCount || 0), Number(awaitingReplyCount.value || 0)) }],
@@ -1178,7 +1181,9 @@ onMounted(() => {
   window.addEventListener(TEACHER_STREAK_REFRESH_EVENT, onTeacherStreakRefreshEvent);
 });
 
-watch(() => props.branchId, () => {
+watch([() => props.userId, () => props.branchId], () => {
+  pendingAttendance.value = [];
+  projectedAttendanceCount.value = 0;
   fetchPendingAttendance();
   fetchOverdueLearning();
   fetchPendingExams();
@@ -1189,6 +1194,7 @@ watch(() => props.teacherBranchIds, () => {
   fetchOverdueLearning();
 }, { deep: true });
 onBeforeUnmount(() => {
+  attendanceLoadSequence++;
   clockinLoadSequence++;
   overdueLoadSequence++;
   pendingWeeks.clear();
