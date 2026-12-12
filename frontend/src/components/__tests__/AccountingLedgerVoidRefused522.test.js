@@ -64,4 +64,19 @@ describe('學生帳務 · 撤銷收據被拒絕後', () => {
     expect(w.findAll('button.ledger-action--danger').length).toBe(1);
     expect(w.find('[data-testid="ledger-void-refused"]').exists()).toBe(false);
   });
+
+  it('voiding an old month says it cannot be billed again; a bill without a month does not (#6124)', async () => {
+    const w = setup({ ok: true, status: 200, json: async () => ({}) }).mountIt();
+    await flushPromises();
+    w.vm.voidInvoice({ id: 5, billing_period: '2020-01' }, 'direct');
+    await flushPromises();
+    expect(w.text()).toContain('舊月份作廢後不能自己重開');
+    w.unmount();
+    const other = setup({ ok: true, status: 200, json: async () => ({}) }).mountIt();
+    await flushPromises();
+    other.vm.voidInvoice({ id: 5, billing_period: null }, 'direct');
+    await flushPromises();
+    expect(other.text()).toContain('請輸入作廢原因');
+    expect(other.text()).not.toContain('不能自己重開');
+  });
 });
