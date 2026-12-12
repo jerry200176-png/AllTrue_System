@@ -117,13 +117,34 @@ describe('existing shared plan calendar', () => {
 
   it('can join a sibling on a full group plan without consuming another credit', async () => {
     const vm = open({ class_type: 'one_on_two', manual_available_sessions: 0,
-      manual_group_slots: [{ date: '2026-08-22', start_time: '16:00', student_class_id: 11 }] });
+      manual_group_slots: [{ session_id: 121, date: '2026-08-22', start_time: '16:00', student_class_id: 11 }] });
     checkPackageDates.mockResolvedValue({ ...success(1), teacher_ids: { 12: 3 }, available_sessions: 0 });
     expect(wrapper.text()).toContain('加入已排時段');
     vm.fill();
     await tick();
-    expect(vm.slots).toEqual([{ date: '2026-08-22', student_class_id: 12, start_time: '16:00' }]);
+    expect(vm.slots).toEqual([{ date: '2026-08-22', student_class_id: 12, start_time: '16:00', join_session_id: 121 }]);
     expect(vm.canSave).toBe(true);
+  });
+
+  it('pins a selected sibling through rechecks and releases it only after removing the row', async () => {
+    const vm = open({ class_type: 'one_on_two', manual_available_sessions: 0,
+      manual_group_slots: [{ session_id: 122, date: '2026-08-22', start_time: '16:00', student_class_id: 11 }] });
+    const conflict = { can_book: false, conflicts: [{ index: 0, date: '2026-08-22', code: 'join_changed', message: '原課已變動' }] };
+    checkPackageDates.mockResolvedValueOnce(success(1)).mockResolvedValue(conflict);
+    bookPackageDates.mockResolvedValue(conflict);
+    vm.chooseShared({ value: '0' });
+    await tick();
+    await vm.book();
+    expect(bookPackageDates.mock.calls[0][1][0].join_session_id).toBe(122);
+    vm.reload++;
+    await tick();
+    expect(checkPackageDates.mock.calls.at(-1)[1][0].join_session_id).toBe(122);
+    expect(vm.canSave).toBe(false);
+    vm.subjects[0].start_time = '17:00';
+    expect(vm.slots[0].join_session_id).toBe(122);
+    vm.remove(vm.rows[0]);
+    vm.fill();
+    expect(vm.slots[0]).not.toHaveProperty('join_session_id');
   });
 
   it('counts simultaneous group subjects once and cancels pending checks when closed', async () => {

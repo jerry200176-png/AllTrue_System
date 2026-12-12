@@ -33,7 +33,7 @@ for (const { width, joining } of [...[375, 1280].map(width => ({ width })), { wi
       manual_batch_limit: 52, manual_available_sessions: 8, members: ['英文', '國文'].map((subject, i) => ({ student_class_id: member.id + i, subject, teacher_id: 21 + i,
         teacher_name: ['老師甲', '老師乙'][i], start_date: '2026-08-01', start_time: '17:00', scheduling_policy: 'manual_occurrence' })) };
     if (joining) Object.assign(plan, { class_type: 'one_on_two', future_planned_sessions: 8, manual_available_sessions: 0,
-      manual_group_slots: [{ student_class_id: 9010, date: '2026-08-25', start_time: '18:15' }] });
+      manual_group_slots: [{ session_id: 152, student_class_id: 9010, date: '2026-08-25', start_time: '18:15' }] });
     const writes = [];
     const checks = [];
     await page.setViewportSize({ width, height: 844 });
@@ -76,10 +76,10 @@ for (const { width, joining } of [...[375, 1280].map(width => ({ width })), { wi
     if (joining) {
       await dialog.getByLabel('加入已排時段').selectOption({ label: '2026-08-25 18:15' });
       await expect(dialog.getByText(/確認後剩 0 堂/)).toBeVisible();
-      expect(checks).toEqual([[{ date: '2026-08-25', start_time: '18:15', student_class_id: 9009 }]]);
+      expect(checks).toEqual([[{ date: '2026-08-25', start_time: '18:15', student_class_id: 9009, join_session_id: 152 }]]);
       await dialog.getByRole('button', { name: '確認排入 1 堂' }).click();
       await expect(dialog).toHaveCount(0);
-      expect(writes).toHaveLength(1);
+      expect(writes).toEqual([['/api/v1/course-packages/7001/manual-sessions/batch', { sessions: checks[0], preview_digest: 'a'.repeat(64) }]]);
       return;
     }
     await dialog.getByLabel('首堂日期').fill('2026-08-21');

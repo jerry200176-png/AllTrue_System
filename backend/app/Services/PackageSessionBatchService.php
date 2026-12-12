@@ -21,9 +21,9 @@ final class PackageSessionBatchService
 
         return ClassSession::whereIn('StudentClassID', $active->pluck('ID'))->where('Status', 'scheduled')
             ->whereBetween('SessionDate', [today()->toDateString(), today()->addDays(730)->toDateString()])
-            ->orderBy('SessionDate')->orderBy('StartTime')->toBase()->get(['StudentClassID', 'SessionDate', 'StartTime'])
+            ->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')->toBase()->get(['id', 'StudentClassID', 'SessionDate', 'StartTime'])
             ->map(fn ($s) => ['date' => substr($s->SessionDate, 0, 10), 'start_time' => substr($s->StartTime, 0, 5),
-                'student_class_id' => (int) $s->StudentClassID])->all();
+                'session_id' => (int) $s->id, 'student_class_id' => (int) $s->StudentClassID])->all();
     }
 
     public function __construct(
@@ -118,6 +118,10 @@ final class PackageSessionBatchService
                     && substr($s->StartTime, 0, 5) === $start && substr($s->EndTime, 0, 5) === $end
                     && (int) ($other->teaching_campus_id ?: $package->campus_id) === $campus;
             }) : collect();
+            if (isset($slot['join_session_id']) && !$joins->contains('id', $slot['join_session_id'])) {
+                $conflicts[] = $issue + ['code' => 'join_changed', 'message' => '原課已變動，請移除這一筆再選時段。'];
+                continue;
+            }
             try {
                 [$row] = $this->dates->slots($course, (int) $course->SubjectID, [$slot], substr((string) $course->StartDate, 0, 10),
                     $start, $duration, $joins->pluck('id')->map(fn ($id) => (int) $id)->all());

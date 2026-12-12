@@ -24,7 +24,7 @@ const pkgForm = reactive({
   payment_type: 'session', class_type: props.plan.class_type, total_sessions: limit,
   subjects: props.plan.members.filter(m => !Number(m.stop) && m.scheduling_policy === 'manual_occurrence')
     .sort((a, b) => Number(Number(b.student_class_id) === props.courseId) - Number(Number(a.student_class_id) === props.courseId))
-    .map(m => ({ ...m, start_time: m.start_time || '16:00', confirmed_dates: [], planned_dates: [] })),
+    .map(m => ({ ...m, start_time: m.start_time || '16:00', confirmed_dates: [], planned_dates: [], joins: {} })),
 });
 const {
   pkgActiveSubjectIdx: active, pkgQuickFill: quick, pkgTotalPlannedCount: count, pkgCurrentMonth,
@@ -48,7 +48,15 @@ watch(() => quick.pattern, pattern => { pkgAlternatingMode.value = pattern === '
 const rows = computed(() => subjects.flatMap((s, subjectIndex) => s.planned_dates.map(date => ({
   subjectIndex, date, start_time: s.start_time, student_class_id: s.student_class_id,
 }))).sort((a, b) => a.date.localeCompare(b.date) || a.start_time.localeCompare(b.start_time)));
-const slots = computed(() => rows.value.map(({ student_class_id, date, start_time }) => ({ student_class_id, date, start_time })));
+// An explicit join must never silently spend a credit if the original lesson moves or is cancelled.
+for (const s of subjects) watch(() => s.planned_dates.slice(), dates => {
+  for (const date of Object.keys(s.joins)) if (!dates.includes(date)) delete s.joins[date];
+}, { flush: 'sync' });
+const slots = computed(() => rows.value.map(({ subjectIndex, student_class_id, date, start_time }) => {
+  const sibling = shared.find(s => s.date === date && s.start_time === start_time && Number(s.student_class_id) !== Number(student_class_id));
+  const id = subjects[subjectIndex].joins[date] || sibling?.session_id;
+  return { student_class_id, date, start_time, ...(id ? { join_session_id: id } : {}) };
+}));
 const saving = ref(false);
 const preview = ref(null);
 const checking = ref(false);
@@ -60,7 +68,7 @@ const canFill = computed(() => quick.start_date >= today && /^\d+$/.test(quick.c
 const rowList = ref(null);
 const firstIssue = computed(() => preview.value?.conflicts?.[0]);
 const issueLabel = { cross_campus: '老師跨校衝堂', student_conflict: '學生衝堂', schedule_conflict: '老師或教室衝堂',
-  draft_overlap: '草稿時段重疊', package_full: '超出可排堂數', invalid_slot: '請調整日期或時間' };
+  join_changed: '原時段已變動', draft_overlap: '草稿時段重疊', package_full: '超出可排堂數', invalid_slot: '請調整日期或時間' };
 function showIssue() {
   const row = rowList.value?.querySelector('[data-needs-edit]');
   row?.focus({ preventScroll: true });
@@ -119,6 +127,8 @@ function remove(row) {
 function switchSubject(row, target) {
   const next = subjects[target];
   if (next.planned_dates.includes(row.date)) return;
+  const join = subjects[row.subjectIndex].joins[row.date];
+  if (join) next.joins[row.date] = join;
   remove(row);
   next.planned_dates = [...next.planned_dates, row.date].sort();
 }
@@ -136,12 +146,13 @@ function fill() {
 }
 function chooseShared(input) {
   const s = subjects[active.value];
-  const { date, start_time } = joinable.value[Number(input.value)];
+  const { date, start_time, session_id } = joinable.value[Number(input.value)];
   input.value = '';
   if (s.planned_dates.length && s.start_time !== start_time) {
     message.value = '同一科目請分批排不同時間。';
     return;
   }
+  s.joins[date] = session_id;
   s.start_time = start_time;
   if (!s.planned_dates.includes(date)) s.planned_dates = [...s.planned_dates, date].sort();
   pkgCurrentMonth.value = new Date(date.slice(0, 7) + '-01T12:00:00');

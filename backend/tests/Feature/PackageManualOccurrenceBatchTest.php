@@ -415,6 +415,29 @@ final class PackageManualOccurrenceBatchTest extends TestCase
         self::assertSame(1, app(\App\Services\SharedPackagePlanningService::class)->summarize($package)['future_planned_sessions']);
     }
 
+    public function test_joining_a_cancelled_or_moved_lesson_never_turns_into_spending_the_freed_credit(): void
+    {
+        [$url, $members, $package] = $this->manualPackage(1, 'one_on_two');
+        $first = $this->slot($members[0]);
+        $this->postJson($url, $this->preview($url, [$first]))->assertCreated();
+        $row = ClassSession::where('StudentClassID', $members[0]->ID)->sole();
+        $this->getJson('/api/v1/course-packages/'.$package->id)->assertOk()->assertJsonPath('manual_group_slots.0.session_id', $row->id);
+        $second = $this->slot($members[1]);
+        $sessions = [$second + ['join_session_id' => $row->id]];
+        $payload = $this->preview($url, $sessions);
+        $this->postJson($url.'-check', ['sessions' => [$second + ['join_session_id' => $row->id + 1]]])
+            ->assertOk()->assertJsonPath('conflicts.0.code', 'join_changed');
+        $row->update(['Status' => 'cancelled']);
+        $this->postJson($url, $payload)->assertConflict()->assertJsonPath('conflicts.0.code', 'join_changed');
+        $this->postJson($url.'-check', compact('sessions'))->assertOk()->assertJsonPath('available_sessions', 1)
+            ->assertJsonPath('can_book', false)->assertJsonPath('conflicts.0.index', 0)->assertJsonPath('conflicts.0.code', 'join_changed');
+        $row->update(['Status' => 'scheduled', 'SessionDate' => $this->slot($members[0], 1)['date']]);
+        $this->postJson($url.'-check', compact('sessions'))->assertOk()->assertJsonPath('conflicts.0.code', 'join_changed');
+        self::assertSame(0, ClassSession::where('StudentClassID', $members[1]->ID)->count());
+        $row->update(['SessionDate' => $first['date']]);
+        $this->postJson($url, $this->preview($url, $sessions))->assertCreated()->assertJsonPath('available_sessions', 0);
+    }
+
     public function test_ended_weekly_member_still_reserves_its_credit_for_an_empty_manual_sibling(): void
     {
         $start = Carbon::yesterday();

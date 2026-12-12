@@ -24,7 +24,8 @@ final class PackageSessionBatchController extends Controller
     {
         $data = $request->validate([
             'sessions' => ['required', 'array', 'list', 'min:1', 'max:'.PackageSessionBatchService::MAX_SLOTS],
-            'sessions.*' => ['required', 'array:student_class_id,date,start_time'],
+            'sessions.*' => ['required', 'array:student_class_id,date,start_time,join_session_id'],
+            'sessions.*.join_session_id' => ['sometimes', 'required', 'integer', 'min:1'],
             'sessions.*.student_class_id' => ['required', 'integer', 'min:1'],
             'sessions.*.date' => ['required', 'date_format:Y-m-d'],
             'sessions.*.start_time' => ['required', 'date_format:H:i'],
@@ -35,7 +36,8 @@ final class PackageSessionBatchController extends Controller
         $campuses = $request->attributes->get('auth_role') === 'super_admin' ? null
             : array_map('intval', (array) $request->attributes->get('auth_campus_ids', []));
         $slots = array_map(fn ($s) => ['student_class_id' => (int) $s['student_class_id'],
-            'date' => $s['date'], 'start_time' => $s['start_time']], $data['sessions']);
+            'date' => $s['date'], 'start_time' => $s['start_time'],
+            'join_session_id' => isset($s['join_session_id']) ? (int) $s['join_session_id'] : null], $data['sessions']);
         $result = $this->service->evaluate($id, $slots, $actor, $campuses, $write ? $data['preview_digest'] : null);
         $status = !$write ? 200 : (!$result['can_book'] ? 409 : ($result['created_count'] ? 201 : 200));
 
