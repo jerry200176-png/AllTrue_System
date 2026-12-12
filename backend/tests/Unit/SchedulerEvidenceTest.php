@@ -63,6 +63,42 @@ class SchedulerEvidenceTest extends TestCase
         );
     }
 
+    public function test_course_preview_exposes_only_aggregate_evidence_and_still_reads_older_runs(): void
+    {
+        $job = 'courses-auto-close-finished';
+        SchedulerEvidence::recordCompletion($job, 'success', $this->date);
+        $result = function (string $line) use ($job) {
+            file_put_contents(SchedulerEvidence::outputPath($job, $this->date), $line . "\n");
+            return SchedulerEvidence::summarize($this->date->toDateString())['jobs'][$job];
+        };
+        $old = $result('closed=1 checked=2 failed=0 dry_run=1 ids=2456');
+        $this->assertSame(['affected_rows' => 1], $old['observed_result']);
+        $empty = $result('closed=0 checked=2 failed=0 dry_run=1 zero_fee=0 legacy_flag=0 invoice=0 other=0 ids=');
+        $this->assertSame('succeeded_with_zero_work', $empty['status']);
+        $this->assertSame(0, $empty['processed_count']);
+        $this->assertSame(2, $empty['observed_result']['checked']);
+        $line = 'closed=4 checked=5 failed=0 dry_run=1 zero_fee=1 legacy_flag=2 invoice=1 other=0 ids=71,72,73,74';
+        $fresh = $result($line);
+        $this->assertSame('succeeded', $fresh['status']);
+        $this->assertSame(4, $fresh['processed_count']);
+        $this->assertSame([
+            'affected_rows' => 4, 'checked' => 5,
+            'preview_by_payment' => ['zero_fee' => 1, 'legacy_flag' => 2, 'invoice' => 1, 'other' => 0],
+        ], $fresh['observed_result']);
+        foreach ([
+            str_replace('invoice=1', 'invoice=0', $line),
+            str_replace('checked=5', 'checked=3', $line),
+            str_replace('failed=0', 'failed=1', $line),
+            str_replace('other=0 ', '', $line),
+            str_replace('dry_run=1 ', '', $line),
+            str_replace('73,74', '73', $line),
+            str_replace('73,74', '73,73', $line),
+            $line . "\n" . $line,
+        ] as $incomplete) {
+            $this->assertSame('unknown', $result($incomplete)['status']);
+        }
+    }
+
     public function test_summary_rejects_duplicate_or_failed_execution_evidence(): void
     {
         $job = 'rfid-prune-pending';

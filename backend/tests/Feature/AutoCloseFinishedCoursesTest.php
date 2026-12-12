@@ -44,6 +44,56 @@ class AutoCloseFinishedCoursesTest extends TestCase
         ]);
     }
 
+    public function test_preview_separates_payment_evidence_without_changing_eligibility_or_writing(): void
+    {
+        $unpriced = $this->course(['Paid' => 0, 'Charge' => 0, 'Rate' => 0], 45);
+        $legacy = $this->course([], 45);
+        $invoiced = $this->course(['Paid' => 0], 45);
+        $invoice = \App\Models\Invoice::create([
+            'StudentID' => $invoiced->StudentID, 'StudentClassID' => $invoiced->ID, 'IssueDate' => '2026-06-02',
+            'TotalAmount' => 8800, 'PaidAmount' => 8800, 'Status' => 'paid',
+        ]);
+        \App\Models\Payment::create([
+            'InvoiceID' => $invoice->id, 'Amount' => 8800, 'PaidAt' => '2026-06-02', 'Method' => 'transfer',
+        ]);
+        $other = $this->course(['ClassType' => 'tutoring', 'Paid' => 0], 45);
+        $owed = $this->course(['Paid' => 0], 45);
+        $reopened = $this->course([], 45);
+        SecurityAuditEvent::append('student_class.close_reopened', 'success', [
+            'actor_type' => 'user', 'actor_id' => 1, 'subject_type' => 'student_class',
+            'subject_id' => (int) $reopened->ID, 'campus_id' => 1,
+        ], ['reason_code' => 'completed']);
+
+        $expected = "closed=4 checked=6 failed=0 dry_run=1 zero_fee=1 legacy_flag=1 invoice=1 other=1"
+            . " ids={$unpriced->ID},{$legacy->ID},{$invoiced->ID},{$other->ID}";
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        try {
+            for ($i = 0; $i < 2; $i++) {
+                $this->artisan('courses:auto-close-finished --dry-run')->expectsOutput($expected)->assertSuccessful();
+            }
+            $this->assertDoesNotMatchRegularExpression('/^\s*(update|insert|delete|replace)\b/im',
+                implode("\n", array_column(DB::getQueryLog(), 'query')));
+        } finally {
+            DB::disableQueryLog();
+        }
+        foreach ([$unpriced, $legacy, $invoiced, $other, $owed, $reopened] as $course) {
+            $this->assertSame(0, (int) $course->fresh()->Stop);
+            $this->assertNull($course->fresh()->closed_reason);
+        }
+        $this->assertSame(0, DB::table('security_audit_events')->where('event_type', 'student_class.closed')->count());
+    }
+
+    public function test_preview_counts_only_the_payment_source_used_when_the_course_would_close(): void
+    {
+        $this->course(['Paid' => 1, 'Charge' => 0, 'Rate' => 0], 45);
+        $this->course(['Paid' => 0, 'Charge' => 0, 'Rate' => 1100], 45);
+        $this->course([], 29);
+        $this->artisan('courses:auto-close-finished --dry-run')
+            ->expectsOutputToContain('closed=1 checked=2 failed=0 dry_run=1 zero_fee=1 legacy_flag=0 invoice=0 other=0 ')
+            ->assertSuccessful();
+    }
+
     public function test_only_used_up_paid_courses_idle_for_30_days_close(): void
     {
         $done = $this->course([], 31);

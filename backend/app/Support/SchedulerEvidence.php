@@ -473,6 +473,34 @@ final class SchedulerEvidence
         return self::summarizeOutput('bugs-verify-reproductions', $output);
     }
 
+    /** Only aggregate results may leave the private scheduler output. */
+    private static function summarizeCourseClosures(string $output): ?array
+    {
+        $pattern = '/\Aclosed=(?<closed>\d+) checked=(?<checked>\d+) failed=0(?<dry> dry_run=1)?'
+            . '(?: zero_fee=(?<zero_fee>\d+) legacy_flag=(?<legacy_flag>\d+) invoice=(?<invoice>\d+) other=(?<other>\d+))?'
+            . ' ids=(?<ids>[\d,]*)\z/';
+        if (!preg_match($pattern, trim($output), $parts, PREG_UNMATCHED_AS_NULL)) {
+            return null;
+        }
+        $closed = (int) $parts['closed'];
+        $ids = $parts['ids'] === '' ? [] : explode(',', $parts['ids']);
+        if ($closed > (int) $parts['checked'] || count($ids) !== $closed
+            || count(array_unique($ids)) !== $closed || in_array('', $ids, true)) {
+            return null;
+        }
+        if ($parts['zero_fee'] === null) {
+            return ['affected_rows' => $closed]; // Previous format did not record payment categories.
+        }
+        $byPayment = [
+            'zero_fee' => (int) $parts['zero_fee'], 'legacy_flag' => (int) $parts['legacy_flag'],
+            'invoice' => (int) $parts['invoice'], 'other' => (int) $parts['other'],
+        ];
+        if ($parts['dry'] === null || array_sum($byPayment) !== $closed) {
+            return null;
+        }
+        return ['affected_rows' => $closed, 'checked' => (int) $parts['checked'], 'preview_by_payment' => $byPayment];
+    }
+
     /** @return array<string,mixed>|null */
     private static function summarizeOutput(string $job, string $output): ?array
     {
@@ -537,6 +565,10 @@ final class SchedulerEvidence
             ];
         }
 
+        if ($job === 'courses-auto-close-finished') {
+            return self::summarizeCourseClosures($output);
+        }
+
         $countPatterns = [
             'student-signin-close-orphans' => '/Closed\s+(\d+) orphan StudentSignIn record/',
             'teacher-signin-close-orphans' => '/Closed\s+(\d+) orphan TeacherSingIn record/',
@@ -547,7 +579,6 @@ final class SchedulerEvidence
             'bugs-reporter-timeout' => '/^done acted=(\d+) skipped=\d+\r?$/m',
             'monthly-estimate-finalize' => '/^finalized=(\d+) voided=\d+ skipped=\d+/m',
             'exam-periods-fill-reference' => '/^filled=(\d+) term=/m',
-            'courses-auto-close-finished' => '/^closed=(\d+) checked=/m',
         ];
         if (isset($countPatterns[$job]) && preg_match($countPatterns[$job], $output, $matches)) {
             return ['affected_rows' => (int) $matches[1]];
