@@ -29,7 +29,7 @@ class ExceptionWorkflowService
                 ->lockForUpdate()
                 ->first();
             if ($existing) {
-                return $existing;
+                return $existing->isClosed() ? $this->reopen($existing, $attributes) : $existing;
             }
 
             $payload = [
@@ -62,6 +62,37 @@ class ExceptionWorkflowService
 
             return ExceptionWorkflow::create($payload);
         });
+    }
+
+    /**
+     * A new leave request for a lesson whose earlier case was closed (rejected, then asked again). One case per lesson,
+     * so it starts over instead of staying closed where nobody sees it; the old outcome is kept in payload.previous.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    private function reopen(ExceptionWorkflow $case, array $attributes): ExceptionWorkflow
+    {
+        $old = $case->payload ?? [];
+        $payload = array_merge($attributes['payload'] ?? [], [
+            'previous' => ['payload' => array_diff_key($old, ['previous' => 0])] + $case->only(['status', 'closed_at', 'closed_reason']),
+        ]);
+        // 撤銷請假 puts the lesson back but leaves the booked makeup. While that makeup stands, the director decides: the
+        // teacher stage would let the family book a second one unseen.
+        $makeupId = (int) ($old['confirmed_class_session_id'] ?? $old['existing_makeup']['class_session_id'] ?? 0);
+        $makeup = $makeupId > 0 ? ClassSession::query()->find($makeupId) : null;
+        if ($makeup && !in_array(strtolower((string) $makeup->Status), SessionStatus::futureReservationExclusionStatuses(), true)) {
+            $attributes = ['status' => 'open', 'teacher_user_id' => null] + $attributes;
+            $payload['existing_makeup'] = [
+                'class_session_id' => $makeupId, 'date' => substr((string) $makeup->SessionDate, 0, 10), 'start_time' => substr((string) $makeup->StartTime, 0, 5),
+            ];
+        }
+        $case->candidates()->delete();
+        $case->fill(array_merge([
+            'status' => 'open', 'closed_at' => null, 'closed_reason' => null, 'teacher_user_id' => null, 'teacher_confirmed_at' => null,
+            'offered_at' => null, 'failed_picks' => 0, 'escalated_at' => null, 'escalation_reason' => null,
+        ], $attributes, ['payload' => $payload]))->save();
+
+        return $case;
     }
 
     /**
@@ -122,6 +153,10 @@ class ExceptionWorkflowService
             if (!$locked) {
                 throw new \Illuminate\Database\Eloquent\ModelNotFoundException();
             }
+            // Checked under the lock: a parent may have booked a makeup while the director was pressing 不補課.
+            if ($locked->isClosed()) {
+                throw new \InvalidArgumentException('此補課案件已結案，無法再標記為不補課');
+            }
             $classSessionId = (int) $locked->getAttribute('class_session_id');
             /** @var ClassSession|null $session */
             $session = $classSessionId > 0
@@ -160,7 +195,7 @@ class ExceptionWorkflowService
             if (!$locked) {
                 throw new \Illuminate\Database\Eloquent\ModelNotFoundException();
             }
-            if ($locked->getAttribute('closed_at') || in_array($locked->getAttribute('status'), ['confirmed', 'waived', 'rejected', 'closed'], true)) {
+            if ($locked->isClosed()) {
                 throw new \InvalidArgumentException('此請假案件已結案，無法退回');
             }
 

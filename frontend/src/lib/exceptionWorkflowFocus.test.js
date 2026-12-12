@@ -5,7 +5,9 @@ import {
   reconcileFocusedWorkflowList,
 } from './exceptionWorkflowFocus.js';
 
-assert.deepEqual(PENDING_WORKFLOW_STATUSES, ['open', 'candidate_ready']);
+assert.deepEqual(PENDING_WORKFLOW_STATUSES, ['open', 'candidate_ready', 'teacher_confirmed', 'escalated']);
+assert.equal(isPendingWorkflowStatus('teacher_pending'), false); // the teacher's turn, not the director's
+assert.equal(isPendingWorkflowStatus('parent_choosing'), false);
 
 assert.equal(isPendingWorkflowStatus('open'), true);
 assert.equal(isPendingWorkflowStatus('candidate_ready'), true);

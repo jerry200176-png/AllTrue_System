@@ -1848,7 +1848,7 @@ class ParentPortalController extends Controller
                         'end_time' => $this->trimToHM((string) $classSession->getAttribute('EndTime')),
                     ],
                 ], $teacherStage->initialAttributes($leaveCampusId, $studentClass, $classSession, $lockedIsLate)));
-                if ($workflow->wasRecentlyCreated) {
+                if ($workflow->wasRecentlyCreated || $workflow->wasChanged('closed_at')) { // new, or a closed case asked again
                     $teacherStage->onCreated($workflow);
                 }
 
