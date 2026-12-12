@@ -67,7 +67,7 @@ final class SchedulerEvidence
         'teaching-campus-audit' => ['command' => 'teaching-campus:audit --json --fail-on-findings', 'time' => '04:20'],
         'bindings-cleanup-orphans' => ['command' => 'bindings:cleanup-orphans', 'time' => '04:30'],
         'exam-periods-fill-reference' => ['command' => 'exam-periods:fill-reference', 'time' => '04:40'],
-        'courses-auto-close-finished' => ['command' => 'courses:auto-close-finished --dry-run', 'time' => '04:50'],
+        'courses-auto-close-finished' => ['command' => 'courses:auto-close-finished', 'time' => '04:50'],
         'grade-promotion-scheduled-preview' => [
             'command' => 'grade-promotion:scheduled-preview',
             'time' => '08:00',
