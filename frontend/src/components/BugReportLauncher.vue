@@ -632,7 +632,19 @@ async function doSubmit() {
   submitError.value = '';
 
   try {
-    const clientInfo = fitClientInfo({
+    const sourceBranch = Number(props.branchId);
+    const reportBranch = Number(effectiveBranchId.value);
+    const page = props.currentPageKey;
+    const snapshot = getPageSnapshot(page);
+    const basePayload = {
+      title: title.value.trim() || defaultTitle(),
+      description: description.value.trim(),
+      severity: severity.value,
+      page_key: page,
+      url: window.location.href,
+      files: attachmentFiles.value.map(entry => entry.file),
+    };
+    const clientInfo = {
       userAgent: navigator.userAgent,
       screenSize: `${window.innerWidth}x${window.innerHeight}`,
       timestamp: new Date().toISOString(),
@@ -644,33 +656,23 @@ async function doSubmit() {
       recentClicks: getRecentClicks(),
       recentMessages: getRecentMessages(),
       buildSha: await getBuildSha(),
-      pageSnapshot: getPageSnapshot(props.currentPageKey),
-      // numeric ids only, no names
-      route: { page: props.currentPageKey || null, branchId: Number(effectiveBranchId.value) || null },
-    });
-
-    const basePayload = {
-      title: title.value.trim() || defaultTitle(),
-      description: description.value.trim(),
-      severity: severity.value,
-      page_key: props.currentPageKey,
-      url: window.location.href,
-      client_info: clientInfo,
-      files: attachmentFiles.value.map((entry) => entry.file),
     };
-
+    // The server may redirect a report to another campus. Never carry the old campus's record there.
+    const submitForBranch = branchId => submitBugReport({
+      ...basePayload,
+      branch_id: branchId,
+      client_info: fitClientInfo({
+        ...clientInfo,
+        pageSnapshot: sourceBranch === branchId ? snapshot : null,
+        route: { page: page || null, branchId: branchId || null },
+      }),
+    });
     let result;
     try {
-      result = await submitBugReport({
-        ...basePayload,
-        branch_id: Number(effectiveBranchId.value),
-      });
+      result = await submitForBranch(reportBranch);
     } catch (err) {
       if (err.code === 'campus_not_authorized' && Array.isArray(err.allowed_campus_ids) && err.allowed_campus_ids.length > 0) {
-        result = await submitBugReport({
-          ...basePayload,
-          branch_id: Number(err.allowed_campus_ids[0]),
-        });
+        result = await submitForBranch(Number(err.allowed_campus_ids[0]));
       } else {
         throw err;
       }

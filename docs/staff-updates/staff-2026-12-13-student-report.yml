@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-13-student-report
+    published_at: "2026-12-13"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 同名學生的卡號和回報更準確
+    summary: 學生名單改用備援載入時，同名學生也會保留各自的卡號。
+    items:
+      - category: fixed
+        text: 展開一位學生的課程後送出意見，系統會自動帶入學生編號，省去手動填寫。
+    source_refs:
+      - "changelog:2026-12-13:student-report"

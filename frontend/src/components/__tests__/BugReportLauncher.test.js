@@ -254,9 +254,10 @@ describe('bug report attachments', () => {
     wrapper.unmount();
   });
 
-  it('falls back to session authorized campus when props.branchId is missing', async () => {
+  it.each([null, 99])('falls back to session authorized campus without using a snapshot from branch %s', async (branchId) => {
+    const unregister = registerPageDiagnostics('students', () => ({ studentId: 81 }));
     localStorage.setItem('alltrue_session', JSON.stringify({ user: { campuses: [2] } }));
-    const wrapper = await openLauncher({ branchId: null });
+    const wrapper = await openLauncher({ branchId, currentPageKey: 'students' });
     const textarea = bodyElement('#bug-report-description');
     textarea.value = '分校未帶入時回報';
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
@@ -266,6 +267,10 @@ describe('bug report attachments', () => {
     await flushPromises();
 
     expect(submitBugReport).toHaveBeenCalledWith(expect.objectContaining({ branch_id: 2 }));
+    unregister();
+    const info = JSON.parse(submitBugReport.mock.calls[0][0].client_info);
+    expect(info.route).toEqual({ page: 'students', branchId: 2 });
+    expect(info.pageSnapshot).toBeNull();
     localStorage.removeItem('alltrue_session');
     wrapper.unmount();
   });

@@ -119,7 +119,7 @@
             <th scope="col" :class="[dataTable.head, 'tw:max-lg:sr-only']"><span class="tw:sr-only">操作</span></th>
           </tr>
         </thead>
-        <tbody v-for="student in displayStudents" :key="student.id" :class="dataTable.stackBody">
+        <tbody v-for="student in displayStudents" :key="student.id" :class="dataTable.stackBody" data-private-clicks>
           <!-- Student Row -->
           <tr
             data-testid="student-row"
@@ -613,6 +613,7 @@
       <!-- Unmount the form at logical close to keep the controls and edit state in sync. -->
       <DialogContent
         v-if="studentEditorOpen"
+        data-private-clicks
         aria-modal="true"
         class="tw:flex tw:max-h-[calc(100dvh-2rem)] tw:flex-col tw:gap-0 tw:p-0"
         :show-close-button="false"
@@ -770,6 +771,7 @@
     <Dialog :open="courseEditorOpen" @update:open="open => { if (!open) closeCourseModal(); }">
       <DialogContent
         v-if="courseEditorOpen"
+        data-private-clicks
         aria-modal="true"
         :class="STUDENT_TOOL_DIALOG"
         :show-close-button="false"
@@ -1075,7 +1077,8 @@ import { ymdInTaipei } from '@/lib/sessionDates.js';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
 import LinePairingDialog from '../components/LinePairingDialog.vue';
 import { askConfirm } from '../composables/useConfirmDialog';
-import { ref, onMounted, onActivated, onDeactivated, watch, computed, nextTick } from 'vue';
+import { ref, onMounted, onActivated, onDeactivated, onUnmounted, watch, computed, nextTick } from 'vue';
+import { registerPageDiagnostics } from '../lib/pageDiagnostics';
 import { supabase } from '../supabase';
 import { authedFetch, getAccessToken } from '../lib/authedFetch';
 import { humanizeApiErrorMessage } from '../lib/humanizeApiErrorMessage.js';
@@ -2014,6 +2017,12 @@ const loadBranchStudentTotal = async () => {
   }
 };
 
+const normalizeStudentRow = (student) => ({
+  ...student,
+  rfid: student.rfid ?? student.RFID ?? '',
+  _laravelId: student.id,
+});
+
 const loadStudents = async ({ quiet = false } = {}) => {
   const requestSequence = ++studentsRequestSequence;
   if (!quiet) studentsLoading.value = true;
@@ -2046,11 +2055,7 @@ const loadStudents = async ({ quiet = false } = {}) => {
           }
         });
         if (requestSequence !== studentsRequestSequence) return;
-        students.value = arr.map(s => ({
-          ...s,
-          rfid: s.rfid ?? s.RFID ?? '',
-          _laravelId: s.id
-        }));
+        students.value = arr.map(normalizeStudentRow);
         syncSelectedStudentIdsWithCurrentList();
         studentsLoaded.value = true;
         return;
@@ -2061,7 +2066,7 @@ const loadStudents = async ({ quiet = false } = {}) => {
       if (studentResponseReceived) throw error;
     }
 
-    // Fallback: Supabase list + merge Laravel RFID / _laravelId
+    // The compatibility client reads the same /v1/students rows, including IDs and cards.
     let query = supabase.from('students').select('*').eq('branch_id', props.branchId).eq('per_page', 500);
     if (filters.value.search?.trim()) query = query.eq('search', filters.value.search);
     if (filters.value.grade && GRADE_TO_CLASS_ID[filters.value.grade]) query = query.eq('class_id', GRADE_TO_CLASS_ID[filters.value.grade]);
@@ -2072,37 +2077,8 @@ const loadStudents = async ({ quiet = false } = {}) => {
     // The compatibility adapter drops pagination metadata. A full page cannot
     // prove completeness, so let the user retry rather than silently truncate.
     if (!Array.isArray(data) || data.length >= 500) throw new Error('Incomplete fallback student list');
-    let list = data;
-    try {
-      const token = await getAccessToken();
-      if (token) {
-        const res = await authedFetch(`/api/v1/students?branch_id=${props.branchId}&per_page=500`, {
-          headers: {}
-        }, token);
-        if (res.ok) {
-          const json = await res.json();
-          const laravelList = json?.data ?? json;
-          const arr = Array.isArray(laravelList) ? laravelList : (laravelList?.data || []);
-          const rfidMap = {};
-          const laravelIdMap = {};
-          arr.forEach(s => {
-            const key = `${(s.name || '').trim()}_${props.branchId}`;
-            if (s.RFID) rfidMap[key] = s.RFID;
-            if (s.id) laravelIdMap[key] = s.id;
-          });
-          list = list.map(st => {
-            const key = `${(st.name || '').trim()}_${props.branchId}`;
-            return {
-              ...st,
-              rfid: st.rfid || rfidMap[key] || '',
-              _laravelId: laravelIdMap[key]
-            };
-          });
-        }
-      }
-    } catch (_) {}
     if (requestSequence !== studentsRequestSequence) return;
-    students.value = list;
+    students.value = data.map(normalizeStudentRow);
     syncSelectedStudentIdsWithCurrentList();
     studentsLoaded.value = true;
   } catch (error) {
@@ -2499,6 +2475,24 @@ const closeStudentModal = () => {
   guardianError.value = '';
   multiGuardianEnabled.value = false;
 };
+
+// Only the single record actually on screen. Never infer a student from names, filters or bulk selections.
+onUnmounted(registerPageDiagnostics('students', () => {
+  if (!studentsPageActive.value || !studentsLoaded.value || studentsLoading.value || studentsLoadError.value
+    || showIdentityModal.value || showSchoolMerge.value || showGradePromotion.value || campusRenewOpen.value
+    || showCourseModal.value || ledgerOpen.value || showDuplicateInterceptModal.value || showSessionsModal.value
+    || showRenewMonthlyModal.value || batchRenewStudent.value || pairingStudent.value
+    || (timelineStudent.value && studentEditorOpen.value)) return null;
+  const id = timelineStudent.value ? timelineStudent.value.id
+    : studentEditorOpen.value ? editingStudentId.value : expandedId.value;
+  if (typeof id !== 'string' && typeof id !== 'number') return null;
+  const studentId = Number(id);
+  if (!Number.isSafeInteger(studentId) || studentId <= 0 || String(studentId) !== String(id)) return null;
+  const matches = displayStudents.value.filter(s => Number(s.id) === studentId);
+  if (matches.length !== 1 || matches[0].id !== id || !hasStudentBranch.value
+    || Number(matches[0].branch_id) !== Number(props.branchId)) return null;
+  return { studentId };
+}));
 
 // The editor is portalled. Hide it during KeepAlive deactivation, preserving the draft.
 onDeactivated(() => { studentsPageActive.value = false; });

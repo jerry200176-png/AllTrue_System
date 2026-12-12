@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, shallowMount } from '@vue/test-utils';
 import { Alert } from '../ui/alert';
 import { getPageSnapshot } from '../../lib/pageDiagnostics';
+import { installUiRecorder, getRecentClicks, resetUiRecorderForTest } from '../../lib/recentApiFailures';
 
 const { getSession, from } = vi.hoisted(() => ({ getSession: vi.fn(), from: vi.fn() }));
 vi.mock('../../supabase', () => ({ supabase: { auth: { getSession }, from } }));
@@ -15,7 +16,7 @@ const query = (data) => {
   const result = { select: vi.fn(() => result), eq: vi.fn(() => result), order: vi.fn(() => Promise.resolve({ data, error: null })) };
   return result;
 };
-const mountStudents = () => shallowMount(StudentsList, { props: { branchId: 11 }, global: { stubs: {
+const mountStudents = (attachTo) => shallowMount(StudentsList, { attachTo, props: { branchId: 11 }, global: { stubs: {
   Alert, AtFilterBar: { template: '<div><slot /></div>' },
 }, renderStubDefaultSlot: true } });
 
@@ -98,13 +99,18 @@ describe('StudentsList complete paginated loading (#4490)', () => {
       const url = new URL(String(input), 'https://fixture.invalid');
       return response({ data: url.pathname === '/api/v1/students' ? fixture : [], total: 2, last_page: 1 });
     }));
-    wrapper = mountStudents();
+    installUiRecorder();
+    resetUiRecorderForTest();
+    wrapper = mountStudents(document.body);
     await flushPromises();
     const snapshot = () => getPageSnapshot('students');
     expect(snapshot()).toBeNull();
     const rows = wrapper.findAll('[data-testid="student-row"]');
-    await rows[0].trigger('click');
+    const toggle = rows[0].find('[data-testid="student-row-toggle"]');
+    expect(toggle.attributes('aria-label')).toContain('同名測試');
+    await toggle.trigger('click');
     await flushPromises();
+    expect(getRecentClicks()).toEqual([]);
     expect(snapshot()).toEqual({ studentId: 1 });
     await rows[1].trigger('click');
     await flushPromises();
@@ -124,6 +130,24 @@ describe('StudentsList complete paginated loading (#4490)', () => {
     expect(snapshot()).toBeNull();
     wrapper.vm.studentsLoadError = '';
     expect(snapshot()).toEqual({ studentId: 2 });
+    wrapper.vm.timelineStudent = wrapper.vm.students[0];
+    expect(snapshot()).toEqual({ studentId: 1 });
+    wrapper.vm.timelineStudent = null;
+    wrapper.vm.showStudentModal = true;
+    wrapper.vm.editingStudentId = 1;
+    expect(snapshot()).toEqual({ studentId: 1 });
+    wrapper.vm.pairingStudent = wrapper.vm.students[0];
+    expect(snapshot()).toBeNull();
+    wrapper.vm.pairingStudent = null;
+    wrapper.vm.showStudentModal = false;
+    for (const invalid of [0, -1, '02', '2', [2], 1.1, ' ', 2 ** 53]) {
+      wrapper.vm.expandedId = invalid;
+      expect(snapshot()).toBeNull();
+    }
+    wrapper.vm.expandedId = 2;
+    wrapper.vm.students.push({ ...wrapper.vm.students[1] });
+    expect(snapshot()).toBeNull();
+    wrapper.vm.students.pop();
     wrapper.vm.students[1].branch_id = 12;
     expect(snapshot()).toBeNull();
     wrapper.vm.students = [];

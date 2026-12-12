@@ -81,7 +81,7 @@ export function installUiRecorder() {
   document.addEventListener('click', (event) => {
     try {
       const el = event.target?.closest?.('button, a, [role="button"], [role="tab"], [role="menuitem"], [role="option"], summary');
-      if (!el || el.closest('.bug-launcher, .bug-report-dialog')) return;
+      if (!el || el.closest('.bug-launcher, .bug-report-dialog, [data-private-clicks]')) return;
       const label = cleanText(el.getAttribute('aria-label') || el.innerText || el.textContent || el.getAttribute('title'), 30);
       if (!label) return;
       clicks.push({ label, at: new Date().toISOString() });
