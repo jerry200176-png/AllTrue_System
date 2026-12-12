@@ -68,6 +68,7 @@ async function submit(r, s) {
     done.value = `${s.name}：${res?.message || '已送出。'}`;
     emit('saved');
     await load();
+    saving.value = false; // the row button must be enabled before it can take focus
     await close();
   } catch (e) {
     if (token === props.token) error.value = e?.message || '沒有送出，請再試一次。';
@@ -86,7 +87,7 @@ load();
       <CardTitle class="tw:m-0 tw:text-tpl-list tw:font-bold">填段考分數</CardTitle>
     </CardHeader>
     <CardContent class="tw:flex tw:flex-col tw:gap-2 tw:px-5">
-      <p role="status" class="tw:m-0 tw:text-tpl-body tw:font-semibold tw:empty:hidden" data-testid="exam-report-done">{{ done }}</p>
+      <p role="status" :class="done ? 'tw:m-0 tw:text-tpl-body tw:font-semibold' : 'tw:sr-only'" data-testid="exam-report-done">{{ done }}</p>
       <details v-for="(r, i) in rounds" :key="r.id" :open="i === 0" class="tw:border-t tw:border-border">
         <summary class="tw:flex tw:min-h-11 tw:cursor-pointer tw:flex-wrap tw:items-center tw:gap-x-2 tw:text-tpl-body tw:font-bold">
           <span class="tw:break-words">{{ r.title }}</span>

@@ -34,6 +34,7 @@ describe('ParentExamReport', () => {
     expect(wrapper.find('[data-testid=exam-report-done]').text()).toBe('數學：已送出，老師會收到通知。');
     expect(wrapper.find('[data-testid=exam-report-subject]').text()).toContain('72（學生填）');
     expect(wrapper.emitted('saved')).toHaveLength(1);
+    expect(document.activeElement.getAttribute('aria-label')).toBe('更正 數學'); // focus goes back to the row
   });
 
   it('缺考 is sent without a score, never as 0', async () => {
