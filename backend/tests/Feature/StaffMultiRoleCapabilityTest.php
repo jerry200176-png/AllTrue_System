@@ -54,6 +54,15 @@ class StaffMultiRoleCapabilityTest extends TestCase
         $this->assertSame('forbidden', $resolved['role']);
         $this->assertTrue($resolved['context_denied']);
     }
+    public function test_flag_on_changes_nothing_for_a_teacher_without_a_campus(): void
+    {
+        $user = $this->makeUser('T');
+        $resolved = app(StaffCapabilityAuthorizer::class)->resolve($user, null);
+        $this->assertSame(['teacher', (int) $user->id, []], [$resolved['role'], $resolved['teacher_id'], $resolved['campus_ids']]);
+        // Holding only a director grant still gives no teacher identity.
+        $this->grant($user->id, 'director', 1);
+        $this->assertNull(app(StaffCapabilityAuthorizer::class)->resolve($user, null)['teacher_id']);
+    }
     public function test_flag_off_preserves_legacy_type_mapping(): void
     {
         Config::set('staff_capabilities.multi_role_v1_enabled', false);
