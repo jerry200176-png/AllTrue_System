@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DOMWrapper, mount } from '@vue/test-utils';
+import { h, KeepAlive, nextTick, ref } from 'vue';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ActionMenu from '../ActionMenu.vue';
@@ -18,6 +19,57 @@ const focusedAction = () => document.activeElement?.getAttribute('data-action');
 afterEach(() => { wrapper?.unmount(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('ActionMenu', () => {
+  it('shares the breakpoint and only listens for outside interactions while open', async () => {
+    const media = { matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() };
+    vi.stubGlobal('matchMedia', vi.fn(() => media));
+    const listeners = [[document, 'mousedown'], [document, 'focusin'], [window, 'resize'], [window, 'scroll']]
+      .map(([target, type]) => {
+        const add = vi.spyOn(target, 'addEventListener');
+        const remove = vi.spyOn(target, 'removeEventListener');
+        const count = spy => spy.mock.calls.filter(([name]) => name === type).length;
+        return () => count(add) - count(remove);
+      });
+    const counts = () => listeners.map(count => count());
+    const active = ref(true);
+    wrapper = mount({
+      setup() {
+        return () => h('div', [
+          h(KeepAlive, null, { default: () => active.value ? h(ActionMenu, { groups }) : null }),
+          h(ActionMenu, { groups }),
+        ]);
+      },
+    }, { attachTo: document.body });
+    await nextTick();
+    expect(counts()).toEqual([0, 0, 0, 0]);
+    expect(media.addEventListener).toHaveBeenCalledTimes(1);
+    await wrapper.find('.am__trigger').trigger('click');
+    expect(counts()).toEqual([1, 1, 1, 1]);
+    const [change, update] = media.addEventListener.mock.calls[0];
+    expect(change).toBe('change');
+    media.matches = true;
+    update(media);
+    await nextTick();
+    expect(wrapper.findAll('.am--sheet')).toHaveLength(2);
+    expect(has('.am__scrim')).toBe(true);
+    active.value = false;
+    await nextTick();
+    expect(counts()).toEqual([0, 0, 0, 0]);
+    expect(has('[role="menu"]')).toBe(false);
+    active.value = true;
+    await nextTick();
+    const trigger = wrapper.find('.am__trigger');
+    await trigger.trigger('click');
+    await trigger.trigger('click');
+    expect(counts()).toEqual([0, 0, 0, 0]);
+    await trigger.trigger('click');
+    expect(counts()).toEqual([1, 1, 1, 1]);
+    wrapper.unmount();
+    wrapper = null;
+    expect(counts()).toEqual([0, 0, 0, 0]);
+    expect(media.removeEventListener).toHaveBeenCalledTimes(1);
+    expect(media.removeEventListener.mock.calls[0].slice(0, 2)).toEqual(['change', update]);
+  });
+
   it('is a labelled menu button that opens on the first enabled item', async () => {
     const w = mountMenu();
     const t = w.get('.am__trigger');
