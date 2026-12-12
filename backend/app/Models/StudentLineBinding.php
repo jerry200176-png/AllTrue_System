@@ -35,6 +35,12 @@ class StudentLineBinding extends Model
         return $query->whereNotNull('verified_at');
     }
 
+    /** Same rule as StudentGuardian::scopeContactProven(), for the lookups that still read bindings directly. */
+    public function scopeContactProven($query)
+    {
+        return $query->where(fn ($q) => $q->whereNull('verification_method')->orWhere('verification_method', '!=', 'pairing_code'));
+    }
+
     /** @return \Illuminate\Database\Eloquent\Relations\BelongsTo<Student, $this> */
     public function student()
     {

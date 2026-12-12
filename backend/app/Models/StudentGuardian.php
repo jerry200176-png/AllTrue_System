@@ -22,6 +22,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property-read Student|null $student
  * @method static \Illuminate\Database\Eloquent\Builder|StudentGuardian activeAccess()
  * @method static \Illuminate\Database\Eloquent\Builder|StudentGuardian notRevoked()
+ * @method static \Illuminate\Database\Eloquent\Builder|StudentGuardian contactProven()
  */
 class StudentGuardian extends Model
 {
@@ -40,6 +41,7 @@ class StudentGuardian extends Model
     public const SOURCE_LEGACY_PHONE = 'legacy_phone';
     public const SOURCE_LINE_BINDING = 'line_binding';
     public const SOURCE_IMPORT = 'import';
+    public const SOURCE_PAIRING_QR = 'pairing_qr';
 
     protected $table = 'student_guardians';
 
@@ -82,6 +84,15 @@ class StudentGuardian extends Model
     public function scopeActiveAccess($query)
     {
         return $query->whereIn('status', [self::STATUS_ACTIVE, self::STATUS_READ_ONLY]);
+    }
+
+    /**
+     * #1441: a QR link gives one LINE account one student and proves nothing about a phone. Every rule that starts from a
+     * phone (login, siblings, primary contact) must skip it, or scanning two QRs would join two families.
+     */
+    public function scopeContactProven($query)
+    {
+        return $query->where('source', '!=', self::SOURCE_PAIRING_QR);
     }
 
     public function isAccessGranted(): bool

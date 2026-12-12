@@ -101,7 +101,7 @@ class GuardiansCutoverAuditCommand extends Command
                 continue;
             }
 
-            $result = $sync->linkFromLineBinding($student, $line, (int) $binding->getKey());
+            $result = $sync->linkFromLineBinding($student, $line, (int) $binding->getKey(), $binding->verification_method !== 'pairing_code');
             if ($result) {
                 $linked++;
             } else {

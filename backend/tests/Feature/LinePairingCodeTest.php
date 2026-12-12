@@ -6,6 +6,7 @@ use App\Models\Campus;
 use App\Models\Guardian;
 use App\Models\PairingCredential;
 use App\Models\Student;
+use App\Models\StudentGuardian;
 use App\Models\StudentLineBinding;
 use App\Models\User;
 use App\Services\ParentBinding\GuardianSyncService;
@@ -227,6 +228,43 @@ class LinePairingCodeTest extends TestCase
         $access = app(ParentGuardianAccessService::class);
         $this->assertTrue($access->phoneMayAccessStudent('0911222333', (int) $own->id));
         $this->assertFalse($access->phoneMayAccessStudent('0955666777', (int) $own->id));
+    }
+
+    public function test_one_line_scanning_two_families_does_not_join_them_for_phone_logins(): void
+    {
+        $this->fakeLine();
+        foreach ([true, false] as $i => $multiGuardian) {
+            config(['perfflags.multi_guardian_enabled' => $multiGuardian]);
+            [$mine] = $this->siblings('091122233' . $i);
+            [$other] = $this->siblings('095566677' . $i);
+            foreach ([$mine, $other] as $student) {
+                $this->send($this->campus, $this->line('d'), '綁定碼 ' . $this->code($student));
+            }
+
+            $login = $this->postJson('/api/v1/parent/login', ['Name' => $mine->name, 'Phone' => '091122233' . $i])->assertOk();
+            $this->assertNull($login->json('students'));
+            $dashboard = $this->getJson('/api/v1/parent/dashboard', ['Authorization' => 'Bearer ' . $login->json('token')])->assertOk();
+            $this->assertNotContains((int) $other->id, array_column($dashboard->json('students') ?? [], 'id'));
+            $this->postJson('/api/v1/parent/switch-student', ['student_id' => $other->id], ['Authorization' => 'Bearer ' . $login->json('token')])
+                ->assertForbidden();
+            $this->postJson('/api/v1/parent/login', ['Name' => $other->name, 'Phone' => '091122233' . $i])->assertNotFound();
+        }
+    }
+
+    public function test_a_relatives_scan_never_locks_out_the_registered_phone(): void
+    {
+        config(['perfflags.multi_guardian_enabled' => true]);
+        $this->fakeLine();
+        [$own] = $this->siblings('0911222333');
+        $this->send($this->campus, $this->line('a'), "綁定 {$own->name} 0911222333");
+        // Imported rows have a registered phone but no guardian row yet.
+        $student = StudentFactory::new()->create(['CampusID' => $this->campus->id, 'enable' => 1, 'name' => '匯入生', 'parent_phone' => '0955666777']);
+
+        $this->send($this->campus, $this->line('a'), '綁定碼 ' . $this->code($student));
+
+        $this->assertFalse((bool) StudentGuardian::where('student_id', $student->id)->sole()->is_primary);
+        $this->postJson('/api/v1/parent/login', ['Name' => '匯入生', 'Phone' => '0955666777'])->assertOk();
+        $this->postJson('/api/v1/parent/login', ['Name' => '匯入生', 'Phone' => '0911222333'])->assertNotFound();
     }
 
     /** @return list<Student> two students whose shared registered phone is one phone-only guardian */
