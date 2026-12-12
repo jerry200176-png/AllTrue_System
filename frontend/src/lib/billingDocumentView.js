@@ -79,13 +79,26 @@ export function unitPriceLabel(price, unit) {
   return Number(price) > 0 ? `${formatAmount(price)}／${unit === 'hour' ? '小時' : '堂'}` : '';
 }
 
+/**
+ * #5379: an hourly price alone hides what one lesson costs: 「每堂 2 小時 NT$ 2,400」. '' unless every listed lesson is
+ * equally long. Display only: the amount is still the server's.
+ */
+export function hourlyLessonLabel(price, unit, sessions) {
+  if (unit !== 'hour' || !(Number(price) > 0) || !sessions?.length) return '';
+  const minutesOf = (t) => { const [h, m] = String(t || '').split(':').map(Number); return h * 60 + m; };
+  const lengths = new Set(sessions.map((s) => minutesOf(s.end_time) - minutesOf(s.start_time)));
+  const [minutes] = lengths;
+  if (lengths.size !== 1 || !(minutes > 0)) return '';
+  return `每堂 ${Number((minutes / 60).toFixed(2))} 小時 ${formatAmount(Math.round(Number(price) * minutes / 60))}`;
+}
+
 /** The slip as plain text (in-app #553): what the image says, for pasting into a message. */
 export function slipPlainText(doc) {
   const lines = [`${formatBrandTitle(doc.campus_name)}　${doc.title}`];
   if (doc.ref_label) lines.push(doc.ref_label); // which bill or course this is, as in the image's header
   for (const m of doc.meta || []) lines.push(`${m.label}：${m.value}`);
   for (const item of doc.items || []) {
-    lines.push([item.description, item.period && item.period !== '—' ? item.period : '', item.unit_price ? `單價 ${item.unit_price}` : '', item.amount].filter(Boolean).join('　'));
+    lines.push([item.description, item.period && item.period !== '—' ? item.period : '', item.unit_price ? `單價 ${item.unit_price}` : '', item.lesson_price, item.amount].filter(Boolean).join('　'));
   }
   if (doc.amount != null) lines.push(`${doc.amount_label}：${formatAmount(doc.amount)}`);
   if (doc.sub_amounts) lines.push(doc.sub_amounts);
@@ -119,6 +132,8 @@ export function paymentSlipView(raw) {
         ? `${formatDate(i.period_start)} – ${formatDate(i.period_end)}`
         : '—',
       unit_price: unitPriceLabel(i.unit_price, i.unit_price_unit),
+      // Several lines share one lesson list, so a length belongs to a line only when there is one line.
+      lesson_price: raw.items.length === 1 ? hourlyLessonLabel(i.unit_price, i.unit_price_unit, raw.sessions) : '',
       amount: formatAmount(i.amount),
     }));
     const showBillingMonth = wholeInvoiceTotal && raw.billing_period && items.every(item => item.period === '—');
@@ -169,6 +184,7 @@ export function paymentSlipView(raw) {
           : `本期 ${raw.period_sessions} 堂`)
       : (raw.remaining_sessions != null ? `剩餘 ${raw.remaining_sessions} 堂` : '—'),
     unit_price: unitPriceLabel(raw.unit_price, raw.unit_price_unit),
+    lesson_price: hourlyLessonLabel(raw.unit_price, raw.unit_price_unit, raw.sessions),
     amount: displayedAmount ? formatAmount(displayedAmount) : '—',
   }];
 

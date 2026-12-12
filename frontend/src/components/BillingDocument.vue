@@ -42,7 +42,7 @@
         <tr v-for="(item, i) in doc.items" :key="i">
           <td>{{ item.description }}</td>
           <td v-if="hasPeriod" class="muted">{{ item.period || '—' }}</td>
-          <td v-if="hasUnitPrice" class="num unit-price">{{ item.unit_price || '—' }}</td>
+          <td v-if="hasUnitPrice" class="num unit-price">{{ item.unit_price || '—' }}<div v-if="item.lesson_price">{{ item.lesson_price }}</div></td>
           <td class="num">{{ item.amount }}</td>
         </tr>
       </tbody>
