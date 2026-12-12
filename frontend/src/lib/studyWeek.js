@@ -60,11 +60,6 @@ export function planProgress(plans) {
   return { status: 'ok', percent, behind, plans: real.length };
 }
 
-// Sign-in labels of the learning timeline (same words as the server's AttendanceStatus): came / did not come. Trial, tutoring,
-// duty and 停課 are not part of the ordinary class rate and are ignored.
-const CAME = ['到班', '遲到', '補課'];
-const MISSED = ['缺席', '請假'];
-
 /**
  * Attendance of the month of `today` from the already loaded learning-timeline items (the profile's own source).
  * The timeline keeps only the newest N rows per source: when a capped source may have cut into the month, say so instead of guessing.
@@ -72,12 +67,14 @@ const MISSED = ['缺席', '請假'];
 export function attendanceThisMonth(items, today, cappedSources = []) {
   if (!Array.isArray(items)) return { status: 'unavailable' };
   const monthStart = `${today.slice(0, 7)}-01`;
-  const counted = CAME.concat(MISSED);
-  const mine = items.filter((i) => counted.includes(i.attendance) && i.session_status !== 'cancelled' && i.date >= monthStart && i.date <= today);
+  const month = items.filter((i) => i.session_status !== 'cancelled' && i.date >= monthStart && i.date <= today);
+  // On a mixed-version deployment, do not guess from translated labels or publish a partial rate.
+  if (month.some((i) => i.attendance && i.attended !== null && typeof i.attended !== 'boolean')) return { status: 'unavailable' };
+  const mine = month.filter((i) => typeof i.attended === 'boolean');
   // Each capped source keeps only its newest rows: it may have cut into the month only if its OLDEST kept row is already inside the month.
   const oldestOf = (type) => items.filter((i) => i.type === type).reduce((min, i) => (i.date < min ? i.date : min), '9999-12-31');
   if (['evaluation', 'attendance'].some((type) => cappedSources.includes(type) && oldestOf(type) >= monthStart)) return { status: 'partial' };
   if (!mine.length) return { status: 'none' };
-  const came = mine.filter((i) => CAME.includes(i.attendance)).length;
+  const came = mine.filter((i) => i.attended).length;
   return { status: 'ok', came, total: mine.length, percent: Math.round((came * 100) / mine.length) };
 }

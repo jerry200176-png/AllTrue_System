@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-12-study-attendance
+    published_at: "2026-12-12"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 本月出席不再計入已取消的課
+    summary: 學習檔案的「本月出席」會排除已取消的堂次，即使還留有點名紀錄。
+    items:
+      - category: improved
+        text: 主任仍可在上課紀錄核對取消的堂次，無須重做點名。
+      - category: improved
+        text: 手機上六個分頁分兩行顯示，查成績和報告不用再左右滑動。
+    source_refs:
+      - "changelog:2026-12-12:study-attendance"

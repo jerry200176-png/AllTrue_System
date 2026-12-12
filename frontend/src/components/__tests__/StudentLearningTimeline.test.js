@@ -38,6 +38,18 @@ describe('student learning profile (#4970 step3a)', () => {
     expect(w.get('[data-testid="exam-transcript"]').findAll('td').map(c => c.text())).toEqual(expect.arrayContaining(['0', '缺考', '—']));
     expect(w.findAll('[data-testid="timeline-row"]')).toHaveLength(1); expect(w.text()).toContain('單元檢測'); expect(w.text()).toContain('第一次');
   });
+  it('keeps navigation before the filters and restores the selected subject after the unfiltered plan', async () => {
+    const w = profile(); await flushPromises();
+    const subject = '[data-testid="timeline-subject"]';
+    const tabs = w.get('[data-testid="profile-tabs"]').element;
+    expect(tabs.compareDocumentPosition(w.get(subject).element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await w.get(subject).setValue('數學');
+    await activate(w, '學習計畫');
+    expect(w.find(subject).exists()).toBe(false);
+    expect(w.find('[aria-label="起始日期"]').exists()).toBe(false);
+    await activate(w, '成績');
+    expect(w.get(subject).element.value).toBe('數學');
+  });
   it('draws a 段考 trend only when a subject has two or more, as percent of full marks, and never mixes in 模考 or unit tests', async () => {
     const w = profile(); await flushPromises(); await activate(w, '成績');
     expect(w.find('[data-testid="score-trend"]').exists()).toBe(false);
