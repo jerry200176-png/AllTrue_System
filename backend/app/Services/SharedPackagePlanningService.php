@@ -148,7 +148,7 @@ class SharedPackagePlanningService
     /** Weekly backfills (#4757) and past unmarked lessons (#5243) reserve a slot until posted to the ledger. */
     public function manualAvailable(CoursePackage $package, array $usage): int
     {
-        $available = max(0, $usage['remaining_sessions'] - $usage['future_planned_sessions']);
+        $available = max(0, (int) $usage['remaining_sessions']);
         if (!$available) return 0;
         $group = in_array($package->class_type, self::GROUP_CLASS_TYPES, true);
         $key = fn ($s) => $group ? substr($s->SessionDate, 0, 10).'|'.substr($s->StartTime, 0, 5) : $s->id;
@@ -156,7 +156,10 @@ class SharedPackagePlanningService
         $unmarked = ContractSessionSchedule::poolPastUnrecordedQuery((int) $package->id)->select($fields);
         $held = DB::table('ClassSession as cs')->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
             ->where('sc.PackageID', $package->id)->where(fn ($q) => $q->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
-            ->where('cs.Status', 'completed')->select($fields)->unionAll($unmarked)->get()->keyBy($key);
+            ->where(fn ($q) => $q->where('cs.Status', 'completed')->orWhere(fn ($planned) => $planned
+                ->where('cs.SessionDate', '>=', Carbon::today()->toDateString())
+                ->whereIn('cs.Status', ['scheduled', 'rescheduled', 'leave_requested'])))
+            ->select($fields)->unionAll($unmarked)->get()->keyBy($key);
         if ($held->isEmpty()) return $available;
         $net = DB::table('package_session_ledger as l')->join('ClassSession as cs', 'cs.id', '=', 'l.class_session_id')
             ->where('l.package_id', $package->id)->get([...$fields, 'l.delta'])->groupBy($key);
@@ -166,14 +169,15 @@ class SharedPackagePlanningService
     }
 
     /** Would one more planned lesson at this slot go past what the plan has left? Joining a group slot already planned adds nothing. */
-    public function overPlanIfAdded(CoursePackage $package, string $date, string $startTime): bool
+    public function overPlanIfAdded(CoursePackage $package, string $date, string $startTime, ?int $available = null): bool
     {
+        if ($package->billing_mode !== CoursePackage::BILLING_MODE_SESSION) return false;
         $joins = in_array((string) ($package->class_type ?? ''), self::GROUP_CLASS_TYPES, true)
             && ClassSession::whereIn('StudentClassID', StudentClass::where('PackageID', $package->getKey())->where(static fn ($q) => $q->where('Stop', 0)->orWhereNull('Stop'))->pluck('ID'))
                 ->whereDate('SessionDate', $date)->where('StartTime', 'like', substr($startTime, 0, 5) . '%')
                 ->whereIn('Status', ['scheduled', 'rescheduled', 'leave_requested'])->exists();
 
-        return !$joins && $this->manualAvailable($package, $this->summarize($package)) === 0;
+        return !$joins && ($available ?? $this->manualAvailable($package, $this->summarize($package))) === 0;
     }
 
     public function summarize(CoursePackage $package, int $additionalPlanned = 0): array

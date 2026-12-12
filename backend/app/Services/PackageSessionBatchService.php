@@ -14,6 +14,18 @@ final class PackageSessionBatchService
 {
     public const MAX_SLOTS = 52;
 
+    /** Existing group lessons can be joined without another credit. Verify exact eligibility again on booking. */
+    public static function groupSlots(CoursePackage $package, Collection $active): array
+    {
+        if (!in_array($package->class_type, SharedPackagePlanningService::GROUP_CLASS_TYPES, true)) return [];
+
+        return ClassSession::whereIn('StudentClassID', $active->pluck('ID'))->where('Status', 'scheduled')
+            ->whereBetween('SessionDate', [today()->toDateString(), today()->addDays(730)->toDateString()])
+            ->orderBy('SessionDate')->orderBy('StartTime')->toBase()->get(['StudentClassID', 'SessionDate', 'StartTime'])
+            ->map(fn ($s) => ['date' => substr($s->SessionDate, 0, 10), 'start_time' => substr($s->StartTime, 0, 5),
+                'student_class_id' => (int) $s->StudentClassID])->all();
+    }
+
     public function __construct(
         private readonly PackagePlannedDates $dates,
         private readonly SharedPackagePlanningService $planning,
@@ -90,17 +102,25 @@ final class PackageSessionBatchService
         }
 
         $group = in_array($package->class_type, SharedPackagePlanningService::GROUP_CLASS_TYPES, true);
-        $conflicts = $planned = $byDate = $cost = [];
+        $conflicts = $planned = $byDate = $cost = $rooms = [];
         foreach ($slots as $index => $slot) {
             $date = $slot['date'];
             $start = $slot['start_time'];
             $courseId = $slot['student_class_id'];
             $course = $courses->get($courseId);
             $issue = ['index' => $index, 'date' => $date, 'start_time' => $start];
-            $duration = $course->resolveSessionDurationForWeekday(Carbon::parse($date)->dayOfWeekIso);
+            $duration = max(30, min(480, $course->resolveSessionDurationForWeekday(Carbon::parse($date)->dayOfWeekIso) ?: 120));
+            $campus = $meta[$courseId]['branch_id'];
+            $end = Carbon::parse($date.' '.$start)->addMinutes($duration)->format('H:i');
+            $joins = $group ? $history->filter(function ($s) use ($date, $start, $end, $campus, $active, $courseId, $package) {
+                $other = $active->get($s->StudentClassID);
+                return $other && (int) $other->ID !== $courseId && $s->Status === 'scheduled' && $s->SessionDate === $date
+                    && substr($s->StartTime, 0, 5) === $start && substr($s->EndTime, 0, 5) === $end
+                    && (int) ($other->teaching_campus_id ?: $package->campus_id) === $campus;
+            }) : collect();
             try {
                 [$row] = $this->dates->slots($course, (int) $course->SubjectID, [$slot], substr((string) $course->StartDate, 0, 10),
-                    $start, max(30, min(480, $duration ?: 120)));
+                    $start, $duration, $joins->pluck('id')->map(fn ($id) => (int) $id)->all());
             } catch (HttpResponseException $e) {
                 $response = $e->getResponse();
                 $conflicts[] = $issue + ['code' => $response->getStatusCode() === 409 ? 'student_conflict' : 'invalid_slot',
@@ -114,7 +134,6 @@ final class PackageSessionBatchService
                 $conflicts[] = $issue + ['code' => 'student_conflict', 'message' => '這個時段已有課堂紀錄，請改選其他時段。'];
                 continue;
             }
-            $campus = $meta[$courseId]['branch_id'];
             foreach ($byDate[$date] ?? [] as $prior) {
                 if ($prior['end'] <= $start || $end <= $prior['start']) continue;
                 if ($group && $prior['start'] === $start && $prior['end'] === $end
@@ -124,14 +143,20 @@ final class PackageSessionBatchService
             }
             $byDate[$date][] = compact('start', 'end', 'courseId', 'campus');
             $key = $group ? $date.'|'.$start : $index;
-            $cost[$key] = true;
-            if (count($cost) > $available) {
+            $cost[$key] = (int) $joins->isEmpty();
+            if (array_sum($cost) > $available) {
                 $conflicts[] = $issue + ['code' => 'package_full', 'message' => '超出方案可排堂數，請減少堂次。'];
                 continue;
             }
+            foreach ($joins as $s) {
+                $other = $active->get($s->StudentClassID);
+                if (!$course->room_id || (int) $course->room_id !== (int) $other->room_id) continue;
+                $rooms[$course->room_id.'|'.$date][$s->id] = ['start_time' => $start, 'end_time' => $end,
+                    'room_teacher_id' => SubstituteScheduleService::teacherForOccurrence($other->ID, $date, $other->TeacherID, $start, $write)];
+            }
             $planned[$index] = $row;
         }
-        foreach (PackagePlannedDates::conflicts($meta, $planned, $write) as $i => $busy) {
+        foreach (PackagePlannedDates::conflicts($meta, $planned, $write, $rooms) as $i => $busy) {
             $crossCampus = in_array('cross_campus', array_column($busy, 'type'), true);
             $conflicts[] = ['index' => $i, 'date' => $slots[$i]['date'], 'start_time' => $slots[$i]['start_time']] + ($crossCampus
                 ? ['code' => 'cross_campus', 'message' => '老師同時在其他分校上課。']
@@ -146,7 +171,7 @@ final class PackageSessionBatchService
         $nonce = $write ? substr($digest, 0, 24) : bin2hex(random_bytes(12));
         $fingerprint = $nonce.substr(hash('sha256', json_encode([$nonce, $actor, $package->id, $package->campus_id, $package->class_type, $meta, $slots,
             array_column($planned, 'EndTime'), $available, $usage['remaining_sessions'], $usage['future_planned_sessions'], $history], JSON_THROW_ON_ERROR)), 0, 40);
-        $result = ['can_book' => true, 'available_sessions' => $available - count($cost), 'conflicts' => []];
+        $result = ['can_book' => true, 'available_sessions' => $available - array_sum($cost), 'conflicts' => []];
         if (!$write) return $result + ['preview_digest' => $fingerprint, 'slot_count' => count($cost),
             'teacher_ids' => array_map(fn ($m) => $m['teacher_id'], $meta),
             'end_times' => array_map(fn ($s) => substr($s['EndTime'], 0, 5), $planned)];

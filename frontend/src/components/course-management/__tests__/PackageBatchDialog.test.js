@@ -115,6 +115,17 @@ describe('existing shared plan calendar', () => {
     expect(wrapper.emitted('booked')).toEqual([[{ count: 8, replayed: true }]]);
   });
 
+  it('can join a sibling on a full group plan without consuming another credit', async () => {
+    const vm = open({ class_type: 'one_on_two', manual_available_sessions: 0,
+      manual_group_slots: [{ date: '2026-08-22', start_time: '16:00', student_class_id: 11 }] });
+    checkPackageDates.mockResolvedValue({ ...success(1), teacher_ids: { 12: 3 }, available_sessions: 0 });
+    expect(wrapper.text()).toContain('加入已排時段');
+    vm.fill();
+    await tick();
+    expect(vm.slots).toEqual([{ date: '2026-08-22', student_class_id: 12, start_time: '16:00' }]);
+    expect(vm.canSave).toBe(true);
+  });
+
   it('counts simultaneous group subjects once and cancels pending checks when closed', async () => {
     const vm = open({ class_type: 'one_on_two' });
     checkPackageDates.mockResolvedValue({ ...success(2), slot_count: 1 });

@@ -392,6 +392,29 @@ final class PackageManualOccurrenceBatchTest extends TestCase
         $this->postJson($url, $payload)->assertCreated()->assertJsonPath('created_count', 2);
     }
 
+    public function test_joining_an_existing_group_lesson_is_free_only_at_its_exact_time_and_campus_and_still_needs_a_seat(): void
+    {
+        [$url, $members, $package] = $this->manualPackage(1, 'one_on_two');
+        $room = DB::table('rooms')->insertGetId(['campus_id' => 1, 'name' => 'Room', 'capacity' => 2, 'is_active' => true]);
+        StudentClass::whereIn('ID', $members->pluck('ID'))->update(['room_id' => $room]);
+        $first = $this->slot($members[0]);
+        $this->postJson($url, $this->preview($url, [$first]))->assertCreated();
+        $second = $this->slot($members[1]);
+        $check = fn ($s) => $this->postJson($url.'-check', ['sessions' => [$s]])->assertOk();
+        $check($second)->assertJsonPath('conflicts.0.code', 'schedule_conflict');
+        DB::table('rooms')->where('id', $room)->update(['capacity' => 3]);
+        $check($first)->assertJsonPath('can_book', false);
+        $check($this->slot($members[1], 0, '17:30'))->assertJsonPath('can_book', false);
+        $check($this->slot($members[1], 1))->assertJsonPath('conflicts.0.code', 'package_full');
+        $members[0]->forceFill(['teaching_campus_id' => 2])->save();
+        $check($second)->assertJsonPath('can_book', false);
+        $members[0]->forceFill(['teaching_campus_id' => null])->save();
+        $this->getJson('/api/v1/course-packages/'.$package->id)->assertOk()->assertJsonPath('manual_available_sessions', 0)
+            ->assertJsonPath('manual_group_slots.0.date', $first['date'])->assertJsonPath('manual_group_slots.0.start_time', '17:00');
+        $this->postJson($url, $this->preview($url, [$second]))->assertCreated()->assertJsonPath('available_sessions', 0);
+        self::assertSame(1, app(\App\Services\SharedPackagePlanningService::class)->summarize($package)['future_planned_sessions']);
+    }
+
     public function test_initial_group_creation_also_counts_all_teachers_in_one_room(): void
     {
         $roomId = DB::table('rooms')->insertGetId(['campus_id' => 1, 'name' => 'Room', 'capacity' => 2, 'is_active' => true]);

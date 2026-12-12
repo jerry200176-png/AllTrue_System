@@ -227,11 +227,11 @@ class CoursePackageController extends Controller
         $batch = $pkg->billing_mode === CoursePackage::BILLING_MODE_SESSION && $pkg->enabled && !$pkg->stop
             && $active->count() > 1 && $active->contains('scheduling_policy', ManualSessionBookingService::POLICY)
             && in_array($role, ['director', 'admin', 'super_admin'], true);
-
         return response()->json([
             'id'                 => $pkg->id,
             'manual_batch_limit' => $batch ? PackageSessionBatchService::MAX_SLOTS : 0,
             'manual_available_sessions' => $batch ? app(SharedPackagePlanningService::class)->manualAvailable($pkg, $planning) : null,
+            'manual_group_slots' => $batch ? PackageSessionBatchService::groupSlots($pkg, $active) : [],
             'student_id'         => $pkg->student_id,
             'campus_id'          => $pkg->campus_id,
             'name'               => $pkg->name,

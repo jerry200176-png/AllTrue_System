@@ -16,7 +16,9 @@ const props = defineProps({
 const emit = defineEmits(['back', 'booked']);
 const today = formatLocalDate(new Date());
 const available = Math.max(0, Number(props.plan.manual_available_sessions) || 0);
-const limit = Math.min(available, props.plan.manual_batch_limit);
+const existing = props.plan.manual_group_slots || [];
+const shared = [...new Map(existing.map(s => [s.date + s.start_time, s])).values()];
+const limit = Math.min(available + shared.length, props.plan.manual_batch_limit);
 const message = ref('');
 const pkgForm = reactive({
   payment_type: 'session', class_type: props.plan.class_type, total_sessions: limit,
@@ -31,9 +33,16 @@ const {
 } = usePackageDatePainting({ pkgForm, toYmd: formatLocalDate, showPkgToast: text => { message.value = text; }, pkgSubjectLabel: s => s });
 const subjects = pkgForm.subjects;
 const multiple = subjects.length > 1;
+const joinable = computed(() => shared.filter(s => !existing.some(own =>
+  Number(own.student_class_id) === Number(subjects[active.value].student_class_id) && own.date === s.date && own.start_time === s.start_time)));
 quick.pattern = multiple ? 'alternating' : 'weekly';
-quick.count = Math.min(8, limit);
+quick.count = Math.min(8, available || 1, limit);
 quick.start_date = [today, props.firstDate || '', ...subjects.map(s => s.start_date || '')].sort().pop();
+if (!available && joinable.value.length) {
+  quick.start_date = joinable.value[0].date;
+  subjects[0].start_time = joinable.value[0].start_time;
+  quick.pattern = 'weekly';
+}
 pkgCurrentMonth.value = new Date(quick.start_date.slice(0, 7) + '-01T12:00:00');
 watch(() => quick.pattern, pattern => { pkgAlternatingMode.value = pattern === 'alternating'; }, { immediate: true });
 const rows = computed(() => subjects.flatMap((s, subjectIndex) => s.planned_dates.map(date => ({
@@ -125,6 +134,18 @@ function fill() {
   message.value = '';
   applyPkgQuickDraft();
 }
+function chooseShared(input) {
+  const s = subjects[active.value];
+  const { date, start_time } = joinable.value[Number(input.value)];
+  input.value = '';
+  if (s.planned_dates.length && s.start_time !== start_time) {
+    message.value = '同一科目請分批排不同時間。';
+    return;
+  }
+  s.start_time = start_time;
+  if (!s.planned_dates.includes(date)) s.planned_dates = [...s.planned_dates, date].sort();
+  pkgCurrentMonth.value = new Date(date.slice(0, 7) + '-01T12:00:00');
+}
 async function book() {
   if (!canSave.value) return;
   saving.value = true;
@@ -165,8 +186,16 @@ async function book() {
         <template v-else>{{ plan.name }} · {{ checking ? '檢查衝堂中…' : preview?.can_book ? `確認後剩 ${preview.available_sessions} 堂` : `可排 ${available} 堂` }}</template>
       </span>
     </template>
-    <p v-if="!available" role="status">方案已排滿。取消一堂後就能改排其他科目。</p>
+    <p v-if="!limit" role="status">方案已排滿。取消一堂後就能改排其他科目。</p>
     <fieldset v-else :disabled="saving" class="tw:m-0 tw:grid tw:min-w-0 tw:gap-4 tw:border-0 tw:p-0 tw:text-tpl-body">
+      <div v-if="joinable.length" class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+        <label class="tw:w-full">加入已排時段
+          <select :class="control" value="" :disabled="rows.length >= plan.manual_batch_limit" @change="chooseShared($event.target)">
+            <option disabled value="">同時段共用一堂</option>
+            <option v-for="(s, i) in joinable" :key="i" :value="i">{{ s.date }} {{ s.start_time }}</option>
+          </select>
+        </label>
+      </div>
       <div class="tw:grid tw:grid-cols-[minmax(0,1fr)_4.5rem] tw:items-end tw:gap-2">
         <label class="tw:min-w-0">首堂日期
           <Input v-model="quick.start_date" type="date" class="tw:min-h-11 tw:min-w-0 tw:px-1 tw:text-tpl-body" />

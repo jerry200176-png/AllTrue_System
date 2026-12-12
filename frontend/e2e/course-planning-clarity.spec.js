@@ -23,8 +23,8 @@ const sessions = ['2026-08-05', '2026-08-12'].map((session_date, index) => ({
 
 test.use({ serviceWorkers: 'block' });
 
-for (const width of [375, 1280]) {
-  test(`manual package calendar checks an alternating draft and commits it once @${width}`, async ({ page, context, baseURL }) => {
+for (const { width, joining } of [...[375, 1280].map(width => ({ width })), { width: 390, joining: true }]) {
+  test(`manual package calendar ${joining ? 'joins a full group' : 'checks an alternating draft and commits it once'} @${width}`, async ({ page, context, baseURL }) => {
     const origin = new URL(baseURL).origin;
     expect(new URL(origin).hostname).toBe('127.0.0.1');
     const member = { ...course, subject: '英文', PackageID: 7001, scheduling_policy: 'manual_occurrence', days_of_week: [],
@@ -32,6 +32,8 @@ for (const width of [375, 1280]) {
     const plan = { id: 7001, name: '英國文八堂', class_type: 'one_on_one', remaining_sessions: 8, future_planned_sessions: 0,
       manual_batch_limit: 52, manual_available_sessions: 8, members: ['英文', '國文'].map((subject, i) => ({ student_class_id: member.id + i, subject, teacher_id: 21 + i,
         teacher_name: ['老師甲', '老師乙'][i], start_date: '2026-08-01', start_time: '17:00', scheduling_policy: 'manual_occurrence' })) };
+    if (joining) Object.assign(plan, { class_type: 'one_on_two', future_planned_sessions: 8, manual_available_sessions: 0,
+      manual_group_slots: [{ student_class_id: 9010, date: '2026-08-25', start_time: '18:15' }] });
     const writes = [];
     const checks = [];
     await page.setViewportSize({ width, height: 844 });
@@ -50,10 +52,10 @@ for (const width of [375, 1280]) {
           if (dates[3]?.student_class_id === 9010) return route.fulfill({ json: { can_book: false,
             conflicts: [{ index: 3, date: dates[3].date, code: 'cross_campus', message: '老師同時在其他分校上課。' }] } });
           return route.fulfill({ json: { can_book: true, slot_count: dates.length, preview_digest: 'a'.repeat(64),
-            teacher_ids: { 9009: 21, 9010: 22 }, available_sessions: 8 - dates.length, end_times: dates.map(() => '19:00') } });
+            teacher_ids: { 9009: 21, 9010: 22 }, available_sessions: joining ? 0 : 8 - dates.length, end_times: dates.map(() => '19:00') } });
         }
         writes.push([pathname, req.postDataJSON()]);
-        return route.fulfill({ status: 201, json: { can_book: true, created_count: 8, replayed: false } });
+        return route.fulfill({ status: 201, json: { can_book: true, created_count: joining ? 1 : 8, replayed: false } });
       }
       if (pathname === '/api/v1/me') return route.fulfill({ json: { id: 9001, role: 'director', name: 'Director', campuses: [1] } });
       if (pathname.endsWith('/branches') || pathname.endsWith('/campuses')) return route.fulfill({ json: [{ id: 1, name: '合成分校' }] });
@@ -71,6 +73,15 @@ for (const width of [375, 1280]) {
     await manager.getByTestId('course-manager-schedule-cta').click();
     await page.getByRole('button', { name: '批次排課', exact: true }).click();
     const dialog = page.getByTestId('package-batch-dialog');
+    if (joining) {
+      await dialog.getByLabel('加入已排時段').selectOption({ label: '2026-08-25 18:15' });
+      await expect(dialog.getByText(/確認後剩 0 堂/)).toBeVisible();
+      expect(checks).toEqual([[{ date: '2026-08-25', start_time: '18:15', student_class_id: 9009 }]]);
+      await dialog.getByRole('button', { name: '確認排入 1 堂' }).click();
+      await expect(dialog).toHaveCount(0);
+      expect(writes).toHaveLength(1);
+      return;
+    }
     await dialog.getByLabel('首堂日期').fill('2026-08-21');
     await dialog.getByRole('button', { name: '排草稿' }).click();
     const save = dialog.getByRole('button', { name: '確認排入 8 堂' });

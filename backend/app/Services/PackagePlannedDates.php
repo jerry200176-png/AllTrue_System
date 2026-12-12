@@ -12,17 +12,18 @@ final class PackagePlannedDates
     public function __construct(private ScheduleGuardService $guard) {}
 
     /** Sibling subjects share one student seat, but each teacher in the same room needs a seat. */
-    public static function conflicts(array $meta, array $rows, bool $lock): array
+    public static function conflicts(array $meta, array $rows, bool $lock, array $rooms = []): array
     {
         // A new guard per plan avoids reusing its campus/room caches on commit or a transaction retry.
         $guard = app(ScheduleGuardService::class);
-        $rooms = $keys = $conflicts = [];
+        $keys = $conflicts = [];
         foreach ($rows as $i => $s) {
             $course = $meta[$s['StudentClassID']];
             if (!$course['room_id']) continue;
-            $key = implode('|', [$course['room_id'], $s['SessionDate'], $s['StartTime'], $s['EndTime']]);
+            $key = $course['room_id'].'|'.$s['SessionDate'];
             $keys[$i] = $key;
-            $rooms[$key][] = (int) $course['teacher_id'];
+            $rooms[$key][] = ['room_teacher_id' => (int) $course['teacher_id'],
+                'start_time' => substr($s['StartTime'], 0, 5), 'end_time' => substr($s['EndTime'], 0, 5)];
         }
         foreach ($rows as $i => $s) {
             $issues = $guard->validateOccurrences($meta[$s['StudentClassID']], [[
@@ -41,7 +42,7 @@ final class PackagePlannedDates
      * @param  array<int, mixed>  $raw  'Y-m-d' or {date, start_time}
      * @return list<array<string, mixed>>  ClassSessionMaterializationService::upsertSlot payloads
      */
-    public function slots(StudentClass $sc, int $subjectId, array $raw, string $startDate, string $defaultStart, int $durationMinutes): array
+    public function slots(StudentClass $sc, int $subjectId, array $raw, string $startDate, string $defaultStart, int $durationMinutes, array $sharedIds = []): array
     {
         $slots = [];
         $maxDate = Carbon::today()->addDays(730)->toDateString();
@@ -84,7 +85,7 @@ final class PackagePlannedDates
 
             // Validate against pre-existing student sessions before materializing any member's planned dates
             // so group-package sibling subjects sharing an exact slot are not falsely flagged.
-            $studentConflict = $this->guard->studentOverlapConflict($sc, $pDate, $pStart, $pEnd);
+            $studentConflict = $this->guard->studentOverlapConflict($sc, $pDate, $pStart, $pEnd, $sharedIds);
             if ($studentConflict !== null) {
                 throw new HttpResponseException(response()->json([
                     'message' => "學生於 {$pDate} {$pStart}–{$pEnd} 已有另一堂課，請改選其他時段。",
