@@ -1,6 +1,6 @@
 <template>
   <div v-if="modelValue" class="tlb-overlay" @click.self="close">
-    <div class="tlb-modal" role="dialog" aria-modal="true">
+    <div class="tlb-modal" role="dialog" aria-modal="true" aria-label="老師請假批次代課">
       <header class="tlb-head">
         <h3>🗓️ 老師請假批次代課</h3>
         <div class="tlb-stepper" aria-hidden="true">

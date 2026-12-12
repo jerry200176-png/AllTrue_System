@@ -3,7 +3,7 @@
     :key="course.id" :plan="batchPackage" :course-id="Number(course.id)" :first-date="form.session_date"
     @back="batchOpen = false" @booked="$emit('booked', $event)" />
   <div v-else-if="show" class="modal-overlay" @click.self="$emit('close')">
-    <div class="modal course-modal manual-session-modal" role="dialog" aria-modal="true">
+    <div class="modal course-modal manual-session-modal" role="dialog" aria-modal="true" aria-label="排課">
       <h3 class="modal-title">排課</h3>
       <Button v-if="batchPackage" type="button" variant="outline" class="tw:my-2 tw:min-h-11 tw:w-full" :disabled="submitting" @click="batchOpen = true">
         批次排課
