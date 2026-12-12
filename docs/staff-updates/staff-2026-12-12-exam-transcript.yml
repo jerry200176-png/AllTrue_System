@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-12-exam-transcript
+    published_at: "2026-12-12"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 歷年段考排成一張表
+    summary: 學生的「學習檔案 → 成績」可以並排看每次段考。
+    items:
+      - category: improved
+        text: 依學期和第幾次段考排好，升年級後舊成績還在。
+      - category: improved
+        text: 沒填的顯示「—」，不會當成零分。模考和小考分開列。
+    source_refs:
+      - "changelog:2026-12-12:exam-transcript"

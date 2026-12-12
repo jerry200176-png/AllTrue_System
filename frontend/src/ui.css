@@ -103,6 +103,7 @@
 @source "./pages/BillCorrectionLogPage.vue";
 @source "./pages/BugReportsPage.vue";
 @source "./components/PaymentEntryModal.vue";
+@source "./components/exams/ExamTranscript.vue";
 
 /* Light theme only. Dark comes later: add a `.dark { ... }` block remapping these to dark --ds-* tokens. */
 :root {

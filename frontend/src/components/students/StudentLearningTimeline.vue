@@ -11,6 +11,8 @@ import { Button } from '../ui/button';
 import StudentLearningPlanGantt from './StudentLearningPlanGantt.vue';
 import StudentStudyWeek from './StudentStudyWeek.vue';
 import ScoreTrendChart from './ScoreTrendChart.vue';
+import ExamTranscript from '../exams/ExamTranscript.vue';
+import { examKind } from '../../lib/examTranscript';
 const props = defineProps({ show: Boolean, studentId: { type: [Number, String], default: null }, studentName: { type: String, default: '' }, branchId: { type: [Number, String], default: null }, studentGrade: { type: String, default: '' }, userRole: { type: String, default: '' } });
 const emit = defineEmits(['close']);
 const items = ref([]), subject = ref(''), from = ref(''), until = ref(''), tab = ref('overview');
@@ -20,7 +22,9 @@ const subjects = computed(() => [...new Set(items.value.map(i => i.subject).filt
 const visible = computed(() => items.value.filter(i => (!subject.value || i.subject === subject.value)
   && (!from.value || i.date >= from.value) && (!until.value || i.date <= until.value)));
 const history = computed(() => visible.value.filter(i => ['evaluation', 'attendance'].includes(i.type)));
-const scores = computed(() => visible.value.filter(i => ['assessment', 'exam_score'].includes(i.type)));
+const exams = computed(() => visible.value.filter(i => i.type === 'exam_score'));
+const schoolExams = computed(() => exams.value.filter(i => examKind(i.title) === '段考')); // the trend never mixes 段考 with 模考 or 小考
+const assessments = computed(() => visible.value.filter(i => i.type === 'assessment'));
 const latest = computed(() => history.value.find(i => i.session_status !== 'cancelled' && i.has_substantive_progress === true));
 const STATUS = { approved: '已核准', pending: '待審', submitted: '已送出', reviewed: '已覆核', rejected: '已退回', changes_requested: '待修改' };
 const scoreText = i => i.is_absent ? '缺考' : i.score == null ? '未登記' : `${i.score}/${i.max_score}`;
@@ -170,11 +174,12 @@ watch(() => [props.show, props.studentId], () => { if (props.show && props.stude
             </ul>
           </TabsContent>
           <TabsContent value="scores">
-            <p v-if="!scores.length">尚無符合篩選的可見成績。</p>
-            <ScoreTrendChart v-if="scores.length" :items="scores" class="tw:mb-3" />
-            <ul v-if="scores.length" class="tw:space-y-3 tw:list-none tw:p-0">
-              <li v-for="i in scores" :key="`${i.type}-${i.id}`" data-testid="timeline-row" class="tw:rounded-lg tw:border tw:p-3 tw:space-y-2 tw:break-words">
-                <strong>{{ i.date }}</strong><div class="tw:flex tw:flex-wrap tw:gap-2"><Badge class="tw:text-tpl-caption" variant="secondary">{{ i.type === 'exam_score' ? '段考' : '單元測驗' }}</Badge><Badge class="tw:text-tpl-caption" v-if="i.subject" variant="outline">{{ i.subject }}</Badge><Badge class="tw:text-tpl-caption" v-if="i.type === 'assessment' && i.approval_status" variant="outline">{{ STATUS[i.approval_status] || i.approval_status }}</Badge></div>
+            <p v-if="!exams.length && !assessments.length">尚無符合篩選的可見成績。</p>
+            <ExamTranscript :items="exams" class="tw:mb-3" />
+            <ScoreTrendChart v-if="schoolExams.length" :items="schoolExams" class="tw:mb-3" />
+            <ul v-if="assessments.length" class="tw:space-y-3 tw:list-none tw:p-0">
+              <li v-for="i in assessments" :key="`${i.type}-${i.id}`" data-testid="timeline-row" class="tw:rounded-lg tw:border tw:p-3 tw:space-y-2 tw:break-words">
+                <strong>{{ i.date }}</strong><div class="tw:flex tw:flex-wrap tw:gap-2"><Badge class="tw:text-tpl-caption" variant="secondary">單元測驗</Badge><Badge class="tw:text-tpl-caption" v-if="i.subject" variant="outline">{{ i.subject }}</Badge><Badge class="tw:text-tpl-caption" v-if="i.approval_status" variant="outline">{{ STATUS[i.approval_status] || i.approval_status }}</Badge></div>
                 <p>{{ i.title }}</p><p class="tw:text-lg tw:font-semibold">{{ scoreText(i) }}</p>
               </li>
             </ul>

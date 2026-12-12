@@ -33,7 +33,14 @@ const PARENT_STUDY_TASKS = [
   { id: 5, title: '英文單字第 3 回', kind: 'other', due_date: '2026-11-15', minutes: 15, done_at: null },
 ];
 const PARENT_EXAM_RESULTS = [
-  { id: 1, title: '第一次段考', exam_date: '2026-10-15', subjects: [
+  { id: 4, title: '115-1 第二次段考', exam_date: '2026-12-01', grade: 8, subjects: [
+    { name: '數學', max_score: 100, score: 72, is_absent: false, parent_comment: null },
+  ] },
+  { id: 3, title: '114-2 第二次段考', exam_date: '2026-05-12', grade: 7, subjects: [
+    { name: '國文', max_score: 100, score: 79, is_absent: false, parent_comment: null },
+    { name: '數學', max_score: 120, score: 88, is_absent: false, parent_comment: null },
+  ] },
+  { id: 1, title: '115-1 第一次段考', exam_date: '2026-10-15', grade: 8, subjects: [
     { name: '國文', max_score: 100, score: 86, is_absent: false, parent_comment: '閱讀題進步很多。\n作文可以再多寫一段自己的想法。' },
     { name: '數學', max_score: 100, score: 72.5, is_absent: false, parent_comment: null },
     { name: '英文', max_score: 100, score: null, is_absent: true, parent_comment: '這次請假，下週會補做考卷。' },
