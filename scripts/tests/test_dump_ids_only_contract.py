@@ -204,6 +204,33 @@ class ProductionCaseDumpEncryptedOutputTest(unittest.TestCase):
             self.assertEqual(dec.returncode, 0, dec.stderr)
             self.assertEqual(dec.stdout.decode("utf-8").count(NAME), 4)  # log x2, stderr, json
 
+    def test_inventory_only_publishes_complete_successful_numeric_totals(self):
+        case = "pop_catalog_inventory"
+        counts = dict(draft=103, awaiting_approval=7, approved=2, verifying=0,
+                      verification_failed=1, failed=2, finished=7, unknown=1)
+        payload = dict(case=case, ok=True, read_only=True, snapshot_complete=True, catalog_version=22,
+                       reason="private_reason", completeness="private_status", actor=NAME, counts=counts)
+        script = case_step(ENCRYPT_STEP)["run"]
+        for changes, outcome in [({}, "success"), ({"counts": {**counts, "approved": NAME}}, "success"),
+                                 ({"ok": False}, "success"), ({"counts": {**counts, "other": 7}}, "success"),
+                                 ({"read_only": False}, "success"), ({}, "failure")]:
+            with self.subTest(changes=changes, outcome=outcome), tempfile.TemporaryDirectory() as d:
+                raw = Path(d, "raw")
+                raw.mkdir()
+                (raw / "production-case.json").write_text(json.dumps({**payload, **changes}), encoding="utf-8")
+                env = {**os.environ, "DUMP_ARTIFACT_KEY": KEY, "CASE_KEY": case, "PROBE_OUTCOME": outcome}
+                r = self.run_bash(script, d, env)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                for text in (NAME, "private_reason", "private_status", "actor"):
+                    self.assertNotIn(text, r.stdout + r.stderr)
+                status = json.loads(r.stdout.split("case status: ")[1].splitlines()[0])
+                if not changes and outcome == "success":
+                    self.assertEqual(status["counts"], counts)
+                    self.assertEqual(status["catalog_version"], 22)
+                else:
+                    self.assertNotIn("counts", status)
+                    self.assertNotIn("catalog_version", status)
+
     def test_encrypt_step_withholds_non_token_status_text(self):
         step = case_step(ENCRYPT_STEP)
         with tempfile.TemporaryDirectory() as d:

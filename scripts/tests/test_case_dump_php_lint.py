@@ -42,14 +42,14 @@ PROBE_PY = re.search(r"python3 - <<'PY' > /tmp/production_case_probe\.php\n(.*?)
 SECRET_ID_CASES = {"inapp_414_amount_source"}
 # Cases that refuse any student or course target.
 NO_TARGET_CASES = {"migration_4283_preconditions", "review_4554_4753", "inapp_458_receipt_courses", "settled_pending_paid_scan", "inapp_460_payroll_1031", "inapp_461_464_billing", "inapp_460_payroll_teacher", "inapp_466_count_contract", "inapp_468_teacher_calendar",
-                   "inapp_514_coverage_impact", "inapp_521_swallowed_receipts"}  # added by #5059 and #5106
+                   "inapp_514_coverage_impact", "inapp_521_swallowed_receipts", "pop_catalog_inventory"}
 
 
 def render_secret_case(case, student_id="", student_class_id="", secret_class_id="1"):
     return subprocess.run(["python3", "-"], input=PROBE_PY, capture_output=True, text=True,
                           env={**os.environ, "CASE_KEY": case, "TARGET_STUDENT_ID": student_id,
                                "TARGET_STUDENT_CLASS_ID": student_class_id, "CASE_INPUT_STUDENT_CLASS_ID": secret_class_id,
-                               "EXPECTED_TEACHER_IDS": ""})
+                               "EXPECTED_TEACHER_IDS": "", "EXPECTED_BACKEND_SHA": "d" * 40 if case == "pop_catalog_inventory" else ""})
 
 
 def case_block(php, case):
@@ -97,6 +97,26 @@ class Review45544753Case(unittest.TestCase):
             r = render_secret_case(self.CASE, **kw)
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("takes no target", r.stderr)
+
+
+class PopCatalogInventoryCase(Review45544753Case):
+    CASE = "pop_catalog_inventory"
+
+    def test_requires_current_revision_and_counts_every_status_without_reading_content(self):
+        rendered = render(self.CASE)
+        self.assertEqual(rendered.returncode, 0, rendered.stderr)
+        block = case_block(rendered.stdout, self.CASE)
+        self.assertIn("SET TRANSACTION READ ONLY", block)
+        self.assertIn("hash_equals(", block)
+        self.assertIn("COUNT(*)", block)
+        self.assertIn("groupBy('status')", block)
+        for text in ["->limit(", "->take(", "parameters", "actor", "campus_id", "operation_id", "approval_reference"]:
+            self.assertNotIn(text, block)
+        for sha in ["", "head", "d" * 39]:
+            result = subprocess.run(["python3", "-"], input=PROBE_PY, capture_output=True, text=True,
+                                    env={**os.environ, "CASE_KEY": self.CASE, "EXPECTED_BACKEND_SHA": sha})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("inventory requires the deployed SHA", result.stderr)
 
 
 class Inapp458ReceiptCoursesCase(Review45544753Case):
