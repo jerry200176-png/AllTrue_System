@@ -14,6 +14,30 @@ afterEach(() => {
 });
 
 describe('LearningRecordExportModal', () => {
+  it.each([7, 8])('keeps the chosen student across export pages and stops on another id (%s)', async secondId => {
+    supabase.auth.getSession.mockResolvedValue({ data: { session: { access_token: 'synthetic' } } });
+    const record = { id: 8, student_id: 7, student_name: '合成同名', SessionDate: '2026-10-05' };
+    const fetchPages = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: [record], has_more: true, next_before_id: 8 }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: [{ ...record, id: 5, student_id: secondId }], has_more: false }) });
+    vi.stubGlobal('fetch', fetchPages);
+    const w = mount(LearningRecordExportModal, { props: { branchId: 2, studentName: '合成同名', studentId: 7 }, attachTo: document.body });
+    try {
+      await flushPromises();
+      const dialog = document.body.querySelector('[role="dialog"]');
+      expect(dialog.textContent).toContain('只匯出「合成同名」');
+      dialog.querySelector('button[type="submit"]').click();
+      await flushPromises();
+      expect(fetchPages).toHaveBeenCalledTimes(2);
+      for (const [url] of fetchPages.mock.calls) {
+        const q = new URL(url, 'https://example.test').searchParams;
+        expect(q.get('student_id')).toBe('7');
+        expect(q.has('student_name')).toBe(false);
+      }
+      expect(exportStudentCards).toHaveBeenCalledTimes(secondId === 7 ? 1 : 0);
+    } finally { w.unmount(); }
+  });
+
   it('renders with a prefilled date range and emits close on cancel', async () => {
     const w = mount(LearningRecordExportModal, { props: { branchId: 1 }, attachTo: document.body });
     try {

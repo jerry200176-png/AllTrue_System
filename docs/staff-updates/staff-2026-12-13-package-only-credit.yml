@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-13-package-only-credit
+    published_at: "2026-12-13"
+    audiences:
+      - director
+    importance: digest
+    title: 補登的課改請假，堂數會還回方案
+    summary: 建立一對一共用方案時補登的舊課，之後改成請假或取消，堂數會自動還回方案。
+    items:
+      - category: fixed
+        text: 以前這種課改成請假後，方案的剩餘堂數不會增加。現在會自動加回那一堂。
+    source_refs:
+      - "changelog:2026-12-13:package-only-credit"

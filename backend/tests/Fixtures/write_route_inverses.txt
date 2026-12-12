@@ -117,6 +117,8 @@ POST api/v1/course-contract-groups
 POST api/v1/course-contract-groups/{id}/members
 POST api/v1/course-packages/create-multi-subject
 POST api/v1/course-packages/{id}/bind-courses
+POST api/v1/course-packages/{id}/manual-sessions/batch => PATCH api/v1/class-sessions/{id} (cancel each newly planned lesson with status cancelled)
+POST api/v1/course-packages/{id}/manual-sessions/batch-check => none: previews concrete dates and writes no lessons or ledger entries
 POST api/v1/course-packages/{id}/rebuild-ledger
 POST api/v1/course-packages/{id}/recompute
 POST api/v1/curriculum-templates

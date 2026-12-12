@@ -113,6 +113,22 @@ describe('教材範本庫 panel', () => {
     expect(units.every(u => u.exam_sequence === null)).toBe(true);
   });
 
+  it('offers just the verified final semester for ninth grade social studies and never saves on import', async () => {
+    const f = stub();
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await flushPromises();
+    await w.get('select[aria-label="科目"]').setValue('Social');
+    await w.get('select[aria-label="年級"]').setValue('J3');
+    await flushPromises();
+    await btn(w, '新增範本').trigger('click');
+    const menu = w.get('select[aria-label="從出版社目錄帶入"]');
+    expect(menu.findAll('option').filter(o => o.element.value).map(o => o.text())).toEqual(['九年級下學期社會（康軒）']);
+    await menu.setValue('Social-J3-2-康軒');
+    await btn(w, '帶入').trigger('click');
+    expect(w.get('input[aria-label="單元 7 名稱"]').element.value).toBe('第2課 全球化與國際參與');
+    expect(f.mock.calls.every(([, opts]) => !opts.method || opts.method === 'GET')).toBe(true);
+  });
+
   it('keeps edits until replacement is confirmed and clears stale catalog choices', async () => {
     const f = stub();
     const w = mount(Panel, { props: { branchId: 1, isDirector: true }, attachTo: document.body });

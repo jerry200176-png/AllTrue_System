@@ -64,6 +64,7 @@ final class InappReportFollowupCommentStrategy
                 return (int) BugReportService::addComment((int) $bug->id, $actor, $p['public_reply'], false)->id;
             });
         } catch (RuntimeException $e) {
+            if (\App\Support\DeadlockRetry::causedBy($e)) throw $e;
             return ['ok' => false, 'errors' => [str_starts_with($e->getMessage(), 'inapp_') ? $e->getMessage() : 'inapp_followup_failed']];
         }
         return ['ok' => true, 'bug_id' => $p['bug_id'], 'campus_id' => $p['campus_id'], 'status' => $p['expected_status'],

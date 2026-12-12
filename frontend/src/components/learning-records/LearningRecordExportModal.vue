@@ -74,6 +74,7 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, useId, watch } from
 import { X } from 'lucide-vue-next';
 import { supabase } from '../../supabase';
 import { exportStudentCards } from '../../lib/learningRecordExport';
+import { applyLearningStudent, matchesLearningStudent } from '../../lib/learningRecordStudent';
 import { formatLocalDate, localTodayYmd } from '../../lib/learningRecordDate';
 import { Alert } from '../ui/alert';
 import { Button } from '../ui/button';
@@ -84,6 +85,7 @@ import { control } from '../ui/page';
 const props = defineProps({
   branchId: [Number, String],
   studentName: { type: String, default: '' },
+  studentId: { type: Number, default: null },
   studentClassIds: { type: Array, default: () => [] },
   studentLabel: { type: String, default: '' },
   returnFocus: Object,
@@ -116,7 +118,7 @@ const endId = useId();
 const loading = computed(() => exportForm.status === 'loading');
 const scopeLabel = computed(() => [
   props.studentClassIds.length ? props.studentLabel || '目前選定的課程' : '',
-  props.studentName ? `符合姓名「${props.studentName}」` : '',
+  props.studentId ? `只匯出「${props.studentName}」` : props.studentName ? `符合姓名「${props.studentName}」` : '',
 ].filter(Boolean).join(' · '));
 const errorMessage = ref('');
 const errorNotice = ref(null);
@@ -162,7 +164,7 @@ const executeExport = async () => {
   const controller = new AbortController();
   exportRequest = controller;
   const { signal } = controller;
-  const { branchId, studentName, studentClassIds } = props;
+  const { branchId, studentId, studentName, studentClassIds } = props;
 
   try {
     const token = await getToken();
@@ -171,7 +173,7 @@ const executeExport = async () => {
 
     const params = new URLSearchParams();
     if (branchId) params.set('branch_id', branchId);
-    if (studentName) params.set('student_name', studentName);
+    applyLearningStudent(params, studentId, studentName);
     if (studentClassIds.length) params.set('student_class_ids', studentClassIds.join(','));
     params.set('start_date', startDate);
     params.set('end_date', endDate);
@@ -190,7 +192,7 @@ const executeExport = async () => {
       if (!res.ok) return showError('查詢評量資料失敗，請再試一次。');
       const recordsPage = await res.json();
       if (signal.aborted) return;
-      if (!Array.isArray(recordsPage.data)) {
+      if (!matchesLearningStudent(recordsPage.data, studentId)) {
         return showError('查詢評量資料失敗，請再試一次。');
       }
       allRecords.push(...recordsPage.data);

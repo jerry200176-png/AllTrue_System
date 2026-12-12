@@ -21,6 +21,13 @@ use Throwable;
 /** Durable request/approval/execution boundary for the POP self-hosted runner. */
 final class PopOperationService
 {
+    /** The support write and its receipt must also roll back together on a nested lock timeout (#5236). */
+    private const SUPPORT_ACTIONS = [
+        Strategies\InappReportFollowupCommentStrategy::class,
+        InappReportDeclineLoggedStrategy::class,
+        InappReportMarkAnsweredStrategy::class,
+    ];
+
     private const COMMIT_SHA_PATTERN = '/^[0-9a-f]{40}$/i';
     private const ACTOR_PATTERN = '/^[A-Za-z0-9:_-]{1,128}$/';
     private const REFERENCE_PATTERN = '/^[A-Za-z0-9_.:#\/-]{3,128}$/';
@@ -631,9 +638,10 @@ final class PopOperationService
             'ok' => false,
             'errors' => ['execution_failed'],
         ], $actor, $approval, $commitSha, $this->durationMs($startedAt), 'execution_failed');
-        // #5236 P1: a nested "Lock wait timeout" gets no ROLLBACK TO SAVEPOINT from Laravel, so recording inside run()'s transaction would commit the moves made before it. This strategy alone leaves that transaction first; run() then writes the receipt.
+        // #5236: Laravel skips savepoint rollback on nested lock timeouts. Let run() roll back the
+        // entire phase before it writes a failure record, including for in-app support actions.
         $this->phaseFailure = (string) $entry['strategy_class'] === \App\Operations\Strategies\CourseContractChainRebalanceStrategy::class
-            || $entry['strategy_class'] === InappReportMarkAnsweredStrategy::class
+            || in_array($entry['strategy_class'], self::SUPPORT_ACTIONS, true)
             || (string) $entry['strategy_class'] === Strategies\HistoricalOrphanInvoiceCloseoutStrategy::class
             || (string) $entry['strategy_class'] === Strategies\SettledPackageRetirementStrategy::class
             || $this->dbOnlyExactRepair((string) $entry['strategy_class'])
@@ -697,9 +705,8 @@ final class PopOperationService
 
         return $this->atomicFinancialRepair($strategy) || $this->dbOnlyExactRepair($strategy)
             || ($request !== null && $this->isNativePastScheduledRecovery($request))
-            || in_array(is_object($strategy) ? get_class($strategy) : $strategy, [\App\Operations\Strategies\CourseContractChainRebalanceStrategy::class,
-                \App\Operations\Strategies\InappReportFollowupCommentStrategy::class, InappReportDeclineLoggedStrategy::class,
-                InappReportMarkAnsweredStrategy::class], true); // the support action commits with its receipt
+            || in_array(is_object($strategy) ? get_class($strategy) : $strategy,
+                [\App\Operations\Strategies\CourseContractChainRebalanceStrategy::class, ...self::SUPPORT_ACTIONS], true);
     }
 
     /**

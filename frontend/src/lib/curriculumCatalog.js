@@ -38,8 +38,8 @@ const ROWS = [
   ["English", "J2", 2, "翰林", [["", ["Unit 1 The Steak Looks Yummy", "Unit 2 Red Fire Ants Are the Most Dangerous Ants", "Unit 3 The Animals Work Hard", "Unit 4 I Can Hear the Wind Blow", "Unit 5 All of the Food Stands Look Great", "Unit 6 You Can Throw a Ball, Can't You?"]]]],
   // Chinese (國文), 翰林 grades 7 and 8上, as listed (read 2026-12-10) in public 115-year school curriculum plans (彰化縣課程計畫平台;
   // 24-25 schools use 翰林 and 23 or more of them list every title here). Numbered main lessons only; "第N課" is added for a uniform list.
-  // Not included: 康軒 (only 6-8 of 16 schools agree on most titles), 南一 (titles cut short in the plans), 翰林 8下-9 (incomplete),
-  // 社會 and 自然 (not attempted; the app has no 自然 key, only 理化).
+  // Not included for 國文: 康軒 (only 6-8 of 16 schools agree on most titles), 南一 (titles cut short in the plans), 翰林 8下-9 (incomplete).
+  // 社會 has its own generated catalog. The app has no 自然 key, only 理化.
   ["Chinese", "J1", 1, "翰林", [["", ["第1課 夏夜", "第2課 無心的錯誤", "第3課 母親的教誨", "第4課 論語選", "第5課 背影", "第6課 心囚", "第7課 兒時記趣", "第8課 朋友相交", "第9課 音樂家與職籃巨星", "第10課 玫瑰淚"]]]],
   ["Chinese", "J1", 2, "翰林", [["", ["第1課 聲音鐘", "第2課 孩子的鐘塔", "第3課 紙船印象", "第4課 小詩選", "第5課 近體詩選", "第6課 石虎是我們的龍貓", "第7課 五柳先生傳", "第8課 摩登土產鳳梨酥", "第9課 謝天", "第10課 貓的天堂"]]]],
   ["Chinese", "J2", 1, "翰林", [["", ["第1課 運動家的風度", "第2課 木蘭詩", "第3課 管好舌頭", "第4課 我所知道的康橋", "第5課 陋室銘", "第6課 森林最優美的一天", "第7課 飛魚", "第8課 空城計", "第9課 汨羅江神", "第10課 科幻極短篇選"]]]],

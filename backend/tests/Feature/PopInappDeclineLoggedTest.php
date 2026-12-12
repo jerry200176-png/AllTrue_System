@@ -114,6 +114,32 @@ class PopInappDeclineLoggedTest extends TestCase
         self::assertSame('triaged', $this->bug->fresh()->status);
     }
 
+    public static function receiptTimeouts(): array
+    {
+        return [['pop_execution_records'], ['bug_report_comments']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('receiptTimeouts')]
+    public function test_timeout_keeps_original_status_and_comment_until_the_whole_action_commits(string $table): void
+    {
+        $id = $this->draft($this->params());
+        $this->approve($id);
+        $injected = false;
+        DB::connection()->beforeExecuting(function (string $sql, array $bindings) use (&$injected, $table): void {
+            if ($injected || !str_starts_with(strtolower($sql), 'insert') || !str_contains($sql, $table)
+                || ($table === 'pop_execution_records' && !in_array('execute', $bindings, true))) return;
+            $injected = true;
+            throw new \Illuminate\Database\QueryException('mysql', $sql, [],
+                new \PDOException('SQLSTATE[HY000]: General error: 1205 Lock wait timeout exceeded; try restarting transaction'));
+        });
+        self::assertSame('failed', $this->service->runApprovedLocally($id)['status']);
+        self::assertTrue($injected);
+        self::assertSame(1, BugReportStatusLog::where('bug_report_id', $this->bug->id)->count());
+        self::assertSame(1, BugReportComment::where('bug_report_id', $this->bug->id)->count());
+        self::assertContains((int) $this->bug->id, BugReportService::loggedNotDoneIds());
+        self::assertSame('failed', DB::table('pop_execution_records')->where('operation_id', $id)->where('phase', 'execute')->value('result'));
+    }
+
     public function test_replay_posts_nothing_more(): void
     {
         $params = $this->params(); $id = $this->draft($params); $this->approve($id);
@@ -127,6 +153,20 @@ class PopInappDeclineLoggedTest extends TestCase
             BugReportService::declineLogged((int) $this->bug->id, $this->admin, $this->url, $params['public_reply']));
         self::assertSame([$comments, $logs], [BugReportComment::where('bug_report_id', $this->bug->id)->count(),
             BugReportStatusLog::where('bug_report_id', $this->bug->id)->count()]);
+    }
+
+    public function test_common_approval_requires_a_case_reference_and_current_decision(): void
+    {
+        $id = $this->draft($this->params());
+        foreach (['founder-go-', 'founder-go-reviewed'] as $reference) {
+            if ($reference === 'founder-go-reviewed') $this->remoteIssue['state_reason'] = 'completed';
+            try {
+                $this->service->approve($id, $reference, 'user:'.$this->admin, 'super_admin', $this->deployed, $this->admin);
+                $this->fail('Expected a refusal before writing the approval.');
+            } catch (RuntimeException) {
+                self::assertSame(0, DB::table('pop_approval_events')->count());
+            }
+        }
     }
 
     public function test_the_standing_policy_never_approves_it_and_an_unapproved_request_never_runs(): void

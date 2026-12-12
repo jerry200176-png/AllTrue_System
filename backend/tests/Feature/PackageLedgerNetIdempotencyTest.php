@@ -210,4 +210,34 @@ class PackageLedgerNetIdempotencyTest extends TestCase
         $this->assertSame(9, (int) $pkg->remaining_sessions);
         $this->assertSame(-1, $this->sessionNet($pkg->id, $firstSession->id));
     }
+
+    /** #4470: a lesson already taught when the package was created is debited in the package only. */
+    public function test_unmarking_a_lesson_debited_only_in_the_package_credits_it_once(): void
+    {
+        [$pkg, $sc] = $this->oneOnOnePackage(10);
+        $session = $this->makeSession($sc->ID);
+        PackageDeductionService::deductUnderSlotRule($pkg->id, $sc->ID, $session->id, 'attended');
+
+        $this->assertTrue(SessionDeductionService::reverseForSession($sc->ID, $session->id, 'retro_leave'));
+        $this->assertFalse(SessionDeductionService::reverseForSession($sc->ID, $session->id, 'retro_leave'));
+
+        $pkg->refresh();
+        $this->assertSame(0, $this->sessionNet($pkg->id, $session->id));
+        $this->assertSame(10, (int) $pkg->remaining_sessions);
+        $this->assertSame(0, (int) $pkg->used_sessions);
+        $this->assertDatabaseMissing('session_deduction_ledger', ['class_session_id' => $session->id]);
+    }
+
+    /** #4470 item 3 is still open: a group slot's package-only debit may belong to a member still attending, so it stays. */
+    public function test_unmarking_a_package_only_group_lesson_leaves_the_slot_debit_alone(): void
+    {
+        $student = $this->makeStudent();
+        $pkg = $this->makePackage($student->id, 'one_on_two', 10);
+        $sc = $this->makeMember($pkg, $student->id, $this->makeTeacher()->id, 'one_on_two');
+        $session = $this->makeSession($sc->ID);
+        PackageDeductionService::deductUnderSlotRule($pkg->id, $sc->ID, $session->id, 'attended');
+
+        $this->assertFalse(SessionDeductionService::reverseForSession($sc->ID, $session->id, 'retro_leave'));
+        $this->assertSame(-1, $this->sessionNet($pkg->id, $session->id));
+    }
 }

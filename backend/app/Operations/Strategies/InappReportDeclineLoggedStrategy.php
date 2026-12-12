@@ -74,6 +74,7 @@ final class InappReportDeclineLoggedStrategy
                 return (int) $done['comment_id'];
             });
         } catch (RuntimeException $e) {
+            if (\App\Support\DeadlockRetry::causedBy($e)) throw $e;
             return ['ok' => false, 'errors' => [str_starts_with($e->getMessage(), 'inapp_') ? $e->getMessage() : 'inapp_decline_failed'], 'bug_id' => $p['bug_id']];
         }
 
