@@ -434,8 +434,14 @@ describe('StudentStudyWeek (issue 5269 step 2)', () => {
   });
 
   describe('progress strip (step 3)', () => {
-    const sign = (id, date, attendance) => ({ type: 'attendance', id, date, attendance });
-    const TIMELINE = [sign(1, '2026-11-03', '到班'), sign(2, '2026-11-06', '遲到'), sign(3, '2026-11-10', '缺席'), sign(4, '2026-10-20', '缺席')];
+    const sign = (id, date, attendance, attended, session_status = 'completed') => ({ type: 'attendance', id, date, attendance, attended, session_status });
+    const TIMELINE = [
+      sign(1, '2026-11-03', '到班', true),
+      sign(2, '2026-11-06', '遲到', true),
+      sign(3, '2026-11-10', '缺席', false, 'absent'),
+      sign(4, '2026-10-20', '缺席', false, 'absent'),
+      sign(5, '2026-11-12', '到班', null, 'cancelled'),
+    ];
     const fig = (w, key) => byId(w, `progress-${key}`);
     const sub = (w, key) => byId(w, `progress-${key}-sub`).text();
 
@@ -481,13 +487,13 @@ describe('StudentStudyWeek (issue 5269 step 2)', () => {
     it('explains a plan without units, a failed plan load, a failed week load, no sign-ins and a cut-off month', async () => {
       routes['GET /api/v1/students/1/learning-plans'] = () => json({ data: [{ ...PLAN, units: [], percent_done: 0 }] });
       routes['GET /api/v1/students/1/study-tasks'] = () => json({ message: 'boom' }, 500);
-      let w = await mountIt({ timelineItems: [sign(9, '2026-10-01', '到班')] });
+      let w = await mountIt({ timelineItems: [sign(9, '2026-10-01', '到班', true)] });
       expect(sub(w, 'plan')).toBe('學習計畫還沒排單元');
       expect(sub(w, 'week')).toBe('這週的任務載入失敗');
       expect(sub(w, 'attendance')).toBe('這個月還沒有點名紀錄');
       w.unmount();
       routes['GET /api/v1/students/1/learning-plans'] = () => json({ message: 'x' }, 500);
-      w = await mountIt({ timelineItems: [sign(9, '2026-11-02', '到班')], cappedSources: ['attendance'] });
+      w = await mountIt({ timelineItems: [sign(9, '2026-11-02', '到班', true)], cappedSources: ['attendance'] });
       expect(sub(w, 'plan')).toBe('學習計畫暫時載入不了');
       expect(sub(w, 'attendance')).toBe('本月紀錄太多，無法完整計算');
     });
@@ -502,6 +508,13 @@ describe('StudentStudyWeek (issue 5269 step 2)', () => {
       release(); await flushPromises();
       expect(fig(w, 'week').attributes('aria-busy')).toBeUndefined();
       expect(fig(w, 'week').text()).toContain('1/3');
+    });
+
+    it('withholds the rate when a legacy sign-in would make the month incomplete', async () => {
+      const legacy = { type: 'attendance', id: 6, date: '2026-11-11', attendance: '缺席' };
+      const w = await mountIt({ timelineItems: [...TIMELINE, legacy] });
+      expect(sub(w, 'attendance')).toBe('出席資料還沒載入');
+      expect(fig(w, 'attendance').text()).not.toContain('%');
     });
 
     it('a teacher sees that the attendance figure is their own lessons only', async () => {
@@ -558,7 +571,7 @@ describe('StudentStudyWeek (issue 5269 step 2)', () => {
   });
 
   it('is axe clean', async () => {
-    const w = await mountIt({ timelineItems: [{ type: 'attendance', id: 1, date: '2026-11-03', attendance: '到班' }] });
+    const w = await mountIt({ timelineItems: [{ type: 'attendance', id: 1, date: '2026-11-03', attendance: '到班', attended: true, session_status: 'completed' }] });
     await byId(w, 'title-1').trigger('click');
     const { violations } = await axe.run(w.element, { rules: { 'color-contrast': { enabled: false } } });
     expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(' | ')}`)).toEqual([]);

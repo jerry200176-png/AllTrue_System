@@ -17,6 +17,10 @@ import { examKind } from '../../lib/examTranscript';
 import { gradedChecks, latestPerCheck } from '../../lib/diagnosisReport';
 const props = defineProps({ show: Boolean, studentId: { type: [Number, String], default: null }, studentName: { type: String, default: '' }, branchId: { type: [Number, String], default: null }, studentGrade: { type: String, default: '' }, userRole: { type: String, default: '' } });
 const emit = defineEmits(['close']);
+const profileTabs = {
+  overview: '總覽', plan: '學習計畫', study: '讀書計畫',
+  history: '上課紀錄', scores: '成績', report: '報告',
+};
 const items = ref([]), subject = ref(''), from = ref(''), until = ref(''), tab = ref('overview');
 const loading = ref(false), error = ref(''), schoolError = ref(false), schoolLoading = ref(false), nextExam = ref(null);
 const coverage = ref({ limit_per_source: 300, capped_sources: [] });
@@ -117,16 +121,20 @@ watch(() => [props.show, props.studentId], () => { if (props.show && props.stude
       <p v-if="loading" role="status">載入中…</p>
       <div v-else-if="error" role="alert"><p>{{ error }}</p><Button variant="outline" class="tw:min-h-11 tw:text-tpl-body" @click="load">重新載入</Button></div>
       <template v-else>
-        <div v-if="tab !== 'study'" class="tw:grid tw:gap-3 tw:sm:grid-cols-3">
-          <label class="tw:grid tw:gap-1">科目
-            <select v-model="subject" aria-label="科目" data-testid="timeline-subject" class="profile-filter"><option value="">全部</option><option v-for="s in subjects" :key="s" :value="s">{{ s }}</option></select>
-          </label>
-          <label v-if="tab !== 'report'" class="tw:grid tw:gap-1">起始日期<input v-model="from" aria-label="起始日期" type="date" class="profile-filter" /></label>
-          <label v-if="tab !== 'report'" class="tw:grid tw:gap-1">結束日期<input v-model="until" aria-label="結束日期" type="date" class="profile-filter" /></label>
-        </div>
-        <p v-if="coverage.capped_sources?.length" role="status" class="tw:text-muted-foreground">各來源最多顯示最近 {{ coverage.limit_per_source }} 筆，較早紀錄未包含在本頁。</p>
         <Tabs v-model="tab" activation-mode="manual" class="tw:min-w-0">
-          <TabsList class="tw:h-auto tw:min-h-12 tw:w-full tw:min-w-0 tw:max-w-full tw:justify-start tw:overflow-x-auto" data-testid="profile-tabs"><TabsTrigger value="overview" class="tw:text-tpl-body tw:min-h-11">總覽</TabsTrigger><TabsTrigger value="plan" class="tw:text-tpl-body tw:min-h-11">學習計畫</TabsTrigger><TabsTrigger value="study" class="tw:text-tpl-body tw:min-h-11">讀書計畫</TabsTrigger><TabsTrigger value="history" class="tw:text-tpl-body tw:min-h-11">上課紀錄</TabsTrigger><TabsTrigger value="scores" class="tw:text-tpl-body tw:min-h-11">成績</TabsTrigger><TabsTrigger value="report" class="tw:text-tpl-body tw:min-h-11">報告</TabsTrigger></TabsList>
+          <TabsList class="tw:grid tw:h-auto tw:w-full tw:grid-cols-3 tw:sm:grid-cols-6" data-testid="profile-tabs" aria-label="學習檔案">
+            <TabsTrigger v-for="(label, key) in profileTabs" :key="key" :value="key" class="tw:min-h-11 tw:px-1 tw:text-tpl-body">
+              {{ label }}
+            </TabsTrigger>
+          </TabsList>
+          <div v-if="tab !== 'study' && tab !== 'plan'" class="tw:grid tw:gap-3 tw:sm:grid-cols-3">
+            <label class="tw:grid tw:gap-1">科目
+              <select v-model="subject" aria-label="科目" data-testid="timeline-subject" class="profile-filter"><option value="">全部</option><option v-for="s in subjects" :key="s" :value="s">{{ s }}</option></select>
+            </label>
+            <label v-if="tab !== 'report'" class="tw:grid tw:gap-1">起始日期<input v-model="from" aria-label="起始日期" type="date" class="profile-filter" /></label>
+            <label v-if="tab !== 'report'" class="tw:grid tw:gap-1">結束日期<input v-model="until" aria-label="結束日期" type="date" class="profile-filter" /></label>
+          </div>
+          <p v-if="coverage.capped_sources?.length" role="status" class="tw:text-muted-foreground">各來源最多顯示最近 {{ coverage.limit_per_source }} 筆，較早紀錄未包含在本頁。</p>
           <TabsContent value="overview" class="tw:space-y-3">
             <Card><CardHeader><CardTitle class="tw:text-tpl-list">最近上課進度</CardTitle></CardHeader><CardContent class="tw:space-y-2 tw:break-words">
               <template v-if="latest"><p>{{ latest.date }} · {{ latest.subject }}</p><p v-if="latest.progress" class="tw:whitespace-pre-wrap">{{ latest.progress }}</p><p v-if="latest.content" class="tw:whitespace-pre-wrap">{{ latest.content }}</p></template>

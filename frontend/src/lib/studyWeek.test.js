@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { KIND_OPTIONS, attendanceThisMonth, dayLabel, groupByDay, planProgress, unitsInWeek, weekDays, weekRangeText, weekStartOf, weekTaskProgress } from './studyWeek';
 
-const sign = (date, attendance, extra = {}) => ({ type: 'attendance', id: Math.random(), date, attendance, ...extra });
+const sign = (date, attendance, extra = {}) => ({
+  type: 'attendance', date, attendance, attended: ({ 到班: true, 遲到: true, 補課: true, 缺席: false, 請假: false })[attendance] ?? null, ...extra,
+});
 
 describe('progress strip measures (issue 5269 step 3)', () => {
   it('week tasks: done / total, and no figure at all for an empty week', () => {
@@ -23,6 +25,19 @@ describe('progress strip measures (issue 5269 step 3)', () => {
     expect(attendanceThisMonth([sign('2026-10-30', '到班')], '2026-11-13')).toEqual({ status: 'none' });
     expect(attendanceThisMonth(null, '2026-11-13')).toEqual({ status: 'unavailable' });
   });
+  it('uses the lesson outcome even when display wording changes and ignores cancelled and non-class rows', () => {
+    const items = [
+      sign('2026-11-02', '有到', { attended: true }),
+      sign('2026-11-04', '未到', { type: 'evaluation', attended: false }),
+      sign('2026-11-05', '到班', { attended: true, session_status: 'cancelled' }),
+      sign('2026-11-06', '到班', { attended: null }),
+    ];
+    expect(attendanceThisMonth(items, '2026-11-13')).toEqual({ status: 'ok', came: 1, total: 2, percent: 50 });
+  });
+  it('does not publish a partial rate for mixed-version responses', () => {
+    const untyped = { type: 'attendance', date: '2026-11-03', attendance: '到班' };
+    expect(attendanceThisMonth([sign('2026-11-02', '缺席'), untyped], '2026-11-13')).toEqual({ status: 'unavailable' });
+  });
   it('attendance: refuses to guess when a capped source may have cut into the month', () => {
     const items = [sign('2026-11-02', '到班')];
     expect(attendanceThisMonth(items, '2026-11-13', ['attendance']).status).toBe('partial');
@@ -30,7 +45,7 @@ describe('progress strip measures (issue 5269 step 3)', () => {
     expect(attendanceThisMonth(items, '2026-11-13', ['exam_score']).status).toBe('ok');
   });
   it('attendance: each capped source is judged on its own oldest row', () => {
-    const evalRow = (date) => ({ type: 'evaluation', id: Math.random(), date, attendance: '到班' });
+    const evalRow = (date) => sign(date, '到班', { type: 'evaluation' });
     // Sign-ins reach back to October (their cap cannot hide November), but evaluations are capped and their oldest row is in November.
     const items = [sign('2026-10-01', '到班'), sign('2026-11-02', '到班'), evalRow('2026-11-03'), evalRow('2026-11-09')];
     expect(attendanceThisMonth(items, '2026-11-13', ['evaluation']).status).toBe('partial');

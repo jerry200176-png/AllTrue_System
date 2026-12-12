@@ -21,13 +21,14 @@ export const PLAN = {
   ],
 };
 
-/** Sign-ins of the month of TODAY (and one from last month that must not count): 3 of 4 came this month. */
+/** Three of four came this month. Ignore last month and the stale sign-in on a cancelled lesson. */
 export const TIMELINE_ITEMS = [
-  { type: 'attendance', id: 901, date: '2026-11-02', subject: '數學', attendance: '到班' },
-  { type: 'attendance', id: 902, date: '2026-11-05', subject: '數學', attendance: '遲到' },
-  { type: 'attendance', id: 903, date: '2026-11-09', subject: '數學', attendance: '到班' },
-  { type: 'attendance', id: 904, date: '2026-11-11', subject: '數學', attendance: '缺席' },
-  { type: 'attendance', id: 905, date: '2026-10-28', subject: '數學', attendance: '缺席' },
+  { type: 'attendance', id: 901, date: '2026-11-02', subject: '數學', attendance: '到班', attended: true, session_status: 'completed' },
+  { type: 'attendance', id: 902, date: '2026-11-05', subject: '數學', attendance: '遲到', attended: true, session_status: 'completed' },
+  { type: 'attendance', id: 903, date: '2026-11-09', subject: '數學', attendance: '到班', attended: true, session_status: 'completed' },
+  { type: 'attendance', id: 904, date: '2026-11-11', subject: '數學', attendance: '缺席', attended: false, session_status: 'absent' },
+  { type: 'attendance', id: 905, date: '2026-10-28', subject: '數學', attendance: '缺席', attended: false, session_status: 'absent' },
+  { type: 'attendance', id: 906, date: '2026-11-12', subject: '數學', attendance: '到班', attended: null, session_status: 'cancelled' },
 ];
 
 /** Classmates offered by the 套用到同班 picker (long names on purpose). */

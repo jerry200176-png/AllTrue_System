@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-12-billing-note-buttons
+    published_at: "2026-12-12"
+    audiences:
+      - director
+    importance: digest
+    title: 帳務提醒旁邊直接有按鈕
+    summary: 兩期日期重疊、帳單照實際堂數計算時，不用再自己去找課程。
+    items:
+      - category: improved
+        text: 兩期日期重疊時按「到課程處理」，會打開這位學生的課程。帳單照實際堂數計算時，可按「上課明細」核對。
+    source_refs:
+      - "changelog:2026-12-12:billing-note-buttons"

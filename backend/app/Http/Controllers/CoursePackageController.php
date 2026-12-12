@@ -715,21 +715,21 @@ class CoursePackageController extends Controller
                     $byDate[$d][] = ['campus' => $campus, 'start' => $st, 'end' => $et];
                 }
             }
+            $now = Carbon::now();
+            $slots = ClassSession::whereIn('StudentClassID', array_keys($memberCampuses))->where('Status', 'scheduled')
+                ->where(fn ($q) => $q->where('SessionDate', '>', $now->toDateString())
+                    ->orWhere(fn ($q) => $q->where('SessionDate', $now->toDateString())->where('EndTime', '>', $now->toTimeString())))
+                ->toBase()->get(['StudentClassID', 'SessionDate', 'StartTime', 'EndTime'])->map(fn ($s) => (array) $s)->all();
+            $meta = [];
             foreach ($locationMembers as $course) {
-                $now = Carbon::now();
-                $slots = ClassSession::where('StudentClassID', $course->ID)->where('Status', 'scheduled')
-                    ->where(fn ($q) => $q->where('SessionDate', '>', $now->toDateString())
-                        ->orWhere(fn ($q) => $q->where('SessionDate', $now->toDateString())->where('EndTime', '>', $now->toTimeString())))
-                    ->toBase()->get(['SessionDate as date', 'StartTime as start_time', 'EndTime as end_time'])
-                    ->map(fn ($slot) => (array) $slot);
-                $conflicts = app(ScheduleGuardService::class)->validateOccurrences([
-                    'teacher_id' => $course->TeacherID, 'branch_id' => $course->teachingCampusId(), 'room_id' => $course->room_id,
+                $meta[$course->ID] = [
+                    'teacher_id' => $course->TeacherID, 'branch_id' => $memberCampuses[$course->ID], 'room_id' => $course->room_id,
                     'class_type' => $course->ClassType, 'exclude_course_id' => $course->ID,
                     'exclude_student_id' => $course->StudentID,
-                ], $slots, true, true);
-                if ($conflicts) {
-                    throw new HttpResponseException(response()->json(['message' => $conflicts[0]['message'], 'conflicts' => $conflicts], 409));
-                }
+                ];
+            }
+            foreach (PackagePlannedDates::conflicts($meta, $slots, true) as $conflicts) {
+                throw new HttpResponseException(response()->json(['message' => $conflicts[0]['message'], 'conflicts' => $conflicts], 409));
             }
             // 統計補排後實際 ClassSession 數量與首堂日期
             foreach ($membersScheduled as &$ms) {

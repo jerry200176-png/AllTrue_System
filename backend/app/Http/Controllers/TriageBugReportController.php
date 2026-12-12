@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Validator;
 /** Read-only bug report access for a triage token (GET only); AuthenticateTriageToken audits, RestrictAccessTokenScope closes every other route. */
 class TriageBugReportController extends Controller
 {
-    private const STATUSES = ['new', 'triaged', 'in_progress', 'resolved', 'closed'];
+    private const STATUSES = ['new', 'triaged', 'in_progress', 'resolved', 'closed', 'logged'];
 
     public function index(Request $request)
     {
@@ -26,7 +26,7 @@ class TriageBugReportController extends Controller
             return response()->json(['message' => 'Invalid query', 'errors' => $validator->errors()], 422);
         }
         $data = $validator->validated();
-        $statuses = array_values(array_filter(explode(',', (string) ($data['status'] ?? ''))));
+        $statuses = array_values(array_diff(explode(',', (string) ($data['status'] ?? '')), ['']));
         if (array_diff($statuses, self::STATUSES) !== []) {
             return response()->json(['message' => 'Invalid status', 'allowed' => self::STATUSES], 422);
         }
@@ -35,8 +35,14 @@ class TriageBugReportController extends Controller
             ->where('id', '>', (int) ($data['since_id'] ?? 0))
             ->orderBy('id')
             ->limit((int) ($data['limit'] ?? $max));
-        if ($statuses !== []) {
-            $query->whereIn('status', $statuses);
+        // Triage history keeps all closed reports. "logged" selects the still-pending subset.
+        $stored = array_values(array_diff($statuses, ['logged']));
+        if (in_array('logged', $statuses, true) && !in_array('closed', $stored, true)) {
+            $logged = BugReportService::loggedNotDoneIds();
+            $query->where(fn ($q) => $q->whereIn('status', $stored)
+                ->orWhere(fn ($pending) => $pending->where('status', 'closed')->whereIn('id', $logged)));
+        } elseif ($stored !== []) {
+            $query->whereIn('status', $stored);
         }
         if (isset($data['reporter_user_id'])) {
             $query->where('reporter_user_id', (int) $data['reporter_user_id']);

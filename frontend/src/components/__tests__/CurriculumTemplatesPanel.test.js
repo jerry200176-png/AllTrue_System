@@ -91,6 +91,28 @@ describe('教材範本庫 panel', () => {
     expect(units[0]).toEqual({ title: '1-1 我改過', note: '第一章 數與數線', exam_sequence: null });
   });
 
+  it('imports the reviewed social studies outline into an editable draft without assigning exam dates', async () => {
+    const f = stub();
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await flushPromises();
+    await w.get('select[aria-label="科目"]').setValue('Social');
+    await w.get('select[aria-label="年級"]').setValue('J1');
+    await flushPromises();
+    await btn(w, '新增範本').trigger('click');
+    await w.get('select[aria-label="從出版社目錄帶入"]').setValue('Social-J1-1-翰林');
+    await btn(w, '帶入').trigger('click');
+    expect(w.get('input[aria-label="單元 1 名稱"]').element.value).toBe('第一章 認識位置與地圖');
+    expect(f.mock.calls.every(([, opts]) => !opts.method || opts.method === 'GET')).toBe(true);
+    await w.get('input[aria-label="單元 1 名稱"]').setValue('本校補充');
+    await btn(w, '儲存').trigger('click');
+    await flushPromises();
+    expect(bodyOf(f, 'POST')).toMatchObject({ title: '七年級上學期社會（翰林）', grade: 'J1', subject: 'Social', status: 'draft', campus_id: 1 });
+    const units = bodyOf(f, 'PUT').units;
+    expect(units).toHaveLength(19);
+    expect(units[0]).toEqual({ title: '本校補充', note: '第一篇 臺灣的環境（上）', exam_sequence: null });
+    expect(units.every(u => u.exam_sequence === null)).toBe(true);
+  });
+
   it('keeps edits until replacement is confirmed and clears stale catalog choices', async () => {
     const f = stub();
     const w = mount(Panel, { props: { branchId: 1, isDirector: true }, attachTo: document.body });

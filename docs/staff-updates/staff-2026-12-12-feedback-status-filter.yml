@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-12-feedback-status-filter
+    published_at: "2026-12-12"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 搜尋回報時保留已選的狀態
+    summary: 例如先選「已記錄未做」，再搜尋教材或重新排序，就只會看到這個狀態的回報。
+    items:
+      - category: improved
+        text: 「已解決」只列出待確認的回報。要找結案紀錄，請選「已關閉」。
+    source_refs:
+      - "changelog:2026-12-12:feedback-status-filter"

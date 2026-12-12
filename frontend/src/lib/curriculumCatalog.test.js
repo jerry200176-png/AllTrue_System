@@ -15,6 +15,20 @@ test('every catalog entry fits what the template API accepts', () => {
   }
 });
 
+test('social studies keeps the introduction, different part lengths and book order', () => {
+  const books = catalogFor('Social', 'J1');
+  assert.equal(books[0]?.label, '七年級上學期社會（翰林）');
+  const units = catalogUnits(books[0]);
+  assert.deepEqual(units[6], { title: '導言 歷史的基礎觀念', note: '第二篇 臺灣的歷史（上）' });
+  assert.equal(units[18].title, '第六章 部落與公民參與');
+  assert.equal(catalogUnits(books[1]).length, 18);
+  const j2 = catalogFor('Social', 'J2');
+  assert.deepEqual(j2.map(c => c.semester), [1, 2]);
+  assert.deepEqual(j2[0].chapters.map(([, sections]) => sections.length), [4, 2, 6, 6]);
+  assert.equal(catalogUnits(j2[1]).length, 18);
+  assert.deepEqual(catalogFor('Social', 'J3'), []);
+});
+
 test('offers only the chosen subject and grade, in book order', () => {
   const j1 = catalogFor('Math', 'J1');
   assert.equal(j1.length, 6);

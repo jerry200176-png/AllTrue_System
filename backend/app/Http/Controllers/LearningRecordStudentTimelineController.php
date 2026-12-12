@@ -67,7 +67,6 @@ class LearningRecordStudentTimelineController extends Controller
             ->when($sessionIds !== null, fn ($q) => $q->whereIn('ClassSessionID', array_merge($sessionIds, $records->pluck('ClassSessionID')->filter()->all())))
             ->selectRaw('MAX(id)')->groupBy('ClassSessionID');
         $signIns = DB::table('StudentSingIn')->whereIn('id', $latestSignIns)->pluck('Status', 'ClassSessionID');
-        $statusLabel = fn ($code) => $code === null ? null : AttendanceStatus::label((string) $code);
 
         // #6094: a result counts only while the record it graded is visible here, live, not on a cancelled lesson, in the
         // same course and earlier (the save rules, re-checked on read); otherwise its link and copied notes are withheld.
@@ -84,9 +83,10 @@ class LearningRecordStudentTimelineController extends Controller
                 'type' => 'evaluation', 'id' => $r->id, 'date' => substr((string) $r->SessionDate, 0, 10),
                 'subject_id' => $subjectId, 'subject' => $subjectNames[$subjectId] ?? ($r->Subject ?: null),
                 'homework_status' => $r->HomeworkStatus, 'quiz' => $r->QuizScore, 'next_week_scope' => $r->NextWeekTestScope,
-                'progress' => $r->Progress, 'content' => $r->Content, 'session_status' => $r->classSession?->Status,
+                'progress' => $r->Progress, 'content' => $r->Content,
                 'has_substantive_progress' => LearningRecordMutableOwnership::hasSubstantiveProgress($r),
-                'approval_status' => $r->Status, 'attendance' => $statusLabel($signIns[$r->ClassSessionID] ?? null),
+                'approval_status' => $r->Status,
+                ...self::attendanceFields($signIns[$r->ClassSessionID] ?? null, $r->classSession?->Status),
                 // TrueFit V1 (#4970): staff-only learning loop; checked_text / checked_remedy are what check_result graded.
                 'course_id' => (int) $r->StudentClassID, 'stuck_points' => $r->StuckPoints, 'remedy' => $r->Remedy,
                 'next_check' => $r->NextCheck, 'check_result' => $r->CheckResult, 'start_time' => $r->StartTime ? substr((string) $r->StartTime, 0, 5) : null,
@@ -96,7 +96,7 @@ class LearningRecordStudentTimelineController extends Controller
         }
 
         $sessions = DB::table('ClassSession')->whereIn('id', $signIns->keys()->diff($evaluated)->all())
-            ->orderByDesc('SessionDate')->limit(self::PER_SOURCE_LIMIT + 1)->get(['id', 'StudentClassID', 'SessionDate', 'SubjectID']);
+            ->orderByDesc('SessionDate')->limit(self::PER_SOURCE_LIMIT + 1)->get(['id', 'StudentClassID', 'SessionDate', 'SubjectID', 'Status']);
         if ($sessions->count() > self::PER_SOURCE_LIMIT) $capped[] = 'attendance';
         $sessions = $sessions->take(self::PER_SOURCE_LIMIT);
         foreach ($sessions as $s) {
@@ -104,7 +104,7 @@ class LearningRecordStudentTimelineController extends Controller
             $items[] = [
                 'type' => 'attendance', 'id' => $s->id, 'date' => substr((string) $s->SessionDate, 0, 10),
                 'subject_id' => $subjectId, 'subject' => $subjectNames[$subjectId] ?? null,
-                'attendance' => $statusLabel($signIns[$s->id] ?? null),
+                ...self::attendanceFields($signIns[$s->id] ?? null, $s->Status),
             ];
         }
 
@@ -153,6 +153,21 @@ class LearningRecordStudentTimelineController extends Controller
         usort($items, fn ($x, $y) => [$y['date'], $y['id']] <=> [$x['date'], $x['id']]);
 
         return response()->json(['items' => $items, 'coverage' => ['limit_per_source' => self::PER_SOURCE_LIMIT, 'capped_sources' => $capped]]);
+    }
+
+    /**
+     * Preserve the sign-in label for history. Null means the lesson is outside the monthly class rate.
+     * @return array{attendance:?string, session_status:?string, attended:?bool}
+     */
+    private static function attendanceFields(?string $code, ?string $sessionStatus): array
+    {
+        $counts = $sessionStatus !== 'cancelled' && in_array($code, ['present', 'late', 'makeup', 'absent', 'leave'], true);
+
+        return [
+            'attendance' => $code === null ? null : AttendanceStatus::label($code),
+            'session_status' => $sessionStatus,
+            'attended' => $counts ? AttendanceStatus::META[$code]['attended'] : null,
+        ];
     }
 
     /**

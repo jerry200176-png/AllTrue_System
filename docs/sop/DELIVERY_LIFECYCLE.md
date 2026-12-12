@@ -419,6 +419,14 @@ plaintext is shown once and expires after `config/triage_tokens.php` `ttl_days`
 production host. The token reads live data, so the 15-minute dump freshness gate
 does not apply to it; the dumps above stay the fallback when no token is set.
 
+For the live 已記錄，還沒做 list, start at
+`/api/v1/triage/bug-reports?status=logged&since_id=0&limit=100` and follow
+`next_since_id` to an empty page. This filter uses the staff inbox's pending
+list. Rows retain their stored `closed` status. The existing triage
+`status=closed` query still includes every closed report. Comma-separated
+filters such as `status=new,triaged,in_progress,logged` return the union.
+Restart at zero when reconciling, because older reports can change state.
+
 For the selected report's complete reporter history (`AI_REGRESSION_LESSONS.md` §R51), take
 `reporter_user_id` from its detail and list
 `/api/v1/triage/bug-reports?reporter_user_id=<id>&since_id=0&limit=100`.

@@ -5,9 +5,11 @@ namespace Tests\Feature;
 use App\Models\BugReport;
 use App\Models\BugReportAttachment;
 use App\Models\BugReportComment;
+use App\Models\BugReportEvidence;
 use App\Models\BugReportStatusLog;
 use App\Models\User;
 use App\Models\UserCampus;
+use App\Services\BugReportService;
 use Database\Factories\CampusFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -57,6 +59,64 @@ final class TriageReporterHistoryTest extends TestCase
         $this->assertSame([$own->id], array_column($filtered->json('data'), 'id'));
         $unfiltered = $this->getJson('/api/v1/triage/bug-reports?status=triaged', $headers)->assertOk();
         $this->assertSame([$own->id, $other->id], array_column($unfiltered->json('data'), 'id'));
+    }
+
+    public function test_logged_filter_follows_ship_evidence_without_changing_closed_history(): void
+    {
+        $headers = $this->headers();
+        $admin = $this->user('S');
+        $reporter = $this->user('T');
+        $open = $this->bug($reporter, 'new', 1);
+        $ordinary = $this->bug($reporter, 'closed', 1);
+        $first = $this->logged($reporter, $admin);
+        $other = $this->logged($this->user('T'), $admin);
+        $declined = $this->logged($reporter, $admin, 'not_planned');
+        $last = $this->logged($reporter, $admin);
+        $path = '/api/v1/triage/bug-reports?status=';
+        $own = 'logged&reporter_user_id=' . $reporter->id;
+
+        $page = $this->getJson($path . $own . '&limit=1', $headers)->assertOk();
+        $page->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $first->id)
+            ->assertJsonPath('data.0.status', 'closed')->assertJsonPath('next_since_id', $first->id);
+        $this->getJson($path . $own . '&since_id=' . $first->id, $headers)->assertOk()
+            ->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $last->id);
+        $mixed = $this->getJson($path . 'new,' . $own, $headers)->assertOk();
+        self::assertSame([$open->id, $first->id, $last->id], array_column($mixed->json('data'), 'id'));
+
+        $close = BugReportStatusLog::where('bug_report_id', $first->id)->where('to_status', 'closed')->max('id');
+        $sha = str_repeat('a', 40);
+        BugReportEvidence::create([
+            'bug_report_id' => $first->id, 'source_ref' => "logged_ship:{$close}:{$sha}",
+            'evidence_type' => BugReportEvidence::TYPE_RESOLUTION_PRODUCTION_VERIFICATION,
+            'production_revision' => $sha, 'deploy_run_id' => '42', 'verified_by' => $admin->id,
+            'verified_at' => now(), 'created_at' => now(),
+        ]);
+        $logged = $this->getJson($path . 'logged', $headers)->assertOk();
+        self::assertSame([$other->id, $last->id], array_column($logged->json('data'), 'id'));
+        foreach (['closed', 'closed,logged'] as $status) {
+            $history = $this->getJson($path . $status, $headers)->assertOk();
+            self::assertSame([$ordinary->id, $first->id, $other->id, $declined->id, $last->id], array_column($history->json('data'), 'id'));
+        }
+        $this->getJson($path . 'logged,unknown', $headers)->assertStatus(422);
+        $this->getJson($path . '0', $headers)->assertStatus(422);
+    }
+
+    public function test_logged_with_no_matches_does_not_return_unrelated_reports(): void
+    {
+        $headers = $this->headers();
+        $this->bug($this->user('T'), 'closed', 1);
+        $this->getJson('/api/v1/triage/bug-reports?status=logged', $headers)->assertOk()
+            ->assertJsonCount(0, 'data')->assertJsonPath('next_since_id', null);
+    }
+
+    private function logged(User $reporter, User $admin, string $kind = 'suggestion'): BugReport
+    {
+        $bug = $this->bug($reporter, 'triaged', 1);
+        $result = BugReportService::closeAsLogged($bug->id, $admin->id, $kind,
+            'https://github.com/jerry200176-png/AllTrue_System/issues/' . $bug->id, 'History fixture');
+        self::assertTrue($result['ok']);
+
+        return $bug;
     }
 
     // #5118: each HTTP page observes live membership; an empty page is not an atomic snapshot.
