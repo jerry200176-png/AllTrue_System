@@ -54,8 +54,7 @@ class InvoiceAmountReconciliationService
      *   applied_amount:int,
      *   overpaid_amount:int,
      *   outstanding_amount:int,
-     *   is_estimate:bool,
-     *   bills_whole_month:bool
+     *   is_estimate:bool
      * }
      */
     public function resolve(Invoice $invoice, ?StudentClass $course = null): array
@@ -87,7 +86,6 @@ class InvoiceAmountReconciliationService
         // cross-month cycle, or no lesson price to compute from).
         $repriceable = false;
         $periodSessions = null;
-        $billsWholeMonth = false; // the stored total is exactly the price of every held lesson of the month
         $periodStart = null;
         $periodEnd = null;
         $billingPeriod = (string) ($invoice->getAttribute('billing_period')
@@ -149,8 +147,6 @@ class InvoiceAmountReconciliationService
                 && $computedTotalAmount !== $storedTotalAmount
                 && !($invoice->isFullDiscount() && $invoice->freeGiftHolds($course)); // #4018: an evidenced full discount is NT$0 by decision, not a discrepancy
 
-            $billsWholeMonth = !$multiCourse && $billing['source'] === 'billable_sessions'
-                && $periodSessions > 0 && $computedTotalAmount === $storedTotalAmount;
             $repriceable = !$multiCourse && $billing['source'] === 'billable_sessions'
                 && (string) ($invoice->getAttribute('Status') ?? '') === 'unpaid'
                 && $netApplied === 0;
@@ -172,7 +168,6 @@ class InvoiceAmountReconciliationService
             'amount_source' => $amountSource,
             'amount_discrepancy' => $amountDiscrepancy,
             'repriceable' => $repriceable,
-            'bills_whole_month' => $billsWholeMonth,
             'period_sessions' => $periodSessions,
             'period_start' => $periodStart,
             'period_end' => $periodEnd,

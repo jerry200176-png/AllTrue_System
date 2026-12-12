@@ -257,7 +257,7 @@ class MonthlyBillingService
             ->map(fn ($date) => substr((string) $date, 0, 10))->filter(fn (string $date) => $date >= $start && $date <= $end)->sort();
         foreach ($dates->groupBy(fn (string $date) => substr($date, 0, 7))->sortKeys() as $month => $monthDates) {
             $open = $monthDates->reject(fn (string $date) => collect($ranges)->contains(fn ($r) => $date >= $r[1] && $date <= $r[2]))->values();
-            if ($open->isEmpty()) {
+            if ($open->isEmpty() || $invoices->contains(fn (Invoice $i) => $this->billsWholeMonth($i, $course, (string) $month))) {
                 continue;
             }
 
@@ -266,6 +266,25 @@ class MonthlyBillingService
         }
 
         return null;
+    }
+
+    /**
+     * #5382: this bill's total is exactly the price of every held lesson of its month and no lesson of that month is still
+     * planned, so it covers them all even when its line keeps older dates (the total was corrected, the line was not).
+     * With a planned lesson left, the total may be paying for that one instead, so the line's dates stay the answer.
+     */
+    private function billsWholeMonth(Invoice $invoice, Model $course, string $month): bool
+    {
+        [$from, $to] = $this->serviceRangeForCourse($invoice, (int) $course->getKey());
+        if ((int) $invoice->StudentClassID !== (int) $course->getKey() || (string) $invoice->billing_period !== $month || $invoice->isEstimate()
+            || ($from !== null && (substr($from, 0, 7) !== $month || substr((string) $to, 0, 7) !== $month))
+            || $invoice->getRelationValue('items')->pluck('StudentClassID')->filter()->unique()->count() > 1) {
+            return false;
+        }
+        $price = $this->summarizePeriod($course, $month);
+
+        return $price['source'] === 'billable_sessions' && $price['charge'] > 0 && $price['charge'] === (int) $invoice->TotalAmount
+            && $this->slipSessions($course, $month, null, null)->count() === $price['period_sessions'];
     }
 
     /**
@@ -635,12 +654,8 @@ class MonthlyBillingService
             // upcoming lessons too. Void/cancelled invoices keep the billed-only list.
             $includeUpcoming = !$projection['repriceable']
                 && !in_array((string) ($invoice->Status ?? ''), ['void', 'cancelled'], true);
-            // #5382: the line's dates can be older than its total. When the total is exactly the month's held lessons, every
-            // one of them is on this bill; widening to held days only adds no upcoming lesson.
-            if ($includeUpcoming && $serviceStart !== null && $serviceEnd !== null && ($projection['bills_whole_month'] ?? false)) {
-                $held = array_column($this->slipSessionDetailsForPeriod($monthlyCourse, $period), 'date');
-                $serviceStart = min($serviceStart, ...$held);
-                $serviceEnd = max($serviceEnd, ...$held);
+            if ($includeUpcoming && $this->billsWholeMonth($invoice, $monthlyCourse, $period)) {
+                $serviceStart = $serviceEnd = null;
             }
             $rows = $this->slipSessionDetailsForPeriod($monthlyCourse, $period, $serviceStart, $serviceEnd, includeUpcoming: $includeUpcoming);
             // in-app #638: a bill for several monthly courses lists every course's lessons, not only the first one's.
