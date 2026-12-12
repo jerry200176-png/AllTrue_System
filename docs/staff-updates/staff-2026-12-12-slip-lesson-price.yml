@@ -5,10 +5,10 @@ updates:
       - director
       - super_admin
     importance: digest
-    title: 繳費單會寫一堂課多少錢
-    summary: 用小時計價的課，繳費單除了每小時單價，也會寫每堂幾小時、每堂多少錢。
+    title: 繳費單會寫一堂課多久
+    summary: 用小時計價的課，繳費單除了每小時單價，也會寫每堂上多久。
     items:
       - category: improved
-        text: 每小時單價下面會多一行，寫每堂幾小時、每堂多少錢。每堂時間不一樣長的課不會寫。
+        text: 每小時單價下面會多一行，寫每堂上多久。每堂時間不一樣長的課不會寫。
     source_refs:
       - "changelog:2026-12-12:slip-lesson-price"

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { mount } from '@vue/test-utils';
 import BillingDocument from '../BillingDocument.vue';
-import { paymentSlipView, slipPlainText, unitPriceLabel, hourlyLessonLabel, formatSessionDate, statusTone, isDone, STATUS_ZH } from '../../lib/billingDocumentView.js';
+import { paymentSlipView, slipPlainText, unitPriceLabel, lessonLengthLabel, formatSessionDate, statusTone, isDone, STATUS_ZH } from '../../lib/billingDocumentView.js';
 
 describe('paymentSlipView', () => {
   // In-app #548: transferred history and future bookings can exceed the
@@ -44,20 +44,22 @@ describe('paymentSlipView', () => {
     expect(invoice.items[0].unit_price).toBe('NT$ 750／堂');
   });
 
-  it('an hourly price also says what one lesson costs, only when every lesson is equally long (#5379)', () => {
+  it('an hourly price also says how long a lesson is, only when every lesson is equally long (#5379)', () => {
     const two = { date: '2026-11-03', start_time: '18:00', end_time: '20:00', status: 'scheduled' };
     const doc = paymentSlipView({ ...overplanned, unit_price: 1200, unit_price_unit: 'hour', sessions: [two, { ...two, date: '2026-11-10' }] });
     const w = mount(BillingDocument, { props: { doc } });
-    expect(w.get('.slip-items .unit-price').text()).toBe('NT$ 1,200／小時每堂 2 小時 NT$ 2,400');
-    expect(slipPlainText(doc)).toContain('單價 NT$ 1,200／小時　每堂 2 小時 NT$ 2,400');
+    expect(w.get('.slip-items .unit-price').text()).toBe('NT$ 1,200／小時每堂 2 小時');
+    expect(slipPlainText(doc)).toContain('單價 NT$ 1,200／小時　每堂 2 小時');
     expect(doc.amount).toBe(8000); // display only
-    expect(hourlyLessonLabel(1200, 'hour', [two, { ...two, end_time: '19:30' }])).toBe(''); // mixed lengths
-    expect(hourlyLessonLabel(1000, 'hour', [{ ...two, end_time: '19:30:00' }])).toBe('每堂 1.5 小時 NT$ 1,500');
-    expect(hourlyLessonLabel(1200, 'hour', [{ ...two, end_time: null }])).toBe('');
-    expect(hourlyLessonLabel(1200, 'session', [two])).toBe('');
+    expect(lessonLengthLabel('hour', [two, { ...two, end_time: '19:30' }])).toBe(''); // mixed lengths
+    expect(lessonLengthLabel('hour', [{ ...two, end_time: '19:30:00' }])).toBe('每堂 1.5 小時');
+    expect(lessonLengthLabel('hour', [{ ...two, end_time: '19:40' }])).toBe('每堂 100 分鐘');
+    expect(lessonLengthLabel('hour', [{ ...two, end_time: null }])).toBe('');
+    expect(lessonLengthLabel('session', [two])).toBe('');
     const line = { description: '數學', amount: 2400, unit_price: 1200, unit_price_unit: 'hour' };
-    expect(paymentSlipView({ invoice_id: 7, items: [line], sessions: [two] }).items[0].lesson_price).toBe('每堂 2 小時 NT$ 2,400');
-    expect(paymentSlipView({ invoice_id: 7, items: [line, line], sessions: [two] }).items[0].lesson_price).toBe('');
+    expect(paymentSlipView({ invoice_id: 7, items: [line], sessions: [two] }).items[0].lesson_length).toBe('每堂 2 小時');
+    expect(paymentSlipView({ invoice_id: 7, items: [line, line], sessions: [two] }).items[0].lesson_length).toBe('');
+    expect(paymentSlipView({ invoice_id: 7, items: [{ ...line, unit_price: null }], sessions: [two] }).items[0].lesson_length).toBe('');
   });
 
   it('shows a whole monthly invoice with its service dates and attendance records in both slip formats', () => {
