@@ -19,6 +19,72 @@ async function open({ role = 'director', payload = data(), action = 'documents',
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); document.body.innerHTML = ''; });
 
 describe('#4148 bill-linked receipt lookup', () => {
+  it('keeps unpaid bills compact until their dates or notes are requested (#572)', async () => {
+    const payload = data();
+    payload.invoices = [501, 502, 503].map(id => ({ ...invoice(id, []), status: 'unpaid', outstanding_amount: 1000, calculated_applied_amount: 0 }));
+    const { wrapper: w, fetchMock } = await open({ payload });
+    try {
+      expect(w.findAll('[data-testid^="ledger-invoice-toggle-"]')).toHaveLength(3);
+      expect(w.findAll('.ledger-detail-row')).toHaveLength(0);
+      expect(w.find('[data-testid="ledger-fold-receipts"]').exists()).toBe(false);
+      const toggle = w.get('[data-testid="ledger-invoice-toggle-502"]');
+      await toggle.trigger('click');
+      await flushPromises();
+      expect(w.findAll('.ledger-detail-row')).toHaveLength(1);
+      expect(w.get('[data-testid="ledger-invoice-payments-502"]').text()).toContain('尚無收款紀錄');
+      await toggle.trigger('click');
+      expect(w.findAll('.ledger-detail-row')).toHaveLength(0);
+      expect(fetchMock.mock.calls.every(([, options]) => !options?.method || options.method === 'GET')).toBe(true);
+    } finally { w.unmount(); }
+  });
+
+  it('never offers empty disclosures, and focuses the existing receipts without a bill (#572)', async () => {
+    const payload = { ...data(), invoices: [] };
+    const blank = await open({ payload });
+    try {
+      expect(blank.wrapper.find('button[data-testid^="ledger-fold-"]').exists()).toBe(false);
+      expect(blank.wrapper.text()).toContain('還沒開帳單，也沒收款');
+    } finally { blank.wrapper.unmount(); }
+    payload.receipts = [{ report_id: 800, student_class_id: 42, status: 'confirmed', amount: 1000 }];
+    const { wrapper: w } = await open({ payload });
+    try {
+      expect(w.find('button[data-testid="ledger-fold-invoices"]').exists()).toBe(false);
+      expect(document.activeElement).toBe(w.get('[data-testid="ledger-fold-receipts"]').element);
+      await w.get('[data-testid="ledger-receipt-view-800"]').trigger('click');
+      expect(w.get('[data-testid="lookup-receipt"]').text()).toContain('800');
+    } finally { w.unmount(); }
+  });
+  it('keeps the other-records control available when there are only voided receipts (#572)', async () => {
+    const payload = { ...data(), invoices: [], receipts: [{ report_id: 811, student_class_id: 42, status: 'voided', amount: 1000 }] };
+    const { wrapper: w } = await open({ payload });
+    try {
+      const fold = w.get('[data-testid="ledger-fold-receipts"]');
+      const region = w.get('#' + fold.attributes('aria-controls'));
+      const toggle = region.get('[data-testid="ledger-other-receipts-toggle"]');
+      expect(region.findAll('.ledger-receipt')).toHaveLength(0);
+      await toggle.trigger('click');
+      expect(region.findAll('.ledger-receipt')).toHaveLength(1);
+      expect(region.find('[data-testid="ledger-receipt-view-811"]').exists()).toBe(false);
+    } finally { w.unmount(); }
+  });
+
+  it('uses the selected package when only another subject has a receipt, never an unrelated course (#572)', async () => {
+    const payload = { ...data(), invoices: [], courses: [{ id: 42, package_id: 8 }, { id: 43, package_id: 8 }] };
+    payload.receipts = [{ report_id: 810, student_class_id: 43, status: 'confirmed', amount: 1000 }];
+    const { wrapper: w } = await open({ payload });
+    try {
+      expect(w.find('[data-testid="ledger-target-empty"]').exists()).toBe(false);
+      expect(document.activeElement).toBe(w.get('[data-testid="ledger-fold-receipts"]').element);
+    } finally { w.unmount(); }
+    payload.receipts[0].student_class_id = 44;
+    const foreign = await open({ payload });
+    try {
+      expect(foreign.wrapper.get('[data-testid="ledger-target-empty"]').text()).toContain('這門課沒有帳單和收款');
+      expect(foreign.wrapper.get('[data-testid="ledger-foreign-receipts"]').text()).toContain('其他課程');
+      expect(document.activeElement).not.toBe(foreign.wrapper.get('[data-testid="ledger-fold-receipts"]').element);
+    } finally { foreign.wrapper.unmount(); }
+  });
+
   it('shows both equal-amount payments of their own invoice, opening the exact server-linked report without coverage or business writes', async () => {
     const payload = data();
     payload.invoices[0].outstanding_amount = 1000;

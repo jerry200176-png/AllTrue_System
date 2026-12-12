@@ -150,13 +150,15 @@
             <button v-if="doneContractCourses.length" class="ledger-more" type="button" :aria-expanded="showDoneContracts" data-testid="ledger-done-contracts-toggle" @click="showDoneContracts = !showDoneContracts">{{ showDoneContracts ? '收合已結清的舊合約' : `已結清的舊合約（${doneContractCourses.length}）` }}</button>
           </section>
 
-          <section class="ledger-section">
-            <h4><button type="button" class="ledger-fold" :aria-expanded="fold.inv" :aria-controls="fold.inv ? 'ledger-sec-invoices' : undefined" data-testid="ledger-fold-invoices" @click="fold.inv = !fold.inv">帳單（{{ payload.invoices?.length || 0 }}）<span v-if="invoiceWarnCount" class="ledger-fold__warn" data-testid="ledger-fold-warn">需留意 {{ invoiceWarnCount }}</span><span aria-hidden="true">{{ fold.inv ? '▾' : '▸' }}</span></button></h4>
+          <section v-if="payload.invoices?.length || ledgerBothEmpty" class="ledger-section">
+            <h4>
+              <button v-if="payload.invoices?.length" type="button" class="ledger-fold" :aria-expanded="fold.inv" :aria-controls="fold.inv ? 'ledger-sec-invoices' : undefined" data-testid="ledger-fold-invoices" @click="fold.inv = !fold.inv">帳單（{{ payload.invoices.length }}）<span v-if="invoiceWarnCount" class="ledger-fold__warn" data-testid="ledger-fold-warn">需留意 {{ invoiceWarnCount }}</span><span aria-hidden="true">{{ fold.inv ? '▾' : '▸' }}</span></button>
+              <span v-else tabindex="-1" data-testid="ledger-fold-invoices">帳單與收款</span>
+            </h4>
             <div v-if="ledgerBothEmpty && payload.scope?.no_payment_obligation" class="ledger-empty">輔導課不需繳費，所以這裡不會有帳單或收據。</div>
-            <div v-else-if="ledgerBothEmpty && payload.invoices?.length" class="ledger-empty" data-testid="ledger-target-empty">這門課沒有帳單和收款。下面是這位學生的其他紀錄。</div>
+            <div v-else-if="ledgerBothEmpty && (payload.invoices?.length || payload.receipts?.length)" class="ledger-empty" data-testid="ledger-target-empty">這門課沒有帳單和收款。下面是這位學生的其他紀錄。</div>
             <div v-else-if="ledgerBothEmpty" class="ledger-empty">還沒開帳單，也沒收款。登記收款後會出現在這裡。</div>
-            <div v-if="!payload.invoices?.length && !ledgerBothEmpty" class="ledger-empty">此學生尚無帳單。</div>
-            <div v-else-if="payload.invoices?.length && fold.inv" id="ledger-sec-invoices" class="ledger-table-wrap">
+            <div v-if="payload.invoices?.length && fold.inv" id="ledger-sec-invoices" class="ledger-table-wrap">
               <table class="ledger-table">
                 <thead>
                   <tr>
@@ -232,7 +234,7 @@
                         </div>
                       </td>
                     </tr>
-                    <tr v-if="isExpanded(inv.id) || documentsView" class="ledger-detail-row">
+                    <tr v-if="isExpanded(inv.id) || (documentsView && inv.payments?.length)" class="ledger-detail-row">
                       <td colspan="8">
                         <LedgerCoverageDates
                           v-if="isExpanded(inv.id)"
@@ -298,10 +300,10 @@
             </div>
           </section>
 
-          <section v-if="payload.receipts?.length || !ledgerBothEmpty" class="ledger-section">
+          <section v-if="payload.receipts?.length" class="ledger-section">
             <h4><button type="button" class="ledger-fold" :aria-expanded="fold.rcpt" :aria-controls="fold.rcpt ? 'ledger-sec-receipts' : undefined" data-testid="ledger-fold-receipts" @click="fold.rcpt = !fold.rcpt">收款紀錄（{{ payload.receipts?.length || 0 }}）<span aria-hidden="true">{{ fold.rcpt ? '▾' : '▸' }}</span></button></h4>
-            <div v-if="!payload.receipts?.length" class="ledger-empty">此學生尚無收款紀錄。</div>
-            <div v-else-if="fold.rcpt && shownReceipts.length" id="ledger-sec-receipts" class="ledger-receipts ledger-receipts--compact">
+            <div v-if="fold.rcpt" id="ledger-sec-receipts">
+              <div v-if="shownReceipts.length" class="ledger-receipts ledger-receipts--compact">
               <template v-for="r in shownReceipts" :key="r.report_id">
               <p v-if="r.report_id === firstForeignReceiptId" class="ledger-muted ledger-receipts__other" data-testid="ledger-foreign-receipts">其他課程的收款（不算在這門課）</p>
               <div class="ledger-receipt">
@@ -359,15 +361,16 @@
                 />
               </div>
               </template>
+              </div>
+              <button
+                v-if="otherReceipts.length"
+                class="ledger-more"
+                type="button"
+                :aria-expanded="showOtherReceipts"
+                data-testid="ledger-other-receipts-toggle"
+                @click="showOtherReceipts = !showOtherReceipts"
+              >{{ showOtherReceipts ? '收合其他紀錄' : `已退回／已撤銷（${otherReceipts.length}）` }}</button>
             </div>
-            <button
-              v-if="fold.rcpt && otherReceipts.length"
-              class="ledger-more"
-              type="button"
-              :aria-expanded="showOtherReceipts"
-              data-testid="ledger-other-receipts-toggle"
-              @click="showOtherReceipts = !showOtherReceipts"
-            >{{ showOtherReceipts ? '收合其他紀錄' : `已退回／已撤銷（${otherReceipts.length}）` }}</button>
           </section>
 
           <!-- PRD v2 D5/D18: one 登記收款 for every open contract (allocation step); each card keeps 登記這筆. -->
@@ -765,9 +768,10 @@ async function loadLedger() {
     await nextTick();
     if (requestVersion !== ledgerRequestVersion) return;
     if (documentsView.value) {
-      const documents = modalEl.value?.querySelector('[data-testid="ledger-fold-invoices"]');
+      const receiptsOnly = !hasScopedInvoice.value && !ledgerBothEmpty.value;
+      const documents = modalEl.value?.querySelector(receiptsOnly ? '[data-testid="ledger-fold-receipts"]' : '[data-testid="ledger-fold-invoices"]');
       documents?.focus({ preventScroll: true });
-      if (displayedInvoices.value.some((inv) => invoiceCoversCourse(inv, Number(props.studentClassId)))) {
+      if (receiptsOnly || displayedInvoices.value.some((inv) => invoiceCoversCourse(inv, Number(props.studentClassId)))) {
         documents?.scrollIntoView?.({ block: 'start' });
         return;
       }
@@ -831,12 +835,8 @@ const displayedInvoices = computed(() => {
   return documentsView.value ? [...invoices.filter((inv) => !isOtherCourseInvoice(inv)), ...invoices.filter(isOtherCourseInvoice)] : invoices;
 });
 // Empty-state is judged for the opened course when the API reports one, else student-wide.
-const ledgerBothEmpty = computed(() => {
-  const scopeId = props.studentWide ? 0 : Number(payload.value?.scope?.student_class_id || 0);
-  const invoices = (payload.value?.invoices || []).filter((inv) => !scopeId || invoiceCoversCourse(inv, scopeId));
-  const receipts = (payload.value?.receipts || []).filter((r) => !scopeId || Number(r.student_class_id) === scopeId);
-  return !invoices.length && !receipts.length;
-});
+const hasScopedInvoice = computed(() => (payload.value?.invoices || []).some((inv) => !isOtherCourseInvoice(inv)));
+const ledgerBothEmpty = computed(() => !hasScopedInvoice.value && (payload.value?.receipts || []).every(isForeignReceipt));
 
 const ledgerExceptions = computed(() => {
   const rows = [];
@@ -1686,7 +1686,7 @@ const anomalyLabel = (code) => labelMap({
 .ledger-chip{display:inline-flex;border-radius:6px;padding:2px 7px;background:var(--ds-canvas-soft);color:var(--ds-ink-mute);font-size:12px;font-weight:700}
 .ledger-chip.chip--success{background:var(--ds-success-wash);color:var(--ds-success-text)}
 .ledger-chip.chip--warning{background:var(--ds-warning-wash);color:var(--ds-warning-text)}
-.ledger-chip.chip--danger{background:var(--ds-danger-wash);color:var(--ds-danger)}
+.ledger-chip.chip--danger{background:var(--ds-danger-wash);color:var(--ds-danger-text)}
 .ledger-chip.chip--muted{background:var(--ds-canvas-soft);color:var(--ds-ink-mute)}
 
 .ledger-detail-row td{background:var(--ds-canvas);padding:0 10px 12px 44px;border-bottom:1px solid var(--ds-border)}
