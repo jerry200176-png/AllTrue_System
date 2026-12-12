@@ -67,8 +67,8 @@ class SchedulerEvidenceTest extends TestCase
     {
         $job = 'courses-auto-close-finished';
         SchedulerEvidence::recordCompletion($job, 'success', $this->date);
-        $result = function (string $line) use ($job) {
-            file_put_contents(SchedulerEvidence::outputPath($job, $this->date), $line . "\n");
+        $result = function (string $line, string $ending = "\n") use ($job) {
+            file_put_contents(SchedulerEvidence::outputPath($job, $this->date), $line . $ending);
             return SchedulerEvidence::summarize($this->date->toDateString())['jobs'][$job];
         };
         $old = $result('closed=1 checked=2 failed=0 dry_run=1 ids=2456');
@@ -80,6 +80,9 @@ class SchedulerEvidenceTest extends TestCase
         $line = 'closed=4 checked=5 failed=0 dry_run=1 zero_fee=1 legacy_flag=2 invoice=1 other=0 ids=71,72,73,74';
         $fresh = $result($line);
         $this->assertSame('succeeded', $fresh['status']);
+        $this->assertSame('succeeded', $result($line, "\r\n")['status']);
+        // A broken final ID (74 -> 7) still passes a count-only check.
+        $this->assertSame('unknown', $result(substr($line, 0, -1), '')['status']);
         $this->assertSame(4, $fresh['processed_count']);
         $this->assertSame([
             'affected_rows' => 4, 'checked' => 5,

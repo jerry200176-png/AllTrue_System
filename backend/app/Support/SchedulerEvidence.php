@@ -478,8 +478,8 @@ final class SchedulerEvidence
     {
         $pattern = '/\Aclosed=(?<closed>\d+) checked=(?<checked>\d+) failed=0(?<dry> dry_run=1)?'
             . '(?: zero_fee=(?<zero_fee>\d+) legacy_flag=(?<legacy_flag>\d+) invoice=(?<invoice>\d+) other=(?<other>\d+))?'
-            . ' ids=(?<ids>[\d,]*)\z/';
-        if (!preg_match($pattern, trim($output), $parts, PREG_UNMATCHED_AS_NULL)) {
+            . ' ids=(?<ids>[\d,]*)(?<ending>\r?\n)?\z/';
+        if (!preg_match($pattern, $output, $parts, PREG_UNMATCHED_AS_NULL)) {
             return null;
         }
         $closed = (int) $parts['closed'];
@@ -495,7 +495,8 @@ final class SchedulerEvidence
             'zero_fee' => (int) $parts['zero_fee'], 'legacy_flag' => (int) $parts['legacy_flag'],
             'invoice' => (int) $parts['invoice'], 'other' => (int) $parts['other'],
         ];
-        if ($parts['dry'] === null || array_sum($byPayment) !== $closed) {
+        // The command always ends its line. A partial final ID can still look valid.
+        if ($parts['dry'] === null || $parts['ending'] === null || array_sum($byPayment) !== $closed) {
             return null;
         }
         return ['affected_rows' => $closed, 'checked' => (int) $parts['checked'], 'preview_by_payment' => $byPayment];
