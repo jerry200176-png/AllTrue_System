@@ -205,6 +205,54 @@ class TeacherTodaySessionsReadTest extends TestCase
         $this->assertSame(0, LearningRecord::count());
     }
 
+    public function test_monthly_and_dated_repairs_remain_visible_across_an_existing_student_overlap(): void
+    {
+        $other = $this->course->replicate()->forceFill(['TeacherID' => $this->subId]);
+        $other->save();
+        $this->lesson('scheduled', ['StudentClassID' => $other->ID]);
+        $this->course->forceFill(['ScheduleMode' => 'date'])->save();
+        $secondMonthly = $this->course->replicate();
+        $secondMonthly->save();
+        $dated = $this->course->replicate()->forceFill(['ScheduleMode' => 'count', 'week' => 1]);
+        $dated->save();
+        $this->scheduled(['student_course_id' => $dated->ID]);
+
+        $before = $this->state();
+        $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()
+            ->assertJsonCount(0, 'data')->assertJsonPath('projected_count', 3);
+        $this->assertSame($before, $this->state());
+        $this->withToken($this->teacher)->getJson('/api/v1/class-sessions?start=' . self::DAY . '&end=' . self::DAY)
+            ->assertOk()->assertJsonCount(3, 'data');
+        $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()
+            ->assertJsonCount(3, 'data')->assertJsonPath('projected_count', 0);
+    }
+
+    public function test_a_count_backfill_at_lesson_end_is_completed_instead_of_pending(): void
+    {
+        Carbon::setTestNow(Carbon::parse(self::DAY . ' 11:59:59', 'Asia/Taipei'));
+        $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()->assertJsonPath('projected_count', 1);
+        Carbon::setTestNow(Carbon::parse(self::DAY . ' 12:00:00', 'Asia/Taipei'));
+        $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()
+            ->assertJsonCount(0, 'data')->assertJsonPath('projected_count', 0);
+        $this->withToken($this->director)->getJson('/api/v1/director/today-sessions?branch_id=1')
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.status', 'projected');
+        $this->assertSame(0, LearningRecord::count());
+        $this->withToken($this->teacher)->getJson('/api/v1/class-sessions?start=' . self::DAY . '&end=' . self::DAY)
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.status', 'completed');
+        $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()
+            ->assertJsonCount(0, 'data')->assertJsonPath('projected_count', 0);
+    }
+
+    public function test_a_dated_row_does_not_reopen_a_finished_count_backfill_at_the_same_time(): void
+    {
+        $this->scheduled();
+        Carbon::setTestNow(Carbon::parse(self::DAY . ' 13:00:00', 'Asia/Taipei'));
+        $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()
+            ->assertJsonCount(0, 'data')->assertJsonPath('projected_count', 0);
+        $this->withToken($this->teacher)->getJson('/api/v1/class-sessions?start=' . self::DAY . '&end=' . self::DAY)
+            ->assertOk()->assertJsonPath('data.0.status', 'completed');
+    }
+
     public function test_pending_tasks_after_the_old_first_page_are_loaded_in_one_batch(): void
     {
         $rows = [];

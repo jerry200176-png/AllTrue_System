@@ -68,6 +68,7 @@ final class TodayClassSessionPreviews
         $history = $counted->isNotEmpty() ? ClassSession::whereIn('StudentClassID', $counted->keys())
             ->get(['StudentClassID', 'SessionDate', 'StartTime', 'EndTime', 'Status', 'IsContractException'])
             ->groupBy('StudentClassID') : collect();
+        $now = Carbon::now();
         foreach ($weekly as $id) {
             if (!$counted->has($id)) {
                 continue;
@@ -76,6 +77,11 @@ final class TodayClassSessionPreviews
             foreach ($plan as $session) {
                 if ($session['SessionDate'] === $date) {
                     $key = SubstituteScheduleService::occurrenceKey($id, $date, $session['StartTime']);
+                    // The count writer runs before dated repair. An ended first backfill is completed.
+                    if ($teacherId !== null && ContractSessionSchedule::sessionEndedByEndTime($date, $session['EndTime'], $now)) {
+                        unset($slots[$key]);
+                        continue;
+                    }
                     if (isset($dated[$key]) || isset($occupied[$key])) {
                         continue;
                     }
@@ -104,26 +110,31 @@ final class TodayClassSessionPreviews
             $held = $history->get($id, collect())->whereNotIn('Status', SessionStatus::futureReservationExclusionStatuses())->count();
             $remaining[$id] = (int) $course->SessionCount - max($held, (int) ($diagnostics[$id]['expected_used'] ?? 0));
         }
-        foreach ($slots as $slot) {
+        foreach ($slots as $key => $slot) {
             $id = (int) $slot['student_class_id'];
             $course = $courses->get($id);
             if (!$course || ($remaining[$id] ?? 1) <= 0
                 || ClassSessionIndexProjectionService::isCountContractCapped($diagnostics[$id] ?? null)) {
                 continue;
             }
-            foreach ($accepted[$course->StudentID] ?? [] as [$prior, $priorSlot]) {
-                if ((int) $prior->ID !== $id
-                    && self::overlaps($slot, $priorSlot['start_time'], $priorSlot['end_time'])
-                    && !self::mayShareTime($course, $prior)) {
-                    continue 2;
-                }
-            }
-            foreach ($busy[$course->StudentID] ?? [] as $row) {
-                if ((int) $row->course_id !== $id && self::overlaps($slot, $row->start_time, $row->end_time)) {
-                    if ($this->availability->findStudentSlotConflict($course, $date, $slot['start_time'], $slot['end_time'])) {
+            // Monthly and dated read repairs preserve overlapping lessons. A count extension must
+            // still check the student against those earlier reservations and any other real booking.
+            $repair = $teacherId !== null && ($course->ScheduleMode === 'date' || isset($dated[$key]));
+            if (!$repair) {
+                foreach ($accepted[$course->StudentID] ?? [] as [$prior, $priorSlot]) {
+                    if ((int) $prior->ID !== $id
+                        && self::overlaps($slot, $priorSlot['start_time'], $priorSlot['end_time'])
+                        && !self::mayShareTime($course, $prior)) {
                         continue 2;
                     }
-                    break;
+                }
+                foreach ($busy[$course->StudentID] ?? [] as $row) {
+                    if ((int) $row->course_id !== $id && self::overlaps($slot, $row->start_time, $row->end_time)) {
+                        if ($this->availability->findStudentSlotConflict($course, $date, $slot['start_time'], $slot['end_time'])) {
+                            continue 2;
+                        }
+                        break;
+                    }
                 }
             }
             if (isset($remaining[$id])) {
