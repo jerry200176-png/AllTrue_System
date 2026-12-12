@@ -61,8 +61,8 @@ defineExpose({ reload, loading });
 
 <template>
   <div class="monthly-review tw:mt-4 tw:flex tw:flex-col tw:gap-4">
+    <p :class="[t.sub, 'tw:m-0 tw:text-pretty']">這些月結課程的上課堂數和帳單對不上。</p>
     <form class="tw:flex tw:flex-wrap tw:items-center tw:gap-x-4 tw:gap-y-3" @submit.prevent="search">
-      <p :class="[t.sub, 'tw:m-0 tw:min-w-0 tw:basis-full tw:text-pretty']">這些月結課程的上課堂數和帳單對不上。</p>
       <Label for="monthly-review-name" class="tw:text-tpl-body">學生姓名</Label>
       <Input id="monthly-review-name" v-model="name" type="search" placeholder="搜尋學生" class="tw:h-11 tw:w-full tw:max-w-72 tw:text-tpl-body" />
       <Button type="submit" variant="outline" :class="control.row"><Search class="tw:size-4" aria-hidden="true" />搜尋</Button>
@@ -98,17 +98,17 @@ defineExpose({ reload, loading });
           </TableHeader>
           <TableBody :class="t.stackBody">
             <TableRow v-for="course in reviews" :key="course.ID" :class="['tw:hover:bg-muted/60', t.stackRow]">
-              <TableCell :class="[t.cell, t.stackCell, t.stackWide, 'tw:pl-5 tw:align-top tw:whitespace-normal']">
+              <TableHead scope="row" :class="[t.cell, t.stackCell, t.stackWide, 'tw:pl-5 tw:text-left tw:align-top tw:whitespace-normal tw:font-normal tw:normal-case tw:tracking-normal']">
                 <span class="tw:block tw:font-semibold tw:whitespace-nowrap">{{ course.student_name }}</span>
                 <span :class="t.sub"><span :class="t.fact">{{ course.subject_name }}</span> · <span :class="t.fact">{{ course.teacher_name }}</span></span>
-              </TableCell>
-              <TableCell :class="[t.cell, t.stackCell, t.stackWide, 'tw:align-top tw:whitespace-normal']" data-label="合約期間／登錄收款">
+              </TableHead>
+              <TableCell :class="[t.cell, t.stackCell, t.stackWide, 'tw:align-top tw:whitespace-normal']">
                 <span :class="t.stackLabel">合約期間／登錄收款</span>
                 <span :class="[t.fact, 'tw:tabular-nums']">{{ course.monthly_payment.contract_start }} ～ {{ course.monthly_payment.contract_end }}</span>
                 <span :class="t.sub">系統登錄 <span :class="[t.fact, 'tw:tabular-nums']">{{ money(course.monthly_payment.registered_paid_amount) }}</span>，實收待核對</span>
                 <span v-if="course.monthly_payment.periods?.some(period => period.amount_discrepancy)" :class="[t.sub, toneText.warning]">帳單總額與堂次試算不同，需核對約定</span>
               </TableCell>
-              <TableCell :class="[t.cell, t.stackCell, t.stackWide, 'tw:align-top tw:whitespace-normal']" data-label="上課月份與帳單">
+              <TableCell :class="[t.cell, t.stackCell, t.stackWide, 'tw:align-top tw:whitespace-normal']">
                 <span :class="t.stackLabel">上課月份與缺少帳單的堂次</span>
                 <div v-for="month in course.monthly_payment.session_review" :key="month.calendar_month" class="tw:mb-2 last:tw:mb-0">
                   <span class="tw:tabular-nums"><span :class="t.fact">{{ month.calendar_month }}</span> · <span :class="t.fact">已上 {{ month.completed_sessions }} 堂</span> · <span :class="t.fact">試算 {{ money(month.estimated_charge) }}</span></span>
@@ -117,7 +117,7 @@ defineExpose({ reload, loading });
                 </div>
                 <span :class="t.sub">估算，不等於帳單。</span>
               </TableCell>
-              <TableCell :class="[t.cell, t.stackCell, t.stackWide, 'tw:pr-5 tw:align-top']" data-label="下一步">
+              <TableCell :class="[t.cell, t.stackCell, t.stackWide, 'tw:pr-5 tw:align-top']">
                 <div class="tw:flex tw:flex-wrap tw:gap-2 tw:lg:justify-end">
                   <Button variant="ghost" :class="control.row" :aria-label="`看收款：${course.student_name}`" @click="emit('ledger', { id: course.ID })">看收款</Button>
                   <Button variant="outline" :class="control.row" :aria-label="`前往課程核對：${course.student_name}`" @click="emit('navigate', { target: 'course-mgmt', studentId: course.StudentID, courseId: course.ID, studentName: course.student_name })">前往課程核對</Button>

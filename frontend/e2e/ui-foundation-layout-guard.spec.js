@@ -1597,7 +1597,7 @@ const PAGES = [
     url: '/pilot-mount.html?page=tuition',
     names: FEE_LEDGER_NAMES,
     allNames: true,
-    rows: ['.monthly-review tbody tr td:first-child'],
+    rows: ['.monthly-review tbody tr > :first-child'],
     touch: ['.monthly-review tbody button', '.monthly-review input', '.monthly-review form button', '.monthly-review footer button'],
     mock: async (page) => {
       await PAGES.find((p) => p.key === 'tuition-monthly-summary').mock(page);
