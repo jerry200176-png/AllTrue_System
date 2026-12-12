@@ -52,10 +52,13 @@ final class TodayClassSessionPreviews
             })->orderBy('sc.ID')->pluck('sc.ID')->map(fn ($id) => (int) $id)->all();
 
         // Only the teacher's current attendance entry fills missing monthly slots.
+        $repairs = [];
         if ($teacherId !== null) {
+            $repairs = $slots;
+            $slots = [];
             $this->addMonthlySlots($branches, $teacherId, $today, $dated, $slots);
         }
-        $ids = array_unique(array_merge($weekly, array_column($slots, 'student_class_id')));
+        $ids = array_unique(array_merge($weekly, array_column($slots + $repairs, 'student_class_id')));
         if (!$ids) {
             return [];
         }
@@ -79,10 +82,10 @@ final class TodayClassSessionPreviews
                     $key = SubstituteScheduleService::occurrenceKey($id, $date, $session['StartTime']);
                     // The count writer runs before dated repair. An ended first backfill is completed.
                     if ($teacherId !== null && ContractSessionSchedule::sessionEndedByEndTime($date, $session['EndTime'], $now)) {
-                        unset($slots[$key]);
+                        unset($repairs[$key]);
                         continue;
                     }
-                    if (isset($dated[$key]) || isset($occupied[$key])) {
+                    if ((isset($dated[$key]) && !isset($repairs[$key])) || isset($occupied[$key])) {
                         continue;
                     }
                     $slots[$key] = [
@@ -91,35 +94,36 @@ final class TodayClassSessionPreviews
                 }
             }
         }
-        if ($teacherId !== null && $slots) {
+        if ($teacherId !== null && ($slots || $repairs)) {
             // A real lesson assigned to another teacher still occupies its time. Load no student details.
-            $real = ClassSession::whereIn('StudentClassID', array_unique(array_column($slots, 'student_class_id')))
+            $real = ClassSession::whereIn('StudentClassID', array_unique(array_column($slots + $repairs, 'student_class_id')))
                 ->whereDate('SessionDate', $date)->get(['StudentClassID', 'StartTime']);
             foreach ($real as $row) {
-                unset($slots[SubstituteScheduleService::occurrenceKey($row->StudentClassID, $date, $row->StartTime)]);
+                $key = SubstituteScheduleService::occurrenceKey($row->StudentClassID, $date, $row->StartTime);
+                unset($slots[$key], $repairs[$key]);
             }
         }
-        if (!$slots) {
+        if (!$slots && !$repairs) {
             return [];
         }
-        $diagnostics = SessionDeductionService::batchExpectedUsedSessionDiagnostics(array_unique(array_column($slots, 'student_class_id')));
+        $diagnostics = SessionDeductionService::batchExpectedUsedSessionDiagnostics(array_unique(array_column($slots + $repairs, 'student_class_id')));
         $busy = TeacherClassCalendar::possibleStudentBookings($date, $courses->pluck('StudentID')->unique()->all());
         $visible = $accepted = $remaining = $stopped = [];
-        // Dated bookings precede template gaps. A purchased lesson can fund at most one preview.
+        // A purchased lesson can fund at most one preview.
         foreach ($counted as $id => $course) {
             $held = $history->get($id, collect())->whereNotIn('Status', SessionStatus::futureReservationExclusionStatuses())->count();
             $remaining[$id] = (int) $course->SessionCount - max($held, (int) ($diagnostics[$id]['expected_used'] ?? 0));
         }
-        foreach ($slots as $key => $slot) {
+        foreach (self::attempts($slots, $repairs) as [$key, $slot, $datedRepair]) {
             $id = (int) $slot['student_class_id'];
             $course = $courses->get($id);
-            if (!$course || ($remaining[$id] ?? 1) <= 0
+            if (isset($visible[$key]) || !$course || ($remaining[$id] ?? 1) <= 0
                 || ClassSessionIndexProjectionService::isCountContractCapped($diagnostics[$id] ?? null)) {
                 continue;
             }
             // Attendance builds monthly, then weekly, then repairs dated lessons. One conflict
             // stops that course's weekly extension; it does not stop an independent repair.
-            $repair = $teacherId !== null && ($course->ScheduleMode === 'date' || isset($dated[$key]));
+            $repair = $teacherId !== null && ($course->ScheduleMode === 'date' || $datedRepair);
             if (!$repair && (isset($stopped[$id]) || $this->studentIsBooked(
                 $course, $date, $slot, $accepted[$course->StudentID] ?? [], $busy[$course->StudentID] ?? []
             ))) {
@@ -131,17 +135,16 @@ final class TodayClassSessionPreviews
             if (isset($remaining[$id])) {
                 $remaining[$id]--;
             }
-            // Dated rows already go through findStudentSlotConflict, which ignores moved anchors.
-            if ($teacherId === null || !isset($dated[$key])) {
+            if (!$datedRepair) {
                 $accepted[$course->StudentID][] = [$course, $slot];
             }
-            $visible[] = $slot + ['teacher_id' => (int) $course->TeacherID,
+            $visible[$key] = $slot + ['teacher_id' => (int) $course->TeacherID,
                 'student_name' => $course->getAttribute('student_name'), 'subject_name' => $course->getAttribute('subject_name')];
         }
         if (!$visible) {
             return [];
         }
-        $slots = $visible;
+        $slots = array_values($visible);
         $teachers = SubstituteScheduleService::teachersForOccurrences(array_map(fn ($slot) => [
             'course_id' => (int) $slot['student_class_id'], 'date' => $date, 'start_time' => $slot['start_time'],
             'contract_teacher_id' => (int) $slot['teacher_id'],
@@ -163,6 +166,17 @@ final class TodayClassSessionPreviews
                 'status' => 'projected',
             ];
         }, $slots);
+    }
+
+    /** A failed weekly attempt can still be repaired at the same minute. Deduplicate only after success. */
+    private static function attempts(array $slots, array $repairs): \Generator
+    {
+        foreach ($slots as $key => $slot) {
+            yield [$key, $slot, false];
+        }
+        foreach ($repairs as $key => $slot) {
+            yield [$key, $slot, true];
+        }
     }
 
     private function studentIsBooked(StudentClass $course, string $date, array $slot, array $accepted, iterable $busy): bool

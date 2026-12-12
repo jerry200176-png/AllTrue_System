@@ -6,6 +6,7 @@ use App\Models\{LearningRecord, UserCampus};
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Concerns\AssertsQueryBudget;
 use Tests\Concerns\BuildsTodayClassSessions;
 use Tests\TestCase;
@@ -216,24 +217,38 @@ class TeacherTodaySessionsReadTest extends TestCase
         $this->assertTeacherPreviewMatchesAttendance(2);
     }
 
-    public function test_weekly_extension_stops_at_first_conflict_even_if_the_next_time_is_free(): void
+    #[TestWith([true, null, 0], 'first conflict stops later weekly extension')]
+    #[TestWith([true, '10:00', 1], 'repair the conflicting slot only')]
+    #[TestWith([true, '14:00', 1], 'repair the later slot independently')]
+    #[TestWith([false, '10:00', 2], 'successful weekly and dated slot count once')]
+    public function test_weekly_generation_precedes_dated_repair(bool $busy, ?string $repairAt, int $expected): void
     {
         $this->course->forceFill(['week1' => 6, 'time1' => '14:00', 'duration1' => 60])->save();
-        $other = $this->course->replicate()->forceFill(['TeacherID' => $this->subId]);
-        $other->save();
-        $this->lesson('scheduled', ['StudentClassID' => $other->ID]);
-        $this->assertTeacherPreviewMatchesAttendance(0);
+        if ($busy) {
+            $other = $this->course->replicate()->forceFill(['TeacherID' => $this->subId]);
+            $other->save();
+            $this->lesson('scheduled', ['StudentClassID' => $other->ID]);
+        }
+        if ($repairAt !== null) {
+            $this->scheduled(['start_time' => $repairAt, 'end_time' => $repairAt === '10:00' ? '12:00' : '15:00']);
+        }
+        // Repairing the first slot leaves the next weekly extension free to skip that existing row.
+        $this->assertTeacherPreviewMatchesAttendance($expected, (int) ($busy && $repairAt === '10:00'));
     }
 
-    private function assertTeacherPreviewMatchesAttendance(int $expected): void
+    private function assertTeacherPreviewMatchesAttendance(int $expected, int $next = 0): void
     {
         $before = $this->state();
         $preview = $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()->assertJsonCount(0, 'data');
         $this->assertSame($before, $this->state());
-        $this->withToken($this->teacher)->getJson('/api/v1/class-sessions?start=' . self::DAY . '&end=' . self::DAY)
+        $attendance = '/api/v1/class-sessions?start=' . self::DAY . '&end=' . self::DAY;
+        $this->withToken($this->teacher)->getJson($attendance)
             ->assertOk()->assertJsonCount($expected, 'data');
         $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()
-            ->assertJsonCount($expected, 'data')->assertJsonPath('projected_count', 0);
+            ->assertJsonCount($expected, 'data')->assertJsonPath('projected_count', $next);
+        $this->withToken($this->teacher)->getJson($attendance)->assertOk()->assertJsonCount($expected + $next, 'data');
+        $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()
+            ->assertJsonCount($expected + $next, 'data')->assertJsonPath('projected_count', 0);
         $preview->assertJsonPath('projected_count', $expected);
     }
 
