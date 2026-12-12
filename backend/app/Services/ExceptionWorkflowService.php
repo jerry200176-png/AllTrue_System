@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\ExceptionWorkflow;
 use App\Models\ClassSession;
+use App\Support\DeadlockRetry;
 use App\Support\SessionStatus;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
@@ -144,7 +145,7 @@ class ExceptionWorkflowService
             $locked->save();
 
             return $locked;
-        });
+        }, DeadlockRetry::ATTEMPTS);
     }
 
     /** Reject a pending parent request and restore the session to scheduled. */
@@ -189,7 +190,7 @@ class ExceptionWorkflowService
             $locked->save();
 
             return $locked;
-        });
+        }, DeadlockRetry::ATTEMPTS);
     }
 
     private function appendNote(?string $note, string $suffix): string

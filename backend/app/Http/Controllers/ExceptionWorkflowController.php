@@ -10,6 +10,7 @@ use App\Services\CourseLeaveCascadeService;
 use App\Services\ExceptionWorkflowCandidateGenerator;
 use App\Services\ExceptionWorkflowService;
 use App\Services\ScheduleGuardService;
+use App\Support\DeadlockRetry;
 use App\Support\SessionStatus;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -133,7 +134,7 @@ class ExceptionWorkflowController extends Controller
 
         // #6224: lock the case so the director and a parent pick can never book two makeups.
         $booked = DB::transaction(function () use ($workflow, $candidate, $course) {
-            $locked = ExceptionWorkflow::lockForBooking((int) $workflow->id);
+            $locked = ExceptionWorkflow::query()->whereKey($workflow->id)->lockForUpdate()->first();
             if (in_array($locked?->status, ['teacher_pending', 'parent_choosing'], true)) {
                 return response()->json(['message' => '老師或家長正在處理這筆請假，請稍後再安排'], 409);
             }
@@ -143,7 +144,7 @@ class ExceptionWorkflowController extends Controller
             }
 
             return $this->bookCandidate($workflow, $candidate, $course);
-        });
+        }, DeadlockRetry::ATTEMPTS);
         if ($booked instanceof \Illuminate\Http\JsonResponse) {
             return $booked;
         }

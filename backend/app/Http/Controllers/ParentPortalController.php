@@ -32,6 +32,7 @@ use App\Services\BillingPayableResolver;
 use App\Services\ExceptionWorkflowService;
 use App\Services\SessionDeductionService;
 use App\Services\StudentIdentityService;
+use App\Support\DeadlockRetry;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -1857,7 +1858,7 @@ class ParentPortalController extends Controller
                 }
 
                 return [$workflow, $classSession];
-            });
+            }, DeadlockRetry::ATTEMPTS);
         } catch (\Throwable $e) {
             if ($e instanceof SessionAlreadyStartedException) {
                 return response()->json([

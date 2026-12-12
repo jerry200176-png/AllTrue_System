@@ -91,18 +91,4 @@ class ExceptionWorkflow extends Model
     {
         return $this->belongsTo(ClassSession::class, 'class_session_id', 'id');
     }
-
-    /**
-     * Lock for a booking decision in the same order as ParentPortalController::requestLeave: the original ClassSession
-     * first, then this case. One order everywhere means a resent leave and a pick or confirm queue instead of deadlocking.
-     */
-    public static function lockForBooking(int $id): ?self
-    {
-        $sessionId = static::query()->whereKey($id)->value('class_session_id');
-        if ($sessionId) {
-            ClassSession::query()->whereKey($sessionId)->lockForUpdate()->first();
-        }
-
-        return static::query()->whereKey($id)->lockForUpdate()->first();
-    }
 }

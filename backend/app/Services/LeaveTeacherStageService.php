@@ -8,6 +8,7 @@ use App\Models\ExceptionWorkflow;
 use App\Models\ExceptionWorkflowCandidate;
 use App\Models\Notification;
 use App\Models\StudentClass;
+use App\Support\DeadlockRetry;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -100,7 +101,7 @@ class LeaveTeacherStageService
         }
 
         return DB::transaction(function () use ($workflowId, $role, $userId, $campusIds, $key, $slots) {
-            $w = ExceptionWorkflow::lockForBooking($workflowId)?->load('studentClass');
+            $w = ExceptionWorkflow::query()->with('studentClass')->whereKey($workflowId)->lockForUpdate()->first();
             if (!$w || $w->type !== 'student_leave') {
                 throw new ExceptionWorkflowStageException('找不到這筆請假', 404, 'not_found');
             }
@@ -139,7 +140,7 @@ class LeaveTeacherStageService
             $w->save();
 
             return $w;
-        });
+        }, DeadlockRetry::ATTEMPTS);
     }
 
     /** Validate one offered slot now (teacher/student/room/cross-campus) and shape it as a candidate row. */
@@ -225,7 +226,7 @@ class LeaveTeacherStageService
 
         $booked = null;
         $conflict = DB::transaction(function () use ($workflowId, $candidateId, $key, &$booked) {
-            $w = ExceptionWorkflow::lockForBooking($workflowId)?->load('studentClass');
+            $w = ExceptionWorkflow::query()->with('studentClass')->whereKey($workflowId)->lockForUpdate()->first();
             $this->assertTeacherStageAllowed($w);
             if (($w->payload['parent_pick_key'] ?? null) === $key && $w->status === 'confirmed') {
                 $booked = $w;
@@ -258,7 +259,7 @@ class LeaveTeacherStageService
             $this->booking->bookCandidate($w, $candidate, $w->studentClass, ['booked_by' => 'parent', 'parent_pick_key' => $key]);
             $booked = $w;
             return false;
-        });
+        }, DeadlockRetry::ATTEMPTS);
 
         if ($conflict) {
             throw new ExceptionWorkflowStageException('這個時段剛被排走了，請再選一個', 409, 'slot_taken');
