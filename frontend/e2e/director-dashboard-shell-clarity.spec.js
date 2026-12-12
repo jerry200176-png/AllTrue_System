@@ -3,6 +3,7 @@ import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { TRUST_CENTER, TRUST_STUDENTS } from './fixtures/directorTrust.js';
 import { isFontCdn } from './fixtures/fontCdn.js';
+import { ymdInTaipei } from '../src/lib/sessionDates.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -47,7 +48,7 @@ const TRUST_DECISIONS = TRUST_CENTER.decisions;
 
 async function openPilot(page, {
   mode = 'normal', viewport, pageName = 'director', paymentAlerts = [], trustCenter = null,
-  textSize = 'standard', studentCourses = [], overlapGroups = [], unreadNotifications = 0,
+  textSize = 'standard', studentCourses = [], overlapGroups = [], unreadNotifications = 0, firstBranchWait = null,
 }) {
   await page.setViewportSize({ width: viewport.width, height: viewport.height });
   await page.addInitScript(({ mode: initialMode, textSize: initialTextSize }) => {
@@ -74,10 +75,19 @@ async function openPilot(page, {
       delayed = true;
       await new Promise((resolve) => setTimeout(resolve, 700));
     }
-    if (p.endsWith('/class-sessions')) {
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
-        data: mode === 'empty' ? [] : [{ id: 901, student_class_id: 801, student_name: mode === 'long' ? '測試學生超長姓名驗證主任總覽折行內容' : '測試學生甲', teacher_name: '測試老師', start_time: '10:00', end_time: '11:00', status: 'scheduled', subject: '數學' }],
-      }) });
+    if (p.endsWith('/director/today-sessions')) {
+      const branch = Number(url.searchParams.get('branch_id'));
+      if (branch === 1 && firstBranchWait) await firstBranchWait;
+      const session = { id: 901, student_class_id: 801, student_name: mode === 'long' ? '測試學生超長姓名驗證主任總覽折行內容' : '測試學生甲',
+        teacher_name: '測試老師', start_time: '10:00', end_time: '11:00', status: 'scheduled', subject_name: '數學' };
+      const preview = { ...session, id: null, student_class_id: 802, student_name: '預排學生', status: 'projected' };
+      const data = mode === 'empty' || branch === 2 ? [] : mode === 'preview-only' ? [preview]
+        : mode === 'unknown-status' ? [{ ...session, status: 'unknown' }]
+        : mode === 'pending-change' ? [{ ...session, status: 'leave_requested' }]
+        : mode === 'mixed' ? [session, { ...session, id: 903, student_class_id: 803, status: 'attended' }, preview] : [session];
+      await route.fulfill({ json: mode === 'old-api' ? { data: [] } : {
+        api_kind: 'director_today', completeness: 'full', branch_id: branch, date: ymdInTaipei(), data,
+      } });
       return;
     }
     if (p.includes('/learning-records')) {
@@ -403,6 +413,66 @@ test('director shows queue counts once and keeps the notification action', async
 
   await notifications.click();
   await expect(page.getByRole('heading', { name: '主任收件匣' })).toBeVisible();
+});
+
+for (const viewport of [VIEWPORTS[0], VIEWPORTS[3]]) {
+  test('today preview separates tentative lessons from attendance @' + viewport.name, async ({ page }) => {
+    const reads = [];
+    page.on('request', req => {
+      const { pathname, search } = new URL(req.url());
+      if (/\/(today-sessions|class-sessions|schedules)(\/|$)/.test(pathname)) reads.push(pathname + search);
+    });
+    await openPilot(page, { viewport, mode: 'mixed' });
+    await expect(page.getByTestId('hero-marked')).toContainText('還有 1 堂沒點名');
+    await expect(page.getByTestId('hero-marked')).toContainText('1 堂預排待核對');
+    await expect(page.getByRole('img', { name: '正式 2 堂已點名 1 堂' })).toBeVisible();
+    await page.getByRole('tab', { name: '完整營運', exact: true }).click();
+    await expect(page.getByText('預排學生', { exact: true })).toBeVisible();
+    await expect(page.getByText('預排待核對', { exact: true })).toBeVisible();
+    expect(reads).toEqual(['/api/v1/director/today-sessions?branch_id=1']);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+  });
+}
+
+test('today preview cannot turn a missing real lesson into completed attendance', async ({ page }) => {
+  await openPilot(page, { viewport: VIEWPORTS[0], mode: 'preview-only' });
+  await expect(page.getByTestId('hero-marked')).toHaveText('1 堂預排待核對');
+});
+
+test('today preview refuses to treat an unknown status as attendance', async ({ page }) => {
+  await openPilot(page, { viewport: VIEWPORTS[0], mode: 'unknown-status' });
+  await expect(page.getByTestId('hero-marked')).toHaveText('今日課表暫時無法載入');
+});
+
+test('today preview never counts a pending leave as marked attendance', async ({ page }) => {
+  await openPilot(page, { viewport: VIEWPORTS[0], mode: 'pending-change' });
+  await expect(page.getByTestId('hero-marked')).toHaveText('1 堂請假申請中');
+  await expect(page.getByRole('img', { name: '正式 0 堂已點名 0 堂' })).toBeVisible();
+});
+
+test('today preview on an older server never reports a false empty day', async ({ page }) => {
+  await openPilot(page, { viewport: VIEWPORTS[0], mode: 'old-api' });
+  await expect(page.getByTestId('hero-marked')).toHaveText('今日課表暫時無法載入');
+  await page.getByRole('tab', { name: '完整營運', exact: true }).click();
+  await expect(page.getByText('今日課表暫時無法載入', { exact: true })).toBeVisible();
+  await expect(page.getByText('今天沒有課程。', { exact: true })).toHaveCount(0);
+});
+
+test('today preview ignores a previous campus response arriving after a switch', async ({ page }) => {
+  let release;
+  const firstBranchWait = new Promise(resolve => { release = resolve; });
+  const first = '**/director/today-sessions?branch_id=1';
+  const started = page.waitForRequest(first);
+  await openPilot(page, { viewport: VIEWPORTS[0], mode: 'day-switch', firstBranchWait });
+  await started;
+  await page.getByRole('button', { name: '切換至分校二' }).click();
+  await expect(page.getByTestId('hero-marked')).toHaveText('今天沒有課');
+  const finished = page.waitForResponse(first);
+  release();
+  await (await finished).finished();
+  await page.getByRole('tab', { name: '完整營運', exact: true }).click();
+  await expect(page.getByText('今天沒有課程。', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: '今日課表', exact: true })).not.toContainText('測試學生甲');
 });
 
 test('director dashboard shell exposes loading state', async ({ page }) => {

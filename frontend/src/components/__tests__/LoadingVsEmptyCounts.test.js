@@ -36,7 +36,11 @@ describe('one source per count on the director dashboard', () => {
   it('unread notifications come from action-inbox/count like sidebar and center', () => {
     expect(s).toContain('/v1/action-inbox/count');
   });
-  it('completed lessons = total - pending so progress card matches attendance list', () => {
-    expect(s).toContain('todaySchedules.value.length - pendingAttendanceCount.value');
+  it('only real lessons can be marked, including when there are previews', () => {
+    expect(s).toContain('todaySchedules.value.length - previewCount.value');
+    expect(s).toContain('rollCallTotal.value - pendingAttendanceCount.value');
+    expect(s).toContain('/v1/director/today-sessions?branch_id=');
+    expect(s).not.toContain('/v1/class-sessions');
+    expect(s).not.toContain(".from('schedules')");
   });
 });

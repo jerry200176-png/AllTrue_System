@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-13-director-day-preview
+    published_at: "2026-12-13"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 今日課表分開顯示預排和點名
+    summary: 開啟或整理主任首頁不會建立課程堂次。預排待核對的課不計入點名進度。
+    items:
+      - category: fixed
+        text: 切換分校就清掉上一間的課表。暫時讀不到資料時會顯示載入失敗，其他待辦仍可查看。
+    source_refs:
+      - "changelog:2026-12-13:director-day-preview"
