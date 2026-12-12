@@ -18,6 +18,23 @@ describe('progress strip measures (issue 5269 step 3)', () => {
     expect(planProgress([plan(40, 5, { units_behind: 2 })])).toEqual({ status: 'ok', percent: 40, behind: 2, plans: 1 });
     expect(planProgress([plan(100, 1), plan(20, 4, { units_behind: 1 }), plan(0, 0)])).toEqual({ status: 'ok', percent: 36, behind: 1, plans: 2 });
   });
+  it('rounds once across plans when the completion rows are available, without treating unknown progress as zero', () => {
+    const plan = (total, done) => ({
+      status: 'active', units_behind: 0, percent_done: Math.round(100 * done / total),
+      units: Array.from({ length: total }, (_, i) => ({ completed_at: i < done ? '2026-11-12' : null })),
+    });
+    // 1 of 8 = 12.5%. Weighting the first rounded value (33%) a second time gives only 12%.
+    expect(planProgress([plan(3, 1), plan(5, 0)]).percent).toBe(13);
+    for (const fields of [{ percent_done: null }, { percent_done: 105 }, { units_behind: null }, { units_behind: -1 }]) {
+      expect(planProgress([{ ...plan(3, 1), ...fields }])).toEqual({ status: 'unavailable' });
+    }
+  });
+  it('filters attendance by subject without losing proof that a capped feed covers the whole month', () => {
+    const items = [sign('2026-11-02', '到班', { subject: '數學' }), sign('2026-11-06', '缺席', { subject: '英文' }),
+      sign('2026-10-30', '缺席', { subject: '英文' })];
+    expect(attendanceThisMonth(items, '2026-11-13', ['attendance'], '數學')).toEqual({ status: 'ok', came: 1, total: 1, percent: 100 });
+    expect(attendanceThisMonth(items.slice(0, 2), '2026-11-13', ['attendance'], '數學').status).toBe('partial');
+  });
   it('attendance: this month only, 到班/遲到/補課 came, 缺席/請假 missed, the rest ignored', () => {
     const items = [sign('2026-11-02', '到班'), sign('2026-11-05', '遲到'), sign('2026-11-09', '請假'), sign('2026-11-10', '缺席'), sign('2026-11-11', '試聽有到'),
       sign('2026-11-12', '到班', { session_status: 'cancelled' }), sign('2026-10-30', '缺席'), sign('2026-11-20', '缺席')];

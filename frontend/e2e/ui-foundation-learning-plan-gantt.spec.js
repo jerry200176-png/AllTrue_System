@@ -17,13 +17,16 @@ for (const viewport of [{ width: 375, height: 800 }, { width: 1536, height: 784 
       await page.clock.setFixedTime(TODAY);
       const check = { type: 'evaluation', course_id: 7, subject: '數學', check_of_record_id: 5, checked_text: '約分' };
       const items = [
-        { ...check, id: 6, date: '2026-11-01', check_result: 'hinted' },
-        { ...check, id: 7, date: '2026-11-09', check_result: 'independent' },
+        { ...check, id: 6, date: '2026-11-01', check_result: 'hinted', attended: true },
+        { ...check, id: 7, date: '2026-11-09', check_result: 'independent', attended: true },
+        { type: 'attendance', id: 8, subject: '英文', date: '2026-11-05', attended: false },
       ];
       const unit = { completed_at: '2026-10-31T16:10:00Z', completed_on: '2026-11-01' };
       const plans = [
-        { id: 1, title: '第一冊', student_class_id: 7, course_subject: '數學', units: [{ ...unit, title: '因數' }] },
-        { id: 2, title: '第一冊', student_class_id: 8, course_subject: '英文', units: [{ ...unit, title: '時態' }] },
+        { id: 1, title: '第一冊', student_class_id: 7, course_subject: '數學', status: 'active', percent_done: 50, units_behind: 1,
+          units: [{ ...unit, title: '因數' }, { title: '分數', completed_at: null }] },
+        { id: 2, title: '第一冊', student_class_id: 8, course_subject: '英文', status: 'active', percent_done: 100, units_behind: 0,
+          units: [{ ...unit, title: '時態' }] },
       ];
       await page.route('**/api/v1/**', route => {
         const url = route.request().url();
@@ -34,8 +37,23 @@ for (const viewport of [{ width: 375, height: 800 }, { width: 1536, height: 784 
       const subject = page.getByTestId('timeline-subject');
       const mastery = page.getByTestId('mastery');
       await expect(mastery).toContainText('時態');
+      const progress = page.getByTestId('overview-progress');
+      await expect(progress).toContainText('計畫完成 67%');
+      await expect(progress).toContainText('本月出席 2/3 堂');
       await subject.selectOption('數學');
+      await expect(progress).toContainText('計畫完成 50%');
+      await expect(progress).toContainText('落後 1 個單元');
+      await expect(progress).toContainText('本月出席 2/2 堂');
+      expect(await progress.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      await page.screenshot({ path: testInfo.outputPath('overview-progress.png') });
       await page.getByLabel('起始日期').fill('2026-11-01');
+      await expect(progress).toHaveCount(0);
+      const start = await page.getByLabel('起始日期').boundingBox();
+      const end = await page.getByLabel('結束日期').boundingBox();
+      expect(start.y).toBeCloseTo(end.y, 0);
+      expect(start.x + start.width).toBeLessThanOrEqual(end.x);
+      expect(end.x + end.width).toBeLessThanOrEqual(viewport.width);
+      expect(start.height).toBeGreaterThanOrEqual(44);
       await page.getByLabel('結束日期').fill('2026-11-01');
       await expect(mastery).toContainText('因數');
       await expect(mastery).toContainText('11/01 · 約分（需要提示）');
