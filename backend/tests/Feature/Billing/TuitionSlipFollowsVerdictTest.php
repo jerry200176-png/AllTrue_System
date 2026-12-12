@@ -51,7 +51,6 @@ class TuitionSlipFollowsVerdictTest extends TestCase
 
         $this->slip($course->ID)->assertOk()
             ->assertJsonPath('sessions_purchased', 8)
-            ->assertJsonPath('charged_sessions', 8)
             ->assertJsonPath('deduction_basis', 'fixed_session')
             ->assertJsonPath('scheduling_policy', 'auto_recurrence')
             ->assertJsonPath('package_id', null)
@@ -60,6 +59,25 @@ class TuitionSlipFollowsVerdictTest extends TestCase
 
         $this->assertSame($before, DB::table('ClassSession')->where('StudentClassID', $course->ID)->orderBy('id')->get()->toJson());
         $this->assertSame($moneyBefore, $course->fresh()->getAttributes());
+    }
+
+    /** #5379: the slip prints 「共 N 堂」 only when price x N is the amount it asks for. */
+    public function test_slip_names_the_lesson_count_only_when_the_amount_is_for_that_many(): void
+    {
+        $hourly = ['rate_unit' => 'hour', 'Rate' => 550, 'SessionDuration' => 120, 'TotalHours' => 16, 'Charge' => 8800, 'RemainingSessions' => 4, 'UsedSessions' => 4];
+        $perLesson = ['rate_unit' => 'session', 'Rate' => 900, 'Charge' => 7200, 'RemainingSessions' => 4, 'UsedSessions' => 4];
+        $cases = [
+            'per lesson' => [$perLesson + ['SessionCount' => 8], 7200, 8],
+            'hourly' => [$hourly + ['SessionCount' => 8], 8800, 8],
+            'hourly cut to 6, amount kept' => [$hourly + ['SessionCount' => 6], 8800, null],
+            'discounted' => [['Charge' => 7000, 'SessionCount' => 8] + $perLesson, 7000, null],
+            'ended after 4 of 8' => [$perLesson + ['SessionCount' => 8, 'Stop' => 1, 'closed_reason' => 'settled_pending'], 3600, null],
+        ];
+        foreach ($cases as $name => [$attrs, $amount, $lessons]) {
+            $res = $this->slip($this->course([], $attrs, ['2026-08-03', '2026-08-10', '2026-08-17', '2026-08-24'])->ID)->assertOk();
+            $this->assertSame($amount, (int) $res->json('estimated_amount'), $name);
+            $this->assertSame($lessons, $res->json('charged_sessions'), $name);
+        }
     }
 
     public function test_payment_rows_that_settle_an_unflagged_contract_refuse_the_slip(): void
