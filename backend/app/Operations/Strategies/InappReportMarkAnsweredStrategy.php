@@ -50,7 +50,7 @@ final class InappReportMarkAnsweredStrategy
             || (int) $answer->author_user_id === (int) $bug->reporter_user_id
             || !$log || (int) $log->changed_by !== (int) $answer->author_user_id
             || !$log->changedByUser()->where('type', 'S')->exists()
-            || !$log->created_at || !$answer->created_at?->equalTo($log->created_at)
+            || !$log->created_at || !$answer->created_at->equalTo($log->created_at)
             || !preg_match('~'.preg_quote($url, '~').'(?![0-9a-zA-Z_/#?-])~', (string) $answer->body)
             || trim((string) $answer->body) === InappReportReplyGuard::loggedReceipt($url)
             || trim(str_replace($url, '', (string) $answer->body)) === '') return $refuse('staff_answer_not_verified');
