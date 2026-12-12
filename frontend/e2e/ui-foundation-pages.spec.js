@@ -2054,7 +2054,6 @@ test('course page: 新增課程 opens the shared create-course form @create-cour
   await page.locator('[data-testid="course-header-create"]').click();
   const form = page.locator('.universal-scheduler-modal').first();
   await expect(form).toBeVisible();
-  await form.getByText('一般課程').first().click(); // same type step as from 學生管理
   await expect(form.locator('label:visible', { hasText: '學生 *' }).first()).toBeVisible();
 });
 

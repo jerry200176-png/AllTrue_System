@@ -9,6 +9,6 @@ updates:
     summary: 建立多科共用堂數的方案時，點月曆上的日期就能排課，也可以一次排好兩科輪流。
     items:
       - category: added
-        text: 沒有固定每週上課的科目，可以在月曆點未來的日期，或按「鋪到月曆」一次排好；時間撞到或超過總堂數時會提醒。
+        text: 沒有固定每週上課的科目，可以在月曆點未來的日期，或按「排到月曆」一次排好；時間撞到或超過總堂數時會提醒。
     source_refs:
       - "changelog:2026-12-12:package-manual-occurrence-ab-draft"

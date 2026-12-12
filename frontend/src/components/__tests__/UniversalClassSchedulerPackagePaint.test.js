@@ -159,6 +159,8 @@ describe('UniversalClassScheduler multi-subject package paint & AB quick draft (
     vm.pkgForm.name = '共用方案';
     vm.pkgForm.total_sessions = 3;
     vm.pkgForm.subjects.forEach((s) => { s.teacher_id = 151; });
+    vm.applyPkgQuickDraft(); // no date chosen anywhere: nothing is guessed
+    expect(vm.pkgAllocatedSlotCount).toBe(0);
     vm.pkgForm.subjects[0].start_date = futureYmd(10);
     await nextTick();
 
@@ -215,5 +217,27 @@ describe('UniversalClassScheduler multi-subject package paint & AB quick draft (
     vm.pkgQuickFill.pattern = 'alternating';
     for (let i = 0; i < 10; i++) vm.applyPkgQuickDraft();
     expect(dates()).toEqual([40, 40]);
+  });
+
+  it('opens on the one-course form and keeps both forms when switching (#6126)', async () => {
+    const wrapper = mount(UniversalClassScheduler, {
+      props: { branchId: 17, students: [{ id: 2219, name: 'Test Student' }], teachers: [], rooms: [], allowPackageMode: true, title: '新增課程' },
+      global: { stubs: { SearchableSelect: true, CoursePaymentDateField: true, AtNumberStepper: true, AtSubmitButton: true } },
+    });
+    const vm = wrapper.vm;
+    const [single, shared] = wrapper.findAll('.usw-mode button');
+    expect(single.attributes('aria-pressed')).toBe('true');
+    expect(wrapper.find('.package-layout').exists()).toBe(false);
+    const more = wrapper.get('[data-testid="scheduler-more"]');
+    expect(more.attributes('open')).toBeUndefined();
+    expect(more.text()).toContain('上課教室');
+    vm.form.student_id = 2219;
+    vm.form.memo = '週三晚上';
+
+    await shared.trigger('click');
+    expect(wrapper.find('.package-layout').exists()).toBe(true);
+    expect(vm.pkgForm.student_id).toBe(2219);
+    await single.trigger('click');
+    expect(vm.form.memo).toBe('週三晚上');
   });
 });

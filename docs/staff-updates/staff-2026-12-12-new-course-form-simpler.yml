@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-12-new-course-form-simpler
+    published_at: "2026-12-12"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 新增課程的畫面變簡單了
+    summary: 按「新增課程」直接填資料，不用先選類型；少用的欄位收進「更多設定」。
+    items:
+      - category: improved
+        text: 要建立多科共用方案，按上方的「多科共用方案」切換。教室、繳費日期、備註、逐堂手動排課在「更多設定」裡。
+    source_refs:
+      - "changelog:2026-12-12:new-course-form-simpler"

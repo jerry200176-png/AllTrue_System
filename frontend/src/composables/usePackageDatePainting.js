@@ -7,7 +7,7 @@ const PKG_GROUP_CLASS_TYPES = new Set(['one_on_two', 'one_on_three', 'one_on_man
 export function usePackageDatePainting({ pkgForm, toYmd, showPkgToast, pkgSubjectLabel }) {
   const pkgAlternatingMode = ref(false);
   const pkgQuickFill = reactive({
-    start_date: toYmd(new Date()),
+    start_date: '',
     pattern: 'alternating',
     count: 8,
   });
@@ -199,10 +199,10 @@ export function usePackageDatePainting({ pkgForm, toYmd, showPkgToast, pkgSubjec
     }
     const todayYmd = toYmd(new Date());
     // Never before a chosen subject's start date; written back so staff see the date used.
-    const startYmd = [pkgQuickFill.start_date || todayYmd,
+    const startYmd = [pkgQuickFill.start_date,
       ...(pattern === 'alternating' ? manualIndices : [activeIdx]).map((i) => pkgForm.subjects[i].start_date || '')].sort().pop();
     if (startYmd < todayYmd) {
-      showPkgToast('快捷鋪稿起日須為今日或未來日期', 'error');
+      showPkgToast(startYmd ? '第一堂要選今天或之後的日期' : '請先選第一堂的日期', 'error');
       return;
     }
     pkgQuickFill.start_date = startYmd;
@@ -241,16 +241,10 @@ export function usePackageDatePainting({ pkgForm, toYmd, showPkgToast, pkgSubjec
     }
   }
 
-  function resetPkgPainting() {
-    pkgActiveSubjectIdx.value = 0;
-    pkgAlternatingMode.value = false;
-    Object.assign(pkgQuickFill, { start_date: toYmd(new Date()), pattern: 'alternating', count: 8 });
-  }
-
   return {
     pkgActiveSubjectIdx, pkgAlternatingMode, pkgQuickFill, pkgManualSubjectIndices, pkgTotalConfirmedCount,
     pkgTotalPlannedCount, pkgAllocatedSlotCount, pkgCalendarCells, pkgMonthLabel, shiftPkgMonth, togglePkgAlternatingMode,
     onPkgDateClick, pkgCalendarCellLabel, removePkgConfirmedDate, removePkgPlannedDate, clearPkgPlannedDates, applyPkgQuickDraft,
-    removePkgSubject, resetPkgPainting,
+    removePkgSubject,
   };
 }

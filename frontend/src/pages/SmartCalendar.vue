@@ -426,7 +426,7 @@
     <!-- ===== Quick Add / Edit Modal ===== -->
     <UniversalClassScheduler
       v-if="showModal && !editingCourseId"
-      title="快速排課（統一排課介面）"
+      title="快速排課"
       submit-label="建立課程"
       :branch-id="props.branchId"
       :branch-name="props.branchName || currentBranchName"
