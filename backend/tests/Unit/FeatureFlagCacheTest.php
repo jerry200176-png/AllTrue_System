@@ -47,6 +47,22 @@ class FeatureFlagCacheTest extends TestCase
         parent::tearDown();
     }
 
+    public function test_line_pairing_is_on_for_campus_9_only_and_the_environment_can_turn_it_off(): void
+    {
+        $name = 'FEATURE_PARENT_BINDING_PAIRING_CAMPUS_9';
+        $load = static function (): void {
+            app()->instance('config', new Repository(['feature_flags' => require dirname(__DIR__, 2) . '/config/feature_flags.php']));
+        };
+        $load();
+        self::assertTrue(FeatureFlag::enabled('parent_binding_pairing', 9));
+        self::assertFalse(FeatureFlag::enabled('parent_binding_pairing', 17));
+        self::assertFalse(FeatureFlag::enabled('parent_binding_pairing'));
+        $_SERVER[$name] = 'false';
+        $load();
+        self::assertFalse(FeatureFlag::enabled('parent_binding_pairing', 9));
+        unset($_SERVER[$name]);
+    }
+
     /** @dataProvider flagCases */
     #[DataProvider('flagCases')]
     public function test_configured_values_survive_fresh_cached_bootstrap(?string $global, ?string $override, int $campus, bool $expected): void
