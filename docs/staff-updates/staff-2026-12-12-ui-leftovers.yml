@@ -1,0 +1,18 @@
+updates:
+  - id: staff-2026-12-12-ui-leftovers
+    published_at: "2026-12-12"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 視窗關閉鍵更好按，深色登入更清楚
+    summary: 手機上更容易點到右上角的關閉鍵；深色模式的登入欄位也看得更清楚。
+    items:
+      - category: fixed
+        text: 視窗右上角關閉鍵的可點範圍加大，點旁邊一點也能關。
+      - category: fixed
+        text: 深色模式下，登入和忘記密碼的輸入框、錯誤提示對比加強。
+      - category: fixed
+        text: 使用螢幕閱讀器時，確認入帳或退回失敗會讀出原因。
+    source_refs:
+      - "changelog:2026-12-12:ui-leftovers"

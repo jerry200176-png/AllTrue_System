@@ -1,19 +1,45 @@
 import { test, expect } from '@playwright/test';
 
-for (const width of [390, 1440]) {
+test.beforeEach(async ({ page }) => {
+  // Force fake preview data and keep all network requests on the loopback server.
+  await page.route('**/*', (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== 'http://127.0.0.1:5189') return route.abort();
+    if (url.pathname === '/api/preview-config') return route.fulfill({ json: {} });
+    return route.continue();
+  });
+});
+
+test('parent home buttons keep text changes immediate and honor reduced motion', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date('2026-11-08T04:00:00Z'));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/?demo=parent');
+  const homeButtons = page.locator('[data-guide="parent-home"] button');
+  await expect(homeButtons).toHaveCount(3);
+  const properties = await homeButtons.evaluateAll(buttons => buttons.map(button =>
+    getComputedStyle(button).transitionProperty.split(',').map(property => property.trim()),
+  ));
+  expect(properties.find(list => list.includes('background-color'))).toBeDefined();
+  expect(properties.find(list => list.includes('scale'))).toBeDefined();
+  for (const list of properties) {
+    expect(list).not.toContain('all');
+    expect(list).not.toContain('font-size');
+  }
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  for (const button of await homeButtons.all()) {
+    await expect(button).toHaveCSS('transition-property', 'none');
+  }
+});
+
+for (const [width, height] of [[390, 844], [402, 874], [1440, 900]]) {
   for (const rootSize of [16, 20]) {
     test(`parent settings persist text size at ${width}px / ${rootSize}px root`, async ({ page }, testInfo) => {
-      await page.setViewportSize({ width, height: 900 });
+      await page.setViewportSize({ width, height });
       await page.clock.setFixedTime(new Date('2026-11-08T04:00:00Z'));
       const errors = [];
       page.on('pageerror', (error) => errors.push(error.message));
-      // Even if a preview server config exists, force fake mode and block external traffic.
-      await page.route('**/*', (route) => {
-        const url = new URL(route.request().url());
-        if (url.origin !== 'http://127.0.0.1:5189') return route.abort();
-        if (url.pathname === '/api/preview-config') return route.fulfill({ json: {} });
-        return route.continue();
-      });
       const root = async () => page.addStyleTag({ content: `html { font-size: ${rootSize}px !important; }` });
       const home = () => page.getByRole('tab', { name: '首頁', exact: true });
       const settings = () => page.getByRole('button', { name: '設定', exact: true });

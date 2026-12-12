@@ -2074,6 +2074,13 @@ test.describe('Visual regression @visual', () => {
     ['billing-center', 'tuition', 'normal'],
     ['login', 'login', 'normal'],
   ];
+  test('login-dark @390', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+    await page.clock.setFixedTime(new Date('2026-09-15T10:00:00+08:00'));
+    await openPilot(page, { pageName: 'login', mode: 'normal', viewport: { width: 390, height: 844 } });
+    await page.locator('html').evaluate(root => root.setAttribute('data-theme', 'dark'));
+    await expect(page.locator('.login-card')).toHaveScreenshot('login-dark-390.png');
+  });
   for (const vp of [
     { name: '1280', width: 1280, height: 900, scenarios: pages },
     { name: '375', width: 375, height: 812, scenarios: pages },

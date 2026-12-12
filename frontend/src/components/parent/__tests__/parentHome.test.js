@@ -96,4 +96,17 @@ describe('ParentHome empty and filled states', () => {
     expect(many).toContain('待繳學費');
     expect(many).toContain('共 3 筆');
   });
+
+  it('keeps the due date but hides the incomplete bill count during review', async () => {
+    const out = await html({ nextLesson: null, due: { amount: null, dueDateLabel: '11/10', count: 2, review: true }, feedback: null });
+    expect(out).toContain('帳務確認中');
+    expect(out).toContain('繳費期限 11/10');
+    expect(out).not.toContain('共 2 筆');
+  });
+
+  it('displays a fractional invoice total without a spurious third decimal', async () => {
+    const invoices = [7200.15, 0.15].map(TotalAmount => ({ Status: 'unpaid', TotalAmount, payments: [] }));
+    const out = await html({ nextLesson: null, due: pickAmountDue(invoices, []), feedback: null });
+    expect(out.replace(/<[^>]+>/g, '')).toMatch(/\$7,200\.3(?!\d)/);
+  });
 });
