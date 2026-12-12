@@ -49,14 +49,23 @@ export function weekTaskProgress(tasks) {
 
 /**
  * Plan progress from the plan API's own `percent_done` / `units_behind`. Plans without units are skipped (the API answers 0 for
- * them, which would be a fake 0%). One plan shows the API value as it is; several are averaged by unit count.
+ * them, which would be a fake 0%). Count completions directly for multiple plans to avoid rounding twice.
  */
 export function planProgress(plans) {
   const real = plans.filter((p) => p.status === 'active' && (p.units || []).length > 0);
   if (!real.length) return { status: plans.some((p) => p.status === 'active') ? 'no-units' : 'none' };
-  const units = real.reduce((n, p) => n + p.units.length, 0);
-  const percent = real.length === 1 ? Number(real[0].percent_done) || 0 : Math.round(real.reduce((n, p) => n + (Number(p.percent_done) || 0) * p.units.length, 0) / units);
-  const behind = real.reduce((n, p) => n + (Number(p.units_behind) || 0), 0);
+  if (real.some(p => !Number.isInteger(p.percent_done) || p.percent_done < 0 || p.percent_done > 100
+      || !Number.isInteger(p.units_behind) || p.units_behind < 0 || p.units_behind > p.units.length)) {
+    return { status: 'unavailable' };
+  }
+  const units = real.flatMap(p => p.units);
+  let percent = real[0].percent_done;
+  if (real.length > 1) {
+    percent = units.every(u => u.completed_at !== undefined)
+      ? Math.round(100 * units.filter(u => u.completed_at !== null).length / units.length)
+      : Math.round(real.reduce((n, p) => n + p.percent_done * p.units.length, 0) / units.length);
+  }
+  const behind = real.reduce((n, p) => n + p.units_behind, 0);
   return { status: 'ok', percent, behind, plans: real.length };
 }
 
@@ -64,10 +73,11 @@ export function planProgress(plans) {
  * Attendance of the month of `today` from the already loaded learning-timeline items (the profile's own source).
  * The timeline keeps only the newest N rows per source: when a capped source may have cut into the month, say so instead of guessing.
  */
-export function attendanceThisMonth(items, today, cappedSources = []) {
+export function attendanceThisMonth(items, today, cappedSources = [], subject = '') {
   if (!Array.isArray(items)) return { status: 'unavailable' };
   const monthStart = `${today.slice(0, 7)}-01`;
-  const month = items.filter((i) => i.session_status !== 'cancelled' && i.date >= monthStart && i.date <= today);
+  const month = items.filter((i) => (!subject || i.subject === subject)
+    && i.session_status !== 'cancelled' && i.date >= monthStart && i.date <= today);
   // On a mixed-version deployment, do not guess from translated labels or publish a partial rate.
   if (month.some((i) => i.attendance && i.attended !== null && typeof i.attended !== 'boolean')) return { status: 'unavailable' };
   const mine = month.filter((i) => typeof i.attended === 'boolean');
