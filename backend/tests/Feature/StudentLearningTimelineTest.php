@@ -51,6 +51,38 @@ class StudentLearningTimelineTest extends TestCase
         $this->assertSame('缺席', $items[0]['attendance']);
         $this->assertSame('到班', $items[1]['attendance']);
         $this->assertSame('第三章', $items[1]['next_week_scope']);
+        $this->assertSame([false, true], array_column($items, 'attended'));
+        $this->assertSame(['completed', 'completed'], array_column($items, 'session_status'));
+    }
+
+    public function test_monthly_attendance_excludes_cancelled_and_non_class_signins(): void
+    {
+        $campus = (int) CampusFactory::new()->create()->id;
+        $director = $this->staff('A', $campus);
+        $teacher = $this->staff('T', $campus);
+        $student = $this->student($campus);
+        $course = $this->course($student->id, $teacher['user']->id, $campus);
+        $expected = ['present' => null, 'late' => true, 'makeup' => true, 'leave' => false,
+            'trial' => null, 'trial_absent' => null, 'tutoring' => null, 'tutoring_absent' => null,
+            'duty' => null, 'suspended' => null];
+        $ids = [];
+        foreach (array_keys($expected) as $i => $code) {
+            $lesson = $this->lesson($course, sprintf('2026-10-%02d', $i + 1));
+            // Reproduce a stale sign-in on an already cancelled lesson. Normal cancellations void prior sign-ins.
+            if ($code === 'present') $lesson->update(['Status' => 'cancelled']);
+            $this->signIn($student, $course, $lesson, $code);
+            $ids[$code] = $lesson->id;
+        }
+        $url = "/api/v1/students/{$student->id}/learning-timeline";
+        $rows = collect($this->withAuth($director['token'])->getJson($url)->assertOk()->json('items'))->keyBy('id');
+        $this->assertSame('cancelled', $rows[$ids['present']]['session_status']);
+        $this->assertSame('到班', $rows[$ids['present']]['attendance']);
+        foreach ($expected as $code => $attended) {
+            $this->assertSame($attended, $rows[$ids[$code]]['attended'], $code);
+        }
+        $own = $this->withAuth($teacher['token'])->getJson($url)->assertOk()->json('items');
+        $this->assertNotContains($ids['present'], array_column($own, 'id'));
+        $this->assertCount(count($expected) - 1, $own);
     }
 
     public function test_other_campus_director_and_parent_are_refused(): void
