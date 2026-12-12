@@ -118,6 +118,7 @@ class ClassSessionMaterializationService
 
             $payload = $this->buildCreatePayload($slot, $studentClassId, $sessionDate, $startTime);
             $session = new ClassSession($payload);
+            $session->manualBatchDigest = $slot['_manual_batch_digest'] ?? null;
             $session->setPreloadedStudentClass($studentClass);
             if (!empty($slot['_allow_student_overlap'])) {
                 $this->assertStudentSlotAvailableForSession($session, otherCampusesOnly: true);

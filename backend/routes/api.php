@@ -703,6 +703,8 @@ Route::prefix('v1')->group(function () {
         Route::post('student-classes/{studentClass}/continue-tutoring', [StudentClassController::class, 'continueTutoring']);
         Route::post('student-classes/{studentClass}/manual-sessions/check', [StudentClassController::class, 'checkManualSession']);
         Route::post('student-classes/{studentClass}/manual-sessions', [StudentClassController::class, 'createManualSession']);
+        Route::post('course-packages/{id}/manual-sessions/batch-check', [\App\Http\Controllers\PackageSessionBatchController::class, 'check'])->whereNumber('id');
+        Route::post('course-packages/{id}/manual-sessions/batch', [\App\Http\Controllers\PackageSessionBatchController::class, 'store'])->whereNumber('id');
     });
 
     Route::middleware(['role:director,teacher', 'require_campus', 'require_password_change', 'refuse_terminal'])->group(function () {

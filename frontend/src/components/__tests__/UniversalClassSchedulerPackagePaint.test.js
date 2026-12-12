@@ -179,6 +179,27 @@ describe('UniversalClassScheduler multi-subject package paint & AB quick draft (
     expect(createMultiSubjectPackageMock.mock.calls[0][0].subjects.map((s) => s.start_date)).toEqual([futureYmd(3), futureYmd(17)]);
   });
 
+  it('keeps an undated subject available for manual booking without changing fixed courses', async () => {
+    createMultiSubjectPackageMock.mockClear();
+    const vm = mount(UniversalClassScheduler, {
+      props: { branchId: 17, students: [{ id: 22, name: 'Student' }], teachers: [], rooms: [], initialStudentId: 22 },
+      global: { stubs: { SearchableSelect: true, CoursePaymentDateField: true, AtNumberStepper: true, AtSubmitButton: true } },
+    }).vm;
+    vm.packageMode = true;
+    vm.addPkgSubject();
+    vm.pkgForm.name = '共用八堂';
+    vm.pkgForm.total_sessions = 8;
+    vm.pkgForm.subjects.forEach(s => Object.assign(s, { teacher_id: 151, start_date: futureYmd(2) }));
+    Object.assign(vm.pkgForm.subjects[1], { fixed_schedule: true, days_of_week: [3] });
+    await nextTick();
+    await vm.submitPackage();
+    expect(createMultiSubjectPackageMock).toHaveBeenCalledTimes(1);
+    const [manual, fixed] = createMultiSubjectPackageMock.mock.calls[0][0].subjects;
+    expect(manual).toMatchObject({ scheduling_policy: 'manual_occurrence', planned_dates: [] });
+    expect(fixed.days_of_week).toEqual([3]);
+    expect(fixed.scheduling_policy).toBeUndefined();
+  });
+
   it('keeps the same subject selected when an earlier one is removed', async () => {
     const vm = mount(UniversalClassScheduler, {
       props: { branchId: 17, students: [], teachers: [], rooms: [] },

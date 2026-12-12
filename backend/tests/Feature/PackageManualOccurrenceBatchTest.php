@@ -250,6 +250,185 @@ final class PackageManualOccurrenceBatchTest extends TestCase
         $this->assertSame(['auto_recurrence'], StudentClass::where('PackageID', $res->json('package_id'))->pluck('scheduling_policy')->unique()->values()->all());
     }
 
+    private function manualPackage(int $total = 8, string $type = 'one_on_one'): array
+    {
+        $res = $this->createPackage($total, $type, array_map(fn ($id) => [
+            'subject_id' => $id, 'teacher_id' => $this->makeTeacher()->id, 'duration_hours' => 1,
+            'start_time' => '17:00', 'scheduling_policy' => 'manual_occurrence',
+        ], [1, 2]))->assertCreated();
+        $id = $res->json('package_id');
+        $members = StudentClass::where('PackageID', $id)->orderBy('ID')->get();
+
+        return ["/api/v1/course-packages/{$id}/manual-sessions/batch", $members, CoursePackage::findOrFail($id)];
+    }
+
+    private function slot(StudentClass $member, int $week = 0, string $time = '17:00'): array
+    {
+        return ['student_class_id' => (int) $member->ID, 'date' => today()->addDays(3)->addWeeks($week)->toDateString(), 'start_time' => $time];
+    }
+
+    private function preview(string $url, array $sessions): array
+    {
+        $preview = $this->postJson($url.'-check', compact('sessions'))->assertOk()->assertJsonPath('can_book', true);
+        self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $preview->json('preview_digest'));
+
+        return ['sessions' => $sessions, 'preview_digest' => $preview->json('preview_digest')];
+    }
+
+    public function test_existing_package_alternating_batch_is_atomic_replay_safe_and_releases_a_cancelled_slot(): void
+    {
+        [$url, $members, $package] = $this->manualPackage();
+        self::assertSame(['manual_occurrence'], $members->pluck('scheduling_policy')->unique()->values()->all());
+        $sessions = array_map(fn ($week) => $this->slot($members[$week % 2], $week), range(0, 7));
+        $payload = $this->preview($url, $sessions);
+        $rows = ClassSession::whereIn('StudentClassID', $members->pluck('ID'));
+        self::assertSame(0, $rows->count());
+        self::assertSame('17:00', substr($members[0]->time, 0, 5));
+        $this->getJson('/api/v1/course-packages/'.$package->id)->assertOk()
+            ->assertJsonPath('manual_batch_limit', 52)->assertJsonPath('members.0.start_date', today()->toDateString());
+        $this->getJson('/api/v1/student-classes?branch_id=1&student_id='.$package->student_id)->assertOk()
+            ->assertJsonFragment(['PackageID' => $package->id, 'scheduling_policy' => 'manual_occurrence']);
+        $bill = fn () => collect($this->getJson('/api/v1/alerts/tuition?branch_id=1')->assertOk()->json())
+            ->where('package_id', $package->id)->sole();
+        $before = $bill();
+        self::assertEqualsCanonicalizing($members->pluck('ID')->all(), $before['member_class_ids']);
+        $this->getJson('/api/v1/alerts/tuition-slip/'.$before['id'])->assertOk()->assertJsonPath('charge', 12000);
+        $invoices = DB::table('Invoice')->count();
+        $this->postJson($url, $payload)->assertCreated()->assertJsonPath('created_count', 8)->assertJsonPath('available_sessions', 0);
+        $this->postJson($url, $payload)->assertOk()->assertJsonPath('created_count', 0)->assertJsonPath('replayed', true);
+        foreach ($members as $member) {
+            self::assertSame(4, (clone $rows)->where('StudentClassID', $member->ID)->count());
+        }
+        self::assertSame(8, DB::table('schedule_audit_logs')->whereIn('session_id', $rows->pluck('id'))->where('action_type', 'create')->count());
+        $this->postJson($url.'-check', ['sessions' => [$this->slot($members[0], 8)]])->assertOk()
+            ->assertJsonPath('can_book', false)->assertJsonPath('conflicts.0.code', 'package_full');
+        $fourth = (clone $rows)->whereDate('SessionDate', $sessions[3]['date'])->sole();
+        $fourth->update(['Status' => 'cancelled']);
+        $this->postJson($url, $payload)->assertConflict();
+        $replace = $this->preview($url, [$this->slot($members[0], 3)]);
+        $this->postJson($url, $replace)->assertCreated()->assertJsonPath('available_sessions', 0);
+        self::assertSame(8, (clone $rows)->where('Status', 'scheduled')->count());
+        self::assertSame('cancelled', $fourth->fresh()->Status);
+        self::assertSame($invoices, DB::table('Invoice')->count());
+        $after = $bill();
+        self::assertSame([$before['id'], $before['charge']], [$after['id'], $after['charge']]);
+        self::assertSame(8, $package->fresh()->computeRemainingFromLedger());
+        self::assertSame(0, DB::table('package_session_ledger')->where('package_id', $package->id)->count());
+    }
+
+    public function test_batch_checks_each_row_and_rejects_a_changed_preview_or_a_late_conflict_without_writing(): void
+    {
+        [$url, $members] = $this->manualPackage(2);
+        $a = $this->slot($members[0]);
+        $b = $this->slot($members[1], 1);
+        $this->postJson($url.'-check', ['sessions' => [$a, $this->slot($members[1], 0, '17:15')]])
+            ->assertOk()->assertJsonPath('can_book', false)->assertJsonPath('conflicts.0.index', 1);
+        $this->postJson($url.'-check', ['sessions' => [$a, $a]])->assertOk()->assertJsonPath('can_book', false);
+        $this->postJson($url.'-check', ['sessions' => [$a, $b, $this->slot($members[1], 2)]])
+            ->assertOk()->assertJsonPath('conflicts.0.index', 2)->assertJsonPath('conflicts.0.code', 'package_full');
+        $payload = $this->preview($url, [$a, $b]);
+        $this->postJson($url, ['sessions' => [$a]])->assertUnprocessable();
+        $this->postJson($url, ['sessions' => [$a, $this->slot($members[1], 2)]] + $payload)->assertConflict();
+        $other = $members[1]->replicate();
+        $other->PackageID = null;
+        $other->StudentID = $this->makeStudent(2)->id;
+        $other->save();
+        ClassSession::create(['StudentClassID' => $other->ID, 'SessionDate' => $b['date'], 'StartTime' => '17:00:00',
+            'EndTime' => '18:00:00', 'Status' => 'scheduled']);
+        self::assertSame(2, $other->teachingCampusId());
+        self::assertSame(['cross_campus'], array_column(app(\App\Services\ScheduleGuardService::class)
+            ->validateCourseOccurrence($members[1], 1, $b['date'], '17:00', '18:00'), 'type'));
+        $this->postJson($url, $payload)->assertConflict()->assertJsonPath('conflicts.0.index', 1)
+            ->assertJsonPath('conflicts.0.date', $b['date'])->assertJsonPath('conflicts.0.code', 'cross_campus');
+        self::assertSame(0, ClassSession::whereIn('StudentClassID', $members->pluck('ID'))->count());
+    }
+
+    public function test_aborting_the_second_insert_rolls_back_the_first_lesson_and_its_audit(): void
+    {
+        [$url, $members] = $this->manualPackage();
+        $payload = $this->preview($url, [$this->slot($members[0]), $this->slot($members[1], 1)]);
+        $before = DB::table('schedule_audit_logs')->count();
+        $writes = 0;
+        DB::connection()->beforeExecuting(function ($sql) use (&$writes) {
+            if (str_contains(strtolower($sql), 'insert into `classsession`') && ++$writes === 2) {
+                abort(409, 'Synthetic conflict during materialization');
+            }
+        });
+        $this->postJson($url, $payload)->assertConflict();
+        self::assertSame(2, $writes);
+        self::assertSame(0, ClassSession::whereIn('StudentClassID', $members->pluck('ID'))->count());
+        self::assertSame($before, DB::table('schedule_audit_logs')->count());
+        $this->postJson($url, $payload)->assertCreated()->assertJsonPath('created_count', 2);
+    }
+
+    public function test_group_siblings_share_only_an_exact_slot_and_one_credit(): void
+    {
+        [$url, $members] = $this->manualPackage(1, 'one_on_two');
+        $a = $this->slot($members[0]);
+        $this->postJson($url.'-check', ['sessions' => [$a, $this->slot($members[1], 0, '17:30')]])
+            ->assertOk()->assertJsonPath('conflicts.0.code', 'draft_overlap');
+        $sessions = [$a, $this->slot($members[1])];
+        $preview = $this->postJson($url.'-check', compact('sessions'))->assertOk()
+            ->assertJsonPath('slot_count', 1)->assertJsonPath('available_sessions', 0);
+        $this->postJson($url, compact('sessions') + ['preview_digest' => $preview->json('preview_digest')])
+            ->assertCreated()->assertJsonPath('created_count', 2)->assertJsonPath('available_sessions', 0);
+        self::assertSame(2, ClassSession::whereIn('StudentClassID', $members->pluck('ID'))->count());
+    }
+
+    public function test_batch_rejects_a_changed_duration_campus_or_inactive_package_without_new_lessons(): void
+    {
+        [$url, $members, $package] = $this->manualPackage();
+        $payload = $this->preview($url, [$this->slot($members[0])]);
+        $members[0]->update(['SessionDuration' => 120]);
+        $this->postJson($url, $payload)->assertConflict();
+        $members[0]->update(['SessionDuration' => 60]);
+        $package->update(['stop' => true]);
+        $this->postJson($url, $payload)->assertUnprocessable();
+        $package->update(['stop' => false, 'billing_mode' => 'date']);
+        $this->postJson($url, $payload)->assertUnprocessable();
+        $package->update(['billing_mode' => 'count', 'campus_id' => 2]);
+        $this->postJson($url, $payload)->assertForbidden();
+        self::assertSame(0, ClassSession::whereIn('StudentClassID', $members->pluck('ID'))->count());
+    }
+
+    public function test_batch_only_accepts_future_single_day_slots_and_reports_the_affected_date(): void
+    {
+        [$url, $members] = $this->manualPackage();
+        $a = $this->slot($members[0]);
+        $this->postJson($url.'-check', ['sessions' => [['date' => '2026-02-30'] + $a]])->assertUnprocessable();
+        $this->postJson($url.'-check', ['sessions' => [['teacher_id' => 1] + $a]])->assertUnprocessable();
+        $this->postJson($url.'-check', ['sessions' => array_fill(0, 53, $a)])->assertUnprocessable();
+        $this->postJson($url.'-check', ['sessions' => [
+            ['date' => today()->subDay()->toDateString()] + $a, ['start_time' => '23:30'] + $a,
+            ['date' => today()->addDays(731)->toDateString()] + $a,
+        ]])->assertOk()->assertJsonPath('can_book', false)->assertJsonCount(3, 'conflicts')
+            ->assertJsonPath('conflicts.1.date', $a['date'])->assertJsonMissingPath('preview_digest');
+    }
+
+    public function test_an_explicit_manual_subject_cannot_also_have_a_fixed_weekly_slot(): void
+    {
+        $this->createPackage(4, 'one_on_one', [
+            ['subject_id' => 1, 'teacher_id' => $this->makeTeacher()->id, 'days_of_week' => [1], 'scheduling_policy' => 'manual_occurrence'],
+            ['subject_id' => 2, 'teacher_id' => $this->makeTeacher()->id],
+        ])->assertUnprocessable();
+        self::assertSame(0, CoursePackage::count());
+    }
+
+    public function test_batch_does_not_cross_campuses_or_contracts_or_change_a_weekly_subject(): void
+    {
+        [$url, $members] = $this->manualPackage();
+        [, $others] = $this->manualPackage();
+        $a = $this->slot($members[0]);
+        $this->postJson($url.'-check', ['sessions' => [$this->slot($others[0])]])->assertUnprocessable();
+        $payload = $this->preview($url, [$a]);
+        $members[0]->update(['scheduling_policy' => 'auto_recurrence']);
+        $this->postJson($url, $payload)->assertUnprocessable();
+        $this->withHeaders($this->headers($this->createDirectorToken([2])));
+        $this->postJson($url.'-check', ['sessions' => [$a]])->assertForbidden();
+        $this->postJson($url, $payload)->assertForbidden();
+        self::assertSame(0, ClassSession::whereIn('StudentClassID', $members->pluck('ID'))->count());
+    }
+
     public function test_an_already_ended_weekly_lesson_counts_against_the_total_with_hand_picked_dates(): void
     {
         $yesterday = Carbon::yesterday();

@@ -1,8 +1,17 @@
 <template>
-  <div v-if="show" class="modal-overlay" @click.self="$emit('close')">
+  <PackageBatchDialog v-if="show && batchOpen && batchPackage"
+    :key="course.id" :plan="batchPackage" :course-id="Number(course.id)" :first-date="form.session_date"
+    @back="batchOpen = false" @booked="$emit('booked', $event)" />
+  <div v-else-if="show" class="modal-overlay" @click.self="$emit('close')">
     <div class="modal course-modal manual-session-modal" role="dialog" aria-modal="true">
       <h3 class="modal-title">排課</h3>
-      <p class="modal-desc">{{ isMonthly ? '補入區間內的單堂課；月結依實際上課計費，不會扣除購買堂數。' : '逐堂手動排課：每次只新增一堂，課程時長沿用課程設定。' }}</p>
+      <Button v-if="batchPackage" type="button" variant="outline" class="tw:my-2 tw:min-h-11 tw:w-full" :disabled="submitting" @click="batchOpen = true">
+        批次排課
+      </Button>
+      <Button v-else-if="batchFailed" type="button" variant="outline" class="tw:my-2 tw:min-h-11" @click="batchRetry++">
+        重新載入批次排課
+      </Button>
+      <p v-else-if="isMonthly" class="modal-desc">月結按實際上課計費。</p>
 
       <section v-if="isMonthly" class="manual-session-history" aria-label="過去課堂處理">
         <p>這裡只新增尚未結束的課。<template v-if="canBackfill">已經上過、系統裡沒有這一堂：按「補登」。</template>已取消的課：先查看原堂次，從原紀錄復原。</p>
@@ -67,11 +76,15 @@
 
 <script setup>
 import AtSubmitButton from '../design-system/AtSubmitButton.vue';
-import { computed, ref } from 'vue';
+import { computed, defineAsyncComponent, ref, watch } from 'vue';
+import { Button } from '../ui/button';
+import { getPackage } from '../../lib/coursePackagesApi.js';
 import { scheduleBlockerLabel, uniqueScheduleBlockers } from '../../lib/scheduleDisplay.js';
 
+const PackageBatchDialog = defineAsyncComponent(() => import('./PackageBatchDialog.vue'));
 const props = defineProps({
   show: Boolean,
+  course: { type: Object, default: null },
   form: { type: Object, required: true },
   result: { type: Object, default: null },
   checking: Boolean,
@@ -80,7 +93,26 @@ const props = defineProps({
   canBackfill: { type: Boolean, default: true }, // off for a paused or closed course
   today: { type: String, required: true },
 });
-defineEmits(['close', 'check', 'submit', 'edit-course', 'next-period', 'open-course', 'view-history', 'backfill']);
+defineEmits(['close', 'check', 'submit', 'edit-course', 'next-period', 'open-course', 'view-history', 'backfill', 'booked']);
+const batchOpen = ref(false);
+const batchPackage = ref(null);
+const batchRetry = ref(0);
+const batchFailed = ref(false);
+watch(() => [props.show, props.course, props.isMonthly, batchRetry.value], async ([show, course, monthly], _, onCleanup) => {
+  batchOpen.value = false;
+  batchPackage.value = null;
+  batchFailed.value = false;
+  const id = Number(course?.PackageID ?? course?.package_id);
+  if (!show || monthly || !(id > 0) || course.scheduling_policy !== 'manual_occurrence' || Number(course.Stop)) return;
+  let active = true;
+  onCleanup(() => { active = false; });
+  const pkg = await getPackage(id).catch(() => null);
+  if (active && !pkg) batchFailed.value = true;
+  if (active && Number(pkg?.id) === id && pkg.manual_batch_limit > 0
+    && pkg.members?.some(m => Number(m.student_class_id) === Number(course.id) && !Number(m.stop) && m.scheduling_policy === 'manual_occurrence')) {
+    batchPackage.value = pkg;
+  }
+}, { immediate: true });
 const dateInput = ref(null);
 // Who holds the slot: overlap_details from the server's schedule conflicts, de-duplicated.
 const blockers = computed(() => uniqueScheduleBlockers(props.result?.conflicts));
