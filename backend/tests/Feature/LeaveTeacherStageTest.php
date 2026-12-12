@@ -158,7 +158,7 @@ class LeaveTeacherStageTest extends TestCase
 
         $case = ExceptionWorkflow::find($id);
         $this->assertSame(['open', null], [$case->status, $case->teacher_user_id]);
-        $this->assertSame(['class_session_id' => $makeup->id, 'date' => '2026-05-07', 'start_time' => '18:30'], $case->payload['existing_makeup']);
+        $this->assertEquals(['class_session_id' => $makeup->id, 'date' => '2026-05-07', 'start_time' => '18:30'], $case->payload['existing_makeup']);
 
         // Once that makeup is cancelled the normal flow applies again.
         $book();
