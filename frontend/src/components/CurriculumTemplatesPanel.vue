@@ -22,7 +22,7 @@
     <SectionCard v-if="editor" class="ctp-editor" :title="editor.id ? (isDirector ? '編輯範本' : '範本內容') : '新增範本'">
       <fieldset :disabled="saving" class="tw:m-0 tw:flex tw:min-w-0 tw:flex-col tw:gap-4 tw:border-0 tw:px-4 tw:pb-4 tw:md:px-5">
         <div v-if="isDirector && !editor.id && catalogOptions.length" class="tw:flex tw:items-end tw:gap-3 tw:max-md:flex-col tw:max-md:items-stretch">
-          <label :class="fieldLabel" class="tw:min-w-0 tw:flex-1">從出版社目錄帶入（選填；會取代名稱、出版社和單元，帶入後可以再改）
+          <label :class="fieldLabel" class="tw:min-w-0 tw:flex-1">出版社目錄（選填）
             <select v-model="catalogKey" aria-label="從出版社目錄帶入" :class="selectField">
               <option value="">請選擇</option>
               <option v-for="c in catalogOptions" :key="c.key" :value="c.key">{{ c.label }}</option>
@@ -119,11 +119,9 @@
 
     <ConfirmDialog
       :open="!!confirm"
-      :title="confirm?.kind === 'archive' ? '封存這份範本？' : '移除這個單元？'"
-      :description="confirm?.kind === 'archive'
-        ? `封存「${confirm.name}」後，預設清單不再顯示，可以在「已封存」找回。`
-        : `「${confirm?.name}」要按「儲存」才會真的移除。`"
-      :confirm-label="confirm?.kind === 'archive' ? '封存' : '移除'"
+      :title="dialog.title"
+      :description="dialog.description"
+      :confirm-label="dialog.action"
       destructive
       @update:open="closeConfirm"
       @confirm="runConfirm"
@@ -172,6 +170,18 @@ const editor = ref(null);
 const formError = ref('');
 const saving = ref(false);
 const confirm = ref(null);
+const dialog = computed(() => {
+  const c = confirm.value;
+  if (c?.kind === 'catalog') return {
+    title: '取代目前的範本內容？', action: '取代',
+    description: `帶入「${c.name}」會取代名稱、出版社和所有單元，包含已填的段考設定。`,
+  };
+  if (c?.kind === 'archive') return {
+    title: '封存這份範本？', action: '封存',
+    description: `封存「${c.name}」後，預設清單不再顯示，可以在「已封存」找回。`,
+  };
+  return { title: '移除這個單元？', action: '移除', description: `「${c?.name}」要按「儲存」才會真的移除。` };
+});
 // Units cannot change while a template is archived (the API refuses it).
 const unitsReadOnly = computed(() => !props.isDirector || (!!editor.value?.archivedAtOpen && editor.value.status === 'archived'));
 let uid = 0;
@@ -227,9 +237,23 @@ function startCreate() {
 // Publisher tables of contents for the subject and grade being created; picking one only fills the form.
 const catalogOptions = computed(() => (editor.value ? catalogFor(editor.value.subject, editor.value.grade) : []));
 const catalogKey = ref('');
+watch(catalogOptions, () => {
+  catalogKey.value = '';
+  if (confirm.value?.kind === 'catalog') confirm.value = null;
+});
+
 function applyCatalog() {
   const c = catalogOptions.value.find((x) => x.key === catalogKey.value);
-  if (!c) return;
+  const e = editor.value;
+  if (!c || !e || e.id || !props.isDirector || saving.value) return;
+  if (e.title.trim() || e.publisher.trim() || e.units.length) {
+    confirm.value = { kind: 'catalog', name: c.label, key: c.key };
+    return;
+  }
+  fillCatalog(c);
+}
+
+function fillCatalog(c) {
   editor.value.title = c.label;
   editor.value.publisher = c.publisher;
   editor.value.units = catalogUnits(c).map(newUnit);
@@ -320,6 +344,11 @@ function runConfirm() {
   const c = confirm.value;
   confirm.value = null;
   if (!c) return; // already closed
+  if (c.kind === 'catalog') {
+    const entry = catalogOptions.value.find((x) => x.key === c.key);
+    if (entry && !editor.value.id && props.isDirector && !saving.value) fillCatalog(entry);
+    return;
+  }
   if (c.kind === 'unit') editor.value?.units.splice(c.index, 1);
   else archive(c.template);
 }
@@ -337,6 +366,7 @@ async function archive(t) {
 
 onMounted(load);
 watch(() => props.branchId, () => {
+  confirm.value = null;
   openSeq += 1;
   editor.value = null;
   templates.value = []; // old-campus cards must never stay clickable; load() shows the skeleton

@@ -91,6 +91,35 @@ describe('教材範本庫 panel', () => {
     expect(units[0]).toEqual({ title: '1-1 我改過', note: '第一章 數與數線', exam_sequence: null });
   });
 
+  it('keeps edits until replacement is confirmed and clears stale catalog choices', async () => {
+    const f = stub();
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true }, attachTo: document.body });
+    await flushPromises();
+    await w.find('select[aria-label="科目"]').setValue('Math');
+    await w.find('select[aria-label="年級"]').setValue('J1');
+    await flushPromises();
+    await btn(w, '新增範本').trigger('click');
+    const pick = w.find('select[aria-label="從出版社目錄帶入"]');
+    await pick.setValue('Math-J1-1-翰林');
+    const apply = async () => { await btn(w, '帶入').trigger('click'); await flushPromises(); };
+    await apply();
+    const first = () => w.find('input[aria-label="單元 1 名稱"]');
+    await first().setValue('手動調整');
+    await apply();
+    expect(first().element.value).toBe('手動調整');
+    document.querySelector('[data-testid="confirm-dialog-cancel"]').click();
+    await flushPromises();
+    expect(first().element.value).toBe('手動調整');
+    await apply();
+    dialogBtn().click();
+    await flushPromises();
+    expect(first().element.value).toBe('1-1 正數與負數');
+    await w.findAll('.ctp-editor select').find((s) => s.element.value === 'J1').setValue('J2');
+    expect(btn(w, '帶入').element.disabled).toBe(true);
+    expect(f.mock.calls.some(([, o]) => o?.method === 'POST')).toBe(false);
+    w.unmount();
+  });
+
   it('offers no catalog picker when the subject and grade have no catalog, or when editing', async () => {
     stub();
     const w = mount(Panel, { props: { branchId: 1, isDirector: true } });

@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-12-curriculum-draft
+    published_at: "2026-12-12"
+    audiences:
+      - director
+    importance: digest
+    title: 帶入教材目錄前可保留手動修改
+    summary: 新增範本時，如果已經填過內容，帶入出版社目錄前會先問你是否取代。
+    items:
+      - category: improved
+        text: 按「取消」會保留已填的課名和段考設定。空白範本仍可直接帶入。
+    source_refs:
+      - "changelog:2026-12-12:curriculum-draft"
