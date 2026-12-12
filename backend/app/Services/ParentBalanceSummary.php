@@ -24,10 +24,18 @@ class ParentBalanceSummary
 
         $monthly = $courses->only($invoices->pluck('StudentClassID')->all())
             ->where('ScheduleMode', 'date')->pluck('ID')->all();
-        $rows = $billed = [];
+        $rows = $billed = $openIds = [];
         $totalDue = $openCount = 0;
         $earliest = null;
-        $review = $hasBill = false;
+        $hasBill = false;
+        // Monthly contracts with no session limit do not produce a course alert.
+        // An older paid bill cannot settle a month with uncovered lessons.
+        $review = $courses->contains(static function ($course) use ($statuses): bool {
+            $state = $statuses[(int) $course->ID] ?? [];
+            return $course->ScheduleMode === 'date' && ($state['status'] ?? '') === 'review_required'
+                && (($state['uncovered_sessions'] ?? 0) > 0
+                    || collect($state['periods'] ?? [])->contains('status', 'review_required'));
+        });
         try {
             $this->amounts->preloadSessions($monthly);
             foreach ($invoices as $invoice) {
@@ -36,13 +44,14 @@ class ParentBalanceSummary
                 $amount = $this->amounts->resolve($invoice, $course);
                 $hasBill = $hasBill || !$amount['is_estimate'];
                 $due = $amount['outstanding_amount'];
-                if ($due > 0 && (strtolower(trim((string) $invoice->Status)) === 'paid'
+                if ($due > 0 && (($statuses[$id]['status'] ?? '') === 'free'
+                    || strtolower(trim((string) $invoice->Status)) === 'paid'
                     || BillingPayableResolver::isAmountPendingConfirmation($course, $statuses[$id] ?? []))) {
-                    // A short receipt on a paid bill or an unconfirmed stopped-course price requires review.
                     $review = true;
                     $due = null;
                 } elseif ($due > 0) {
                     $billed[$id] = true;
+                    $openIds[] = (int) $invoice->id;
                     $totalDue += $due;
                     $openCount++;
                     $date = substr((string) $invoice->DueDate, 0, 10);
@@ -62,7 +71,13 @@ class ParentBalanceSummary
         }
 
         // A student may owe for a course with no bill yet. Never quote a partial sum as the total.
-        $unbilled = $alerts->contains(fn ($alert) => !isset($billed[(int) $alert['class_id']]));
+        $missing = array_diff($alerts->pluck('class_id')->all(), array_keys($billed));
+        if ($missing && $openIds) {
+            // Use the resolver's same-student, positive-line rules. Count each shared bill just once.
+            $covered = Invoice::standaloneCountLineBills($missing)->whereIn('Invoice.id', $openIds)->pluck('course.ID');
+            $missing = array_diff($missing, $covered->all());
+        }
+        $unbilled = $missing !== [];
         $status = match (true) {
             $review || ($unbilled && $openCount > 0) => 'review_required',
             $unbilled => 'unbilled',

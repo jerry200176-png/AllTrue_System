@@ -120,6 +120,49 @@ class ParentPortalBilledAmountsTest extends TestCase
         $this->assertCount(3, $response->json('invoices'));
         $this->assertSame([9000, 0, 0], [$rows[10000]['amount_due'], $rows[5000]['amount_due'], $rows[4000]['amount_due']]);
         $this->assertSame('estimate', $rows[4000]['Status']);
+        $response->assertJsonPath('amount_due', 9000)->assertJsonPath('amount_due_count', 1);
+        $extra = $this->course($student, 5);
+        InvoiceItem::create(['InvoiceID' => $rows[10000]['id'], 'StudentClassID' => $extra->ID,
+            'Description' => 'unpriced line', 'Amount' => 0]);
+        $this->getJson('/api/v1/parent/dashboard', $this->bearer($student))->assertOk()
+            ->assertJsonPath('amount_due', null)->assertJsonPath('amount_due_status', 'review_required');
+    }
+
+    public function test_tutoring_with_a_positive_legacy_bill_never_prompts_for_payment(): void
+    {
+        $student = $this->student();
+        $this->bill($this->course($student, 1, ['ClassType' => 'tutoring']), 9600, 0);
+        $this->getJson('/api/v1/parent/dashboard', $this->bearer($student))->assertOk()
+            ->assertJsonPath('payment_alerts', [])->assertJsonPath('invoices.0.amount_due', null)
+            ->assertJsonPath('amount_due_status', 'review_required')->assertJsonPath('amount_due_count', 0)
+            ->assertJsonPath('amount_due', null);
+    }
+
+    public function test_one_settled_month_cannot_clear_another_month_with_unbilled_lessons(): void
+    {
+        $this->travelTo(Carbon::parse('2026-09-22 12:00', 'Asia/Taipei'));
+        $student = $this->student();
+        $course = $this->course($student, 1, [
+            'ScheduleMode' => 'date', 'SessionCount' => 0, 'RemainingSessions' => 0, 'SessionDuration' => 120,
+            'StartDate' => '2026-08-01', 'EndDate' => '2026-09-30', 'settlement_day' => 20,
+            'Charge' => 4000, 'Rate' => 1000, 'Paid' => 1,
+        ]);
+        foreach (['2026-08-15', '2026-09-02'] as $date) {
+            ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => $date,
+                'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'attended']);
+        }
+        $this->bill($course, 1000, 1000, ['billing_period' => '2026-08', 'IssueDate' => '2026-08-01']);
+        $headers = $this->bearer($student);
+        $this->getJson('/api/v1/parent/dashboard', $headers)->assertOk()
+            ->assertJsonPath('invoices.0.amount_due', 0)->assertJsonPath('amount_due_status', 'review_required')
+            ->assertJsonPath('amount_due', null);
+        $this->bill($this->course($student, 2), 3000, 0);
+        $this->getJson('/api/v1/parent/dashboard', $headers)->assertOk()
+            ->assertJsonPath('amount_due_status', 'review_required')->assertJsonPath('amount_due_count', 1)
+            ->assertJsonPath('amount_due', null);
+        $this->bill($course, 1000, 1000, ['billing_period' => '2026-09', 'IssueDate' => '2026-09-01']);
+        $this->getJson('/api/v1/parent/dashboard', $headers)->assertOk()
+            ->assertJsonPath('amount_due', 3000)->assertJsonPath('amount_due_status', 'unpaid');
     }
 
     public function test_invoice_reads_do_not_grow_with_monthly_bill_count(): void
