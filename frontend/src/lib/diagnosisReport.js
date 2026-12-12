@@ -1,44 +1,75 @@
 // #6225 v3 學習診斷報告: plain text from records staff already wrote. Nothing is stored or sent; the reader edits and copies it.
-// A gap is written 「下次課確認」. A score is reported as a score and never turned into a guess about what the child cannot do.
-import { scoreCell } from './examTranscript.js';
+// Only approved evaluations are used (the parent portal's rule), over all dates. A gap is written 「下次課確認」. A score is
+// reported as a score and never turned into a guess about what the child cannot do.
+import { examKind, scoreCell } from './examTranscript.js';
 
-export const ASK = '這類題目學生能自己起手，還是需要提示？';
-export const ANSWERS = { own: '題目能自己起手。', hint: '題目需要提示才能起手。', skip: '能不能自己起手：下次課確認。' };
+export const ASK = '遇到新題目，學生能自己起手，還是需要提示？';
+export const ANSWERS = { own: '遇到新題目能自己起手。', hint: '遇到新題目需要提示才能起手。', skip: '遇到新題目能不能自己起手：下次課確認。' };
 const LATER = '下次課確認。';
-const DROPPED = ['rejected', 'changes_requested']; // sent back by the director: not settled enough to tell a parent
+const RESULTS = ['independent', 'hinted', 'not_yet'];
+const SENT_BACK = ['rejected', 'changes_requested'];
 
 const line = (s) => String(s || '').replace(/\s+/g, ' ').trim();
-const md = (ymd) => String(ymd || '').slice(5, 10).replace('-', '/');
+const newestFirst = (a, b) => b.date.localeCompare(a.date) || String(b.start_time || '').localeCompare(String(a.start_time || '')) || b.id - a.id;
 const points = (row) => { const c = scoreCell(row); return /^[\d.]+$/.test(c) ? `${c} 分` : c; };
 
-/** Newest lesson notes that count, newest first. */
-export const usableLessons = (rows) => (rows || []).filter((r) => r.type === 'evaluation' && r.session_status !== 'cancelled' && !DROPPED.includes(r.approval_status));
-const newest = (rows, field) => rows.find((r) => line(r[field]));
+/** Graded checks, newest first (same day: later lesson wins). Cancelled lessons and records the director sent back never count. */
+export function gradedChecks(items) {
+  return (items || []).filter((r) => r.type === 'evaluation' && RESULTS.includes(r.check_result) && r.check_of_record_id
+    && r.session_status !== 'cancelled' && !SENT_BACK.includes(r.approval_status) && line(r.checked_text))
+    .map((r) => ({ id: r.id, course: r.course_id, subject: r.subject, date: r.date, start_time: r.start_time, result: r.check_result, source: r.check_of_record_id,
+      text: String(r.checked_text).trim(), remedy: String(r.checked_remedy || '').trim() }))
+    .sort(newestFirst);
+}
+/** The latest result per check text decides mastered or not yet. */
+export function latestPerCheck(checks) {
+  const seen = new Set();
+  return checks.filter((c) => { const k = `${c.course}|${c.text}`; return !seen.has(k) && seen.add(k); });
+}
+
+function read({ items, subject }) {
+  const rows = (items || []).filter((r) => r.subject === subject);
+  const lessons = rows.filter((r) => r.type === 'evaluation' && r.approval_status === 'approved' && r.session_status !== 'cancelled').sort(newestFirst);
+  const checks = gradedChecks(lessons), latest = latestPerCheck(checks);
+  // One lesson's note, so 卡點, 做法 and 驗收 belong together. Once its check was done independently it is settled.
+  const found = lessons.find((r) => line(r.stuck_points) || line(r.remedy) || line(r.next_check));
+  const note = found && checks.some((c) => c.source === found.id && c.result === 'independent') ? null : found;
+  const exams = rows.filter((r) => r.type === 'exam_score' && examKind(r.title) === '段考' && (r.is_absent || r.score != null)).sort(newestFirst);
+  return { lessons, latest, note, exam: exams[0], before: exams.find((e) => e.round_id !== exams[0].round_id && e.exam_subject === exams[0].exam_subject) };
+}
 
 /** Only asked when no record says how the child works; a low score alone is no reason to guess. */
-export const needsAnswer = ({ lessons, mastered, notYet }) => !mastered.length && !notYet.length && !newest(usableLessons(lessons), 'stuck_points');
+export const needsAnswer = (source) => { const { latest, note } = read(source); return !latest.length && !line(note?.stuck_points); };
 
-/** exams: this subject's 段考 rows, newest first. nextUnits: titles of the plan's next unfinished units. */
-export function buildReport({ studentName, subject, today, exams = [], lessons = [], mastered = [], notYet = [], nextUnits = [], nextExam = null, answer = '' }) {
-  const rows = usableLessons(lessons), sat = exams.filter((e) => e.is_absent || e.score != null);
-  const stuck = newest(rows, 'stuck_points'), remedy = newest(rows, 'remedy'), check = newest(rows, 'next_check'), progress = newest(rows, 'progress');
+/** source: { studentName, subject, today, items, plans, nextExam } as the student file already holds them. */
+export function buildReport({ answer = '', ...source }) {
+  const { studentName, subject, today, plans = [], nextExam = null } = source;
+  const { lessons, latest, note, exam, before } = read(source);
+  const day = (ymd) => String(ymd || '').slice(String(ymd).slice(0, 4) === today.slice(0, 4) ? 5 : 0, 10).replaceAll('-', '/');
+  const named = (ok) => latest.filter((c) => (c.result === 'independent') === ok).slice(0, 3).map((c) => line(c.text)).join('、');
+  const progress = lessons.find((r) => line(r.progress));
+  // A plan belongs to a subject through its course, whatever the date of the last record.
+  const courses = new Set((source.items || []).filter((i) => i.course_id && i.subject === subject).map((i) => Number(i.course_id)));
+  const units = plans.filter((p) => p.status !== 'archived' && courses.has(Number(p.student_class_id)))
+    .flatMap((p) => [...(p.units || [])].sort((x, y) => x.sort_order - y.sort_order).filter((u) => !u.completed_at).map((u) => line(u.title)));
+
   const seen = [
-    sat[0] && `段考：${sat[0].title} ${points(sat[0])}${sat[1] ? `，上一次 ${sat[1].title} ${points(sat[1])}` : ''}。`,
-    mastered.length && `已經能獨立完成：${mastered.slice(0, 3).map((c) => line(c.text)).join('、')}。`,
-    notYet.length && `還在練：${notYet.slice(0, 3).map((c) => line(c.text)).join('、')}。`,
-    stuck && `${md(stuck.date)} 上課時卡在：${line(stuck.stuck_points)}`,
-    !stuck && progress && `${md(progress.date)} 上課進度：${line(progress.progress)}`,
+    exam && `段考：${exam.title} ${points(exam)}${before ? `，上一次 ${before.title} ${points(before)}` : ''}。`,
+    named(true) && `已經能獨立完成：${named(true)}。`,
+    named(false) && `還在練：${named(false)}。`,
+    line(note?.stuck_points) && `${day(note.date)} 上課時卡在：${line(note.stuck_points)}`,
+    !line(note?.stuck_points) && progress && `${day(progress.date)} 上課進度：${line(progress.progress)}`,
     ANSWERS[answer],
-  ].filter(Boolean);
+  ];
   const teach = [
-    remedy && line(remedy.remedy),
-    nextUnits.length && `接下來的進度：${nextUnits.slice(0, 3).join('、')}。`,
-  ].filter(Boolean);
+    line(note?.remedy) && `延續 ${day(note.date)} 的做法：${line(note.remedy)}`,
+    units.length && `接下來的進度：${units.slice(0, 3).join('、')}。`,
+  ];
   const verify = [
-    check && `下次課驗收：${line(check.next_check)}`,
-    nextExam && `${nextExam.label}（${md(nextExam.start_date)}）前再看一次。`,
-  ].filter(Boolean);
-  const section = (title, list) => [title, ...(list.length ? list : [LATER]).map((x) => `・${x}`)].join('\n');
+    line(note?.next_check) && `下次課驗收：${line(note.next_check)}`,
+    nextExam && nextExam.start_date > today && `${nextExam.label}（${day(nextExam.start_date)}）前再看一次。`,
+  ];
+  const section = (title, list) => { const kept = list.filter(Boolean); return [title, ...(kept.length ? kept : [LATER]).map((x) => `・${x}`)].join('\n'); };
 
   return [`${line(studentName)}｜${subject} 學習診斷（${today}）`, section('一、目前觀察到什麼', seen),
     section('二、接下來怎麼教', teach), section('三、怎麼確認孩子會了', verify)].join('\n\n');

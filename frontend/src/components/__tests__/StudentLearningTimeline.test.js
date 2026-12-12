@@ -75,7 +75,30 @@ describe('student learning profile (#4970 step3a)', () => {
     await button('複製').trigger('click'); await flushPromises();
     expect(writeText).toHaveBeenCalledWith('老師改過的內容'); expect(w.text()).toContain('已複製');
     expect(authedFetch.mock.calls.every(([, o]) => !o?.method || o.method === 'GET')).toBe(true); // nothing is saved or sent
+    writeText.mockRejectedValue(new Error('blocked')); document.execCommand = vi.fn(() => false);
+    await button('複製').trigger('click'); await flushPromises(); expect(w.text()).toContain('請長按文字自己複製');
     vi.unstubAllGlobals();
+  });
+  it('keeps one report per subject and drops them all with the next student', async () => {
+    const w = profile(); await flushPromises(); await activate(w, '報告');
+    const button = (text) => w.get('[data-testid="diagnosis-report"]').findAll('button').find(b => b.text() === text);
+    const box = () => w.find('[data-testid="diagnosis-report"] textarea');
+    await button('數學').trigger('click'); await button('產生報告').trigger('click'); await button('略過').trigger('click'); await box().setValue('數學的稿');
+    await w.get('[data-testid="timeline-subject"]').setValue('英文'); expect(box().exists()).toBe(false);
+    await w.get('[data-testid="timeline-subject"]').setValue('數學'); expect(box().element.value).toBe('數學的稿');
+    await w.setProps({ studentId: 2, studentName: '另一位' }); await flushPromises(); await activate(w, '報告'); await button('數學').trigger('click');
+    expect(box().exists()).toBe(false); expect(button('產生報告').exists()).toBe(true);
+  });
+  it('waits for plans and school dates, and says so when one failed', async () => {
+    let finish; authedFetch.mockImplementation(async url => (url.includes('/learning-plans') ? { ok: false }
+      : url.endsWith('/exam-periods') ? new Promise(r => { finish = () => r(response({ data: [] })); }) : response({ items: ITEMS })));
+    const w = profile(); await flushPromises(); await activate(w, '報告');
+    const report = w.get('[data-testid="diagnosis-report"]');
+    await report.findAll('button').find(b => b.text() === '數學').trigger('click');
+    const start = () => report.findAll('button').find(b => b.text() === '產生報告');
+    expect(start().attributes('disabled')).toBeDefined();
+    finish(); await flushPromises();
+    expect(start().attributes('disabled')).toBeUndefined(); expect(report.text()).toContain('報告可能少一段');
   });
   it('keeps the latest system placeholder in history without replacing older real progress', async () => {
     authedFetch.mockImplementation(async url => response(url.endsWith('/exam-periods') ? { data: [] } : { items: [

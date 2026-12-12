@@ -1,15 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildReport, needsAnswer } from './diagnosisReport.js';
+import { buildReport, gradedChecks, needsAnswer } from './diagnosisReport.js';
 
+let id = 0;
 const base = { studentName: '測試學生', subject: '數學', today: '2026-12-12' };
-const lesson = (o) => ({ type: 'evaluation', date: '2026-12-05', approval_status: 'approved', session_status: 'attended', ...o });
+const lesson = (o) => ({ type: 'evaluation', id: ++id, course_id: 30, date: '2026-12-05', subject: '數學', approval_status: 'approved', session_status: 'attended', ...o });
+const exam = (round_id, date, title, score, o) => ({ type: 'exam_score', id: ++id, round_id, date, title, subject: '數學', exam_subject: '數學', score, max_score: 100, ...o });
+const graded = (text, check_result, o) => lesson({ check_result, checked_text: text, check_of_record_id: 1, ...o });
 
 test('uses what staff already recorded and asks nothing', () => {
   const src = { ...base,
-    exams: [{ title: '第二次段考', score: 72, max_score: 100 }, { title: '第一次段考', score: 88, max_score: 120 }],
-    lessons: [lesson({ stuck_points: '列式時\n找不到等量關係', remedy: '先畫線段圖再列式', next_check: '獨立列出兩題應用題' })],
-    mastered: [{ text: '配方法' }], notYet: [{ text: '應用題列式' }], nextUnits: ['相似形'], nextExam: { label: '第三次段考', start_date: '2027-01-14' } };
+    items: [exam(2, '2026-12-01', '第二次段考', 72), exam(1, '2026-10-15', '第一次段考', 88, { max_score: 120 }), exam(9, '2026-12-03', '第一次模考', 40),
+      lesson({ id: 500, stuck_points: '列式時\n找不到等量關係', remedy: '先畫線段圖再列式', next_check: '獨立列出兩題應用題' }),
+      graded('配方法', 'independent', { date: '2026-11-20' }), graded('應用題列式', 'hinted', { date: '2026-11-21' })],
+    plans: [{ status: 'active', student_class_id: 30, units: [{ sort_order: 2, title: '圓' }, { sort_order: 1, title: '相似形' }, { sort_order: 0, title: '教過的', completed_at: '2026-11-01' }] },
+      { status: 'active', student_class_id: 31, units: [{ sort_order: 1, title: '別科的單元' }] }],
+    nextExam: { label: '第三次段考', start_date: '2027-01-14' } };
   assert.equal(needsAnswer(src), false);
   assert.equal(buildReport(src), `測試學生｜數學 學習診斷（2026-12-12）
 
@@ -20,16 +26,16 @@ test('uses what staff already recorded and asks nothing', () => {
 ・12/05 上課時卡在：列式時 找不到等量關係
 
 二、接下來怎麼教
-・先畫線段圖再列式
-・接下來的進度：相似形。
+・延續 12/05 的做法：先畫線段圖再列式
+・接下來的進度：相似形、圓。
 
 三、怎麼確認孩子會了
 ・下次課驗收：獨立列出兩題應用題
-・第三次段考（01/14）前再看一次。`);
+・第三次段考（2027/01/14）前再看一次。`);
 });
 
 test('a score alone never becomes a guess: one question, and a skip says 下次課確認', () => {
-  const src = { ...base, exams: [{ title: '第二次段考', score: 30, max_score: 100 }], lessons: [], mastered: [], notYet: [] };
+  const src = { ...base, items: [exam(2, '2026-12-01', '第二次段考', 30)] };
   assert.equal(needsAnswer(src), true);
   const text = buildReport({ ...src, answer: 'skip' });
   assert.match(text, /能不能自己起手：下次課確認。/);
@@ -37,8 +43,27 @@ test('a score alone never becomes a guess: one question, and a skip says 下次�
   assert.doesNotMatch(text, /不會|弱|落後/);
 });
 
-test('cancelled lessons and records sent back by the director are left out', () => {
-  const lessons = [lesson({ stuck_points: '取消的課', session_status: 'cancelled' }), lesson({ stuck_points: '被退回', approval_status: 'rejected' })];
-  assert.equal(needsAnswer({ lessons, mastered: [], notYet: [] }), true);
-  assert.doesNotMatch(buildReport({ ...base, lessons }), /取消的課|被退回/);
+test('only approved evaluations on lessons that happened reach a parent', () => {
+  for (const o of [{ session_status: 'cancelled' }, { approval_status: 'pending' }, { approval_status: 'rejected' }, { approval_status: 'changes_requested' }]) {
+    const items = [lesson({ stuck_points: '不該出現', remedy: '不該出現', next_check: '不該出現', progress: '不該出現', ...o }), graded('不該出現', 'independent', o)];
+    assert.equal(needsAnswer({ ...base, items }), true);
+    assert.doesNotMatch(buildReport({ ...base, items }), /不該出現/);
+  }
+  // A result that was sent back does not hide the earlier one that counts.
+  assert.deepEqual(gradedChecks([graded('配方法', 'independent', { approval_status: 'rejected' }), graded('配方法', 'hinted', { date: '2026-11-01' })]).map((c) => c.result), ['hinted']);
+});
+
+test('a check the child already passed is not asked for again', () => {
+  const items = [lesson({ id: 700, date: '2026-11-28', stuck_points: '列式', remedy: '畫圖', next_check: '獨立列兩題' }),
+    graded('獨立列兩題', 'independent', { check_of_record_id: 700, progress: '相似形' })];
+  const text = buildReport({ ...base, items });
+  assert.match(text, /已經能獨立完成：獨立列兩題。/);
+  assert.doesNotMatch(text, /下次課驗收|上課時卡在|延續/);
+});
+
+test('an exam under way is not called upcoming, one round is one exam, and last year is dated with its year', () => {
+  const items = [exam(2, '2026-12-01', '第二次段考', 70, { exam_subject: '理化' }), exam(2, '2026-12-01', '第二次段考', 82, { exam_subject: '自然' }), lesson({ date: '2025-12-03', stuck_points: '單位換算' })];
+  const text = buildReport({ ...base, items, nextExam: { label: '第三次段考', start_date: '2026-12-11', end_date: '2026-12-13' } });
+  assert.doesNotMatch(text, /上一次|前再看一次/);
+  assert.match(text, /2025\/12\/03 上課時卡在：單位換算/);
 });

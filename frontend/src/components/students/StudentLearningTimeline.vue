@@ -14,6 +14,7 @@ import ScoreTrendChart from './ScoreTrendChart.vue';
 import ExamTranscript from '../exams/ExamTranscript.vue';
 import StudentDiagnosisReport from './StudentDiagnosisReport.vue';
 import { examKind } from '../../lib/examTranscript';
+import { gradedChecks, latestPerCheck } from '../../lib/diagnosisReport';
 const props = defineProps({ show: Boolean, studentId: { type: [Number, String], default: null }, studentName: { type: String, default: '' }, branchId: { type: [Number, String], default: null }, studentGrade: { type: String, default: '' }, userRole: { type: String, default: '' } });
 const emit = defineEmits(['close']);
 const items = ref([]), subject = ref(''), from = ref(''), until = ref(''), tab = ref('overview');
@@ -35,19 +36,8 @@ const scoreText = i => i.is_absent ? '缺考' : i.score == null ? '未登記' : 
 // mastered vs not yet.
 const CHECK_LABEL = { independent: '獨立完成', hinted: '需要提示', not_yet: '還不會' };
 const plans = ref([]), plansState = ref('loading');
-const checks = computed(() => {
-  const out = [];
-  for (const r of items.value) {
-    if (r.type !== 'evaluation' || !CHECK_LABEL[r.check_result] || !r.check_of_record_id || r.session_status === 'cancelled') continue;
-    const text = String(r.checked_text || '').trim();
-    if (text) out.push({ id: r.id, course: r.course_id, subject: r.subject, date: r.date, start: String(r.start_time || ''), result: r.check_result, text, remedy: String(r.checked_remedy || '').trim() });
-  }
-  return out.filter(c => !subject.value || c.subject === subject.value).sort((a, b) => b.date.localeCompare(a.date) || b.start.localeCompare(a.start) || b.id - a.id); // same day: later lesson wins
-});
-const latestChecks = computed(() => {
-  const seen = new Set();
-  return checks.value.filter(c => { const k = `${c.course}|${c.text}`; if (seen.has(k)) return false; seen.add(k); return true; });
-});
+const checks = computed(() => gradedChecks(items.value).filter(c => !subject.value || c.subject === subject.value));
+const latestChecks = computed(() => latestPerCheck(checks.value));
 const mastered = computed(() => latestChecks.value.filter(c => c.result === 'independent'));
 const notYet = computed(() => latestChecks.value.filter(c => c.result !== 'independent'));
 const remedies = computed(() => checks.value.filter(c => c.result === 'independent' && c.remedy));
@@ -65,17 +55,8 @@ const beforeExam = computed(() => {
   }).filter(p => p.units.length);
 });
 const daysToExam = computed(() => (nextExam.value ? Math.round((Date.parse(nextExam.value.start_date) - Date.parse(ymdInTaipei(new Date()))) / 86400000) : null));
-// #6225 v3: the report reads the same lists as the tabs, for one subject. A plan belongs to a subject through its course.
-const reportDrafts = ref({});
-const reportSource = computed(() => {
-  const courses = new Set(visible.value.filter(i => i.course_id).map(i => Number(i.course_id)));
-  return {
-    studentName: props.studentName, subject: subject.value, today: ymdInTaipei(new Date()), exams: schoolExams.value, lessons: visible.value,
-    mastered: mastered.value, notYet: notYet.value, nextExam: nextExam.value,
-    nextUnits: plans.value.filter(p => p.status !== 'archived' && courses.has(Number(p.student_class_id)))
-      .flatMap(p => [...(p.units || [])].sort((x, y) => x.sort_order - y.sort_order).filter(u => !u.completed_at).map(u => u.title)),
-  };
-});
+const reportDrafts = ref({}); // #6225 v3: one text per subject, gone when another student is opened
+const reportSource = computed(() => ({ studentName: props.studentName, subject: subject.value, today: ymdInTaipei(new Date()), items: items.value, plans: plans.value, nextExam: nextExam.value }));
 const md = ymd => String(ymd || '').slice(5, 10).replace('-', '/');
 let seq = 0;
 let opener;
@@ -138,8 +119,8 @@ watch(() => [props.show, props.studentId], () => { if (props.show && props.stude
           <label class="tw:grid tw:gap-1">科目
             <select v-model="subject" aria-label="科目" data-testid="timeline-subject" class="profile-filter"><option value="">全部</option><option v-for="s in subjects" :key="s" :value="s">{{ s }}</option></select>
           </label>
-          <label class="tw:grid tw:gap-1">起始日期<input v-model="from" aria-label="起始日期" type="date" class="profile-filter" /></label>
-          <label class="tw:grid tw:gap-1">結束日期<input v-model="until" aria-label="結束日期" type="date" class="profile-filter" /></label>
+          <label v-if="tab !== 'report'" class="tw:grid tw:gap-1">起始日期<input v-model="from" aria-label="起始日期" type="date" class="profile-filter" /></label>
+          <label v-if="tab !== 'report'" class="tw:grid tw:gap-1">結束日期<input v-model="until" aria-label="結束日期" type="date" class="profile-filter" /></label>
         </div>
         <p v-if="coverage.capped_sources?.length" role="status" class="tw:text-muted-foreground">各來源最多顯示最近 {{ coverage.limit_per_source }} 筆，較早紀錄未包含在本頁。</p>
         <Tabs v-model="tab" activation-mode="manual" class="tw:min-w-0">
@@ -185,7 +166,7 @@ watch(() => [props.show, props.studentId], () => { if (props.show && props.stude
               </li>
             </ul>
           </TabsContent>
-          <TabsContent value="report"><StudentDiagnosisReport v-model:drafts="reportDrafts" :subject="subject" :subjects="subjects" :source="reportSource" :ready="plansState !== 'loading'" @pick="s => { subject = s; }" /></TabsContent>
+          <TabsContent value="report"><StudentDiagnosisReport v-model:drafts="reportDrafts" :subject="subject" :subjects="subjects" :source="reportSource" :ready="plansState !== 'loading' && !schoolLoading" :partial="plansState === 'error' || schoolError" @pick="s => { subject = s; }" /></TabsContent>
           <TabsContent value="scores">
             <p v-if="!exams.length && !assessments.length">尚無符合篩選的可見成績。</p>
             <ExamTranscript :items="exams" class="tw:mb-3" />

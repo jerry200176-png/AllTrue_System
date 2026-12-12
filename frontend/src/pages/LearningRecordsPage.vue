@@ -1250,7 +1250,7 @@
             <div class="form-group">
               <label for="lr-editor-next-check">下次要驗收什麼</label>
               <Textarea id="lr-editor-next-check" v-model="form.NextCheck" :class="editorTextField" rows="2" :readonly="isReadOnly" maxlength="2000" placeholder="下一堂開頭要確認學生會的一件事..." />
-              <p v-if="!isReadOnly" class="lr-editor-hint">只給老師與主任看，家長看不到這三欄。</p>
+              <p v-if="!isReadOnly" class="lr-editor-hint">家長看不到這三欄；產生學習報告時會帶進草稿。</p>
             </div>
             <LessonPlanUnits ref="planUnitsRef" :class-session-id="form.ClassSessionID" :disabled="isReadOnly" :restore-ids="draftPlanUnitIds" @change="saveDraftThrottled" />
             <div class="form-group">
