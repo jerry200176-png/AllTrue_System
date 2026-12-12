@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { billCounts, billMenuGroups, billRows } from './billRows.js';
+import { billCounts, billMenuGroups, billRows, billWarningActions } from './billRows.js';
+import { REVIEW_REASON_FIX, REVIEW_REASON_LABELS } from './courseMoneyState.js';
 
 const T = '2026-11-05';
 const r = (o) => ({ id: 1, student_id: 1, student_name: 'S', subject: '數學', schedule_mode: 'count', remaining_sessions: 4, payment_status: 'unpaid', payable_status: 'invoiced', payable_outstanding: 1000, ...o });
@@ -136,5 +137,23 @@ describe('billMenuGroups 改成不收 (#5721)', () => {
     expect(waive({ waive: true, waiveBlock: '此合約已有收款紀錄，請先到帳務更正後再處理' })).toMatchObject({ disabled: true, reason: '此合約已有收款紀錄，請先到帳務更正後再處理' });
     expect(waive({ waive: true, waiveBlock: '' })).toMatchObject({ disabled: false, reason: '' });
     expect(waive({ waive: false, waiveBlock: 'x' })).toBeUndefined();
+  });
+});
+
+describe('billWarningActions (#6124: no warning without a button)', () => {
+  const ids = (codes, o = {}) => billWarningActions(billRows([r({ payment_status: 'amount_review', amount_pending_confirmation: true, review_reasons: codes, ...o })], T)[0]).map((a) => a.id);
+  it('gives every reason a button, and the very button its text names', () => {
+    for (const code of Object.keys(REVIEW_REASON_LABELS)) {
+      const got = ids([code]);
+      expect(got.length, code).toBeGreaterThan(0);
+      if (REVIEW_REASON_FIX[code].text.includes('回報給總部')) expect(got, code).toContain('ask-hq');
+      if (REVIEW_REASON_FIX[code].text.includes('到課程處理')) expect(got, code).toContain('course');
+    }
+  });
+  it('offers 已核對 only when nothing is owed, course buttons only with a course, and nothing without a reason', () => {
+    expect(ids(['amount_discrepancy'])).toEqual(['ask-hq']);
+    expect(ids(['amount_discrepancy'], { payable_outstanding: 0 })).toEqual(['ask-hq', 'checked']);
+    expect(ids(['outside_contract_sessions'], { id: null, package_id: 7 })).toEqual(['student']);
+    expect(ids([])).toEqual([]);
   });
 });

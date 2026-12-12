@@ -155,6 +155,9 @@
                 <Button v-if="canDocs" variant="link" :class="[control.row, 'tw:justify-start tw:px-0 tw:text-tpl-caption']" :data-testid="`bill-documents-${b.key}`" :aria-label="`收款與收據：${b.student_name} ${b.subject}`" @click.stop="$emit('documents', b)">收款與收據</Button>
                 <span v-if="b.hint" :class="[t.sub, 'bl__hint']">{{ b.hint }}</span>
                 <span v-for="w in b.warnings" :key="w" :class="[t.sub, 'bl__warn tw:max-w-sm tw:text-[var(--ds-warning-text)]']" role="note" :data-testid="`bill-warn-${b.key}`">{{ w }}</span>
+                <span v-if="billWarningActions(b).length" class="tw:mt-1 tw:flex tw:flex-wrap tw:gap-1.5" @click.stop>
+                  <Button v-for="a in billWarningActions(b)" :key="a.id" variant="outline" :class="control.row" :data-testid="`bill-fix-${a.id}-${b.key}`" :aria-label="`${a.label}：${b.student_name} ${b.subject}`" @click="$emit('menu', b, a.id)">{{ a.label }}</Button>
+                </span>
               </TableCell>
               <TableCell :class="[t.cell, 'bl__period tw:max-lg:hidden tw:whitespace-nowrap tw:tabular-nums']">{{ periodText(b.period) }}</TableCell>
               <TableCell :class="[t.cell, pc, 'tw:max-md:col-start-2 tw:max-md:row-start-2 tw:max-md:pt-0 tw:max-md:pb-3']"><StatusBadge :tone="TONES[b.kind]" :title="b.help || undefined">{{ b.label }}</StatusBadge></TableCell>
@@ -213,7 +216,7 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { FilterChip, SectionCard, SelectionBar, StatItem, StatStrip, StatusBadge, control, dataTable as t } from '@/components/ui/page';
-import { billCounts, billDueText as dueText, billMenuGroups, billRows, TODO_KINDS, isPaidCountRenewal } from '../../lib/billRows.js';
+import { billCounts, billDueText as dueText, billMenuGroups, billRows, billWarningActions, TODO_KINDS, isPaidCountRenewal } from '../../lib/billRows.js';
 import { slipAvailability } from '../../lib/billingDocState.js';
 import { courseNumberFromSearch } from '../../lib/studentBillingRows.js';
 

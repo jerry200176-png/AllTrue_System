@@ -70,6 +70,7 @@
         @renew="(b) => onBillAction(b, 'renew')"
         @settle="(b) => onLedgerRowAction({ kind: 'settle', courseId: b.class_id })"
         @waive="(b) => onLedgerRowAction({ kind: 'waive', courseId: b.class_id })"
+        @menu="onBillMenu"
       />
       <!-- The list has several root nodes, so the wrapper hides it. -->
       <div v-show="!billingGuideOpen">
@@ -1189,6 +1190,9 @@ function onBillMenu(b, id) {
   else if (id === 'report-bill') openBillReport(b);
   else if (id === 'slip') openBillSlip(b);
   else if (id === 'refund') refundCourseId.value = b.class_id;
+  else if (id === 'course') emit('navigate', { target: 'course-mgmt', studentId: b.student_id, courseId: b.class_id, studentName: b.student_name });
+  else if (id === 'ask-hq') askHq({ ...b.src, student_class_id: b.class_id ?? `共用方案 ${b.package_id}` });
+  else if (id === 'checked') checkReviewed({ student_class_id: b.class_id });
   else onLedgerRowAction({ kind: id, courseId: b.class_id });
 }
 
