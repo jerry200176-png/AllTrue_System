@@ -248,7 +248,7 @@ class ScheduleGuardService
      * @param  array<string, mixed>  $payload
      * @return array<int, array<string, mixed>>
      */
-    public function validateScheduleOccurrence(array $payload, bool $lock = false): array
+    public function validateScheduleOccurrence(array $payload, bool $lock = false, array $coTeachers = []): array
     {
         $teacherId = (int) ($payload['teacher_id'] ?? 0);
         $branchId = (int) ($payload['branch_id'] ?? 0);
@@ -336,7 +336,7 @@ class ScheduleGuardService
         }
         $roomGroups = $partnerOnly ? $this->partnerOccupancyGroups($roomOverlaps, $slot, $this->partnerCourseIds($roomOverlaps, $branchId, $lock)) : [$roomOverlaps];
         foreach ($roomGroups as $group) {
-            $roomConflict = $this->buildRoomCapacityConflict($roomId, $slot, $group, $lock, $teacherId);
+            $roomConflict = $this->buildRoomCapacityConflict($roomId, $slot, $group, $lock, $teacherId, $coTeachers);
             if ($roomConflict) {
                 $conflicts[] = $this->withConflictDates($roomConflict, [$date], $slot);
                 break;
@@ -807,7 +807,7 @@ class ScheduleGuardService
      * @param  bool  $lock  read occupancy with row locks; call inside the write transaction (TD-094)
      * @return array<int, array<string, mixed>>
      */
-    public function validateOccurrences(array $base, iterable $slots, bool $dedupe = false, bool $lock = false): array
+    public function validateOccurrences(array $base, iterable $slots, bool $dedupe = false, bool $lock = false, array $coTeachers = []): array
     {
         $out = [];
         $seen = [];
@@ -816,7 +816,7 @@ class ScheduleGuardService
                 'schedule_date' => $slot['date'],
                 'start_time' => $slot['start_time'],
                 'end_time' => $slot['end_time'],
-            ], $lock);
+            ], $lock, $coTeachers);
             $start = substr((string) $slot['start_time'], 0, 5);
             $end = substr((string) $slot['end_time'], 0, 5);
             foreach ($conflicts as $conflict) {
@@ -1737,7 +1737,7 @@ class ScheduleGuardService
      * @param  array<int, array<string, mixed>>  $overlaps
      * @return array<string, mixed>|null
      */
-    private function buildRoomCapacityConflict(?int $roomId, array $slot, array $overlaps, bool $lock = false, ?int $proposedTeacher = null): ?array
+    private function buildRoomCapacityConflict(?int $roomId, array $slot, array $overlaps, bool $lock = false, ?int $proposedTeacher = null, array $coTeachers = []): ?array
     {
         if (!$roomId) {
             return null;
@@ -1754,7 +1754,7 @@ class ScheduleGuardService
             return (int) ($entry['room_id'] ?? 0) === $roomId;
         });
         $currentStudents = $this->countDistinctStudents(array_values($sameRoomOverlaps));
-        if ($proposedTeacher !== null && $sameRoomOverlaps) {
+        if ($proposedTeacher !== null && ($sameRoomOverlaps || $coTeachers)) {
             // Capacity includes each teacher present at the same moment. Back-to-back classes never share seats.
             $peak = -1;
             $starts = array_unique(array_merge([$slot['start_time']], array_column($sameRoomOverlaps, 'start_time')));
@@ -1762,7 +1762,7 @@ class ScheduleGuardService
                 $time = max($time, $slot['start_time']);
                 $present = array_filter($sameRoomOverlaps, fn ($entry) => $entry['start_time'] <= $time && $time < $entry['end_time']);
                 $students = $this->countDistinctOccupants($present);
-                $teachers = count(array_unique(array_merge([$proposedTeacher], array_column($present, 'room_teacher_id'))));
+                $teachers = count(array_unique(array_merge([$proposedTeacher], $coTeachers, array_column($present, 'room_teacher_id'))));
                 if ($students + $teachers > $peak) {
                     $peak = $students + $teachers;
                     $studentCapacity = max(0, $totalCapacity - $teachers);

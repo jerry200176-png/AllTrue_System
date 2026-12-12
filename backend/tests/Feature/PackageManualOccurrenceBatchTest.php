@@ -284,6 +284,31 @@ final class PackageManualOccurrenceBatchTest extends TestCase
         $this->assertSame(7, ClassSession::where('StudentClassID', '!=', $picked->ID)->where('Status', 'scheduled')->count());
     }
 
+    public function test_initial_group_creation_also_counts_all_teachers_in_one_room(): void
+    {
+        $roomId = DB::table('rooms')->insertGetId(['campus_id' => 1, 'name' => 'Room', 'capacity' => 2, 'is_active' => true]);
+        $subjects = array_map(fn ($id) => ['subject_id' => $id, 'teacher_id' => $this->makeTeacher()->id, 'room_id' => $roomId,
+            'start_time' => '17:00', 'planned_dates' => [today()->addDays(3)->toDateString()]], [1, 2]);
+        $this->createPackage(1, 'one_on_two', $subjects)->assertConflict();
+        $subjects[1]['teacher_id'] = $subjects[0]['teacher_id'];
+        $this->createPackage(1, 'one_on_two', $subjects)->assertCreated();
+    }
+
+    public function test_group_creation_includes_existing_occupants_when_reserving_each_teacher(): void
+    {
+        $roomId = DB::table('rooms')->insertGetId(['campus_id' => 1, 'name' => 'Room', 'capacity' => 4, 'is_active' => true]);
+        $subjects = fn () => array_map(fn ($id) => ['subject_id' => $id, 'teacher_id' => $this->makeTeacher()->id, 'room_id' => $roomId,
+            'start_time' => '17:00', 'planned_dates' => [today()->addDays(3)->toDateString()]], [1, 2]);
+        $first = $subjects();
+        $first[1]['teacher_id'] = $first[0]['teacher_id'];
+        $this->createPackage(1, 'one_on_two', $first)->assertCreated();
+        $second = $subjects();
+        $this->createPackage(1, 'one_on_two', $second)->assertConflict()->assertJsonPath('conflicts.0.type', 'room_capacity');
+        self::assertSame(1, CoursePackage::count());
+        DB::table('rooms')->where('id', $roomId)->update(['capacity' => 5]);
+        $this->createPackage(1, 'one_on_two', $second)->assertCreated();
+    }
+
     public function test_hand_picked_dates_refuse_a_teacher_already_teaching_another_student(): void
     {
         $teacher = $this->makeTeacher(1);

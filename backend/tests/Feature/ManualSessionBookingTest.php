@@ -237,6 +237,33 @@ class ManualSessionBookingTest extends TestCase
         $this->assertSame(3, (int) $package->fresh()->remaining_sessions);
     }
 
+    public function test_shared_plan_holds_unmarked_and_completed_dates_until_the_ledger_catches_up(): void
+    {
+        $package = CoursePackage::create([
+            'student_id' => $this->student->id, 'campus_id' => 1, 'name' => '合併三堂', 'billing_mode' => 'count',
+            'total_sessions' => 3, 'remaining_sessions' => 3, 'used_sessions' => 0, 'rate' => 500,
+            'rate_unit' => 'session', 'class_type' => 'one_on_two', 'paid' => true, 'stop' => false, 'enabled' => true,
+        ]);
+        $this->course->update(['PackageID' => $package->id, 'ClassType' => 'one_on_two']);
+        $member = $this->course->replicate();
+        $member->save();
+        $completed = $this->plannedSession($member, -2, 'completed');
+        $this->plannedSession($this->course, -2, 'completed');
+        $this->plannedSession($member, -1);
+        $this->plannedSession($this->course, -1);
+        $url = "/api/v1/student-classes/{$this->course->ID}/manual-sessions";
+        $payload = ['session_date' => today()->addDays(8)->toDateString(), 'start_time' => '16:00'];
+        $this->withHeaders($this->headers())->postJson($url.'/check', $payload)->assertOk()->assertJsonPath('can_add', true);
+        PackageDeductionService::deductUnderSlotRule($package->id, $member->ID, $completed->id);
+        $this->postJson($url.'/check', $payload)->assertOk()->assertJsonPath('can_add', true);
+        $future = $this->plannedSession($member, 6);
+        $this->postJson($url.'/check', $payload)->assertUnprocessable()->assertJsonPath('conflict_type', 'package_limit');
+        $this->postJson($url, $payload)->assertUnprocessable();
+        self::assertSame(2, $package->fresh()->computeRemainingFromLedger());
+        $future->update(['Status' => 'cancelled']);
+        $this->postJson($url, $payload)->assertCreated();
+    }
+
     public function test_shared_package_actual_attendance_consumes_pool_but_future_plans_do_not(): void
     {
         $package = CoursePackage::create([
