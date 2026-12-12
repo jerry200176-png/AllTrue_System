@@ -83,7 +83,7 @@ load();
       <details v-for="(r, i) in rounds" :key="r.id" :open="i === 0" class="tw:border-t tw:border-border">
         <summary class="tw:flex tw:min-h-11 tw:cursor-pointer tw:flex-wrap tw:items-center tw:gap-x-2 tw:text-tpl-body tw:font-bold">
           <span class="tw:break-words">{{ r.title }}</span>
-          <span v-if="formatMd(r.exam_date)" class="tw:text-tpl-caption tw:font-normal tw:text-tpl-secondary tw:tabular-nums">{{ formatMd(r.exam_date) }}</span>
+          <span v-if="formatMd(r.exam_date)" class="tw:font-normal tw:text-tpl-secondary tw:tabular-nums">{{ formatMd(r.exam_date) }}</span>
         </summary>
         <ul class="tw:m-0 tw:flex tw:list-none tw:flex-col tw:p-0">
           <li v-for="s in r.subjects" :key="s.id" class="tw:border-t tw:border-border tw:py-2" data-testid="exam-report-subject">
@@ -91,7 +91,7 @@ load();
               <div class="tw:min-w-0">
                 <span class="tw:font-semibold tw:break-words">{{ s.name }}</span>
                 <span v-if="isFilled(s)" class="tw:ml-2 tw:tabular-nums">{{ valueText(s.score, s.is_absent, s.source) }}</span>
-                <p v-if="s.needs_check" class="tw:m-0 tw:text-tpl-caption tw:text-[var(--ds-warning-text)]" data-testid="exam-report-check">
+                <p v-if="s.needs_check" class="tw:m-0 tw:text-[var(--ds-warning-text)]" data-testid="exam-report-check">
                   另一個是 {{ valueText(s.pending_score, s.pending_is_absent, s.pending_source) }}，等老師核對
                 </p>
               </div>
