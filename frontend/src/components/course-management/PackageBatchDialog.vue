@@ -5,7 +5,7 @@ import FormDialog from '../app-overlay/FormDialog.vue';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { formatLocalDate } from '../../lib/calendarDateUtils.js';
-import { bookPackageDates, checkPackageDates } from '../../lib/coursePackagesApi.js';
+import { bookPackageDates, checkPackageDates, getPackage } from '../../lib/coursePackagesApi.js';
 import { usePackageDatePainting } from '../../composables/usePackageDatePainting.js';
 
 const props = defineProps({
@@ -15,7 +15,7 @@ const props = defineProps({
 });
 const emit = defineEmits(['back', 'booked']);
 const today = formatLocalDate(new Date());
-const available = Math.max(0, props.plan.remaining_sessions - props.plan.future_planned_sessions);
+const available = Math.max(0, Number(props.plan.manual_available_sessions) || 0);
 const limit = Math.min(available, props.plan.manual_batch_limit);
 const message = ref('');
 const pkgForm = reactive({
@@ -80,6 +80,18 @@ watch([slots, reload], ([dates], _, onCleanup) => {
       if (data.can_book === true) {
         if (!/^[a-f0-9]{64}$/.test(data.preview_digest) || data.slot_count !== count.value
           || !Array.isArray(data.end_times) || data.end_times.length !== dates.length || data.conflicts?.length) throw new Error();
+        const changed = subjects.filter(s => s.planned_dates.length && data.teacher_ids[s.student_class_id] !== Number(s.teacher_id));
+        if (changed.length) {
+          const latest = await getPackage(props.plan.id);
+          if (controller.signal.aborted) return;
+          for (const s of changed) {
+            const m = latest.members.find(m => Number(m.student_class_id) === Number(s.student_class_id));
+            if (data.teacher_ids[s.student_class_id] !== Number(m?.teacher_id)) throw new Error();
+            Object.assign(s, { teacher_id: m.teacher_id, teacher_name: m.teacher_name });
+          }
+          message.value = changed.map(s => s.subject + '改由' + s.teacher_name + '上課').join('、');
+          return;
+        }
       } else if (!data.conflicts?.length) throw new Error();
       preview.value = data;
     } catch {

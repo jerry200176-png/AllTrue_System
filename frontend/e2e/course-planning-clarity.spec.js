@@ -30,7 +30,7 @@ for (const width of [375, 1280]) {
     const member = { ...course, subject: '英文', PackageID: 7001, scheduling_policy: 'manual_occurrence', days_of_week: [],
       status: 'active', Stop: 0, closed_reason: null, is_active_course: true, sessions_purchased: 8, sessions_used: 0, remaining_sessions: 8 };
     const plan = { id: 7001, name: '英國文八堂', class_type: 'one_on_one', remaining_sessions: 8, future_planned_sessions: 0,
-      manual_batch_limit: 52, members: ['英文', '國文'].map((subject, i) => ({ student_class_id: member.id + i, subject,
+      manual_batch_limit: 52, manual_available_sessions: 8, members: ['英文', '國文'].map((subject, i) => ({ student_class_id: member.id + i, subject, teacher_id: 21 + i,
         teacher_name: ['老師甲', '老師乙'][i], start_date: '2026-08-01', start_time: '17:00', scheduling_policy: 'manual_occurrence' })) };
     const writes = [];
     const checks = [];
@@ -50,7 +50,7 @@ for (const width of [375, 1280]) {
           if (dates[3]?.student_class_id === 9010) return route.fulfill({ json: { can_book: false,
             conflicts: [{ index: 3, date: dates[3].date, code: 'cross_campus', message: '老師同時在其他分校上課。' }] } });
           return route.fulfill({ json: { can_book: true, slot_count: dates.length, preview_digest: 'a'.repeat(64),
-            available_sessions: 8 - dates.length, end_times: dates.map(() => '19:00') } });
+            teacher_ids: { 9009: 21, 9010: 22 }, available_sessions: 8 - dates.length, end_times: dates.map(() => '19:00') } });
         }
         writes.push([pathname, req.postDataJSON()]);
         return route.fulfill({ status: 201, json: { can_book: true, created_count: 8, replayed: false } });

@@ -8,9 +8,9 @@ vi.mock('../../../lib/coursePackagesApi.js', () => ({
   bookPackageDates: vi.fn(), checkPackageDates: vi.fn(), getPackage: vi.fn(),
 }));
 const digest = 'c'.repeat(64);
-const success = (n) => ({ can_book: true, slot_count: n, preview_digest: digest, end_times: Array(n).fill('18:00'), available_sessions: 8 - n });
+const success = (n) => ({ can_book: true, slot_count: n, teacher_ids: { 11: 2, 12: 3 }, preview_digest: digest, end_times: Array(n).fill('18:00'), available_sessions: 8 - n });
 const plan = () => ({ id: 22, name: '測試方案', class_type: 'one_on_one', manual_batch_limit: 52, remaining_sessions: 9,
-  future_planned_sessions: 1, members: ['英文', '數學'].map((subject, i) => ({ subject, scheduling_policy: 'manual_occurrence',
+  future_planned_sessions: 1, manual_available_sessions: 8, members: ['英文', '數學'].map((subject, i) => ({ subject, teacher_id: 2 + i, scheduling_policy: 'manual_occurrence',
     student_class_id: 11 + i, start_date: '2026-08-01', start_time: '16:00' })) });
 let wrapper;
 function open(extra = {}) {
@@ -45,6 +45,23 @@ describe('existing shared plan calendar', () => {
     await wrapper.setProps({ isMonthly: true });
     expect(wrapper.text()).not.toContain('批次排課');
     expect(getPackage).toHaveBeenCalledTimes(3);
+  });
+
+  it('uses the effective limit and requires a fresh check showing the reassigned teacher', async () => {
+    const vm = open({ manual_available_sessions: 2 });
+    const next = plan();
+    Object.assign(next.members[1], { teacher_id: 4, teacher_name: '新老師' });
+    getPackage.mockResolvedValue(next);
+    checkPackageDates.mockResolvedValue({ ...success(2), teacher_ids: { 11: 2, 12: 4 } });
+    vm.fill();
+    await tick();
+    expect(vm.slots).toHaveLength(2);
+    expect(vm.canSave).toBe(false);
+    expect(wrapper.text()).toContain('新老師');
+    vm.reload++;
+    await tick();
+    expect(vm.canSave).toBe(true);
+    expect(vm.slots).toHaveLength(2);
   });
 
   it('waits for the newest preview, ignoring stale replies after changing one subject', async () => {

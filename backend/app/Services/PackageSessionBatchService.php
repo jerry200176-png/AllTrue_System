@@ -84,14 +84,12 @@ final class PackageSessionBatchService
             ->orderBy('id')->when($write, fn ($q) => $q->lockForUpdate())->toBase()
             ->get(['id', 'StudentClassID', 'SessionDate', 'StartTime', 'EndTime', 'Status']);
         $usage = $this->planning->summarize($package);
-        $available = max(0, $usage['remaining_sessions'] - $usage['future_planned_sessions']);
+        $available = $this->planning->manualAvailable($package, $usage);
         if ($write && $this->replayed($history, $slots, $digest, $actor)) {
             return ['can_book' => true, 'created_count' => 0, 'replayed' => true, 'available_sessions' => $available];
         }
 
         $group = in_array($package->class_type, SharedPackagePlanningService::GROUP_CLASS_TYPES, true);
-        // The guard caches each teacher's campuses. Never reuse a preview's cache on commit or transaction retry.
-        $guard = app(ScheduleGuardService::class);
         $conflicts = $planned = $byDate = $cost = [];
         foreach ($slots as $index => $slot) {
             $date = $slot['date'];
@@ -106,10 +104,16 @@ final class PackageSessionBatchService
             } catch (HttpResponseException $e) {
                 $response = $e->getResponse();
                 $conflicts[] = $issue + ['code' => $response->getStatusCode() === 409 ? 'student_conflict' : 'invalid_slot',
-                    'message' => $response->getData(true)['message']];
+                    'message' => json_decode((string) $response->getContent(), true)['message']];
                 continue;
             }
             $end = substr($row['EndTime'], 0, 5);
+            $occupied = $history->contains(fn ($s) => (int) $s->StudentClassID === $courseId && $s->SessionDate === $date
+                && substr($s->StartTime, 0, 5) === $start && strtolower($s->Status) !== 'cancelled');
+            if ($occupied || $this->materializer->findStudentSlotConflict($course, $date, $start, $end, lock: $write)) {
+                $conflicts[] = $issue + ['code' => 'student_conflict', 'message' => '這個時段已有課堂紀錄，請改選其他時段。'];
+                continue;
+            }
             $campus = $meta[$courseId]['branch_id'];
             foreach ($byDate[$date] ?? [] as $prior) {
                 if ($prior['end'] <= $start || $end <= $prior['start']) continue;
@@ -125,26 +129,26 @@ final class PackageSessionBatchService
                 $conflicts[] = $issue + ['code' => 'package_full', 'message' => '超出方案可排堂數，請減少堂次。'];
                 continue;
             }
-            $busy = $guard->validateOccurrences($meta[$courseId], [
-                ['date' => $date, 'start_time' => $start, 'end_time' => $end],
-            ], true, $write);
-            if ($busy !== []) {
-                $crossCampus = in_array('cross_campus', array_column($busy, 'type'), true);
-                $conflicts[] = $issue + ($crossCampus
-                    ? ['code' => 'cross_campus', 'message' => '老師同時在其他分校上課。']
-                    : ['code' => 'schedule_conflict', 'message' => '老師或教室在這個時段已有安排。']);
-                continue;
-            }
-            $planned[] = $row;
+            $planned[$index] = $row;
+        }
+        foreach (PackagePlannedDates::conflicts($meta, $planned, $write) as $i => $busy) {
+            $crossCampus = in_array('cross_campus', array_column($busy, 'type'), true);
+            $conflicts[] = ['index' => $i, 'date' => $slots[$i]['date'], 'start_time' => $slots[$i]['start_time']] + ($crossCampus
+                ? ['code' => 'cross_campus', 'message' => '老師同時在其他分校上課。']
+                : ['code' => 'schedule_conflict', 'message' => '老師或教室在這個時段已有安排。']);
         }
         if ($conflicts !== []) {
+            usort($conflicts, fn ($a, $b) => $a['index'] <=> $b['index']);
             return ['can_book' => false, 'conflicts' => $conflicts, 'available_sessions' => $available, 'message' => $conflicts[0]['message']];
         }
 
-        $fingerprint = hash('sha256', json_encode([$actor, $package->id, $package->campus_id, $package->class_type, $meta, $slots,
-            array_column($planned, 'EndTime'), $usage['remaining_sessions'], $usage['future_planned_sessions'], $history], JSON_THROW_ON_ERROR));
+        // A fresh preview can intentionally rebook a date after the original lesson moved away.
+        $nonce = $write ? substr($digest, 0, 24) : bin2hex(random_bytes(12));
+        $fingerprint = $nonce.substr(hash('sha256', json_encode([$nonce, $actor, $package->id, $package->campus_id, $package->class_type, $meta, $slots,
+            array_column($planned, 'EndTime'), $available, $usage['remaining_sessions'], $usage['future_planned_sessions'], $history], JSON_THROW_ON_ERROR)), 0, 40);
         $result = ['can_book' => true, 'available_sessions' => $available - count($cost), 'conflicts' => []];
         if (!$write) return $result + ['preview_digest' => $fingerprint, 'slot_count' => count($cost),
+            'teacher_ids' => array_map(fn ($m) => $m['teacher_id'], $meta),
             'end_times' => array_map(fn ($s) => substr($s['EndTime'], 0, 5), $planned)];
         abort_unless(hash_equals($fingerprint, $digest), 409, '方案或日期已變動，請重新核對。');
 
@@ -159,14 +163,22 @@ final class PackageSessionBatchService
     /** A retry is only a receipt while every originally booked slot still exists unchanged. */
     private function replayed(Collection $history, array $slots, string $digest, int $actor): bool
     {
-        $active = $history->where('Status', 'scheduled');
-        if ($active->count() < count($slots)) return false;
-        $saved = ScheduleAuditLog::whereIn('session_id', $active->pluck('id'))->where('action_type', 'create')
-            ->where('operator_id', $actor)->where('new_data->batch_digest', $digest)->pluck('session_id');
-        if ($saved->count() !== count($slots)) return false;
-        $keys = $active->whereIn('id', $saved)->map(fn ($s) => $s->StudentClassID.'|'.substr($s->SessionDate, 0, 10).'|'.substr($s->StartTime, 0, 5));
-        $requested = collect($slots)->map(fn ($s) => implode('|', $s));
+        $receipts = ScheduleAuditLog::where('action_type', 'create')->where('operator_id', $actor)
+            ->where('new_data->batch_digest', $digest)->orderBy('id')->get(['session_id', 'new_data']);
+        if ($receipts->isEmpty()) return false;
+        $active = $history->where('Status', 'scheduled')->keyBy('id');
+        $changed = '原批次已異動，請重新核對。';
+        abort_unless($receipts->count() === count($slots), 409, $changed);
+        foreach ($receipts as $i => $receipt) {
+            $row = $active->get($receipt->session_id);
+            $original = $receipt->new_data;
+            abort_unless($row && (int) $row->StudentClassID === $slots[$i]['student_class_id']
+                && $row->SessionDate === $slots[$i]['date'] && substr($row->StartTime, 0, 5) === $slots[$i]['start_time']
+                && (int) $original['StudentClassID'] === (int) $row->StudentClassID && $original['SessionDate'] === $row->SessionDate
+                && substr($original['StartTime'], 0, 5) === substr($row->StartTime, 0, 5)
+                && substr($row->EndTime, 0, 5) === substr($original['EndTime'], 0, 5), 409, $changed);
+        }
 
-        return $keys->sort()->values()->all() === $requested->sort()->values()->all();
+        return true;
     }
 }

@@ -375,6 +375,109 @@ final class PackageManualOccurrenceBatchTest extends TestCase
         self::assertSame(2, ClassSession::whereIn('StudentClassID', $members->pluck('ID'))->count());
     }
 
+    public function test_group_draft_needs_one_seat_per_teacher_before_and_after_preview(): void
+    {
+        [$url, $members] = $this->manualPackage(1, 'one_on_two');
+        $roomId = DB::table('rooms')->insertGetId(['campus_id' => 1, 'name' => 'Room', 'capacity' => 2, 'is_active' => true]);
+        StudentClass::whereIn('ID', $members->pluck('ID'))->update(['room_id' => $roomId]);
+        $sessions = [$this->slot($members[0]), $this->slot($members[1])];
+        $this->postJson($url.'-check', compact('sessions'))->assertOk()->assertJsonPath('can_book', false);
+        $room = DB::table('rooms')->where('id', $roomId);
+        $room->update(['capacity' => 3]);
+        $payload = $this->preview($url, $sessions);
+        $room->update(['capacity' => 2]);
+        $this->postJson($url, $payload)->assertConflict()->assertJsonPath('can_book', false);
+        self::assertSame(0, ClassSession::whereIn('StudentClassID', $members->pluck('ID'))->count());
+        $room->update(['capacity' => 3]);
+        $this->postJson($url, $payload)->assertCreated()->assertJsonPath('created_count', 2);
+    }
+
+    public function test_initial_group_creation_also_counts_all_teachers_in_one_room(): void
+    {
+        $roomId = DB::table('rooms')->insertGetId(['campus_id' => 1, 'name' => 'Room', 'capacity' => 2, 'is_active' => true]);
+        $subjects = array_map(fn ($id) => ['subject_id' => $id, 'teacher_id' => $this->makeTeacher()->id, 'room_id' => $roomId,
+            'start_time' => '17:00', 'planned_dates' => [today()->addDays(3)->toDateString()]], [1, 2]);
+        $this->createPackage(1, 'one_on_two', $subjects)->assertConflict();
+        $subjects[1]['teacher_id'] = $subjects[0]['teacher_id'];
+        $this->createPackage(1, 'one_on_two', $subjects)->assertCreated();
+    }
+
+    public function test_ended_weekly_member_still_reserves_its_credit_for_an_empty_manual_sibling(): void
+    {
+        $start = Carbon::yesterday();
+        $id = $this->createPackage(2, 'one_on_one', [
+            ['subject_id' => 1, 'teacher_id' => $this->makeTeacher()->id, 'start_date' => $start->toDateString(),
+                'days_of_week' => [$start->dayOfWeekIso], 'start_time' => '10:00'],
+            ['subject_id' => 2, 'teacher_id' => $this->makeTeacher()->id, 'scheduling_policy' => 'manual_occurrence'],
+        ])->assertCreated()->json('package_id');
+        $members = StudentClass::where('PackageID', $id)->get();
+        self::assertSame(2, ClassSession::whereIn('StudentClassID', $members->pluck('ID'))->count());
+        $course = $members->firstWhere('scheduling_policy', 'manual_occurrence');
+        $this->postJson("/api/v1/course-packages/{$id}/manual-sessions/batch-check", ['sessions' => [$this->slot($course)]])
+            ->assertOk()->assertJsonPath('conflicts.0.code', 'package_full');
+        $this->getJson('/api/v1/course-packages/'.$id)->assertOk()->assertJsonPath('manual_available_sessions', 0);
+    }
+
+    public function test_manual_allowance_counts_group_history_once_even_when_the_ledger_debit_arrives_later(): void
+    {
+        [$url, $members, $package] = $this->manualPackage(3, 'one_on_two');
+        $first = null;
+        foreach ($members as $member) {
+            foreach (['completed', 'scheduled'] as $day => $status) {
+                $lesson = ClassSession::create(['StudentClassID' => $member->ID, 'SubjectID' => $member->SubjectID,
+                    'SessionDate' => today()->subDays($day + 1)->toDateString(), 'StartTime' => '17:00', 'EndTime' => '18:00', 'Status' => $status]);
+                $first ??= $lesson;
+            }
+        }
+        $show = fn () => $this->getJson('/api/v1/course-packages/'.$package->id)->assertOk()->assertJsonPath('manual_available_sessions', 1);
+        $show()->assertJsonPath('remaining_sessions', 3);
+        \App\Services\PackageDeductionService::deductUnderSlotRule($package->id, $first->StudentClassID, $first->id);
+        $show()->assertJsonPath('remaining_sessions', 2);
+        $payload = $this->preview($url, [$this->slot($members[0])]);
+        $this->postJson($url, $payload)->assertCreated()->assertJsonPath('available_sessions', 0);
+        $this->postJson($url.'-check', ['sessions' => [$this->slot($members[1], 1)]])->assertOk()->assertJsonPath('can_book', false);
+    }
+
+    public function test_a_retry_cannot_recreate_a_moved_or_cancelled_session_or_report_a_changed_duration_as_success(): void
+    {
+        [$url, $members] = $this->manualPackage();
+        $sessions = [$this->slot($members[0])];
+        $payload = $this->preview($url, $sessions);
+        $this->postJson($url, $payload)->assertCreated();
+        $session = ClassSession::where('StudentClassID', $members[0]->ID)->sole();
+        $session->update(['EndTime' => '19:30:00']);
+        $this->postJson($url, $payload)->assertConflict();
+        $session->update(['EndTime' => '18:00:00', 'SessionDate' => today()->addDays(5)->toDateString()]);
+        $moved = $sessions;
+        $moved[0]['date'] = today()->addDays(5)->toDateString();
+        $this->postJson($url, ['sessions' => $moved] + $payload)->assertConflict();
+        $session->update(['SessionDate' => today()->addDays(5), 'Status' => 'cancelled']);
+        $this->postJson($url, $payload)->assertConflict();
+        self::assertSame(1, ClassSession::where('StudentClassID', $members[0]->ID)->count());
+        $this->postJson($url, $this->preview($url, $sessions))->assertCreated();
+    }
+
+    public function test_leave_and_schedule_only_makeup_conflicts_point_to_the_affected_date(): void
+    {
+        [$url, $members] = $this->manualPackage();
+        $course = $members[0];
+        $sessions = [$this->slot($course), $this->slot($course, 1), $this->slot($course, 2)];
+        ClassSession::create(['StudentClassID' => $course->ID, 'SubjectID' => $course->SubjectID, 'SessionDate' => $sessions[1]['date'],
+            'StartTime' => '17:00', 'EndTime' => '18:00', 'Status' => 'leave']);
+        $other = $course->replicate();
+        $other->PackageID = null;
+        $other->TeacherID = $this->makeTeacher()->id;
+        $other->save();
+        DB::table('schedules')->insert([
+            'student_id' => $course->StudentID, 'student_course_id' => $other->ID, 'teacher_id' => $other->TeacherID, 'branch_id' => 1,
+            'schedule_date' => $sessions[2]['date'], 'day_of_week' => 2, 'subject' => 'synthetic',
+            'start_time' => '17:00', 'end_time' => '18:00', 'duration_hours' => 1, 'class_type' => 'one_on_one',
+            'status' => 'scheduled', 'type' => 'makeup', 'deduction' => 0,
+        ]);
+        $this->postJson($url.'-check', compact('sessions'))->assertOk()
+            ->assertJsonPath('conflicts.0.index', 1)->assertJsonPath('conflicts.1.index', 2);
+    }
+
     public function test_batch_rejects_a_changed_duration_campus_or_inactive_package_without_new_lessons(): void
     {
         [$url, $members, $package] = $this->manualPackage();
