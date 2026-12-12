@@ -8,7 +8,9 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
 use App\Models\UserCampus;
+use App\Services\SubstituteService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Tests\TestCase;
 use Mockery;
@@ -457,6 +459,48 @@ class AvailabilityCapacityTest extends TestCase
 
         $this->assertCount(1, array_filter($sql, fn ($q) => str_contains($q, 'sc_stop')), 'helper issues exactly one query');
         $this->assertSame([], array_values(array_filter($sql, fn ($q) => str_contains($q, 'from studentclass where') && str_contains($q, 'stop'))), 'no separate Stop lookup');
+    }
+
+    public function test_teacher_busy_slot_readers_batch_substitute_lookups_for_a_growing_day(): void
+    {
+        config(['feature_flags.values.FEATURE_SCHEDULE_OCCURRENCE_V2_CAMPUS_1' => true]);
+        $teacher = $this->createTeacher('teacher-availability-batch@example.com');
+        $date = '2026-05-20';
+        $readers = [
+            'capacity API' => fn () => $this->withHeaders(['Authorization' => "Bearer {$this->dirToken}", 'Accept' => 'application/json'])
+                ->getJson("/api/v1/teachers/{$teacher->id}/availability?date={$date}")->assertOk()->json('busy_slots'),
+            'plain slots' => fn () => app(SubstituteService::class)->collectTeacherBusySlots($teacher->id, $date),
+        ];
+
+        foreach (range(1, 8) as $lessonCount) {
+            $student = $this->createStudent("合成堂次 {$lessonCount}");
+            $course = $this->createStudentClass($student->id, $teacher->id, 'one_on_one');
+            ClassSession::create([
+                'StudentClassID' => $course->ID,
+                'SessionDate' => $date,
+                'StartTime' => sprintf('%02d:00:00', $lessonCount + 7),
+                'EndTime' => sprintf('%02d:00:00', $lessonCount + 8),
+                'Status' => 'scheduled',
+            ]);
+            if ($lessonCount !== 1 && $lessonCount !== 8) {
+                continue;
+            }
+
+            foreach ($readers as $name => $read) {
+                DB::flushQueryLog();
+                DB::enableQueryLog();
+                try {
+                    $this->assertCount($lessonCount, $read(), $name);
+                    $queries = array_column(DB::getQueryLog(), 'query');
+                } finally {
+                    DB::disableQueryLog();
+                }
+
+                $sql = array_map(fn ($query) => strtolower(str_replace('`', '', $query)), $queries);
+                $this->assertCount(1, array_filter($sql, fn ($query) => str_contains($query, 'as occurrence_rows')), $name);
+                $this->assertCount(0, array_filter($sql, fn ($query) => str_starts_with($query, 'select teacher_id from schedules where')), $name);
+            }
+        }
     }
 
     /** #4368: a trial targeting one_on_three shares the slot (guard rule), so the picker must not show it full. */
