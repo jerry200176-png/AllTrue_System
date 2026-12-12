@@ -62,9 +62,9 @@ class ContractSessionCoverageVerdictTest extends TestCase
     /** #5382: paid for all four lessons, but the bill's line still starts after the first one. */
     public function test_month_paid_in_full_covers_a_lesson_before_the_line_dates(): void
     {
-        $read = function (int $total, array $planned = []): array {
+        $read = function (int $total, array $planned = [], array $later = []): array {
             $course = $this->course([['2026-07', $total, 'paid', $total, [[$total, 'cash']]]], ['ScheduleMode' => 'date'],
-                ['2026-07-03', '2026-07-10', '2026-07-17', '2026-07-24']);
+                ['2026-07-03', '2026-07-10', '2026-07-17', '2026-07-24', ...$later]);
             foreach ($planned as $day) {
                 \App\Models\ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => $day, 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'scheduled']);
             }
@@ -74,15 +74,20 @@ class ContractSessionCoverageVerdictTest extends TestCase
                 ['Authorization' => 'Bearer ' . $this->token()])->assertOk()->json('sessions'), 'payment');
             $billing = app(\App\Services\MonthlyBillingService::class);
 
-            return [array_slice($states, 0, 4), $billing->partlyBilledMonth($course)['lesson_dates'] ?? null, $billing->unbilledPeriodFor($course)];
+            $july = collect(app(\App\Services\MonthlyPeriodPaymentService::class)->batch(collect([$course->fresh()]))[(int) $course->ID]['session_review'])
+                ->firstWhere('calendar_month', '2026-07');
+
+            return [array_slice($states, 0, 4), $billing->partlyBilledMonth($course)['lesson_dates'] ?? null, $billing->unbilledPeriodFor($course), $july['uncovered_sessions']];
         };
 
         // Covered, and the card no longer asks for 7/3 to be added to the bill.
-        $this->assertSame([['paid', 'paid', 'paid', 'paid'], null, null], $read(6000));
+        $this->assertSame([['paid', 'paid', 'paid', 'paid'], null, null, 0], $read(6000));
+        // July is settled, so the taught August lesson is the month to collect next.
+        $this->assertSame([['paid', 'paid', 'paid', 'paid'], null, '2026-08', 0], $read(6000, [], ['2026-08-07']));
         // Three lessons paid: the first one really is on no bill and must keep saying so.
-        $this->assertSame([['no_invoice', 'paid', 'paid', 'paid'], ['2026-07-03'], null], $read(4500));
+        $this->assertSame([['no_invoice', 'paid', 'paid', 'paid'], ['2026-07-03'], null, 1], $read(4500));
         // A lesson of the month is not marked yet: the total may be paying for that one, so nothing widens.
-        $this->assertSame([['no_invoice', 'paid', 'paid', 'paid'], ['2026-07-03'], null], $read(6000, ['2026-07-31']));
+        $this->assertSame([['no_invoice', 'paid', 'paid', 'paid'], ['2026-07-03'], null, 1], $read(6000, ['2026-07-31']));
     }
 
     /** #4842 review: a leave row uses no lesson, so 10 bought with 2 held and 1 leave leaves 8 to schedule (card reads 共 10 堂). */

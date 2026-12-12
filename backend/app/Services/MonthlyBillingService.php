@@ -273,7 +273,7 @@ class MonthlyBillingService
      * planned, so it covers them all even when its line keeps older dates (the total was corrected, the line was not).
      * With a planned lesson left, the total may be paying for that one instead, so the line's dates stay the answer.
      */
-    private function billsWholeMonth(Invoice $invoice, Model $course, string $month): bool
+    public function billsWholeMonth(Invoice $invoice, Model $course, string $month): bool
     {
         [$from, $to] = $this->serviceRangeForCourse($invoice, (int) $course->getKey());
         if ((int) $invoice->StudentClassID !== (int) $course->getKey() || (string) $invoice->billing_period !== $month || $invoice->isEstimate()
