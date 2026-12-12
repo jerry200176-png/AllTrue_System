@@ -305,6 +305,7 @@
       v-if="showMoreMenu"
       id="mobile-more-sheet"
       class="more-sheet open"
+      data-theme="dark"
       role="dialog"
       aria-modal="true"
       aria-labelledby="mobile-more-title"
@@ -2432,6 +2433,7 @@ function scheduleGlobalSearch(query, { immediate = false } = {}) {
       const result = await fetchGlobalSearch(normalized, session.value.access_token, { signal: controller.signal });
       if (!globalSearchRequestGuard.isCurrent(requestId)) return;
       globalSearchState.value = { groups: result.groups, loading: false, error: '' };
+      globalSearchActiveIndex.value = -1; // results go in above the features: a kept index would now point at a person
     } catch (error) {
       if (error?.name === 'AbortError' || !globalSearchRequestGuard.isCurrent(requestId)) return;
       globalSearchState.value = { groups: [], loading: false, error: 'search_failed' };

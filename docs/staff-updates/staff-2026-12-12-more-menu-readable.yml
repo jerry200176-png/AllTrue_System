@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-12-more-menu-readable
+    published_at: "2026-12-12"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 手機「更多功能」看得清楚了
+    summary: 選單裡的功能名稱改成淺色字，不再和深色底混在一起。
+    items:
+      - category: fixed
+        text: 手機選單的功能名稱看得清楚。
+      - category: fixed
+        text: 搜尋資料還在載入時，符合的功能也能先點開。
+    source_refs:
+      - "changelog:2026-12-12:more-menu-readable"
