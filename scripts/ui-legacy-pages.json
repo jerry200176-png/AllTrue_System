@@ -1,7 +1,6 @@
 [
   "src/components/AccountingLedgerModal.vue",
   "src/components/ContractLookupPanel.vue",
-  "src/components/MonthlyBillingReview.vue",
   "src/components/PaymentEntryModal.vue",
   "src/components/PopInappAgentKeyPanel.vue",
   "src/components/RoleFeatureMapSection.vue",

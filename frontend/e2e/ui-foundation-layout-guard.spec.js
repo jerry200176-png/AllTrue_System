@@ -1591,6 +1591,41 @@ const PAGES = [
       },
     },
   })),
+  {
+    // 帳務中心 sub-panel: 月結待核對課程. Names stay on one line, estimate and contract facts never break inside, row actions are 44px, no sideways scroll.
+    key: 'tuition-monthly-review',
+    url: '/pilot-mount.html?page=tuition',
+    names: FEE_LEDGER_NAMES,
+    allNames: true,
+    rows: ['.monthly-review tbody tr td:first-child'],
+    touch: ['.monthly-review tbody button', '.monthly-review input', '.monthly-review form button', '.monthly-review footer button'],
+    mock: async (page) => {
+      await PAGES.find((p) => p.key === 'tuition-monthly-summary').mock(page);
+      const course = (id, student_name) => ({
+        ID: id, StudentID: id + 100, student_name, subject_name: '國中數學資優衝刺', teacher_name: '張老師',
+        monthly_payment: {
+          review_required: true, contract_start: '2026-07-27', contract_end: '2026-09-10', registered_paid_amount: 1234567,
+          periods: [{ amount_discrepancy: true }],
+          session_review: [
+            { calendar_month: '2026-09', completed_sessions: 4, estimated_charge: 9876543, uncovered_sessions: 4, outside_contract_sessions: 2 },
+            { calendar_month: '2026-10', completed_sessions: 8, estimated_charge: 1500, uncovered_sessions: 0, outside_contract_sessions: 0 },
+          ],
+        },
+      });
+      await page.route('**/api/v1/student-classes?*', (r) => json(r, { data: FEE_LEDGER_NAMES.map((n, i) => course(900 + i, n)), total: 4, current_page: 1, last_page: 2 }));
+    },
+    setup: async (page) => {
+      await page.getByRole('tab', { name: '月結', exact: true }).click();
+      await expect(page.getByTestId('monthly-review-card').getByRole('table')).toBeVisible();
+    },
+    extra: {
+      run: () => [...document.querySelectorAll('.monthly-review td')].filter((td) => /NT\$/.test(td.textContent) && td.getBoundingClientRect().width > 0).map((td) => ({ text: td.textContent.trim().slice(0, 40), clipped: td.scrollWidth > td.clientWidth + 1 })),
+      assert: (cells) => {
+        expect(cells.length, 'money cells are on screen').toBeGreaterThan(0);
+        for (const c of cells) expect(c.clipped, `${c.text} is clipped`).toBe(false);
+      },
+    },
+  },
   COURSE_MGMT,
   COURSE_MGMT_HELP_OPEN,
   COURSE_MGMT_HISTORY,
