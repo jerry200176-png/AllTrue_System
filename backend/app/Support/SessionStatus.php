@@ -21,7 +21,13 @@ final class SessionStatus
     /** @return array<int, string> */
     public static function futureReservationExclusionStatuses(): array
     {
-        return [self::CANCELLED, self::VOIDED, self::LEAVE, self::LEAVE_ADJUSTED, self::EXCUSED];
+        return [self::CANCELLED, self::VOIDED, ...self::confirmedLeaveStatuses()];
+    }
+
+    /** Pending leave still reserves a lesson. @return list<string> */
+    public static function confirmedLeaveStatuses(): array
+    {
+        return [self::LEAVE, self::LEAVE_ADJUSTED, self::EXCUSED];
     }
 
     public static function isLeaveLike(?string $status): bool
