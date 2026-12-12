@@ -51,6 +51,31 @@ describe('段考成績 dialogs on the overlay templates', () => {
     }
   });
 
+  it('#6225 two different numbers: picking the family\'s one is saved as the row\'s score', async () => {
+    const fetchMock = stub();
+    const base = fetchMock.getMockImplementation();
+    const scores = [{ exam_round_subject_id: 11, score: 72, is_absent: false, source: 'teacher', needs_check: true, pending_score: 75, pending_is_absent: false, pending_source: 'parent' }];
+    fetchMock.mockImplementation(async (input, init) => (String(input).includes('/students')
+      ? { ok: true, json: async () => ({ data: [{ ...rows[0], scores }] }) } : base(input, init)));
+    const wrapper = mountPage();
+    try {
+      await flushPromises();
+      await wrapper.findAll('.exam-round-card__actions button').find((b) => /登分/.test(b.text())).trigger('click');
+      await flushPromises();
+      const check = document.body.querySelector('[data-testid=exam-score-check]');
+      expect([...check.querySelectorAll('button')].map((b) => [b.textContent.trim(), b.getAttribute('aria-pressed')])).toEqual([['老師 72', 'false'], ['家長 75', 'false']]);
+      button('家長 75').click();
+      await flushPromises();
+      expect(button('家長 75').getAttribute('aria-pressed')).toBe('true');
+      button('儲存').click();
+      await flushPromises();
+      const save = fetchMock.mock.calls.find(([url, init]) => String(url).endsWith('/scores') && init?.method === 'POST');
+      expect(JSON.parse(save[1].body).scores).toEqual([{ student_id: 501, exam_round_subject_id: 11, score: 75, is_absent: false }]);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it('create form: closing a changed form asks before discarding', async () => {
     stub();
     const wrapper = mountPage();

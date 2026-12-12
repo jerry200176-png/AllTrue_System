@@ -7,6 +7,7 @@ import { ref, watch } from 'vue';
 import { getParentExamResults } from '../../api';
 import { formatMd } from '../../lib/learningPlanGantt';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
+import ParentExamReport from './ParentExamReport.vue';
 
 const props = defineProps({
   token: { type: String, required: true },
@@ -56,4 +57,5 @@ load();
       </section>
     </CardContent>
   </Card>
+  <ParentExamReport :token="token" @saved="load" />
 </template>

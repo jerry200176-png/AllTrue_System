@@ -62,7 +62,8 @@ class ExamScoreSelfReportService
 
             $record = ExamScore::query()->where('exam_round_id', $round->id)->where('student_id', $student->id)
                 ->where('exam_round_subject_id', $subjectId)->lockForUpdate()->first();
-            $fields = ['score', 'is_absent', 'source', 'needs_check', 'pending_score', 'pending_is_absent', 'pending_source'];
+            // student_id and the subject are how ExamRoundController::history finds and names the entry.
+            $fields = ['score', 'is_absent', 'source', 'needs_check', 'pending_score', 'pending_is_absent', 'pending_source', 'student_id', 'exam_round_subject_id'];
 
             if (!$record) {
                 $record = ExamScore::create([

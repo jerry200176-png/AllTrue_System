@@ -94,6 +94,23 @@ export async function getParentExamResults(token) {
   return readParentResponse(res, '無法讀取段考成績');
 }
 
+// 家長端（#6225）：可以填分數的段考，和目前填了什麼。
+export async function getParentExamReportable(token) {
+  const res = await fetch(`${API_BASE}/parent/exam-reportable`, {
+    headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+  });
+  return readParentResponse(res, '無法讀取段考');
+}
+
+export async function reportParentExamScore(token, roundId, payload) {
+  const res = await fetch(`${API_BASE}/parent/exam-rounds/${roundId}/self-report`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(payload),
+  });
+  return readParentResponse(res, '分數沒有送出，請再試一次');
+}
+
 export async function getParentNotificationPreferences(token) {
   const res = await fetch(`${API_BASE}/parent/notification-preferences`, {
     headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },

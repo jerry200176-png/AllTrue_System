@@ -214,7 +214,7 @@
               <p v-if="!historyRows.length" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary">沒有修改紀錄。</p>
               <ul v-else class="exam-history tw:m-0 tw:grid tw:list-none tw:gap-3 tw:p-0">
                 <li v-for="h in historyRows" :key="h.id" class="tw:text-tpl-body">
-                  <strong>{{ historyActionLabel(h.action) }} {{ subjectName(h.exam_round_subject_id) }}</strong><template v-if="h.action !== 'score_comment_updated'">：{{ describeScore(h.before) }} → {{ describeScore(h.after) }}</template>
+                  <strong>{{ historyActionLabel(h.action) }} {{ subjectName(h.exam_round_subject_id) }}</strong><template v-if="h.action !== 'score_comment_updated'">：{{ describeScore(h.before) }} → {{ describeScore(historyAfter(h)) }}</template>
                   <small class="tw:block tw:text-tpl-caption tw:text-tpl-secondary">{{ (h.created_at || '').slice(0, 16).replace('T', ' ') }}<template v-if="h.reason"> · {{ h.reason }}</template></small>
                 </li>
               </ul>
@@ -249,6 +249,8 @@
                         :editable="canEditScores"
                         :edited="cellOf(row, subject.id).edited"
                         :label="`${row.student_name} ${subject.name}`"
+                        :source="cellOf(row, subject.id).source"
+                        :check="checkOf(row, subject.id)"
                         @change="(v) => onCellChange(row, subject.id, v)"
                         @clear="onCellClear(row, subject.id)"
                         @history="openHistory(row)"
@@ -346,7 +348,7 @@ import SchoolExamPeriodsPanel from '../components/SchoolExamPeriodsPanel.vue';
 import CurriculumTemplatesPanel from '../components/CurriculumTemplatesPanel.vue';
 import { supabase } from '../supabase';
 import ExamScoreCell from '../components/exams/ExamScoreCell.vue';
-import { describeScore, examErrorMessage, historyActionLabel, loadScoreHistory, saveScores } from '../lib/examScoresApi';
+import { describeScore, examErrorMessage, historyActionLabel, historyAfter, loadScoreHistory, saveScores } from '../lib/examScoresApi';
 import { canEditExamRound, examRoundActionLabel, examRoundDisplayStatus, filterExamStudents } from '../lib/examScoreStudentFilter';
 import { ymdInTaipei } from '../lib/sessionDates';
 
@@ -663,7 +665,20 @@ function cellOf(row, subjectId) {
 
 function serverCell(row, subjectId) {
   const f = (row.scores || []).find((s) => Number(s.exam_round_subject_id) === Number(subjectId));
-  return { score: f?.score ?? null, is_absent: !!f?.is_absent, edited: !!f?.edited, clear: false, parent_comment: f?.parent_comment ?? '' };
+  return { score: f?.score ?? null, is_absent: !!f?.is_absent, edited: !!f?.edited, clear: false, parent_comment: f?.parent_comment ?? '', source: f?.source ?? '' };
+}
+
+// #6225: the stored number and the one another person reported, for the teacher to pick from. Null when they agree.
+function checkOf(row, subjectId) {
+  const f = (row.scores || []).find((s) => Number(s.exam_round_subject_id) === Number(subjectId));
+  if (!f?.needs_check) return null;
+  return {
+    options: [
+      { score: f.score ?? null, is_absent: !!f.is_absent, source: f.source },
+      { score: f.pending_score ?? null, is_absent: !!f.pending_is_absent, source: f.pending_source },
+    ],
+    picked: `${row.student_id}:${subjectId}` in draftScores,
+  };
 }
 
 function commentOf(row, subjectId) {

@@ -136,6 +136,12 @@ class ExamScoreSelfReportTest extends TestCase
         $row = $this->row();
         $this->assertSame([72.0, 'teacher', false, null], [(float) $row->score, $row->source, $row->needs_check, $row->pending_score]);
         $this->assertSame(0, Notification::query()->where('SourceKey', 'like', 'exam_score_check:%')->whereNull('ResolvedAt')->count());
+
+        // The teacher can look up who gave which number: the family's entry is in the student's change history.
+        $history = $this->withHeaders(['Authorization' => 'Bearer ' . $raw, 'Accept' => 'application/json'])
+            ->getJson("/api/v1/exam-rounds/{$this->round->id}/history?student_id={$this->child->id}")->assertOk()->json('data');
+        $this->assertSame(['score_updated', 'score_conflict_reported'], array_column($history, 'action'));
+        $this->assertSame([$this->math->id, $this->math->id], array_column($history, 'exam_round_subject_id'));
     }
 
     public function test_missing_teacher_falls_back_to_the_campus_and_out_of_range_or_foreign_rounds_are_refused(): void

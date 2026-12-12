@@ -24,11 +24,22 @@
       <button type="button" class="score-cell__btn" :disabled="cleared || (score == null && !isAbsent)" @click="emit('clear')">清除</button>
     </template>
     <button v-if="edited" type="button" class="score-cell__edited" @click="emit('history')">改過</button>
+    <small v-if="reported" class="score-cell__note tw:text-tpl-caption">{{ WHO[source] }}填的</small>
+    <!-- #6225: two people gave different numbers. Picking one is a normal edit; the row's 儲存 settles it. -->
+    <div v-if="check" role="group" :aria-label="`${label} 兩個分數不同`" class="score-cell__check" data-testid="exam-score-check">
+      <small class="tw:text-tpl-caption">分數不同，選一個再儲存</small>
+      <template v-if="editable">
+        <button v-for="(o, i) in options" :key="i" type="button" class="score-cell__btn" :aria-pressed="picked(o)" @click="emit('change', { score: o.score, is_absent: o.is_absent })">{{ o.text }}</button>
+      </template>
+      <span v-else>{{ options.map((o) => o.text).join('、') }}</span>
+    </div>
   </div>
 </template>
 
 <script setup>
-defineProps({
+import { computed } from 'vue';
+
+const props = defineProps({
   score: { type: Number, default: null },
   isAbsent: { type: Boolean, default: false },
   cleared: { type: Boolean, default: false },
@@ -36,7 +47,14 @@ defineProps({
   editable: { type: Boolean, default: true },
   edited: { type: Boolean, default: false },
   label: { type: String, default: '' },
+  source: { type: String, default: '' },
+  // { options: [{ score, is_absent, source }, ...], picked: a choice is already drafted }. Null = nothing to settle.
+  check: { type: Object, default: null },
 });
+const WHO = { teacher: '老師', parent: '家長', student: '學生' };
+const reported = computed(() => !props.check && !props.cleared && (props.source === 'parent' || props.source === 'student'));
+const options = computed(() => (props.check?.options || []).map((o) => ({ ...o, text: `${WHO[o.source] || ''} ${o.is_absent ? '缺考' : o.score}` })));
+const picked = (o) => props.check.picked && o.is_absent === props.isAbsent && (o.is_absent || o.score === props.score);
 const emit = defineEmits(['change', 'clear', 'history']);
 </script>
 
@@ -51,6 +69,10 @@ const emit = defineEmits(['change', 'clear', 'history']);
 }
 .score-cell__absent, .score-cell__btn, .score-cell__edited, .score-cell__ro { font-size: inherit; }
 .score-cell__edited { border-color: var(--ds-brand-amber); color: var(--ds-ink); }
+.score-cell__btn[aria-pressed='true'] { background: var(--ds-ink); color: var(--ds-canvas); }
+.score-cell__check { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-basis: 100%; }
+.score-cell__check small { flex-basis: 100%; color: var(--ds-warning-text); }
+.score-cell__note { color: var(--text-light); }
 .score-cell__btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .score-cell__ro { margin: 0; display: grid; }
 .score-cell__ro small { color: var(--text-light); }
