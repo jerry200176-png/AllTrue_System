@@ -179,7 +179,7 @@ class SchedulerEvidenceTest extends TestCase
             'bugs-verify-reproductions' => "{\"regressed\":0,\"conditions\":[{\"key\":\"fixed-condition\",\"count\":0,\"state\":\"FIXED-OK\"},{\"key\":\"package_month_bill_line_vs_held_lessons\",\"count\":2,\"state\":\"OPEN\",\"truncated\":true}]}\n",
             'bindings-cleanup-orphans' => "orphan_bindings_deleted=0 anomaly_students=0\n",
             'exam-periods-fill-reference' => "filled=0 term=115-1 by_campus=1:0,2:0\n",
-            'courses-auto-close-finished' => "closed=0 checked=0 failed=0 ids=\n",
+            'courses-auto-close-finished' => "closed=0 checked=0 failed=0 dry_run=1 ids=\n",
             'grade-promotion-scheduled-preview' => "{\"status\":\"skipped\",\"reason\":\"empty_campus_allowlist\"}\n",
             'teaching-campus-audit' => "{\"ok\":true,\"total_findings\":0,\"unpartnered_courses\":{\"count\":0,\"ids\":[]},\"room_campus_mismatch\":{\"count\":0,\"ids\":[]},\"teacher_unbound_at_teaching_campus\":{\"count\":0,\"ids\":[]},\"double_payroll_sessions\":{\"count\":0,\"ids\":[]}}\n",
             'bugs-reporter-timeout' => "bug #99 [resolved]: closed\ndone acted=3 skipped=1\n",

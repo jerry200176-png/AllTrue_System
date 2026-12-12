@@ -2,9 +2,10 @@
 
 namespace App\Console\Commands;
 
+use App\Models\PaymentReport;
 use App\Models\SecurityAuditEvent;
 use App\Models\StudentClass;
-use App\Services\Billing\ContractRenewal;
+use App\Services\StudentClassActivity;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -12,6 +13,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * #6187 (Founder 2026-12-11, option A): a count-mode course with no lessons left, fully paid, and no lesson in the
  * last 30 days (none ahead either) closes itself as 「已完課」. The 30 days keep the renewal reminder up first.
+ * 「Finished」 is the course list's own verdict (StudentClassActivity): settled per the bills, and lessons recounted, not the
+ * stored counters. Left open too: a payment report waiting for 確認入帳, a lesson nobody marked, a course a person reopened.
  * Trials and never-used rows are left alone. Shared plans are never closed one member at a time (same rule as the manual close). Undo: a super admin reopens; directors renew with 續課.
  */
 class AutoCloseFinishedCourses extends Command
@@ -22,7 +25,7 @@ class AutoCloseFinishedCourses extends Command
 
     public const IDLE_DAYS = 30;
 
-    public function handle(ContractRenewal $renewal): int
+    public function handle(StudentClassActivity $activity): int
     {
         $cutoff = Carbon::today()->subDays(self::IDLE_DAYS)->toDateString();
         $ids = StudentClass::query()
@@ -38,8 +41,8 @@ class AutoCloseFinishedCourses extends Command
             ->where(fn ($q) => $q->whereNull('PackageID')->orWhere('PackageID', 0))
             ->whereNotExists(fn ($q) => $q->select(DB::raw(1))->from('ClassSession as cs')
                 ->whereColumn('cs.StudentClassID', 'StudentClass.ID')
-                ->where('cs.SessionDate', '>', $cutoff)
-                ->where(fn ($s) => $s->whereNull('cs.Status')->orWhere('cs.Status', '!=', 'cancelled')))
+                ->where(fn ($s) => $s->whereNull('cs.Status')->orWhere('cs.Status', '!=', 'cancelled'))
+                ->where(fn ($s) => $s->where('cs.SessionDate', '>', $cutoff)->orWhereNull('cs.Status')->orWhere('cs.Status', 'scheduled')))
             ->orderBy('ID')
             ->pluck('ID');
 
@@ -47,7 +50,7 @@ class AutoCloseFinishedCourses extends Command
         $failed = 0;
         foreach ($ids as $id) {
             try {
-                $this->closeOne((int) $id, $renewal, $closed);
+                $this->closeOne((int) $id, $activity, $closed);
             } catch (\Throwable $e) {
                 $failed++;   // one bad legacy row must not stop the rest
                 report($e);
@@ -61,13 +64,16 @@ class AutoCloseFinishedCourses extends Command
     }
 
     /** @param list<int> $closed */
-    private function closeOne(int $id, ContractRenewal $renewal, array &$closed): void
+    private function closeOne(int $id, StudentClassActivity $activity, array &$closed): void
     {
-        DB::transaction(function () use ($id, $renewal, &$closed) {
+        DB::transaction(function () use ($id, $activity, &$closed) {
             $sc = StudentClass::query()->whereKey($id)->lockForUpdate()->first();
             if (!$sc || (int) $sc->Stop !== 0 || (int) $sc->RemainingSessions > 0 || $sc->isPartOfPackage()
                 || (string) ($sc->closed_reason ?? '') !== ''
-                || $renewal->courseNeedsPaymentReconciliation($sc)) {
+                || ($activity->evaluate(collect([$sc]))[$id]['history_reason'] ?? null) !== 'completed'
+                || PaymentReport::query()->where('StudentClassID', $id)->where('status', 'pending')->exists()
+                || DB::table('security_audit_events')->where('event_type', 'student_class.close_reopened')
+                    ->where('subject_ref', SecurityAuditEvent::ref('student_class', $id))->exists()) {
                 return;
             }
             if ($this->option('dry-run')) {
