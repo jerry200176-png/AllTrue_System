@@ -23,6 +23,34 @@ function identity(row) {
   };
 }
 
+const slot = row => [
+  field(row, 'student_class_id', 'student_course_id', 'StudentClassID'),
+  ymd(field(row, 'session_date', 'schedule_date', 'SessionDate')),
+  hm(field(row, 'start_time', 'StartTime')),
+].join('|');
+const status = row => String(field(row, 'status', 'Status') ?? '').toLowerCase();
+
+/** #5178: a projection error must not change which reschedules have a persisted lesson. */
+export function orphanReschedules(schedules, stored, served, today) {
+  const remaining = new Map(stored.map(row => [row.id, row]));
+  for (const row of served) {
+    const match = remaining.get(row.id);
+    if (!match || slot(row) !== slot(match) || status(row) !== status(match)) {
+      throw new Error('Calendar projection is not backed by the stored class sessions');
+    }
+    remaining.delete(row.id);
+  }
+  // The projection may suppress future reservations once the contract is used up.
+  for (const row of remaining.values()) {
+    if (row.session_date <= today || !['scheduled', 'rescheduled'].includes(status(row))) {
+      throw new Error('Stored class session missing from the calendar projection');
+    }
+  }
+  const slots = new Set(stored.filter(row => !DEAD_STATUSES.includes(status(row))).map(slot));
+  return schedules.filter(row => status(row) === 'scheduled' && field(row, 'original_schedule_id', 'original_id')
+    && field(row, 'student_course_id', 'StudentClassID') && !slots.has(slot(row)));
+}
+
 /** Sessions of `date`: live ones the calendar must draw, and every one (any status) a card may legitimately show. */
 export function sessionsOfDay(rows, date) {
   const all = (Array.isArray(rows) ? rows : []).map(identity).filter((item) => item.date === date);

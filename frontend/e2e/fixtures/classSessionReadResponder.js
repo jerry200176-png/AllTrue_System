@@ -14,7 +14,7 @@
  * Anything else that matches (another method, an encoded spelling) falls back to the guard,
  * which aborts and records it.
  *
- * The spec may read the projection directly only with nonMaterializingProjectionPath(): a window
+ * The spec may read the projection and stored list directly only for a bounded window
  * of two or more days, which the controller never materializes (locked by
  * ClassSessionsMultiDayReadDoesNotMaterializeTest).
  */
@@ -39,8 +39,7 @@ export function isNonMaterializingWindow(start, end) {
   return from !== '' && to !== '' && from < to;
 }
 
-/** Path and query for a direct projection read, or a thrown error when the read could materialize. */
-export function nonMaterializingProjectionPath({ branchId, start, end }) {
+function boundedSessionQuery({ branchId, start, end }) {
   if (!Number.isSafeInteger(branchId) || branchId <= 0) {
     throw new Error('projection read needs a positive branch id');
   }
@@ -48,8 +47,12 @@ export function nonMaterializingProjectionPath({ branchId, start, end }) {
     throw new Error('projection read needs a YYYY-MM-DD window that spans two or more days: '
       + 'a one-day window makes the server create class sessions');
   }
-  const params = new URLSearchParams({ branch_id: String(branchId), start, end });
-  return `${CLASS_SESSION_PROJECTION_PATH}?${params}`;
+  if (Date.parse(end) - Date.parse(start) > 120 * 86_400_000) throw new Error('calendar window exceeds 120 days');
+  return new URLSearchParams({ branch_id: String(branchId), start, end });
+}
+
+export function nonMaterializingProjectionPath(window) {
+  return `${CLASS_SESSION_PROJECTION_PATH}?${boundedSessionQuery(window)}`;
 }
 
 /** Read only the validated projection on the app origin and refuse any redirect. */
@@ -61,6 +64,46 @@ export async function readBoundedProjection(request, appOrigin, window, token) {
   });
   if (!response.ok()) throw new Error(`bounded calendar projection returned HTTP ${response.status()}`);
   return response.json();
+}
+
+/** #5178: paginate the stored list independently. Never accept projection, aliases or a partial window as evidence. */
+export async function readBoundedMaterialized(request, appOrigin, window, token) {
+  const query = boundedSessionQuery(window);
+  query.set('per_page', '2000');
+  const rows = [];
+  const ids = new Set();
+  let total;
+  let pageSize;
+  for (let page = 1; page <= 8; page++) {
+    query.set('page', String(page));
+    const response = await request.get(new URL(appOrigin).origin + CLASS_SESSION_LIST_PATH + '?' + query, {
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }, maxRedirects: 0,
+    });
+    if (!response.ok()) throw new Error(`bounded materialized list returned HTTP ${response.status()}`);
+    const { materialized: part } = await response.json();
+    if (page === 1) {
+      total = part?.total;
+      pageSize = part?.per_page;
+    }
+    if (!Number.isSafeInteger(total) || total < 0 || total > 15000 || !Number.isSafeInteger(pageSize)
+        || pageSize <= 0 || pageSize > 2000 || part?.current_page !== page || part.total !== total
+        || part.per_page !== pageSize || part.last_page !== Math.max(1, Math.ceil(total / pageSize))
+        || part.last_page > 8 || !Array.isArray(part.data) || part.data.length !== Math.min(pageSize, total - rows.length)) {
+      throw new Error('incomplete materialized class-session list');
+    }
+    for (const row of part.data) {
+      const date = strictYmd(row?.session_date);
+      if (!date || date < window.start || date > window.end || !Number.isSafeInteger(row.id) || row.id <= 0
+          || (row.teaching_campus_id != null && row.teaching_campus_id !== window.branchId)
+          || ids.has(row.id) || !Number.isSafeInteger(row.student_class_id) || row.student_class_id <= 0) {
+        throw new Error('invalid or duplicated materialized class session');
+      }
+      ids.add(row.id);
+      rows.push(row);
+    }
+    if (page === part.last_page) return rows;
+  }
+  throw new Error('materialized class-session page limit exceeded');
 }
 
 /** 'list' or 'projection' for a plain GET/HEAD to the app origin, else null (the guard decides). */

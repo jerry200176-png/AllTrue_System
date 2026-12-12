@@ -13,6 +13,7 @@ import {
   localClassSessionBody,
   nonMaterializingProjectionPath,
   projectionSource,
+  readBoundedMaterialized,
   readBoundedProjection,
   strictYmd,
 } from './classSessionReadResponder.js';
@@ -94,6 +95,42 @@ describe('classSessionReadResponder — which direct read is safe', () => {
     expect(() => nonMaterializingProjectionPath({ branchId: 0, start: '2026-08-05', end: '2026-08-07' }))
       .toThrow(/positive branch id/);
     expect(() => nonMaterializingProjectionPath({ branchId: '16', start: '2026-08-05', end: '2026-08-07' })).toThrow();
+  });
+
+  it('#5178 reads only persisted pages for the same branch and dates, with redirects disabled', async () => {
+    const window = { branchId: 16, start: '2026-08-05', end: '2026-08-07' };
+    const calls = [];
+    const transport = { get: async (url, options) => {
+      calls.push([url, options.maxRedirects]);
+      const page = calls.length;
+      return { ok: () => true, json: () => ({ data: [row(888, 1, window.start)],
+        projected: { by_class: { 1: [row(999, 1, window.start)] } },
+        materialized: { current_page: page, last_page: 2, total: 2, per_page: 1, data: [row(page, 11, window.start)] } }) };
+    } };
+    for (const bad of [{ end: window.start }, { start: '2026-08-08' }, { branchId: 0 }, { end: '2026-12-31' }]) {
+      await expect(readBoundedMaterialized(transport, APP, { ...window, ...bad }, 'test')).rejects.toThrow();
+    }
+    expect(calls).toHaveLength(0);
+    expect((await readBoundedMaterialized(transport, APP, window, 'test')).map(r => r.id)).toEqual([1, 2]);
+    expect(calls).toEqual([1, 2].map(n => [
+      APP + '/api/v1/class-sessions?branch_id=16&start=2026-08-05&end=2026-08-07&per_page=2000&page=' + n, 0,
+    ]));
+  });
+
+  it('#5178 refuses incomplete, repeated, oversized or out-of-window session pages', async () => {
+    const window = { branchId: 16, start: '2026-08-05', end: '2026-08-07' };
+    for (const override of [{ current_page: 2 }, { last_page: 1 }, { last_page: 15001, total: 15001 },
+      { data: [] }, { data: [row(1, 11, '2026-08-08')] }, { data: [row(1, 11, window.start)] },
+      { data: [row(1, 11, window.start, { teaching_campus_id: 17 })] }]) {
+      let calls = 0;
+      const transport = { get: async () => {
+        const page = ++calls;
+        return { ok: () => true, json: () => ({ materialized: { current_page: page, last_page: 2,
+          total: 2, per_page: 1, data: [row(page, 11, window.start)], ...override } }) };
+      } };
+      await expect(readBoundedMaterialized(transport, APP, window, 'test')).rejects.toThrow(/materialized/i);
+      expect(calls).toBeLessThanOrEqual(2);
+    }
   });
 
   it('refuses a redirect from the real Playwright projection transport', async () => {

@@ -106,6 +106,12 @@ export function calendarCourseAcceptanceApi() {
             : url.searchParams.get('per_page') === '2000' ? [course, liveCourse] : [liveCourse, ...billingCourses];
           return send({ data, total: data.length, current_page: 1, last_page: 1 });
         }
+        if (url.pathname === '/api/v1/class-sessions') {
+          const { searchParams: q } = url;
+          if (q.get('branch_id') !== '9' || q.get('start') !== '2026-08-05' || q.get('end') !== '2026-08-07'
+              || q.get('page') !== '1' || q.get('per_page') !== '2000') return send({}, 400);
+          return send({ materialized: { data: [rows[0], liveRow], current_page: 1, last_page: 1, per_page: 2000, total: 2 } });
+        }
         if (url.pathname === '/api/v1/class-sessions/projection') {
           const start = url.searchParams.get('start');
           const end = url.searchParams.get('end');

@@ -1,8 +1,32 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
-import { compareDrawnCards, describeDrawnCards, drawsServedSessions, sessionsOfDay } from './calendarDrawnCards.js';
+import { compareDrawnCards, describeDrawnCards, drawsServedSessions, sessionsOfDay, orphanReschedules } from './calendarDrawnCards.js';
 
 const DAY = '2026-08-05';
+describe('#5178 rescheduled targets use the stored list independently of the calendar', () => {
+  const target = { id: 13, status: 'scheduled', original_schedule_id: 12,
+    student_course_id: 7, start_time: '09:00:00', schedule_date: DAY };
+  const stored = { id: 41, student_class_id: 7, start_time: '09:00', session_date: DAY, status: 'scheduled' };
+  it('catches phantom and missing stored lessons even when the UI exactly draws its projection', () => {
+    expect(() => orphanReschedules([target], [], [stored], DAY)).toThrow(/not backed/);
+    expect(() => orphanReschedules([target], [stored], [], DAY)).toThrow(/missing/);
+    expect(() => orphanReschedules([target], [stored], [{ ...stored, start_time: '11:00' }], DAY)).toThrow(/not backed/);
+    expect(() => orphanReschedules([target], [{ ...stored, status: 'cancelled' }], [stored], DAY)).toThrow(/not backed/);
+  });
+  it('distinguishes course, date, time and cancellation even for the same subject or student', () => {
+    for (const patch of [{ student_class_id: 8 }, { session_date: '2026-08-06' }, { start_time: '09:30' },
+      { status: 'cancelled' }, { status: 'voided' }]) {
+      const other = { ...stored, ...patch };
+      expect(orphanReschedules([target], [other], [other], DAY)).toEqual([target]);
+    }
+    expect(orphanReschedules([target], [stored], [stored], DAY)).toEqual([]);
+    expect(orphanReschedules([{ ...target, original_schedule_id: null }], [], [], DAY)).toEqual([]);
+  });
+  it('permits future reservations omitted by the contract cap without calling them orphans', () => {
+    expect(orphanReschedules([target], [stored], [], '2026-08-04')).toEqual([]);
+    expect(() => orphanReschedules([target], [{ ...stored, status: 'attended' }], [], '2026-08-04')).toThrow(/missing/);
+  });
+});
 const row = (student, time, extra = {}) => ({
   session_date: DAY, start_time: `${time}:00`, student_name: student, status: 'scheduled', ...extra,
 });
