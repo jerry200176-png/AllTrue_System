@@ -329,14 +329,13 @@ class LineWebhookController extends Controller
             'student_id' => $student->id,
             'line_user_id' => $lineUserId,
         ]);
-        if ($method === 'pairing_code' && $binding->verified_at !== null && $binding->verification_method) {
-            $method = $binding->verification_method; // a QR scan never downgrades a binding already proven by phone
-        }
+        // A QR scan never downgrades a binding already proven by phone; matching below still uses how this request proved itself.
+        $kept = $method === 'pairing_code' && $binding->verified_at !== null ? $binding->verification_method : null;
         $binding->fill([
             'campus_id' => $student->CampusID,
             'bound_at' => now(),
             'verified_at' => now(),
-            'verification_method' => $method,
+            'verification_method' => $kept ?: $method,
         ]);
         $binding->save();
         SecurityAuditEvent::append(
