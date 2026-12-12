@@ -8,6 +8,15 @@ const lesson = (o) => ({ type: 'evaluation', id: ++id, course_id: 30, date: '202
 const exam = (round_id, date, title, score, o) => ({ type: 'exam_score', id: ++id, round_id, date, title, subject: '數學', exam_subject: '數學', score, max_score: 100, ...o });
 const graded = (text, check_result, o) => lesson({ check_result, checked_text: text, check_of_record_id: 1, ...o });
 
+test('uses the enrolled course subject without a lesson and ignores an older conflicting subject', () => {
+  const text = buildReport({ ...base, items: [lesson({ course_id: 12 })], plans: [
+    { student_class_id: 10, course_subject: '數學', units: [{ title: '通分' }] },
+    { student_class_id: 12, course_subject: '英文', units: [{ title: '子句' }] },
+  ] });
+  assert.match(text, /接下來的進度：通分。/);
+  assert.doesNotMatch(text, /子句/);
+});
+
 test('uses what staff already recorded and asks nothing', () => {
   const src = { ...base,
     items: [exam(2, '2026-12-01', '第二次段考', 72), exam(1, '2026-10-15', '第一次段考', 88, { max_score: 120 }), exam(9, '2026-12-03', '第一次模考', 40),
