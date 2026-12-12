@@ -75,7 +75,7 @@ describe('student learning profile (#4970 step3a)', () => {
     ] }));
     const w = profile(); await flushPromises(); await activate(w, '成績');
     const rows = w.findAll('[data-testid="timeline-row"]'); expect(rows[0].text()).toContain('已送出'); expect(rows[1].text()).toContain('已覆核');
-    expect(w.get('[data-testid="exam-transcript"]').text()).toContain('缺考');
+    expect(w.get('[data-testid="exam-transcript"]').text()).toContain('期中考');
     expect(w.get('[data-testid="exam-transcript"]').text()).not.toMatch(/已送出|已覆核/);
   });
   it('keeps class history usable when school-date reading fails and explains the cap', async () => {

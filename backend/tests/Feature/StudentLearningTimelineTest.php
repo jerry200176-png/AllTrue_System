@@ -179,6 +179,7 @@ class StudentLearningTimelineTest extends TestCase
         $this->assertEquals(0, $scores[$zero->id]['score']);
         $this->assertNull($scores[$absent->id]['score']);
         $this->assertTrue($scores[$absent->id]['is_absent']);
+        $this->assertSame('數學', $scores[$zero->id]['exam_subject']); // the exam's own wording, next to the normalized subject
         $response->assertJsonPath('coverage.limit_per_source', 300);
         $this->assertEquals($before, $snapshot());
     }
