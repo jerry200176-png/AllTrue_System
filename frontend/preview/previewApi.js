@@ -51,6 +51,14 @@ const examCell = (score, source, pending) => ({
   score, is_absent: false, source, needs_check: pending != null,
   pending_score: pending ?? null, pending_is_absent: false, pending_source: pending != null ? 'parent' : null,
 });
+// 學習檔案 (成績 and 報告 tabs): two school years of 數學 and one lesson note.
+const timelineScore = (id, date, title, grade, score, subject = '數學') => ({ type: 'exam_score', id, round_id: id, date, title, grade, subject, exam_subject: subject, score, max_score: 100, is_absent: false });
+const STUDENT_TIMELINE = [
+  { type: 'evaluation', id: 91, course_id: 30, date: '2026-12-05', subject: '數學', progress: '一元二次方程式應用題', approval_status: 'approved', session_status: 'attended', has_substantive_progress: true,
+    stuck_points: '題目文字長的時候，找不到要假設哪個未知數', remedy: '先圈出已知和要求的，再畫線段圖', next_check: '獨立列出兩題應用題的式子' },
+  timelineScore(82, '2026-12-01', '115-1 第二次段考', 8, 72), timelineScore(81, '2026-10-15', '115-1 第一次段考', 8, 65),
+  timelineScore(83, '2026-12-01', '115-1 第二次段考', 8, 80, '英文'), timelineScore(80, '2026-05-12', '114-2 第二次段考', 7, 70),
+];
 const EXAM_SUBJECTS = [{ id: 21, name: '國文', max_score: 100 }, { id: 22, name: '數學', max_score: 100 }, { id: 23, name: '英文', max_score: 100 }];
 const EXAM_CELLS = { 21: examCell(null, null), 22: examCell(72, 'student'), 23: examCell(81, 'student', 85) };
 const EXAM_ROUND = { id: 2, title: '八上第二次段考', exam_date: '2026-12-01', status: 'published', grade_ids: [8], entry_deadline: null, subjects: EXAM_SUBJECTS };
@@ -89,6 +97,8 @@ export async function previewResponse(url, req) {
     EXAM_CELLS[b.exam_round_subject_id] = { ...examCell(b.score, b.reporter), is_absent: b.is_absent };
     return ok({ status: 'created', message: '已送出，老師會收到通知。' });
   }
+  if (/^\/students\/\d+\/learning-timeline$/.test(p)) return ok({ items: STUDENT_TIMELINE, coverage: { limit_per_source: 300, capped_sources: [] } });
+  if (/^\/students\/\d+\/(learning-plans|exam-periods)$/.test(p)) return ok({ data: [] });
   if (p === '/exam-rounds') return ok({ data: [EXAM_ROUND] });
   if (p === `/exam-rounds/${EXAM_ROUND.id}/students`) {
     return ok({ data: [{
