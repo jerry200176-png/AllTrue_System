@@ -12,6 +12,7 @@ import {
   validateBugAttachments,
 } from '../../lib/bugReportAttachments';
 import { submitBugReport, fetchOpenReportsOnPage } from '../../lib/bugReportsApi';
+import { registerPageDiagnostics } from '../../lib/pageDiagnostics';
 
 vi.mock('../../lib/bugReportsApi', () => ({
   submitBugReport: vi.fn(() => Promise.resolve({ id: 1 })),
@@ -270,12 +271,13 @@ describe('bug report attachments', () => {
   });
 
   it('auto-retries submission with allowed campus when receiving campus_not_authorized 403', async () => {
+    const unregister = registerPageDiagnostics('students', () => ({ studentId: 81 }));
     const forbiddenErr = new Error('無法存取分校 #99');
     forbiddenErr.code = 'campus_not_authorized';
     forbiddenErr.allowed_campus_ids = [2];
     submitBugReport.mockRejectedValueOnce(forbiddenErr).mockResolvedValueOnce({ id: 88, status: 'open' });
 
-    const wrapper = await openLauncher({ branchId: 99 });
+    const wrapper = await openLauncher({ branchId: 99, currentPageKey: 'students' });
     const textarea = bodyElement('#bug-report-description');
     textarea.value = '跨分校錯誤自動恢復';
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
@@ -287,6 +289,11 @@ describe('bug report attachments', () => {
     expect(submitBugReport).toHaveBeenCalledTimes(2);
     expect(submitBugReport.mock.calls[0][0].branch_id).toBe(99);
     expect(submitBugReport.mock.calls[1][0].branch_id).toBe(2);
+    unregister();
+    const [original, retried] = submitBugReport.mock.calls.map(([body]) => JSON.parse(body.client_info));
+    expect(original.pageSnapshot).toEqual({ studentId: 81 });
+    expect(retried.pageSnapshot).toBeNull();
+    expect(retried.route).toEqual({ page: 'students', branchId: 2 });
     expect(bodyElement('.submission-success').textContent).toContain('編號 #88');
     wrapper.unmount();
   });
