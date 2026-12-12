@@ -1,6 +1,6 @@
 <template>
   <div v-if="modelValue" class="stp-overlay" @click.self="close">
-    <div class="stp-modal" role="dialog" aria-modal="true">
+    <div class="stp-modal" role="dialog" aria-modal="true" aria-label="換代課老師">
       <header class="stp-head">
         <h3>👤 換代課老師</h3>
         <button class="stp-close" type="button" aria-label="關閉" @click="close">✕</button>

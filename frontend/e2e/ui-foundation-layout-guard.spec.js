@@ -937,9 +937,8 @@ const PAGES = [
       await expect(days).toHaveCount(7);
       expect(await strip.evaluate(el => el.scrollWidth <= el.clientWidth + 1),
         'all seven dates must fit without scrolling the week strip').toBe(true);
-      const first = await days.first().boundingBox();
-      const last = await days.last().boundingBox();
-      expect(last.y, 'Sunday stays on the same row as Monday').toBe(first.y);
+      const rowPositions = await days.evaluateAll(buttons => buttons.map(button => button.offsetTop));
+      expect(new Set(rowPositions).size, 'all seven dates stay on one layout row').toBe(1);
       const clippedDates = await days.evaluateAll(buttons => buttons.filter(button => {
         const text = button.querySelector('.day-tab-date').getBoundingClientRect();
         const box = button.getBoundingClientRect();
