@@ -3,6 +3,10 @@
 namespace Tests\Feature;
 
 use App\Models\AuthToken;
+use App\Models\BugReport;
+use App\Models\BugReportComment;
+use App\Models\BugReportStatusLog;
+use App\Services\BugReportService;
 use App\Models\User;
 use App\Models\UserCampus;
 use Database\Factories\CampusFactory;
@@ -10,7 +14,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
-/** #6223 v1: OAuth sign-in for the AI connector and its read-only whoami tool (search_help and my_reports follow in the next PR). */
+/** #6223 v1: OAuth sign-in for the AI connector and its three read-only tools. */
 class McpConnectorTest extends TestCase
 {
     use RefreshDatabase;
@@ -251,6 +255,79 @@ class McpConnectorTest extends TestCase
         $this->assertSame('success', $row->outcome);
         $this->assertSame('whoami', $meta['tool']);
         $this->assertGreaterThan(0, $meta['result_bytes']);
+    }
+
+    public function test_my_reports_returns_only_own_reports_without_text(): void
+    {
+        $me = $this->allowedUser('T');
+        $someone = $this->user('T', 'someone');
+        $mine = BugReport::create(['CampusID' => 1, 'reporter_user_id' => $me->id, 'title' => 'secret title', 'description' => 'secret body', 'severity' => 'low', 'status' => 'triaged']);
+        $theirs = BugReport::create(['CampusID' => 1, 'reporter_user_id' => $someone->id, 'title' => 'other', 'description' => 'other', 'severity' => 'low', 'status' => 'new']);
+        $staff = $this->user('S', 'staff');
+        BugReportComment::create(['bug_report_id' => $mine->id, 'author_user_id' => $staff->id, 'body' => 'public reply', 'is_internal_note' => false, 'created_at' => now()]);
+        BugReportComment::create(['bug_report_id' => $mine->id, 'author_user_id' => $staff->id, 'body' => 'internal', 'is_internal_note' => true, 'created_at' => now()->addHour()]);
+
+        $raw = $this->postJson('/mcp', $this->rpc('my_reports'), $this->bearer($this->connect($me)['access_token']))->assertOk()->getContent();
+        $out = json_decode(json_decode($raw, true)['result']['content'][0]['text'], true);
+
+        $this->assertSame([$mine->id], array_column($out['reports'], 'id'));
+        $this->assertSame('triaged', $out['reports'][0]['status']);
+        $this->assertNotNull($out['reports'][0]['last_staff_reply_at']);
+        $this->assertStringNotContainsString('secret', $raw);
+        $this->assertNotContains($theirs->id, array_column($out['reports'], 'id'));
+    }
+
+    public function test_user_without_an_approved_campus_gets_nothing_from_any_tool(): void
+    {
+        $me = $this->allowedUser('D', []);
+        BugReport::create(['CampusID' => 1, 'reporter_user_id' => $me->id, 'title' => 'old', 'description' => 'old', 'severity' => 'low', 'status' => 'new']);
+        $access = $this->connect($me)['access_token'];
+
+        foreach (['my_reports', 'whoami', 'search_help'] as $tool) {
+            $this->postJson('/mcp', $this->rpc($tool, $tool === 'search_help' ? ['query' => 'x'] : []), $this->bearer($access))
+                ->assertStatus(403)->assertJsonPath('message', 'No campus assigned. Contact administrator.');
+        }
+    }
+
+    public function test_my_reports_hides_a_left_campus_and_tells_recorded_from_closed(): void
+    {
+        $me = $this->allowedUser('D', [1]); // member of campus 1 only
+        $kept = BugReport::create(['CampusID' => 1, 'reporter_user_id' => $me->id, 'title' => 'a', 'description' => 'a', 'severity' => 'low', 'status' => 'closed']);
+        $left = BugReport::create(['CampusID' => 2, 'reporter_user_id' => $me->id, 'title' => 'b', 'description' => 'b', 'severity' => 'low', 'status' => 'new']);
+        BugReportStatusLog::create(['bug_report_id' => $kept->id, 'changed_by' => $me->id, 'from_status' => 'triaged', 'to_status' => 'closed',
+            'note' => BugReportService::CLOSED_AS_LOGGED_NOTE . ' {"kind":"suggestion"}', 'created_at' => now()]);
+
+        $out = $this->tool($this->connect($me)['access_token'], 'my_reports');
+
+        $this->assertSame([$kept->id], array_column($out['reports'], 'id'));
+        $this->assertTrue($out['reports'][0]['logged_not_done']); // written down, not built: not plain "closed"
+        $this->assertNotContains($left->id, array_column($out['reports'], 'id'));
+    }
+
+    public function test_search_help_follows_the_audience_rule_and_logs_declared_arguments_only(): void
+    {
+        $title = '結案欠款可確認不收'; // a director-only card
+        $teacher = $this->tool($this->connect($this->allowedUser('T'))['access_token'], 'search_help', ['query' => $title]);
+        $director = $this->tool($this->connect($this->allowedUser('D'))['access_token'], 'search_help', ['query' => $title, 'personal_note' => '0912345678']);
+
+        $this->assertNotContains($title, array_column($teacher['results'], 'title'));
+        $this->assertContains($title, array_column($director['results'], 'title'));
+        $meta = json_decode(DB::table('security_audit_events')->where('event_type', 'mcp.call')->latest('id')->value('metadata'), true);
+        $this->assertSame('query', $meta['arg_keys']); // the undeclared key is not stored
+    }
+
+    public function test_search_help_returns_staff_release_notes_and_logs_argument_names_only(): void
+    {
+        $access = $this->connect($this->allowedUser())['access_token'];
+        $out = $this->tool($access, 'search_help', ['query' => '各科輪流排']);
+
+        $this->assertNotEmpty($out['results']);
+        $this->assertSame(['title', 'date', 'text'], array_keys($out['results'][0]));
+        $row = DB::table('security_audit_events')->where('event_type', 'mcp.call')->latest('id')->first();
+        $meta = json_decode($row->metadata, true);
+        $this->assertSame('search_help', $meta['tool']);
+        $this->assertSame('query', $meta['arg_keys']);
+        $this->assertStringNotContainsString('各科輪流排', $row->metadata); // argument values are never logged
     }
 
     // ── helpers ────────────────────────────────────────────────────────────
