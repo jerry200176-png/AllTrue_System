@@ -39,6 +39,14 @@ const PARENT_EXAM_RESULTS = [
     { name: '英文', max_score: 100, score: null, is_absent: true, parent_comment: '這次請假，下週會補做考卷。' },
   ] },
 ];
+// #6225 填段考分數: one empty subject, one filled by the student, one with two different numbers. Kept in memory per page load.
+const examCell = (score, source, pending) => ({
+  score, is_absent: false, source, needs_check: pending != null,
+  pending_score: pending ?? null, pending_is_absent: false, pending_source: pending != null ? 'parent' : null,
+});
+const EXAM_SUBJECTS = [{ id: 21, name: '國文', max_score: 100 }, { id: 22, name: '數學', max_score: 100 }, { id: 23, name: '英文', max_score: 100 }];
+const EXAM_CELLS = { 21: examCell(null, null), 22: examCell(72, 'student'), 23: examCell(81, 'teacher', 85) };
+const EXAM_ROUND = { id: 2, title: '八上第二次段考', exam_date: '2026-12-01', status: 'published', grade_ids: [8], entry_deadline: null, subjects: EXAM_SUBJECTS };
 const cache = new Map();
 async function handlerFor(mode, page) {
   const key = `${mode}:${page}`;
@@ -68,6 +76,19 @@ export async function previewResponse(url, req) {
     return ok({ week_start: ws, week_end: ws, data: ws === '2026-11-09' ? PARENT_STUDY_TASKS : [] });
   }
   if (p === '/parent/exam-results') return ok({ data: PARENT_EXAM_RESULTS });
+  if (p === '/parent/exam-reportable') return ok({ data: [{ ...EXAM_ROUND, subjects: EXAM_SUBJECTS.map((x) => ({ ...x, ...EXAM_CELLS[x.id] })) }] });
+  if (p === `/parent/exam-rounds/${EXAM_ROUND.id}/self-report`) {
+    const b = await req.clone().json();
+    EXAM_CELLS[b.exam_round_subject_id] = { ...examCell(b.score, b.reporter), is_absent: b.is_absent };
+    return ok({ status: 'created', message: '已送出，老師會收到通知。' });
+  }
+  if (p === '/exam-rounds') return ok({ data: [EXAM_ROUND] });
+  if (p === `/exam-rounds/${EXAM_ROUND.id}/students`) {
+    return ok({ data: [{
+      student_id: 2000, student_name: '測試學生甲', filled_subject_count: 2, required_subject_count: 3, is_complete: false,
+      scores: EXAM_SUBJECTS.map((x) => ({ exam_round_subject_id: x.id, parent_comment: null, edited: false, ...EXAM_CELLS[x.id] })),
+    }] });
+  }
   // Same endpoint serves different pages: pick the page-specific shared mock from ?app_page=.
   const page = PAGE_BY_APP_PAGE[new URLSearchParams(location.search).get('app_page') || ''] || '';
   const handler = await handlerFor(page ? 'normal' : 'dashboard', page);
