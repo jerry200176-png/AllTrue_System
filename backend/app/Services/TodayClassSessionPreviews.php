@@ -104,7 +104,7 @@ final class TodayClassSessionPreviews
         }
         $diagnostics = SessionDeductionService::batchExpectedUsedSessionDiagnostics(array_unique(array_column($slots, 'student_class_id')));
         $busy = TeacherClassCalendar::possibleStudentBookings($date, $courses->pluck('StudentID')->unique()->all());
-        $visible = $accepted = $remaining = [];
+        $visible = $accepted = $remaining = $stopped = [];
         // Dated bookings precede template gaps. A purchased lesson can fund at most one preview.
         foreach ($counted as $id => $course) {
             $held = $history->get($id, collect())->whereNotIn('Status', SessionStatus::futureReservationExclusionStatuses())->count();
@@ -117,30 +117,24 @@ final class TodayClassSessionPreviews
                 || ClassSessionIndexProjectionService::isCountContractCapped($diagnostics[$id] ?? null)) {
                 continue;
             }
-            // Monthly and dated read repairs preserve overlapping lessons. A count extension must
-            // still check the student against those earlier reservations and any other real booking.
+            // Attendance builds monthly, then weekly, then repairs dated lessons. One conflict
+            // stops that course's weekly extension; it does not stop an independent repair.
             $repair = $teacherId !== null && ($course->ScheduleMode === 'date' || isset($dated[$key]));
-            if (!$repair) {
-                foreach ($accepted[$course->StudentID] ?? [] as [$prior, $priorSlot]) {
-                    if ((int) $prior->ID !== $id
-                        && self::overlaps($slot, $priorSlot['start_time'], $priorSlot['end_time'])
-                        && !self::mayShareTime($course, $prior)) {
-                        continue 2;
-                    }
+            if (!$repair && (isset($stopped[$id]) || $this->studentIsBooked(
+                $course, $date, $slot, $accepted[$course->StudentID] ?? [], $busy[$course->StudentID] ?? []
+            ))) {
+                if ($teacherId !== null) {
+                    $stopped[$id] = true;
                 }
-                foreach ($busy[$course->StudentID] ?? [] as $row) {
-                    if ((int) $row->course_id !== $id && self::overlaps($slot, $row->start_time, $row->end_time)) {
-                        if ($this->availability->findStudentSlotConflict($course, $date, $slot['start_time'], $slot['end_time'])) {
-                            continue 2;
-                        }
-                        break;
-                    }
-                }
+                continue;
             }
             if (isset($remaining[$id])) {
                 $remaining[$id]--;
             }
-            $accepted[$course->StudentID][] = [$course, $slot];
+            // Dated rows already go through findStudentSlotConflict, which ignores moved anchors.
+            if ($teacherId === null || !isset($dated[$key])) {
+                $accepted[$course->StudentID][] = [$course, $slot];
+            }
             $visible[] = $slot + ['teacher_id' => (int) $course->TeacherID,
                 'student_name' => $course->getAttribute('student_name'), 'subject_name' => $course->getAttribute('subject_name')];
         }
@@ -169,6 +163,23 @@ final class TodayClassSessionPreviews
                 'status' => 'projected',
             ];
         }, $slots);
+    }
+
+    private function studentIsBooked(StudentClass $course, string $date, array $slot, array $accepted, iterable $busy): bool
+    {
+        foreach ($accepted as [$prior, $priorSlot]) {
+            if ((int) $prior->ID !== (int) $course->ID
+                && self::overlaps($slot, $priorSlot['start_time'], $priorSlot['end_time'])
+                && !self::mayShareTime($course, $prior)) {
+                return true;
+            }
+        }
+        foreach ($busy as $row) {
+            if ((int) $row->course_id !== (int) $course->ID && self::overlaps($slot, $row->start_time, $row->end_time)) {
+                return (bool) $this->availability->findStudentSlotConflict($course, $date, $slot['start_time'], $slot['end_time']);
+            }
+        }
+        return false;
     }
 
     private function addMonthlySlots(array $branches, int $teacherId, Carbon $today, array $dated, array &$slots): void

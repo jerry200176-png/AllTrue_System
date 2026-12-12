@@ -205,6 +205,38 @@ class TeacherTodaySessionsReadTest extends TestCase
         $this->assertSame(0, LearningRecord::count());
     }
 
+    public function test_a_moved_lesson_is_repaired_after_weekly_generation_and_does_not_block_it(): void
+    {
+        $moved = $this->course->replicate()->forceFill(['week' => 1]);
+        $moved->save();
+        $anchor = $this->scheduled(['student_course_id' => $moved->ID, 'status' => 'rescheduled',
+            'start_time' => '08:00', 'end_time' => '10:00']);
+        $this->scheduled(['student_course_id' => $moved->ID, 'original_schedule_id' => $anchor->id,
+            'original_schedule_date' => self::DAY, 'start_time' => '11:00', 'end_time' => '13:00']);
+        $this->assertTeacherPreviewMatchesAttendance(2);
+    }
+
+    public function test_weekly_extension_stops_at_first_conflict_even_if_the_next_time_is_free(): void
+    {
+        $this->course->forceFill(['week1' => 6, 'time1' => '14:00', 'duration1' => 60])->save();
+        $other = $this->course->replicate()->forceFill(['TeacherID' => $this->subId]);
+        $other->save();
+        $this->lesson('scheduled', ['StudentClassID' => $other->ID]);
+        $this->assertTeacherPreviewMatchesAttendance(0);
+    }
+
+    private function assertTeacherPreviewMatchesAttendance(int $expected): void
+    {
+        $before = $this->state();
+        $preview = $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()->assertJsonCount(0, 'data');
+        $this->assertSame($before, $this->state());
+        $this->withToken($this->teacher)->getJson('/api/v1/class-sessions?start=' . self::DAY . '&end=' . self::DAY)
+            ->assertOk()->assertJsonCount($expected, 'data');
+        $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()
+            ->assertJsonCount($expected, 'data')->assertJsonPath('projected_count', 0);
+        $preview->assertJsonPath('projected_count', $expected);
+    }
+
     public function test_monthly_and_dated_repairs_remain_visible_across_an_existing_student_overlap(): void
     {
         $other = $this->course->replicate()->forceFill(['TeacherID' => $this->subId]);
