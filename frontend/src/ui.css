@@ -102,6 +102,7 @@
 @source "./components/calendar/TrialHoldDialog.vue";
 @source "./components/BillCorrectionDialog.vue";
 @source "./components/ReceiptMoveDialog.vue";
+@source "./components/MonthlyBillingReview.vue";
 @source "./pages/BillCorrectionLogPage.vue";
 @source "./pages/BugReportsPage.vue";
 @source "./components/PaymentEntryModal.vue";
