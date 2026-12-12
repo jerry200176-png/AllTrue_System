@@ -4,7 +4,6 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { BlurFade, NumberTicker, ShineBorder } from '@/components/motion';
-import { moneyStatusLabel } from '../../lib/parentLabels';
 
 // 首頁: exactly 3 cards, each fact once (#4986 step 1). `home` comes from lib/parentHome.js.
 const props = defineProps({
@@ -14,6 +13,11 @@ defineEmits(['leave', 'pay', 'learning']);
 // Normalize only for display so existing fractional amounts keep up to two digits.
 const displayAmount = computed(() => Number(Number(props.home.due?.amount).toFixed(2)));
 const amountDecimals = computed(() => String(displayAmount.value).split('.')[1]?.length ?? 0);
+const feeHeading = computed(() => {
+  const due = props.home.due;
+  if (due?.review) return '學費';
+  return (due?.count ?? 1) === 1 ? '本期學費' : '待繳學費';
+});
 const dueSubline = computed(() => [
   !props.home.due?.review && props.home.due?.count > 1 && `共 ${props.home.due.count} 筆`,
   props.home.due?.dueDateLabel && `繳費期限 ${props.home.due.dueDateLabel}`,
@@ -44,7 +48,7 @@ const dueSubline = computed(() => [
     <BlurFade :delay="60">
     <Card :class="['tw:gap-2 tw:py-5 tw:shadow-none', home.due && 'tw:border-[var(--ds-brand-ink)] tw:bg-[var(--ds-brand-ink)] tw:text-white']" data-guide="parent-home-money">
       <CardContent class="tw:px-5">
-        <p :class="['tw:text-tpl-caption', home.due ? 'tw:text-white/60' : 'tw:text-tpl-secondary']">{{ home.due && (home.due.count > 1 || home.due.count === 0) ? '待繳學費' : '本期學費' }}</p>
+        <p :class="['tw:text-tpl-caption', home.due ? 'tw:text-white/60' : 'tw:text-tpl-secondary']">{{ feeHeading }}</p>
         <template v-if="home.due">
           <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2">
             <p :class="['tw:font-bold tw:leading-none tw:tracking-tighter', !home.due.review && home.due.amount != null ? 'tw:text-tpl-num-sm tw:min-[400px]:text-tpl-num' : 'tw:text-tpl-page']">
@@ -52,14 +56,14 @@ const dueSubline = computed(() => [
               <template v-else-if="home.due.amount == null">有課程待繳</template>
               <template v-else>$<NumberTicker :value="displayAmount" :decimals="amountDecimals" /></template>
             </p>
-            <Badge variant="outline" class="tw:border-white/30 tw:text-white/80">{{ home.due.review ? moneyStatusLabel('review_required') : '待繳' }}</Badge>
+            <Badge v-if="!home.due.review && (home.due.count ?? 1) === 1" variant="outline" class="tw:border-white/30 tw:text-white/80">待繳</Badge>
           </div>
           <p v-if="dueSubline" class="tw:text-tpl-caption tw:text-white/60">{{ dueSubline }}</p>
           <ShineBorder class="tw:mt-4" :colors="['white', 'var(--ds-brand-sun)']">
-            <Button class="tw:h-14 tw:text-[length:var(--tpl-text-body)] tw:w-full tw:bg-[var(--ds-brand-sun)] tw:hover:bg-[var(--ds-brand-gold)] tw:font-bold tw:text-[color:var(--ds-brand-glyph)] tw:transition-transform tw:motion-safe:active:scale-[0.96]" @click="$emit('pay')">繳費方式</Button>
+            <Button class="tw:h-14 tw:text-[length:var(--tpl-text-body)] tw:w-full tw:bg-[var(--ds-brand-sun)] tw:hover:bg-[var(--ds-brand-gold)] tw:font-bold tw:text-[color:var(--ds-brand-glyph)] tw:transition-transform tw:motion-safe:active:scale-[0.96]" @click="$emit('pay')">{{ home.due.review ? '查看帳務' : '繳費方式' }}</Button>
           </ShineBorder>
         </template>
-        <p v-else class="tw:text-tpl-list tw:font-semibold">本期學費已繳清，謝謝您</p>
+        <p v-else class="tw:text-tpl-list tw:font-semibold">{{ home.noPaymentRequired ? '目前不用繳費' : '本期學費已繳清，謝謝您' }}</p>
       </CardContent>
     </Card>
     </BlurFade>

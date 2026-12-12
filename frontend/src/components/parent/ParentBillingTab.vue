@@ -9,7 +9,7 @@ import { invoiceMoney, isEstimateBill } from '../../lib/parentHome';
 const props = defineProps({
   paymentAlerts: { type: Array, default: () => [] },
   invoices: { type: Array, default: () => [] },
-  // The home card's own answer (pickAmountDue): the two screens show one number.
+  // Share the home card’s dashboard balance.
   due: { type: Object, default: null },
   courses: { type: Array, default: () => [] },
 });
@@ -29,9 +29,9 @@ const subjects = computed(() => {
 });
 
 // A shared bill files its lines under several courses: name every subject on it, not only the header course.
+const courseIds = (inv) => [inv.StudentClassID ?? inv.student_class_id, ...(inv.items || []).map((it) => it?.StudentClassID)].map(Number).filter(Boolean);
 const billSubject = (inv) => {
-  const ids = [inv.StudentClassID ?? inv.student_class_id, ...(inv.items || []).map((it) => it?.StudentClassID)].map(Number).filter(Boolean);
-  const names = [...new Set(ids.map((id) => subjects.value.get(id)).filter(Boolean))];
+  const names = [...new Set(courseIds(inv).map((id) => subjects.value.get(id)).filter(Boolean))];
   return names.length ? names.join('、') : '課程';
 };
 
@@ -68,7 +68,13 @@ const bills = computed(() => props.invoices.map((inv) => ({
 
 // The courses the school asks to be paid, named plainly. Not "no bill yet": a used-up or shared-bill course may
 // have its bill outside this list (#5938 review), so the line never claims anything about bills.
-const toPay = computed(() => [...new Set(props.paymentAlerts.map((a) => a.subject || '課程'))]);
+const showPaymentInfo = computed(() => props.due && (!props.due.review || props.due.count > 0));
+const toPay = computed(() => {
+  if (!showPaymentInfo.value) return [];
+  const pending = new Set(props.invoices.flatMap((inv, index) =>
+    bills.value[index].status === 'review_required' ? courseIds(inv) : []));
+  return [...new Set(props.paymentAlerts.filter((a) => !pending.has(Number(a.class_id))).map((a) => a.subject || '課程'))];
+});
 
 const toneOf = { paid: 'success', partial: 'warning', unpaid: 'warning', review_required: 'neutral', estimate: 'neutral' };
 </script>
@@ -83,6 +89,7 @@ const toneOf = { paid: 'success', partial: 'warning', unpaid: 'warning', review_
           <p class="tw:m-0 tw:text-tpl-page tw:font-bold tw:tabular-nums tw:text-[var(--ds-warning-text)]">${{ formatMoney(due.amount) }}</p>
           <p v-if="due.dueDateLabel" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary">繳費期限 {{ due.dueDateLabel }}</p>
         </template>
+        <p v-else-if="due?.review" class="tw:m-0 tw:text-tpl-list tw:font-bold tw:text-foreground">帳務確認中</p>
         <template v-else-if="due">
           <p class="tw:m-0 tw:text-tpl-list tw:font-bold tw:text-foreground">有課程要繳費</p>
           <p class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary">金額由補習班確認中，確認後會顯示在這裡。</p>
@@ -94,7 +101,7 @@ const toneOf = { paid: 'success', partial: 'warning', unpaid: 'warning', review_
         <p v-if="toPay.length" class="tw:m-0 tw:mt-2 tw:text-tpl-caption tw:text-tpl-secondary" data-testid="parent-billing-courses">
           要繳費的課程：{{ toPay.join('、') }}
         </p>
-        <p v-if="due" class="tw:m-0 tw:mt-2 tw:border-t tw:border-border tw:pt-3 tw:text-tpl-caption tw:text-tpl-secondary">
+        <p v-if="showPaymentInfo" class="tw:m-0 tw:mt-2 tw:border-t tw:border-border tw:pt-3 tw:text-tpl-caption tw:text-tpl-secondary">
           如需繳費，請聯絡補習班。
         </p>
       </CardContent>
@@ -115,11 +122,11 @@ const toneOf = { paid: 'success', partial: 'warning', unpaid: 'warning', review_
                 <span v-else>開單 {{ bill.date || '—' }}</span>
                 <span v-if="bill.dueBy && bill.due > 0">繳費期限 {{ bill.dueBy }}</span>
                 <span v-if="bill.campus">{{ bill.campus }}</span>
-                <span v-if="bill.confirmed" class="tw:inline-flex tw:items-center tw:gap-1 tw:text-[var(--ds-success-text)]">
+                <span v-if="bill.confirmed && bill.status !== 'review_required'" class="tw:inline-flex tw:items-center tw:gap-1 tw:text-[var(--ds-success-text)]">
                   <Check class="tw:size-3.5" aria-hidden="true" />已確認
                 </span>
               </p>
-              <p class="tw:m-0 tw:mt-1 tw:text-tpl-caption tw:tabular-nums tw:text-tpl-secondary">
+              <p v-if="bill.status !== 'review_required'" class="tw:m-0 tw:mt-1 tw:text-tpl-caption tw:tabular-nums tw:text-tpl-secondary">
                 {{ bill.status === 'estimate' ? '預估' : '帳單' }} ${{ formatMoney(bill.total) }}<template v-if="bill.status === 'partial'"> · 已繳 ${{ formatMoney(bill.paid) }}</template>
               </p>
             </div>

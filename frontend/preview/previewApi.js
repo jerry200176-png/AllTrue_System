@@ -18,9 +18,10 @@ export const sessionFor = (key) => ({
 const PARENT_PREVIEW = {
   ...PARENT_DASHBOARD,
   students: [{ id: 2000, name: '測試學生甲' }],
+  invoices_available: true, amount_due: 6000, amount_due_status: 'unpaid', amount_due_count: 1, amount_due_date: null,
   invoices: [
-    { id: 1, IssueDate: '2026-11-01', TotalAmount: 6000, Status: 'unpaid', campus_name: '內湖分校' },
-    { id: 2, IssueDate: '2026-10-01', TotalAmount: 6000, Status: 'paid', campus_name: '內湖分校' },
+    { id: 1, StudentClassID: 9401, IssueDate: '2026-11-01', TotalAmount: 6000, amount_due: 6000, amount_applied: 0, Status: 'unpaid', campus_name: '內湖分校' },
+    { id: 2, StudentClassID: 9401, IssueDate: '2026-10-01', TotalAmount: 6000, amount_due: 0, amount_applied: 6000, Status: 'paid', campus_name: '內湖分校' },
   ],
   upcoming_sessions: [{ id: 6201, SessionDate: '2026-11-12', StartTime: '16:00', EndTime: '17:00', Status: 'scheduled', Subject: '數學' }],
   attendance_history: [{ id: 5001, date: '2026-11-05', time: '16:00–17:00', subject: '數學', teacher_name: '測試老師', Status: 'present', status_label: '出席' }],

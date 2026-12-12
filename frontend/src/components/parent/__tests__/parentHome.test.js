@@ -75,6 +75,11 @@ describe('ParentHome empty and filled states', () => {
     expect(out).toContain('目前沒有新回饋');
     expect(out).not.toContain('繳費方式');
   });
+  it('does not claim payment was received when no payment is required', async () => {
+    const out = await html({ nextLesson: null, due: null, noPaymentRequired: true, feedback: null });
+    expect(out).toContain('目前不用繳費');
+    expect(out).not.toMatch(/已繳清|繳費方式/);
+  });
   it('renders each fact once with 待繳 chip and 還有 N 天', async () => {
     const out = await html({
       nextLesson: pickNextLesson([sess()], '2026-11-06'),

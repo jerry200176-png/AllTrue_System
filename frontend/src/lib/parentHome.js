@@ -37,21 +37,29 @@ const netPaid = (inv) => (inv.payments || []).reduce((sum, p) => {
   return sum + (String(p?.Method || '') === 'void' ? -Math.abs(a) : a);
 }, 0);
 
-/**
- * 要繳的錢: unpaid invoices summed. A stored-"paid" invoice whose Payment rows fall short may still owe
- * (backend Invoice::mayOweSql, #3781); this card does not re-derive that rule, it shows `review: true` (確認中).
- */
 export const isEstimateBill = (i) => String(i?.Status ?? i?.status ?? '').toLowerCase() === 'estimate';
 
+/** Updated dashboards carry one balance for the active student and campus selection. */
+export function pickAmountDueForDashboard(dashboard) {
+  if (!Object.hasOwn(dashboard, 'amount_due') && !Object.hasOwn(dashboard, 'invoices_available')) {
+    return pickAmountDue(dashboard.invoices, dashboard.payment_alerts);
+  }
+  const { amount_due: amount, amount_due_status: status, amount_due_count: count } = dashboard;
+  const dueDateLabel = md(ymd(dashboard.amount_due_date));
+  const review = { amount: null, review: true, count: 0, dueDateLabel: '' };
+  if (!dashboard.invoices_available || !Array.isArray(dashboard.invoices) || !Number.isSafeInteger(count) || count < 0) return review;
+  if (amount === 0 && ['paid', 'not_due'].includes(status) && count === 0) return null;
+  if (amount === null && status === 'unbilled' && count === 0) return { amount: null, count, dueDateLabel: '' };
+  if (status === 'unpaid' && Number.isSafeInteger(amount) && amount > 0 && count > 0) return { amount, count, dueDateLabel };
+  return { ...review, count, dueDateLabel };
+}
+
+/** Older dashboards lack the server summary. Reuse the row balance until the server is updated. */
 export function pickAmountDue(invoices, paymentAlerts) {
-  // Founder 2026-12-06: an estimate bill is shown, never added to what is owed.
-  const list = (Array.isArray(invoices) ? invoices : []).filter((i) => !isEstimateBill(i));
-  const isPaid = (i) => String(i?.Status ?? i?.status ?? '').toLowerCase() === 'paid';
-  const total = (i) => Number(i.TotalAmount ?? i.total_amount) || 0;
-  const staleSuspect = list.some((i) => isPaid(i) && Array.isArray(i.payments) && netPaid(i) < total(i));
-  const open = list.filter((i) => !isPaid(i))
-    .map((i) => ({ due: Math.max(0, total(i) - Math.max(0, netPaid(i))), dueDate: ymd(i.DueDate), classId: Number(i.StudentClassID ?? i.student_class_id) }))
-    .filter((i) => i.due > 0);
+  const list = (Array.isArray(invoices) ? invoices : []).filter((i) => !isEstimateBill(i))
+    .map((i) => ({ ...invoiceMoney(i), dueDate: ymd(i.DueDate), classId: Number(i.StudentClassID ?? i.student_class_id) }));
+  const staleSuspect = list.some((i) => i.status === 'review_required');
+  const open = list.filter((i) => i.due > 0);
   const dates = open.map((i) => i.dueDate).filter(Boolean).sort();
   const dueDateLabel = dates[0] ? md(dates[0]) : '';
   // An unpaid course with no open bill (resolver `unbilled`) still owes, but has no invoice amount here.
@@ -70,13 +78,22 @@ export function pickAmountDue(invoices, paymentAlerts) {
  * status: paid | partial | unpaid | estimate | review_required (stored "paid" but the payments fall short: no amount is claimed).
  */
 export function invoiceMoney(inv) {
-  if (isEstimateBill(inv)) return { total: Number(inv?.TotalAmount ?? inv?.total_amount) || 0, paid: 0, due: 0, status: 'estimate' };
   const total = Number(inv?.TotalAmount ?? inv?.total_amount) || 0;
+  if (isEstimateBill(inv)) return { total, paid: 0, due: 0, status: 'estimate' };
   const storedPaid = String(inv?.Status ?? inv?.status ?? '').toLowerCase() === 'paid';
-  const known = Array.isArray(inv?.payments);
-  const paid = known ? Math.min(total, Math.max(0, netPaid(inv))) : (storedPaid ? total : 0);
-  if (storedPaid) return known && paid < total ? { total, paid, due: null, status: 'review_required' } : { total, paid: total, due: 0, status: 'paid' };
-  const due = Math.max(0, total - paid);
+  let paid;
+  let due;
+  if (inv && (Object.hasOwn(inv, 'amount_due') || Object.hasOwn(inv, 'amount_applied'))) {
+    ({ amount_due: due, amount_applied: paid } = inv);
+    if (![due, paid, total].every((value) => Number.isSafeInteger(value) && value >= 0)
+      || due + paid !== total || (storedPaid && due > 0)) {
+      return { total, paid, due: null, status: 'review_required' };
+    }
+  } else {
+    paid = Array.isArray(inv?.payments) ? Math.min(total, Math.max(0, netPaid(inv))) : (storedPaid ? total : 0);
+    if (storedPaid && paid < total) return { total, paid, due: null, status: 'review_required' };
+    due = Math.max(0, total - paid);
+  }
   return { total, paid, due, status: due === 0 ? 'paid' : paid > 0 ? 'partial' : 'unpaid' };
 }
 
