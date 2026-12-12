@@ -35,11 +35,12 @@ final class PopOperationController extends Controller
         return response()->json(['data' => $preview], $preview['ok'] ? 200 : 409);
     }
 
-    public function pendingDecline(Request $request, int $bugId, PopOperationService $service)
+    public function pendingLoggedReview(Request $request, int $bugId, PopOperationService $service)
     {
         try {
-            $draft = $service->pendingDecline($bugId, (int) $request->attributes->get('auth_user')?->id,
-                (string) $request->attributes->get('auth_role'), (array) $request->attributes->get('auth_campus_ids', []));
+            $draft = $service->pendingLoggedReview($bugId, (int) $request->attributes->get('auth_user')?->id,
+                (string) $request->attributes->get('auth_role'), (array) $request->attributes->get('auth_campus_ids', []),
+                declinesOnly: !$request->routeIs('pop.logged-review'));
         } catch (RuntimeException $e) {
             return response()->json(['message' => '目前無法核對待審草稿。'], 409);
         }
@@ -47,7 +48,7 @@ final class PopOperationController extends Controller
         return response()->json(['data' => $draft])->header('Cache-Control', 'private, no-store');
     }
 
-    public function approveDecline(Request $request, int $bugId, PopOperationService $service)
+    public function approveLoggedReview(Request $request, int $bugId, PopOperationService $service)
     {
         $input = $request->validate([
             'request_id' => ['required', 'uuid'],
@@ -55,8 +56,9 @@ final class PopOperationController extends Controller
             'approval_reference' => ['required', 'string', 'max:128', 'regex:/^founder-go-[A-Za-z0-9_.:#\/-]+$/D'],
         ]);
         try {
-            $result = $service->approveDecline($bugId, $input, (int) $request->attributes->get('auth_user')?->id,
-                (string) $request->attributes->get('auth_role'), (array) $request->attributes->get('auth_campus_ids', []));
+            $result = $service->approveLoggedReview($bugId, $input, (int) $request->attributes->get('auth_user')?->id,
+                (string) $request->attributes->get('auth_role'), (array) $request->attributes->get('auth_campus_ids', []),
+                declinesOnly: !$request->routeIs('pop.logged-approval'));
         } catch (RuntimeException $e) {
             return response()->json(['message' => '未核准。請重新開啟回報核對草稿。'], 409);
         }

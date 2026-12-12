@@ -323,7 +323,7 @@
                 </span>
                 <span class="tw:mt-1.5 tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1 tw:text-tpl-caption tw:text-tpl-secondary">
                   <StatusBadge :tone="reportStatusTones[bug.logged_not_done ? 'logged' : bug.status]">
-                    {{ bug.logged_not_done ? '已記錄，還沒做' : statusLabel(bug.status) }}
+                    {{ reportLabel(bug.status, bug.logged_not_done, bug.answered) }}
                   </StatusBadge>
                   <StatusBadge v-if="isUnread(bug)" tone="danger">新動態</StatusBadge>
                   <span v-if="bug.severity">嚴重度 <strong>{{ severityLabel(bug.severity) }}</strong></span>
@@ -435,14 +435,14 @@
           <Alert v-else-if="productLoop?.logged_not_done" title="已記錄，還沒做" class="tw:mt-3 tw:text-tpl-unit">
             <p class="tw:mt-1 tw:text-tpl-body">這項建議已收進產品清單，還沒開始做。做好上線時會在這裡通知；想補充直接在下方留言。</p>
           </Alert>
-          <Alert v-else-if="detail.status === 'closed'" title="已關閉" class="tw:mt-3 tw:text-tpl-unit">
+          <Alert v-else-if="detail.status === 'closed'" :title="answerRecorded ? '已回答' : '已關閉'" class="tw:mt-3 tw:text-tpl-unit">
             <p class="tw:mt-1 tw:whitespace-pre-wrap tw:text-tpl-body tw:[overflow-wrap:anywhere]">
-              {{ resolutionNote || '此問題已關閉，如需重新開啟請聯繫管理員；若是因逾期未回覆而結案，直接在下方留言即可重開。' }}
+              {{ answerRecorded ? '還有疑問，直接在下方留言即可重開。' : resolutionNote || '此問題已關閉，如需重新開啟請聯繫管理員；若是因逾期未回覆而結案，直接在下方留言即可重開。' }}
             </p>
           </Alert>
 
           <div class="detail-grid tw:my-4 tw:grid tw:grid-cols-2 tw:gap-2 tw:text-tpl-body tw:[overflow-wrap:anywhere]">
-            <div><strong>狀態：</strong><StatusBadge :tone="reportStatusTones[productLoop?.logged_not_done ? 'logged' : detail.status]">{{ productLoop?.logged_not_done ? '已記錄，還沒做' : statusLabel(detail.status) }}</StatusBadge></div>
+            <div><strong>狀態：</strong><StatusBadge :tone="reportStatusTones[productLoop?.logged_not_done ? 'logged' : detail.status]">{{ reportLabel(detail.status, productLoop?.logged_not_done, answerRecorded) }}</StatusBadge></div>
             <div><strong>嚴重度：</strong><span class="tw:font-semibold" :class="reportSeverityTones[detail.severity]">{{ severityLabel(detail.severity) }}</span></div>
             <div class="tw:col-span-full tw:flex tw:items-baseline tw:sm:col-span-1">
               <strong class="tw:shrink-0">回報者：</strong>
@@ -480,7 +480,7 @@
             <p class="tw:m-0 tw:rounded-md tw:bg-muted tw:p-3 tw:leading-relaxed tw:whitespace-pre-wrap tw:[overflow-wrap:anywhere]">{{ detail.description }}</p>
           </div>
 
-          <BugReportDeclineReview
+          <BugReportLoggedReview
             v-if="isSuperAdmin && !isReporter && productLoop?.logged_not_done && !detail.safety_hold"
             :key="detail.id" :bug-id="detail.id"
           />
@@ -656,7 +656,7 @@ import {
   TabsContent, TabsList, TabsRoot, TabsTrigger,
 } from 'reka-ui';
 import BugReportAttachment from '../components/BugReportAttachment.vue';
-import BugReportDeclineReview from '../components/BugReportDeclineReview.vue';
+import BugReportLoggedReview from '../components/BugReportLoggedReview.vue';
 import { Alert } from '../components/ui/alert';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -917,6 +917,7 @@ const resolutionNote = computed(() => {
 const triageContext = computed(() => parseBugReportClientInfo(detail.value?.client_info));
 const relatedCourseUrl = computed(() => reportCourseFocusUrl(window.location.href, triageContext.value?.relatedReference));
 const productLoop = computed(() => detail.value?.product_loop || null);
+const answerRecorded = computed(() => detail.value?.status === 'closed' && productLoop.value?.answered === true);
 // GitHub #3750: choosing 已解決 pre-fills a public reply that names both reporter outcomes.
 // The phrases come from the running backend (detail.resolve_reply_outcomes), never a local copy.
 const outcomeLabels = computed(() => resolveOutcomeLabels(detail.value?.resolve_reply_outcomes));
@@ -1271,6 +1272,11 @@ function handleScroll() {
 function scrollToTop() {
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+}
+
+function reportLabel(status, logged, answered) {
+  if (logged) return '已記錄，還沒做';
+  return status === 'closed' && answered ? '已回答' : statusLabel(status);
 }
 
 function statusLabel(s) {

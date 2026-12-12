@@ -55,7 +55,9 @@ async function installMock(page, replyDetail = detail) {
     if (currentMode === 'error' && !await page.evaluate(() => Boolean(window.__bugsRetryAllowed))) {
       return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: '意見與建議資料暫時無法載入' }) });
     }
-    const rows = currentMode === 'empty' ? [] : [currentMode === 'long' ? longBug : normalBug];
+    const rows = currentMode === 'empty' ? [] : [currentMode === 'long' ? longBug : {
+      ...normalBug, status: replyDetail.status, answered: replyDetail.product_loop?.answered,
+    }];
     return route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -303,6 +305,40 @@ test.describe('installed App home-screen attachment flow', () => {
 
 test.describe('Bug reports clarity browser verification', () => {
   for (const width of [375, 1280]) {
+    test('answered questions keep their original message at ' + width + 'px', async ({ page }) => {
+      await page.setViewportSize({ width, height: 812 });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      const report = { ...detail, status: 'closed', product_loop: { logged_not_done: true } };
+      await installMock(page, report);
+      const draft = { request_id: '9250938d-a39f-42ba-b202-cdb0b1bb179c', commit_sha: 'a'.repeat(40),
+        existing_answer: '從日誌選學生，再按下載。https://example.test/' + 'A'.repeat(70) };
+      const posts = [];
+      await page.route('**/api/v1/pop/operations/inapp-logged-reviews/101**', route => {
+        if (route.request().method() === 'GET') return route.fulfill({ json: { data: draft } });
+        posts.push(route.request().postDataJSON());
+        return route.fulfill({ json: { data: { request_id: draft.request_id, status: 'approved' } } });
+      });
+      await page.goto('/bug-reports-pilot-mount.html?mode=admin');
+      const row = page.getByRole('button', { name: new RegExp(normalBug.title) });
+      await row.click();
+      const form = page.getByRole('form', { name: '核准標記為已回答' });
+      await expect(form).toContainText(draft.existing_answer);
+      await expectNoOverflowAndReachableControls(page);
+      await form.getByLabel('核准依據').fill('founder-go-answered');
+      await form.getByRole('button', { name: '標記為已回答' }).click();
+      await expect(page.getByText(/不會再傳送訊息/)).toBeVisible();
+      await page.getByRole('button', { name: '確認核准' }).click();
+      await expect(page.getByText('已核准，等待系統標記為已回答。')).toBeVisible();
+      expect(posts).toEqual([{ request_id: draft.request_id, commit_sha: draft.commit_sha, approval_reference: 'founder-go-answered' }]);
+      report.product_loop = { logged_not_done: false, disposition: 'answered', answered: true, shipped: false };
+      await page.reload();
+      await expect(row).toContainText('已回答');
+      await row.click();
+      await expect(page.getByText('還有疑問，直接在下方留言即可重開。')).toBeVisible();
+      await expect(form).toHaveCount(0);
+      await expect(page.getByText('已記錄，還沒做')).toHaveCount(0);
+    });
+
     test(`a logged report displays only a pending decline and confirms once at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 812 });
       await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
@@ -313,11 +349,11 @@ test.describe('Bug reports clarity browser verification', () => {
         public_reply: '謝謝您的提案，經評估後決定暫不採用。\nhttps://example.test/issues/' + 'A'.repeat(72),
       };
       const submissions = [];
-      await page.route('**/api/v1/pop/operations/inapp-decline-reviews/101**', route => {
+      await page.route('**/api/v1/pop/operations/inapp-logged-reviews/101**', route => {
         const request = route.request();
         if (request.method() === 'GET') return route.fulfill({ json: { data: submissions.length ? null : draft } });
         expect(request.method()).toBe('POST');
-        expect(new URL(request.url()).pathname).toBe('/api/v1/pop/operations/inapp-decline-reviews/101/approvals');
+        expect(new URL(request.url()).pathname).toBe('/api/v1/pop/operations/inapp-logged-reviews/101/approvals');
         submissions.push(request.postDataJSON());
         return route.fulfill({ json: { data: { request_id: draft.request_id, status: 'approved' } } });
       });
@@ -340,7 +376,7 @@ test.describe('Bug reports clarity browser verification', () => {
       await expect(page.getByText('已核准，等待系統送出回覆。')).toBeVisible();
       expect(submissions).toEqual([{ request_id: draft.request_id, commit_sha: draft.commit_sha, approval_reference }]);
       await page.reload();
-      const refreshed = page.waitForResponse(res => res.url().endsWith('inapp-decline-reviews/101'));
+      const refreshed = page.waitForResponse(res => res.url().endsWith('inapp-logged-reviews/101'));
       await row.click();
       await refreshed;
       await expect(form).toHaveCount(0);

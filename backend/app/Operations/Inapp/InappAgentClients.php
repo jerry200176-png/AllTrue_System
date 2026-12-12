@@ -19,7 +19,10 @@ final class InappAgentClients
     /** Distinct from `pop_machine_` (control plane) and `sk_live_` (attendance devices). */
     public const KEY_PREFIX = 'alltrue_pop_inapp_';
     /** #6159: also drafted and dry-run by this client, but never policy-approved (InappRequesterGuard stays policy-only). */
-    public const HUMAN_APPROVED_OPERATIONS = [\App\Operations\Strategies\InappReportDeclineLoggedStrategy::OPERATION];
+    public const HUMAN_APPROVED_OPERATIONS = [
+        \App\Operations\Strategies\InappReportDeclineLoggedStrategy::OPERATION,
+        \App\Operations\Strategies\InappReportMarkAnsweredStrategy::OPERATION,
+    ];
 
     /** POP request actor recorded by PopMachineAuth for this client. */
     public static function actor(int $clientId): string

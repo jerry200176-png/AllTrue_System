@@ -57,6 +57,7 @@ export const PRODUCT_DISPOSITION_OPTIONS = [
 ];
 
 export function dispositionLabel(kind) {
+  if (kind === 'answered') return '已回答';
   return PRODUCT_DISPOSITION_OPTIONS.find((o) => o.value === kind)?.label || kind || '';
 }
 

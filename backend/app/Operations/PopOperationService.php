@@ -3,10 +3,13 @@
 namespace App\Operations;
 
 use App\Models\BugReport;
+use App\Models\BugReportComment;
 use App\Models\SecurityAuditEvent;
 use App\Operations\Deployment\DeploymentManifest;
 use App\Operations\Inapp\InappStandingPolicy;
+use App\Operations\Inapp\InappAgentClients;
 use App\Operations\Strategies\InappReportDeclineLoggedStrategy;
+use App\Operations\Strategies\InappReportMarkAnsweredStrategy;
 use App\Operations\Strategies\InappReportTriageStrategy;
 use App\Services\BugReportService;
 use Carbon\Carbon;
@@ -249,13 +252,16 @@ final class PopOperationService
                 throw new RuntimeException('POP standing-policy daily cap is exhausted; fail closed.');
             }
             $lockedParameters = json_decode((string) $locked->parameters, true, 512, JSON_THROW_ON_ERROR);
-            if ($locked->operation_id === InappReportDeclineLoggedStrategy::OPERATION) {
+            if (in_array($locked->operation_id, InappAgentClients::HUMAN_APPROVED_OPERATIONS, true)) {
                 // Serialize every human approval path for this report before the first snapshot read.
                 $bugId = (int) $lockedParameters['bug_id'];
                 BugReport::whereKey($bugId)->lockForUpdate()->first();
-                $current = $this->pendingDecline($bugId, (int) $approverId, $approverRole, $approverCampusIds);
+                $current = $this->pendingLoggedReview($bugId, (int) $approverId, $approverRole, $approverCampusIds);
                 if (!$current || $current['request_id'] !== $requestId || $current['commit_sha'] !== $commitSha
-                    || $approver !== 'user:'.$approverId) throw new RuntimeException('Decline review changed.');
+                    || $approver !== 'user:'.$approverId) {
+                    throw new RuntimeException($locked->operation_id === InappReportDeclineLoggedStrategy::OPERATION
+                        ? 'Decline review changed.' : 'Answer review changed.');
+                }
             }
             $this->assertRequestIntegrity($locked, $entry, $lockedParameters, null, false);
             if ($this->isExactLegacyVoidLink($entry)) {
@@ -369,16 +375,15 @@ final class PopOperationService
         });
     }
 
-    /** Only the public text of one successful, still-current decline dry-run can be reviewed in the report. */
-    public function pendingDecline(int $bugId, int $actorId, string $role, array $campusIds): ?array
+    /** One current proposal per close across both actions. Old clients can only see a decline. */
+    public function pendingLoggedReview(int $bugId, int $actorId, string $role, array $campusIds, bool $declinesOnly = false): ?array
     {
         if ($role !== 'super_admin' || $actorId <= 0) throw new RuntimeException('Human reviewer required.');
         $bug = BugReport::find($bugId);
         if (!$bug || $bug->status !== 'closed' || (int) $bug->reporter_user_id === $actorId) return null;
         $closeId = BugReportService::latestLoggedClose($bugId)['id'] ?? null;
         if (!$closeId) return null;
-        $operation = InappReportDeclineLoggedStrategy::OPERATION;
-        $cycle = DB::table('pop_operation_requests')->where('operation_id', $operation)
+        $cycle = DB::table('pop_operation_requests')->whereIn('operation_id', InappAgentClients::HUMAN_APPROVED_OPERATIONS)
             ->where('parameters->bug_id', $bugId)
             ->whereExists(fn ($q) => $q->selectRaw('1')->from('pop_execution_records')
                 ->whereColumn('operation_id', 'pop_operation_requests.id')->where('phase', 'dry-run')
@@ -391,9 +396,10 @@ final class PopOperationService
             ->whereColumn('operation_id', 'pop_operation_requests.id')->where('event_type', 'approved')
             ->where('phase', 'execute')->where('commit_sha', $deployed)
             ->where('token_hash', '<>', '')->where('expires_at', '>', now()))->exists()) return null;
-        if ($requests->count() !== 1) throw new RuntimeException('Ambiguous decline review.');
+        if ($requests->count() !== 1) throw new RuntimeException('Ambiguous logged review.');
         $request = $requests->first();
-        $entry = $this->catalog->operation($operation);
+        if ($declinesOnly && $request->operation_id !== InappReportDeclineLoggedStrategy::OPERATION) return null;
+        $entry = $this->catalog->operation($request->operation_id);
         if ($entry['lifecycle'] !== 'active' || $request->actor === 'user:'.$actorId) return null;
         $parameters = json_decode($request->parameters, true, 512, JSON_THROW_ON_ERROR);
         $this->assertCampusScope($parameters, $role, $campusIds);
@@ -401,25 +407,33 @@ final class PopOperationService
         $receipt = $this->latest($request, 'dry-run');
         if ($receipt?->result !== 'succeeded') return null;
         $review = json_decode($receipt->payload, true)['plan'] ?? [];
+        if ($request->operation_id === InappReportMarkAnsweredStrategy::OPERATION) {
+            if (!app(InappReportMarkAnsweredStrategy::class)->matchesReview($bug, $parameters, $review)) return null;
+            $body = BugReportComment::whereKey($parameters['answer_comment_id'])->where('bug_report_id', $bugId)
+                ->where('is_internal_note', false)->value('body');
+            if (!is_string($body) || hash('sha256', $body) !== ($review['answer_sha256'] ?? null)) return null;
+
+            return ['request_id' => $request->id, 'commit_sha' => $deployed, 'existing_answer' => $body];
+        }
         if (!app(InappReportDeclineLoggedStrategy::class)->matchesReview($bug, $parameters, $review)) return null;
 
         return ['request_id' => $request->id, 'commit_sha' => $deployed, 'public_reply' => $parameters['public_reply']];
     }
 
-    public function approveDecline(int $bugId, array $input, int $actorId, string $role, array $campusIds): array
+    public function approveLoggedReview(int $bugId, array $input, int $actorId, string $role, array $campusIds, bool $declinesOnly = false): array
     {
-        $preview = $this->pendingDecline($bugId, $actorId, $role, $campusIds);
+        $preview = $this->pendingLoggedReview($bugId, $actorId, $role, $campusIds, $declinesOnly);
         if (!$preview || $preview['request_id'] !== $input['request_id'] || $preview['commit_sha'] !== $input['commit_sha']) {
-            throw new RuntimeException('Decline review changed.');
+            throw new RuntimeException('Logged review changed.');
         }
         // Recheck the issue remotely before taking either database lock.
         $request = $this->request($preview['request_id']);
-        $entry = $this->catalog->operation(InappReportDeclineLoggedStrategy::OPERATION);
+        $entry = $this->catalog->operation($request->operation_id);
         $parameters = json_decode($request->parameters, true, 512, JSON_THROW_ON_ERROR);
-        if (!($this->safePlan($entry, $parameters, $request->id)['ok'] ?? false)) throw new RuntimeException('Decline no longer eligible.');
+        if (!($this->safePlan($entry, $parameters, $request->id)['ok'] ?? false)) throw new RuntimeException('Logged review no longer eligible.');
 
         $approval = $this->approve($request->id, $input['approval_reference'], 'user:'.$actorId, $role, $preview['commit_sha'], $actorId, $campusIds);
-        if (!$approval['ready']) throw new RuntimeException('Decline approval incomplete.');
+        if (!$approval['ready']) throw new RuntimeException('Logged approval incomplete.');
 
         return ['request_id' => $request->id, 'status' => $approval['status']];
     }
@@ -683,7 +697,8 @@ final class PopOperationService
         return $this->atomicFinancialRepair($strategy) || $this->dbOnlyExactRepair($strategy)
             || ($request !== null && $this->isNativePastScheduledRecovery($request))
             || in_array(is_object($strategy) ? get_class($strategy) : $strategy, [\App\Operations\Strategies\CourseContractChainRebalanceStrategy::class,
-                \App\Operations\Strategies\InappReportFollowupCommentStrategy::class, Strategies\InappReportDeclineLoggedStrategy::class], true); // a support reply commits with its receipt
+                \App\Operations\Strategies\InappReportFollowupCommentStrategy::class, InappReportDeclineLoggedStrategy::class,
+                InappReportMarkAnsweredStrategy::class], true); // the support action commits with its receipt
     }
 
     /**
@@ -1384,10 +1399,12 @@ final class PopOperationService
             return $roles;
         }
 
-        // #6159: declining a logged report is a product decision; one super_admin approval with a founder-go reference, never a policy.
-        if (($entry['id'] ?? null) === Strategies\InappReportDeclineLoggedStrategy::OPERATION
-            && ($entry['strategy_class'] ?? null) === Strategies\InappReportDeclineLoggedStrategy::class
-            && $policy === 'founder-explicit-inapp-decline-logged'
+        // #6159: exact operation, strategy and policy tuple. Both require individual approval.
+        $loggedActions = [
+            InappReportDeclineLoggedStrategy::OPERATION => [InappReportDeclineLoggedStrategy::class, 'founder-explicit-inapp-decline-logged'],
+            InappReportMarkAnsweredStrategy::OPERATION => [InappReportMarkAnsweredStrategy::class, 'founder-explicit-inapp-mark-answered'],
+        ];
+        if (($loggedActions[$entry['id'] ?? ''] ?? null) === [$entry['strategy_class'] ?? null, $policy]
             && ($entry['founder_approval_required'] ?? false) === true
             && ($entry['reversible'] ?? null) === false
             && ($entry['transaction_required'] ?? false) === true

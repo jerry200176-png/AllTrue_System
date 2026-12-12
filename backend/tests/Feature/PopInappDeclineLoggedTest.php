@@ -395,6 +395,165 @@ class PopInappDeclineLoggedTest extends TestCase
         self::assertSame(0, BugReportComment::where('body', $this->params()['public_reply'])->count());
     }
 
+    private function answer(): array
+    {
+        $bugId = (int) $this->bug->id;
+        $this->remoteIssue['state_reason'] = 'completed';
+        $this->remoteIssue['user'] = ['login' => explode('/', config('pop_inapp.github_repo'))[0]];
+        $this->remoteIssue['body'] = "SourceRef: alltrue:bug_report:$bugId";
+        $comment = BugReportComment::where('bug_report_id', $bugId)->sole();
+        $comment->update(['body' => '從日誌選學生，再按下載就能取得紀錄。追蹤單 '.$this->url]);
+
+        return ['bug_id' => $bugId, 'campus_id' => $this->campus, 'github_issue_url' => $this->url,
+            'answer_comment_id' => (int) $comment->id, 'request_id' => 'mark-answered'];
+    }
+
+    private function draftAnswer(array $params, string $key = 'answered-once'): string
+    {
+        $request = $this->service->createDraft('inapp-report-mark-answered', $params, $key, $this->actor, 'pop_machine', [$this->campus]);
+        $this->service->runDryRun($request['id'], $this->actor, null, 'pop_machine', [$this->campus]);
+
+        return $request['id'];
+    }
+
+    public function test_mark_answered_uses_the_existing_answer_without_a_second_message_shipment_or_auto_approval(): void
+    {
+        $p = $this->answer();
+        $comment = BugReportComment::findOrFail($p['answer_comment_id']);
+        $bugId = $p['bug_id'];
+        $id = $this->draftAnswer($p);
+        self::assertSame([], $this->dryPlan($id)['errors']);
+        self::assertStringNotContainsString($comment->body, json_encode($this->dryPlan($id), JSON_UNESCAPED_UNICODE));
+        $request = DB::table('pop_operation_requests')->where('id', $id)->first();
+        self::assertSame(['policy_inactive_or_operation_not_governed'], $this->policy->evaluate($request));
+        self::assertFalse(app(InappRequesterGuard::class)->allows($request));
+        $path = '/api/v1/pop/operations/inapp-logged-reviews/'.$bugId;
+        $this->getJson($this->reviewPath(), $this->human())->assertOk()->assertExactJson(['data' => null]);
+        $this->postJson($this->reviewPath().'/approvals', $this->confirm($id), $this->human())->assertConflict();
+        $this->getJson($path, $this->human())->assertOk()->assertExactJson(['data' => [
+            'request_id' => $id, 'commit_sha' => $this->deployed, 'existing_answer' => $comment->body,
+        ]]);
+        $this->postJson($path.'/approvals', $this->confirm($id), $this->human())->assertOk()->assertJsonPath('data.status', 'approved');
+        self::assertContains($bugId, BugReportService::loggedNotDoneIds());
+        $this->postJson($path.'/approvals', $this->confirm($id), $this->human())->assertConflict();
+        self::assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
+        self::assertNotContains($bugId, BugReportService::loggedNotDoneIds());
+        $detail = BugReportService::getDetail($bugId);
+        self::assertCount(1, $detail['comments']);
+        self::assertSame($comment->body, $detail['comments'][0]['body']);
+        $loop = $detail['product_loop'];
+        self::assertTrue($loop['answered']);
+        self::assertSame(['closed', 'answered', false, false, false, $this->url],
+            [$loop['status'], $loop['disposition'], $loop['shipped'], $loop['logged_not_done'], $loop['engineering_required'], $loop['github_issue_url']]);
+        self::assertTrue(BugReportService::listForUser($this->reporter, [$this->campus])['data'][0]['answered']);
+        self::assertSame([], BugReportService::listForAdmin([$this->campus], ['status' => 'logged'])['data']);
+        self::assertFalse($this->dryPlan($this->draftAnswer([...$p, 'request_id' => 'answer-again'], 'answer-again'))['ok']);
+        self::assertSame(2, BugReportStatusLog::where('bug_report_id', $bugId)->count());
+        self::assertSame(0, BugReportEvidence::where('bug_report_id', $bugId)->count());
+        self::assertTrue(BugReportService::reopenIfClosedByTimeout($bugId, $this->reporter)['ok']);
+        self::assertFalse(BugReportService::listForUser($this->reporter, [$this->campus])['data'][0]['answered']);
+        self::assertFalse(BugReportService::getDetail($bugId)['product_loop']['answered']);
+    }
+
+    public static function badAnswers(): array
+    {
+        return array_map(fn ($case) => [$case], ['missing-source', 'open', 'not-planned', 'github-down', 'wrong-comment',
+            'wrong-issue', 'other-campus', 'receipt', 'private', 'own-answer', 'no-link', 'not-at-close', 'newer-message', 'already-shipped']);
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('badAnswers')]
+    public function test_answer_requires_completed_owned_issue_and_public_staff_response_for_this_exact_close(string $case): void
+    {
+        $p = $this->answer();
+        $comment = BugReportComment::findOrFail($p['answer_comment_id']);
+        match ($case) {
+            'missing-source' => $this->remoteIssue['body'] = '',
+            'open' => $this->remoteIssue['state'] = 'open',
+            'not-planned' => $this->remoteIssue['state_reason'] = 'not_planned',
+            'github-down' => $this->githubDown = true,
+            'wrong-comment' => $p['answer_comment_id']++,
+            'wrong-issue' => $p['github_issue_url'] .= '1',
+            'other-campus' => $this->bug->update(['CampusID' => Campus::factory()->create()->id]),
+            'receipt' => $comment->update(['body' => InappReportReplyGuard::loggedReceipt($this->url)]),
+            'private' => $comment->update(['is_internal_note' => true]),
+            'own-answer' => $this->bug->update(['reporter_user_id' => $this->admin]),
+            'no-link' => $comment->update(['body' => '請參考說明 '.$this->url.'1']),
+            'not-at-close' => $comment->update(['created_at' => now()->subDay()]),
+            'newer-message' => BugReportService::addComment($p['bug_id'], $this->reporter, '還有別的問題'),
+            'already-shipped' => BugReportEvidence::create(['bug_report_id' => $p['bug_id'], 'evidence_type' => BugReportEvidence::TYPE_RESOLUTION_PRODUCTION_VERIFICATION,
+                'production_revision' => $this->deployed, 'deploy_run_id' => '42', 'verified_by' => $this->admin, 'verified_at' => now(), 'created_at' => now(),
+                'source_ref' => 'logged_ship:'.BugReportStatusLog::where('bug_report_id', $p['bug_id'])->max('id').':'.$this->deployed]),
+        };
+        $plan = $this->dryPlan($this->draftAnswer($p));
+        self::assertFalse($plan['ok'], $case);
+        self::assertNotContains('strategy_plan_failed', $plan['errors']);
+        self::assertSame(0, DB::table('pop_approval_events')->count());
+    }
+
+    public function test_answer_body_change_after_review_blocks_approval_even_at_same_id(): void
+    {
+        $p = $this->answer();
+        $id = $this->draftAnswer($p);
+        BugReportComment::findOrFail($p['answer_comment_id'])->update(['body' => '新的答覆 '.$this->url]);
+        $this->expectException(RuntimeException::class);
+        $this->approve($id);
+    }
+
+    public function test_answer_move_to_new_cycle_is_refused_after_approval(): void
+    {
+        $p = $this->answer();
+        $id = $this->draftAnswer($p);
+        $this->approve($id);
+        self::assertTrue(BugReportService::reopenIfClosedByTimeout($p['bug_id'], $this->reporter)['ok']);
+        self::assertTrue(BugReportService::closeAsLogged($p['bug_id'], $this->admin, 'ux_friction', $this->url, '新的答覆 '.$this->url)['ok']);
+        self::assertNotSame('succeeded', $this->service->runApprovedLocally($id)['status']);
+        self::assertContains($p['bug_id'], BugReportService::loggedNotDoneIds());
+    }
+
+    public function test_approval_of_an_answer_needs_a_distinct_reviewer_and_an_unchanged_completed_issue(): void
+    {
+        $params = $this->answer();
+        $id = $this->draftAnswer($params);
+        $path = '/api/v1/pop/operations/inapp-logged-reviews/'.$params['bug_id'].'/approvals';
+        $this->postJson($path, $this->confirm($id), ['X-User-Id' => (string) $this->reporter])->assertForbidden();
+        $this->postJson($path, [...$this->confirm($id), 'approval_reference' => ''], $this->human())->assertUnprocessable();
+        $this->remoteIssue['state'] = 'open';
+        $this->postJson($path, $this->confirm($id), $this->human())->assertConflict();
+        self::assertSame(0, DB::table('pop_approval_events')->count());
+        $this->remoteIssue['state'] = 'closed';
+        $this->approve($id);
+        $this->remoteIssue['state_reason'] = 'not_planned';
+        self::assertNotSame('succeeded', $this->service->runApprovedLocally($id)['status']);
+        self::assertContains($params['bug_id'], BugReportService::loggedNotDoneIds());
+    }
+
+    public function test_answer_cannot_compete_with_a_decline_for_the_same_close(): void
+    {
+        $this->draft($this->params());
+        $id = $this->draftAnswer($this->answer());
+        self::assertTrue($this->dryPlan($id)['ok']);
+        $this->getJson('/api/v1/pop/operations/inapp-logged-reviews/'.$this->bug->id, $this->human())->assertConflict();
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('Ambiguous logged review.');
+        $this->approve($id);
+    }
+
+    public function test_machine_may_request_only_a_preview_of_the_answer_within_scope(): void
+    {
+        $params = $this->answer();
+        $path = '/api/v1/pop/machine/operations/inapp-report-mark-answered/draft';
+        $agent = ['X-POP-MACHINE-KEY' => $this->key];
+        $id = $this->postJson($path, ['idempotency_key' => 'http-answer', 'parameters' => $params], $agent)
+            ->assertCreated()->json('data.id');
+        $this->postJson('/api/v1/pop/machine/operations/requests/'.$id.'/dry-run', [], $agent)
+            ->assertOk()->assertJsonPath('data.result', 'succeeded');
+        $this->postJson($path, ['idempotency_key' => 'http-answer-foreign',
+            'parameters' => [...$params, 'campus_id' => (int) Campus::factory()->create()->id]], $agent)->assertForbidden();
+        $this->postJson('/api/v1/pop/operations/inapp-logged-reviews/'.$params['bug_id'].'/approvals', $this->confirm($id), $agent)
+            ->assertUnauthorized();
+        self::assertSame(0, DB::table('pop_approval_events')->count());
+    }
+
     private function params(array $extra = []): array
     {
         return array_replace(['bug_id' => (int) $this->bug->id, 'campus_id' => $this->campus, 'github_issue_url' => $this->url,

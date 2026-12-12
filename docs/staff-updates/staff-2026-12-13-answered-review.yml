@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-13-answered-review
+    published_at: "2026-12-13"
+    audiences:
+      - super_admin
+    importance: digest
+    title: 已回答的問題可沿用原答覆結案
+    summary: 意見明細若有待審答覆，核對後可標記為已回答，避免重複通知。
+    items:
+      - category: improved
+        text: 確認原答覆已解決問題，再填入該案核准依據。回報人仍可留言重開。
+    source_refs:
+      - "changelog:2026-12-13:answered-review"
