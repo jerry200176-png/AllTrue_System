@@ -2437,8 +2437,9 @@ async function submit() {
     alert('所選老師未綁定目前分校，請改選其他老師');
     return;
   }
-  const slotDurList = (form.day_time_slots || []).length
-    ? (form.day_time_slots || []).map((s) => durationHoursToMinutes(Number(s.duration_hours) || form.duration_hours))
+  const activeSlots = isManual.value ? [] : (form.day_time_slots || []);
+  const slotDurList = activeSlots.length
+    ? activeSlots.map((s) => durationHoursToMinutes(Number(s.duration_hours) || form.duration_hours))
     : [durationHoursToMinutes(form.duration_hours)];
   const minSlotM = Math.min(...slotDurList);
   const maxSlotM = Math.max(...slotDurList);
@@ -2452,13 +2453,11 @@ async function submit() {
   }
   const durationMinutes = maxSlotM;
 
-  if (form.scheduling_policy === 'manual_occurrence') {
+  if (isManual.value) {
     if (form.payment_type !== 'session') {
       alert('逐堂手動排課目前只支援獨立堂數課程。');
       return;
     }
-    const manualMinutes = durationHoursToMinutes(form.duration_hours); // the same value the payload sends
-    if (!(manualMinutes >= 30 && manualMinutes <= 480)) { alert('上課時長請填 0.5 到 8 小時。'); return; }
     const manualTotal = Number(form.total_classes || 0);
     if (!Number.isInteger(manualTotal) || manualTotal < 1) {
       alert('請輸入至少 1 堂的購買堂數。');
@@ -2479,7 +2478,7 @@ async function submit() {
         days_of_week: [],
         day_time_slots: [],
         start_time: normalizeHalfHourTime(form.start_time || '16:00'),
-        duration_minutes: durationHoursToMinutes(form.duration_hours), // the visible 上課時長, not a hidden weekday slot,
+        duration_minutes: durationMinutes,
         rate_unit: 'session',
         ...(!isTutoring.value ? { price_per_session: Math.max(0, Number(form.price_per_session) || 0) } : {}),
         payment_type: 'session',

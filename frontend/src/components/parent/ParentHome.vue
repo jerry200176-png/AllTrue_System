@@ -11,10 +11,11 @@ const props = defineProps({
   home: { type: Object, required: true },
 });
 defineEmits(['leave', 'pay', 'learning']);
-// Same digits the old `toLocaleString('en-US')` showed (up to 3 decimals, none when whole).
-const decimalsOf = (n) => Math.min(3, (String(Number(n)).split('.')[1] || '').length);
+// Normalize only for display so existing fractional amounts keep up to two digits.
+const displayAmount = computed(() => Number(Number(props.home.due?.amount).toFixed(2)));
+const amountDecimals = computed(() => String(displayAmount.value).split('.')[1]?.length ?? 0);
 const dueSubline = computed(() => [
-  props.home.due?.count > 1 && `共 ${props.home.due.count} 筆`,
+  !props.home.due?.review && props.home.due?.count > 1 && `共 ${props.home.due.count} 筆`,
   props.home.due?.dueDateLabel && `繳費期限 ${props.home.due.dueDateLabel}`,
 ].filter(Boolean).join('・'));
 </script>
@@ -49,7 +50,7 @@ const dueSubline = computed(() => [
             <p :class="['tw:font-bold tw:leading-none tw:tracking-tighter', !home.due.review && home.due.amount != null ? 'tw:text-tpl-num-sm tw:min-[400px]:text-tpl-num' : 'tw:text-tpl-page']">
               <template v-if="home.due.review">帳務確認中</template>
               <template v-else-if="home.due.amount == null">有課程待繳</template>
-              <template v-else>$<NumberTicker :value="Number(home.due.amount)" :decimals="decimalsOf(home.due.amount)" /></template>
+              <template v-else>$<NumberTicker :value="displayAmount" :decimals="amountDecimals" /></template>
             </p>
             <Badge variant="outline" class="tw:border-white/30 tw:text-white/80">{{ home.due.review ? moneyStatusLabel('review_required') : '待繳' }}</Badge>
           </div>

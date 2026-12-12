@@ -1496,7 +1496,7 @@
     />
 
     <FormDialog
-      class="tw:[&_[data-slot=dialog-header]]:pr-16 tw:[&_[data-slot=dialog-close]]:grid tw:[&_[data-slot=dialog-close]]:size-11 tw:[&_[data-slot=dialog-close]]:place-items-center"
+      class="tw:[&_[data-slot=dialog-header]]:pr-16"
       :open="Boolean(changeRequest)"
       :title="changeRequest?.batch ? '批次需修改' : '評量需修改'"
       :description="changeRequestDescription"
