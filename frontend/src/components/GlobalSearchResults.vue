@@ -107,7 +107,7 @@ function emitSelection(kind, item) {
   text-align: center;
 }
 
-.global-search-status-error { color: var(--ds-danger); }
+.global-search-status-error { color: var(--ds-danger-text); }
 
 .global-search-retry {
   display: block;

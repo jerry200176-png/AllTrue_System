@@ -30,6 +30,8 @@ describe('sidebar navigation UX contract', () => {
     expect(appSource).toContain('id="mobile-more-sheet"');
     // The sheet is always dark, so it takes the dark tokens; with the day tokens its titles were dark on dark.
     expect(appSource).toMatch(/id="mobile-more-sheet"\s+class="more-sheet open"\s+data-theme="dark"/);
+    // Arriving results go in above the features, so the keyboard selection starts over.
+    expect(appSource).toMatch(/groups: result\.groups, loading: false, error: '' \};\s+globalSearchActiveIndex\.value = -1;/);
     expect(appSource).toContain('aria-labelledby="mobile-more-title"');
     expect(appSource).toContain(':aria-expanded="tab.page === \'more\' ? String(showMoreMenu) : undefined"');
     expect(appSource).toContain('type="button"');
