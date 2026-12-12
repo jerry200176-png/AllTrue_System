@@ -153,7 +153,7 @@ class LeaveTeacherStageTest extends TestCase
         ]);
         $book = fn () => ExceptionWorkflow::find($id)->update(['status' => 'confirmed', 'closed_at' => now(), 'payload' => ['confirmed_class_session_id' => $makeup->id]]);
         $book();
-        $session->update(['Status' => 'scheduled']);
+        $session->fresh()->update(['Status' => 'scheduled']);
         $leave();
 
         $case = ExceptionWorkflow::find($id);
@@ -163,7 +163,7 @@ class LeaveTeacherStageTest extends TestCase
         // Once that makeup is cancelled the normal flow applies again.
         $book();
         $makeup->update(['Status' => 'cancelled']);
-        $session->update(['Status' => 'scheduled']);
+        $session->fresh()->update(['Status' => 'scheduled']);
         $leave();
         $this->assertSame('teacher_pending', ExceptionWorkflow::find($id)->status);
     }
