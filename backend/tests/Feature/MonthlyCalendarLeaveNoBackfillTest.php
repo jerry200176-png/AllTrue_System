@@ -386,9 +386,8 @@ class MonthlyCalendarLeaveNoBackfillTest extends TestCase
     /** @return array{0:string,1:?string,2:?string}|null the same-day reader's row for the lesson now at $start */
     private function readerRowAt(StudentClass $course, string $start): ?array
     {
-        $reader = new \ReflectionMethod(\App\Http\Controllers\ClassSessionController::class, 'monthlyLessonRowsByClass');
-        $reader->setAccessible(true);
-        $rows = $reader->invoke(app(\App\Http\Controllers\ClassSessionController::class), [(int) $course->ID], '2026-10-13');
+        $rows = app(\App\Services\Scheduling\MonthlyClassSessionPlan::class)
+            ->monthlyLessonRowsByClass([(int) $course->ID], '2026-10-13');
 
         return collect($rows[(int) $course->ID] ?? [])->first(fn (array $row) => $row[0] === $start);
     }

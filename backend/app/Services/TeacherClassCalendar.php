@@ -191,6 +191,17 @@ class TeacherClassCalendar
             ->where(fn ($q) => $q->whereNull('sc.Stop')->orWhere('sc.Stop', 0));
     }
 
+    /** Include the full same-day chain so a moved monthly lesson still covers its original time.
+     *  @param list<int> $classIds
+     *  @return \Illuminate\Database\Eloquent\Collection<int, Schedule>
+     */
+    public static function monthlyScheduleMarkers(array $classIds, string $targetDate): \Illuminate\Database\Eloquent\Collection
+    {
+        return Schedule::whereIn('student_course_id', $classIds)->whereDate('schedule_date', $targetDate)
+            ->get(['id', 'student_course_id', 'start_time', 'status', 'type', 'original_schedule_id', 'original_schedule_date', 'original_start_time'])
+            ->keyBy('id');
+    }
+
     /** A dated change takes precedence over recurrence, including a cancellation or a move off this day. */
     public static function datedPreviewSlots(int $branch, string $date, array $occupied): array
     {
