@@ -52,12 +52,15 @@ function warningsOf(r) {
   const overlap = formatNewerCourseOverlapWarning(r);
   if (overlap.show) out.push(`${who}${overlap.primary}`);
   if (r.invoice_amount_discrepancy) out.push(`${who}依實際 ${r.invoice_period_sessions} 堂計算（原始帳單 ${money(r.invoice_stored_amount)}；實際計算 ${money(r.invoice_computed_amount)}）`);
-  // #6124 item 5: the reasons in one line and one next step (this list has no 回報給總部 button, so the step only HQ
-  // can do comes first), not a paragraph per reason.
+  // #6124: only the reasons; billWarningActions() gives the buttons and the guide shows the step (fixStepOf).
   const fixes = reviewReasonFixes(r.review_reasons);
-  const step = (fixes.find((f) => f.hq) || fixes[0])?.text;
-  if (fixes.length) out.push(`${who}需核對：${fixes.map((f) => f.label).join('、')}。${step ? `怎麼處理：${step}` : ''}`);
+  if (fixes.length) out.push(`${fixes.map((f) => f.label).join('、')}。`);
   return out;
+}
+/** One next step for a 需核對 row, the one only HQ can do first. Too long for a list row: the billing guide shows it. */
+function fixStepOf(r) {
+  const fixes = reviewReasonFixes(r.review_reasons);
+  return (fixes.find((f) => f.hq) || fixes[0])?.text || '';
 }
 
 /**
@@ -95,6 +98,7 @@ export function billRows(alertRows, today = ymdInTaipei()) {
       sort_remaining: r.renewed_by_newer_course === true ? null : remaining, // in-app #495: a renewed contract is not the lessons-left signal
       review_amount: pendingReviewAmount(r),
       warnings: warningsOf(r),
+      fix_step: fixStepOf(r),
       label: labelOf(kind, r, owed),
       hint: hintOf(kind, r),
       help: kind === 'review' && isLegacyPaidFlagOnly(r) ? LEGACY_FLAG_UNVERIFIED_HELP : '',
@@ -119,6 +123,23 @@ export function billCounts(rows) {
   for (const r of rows || []) c[r.kind] += 1;
   c.todo = TODO_KINDS.reduce((n, k) => n + c[k], 0);
   return c;
+}
+
+/**
+ * #6124: a 需核對 warning always carries a button that deals with it. `id` is a ⋯ menu id of the page (onBillMenu).
+ * 已核對 only where the server takes it: one course, nothing owed in any period, no lesson without a bill.
+ */
+const LESSON_WITHOUT_BILL = ['unbilled_month', 'billing_period_invalid', 'month_double_counted', 'outside_contract_sessions', 'no_held_lesson'];
+export function billWarningActions(b) {
+  const fixes = reviewReasonFixes(b.src.review_reasons);
+  if (!fixes.length) return [];
+  const out = [
+    ...(b.class_id != null && fixes.some((f) => f.action === 'course') ? [{ id: 'course', label: '到課程處理' }] : []),
+    ...(fixes.some((f) => f.hq) ? [{ id: 'ask-hq', label: '回報給總部' }] : []),
+    ...(b.class_id != null && b.package_id == null && b.kind === 'review' && b.src.outstanding != null && Number(b.src.outstanding) === 0
+      && !fixes.some((f) => LESSON_WITHOUT_BILL.includes(f.code)) ? [{ id: 'checked', label: '已核對' }] : []),
+  ];
+  return out.length ? out : [{ id: 'student', label: '看帳務' }];
 }
 
 /**

@@ -121,6 +121,8 @@ describe('BillingGuide', () => {
     expect(hits('slip')).toEqual([]);
     expect(w.get('[data-testid="bg-slip-reason"]').text()).toContain('金額需核對，不能產生繳費單');
     expect(w.get('[data-testid="bg-money"]').text()).toContain('金額需核對');
+    expect(w.get('[data-testid="bg-warnings"]').text()).toContain('不要先作廢');
+    expect(w.get('[data-testid="bg-fixes"]').text()).toContain('回報給總部');
     await w.get('[data-testid="bg-review"]').trigger('click');
     expect(w.emitted('ledger')[0][1]).toBeNull();
   });

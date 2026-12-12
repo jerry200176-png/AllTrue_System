@@ -1571,7 +1571,10 @@ async function voidInvoice(invoice, mode) {
   if (!invoice?.id || !canManageInvoices()) return;
   const isException = mode === 'exception';
   const actionLabel = isException ? '更正並作廢' : '作廢';
-  const reason = await askReason(`請輸入${actionLabel}原因（至少 2 個字，會保留稽核紀錄）`, actionLabel, 2);
+  // #6124: an old month cannot be billed again from the app, so say it where the bill is voided, not in the list's warning.
+  const month = String(invoice.billing_period || '').slice(0, 7);
+  const oldMonth = month && month < todayStr().slice(0, 7) ? '舊月份作廢後不能自己重開，金額要改請先「回報給總部」。' : '';
+  const reason = await askReason(`${oldMonth}請輸入${actionLabel}原因（至少 2 個字，會保留稽核紀錄）`, actionLabel, 2);
   if (reason == null) return; // cancelled
 
   busyInvoiceId.value = invoice.id;

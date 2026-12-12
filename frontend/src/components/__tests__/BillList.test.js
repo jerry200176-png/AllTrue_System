@@ -234,6 +234,15 @@ describe('BillList', () => {
     expect(w.get('[data-testid="bill-review-c4"]').text()).toBe('需核對 NT$ 3,400');
   });
 
+  it('a 需核對 reason comes with its button, which does not open the row (#6124)', async () => {
+    const w = mountList({ alertRows: [
+      row({ id: 4, payment_status: 'amount_review', amount_pending_confirmation: true, review_reasons: ['unbilled_month'] }),
+    ] });
+    await w.get('[data-testid="bill-fix-ask-hq-c4"]').trigger('click');
+    expect(w.emitted('menu')[0][1]).toBe('ask-hq');
+    expect(w.emitted('quick')).toBeUndefined();
+  });
+
   it('keeps sorting, defaulting 要開帳單 to fewest lessons first', async () => {
     const w = mountList({ alertRows: [
       row({ id: 1, student_name: '甲', payment_status: 'renew_needed', payable_outstanding: 0, remaining_sessions: 2 }),

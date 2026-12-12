@@ -32,7 +32,11 @@
 
       <ul v-if="bill.warnings?.length" class="tw:m-0 tw:grid tw:gap-1 tw:pl-5 tw:text-tpl-secondary" data-testid="bg-warnings">
         <li v-for="w in bill.warnings" :key="w">{{ w }}</li>
+        <li v-if="bill.fix_step">{{ bill.fix_step }}</li>
       </ul>
+      <div v-if="billWarningActions(bill).length && !confirmedId && !gone" class="tw:flex tw:flex-wrap tw:gap-2" data-testid="bg-fixes">
+        <Button v-for="a in billWarningActions(bill)" :key="a.id" variant="outline" class="tw:min-h-11" :disabled="busy" @click="$emit('menu', bill, a.id)">{{ a.label }}</Button>
+      </div>
 
       <section v-if="report && !confirmedId" class="tw:grid tw:gap-1 tw:rounded-lg tw:border tw:border-border tw:px-3 tw:py-2" aria-label="付款回報" data-testid="bg-report">
         <h5 class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary">付款回報（還沒確認入帳）</h5>
@@ -149,7 +153,7 @@ import BillingDocument from '../BillingDocument.vue';
 import PaymentEntryModal from '../PaymentEntryModal.vue';
 import { askConfirm } from '../../composables/useConfirmDialog';
 import { authedFetch } from '../../lib/authedFetch.js';
-import { TODO_KINDS, isPaidCountRenewal } from '../../lib/billRows.js';
+import { TODO_KINDS, billWarningActions, isPaidCountRenewal } from '../../lib/billRows.js';
 import { NO_DATA, guideFacts, guideQueue, nextBill } from '../../lib/billingGuide.js';
 import { slipAvailability } from '../../lib/billingDocState.js';
 import { STATUS_ZH, formatSessionDate, paymentMethodLabel, paymentSlipView, receiptView, slipPlainText } from '../../lib/billingDocumentView.js';
@@ -168,7 +172,7 @@ const props = defineProps({
   rowActions: { type: Object, default: () => ({}) },
   reload: { type: Function, default: async () => true }, // the page rereads /alerts/tuition; false = it failed
 });
-defineEmits(['close', 'ledger', 'reject', 'renew', 'settle', 'waive']);
+defineEmits(['close', 'ledger', 'reject', 'renew', 'settle', 'waive', 'menu']);
 
 const money = (v) => `NT$ ${Number(v || 0).toLocaleString('zh-TW')}`;
 const done = reactive(new Set());
