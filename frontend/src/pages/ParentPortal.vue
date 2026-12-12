@@ -48,7 +48,7 @@
       </div>
     </template>
 
-    <Alert v-if="token && dashboardError && !dashboard" tone="danger" title="目前無法載入家長資料">
+    <Alert v-if="token && dashboardError && !dashboard" tone="danger" title="資料暫時載入不了，請稍後再看">
       <p class="tw:m-0 tw:mb-3 tw:text-tpl-caption">{{ dashboardError }}</p>
       <Button type="button" class="tw:min-h-11 tw:rounded-full tw:px-5 tw:shadow-none" @click="retryDashboard">重新載入</Button>
     </Alert>
@@ -120,7 +120,7 @@
         </CardContent>
       </Card>
 
-      <Alert v-if="dashboardError" tone="danger" title="目前無法載入家長資料" class="tw:mb-4">
+      <Alert v-if="dashboardError" tone="danger" title="資料暫時載入不了，請稍後再看" class="tw:mb-4">
         <p class="tw:m-0 tw:mb-3 tw:text-tpl-caption">{{ dashboardError }}</p>
         <Button type="button" class="tw:min-h-11 tw:rounded-full tw:px-5 tw:shadow-none" @click="retryDashboard">重新載入</Button>
       </Alert>
@@ -459,7 +459,7 @@ async function submitFeedbackForm() {
     fbContent.value = '';
     setTimeout(() => { fbSuccess.value = false; }, 5000);
   } catch (e) {
-    fbError.value = e.message || '送出失敗，請稍後再試';
+    fbError.value = e.message || '剛剛沒有送出，請再試一次';
   } finally {
     fbSubmitting.value = false;
   }
@@ -578,7 +578,7 @@ const submitParentReply = async (record) => {
     return;
   }
   if (content.length > 500) {
-    record._replyError = '回覆內容不可超過 500 字';
+    record._replyError = '回覆最多 500 字，請縮短一點';
     return;
   }
   const id = record.id ?? record.ID;
@@ -603,7 +603,7 @@ const submitParentReply = async (record) => {
       const refreshed = await getParentLearningRecordFeedback(token.value, id);
       if (refreshed) record.parent_feedback = refreshed;
     } catch (refreshError) {
-      record._replyRefreshError = `回覆已送出，但最新對話暫時載入失敗：${refreshError?.message || '請稍後重試'}`;
+      record._replyRefreshError = `回覆已送出，最新對話還在更新：${refreshError?.message || '請稍後重試'}`;
     }
     trackParentPortalEvent(token.value, 'parent.learning_feedback_reply', { record_id: id });
   } catch (e) {
@@ -700,7 +700,7 @@ const closeLeaveBox = () => {
 const submitLeaveRequest = async (session) => {
   if (!session?.id || leaveSubmitting.value) return;
   if (isSessionStartedOrPast(session)) {
-    leaveError.value = '已達或超過開課時間，無法於家長端線上請假，請直接聯絡分校處理。';
+    leaveError.value = '這堂課已經開始了，請直接和分校聯絡，由分校幫您處理。';
     return;
   }
   leaveSubmitting.value = true;
@@ -722,7 +722,7 @@ const submitLeaveRequest = async (session) => {
     });
     closeLeaveBox();
   } catch (e) {
-    leaveError.value = e?.message || '請假申請失敗，請稍後再試';
+    leaveError.value = e?.message || '請假還沒送出，請再試一次，或直接和分校聯絡';
   } finally {
     leaveSubmitting.value = false;
   }
@@ -837,7 +837,7 @@ const loadNotificationPreferences = async () => {
     const prefs = await getParentNotificationPreferences(token.value);
     learningFeedbackPush.value = !!prefs.learning_feedback_push;
   } catch (e) {
-    notificationPrefsError.value = e?.message || '無法載入通知設定';
+    notificationPrefsError.value = e?.message || '通知設定暫時載入不了，請稍後再試';
   } finally {
     notificationPrefsLoading.value = false;
   }
@@ -853,7 +853,7 @@ const onLearningFeedbackPushToggle = async (event) => {
     await setParentNotificationPreferences(token.value, { learningFeedbackPush: next });
   } catch (e) {
     learningFeedbackPush.value = prev;
-    notificationPrefsError.value = e?.message || '無法更新通知設定';
+    notificationPrefsError.value = e?.message || '通知設定還沒存好，請再試一次';
   } finally {
     notificationPrefsSaving.value = false;
   }
@@ -902,7 +902,7 @@ const login = async () => {
     appliedCampusScope.value = 'all';
     await loadDashboard();
   } catch (error) {
-    loginError.value = error.message || '登入失敗，請確認學生姓名及手機號碼是否正確';
+    loginError.value = error.message || '還沒登入成功，請再看一次學生姓名和手機號碼';
   } finally {
     loginLoading.value = false;
   }
@@ -922,7 +922,7 @@ const loginWithLine = async () => {
     }
     const accessToken = window.liff.getAccessToken();
     if (!accessToken) {
-      throw new Error('LINE 登入憑證無效，請重新登入');
+      throw new Error('LINE 登入過期了，請再登入一次');
     }
     const result = await parentLoginLine(accessToken, urlCampusId || null);
     token.value = result.token;
@@ -934,7 +934,7 @@ const loginWithLine = async () => {
     await loadDashboard();
   } catch (e) {
     console.error('LINE auto-login error:', e);
-    const msg = e.message || 'LINE 登入失敗';
+    const msg = e.message || 'LINE 還沒登入成功，請再試一次';
     // 查無綁定（後端 404）：不要顯示紅字錯誤，改走清楚的綁定/手動登入指引。
     if (/尚未綁定|未綁定/.test(msg)) {
       autoLineNotBound.value = true;
@@ -965,7 +965,7 @@ const switchStudent = async (studentId) => {
     await loadDashboard();
   } catch (e) {
     console.error('Switch student failed:', e);
-    switchError.value = e.message || '切換學生失敗';
+    switchError.value = e.message || '還沒切換成功，請再試一次';
   } finally {
     switchingStudent.value = false;
   }

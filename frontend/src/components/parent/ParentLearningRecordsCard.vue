@@ -38,7 +38,7 @@ const emit = defineEmits([
 ]);
 
 const perfLabel = (v) => ({ good: '表現優良', average: '表現普通', bad: '需加強' }[v] || v || '');
-const hwLabel = (v) => ({ completed: '作業已完成', partial: '作業部分完成', incomplete: '作業未完成', missing: '作業未繳交' }[v] || '');
+const hwLabel = (v) => ({ completed: '作業已完成', partial: '作業部分完成', incomplete: '作業未完成', missing: '作業還沒交' }[v] || '');
 
 const recordQuickLine = (record) => [
   record.Performance ? perfLabel(record.Performance) : null,

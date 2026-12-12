@@ -1781,7 +1781,7 @@ class ParentPortalController extends Controller
 
         if ($now->greaterThanOrEqualTo($sessionStart)) {
             return response()->json([
-                'message' => '已達或超過開課時間，無法於家長端線上請假，請直接聯絡分校處理。',
+                'message' => '這堂課已經開始了，請直接和分校聯絡，由分校幫您處理。',
                 'error_code' => 'SESSION_ALREADY_STARTED',
             ], 422);
         }
@@ -1811,7 +1811,7 @@ class ParentPortalController extends Controller
                 $lockedStart = Carbon::parse("{$lockedDateStr} {$lockedTimeStr}", $tz);
                 $lockedNow = Carbon::now($tz);
                 if ($lockedNow->greaterThanOrEqualTo($lockedStart)) {
-                    throw new SessionAlreadyStartedException('已達或超過開課時間，無法於家長端線上請假，請直接聯絡分校處理。');
+                    throw new SessionAlreadyStartedException('這堂課已經開始了，請直接和分校聯絡，由分校幫您處理。');
                 }
 
                 $lockedCutoff = $lockedStart->copy()->subHours(24);

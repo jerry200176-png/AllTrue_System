@@ -109,7 +109,7 @@ class LinePairingCodeTest extends TestCase
 
     private function failText(): string
     {
-        return "綁定碼無效或已過期，請向 {$this->campus->name} 索取新的 QR code。";
+        return "這個綁定碼已經不能用了，請向 {$this->campus->name} 索取新的 QR code。";
     }
 
     public function test_issue_returns_link_and_stores_only_the_hash(): void
@@ -284,7 +284,7 @@ class LinePairingCodeTest extends TestCase
 
         $this->send($campusB, $this->line('a'), '綁定碼 ' . $code);
 
-        $this->assertStringContainsString("綁定碼無效或已過期，請向 {$campusB->name} 索取新的 QR code。", $this->lastReply());
+        $this->assertStringContainsString("這個綁定碼已經不能用了，請向 {$campusB->name} 索取新的 QR code。", $this->lastReply());
         $this->assertNull($this->row($code)->used_at);
         $this->assertSame(0, StudentLineBinding::count());
     }
