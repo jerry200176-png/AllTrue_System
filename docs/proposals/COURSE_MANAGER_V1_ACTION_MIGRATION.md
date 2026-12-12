@@ -19,7 +19,7 @@ Inventory from `CourseManagement.vue` (active-course row + More + Details + Cale
 | 暫停 / 恢復 | More | 課程狀態（總覽） | `requestCoursePause` |
 | 結束課程 | More | 課程狀態 | `goToStudentsCommercial(..., 'close')` |
 | 刪除 | More | Danger Zone | `confirmDeleteTarget` + existing guards |
-| 堂數待對帳 | — | 總覽 / 帳務 | `openLedgerForCourse` |
+| 堂數待對帳 | — | 總覽 / 帳務 → 堂次 | `openUsageReviewSessions`；帳務仍由 `openLedgerForCourse` |
 | 查看帳務 | More | 帳務與合約 | `goToTuitionBilling` |
 
 Phase 1b/2/3 absent: no occurrence cancel/time/teacher edit, no this-and-future, no recurrence rewrite.

@@ -1,5 +1,5 @@
 <template>
-  <div class="tw:mt-2 tw:grid tw:min-w-0 tw:gap-1 tw:rounded-2xl tw:bg-[var(--ds-danger-wash)] tw:px-3 tw:py-2 tw:text-tpl-body tw:text-[var(--ds-danger)]" data-testid="course-usage-review">
+  <div class="tw:mt-2 tw:grid tw:min-w-0 tw:gap-1 tw:rounded-2xl tw:bg-[var(--ds-danger-wash)] tw:px-3 tw:py-2 tw:text-tpl-body tw:text-[var(--ds-danger-text)]" data-testid="course-usage-review">
     <strong>堂數待對帳</strong>
     <p class="tw:m-0 tw:break-words">{{ usageBalanceWarningTitle(course) }}</p>
     <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">

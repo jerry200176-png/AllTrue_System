@@ -6,7 +6,7 @@ updates:
       - super_admin
     importance: digest
     title: 堂數待對帳可以直接查看上課紀錄
-    summary: 課程列會直接寫出差幾堂，按一下就看到這門課的上課紀錄。
+    summary: 課程列會寫出要核對的原因，按一下就看到這門課的上課紀錄。
     items:
       - category: improved
         text: 從同一筆課程可分別查看上課紀錄和學生帳務。

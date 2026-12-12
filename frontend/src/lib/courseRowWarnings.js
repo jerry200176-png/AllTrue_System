@@ -6,6 +6,8 @@
  * use a single status indicator with detail in a tooltip.
  */
 
+import { isPackageMember } from './courseMoneyState.js';
+
 const TONE_RANK = { danger: 3, warning: 2, info: 1 };
 const USAGE_REVIEW_KIND = 'usage_review';
 
@@ -21,7 +23,8 @@ export function usageBalanceWarningTitle(course) {
   const diagnostic = course?.usage_balance_diagnostic ?? {};
   const storedRemaining = diagnostic.stored_remaining_sessions == null ? null : Number(diagnostic.stored_remaining_sessions);
   const expectedRemaining = diagnostic.expected_remaining_sessions == null ? null : Number(diagnostic.expected_remaining_sessions);
-  if (Number.isFinite(storedRemaining) && Number.isFinite(expectedRemaining) && storedRemaining !== expectedRemaining) {
+  // A package row shows the shared pool; this course's own counts next to it would read as a second, different balance.
+  if (!isPackageMember(course) && Number.isFinite(storedRemaining) && Number.isFinite(expectedRemaining) && storedRemaining !== expectedRemaining) {
     return `課程原始記錄為剩 ${storedRemaining} 堂，目前依出席與扣堂紀錄顯示剩 ${expectedRemaining} 堂。`;
   }
   if (Number(diagnostic.cancelled_usage_artifacts) > 0) {
