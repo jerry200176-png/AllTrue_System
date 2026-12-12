@@ -206,15 +206,18 @@ class TeacherTodaySessionsReadTest extends TestCase
         $this->assertSame(0, LearningRecord::count());
     }
 
-    public function test_a_moved_lesson_is_repaired_after_weekly_generation_and_does_not_block_it(): void
+    #[TestWith([['week' => 1], 2], 'repair only after weekly generation')]
+    #[TestWith([['ScheduleMode' => 'date', 'time' => '11:00'], 1], 'monthly lesson already occupies the moved time')]
+    #[TestWith([['ScheduleMode' => 'date', 'time' => '08:00'], 2], 'moved original does not occupy the old time')]
+    public function test_monthly_generation_precedes_weekly_but_a_moved_marker_alone_does_not(array $settings, int $expected): void
     {
-        $moved = $this->course->replicate()->forceFill(['week' => 1]);
+        $moved = $this->course->replicate()->forceFill($settings);
         $moved->save();
         $anchor = $this->scheduled(['student_course_id' => $moved->ID, 'status' => 'rescheduled',
             'start_time' => '08:00', 'end_time' => '10:00']);
         $this->scheduled(['student_course_id' => $moved->ID, 'original_schedule_id' => $anchor->id,
             'original_schedule_date' => self::DAY, 'start_time' => '11:00', 'end_time' => '13:00']);
-        $this->assertTeacherPreviewMatchesAttendance(2);
+        $this->assertTeacherPreviewMatchesAttendance($expected);
     }
 
     #[TestWith([true, null, 0], 'first conflict stops later weekly extension')]

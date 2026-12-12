@@ -55,6 +55,8 @@ final class TodayClassSessionPreviews
         $repairs = [];
         if ($teacherId !== null) {
             $repairs = $slots;
+            // A repairable marker does not suppress the earlier monthly or weekly attempt.
+            $dated = array_diff_key($dated, $repairs);
             $slots = [];
             $this->addMonthlySlots($branches, $teacherId, $today, $dated, $slots);
         }
@@ -85,7 +87,7 @@ final class TodayClassSessionPreviews
                         unset($repairs[$key]);
                         continue;
                     }
-                    if ((isset($dated[$key]) && !isset($repairs[$key])) || isset($occupied[$key])) {
+                    if (isset($dated[$key]) || isset($occupied[$key])) {
                         continue;
                     }
                     $slots[$key] = [
