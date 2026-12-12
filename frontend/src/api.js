@@ -30,7 +30,7 @@ export async function parentLogin(credentials) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  const data = await readParentResponse(res, '登入失敗');
+  const data = await readParentResponse(res, '還沒登入成功，請再試一次');
   return { token: data.token, student: data.student, students: data.students || null, identityGroups: data.identity_groups || [] };
 }
 
@@ -41,7 +41,7 @@ export async function getParentDashboard(token, { lrPage = 1, lrPerPage = 10, sc
   const res = await fetch(`${API_BASE}/parent/dashboard?${params}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
-  const data = await readParentResponse(res, '無法取得資料');
+  const data = await readParentResponse(res, '資料暫時載入不了，請稍後再看');
   return data;
 }
 
@@ -83,7 +83,7 @@ export async function getParentStudyTasks(token, weekStart) {
   const res = await fetch(`${API_BASE}/parent/study-tasks${q}`, {
     headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
   });
-  return readParentResponse(res, '無法讀取讀書任務');
+  return readParentResponse(res, '讀書任務暫時載入不了，請稍後再看');
 }
 
 // 家長端：孩子最近 3 次已關閉段考的分數和老師的話，唯讀。
@@ -91,7 +91,7 @@ export async function getParentExamResults(token) {
   const res = await fetch(`${API_BASE}/parent/exam-results`, {
     headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
   });
-  return readParentResponse(res, '無法讀取段考成績');
+  return readParentResponse(res, '段考成績暫時載入不了，請稍後再看');
 }
 
 // 家長端（#6225）：可以填分數的段考，和目前填了什麼。
@@ -99,7 +99,7 @@ export async function getParentExamReportable(token) {
   const res = await fetch(`${API_BASE}/parent/exam-reportable`, {
     headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
   });
-  return readParentResponse(res, '無法讀取段考');
+  return readParentResponse(res, '段考資料暫時載入不了，請稍後再看');
 }
 
 export async function reportParentExamScore(token, roundId, payload) {
@@ -115,7 +115,7 @@ export async function getParentNotificationPreferences(token) {
   const res = await fetch(`${API_BASE}/parent/notification-preferences`, {
     headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
   });
-  const data = await readParentResponse(res, '無法讀取通知設定');
+  const data = await readParentResponse(res, '通知設定暫時載入不了，請稍後再試');
   return data;
 }
 
@@ -205,7 +205,7 @@ export async function upsertParentLearningRecordFeedback(token, learningRecordId
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ content }),
   });
-  const data = await readParentResponse(res, '回饋送出失敗');
+  const data = await readParentResponse(res, '留言還沒送出，請再試一次');
   return data.feedback;
 }
 
@@ -214,7 +214,7 @@ export async function getParentLearningRecordFeedback(token, learningRecordId) {
   const res = await fetch(`${API_BASE}/parent/learning-records/${learningRecordId}/feedback`, {
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
   });
-  const data = await readParentResponse(res, '載入回饋失敗');
+  const data = await readParentResponse(res, '留言暫時載入不了，請稍後再看');
   return data.feedback;
 }
 
@@ -225,7 +225,7 @@ export async function parentReplyLearningRecordFeedback(token, learningRecordId,
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ content }),
   });
-  const data = await readParentResponse(res, '送出失敗');
+  const data = await readParentResponse(res, '還沒送出，請再試一次');
   return data.reply;
 }
 
@@ -669,5 +669,5 @@ export async function createParentTelegramBindCode(token) {
     method: 'POST',
     headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
   });
-  return readParentResponse(res, '無法取得綁定碼');
+  return readParentResponse(res, '綁定碼還沒準備好，請再試一次');
 }
