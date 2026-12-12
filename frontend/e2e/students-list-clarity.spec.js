@@ -3,6 +3,60 @@ import { test, expect } from '@playwright/test';
 import { isFontCdn } from './fixtures/fontCdn.js';
 import AxeBuilder from '@axe-core/playwright';
 
+test('6189 reports only the expanded same-name student on a phone', async ({ page }, info) => {
+  const origin = new URL(info.project.use.baseURL).origin;
+  const reports = [], writes = [], errors = [];
+  const students = [701, 702].map(id => ({
+    id, name: '同名合成學生', RFID: 'private-card', phone: 'private-phone', grade: 'J1', branch_id: 1, status: 'active',
+  }));
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.addInitScript(() => {
+    localStorage.setItem('alltrue_text_size', 'large');
+    sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+  });
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/*', route => {
+    const request = route.request(), url = new URL(request.url());
+    if (url.origin !== origin) return route.abort();
+    const path = url.pathname;
+    if (!path.startsWith('/api/')) return route.continue();
+    const json = body => route.fulfill({ json: body });
+    if (request.method() === 'POST' && path === '/api/v1/bugs') {
+      reports.push(request.postDataJSON());
+      return route.fulfill({ status: 201, json: { id: 101 } });
+    }
+    if (request.method() === 'POST' && path === '/api/v1/adoption/events') return route.fulfill({ status: 204 });
+    if (request.method() !== 'GET') {
+      writes.push(path);
+      return route.abort();
+    }
+    if (path === '/api/v1/me') return json({ id: 9001, role: 'director', name: '合成帳號', campuses: [1], must_change_password: false });
+    if (path === '/api/v1/me/pin/status') return json({ verified: true, pin_set: true });
+    if (path.endsWith('/branches') || path.endsWith('/campuses')) return json([{ id: 1, name: '合成測試分校', code: 'test' }]);
+    if (path === '/api/v1/students') return json({ data: students, total: 2, last_page: 1 });
+    return json({ data: [], last_page: 1, unread_count: 0 });
+  });
+  const loaded = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/students' && response.ok());
+  await page.goto('/pilot-mount.html?page=app&app_page=students&role=director');
+  await loaded;
+  const expand = page.locator('[data-student-id="702"]').getByTestId('student-row-toggle');
+  await expect(expand).toHaveAccessibleName('展開課程：同名合成學生');
+  await expand.click();
+  await expect(expand).toHaveAttribute('aria-expanded', 'true');
+  await page.getByRole('button', { name: '提供意見與建議' }).click();
+  await page.locator('#bug-report-description').fill('課程明細與預期不同');
+  await expect(page.locator('.btn-submit')).toBeInViewport();
+  await page.locator('.btn-submit').click();
+  await expect(page.locator('.submission-success')).toContainText('#101');
+  expect(reports).toHaveLength(1);
+  expect(reports[0]).toMatchObject({ page_key: 'students', branch_id: 1 });
+  expect(JSON.parse(reports[0].client_info).pageSnapshot).toEqual({ studentId: 702 });
+  expect(reports[0].title).not.toMatch(/701|702/);
+  expect(JSON.stringify(reports[0])).not.toMatch(/同名合成學生|private-card|private-phone/);
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
 for (const viewport of [{ width: 375, height: 800 }, { width: 390, height: 844 }, { width: 402, height: 874 }]) {
   test(`campus monthly renewal fits long course labels in portrait @${viewport.width}`, async ({ page }) => {
     await page.setViewportSize(viewport);

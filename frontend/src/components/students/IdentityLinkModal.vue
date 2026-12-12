@@ -12,7 +12,7 @@
     </div>
     <div v-if="error" class="error-text">{{ error }}</div>
     <div v-if="loading" class="empty-text">載入中…</div>
-    <div v-else class="identity-candidate-list">
+    <div v-else class="identity-candidate-list" data-private-clicks>
       <button
         v-for="candidate in students"
         :key="candidate.student_id"
