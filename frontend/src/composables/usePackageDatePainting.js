@@ -192,7 +192,11 @@ export function usePackageDatePainting({ pkgForm, toYmd, showPkgToast, pkgSubjec
     const manualIndices = pkgManualSubjectIndices.value;
     if (manualIndices.length === 0) return;
     const pattern = (pkgQuickFill.pattern === 'alternating' && manualIndices.length < 2) ? 'weekly' : pkgQuickFill.pattern;
-    const activeIdx = manualIndices.includes(pkgActiveSubjectIdx.value) ? pkgActiveSubjectIdx.value : manualIndices[0];
+    const activeIdx = pkgActiveSubjectIdx.value;
+    if (pattern !== 'alternating' && !manualIndices.includes(activeIdx)) {
+      showPkgToast('這一科是每週固定上課，請先點選要排的科目', 'error');
+      return;
+    }
     const todayYmd = toYmd(new Date());
     // Never before a chosen subject's start date; written back so staff see the date used.
     const startYmd = [pkgQuickFill.start_date || todayYmd,
@@ -201,33 +205,31 @@ export function usePackageDatePainting({ pkgForm, toYmd, showPkgToast, pkgSubjec
       showPkgToast('快捷鋪稿起日須為今日或未來日期', 'error');
       return;
     }
-    const available = Math.max(0, Number(pkgForm.total_sessions || 0) - pkgAllocatedSlotCount.value);
-    const count = Math.min(Math.max(1, Number(pkgQuickFill.count || 1)), available);
-    if (count <= 0) {
-      showPkgToast(`已達方案總堂數上限（${pkgForm.total_sessions} 堂），請先清空或調高總堂數`, 'error');
-      return;
-    }
     pkgQuickFill.start_date = startYmd;
     pkgQuickFill.pattern = pattern;
     const stepDays = pattern === 'biweekly' ? 14 : 7;
     const cursor = new Date(`${startYmd}T12:00:00`);
+    const count = Math.max(1, Number(pkgQuickFill.count || 1));
+    const last = new Date();
+    last.setDate(last.getDate() + 730); // the server takes no lesson later than this
+    const lastYmd = toYmd(last);
+    let room = Number(pkgForm.total_sessions || 0) - pkgAllocatedSlotCount.value;
     let added = 0;
-    let stepIdx = 0;
-    const maxSteps = Math.max(count * 8, 64);
-    while (added < count && stepIdx < maxSteps) {
+    for (let step = 0; added < count; step++, cursor.setDate(cursor.getDate() + stepDays)) {
       const ymd = toYmd(cursor);
-      const targetIdx = pattern === 'alternating' ? manualIndices[stepIdx % manualIndices.length] : activeIdx;
-      const target = pkgForm.subjects[targetIdx];
-      if (!Array.isArray(target.planned_dates)) target.planned_dates = [];
-      const occupiedInAlternating = pattern === 'alternating'
-        && manualIndices.some((mi) => (pkgForm.subjects[mi]?.planned_dates || []).includes(ymd));
-      if (!occupiedInAlternating && !target.planned_dates.includes(ymd)) {
-        target.planned_dates.push(ymd);
-        target.planned_dates.sort();
-        added++;
-      }
-      stepIdx++;
-      cursor.setDate(cursor.getDate() + stepDays);
+      if (ymd > lastYmd) break;
+      const target = pkgForm.subjects[pattern === 'alternating' ? manualIndices[step % manualIndices.length] : activeIdx];
+      const taken = pattern === 'alternating' ? manualIndices.map((i) => pkgForm.subjects[i]) : [target];
+      if (taken.some((s) => (s.planned_dates || []).includes(ymd))) continue;
+      const cost = pkgWouldAddSlot('planned_dates', ymd, target.start_time) ? 1 : 0; // joining a group slot is free
+      if (cost > room) break;
+      room -= cost;
+      target.planned_dates = [...(target.planned_dates || []), ymd].sort();
+      added++;
+    }
+    if (added === 0) {
+      showPkgToast(room > 0 ? '兩年內沒有可以再排的日期' : `已達方案總堂數上限（${pkgForm.total_sessions} 堂），請先清空或調高總堂數`, 'error');
+      return;
     }
     pkgCurrentMonth.value = new Date(`${startYmd.slice(0, 7)}-01T12:00:00`);
   }

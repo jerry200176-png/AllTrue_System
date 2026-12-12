@@ -189,4 +189,31 @@ describe('UniversalClassScheduler multi-subject package paint & AB quick draft (
     vm.removePkgSubject(0);
     expect(vm.pkgForm.subjects[vm.pkgActiveSubjectIdx].subject).toBe(selected);
   });
+
+  it('quick draft: joins full group slots, never fills another subject, keeps extending a long draft', async () => {
+    const vm = mount(UniversalClassScheduler, {
+      props: { branchId: 17, students: [], teachers: [], rooms: [] },
+      global: { stubs: { SearchableSelect: true, CoursePaymentDateField: true, AtNumberStepper: true, AtSubmitButton: true } },
+    }).vm;
+    vm.addPkgSubject();
+    const dates = () => vm.pkgForm.subjects.map((s) => s.planned_dates.length);
+    Object.assign(vm.pkgForm, { class_type: 'one_on_two', total_sessions: 8 });
+    Object.assign(vm.pkgQuickFill, { start_date: futureYmd(2), pattern: 'weekly', count: 8 });
+    vm.applyPkgQuickDraft();
+    vm.pkgActiveSubjectIdx = 1;
+    vm.applyPkgQuickDraft();
+    expect(dates()).toEqual([8, 8]);
+    expect(vm.pkgAllocatedSlotCount).toBe(8);
+
+    vm.clearPkgPlannedDates();
+    vm.pkgForm.subjects[1].fixed_schedule = true;
+    vm.applyPkgQuickDraft();
+    expect(dates()).toEqual([0, 0]);
+
+    vm.pkgForm.subjects[1].fixed_schedule = false;
+    Object.assign(vm.pkgForm, { class_type: 'one_on_one', total_sessions: 100 });
+    vm.pkgQuickFill.pattern = 'alternating';
+    for (let i = 0; i < 10; i++) vm.applyPkgQuickDraft();
+    expect(dates()).toEqual([40, 40]);
+  });
 });
