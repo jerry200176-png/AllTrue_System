@@ -2,6 +2,7 @@
 // Handler is written against Playwright's route API; the preview shims that API.
 
 import { TRUST_CENTER } from '../directorTrust.js';
+import { ymdInTaipei } from '../../../src/lib/sessionDates.js';
 
 export const PARENT_DASHBOARD = {
   student: { id: 2000, name: '測試學生甲', grade: 'J1', school: '測試國中', campus_id: 1, campus_name: '測試分校', line_linked: false },
@@ -287,11 +288,17 @@ export async function installApiMocks(page, mode, pageName = '', authProfile = n
       });
     }
 
-    if (mode === 'dashboard' && p.includes('/class-sessions')) {
+    if (mode === 'dashboard' && p === '/api/v1/director/today-sessions') {
+      const now = page.evaluate ? await page.evaluate(() => Date.now()) : Date.now();
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ data: [{ id: 901, student_class_id: 801, student_name: '測試學生甲', teacher_name: '測試老師', start_time: '10:00', end_time: '11:00', status: 'scheduled', subject: '數學' }] }),
+        body: JSON.stringify({
+          api_kind: 'director_today', completeness: 'full',
+          branch_id: Number(url.searchParams.get('branch_id')), date: ymdInTaipei(new Date(now)),
+          data: [{ id: 901, student_class_id: 801, student_name: '測試學生甲', teacher_name: '測試老師',
+            start_time: '10:00', end_time: '11:00', status: 'scheduled', subject_name: '數學' }],
+        }),
       });
     }
 

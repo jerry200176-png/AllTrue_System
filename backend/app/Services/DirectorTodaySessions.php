@@ -3,11 +3,9 @@
 namespace App\Services;
 
 use App\Models\ClassSession;
-use App\Models\Schedule;
 use App\Models\StudentClass;
 use App\Services\Scheduling\ContractSessionSchedule;
 use App\Support\SessionStatus;
-use App\Support\TeachingCampus;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -55,9 +53,8 @@ final class DirectorTodaySessions
             ];
         }
 
-        $dated = [];
-        $slots = $this->exceptions($branch, $date, $occupied, $dated);
-        $weekly = $this->contracts($branch)
+        [$slots, $dated] = TeacherClassCalendar::datedPreviewSlots($branch, $date, $occupied);
+        $weekly = TeacherClassCalendar::activeTeachingContracts($branch)
             ->where('sc.ScheduleMode', 'count')->where('sc.SessionCount', '>', 0)
             // A reservation moved to a different date still occupies a purchased lesson.
             ->where('sc.SessionCount', '>', fn ($q) => $q->from('ClassSession as held')
@@ -65,8 +62,8 @@ final class DirectorTodaySessions
                 ->whereNotIn('held.Status', SessionStatus::futureReservationExclusionStatuses()))
             ->where(fn ($q) => $q->whereNull('sc.PackageID')->orWhere('sc.PackageID', '<=', 0))
             ->where(fn ($q) => $q->whereNull('sc.scheduling_policy')->orWhere('sc.scheduling_policy', '!=', 'manual_occurrence'))
+            // Count courses can replace a cancellation after the last originally planned lesson.
             ->where('sc.StartDate', '<=', $date)
-            ->where(fn ($q) => $q->whereNull('sc.EndDate')->orWhere('sc.EndDate', '>=', $date))
             ->where(function ($q) use ($today) {
                 foreach (['week', 'week1', 'week2', 'week3', 'week4', 'week5', 'week6'] as $day) {
                     $q->orWhere("sc.{$day}", $today->dayOfWeekIso);
@@ -78,54 +75,13 @@ final class DirectorTodaySessions
         return $result;
     }
 
-    private function contracts(int $branch): \Illuminate\Database\Query\Builder
-    {
-        $campus = TeachingCampus::listCampusSql('r.campus_id', 's.CampusID');
-        return DB::table('StudentClass as sc')
-            ->join('Student as s', 's.id', '=', 'sc.StudentID')
-            ->leftJoin('rooms as r', 'r.id', '=', 'sc.room_id')
-            ->whereRaw("COALESCE(sc.teaching_campus_id, {$campus}) = ?", [$branch])
-            ->where(fn ($q) => $q->whereNull('sc.Stop')->orWhere('sc.Stop', 0));
-    }
-
-    /** A dated change takes precedence over recurrence, including a cancellation or a move off this day. */
-    private function exceptions(int $branch, string $date, array $occupied, array &$dated): array
-    {
-        $changes = $this->contracts($branch)
-            ->join('schedules as d', 'd.student_course_id', '=', 'sc.ID')
-            ->leftJoin('schedules as a', 'a.id', '=', 'd.original_schedule_id')
-            ->where('d.schedule_date', $date)->where('d.branch_id', $branch)
-            ->whereColumn('d.student_id', 'sc.StudentID')
-            ->where('d.status', '!=', Schedule::STATUS_SUPERSEDED)
-            ->where(fn ($q) => $q->whereNull('d.type')->orWhere('d.type', '!=', 'extra'))
-            ->orderByDesc('d.id')
-            ->get(['d.status', 'd.start_time', 'd.end_time', 'd.original_schedule_id',
-                'a.schedule_date as anchor_date', 'sc.ID as student_class_id']);
-        $slots = [];
-        foreach ($changes as $change) {
-            $id = (int) $change->student_class_id;
-            $key = SubstituteScheduleService::occurrenceKey($id, $date, $change->start_time);
-            if (isset($occupied[$key]) || isset($dated[$key])) {
-                continue;
-            }
-            // The latest decision owns the slot even when it cancels an older scheduled row.
-            $dated[$key] = true;
-            if ($change->status !== 'scheduled' || !$change->start_time || !$change->end_time
-                || ($change->original_schedule_id && $change->anchor_date !== $date)) {
-                continue;
-            }
-            $slots[$key] = (array) $change;
-        }
-        return $slots;
-    }
-
     private function previews(int $branch, string $date, array $slots, array $weekly, array $dated): array
     {
         $ids = array_unique(array_merge($weekly, array_column($slots, 'student_class_id')));
         if (!$ids) {
             return [];
         }
-        $courses = $this->contracts($branch)->whereIn('sc.ID', $ids)
+        $courses = TeacherClassCalendar::activeTeachingContracts($branch)->whereIn('sc.ID', $ids)
             ->leftJoin('Subject as sub', 'sub.id', '=', 'sc.SubjectID')
             ->get(['sc.*', 's.name as student_name', 'sub.Subject_Name as subject_name'])
             ->map(fn ($row) => (new StudentClass())->newFromBuilder((array) $row))->keyBy('ID');
@@ -155,7 +111,7 @@ final class DirectorTodaySessions
             return [];
         }
         $diagnostics = SessionDeductionService::batchExpectedUsedSessionDiagnostics(array_unique(array_column($slots, 'student_class_id')));
-        $busy = $this->otherBookings($date, $courses->pluck('StudentID')->unique()->all());
+        $busy = TeacherClassCalendar::possibleStudentBookings($date, $courses->pluck('StudentID')->unique()->all());
         $visible = $accepted = $remaining = [];
         // Dated bookings precede template gaps. A purchased lesson can fund at most one preview.
         foreach ($counted as $id => $course) {
@@ -218,18 +174,5 @@ final class DirectorTodaySessions
     {
         return substr((string) $start, 0, 5) < substr($slot['end_time'], 0, 5)
             && substr((string) $end, 0, 5) > substr($slot['start_time'], 0, 5);
-    }
-
-    /** Batch pre-filter only. Defer overlaps to the same trial, package and campus rules as booking. */
-    private function otherBookings(string $date, array $students): array
-    {
-        $lessons = DB::table('ClassSession as cs')->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
-            ->whereIn('sc.StudentID', $students)->whereDate('cs.SessionDate', $date)
-            ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses())
-            ->select(['sc.StudentID as student_id', 'sc.ID as course_id', 'cs.StartTime as start_time', 'cs.EndTime as end_time']);
-        $dated = DB::table('schedules')->whereIn('student_id', $students)
-            ->where('schedule_date', $date)->where('status', 'scheduled')
-            ->select(['student_id', 'student_course_id as course_id', 'start_time', 'end_time']);
-        return $lessons->unionAll($dated)->get()->groupBy('student_id')->all();
     }
 }

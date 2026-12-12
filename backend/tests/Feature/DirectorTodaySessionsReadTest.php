@@ -186,6 +186,23 @@ class DirectorTodaySessionsReadTest extends TestCase
             ->assertJsonPath('data.0.id', $id);
     }
 
+    public function test_unspent_count_contract_can_replace_a_cancelled_lesson_beyond_its_original_end_date(): void
+    {
+        $this->course->forceFill([
+            'StartDate' => '2026-06-13', 'EndDate' => '2026-06-13',
+            'SessionCount' => 1, 'RemainingSessions' => 1,
+        ])->save();
+        $this->lesson('cancelled', ['SessionDate' => '2026-06-13']);
+        $before = $this->state();
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()
+            ->assertJsonCount(1, 'data')->assertJsonPath('data.0.start_time', '10:00')
+            ->assertJsonPath('data.0.status', 'projected')->assertJsonPath('data.0.id', null);
+        $this->assertSame($before, $this->state());
+
+        $this->course->forceFill(['Stop' => 1])->save();
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(0, 'data');
+    }
+
     public function test_ended_slot_cannot_reappear_on_a_course_with_history(): void
     {
         $this->course->forceFill(['StartDate' => '2026-06-13'])->save();

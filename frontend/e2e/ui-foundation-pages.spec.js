@@ -1745,6 +1745,7 @@ test.describe('UI foundation — real Vue page evidence', () => {
     test(`director workbench with urgent tasks @${vp.name}`, async ({ page }) => {
       await openPilot(page, { pageName: 'director', mode: 'dashboard', viewport: vp });
       await expect(page.getByRole('main', { name: '主任總覽' })).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId('hero-marked')).toHaveText('還有 1 堂沒點名');
       await expect(page.getByRole('button', { name: /家長請假/ })).toBeVisible();
       const ctas = page.locator('.director-task__action');
       expect(await ctas.count()).toBeGreaterThan(0);
@@ -2092,6 +2093,9 @@ test.describe('Visual regression @visual', () => {
         await openPilot(page, { pageName, mode, viewport: vp,
           configure: teacherWorkbench ? installTeacherWorkbenchLayoutMock : null });
         await dismissOverlays(page);
+        if (name === 'director-home') {
+          await expect(page.getByTestId('hero-marked')).toHaveText('還有 1 堂沒點名');
+        }
         if (teacherWorkbench) {
           await expect(page.locator('[data-guide="teacher-next-action"]').getByRole('button')).toBeVisible();
           await expect(page.locator('[data-guide="teacher-home-clockin"]')).toContainText('08:40');

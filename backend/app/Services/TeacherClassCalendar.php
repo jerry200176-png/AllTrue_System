@@ -2,6 +2,9 @@
 
 namespace App\Services;
 
+use App\Models\Schedule;
+use App\Support\SessionStatus;
+use App\Support\TeachingCampus;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -175,6 +178,61 @@ class TeacherClassCalendar
             ->all();
 
         return array_keys(array_filter(app(StaleScheduleExceptionFilter::class)->rejectStaleBatch($rowsByDate)));
+    }
+
+    /** Active courses by the campus where lessons are taught. The billing campus cannot widen this scope. */
+    public static function activeTeachingContracts(int $branch): \Illuminate\Database\Query\Builder
+    {
+        $campus = TeachingCampus::listCampusSql('r.campus_id', 's.CampusID');
+        return DB::table('StudentClass as sc')
+            ->join('Student as s', 's.id', '=', 'sc.StudentID')
+            ->leftJoin('rooms as r', 'r.id', '=', 'sc.room_id')
+            ->whereRaw("COALESCE(sc.teaching_campus_id, {$campus}) = ?", [$branch])
+            ->where(fn ($q) => $q->whereNull('sc.Stop')->orWhere('sc.Stop', 0));
+    }
+
+    /** A dated change takes precedence over recurrence, including a cancellation or a move off this day. */
+    public static function datedPreviewSlots(int $branch, string $date, array $occupied): array
+    {
+        $changes = self::activeTeachingContracts($branch)
+            ->join('schedules as d', 'd.student_course_id', '=', 'sc.ID')
+            ->leftJoin('schedules as a', 'a.id', '=', 'd.original_schedule_id')
+            ->where('d.schedule_date', $date)->where('d.branch_id', $branch)
+            ->whereColumn('d.student_id', 'sc.StudentID')
+            ->where('d.status', '!=', Schedule::STATUS_SUPERSEDED)
+            ->where(fn ($q) => $q->whereNull('d.type')->orWhere('d.type', '!=', 'extra'))
+            ->orderByDesc('d.id')
+            ->get(['d.status', 'd.start_time', 'd.end_time', 'd.original_schedule_id',
+                'a.schedule_date as anchor_date', 'sc.ID as student_class_id']);
+        $slots = $dated = [];
+        foreach ($changes as $change) {
+            $id = (int) $change->student_class_id;
+            $key = SubstituteScheduleService::occurrenceKey($id, $date, $change->start_time);
+            if (isset($occupied[$key]) || isset($dated[$key])) {
+                continue;
+            }
+            // The latest decision owns the slot even when it cancels an older scheduled row.
+            $dated[$key] = true;
+            if ($change->status !== 'scheduled' || !$change->start_time || !$change->end_time
+                || ($change->original_schedule_id && $change->anchor_date !== $date)) {
+                continue;
+            }
+            $slots[$key] = (array) $change;
+        }
+        return [$slots, $dated];
+    }
+
+    /** Batch pre-filter only. Defer overlaps to the same trial, package and campus rules as booking. */
+    public static function possibleStudentBookings(string $date, array $students): array
+    {
+        $lessons = DB::table('ClassSession as cs')->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
+            ->whereIn('sc.StudentID', $students)->whereDate('cs.SessionDate', $date)
+            ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses())
+            ->select(['sc.StudentID as student_id', 'sc.ID as course_id', 'cs.StartTime as start_time', 'cs.EndTime as end_time']);
+        $dated = DB::table('schedules')->whereIn('student_id', $students)
+            ->where('schedule_date', $date)->where('status', 'scheduled')
+            ->select(['student_id', 'student_course_id as course_id', 'start_time', 'end_time']);
+        return $lessons->unionAll($dated)->get()->groupBy('student_id')->all();
     }
 
     private static function push(array &$out, $teacherId, $date, $start, $end, $campusId, $studentId, $courseId): void
