@@ -123,7 +123,7 @@ class ParentPortalController extends Controller
                 && ($rawName === '' || trim((string) $candidate->name) === $rawName)) {
                 $student = $candidate;
             } elseif ($candidate && empty(trim($this->resolveContactPhone($candidate)))
-                && !StudentGuardian::activeAccess()
+                && !StudentGuardian::activeAccess()->contactProven()
                     ->where('student_id', (int) $candidate->id)
                     ->whereHas('guardian', fn ($q) => $q->whereNotNull('phone_normalized')->where('phone_normalized', '!=', ''))
                     ->exists()) {
@@ -202,12 +202,12 @@ class ParentPortalController extends Controller
         // Only attach additional students if they share an explicit LINE binding.
         // 不再以「相同 Phone」自動帶出 siblings，避免跨家庭 PII 洩漏。
         $lineUserIds = StudentLineBinding::where('student_id', $student->id)
-            ->verified()
+            ->verified()->contactProven()
             ->pluck('line_user_id')
             ->filter(fn ($id) => $this->isValidLineUserId($id));
         if ($lineUserIds->isNotEmpty()) {
             $siblingIds = StudentLineBinding::query()
-                ->whereNotNull('verified_at')
+                ->whereNotNull('verified_at')->contactProven()
                 ->whereIn('line_user_id', $lineUserIds)
                 ->where('student_id', '!=', $student->id)
                 ->pluck('student_id')
@@ -517,12 +517,12 @@ class ParentPortalController extends Controller
             if (!$allowed) {
                 // Flag-off / no guardian links: legacy shared verified SLB only.
                 $currentLineIds = StudentLineBinding::where('student_id', $currentStudent->id)
-                    ->verified()
+                    ->verified()->contactProven()
                     ->pluck('line_user_id')
                     ->filter(fn ($id) => $this->isValidLineUserId($id));
                 if ($currentLineIds->isNotEmpty()) {
                     $allowed = StudentLineBinding::query()
-                        ->whereNotNull('verified_at')
+                        ->whereNotNull('verified_at')->contactProven()
                         ->where('student_id', $targetStudent->id)
                         ->whereIn('line_user_id', $currentLineIds)
                         ->exists();
@@ -1143,7 +1143,7 @@ class ParentPortalController extends Controller
         // PRD-B FR-B-001: Siblings 僅透過 LINE 綁定解析，不再以相同 Phone 自動帶出。
         // 只接受有效 LINE user ID 格式（U+32hex），過濾 backfill 產生的無效值。
         $lineUserIds = StudentLineBinding::where('student_id', $student->id)
-            ->verified()
+            ->verified()->contactProven()
             ->pluck('line_user_id')
             ->filter(fn ($id) => $this->isValidLineUserId($id));
         // #3944 follow-up: a LINE session lists only students its own subject may still reach, never siblings
@@ -1154,7 +1154,7 @@ class ParentPortalController extends Controller
                 ->map(fn ($id) => (int) $id)->reject(fn ($id) => $id === (int) $student->id)->values()
             : ($lineUserIds->isNotEmpty()
             ? StudentLineBinding::query()
-                ->whereNotNull('verified_at')
+                ->whereNotNull('verified_at')->contactProven()
                 ->whereIn('line_user_id', $lineUserIds)
                 ->where('student_id', '!=', $student->id)
                 ->pluck('student_id')

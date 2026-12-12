@@ -161,7 +161,7 @@ final class ParentGuardianAccessService
             return collect();
         }
 
-        $guardianIds = StudentGuardian::activeAccess()
+        $guardianIds = StudentGuardian::activeAccess()->contactProven()
             ->where('student_id', $studentId)
             ->pluck('guardian_id')
             ->unique()
@@ -170,7 +170,7 @@ final class ParentGuardianAccessService
             return collect();
         }
 
-        $ids = StudentGuardian::activeAccess()
+        $ids = StudentGuardian::activeAccess()->contactProven()
             ->whereIn('guardian_id', $guardianIds->all())
             ->pluck('student_id')
             ->unique()
@@ -196,7 +196,7 @@ final class ParentGuardianAccessService
                 && \App\Support\StudentContactPhone::matchesNormalizedInput($student, $normalizedPhone);
         }
 
-        return StudentGuardian::activeAccess()
+        return StudentGuardian::activeAccess()->contactProven()
             ->where('student_id', $studentId)
             ->whereHas('guardian', function ($q) use ($normalizedPhone) {
                 $q->where('phone_normalized', $normalizedPhone);

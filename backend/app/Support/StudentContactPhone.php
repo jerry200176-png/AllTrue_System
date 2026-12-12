@@ -48,7 +48,7 @@ final class StudentContactPhone
     public static function hasUsableContactPhone(Student $student): bool
     {
         if (GuardianSyncService::enabled() && GuardianSyncService::dualWriteEnabled()
-            && StudentGuardian::activeAccess()
+            && StudentGuardian::activeAccess()->contactProven()
                 ->where('student_id', (int) $student->getKey())
                 ->whereHas('guardian', function ($q) {
                     $q->whereNotNull('phone_normalized')->where('phone_normalized', '!=', '');
@@ -68,7 +68,7 @@ final class StudentContactPhone
         }
 
         if (GuardianSyncService::enabled() && GuardianSyncService::dualWriteEnabled()) {
-            $matched = StudentGuardian::activeAccess()
+            $matched = StudentGuardian::activeAccess()->contactProven()
                 ->where('student_id', (int) $student->getKey())
                 ->whereHas('guardian', function ($q) use ($normalizedInput) {
                     $q->where('phone_normalized', $normalizedInput);
@@ -78,7 +78,7 @@ final class StudentContactPhone
                 return true;
             }
 
-            $activeWithPhone = StudentGuardian::activeAccess()
+            $activeWithPhone = StudentGuardian::activeAccess()->contactProven()
                 ->where('student_id', (int) $student->getKey())
                 ->whereHas('guardian', function ($q) {
                     $q->whereNotNull('phone_normalized')->where('phone_normalized', '!=', '');

@@ -359,6 +359,7 @@ final class GuardianSyncService
                 $next = StudentGuardian::query()
                     ->where('student_id', $studentId)
                     ->where('status', '!=', StudentGuardian::STATUS_REVOKED)
+                    ->contactProven() // a QR guardian has no name or phone to mirror
                     ->orderByDesc('id')
                     ->first();
                 if ($next) {
@@ -374,7 +375,11 @@ final class GuardianSyncService
         });
     }
 
-    public function linkFromLineBinding(Student $student, string $lineUserId, int $bindingId): ?StudentGuardian
+    /**
+     * $contactProven false (pairing QR): whoever holds the code never showed they own the student's registered phone, so
+     * match by LINE subject only. Matching by that phone would open the siblings sharing it to the scanner (#1441).
+     */
+    public function linkFromLineBinding(Student $student, string $lineUserId, int $bindingId, bool $contactProven = true): ?StudentGuardian
     {
         if (!self::dualWriteEnabled()) {
             return null;
@@ -388,9 +393,12 @@ final class GuardianSyncService
             $phone = trim((string) ($student->getAttribute('Phone') ?? ''));
         }
         $name = trim((string) ($student->getAttribute('parent_name') ?? ''));
+        if (!$contactProven) {
+            $phone = $name = '';
+        }
         $studentId = (int) $student->getKey();
 
-        return DB::transaction(function () use ($student, $studentId, $lineUserId, $bindingId, $phone, $name) {
+        return DB::transaction(function () use ($student, $studentId, $lineUserId, $bindingId, $phone, $name, $contactProven) {
             $guardian = $this->findOrCreateGuardian(
                 $name !== '' ? $name : null,
                 $phone !== '' ? $phone : null,
@@ -409,14 +417,17 @@ final class GuardianSyncService
                 'student_id' => $studentId,
                 'guardian_id' => $guardian->getKey(),
             ]);
+            // A link that already stood on a proven contact keeps its source when its owner also scans a QR.
+            $source = $contactProven ? StudentGuardian::SOURCE_LINE_BINDING
+                : ($link->exists && $link->isAccessGranted() ? (string) $link->source : StudentGuardian::SOURCE_PAIRING_QR);
             $link->fill([
                 'campus_id' => (int) ($student->CampusID ?? 0) ?: null,
                 'role' => $link->exists ? ($link->role ?: StudentGuardian::ROLE_GUARDIAN) : StudentGuardian::ROLE_GUARDIAN,
-                'is_primary' => $link->exists ? (bool) $link->is_primary : !$hasPrimary,
+                'is_primary' => $link->exists ? (bool) $link->is_primary : ($contactProven && !$hasPrimary),
                 'status' => StudentGuardian::STATUS_ACTIVE,
                 'notify_learning_feedback' => $link->exists ? (bool) $link->notify_learning_feedback : true,
                 'notify_tuition' => $link->exists ? (bool) $link->notify_tuition : true,
-                'source' => StudentGuardian::SOURCE_LINE_BINDING,
+                'source' => $source,
                 'student_line_binding_id' => $bindingId,
                 'revoked_at' => null,
             ]);

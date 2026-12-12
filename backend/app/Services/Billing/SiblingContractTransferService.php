@@ -174,8 +174,8 @@ final class SiblingContractTransferService
     private function hasFamilyLink(StudentClass $source, Student $target): bool
     {
         $sourceId = (int) $source->getAttribute('StudentID');
-        $viaGuardian = StudentGuardian::notRevoked()->where('student_id', $sourceId)
-            ->whereIn('guardian_id', StudentGuardian::notRevoked()->where('student_id', $target->id)->select('guardian_id'))
+        $viaGuardian = StudentGuardian::notRevoked()->contactProven()->where('student_id', $sourceId)
+            ->whereIn('guardian_id', StudentGuardian::notRevoked()->contactProven()->where('student_id', $target->id)->select('guardian_id'))
             ->exists();
         $phone = trim((string) (Student::query()->whereKey($sourceId)->value('parent_phone') ?? ''));
 

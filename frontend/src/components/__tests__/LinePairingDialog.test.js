@@ -56,6 +56,7 @@ describe('LinePairingDialog (PB-05, in-app #416)', () => {
   it('the student editor shows the entry only when the server says the campus may issue codes', () => {
     const page = readFileSync('src/pages/StudentsList.vue', 'utf8');
     expect(page).toContain('<button v-if="canIssuePairingCode"');
+    expect(page).toContain("guardians.value.some((g) => g.source !== 'pairing_qr')"); // a QR-only guardian never hides the registered parent
     expect(page).toContain('canIssuePairingCode.value = json.can_issue_pairing_code === true;');
     expect(readFileSync('src/components/LinePairingDialog.vue', 'utf8')).not.toMatch(/https?:\/\/(?!line\.me)[^'"`\s]*qr/i); // never an online QR service
   });
