@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-12-leave-asked-again
+    published_at: "2026-12-12"
+    audiences:
+      - director
+    importance: digest
+    title: 退回的請假可以再送一次
+    summary: 退回請假後，家長對同一堂再請一次，會重新出現在您的待處理清單。
+    items:
+      - category: improved
+        text: 如果之前訂的補課還在，清單會標出「已有補課」和日期，不會重複安排。
+    source_refs:
+      - "changelog:2026-12-12:leave-asked-again"
