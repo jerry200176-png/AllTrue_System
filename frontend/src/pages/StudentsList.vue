@@ -694,15 +694,15 @@
               <h3 class="tw:m-0 tw:text-tpl-body tw:font-semibold">家長／監護人</h3>
               <p :class="['tw:m-0', dataTable.sub]">主要聯絡人的姓名與手機即為本學生家長資訊來源；請在此維護，勿再另填一組家長欄位。</p>
               <p v-if="guardiansLoading" :class="['tw:m-0', dataTable.sub]" role="status">載入中…</p>
-              <p v-else-if="guardians.length === 0" :class="['tw:m-0', dataTable.sub]">
+              <p v-else-if="!hasContactGuardian" :class="['tw:m-0', dataTable.sub]">
                 尚無監護人紀錄
                 <span v-if="studentForm.parent_name || studentForm.parent_phone">
                   （既有家長：{{ studentForm.parent_name || '—' }}／{{ studentForm.parent_phone || '—' }}，請新增為監護人）
                 </span>
               </p>
-              <ul v-else class="tw:m-0 tw:grid tw:list-none tw:divide-y tw:divide-border tw:p-0">
+              <ul v-if="guardians.length" class="tw:m-0 tw:grid tw:list-none tw:divide-y tw:divide-border tw:p-0">
                 <li v-for="g in guardians" :key="g.id" class="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:py-2">
-                  <span class="tw:text-tpl-body tw:font-medium tw:wrap-anywhere">{{ g.display_name || '未命名' }} · {{ guardianRoleLabel(g.role) }}{{ g.is_primary ? ' · 主要聯絡人' : '' }}</span>
+                  <span class="tw:text-tpl-body tw:font-medium tw:wrap-anywhere">{{ g.display_name || (g.source === 'pairing_qr' ? 'LINE 掃碼綁定' : '未命名') }} · {{ guardianRoleLabel(g.role) }}{{ g.is_primary ? ' · 主要聯絡人' : '' }}</span>
                   <span :class="[dataTable.sub, 'tw:grow tw:wrap-anywhere']">{{ g.phone || g.line_user_id_masked || '—' }}</span>
                   <button type="button" :class="rowAction.dangerWrap" @click="removeGuardian(g.id)">解除</button>
                 </li>
@@ -1292,6 +1292,8 @@ const multiGuardianEnabled = ref(false);
 /** Edit + multi-guardian: guardians are SSOT — hide duplicate parent_name/phone editors. */
 const showLegacyParentFields = computed(() => !editingStudentId.value || !multiGuardianEnabled.value);
 const guardians = ref([]);
+// A guardian who only scanned a QR has no name or phone, so the registered parent still has to be shown (#1441).
+const hasContactGuardian = computed(() => guardians.value.some((g) => g.source !== 'pairing_qr'));
 const guardiansLoading = ref(false);
 const guardianError = ref('');
 const guardianForm = ref({
@@ -2563,7 +2565,7 @@ const fetchGuardians = async (studentId) => {
     const json = await res.json();
     guardians.value = json.guardians || [];
     // Prefill add form from legacy parent_* when no guardians yet (compat import path).
-    if (guardians.value.length === 0 && (studentForm.value.parent_name || studentForm.value.parent_phone)) {
+    if (!hasContactGuardian.value && (studentForm.value.parent_name || studentForm.value.parent_phone)) {
       guardianForm.value = {
         display_name: studentForm.value.parent_name || '',
         phone: studentForm.value.parent_phone || '',

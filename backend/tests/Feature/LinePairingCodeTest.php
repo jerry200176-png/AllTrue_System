@@ -251,6 +251,21 @@ class LinePairingCodeTest extends TestCase
         }
     }
 
+    public function test_a_scan_after_a_transfer_keeps_the_phone_proof_of_the_old_binding(): void
+    {
+        $this->fakeLine();
+        $student = $this->student();
+        $binding = StudentLineBinding::create([
+            'student_id' => $student->id, 'line_user_id' => $this->line('a'), 'campus_id' => CampusFactory::new()->create()->id,
+            'bound_at' => now(), 'verified_at' => now(), 'verification_method' => 'contact_phone',
+        ]);
+
+        $this->send($this->campus, $this->line('a'), '綁定碼 ' . $this->code($student));
+
+        $binding->refresh();
+        $this->assertSame([(int) $this->campus->id, 'contact_phone'], [(int) $binding->campus_id, $binding->verification_method]);
+    }
+
     public function test_a_relatives_scan_never_locks_out_the_registered_phone(): void
     {
         config(['perfflags.multi_guardian_enabled' => true]);
