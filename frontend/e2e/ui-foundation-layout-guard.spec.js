@@ -1295,17 +1295,29 @@ const PAGES = [
     setup: async (page) => {
       await page.getByRole('tab', { name: '讀書計畫' }).click();
       await expect(page.getByTestId('task-8')).toBeVisible();
-      // Five tabs must not widen the profile dialog: the tab strip scrolls inside itself, nothing overflows the dialog or the page.
+      // All six destinations must be visible without a horizontal swipe, even at the largest text size.
       const tabs = await page.evaluate(() => {
         const dialog = document.querySelector('[role="dialog"]').getBoundingClientRect();
         const list = document.querySelector('[data-testid="profile-tabs"]');
         const box = list.getBoundingClientRect();
-        const first = list.querySelector('[role="tab"]').getBoundingClientRect();
-        return { listRight: box.right, dialogRight: dialog.right, listScroll: getComputedStyle(list).overflowX, firstLeft: first.left - box.left, tabH: Math.min(...[...list.querySelectorAll('[role="tab"]')].map((t) => t.getBoundingClientRect().height)), dialogOverflow: document.querySelector('[role="dialog"]').scrollWidth - document.querySelector('[role="dialog"]').clientWidth };
+        const buttons = [...list.querySelectorAll('[role="tab"]')];
+        const rects = buttons.map((button) => button.getBoundingClientRect());
+        return {
+          listRight: box.right, dialogRight: dialog.right, firstLeft: rects[0].left - box.left,
+          labels: buttons.map((button) => button.textContent.trim()),
+          fits: rects.every((r) => r.left >= box.left && r.right <= box.right && r.top >= box.top && r.bottom <= box.bottom),
+          clipped: buttons.some((button) => button.scrollWidth > button.clientWidth + 1),
+          rows: new Set(rects.map((r) => Math.round(r.top))).size,
+          tabH: Math.min(...rects.map((r) => r.height)),
+          dialogOverflow: document.querySelector('[role="dialog"]').scrollWidth - document.querySelector('[role="dialog"]').clientWidth,
+        };
       });
       expect(tabs.listRight, 'tab strip wider than the dialog').toBeLessThanOrEqual(tabs.dialogRight + 1);
       expect(tabs.dialogOverflow, 'the dialog scrolls sideways').toBeLessThanOrEqual(0);
-      expect(tabs.listScroll).toBe('auto');
+      expect(tabs.labels).toEqual(['總覽', '學習計畫', '讀書計畫', '上課紀錄', '成績', '報告']);
+      expect(tabs.fits, 'one or more profile tabs need a horizontal swipe').toBe(true);
+      expect(tabs.clipped, 'a tab label overflows its target').toBe(false);
+      expect(tabs.rows).toBe(page.viewportSize().width >= 640 ? 1 : 2);
       expect(tabs.firstLeft, 'tabs start at the left edge of the strip').toBeLessThanOrEqual(8);
       expect(tabs.tabH, 'tab targets are at least 44px').toBeGreaterThanOrEqual(44);
       // Progress strip (step 3): three figures with the numbers of the fixture, each value on one line, nothing clipped, the strip

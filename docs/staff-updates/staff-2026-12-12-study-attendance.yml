@@ -11,5 +11,7 @@ updates:
     items:
       - category: improved
         text: 主任仍可在上課紀錄核對取消的堂次，無須重做點名。
+      - category: improved
+        text: 手機上六個分頁分兩行顯示，查成績和報告不用再左右滑動。
     source_refs:
       - "changelog:2026-12-12:study-attendance"
