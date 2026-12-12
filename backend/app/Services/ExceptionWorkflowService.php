@@ -72,12 +72,25 @@ class ExceptionWorkflowService
      */
     private function reopen(ExceptionWorkflow $case, array $attributes): ExceptionWorkflow
     {
-        $previous = $case->only(['status', 'closed_at', 'closed_reason', 'payload']);
+        $old = $case->payload ?? [];
+        $payload = array_merge($attributes['payload'] ?? [], [
+            'previous' => ['payload' => array_diff_key($old, ['previous' => 0])] + $case->only(['status', 'closed_at', 'closed_reason']),
+        ]);
+        // 撤銷請假 puts the lesson back but leaves the booked makeup. While that makeup stands, the director decides: the
+        // teacher stage would let the family book a second one unseen.
+        $makeupId = (int) ($old['confirmed_class_session_id'] ?? $old['existing_makeup']['class_session_id'] ?? 0);
+        $makeup = $makeupId > 0 ? ClassSession::query()->find($makeupId) : null;
+        if ($makeup && !in_array(strtolower((string) $makeup->Status), SessionStatus::futureReservationExclusionStatuses(), true)) {
+            $attributes = ['status' => 'open', 'teacher_user_id' => null] + $attributes;
+            $payload['existing_makeup'] = [
+                'class_session_id' => $makeupId, 'date' => substr((string) $makeup->SessionDate, 0, 10), 'start_time' => substr((string) $makeup->StartTime, 0, 5),
+            ];
+        }
         $case->candidates()->delete();
         $case->fill(array_merge([
             'status' => 'open', 'closed_at' => null, 'closed_reason' => null, 'teacher_user_id' => null, 'teacher_confirmed_at' => null,
             'offered_at' => null, 'failed_picks' => 0, 'escalated_at' => null, 'escalation_reason' => null,
-        ], $attributes, ['payload' => array_merge($attributes['payload'] ?? [], ['previous' => $previous])]))->save();
+        ], $attributes, ['payload' => $payload]))->save();
 
         return $case;
     }

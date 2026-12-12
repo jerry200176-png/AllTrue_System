@@ -124,6 +124,50 @@ class LeaveTeacherStageTest extends TestCase
             ->assertOk()->assertJsonPath('data.case.status', 'confirmed');
     }
 
+    public function test_a_leave_asked_again_after_a_rejection_goes_back_to_the_teacher(): void
+    {
+        [$teacher] = $this->makeTeacher();
+        [$student, , $session, $phone] = $this->makeCase($teacher->id);
+        $parent = $this->parentLogin($student->name, $phone);
+        $leave = fn () => $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", [], $this->bearer($parent))->assertOk()->json('workflow.id');
+        $id = (int) $leave();
+        app(\App\Services\ExceptionWorkflowService::class)->rejectLeave(ExceptionWorkflow::find($id), '請到課');
+
+        $this->assertSame($id, (int) $leave());
+
+        $case = ExceptionWorkflow::find($id);
+        $this->assertSame(['teacher_pending', $teacher->id, null], [$case->status, (int) $case->teacher_user_id, $case->closed_at]);
+        $this->assertSame(2, \Illuminate\Support\Facades\DB::table('notification_deliveries')->where('workflow_id', $id)->where('recipient_type', 'teacher')->count());
+    }
+
+    /** 撤銷請假 keeps the booked makeup: a new leave for the same lesson must not let the family book a second one. */
+    public function test_a_leave_asked_again_while_the_makeup_stands_goes_to_the_director(): void
+    {
+        [$teacher] = $this->makeTeacher();
+        [$student, $course, $session, $phone] = $this->makeCase($teacher->id);
+        $parent = $this->parentLogin($student->name, $phone);
+        $leave = fn () => (int) $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", [], $this->bearer($parent))->assertOk()->json('workflow.id');
+        $id = $leave();
+        $makeup = \App\Models\ClassSession::create([
+            'StudentClassID' => $course->ID, 'SessionDate' => '2026-05-07', 'StartTime' => '18:30', 'EndTime' => '20:30', 'Status' => 'scheduled',
+        ]);
+        $book = fn () => ExceptionWorkflow::find($id)->update(['status' => 'confirmed', 'closed_at' => now(), 'payload' => ['confirmed_class_session_id' => $makeup->id]]);
+        $book();
+        $session->update(['Status' => 'scheduled']);
+        $leave();
+
+        $case = ExceptionWorkflow::find($id);
+        $this->assertSame(['open', null], [$case->status, $case->teacher_user_id]);
+        $this->assertSame(['class_session_id' => $makeup->id, 'date' => '2026-05-07', 'start_time' => '18:30'], $case->payload['existing_makeup']);
+
+        // Once that makeup is cancelled the normal flow applies again.
+        $book();
+        $makeup->update(['Status' => 'cancelled']);
+        $session->update(['Status' => 'scheduled']);
+        $leave();
+        $this->assertSame('teacher_pending', ExceptionWorkflow::find($id)->status);
+    }
+
     public function test_teacher_confirm_refuses_a_conflicting_or_too_many_slots(): void
     {
         [$teacher, $teacherToken] = $this->makeTeacher();
