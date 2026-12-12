@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-12-feedback-push-zhongping-pilot
+    published_at: "2026-12-12"
+    audiences:
+      - director
+    importance: digest
+    title: 學習回饋通知，改在新莊中平試辦
+    summary: 新莊中平的家長留言與老師回覆會互相通知；板橋的試辦結束。
+    items:
+      - category: added
+        text: 新莊中平的家長送出學習回饋時，老師與主任的鈴鐺會收到通知。
+      - category: added
+        text: 新莊中平的老師或主任回覆後，有綁 LINE 的家長會收到 LINE；家長可以在設定裡關掉。
+      - category: improved
+        text: 板橋分校不再發送這個通知，留言與回覆仍可在系統裡看到。
+    source_refs:
+      - "changelog:2026-12-12:feedback-push-zhongping-pilot"
