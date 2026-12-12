@@ -1,6 +1,6 @@
 <template>
   <div v-if="show" class="modal-overlay" @click.self="$emit('close')">
-    <div class="modal course-modal manual-session-modal" role="dialog" aria-modal="true">
+    <div class="modal course-modal manual-session-modal" role="dialog" aria-modal="true" aria-label="排課">
       <h3 class="modal-title">排課</h3>
       <p class="modal-desc">{{ isMonthly ? '補入區間內的單堂課；月結依實際上課計費，不會扣除購買堂數。' : '逐堂手動排課：每次只新增一堂，課程時長沿用課程設定。' }}</p>
 
