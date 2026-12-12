@@ -4,7 +4,7 @@ updates:
     audiences:
       - director
     importance: digest
-    title: 補登的課改成請假，堂數會還回一對一共用方案
+    title: 補登的課改請假，堂數會還回方案
     summary: 建立一對一共用方案時補登的舊課，之後改成請假或取消，堂數會自動還回方案。
     items:
       - category: fixed
