@@ -152,7 +152,9 @@ describe('billWarningActions (#6124: no warning without a button)', () => {
   });
   it('offers 已核對 only when nothing is owed, course buttons only with a course, and nothing without a reason', () => {
     expect(ids(['amount_discrepancy'])).toEqual(['ask-hq']);
-    expect(ids(['amount_discrepancy'], { payable_outstanding: 0 })).toEqual(['ask-hq', 'checked']);
+    expect(ids(['amount_discrepancy'], { outstanding: 0 })).toEqual(['ask-hq', 'checked']);
+    expect(ids(['amount_discrepancy'], { payable_outstanding: 0, outstanding: 900 })).toEqual(['ask-hq']); // another period is owed
+    expect(ids(['unbilled_month'], { outstanding: 0 })).toEqual(['ask-hq']);
     expect(ids(['outside_contract_sessions'], { id: null, package_id: 7 })).toEqual(['student']);
     expect(ids([])).toEqual([]);
   });
