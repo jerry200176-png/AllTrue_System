@@ -59,6 +59,24 @@ class ContractSessionCoverageVerdictTest extends TestCase
         $this->assertCount(1, $reads('payment'));
     }
 
+    /** #5382: paid for all four lessons, but the bill's line still starts after the first one. */
+    public function test_month_paid_in_full_covers_a_lesson_before_the_line_dates(): void
+    {
+        $days = ['2026-07-03', '2026-07-10', '2026-07-17', '2026-07-24'];
+        $states = function (int $total) use ($days): array {
+            $course = $this->course([['2026-07', $total, 'paid', $total, [[$total, 'cash']]]], ['ScheduleMode' => 'date'], $days);
+            \App\Models\InvoiceItem::create(['InvoiceID' => \App\Models\Invoice::where('StudentClassID', $course->ID)->value('id'), 'StudentClassID' => $course->ID,
+                'Description' => '7月', 'Amount' => 4500, 'PeriodStart' => '2026-07-07', 'PeriodEnd' => '2026-07-31']);
+
+            return array_column($this->getJson("/api/v1/accounting/contracts/{$course->ID}/sessions",
+                ['Authorization' => 'Bearer ' . $this->token()])->assertOk()->json('sessions'), 'payment');
+        };
+
+        $this->assertSame(['paid', 'paid', 'paid', 'paid'], $states(6000));
+        // Three lessons paid: the first one really is on no bill and must keep saying so.
+        $this->assertSame(['no_invoice', 'paid', 'paid', 'paid'], $states(4500));
+    }
+
     /** #4842 review: a leave row uses no lesson, so 10 bought with 2 held and 1 leave leaves 8 to schedule (card reads 共 10 堂). */
     public function test_leave_row_does_not_shrink_unscheduled(): void
     {

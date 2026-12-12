@@ -635,6 +635,13 @@ class MonthlyBillingService
             // upcoming lessons too. Void/cancelled invoices keep the billed-only list.
             $includeUpcoming = !$projection['repriceable']
                 && !in_array((string) ($invoice->Status ?? ''), ['void', 'cancelled'], true);
+            // #5382: the line's dates can be older than its total. When the total is exactly the month's held lessons, every
+            // one of them is on this bill; widening to held days only adds no upcoming lesson.
+            if ($includeUpcoming && $serviceStart !== null && $serviceEnd !== null && ($projection['bills_whole_month'] ?? false)) {
+                $held = array_column($this->slipSessionDetailsForPeriod($monthlyCourse, $period), 'date');
+                $serviceStart = min($serviceStart, ...$held);
+                $serviceEnd = max($serviceEnd, ...$held);
+            }
             $rows = $this->slipSessionDetailsForPeriod($monthlyCourse, $period, $serviceStart, $serviceEnd, includeUpcoming: $includeUpcoming);
             // in-app #638: a bill for several monthly courses lists every course's lessons, not only the first one's.
             $others = array_values(array_diff($studentClassIds, [(int) $monthlyCourse->getKey()]));
