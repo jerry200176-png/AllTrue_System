@@ -51,7 +51,6 @@ export default {
     sessionLoadFailed: { type: Boolean, default: false },
     planningStatus: { type: Object, default: null },
     canQuickAdd: { type: Boolean, default: false },
-    canClose: { type: Boolean, default: false },
     isSessionMode: { type: Boolean, default: false },
     isMonthlyMode: { type: Boolean, default: false },
     isManualOccurrence: { type: Boolean, default: false },
@@ -337,15 +336,6 @@ export default {
               <Button v-if="n.action" :class="cls.primary" @click="act(n.action)">{{ n.actionLabel || '前往' }}</Button>
             </div>
           </BlurFade>
-          <BlurFade :delay="180" class="cmw__card--life tw:p-5" :class="cls.group">
-            <h3 class="tw:text-[length:var(--tpl-text-list)] tw:font-bold">課程狀態</h3>
-            <p class="tw:text-tpl-secondary">目前：{{ statusLabel }}</p>
-            <div class="tw:mt-3 tw:flex tw:flex-wrap tw:gap-3">
-              <Button v-if="course.status !== 'inactive'" variant="secondary" :class="cls.second" @click="act('pause')">暫停課程</Button>
-              <Button v-else :class="cls.primary" @click="act('resume')">恢復課程</Button>
-              <Button v-if="canClose" variant="secondary" :class="cls.second" @click="act('close')">結束課程</Button>
-            </div>
-          </BlurFade>
         </div>
 
         <div
@@ -392,7 +382,6 @@ export default {
               :course="course"
               :sessions="sessionUnits"
               :create-enabled="createEnabled"
-              :show-quick-add="false"
               @create-day="(p) => $emit('create-day', p)"
               :state-label="(u) => getSessionStateLabel(course, (u.date || '').slice(0, 10), u.id)"
               :can-move-session="canMoveLesson"

@@ -504,7 +504,6 @@
                             :sessions="primarySessionUnits(c)"
                             :create-enabled="resolveCourseSessionCreateWriter(c) !== 'none'"
                             @create-day="(payload) => openCourseSessionCalendarCreate(c, payload)"
-                            @quick-add="openQuickAddSessionModal(c)"
                           />
                           <div v-if="primarySessionUnits(c).length > 0" class="session-chip-filter" role="group" aria-label="篩選堂次" data-testid="session-chip-filter">
                             <Button
@@ -881,7 +880,7 @@
       :show-cancelled="showCancelledSessions.has(courseManagerCourse.id)"
       :show-session-notes="showSessionNotes" :session-load-failed="sessionDataLoadFailed"
       :planning-status="planningStatusVisible(courseManagerCourse) ? planningStatusFor(courseManagerCourse) : null"
-      :can-quick-add="canQuickAddSession(courseManagerCourse)" :can-close="canCloseCourse(courseManagerCourse)"
+      :can-quick-add="canQuickAddSession(courseManagerCourse)"
       :is-session-mode="isSessionMode(courseManagerCourse)" :is-monthly-mode="isMonthlyMode(courseManagerCourse)"
       :is-manual-occurrence="isManualOccurrenceCourse(courseManagerCourse)"
       :purchase-label="purchaseActionLabel(courseManagerCourse)"
@@ -997,12 +996,6 @@
               :slot-conflicts="editSaveError?.conflicts || []"
               @open-billing="openEditabilityAction('void_payment')"
             />
-          </div>
-          <div
-            v-if="editForm.payment_type === 'session' && editingCourseFromLaravel"
-            class="quick-add-session-link tw:mt-3 tw:text-right"
-          >
-            <Button type="button" variant="ghost" :class="control.row" @click="openQuickAddSessionFromEditModal">＋ 補課 / 補登（總堂數不變）</Button>
           </div>
         </div>
         <div :class="sheetDialog.footer">
@@ -1364,7 +1357,6 @@
       @start-reschedule="startSessionReschedule"
       @do-reschedule="doSessionReschedule"
       @fetch-makeup="fetchMakeupSlotsForEdit"
-      @add-session="addSessionFromModal"
       @start-substitute="startSubstitute"
       @do-substitute="doSubstitute"
       @open-substitute-v2="openSubstituteV2FromEdit"
@@ -3699,21 +3691,6 @@ async function runQuickAddCheck(courseIdOverride) {
   }, 300);
 }
 
-/** 編輯課程彈窗內開啟補課/補登（與列表補課同一支 API） */
-function openQuickAddSessionFromEditModal() {
-  const id = editingId.value;
-  if (!id || !editingCourseFromLaravel.value) return;
-  const row = courses.value.find((x) => String(x.id) === String(id));
-  const form = editForm.value;
-  openQuickAddSessionModal({
-    id,
-    student_name: row?.student_name || '—',
-    subject: form.subject || row?.subject || 'Math',
-    start_time: form.start_time || row?.start_time || '16:00',
-    duration_hours: form.duration_hours ?? row?.duration_hours ?? 2,
-  });
-}
-
 async function submitQuickAddSession() {
   const course = quickAddSessionCourse.value;
   if (!course?.id) return;
@@ -5102,7 +5079,7 @@ const {
   SESSION_STATUS_TRANSITIONS, SESSION_STATUS_LABELS,
   sessionStatusLabel, canTransitionTo, applySecondaryStatus,
   openSessionEdit, openSessionEditFromAction, closeSessionEdit,
-  addSessionFromModal, doStatusChange,
+  doStatusChange,
   startRetroLeave, doRetroLeave,
   startSessionReschedule, fetchMakeupSlotsForEdit, doSessionReschedule,
   startSubstitute, doSubstitute,

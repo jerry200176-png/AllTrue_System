@@ -2168,9 +2168,8 @@ test('layout guard: course-mgmt (edit dialog) focus trap, outside click, Esc and
   await expect(dialog).toHaveCount(0);
 });
 
-// While 補課 or 轉課 is open, the editor steps aside. It comes back with the same unsaved text.
+// While 轉課 is open, the editor steps aside. It comes back with the same unsaved text.
 for (const child of [
-  { name: '補課 form', open: (dialog) => dialog.getByRole('button', { name: /補課 \/ 補登/ }).click(), locate: (page) => page.getByRole('dialog', { name: '補課／補登（總堂數不變）' }), field: 'input[type="date"]' },
   { name: '轉課 form', open: (dialog) => dialog.getByRole('button', { name: /轉課/ }).first().click(), locate: (page) => page.locator('.modal-overlay').filter({ hasText: '轉課（改科目／老師／時段）' }), field: '#ct-start' },
 ]) {
   test(`layout guard: course-mgmt (edit dialog) ${child.name} opens on top and the editor comes back`, async ({ page }) => {
@@ -2196,7 +2195,6 @@ for (const child of [
     expect(onTop, 'the form field is the topmost element, not covered by the editor').toBe(true);
     await field.focus();
     await expect(field).toBeFocused();
-    if (child.field === 'input[type="date"]') { await field.fill('2026-12-01'); await expect(field).toHaveValue('2026-12-01'); }
     await overlay.getByRole('button', { name: '取消', exact: true }).click();
     await expect(overlay).toHaveCount(0);
     await expect(dialog).toBeVisible();

@@ -96,7 +96,7 @@ createApp({
         scheduleSummary: '每週二 19:00–20:00', remainingLabel: '剩 5 堂', nextSessionLabel: '9/15（二）19:00', paymentLabel: '已繳費',
         overviewNeeds: mode === 'needs' ? [{ id: 'n1', title: '續課提醒', detail: '剩 5 堂，快用完了。', action: 'purchase', actionLabel: '續課' }] : [],
         actionModel: { primary: { id: 'leave', label: '請假／調課' }, groups: [{ id: 'more', label: '更多', items: [{ id: 'substitute', label: '代課' }] }] },
-        canMoveLesson: () => true, calendarEnabled: true, createEnabled: true, canQuickAdd: true, canClose: true, isSessionMode: true,
+        canMoveLesson: () => true, calendarEnabled: true, createEnabled: true, canQuickAdd: true, isSessionMode: true,
         sessionUnits: units, cancelledUnits: [], pendingMakeups: [],
         formatSessionChipDate: (u) => `${u.date.slice(5).replace('-', '/')}（${'日一二三四五六'[new Date(`${u.date}T12:00:00`).getDay()]}）19:00`,
         getSessionStateClass: () => '', getSessionStateLabel: label, getSessionNumber: () => null, sessionRowKey: (u) => `${u.date}-${u.id}`,
