@@ -221,24 +221,20 @@ class PackageDeductionService
     /**
      * #4470: credit a debit that exists only in the package (a lesson already taught when the package was created, or a
      * conversion): the course ledger never knew it, so SessionDeductionService::reverseForSession() has nothing to reverse
-     * there. A group slot still charged by another member keeps one debit, moved to that member. Idempotent.
+     * there. Per-lesson packages only: a group slot's debit may belong to a member still attending, and moving it needs
+     * the slot design in #4470 item 3, so group packages keep the debit as before. Idempotent.
      */
     public static function reversePackageOnlyDebit(int $studentClassId, int $classSessionId, string $source,
         ?int $recordedBy = null, ?string $note = null): bool
     {
         $packageId = (int) StudentClass::where('ID', $studentClassId)->value('PackageID');
-        if ($packageId <= 0) {
+        if ($packageId <= 0 || self::groupSlot($packageId, $classSessionId) !== null) {
             return false;
         }
 
         return (bool) DB::transaction(function () use ($packageId, $studentClassId, $classSessionId, $source, $recordedBy, $note) {
             if (!self::reverseForSession($packageId, $studentClassId, $classSessionId, $source, $recordedBy, $note)) {
                 return false;
-            }
-            $slot = self::groupSlot($packageId, $classSessionId);
-            $heir = $slot === null ? null : self::chargedLessons($packageId, $slot)->firstWhere('id', '!=', $classSessionId);
-            if ($heir !== null) {
-                self::deductUnderSlotRule($packageId, (int) $heir->StudentClassID, (int) $heir->id, $source, $recordedBy, $note);
             }
             self::recomputeCounters($packageId);
 

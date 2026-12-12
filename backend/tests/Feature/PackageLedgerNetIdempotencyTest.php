@@ -228,28 +228,16 @@ class PackageLedgerNetIdempotencyTest extends TestCase
         $this->assertDatabaseMissing('session_deduction_ledger', ['class_session_id' => $session->id]);
     }
 
-    /** #4470: the slot another member still attends stays debited once, and is credited when that member leaves too. */
-    public function test_unmarking_a_package_only_carrier_keeps_the_slot_debited_while_a_sibling_attends(): void
+    /** #4470 item 3 is still open: a group slot's package-only debit may belong to a member still attending, so it stays. */
+    public function test_unmarking_a_package_only_group_lesson_leaves_the_slot_debit_alone(): void
     {
-        $teacherId = $this->makeTeacher()->id;
         $student = $this->makeStudent();
         $pkg = $this->makePackage($student->id, 'one_on_two', 10);
-        $carrier = $this->makeMember($pkg, $student->id, $teacherId, 'one_on_two');
-        $sibling = $this->makeMember($pkg, $student->id, $teacherId, 'one_on_two');
-        $carrierSession = $this->makeSession($carrier->ID);
-        $siblingSession = $this->makeSession($sibling->ID);
-        PackageDeductionService::deductUnderSlotRule($pkg->id, $carrier->ID, $carrierSession->id, 'attended');
-        PackageDeductionService::deductUnderSlotRule($pkg->id, $sibling->ID, $siblingSession->id, 'attended');
+        $sc = $this->makeMember($pkg, $student->id, $this->makeTeacher()->id, 'one_on_two');
+        $session = $this->makeSession($sc->ID);
+        PackageDeductionService::deductUnderSlotRule($pkg->id, $sc->ID, $session->id, 'attended');
 
-        $this->assertTrue(SessionDeductionService::reverseForSession($carrier->ID, $carrierSession->id, 'retro_leave'));
-        $carrierSession->update(['Status' => 'leave_adjusted']);
-        $pkg->refresh();
-        $this->assertSame(9, (int) $pkg->remaining_sessions);
-        $this->assertSame(0, $this->sessionNet($pkg->id, $carrierSession->id));
-        $this->assertSame(-1, $this->sessionNet($pkg->id, $siblingSession->id));
-
-        $this->assertTrue(SessionDeductionService::reverseForSession($sibling->ID, $siblingSession->id, 'retro_leave'));
-        $pkg->refresh();
-        $this->assertSame(10, (int) $pkg->remaining_sessions);
+        $this->assertFalse(SessionDeductionService::reverseForSession($sc->ID, $session->id, 'retro_leave'));
+        $this->assertSame(-1, $this->sessionNet($pkg->id, $session->id));
     }
 }

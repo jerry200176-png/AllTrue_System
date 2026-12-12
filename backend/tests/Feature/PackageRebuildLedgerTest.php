@@ -184,13 +184,13 @@ class PackageRebuildLedgerTest extends TestCase
         $this->assertSame(4, PackageSessionLedger::where('package_id', $pkg->id)->count());
     }
 
-    /** #4470: swipe and self-study lessons store seconds; "16:00:00" and "16:00" are one slot, as for live deductions. */
+    /** #4470: swipe and self-study lessons store seconds; 16:00:37 and 16:00 are one slot, as for live deductions. */
     public function test_rebuild_counts_a_slot_once_when_one_member_stores_seconds(): void
     {
         $teacher = $this->makeTeacher();
         $pkg = $this->makePackage('one_on_two', 12);
         $this->schedule($this->addMember($pkg, $teacher->id, 12), '2026-04-01', '16:00');
-        $this->schedule($this->addMember($pkg, $teacher->id, 12), '2026-04-01', '16:00:00');
+        $this->schedule($this->addMember($pkg, $teacher->id, 12), '2026-04-01', '16:00:37');
 
         $result = PackageDeductionService::rebuildLedgerFromSessions($pkg->id);
 
