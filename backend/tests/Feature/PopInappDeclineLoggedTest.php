@@ -554,6 +554,63 @@ class PopInappDeclineLoggedTest extends TestCase
         self::assertSame(0, DB::table('pop_approval_events')->count());
     }
 
+    public static function changedDecision(): array
+    {
+        return [['open'], ['lost-source'], ['no-reference']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('changedDecision')]
+    public function test_general_approval_rechecks_current_issue_and_reference(string $change): void
+    {
+        $id = $this->draftAnswer($this->answer());
+        if ($change === 'open') $this->remoteIssue['state'] = 'open';
+        if ($change === 'lost-source') $this->remoteIssue['body'] = '';
+        $reference = $change === 'no-reference' ? 'founder-go-' : 'founder-go-reviewed';
+        try {
+            $this->service->approve($id, $reference, 'user:'.$this->admin, 'super_admin', $this->deployed, $this->admin);
+            $this->fail('Expected refusal before recording an approval.');
+        } catch (RuntimeException) {
+            self::assertSame(0, DB::table('pop_approval_events')->count());
+        }
+    }
+
+    public function test_original_answer_stays_public_until_reopened_even_after_a_later_comment(): void
+    {
+        $p = $this->answer();
+        $id = $this->draftAnswer($p);
+        $this->approve($id);
+        self::assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
+        $new = BugReportService::addComment($p['bug_id'], $this->admin, '補充說明');
+        $path = '/api/v1/bugs/'.$p['bug_id'].'/comments/';
+        $hide = ['is_internal_note' => true];
+        $answer = $path.$p['answer_comment_id'].'/visibility';
+        $this->patchJson($answer, $hide, $this->human())->assertUnprocessable()->assertJsonPath('code', 'cannot_hide_recorded_answer');
+        $this->patchJson($path.$new->id.'/visibility', $hide, $this->human())->assertOk();
+        self::assertFalse(BugReportComment::findOrFail($p['answer_comment_id'])->is_internal_note);
+        BugReportService::addReporterCommentAndReopen($p['bug_id'], $this->reporter, '還有問題');
+        $this->patchJson($answer, $hide, $this->human())->assertOk();
+    }
+
+    public function test_answer_receipt_timeout_keeps_original_status_and_comment(): void
+    {
+        $id = $this->draftAnswer($this->answer());
+        $this->approve($id);
+        $injected = false;
+        DB::connection()->beforeExecuting(function (string $sql, array $bindings) use (&$injected): void {
+            if ($injected || !str_starts_with(strtolower($sql), 'insert') || !str_contains($sql, 'pop_execution_records')
+                || !in_array('execute', $bindings, true)) return;
+            $injected = true;
+            throw new \Illuminate\Database\QueryException('mysql', $sql, [],
+                new \PDOException('SQLSTATE[HY000]: General error: 1205 Lock wait timeout exceeded; try restarting transaction'));
+        });
+        self::assertSame('failed', $this->service->runApprovedLocally($id)['status']);
+        self::assertTrue($injected);
+        self::assertSame(1, BugReportStatusLog::where('bug_report_id', $this->bug->id)->count());
+        self::assertSame(1, BugReportComment::where('bug_report_id', $this->bug->id)->count());
+        self::assertContains((int) $this->bug->id, BugReportService::loggedNotDoneIds());
+        self::assertSame('failed', DB::table('pop_execution_records')->where('operation_id', $id)->where('phase', 'execute')->value('result'));
+    }
+
     private function params(array $extra = []): array
     {
         return array_replace(['bug_id' => (int) $this->bug->id, 'campus_id' => $this->campus, 'github_issue_url' => $this->url,
