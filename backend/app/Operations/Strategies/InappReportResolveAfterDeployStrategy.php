@@ -54,7 +54,7 @@ final class InappReportResolveAfterDeployStrategy
         $bug = BugReport::query()->whereKey($bugId)->first();
         if (!$bug) return $this->result(['report_missing'], $p);
         $status = (string) $bug->getRawOriginal('status');
-        $logged = $status === 'closed' ? $this->loggedClose($bugId, $url) : null;
+        $logged = $status === 'closed' ? BugReportService::shippableLoggedClose($bugId, $url) : null;
         $answered = $status === 'triaged' ? $this->answeredSuggestion($bug, $url, $p['public_reply']) : null;
         if ((int) $bug->getAttribute('CampusID') !== $p['campus_id']) $errors[] = 'report_outside_campus';
         if (!in_array($status, self::FROM, true) && $logged === null) $errors[] = 'status_not_resolvable';
@@ -104,7 +104,7 @@ final class InappReportResolveAfterDeployStrategy
                 InappStandingPolicy::assertKillSwitchesOpen((string) $context['operation_id']);
                 if (!$bug || (int) $bug->getAttribute('CampusID') !== (int) $p['campus_id']) throw new RuntimeException('inapp_resolve_report_outside_campus');
                 $from = (string) $bug->getRawOriginal('status');
-                $logged = $from === 'closed' ? $this->loggedClose($bugId, $p['github_issue_url']) : null;
+                $logged = $from === 'closed' ? BugReportService::shippableLoggedClose($bugId, $p['github_issue_url']) : null;
                 if ($from !== ($plan['from_status'] ?? null) || $logged !== ($plan['logged_close'] ?? null)
                     || (!in_array($from, self::FROM, true) && $logged === null)) throw new RuntimeException('inapp_resolve_status_changed');
                 if (!BugReportWritebackEvidence::verify($bug, (string) $p['writeback_proof']['captured_at'], (string) $p['writeback_proof']['proof'])) {
@@ -185,7 +185,7 @@ final class InappReportResolveAfterDeployStrategy
                 ->where('evidence_type', BugReportEvidence::TYPE_RESOLUTION_PRODUCTION_VERIFICATION)->where('verified_by', (int) ($result['author_id'] ?? 0))
                 ->where('production_revision', $result['production_revision'])->where('deploy_run_id', $result['deploy_run_id'] ?? null)->exists();
             $ok = ($result['ok'] ?? false) === true && BugReport::query()->whereKey($bugId)->value('status') === 'closed'
-                && $this->loggedClose($bugId, $result['issue_url']) === $p && $evidence
+                && BugReportService::shippableLoggedClose($bugId, $result['issue_url']) === $p && $evidence
                 && $reply !== null && hash('sha256', (string) $reply->body) === ($result['reply_sha256'] ?? null);
 
             return ['ok' => $ok, 'errors' => $ok ? [] : ['logged_ship_not_verified'], 'checks' => ['logged_closed', 'production_evidence', 'public_reply']];
@@ -227,22 +227,11 @@ final class InappReportResolveAfterDeployStrategy
             ->contains(fn ($note): bool => str_contains((string) $note, BugReportService::CLOSED_AS_LOGGED_NOTE));
     }
 
-    /** Only this exact latest close cycle and its issue may use the newly authorized branch. */
-    private function loggedClose(int $bugId, string $issueUrl): ?array
-    {
-        $linked = BugReportService::loggedCloseDisposition($bugId);
-        if (!in_array($linked['kind'] ?? null, InappStandingPolicy::LOGGED_DISPOSITIONS, true)
-            || ($linked['github_issue_url'] ?? null) !== $issueUrl) return null;
-        $id = (int) BugReportStatusLog::query()->where('bug_report_id', $bugId)->where('to_status', 'closed')->max('id');
-
-        return $id > 0 ? ['id' => $id, 'kind' => $linked['kind']] : null;
-    }
-
     /** The exact previous logged phase and verified support reply make this a re-close, not a bug resolution. */
     private function answeredSuggestion(BugReport $bug, string $issueUrl, string $reply): ?array
     {
         $bugId = (int) $bug->getKey();
-        $close = $this->loggedClose($bugId, $issueUrl);
+        $close = BugReportService::shippableLoggedClose($bugId, $issueUrl);
         if (!$close || (BugReportService::latestDispositionWithKind($bugId)['kind'] ?? null) !== $close['kind']) return null;
         $cycle = InappReopenedSuggestion::answeredCycle($bug, $close, $issueUrl, $reply);
 
@@ -259,7 +248,7 @@ final class InappReportResolveAfterDeployStrategy
             BugReportService::CLOSED_AS_LOGGED_NOTE . "\n已使用原客服回覆與正式上線紀錄結案。", [
                 'disposition' => $answered['previous_close']['kind'], 'github_issue_url' => $p['github_issue_url'],
             ]));
-        $closed = $this->loggedClose($bugId, $p['github_issue_url']);
+        $closed = BugReportService::shippableLoggedClose($bugId, $p['github_issue_url']);
         if ($closed === null || $closed['id'] <= $answered['reopen_id']) throw new RuntimeException('inapp_resolve_answered_close_missing');
         BugReportEvidence::create([
             'bug_report_id' => $bugId, 'evidence_type' => BugReportEvidence::TYPE_RESOLUTION_PRODUCTION_VERIFICATION,
@@ -277,7 +266,7 @@ final class InappReportResolveAfterDeployStrategy
     {
         $bug = BugReport::query()->find($result['bug_id'] ?? null);
         if (($result['ok'] ?? null) !== true || !$bug || $bug->status !== 'closed'
-            || ($this->loggedClose((int) $bug->id, $result['issue_url'])['id'] ?? null) !== $result['reclosed_id']) return false;
+            || (BugReportService::shippableLoggedClose((int) $bug->id, $result['issue_url'])['id'] ?? null) !== $result['reclosed_id']) return false;
         $reply = BugReportComment::query()->where('bug_report_id', $bug->id)->where('is_internal_note', false)
             ->whereKey($result['reused_comment_id'])->first();
         $origin = $reply === null ? null : InappSupportCommentOrigin::receipts($bug, [$reply])[$result['reused_comment_id']] ?? null;
@@ -297,10 +286,7 @@ final class InappReportResolveAfterDeployStrategy
     private function loggedBlockers(BugReport $bug, array $logged, ?int $author, string $issueUrl): array
     {
         $errors = InappReportReplyGuard::loggedReportViolations($bug, $author, $logged, $issueUrl);
-        $prefix = 'logged_ship:' . $logged['id'] . ':';
-        // The underscore is literal namespace text, not SQL LIKE's single-character wildcard.
-        if (BugReportEvidence::query()->where('bug_report_id', $bug->getKey())->pluck('source_ref')
-            ->contains(static fn ($ref): bool => is_string($ref) && str_starts_with($ref, $prefix))) {
+        if (BugReportService::hasLoggedShipNotice((int) $bug->getKey(), (int) $logged['id'])) {
             $errors[] = 'logged_ship_already_notified';
         }
 

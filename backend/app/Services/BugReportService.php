@@ -9,6 +9,7 @@ use App\Models\BugReportEvidence;
 use App\Models\BugReportStatusLog;
 use App\Models\BugReportUserRead;
 use App\Models\User;
+use App\Operations\Inapp\InappStandingPolicy;
 use App\Operations\Inapp\InappSupportCommentOrigin;
 use App\Operations\Inapp\NativeInappCommentOrigin;
 use Carbon\Carbon;
@@ -1300,17 +1301,41 @@ class BugReportService
      */
     public static function loggedCloseDisposition(int $bugId): ?array
     {
+        return self::latestLoggedClose($bugId)['disposition'] ?? null;
+    }
+
+    /** @return array{id:int, kind:string}|null */
+    public static function shippableLoggedClose(int $bugId, string $issueUrl): ?array
+    {
+        $close = self::latestLoggedClose($bugId);
+        $kind = $close['disposition']['kind'] ?? null;
+        if ($close === null || !in_array($kind, InappStandingPolicy::LOGGED_DISPOSITIONS, true)
+            || ($close['disposition']['github_issue_url'] ?? null) !== $issueUrl) {
+            return null;
+        }
+
+        return ['id' => $close['id'], 'kind' => $kind];
+    }
+
+    /** Read the ID and disposition from the same row, even if the report is reopened during planning.
+     * @return array{id:int, disposition:array<string,mixed>}|null
+     */
+    private static function latestLoggedClose(int $bugId): ?array
+    {
         $closeLog = BugReportStatusLog::query()
             ->where('bug_report_id', $bugId)
             ->where('to_status', 'closed')
             ->orderByDesc('id')
             ->first();
         $note = (string) ($closeLog->note ?? '');
-        if (!str_contains($note, self::CLOSED_AS_LOGGED_NOTE)) {
+        if (!$closeLog || !str_contains($note, self::CLOSED_AS_LOGGED_NOTE)) {
             return null;
         }
 
-        return self::parseMarkerPayload($note, self::DISPOSITION_MARKER) ?? [];
+        return [
+            'id' => (int) $closeLog->getKey(),
+            'disposition' => self::parseMarkerPayload($note, self::DISPOSITION_MARKER) ?? [],
+        ];
     }
 
     /**
@@ -1361,13 +1386,13 @@ class BugReportService
         });
     }
 
-    /** Evidence source_ref prefix tying a ship notice to the latest close log of the report. */
-    private static function loggedShipRefPrefix(int $bugId): string
+    /** A new deploy does not start a new reporting cycle. Match the literal underscore and full close ID. */
+    public static function hasLoggedShipNotice(int $bugId, int $closeId): bool
     {
-        $closeLogId = (int) BugReportStatusLog::query()->where('bug_report_id', $bugId)
-            ->where('to_status', 'closed')->max('id');
+        $prefix = 'logged_ship:' . $closeId . ':';
 
-        return 'logged_ship:' . $closeLogId . ':';
+        return BugReportEvidence::query()->where('bug_report_id', $bugId)->pluck('source_ref')
+            ->contains(static fn ($ref): bool => is_string($ref) && str_starts_with($ref, $prefix));
     }
 
     /**
@@ -1397,16 +1422,16 @@ class BugReportService
             if (!$bug || $bug->getAttribute('status') !== 'closed') {
                 return ['ok' => false, 'code' => 'not_logged', 'message' => 'report is not closed as a logged suggestion'];
             }
-            $logged = self::loggedCloseDisposition($bugId);
-            if ($logged === null || ($logged['github_issue_url'] ?? null) !== $issueUrl) {
+            $logged = self::shippableLoggedClose($bugId, $issueUrl);
+            if ($logged === null) {
                 return ['ok' => false, 'code' => 'not_logged', 'message' => 'report is not closed as a logged suggestion for this issue'];
             }
             // Bound to this close cycle: a later reopen + re-close does not inherit the old ship.
-            $sourceRef = self::loggedShipRefPrefix($bugId) . $productionRevision;
-            $exists = BugReportEvidence::query()->where('bug_report_id', $bugId)->where('source_ref', $sourceRef)->exists();
-            if ($exists) {
+            $closeId = $logged['id'];
+            if (self::hasLoggedShipNotice($bugId, $closeId)) {
                 return ['ok' => true, 'action' => 'already_notified'];
             }
+            $sourceRef = 'logged_ship:' . $closeId . ':' . $productionRevision;
             $evidence = new BugReportEvidence();
             $evidence->fill([
                 'bug_report_id' => $bugId,

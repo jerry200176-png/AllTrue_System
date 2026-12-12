@@ -609,6 +609,20 @@ class BugReporterTimeoutTest extends TestCase
         Carbon::setTestNow();
     }
 
+    public function test_ship_notice_refuses_decisions_even_if_the_issue_matches(): void
+    {
+        [$admin, $reporter] = $this->seedUsers();
+        $issue = 'https://github.com/jerry200176-png/AllTrue_System/issues/1';
+        foreach (['not_planned', 'duplicate'] as $kind) {
+            $bug = $this->makeTriagedBug($admin->id, $reporter->id, Carbon::now()->subDay(), false);
+            self::assertSame('closed', BugReportService::closeAsLogged($bug->id, $admin->id, $kind, $issue, '已回覆')['action']);
+            $result = BugReportService::notifyLoggedSuggestionShipped($bug->id, $admin->id, $issue, str_repeat('a', 40), '1', '已上線');
+            self::assertSame('not_logged', $result['code'] ?? null, $kind);
+            self::assertFalse(BugReportComment::where('bug_report_id', $bug->id)->where('body', '已上線')->exists());
+            self::assertDatabaseMissing('bug_report_evidence', ['bug_report_id' => $bug->id]);
+        }
+    }
+
     public function test_logged_close_rerun_and_ship_notice_are_gated_and_recorded(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-10-03 12:00:00'));
@@ -635,6 +649,9 @@ class BugReporterTimeoutTest extends TestCase
         $this->assertSame('notified', BugReportService::notifyLoggedSuggestionShipped($bug->id, $admin->id, $issue, $sha, '99', '已上線')['action']);
         $this->assertTrue($bug->fresh()->updated_at->equalTo(Carbon::now()), 'ship notice bumps updated_at so the list shows it unread');
         $this->assertSame('already_notified', BugReportService::notifyLoggedSuggestionShipped($bug->id, $admin->id, $issue, $sha, '99', '已上線')['action']);
+        self::assertSame('already_notified', BugReportService::notifyLoggedSuggestionShipped($bug->id, $admin->id, $issue, str_repeat('b', 40), '100', '已上線')['action']);
+        self::assertSame([], BugReportService::loggedNotDoneIds([$bug->id]));
+        self::assertSame(1, \App\Models\BugReportEvidence::where('bug_report_id', $bug->id)->count());
         $this->assertSame(1, BugReportComment::where('bug_report_id', $bug->id)->where('body', '已上線')->count());
         $this->assertSame('closed', $bug->fresh()->status);
 
@@ -659,6 +676,10 @@ class BugReporterTimeoutTest extends TestCase
         $this->assertNull($loop['deploy_run_id']);
         $closeLog = BugReportStatusLog::where('bug_report_id', $bug->id)->where('to_status', 'closed')->orderByDesc('id')->first();
         $this->assertSame('已收進產品清單', BugReportService::stripMachineMarkers((string) $closeLog->note), 'reporters never see the machine marker');
+
+        self::assertSame([$bug->id], BugReportService::loggedNotDoneIds([$bug->id]));
+        self::assertSame('notified', BugReportService::notifyLoggedSuggestionShipped($bug->id, $admin->id, $wrongIssue, $sha, '101', '第二次交付')['action']);
+        self::assertSame([], BugReportService::loggedNotDoneIds([$bug->id]));
 
         Carbon::setTestNow();
     }
