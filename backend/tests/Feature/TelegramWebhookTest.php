@@ -114,7 +114,7 @@ class TelegramWebhookTest extends TestCase
         $this->say('tw_ok', 333, "/start {$code}"); // reuse
         $fresh = $student->fresh();
         $this->assertNull($fresh->TelegramID2);
-        Http::assertSent(fn ($r) => $r['chat_id'] === '333' && str_contains((string) $r['text'], '無效或已過期'));
+        Http::assertSent(fn ($r) => $r['chat_id'] === '333' && str_contains((string) $r['text'], '已經不能用了'));
     }
 
     public function test_expired_code_is_refused(): void
