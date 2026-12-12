@@ -28,6 +28,7 @@ describe('CourseManagement lens UX', () => {
     expect(activeSection).toContain('@sessions="openUsageReviewSessions(c)" @ledger="openLedgerForCourse(c)"');
     expect(usageNotice).toContain('查看上課紀錄');
     expect(usageNotice).toContain('查看學生帳務');
+    expect(usageNotice).not.toContain('意見與建議'); // one reason line, no instruction paragraph
   });
 
   it('uses the shared warning helper for active and history cards', () => {
