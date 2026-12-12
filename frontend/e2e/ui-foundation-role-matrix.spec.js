@@ -113,6 +113,21 @@ for (const width of [375, 1280]) {
   });
 }
 
+test('parent portal: an empty account has nothing due and does not claim a payment was received', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => localStorage.setItem('parent_portal_token', 'e2e-empty'));
+  await page.route('**/api/v1/**', (route) => route.fulfill({ json: route.request().url().includes('/parent/dashboard') ? {
+    ...PARENT_DASHBOARD, classes: [], payment_alerts: [], invoices: [], invoices_available: true,
+    amount_due: 0, amount_due_status: 'not_due', amount_due_count: 0,
+  } : { data: [] } }));
+  await page.goto('/pilot-mount.html?page=parent');
+  const card = page.locator('[data-guide="parent-home-money"]');
+  await expect(card.getByText('目前不用繳費', { exact: true })).toBeVisible();
+  await expect(card.getByRole('button')).toHaveCount(0);
+  await page.locator('#parent-tab-billing').click();
+  await expect(page.getByTestId('parent-billing-summary')).toHaveText('目前不用繳費');
+});
+
 test('parent portal: an uncertain balance replaces a stale reminder without a payment prompt', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.addInitScript(() => localStorage.setItem('parent_portal_token', 'e2e-review'));

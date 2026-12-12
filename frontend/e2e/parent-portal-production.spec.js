@@ -42,7 +42,7 @@ async function assertParentSurface(page, viewport, testInfo) {
   await expect(homeTab).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('[data-guide="parent-home"]')).toBeVisible();
   await expect(page.getByText('下一堂課', { exact: true })).toBeVisible();
-  await expect(page.getByText('本期學費已繳清，謝謝您', { exact: true })).toBeVisible();
+  await expect(page.locator('[data-guide="parent-home-money"]').getByText('目前不用繳費', { exact: true })).toBeVisible();
   await expect(page.getByText('老師的新回饋', { exact: true })).toBeVisible();
 
   await scheduleTab.click();
