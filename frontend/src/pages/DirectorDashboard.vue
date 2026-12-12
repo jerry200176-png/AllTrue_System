@@ -246,7 +246,7 @@
                     <strong>{{ schedule.student_name || '未命名學生' }}</strong>
                     <span>{{ schedule.subject || schedule.subject_name || '—' }}</span>
                     <span>{{ schedule.teacher_name || '—' }}</span>
-                    <span :class="`director-schedule-row__status director-schedule-row__status--${schedule.status}`">{{ formatScheduleStatus(schedule.status) }}</span>
+                    <span :class="`director-schedule-row__status director-schedule-row__status--${schedule.status}`">{{ DAY_STATUS_LABELS[schedule.status] }}</span>
                   </div>
                 </div>
                 <footer v-if="pendingAttendanceCount" class="surface-panel__footer"><span>{{ pendingAttendanceCount }} 堂尚未完成點名</span><button type="button" class="text-action" @click="goToAttendance">前往點名</button></footer>
@@ -412,7 +412,7 @@ import {
 import { parseInboxCount } from '../lib/actionInboxContract.js';
 import { formatDirectorPersonName } from '../lib/studentClassDisplay.js';
 import { formatCourseRef } from '../lib/studentBillingRows.js';
-import { buildDirectorDashboardTasks, directorDayRows } from '../lib/directorDashboardTasks.js';
+import { buildDirectorDashboardTasks, DAY_STATUS_LABELS, directorDayRows } from '../lib/directorDashboardTasks.js';
 import { runDashboardLoaders } from '../lib/dashboardLoadPlan.js';
 import { trackedFetch } from '../lib/loadingBar';
 
@@ -660,15 +660,22 @@ const pendingAttendanceCount = computed(() =>
   todaySchedules.value.filter(s => s.status === 'scheduled').length
 );
 
-// Leave and absence are settled. A preview has no ClassSession ID and cannot be marked.
+// Confirmed leave and absence are settled. Open requests, moves and previews are not attendance.
 const previewCount = computed(() => todaySchedules.value.filter(s => s.status === 'projected').length);
-const rollCallTotal = computed(() => todaySchedules.value.length - previewCount.value);
+const requestedCount = computed(() => todaySchedules.value.filter(s => s.status === 'leave_requested').length);
+const movedCount = computed(() => todaySchedules.value.filter(s => s.status === 'rescheduled').length);
+const suspendedCount = computed(() => todaySchedules.value.filter(s => s.status === 'suspended').length);
+const rollCallTotal = computed(() => todaySchedules.value.length - previewCount.value
+  - requestedCount.value - movedCount.value - suspendedCount.value);
 const attendedCount = computed(() => rollCallTotal.value - pendingAttendanceCount.value);
 const scheduleSummary = computed(() => {
   if (heroLoading.value) return '載入中…';
   if (scheduleError.value) return '今日課表暫時無法載入';
   const parts = [];
   if (pendingAttendanceCount.value) parts.push('還有 ' + pendingAttendanceCount.value + ' 堂沒點名');
+  if (requestedCount.value) parts.push(requestedCount.value + ' 堂請假申請中');
+  if (movedCount.value) parts.push(movedCount.value + ' 堂已改期');
+  if (suspendedCount.value) parts.push(suspendedCount.value + ' 堂停課');
   if (previewCount.value) parts.push(previewCount.value + ' 堂預排待核對');
   return parts.join('，') || (rollCallTotal.value ? '都點名了' : '今天沒有課');
 });
@@ -1003,14 +1010,6 @@ const openPaymentCenter = (student) => {
 
 const formatTime = (timeStr) => timeStr || '--:--';
 
-const formatScheduleStatus = (status) => {
-  const map = {
-    scheduled: '待到班', attended: '已到班', completed: '已下課', projected: '預排待核對',
-    cancelled: '已取消', leave: '請假', leave_adjusted: '請假(順延)',
-    excused: '請假', absent: '缺席', late: '遲到',
-  };
-  return map[String(status || '').toLowerCase()] || String(status || '—');
-};
 
 const localTodayYmd = () => {
   const d = new Date();

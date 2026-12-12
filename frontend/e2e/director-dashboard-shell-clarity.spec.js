@@ -82,6 +82,8 @@ async function openPilot(page, {
         teacher_name: '測試老師', start_time: '10:00', end_time: '11:00', status: 'scheduled', subject_name: '數學' };
       const preview = { ...session, id: null, student_class_id: 802, student_name: '預排學生', status: 'projected' };
       const data = mode === 'empty' || branch === 2 ? [] : mode === 'preview-only' ? [preview]
+        : mode === 'unknown-status' ? [{ ...session, status: 'unknown' }]
+        : mode === 'pending-change' ? [{ ...session, status: 'leave_requested' }]
         : mode === 'mixed' ? [session, { ...session, id: 903, student_class_id: 803, status: 'attended' }, preview] : [session];
       await route.fulfill({ json: mode === 'old-api' ? { data: [] } : {
         api_kind: 'director_today', completeness: 'full', branch_id: branch, date: ymdInTaipei(), data,
@@ -435,6 +437,17 @@ for (const viewport of [VIEWPORTS[0], VIEWPORTS[3]]) {
 test('today preview cannot turn a missing real lesson into completed attendance', async ({ page }) => {
   await openPilot(page, { viewport: VIEWPORTS[0], mode: 'preview-only' });
   await expect(page.getByTestId('hero-marked')).toHaveText('1 堂預排待核對');
+});
+
+test('today preview refuses to treat an unknown status as attendance', async ({ page }) => {
+  await openPilot(page, { viewport: VIEWPORTS[0], mode: 'unknown-status' });
+  await expect(page.getByTestId('hero-marked')).toHaveText('今日課表暫時無法載入');
+});
+
+test('today preview never counts a pending leave as marked attendance', async ({ page }) => {
+  await openPilot(page, { viewport: VIEWPORTS[0], mode: 'pending-change' });
+  await expect(page.getByTestId('hero-marked')).toHaveText('1 堂請假申請中');
+  await expect(page.getByRole('img', { name: '正式 0 堂已點名 0 堂' })).toBeVisible();
 });
 
 test('today preview on an older server never reports a false empty day', async ({ page }) => {

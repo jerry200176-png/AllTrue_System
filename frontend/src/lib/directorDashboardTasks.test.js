@@ -31,15 +31,19 @@ assert.equal(buildDirectorDashboardTasks({}).length, 0);
 
 const date = '2026-06-20';
 const day = { api_kind: 'director_today', completeness: 'full', branch_id: 1, date, data: [] };
-const real = { id: 9, student_class_id: 3, status: 'scheduled', start_time: '10:00' };
-const preview = { ...real, id: null, status: 'projected', start_time: '14:00' };
+const real = { id: 9, student_class_id: 3, status: 'scheduled', start_time: '10:00', end_time: '12:00' };
+const preview = { ...real, id: null, status: 'projected', start_time: '14:00', end_time: '16:00' };
 assert.deepEqual(directorDayRows(day, 1, date), []);
 assert.deepEqual(directorDayRows({ ...day, data: [real, preview] }, 1, date).map(r => r.key), ['lesson-9', 'preview-3-14:00']);
-for (const status of ['scheduled', 'rescheduled', 'leave']) {
+for (const status of ['scheduled', 'rescheduled', 'leave', 'suspended', 'trial', 'trial_absent',
+  'tutoring_attend', 'tutoring_absent', 'duty', 'late', 'attended', 'completed', 'absent']) {
   assert.equal(directorDayRows({ ...day, data: [{ ...real, status }] }, 1, date).length, 1);
 }
 for (const invalid of [{ ...real, status: 'superseded' }, { ...real, status: 'cancelled' }, { ...real, status: 'voided' },
-  { ...preview, id: 12 }, { ...real, id: null }, { status: 'Leave' }]) {
+  { ...preview, id: 12 }, { ...real, id: null }, { ...real, status: 'Leave' }, { ...real, status: 'unknown' },
+  { ...real, status: 'constructor' }, { ...real, status: ['scheduled'] },
+  { ...real, start_time: '24:00' }, { ...real, end_time: '10:72' }, { ...preview, start_time: null },
+  { ...real, start_time: '9:30' }, { ...real, end_time: undefined }, { ...preview, end_time: ['15:00'] }]) {
   assert.throws(() => directorDayRows({ ...day, data: [invalid] }, 1, date));
 }
 for (const fields of [{ date: '2026-06-19' }, { branch_id: 2 }, { api_kind: 'projection' },

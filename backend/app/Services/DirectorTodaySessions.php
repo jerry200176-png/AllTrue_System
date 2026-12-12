@@ -2,6 +2,9 @@
 
 namespace App\Services;
 
+use App\Models\ClassSession;
+use App\Models\StudentClass;
+use App\Services\Scheduling\ContractSessionSchedule;
 use App\Support\SessionStatus;
 use App\Support\TeachingCampus;
 use Carbon\Carbon;
@@ -13,7 +16,7 @@ final class DirectorTodaySessions
 {
     public function __construct(
         private ClassSessionIndexReadService $index,
-        private ClassSessionIndexProjectionService $projection,
+        private ClassSessionMaterializationService $availability,
     ) {
     }
 
@@ -34,11 +37,10 @@ final class DirectorTodaySessions
         $rows = $this->index->buildQuery($scope)->orderBy('cs.id')->limit(15001)->get();
         abort_if($rows->count() > 15000, 413, 'Today exceeds the session read limit');
 
-        $result = $occupied = $represented = [];
+        $result = $occupied = [];
         foreach ($rows as $row) {
             $item = $this->index->transformRow($row, $role === 'super_admin' ? [] : $campuses);
             $course = $item->student_class_id;
-            $represented[$course] = true;
             $occupied[SubstituteScheduleService::occurrenceKey($course, $date, $item->start_time)] = true;
             $status = strtolower($item->status);
             if (in_array($status, ['cancelled', 'voided'], true)) {
@@ -52,8 +54,9 @@ final class DirectorTodaySessions
             ];
         }
 
-        $slots = $this->exceptions($branch, $date, $occupied, $represented);
-        $ids = $this->contracts($branch)
+        $dated = [];
+        $slots = $this->exceptions($branch, $date, $occupied, $dated);
+        $weekly = $this->contracts($branch)
             ->where('sc.ScheduleMode', 'count')->where('sc.SessionCount', '>', 0)
             // A reservation moved to a different date still occupies a purchased lesson.
             ->where('sc.SessionCount', '>', fn ($q) => $q->from('ClassSession as held')
@@ -67,18 +70,9 @@ final class DirectorTodaySessions
                 foreach (['week', 'week1', 'week2', 'week3', 'week4', 'week5', 'week6'] as $day) {
                     $q->orWhere("sc.{$day}", $today->dayOfWeekIso);
                 }
-            })->pluck('sc.ID')->map(fn ($id) => (int) $id)->diff(array_keys($represented))->values()->all();
+            })->pluck('sc.ID')->map(fn ($id) => (int) $id)->diff(array_keys($dated))->values()->all();
 
-        // The same course/day projection as the calendar. Never infer a second slot from a weekly
-        // template if a dated decision already describes this course today.
-        foreach ($this->projection->buildProjectedByClassForIndex($scope, [], $date, $date, $ids, true) as $projected) {
-            foreach ($projected as $slot) {
-                if ($slot['session_date'] === $date) {
-                    $slots[] = $slot;
-                }
-            }
-        }
-        $result = array_merge($result, $this->previews($date, $slots));
+        $result = array_merge($result, $this->previews($branch, $date, $slots, $weekly));
         usort($result, fn ($a, $b) => [$a['start_time'], $a['student_class_id']] <=> [$b['start_time'], $b['student_class_id']]);
         return $result;
     }
@@ -99,37 +93,86 @@ final class DirectorTodaySessions
         $changes = $this->contracts($branch)
             ->join('schedules as d', 'd.student_course_id', '=', 'sc.ID')
             ->leftJoin('schedules as a', 'a.id', '=', 'd.original_schedule_id')
-            ->leftJoin('Subject as sub', 'sub.id', '=', 'sc.SubjectID')
-            ->where('d.schedule_date', $date)
+            ->where('d.schedule_date', $date)->where('d.branch_id', $branch)
+            ->whereColumn('d.student_id', 'sc.StudentID')
             ->where(fn ($q) => $q->whereNull('d.type')->orWhere('d.type', '!=', 'extra'))
             ->orderByDesc('d.id')
-            ->get(['d.status', 'd.start_time', 'd.end_time', 'd.original_schedule_id', 'a.schedule_date as anchor_date',
-                'sc.ID as student_class_id', 'sc.TeacherID as teacher_id', 's.name as student_name',
-                'sub.Subject_Name as subject_name', 'd.student_id', 'sc.StudentID as owner_id']);
+            ->get(['d.status', 'd.start_time', 'd.end_time', 'd.original_schedule_id',
+                'a.schedule_date as anchor_date', 'sc.ID as student_class_id']);
         $slots = [];
         foreach ($changes as $change) {
             $id = (int) $change->student_class_id;
             $represented[$id] = true;
+            $key = SubstituteScheduleService::occurrenceKey($id, $date, $change->start_time);
+            if (isset($occupied[$key])) {
+                continue;
+            }
+            // The latest decision owns the slot even when it cancels an older scheduled row.
+            $occupied[$key] = true;
             if ($change->status !== 'scheduled' || !$change->start_time || !$change->end_time
-                || (int) $change->student_id !== (int) $change->owner_id
                 || ($change->original_schedule_id && $change->anchor_date !== $date)) {
                 continue;
             }
-            $key = SubstituteScheduleService::occurrenceKey($id, $date, $change->start_time);
-            if (!isset($occupied[$key])) {
-                $slots[$key] ??= (array) $change;
-            }
+            $slots[$key] = (array) $change;
         }
-        $diagnostics = SessionDeductionService::batchExpectedUsedSessionDiagnostics(array_unique(array_column($slots, 'student_class_id')));
-        return array_values(array_filter($slots, fn ($slot) =>
-            !ClassSessionIndexProjectionService::isCountContractCapped($diagnostics[$slot['student_class_id']] ?? null)));
+        return $slots;
     }
 
-    private function previews(string $date, array $slots): array
+    private function previews(int $branch, string $date, array $slots, array $weekly): array
     {
+        $ids = array_unique(array_merge($weekly, array_column($slots, 'student_class_id')));
+        if (!$ids) {
+            return [];
+        }
+        $courses = $this->contracts($branch)->whereIn('sc.ID', $ids)
+            ->leftJoin('Subject as sub', 'sub.id', '=', 'sc.SubjectID')
+            ->get(['sc.*', 's.name as student_name', 'sub.Subject_Name as subject_name'])
+            ->map(fn ($row) => (new StudentClass())->newFromBuilder((array) $row))->keyBy('ID');
+        $history = $weekly ? ClassSession::whereIn('StudentClassID', $weekly)
+            ->get(['StudentClassID', 'SessionDate', 'StartTime', 'EndTime', 'Status', 'IsContractException'])
+            ->groupBy('StudentClassID') : collect();
+        foreach ($weekly as $id) {
+            if (!$courses->has($id)) {
+                continue;
+            }
+            $plan = ContractSessionSchedule::previewMissingSessions($courses[$id], $history->get($id, collect()));
+            foreach ($plan as $session) {
+                if ($session['SessionDate'] === $date) {
+                    $key = SubstituteScheduleService::occurrenceKey($id, $date, $session['StartTime']);
+                    $slots[$key] = [
+                        'student_class_id' => $id, 'start_time' => $session['StartTime'], 'end_time' => $session['EndTime'],
+                    ];
+                }
+            }
+        }
         if (!$slots) {
             return [];
         }
+        $diagnostics = SessionDeductionService::batchExpectedUsedSessionDiagnostics(array_unique(array_column($slots, 'student_class_id')));
+        $busy = $this->otherBookings($date, $courses->pluck('StudentID')->unique()->all());
+        $visible = [];
+        foreach ($slots as $slot) {
+            $id = (int) $slot['student_class_id'];
+            $course = $courses->get($id);
+            if (!$course || ClassSessionIndexProjectionService::isCountContractCapped($diagnostics[$id] ?? null)) {
+                continue;
+            }
+            foreach ($busy[$course->StudentID] ?? [] as $row) {
+                if ((int) $row->course_id !== $id && substr($row->start_time, 0, 5) < substr($slot['end_time'], 0, 5)
+                    && substr($row->end_time, 0, 5) > substr($slot['start_time'], 0, 5)) {
+                    if ($this->availability->findStudentSlotConflict($course, $date, $slot['start_time'], $slot['end_time'])) {
+                        continue 2;
+                    }
+                    break;
+                }
+            }
+            $visible[] = $slot + ['teacher_id' => (int) $course->TeacherID,
+                'student_name' => $course->getAttribute('student_name'), 'subject_name' => $course->getAttribute('subject_name')];
+        }
+        if (!$visible) {
+            return [];
+        }
+        $slots = $visible;
         $teachers = SubstituteScheduleService::teachersForOccurrences(array_map(fn ($slot) => [
             'course_id' => (int) $slot['student_class_id'], 'date' => $date, 'start_time' => $slot['start_time'],
             'contract_teacher_id' => (int) $slot['teacher_id'],
@@ -145,5 +188,18 @@ final class DirectorTodaySessions
                 'status' => 'projected',
             ];
         }, $slots);
+    }
+
+    /** Batch pre-filter only. Defer overlaps to the same trial, package and campus rules as booking. */
+    private function otherBookings(string $date, array $students): array
+    {
+        $lessons = DB::table('ClassSession as cs')->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
+            ->whereIn('sc.StudentID', $students)->whereDate('cs.SessionDate', $date)
+            ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses())
+            ->select(['sc.StudentID as student_id', 'sc.ID as course_id', 'cs.StartTime as start_time', 'cs.EndTime as end_time']);
+        $dated = DB::table('schedules')->whereIn('student_id', $students)
+            ->where('schedule_date', $date)->where('status', 'scheduled')
+            ->select(['student_id', 'student_course_id as course_id', 'start_time', 'end_time']);
+        return $lessons->unionAll($dated)->get()->groupBy('student_id')->all();
     }
 }

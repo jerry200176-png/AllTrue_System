@@ -6,6 +6,14 @@ export const DASHBOARD_TASK_SEVERITY_ORDER = Object.freeze({
   neutral: 3,
 });
 
+export const DAY_STATUS_LABELS = Object.freeze({
+  scheduled: '待到班', attended: '已到班', completed: '已下課', projected: '預排待核對',
+  rescheduled: '已改期', leave_requested: '請假申請中', leave: '請假', leave_adjusted: '請假(順延)',
+  excused: '請假', absent: '缺席', late: '遲到', suspended: '停課',
+  trial: '試聽有到', trial_absent: '試聽未到', tutoring_attend: '輔導有到', tutoring_absent: '輔導未到', duty: '值班',
+});
+const validClock = value => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+
 // A server without the read model must never look like a successful empty day.
 export function directorDayRows(payload, branch, date) {
   if (payload?.api_kind !== 'director_today' || payload.completeness !== 'full'
@@ -17,7 +25,8 @@ export function directorDayRows(payload, branch, date) {
     const projected = row?.status === 'projected';
     if (!Number.isSafeInteger(row?.student_class_id) || row.student_class_id <= 0
         || (projected ? row.id !== null : !Number.isSafeInteger(row.id) || row.id <= 0)
-        || !row.status || ['cancelled', 'voided', 'superseded'].includes(row.status)) {
+        || typeof row.status !== 'string' || !Object.hasOwn(DAY_STATUS_LABELS, row.status)
+        || !validClock(row.start_time) || !validClock(row.end_time)) {
       throw new Error('Invalid director lesson');
     }
     const key = projected ? 'preview-' + row.student_class_id + '-' + row.start_time : 'lesson-' + row.id;

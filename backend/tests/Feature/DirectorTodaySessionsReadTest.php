@@ -146,6 +146,95 @@ class DirectorTodaySessionsReadTest extends TestCase
         $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(0, 'data');
     }
 
+    public function test_newer_decisions_suppress_old_dated_slots_even_if_the_new_time_is_already_real(): void
+    {
+        $this->scheduled();
+        $anchor = $this->scheduled(['status' => 'rescheduled']);
+        $this->scheduled(['original_schedule_id' => $anchor->id, 'start_time' => '19:00', 'end_time' => '21:00']);
+        $this->scheduled(['start_time' => '14:00', 'end_time' => '16:00']);
+        $this->scheduled(['start_time' => '14:00', 'end_time' => '16:00', 'status' => 'leave']);
+        $this->scheduled(['start_time' => '16:00', 'end_time' => '18:00']);
+        $this->scheduled(['start_time' => '16:00', 'end_time' => '18:00', 'status' => 'cancelled']);
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.start_time', '19:00')->assertJsonPath('data.0.status', 'projected');
+        $id = $this->lesson('scheduled', ['StartTime' => '19:00', 'EndTime' => '21:00']);
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $id);
+    }
+
+    public function test_a_dated_lesson_must_belong_to_the_same_campus_and_student(): void
+    {
+        $this->course->forceFill(['ScheduleMode' => 'date'])->save();
+        $this->scheduled(['branch_id' => 2]);
+        $other = $this->course->student()->firstOrFail()->replicate();
+        $other->save();
+        $this->scheduled(['student_id' => $other->id, 'start_time' => '14:00']);
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(0, 'data');
+    }
+
+    public function test_same_day_contract_slots_keep_their_own_duration_and_quota_even_with_one_real_lesson(): void
+    {
+        $this->course->forceFill(['week1' => 6, 'time1' => '14:00', 'duration1' => 90])->save();
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.start_time', '10:00')->assertJsonPath('data.1.start_time', '14:00')
+            ->assertJsonPath('data.1.end_time', '15:30');
+        $id = $this->lesson('scheduled');
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.id', $id)->assertJsonPath('data.1.start_time', '14:00');
+        $this->course->forceFill(['SessionCount' => 1, 'RemainingSessions' => 1])->save();
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $id);
+    }
+
+    public function test_ended_slot_cannot_reappear_on_a_course_with_history(): void
+    {
+        $this->course->forceFill(['StartDate' => '2026-06-13'])->save();
+        $this->lesson('attended', ['SessionDate' => '2026-06-13']);
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(1, 'data');
+        Carbon::setTestNow(Carbon::parse(self::DAY . ' 19:00:00', 'Asia/Taipei'));
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(0, 'data');
+        $this->assertSame(1, ClassSession::count());
+    }
+
+    public function test_other_course_blocks_only_the_overlapping_slot_and_no_other_campus_data_is_returned(): void
+    {
+        $other = $this->course->replicate()->forceFill(['teaching_campus_id' => 2, 'ScheduleMode' => 'date']);
+        $other->save();
+        $this->lesson('scheduled', ['StudentClassID' => $other->ID, 'StartTime' => '11:00', 'EndTime' => '14:00']);
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(0, 'data');
+        $this->scheduled();
+        $this->scheduled(['start_time' => '14:00', 'end_time' => '16:00']);
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.student_class_id', $this->course->ID)->assertJsonPath('data.0.start_time', '14:00');
+    }
+
+    public function test_dated_conflict_blocks_another_course_but_keeps_the_same_site_trial_exception(): void
+    {
+        $other = $this->course->replicate()->forceFill(['ScheduleMode' => 'date']);
+        $other->save();
+        $this->scheduled(['student_course_id' => $other->ID]);
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.student_class_id', $other->ID);
+        $this->course->forceFill(['ClassType' => 'trial'])->save();
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(2, 'data');
+    }
+
+    public function test_unmaterialized_weekly_lessons_are_loaded_in_batches(): void
+    {
+        $read = fn (int $size) => $this->assertQueryCountAtMost(35, function () use ($size) {
+            $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount($size, 'data');
+        });
+        $single = $read(1);
+        $owner = $this->course->student()->firstOrFail();
+        for ($i = 1; $i < 40; $i++) {
+            $student = $owner->replicate();
+            $student->save();
+            $this->course->replicate()->forceFill(['StudentID' => $student->id])->save();
+        }
+        $this->assertLessThanOrEqual($single, $read(40));
+        $this->assertSame(0, ClassSession::count());
+    }
+
     public function test_today_is_not_truncated_at_the_legacy_page_size(): void
     {
         $rows = [];
@@ -210,9 +299,9 @@ class DirectorTodaySessionsReadTest extends TestCase
         ]);
     }
 
-    private function lesson(string $status): int
+    private function lesson(string $status, array $override = []): int
     {
-        return (int) ClassSession::create([
+        return (int) ClassSession::create($override + [
             'StudentClassID' => $this->course->ID, 'SessionDate' => self::DAY, 'SubjectID' => 1,
             'StartTime' => '10:00:00', 'EndTime' => '12:00:00', 'Status' => $status,
         ])->id;

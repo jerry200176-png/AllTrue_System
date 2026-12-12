@@ -524,8 +524,41 @@ class ContractSessionSchedule
      */
     public function extendSessionsIfNeeded(StudentClass $studentClass, int $newCount, ?\Illuminate\Support\Collection $preloadedExistingSessions = null, int|array|null $futureCap = null): void
     {
-        if ((string) ($studentClass->scheduling_policy ?? 'auto_recurrence') === ManualSessionBookingService::POLICY) {
+        $plan = self::extensionPlan($studentClass, $newCount, $preloadedExistingSessions, $futureCap);
+        if ($plan === null) {
             return;
+        }
+        if ($plan === []) {
+            SessionDeductionService::syncCounters($studentClass);
+            return;
+        }
+        $this->applyExtension($studentClass, $newCount, $plan);
+    }
+
+    /**
+     * The director preview and the writer must agree on every missing time, including a second
+     * lesson on one date. A preview never performs a swap or a counter sync.
+     *
+     * @param \Illuminate\Support\Collection<int, ClassSession> $history All rows, including cancellations.
+     * @return list<array<string, mixed>>
+     */
+    public static function previewMissingSessions(StudentClass $course, \Illuminate\Support\Collection $history): array
+    {
+        $plan = self::extensionPlan($course, (int) $course->SessionCount, $history, null, true);
+
+        return $plan['newSessions'] ?? [];
+    }
+
+    /**
+     * Read only. Null means no operation, an empty plan means only the counters need syncing.
+     * @param \Illuminate\Support\Collection<int, ClassSession>|null $preloadedExistingSessions
+     * @param int|array<string, true>|null $futureCap
+     * @return array{newSessions: list<array<string, mixed>>, expectedKeys: array<string, true>, nonQuotaStatuses: list<string>, now: Carbon}|array{}|null
+     */
+    private static function extensionPlan(StudentClass $studentClass, int $newCount, ?\Illuminate\Support\Collection $preloadedExistingSessions, int|array|null $futureCap, bool $preview = false): ?array
+    {
+        if ((string) ($studentClass->scheduling_policy ?? 'auto_recurrence') === ManualSessionBookingService::POLICY) {
+            return null;
         }
         $classId = (int) $studentClass->ID;
         $nonQuotaStatuses = ['cancelled', 'leave', 'leave_adjusted', 'excused'];
@@ -534,7 +567,7 @@ class ContractSessionSchedule
         // 與 cancelExcessScheduledSessions 的計算口徑保持一致
         $slots = self::resolveScheduleSlotsForRebuild($studentClass);
         if (empty($slots)) {
-            return;
+            return null;
         }
 
         $globalDur = max(30, (int) ($studentClass->SessionDuration ?? 120));
@@ -542,7 +575,7 @@ class ContractSessionSchedule
             ?: Carbon::today()->toDateString();
         $expectedSessions = self::buildSessionsForCount($classId, $startFrom, $newCount, $slots, $globalDur);
         if (empty($expectedSessions)) {
-            return;
+            return null;
         }
 
         $expectedKeys = [];
@@ -601,14 +634,9 @@ class ContractSessionSchedule
             }
         }
 
-        if ($currentCount >= $newCount && ($hasLockedQuotaSession || $hasLockedQuotaOutsideContract)) {
-            SessionDeductionService::syncCounters($studentClass);
-            return;
-        }
-
-        if ($currentCount >= $newCount && !$hasScheduledOutsideContract) {
-            SessionDeductionService::syncCounters($studentClass);
-            return;
+        if ($currentCount >= $newCount
+            && ($preview || $hasLockedQuotaSession || $hasLockedQuotaOutsideContract || !$hasScheduledOutsideContract)) {
+            return [];
         }
 
         $newSessions = [];
@@ -646,12 +674,10 @@ class ContractSessionSchedule
             // supplied start date (that is required for a course's首堂日).  That behaviour
             // is unsafe here: appendFrom is normally the day after an existing session,
             // so a Saturday course could otherwise materialize a Sunday/Monday tail.
-            $lastSession = ClassSession::where('StudentClassID', $classId)
-                ->orderByDesc('SessionDate')
-                ->orderByDesc('StartTime')
-                ->first();
-            $appendFromDate = $lastSession
-                ? Carbon::parse($lastSession->SessionDate)->addDay()->startOfDay()
+            $lastDate = $preview ? $existingSessions->max('SessionDate') : ClassSession::where('StudentClassID', $classId)
+                ->orderByDesc('SessionDate')->orderByDesc('StartTime')->first()?->SessionDate;
+            $appendFromDate = $lastDate
+                ? Carbon::parse($lastDate)->addDay()->startOfDay()
                 : Carbon::parse($startFrom)->startOfDay();
             if ($hasHistory) { // the tail goes after today and after the gaps just picked, not into the weeks since the last lesson
                 $picked = $newSessions === [] ? null : max(array_map(fn (array $s): string => (string) self::normalizeDateString($s['SessionDate'] ?? null), $newSessions));
@@ -668,7 +694,7 @@ class ContractSessionSchedule
                 $appendFromDate->addDay();
             }
             if ($appendGuard >= 14) {
-                return;
+                return null;
             }
             $newSessions = array_merge($newSessions, self::buildSessionsForCount(
                 $classId,
@@ -699,6 +725,16 @@ class ContractSessionSchedule
                     : $futureCap-- > 0;
             }));
         }
+
+        return compact('newSessions', 'expectedKeys', 'nonQuotaStatuses', 'now');
+    }
+
+    /** @param array{newSessions: list<array<string, mixed>>, expectedKeys: array<string, true>, nonQuotaStatuses: list<string>, now: Carbon} $plan */
+    private function applyExtension(StudentClass $studentClass, int $newCount, array $plan): void
+    {
+        $classId = (int) $studentClass->ID;
+        ['newSessions' => $newSessions, 'expectedKeys' => $expectedKeys,
+            'nonQuotaStatuses' => $nonQuotaStatuses, 'now' => $now] = $plan;
         $teacherId = (int) ($studentClass->TeacherID ?? 0);
         $subjectName = DB::table('Subject')->where('id', $studentClass->SubjectID)->value('Subject_Name')
             ?? DB::table('BaseData')->where('Name', '課程')->where('id', $studentClass->SubjectID)->value('Val')
