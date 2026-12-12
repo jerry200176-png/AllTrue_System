@@ -58,7 +58,7 @@ describe('parent portal navigation accessibility contract', () => {
     expect(learningExtrasSource).toContain(':aria-label="`${n} 顆星`"');
     expect(source).toContain('const requestId = ++dashboardRequestSequence.value;');
     expect(source).toContain('if (isUnauthorized) {');
-    expect(source).toContain('回覆已送出，但最新對話暫時載入失敗');
+    expect(source).toContain('回覆已送出，最新對話還在更新');
     expect(learningRecordsSource).toContain('重試載入');
   });
 

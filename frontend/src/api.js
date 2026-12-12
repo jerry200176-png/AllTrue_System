@@ -53,7 +53,7 @@ export async function parentLoginLine(accessToken, campusId = null) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  const data = await readParentResponse(res, 'LINE 登入失敗');
+  const data = await readParentResponse(res, 'LINE 還沒登入成功，請再試一次');
   return { token: data.token, student: data.student, students: data.students || null, identityGroups: data.identity_groups || [] };
 }
 
@@ -63,7 +63,7 @@ export async function parentSwitchStudent(token, studentId) {
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ student_id: studentId }),
   });
-  const data = await readParentResponse(res, '切換學生失敗');
+  const data = await readParentResponse(res, '還沒切換成功，請再試一次');
   return data;
 }
 
@@ -73,7 +73,7 @@ export async function parentRequestLeave(token, sessionId, { reason = '' } = {})
     headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ reason: String(reason || '').trim() }),
   });
-  const data = await readParentResponse(res, '請假申請失敗');
+  const data = await readParentResponse(res, '請假還沒送出，請再試一次，或直接和分校聯絡');
   return data;
 }
 
@@ -129,7 +129,7 @@ export async function setParentNotificationPreferences(token, { learningFeedback
     },
     body: JSON.stringify({ learning_feedback_push: !!learningFeedbackPush }),
   });
-  const data = await readParentResponse(res, '無法更新通知設定');
+  const data = await readParentResponse(res, '通知設定還沒存好，請再試一次');
   return data;
 }
 
@@ -257,7 +257,7 @@ export async function submitParentFeedback(token, { category, content, rating })
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ category, content, rating: rating || null }),
   });
-  const data = await readParentResponse(res, '送出失敗，請稍後再試');
+  const data = await readParentResponse(res, '剛剛沒有送出，請再試一次');
   return data;
 }
 

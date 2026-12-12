@@ -87,7 +87,7 @@ class ParentLeaveCutoffTest extends TestCase
         $tokenA = $this->parentLogin('準時學生', '0912111003');
         $resA = $this->postLeave($tokenA, $atStart->id, '剛好準時請假');
         $resA->assertStatus(422)->assertJsonPath('error_code', 'SESSION_ALREADY_STARTED');
-        $this->assertStringContainsString('已達或超過開課時間', (string) $resA->json('message'));
+        $this->assertStringContainsString('這堂課已經開始了', (string) $resA->json('message'));
         $this->assertDatabaseMissing('exception_workflows', ['class_session_id' => $atStart->id]);
         $this->assertDatabaseHas('ClassSession', ['id' => $atStart->id, 'Status' => 'scheduled']);
 
@@ -194,7 +194,7 @@ class ParentLeaveCutoffTest extends TestCase
         $res = $this->postLeave($token, $session->id, '並發鎖定測試');
         $res->assertStatus(422)
             ->assertJsonPath('error_code', 'SESSION_ALREADY_STARTED');
-        $this->assertStringContainsString('已達或超過開課時間', (string) $res->json('message'));
+        $this->assertStringContainsString('這堂課已經開始了', (string) $res->json('message'));
 
         $this->assertDatabaseMissing('exception_workflows', ['class_session_id' => $session->id]);
         $this->assertDatabaseHas('ClassSession', ['id' => $session->id, 'Status' => 'scheduled']);

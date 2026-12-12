@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-12-parent-gentle-copy
+    published_at: "2026-12-12"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 家長頁面的提醒改得更溫和
+    summary: 家長登入、請假、留言遇到問題時，看到的字比較客氣，也會說接下來怎麼做。
+    items:
+      - category: improved
+        text: 例如課已經開始才要請假，家長會看到「這堂課已經開始了，請直接和分校聯絡，由分校幫您處理。」
+    source_refs:
+      - "changelog:2026-12-12:parent-gentle-copy"
