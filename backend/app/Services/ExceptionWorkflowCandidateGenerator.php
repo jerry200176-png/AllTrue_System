@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\ClassSession;
 use App\Models\ExceptionWorkflow;
+use App\Support\DeadlockRetry;
 use App\Support\SessionStatus;
 use App\Models\StudentClass;
 use Carbon\Carbon;
@@ -146,9 +147,16 @@ class ExceptionWorkflowCandidateGenerator
             unset($dayCandidates);
         }
 
-        $this->workflowService->replaceCandidates($workflow, $candidates);
-        $workflow->status = 'candidate_ready';
-        $workflow->save();
+        DB::transaction(function () use ($workflow, $candidates) {
+            // A stale screen must not reopen a closed case or wipe the slots a parent is choosing from.
+            $blocked = ExceptionWorkflow::query()->whereKey($workflow->getKey())->lockForUpdate()->firstOrFail()->directorBlockedReason();
+            if ($blocked !== null) {
+                throw new ExceptionWorkflowStageException($blocked, 409, 'case_not_open');
+            }
+            $this->workflowService->replaceCandidates($workflow, $candidates);
+            $workflow->status = 'candidate_ready';
+            $workflow->save();
+        }, DeadlockRetry::ATTEMPTS);
 
         return $candidates;
     }

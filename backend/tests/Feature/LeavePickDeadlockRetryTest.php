@@ -61,7 +61,6 @@ class LeavePickDeadlockRetryTest extends TestCase
 
         $deadlocks = 0;
         DB::connection()->beforeExecuting(function ($sql) use (&$deadlocks) {
-            // The makeup's schedule row is already written in this attempt, so a half-kept attempt would show up below.
             if (!$deadlocks && str_starts_with(strtolower($sql), 'insert into `classsession`')) {
                 $deadlocks++;
                 $error = new \PDOException('Deadlock found when trying to get lock; try restarting transaction');

@@ -9,6 +9,7 @@ use App\Models\Schedule;
 use App\Services\CourseLeaveCascadeService;
 use App\Services\ExceptionWorkflowCandidateGenerator;
 use App\Services\ExceptionWorkflowService;
+use App\Services\ExceptionWorkflowStageException;
 use App\Services\ScheduleGuardService;
 use App\Support\DeadlockRetry;
 use App\Support\SessionStatus;
@@ -79,12 +80,16 @@ class ExceptionWorkflowController extends Controller
             'limit' => 'nullable|integer|min:1|max:20',
         ]);
 
-        $candidates = $generator->generate(
-            $workflow,
-            $data['start_date'],
-            $data['end_date'],
-            (int) ($data['limit'] ?? 10)
-        );
+        try {
+            $candidates = $generator->generate(
+                $workflow,
+                $data['start_date'],
+                $data['end_date'],
+                (int) ($data['limit'] ?? 10)
+            );
+        } catch (ExceptionWorkflowStageException $e) {
+            return response()->json(['message' => $e->getMessage(), 'code' => $e->errorCode], $e->status);
+        }
 
         $workflow->refresh()->load(['student', 'studentClass', 'classSession', 'candidates']);
 
@@ -135,8 +140,10 @@ class ExceptionWorkflowController extends Controller
         // #6224: lock the case so the director and a parent pick can never book two makeups.
         $booked = DB::transaction(function () use ($workflow, $candidate, $course) {
             $locked = ExceptionWorkflow::query()->whereKey($workflow->id)->lockForUpdate()->first();
-            if (in_array($locked?->status, ['teacher_pending', 'parent_choosing'], true)) {
-                return response()->json(['message' => '老師或家長正在處理這筆請假，請稍後再安排'], 409);
+            // A confirmed case falls through: bookCandidate answers a repeated confirm with the same makeup.
+            $blocked = $locked?->status === 'confirmed' ? null : $locked?->directorBlockedReason();
+            if ($blocked !== null) {
+                return response()->json(['message' => $blocked], 409);
             }
             $workflow->refresh();
             if ($workflow->status !== 'confirmed' && !$this->candidateStillHasCapacity($workflow, $candidate)) {
@@ -278,14 +285,6 @@ class ExceptionWorkflowController extends Controller
             'reason' => 'nullable|string|max:255',
         ]);
 
-        // 已安排補課(confirmed)或已結案的案件不可在此標記不補課，避免覆蓋既有結果。
-        if ($workflow->closed_at || in_array($workflow->status, ['confirmed', 'waived', 'closed'], true)) {
-            return response()->json([
-                'message' => '此補課案件已結案，無法再標記為不補課',
-                'current_status' => $workflow->status,
-            ], 422);
-        }
-
         $reason = trim((string) ($data['reason'] ?? ''));
         $authUserId = (int) ($request->attributes->get('auth_user')->id ?? 0);
 
@@ -297,7 +296,11 @@ class ExceptionWorkflowController extends Controller
         if ($reason !== '') {
             $payload['waive_reason'] = $reason;
         }
-        $workflow = app(ExceptionWorkflowService::class)->approveLeave($workflow, 'no_makeup_needed', $payload);
+        try {
+            $workflow = app(ExceptionWorkflowService::class)->approveLeave($workflow, 'no_makeup_needed', $payload);
+        } catch (\InvalidArgumentException $e) {
+            return response()->json(['message' => $e->getMessage(), 'current_status' => $workflow->fresh()?->status], 422);
+        }
 
         $workflow->refresh()->load(['student', 'studentClass', 'classSession', 'candidates']);
 

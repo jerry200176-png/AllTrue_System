@@ -122,6 +122,10 @@ class ExceptionWorkflowService
             if (!$locked) {
                 throw new \Illuminate\Database\Eloquent\ModelNotFoundException();
             }
+            // Checked under the lock: a parent may have booked a makeup while the director was pressing 不補課.
+            if ($locked->isClosed()) {
+                throw new \InvalidArgumentException('此補課案件已結案，無法再標記為不補課');
+            }
             $classSessionId = (int) $locked->getAttribute('class_session_id');
             /** @var ClassSession|null $session */
             $session = $classSessionId > 0
@@ -160,7 +164,7 @@ class ExceptionWorkflowService
             if (!$locked) {
                 throw new \Illuminate\Database\Eloquent\ModelNotFoundException();
             }
-            if ($locked->getAttribute('closed_at') || in_array($locked->getAttribute('status'), ['confirmed', 'waived', 'rejected', 'closed'], true)) {
+            if ($locked->isClosed()) {
                 throw new \InvalidArgumentException('此請假案件已結案，無法退回');
             }
 
