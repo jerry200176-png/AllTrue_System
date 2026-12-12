@@ -7,7 +7,7 @@ import './ui.css';
 import { initTextSize } from './composables/useTextSize';
 import { installFetchRecorder, installUiRecorder } from './lib/recentApiFailures';
 import { installPageAssetRecovery } from './lib/pageAssetRecovery';
-import { installCspReports } from './lib/cspReports';
+import { installCspReports, stripCspReport } from './lib/cspReports';
 import { installScheduleWarnings } from './lib/scheduleWarnings';
 
 initTextSize();
@@ -46,7 +46,7 @@ if (import.meta.env.VITE_SENTRY_DSN) {
     beforeSend(event) {
       // 不回報本地開發的錯誤
       if (import.meta.env.DEV) return null;
-      return event;
+      return stripCspReport(event);
     },
   });
   installCspReports(Sentry);

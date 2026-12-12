@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { installCspReports } from './cspReports';
+import { installCspReports, stripCspReport } from './cspReports';
 
 function setup() {
   const target = new EventTarget();
@@ -18,6 +18,19 @@ describe('installCspReports', () => {
     const [, options] = Sentry.captureMessage.mock.calls[0];
     expect(options.tags).toEqual({ csp_directive: 'connect-src', csp_blocked: 'https://evil.example' });
     expect(JSON.stringify(Sentry.captureMessage.mock.calls)).not.toMatch(/249|token/);
+  });
+
+  it('names blob and data sources by scheme and an empty source as unknown', () => {
+    const { Sentry, violate } = setup();
+    for (const blockedURI of ['blob:https://app.example/uuid', 'data', '']) violate({ effectiveDirective: 'img-src', blockedURI });
+    expect(Sentry.captureMessage.mock.calls.map(([, o]) => o.tags.csp_blocked)).toEqual(['blob', 'data', 'unknown']);
+  });
+
+  it('drops the page URL and breadcrumbs from CSP events only', () => {
+    const extra = { request: { url: 'https://app.example/?token=abc' }, breadcrumbs: [{ data: 'x' }] };
+    expect(stripCspReport({ message: 'm', fingerprint: ['csp-report-only'], ...extra })).toEqual({ message: 'm', fingerprint: ['csp-report-only'] });
+    const other = { message: 'boom', ...extra };
+    expect(stripCspReport(other)).toBe(other);
   });
 
   it('keeps keywords such as inline and ignores browser extensions', () => {

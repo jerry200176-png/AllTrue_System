@@ -1,13 +1,21 @@
 const EXTENSION = /^(chrome|moz|safari-web|ms-browser)-extension/;
+const FINGERPRINT = 'csp-report-only';
 
 // Origin or keyword only ("inline", "eval", "blob"): a full URL can carry a student id or a token.
 function originOf(uri) {
   try {
     const url = new URL(uri);
-    return url.origin === 'null' ? url.protocol.replace(':', '') : url.origin;
+    return /^https?:$/.test(url.protocol) ? url.origin : url.protocol.replace(':', '');
   } catch {
     return uri || 'unknown';
   }
+}
+
+// Sentry adds the page URL, referrer and recent requests to every event; a CSP report needs none of them.
+export function stripCspReport(event) {
+  if (event.fingerprint?.[0] !== FINGERPRINT) return event;
+  const { request, breadcrumbs, ...rest } = event;
+  return rest;
 }
 
 // Report-Only CSP (#6195): send each distinct "would be blocked" source once per page load, as one Sentry issue.
@@ -22,7 +30,7 @@ export function installCspReports(Sentry, target = document) {
     seen.add(key);
     Sentry.captureMessage('CSP report-only violation', {
       level: 'info',
-      fingerprint: ['csp-report-only'],
+      fingerprint: [FINGERPRINT],
       tags: { csp_directive: directive, csp_blocked: blocked },
     });
   });
