@@ -216,6 +216,8 @@
                 <label for="report-filter-status" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">處理狀態</label>
                 <select id="report-filter-status" v-model="filterStatus" :class="reportFieldControl" @change="onFilterChange">
                   <option value="">全部狀態</option>
+                  <option value="pending">待處理（全部）</option>
+                  <option value="logged">已記錄未做</option>
                   <option value="new">新提交</option>
                   <option value="triaged">已分類</option>
                   <option value="in_progress">處理中</option>
@@ -691,8 +693,8 @@ const detailError = ref('');
 
 // Reporters default to 'all' so they see progress on their submitted bugs.
 // Super-admins default to 'pending' because they need an action queue.
-const quickFilter = ref('pending'); // recalculated in onMounted after isSuperAdmin is known
-const filterStatus = ref('');
+const filterStatus = ref(props.userRole === 'super_admin' ? 'pending' : '');
+const quickFilter = computed(() => filterStatus.value || 'all');
 const filterSeverity = ref('');
 const filterReporter = ref('');
 const filterKeyword = ref('');
@@ -935,7 +937,8 @@ const pageDesc = computed(() => {
 });
 
 const advancedFilterCount = computed(() => [
-  filterStatus.value, filterSeverity.value, filterReporter.value,
+  quickFilters.value.some(([key]) => key === quickFilter.value) ? '' : filterStatus.value,
+  filterSeverity.value, filterReporter.value,
   filterSort.value, filterDateFrom.value, filterDateTo.value,
 ].filter(Boolean).length);
 const hasActiveFilters = computed(() => Boolean(filterKeyword.value || advancedFilterCount.value));
@@ -954,16 +957,12 @@ const allowedTransitions = computed(() => {
 });
 
 function setQuickFilter(mode) {
-  clearTimeout(debounceTimer);
-  quickFilter.value = mode;
-  filterStatus.value = '';
-  currentPage.value = 1;
-  loadBugs();
+  filterStatus.value = mode === 'all' ? '' : mode;
+  onFilterChange();
 }
 
 function onFilterChange() {
   clearTimeout(debounceTimer);
-  quickFilter.value = '';
   currentPage.value = 1;
   loadBugs();
 }
@@ -976,14 +975,13 @@ function onKeywordInput() {
 function clearAllFilters() {
   clearTimeout(debounceTimer);
   document.getElementById('advanced-report-filters-toggle')?.focus();
-  filterStatus.value = '';
+  filterStatus.value = isSuperAdmin.value ? 'pending' : '';
   filterSeverity.value = '';
   filterReporter.value = '';
   filterKeyword.value = '';
   filterSort.value = '';
   filterDateFrom.value = '';
   filterDateTo.value = '';
-  quickFilter.value = isSuperAdmin.value ? 'pending' : 'all';
   currentPage.value = 1;
   loadBugs();
 }
@@ -999,7 +997,6 @@ function goToPage(p) {
 }
 
 onMounted(() => {
-  quickFilter.value = isSuperAdmin.value ? 'pending' : 'all';
   loadBugs();
   loadPfUnreadCount();
   window.addEventListener('scroll', handleScroll);
@@ -1047,15 +1044,6 @@ watch(() => props.focusBugId, (nextId) => {
   selectBug(requestedBug);
 });
 
-function buildStatusFilter() {
-  if (filterStatus.value) return filterStatus.value;
-  if (quickFilter.value === 'pending') return 'new,triaged,in_progress';
-  if (quickFilter.value === 'resolved') return 'resolved,closed';
-  if (quickFilter.value === 'closed') return 'closed';
-  if (quickFilter.value === 'logged') return 'logged';
-  return ''; // 'all' → no filter
-}
-
 function bugLoadErrorMessage(e, fallback) {
   const msg = e?.message || '';
   if (msg.includes('401') || msg.toLowerCase().includes('unauthorized')) {
@@ -1078,7 +1066,7 @@ async function loadBugs() {
   listError.value = '';
   try {
     const filters = {};
-    const st = buildStatusFilter();
+    const st = filterStatus.value === 'pending' ? 'new,triaged,in_progress' : filterStatus.value;
     if (st) filters.status = st;
     if (filterSeverity.value) filters.severity = filterSeverity.value;
     if (filterReporter.value) filters.reporter = filterReporter.value;
