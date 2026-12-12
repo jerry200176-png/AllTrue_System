@@ -48,6 +48,7 @@ final class InappReportDeclineLoggedStrategy
                 $bug = BugReport::query()->whereKey($p['bug_id'])->lockForUpdate()->first();
                 if (!$bug || $this->localErrors($bug, $p, $this->issueNumber($p)) !== []) throw new RuntimeException('inapp_decline_source_changed');
                 $done = BugReportService::declineLogged((int) $bug->id, $actor, $p['github_issue_url'], $p['public_reply']);
+                if (($done['code'] ?? null) === 'reply_would_be_reporters_own') throw new RuntimeException('inapp_reply_would_be_reporters_own');
                 if (($done['action'] ?? null) !== 'declined') throw new RuntimeException('inapp_decline_rejected');
 
                 return (int) $done['comment_id'];

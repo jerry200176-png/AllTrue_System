@@ -1192,7 +1192,7 @@ class BugReportService
         });
     }
 
-    /** Public HTTP reply by a self-filing admin: recheck the two logged kinds under the existing row lock. */
+    /** Public HTTP reply by a self-filing admin: recheck the logged suggestion or its later decline under the existing row lock. */
     public static function addSelfFiledAdminPublicComment(int $bugId, int $actorId, string $body): BugReportComment
     {
         return DB::transaction(function () use ($bugId, $actorId, $body) {
@@ -1201,7 +1201,9 @@ class BugReportService
                 $close = BugReportStatusLog::query()->where('bug_report_id', $bugId)->where('to_status', 'closed')->latest('id')->lockForUpdate()->first();
                 $note = (string) ($close->note ?? '');
                 $kind = self::parseMarkerPayload($note, self::DISPOSITION_MARKER)['kind'] ?? null;
-                if (str_contains($note, self::CLOSED_AS_LOGGED_NOTE) && in_array($kind, ['suggestion', 'ux_friction'], true)) {
+                // Only a later decline (closed → closed) inherits the suggestion's reopen path.
+                $declined = $kind === 'not_planned' && $close?->from_status === 'closed';
+                if (str_contains($note, self::CLOSED_AS_LOGGED_NOTE) && ($declined || in_array($kind, ['suggestion', 'ux_friction'], true))) {
                     return self::addReporterCommentAndReopen($bugId, $actorId, $body);
                 }
             }
@@ -1335,6 +1337,9 @@ class BugReportService
             }
             if (!in_array($bugId, self::loggedNotDoneIds([$bugId]), true)) {
                 return ['ok' => false, 'code' => 'not_pending', 'message' => 'report is already shipped or decided'];
+            }
+            if ((int) $bug->getAttribute('reporter_user_id') === $actorId) {
+                return ['ok' => false, 'code' => 'reply_would_be_reporters_own', 'message' => 'another administrator must approve this reply'];
             }
             $disposition = self::normalizeDispositionOptions(['disposition' => 'not_planned', 'github_issue_url' => $issueUrl]);
             if (!$disposition['ok']) {

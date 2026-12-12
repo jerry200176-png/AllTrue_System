@@ -88,6 +88,31 @@ class PopInappDeclineLoggedTest extends TestCase
         self::assertSame('triaged', $this->bug->fresh()->status);
     }
 
+    public function test_approver_cannot_decline_their_own_report(): void
+    {
+        $this->bug->update(['reporter_user_id' => $this->admin]);
+        $params = $this->params();
+        $id = $this->draft($params);
+        $this->approve($id);
+        self::assertNotSame('succeeded', $this->service->runApprovedLocally($id)['status']);
+        $bugId = (int) $this->bug->id;
+        $result = BugReportService::declineLogged($bugId, $this->admin, $this->url, $params['public_reply']);
+        self::assertSame('reply_would_be_reporters_own', $result['code']);
+        self::assertContains($bugId, BugReportService::loggedNotDoneIds());
+        self::assertSame(1, BugReportComment::where('bug_report_id', $bugId)->count());
+        self::assertSame('suggestion', BugReportService::loggedCloseDisposition($bugId)['kind']);
+    }
+
+    public function test_self_filing_admin_can_reopen_after_another_admin_declines(): void
+    {
+        User::whereKey($this->reporter)->update(['type' => 'S']);
+        $id = $this->draft($this->params());
+        $this->approve($id);
+        self::assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
+        BugReportService::addSelfFiledAdminPublicComment((int) $this->bug->id, $this->reporter, '我想補充使用情境。');
+        self::assertSame('triaged', $this->bug->fresh()->status);
+    }
+
     public function test_replay_posts_nothing_more(): void
     {
         $params = $this->params(); $id = $this->draft($params); $this->approve($id);
