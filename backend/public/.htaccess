@@ -22,9 +22,8 @@
 
 # ── SEC-005: HTTP Security Headers ───────────────────────────────────────────
 # Requires Apache mod_headers (a2enmod headers).
-# NOTE: Content-Security-Policy is intentionally excluded — Vue SPA uses inline
-# scripts for i18n initialization which would be blocked by default-src 'self'.
-# CSP requires a dedicated task with nonce/hash support in Laravel middleware.
+# The enforcing Content-Security-Policy stays excluded (2026-04-23 incident D: a blocked script broke the whole site).
+# Report-Only below never blocks; what it would block reaches Sentry through frontend/src/lib/cspReports.js (#6195).
 <IfModule mod_headers.c>
     Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"
     Header always set X-Frame-Options "SAMEORIGIN"
@@ -39,5 +38,8 @@
     Header set Cache-Control "public, max-age=31536000, immutable" env=ASSET_HASHED
     <FilesMatch "^(?:index\.html|version\.json|deployment\.json|branches\.json)$">
         Header set Cache-Control "no-cache, no-store, must-revalidate"
+    </FilesMatch>
+    <FilesMatch "^index\.html$">
+        Header set Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' https://static.line-scdn.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://*.ingest.us.sentry.io https://*.line.me https://*.line-scdn.net; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
     </FilesMatch>
 </IfModule>

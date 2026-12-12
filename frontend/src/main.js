@@ -7,6 +7,7 @@ import './ui.css';
 import { initTextSize } from './composables/useTextSize';
 import { installFetchRecorder, installUiRecorder } from './lib/recentApiFailures';
 import { installPageAssetRecovery } from './lib/pageAssetRecovery';
+import { installCspReports } from './lib/cspReports';
 import { installScheduleWarnings } from './lib/scheduleWarnings';
 
 initTextSize();
@@ -48,6 +49,7 @@ if (import.meta.env.VITE_SENTRY_DSN) {
       return event;
     },
   });
+  installCspReports(Sentry);
 }
 
 app.mount('#app');
