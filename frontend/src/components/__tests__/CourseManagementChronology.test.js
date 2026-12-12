@@ -107,7 +107,7 @@ describe('#527: real CourseManagement newest-first contracts', () => {
     }), contract(812, '2026-03-01', 'settled')]);
     const pending = wrapper.get('.course-row');
     expect(pending.text()).toContain('尚未完成繳費');
-    expect(pending.get('[data-testid="course-usage-review"]').text()).toContain('核對上課與取消紀錄');
+    expect(pending.get('[data-testid="course-usage-review"]').text()).toContain('課堂與扣堂紀錄還需核對。');
     await pending.get('[data-testid="course-usage-review-ledger"]').trigger('click');
     expect(wrapper.vm.$.setupState.ledgerOpen).toBe(true);
     expect(wrapper.vm.$.setupState.ledgerInitialAction).toBeNull();

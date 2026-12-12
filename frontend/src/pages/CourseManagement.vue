@@ -2976,7 +2976,7 @@ function courseManagerOverviewNeeds(c) {
   }
   const makeups = pendingMakeupsByCourse.value?.[c.id] ?? [];
   if (makeups.length) needs.push({ id: 'makeup', title: `${makeups.length} 堂待補課`, action: 'quick-add', actionLabel: '安排補課' });
-  if (c.usage_balance_status === 'review_required') needs.push({ id: 'usage-review', title: '堂數待對帳，請先核對上課與取消紀錄', action: 'review-usage-sessions', actionLabel: '查看上課紀錄' });
+  if (c.usage_balance_status === 'review_required') needs.push({ id: 'usage-review', title: '堂數待對帳', action: 'review-usage-sessions', actionLabel: '查看上課紀錄' });
   return needs;
 }
 async function openCourseManager(c, tab = 'overview', options = {}) {
