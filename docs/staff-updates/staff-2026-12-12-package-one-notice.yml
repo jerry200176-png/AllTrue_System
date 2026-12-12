@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-12-package-one-notice
+    published_at: "2026-12-12"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 共用方案的未繳通知只會有一則
+    summary: 好幾科共用堂數的方案還沒繳費時，只會收到一則通知，上面寫出每一科。
+    items:
+      - category: improved
+        text: 以前每一科各來一則，看起來像欠了好幾筆。已經有自己帳單的科目還是分開通知。
+    source_refs:
+      - "changelog:2026-12-12:package-one-notice"

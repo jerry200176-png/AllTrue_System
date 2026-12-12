@@ -509,7 +509,8 @@ class NotificationSyncService
         if ($onResolver) {
             $estimateOnly = []; // the resolver branch below already skips them
         }
-        foreach ($classes->keyBy(fn (StudentClass $c) => (int) $c->getAttribute('ID')) as $classId => $class) {
+        $packageAnchor = []; // "student:package" => [source key of its one notice, member subjects]
+        foreach ($classes->sortBy('ID')->keyBy(fn (StudentClass $c) => (int) $c->getAttribute('ID')) as $classId => $class) {
             $student = $class->student;
             if (!$student || isset($estimateOnly[$classId])) {
                 continue;
@@ -536,6 +537,20 @@ class NotificationSyncService
             }
 
             $sourceKey = "tuition:{$campusId}:{$class->ID}";
+            // #3927: a count-mode shared package with no bill is one obligation, so one notice (on its first member) naming every
+            // subject, like its slip (in-app #442). A member with its own bill keeps its own notice: that amount is separate.
+            if (($class->ScheduleMode ?? null) === 'count' && $class->isPartOfPackage() && ($resolved['source'] ?? null) !== 'invoice') {
+                $package = "{$student->id}:{$class->PackageID}";
+                if (isset($packageAnchor[$package])) {
+                    [$anchorKey, $subjects] = $packageAnchor[$package];
+                    $subjects = array_values(array_unique([...$subjects, $subject]));
+                    $packageAnchor[$package] = [$anchorKey, $subjects];
+                    $rows[$anchorKey]['Title'] = "{$student->name} " . implode('、', $subjects) . " {$label}";
+                    $rows[$anchorKey]['Payload']['subject'] = implode('、', $subjects);
+                    continue;
+                }
+                $packageAnchor[$package] = [$sourceKey, [$subject]];
+            }
             $rows[$sourceKey] = [
                 'CampusID' => $campusId,
                 'Type' => 'tuition',

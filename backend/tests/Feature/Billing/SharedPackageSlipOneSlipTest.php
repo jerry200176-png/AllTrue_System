@@ -4,9 +4,12 @@ namespace Tests\Feature\Billing;
 
 use App\Models\AuthToken;
 use App\Models\CoursePackage;
+use App\Models\Invoice;
+use App\Models\Notification;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
+use App\Services\NotificationSyncService;
 use Database\Factories\CampusFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -66,5 +69,22 @@ class SharedPackageSlipOneSlipTest extends TestCase
         $res = $this->withHeaders(['Authorization' => "Bearer {$tok}", 'Accept' => 'application/json'])
             ->getJson("/api/v1/alerts/tuition-slip/{$members[0]->ID}");
         $this->assertNotSame('國文、英文', $res->json('subject'));
+    }
+
+    /** #3927: the director gets one unpaid notice for the package, not one per subject; a member with its own bill keeps its own. */
+    public function test_unbilled_package_gets_one_unpaid_notice(): void
+    {
+        [$members] = $this->package();
+        $campus = (int) $members[0]->student->CampusID;
+        $open = fn () => Notification::query()->where('Type', 'tuition')->where('CampusID', $campus)->whereNull('ResolvedAt')->orderBy('SourceID')->get();
+
+        NotificationSyncService::sync([$campus]);
+        $this->assertSame(['學生 國文、英文 未繳費'], $open()->pluck('Title')->all());
+        $this->assertSame((string) $members[0]->ID, $open()->first()->SourceID);
+
+        Invoice::create(['StudentID' => $members[1]->StudentID, 'StudentClassID' => $members[1]->ID, 'IssueDate' => now()->toDateString(),
+            'DueDate' => now()->addDays(7)->toDateString(), 'TotalAmount' => 5000, 'PaidAmount' => 0, 'Status' => 'unpaid']);
+        NotificationSyncService::sync([$campus]);
+        $this->assertSame(['學生 國文 未繳費', '學生 英文 未繳費'], $open()->pluck('Title')->all());
     }
 }
