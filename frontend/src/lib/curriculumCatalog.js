@@ -1,9 +1,12 @@
+import socialBooks from './socialCatalog.generated.js';
+
 // Publisher tables of contents offered when a director creates a 教材範本. Reference data only: a director picks
 // one, the form is filled, and everything stays editable before saving. Chapter and section names follow each
 // publisher's 108-curriculum junior-high textbooks (checked 2026-11 against a public per-publisher course index);
 // publishers revise them, so the school's own book wins. Extend by adding rows; no code change needed.
 // Row: [subject, grade, semester, publisher, [[chapter, [sections]]]]
 const ROWS = [
+  ...socialBooks,
   ["Math", "J1", 1, "南一", [["第一章 整數運算與科學記號", ["1-1 數與數線", "1-2 整數的加減運算", "1-3 整數的乘除運算", "1-4 指數記法與科學記號"]], ["第二章 因數分解與分數運算", ["2-1 質因數分解", "2-2 公因數與公倍數", "2-3 分數的四則運算", "2-4 指數律"]], ["第三章 一元一次方程式", ["3-1 以符號列式與運算", "3-2 一元一次方程式的列式與求解", "3-3 一元一次方程式的應用"]]]],
   ["Math", "J1", 1, "康軒", [["第一章 整數的運算", ["1-1 負數與數線", "1-2 整數的加減", "1-3 整數的乘除與四則運算", "1-4 指數記法與科學記號"]], ["第二章 分數的運算", ["2-1 因數與倍數", "2-2 最大公因數與最小公倍數", "2-3 分數的四則運算", "2-4 指數律"]], ["第三章 一元一次方程式", ["3-1 代數式的化簡", "3-2 一元一次方程式", "3-3 應用問題"]]]],
   ["Math", "J1", 1, "翰林", [["第一章 數與數線", ["1-1 正數與負數", "1-2 正負數的加減", "1-3 正負數的乘除", "1-4 指數記法與科學記號"]], ["第二章 標準分解式與分數運算", ["2-1 質因數分解", "2-2 最大公因數與最小公倍數", "2-3 分數的四則運算", "2-4 指數律"]], ["第三章 一元一次方程式", ["3-1 式子的運算", "3-2 解一元一次方程式", "3-3 應用問題"]]]],
@@ -43,7 +46,7 @@ const ROWS = [
 ];
 
 const GRADE_NAMES = { J1: '七年級', J2: '八年級', J3: '九年級' };
-const SUBJECT_NAMES = { Math: '數學', English: '英文', Chinese: '國文' };
+const SUBJECT_NAMES = { Math: '數學', English: '英文', Chinese: '國文', Social: '社會' };
 
 export const CURRICULUM_CATALOG = ROWS.map(([subject, grade, semester, publisher, chapters]) => ({
   key: `${subject}-${grade}-${semester}-${publisher}`,
