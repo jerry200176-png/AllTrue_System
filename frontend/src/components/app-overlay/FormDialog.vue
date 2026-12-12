@@ -93,7 +93,7 @@ function focusOnOpen(e) {
       <form class="tw:contents" @submit.prevent="!loading && !submitDisabled && emit('submit')">
         <DialogHeader class="tw:p-6 tw:pb-4">
           <DialogTitle :tabindex="focusTitleOnOpen ? -1 : undefined">{{ title }}</DialogTitle>
-          <DialogDescription>{{ description }}</DialogDescription>
+          <DialogDescription><slot name="description">{{ description }}</slot></DialogDescription>
         </DialogHeader>
         <div :class="scrollWholeForm ? 'tw:overflow-visible' : 'tw:overflow-y-auto'" class="tw:px-6 tw:pb-4"><slot /></div>
         <DialogFooter :class="scrollWholeForm ? 'tw:static' : 'tw:sticky tw:bottom-0'" class="tw:border-t tw:bg-background tw:p-4 tw:sm:px-6">

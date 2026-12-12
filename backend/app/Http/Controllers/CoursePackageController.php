@@ -14,6 +14,7 @@ use App\Services\FrontendSubjectIdResolver;
 use App\Services\ManualSessionBookingService;
 use App\Services\PackageDeductionService;
 use App\Services\PackagePlannedDates;
+use App\Services\PackageSessionBatchService;
 use App\Services\SessionDeductionService;
 use App\Services\SharedPackagePlanningService;
 use App\Models\UserCampus;
@@ -211,6 +212,7 @@ class CoursePackageController extends Controller
             return [
                 'student_class_id'   => $m->ID,
                 'subject'            => $m->displaySubjectName(),
+                'start_date'         => substr((string) $m->StartDate, 0, 10),
                 'teacher_id'         => (int) $m->TeacherID,
                 'teacher_name'       => DB::table('User')->where('id', (int) $m->TeacherID)->value('Name') ?? '',
                 'class_type'         => $m->ClassType,
@@ -222,8 +224,14 @@ class CoursePackageController extends Controller
             ];
         });
 
+        $active = $members->reject(fn ($m) => (bool) $m->Stop);
+        $batch = $pkg->billing_mode === CoursePackage::BILLING_MODE_SESSION && $pkg->enabled && !$pkg->stop
+            && $active->count() > 1 && $active->contains('scheduling_policy', ManualSessionBookingService::POLICY)
+            && in_array($role, ['director', 'admin', 'super_admin'], true);
+
         return response()->json([
             'id'                 => $pkg->id,
+            'manual_batch_limit' => $batch ? PackageSessionBatchService::MAX_SLOTS : 0,
             'student_id'         => $pkg->student_id,
             'campus_id'          => $pkg->campus_id,
             'name'               => $pkg->name,
@@ -275,6 +283,7 @@ class CoursePackageController extends Controller
             'subjects.*.confirmed_dates'   => 'nullable|array',
             'subjects.*.confirmed_dates.*' => 'date',
             'subjects.*.planned_dates'     => 'nullable|array|max:999',
+            'subjects.*.scheduling_policy' => 'nullable|in:auto_recurrence,manual_occurrence',
             'subjects.*.days_of_week'    => 'nullable|array|max:6',
             'subjects.*.days_of_week.*'  => 'integer|min:1|max:7',
             'subjects.*.day_time_slots'  => 'nullable|array|max:6',
@@ -410,8 +419,10 @@ class CoursePackageController extends Controller
                 [$teachingCampus, $refusal] = TeachingCampus::requested($subjectSpec['teaching_campus_id'] ?? null, $branchId, $role);
                 $roomId = isset($subjectSpec['room_id']) ? (int) $subjectSpec['room_id'] : null;
                 $location = $teachingCampus ?? $branchId;
+                $rawPlannedDates = $subjectSpec['planned_dates'] ?? [];
+                $manual = $rawPlannedDates !== [] || ($subjectSpec['scheduling_policy'] ?? null) === ManualSessionBookingService::POLICY;
                 // Dates picked by hand follow ManualSessionBookingService: the teacher must belong to the campus of the lesson.
-                $refusal ??= $teachingCampus || !empty($subjectSpec['planned_dates']) ? TeachingCampus::teacherRefusal($teacherId, $location) : null;
+                $refusal ??= $teachingCampus || $manual ? TeachingCampus::teacherRefusal($teacherId, $location) : null;
                 $refusal ??= TeachingCampus::roomRefusal($roomId, $location);
                 if ($refusal) {
                     throw new HttpResponseException(response()->json(['message' => $refusal], 422));
@@ -430,11 +441,10 @@ class CoursePackageController extends Controller
 
                 $dayTimeSlots = $subjectSpec['day_time_slots'] ?? [];
                 $daysOfWeek = $subjectSpec['days_of_week'] ?? [];
-                $rawPlannedDates = $subjectSpec['planned_dates'] ?? [];
-                if ($isMonthly && !empty($rawPlannedDates)) {
+                if ($isMonthly && $manual) {
                     throw new HttpResponseException(response()->json(['message' => '逐堂自訂日期僅支援堂數制多科方案'], 422));
                 }
-                if (!empty($rawPlannedDates) && (!empty($dayTimeSlots) || !empty($daysOfWeek))) {
+                if ($manual && (!empty($dayTimeSlots) || !empty($daysOfWeek))) {
                     throw new HttpResponseException(response()->json(['message' => '同一科目不可同時使用固定每週排課與逐堂自訂日期'], 422));
                 }
 
@@ -566,7 +576,7 @@ class CoursePackageController extends Controller
                     'TotalHours'        => 0,
                     'room_id'           => $roomId,
                     'ScheduleMode'      => $isMonthly ? 'date' : 'count',
-                    'scheduling_policy' => $rawPlannedDates !== [] ? ManualSessionBookingService::POLICY : 'auto_recurrence',
+                    'scheduling_policy' => $manual ? ManualSessionBookingService::POLICY : 'auto_recurrence',
                     'SessionCount'      => $totalSessions,
                     'RemainingSessions' => $totalSessions,
                     'UsedSessions'      => 0,
@@ -588,7 +598,7 @@ class CoursePackageController extends Controller
                     $createPayload['EndDate'] = $pkgEndDate;
                 }
                 $createPayload = array_merge($createPayload, $scheduleFields);
-                if ($rawPlannedDates !== []) {
+                if ($manual) {
                     $createPayload['time'] = $startTimeStr;
                 }
 

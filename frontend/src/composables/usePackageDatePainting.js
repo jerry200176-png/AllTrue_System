@@ -243,7 +243,7 @@ export function usePackageDatePainting({ pkgForm, toYmd, showPkgToast, pkgSubjec
 
   return {
     pkgActiveSubjectIdx, pkgAlternatingMode, pkgQuickFill, pkgManualSubjectIndices, pkgTotalConfirmedCount,
-    pkgTotalPlannedCount, pkgAllocatedSlotCount, pkgCalendarCells, pkgMonthLabel, shiftPkgMonth, togglePkgAlternatingMode,
+    pkgTotalPlannedCount, pkgAllocatedSlotCount, pkgCalendarCells, pkgMonthLabel, pkgCurrentMonth, shiftPkgMonth, togglePkgAlternatingMode,
     onPkgDateClick, pkgCalendarCellLabel, removePkgConfirmedDate, removePkgPlannedDate, clearPkgPlannedDates, applyPkgQuickDraft,
     removePkgSubject,
   };

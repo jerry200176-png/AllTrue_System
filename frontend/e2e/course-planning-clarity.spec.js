@@ -23,6 +23,75 @@ const sessions = ['2026-08-05', '2026-08-12'].map((session_date, index) => ({
 
 test.use({ serviceWorkers: 'block' });
 
+for (const width of [375, 1280]) {
+  test(`manual package calendar checks an alternating draft and commits it once @${width}`, async ({ page, context, baseURL }) => {
+    const origin = new URL(baseURL).origin;
+    expect(new URL(origin).hostname).toBe('127.0.0.1');
+    const member = { ...course, subject: '英文', PackageID: 7001, scheduling_policy: 'manual_occurrence', days_of_week: [],
+      status: 'active', Stop: 0, closed_reason: null, is_active_course: true, sessions_purchased: 8, sessions_used: 0, remaining_sessions: 8 };
+    const plan = { id: 7001, name: '英國文八堂', class_type: 'one_on_one', remaining_sessions: 8, future_planned_sessions: 0,
+      manual_batch_limit: 52, members: ['英文', '國文'].map((subject, i) => ({ student_class_id: member.id + i, subject,
+        teacher_name: ['老師甲', '老師乙'][i], start_date: '2026-08-01', start_time: '17:00', scheduling_policy: 'manual_occurrence' })) };
+    const writes = [];
+    const checks = [];
+    await page.setViewportSize({ width, height: 844 });
+    await page.clock.install({ time: new Date('2026-08-20T20:00:00+08:00') });
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    await context.route(url => url.origin !== origin, route => route.abort('blockedbyclient'));
+    await installLocalClassSessionReads(context, origin);
+    await context.route(url => url.origin === origin && url.pathname.startsWith('/api/v1/') && !isKnownStatefulRead(origin, 'GET', url), route => {
+      const req = route.request();
+      const { pathname } = new URL(req.url());
+      if (req.method() !== 'GET') {
+        if (pathname.endsWith('/manual-sessions/check')) return route.fulfill({ json: { can_add: true } });
+        if (pathname.endsWith('/7001/manual-sessions/batch-check')) {
+          const dates = req.postDataJSON().sessions;
+          checks.push(dates);
+          if (dates[3]?.student_class_id === 9010) return route.fulfill({ json: { can_book: false,
+            conflicts: [{ index: 3, date: dates[3].date, code: 'cross_campus', message: '老師同時在其他分校上課。' }] } });
+          return route.fulfill({ json: { can_book: true, slot_count: dates.length, preview_digest: 'a'.repeat(64),
+            available_sessions: 8 - dates.length, end_times: dates.map(() => '19:00') } });
+        }
+        writes.push([pathname, req.postDataJSON()]);
+        return route.fulfill({ status: 201, json: { can_book: true, created_count: 8, replayed: false } });
+      }
+      if (pathname === '/api/v1/me') return route.fulfill({ json: { id: 9001, role: 'director', name: 'Director', campuses: [1] } });
+      if (pathname.endsWith('/branches') || pathname.endsWith('/campuses')) return route.fulfill({ json: [{ id: 1, name: '合成分校' }] });
+      if (pathname.endsWith('/course-packages/7001')) return route.fulfill({ json: plan });
+      const data = pathname.endsWith('/student-classes') ? [member] : [];
+      return route.fulfill({ json: { data, total: data.length, current_page: 1, last_page: 1 } });
+    });
+    await installCoursePlanningRead(page, origin, {
+      branchId: 1, courseId: member.id, readWindow: () => ({ materialized: [], projected: [] }),
+    });
+    await page.goto(`/app-pilot-mount.html?app_page=course-mgmt&branch_id=1&student_id=${member.student_id}&course_id=${member.id}`);
+    await dismissOverlays(page);
+    const manager = page.getByTestId('course-manager');
+    await manager.getByRole('tab', { name: '堂次', exact: true }).click();
+    await manager.getByTestId('course-manager-schedule-cta').click();
+    await page.getByRole('button', { name: '批次排課', exact: true }).click();
+    const dialog = page.getByTestId('package-batch-dialog');
+    await dialog.getByLabel('首堂日期').fill('2026-08-21');
+    await dialog.getByRole('button', { name: '排草稿' }).click();
+    const save = dialog.getByRole('button', { name: '確認排入 8 堂' });
+    const issue = dialog.getByRole('button', { name: /09\/11 老師跨校衝堂 · 查看/ });
+    await expect(issue).toBeInViewport();
+    await expect(save).toBeDisabled();
+    expect(checks[0].map(s => s.student_class_id)).toEqual([9009, 9010, 9009, 9010, 9009, 9010, 9009, 9010]);
+    await issue.click();
+    await expect(dialog.getByText('老師同時在其他分校上課。', { exact: true })).toBeInViewport();
+    await dialog.getByLabel('2026-09-11 科目').selectOption('0');
+    await expect(save).toBeEnabled();
+    await dialog.getByLabel('堂數', { exact: true }).fill('99');
+    await expect(dialog.getByRole('button', { name: '排草稿' })).toBeDisabled();
+    expect(writes).toEqual([]);
+    expect(await dialog.evaluate(el => Array.from(el.querySelectorAll('form > div')).every(node => node.scrollWidth <= node.clientWidth + 1))).toBe(true);
+    await save.click();
+    await expect(dialog).toHaveCount(0);
+    expect(writes).toEqual([['/api/v1/course-packages/7001/manual-sessions/batch', { sessions: checks.at(-1), preview_digest: 'a'.repeat(64) }]]);
+  });
+}
+
 for (const width of [390, 1440]) {
   test(`amended course shows two unarranged sessions @${width}`, async ({ page, context, baseURL }) => {
     const origin = new URL(baseURL).origin;

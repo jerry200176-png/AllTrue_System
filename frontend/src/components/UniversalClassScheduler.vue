@@ -2260,8 +2260,8 @@ async function submitPackage() {
         confirmed_dates: (s.confirmed_dates || []).filter(Boolean),
         ...((isMonthly || s.fixed_schedule === true) && (s.days_of_week || []).length > 0
           ? { days_of_week: s.days_of_week.map(Number).filter((d) => d >= 1 && d <= 7) }
-          : (!isMonthly && (s.planned_dates || []).length > 0
-            ? { planned_dates: s.planned_dates.filter(Boolean).map((d) => ({ date: d, start_time: s.start_time || '16:00' })) }
+          : (!isMonthly && !s.fixed_schedule
+            ? { scheduling_policy: 'manual_occurrence', planned_dates: (s.planned_dates || []).filter(Boolean).map((d) => ({ date: d, start_time: s.start_time || '16:00' })) }
             : {})
         ),
       })),
