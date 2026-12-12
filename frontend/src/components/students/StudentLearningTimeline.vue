@@ -43,14 +43,16 @@ const notYet = computed(() => latestChecks.value.filter(c => c.result !== 'indep
 const remedies = computed(() => checks.value.filter(c => c.result === 'independent' && c.remedy));
 const taughtUnits = computed(() => plans.value.map(p => ({ id: p.id, title: p.title, units: (p.units || []).filter(u => u.completed_at).map(u => u.title) })).filter(p => p.units.length));
 // #6165 段考倒數: units of the student's current plans that belong to the next school exam and are not ticked yet.
-// A unit with no exam of its own belongs to the one before it, the same rule LearningPlanScheduler dates them by.
+// A unit with no exam of its own belongs to the one before it, the same rule LearningPlanScheduler dates them by;
+// units ahead of the plan's first exam number come before any exam, so they always count. A plan that does not cover
+// the exam's date (last term's, left active) is not about this exam.
 const beforeExam = computed(() => {
-  const seq = nextExam.value?.seq;
+  const { seq, start_date: day } = nextExam.value || {};
   if (!seq) return [];
-  return plans.value.filter(p => p.status !== 'archived').map(p => {
+  return plans.value.filter(p => p.status !== 'archived' && p.plan_start <= day && day <= p.plan_end).map(p => {
     let cur = null;
     const units = [...(p.units || [])].sort((x, y) => x.sort_order - y.sort_order)
-      .filter(u => { cur = u.exam_sequence ?? cur; return cur === seq && !u.completed_at; }).map(u => u.title);
+      .filter(u => { cur = u.exam_sequence ?? cur; return (cur ?? seq) === seq && !u.completed_at; }).map(u => u.title);
     return { id: p.id, title: p.title, units };
   }).filter(p => p.units.length);
 });

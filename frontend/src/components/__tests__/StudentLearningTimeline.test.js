@@ -151,7 +151,9 @@ describe('student learning profile (#4970 step3a)', () => {
     expect(text).not.toContain('分配律'); // only a cancelled lesson graded it
   });
   it('counts down to the next school exam and lists its units that are not taught yet (#6165)', async () => {
-    const plans = [{ id: 1, title: '國一數學', status: 'active', units: [
+    const lastTerm = { id: 3, title: '上學期數學', status: 'active', plan_start: '2026-02-01', plan_end: '2026-06-30', units: [{ id: 8, sort_order: 1, title: '上學期沒教的', exam_sequence: 2, completed_at: null }] };
+    const plans = [lastTerm, { id: 1, title: '國一數學', status: 'active', plan_start: '2026-09-01', plan_end: '2027-01-20', units: [
+      { id: 6, sort_order: 0, title: '開學複習', exam_sequence: null, completed_at: null }, // ahead of every exam number
       { id: 1, sort_order: 1, title: '整數', exam_sequence: 1, completed_at: null }, // an earlier exam
       { id: 2, sort_order: 2, title: '一元一次方程式', exam_sequence: 2, completed_at: '2026-11-01T00:00:00Z' }, // taught
       { id: 3, sort_order: 3, title: '比例', exam_sequence: 2, completed_at: null },
@@ -163,7 +165,7 @@ describe('student learning profile (#4970 step3a)', () => {
       : url.endsWith('/learning-plans') ? { data: plans } : url.endsWith('/learning-plans?status=archived') ? { data: archived } : { items: ITEMS }));
     const w = profile(); await flushPromises(); await flushPromises();
     expect(w.text()).toContain('第二次段考・還有 10 天');
-    expect(w.get('[data-testid="before-exam"]').text()).toBe('考前還沒教完國一數學：比例、線對稱');
+    expect(w.get('[data-testid="before-exam"]').text()).toBe('考前還沒教完國一數學：開學複習、比例、線對稱');
   });
   it('pairs a result with the check it graded, not the nearest earlier lesson (#6094 substitute case)', async () => {
     authedFetch.mockImplementation(async url => response(url.endsWith('/exam-periods') ? { data: [] } : url.includes('/learning-plans') ? { data: [] } : { items: [
