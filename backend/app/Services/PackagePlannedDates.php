@@ -20,9 +20,10 @@ final class PackagePlannedDates
         foreach ($rows as $i => $s) {
             $course = $meta[$s['StudentClassID']];
             if (!$course['room_id']) continue;
-            $key = implode('|', [$course['room_id'], $s['SessionDate'], $s['StartTime'], $s['EndTime']]);
+            $key = $course['room_id'].'|'.$s['SessionDate'];
             $keys[$i] = $key;
-            $rooms[$key][] = (int) $course['teacher_id'];
+            $rooms[$key][] = ['room_teacher_id' => (int) $course['teacher_id'],
+                'start_time' => substr($s['StartTime'], 0, 5), 'end_time' => substr($s['EndTime'], 0, 5)];
         }
         foreach ($rows as $i => $s) {
             $issues = $guard->validateOccurrences($meta[$s['StudentClassID']], [[

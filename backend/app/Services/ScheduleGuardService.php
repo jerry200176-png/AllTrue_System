@@ -1757,12 +1757,15 @@ class ScheduleGuardService
         if ($proposedTeacher !== null && ($sameRoomOverlaps || $coTeachers)) {
             // Capacity includes each teacher present at the same moment. Back-to-back classes never share seats.
             $peak = -1;
-            $starts = array_unique(array_merge([$slot['start_time']], array_column($sameRoomOverlaps, 'start_time')));
+            $starts = array_unique(array_merge([$slot['start_time']], array_column($sameRoomOverlaps, 'start_time'), array_column($coTeachers, 'start_time')));
             foreach ($starts as $time) {
                 $time = max($time, $slot['start_time']);
-                $present = array_filter($sameRoomOverlaps, fn ($entry) => $entry['start_time'] <= $time && $time < $entry['end_time']);
+                if ($time >= $slot['end_time']) continue;
+                $atTime = fn ($entry) => $entry['start_time'] <= $time && $time < $entry['end_time'];
+                $present = array_filter($sameRoomOverlaps, $atTime);
                 $students = $this->countDistinctOccupants($present);
-                $teachers = count(array_unique(array_merge([$proposedTeacher], $coTeachers, array_column($present, 'room_teacher_id'))));
+                $teachers = count(array_unique(array_merge([$proposedTeacher], array_column(array_filter($coTeachers, $atTime), 'room_teacher_id'),
+                    array_column($present, 'room_teacher_id'))));
                 if ($students + $teachers > $peak) {
                     $peak = $students + $teachers;
                     $studentCapacity = max(0, $totalCapacity - $teachers);

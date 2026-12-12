@@ -309,6 +309,18 @@ final class PackageManualOccurrenceBatchTest extends TestCase
         $this->createPackage(1, 'one_on_two', $second)->assertCreated();
     }
 
+    public function test_weekly_siblings_with_different_durations_only_share_seats_while_present(): void
+    {
+        $roomId = DB::table('rooms')->insertGetId(['campus_id' => 1, 'name' => 'Room', 'capacity' => 2, 'is_active' => true]);
+        $start = today()->addDays(4);
+        $subjects = array_map(fn ($id) => ['subject_id' => $id, 'teacher_id' => $this->makeTeacher()->id, 'room_id' => $roomId,
+            'start_time' => '17:00', 'duration_hours' => $id, 'start_date' => $start->toDateString(), 'days_of_week' => [$start->dayOfWeekIso]], [1, 2]);
+        $this->createPackage(1, 'one_on_two', $subjects)->assertConflict()->assertJsonPath('conflicts.0.type', 'room_capacity');
+        $subjects[1]['start_time'] = '18:00';
+        $this->createPackage(2, 'one_on_two', $subjects)->assertCreated();
+        self::assertSame(2, ClassSession::where('SessionDate', $start->toDateString())->count());
+    }
+
     public function test_hand_picked_dates_refuse_a_teacher_already_teaching_another_student(): void
     {
         $teacher = $this->makeTeacher(1);
