@@ -54,6 +54,24 @@ export async function getPackage(id) {
   return handleResponse(res);
 }
 
+export async function checkPackageDates(id, sessions, signal) {
+  const res = await fetch(`${API_BASE}/course-packages/${id}/manual-sessions/batch-check`, {
+    method: 'POST', headers: authHeaders(), body: JSON.stringify({ sessions }), signal,
+  });
+  return handleResponse(res);
+}
+
+export async function bookPackageDates(id, sessions, previewDigest) {
+  const res = await fetch(`${API_BASE}/course-packages/${id}/manual-sessions/batch`, {
+    method: 'POST', headers: authHeaders(), body: JSON.stringify({ sessions, preview_digest: previewDigest }),
+  });
+  if (res.status === 409) {
+    const data = await res.json().catch(() => ({}));
+    return { can_book: false, conflicts: data.conflicts || [], message: data.message || '方案已變動，請重新核對。' };
+  }
+  return handleResponse(res);
+}
+
 export async function createMultiSubjectPackage(payload) {
   const res = await fetch(`${API_BASE}/course-packages/create-multi-subject`, {
     method: 'POST',

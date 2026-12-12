@@ -89,7 +89,9 @@ class ClassSessionObserver
             'operator_id' => $this->operatorId(),
             'branch_id'   => $this->branchId($session),
             'old_data'    => null,
-            'new_data'    => $this->sessionSnapshot($session),
+            'new_data'    => $this->sessionSnapshot($session) + ($session->manualBatchDigest === null ? [] : [
+                'source' => 'manual_occurrence', 'batch_digest' => $session->manualBatchDigest,
+            ]),
         ]);
     }
 

@@ -1216,6 +1216,7 @@
       :blocked="monthlyCorrectionBlocked" :loading="monthlyCorrectionLoading" :error="monthlyCorrectionError" @close="closeMonthlyCorrection" @check="checkMonthlyCorrection" @invalidate="invalidateMonthlyCorrection" />
     <ManualSessionModal
       :show="showManualSessionModal"
+      :course="manualSessionCourse"
       :form="manualSessionForm"
       :result="manualSessionCheck"
       :checking="manualSessionChecking"
@@ -1226,6 +1227,7 @@
       @close="closeManualSessionModal"
       @check="runManualSessionCheck"
       @submit="submitManualSession"
+      @booked="onBatchBooked"
       @edit-course="editManualSessionCourse"
       @view-history="viewManualSessionHistory"
       @backfill="backfillFromManualSession"
@@ -3939,6 +3941,13 @@ async function runManualSessionCheck() {
     if (requestVersion === manualSessionCheckVersion) manualSessionChecking.value = false;
     if (manualSessionCheckController === controller) manualSessionCheckController = null;
   }
+}
+
+async function onBatchBooked({ count, replayed }) {
+  const restoringList = handoffNarrowedList.value;
+  closeManualSessionModal();
+  showCreationBanner(replayed ? '這批課已在課表中' : `已排入 ${count} 堂課`);
+  if (!restoringList) await loadCourses();
 }
 
 async function submitManualSession() {
