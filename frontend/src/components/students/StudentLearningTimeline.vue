@@ -14,7 +14,7 @@ import ScoreTrendChart from './ScoreTrendChart.vue';
 import ExamTranscript from '../exams/ExamTranscript.vue';
 import StudentDiagnosisReport from './StudentDiagnosisReport.vue';
 import { examKind } from '../../lib/examTranscript';
-import { gradedChecks, latestPerCheck } from '../../lib/diagnosisReport';
+import { gradedChecks, latestPerCheck, plansForSubject } from '../../lib/diagnosisReport';
 const props = defineProps({ show: Boolean, studentId: { type: [Number, String], default: null }, studentName: { type: String, default: '' }, branchId: { type: [Number, String], default: null }, studentGrade: { type: String, default: '' }, userRole: { type: String, default: '' } });
 const emit = defineEmits(['close']);
 const profileTabs = {
@@ -24,9 +24,11 @@ const profileTabs = {
 const items = ref([]), subject = ref(''), from = ref(''), until = ref(''), tab = ref('overview');
 const loading = ref(false), error = ref(''), schoolError = ref(false), schoolLoading = ref(false), nextExam = ref(null);
 const coverage = ref({ limit_per_source: 300, capped_sources: [] });
-const subjects = computed(() => [...new Set(items.value.map(i => i.subject).filter(Boolean))]);
-const visible = computed(() => items.value.filter(i => (!subject.value || i.subject === subject.value)
-  && (!from.value || i.date >= from.value) && (!until.value || i.date <= until.value)));
+const plans = ref([]), plansState = ref('loading');
+const subjects = computed(() => [...new Set([...items.value.map(i => i.subject), ...plans.value.map(p => p.course_subject)].filter(Boolean))]);
+const subjectPlans = computed(() => plansForSubject(plans.value, items.value, subject.value));
+const inPeriod = day => (!from.value || day >= from.value) && (!until.value || day <= until.value);
+const visible = computed(() => items.value.filter(i => (!subject.value || i.subject === subject.value) && inPeriod(i.date)));
 const history = computed(() => visible.value.filter(i => ['evaluation', 'attendance'].includes(i.type)));
 const exams = computed(() => visible.value.filter(i => i.type === 'exam_score'));
 const schoolExams = computed(() => exams.value.filter(i => examKind(i.title) === '段考')); // the trend never mixes 段考 with 模考 or 小考
@@ -39,13 +41,15 @@ const scoreText = i => i.is_absent ? '缺考' : i.score == null ? '未登記' : 
 // edits). Rows without them, and results on cancelled lessons, are skipped. The latest result per check text decides
 // mastered vs not yet.
 const CHECK_LABEL = { independent: '獨立完成', hinted: '需要提示', not_yet: '還不會' };
-const plans = ref([]), plansState = ref('loading');
-const checks = computed(() => gradedChecks(items.value).filter(c => !subject.value || c.subject === subject.value));
+const checks = computed(() => gradedChecks(visible.value));
 const latestChecks = computed(() => latestPerCheck(checks.value));
 const mastered = computed(() => latestChecks.value.filter(c => c.result === 'independent'));
 const notYet = computed(() => latestChecks.value.filter(c => c.result !== 'independent'));
 const remedies = computed(() => checks.value.filter(c => c.result === 'independent' && c.remedy));
-const taughtUnits = computed(() => plans.value.map(p => ({ id: p.id, title: p.title, units: (p.units || []).filter(u => u.completed_at).map(u => u.title) })).filter(p => p.units.length));
+const taughtUnits = computed(() => subjectPlans.value.map(p => ({
+  id: p.id, title: p.title,
+  units: (p.units || []).filter(u => u.completed_at && inPeriod(u.completed_on)).map(u => u.title),
+})).filter(p => p.units.length));
 // #6165 段考倒數: units of the student's current plans that belong to the next school exam and are not ticked yet.
 // A unit with no exam of its own belongs to the one before it, the same rule LearningPlanScheduler dates them by;
 // units ahead of the plan's first exam number come before any exam, so they always count. A plan that does not cover
@@ -53,7 +57,7 @@ const taughtUnits = computed(() => plans.value.map(p => ({ id: p.id, title: p.ti
 const beforeExam = computed(() => {
   const { seq, start_date: day } = nextExam.value || {};
   if (!seq) return [];
-  return plans.value.filter(p => p.status !== 'archived' && p.plan_start <= day && day <= p.plan_end).map(p => {
+  return subjectPlans.value.filter(p => p.status !== 'archived' && p.plan_start <= day && day <= p.plan_end).map(p => {
     let cur = null;
     const units = [...(p.units || [])].sort((x, y) => x.sort_order - y.sort_order)
       .filter(u => { cur = u.exam_sequence ?? cur; return (cur ?? seq) === seq && !u.completed_at; }).map(u => u.title);
@@ -140,12 +144,12 @@ watch(() => [props.show, props.studentId], () => { if (props.show && props.stude
               <template v-if="latest"><p>{{ latest.date }} · {{ latest.subject }}</p><p v-if="latest.progress" class="tw:whitespace-pre-wrap">{{ latest.progress }}</p><p v-if="latest.content" class="tw:whitespace-pre-wrap">{{ latest.content }}</p></template>
               <p v-else>尚無符合篩選的上課進度。</p>
             </CardContent></Card>
-            <Card data-testid="mastery"><CardHeader><CardTitle class="tw:text-tpl-list">掌握狀況</CardTitle></CardHeader><CardContent class="tw:space-y-3 tw:break-words">
+            <Card data-testid="mastery"><CardHeader><CardTitle class="tw:text-tpl-list">{{ from || until ? '期間內的掌握狀況' : '掌握狀況' }}</CardTitle></CardHeader><CardContent class="tw:space-y-3 tw:break-words">
               <section><h3 class="tw:font-semibold">已教過的單元</h3>
                 <p v-for="p in taughtUnits" :key="p.id">{{ p.title }}：{{ p.units.join('、') }}</p>
                 <p v-if="plansState === 'loading'" role="status" class="tw:text-muted-foreground">學習計畫載入中…</p>
                 <p v-else-if="plansState === 'error'" role="status" class="tw:text-muted-foreground">學習計畫暫時無法完整載入，已教過的單元可能不齊。</p>
-                <p v-else-if="!taughtUnits.length" class="tw:text-muted-foreground">學習計畫還沒有勾選完成的單元。</p></section>
+                <p v-else-if="!taughtUnits.length" class="tw:text-muted-foreground">{{ subject || from || until ? '沒有符合篩選的已完成單元。' : '學習計畫還沒有勾選完成的單元。' }}</p></section>
               <section><h3 class="tw:font-semibold">已掌握</h3>
                 <ul v-if="mastered.length" class="tw:list-none tw:p-0 tw:space-y-1"><li v-for="c in mastered" :key="c.id">{{ md(c.date) }} · {{ c.text }}</li></ul>
                 <p v-else class="tw:text-muted-foreground">還沒有「獨立完成」的驗收。</p></section>

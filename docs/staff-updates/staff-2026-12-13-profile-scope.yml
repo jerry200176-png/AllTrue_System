@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-13-profile-scope
+    published_at: "2026-12-13"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 學習檔案可按科目和日期看進度
+    summary: 選好科目和日期，總覽就會顯示這段期間教過的單元、驗收結果和補強做法。
+    items:
+      - category: fixed
+        text: 同名的不同科計畫會分開顯示。還沒上第一堂課，也能在報告裡看到該科接下來的單元。
+    source_refs:
+      - "changelog:2026-12-13:profile-scope"

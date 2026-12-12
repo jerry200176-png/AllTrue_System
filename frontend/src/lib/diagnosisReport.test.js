@@ -17,6 +17,14 @@ test('uses the enrolled course subject without a lesson and ignores an older con
   assert.doesNotMatch(text, /子句/);
 });
 
+test('a legacy plan cannot be assigned to two subjects by conflicting records or a matching title', () => {
+  const items = [lesson({ course_id: 30 }), lesson({ course_id: '30', subject: '英文' })];
+  const plans = [{ student_class_id: 30, title: '數學', units: [{ title: '未核對的單元' }] }];
+  for (const subject of ['數學', '英文']) {
+    assert.doesNotMatch(buildReport({ ...base, subject, items, plans }), /未核對的單元/);
+  }
+});
+
 test('uses what staff already recorded and asks nothing', () => {
   const src = { ...base,
     items: [exam(2, '2026-12-01', '第二次段考', 72), exam(1, '2026-10-15', '第一次段考', 88, { max_score: 120 }), exam(9, '2026-12-03', '第一次模考', 40),

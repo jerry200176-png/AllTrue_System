@@ -53,6 +53,13 @@ class StudentLearningPlanController extends Controller
             $q->whereIn('status', ['draft', 'active']);
         }
 
+        // Use the same course subject as the timeline, including plans with no evaluations yet.
+        $q->addSelect(['course_subject' => DB::table('StudentClass as course')
+            ->join('Subject as subject', 'subject.id', '=', 'course.SubjectID')
+            ->where('course.StudentID', $student->id)
+            ->whereColumn('course.ID', 'student_learning_plans.student_class_id')
+            ->select('subject.Subject_Name')]);
+
         return response()->json(['data' => $q->with('units')->orderByDesc('id')->get()->map(fn ($p) => $this->present($p, $student))->all()]);
     }
 
