@@ -950,6 +950,8 @@ Route::prefix('v1')->group(function () {
     });
 
     Route::middleware(['role:super_admin', 'require_campus', 'require_password_change'])->group(function () {
+        Route::get('pop/operations/inapp-decline-reviews/{bugId}', [PopOperationController::class, 'pendingDecline'])->whereNumber('bugId');
+        Route::post('pop/operations/inapp-decline-reviews/{bugId}/approvals', [PopOperationController::class, 'approveDecline'])->whereNumber('bugId')->middleware('throttle:20,1');
         Route::get('pop/operations/reviewed-settled-package-retirement/preview', [PopOperationController::class, 'previewSettledPackageRetirement'])->middleware('throttle:20,1');
     });
 

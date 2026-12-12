@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-12-inapp-decline-review
+    published_at: "2026-12-12"
+    audiences:
+      - super_admin
+    importance: digest
+    title: 在意見明細核對暫不採用的回覆
+    summary: 已記錄未做的建議若已決定暫不採用，可在回報明細核對待審的公開回覆。
+    items:
+      - category: improved
+        text: 核對回覆並填寫核准依據後再確認。自己提出或草擬的案件由另一位超級管理員核准。
+    source_refs:
+      - "changelog:2026-12-12:inapp-decline-review"
