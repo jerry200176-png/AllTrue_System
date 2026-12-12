@@ -555,7 +555,8 @@
       :tabindex="pageMode === 'records' ? 0 : undefined"
       :aria-labelledby="pageMode === 'records' ? (isDirectorRole ? `lr-review-tab-${reviewTab}` : `lr-teacher-tab-${teacherFilterTab}`) : undefined"
     >
-      <Alert v-if="recordsLoadError && records.length && teacherChangesRefreshing.size" tone="warning" title="更換已儲存，評量清單尚未更新" class="tw:mb-3">
+      <Alert v-if="recordsLoadError && records.length" tone="warning" class="tw:mb-3" data-testid="lr-incomplete-records"
+        :title="teacherChangesRefreshing.size ? '更換已儲存，評量清單尚未更新' : '上課紀錄尚未載入完整'">
         <Button type="button" variant="outline" :class="control.row" @click="fetchRecords">重新載入評量清單</Button>
       </Alert>
       <div v-if="(recordsPagination.loading || !recordsSettled) && records.length === 0 && !recordsLoadError" class="lr-record-skeleton-grid" aria-hidden="true">
@@ -910,7 +911,7 @@
 
       <!-- Load More / Load All (slide-up fade once fully loaded). -->
       <transition name="lr-loadmore-slide">
-        <div v-if="records.length < recordsPagination.total || loadingAll" class="lr-load-more">
+        <div v-if="!recordsLoadError && (records.length < recordsPagination.total || loadingAll)" class="lr-load-more">
           <div class="lr-load-more-actions">
             <button
               type="button"
@@ -3946,8 +3947,8 @@ const fetchRecords = () => runRecordsRead(async () => {
     && scopeEpoch === ownerEpoch.value && requestEpoch === recordsRequestEpoch;
   try {
     const token = await getToken();
-    if (!token) { recordsSettled.value = true; return false; }
     if (!ownerIsCurrent()) return false;
+    if (!token) throw new Error('Login required');
     recordsLoadError.value = '';
     recordsPagination.value = { ...recordsPagination.value, loading: true };
 
@@ -4041,6 +4042,12 @@ const _fetchRecordsPage = async (targetPage, { beforeId = null } = {}) => {
   };
 };
 
+function markIncomplete(page, reason) {
+  if (page === recordsPagination.value && reason !== 'superseded') {
+    recordsLoadError.value = '上課紀錄尚未載入完整，請重新載入。';
+  }
+}
+
 const loadMoreRecords = async () => {
   const pg = recordsPagination.value;
   if (pg.loading || pg.currentPage >= pg.lastPage) return;
@@ -4048,7 +4055,7 @@ const loadMoreRecords = async () => {
   try {
     const result = await _fetchRecordsPage(pg.currentPage + 1);
     if (!result.ok) {
-      if (result.reason === 'http') alert(`載入更早記錄失敗（HTTP ${result.status}），請稍後再試`);
+      markIncomplete(pg, result.reason);
       return;
     }
     if (result.added === 0 && result.returned === 0) {
@@ -4063,7 +4070,7 @@ const loadMoreRecords = async () => {
     }
   } catch (e) {
     console.error('[LR] load more error:', e);
-    alert('載入更早記錄時發生錯誤，請稍後再試');
+    markIncomplete(pg);
   } finally {
     pg.loading = false;
   }
@@ -4086,8 +4093,8 @@ const loadAllRecords = async () => {
       rounds += 1;
       const result = await _fetchRecordsPage(0, { beforeId: anchor });
       if (!result.ok) {
-        if (result.reason === 'http') alert(`載入全部記錄失敗（HTTP ${result.status}，已載入 ${records.value.length} 筆）`);
-        break;
+        markIncomplete(pg, result.reason);
+        return;
       }
       if (result.returned === 0 || result.data.has_more === false) {
         pg.total = records.value.length;
@@ -4096,8 +4103,8 @@ const loadAllRecords = async () => {
       }
       const nextAnchor = Number(result.nextBeforeId);
       if (!Number.isSafeInteger(nextAnchor) || nextAnchor <= 0 || (anchor && nextAnchor >= anchor)) {
-        console.warn('[LR] load-all: anchor 未前進（可能是 API 版本不支援 before_id），中斷以避免死循環');
-        break;
+        markIncomplete(pg);
+        return;
       }
       pg.nextBeforeId = nextAnchor;
       anchor = nextAnchor;
@@ -4107,7 +4114,7 @@ const loadAllRecords = async () => {
     }
   } catch (e) {
     console.error('[LR] load all error:', e);
-    alert('載入全部記錄時發生錯誤');
+    markIncomplete(pg);
   } finally {
     if (loadEpoch === recordsRequestEpoch && scopeEpoch === ownerEpoch.value) loadingAll.value = false;
     pg.loading = false;
@@ -5555,6 +5562,20 @@ onBeforeUnmount(() => {
 watch(() => [props.userId, props.branchId, props.userRole], () => {
   showExportModal.value = false;
   clearHistoryStudent();
+  clearTargetStudentClasses(false);
+  filters.student_name = '';
+  filters.teacher_name = '';
+  records.value = [];
+  recordsPagination.value = { currentPage: 1, lastPage: 1, total: 0, loading: false };
+  recordsLoadError.value = '';
+  recordsSettled.value = false;
+  loadingAll.value = false;
+  serverStatusCounts.value = null;
+  selection.clear();
+  selectionMode.value = false;
+  feedbackPreviewOpen.value.clear();
+  openGroupKeys.value.clear();
+  seenGroupKeys.clear();
   ownerEpoch.value += 1;
   contextEpoch.value += 1;
   teacherChangesRefreshing.clear();

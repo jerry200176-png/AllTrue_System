@@ -4,7 +4,7 @@ import LearningRecordsPage from '../../pages/LearningRecordsPage.vue';
 
 vi.mock('../../supabase', () => ({ supabase: { auth: { getSession: vi.fn(async () => ({ data: { session: { access_token: 'synthetic' } } })) } } }));
 
-let wrapper, lists, reads, stale, backdated;
+let wrapper, lists, reads, stale, backdated, delayed;
 const base = { student_name: '合成同名', TeacherID: 9001, Subject: '數學', SessionDate: '2026-09-14', StartTime: '13:00', EndTime: '14:00' };
 const rows = [
   { ...base, id: 201, student_id: 11, StudentClassID: 41, Status: 'pending', Progress: '三角函數' },
@@ -18,7 +18,7 @@ async function open(userRole = 'director', props = {}) {
 }
 beforeEach(() => {
   localStorage.clear();
-  lists = []; reads = []; stale = false; backdated = false;
+  lists = []; reads = []; stale = false; backdated = false; delayed = null;
   vi.stubGlobal('fetch', vi.fn(async (input, options) => {
     const { pathname, searchParams: q } = new URL(input, 'https://example.test');
     reads.push(options?.method || 'GET');
@@ -26,6 +26,7 @@ beforeEach(() => {
     if (pathname === '/api/v1/learning-records') {
       const sid = q.get('student_id');
       if (!q.has('with_status_counts')) lists.push(q);
+      if (delayed && q.get('branch_id') === '2') return delayed;
       const data = rows.filter(r => (stale || !sid || String(r.student_id) === sid) && (!q.has('status') || r.Status === q.get('status')));
       payload = { data, total: data.length, current_page: 1, last_page: 1, status_counts: { pending: 2, approved: 1 } };
       if (backdated && !q.has('with_status_counts')) {
@@ -35,6 +36,7 @@ beforeEach(() => {
           const before = Number(q.get('before_id'));
           const rest = history.filter(r => !before || r.id < before).sort((a, b) => b.id - a.id);
           payload = { data: rest.slice(0, 2), pagination: 'keyset', has_more: rest.length > 2, next_before_id: rest.slice(0, 2).at(-1)?.id };
+          if (stale) payload.data.push(rows[1]);
         } else payload = { data: [history[0]], current_page: 1, last_page: 3, total: 3 };
       }
     }
@@ -76,7 +78,53 @@ describe('single-student learning history', () => {
     expect(lists.at(-1).get('student_id')).toBe('11');
     expect(wrapper.findAll('.lr-card-student-filter, .lr-group-student-btn').length).toBeLessThanOrEqual(1);
     expect(wrapper.text()).not.toContain('平面幾何');
-    expect(wrapper.vm.recordsLoadError).toBeTruthy();
+    expect(wrapper.get('[data-testid="lr-incomplete-records"]').text()).toContain('尚未載入完整');
+    stale = false;
+    await wrapper.get('[data-testid="lr-incomplete-records"] button').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="lr-incomplete-records"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain('三角函數');
+    expect(wrapper.text()).not.toContain('平面幾何');
+  });
+
+  it.each(['載入下一頁', '載入全部記錄'])('keeps a visible retry when a later page is mixed (%s)', async action => {
+    backdated = true;
+    await open('director', { targetStudentName: '合成同名', targetStudentId: 11 });
+    backdated = action === '載入全部記錄';
+    stale = true;
+    await wrapper.findAll('button').find(b => b.text().includes(action)).trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="lr-incomplete-records"]').text()).toContain('重新載入');
+    expect(wrapper.text()).not.toContain('平面幾何');
+    stale = false;
+    await wrapper.get('[data-testid="lr-incomplete-records"] button').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="lr-incomplete-records"]').exists()).toBe(false);
+    expect(lists.at(-1).get('student_id')).toBe('11');
+  });
+
+  it('drops old records, counts, pending selection and cursor even if the next branch never returns rows', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await open();
+    wrapper.vm.selectionMode = true;
+    await flushPromises();
+    wrapper.vm.selection.toggleAll(true);
+    wrapper.vm.recordsPagination.nextBeforeId = 200;
+    expect(wrapper.vm.selection.count).toBeGreaterThan(0);
+    let finish;
+    delayed = new Promise(resolve => { finish = resolve; });
+    await wrapper.setProps({ branchId: 2 });
+    await flushPromises();
+    expect(wrapper.vm.records).toEqual([]);
+    expect(wrapper.vm.recordsPagination.total).toBe(0);
+    expect(wrapper.vm.recordsPagination.nextBeforeId).toBeUndefined();
+    expect(wrapper.vm.selection.count).toBe(0);
+    expect(wrapper.vm.serverStatusCounts).toBeNull();
+    expect(wrapper.text()).not.toContain('合成同名');
+    finish(new Response('{}', { status: 503 }));
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('合成同名');
+    expect(wrapper.get('.lr-error-state').text()).toContain('重新載入');
   });
 
   it('includes late-entered older lessons, walks past a duplicate and stops on the final cursor page', async () => {
@@ -103,5 +151,15 @@ describe('single-student learning history', () => {
     await wrapper.get('#lr-advanced-filters form').trigger('submit');
     await flushPromises();
     expect(lists.at(-1).get('student_name')).toBe('合成');
+  });
+
+  it('does not carry a previous course label or export scope across campuses', async () => {
+    await open('director', { targetUnfilled: { studentClassIds: [41], label: '合成甲的專班' } });
+    expect(wrapper.text()).toContain('合成甲的專班');
+    await wrapper.setProps({ branchId: 2 });
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('合成甲的專班');
+    expect(lists.at(-1).has('student_class_ids')).toBe(false);
+    expect(wrapper.vm.targetStudentClassIds).toHaveLength(0);
   });
 });

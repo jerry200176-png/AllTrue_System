@@ -95,12 +95,17 @@ for (const { role, width } of [{ role: 'teacher', width: 375 }, { role: 'directo
       { ...pending, id: 503, student_id: 2, Subject: '國文', Progress: '詞義辨析' }] };
     const historyReads = [];
     const writes = [];
+    let mixed = role === 'director';
     await openLearning(page, { width, height: 860 }, role, 'normal', records, async () => {
       await page.route('**/api/v1/learning-records?**', route => {
         const query = new URL(route.request().url()).searchParams;
         if (!query.has('student_id')) return route.fallback();
         const id = query.get('student_id');
         historyReads.push({ id, byName: query.has('student_name') });
+        if (mixed) {
+          mixed = false;
+          return route.fulfill({ json: records });
+        }
         return route.fulfill({ json: { ...records, total: 1, data: records.data.filter(r => String(r.student_id) === id) } });
       });
     });
@@ -116,7 +121,15 @@ for (const { role, width } of [{ role: 'teacher', width: 375 }, { role: 'directo
     await expect(page.getByText('詞義辨析', { exact: true })).toBeVisible();
     await expect(page.getByText(pending.Progress, { exact: true })).toHaveCount(0);
     await expect.poll(() => historyReads.length).toBeGreaterThan(0);
-    expect(historyReads).toEqual([{ id: '2', byName: false }]);
+    if (role === 'director') {
+      const retry = page.getByTestId('lr-incomplete-records');
+      await expect(retry).toContainText('尚未載入完整');
+      await retry.getByRole('button').press('Enter');
+      await expect(retry).toHaveCount(0);
+      await expect.poll(() => historyReads.length).toBe(2);
+      await expect(page.getByText(pending.Progress, { exact: true })).toHaveCount(0);
+    }
+    expect(historyReads).toEqual(Array(role === 'director' ? 2 : 1).fill({ id: '2', byName: false }));
     expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
     const scan = await new AxeBuilder({ page }).include('[data-testid="lr-history-student"]').analyze();
     expect(scan.violations.filter(v => ['serious', 'critical'].includes(v.impact))).toEqual([]);
