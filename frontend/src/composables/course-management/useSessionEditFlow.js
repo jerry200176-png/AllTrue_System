@@ -374,13 +374,6 @@ export function useSessionEditFlow({
     sessionEditMode.value = 'menu';
   }
 
-  function addSessionFromModal() {
-    const course = sessionEditForm.value?.course;
-    if (course) {
-      closeSessionEdit();
-      openQuickAddSessionModal(course);
-    }
-  }
 
   async function doStatusChange(newStatus) {
     const form = sessionEditForm.value;
@@ -684,7 +677,7 @@ export function useSessionEditFlow({
     SESSION_STATUS_TRANSITIONS, SESSION_STATUS_LABELS,
     sessionStatusLabel, canTransitionTo, applySecondaryStatus,
     openSessionEdit, openSessionEditFromAction, closeSessionEdit,
-    addSessionFromModal, doStatusChange,
+    doStatusChange,
     startRetroLeave, doRetroLeave,
     startSessionReschedule, fetchMakeupSlotsForEdit, doSessionReschedule,
     startSubstitute, doSubstitute,

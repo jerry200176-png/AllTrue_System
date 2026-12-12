@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-12-course-two-entries
+    published_at: "2026-12-12"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 課程畫面少了重複的按鈕
+    summary: 同一個動作不再到處都有按鈕，位置固定，比較好找。
+    items:
+      - category: improved
+        text: 「補課／補登」請按課程右邊的「更多」，或管理課程的「堂次」。
+      - category: improved
+        text: 「暫停課程」「結束課程」請按「更多」。
+    source_refs:
+      - "changelog:2026-12-12:course-two-entries"

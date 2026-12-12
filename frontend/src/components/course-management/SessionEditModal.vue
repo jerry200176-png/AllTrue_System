@@ -173,7 +173,6 @@
 
       <div v-if="mode === 'menu'" class="actions" style="margin-top: 16px; justify-content: space-between;">
         <button class="ghost" @click="$emit('close')">關閉</button>
-        <button class="small ghost se-secondary-add" @click="$emit('add-session')" title="亦可在課程管理列表直接操作">+ 補課 / 補登</button>
       </div>
 
       <div v-if="submitting" class="se-loading">處理中…</div>
@@ -218,7 +217,7 @@ const props = defineProps({
 });
 const emit = defineEmits([
   'close', 'set-mode', 'status-change', 'start-retro-leave', 'do-retro-leave',
-  'start-reschedule', 'do-reschedule', 'fetch-makeup', 'add-session',
+  'start-reschedule', 'do-reschedule', 'fetch-makeup',
   'start-substitute', 'do-substitute', 'open-substitute-v2',
   'start-edit-note-time', 'do-edit-note-time', 'pick-lesson', 'open-course',
 ]);
@@ -388,8 +387,6 @@ async function onSaveClick() {
 .se-info-banner { margin: 0 0 12px; padding: 10px 14px; border-radius: 8px; font-size: 0.88em; }
 .se-banner-info { background: var(--ds-canvas-soft, var(--ds-canvas-soft)); border: 1px solid var(--ds-hairline, var(--ds-hairline)); color: var(--ds-ink, var(--ds-ink)); }
 .field-note { display: block; margin-top: 4px; font-size: 0.8em; color: var(--ds-ink-mute); }
-.se-secondary-add { font-size: 0.82em !important; color: var(--ds-ink-mute) !important; border-color: transparent !important; }
-.se-secondary-add:hover { color: var(--ds-ink-mute) !important; }
 
 /* 單堂時間費率自動計算 — SessionEditModal 精緻化 */
 .se-time-grid {

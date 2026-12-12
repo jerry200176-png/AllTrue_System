@@ -3,7 +3,6 @@ import {
   buildAddSessionCreatePayload,
   buildCourseSessionCalendarCells,
   buildManualSessionCreatePayload,
-  canOfferQuickAddFromCalendar,
   groupSessionsByDate,
   isCourseSessionCalendarEnabled,
   resolveCourseSessionCreateWriter,
@@ -43,8 +42,6 @@ describe('useCourseSessionCalendar', () => {
   it('routes create to manual-sessions and builds existing-writer payloads only', () => {
     expect(resolveCourseSessionCreateWriter({ id: 1 })).toBe('manual-sessions');
     expect(resolveCourseSessionCreateWriter({ id: 1, status: 'inactive' })).toBe('none');
-    expect(canOfferQuickAddFromCalendar({ payment_type: 'session' })).toBe(true);
-    expect(canOfferQuickAddFromCalendar({ payment_type: 'monthly' })).toBe(false);
     expect(buildManualSessionCreatePayload({ session_date: '2026-09-20', start_time: '16:00:00' }))
       .toEqual({ session_date: '2026-09-20', start_time: '16:00' });
     const add = buildAddSessionCreatePayload({
