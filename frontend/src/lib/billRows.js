@@ -126,17 +126,20 @@ export function billCounts(rows) {
 }
 
 /**
- * #6124: a 需核對 warning always carries a button that deals with it. `id` is a ⋯ menu id of the page (onBillMenu).
+ * #6124: a warning always carries a button that deals with it. `id` is a ⋯ menu id of the page (onBillMenu).
  * 已核對 only where the server takes it: one course, nothing owed in any period, no lesson without a bill.
  */
 const LESSON_WITHOUT_BILL = ['unbilled_month', 'billing_period_invalid', 'month_double_counted', 'outside_contract_sessions', 'no_held_lesson'];
 export function billWarningActions(b) {
   const fixes = reviewReasonFixes(b.src.review_reasons);
-  if (!fixes.length) return [];
+  const overlap = formatNewerCourseOverlapWarning(b.src).show;
+  const recounted = Boolean(b.src.invoice_amount_discrepancy);
+  if (!fixes.length && !overlap && !recounted) return [];
   const out = [
-    ...(b.class_id != null && fixes.some((f) => f.action === 'course') ? [{ id: 'course', label: '到課程處理' }] : []),
+    ...(b.class_id != null && recounted ? [{ id: 'sessions', label: '上課明細' }] : []),
+    ...(b.class_id != null && (overlap || fixes.some((f) => f.action === 'course')) ? [{ id: 'course', label: '到課程處理' }] : []),
     ...(fixes.some((f) => f.hq) ? [{ id: 'ask-hq', label: '回報給總部' }] : []),
-    ...(b.class_id != null && b.package_id == null && b.kind === 'review' && b.src.outstanding != null && Number(b.src.outstanding) === 0
+    ...(fixes.length && b.class_id != null && b.package_id == null && b.kind === 'review' && b.src.outstanding != null && Number(b.src.outstanding) === 0
       && !fixes.some((f) => LESSON_WITHOUT_BILL.includes(f.code)) ? [{ id: 'checked', label: '已核對' }] : []),
   ];
   return out.length ? out : [{ id: 'student', label: '看帳務' }];
