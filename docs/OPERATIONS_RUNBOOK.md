@@ -548,7 +548,7 @@ ORDER BY branch_id, course_id;
 
 | 項目 | 新值 | 回退方式 |
 |------|------|----------|
-| badge 輪詢間隔 | 60s 統一，背景頁暫停 | `perfFlags.js` → `BADGE_POLL_INTERVAL: 25000` → rebuild |
+| badge 輪詢間隔 | 60s 統一，背景頁暫停 | `perfFlags.js` → `NOTIFICATION_POLL_INTERVAL` → rebuild |
 | 評量頁 per_page | 50（含載入更多）| `.env` `PERF_LR_DEFAULT_PER_PAGE=200` |
 | 學生/class-sessions per_page | 200 / 500 | `perfFlags.js` 改回舊值 → rebuild |
 | 通知 sync | 每分校 5min throttle | `.env` `PERF_THROTTLE_NOTIF_SYNC=false` |

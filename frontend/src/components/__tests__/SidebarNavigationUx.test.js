@@ -17,6 +17,14 @@ describe('sidebar navigation UX contract', () => {
     expect(registrySource).toContain("title: '帳務與管理'");
   });
 
+  it('refreshes every badge from one timer, so no count is asked for twice a minute', () => {
+    const polling = appSource.slice(appSource.indexOf('function _startBadgePolling()'), appSource.indexOf('function _stopBadgePolling()'));
+    expect(polling.match(/setInterval\(/g)).toHaveLength(1);
+    expect(polling).toContain('quietly(refreshUnreadNotifications)');
+    const run = appSource.slice(appSource.indexOf('async function runBadgeRefresh()'), appSource.indexOf('async function mergeTeacherLearningPendingBadge()'));
+    for (const badge of ['Bug', 'Chat', 'DirectorPending', 'TeacherAttendance', 'ScheduleDiscrepancy', 'ParentFeedback', 'TeacherLearningPending']) expect(run).toMatch(new RegExp(`merge${badge}(Unread)?Badge\\(\\)`));
+  });
+
   it('exposes active state and accessible names in every navigation renderer', () => {
     expect(appSource).toContain(":aria-current=\"isNavItemActive(item) ? 'page' : undefined\"");
     expect(appSource).toContain(":aria-label=\"sidebarCollapsed ? item.label : undefined\"");
