@@ -26,13 +26,30 @@ final class InappReportDeclineLoggedStrategy
         $bug = is_int($p['bug_id'] ?? null) ? BugReport::find($p['bug_id']) : null;
         if (!$bug) return $this->result([...$errors, 'report_missing'], $p);
         $issue = $this->issueNumber($p);
-        array_push($errors, ...$this->localErrors($bug, $p, $issue));
+        $close = BugReportService::latestLoggedClose((int) $bug->id);
+        array_push($errors, ...$this->localErrors($bug, $p, $issue, $close));
         $violations = is_string($p['public_reply'] ?? null) && $issue !== null ? InappReportReplyGuard::violations($p['public_reply'], $p['github_issue_url'], false) : [];
         if (!is_string($p['public_reply'] ?? null) || $violations !== []) $errors[] = 'public_reply_invalid';
         // Remote last and only when everything local passes; any read failure or other state refuses.
         if ($errors === [] && !$this->evidence->issueClosedNotPlanned($issue)) $errors[] = 'issue_not_closed_not_planned';
 
-        return $this->result($errors, $p, $violations);
+        return $this->result($errors, $p, $violations, $close['id'] ?? null);
+    }
+
+    /** A new close can refer to the same issue. Only the close seen by the dry-run is eligible. */
+    public function matchesReview(BugReport $bug, array $parameters, array $review): bool
+    {
+        if (($review['ok'] ?? false) !== true || !is_int($review['close_id'] ?? null)
+            || ($parameters['bug_id'] ?? null) !== (int) $bug->id
+            || ($review['bug_id'] ?? null) !== (int) $bug->id
+            || ($review['issue_url'] ?? null) !== ($parameters['github_issue_url'] ?? null)
+            || !is_string($parameters['public_reply'] ?? null)
+            || ($review['reply_sha256'] ?? null) !== hash('sha256', $parameters['public_reply'])) return false;
+        $issue = $this->issueNumber($parameters);
+        $current = BugReportService::latestLoggedClose((int) $bug->id);
+
+        return ($current['id'] ?? null) === $review['close_id']
+            && $issue !== null && $this->localErrors($bug, $parameters, $issue, $current) === [];
     }
 
     public function execute(array $plan, array $context): array
@@ -44,9 +61,12 @@ final class InappReportDeclineLoggedStrategy
         $p = json_decode((string) $request->parameters, true, 512, JSON_THROW_ON_ERROR);
         try {
             $actor = InappStandingPolicy::attributionUserId($request); // the approving super admin
-            $commentId = DB::transaction(function () use ($p, $actor): int {
+            $receipt = DB::table('pop_execution_records')->where('operation_id', $request->id)
+                ->where('phase', 'dry-run')->orderByDesc('attempt_no')->first();
+            $review = $receipt?->result === 'succeeded' ? (json_decode($receipt->payload, true)['plan'] ?? []) : [];
+            $commentId = DB::transaction(function () use ($p, $actor, $review): int {
                 $bug = BugReport::query()->whereKey($p['bug_id'])->lockForUpdate()->first();
-                if (!$bug || $this->localErrors($bug, $p, $this->issueNumber($p)) !== []) throw new RuntimeException('inapp_decline_source_changed');
+                if (!$bug || !$this->matchesReview($bug, $p, $review)) throw new RuntimeException('inapp_decline_source_changed');
                 $done = BugReportService::declineLogged((int) $bug->id, $actor, $p['github_issue_url'], $p['public_reply']);
                 if (($done['code'] ?? null) === 'reply_would_be_reporters_own') throw new RuntimeException('inapp_reply_would_be_reporters_own');
                 if (($done['action'] ?? null) !== 'declined') throw new RuntimeException('inapp_decline_rejected');
@@ -90,11 +110,11 @@ final class InappReportDeclineLoggedStrategy
     }
 
     /** Rechecked under the row lock at execute. */
-    private function localErrors(BugReport $bug, array $p, ?int $issue): array
+    private function localErrors(BugReport $bug, array $p, ?int $issue, ?array $current): array
     {
         $errors = (int) $bug->getAttribute('CampusID') === ($p['campus_id'] ?? null) ? [] : ['report_outside_campus'];
         if ((string) $bug->getRawOriginal('status') !== 'closed') return [...$errors, 'status_not_closed'];
-        $close = BugReportService::loggedCloseDisposition((int) $bug->id);
+        $close = $current['disposition'] ?? null;
         if (!in_array($close['kind'] ?? null, InappStandingPolicy::LOGGED_DISPOSITIONS, true)) return [...$errors, 'not_logged_close'];
         if ($issue === null || ($close['github_issue_url'] ?? null) !== $p['github_issue_url']) $errors[] = 'issue_mismatch';
         if (!in_array((int) $bug->id, BugReportService::loggedNotDoneIds([(int) $bug->id]), true)) $errors[] = 'not_pending';
@@ -104,13 +124,14 @@ final class InappReportDeclineLoggedStrategy
     }
 
     /** IDs, the public issue URL and hashes only; rule names (never matched text) for a refused reply. */
-    private function result(array $errors, array $p, array $violations = []): array
+    private function result(array $errors, array $p, array $violations = [], ?int $closeId = null): array
     {
         $hash = is_string($p['public_reply'] ?? null) ? hash('sha256', $p['public_reply']) : null;
 
         return ['ok' => $errors === [], 'errors' => array_values(array_unique($errors)), 'policy_blockers' => [],
             'reply_violations' => $violations, 'bug_id' => $p['bug_id'] ?? null,
             'issue_url' => is_string($p['github_issue_url'] ?? null) ? $p['github_issue_url'] : null, 'reply_sha256' => $hash,
-            'digest' => hash('sha256', json_encode([self::OPERATION, $p['bug_id'] ?? null, $p['github_issue_url'] ?? null, $hash], JSON_THROW_ON_ERROR))];
+            'close_id' => $closeId,
+            'digest' => hash('sha256', json_encode([self::OPERATION, $p['bug_id'] ?? null, $p['github_issue_url'] ?? null, $hash, $closeId], JSON_THROW_ON_ERROR))];
     }
 }

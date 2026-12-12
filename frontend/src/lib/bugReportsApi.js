@@ -107,6 +107,18 @@ export async function addBugComment(bugId, body, isInternalNote = false) {
   return json(res);
 }
 
+export async function getDeclineReview(bugId) {
+  const res = await fetch(`${API}/pop/operations/inapp-decline-reviews/${bugId}`, { headers: headers(), cache: 'no-store' });
+  return (await json(res)).data;
+}
+
+export async function approveDecline(bugId, approval) {
+  const res = await fetch(`${API}/pop/operations/inapp-decline-reviews/${bugId}/approvals`, {
+    method: 'POST', headers: headers(), body: JSON.stringify(approval),
+  });
+  return (await json(res)).data;
+}
+
 export async function updateBugStatus(bugId, status, note = null, evidence = {}) {
   const res = await fetch(`${API}/bugs/${bugId}/status`, {
     method: 'POST',
