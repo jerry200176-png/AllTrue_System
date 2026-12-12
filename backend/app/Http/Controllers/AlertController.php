@@ -773,6 +773,21 @@ class AlertController extends Controller
     }
 
     /**
+     * The contract's lesson count when price x lessons is exactly this amount, else null (#5379). The amount does not
+     * always follow the count: a discount, an hourly contract cut from 8 to 6, an ended contract (#6071), a package.
+     */
+    private function lessonsPricedBy(StudentClass $course, int $amount): ?int
+    {
+        $lessons = (int) ($course->SessionCount ?? 0);
+        $units = strtolower(trim((string) ($course->rate_unit ?? 'session'))) === 'hour'
+            ? $lessons * max(30, (int) ($course->SessionDuration ?: 120)) / 60
+            : $lessons;
+
+        return $lessons > 0 && $amount > 0 && !$course->isPartOfPackage()
+            && (int) round((float) ($course->Rate ?? 0) * $units) === $amount ? $lessons : null;
+    }
+
+    /**
      * Founder Q3 (2026-10-11): a count-mode contract with no invoice owes StudentClass.Charge on every screen, the amount
      * ContractMoneyVerdict reports for it (this used to be Rate x sessions, #230). Where the two differ the director
      * confirms the contract. Two shapes keep the Rate x sessions figure, as an ESTIMATE only: a package member (its package
@@ -1173,6 +1188,7 @@ class AlertController extends Controller
             'schedule_mode'    => $mode,
             // Planning metadata only: never cap dates or change payable amounts on a slip read (#548).
             'sessions_purchased' => (int) ($sc->SessionCount ?? 0),
+            'charged_sessions' => $mode === 'count' && $settlement === 'unbilled' ? $this->lessonsPricedBy($sc, $charge) : null,
             ...$unitPrice,
             'package_id' => $sc->PackageID,
             'scheduling_policy' => (string) ($sc->scheduling_policy ?? 'auto_recurrence'),

@@ -182,6 +182,8 @@ export function paymentSlipView(raw) {
       ? (raw.period_sessions === 0 && raw.sessions?.length
           ? `本期預計 ${raw.sessions.length} 堂`
           : `本期 ${raw.period_sessions} 堂`)
+      // The amount is for every lesson bought, so say that number first; 「剩餘 4 堂」 beside 8 lessons' money reads as double.
+      : raw.charged_sessions > 0 && raw.remaining_sessions != null ? `共 ${raw.charged_sessions} 堂（剩 ${raw.remaining_sessions} 堂）`
       : (raw.remaining_sessions != null ? `剩餘 ${raw.remaining_sessions} 堂` : '—'),
     unit_price: unitPriceLabel(raw.unit_price, raw.unit_price_unit),
     lesson_length: raw.unit_price ? lessonLengthLabel(raw.unit_price_unit, raw.sessions) : '',

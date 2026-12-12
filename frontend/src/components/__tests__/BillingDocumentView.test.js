@@ -107,6 +107,9 @@ describe('paymentSlipView', () => {
     expect(text).toContain('13:00');
     expect(text).not.toContain('英文 已到課'); // one subject: not repeated on every date
 
+    // #5379: the server says the amount is for all 8 lessons, so the line starts with that number.
+    expect(paymentSlipView({ ...overplanned, charged_sessions: 8 }).items[0].period).toBe('共 8 堂（剩 4 堂）');
+
     const two = slipPlainText(paymentSlipView({ ...overplanned, sessions: [
       { ...overplanned.sessions[0], subject: '英文' }, { ...overplanned.sessions[1], subject: '數學' },
     ] }));
