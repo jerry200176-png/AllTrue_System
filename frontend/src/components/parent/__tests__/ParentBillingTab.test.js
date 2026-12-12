@@ -1,7 +1,7 @@
 import { mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import ParentBillingTab from '../ParentBillingTab.vue';
-import { invoiceMoney, pickAmountDue } from '../../../lib/parentHome';
+import { pickAmountDueForDashboard, invoiceMoney, pickAmountDue } from '../../../lib/parentHome';
 import { findBannedTerms } from '../../../lib/parentLabels';
 
 const invoices = [
@@ -80,6 +80,62 @@ describe('ParentBillingTab: a parent reads what is left to pay (parent report 20
     const row = mount(ParentBillingTab, { props: { invoices: short, courses, due: pickAmountDue(short, []) } }).find('[data-testid="parent-bill-row"]');
     expect(row.text()).toContain('確認中');
     expect(row.text()).not.toContain('還要繳');
+  });
+
+  it('uses the same server balance for home, billing summary and the individual row', () => {
+    const bill = { ...invoices[1], TotalAmount: 7500, amount_applied: 1500, amount_due: 6000, payments: [] };
+    const due = pickAmountDue([bill], [{ class_id: 11 }]);
+    expect(due).toMatchObject({ amount: 6000, count: 1 });
+    expect(invoiceMoney(bill)).toEqual({ total: 7500, paid: 1500, due: 6000, status: 'partial' });
+    const tab = mount(ParentBillingTab, { props: { courses, invoices: [bill], due } });
+    expect(tab.get('[data-testid="parent-billing-summary"]').text()).toContain('$6,000');
+    const row = tab.get('[data-testid="parent-bill-row"]').text();
+    expect(row).toContain('帳單 $7,500');
+    expect(row).toContain('已繳 $1,500');
+    expect(row).toContain('還要繳 $6,000');
+  });
+
+  it.each([null, '', false, -1, '6000', 8000, 2000])('does not infer a due amount from an invalid or undecided balance of %s', (amount) => {
+    const bill = { ...invoices[1], TotalAmount: 7500, amount_applied: 1500, amount_due: amount };
+    expect(invoiceMoney(bill)).toMatchObject({ due: null, status: 'review_required' });
+    expect(pickAmountDue([bill, invoices[1]], [])).toMatchObject({ amount: null, review: true });
+  });
+
+  it('keeps a legitimate zero distinct from a bill that needs review', () => {
+    const paid = { ...invoices[1], amount_applied: 9600, amount_due: 0, payments: [] };
+    expect(invoiceMoney(paid)).toEqual({ total: 9600, paid: 9600, due: 0, status: 'paid' });
+    expect(pickAmountDue([paid], [])).toBeNull();
+    const review = { ...paid, Status: 'paid', amount_applied: 8000, amount_due: null, reconciled_at: '2026-12-02' };
+    const due = pickAmountDue([review], []);
+    const alert = { class_id: review.StudentClassID, subject: '國文' };
+    const tab = mount(ParentBillingTab, { props: { courses, invoices: [review], paymentAlerts: [alert], due } });
+    expect(tab.text()).toContain('帳務確認中');
+    expect(tab.text()).not.toMatch(/已確認|繳費|還要繳/);
+    const mixed = [review, { ...invoices[1], StudentClassID: 22 }];
+    const combined = mount(ParentBillingTab, { props: { courses, invoices: mixed, paymentAlerts: [alert, { class_id: 22, subject: '英文' }], due: pickAmountDue(mixed, []) } });
+    expect(combined.get('[data-testid="parent-billing-courses"]').text()).toBe('要繳費的課程：英文');
+  });
+
+  it('never equates unavailable invoices with a settled account', () => {
+    const due = pickAmountDueForDashboard({ invoices: [], payment_alerts: [], invoices_available: false });
+    expect(due).toMatchObject({ amount: null, review: true });
+    const tab = mount(ParentBillingTab, { props: { invoices: [], paymentAlerts: [{ class_id: 11, subject: '數學' }], due } });
+    expect(tab.text()).toContain('帳務確認中');
+    expect(tab.text()).not.toMatch(/繳費|\$/);
+  });
+
+  it('shows the server summary across bills and never falls back from an undecided amount', () => {
+    const result = { invoices, payment_alerts: [], invoices_available: true, amount_due: 7500, amount_due_count: 1,
+      amount_due_status: 'unpaid', amount_due_date: '2026-07-17' };
+    expect(pickAmountDueForDashboard(result)).toEqual({ amount: 7500, count: 1, dueDateLabel: '7/17' });
+    expect(pickAmountDueForDashboard({ ...result, amount_due: null, amount_due_status: 'review_required' }))
+      .toMatchObject({ amount: null, review: true });
+    expect(pickAmountDueForDashboard({ ...result, amount_due: 0 })).toMatchObject({ amount: null, review: true });
+    expect(pickAmountDueForDashboard({ ...result, amount_due: null, amount_due_status: 'unbilled', amount_due_count: 0 }))
+      .toEqual({ amount: null, dueDateLabel: '', count: 0 });
+    expect(pickAmountDueForDashboard({ ...result, amount_due: 0, amount_due_status: 'paid', amount_due_count: 0 })).toBeNull();
+    expect(pickAmountDueForDashboard({ ...result, amount_due: 0, amount_due_status: 'not_due', amount_due_count: 0 })).toBeNull();
+    expect(pickAmountDueForDashboard({ invoices, payment_alerts: [] })).toMatchObject({ amount: 1600 });
   });
 
   it('shows a calm state when nothing is owed', () => {

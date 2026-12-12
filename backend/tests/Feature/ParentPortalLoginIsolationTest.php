@@ -698,6 +698,8 @@ class ParentPortalLoginIsolationTest extends TestCase
         $this->assertNotContains($course->ID, collect($res->json('payment_alerts'))->pluck('class_id')->all());
         $this->assertSame('estimate', collect($res->json('invoices'))->firstWhere('id', $bill->id)['Status']);
         $this->assertSame('estimate', collect($res->json('classes'))->firstWhere('id', $course->ID)['payment_status']);
+        $res->assertJsonPath('amount_due', 0)->assertJsonPath('amount_due_status', 'not_due')
+            ->assertJsonPath('invoices.0.amount_due', 0);
     }
 
     private function createStudent(int $campusId, string $name, ?string $phone = null): Student

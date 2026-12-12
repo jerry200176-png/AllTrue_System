@@ -284,7 +284,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SlidingIndicator } from '../components/motion';
-import { pickNextLesson, pickAmountDue, pickLatestFeedback } from '../lib/parentHome';
+import { pickNextLesson, pickAmountDueForDashboard, pickLatestFeedback } from '../lib/parentHome';
 import { lessonStatusLabel } from '../lib/parentLabels';
 import { isSessionStartedOrPast, isLateLeave, canRequestParentLeave } from '../lib/parentLeavePolicy';
 import { courseLessonView } from '../lib/parentCourseLessons';
@@ -384,7 +384,8 @@ const parentHome = computed(() => {
   const today = new Date().toLocaleDateString('sv', { timeZone: 'Asia/Taipei' });
   return {
     nextLesson: pickNextLesson(d.upcoming_sessions, today, { actionsEnabled: crossCampusActionsEnabled.value }),
-    due: pickAmountDue(d.invoices, d.payment_alerts),
+    due: pickAmountDueForDashboard(d),
+    noPaymentRequired: d.amount_due_status === 'not_due',
     feedback: pickLatestFeedback(allLearningRecords.value),
   };
 });
@@ -422,8 +423,9 @@ function onParentTabKeydown(event, currentTab) {
 }
 
 const billingBadgeCount = computed(() => {
-  const alerts = dashboard.value?.payment_alerts || [];
-  return alerts.length;
+  const due = parentHome.value.due;
+  if (!due) return 0;
+  return due.count || (due.review ? 0 : dashboard.value?.payment_alerts?.length || 0);
 });
 
 // ─── 家長建議回饋 ────────────────────────────────────────────────────

@@ -29,6 +29,7 @@ use App\Models\User;
 use App\Http\Controllers\LearningRecordController;
 use App\Services\Billing\ContractMoneyState;
 use App\Services\BillingPayableResolver;
+use App\Services\ParentBalanceSummary;
 use App\Services\ExceptionWorkflowService;
 use App\Services\SessionDeductionService;
 use App\Services\StudentIdentityService;
@@ -601,7 +602,7 @@ class ParentPortalController extends Controller
 
         $classIds = $classes->pluck('ID')->all();
         $observedUsedByClass = SessionDeductionService::batchObservedUsedSessions($classIds);
-        $courseStatuses = app(BillingPayableResolver::class)->courseStatusesByStudentClassIds($classIds, $classes);
+        $courseStatuses = app(BillingPayableResolver::class)->activeOwnedCourseStatuses($classIds, $classes);
         $sharedBillHeaders = $this->sharedBillHeaders($classIds);
 
         // 共用方案（course_packages）：同一池的多科課程，每筆 StudentClass.SessionCount 都 = 池總堂數。
@@ -1095,23 +1096,14 @@ class ParentPortalController extends Controller
         // its bill must reach the parent too, or 繳費 names the course with no bill and no amount.
         $billClassIds = array_values(array_unique(array_merge($visibleClassIds,
             collect($paymentAlerts)->pluck('class_id')->map(fn ($id) => (int) $id)->all())));
-        $invoices = [];
         try {
-            $invoices = !empty($billClassIds)
-                ? Invoice::with(['items', 'payments'])
-                    ->whereIn('StudentID', $studentIds)
-                    ->whereIn('StudentClassID', $billClassIds)
-                    ->notVoided()
-                    ->orderBy('IssueDate', 'desc')
-                    ->get()
-                    ->map(function ($invoice) use ($studentCampusMap) {
-                        $campus = $studentCampusMap->get((int) $invoice->StudentID, []);
-                        $invoice->campus_id = $campus['campus_id'] ?? null;
-                        $invoice->campus_name = $campus['campus_name'] ?? null;
-                        return $invoice;
-                    })
-                : collect();
-        } catch (\Exception $e) {}
+            $billing = app(ParentBalanceSummary::class)->forDashboard(
+                $classes->whereIn('ID', $billClassIds), $studentCampusMap, $paymentAlerts, $courseStatuses
+            );
+        } catch (\Exception $e) {
+            \Illuminate\Support\Facades\Log::warning('Parent bill amounts unavailable', ['error_type' => $e::class]);
+            $billing = ParentBalanceSummary::unavailable();
+        }
 
         $announcements = [];
         try {
@@ -1218,7 +1210,7 @@ class ParentPortalController extends Controller
             ],
             'attendance_history'       => $attendance,
             'upcoming_sessions'        => $upcomingSessions,
-            'invoices'                 => $invoices,
+            ...$billing,
             'announcements'            => $announcements,
             'progress_summary'         => $progressSummary,
         ]);

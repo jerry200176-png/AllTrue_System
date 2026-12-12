@@ -77,6 +77,59 @@ test('parent portal: mobile home exposes announcements and billing status', asyn
   expect(failedRequests, `失敗請求：\n${failedRequests.join('\n')}`).toEqual([]);
 });
 
+for (const width of [375, 1280]) {
+  test(`parent portal: the home balance matches billing without a second read at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 812 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript(() => localStorage.setItem('parent_portal_token', 'e2e-bill'));
+    let reads = 0;
+    const writes = [];
+    await page.route('**/api/v1/**', (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (request.method() !== 'GET' && /invoice|billing|payment/.test(path)) writes.push(path);
+      if (!path.endsWith('/parent/dashboard')) return route.fulfill({ json: { data: [] } });
+      reads++;
+      return route.fulfill({ json: {
+        ...PARENT_DASHBOARD, invoices_available: true, amount_due: 6000, amount_due_status: 'unpaid',
+        amount_due_date: '2026-07-17', amount_due_count: 1,
+        invoices: [{ id: 1, StudentClassID: 9401, TotalAmount: 7500, Status: 'partial', amount_due: 6000,
+          amount_applied: 1500, DueDate: '2026-07-17', billing_period: '2026-07' }],
+      } });
+    });
+    await page.goto('/pilot-mount.html?page=parent');
+    const card = page.locator('[data-guide="parent-home-money"]');
+    await expect(card).toContainText('$6,000');
+    await expect(page.locator('#parent-tab-billing .pp-tab-badge')).toHaveText('1');
+    await expect(card).toContainText('繳費期限 7/17');
+    await card.getByRole('button', { name: '繳費方式' }).click();
+    await expect(page.getByTestId('parent-billing-summary')).toContainText('$6,000');
+    const row = page.getByTestId('parent-bill-row');
+    await expect(row).toContainText('已繳 $1,500');
+    await expect(row).toContainText('還要繳 $6,000');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    expect(reads).toBe(1);
+    expect(writes).toEqual([]);
+  });
+}
+
+test('parent portal: an uncertain balance replaces a stale reminder without a payment prompt', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.addInitScript(() => localStorage.setItem('parent_portal_token', 'e2e-review'));
+  await page.route('**/api/v1/**', (route) => route.fulfill({ json: route.request().url().includes('/parent/dashboard') ? {
+    ...PARENT_DASHBOARD, invoices_available: true, amount_due: null, amount_due_status: 'review_required',
+    amount_due_count: 0, payment_alerts: [{ class_id: 9401, subject: '數學' }],
+    invoices: [{ id: 1, StudentClassID: 9401, TotalAmount: 7500, Status: 'paid', amount_due: null, amount_applied: 1500 }],
+  } : { data: [] } }));
+  await page.goto('/pilot-mount.html?page=parent');
+  const card = page.locator('[data-guide="parent-home-money"]');
+  await expect(card).toContainText('帳務確認中');
+  await expect(page.locator('#parent-tab-billing .pp-tab-badge')).toHaveCount(0);
+  await card.getByRole('button', { name: '查看帳務' }).click();
+  await expect(page.getByTestId('parent-billing-summary')).toHaveText('帳務確認中');
+  await expect(page.getByTestId('parent-bill-row')).not.toContainText('$');
+});
+
 test('parent portal: primary navigation remains usable through loading and error states', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => {
