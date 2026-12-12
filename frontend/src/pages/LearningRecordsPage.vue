@@ -225,6 +225,12 @@
           :aria-label="`取消只看${targetStudentLabel || '這位學生'}的課程`"
           @click="clearTargetStudentClasses()"
         >只看{{ targetStudentLabel || '這位學生' }}的課程 · 取消</FilterChip>
+        <FilterChip
+          v-if="historyStudent"
+          class="lr-target-scope-chip tw:h-auto tw:max-w-full tw:whitespace-normal"
+          active :toggle="false" data-testid="lr-history-student"
+          @click="clearHistoryStudent(true)"
+        >{{ historyStudent.name }}的上課紀錄 · 取消</FilterChip>
         <div v-if="pageMode === 'parent_messages'" class="lr-filter-group" role="group" aria-label="家長留言篩選">
           <FilterChip :active="feedbackFilter === 'awaiting_reply'" @click="feedbackFilter = 'awaiting_reply'">尚未回覆</FilterChip>
           <FilterChip :active="feedbackFilter === 'unread'" :count="unreadParentFeedbackCount || null" @click="feedbackFilter = 'unread'">新留言</FilterChip>
@@ -408,7 +414,7 @@
         </template>
 
         <div v-show="showAdvancedFilters" id="lr-advanced-filters">
-          <form class="tw:grid tw:gap-4 tw:border-t tw:px-4 tw:py-4" novalidate @submit.prevent="!loadingAll && !dateRangeError && fetchRecords()">
+          <form class="tw:grid tw:gap-4 tw:border-t tw:px-4 tw:py-4" novalidate @submit.prevent="!loadingAll && !dateRangeError && applyRecordFilters()">
             <div class="tw:grid tw:gap-3 tw:md:grid-cols-3">
               <div class="tw:grid tw:min-w-0 tw:gap-1">
                 <label for="lr-student-name-filter" class="tw:text-tpl-caption tw:text-tpl-secondary">搜尋學生</label>
@@ -609,8 +615,9 @@
               type="button"
               variant="ghost"
               :class="[control.row, 'lr-card-student-filter tw:h-auto tw:min-h-11 tw:justify-start tw:whitespace-normal']"
-              :title="`點此只載入 ${group.student_name} 的全部記錄`"
-              @click.stop.prevent="filterByStudent(group.student_name)"
+              :disabled="!group.student_id"
+              :title="`只看 ${group.student_name} 的上課紀錄`"
+              @click.stop.prevent="filterByStudent(group)"
             ><span class="lr-card-student-name">{{ group.student_name }}</span></Button>
             <span class="lr-group-count">{{ group.records.length }} 筆</span>
           </div>
@@ -721,8 +728,9 @@
             <button
               type="button"
               class="lr-group-student lr-group-student-btn"
-              :title="`點此只載入 ${group.student_name} 的全部記錄`"
-              @click="filterByStudent(group.student_name)"
+              :disabled="!group.student_id"
+              :title="`只看 ${group.student_name} 的上課紀錄`"
+              @click="filterByStudent(group)"
             >{{ group.student_name }}</button>
           </template>
           <template #summary>
@@ -1431,7 +1439,8 @@
     <LearningRecordExportModal
       v-if="showExportModal"
       :branch-id="branchId"
-      :student-name="filters.student_name.trim()"
+      :student-id="historyStudent?.id"
+      :student-name="historyStudent?.name || filters.student_name.trim()"
       :student-class-ids="targetStudentClassIds"
       :student-label="targetStudentLabel"
       :return-focus="exportTrigger"
@@ -1717,10 +1726,11 @@ import {
   pruneOldDrafts,
 } from '../lib/learningRecordDrafts';
 import { createLearningRecordSaver } from '../composables/useLearningRecordSave';
+import { applyLearningStudent, matchesLearningStudent } from '../lib/learningRecordStudent';
 import { useSelection } from '../composables/useSelection';
 import { createLearningRecordReadLane, useLearningRecordRollback } from '../composables/useLearningRecordRollback';
 
-const props = defineProps(['branchId', 'userRole', 'userId', 'targetRecordId', 'targetSession', 'targetStudentName', 'targetUnfilled', 'feedbackFocusToken']);
+const props = defineProps(['branchId', 'userRole', 'userId', 'targetRecordId', 'targetSession', 'targetStudentId', 'targetStudentName', 'targetUnfilled', 'feedbackFocusToken']);
 const editorTextField = 'lr-editor-entry tw:text-[length:var(--tpl-text-body)] tw:md:text-[length:var(--tpl-text-body)]';
 const emit = defineEmits(['feedback-read', 'clear-target-student']);
 
@@ -1917,16 +1927,17 @@ const unfilledTarget = props.targetUnfilled || null;
 const targetStudentClassIds = ref(unfilledTarget?.studentClassIds?.length ? [...unfilledTarget.studentClassIds] : []);
 const fillRateAttendance = ref(Boolean(unfilledTarget?.startDate && unfilledTarget?.endDate));
 const targetStudentLabel = ref(targetStudentClassIds.value.length ? String(unfilledTarget.label || '') : '');
+const historyStudent = ref(null);
 /** 是否有啟用中的篩選條件，供空狀態 CTA 與清除按鈕用。 */
 const hasActiveFilters = computed(() =>
-  !!(filters.student_name || filters.teacher_name.trim() || filters.start_date || filters.end_date || filters.subject
+  !!(historyStudent.value || filters.student_name || filters.teacher_name.trim() || filters.start_date || filters.end_date || filters.subject
     || targetStudentClassIds.value.length)
 );
 
 /** 啟用中的篩選項目數，顯示在標題列 badge（不計 status，已由上方 tab 處理）。 */
 const activeFilterCount = computed(() => {
   let n = 0;
-  if (filters.student_name) n++;
+  if (filters.student_name || historyStudent.value) n++;
   if (filters.teacher_name.trim()) n++;
   if (filters.start_date || filters.end_date) n++;
   if (filters.subject) n++;
@@ -1942,11 +1953,12 @@ const feedbackFilter = ref('all');
 const pageMode = ref('records'); // 'records' | 'parent_messages'
 // in-app #29 (#4541): opened from a course drawer's 學習日誌 = this student's whole history, every status. Set before
 // the watchers below are registered, so the first fetch already carries it.
-const openedForStudent = Boolean(String(props.targetStudentName || '').trim());
+const openedForStudent = Boolean(props.targetStudentId || String(props.targetStudentName || '').trim());
 if (openedForStudent) {
-  filters.student_name = String(props.targetStudentName).trim();
+  selectHistoryStudent(props.targetStudentId, props.targetStudentName);
   defaultWindowDisabled.value = true;
   reviewTab.value = 'all';
+  teacherFilterTab.value = 'all';
   emit('clear-target-student'); // consumed once: a later plain visit to 學習日誌 must not keep this filter
 }
 // #4529 A: opened from 待補評量 (a student's course ids, whole history) or the dashboard's 看未填評量 (this campus,
@@ -2566,20 +2578,43 @@ const isStatusInCurrentTab = (status) => {
   return true;
 };
 
-/**
- * 點選學生姓名後，把該姓名寫入 `filters.student_name` 並重新抓取。
- * 後端依 student_name 過濾，能回傳該生全部記錄（避免受跨學生分頁限制）。
- * 參考 Airtable / Linear 的「點值過濾到該值」群組互動模式。
- */
-const filterByStudent = (name) => {
-  const trimmed = String(name || '').trim();
-  if (!trimmed) return;
-  if (filters.student_name === trimmed && defaultWindowDisabled.value) return;
-  filters.student_name = trimmed;
-  // 點學生姓名 = 我想看「這個學生的全部歷史」，同步解除預設時間窗口（FR-005）
+function selectHistoryStudent(rawId, name) {
+  const id = Number(rawId);
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    filters.student_name = String(name || '').trim();
+    return;
+  }
+  historyStudent.value = { id, name: String(name || '').trim() || '這位學生',
+    preview: showContentPreview.value, windowDisabled: defaultWindowDisabled.value };
+  filters.student_name = '';
+  showContentPreview.value = true;
+  // A failed refresh must not leave other learners under the selected name.
+  records.value = records.value.filter(r => Number(r.student_id) === id);
+  recordsPagination.value = { currentPage: 1, lastPage: 1, total: records.value.length, loading: false };
+}
+
+function filterByStudent(group) {
+  if (!group.student_id || historyStudent.value?.id === group.student_id) return;
+  const previousWindow = resolvedDefaultWindowStart.value;
+  setGroupOpen(group.key, true);
+  selectHistoryStudent(group.student_id, group.student_name);
   defaultWindowDisabled.value = true;
+  if (previousWindow === resolvedDefaultWindowStart.value) fetchRecords();
+}
+
+function clearHistoryStudent(refresh = false) {
+  if (!historyStudent.value) return;
+  const previousWindow = resolvedDefaultWindowStart.value;
+  showContentPreview.value = historyStudent.value.preview;
+  defaultWindowDisabled.value = historyStudent.value.windowDisabled;
+  historyStudent.value = null;
+  if (refresh && previousWindow === resolvedDefaultWindowStart.value) fetchRecords();
+}
+
+function applyRecordFilters() {
+  if (filters.student_name.trim()) clearHistoryStudent();
   fetchRecords();
-};
+}
 
 /** 一鍵切回「全部」tab，供 banner CTA 使用。 */
 const showAllStatuses = () => {
@@ -2978,6 +3013,7 @@ const bulkStudentOptions = computed(() => {
 
 const upsertRecordInList = (incoming) => {
   if (!incoming || !incoming.id) return;
+  if (historyStudent.value && Number(incoming.student_id || incoming.StudentID) !== historyStudent.value.id) return;
   const effTidForName = incoming.effective_teacher_id ?? incoming.TeacherID ?? incoming.teacher_id;
   const normalized = {
     ...incoming,
@@ -3788,7 +3824,7 @@ const openFromScheduleMaybe = (ev, handoff) => {
 const _buildRecordsParams = (page = 1, { beforeId = null } = {}) => {
   const params = new URLSearchParams();
   if (props.branchId) params.set('branch_id', props.branchId);
-  if (filters.student_name) params.set('student_name', filters.student_name);
+  applyLearningStudent(params, historyStudent.value?.id, filters.student_name.trim());
   if (targetStudentClassIds.value.length) params.set('student_class_ids', targetStudentClassIds.value.join(','));
   if (fillRateAttendance.value && onlyUnfilled.value) params.set('fill_rate_attendance', '1');
   if (filters.teacher_name.trim()) params.set('teacher_name', filters.teacher_name.trim());
@@ -3818,7 +3854,7 @@ const _buildRecordsParams = (page = 1, { beforeId = null } = {}) => {
   }
   params.set('sort', 'session_date');
   params.set('per_page', String(perfFlags.LR_DEFAULT_PER_PAGE));
-  if (beforeId != null && beforeId > 0) {
+  if (beforeId != null) {
     // Keyset branch — backend 嚴格忽略 page 參數，前端亦不送 page 以避免誤解
     params.set('before_id', String(beforeId));
   } else {
@@ -3835,6 +3871,7 @@ const onDateRangeChange = () => {
 
 /** 清除所有篩選條件，常用於空狀態 CTA。預設時間窗口一併恢復。 */
 const clearAllFilters = () => {
+  clearHistoryStudent();
   filters.student_name = '';
   filters.teacher_name = '';
   filters.start_date = '';
@@ -3923,7 +3960,7 @@ const fetchRecords = () => runRecordsRead(async () => {
 
     const data = await res.json();
     if (!ownerIsCurrent()) return false;
-    if (!validOffsetRecords(data)) throw new Error('Invalid records page');
+    if (!validOffsetRecords(data) || !matchesLearningStudent(data.data, historyStudent.value?.id)) throw new Error('Invalid records page');
     records.value = data.data;
     for (const [recordId, refreshEpoch] of teacherChangesRefreshing) {
       if (requestEpoch >= refreshEpoch) teacherChangesRefreshing.delete(recordId);
@@ -3976,12 +4013,12 @@ const _fetchRecordsPage = async (targetPage, { beforeId = null } = {}) => {
   const data = await res.json();
   if (!ownerIsCurrent()) return { ok: false, reason: 'superseded' };
   const isKeyset = beforeId != null;
-  if (!(isKeyset ? Array.isArray(data?.data) && data.pagination === 'keyset' : validOffsetRecords(data))) {
+  if (!matchesLearningStudent(data?.data, historyStudent.value?.id) || !(isKeyset ? data.pagination === 'keyset' : validOffsetRecords(data))) {
     return { ok: false, reason: 'invalid-response' };
   }
   const newRows = data.data;
-  const existingIds = new Set(records.value.map(r => r.id));
-  const deduped = newRows.filter(r => !existingIds.has(r.id));
+  const existingIds = new Set(records.value.map(r => Number(r.id)));
+  const deduped = newRows.filter(r => !existingIds.has(Number(r.id)));
   records.value = [...records.value, ...deduped];
   const pg = recordsPagination.value;
   // Keyset 回應無 current_page/last_page/total，僅推算已載入筆數與 next_before_id
@@ -4032,16 +4069,7 @@ const loadMoreRecords = async () => {
   }
 };
 
-/**
- * 一鍵載入全部剩餘記錄——使用 keyset（before_id）pagination 避免 OFFSET sliding window 問題。
- *
- * 演算法（對齊 Slack Engineering "Evolving API Pagination at Slack" 的 next_cursor 規範）：
- *   1) 以目前已載入記錄中最小的 id 作為起始 anchor。
- *   2) 每次呼叫 API 時帶 `before_id=anchor`，後端回傳 id < anchor 的下一批。
- *   3) 以「data 陣列為空」為唯一的終止條件，不以 current_page/last_page 判斷。
- *   4) 每輪更新 anchor = 該批最小 id；若 anchor 未前進（重覆或異常）立即中斷避免死循環。
- *   5) MAX_ROUNDS 安全上限 100 輪（即 100 × per_page = 20,000 筆）——超過時提示使用者。
- */
+// The first screen is date-sorted. Only an id-sorted response can supply a safe cursor for backdated lessons.
 const loadAllRecords = async () => {
   const loadEpoch = recordsRequestEpoch, scopeEpoch = ownerEpoch.value;
   const pg = recordsPagination.value;
@@ -4052,15 +4080,7 @@ const loadAllRecords = async () => {
   const MAX_ROUNDS = 100;
   let rounds = 0;
   try {
-    // 起始 anchor：目前已載入記錄裡最小的 id（API 將回傳 id < anchor 的更早記錄）
-    let anchor = records.value.reduce((min, r) => {
-      const id = Number(r.id) || 0;
-      return id > 0 && id < min ? id : min;
-    }, Number.POSITIVE_INFINITY);
-    if (!Number.isFinite(anchor) || anchor <= 0) {
-      console.warn('[LR] load-all: 找不到有效的 anchor id，已中斷');
-      return;
-    }
+    let anchor = pg.nextBeforeId ?? 0;
 
     while (rounds < MAX_ROUNDS && loadEpoch === recordsRequestEpoch && scopeEpoch === ownerEpoch.value) {
       rounds += 1;
@@ -4069,13 +4089,17 @@ const loadAllRecords = async () => {
         if (result.reason === 'http') alert(`載入全部記錄失敗（HTTP ${result.status}，已載入 ${records.value.length} 筆）`);
         break;
       }
-      // Slack next_cursor 規範：data 為空 → 已到資料集終點
-      if (result.returned === 0) break;
-      const nextAnchor = result.nextBeforeId || result.minId;
-      if (!nextAnchor || nextAnchor >= anchor) {
+      if (result.returned === 0 || result.data.has_more === false) {
+        pg.total = records.value.length;
+        pg.currentPage = pg.lastPage;
+        return;
+      }
+      const nextAnchor = Number(result.nextBeforeId);
+      if (!Number.isSafeInteger(nextAnchor) || nextAnchor <= 0 || (anchor && nextAnchor >= anchor)) {
         console.warn('[LR] load-all: anchor 未前進（可能是 API 版本不支援 before_id），中斷以避免死循環');
         break;
       }
+      pg.nextBeforeId = nextAnchor;
       anchor = nextAnchor;
     }
     if (rounds >= MAX_ROUNDS) {
@@ -5437,7 +5461,7 @@ const submitBulkBackfill = async () => {
 
 const ensurePastRecords = async () => {
   try {
-    if (!isDirectorRole.value) return 0;
+    if (!isDirectorRole.value || openedForStudent) return 0;
     const token = await getToken();
     if (!token || !props.branchId) return 0;
     const res = await fetch('/api/v1/learning-records/ensure-past', {
@@ -5530,6 +5554,7 @@ onBeforeUnmount(() => {
 
 watch(() => [props.userId, props.branchId, props.userRole], () => {
   showExportModal.value = false;
+  clearHistoryStudent();
   ownerEpoch.value += 1;
   contextEpoch.value += 1;
   teacherChangesRefreshing.clear();
