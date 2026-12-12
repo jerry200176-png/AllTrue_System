@@ -98,7 +98,8 @@ class StudentClassHourlyQuantityRaceTest extends TestCase
             }
             $this->assertSame((int) $course->Charge,
                 (int) $writer->table('Invoice')->where('StudentClassID', $course->ID)->value('TotalAmount'));
-            fwrite(STDERR, 'hourly_quantity_race='.($committed ? 'invoice-first-preserved' : 'edit-first-writer-wait-retry')."\n");
+            // STDOUT, never STDERR: Infection stops its whole first run at the first byte on STDERR (#4659).
+            fwrite(STDOUT, 'hourly_quantity_race='.($committed ? 'invoice-first-preserved' : 'edit-first-writer-wait-retry')."\n");
         } finally {
             DB::disconnect('hourly_rr_writer');
         }
