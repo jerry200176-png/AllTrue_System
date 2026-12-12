@@ -470,6 +470,11 @@ class LearningRecordController extends Controller
             $query->where('StudentClassID', $request->input('student_class_id'));
         }
 
+        if ($request->has('student_id')) {
+            $student = $request->validate(['student_id' => ['required', 'integer', 'min:1']]);
+            $query->whereIn('StudentClassID', StudentClass::query()->select('ID')->where('StudentID', $student['student_id']));
+        }
+
         if ($request->filled('student_name')) {
             $nameQ = Utf8mb3SearchSanitizer::forLike((string) $request->input('student_name'));
             if ($nameQ === '') {
@@ -522,7 +527,7 @@ class LearningRecordController extends Controller
 
         $defaultPerPage = config('perfflags.learning_records_default_per_page', 50);
         $maxPerPage = config('perfflags.learning_records_max_per_page', 200);
-        $perPage = min((int) $request->input('per_page', $defaultPerPage), $maxPerPage);
+        $perPage = max(1, min((int) $request->input('per_page', $defaultPerPage), $maxPerPage));
 
         // Keyset (cursor) pagination branch: when `before_id` is supplied the caller is walking the
         // dataset backwards using a stable anchor (the smallest `id` seen so far). This avoids
@@ -543,9 +548,11 @@ class LearningRecordController extends Controller
 
             $rows = $query->with('studentClass.student')
                 ->orderBy('id', 'desc')
-                ->limit($perPage)
+                ->limit($perPage + 1)
                 ->get();
 
+            $hasMore = $rows->count() > $perPage;
+            if ($hasMore) $rows->pop();
             $this->decorateRecords($rows);
 
             $minId = $rows->isNotEmpty() ? (int) $rows->min('id') : null;
@@ -555,7 +562,7 @@ class LearningRecordController extends Controller
                 'pagination'    => 'keyset',
                 'before_id'     => $beforeId,
                 'next_before_id' => $minId,
-                'has_more'      => $rows->count() === $perPage,
+                'has_more'      => $hasMore,
             ]);
         }
 

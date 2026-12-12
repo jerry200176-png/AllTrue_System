@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-12-student-learning-history
+    published_at: "2026-12-12"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 點姓名就能看這名學生的上課紀錄
+    summary: 從課程開學習日誌，或在評量清單點姓名，就能看上課進度和作業。點取消可回清單。
+    items:
+      - category: fixed
+        text: 選定一名學生後，匯出不會混入同名學生。「載入全部」也會包含後來補登的舊課。
+    source_refs:
+      - "changelog:2026-12-12:student-learning-history"

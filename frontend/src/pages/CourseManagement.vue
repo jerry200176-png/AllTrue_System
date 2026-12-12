@@ -3126,7 +3126,7 @@ function onCourseManagerAction({ name, payload } = {}) {
     transfer: () => runRowAction(c, 'transfer'), 'contract-revert': () => openContractRevertModal(c),
     'sibling-transfer': () => openSiblingTransfer(c),
     'subject-credit': () => openSubjectCredit(c),
-    'learning-log': () => emit('navigate', { target: 'learning', studentName: c.student_name || '' }),
+    'learning-log': () => emit('navigate', { target: 'learning', studentId: c.student_id ?? c.StudentID, studentName: c.student_name || '' }),
   };
   map[name]?.();
 }

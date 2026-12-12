@@ -87,6 +87,59 @@ async function openLearning(page, viewport, role = 'teacher', mode = 'normal', r
   }
 }
 
+for (const { role, width } of [{ role: 'teacher', width: 375 }, { role: 'director', width: 1280 }]) {
+  test(`student history keeps namesakes separate and restores the queue with one action @${width}`, async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    const pending = recordsPayload().data[1];
+    const records = { ...recordsPayload(), total: 2, data: [pending,
+      { ...pending, id: 503, student_id: 2, Subject: '國文', Progress: '詞義辨析' }] };
+    const historyReads = [];
+    const writes = [];
+    let mixed = role === 'director';
+    await openLearning(page, { width, height: 860 }, role, 'normal', records, async () => {
+      await page.route('**/api/v1/learning-records?**', route => {
+        const query = new URL(route.request().url()).searchParams;
+        if (!query.has('student_id')) return route.fallback();
+        const id = query.get('student_id');
+        historyReads.push({ id, byName: query.has('student_name') });
+        if (mixed) {
+          mixed = false;
+          return route.fulfill({ json: records });
+        }
+        return route.fulfill({ json: { ...records, total: 1, data: records.data.filter(r => String(r.student_id) === id) } });
+      });
+    });
+    page.on('request', request => {
+      if (request.method() !== 'GET' && new URL(request.url()).pathname.startsWith('/api/v1/')) writes.push(request.method());
+    });
+    const learners = page.locator('.lr-card-student-filter, .lr-group-student-btn');
+    await expect(learners).toHaveCount(2);
+    await learners.last().press('Enter');
+    const clear = page.getByTestId('lr-history-student');
+    await expect(clear).toBeVisible();
+    await expect(learners).toHaveCount(1);
+    await expect(page.getByText('詞義辨析', { exact: true })).toBeVisible();
+    await expect(page.getByText(pending.Progress, { exact: true })).toHaveCount(0);
+    await expect.poll(() => historyReads.length).toBeGreaterThan(0);
+    if (role === 'director') {
+      const retry = page.getByTestId('lr-incomplete-records');
+      await expect(retry).toContainText('尚未載入完整');
+      await retry.getByRole('button').press('Enter');
+      await expect(retry).toHaveCount(0);
+      await expect.poll(() => historyReads.length).toBe(2);
+      await expect(page.getByText(pending.Progress, { exact: true })).toHaveCount(0);
+    }
+    expect(historyReads).toEqual(Array(role === 'director' ? 2 : 1).fill({ id: '2', byName: false }));
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
+    const scan = await new AxeBuilder({ page }).include('[data-testid="lr-history-student"]').analyze();
+    expect(scan.violations.filter(v => ['serious', 'critical'].includes(v.impact))).toEqual([]);
+    await clear.press('Enter');
+    await expect(clear).toHaveCount(0);
+    await expect(learners).toHaveCount(2);
+    expect(writes).toEqual([]);
+  });
+}
+
 for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
   test(`director can select the scope of a teacher change in portrait @${viewport.width}`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
