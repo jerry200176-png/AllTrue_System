@@ -186,6 +186,20 @@ class DirectorTodaySessionsReadTest extends TestCase
             ->assertJsonPath('data.0.id', $id);
     }
 
+    public function test_opening_lesson_uses_the_contract_start_day_even_outside_the_weekly_pattern(): void
+    {
+        // Saturday opening, then Wednesdays. StartDate is a DATETIME, not always midnight.
+        $this->course->forceFill(['week' => 3, 'StartDate' => self::DAY . ' 10:00:00'])->save();
+        $before = $this->state();
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()
+            ->assertJsonCount(1, 'data')->assertJsonPath('data.0.start_time', '10:00')
+            ->assertJsonPath('data.0.status', 'projected')->assertJsonPath('data.0.id', null);
+        $this->assertSame($before, $this->state());
+
+        $this->course->forceFill(['week' => 6, 'StartDate' => '2026-06-21 00:00:00'])->save();
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(0, 'data');
+    }
+
     public function test_unspent_count_contract_can_replace_a_cancelled_lesson_beyond_its_original_end_date(): void
     {
         $this->course->forceFill([

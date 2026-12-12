@@ -288,7 +288,7 @@ export async function installApiMocks(page, mode, pageName = '', authProfile = n
       });
     }
 
-    if (mode === 'dashboard' && p === '/api/v1/director/today-sessions') {
+    if (p === '/api/v1/director/today-sessions' && ['dashboard', 'normal', 'empty'].includes(mode)) {
       const now = page.evaluate ? await page.evaluate(() => Date.now()) : Date.now();
       return route.fulfill({
         status: 200,
@@ -296,8 +296,8 @@ export async function installApiMocks(page, mode, pageName = '', authProfile = n
         body: JSON.stringify({
           api_kind: 'director_today', completeness: 'full',
           branch_id: Number(url.searchParams.get('branch_id')), date: ymdInTaipei(new Date(now)),
-          data: [{ id: 901, student_class_id: 801, student_name: '測試學生甲', teacher_name: '測試老師',
-            start_time: '10:00', end_time: '11:00', status: 'scheduled', subject_name: '數學' }],
+          data: mode === 'dashboard' ? [{ id: 901, student_class_id: 801, student_name: '測試學生甲', teacher_name: '測試老師',
+            start_time: '10:00', end_time: '11:00', status: 'scheduled', subject_name: '數學' }] : [],
         }),
       });
     }

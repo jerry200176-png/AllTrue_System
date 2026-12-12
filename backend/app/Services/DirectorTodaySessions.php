@@ -63,8 +63,10 @@ final class DirectorTodaySessions
             ->where(fn ($q) => $q->whereNull('sc.PackageID')->orWhere('sc.PackageID', '<=', 0))
             ->where(fn ($q) => $q->whereNull('sc.scheduling_policy')->orWhere('sc.scheduling_policy', '!=', 'manual_occurrence'))
             // Count courses can replace a cancellation after the last originally planned lesson.
-            ->where('sc.StartDate', '<=', $date)
-            ->where(function ($q) use ($today) {
+            ->where('sc.StartDate', '<', $today->copy()->addDay()->toDateString())
+            ->where(function ($q) use ($today, $date) {
+                // buildSessionsForCount puts the first lesson on StartDate, even off weekday.
+                $q->where('sc.StartDate', '>=', $date);
                 foreach (['week', 'week1', 'week2', 'week3', 'week4', 'week5', 'week6'] as $day) {
                     $q->orWhere("sc.{$day}", $today->dayOfWeekIso);
                 }

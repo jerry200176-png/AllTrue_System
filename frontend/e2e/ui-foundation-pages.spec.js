@@ -1785,6 +1785,7 @@ test.describe('UI foundation — real Vue page evidence', () => {
   test('director 完整營運 cards show empty state with zero counts', async ({ page }) => {
     await openPilot(page, { pageName: 'director', mode: 'empty', viewport: { width: 1440, height: 900 } });
     await expect(page.getByRole('main', { name: '主任總覽' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('hero-marked')).toHaveText('今天沒有課');
     await page.getByRole('tab', { name: '完整營運', exact: true }).click();
     await expect(page.locator('.director-workbench-v2__full')).toBeVisible();
 
