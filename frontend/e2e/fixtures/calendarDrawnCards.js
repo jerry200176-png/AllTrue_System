@@ -5,6 +5,9 @@
  * (SmartCalendar.vue getCourseAriaLabel). Matching on date + time + student keeps the check independent of the
  * subject wording and of the card layout (day view, week view, split slot).
  */
+import { getSubjectLabel } from '../../src/lib/constants.js';
+import { strictYmd } from './classSessionReadResponder.js';
+
 const DEAD_STATUSES = ['cancelled', 'voided'];
 
 const ymd = (value) => String(value ?? '').slice(0, 10);
@@ -30,8 +33,65 @@ const slot = row => [
 ].join('|');
 const status = row => String(field(row, 'status', 'Status') ?? '').toLowerCase();
 
+/** StudentClassController limits the result to 1000 per page. Do not follow server-supplied links. */
+export async function readCalendarCourses(first, readPage, requiredIds) {
+  const courses = new Map();
+  const needed = new Set(requiredIds);
+  for (let page = 1; page <= 5; page++) {
+    const payload = page === 1 ? first : await readPage(page);
+    if (payload?.current_page !== page || payload.last_page !== first.last_page
+        || !Number.isSafeInteger(payload.last_page) || payload.last_page < page
+        || !Array.isArray(payload.data) || payload.data.length > 1000) break;
+    for (const course of payload.data) {
+      if (!Number.isSafeInteger(course?.id) || course.id <= 0 || courses.has(course.id)) {
+        throw new Error('Invalid or duplicated calendar course');
+      }
+      courses.set(course.id, course);
+      needed.delete(course.id);
+    }
+    if (!needed.size) return courses;
+    if (payload.last_page === page) break;
+  }
+  throw new Error('Calendar course evidence is incomplete');
+}
+
+/** Schedules have student_id but no student_name. Resolve the same student in the scoped contract. */
+export function orphanCardIdentity(row, courses) {
+  const course = courses.get(row.student_course_id);
+  const student = String(course?.student_name ?? '').trim();
+  const subject = String(getSubjectLabel(course?.subject || row.subject)).trim();
+  const date = strictYmd(row.schedule_date);
+  const time = hm(row.start_time);
+  if (!course || !Number.isSafeInteger(row.student_id) || row.student_id <= 0 || course.student_id !== row.student_id
+      || !student || !subject || !date || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
+    throw new Error('Missing or inconsistent reschedule card identity');
+  }
+  return { student, subject, prefix: date + ' ' + time };
+}
+
+/** Evaluated in the page. Return only a count, never card contents. */
+export function countOrphanCards(cards, identity) {
+  return cards.filter(card => {
+    const label = card.getAttribute('aria-label') || '';
+    // SmartCalendar optionally prefixes a teacher and appends class type and badges.
+    if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})? .+/.test(label)) {
+      throw new Error('Incomplete calendar card identity');
+    }
+    const pair = ' ' + identity.student + ' ' + identity.subject;
+    return label.startsWith(identity.prefix) && (label + ' ').replaceAll('，', ' ').includes(pair + ' ');
+  }).length;
+}
+
+function isExhausted(row, courses) {
+  const course = courses.get(row.student_class_id);
+  const count = course?.sessions_purchased;
+  const used = course?.usage_balance_diagnostic?.expected_used_sessions;
+  return course?.payment_type === 'session' && (row.student_id == null || course.student_id === row.student_id)
+    && Number.isSafeInteger(count) && count > 0 && Number.isSafeInteger(used) && used >= count;
+}
+
 /** #5178: a projection error must not change which reschedules have a persisted lesson. */
-export function orphanReschedules(schedules, stored, served, today) {
+export function orphanReschedules(schedules, stored, served, today, courses = new Map()) {
   const remaining = new Map(stored.map(row => [row.id, row]));
   for (const row of served) {
     const match = remaining.get(row.id);
@@ -42,13 +102,13 @@ export function orphanReschedules(schedules, stored, served, today) {
   }
   // The projection may suppress future reservations once the contract is used up.
   for (const row of remaining.values()) {
-    if (row.session_date <= today || !['scheduled', 'rescheduled'].includes(status(row))) {
+    if (row.session_date <= today || !['scheduled', 'rescheduled'].includes(status(row)) || !isExhausted(row, courses)) {
       throw new Error('Stored class session missing from the calendar projection');
     }
   }
   const slots = new Set(stored.filter(row => !DEAD_STATUSES.includes(status(row))).map(slot));
-  return schedules.filter(row => status(row) === 'scheduled' && field(row, 'original_schedule_id', 'original_id')
-    && field(row, 'student_course_id', 'StudentClassID') && !slots.has(slot(row)));
+  return schedules.filter(row => status(row) === 'scheduled' && row.original_schedule_id
+    && row.student_course_id && !slots.has(slot(row)));
 }
 
 /** Sessions of `date`: live ones the calendar must draw, and every one (any status) a card may legitimately show. */

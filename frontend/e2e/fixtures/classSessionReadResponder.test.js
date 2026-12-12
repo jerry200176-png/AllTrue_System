@@ -7,6 +7,7 @@ import { installReadOnlyAppGuard } from './readOnlyAppGuard.js';
 import {
   CLASS_SESSION_LIST_PATH,
   CLASS_SESSION_PROJECTION_PATH,
+  boundedSessionQuery,
   classSessionReadKind,
   installLocalClassSessionReads,
   isNonMaterializingWindow,
@@ -84,6 +85,14 @@ describe('classSessionReadResponder — which direct read is safe', () => {
     expect(isNonMaterializingWindow('2026-08-05', '2026-08-05T23:59')).toBe(false);
     expect(isNonMaterializingWindow('', '2026-08-07')).toBe(false);
     expect(isNonMaterializingWindow('2026-08-05', undefined)).toBe(false);
+  });
+
+  it('rejects an invalid course or schedule scope before any parallel reads can start', () => {
+    const scope = { branchId: 16, start: '2026-08-05', end: '2026-08-07' };
+    expect(boundedSessionQuery(scope).toString()).toBe('branch_id=16&start=2026-08-05&end=2026-08-07');
+    for (const invalid of [{ branchId: 0 }, { end: scope.start }, { end: '2026-12-31' }, { start: '2026-02-31' }]) {
+      expect(() => boundedSessionQuery({ ...scope, ...invalid })).toThrow();
+    }
   });
 
   it('builds the direct projection read only for a safe window', () => {

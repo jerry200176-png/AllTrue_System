@@ -39,7 +39,7 @@ export function isNonMaterializingWindow(start, end) {
   return from !== '' && to !== '' && from < to;
 }
 
-function boundedSessionQuery({ branchId, start, end }) {
+export function boundedSessionQuery({ branchId, start, end }) {
   if (!Number.isSafeInteger(branchId) || branchId <= 0) {
     throw new Error('projection read needs a positive branch id');
   }

@@ -17,7 +17,7 @@ const rows = ['2026-08-05', '2026-08-12'].map((date, index) => ({
   session_date: date, start_time: '17:00', end_time: '19:00', status: 'attended',
 }));
 const liveCourse = {
-  ...course, id: 9011, student_id: 9012, student_name: '合成日曆學生', status: 'active',
+  ...course, id: 9011, student_id: 9012, student_name: '合成日曆學生', status: 'active', subject: 'Math',
   closed_reason: null, is_active_course: true, Stop: 0, teacher_id: 9003, room_id: 19,
   start_time: '10:00', end_time: '11:00', duration_hours: 1, week: 3, time: '10:00',
   first_class_date: '2026-08-01', start_date: '2026-08-01', end_date: '2026-08-31',
@@ -28,7 +28,7 @@ const liveRow = {
   start_time: '10:00', end_time: '11:00', status: 'scheduled',
 };
 const orphan = {
-  id: 9221, branch_id: 9, student_course_id: liveCourse.id, student_name: liveCourse.student_name, subject: '數學',
+  id: 9221, branch_id: 9, student_course_id: liveCourse.id, student_id: liveCourse.student_id, subject: 'Math',
   schedule_date: '2026-08-07', start_time: '16:00', end_time: '17:00', teacher_id: 9003, room_id: 19,
   status: 'scheduled', original_schedule_id: 9220,
 };
@@ -87,7 +87,7 @@ export function calendarCourseAcceptanceApi() {
         if (url.pathname === '/api/v1/classrooms' || url.pathname === '/api/v1/rooms') {
           return send([{ id: 19, name: '合成教室', branch_id: 9 }]);
         }
-        if (url.pathname === '/api/v1/schedules') return send({ data: [orphan], current_page: 1, last_page: 1, total: 1 });
+        if (url.pathname === '/api/v1/schedules') return send([orphan]);
         if (url.pathname === '/api/v1/accounting/ledger') {
           const courseId = Number(url.searchParams.get('student_class_id'));
           return send({ invoices: billingCourses.some((item) => item.id === courseId) ? billingInvoices : [] });

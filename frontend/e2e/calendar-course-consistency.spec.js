@@ -21,10 +21,15 @@ import {
   isKnownPostRead,
   isKnownStatefulRead,
 } from './fixtures/readOnlyAppGuard.js';
-import { installLocalClassSessionReads, readBoundedMaterialized, readBoundedProjection } from './fixtures/classSessionReadResponder.js';
+import {
+  boundedSessionQuery, installLocalClassSessionReads, readBoundedMaterialized, readBoundedProjection, strictYmd,
+} from './fixtures/classSessionReadResponder.js';
 import { formatCalendarRange } from '../src/lib/calendarViewDisplay.js';
 import { ymdInTaipei } from '../src/lib/sessionDates.js';
-import { compareDrawnCards, describeDrawnCards, drawsServedSessions, orphanReschedules } from './fixtures/calendarDrawnCards.js';
+import {
+  compareDrawnCards, describeDrawnCards, drawsServedSessions, orphanReschedules,
+  countOrphanCards, orphanCardIdentity, readCalendarCourses,
+} from './fixtures/calendarDrawnCards.js';
 
 /**
  * Authenticated, read-only acceptance for the calendar/course-management parity
@@ -82,10 +87,6 @@ function ymd(value) {
   return String(value || '').slice(0, 10);
 }
 
-function hm(value) {
-  return String(value || '').slice(0, 5);
-}
-
 function valueOf(row, ...keys) {
   for (const key of keys) {
     if (row?.[key] !== undefined && row?.[key] !== null) return row[key];
@@ -101,6 +102,7 @@ function pageHeading(page, label) {
 
 async function getJson(request, path, token) {
   const response = await request.get(`${BASE}${path}`, {
+    maxRedirects: 0,
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
   });
   expect(response.ok(), `${path} should return 2xx, got ${response.status()}`).toBeTruthy();
@@ -424,21 +426,17 @@ test.describe('production acceptance — calendar/course parity', () => {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
 
       const token = SESSION.access_token;
-      const params = new URLSearchParams({
-        branch_id: String(BRANCH_ID),
-        start: START,
-        end: END,
-        per_page: '2000',
-      });
       const scope = { branchId: BRANCH_ID, start: START, end: END };
+      const params = boundedSessionQuery(scope);
+      params.set('per_page', '2000');
+      const readCoursePage = page => getJson(request, '/api/v1/student-classes?' + params + '&page=' + page, token);
       const [coursesPayload, schedulesPayload, projectionPayload, stored] = await Promise.all([
-        getJson(request, `/api/v1/student-classes?${params}`, token),
+        readCoursePage(1),
         getJson(request, `/api/v1/schedules?${params}`, token),
         readBoundedProjection(request, APP_ORIGIN, scope, token),
         readBoundedMaterialized(request, APP_ORIGIN, scope, token),
       ]);
 
-      const courses = listFromPayload(coursesPayload);
       const schedules = listFromPayload(schedulesPayload);
       if (Array.isArray(schedulesPayload) ? schedules.length >= 5000
         : !Array.isArray(schedulesPayload?.data) || schedulesPayload.last_page !== 1 || schedulesPayload.total !== schedules.length) {
@@ -450,7 +448,17 @@ test.describe('production acceptance — calendar/course parity', () => {
       // The calendar below is drawn from these rows: its own projection reads are answered with them.
       classSessionReads.serveProjection({ branchId: BRANCH_ID, start: START, end: END, payload: projectionPayload });
 
-      const orphanTargets = orphanReschedules(schedules, stored, sessions, ymdInTaipei());
+      const projectedIds = new Set(sessions.map(row => row.id));
+      const courses = await readCalendarCourses(coursesPayload, readCoursePage, [
+        ...schedules.filter(row => row.original_schedule_id && row.student_course_id && row.status === 'scheduled')
+          .map(row => row.student_course_id),
+        ...stored.filter(row => !projectedIds.has(row.id)).map(row => row.student_class_id),
+      ]);
+      const orphanTargets = orphanReschedules(schedules, stored, sessions, ymdInTaipei(), courses);
+      for (const target of orphanTargets) {
+        const date = strictYmd(target.schedule_date);
+        if (!date || date < START || date > END) throw new Error('Invalid reschedule target date');
+      }
 
       await primeDirectorSession(page);
 
@@ -472,9 +480,8 @@ test.describe('production acceptance — calendar/course parity', () => {
       // evidence; they must not become visible cards. Match by student/subject
       // on the exact reported date, while the API invariant above proves the
       // stronger course-id + date + time identity.
-      const orphanDates = [...new Set(orphanTargets
-        .map((row) => ymd(valueOf(row, 'schedule_date', 'session_date', 'SessionDate')))
-        .filter((date) => date >= START && date <= END))];
+      const orphanDates = [...new Set(orphanTargets.map(row => row.schedule_date))];
+      const calendarCards = page.locator('.course-block');
       if (test.info().project.metadata.calendarCourseFixture) {
         expect(orphanDates, 'synthetic data must exercise the orphan schedule assertion').toHaveLength(1);
       }
@@ -494,7 +501,7 @@ test.describe('production acceptance — calendar/course parity', () => {
         }).toBeGreaterThan(0);
         // Courses and schedules still come from production after the local projection answer, so wait for
         // the state an operator sees: cards that name this date, time and student.
-        const drawnLabels = () => page.locator('.course-block').evaluateAll((cards) => cards
+        const drawnLabels = () => calendarCards.evaluateAll((cards) => cards
           .map((card) => card.getAttribute('aria-label') || ''));
         let lastDrawn = null;
         await expect.poll(async () => {
@@ -503,6 +510,13 @@ test.describe('production acceptance — calendar/course parity', () => {
         }, {
           timeout: 20_000, message: `the calendar draws the sessions served for ${busiestDate} and nothing else`,
         }).toBe('drawn');
+        if (test.info().project.metadata.calendarCourseFixture) {
+          // Positive control: this matcher must find the same student's real lesson on the other day.
+          const target = orphanTargets[0];
+          const live = sessions.find(row => row.student_class_id === target.student_course_id && row.session_date === busiestDate);
+          const probe = orphanCardIdentity({ ...target, schedule_date: busiestDate, start_time: live.start_time }, courses);
+          expect(await calendarCards.evaluateAll(countOrphanCards, probe)).toBeGreaterThan(0);
+        }
         // Recurrence/schedule-only cards are legitimate; the number shows in the run's coverage annotations.
         noteCoverage('calendar_cards_without_served_session', lastDrawn.phantom.length);
         noteCoverage('calendar_day_sessions', busiestCount);
@@ -511,25 +525,9 @@ test.describe('production acceptance — calendar/course parity', () => {
       for (const targetDate of orphanDates) {
         await showCalendarDate(page, dateInput, targetDate);
 
-        for (const row of orphanTargets.filter((candidate) => (
-          ymd(valueOf(candidate, 'schedule_date', 'session_date', 'SessionDate')) === targetDate
-        ))) {
-          const studentName = String(valueOf(row, 'student_name') || row?.student?.name || '').trim();
-          if (!studentName) continue;
-          const subject = String(valueOf(row, 'subject') || '').trim();
-          // Another lesson of the same subject later that day is legitimate.
-          const time = hm(valueOf(row, 'start_time', 'StartTime'));
-          if (subject) {
-            const count = await page.locator('.course-block').filter({ hasText: studentName }).evaluateAll(
-              (cards, arg) => cards.filter(card => {
-                if (!card.textContent.includes(arg.subject)) return false;
-                const label = card.getAttribute('aria-label') || '';
-                return !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(label) || label.startsWith(arg.prefix);
-              }).length,
-              { prefix: `${targetDate} ${time}`, subject },
-            );
-            expect(count, `orphan target ${String(valueOf(row, 'id') || '')} rendered on ${targetDate}`).toBe(0);
-          }
+        for (const row of orphanTargets.filter(candidate => candidate.schedule_date === targetDate)) {
+          const count = await calendarCards.evaluateAll(countOrphanCards, orphanCardIdentity(row, courses));
+          expect(count, 'an orphan reschedule was drawn on ' + targetDate).toBe(0);
         }
       }
 
@@ -542,7 +540,7 @@ test.describe('production acceptance — calendar/course parity', () => {
           branch_id: BRANCH_ID,
           start: START,
           end: END,
-          course_count: courses.length,
+          course_count: courses.size,
           schedule_count: schedules.length,
           materialized_session_count: stored.length,
           served_session_count: sessions.length,
