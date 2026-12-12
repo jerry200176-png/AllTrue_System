@@ -28,6 +28,8 @@ describe('sidebar navigation UX contract', () => {
     expect(appSource).toContain('class="sidebar-more-panel"');
     expect(appSource).toContain('tabindex="-1"');
     expect(appSource).toContain('id="mobile-more-sheet"');
+    // The sheet is always dark, so it takes the dark tokens; with the day tokens its titles were dark on dark.
+    expect(appSource).toMatch(/id="mobile-more-sheet"\s+class="more-sheet open"\s+data-theme="dark"/);
     expect(appSource).toContain('aria-labelledby="mobile-more-title"');
     expect(appSource).toContain(':aria-expanded="tab.page === \'more\' ? String(showMoreMenu) : undefined"');
     expect(appSource).toContain('type="button"');

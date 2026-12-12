@@ -158,16 +158,6 @@ function emitSelection(kind, item) {
 .global-search-item-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ds-ink-mute); font-size: 12px; }
 .global-search-item-badge { margin-left: auto; min-width: 22px; padding: 1px 6px; border-radius: 999px; background: var(--ds-danger); color: var(--ds-on-primary); font-size: 10px; font-weight: 700; text-align: center; }
 
-:global(.more-sheet) .global-search-description,
-:global(.more-sheet) .global-search-status,
-:global(.more-sheet) .global-search-empty { color: var(--ds-ink-mute); }
-:global(.more-sheet) .global-search-group-title { color: var(--ds-ink-mute); }
-:global(.more-sheet) .global-search-item { color: var(--ds-ink-secondary); background: rgba(148, 163, 184, 0.1); border-color: rgba(148, 163, 184, 0.15); }
-:global(.more-sheet) .global-search-item:hover,
-:global(.more-sheet) .global-search-item.active { color: var(--ds-ink); background: rgba(148, 163, 184, 0.2); }
-:global(.more-sheet) .global-search-item-subtitle,
-:global(.more-sheet) .global-search-item-meta { color: var(--ds-ink-mute); }
-
 @media (max-width: 480px) {
   .global-search-item { min-height: 52px; }
   .global-search-item-title { font-size: 13px; }

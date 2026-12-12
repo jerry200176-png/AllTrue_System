@@ -305,6 +305,7 @@
       v-if="showMoreMenu"
       id="mobile-more-sheet"
       class="more-sheet open"
+      data-theme="dark"
       role="dialog"
       aria-modal="true"
       aria-labelledby="mobile-more-title"
