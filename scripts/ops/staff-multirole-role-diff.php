@@ -28,7 +28,7 @@ foreach ($byUser as $uid => $caps) {
 sort($dualIds);
 
 $fmt = function (array $r): string {
-    $c = $r['campus_ids'];
+    $c = array_values(array_unique($r['campus_ids'])); // the same campus linked twice is the same access
     sort($c);
     return $r['role'] . '/' . ($r['teacher_id'] ?? '-') . '/[' . implode(',', $c) . ']';
 };

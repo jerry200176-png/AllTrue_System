@@ -74,6 +74,10 @@ class StaffCapabilityAuthorizer
         if ($role === 'teacher' && in_array(self::CAP_TEACHER, $capabilities, true) && $campusIds !== []) {
             $teacherId = $userId;
         }
+        // No capability at all = a teacher account with no campus yet: stays itself, exactly as with the flag off (#2908).
+        if ($role === 'teacher' && $capabilities === []) {
+            $teacherId = $userId;
+        }
         return [
             'role' => $role,
             'teacher_id' => $teacherId,
