@@ -14,10 +14,9 @@
       @keydown.up.prevent="openAt(-1)"
     >{{ triggerText }}</button>
     <!-- Teleported so table/card overflow never clips it; position is fixed to the trigger. -->
-    <Teleport to="body">
-    <div v-if="open && sheet" class="am__scrim" aria-hidden="true" @click="close(true)" />
+    <Teleport v-if="open" to="body">
+    <div v-if="sheet" class="am__scrim" aria-hidden="true" @click="close(true)" />
     <div
-      v-if="open"
       :id="menuId"
       ref="menu"
       class="am__menu"
@@ -51,11 +50,17 @@
   </div>
 </template>
 
+<script>
+import { createSharedComposable, useMediaQuery } from '@vueuse/core';
+
+const useMenuSheet = createSharedComposable(() => useMediaQuery('(max-width: 640px)'));
+</script>
+
 <script setup>
 // Shared overflow menu (課程查找 redesign). WAI-ARIA menu button: Enter/Space/↓ open on the first item,
 // ↑ on the last; ↑/↓/Home/End move, type-ahead jumps, Esc/Tab close; Esc returns focus to the trigger.
 // ≤640px renders as a bottom sheet with 48px targets.
-import { nextTick, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue';
+import { nextTick, onBeforeUnmount, onDeactivated, ref } from 'vue';
 
 defineProps({
   groups: { type: Array, required: true },
@@ -113,15 +118,14 @@ function focusItem(el) {
   if (el.offsetTop < box.scrollTop) box.scrollTop = el.offsetTop;
   else if (el.offsetTop + el.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTop = el.offsetTop + el.offsetHeight - box.clientHeight;
 }
-const sheet = ref(false);
-let mq = null;
-const syncSheet = () => { sheet.value = Boolean(mq?.matches); };
+const sheet = useMenuSheet();
 
 // aria-disabled items stay focusable (WAI-ARIA) so their title explains why; pick() ignores them.
 const items = () => [...(menu.value?.querySelectorAll('[role="menuitem"]') || [])];
 
 async function openAt(index) {
   place();
+  if (!open.value) listenOutside();
   open.value = true;
   await nextTick();
   fit();
@@ -133,6 +137,7 @@ async function openAt(index) {
 function close(returnFocus = false) {
   if (!open.value) return;
   open.value = false;
+  stopListeningOutside();
   if (returnFocus) trigger.value?.focus();
 }
 function toggle() { open.value ? close(true) : openAt(0); }
@@ -172,22 +177,20 @@ const onViewportChange = (e) => {
   close(false);
 };
 
-onMounted(() => {
-  mq = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(max-width: 640px)') : null;
-  syncSheet();
-  mq?.addEventListener?.('change', syncSheet);
+function listenOutside() {
   document.addEventListener('mousedown', onOutside);
   document.addEventListener('focusin', onOutside);
   window.addEventListener('resize', onViewportChange);
   window.addEventListener('scroll', onViewportChange, true);
-});
-onBeforeUnmount(() => {
-  mq?.removeEventListener?.('change', syncSheet);
+}
+
+function stopListeningOutside() {
   document.removeEventListener('mousedown', onOutside);
   document.removeEventListener('focusin', onOutside);
   window.removeEventListener('resize', onViewportChange);
   window.removeEventListener('scroll', onViewportChange, true);
-});
+}
+onBeforeUnmount(() => close(false));
 // The menu teleports to body; a kept-alive page leaving must take it along (Codex P2 on #4894).
 onDeactivated(() => close(false));
 defineExpose({ openAt, close });
