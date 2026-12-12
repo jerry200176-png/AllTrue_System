@@ -1217,7 +1217,8 @@ const partnerPickersLoading = ref(false);
 let partnerFetchSeq = 0;
 
 const effectiveBranchId = computed(() => (form.teaching_campus_id ? Number(form.teaching_campus_id) : props.branchId));
-const activeTeachers = computed(() => (form.teaching_campus_id ? partnerTeachers.value : (props.teachers || [])));
+// 多科共用方案 has no teaching campus: it always uses the home campus's teachers.
+const activeTeachers = computed(() => (form.teaching_campus_id && !packageMode.value ? partnerTeachers.value : (props.teachers || [])));
 const activeRooms = computed(() => (form.teaching_campus_id ? partnerRooms.value : (props.rooms || [])));
 
 watch(

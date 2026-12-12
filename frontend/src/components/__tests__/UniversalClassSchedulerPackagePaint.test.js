@@ -221,7 +221,7 @@ describe('UniversalClassScheduler multi-subject package paint & AB quick draft (
 
   it('opens on the one-course form and keeps both forms when switching (#6126)', async () => {
     const wrapper = mount(UniversalClassScheduler, {
-      props: { branchId: 17, students: [{ id: 2219, name: 'Test Student' }], teachers: [], rooms: [], allowPackageMode: true, title: '新增課程' },
+      props: { branchId: 17, students: [{ id: 2219, name: 'Test Student' }], teachers: [{ id: 151, name: 'Teacher A', branch_id: 17, branch_ids: [17] }], rooms: [], allowPackageMode: true, title: '新增課程' },
       global: { stubs: { SearchableSelect: true, CoursePaymentDateField: true, AtNumberStepper: true, AtSubmitButton: true } },
     });
     const vm = wrapper.vm;
@@ -233,10 +233,12 @@ describe('UniversalClassScheduler multi-subject package paint & AB quick draft (
     expect(more.text()).toContain('上課教室');
     vm.form.student_id = 2219;
     vm.form.memo = '週三晚上';
+    vm.form.teaching_campus_id = 3;
 
     await shared.trigger('click');
     expect(wrapper.find('.package-layout').exists()).toBe(true);
     expect(vm.pkgForm.student_id).toBe(2219);
+    expect(vm.teacherOptions.map((o) => o.value)).toEqual([151]); // home campus, whatever campus the other form chose
     await single.trigger('click');
     expect(vm.form.memo).toBe('週三晚上');
   });
