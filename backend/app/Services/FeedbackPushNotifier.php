@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\Log;
  * 學習回饋／回覆事件 → 推播。
  *
  * 設計重點：
- * - DARK LAUNCH：`perfflags.feedback_push_enabled` 預設 false；只有 `feedback_push_campus_ids` 列出的分校（試辦：板橋）會推播，其他分校全程 no-op。
+ * - DARK LAUNCH：`perfflags.feedback_push_enabled` 預設 false；只有 `feedback_push_campus_ids` 列出的分校（試辦：新莊中平）會推播，其他分校全程 no-op。
  * - 兩條既有 lane：to_staff = 站內 Notification 鈴鐺；to_parent = 家長 LINE（StudentLineBinding + Campus token）。
  * - 防騷擾：同 (feedback, direction) 在 merge window（預設 10 分鐘）內只推一次。
  * - 個資退出權：家長可於 binding 關閉 `notify_learning_feedback`。
@@ -28,7 +28,7 @@ class FeedbackPushNotifier
         return (bool) config('perfflags.feedback_push_enabled', false);
     }
 
-    /** On for this campus: the global switch, or the campus is in the pilot list (TD-063: 板橋 only). */
+    /** On for this campus: the global switch, or the campus is in the pilot list (TD-063: 新莊中平 only). */
     public function enabledFor(int $campusId): bool
     {
         $raw = trim((string) config('perfflags.feedback_push_campus_ids', ''));

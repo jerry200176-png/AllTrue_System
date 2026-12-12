@@ -305,6 +305,7 @@
       v-if="showMoreMenu"
       id="mobile-more-sheet"
       class="more-sheet open"
+      data-theme="dark"
       role="dialog"
       aria-modal="true"
       aria-labelledby="mobile-more-title"
@@ -1523,8 +1524,6 @@ const directorFocusSection = ref(null);
 const profileFocusTab = ref(null);
 const badgeByType = ref({});
 let unreadPollingTimer = null;
-let chatBadgePollingTimer = null;
-let feedbackBadgePollingTimer = null;
 let _badgePollingPaused = false;
 
 function _startBadgePolling() {
@@ -1532,33 +1531,18 @@ function _startBadgePolling() {
   _badgePollingPaused = false;
 
   const notifInterval = perfFlags.NOTIFICATION_POLL_INTERVAL;
-  const badgeInterval = perfFlags.BADGE_POLL_INTERVAL;
-  const feedbackInterval = perfFlags.FEEDBACK_BADGE_POLL_INTERVAL;
   const pauseOnHidden = perfFlags.PAUSE_POLLING_ON_HIDDEN;
 
+  // refreshUnreadNotifications refreshes every badge; separate timers for chat or feedback only asked the server twice.
   unreadPollingTimer = window.setInterval(() => {
     if (pauseOnHidden && document.visibilityState !== 'visible') return;
     if (_badgePollingPaused) return;
     quietly(refreshUnreadNotifications);
   }, notifInterval);
-
-  chatBadgePollingTimer = window.setInterval(() => {
-    if (pauseOnHidden && document.visibilityState !== 'visible') return;
-    if (_badgePollingPaused) return;
-    quietly(mergeChatUnreadBadge, mergeBugUnreadBadge, mergeDirectorPendingBadge, mergeScheduleDiscrepancyBadge);
-  }, badgeInterval);
-
-  feedbackBadgePollingTimer = window.setInterval(() => {
-    if (pauseOnHidden && document.visibilityState !== 'visible') return;
-    if (_badgePollingPaused) return;
-    quietly(mergeParentFeedbackBadge, mergeTeacherLearningPendingBadge);
-  }, feedbackInterval);
 }
 
 function _stopBadgePolling() {
   if (unreadPollingTimer) { clearInterval(unreadPollingTimer); unreadPollingTimer = null; }
-  if (chatBadgePollingTimer) { clearInterval(chatBadgePollingTimer); chatBadgePollingTimer = null; }
-  if (feedbackBadgePollingTimer) { clearInterval(feedbackBadgePollingTimer); feedbackBadgePollingTimer = null; }
 }
 
 function _onVisibilityChangeForPolling() {
@@ -2428,6 +2412,7 @@ function scheduleGlobalSearch(query, { immediate = false } = {}) {
       const result = await fetchGlobalSearch(normalized, session.value.access_token, { signal: controller.signal });
       if (!globalSearchRequestGuard.isCurrent(requestId)) return;
       globalSearchState.value = { groups: result.groups, loading: false, error: '' };
+      globalSearchActiveIndex.value = -1; // results go in above the features: a kept index would now point at a person
     } catch (error) {
       if (error?.name === 'AbortError' || !globalSearchRequestGuard.isCurrent(requestId)) return;
       globalSearchState.value = { groups: [], loading: false, error: 'search_failed' };

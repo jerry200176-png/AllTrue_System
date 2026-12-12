@@ -11,7 +11,8 @@ files="$(git diff --name-only "$base"..HEAD)"
 branch="$(git branch --show-current)"
 log="$(mktemp)"
 said="$(mktemp)"
-trap 'rm -f "$log" "$said"' EXIT
+body="$(mktemp)"
+trap 'rm -f "$log" "$said" "$body"' EXIT
 fail=0
 touched() { grep -qE "$1" <<<"$files"; }
 bad() { echo "FAIL  $1"; tail -n 25 <"$log"; fail=1; }
@@ -23,20 +24,40 @@ node scripts/ci-preflight.mjs >"$log" 2>&1 || bad ci-preflight
 if touched '^(frontend/|scripts/ui-legacy-pages\.json$|scripts/check-ui-ratchet\.mjs$)'; then
   node scripts/check-ui-ratchet.mjs --vs-base "$base" >"$log" 2>&1 || bad ui-ratchet
 fi
+if touched '^(backend/app/|frontend/src/|scripts/(file-size-limits\.json|check-file-size-ratchet\.mjs)$)'; then
+  node scripts/check-file-size-ratchet.mjs --vs-base "$base" >"$log" 2>&1 || bad file-size-ratchet
+fi
 if touched '^(docs/design-style-baseline\.json|scripts/controller-db-baseline\.json)$'; then
   node scripts/check-ratchet-baseline-touch.mjs --base "$base" --branch "$branch" >"$log" 2>&1 || bad ratchet-baselines
 fi
 if touched '^(frontend/src/|frontend/eslint-unused-baseline\.json$|frontend/eslint\.config\.js$)' && [ -d frontend/node_modules ]; then
   node scripts/check-eslint-unused-baseline.mjs >"$log" 2>&1 || bad eslint-unused-baseline
 fi
-bash scripts/presubmit-local-declaration.sh >"$log" 2>&1 || bad pr-declaration
-# Presubmit CHECK 0d, before the PR exists: changing a line another PR merged in the last 7 days needs
-# `Rewrites: #N — reason`. CI reads it from the PR body; here a commit message counts too, so the first push
-# can pass. Put the same line in the PR body when you open it.
+# A PHP file that does not parse only fails in CI minutes later (2026-12-11: a test file missing its class line passed here).
+if touched '\.php$' && command -v php >/dev/null; then
+  # A read loop, not `| xargs php -l`: the guard refuses php fed from a pipe and would block every push.
+  : >"$log"; lint=0
+  while IFS= read -r f; do php -l "$f" >/dev/null 2>>"$log" || lint=1; done < <(git diff --name-only --diff-filter=d "$base"..HEAD -- '*.php')
+  [ "$lint" = 0 ] || bad php-lint
+fi
+# Presubmit checks that read the PR body (0b, 0d, 0e, 4A, 4B), before the PR exists. CI reads the PR body; here
+# commit messages count too, so the first push can pass. Put the same lines in the PR body when you open it.
+# 2026-12-11 measure: these five were 81 of the 163 branches that failed CI at least once in two weeks.
 git log --format=%B "$base"..HEAD >"$said"
-gh pr view --json body --jq .body >>"$said" 2>/dev/null || :
+gh pr view --json body --jq .body >"$body" 2>/dev/null || :
+cat "$body" >>"$said"
+bash scripts/presubmit-local-declaration.sh "$said" >"$log" 2>&1 \
+  || bad 'pr-declaration (put the Risk-Class and Autonomy-Tier lines above in a commit message now, and in the PR body)'
 python3 scripts/check-recent-work-revert.py --base origin/main --head HEAD --body-file "$said" >"$log" 2>&1 \
   || bad 'rewrites (add the Rewrites line to a commit message now, and to the PR body)'
+python3 scripts/check-test-weakening.py --base origin/main --head HEAD --body-file "$said" >"$log" 2>&1 \
+  || bad 'test-weakening (fix the code, or add a Test-Weakening: <reason> line to a commit message and the PR body)'
+# Exactly one Release-Impact value is allowed: the PR body wins once it exists (CI reads only the body).
+[ -s "$body" ] || git log --format=%B "$base"..HEAD >"$body"
+node scripts/check-production-release-classification.mjs --base origin/main --head HEAD --body-file "$body" >"$log" 2>&1 \
+  || bad 'release-impact (add a Release-Impact: user-visible, internal or no-user-facing-note line to a commit message and the PR body)'
+node scripts/check-release-notes-coverage.mjs --base origin/main --head HEAD >"$log" 2>&1 \
+  || bad 'release-notes (docs/changes marker + docs/staff-updates entry)'
 
 [ "$fail" = 0 ] || { echo "agent-prepush: fix the FAIL lines above, commit, push again."; exit 1; }
 echo "agent-prepush: OK"

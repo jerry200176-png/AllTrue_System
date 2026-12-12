@@ -260,6 +260,7 @@ Route::prefix('v1')->group(function () {
     Route::put('me/notification-preferences', [AuthController::class, 'updateNotificationPreferences']);
     Route::get('me/security', [AuthController::class, 'security']);
     Route::post('me/security/logout-others', [AuthController::class, 'logoutOtherSessions']);
+    Route::delete('me/security/sessions/{id}', [AuthController::class, 'revokeSession'])->whereNumber('id');
 
     // ── 敏感頁 PIN 二次驗證 (#769) — 任何已登入使用者，controller 自檢 auth_user ──
     // per-account 鎖定在 controller（DB）；per-IP 節流由此處 throttle 提供（OWASP 雙桶）。
@@ -361,27 +362,10 @@ Route::prefix('v1')->group(function () {
         ] + $business);
     });
 
-    // ── Engagement / Gamification ──
-    // SEC-AUDIT-007/008 (#974): these routes (incl. the award-xp / toggle-visibility
-    // mutators) previously had no role gate and AttachAuthUser does not fail closed,
-    // so an unauthenticated request reached the controller (null-deref) and any caller
-    // could mutate. Engagement is a teacher-workbench feature → require an authenticated
-    // director/teacher/super_admin role. No public/parent caller uses these endpoints.
     // Calendar teacher colours: everyone on staff reads them; a director or super_admin picks one.
     Route::get('calendar/teacher-colors', [\App\Http\Controllers\TeacherColorController::class, 'index'])->middleware('role:director,teacher,super_admin');
     Route::put('calendar/teacher-colors/{teacherId}', [\App\Http\Controllers\TeacherColorController::class, 'update'])->whereNumber('teacherId')
         ->middleware(['role:director,super_admin', 'require_password_change']);
-
-    Route::middleware(['role:director,teacher,super_admin'])->group(function () {
-        Route::get('engagement/rank-thresholds', [\App\Http\Controllers\EngagementController::class, 'rankThresholds']);
-        Route::get('engagement/my-progress', [\App\Http\Controllers\EngagementController::class, 'myProgress']);
-        Route::get('engagement/xp-history', [\App\Http\Controllers\EngagementController::class, 'xpHistory']);
-        Route::post('engagement/award-xp', [\App\Http\Controllers\EngagementController::class, 'awardXp']);
-        Route::get('engagement/event-types', [\App\Http\Controllers\EngagementController::class, 'eventTypes']);
-        Route::get('engagement/badges', [\App\Http\Controllers\EngagementController::class, 'badges']);
-        Route::post('engagement/badges/{key}/toggle-visibility', [\App\Http\Controllers\EngagementController::class, 'toggleBadgeVisibility']);
-        Route::post('engagement/ranks-for', [\App\Http\Controllers\EngagementController::class, 'ranksFor']);
-    });
 
     Route::post('attendance/swipe', [AttendanceController::class, 'swipe'])
         ->middleware('api_key');
@@ -776,6 +760,7 @@ Route::prefix('v1')->group(function () {
         Route::get('course-packages/{id}', [\App\Http\Controllers\CoursePackageController::class, 'show']);
         Route::put('course-packages/{id}', [\App\Http\Controllers\CoursePackageController::class, 'update'])->middleware('role:director');
         Route::post('course-packages/{id}/recompute', [\App\Http\Controllers\CoursePackageController::class, 'recompute'])->middleware('role:director');
+        Route::post('course-packages/{id}/rebalance', [\App\Http\Controllers\CoursePackageController::class, 'rebalance'])->middleware('role:director');
         Route::post('course-packages/{id}/rebuild-ledger', [\App\Http\Controllers\CoursePackageController::class, 'rebuildLedger'])->middleware('role:director');
         Route::post('course-packages/{id}/month-bill', [\App\Http\Controllers\CoursePackageController::class, 'monthBill'])->middleware('role:director');
         Route::post('course-packages/{id}/bind-courses', [\App\Http\Controllers\CoursePackageController::class, 'bindCourses'])->middleware('role:director');
@@ -981,6 +966,12 @@ Route::prefix('v1')->group(function () {
         Route::get('adoption/cross-branch-metrics', [AdoptionInsightsController::class, 'crossBranchMetrics']);
     });
 
+    // #6224 v1: teacher stage of the parent leave case (own lessons; director/super_admin by campus).
+    Route::middleware(['role:teacher,director,super_admin', 'require_campus', 'require_password_change'])->group(function () {
+        Route::get('leave-cases/pending', [\App\Http\Controllers\LeaveTeacherStageController::class, 'teacherIndex']);
+        Route::post('leave-cases/{id}/teacher-confirm', [\App\Http\Controllers\LeaveTeacherStageController::class, 'teacherConfirm'])->whereNumber('id');
+    });
+
     // ── Teacher Management (Profiles) ────────────────────────────────
     Route::middleware(['role:director', 'require_campus', 'require_password_change'])->group(function () {
         Route::post('profiles', [ProfileController::class, 'store']);
@@ -1007,6 +998,8 @@ Route::prefix('v1')->group(function () {
     Route::get('parent/dashboard', [ParentPortalController::class, 'dashboard']);
     Route::post('parent/switch-student', [ParentPortalController::class, 'switchStudent']);
     Route::post('parent/sessions/{sessionId}/leave', [ParentPortalController::class, 'requestLeave']);
+    Route::get('parent/leave-cases/{id}/slots', [\App\Http\Controllers\LeaveTeacherStageController::class, 'parentSlots'])->whereNumber('id');
+    Route::post('parent/leave-cases/{id}/pick', [\App\Http\Controllers\LeaveTeacherStageController::class, 'parentPick'])->whereNumber('id');
     Route::post('parent/events', [ParentPortalController::class, 'recordParentEvent']);
     Route::get('parent/notification-preferences', [ParentPortalController::class, 'getNotificationPreferences']);
     Route::put('parent/notification-preferences', [ParentPortalController::class, 'setNotificationPreferences'])
@@ -1026,6 +1019,9 @@ Route::prefix('v1')->group(function () {
 
     // ── Parent: 段考分數和老師的話, closed rounds only, read only (scoping in the controller docblock) ──
     Route::get('parent/exam-results', [ParentExamResultController::class, 'index'])->middleware('throttle:60,1');
+    // #6225: family fills in 段考 scores (same row the teacher uses; never overwrites another source).
+    Route::get('parent/exam-reportable', [ParentExamResultController::class, 'reportable'])->middleware('throttle:60,1');
+    Route::post('parent/exam-rounds/{examRound}/self-report', [ParentExamResultController::class, 'report'])->middleware('throttle:30,1');
 
     // ── Parent: 家長建議回饋（parent token 驗證在 Controller 內）────────────────
     Route::post('parent/feedback', [ParentFeedbackController::class, 'store'])

@@ -765,6 +765,42 @@ class ExceptionWorkflowApiTest extends TestCase
         ])->assertOk()
             ->assertJsonPath('upcoming_sessions.0.LeaveWorkflowStatus', 'rejected')
             ->assertJsonPath('upcoming_sessions.0.LeaveWorkflowReason', '當日仍需到課，請與櫃台聯繫');
+
+        // Asked again after the rejection: the same case is back on the director's list, not silently closed.
+        $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", ['reason' => '還是發燒'], ['Authorization' => "Bearer {$parentToken}"])->assertOk();
+        $this->getJson('/api/v1/exception-workflows?branch_id=1', ['Authorization' => "Bearer {$directorToken}", 'Accept' => 'application/json'])
+            ->assertOk()->assertJsonPath('data.0.id', $workflow->id)->assertJsonPath('data.0.status', 'open');
+        $again = $workflow->fresh();
+        $this->assertNull($again->closed_at);
+        $this->assertSame(['還是發燒', 'rejected'], [$again->payload['reason'], $again->payload['previous']['status']]);
+    }
+
+    public function test_the_director_list_is_not_filled_up_by_closed_cases(): void
+    {
+        [$student, $course] = $this->makeStudentCourseSession(1, '很多請假學生', '0912000033');
+        $case = fn (int $n, string $status) => ExceptionWorkflow::create([
+            'source_key' => "parent_leave:class_session:90{$n}", 'campus_id' => 1, 'student_id' => $student->id,
+            'student_class_id' => $course->ID, 'type' => 'student_leave', 'status' => $status, 'due_at' => now()->addDays($n),
+        ]);
+        foreach (range(1, 201) as $n) {
+            $case($n, $n % 2 ? 'waived' : 'confirmed');
+        }
+        $new = $case(300, 'open');
+
+        $res = $this->getJson('/api/v1/exception-workflows?branch_id=1', [
+            'Authorization' => 'Bearer ' . $this->createDirectorToken([1]), 'Accept' => 'application/json',
+        ]);
+        $this->assertSame([$new->id], array_column($res->assertOk()->json('data'), 'id'));
+    }
+
+    /** Older code could regenerate a closed case into candidate_ready and leave closed_at behind: still finishable. */
+    public function test_an_old_reopened_case_can_still_be_arranged(): void
+    {
+        [, , , $workflow] = $this->openLeaveCase('舊重開學生', '0912000034');
+        $workflow->update(['status' => 'candidate_ready', 'closed_at' => now()]);
+
+        $this->postJson("/api/v1/exception-workflows/{$workflow->id}/generate-candidates", ['start_date' => '2026-05-07', 'end_date' => '2026-05-07'],
+            ['Authorization' => 'Bearer ' . $this->createDirectorToken([1]), 'Accept' => 'application/json'])->assertOk();
     }
 
     public function test_waive_rejects_already_closed_workflow(): void
@@ -786,6 +822,61 @@ class ExceptionWorkflowApiTest extends TestCase
             'Authorization' => "Bearer {$token}",
             'Accept' => 'application/json',
         ])->assertStatus(422);
+    }
+
+    /** The director's screen was opened before the parent booked: the locked row decides, not the stale copy. */
+    public function test_waive_from_a_stale_copy_keeps_the_booked_makeup(): void
+    {
+        [, , $session, $stale] = $this->openLeaveCase('舊畫面學生', '0912000031');
+        ExceptionWorkflow::whereKey($stale->id)->update(['status' => 'confirmed', 'closed_at' => now(), 'closed_reason' => 'candidate_confirmed']);
+
+        try {
+            app(ExceptionWorkflowService::class)->approveLeave($stale, 'no_makeup_needed');
+            $this->fail('a booked case must not be waived');
+        } catch (\InvalidArgumentException) {
+            $this->assertSame('confirmed', $stale->fresh()->status);
+            $this->assertSame('scheduled', $session->fresh()->Status);
+        }
+    }
+
+    public static function caseTheDirectorCannotArrange(): array
+    {
+        return [
+            'waived' => ['waived', true], 'rejected' => ['rejected', true], 'closed' => ['closed', true],
+            'teacher stage' => ['teacher_pending', false], 'parent choosing' => ['parent_choosing', false],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('caseTheDirectorCannotArrange')]
+    public function test_a_stale_screen_cannot_regenerate_or_confirm(string $status, bool $closed): void
+    {
+        [, $course, , $workflow] = $this->openLeaveCase('舊分頁學生', '0912000032');
+        $headers = ['Authorization' => 'Bearer ' . $this->createDirectorToken([1]), 'Accept' => 'application/json'];
+        $range = ['start_date' => '2026-05-07', 'end_date' => '2026-05-07', 'limit' => 1];
+        $slot = $this->postJson("/api/v1/exception-workflows/{$workflow->id}/generate-candidates", $range, $headers)
+            ->assertOk()->json('data.candidates.0.id');
+        ExceptionWorkflow::whereKey($workflow->id)->update(['status' => $status, 'closed_at' => $closed ? now() : null]);
+
+        $this->postJson("/api/v1/exception-workflows/{$workflow->id}/generate-candidates", $range, $headers)
+            ->assertStatus(409)->assertJsonPath('code', 'case_not_open');
+        $this->postJson("/api/v1/exception-workflows/{$workflow->id}/confirm-candidate", ['candidate_id' => $slot], $headers)
+            ->assertStatus(409);
+
+        $this->assertSame($status, $workflow->fresh()->status);
+        $this->assertSame([$slot], $workflow->candidates()->pluck('id')->all(), 'the offered slots are untouched');
+        $this->assertDatabaseMissing('schedules', ['student_course_id' => $course->ID, 'type' => 'extra']);
+    }
+
+    /** @return array{0: Student, 1: StudentClass, 2: ClassSession, 3: ExceptionWorkflow} */
+    private function openLeaveCase(string $name, string $phone): array
+    {
+        [$student, $course, $session] = $this->makeStudentCourseSession(1, $name, $phone);
+        $workflow = app(ExceptionWorkflowService::class)->createOrGet([
+            'source_key' => "parent_leave:class_session:{$session->id}", 'campus_id' => 1, 'student_id' => $student->id,
+            'student_class_id' => $course->ID, 'class_session_id' => $session->id, 'type' => 'student_leave', 'status' => 'open',
+        ]);
+
+        return [$student, $course, $session, $workflow];
     }
 
     public function test_waive_rejects_cross_campus_director(): void

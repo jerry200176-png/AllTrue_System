@@ -161,7 +161,7 @@
         <span>第一堂課：{{ clockinRecord.first_class_start_time }}</span>
       </span>
     </button>
-    <Alert v-if="clockinPunchError" tone="danger" title="打卡沒有成功，請再按一次" class="tw:mb-3 tw:text-tpl-body" />
+    <Alert v-if="clockinPunchError" tone="danger" :title="clockinPunchError" class="tw:mb-3 tw:text-tpl-body" />
     <Button
       v-if="canWebClock"
       type="button"
@@ -451,7 +451,7 @@ const clockinCardClass = computed(() => {
 // 手機打卡：只在 web_clock_campus_ids 含目前分校時出現（後端同一份規則）。
 // ponytail: no offline queue — a failed punch shows an error and the teacher retries; add a queue only if poor networks keep failing.
 const clockinPunching = ref(false);
-const clockinPunchError = ref(false);
+const clockinPunchError = ref(''); // 空字串 = 沒有錯誤
 const canWebClock = computed(() => !clockinLoading.value && !clockinError.value
   && (clockinRecord.value.web_clock_campus_ids || []).includes(Number(props.branchId)));
 // 「下班」只對在這間分校開著的那筆；在別的分校上班中 → 這裡是「上班」（後端會先把那邊簽退）。
@@ -461,7 +461,7 @@ const clockinOpen = computed(() => !!clockinRecord.value.sign_in_dt && !clockinR
 async function webClock() {
   if (clockinPunching.value) return;
   clockinPunching.value = true;
-  clockinPunchError.value = false;
+  clockinPunchError.value = '';
   try {
     const token = await getToken();
     const res = await fetch('/api/v1/teacher-attendance/clock', {
@@ -469,6 +469,12 @@ async function webClock() {
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'Content-Type': 'application/json' },
       body: JSON.stringify({ campus_id: Number(props.branchId), intent: clockinOpen.value ? 'out' : 'in' }),
     });
+    if (res.status === 409) {
+      // 卡片是舊的（例如剛在別的分校刷卡）：再按也沒用，顯示原因並重新讀狀態。
+      clockinPunchError.value = (await res.json().catch(() => ({}))).message || '目前不能打卡，請重新整理';
+      fetchClockinStatus();
+      return;
+    }
     if (!res.ok) throw new Error('clock failed');
     // 回應就是今日狀態（含 already_in / already_out）：直接更新卡片，不再多打一次 today。
     const body = await res.json();
@@ -477,7 +483,7 @@ async function webClock() {
     clockinError.value = false;
     clockinRecord.value = body;
   } catch {
-    clockinPunchError.value = true;
+    clockinPunchError.value = '打卡沒有成功，請再按一次';
   } finally {
     clockinPunching.value = false;
   }

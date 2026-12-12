@@ -29,7 +29,7 @@ if (!fs.existsSync(toDir)) {
 }
 
 // Files in dist_build root (from public/) that should always be deployed
-const ROOT_ASSETS = ['manifest.json', 'logo.png', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'version.json'];
+const ROOT_ASSETS = ['manifest.json', 'robots.txt', 'logo.png', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'version.json'];
 const PUBLIC_DIRS = ['audio', 'fonts'];
 
 function copyRootAssets() {

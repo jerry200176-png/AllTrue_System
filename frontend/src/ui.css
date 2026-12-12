@@ -44,6 +44,7 @@
 @source "./components/CourseEditStatus.vue";
 @source "./components/CoursePaymentDateField.vue";
 @source "./components/students/StudentLearningTimeline.vue";
+@source "./components/students/StudentDiagnosisReport.vue";
 @source "./components/students/StudentLearningPlanGantt.vue";
 @source "./components/students/StudentStudyWeek.vue";
 @source "./components/students/StudyProgressStrip.vue";
@@ -65,6 +66,7 @@
 @source "./components/tuition/BillingGuide.vue";
 @source "./components/tuition/ContractCard.vue";
 @source "./components/tuition/FeeLedgerPanel.vue";
+@source "./components/tuition/LegacyPaidFlagActions.vue";
 @source "./components/tuition/MonthlyRosterPanel.vue";
 @source "./components/tuition/RefundDialog.vue";
 @source "./components/tuition/WaiveCourseDialog.vue";
@@ -102,6 +104,7 @@
 @source "./pages/BillCorrectionLogPage.vue";
 @source "./pages/BugReportsPage.vue";
 @source "./components/PaymentEntryModal.vue";
+@source "./components/exams/ExamTranscript.vue";
 
 /* Light theme only. Dark comes later: add a `.dark { ... }` block remapping these to dark --ds-* tokens. */
 :root {

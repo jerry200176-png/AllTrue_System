@@ -1,6 +1,7 @@
 // Scheduled repo hygiene (read-mostly REST, no checkout of PR code, no secrets beyond GITHUB_TOKEN).
 //   node repo-hygiene.mjs stale        weekly: label inactive owner PRs, report inactive drafts for owner review
 //   node repo-hygiene.mjs queue-alarm  hourly: one issue when `queue` is stuck or land-queue keeps failing
+//   node repo-hygiene.mjs workflow-alarm  hourly: one issue listing workflows whose latest runs all failed (#6197)
 // The CLI never closes a PR: owner identity/inactivity does not prove work can be discarded.
 // Never deletes a branch (B5): merged-branch leftovers are only reported.
 import { execFileSync } from 'node:child_process';
@@ -15,6 +16,7 @@ export const EXEMPT_LABELS = ['queue', 'hold', 'keep-open', 'do-not-stale', 'fou
 export const MARK_STALE = '<!-- repo-hygiene:stale -->';
 export const MARK_REPORT = '<!-- repo-hygiene:report -->';
 export const MARK_ALARM = '<!-- repo-hygiene:queue-alarm -->';
+export const MARK_WORKFLOWS = '<!-- repo-hygiene:workflow-alarm -->';
 const DAY = 86400e3;
 
 const t = (s) => {
@@ -81,6 +83,30 @@ export function alarmFindings({ queued, runs, now, hours = QUEUE_HOURS, streak =
   const s = failStreak(runs);
   if (s >= streak) out.push(`land-queue workflow failed ${s} completed runs in a row`);
   return out;
+}
+
+/**
+ * #6197: workflows (per trigger event) whose newest `streak` completed runs all failed. Runs must be newest first.
+ * Two outages went unseen for days (a dead token, a blocked event) because nothing watched the automation itself.
+ */
+export function failingWorkflows(runs, streak = 3) {
+  if (!Array.isArray(runs)) throw new Error('Unknown workflow runs');
+  const groups = new Map();
+  for (const r of runs) {
+    if (typeof r?.name !== 'string' || typeof r?.event !== 'string') throw new Error('Unknown workflow run metadata');
+    // Red checks on a PR's own code are normal work, not broken automation; unfinished runs prove nothing.
+    if (r.event === 'pull_request' || r.status !== 'completed' || !r.conclusion) continue;
+    // Run names come from workflow files on any branch: keep plain characters only, so the bot never posts mentions or markup.
+    const key = `\`${`${r.name} (${r.event})`.replace(/[^\p{L}\p{N} ._()/:-]/gu, '').slice(0, 120)}\``;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(r);
+  }
+  const out = [];
+  for (const [key, list] of groups) {
+    const n = failStreak(list);
+    if (n >= streak) out.push(`${key}: latest ${n} completed runs failed (${list[0].conclusion})`);
+  }
+  return out.sort();
 }
 
 // ---- GitHub I/O -------------------------------------------------------------
@@ -210,12 +236,27 @@ function runQueueAlarm() {
   }
 }
 
+function runWorkflowAlarm() {
+  const runs = [1, 2, 3].flatMap((page) => api(`actions/runs?per_page=100&page=${page}`)?.workflow_runs ?? []);
+  if (!runs.length) throw new Error('Unknown workflow history');
+  const findings = failingWorkflows(runs);
+  if (findings.length) {
+    const body = `## Workflows that keep failing\n${findings.map((f) => `- ${f}`).join('\n')}\n\nChecked ${new Date().toISOString()} over the latest ${runs.length} runs. Open the newest failed run of each, fix the cause; this issue closes itself when they pass again.`;
+    const issue = upsertIssue(MARK_WORKFLOWS, '[ops] Workflows that keep failing', body);
+    console.log(`workflow-alarm: ${findings.length} finding(s), issue #${issue.number}`);
+  } else {
+    closeIssue(MARK_WORKFLOWS, 'All watched workflows pass again; closing.');
+    console.log('workflow-alarm: clear');
+  }
+}
+
 function main() {
   const mode = process.argv[2];
-  if (!['stale', 'queue-alarm'].includes(mode)) { console.error('usage: repo-hygiene.mjs stale|queue-alarm'); process.exit(2); }
+  if (!['stale', 'queue-alarm', 'workflow-alarm'].includes(mode)) { console.error('usage: repo-hygiene.mjs stale|queue-alarm|workflow-alarm'); process.exit(2); }
   ensureLabels();
   if (mode === 'stale') runStale();
   else if (mode === 'queue-alarm') runQueueAlarm();
+  else runWorkflowAlarm();
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) main();

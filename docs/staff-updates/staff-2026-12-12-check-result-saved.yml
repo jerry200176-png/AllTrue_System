@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-12-check-result-saved
+    published_at: "2026-12-12"
+    audiences:
+      - teacher
+      - director
+    importance: digest
+    title: 修好上次驗收沒存到
+    summary: 評量表選「獨立完成、需要提示、還不會」，以前送出後可能是空白，現在會存好。
+    items:
+      - category: fixed
+        text: 老師從課表打開評量時，上一堂約定要驗收的內容也會正常出現。
+    source_refs:
+      - "changelog:2026-12-12:check-result-saved"

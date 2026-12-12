@@ -1252,6 +1252,7 @@ body {
     left: 0;
     right: 0;
     background: #1e293b;
+    color: var(--ds-ink);
     border-radius: 16px 16px 0 0;
     z-index: 10002;
     max-height: 70vh;

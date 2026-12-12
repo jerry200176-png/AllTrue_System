@@ -82,6 +82,14 @@ Milestones：M1 baseline docs + GitHub tracking；M2 test-first page evidence；
 
 DoD：主任能從課程管理找到指定家長請假案件並完成既有決策；家長狀態可理解；所有驗收矩陣、CI/deploy/health/version/evidence、CHANGELOG 與 regression records 完整；未完成工作仍在 Issue。
 
+## 15. Teacher stage（#6224 v1，後端，旗標預設關）
+
+- 旗標：`LEAVE_TEACHER_STAGE_CAMPUS_IDS`（逗號分隔分校 id，空 = 全部維持上面的主任流程）。另有 `LEAVE_TEACHER_DEADLINE_HOURS`（預設 12）。
+- 狀態：`teacher_pending → parent_choosing → confirmed`（`confirmed` 即「已排入」，與主任 confirm-candidate 同一個 `ExceptionWorkflowService::bookCandidate`）；老師確認但沒給時段 = `teacher_confirmed`（回到主任排補課）；例外 `escalated`／`waived`／`rejected`。
+- 老師 API：`GET leave-cases/pending`、`POST leave-cases/{id}/teacher-confirm`（`request_key`，0–5 個時段，逐一過 ScheduleGuard）。家長 API：`GET parent/leave-cases/{id}/slots`、`POST parent/leave-cases/{id}/pick`（`request_key`，時段被占走回 409 `slot_taken`）。
+- 授課老師 = 既有 effective instructor（代課算）。`leave:escalate` 每 15 分鐘：開課前 N 小時老師未確認、家長 48 小時未選、選時段失敗 2 次、遲請假 → `escalated` + 主任通知（SourceKey 去重）；正常案件不通知主任。
+- `notification_deliveries` 只記送出紀錄（v1 為 no-op 管道，v2 接 LINE）；老師的確認記在工作流本身。
+
 ## Research references
 
 - [Power BI dashboard design tips](https://learn.microsoft.com/en-us/power-bi/create-reports/service-dashboards-design-tips)

@@ -33,12 +33,35 @@ const PARENT_STUDY_TASKS = [
   { id: 5, title: '英文單字第 3 回', kind: 'other', due_date: '2026-11-15', minutes: 15, done_at: null },
 ];
 const PARENT_EXAM_RESULTS = [
-  { id: 1, title: '第一次段考', exam_date: '2026-10-15', subjects: [
+  { id: 4, title: '115-1 第二次段考', exam_date: '2026-12-01', grade: 8, subjects: [
+    { name: '數學', max_score: 100, score: 72, is_absent: false, parent_comment: null },
+  ] },
+  { id: 3, title: '114-2 第二次段考', exam_date: '2026-05-12', grade: 7, subjects: [
+    { name: '國文', max_score: 100, score: 79, is_absent: false, parent_comment: null },
+    { name: '數學', max_score: 120, score: 88, is_absent: false, parent_comment: null },
+  ] },
+  { id: 1, title: '115-1 第一次段考', exam_date: '2026-10-15', grade: 8, subjects: [
     { name: '國文', max_score: 100, score: 86, is_absent: false, parent_comment: '閱讀題進步很多。\n作文可以再多寫一段自己的想法。' },
     { name: '數學', max_score: 100, score: 72.5, is_absent: false, parent_comment: null },
     { name: '英文', max_score: 100, score: null, is_absent: true, parent_comment: '這次請假，下週會補做考卷。' },
   ] },
 ];
+// #6225 填段考分數: one empty subject, one filled by the student, one with two different numbers. Kept in memory per page load.
+const examCell = (score, source, pending) => ({
+  score, is_absent: false, source, needs_check: pending != null,
+  pending_score: pending ?? null, pending_is_absent: false, pending_source: pending != null ? 'parent' : null,
+});
+// 學習檔案 (成績 and 報告 tabs): two school years of 數學 and one lesson note.
+const timelineScore = (id, date, title, grade, score, subject = '數學') => ({ type: 'exam_score', id, round_id: id, date, title, grade, subject, exam_subject: subject, score, max_score: 100, is_absent: false });
+const STUDENT_TIMELINE = [
+  { type: 'evaluation', id: 91, course_id: 30, date: '2026-12-05', subject: '數學', progress: '一元二次方程式應用題', approval_status: 'approved', session_status: 'attended', has_substantive_progress: true,
+    stuck_points: '題目文字長的時候，找不到要假設哪個未知數', remedy: '先圈出已知和要求的，再畫線段圖', next_check: '獨立列出兩題應用題的式子' },
+  timelineScore(82, '2026-12-01', '115-1 第二次段考', 8, 72), timelineScore(81, '2026-10-15', '115-1 第一次段考', 8, 65),
+  timelineScore(83, '2026-12-01', '115-1 第二次段考', 8, 80, '英文'), timelineScore(80, '2026-05-12', '114-2 第二次段考', 7, 70),
+];
+const EXAM_SUBJECTS = [{ id: 21, name: '國文', max_score: 100 }, { id: 22, name: '數學', max_score: 100 }, { id: 23, name: '英文', max_score: 100 }];
+const EXAM_CELLS = { 21: examCell(null, null), 22: examCell(72, 'student'), 23: examCell(81, 'student', 85) };
+const EXAM_ROUND = { id: 2, title: '八上第二次段考', exam_date: '2026-12-01', status: 'published', grade_ids: [8], entry_deadline: null, subjects: EXAM_SUBJECTS };
 const cache = new Map();
 async function handlerFor(mode, page) {
   const key = `${mode}:${page}`;
@@ -68,6 +91,21 @@ export async function previewResponse(url, req) {
     return ok({ week_start: ws, week_end: ws, data: ws === '2026-11-09' ? PARENT_STUDY_TASKS : [] });
   }
   if (p === '/parent/exam-results') return ok({ data: PARENT_EXAM_RESULTS });
+  if (p === '/parent/exam-reportable') return ok({ data: [{ ...EXAM_ROUND, subjects: EXAM_SUBJECTS.map((x) => ({ ...x, ...EXAM_CELLS[x.id] })) }] });
+  if (p === `/parent/exam-rounds/${EXAM_ROUND.id}/self-report`) {
+    const b = await req.clone().json();
+    EXAM_CELLS[b.exam_round_subject_id] = { ...examCell(b.score, b.reporter), is_absent: b.is_absent };
+    return ok({ status: 'created', message: '已送出，老師會收到通知。' });
+  }
+  if (/^\/students\/\d+\/learning-timeline$/.test(p)) return ok({ items: STUDENT_TIMELINE, coverage: { limit_per_source: 300, capped_sources: [] } });
+  if (/^\/students\/\d+\/(learning-plans|exam-periods)$/.test(p)) return ok({ data: [] });
+  if (p === '/exam-rounds') return ok({ data: [EXAM_ROUND] });
+  if (p === `/exam-rounds/${EXAM_ROUND.id}/students`) {
+    return ok({ data: [{
+      student_id: 2000, student_name: '測試學生甲', filled_subject_count: 2, required_subject_count: 3, is_complete: false,
+      scores: EXAM_SUBJECTS.map((x) => ({ exam_round_subject_id: x.id, parent_comment: null, edited: false, ...EXAM_CELLS[x.id] })),
+    }] });
+  }
   // Same endpoint serves different pages: pick the page-specific shared mock from ?app_page=.
   const page = PAGE_BY_APP_PAGE[new URLSearchParams(location.search).get('app_page') || ''] || '';
   const handler = await handlerFor(page ? 'normal' : 'dashboard', page);

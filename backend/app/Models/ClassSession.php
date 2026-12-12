@@ -43,6 +43,9 @@ use App\Services\ClassSessionMaterializationService;
 
 class ClassSession extends Model
 {
+    /** A lesson that happened: it uses an entitlement and is billable. The one list (#6216 follow-up); do not retype it. */
+    public const HELD_STATUSES = ['attended', 'completed', 'late'];
+
     public const PAUSED_PROJECTION_CANCEL_NOTE = 'projected-paused-cancelled';
 
     protected $table = 'ClassSession';
@@ -181,7 +184,7 @@ class ClassSession extends Model
         }
 
         $status = strtolower((string) $this->getAttribute('Status'));
-        $usedStatuses = ['completed', 'attended', 'late'];
+        $usedStatuses = self::HELD_STATUSES;
         $sameUsedUnit = $this->exists && in_array($status, $usedStatuses, true)
             && in_array(strtolower((string) $this->getRawOriginal('Status')), $usedStatuses, true)
             && !$this->isDirty(['StudentClassID', 'SessionDate', 'StartTime', 'EndTime']);

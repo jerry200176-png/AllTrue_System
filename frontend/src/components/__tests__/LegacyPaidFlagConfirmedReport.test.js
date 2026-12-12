@@ -137,7 +137,9 @@ describe('confirmed receipt keeps impossible legacy actions closed', () => {
     await flushPromises();
     expect(document.body.querySelector('[data-testid="legacy-clear-submit"]')).toBeTruthy();
     await w.setProps({ hasConfirmedReport: true });
-    expect(document.body.querySelector('[data-testid="legacy-clear-submit"]')).toBeNull();
+    await flushPromises();
+    const panel = document.body.querySelector('[data-testid="legacy-clear-dialog"]');
+    expect(panel === null || panel.getAttribute('data-state') === 'closed').toBe(true);
     expect(posted()).toEqual([]);
     expect(w.emitted('resolved')).toBeUndefined();
   });

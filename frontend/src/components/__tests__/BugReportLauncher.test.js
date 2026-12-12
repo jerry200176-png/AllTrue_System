@@ -205,6 +205,7 @@ describe('bug report attachments', () => {
     await flushPromises();
 
     expect(JSON.parse(submitBugReport.mock.calls.at(-1)[0].client_info)).toMatchObject({ feedbackType: 'feature' });
+    expect(submitBugReport.mock.calls.at(-1)[0].title).toBe('[想要新功能] 希望依月份查看老師統計');
     expect(document.body.textContent).not.toContain('Bug');
     wrapper.unmount();
   });

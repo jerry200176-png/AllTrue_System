@@ -2528,7 +2528,9 @@ for (const scenario of [
     } else {
       await expect(manager).toHaveCount(0);
     }
-    await expect(page.locator('.course-row').filter({ has: page.locator('[data-course-id="30"]') }).getByRole('button', { name: '堂數待對帳', exact: true })).toBeVisible();
+    const usageNotice = page.locator('.course-row').filter({ has: page.locator('[data-course-id="30"]') }).getByTestId('course-usage-review');
+    await expect(usageNotice.getByRole('button', { name: '查看上課紀錄', exact: true })).toBeVisible();
+    await expect(usageNotice.getByRole('button', { name: '查看學生帳務', exact: true })).toBeVisible();
     const overflow = await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) > innerWidth + 1);
     expect(overflow).toBe(false);
     fs.mkdirSync(outDir, { recursive: true });

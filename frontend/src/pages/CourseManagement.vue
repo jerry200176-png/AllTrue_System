@@ -315,15 +315,8 @@
                         <StatusBadge v-if="classificationUnknown(c)" tone="warning" :title="UNKNOWN_CLASSIFICATION_HINT">分類資料不足</StatusBadge>
                         <StatusBadge v-if="isPackageMember(c)" tone="neutral" :title="c.PackageName || '多科方案'">方案</StatusBadge>
                         <StatusBadge v-else-if="isClosedReason(effectiveClosedReason(c)) && closedPaymentState(c) !== 'review'" tone="success">{{ effectiveClosedReason(c) === 'waived' ? WAIVED_LABEL : closedPaymentState(c) === 'unknown' ? PAYMENT_STATUS_LOADING_LABEL : closedPaymentState(c) === 'pending' ? ENDED_PENDING_LABEL : '已結案' }}</StatusBadge>
-                        <button
-                          v-if="c.usage_balance_status === 'review_required'"
-                          type="button"
-                          :class="[rowAction.dangerWrap, 'tag-usage-review tag-usage-review--action']"
-                          :title="usageBalanceWarningTitle(c)"
-                          aria-label="堂數待對帳"
-                          @click.stop="openLedgerForCourse(c)"
-                        >⚠ 堂數待對帳 <span class="tag-usage-review__action tw:ml-1 tw:underline tw:underline-offset-2">查看對帳明細</span></button>
                       </div>
+                      <CourseUsageReviewNotice v-if="c.usage_balance_status === 'review_required'" :course="c" @sessions="openUsageReviewSessions(c)" @ledger="openLedgerForCourse(c)" />
                       <div class="tw:mt-1 tw:flex tw:flex-wrap tw:gap-x-3 tw:text-tpl-caption tw:text-tpl-secondary">
                         <small class="class-type-line tw:inline-block tw:whitespace-nowrap">{{ classTypeLabel(c.class_type) }}</small>
                         <small class="class-type-line tw:inline-block tw:whitespace-nowrap">開課 {{ contractStartDate(c) || '未填' }}</small>
@@ -456,7 +449,7 @@
                         </div>
                         <div class="dates-panel">
                           <div class="dates-panel-heading">
-                            <strong class="dates-panel-title">上課日期（{{ courseSessionSummaryText(c) }}）</strong>
+                            <strong :id="`course-usage-session-heading-${c.id}`" class="dates-panel-title" tabindex="-1">上課日期（{{ courseSessionSummaryText(c) }}）</strong>
                           <button v-if="monthlySummaryState(c)?.status === 'error'" type="button" class="small primary" @click.stop="refreshMonthlySummary(c)">重新載入出席</button>
                             <span
                               v-if="sessionDataLoadFailed || planningStatusVisible(c)"
@@ -480,6 +473,7 @@
                                 @click.stop="openQuickAddSessionModal(c)"
                               >{{ planningStatusFor(c)?.action === 'arrange_makeup' ? '安排補課' : '補排堂次' }}</button>
                             </span>
+                            <SharedPoolRebalanceButton v-if="c.PackageID && (c.ScheduleMode || 'count') === 'count'" :package-id="Number(c.PackageID)" @done="reloadCoursesQuietly()" />
                             <span v-if="primarySessionUnits(c).length === 0" class="hint">無法計算（請確認排課設定）</span>
                             <button
                               v-if="cancelledSessionCount(c) > 0"
@@ -613,15 +607,9 @@
                       <StatusBadge v-if="closedPaymentState(hc) === 'settled' || effectiveClosedReason(hc) === 'settled' || effectiveClosedReason(hc) === 'contract_amended'" tone="success">已結算</StatusBadge>
                       <StatusBadge v-else tone="neutral">已完課</StatusBadge>
                     </template>
-                    <button
-                      v-if="hc.usage_balance_status === 'review_required'"
-                      type="button"
-                      :class="[rowAction.dangerWrap, 'tag-usage-review tag-usage-review--action']"
-                      :title="usageBalanceWarningTitle(hc)"
-                      @click.stop="openLedgerForCourse(hc)"
-                    >⚠ 堂數待對帳 <span class="tag-usage-review__action tw:ml-1 tw:underline tw:underline-offset-2">查看對帳明細</span></button>
                   </div>
                   <CoursePaymentReviewNotice v-if="closedPaymentState(hc) === 'review'" :course="hc" @review="openClosedCoursePaymentReview" />
+                  <CourseUsageReviewNotice v-if="hc.usage_balance_status === 'review_required'" :course="hc" class="tw:mb-3" @sessions="openUsageReviewSessions(hc)" @ledger="openLedgerForCourse(hc)" />
                   <dl :class="['history-course-card__details', HISTORY_FACT_GRID]">
                     <div><dt :class="factRow.label">開課</dt><dd :class="[factRow.value, 'tw:m-0 tw:tabular-nums']">{{ contractStartDate(hc) || '未填' }}</dd></div>
                     <div><dt :class="factRow.label">老師</dt><dd :class="[factRow.value, 'tw:m-0']">{{ hc.teacher_name || '—' }}</dd></div>
@@ -670,7 +658,7 @@
                     <div class="detail-panel tw:rounded-2xl">
                       <div class="dates-panel">
                         <div class="dates-panel-heading">
-                          <strong class="dates-panel-title">上課日期（{{ courseSessionSummaryText(hc) }}）</strong>
+                          <strong :id="`course-usage-session-heading-${hc.id}`" class="dates-panel-title" tabindex="-1">上課日期（{{ courseSessionSummaryText(hc) }}）</strong>
                           <button v-if="monthlySummaryState(hc)?.status === 'error'" type="button" class="small primary" @click.stop="refreshMonthlySummary(hc)">重新載入出席</button>
                         </div>
                         <div v-if="primarySessionUnits(hc).length > 0" class="dates-chip-grid">
@@ -1579,6 +1567,7 @@ import { lessonPickerKey, useCourseRowActions } from '../composables/course-mana
 import ActionMenu from '../components/ActionMenu.vue';
 import { courseLessonCountLabel } from '../lib/courseLessonCountLabel.js';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
+import SharedPoolRebalanceButton from '../components/course-management/SharedPoolRebalanceButton.vue';
 import RestoreCancelledSessionDialog from '../components/course-management/RestoreCancelledSessionDialog.vue';
 import { isVisibleCancelledSession } from '../lib/sessionOccurrenceFilter.js';
 import { askConfirm } from '../composables/useConfirmDialog';
@@ -1624,6 +1613,7 @@ import QuickAddSessionModal from '../components/course-management/QuickAddSessio
 import ManualSessionModal from '../components/course-management/ManualSessionModal.vue';
 import CourseSessionCalendar from '../components/course-management/CourseSessionCalendar.vue';
 import CourseManager from '../components/course-management/CourseManager.vue';
+import CourseUsageReviewNotice from '../components/course-management/CourseUsageReviewNotice.vue';
 import {
   isCourseSessionCalendarEnabled,
   resolveCourseSessionCreateWriter,
@@ -2986,7 +2976,7 @@ function courseManagerOverviewNeeds(c) {
   }
   const makeups = pendingMakeupsByCourse.value?.[c.id] ?? [];
   if (makeups.length) needs.push({ id: 'makeup', title: `${makeups.length} 堂待補課`, action: 'quick-add', actionLabel: '安排補課' });
-  if (c.usage_balance_status === 'review_required') needs.push({ id: 'ledger', title: '堂數待對帳', action: 'ledger', actionLabel: '查看對帳明細' });
+  if (c.usage_balance_status === 'review_required') needs.push({ id: 'usage-review', title: '堂數待對帳', action: 'review-usage-sessions', actionLabel: '查看上課紀錄' });
   return needs;
 }
 async function openCourseManager(c, tab = 'overview', options = {}) {
@@ -3009,6 +2999,17 @@ async function openCourseManager(c, tab = 'overview', options = {}) {
     editCourse(c, { ...options, openModal: false });
   }
 }
+
+async function openUsageReviewSessions(course) {
+  if (courseManagerEnabled && !isCourseManagementHistory(course)) {
+    await openCourseManager(course, 'sessions');
+    return;
+  }
+  if (!expandedDates.value.has(course.id)) toggleDatesAndMakeups(course);
+  await nextTick();
+  document.getElementById(`course-usage-session-heading-${course.id}`)?.focus();
+}
+
 function closeCourseManager() {
   courseManagerOpen.value = false;
   editScheduleOnly.value = false;
@@ -3121,6 +3122,11 @@ function onCourseManagerAction({ name, payload } = {}) {
     'retry-sessions': () => retryLoadCourseSessions(c),
     'cancel-makeup': () => { if (payload) cancelMakeupSchedule(payload, c); },
     invoice: () => openTuitionLedger(c), tuition: () => openTuitionLedger(c), ledger: () => openLedgerForCourse(c),
+    'review-usage-sessions': async () => {
+      await onCourseManagerTab('sessions');
+      await nextTick();
+      if (courseManagerTab.value === 'sessions') document.getElementById('cm-tab-sessions')?.focus();
+    },
     purchase: () => openCommercialPurchaseEntry(c), 'contract-adjust': () => openContractAdjustmentModal(c),
     'package-preview': () => openPackageConversionPreview(c), 'payment-slip': () => openPaymentSlip(c),
     duplicate: () => duplicateCourseForTeacher(c),

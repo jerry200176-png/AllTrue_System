@@ -154,6 +154,7 @@ class AgreedFeeIsolatedLifecycleTest extends TestCase
         }
         file_put_contents($root.'/routes/api.php', '<?php');
         file_put_contents($root.'/routes/web.php', '<?php');
+        file_put_contents($root.'/routes/mcp.php', '<?php');
         $db = config('database.connections.mysql');
         require_once base_path('tests/Support/alltrueTestDatabase.php');
         $db = alltrue_race_database_config($db);

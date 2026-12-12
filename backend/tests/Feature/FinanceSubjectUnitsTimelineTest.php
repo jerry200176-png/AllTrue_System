@@ -405,6 +405,37 @@ class FinanceSubjectUnitsTimelineTest extends TestCase
         $this->assertCount(2, $this->withHeaders($this->authHeaders($sub['token']))->getJson($url)->assertOk()->json('entries'));
     }
 
+    /** #6142: substituted lessons are resolved in one lookup, not one query per lesson. */
+    public function test_substituted_lessons_are_resolved_in_one_lookup(): void
+    {
+        $campus = Campus::factory()->create(['name' => '代課批次分校']);
+        $director = $this->createUser('director-6142@example.com', 'A', [$campus->id]);
+        $contract = $this->createUser('teacher-6142-contract@example.com', 'T', [$campus->id]);
+        $sub = $this->createUser('teacher-6142-sub@example.com', 'T', [$campus->id]);
+        $course = $this->course($campus->id, $contract['user_id'], 'one_on_one', 1);
+        foreach (['2026-08-01', '2026-08-08', '2026-08-15', '2026-08-22'] as $date) {
+            $session = $this->makeSession($course, $date, '10:00:00', '12:00:00', 'completed');
+            StudentSignIn::create(['StudentClassID' => $course->ID, 'StudentID' => $course->StudentID, 'TeacherID' => $sub['user_id'],
+                'ClassSessionID' => $session->id, 'Status' => 'present', 'SignInDT' => "{$date} 10:00:00"]);
+            $row = ['student_id' => $course->StudentID, 'day_of_week' => 6, 'start_time' => '10:00', 'end_time' => '12:00', 'type' => 'normal',
+                'deduction' => 1, 'branch_id' => $campus->id, 'schedule_date' => $date, 'student_course_id' => $course->ID];
+            $original = \App\Models\Schedule::create($row + ['teacher_id' => $contract['user_id'], 'status' => 'cancelled']);
+            \App\Models\Schedule::create($row + ['teacher_id' => $sub['user_id'], 'status' => 'scheduled', 'original_schedule_id' => $original->id]);
+        }
+        $lookups = 0;
+        DB::listen(function ($query) use (&$lookups) {
+            $sql = str_replace(['`', '"'], '', strtolower($query->sql));
+            $lookups += (int) (str_contains($sql, 'from schedules') && str_contains($sql, 'original_schedule_id is not null'));
+        });
+
+        $entries = $this->withHeaders($this->authHeaders($director['token']))
+            ->getJson('/api/v1/finance/subject-units/timeline?start=2026-08-01&end=2026-08-31')->assertOk()->json('entries');
+
+        $this->assertSame([$sub['user_id']], array_values(array_unique(array_column($entries, 'teacher_id'))));
+        $this->assertSame(4, array_sum(array_column($entries, 'regular_session_count')));
+        $this->assertLessThanOrEqual(1, $lookups);
+    }
+
     private function createUser(string $loginName, string $type, array $campusIds): array
     {
         $user = User::create([

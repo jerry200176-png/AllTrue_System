@@ -126,8 +126,14 @@ class DuplicateSessionGroups
      */
     public static function needsManualReview(array $rowsBySc): bool
     {
+        // #6216 (in-app #668): a ghost pair is not ambiguous when exactly one side's course starts after the
+        // lesson date and that side is the counted one: it cannot own the lesson, so the page keeps the 0-count
+        // (monthly) side. A monthly side is never the one cancelled (Codex P1 on the monthly + prepaid test).
         if (self::isGhostPair($rowsBySc)) {
-            return true;
+            $late = self::sideStartingAfterLesson($rowsBySc);
+            if ($late === null || (int) $rowsBySc[$late][0]->SessionCount === 0) {
+                return true;
+            }
         }
         foreach ($rowsBySc as $rows) {
             foreach ($rows as $row) {
@@ -138,6 +144,26 @@ class DuplicateSessionGroups
         }
 
         return true;
+    }
+
+    /**
+     * #6216: the one contract in the group whose StartDate is after the lesson date, or null when none or
+     * more than one is. Rows must carry SessionDate and StartDate.
+     *
+     * @param  array<int, list<\stdClass>>  $rowsBySc
+     */
+    public static function sideStartingAfterLesson(array $rowsBySc): ?int
+    {
+        $late = [];
+        foreach ($rowsBySc as $scId => $rows) {
+            $start = substr((string) ($rows[0]->StartDate ?? ''), 0, 10);
+            $lesson = substr((string) ($rows[0]->SessionDate ?? ''), 0, 10);
+            if ($start !== '' && $lesson !== '' && $start > $lesson) {
+                $late[] = (int) $scId;
+            }
+        }
+
+        return count($late) === 1 ? $late[0] : null;
     }
 
     /** @param list<int> $campusIds */

@@ -99,12 +99,12 @@
         <div class="partner-adder">
           <select v-model.number="newPairA" aria-label="合作分校 A" class="form-input partner-adder__select" data-testid="partner-select-a">
             <option :value="0">選擇分校 A</option>
-            <option v-for="c in campuses" :key="c.id" :value="c.id">{{ c.name }}</option>
+            <option v-for="c in activeCampuses" :key="c.id" :value="c.id">{{ c.name }}</option>
           </select>
           <span class="partner-list__arrow" aria-hidden="true">與</span>
           <select v-model.number="newPairB" aria-label="合作分校 B" class="form-input partner-adder__select" data-testid="partner-select-b">
             <option :value="0">選擇分校 B</option>
-            <option v-for="c in campuses" :key="c.id" :value="c.id">{{ c.name }}</option>
+            <option v-for="c in activeCampuses" :key="c.id" :value="c.id">{{ c.name }}</option>
           </select>
           <AtButton type="button" shape="rect" size="sm" variant="secondary" data-testid="add-campus-partner" @click="addPartnerPair">
             新增配對
@@ -247,6 +247,8 @@ const newPairA = ref(0);
 const newPairB = ref(0);
 
 const partnersDirty = computed(() => JSON.stringify(partnerPairs.value) !== savedPartnerSnapshot.value);
+// #6172: a switched-off campus cannot be picked for a new pairing (existing pairings still show its name).
+const activeCampuses = computed(() => campuses.value.filter((c) => c.active));
 const campusNameById = (id) => campuses.value.find((c) => Number(c.id) === Number(id))?.name || `分校 #${id}`;
 
 const showModal  = ref(false);

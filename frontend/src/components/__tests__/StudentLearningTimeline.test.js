@@ -35,29 +35,70 @@ describe('student learning profile (#4970 step3a)', () => {
   });
   it('distinguishes zero points from absence and shows both score sources', async () => {
     const w = profile(); await flushPromises(); await activate(w, '成績');
-    expect(w.text()).toContain('0/100'); expect(w.text()).toContain('缺考'); expect(w.text()).toContain('段考'); expect(w.text()).toContain('單元檢測');
-    expect(w.findAll('[data-testid="timeline-row"]')).toHaveLength(3);
+    expect(w.get('[data-testid="exam-transcript"]').findAll('td').map(c => c.text())).toEqual(expect.arrayContaining(['0', '缺考', '—']));
+    expect(w.findAll('[data-testid="timeline-row"]')).toHaveLength(1); expect(w.text()).toContain('單元檢測'); expect(w.text()).toContain('第一次');
   });
-  it('draws a score trend only when a subject has two or more scores, as percent of full marks', async () => {
+  it('draws a 段考 trend only when a subject has two or more, as percent of full marks, and never mixes in 模考 or unit tests', async () => {
     const w = profile(); await flushPromises(); await activate(w, '成績');
     expect(w.find('[data-testid="score-trend"]').exists()).toBe(false);
     authedFetch.mockImplementation(async url => response(url.endsWith('/exam-periods') ? { data: [] } : { items: [
       { type: 'exam_score', id: 31, date: '2026-11-20', subject: '數學', title: '第二次段考', score: 45, max_score: 50 },
+      { type: 'exam_score', id: 32, date: '2026-11-25', subject: '數學', title: '第一次模擬考', score: 10, max_score: 100 },
       { type: 'assessment', id: 30, date: '2026-10-20', subject: '數學', title: '單元檢測', score: 70, max_score: 100 }, ...ITEMS,
     ] }));
     const again = profile(); await flushPromises(); await activate(again, '成績');
     const chart = again.get('[data-testid="score-trend"]');
     expect(chart.get('svg').attributes('aria-label')).toContain('數學 最近 90 分');
-    expect(chart.text()).toContain('↑20'); expect(chart.findAll('circle')).toHaveLength(4);
+    expect(chart.text()).toContain('↑90'); expect(chart.findAll('circle')).toHaveLength(2);
+    expect(again.findAll('[data-testid="transcript-term"] summary').map(s => s.text())).toEqual(['上學期・115 學年', '上學期・115 學年・模考']);
   });
   it('orders two scores of the same day by id so the later one is the latest', async () => {
     authedFetch.mockImplementation(async url => response(url.endsWith('/exam-periods') ? { data: [] } : { items: [
-      { type: 'assessment', id: 41, date: '2026-11-20', subject: '數學', title: '第二張', score: 90, max_score: 100 },
-      { type: 'assessment', id: 40, date: '2026-11-20', subject: '數學', title: '第一張', score: 60, max_score: 100 },
+      { type: 'exam_score', id: 41, date: '2026-11-20', subject: '數學', title: '第二張', score: 90, max_score: 100 },
+      { type: 'exam_score', id: 40, date: '2026-11-20', subject: '數學', title: '第一張', score: 60, max_score: 100 },
     ] }));
     const w = profile(); await flushPromises(); await activate(w, '成績');
     expect(w.get('[data-testid="score-trend"] svg').attributes('aria-label')).toContain('數學 最近 90 分');
     expect(w.get('[data-testid="score-trend"]').text()).toContain('↑30');
+  });
+  it('writes a report for one subject: one skippable question when nothing says how the child works, text kept across tabs', async () => {
+    const writeText = vi.fn(async () => {}); vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const w = profile(); await flushPromises(); await activate(w, '報告');
+    const button = (text) => w.get('[data-testid="diagnosis-report"]').findAll('button').find(b => b.text() === text);
+    await button('數學').trigger('click'); await button('產生報告').trigger('click');
+    expect(w.get('[data-testid="report-question"]').findAll('button')).toHaveLength(3);
+    await button('略過').trigger('click'); await flushPromises();
+    const box = () => w.get('[data-testid="diagnosis-report"] textarea');
+    expect(box().element.value).toContain('合成學生｜數學 學習診斷（2026-11-10）'); expect(box().element.value).toContain('能不能自己起手：下次課確認。');
+    await box().setValue('老師改過的內容'); await activate(w, '成績'); await activate(w, '報告');
+    expect(box().element.value).toBe('老師改過的內容');
+    await button('複製').trigger('click'); await flushPromises();
+    expect(writeText).toHaveBeenCalledWith('老師改過的內容'); expect(w.text()).toContain('已複製');
+    expect(authedFetch.mock.calls.every(([, o]) => !o?.method || o.method === 'GET')).toBe(true); // nothing is saved or sent
+    writeText.mockRejectedValue(new Error('blocked')); document.execCommand = vi.fn(() => false);
+    await button('複製').trigger('click'); await flushPromises(); expect(w.text()).toContain('請長按文字自己複製');
+    vi.unstubAllGlobals();
+  });
+  it('keeps one report per subject and drops them all with the next student', async () => {
+    const w = profile(); await flushPromises(); await activate(w, '報告');
+    const button = (text) => w.get('[data-testid="diagnosis-report"]').findAll('button').find(b => b.text() === text);
+    const box = () => w.find('[data-testid="diagnosis-report"] textarea');
+    await button('數學').trigger('click'); await button('產生報告').trigger('click'); await button('略過').trigger('click'); await box().setValue('數學的稿');
+    await w.get('[data-testid="timeline-subject"]').setValue('英文'); expect(box().exists()).toBe(false);
+    await w.get('[data-testid="timeline-subject"]').setValue('數學'); expect(box().element.value).toBe('數學的稿');
+    await w.setProps({ studentId: 2, studentName: '另一位' }); await flushPromises(); await activate(w, '報告'); await button('數學').trigger('click');
+    expect(box().exists()).toBe(false); expect(button('產生報告').exists()).toBe(true);
+  });
+  it('waits for plans and school dates, and says so when one failed', async () => {
+    let finish; authedFetch.mockImplementation(async url => (url.includes('/learning-plans') ? { ok: false }
+      : url.endsWith('/exam-periods') ? new Promise(r => { finish = () => r(response({ data: [] })); }) : response({ items: ITEMS })));
+    const w = profile(); await flushPromises(); await activate(w, '報告');
+    const report = w.get('[data-testid="diagnosis-report"]');
+    await report.findAll('button').find(b => b.text() === '數學').trigger('click');
+    const start = () => report.findAll('button').find(b => b.text() === '產生報告');
+    expect(start().attributes('disabled')).toBeDefined();
+    expect(report.text()).not.toContain('待審'); finish(); await flushPromises();
+    expect(start().attributes('disabled')).toBeUndefined(); expect(report.text()).toContain('報告可能少一段');
   });
   it('keeps the latest system placeholder in history without replacing older real progress', async () => {
     authedFetch.mockImplementation(async url => response(url.endsWith('/exam-periods') ? { data: [] } : { items: [
@@ -73,7 +114,8 @@ describe('student learning profile (#4970 step3a)', () => {
     ] }));
     const w = profile(); await flushPromises(); await activate(w, '成績');
     const rows = w.findAll('[data-testid="timeline-row"]'); expect(rows[0].text()).toContain('已送出'); expect(rows[1].text()).toContain('已覆核');
-    expect(rows[2].text()).not.toMatch(/已送出|已覆核/);
+    expect(w.get('[data-testid="exam-transcript"]').text()).toContain('期中考');
+    expect(w.get('[data-testid="exam-transcript"]').text()).not.toMatch(/已送出|已覆核/);
   });
   it('keeps class history usable when school-date reading fails and explains the cap', async () => {
     authedFetch.mockImplementation(async url => url.endsWith('/exam-periods') ? { ok: false } : response({ items: ITEMS, coverage: { limit_per_source: 300, capped_sources: ['evaluation'] } }));

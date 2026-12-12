@@ -378,6 +378,7 @@ const SOURCE_TYPE_LABELS = {
   LeaveRequest: '請假申請',
   BugReport: '問題回報',
   Evaluation: '學習評量',
+  exam_score: '段考分數',
 };
 
 const sourceTypeLabel = (type) => SOURCE_TYPE_LABELS[type] || type || '系統通知';

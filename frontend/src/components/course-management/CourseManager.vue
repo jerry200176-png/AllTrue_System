@@ -475,7 +475,7 @@ export default {
             </dl>
             <div class="tw:mt-4 tw:flex tw:flex-wrap tw:gap-3">
               <Button variant="secondary" :class="cls.second" data-testid="course-manager-invoice" @click="act('invoice')">在這裡看帳務</Button>
-              <Button v-if="course.usage_balance_status === 'review_required'" :class="cls.primary" @click="act('ledger')">堂數待對帳</Button>
+              <Button v-if="course.usage_balance_status === 'review_required'" :class="cls.primary" @click="act('review-usage-sessions')">查看上課紀錄</Button>
             </div>
           </section>
           <section class="cmw__card tw:p-5" :class="cls.group">

@@ -49,4 +49,9 @@ assert.equal(renderUsageBalanceWarning({
     class_session_used_sessions: 2,
     ledger_used_sessions: 0,
   },
-}), '課堂與扣堂紀錄還需核對。請開啟對帳明細，查看這門課的帳務紀錄。');
+}), '課堂與扣堂紀錄還需核對。');
+
+// Stored and expected counts are stated for a course of its own, never beside a package's shared balance.
+const counts = { usage_balance_diagnostic: { stored_remaining_sessions: 3, expected_remaining_sessions: 5 } };
+assert.equal(renderUsageBalanceWarning(counts), '課程原始記錄為剩 3 堂，目前依出席與扣堂紀錄顯示剩 5 堂。');
+assert.equal(renderUsageBalanceWarning({ ...counts, PackageID: 7 }), '課堂與扣堂紀錄還需核對。');

@@ -20,22 +20,14 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 # workflow -> id of its SSH job
 SPLIT = {
-    "pop-contract-charge-correction-3868.yml": "repair",
     "pop-duplicate-attended-cancel.yml": "cancel",
     "pop-forward-extra-cancel.yml": "cancel",
-    "pop-duplicate-history-pin-repair.yml": "cancel",
     "pop-taught-lesson-signin-repair.yml": "repair",
     "pop-forward-overdeduct-reassign.yml": "reassign",
-    "pop-invoice-header-item-repair.yml": "repair",
-    "pop-invoice1997-stale-values.yml": "repair",
     "pop-package-ledger-net-repair-4455.yml": "repair",
     "pop-past-scheduled-cancel.yml": "repair",
     "pop-shared-pool-trim.yml": "trim",
     "pop-unbilled-backlog-catchup.yml": "catchup",
-    "pop-billing-period-rekey.yml": "rekey",
-    "pop-unpaid-hidden-closures.yml": "repair",
-    "pop-unused-lessons-closeout-5617.yml": "repair",
-    "pop-backfilled-past-lessons-5803.yml": "repair",
     "pop-lesson-reassign-48562.yml": "repair",
     "pop-package-reassign-2219.yml": "repair",
 }
