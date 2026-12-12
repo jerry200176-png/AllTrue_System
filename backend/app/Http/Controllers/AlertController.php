@@ -1173,6 +1173,10 @@ class AlertController extends Controller
             'schedule_mode'    => $mode,
             // Planning metadata only: never cap dates or change payable amounts on a slip read (#548).
             'sessions_purchased' => (int) ($sc->SessionCount ?? 0),
+            // How many lessons the estimate above is for (#5379): the whole contract. null when the amount is for something
+            // else: a bill, a month, a shared package, or an ended contract (lessons taught, #6071).
+            'charged_sessions' => $mode === 'count' && $settlement === 'unbilled' && (int) $sc->Stop !== 1 && !$sc->isPartOfPackage()
+                ? (int) ($sc->SessionCount ?? 0) : null,
             ...$unitPrice,
             'package_id' => $sc->PackageID,
             'scheduling_policy' => (string) ($sc->scheduling_policy ?? 'auto_recurrence'),

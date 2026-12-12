@@ -57,6 +57,7 @@ class SharedPackageSlipOneSlipTest extends TestCase
                 ->getJson("/api/v1/alerts/tuition-slip/{$m->ID}")->assertOk();
             $this->assertSame(16500, $res->json('charge'));
             $this->assertSame('國文、英文', $res->json('subject'));
+            $this->assertNull($res->json('charged_sessions'), 'the amount covers every member, not one course');
         }
     }
 

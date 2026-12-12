@@ -33,6 +33,7 @@ class TuitionSlipFollowsVerdictTest extends TestCase
         $res = $this->slip($course->ID)->assertOk();
         $this->assertSame(10000, (int) $res->json('payable_amount'));
         $this->assertSame('invoiced', $res->json('payable_status'));
+        $this->assertNull($res->json('charged_sessions'), 'the amount is the bill, not the contract');
     }
 
     /** In-app #548: expose the planning boundary; never trim or mutate excess bookings on a read. */
@@ -50,6 +51,7 @@ class TuitionSlipFollowsVerdictTest extends TestCase
 
         $this->slip($course->ID)->assertOk()
             ->assertJsonPath('sessions_purchased', 8)
+            ->assertJsonPath('charged_sessions', 8)
             ->assertJsonPath('deduction_basis', 'fixed_session')
             ->assertJsonPath('scheduling_policy', 'auto_recurrence')
             ->assertJsonPath('package_id', null)
