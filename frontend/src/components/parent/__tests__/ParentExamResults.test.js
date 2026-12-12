@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 
-vi.mock('../../../api', () => ({ getParentExamResults: vi.fn() }));
+vi.mock('../../../api', () => ({ getParentExamResults: vi.fn(), getParentExamReportable: vi.fn(async () => ({ data: [] })) }));
 import { getParentExamResults } from '../../../api';
 import ParentExamResults from '../ParentExamResults.vue';
 

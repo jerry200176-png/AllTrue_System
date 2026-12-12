@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-12-exam-self-report
+    published_at: "2026-12-12"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 家長可以自己填段考分數
+    summary: 家長或學生填的分數會直接進段考成績表，老師不用再抄一次。
+    items:
+      - category: added
+        text: 段考成績表會標出「家長填的」或「學生填的」。
+      - category: added
+        text: 兩個人填的分數不同時，兩個都會留著，選一個再按儲存。
+    source_refs:
+      - "changelog:2026-12-12:exam-self-report"

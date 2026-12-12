@@ -38,8 +38,11 @@ export async function loadScoreHistory(api, roundId, studentId) {
   return res.data || [];
 }
 
-const ACTION_LABELS = { score_created: '新增', score_updated: '修改', score_corrected: '主任更正', score_deleted: '清除', score_comment_updated: '老師的話已更新' };
+const ACTION_LABELS = { score_created: '新增', score_updated: '修改', score_corrected: '主任更正', score_deleted: '清除', score_comment_updated: '老師的話已更新', score_self_reported: '家長或學生填寫', score_self_corrected: '家長或學生更正', score_conflict_reported: '填了不同分數' };
 export const historyActionLabel = (a) => ACTION_LABELS[a] || a;
+
+// #6225: in a conflict the stored score did not move; the new number is the parked one.
+export const historyAfter = (h) => (h.action === 'score_conflict_reported' ? { score: h.after?.pending_score, is_absent: !!h.after?.pending_is_absent } : h.after);
 
 export function describeScore(v) {
   if (!v) return '（空白）';

@@ -80,10 +80,12 @@ class ParentExamResultController extends Controller
             'subjects' => $r->subjects->map(function ($sub) use ($r, $scores) {
                 $s = $scores->get($r->id . ':' . $sub->id);
                 // Before the round is closed only the family's own number is shown (staff numbers publish on close, like index()).
-                $s = $s && ($r->status === 'closed' || $s->source !== 'teacher') ? $s : null;
+                $hidden = $s && $r->status !== 'closed' && $s->source === 'teacher';
+                $s = $hidden ? null : $s;
 
                 return [
                     'id' => (int) $sub->id, 'name' => (string) $sub->name, 'max_score' => (float) $sub->max_score,
+                    'staff_entered' => $hidden, // that a number exists, never which: else a settled family entry looks deleted
                     'score' => $s && !$s->is_absent && $s->score !== null ? (float) $s->score : null,
                     'is_absent' => (bool) ($s?->is_absent), 'source' => $s?->source,
                     'needs_check' => (bool) ($s?->needs_check),
@@ -112,8 +114,11 @@ class ParentExamResultController extends Controller
                 isset($data['score']) ? (float) $data['score'] : null, (bool) ($data['is_absent'] ?? false),
                 $data['reporter'], (int) $session->getKey());
         } catch (\DomainException $e) {
-            if ($e->getMessage() === 'pending_check' && $examRound->status !== 'closed') {
-                // Before release a refused try must look like any other try, or values could be probed one by one.
+            if ($e->getMessage() === 'pending_check' && $examRound->status !== 'closed' && ExamScore::query()
+                ->where('exam_round_id', $examRound->id)->where('student_id', $student->id)
+                ->where('exam_round_subject_id', (int) $data['exam_round_subject_id'])->value('source') === 'teacher') {
+                // Before release a refused try against a staff number must look like any other try, or values could be probed
+                // one by one. Two family numbers are both on their screen already, so that refusal is said plainly (409).
                 return response()->json(['status' => 'received', 'message' => '已送出，老師會核對。']);
             }
 
