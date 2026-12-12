@@ -303,7 +303,8 @@ final class PackageManualOccurrenceBatchTest extends TestCase
         $this->postJson($url.'-check', ['sessions' => [$this->slot($members[0], 8)]])->assertOk()
             ->assertJsonPath('can_book', false)->assertJsonPath('conflicts.0.code', 'package_full');
         $fourth = (clone $rows)->whereDate('SessionDate', $sessions[3]['date'])->sole();
-        $fourth->update(['Status' => 'cancelled']);
+        $this->patchJson('/api/v1/class-sessions/'.$fourth->id, ['status' => 'cancelled'])->assertOk();
+        self::assertSame(7, (clone $rows)->where('Status', 'scheduled')->count());
         $this->postJson($url, $payload)->assertConflict();
         $replace = $this->preview($url, [$this->slot($members[0], 3)]);
         $this->postJson($url, $replace)->assertCreated()->assertJsonPath('available_sessions', 0);
@@ -427,11 +428,12 @@ final class PackageManualOccurrenceBatchTest extends TestCase
         $payload = $this->preview($url, $sessions);
         $this->postJson($url.'-check', ['sessions' => [$second + ['join_session_id' => $row->id + 1]]])
             ->assertOk()->assertJsonPath('conflicts.0.code', 'join_changed');
-        $row->update(['Status' => 'cancelled']);
+        $this->patchJson('/api/v1/class-sessions/'.$row->id, ['status' => 'cancelled'])->assertOk();
+        self::assertSame('cancelled', $row->fresh()->Status);
         $this->postJson($url, $payload)->assertConflict()->assertJsonPath('conflicts.0.code', 'join_changed');
         $this->postJson($url.'-check', compact('sessions'))->assertOk()->assertJsonPath('available_sessions', 1)
             ->assertJsonPath('can_book', false)->assertJsonPath('conflicts.0.index', 0)->assertJsonPath('conflicts.0.code', 'join_changed');
-        $row->update(['Status' => 'scheduled', 'SessionDate' => $this->slot($members[0], 1)['date']]);
+        $row->refresh()->update(['Status' => 'scheduled', 'SessionDate' => $this->slot($members[0], 1)['date']]);
         $this->postJson($url.'-check', compact('sessions'))->assertOk()->assertJsonPath('conflicts.0.code', 'join_changed');
         self::assertSame(0, ClassSession::where('StudentClassID', $members[1]->ID)->count());
         $row->update(['SessionDate' => $first['date']]);
