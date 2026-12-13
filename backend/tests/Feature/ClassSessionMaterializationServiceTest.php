@@ -9,6 +9,7 @@ use App\Services\ClassSessionMaterializationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class ClassSessionMaterializationServiceTest extends TestCase
@@ -139,7 +140,7 @@ class ClassSessionMaterializationServiceTest extends TestCase
         return [['one_on_two', false], ['trial', false], ['trial', true]];
     }
 
-    /** @dataProvider partnerCourseTypes */
+    #[DataProvider('partnerCourseTypes')]
     public function test_shared_package_can_overlap_only_at_the_same_teaching_campus(string $type, bool $allowOverlap): void
     {
         $home = $this->createCourse(1, 1, ['PackageID' => 101]);

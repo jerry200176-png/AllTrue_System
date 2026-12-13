@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Models\UserCampus;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class StudentClassUpdateScheduleReconcileTest extends TestCase
@@ -301,9 +302,8 @@ class StudentClassUpdateScheduleReconcileTest extends TestCase
      * original_schedule_id is empty and StudentClass.TeacherID differs. Flag off/on
      * must not matter for own-teacher extras — makeupOccurrencesTaughtBy excludes
      * rows already named for the queried teacher and cannot rescue a false skip.
-     *
-     * @dataProvider explicitExtraOwnTeacherFlagProvider
      */
+    #[DataProvider('explicitExtraOwnTeacherFlagProvider')]
     public function test_update_teacher_rejects_explicit_extra_own_teacher_regardless_of_v2_flag(bool $flagOn): void
     {
         config([

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { whileResponsesPaused } from './fixtures/whileResponsesPaused.js';
 import { isFontCdn } from './fixtures/fontCdn.js';
 
 const widths = [390, 412, 768, 1280, 1440];
@@ -19,7 +20,7 @@ function report({ long = false } = {}) {
   };
 }
 
-async function openPage(page, mode = 'dense') {
+async function openPage(page, mode = 'dense', pending = Promise.resolve()) {
   const consoleErrors = [];
   const failedRequests = [];
   const apiRequests = [];
@@ -30,7 +31,7 @@ async function openPage(page, mode = 'dense') {
   await page.route('**/api/v1/admin/reconcile/latest', async (route) => {
     attempts += 1;
     if (mode === 'recover' && attempts === 1) return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({message:'服務暫時無法使用'})});
-    if (mode === 'loading') await new Promise((resolve) => setTimeout(resolve, 700));
+    if (mode === 'loading') await pending;
     if (mode === 'empty') return route.fulfill({ status: 404, body: JSON.stringify({}) });
     if (mode === 'error') return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: '服務暫時無法使用' }) });
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: report({ long: mode === 'long' }) }) });
@@ -72,7 +73,10 @@ test('empty, loading, error, and long-content states remain announced and recove
 
   const loadingPage = await context.newPage();
   await loadingPage.setViewportSize({ width: 390, height: 900 });
-  await openPage(loadingPage, 'loading');
+  await whileResponsesPaused(async pending => {
+    await openPage(loadingPage, 'loading', pending);
+    await expect(loadingPage.locator('.nr-loading[role="status"]')).toContainText('載入對帳報告中');
+  });
   await expect(loadingPage.locator('.nr-loading')).toHaveCount(0);
   await expect(loadingPage.getByText('王小明')).toBeVisible();
 
