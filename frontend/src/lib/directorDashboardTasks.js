@@ -36,6 +36,34 @@ export function directorDayRows(payload, branch, date) {
   });
 }
 
+export function directorTaskCount(value) {
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error('Missing dashboard count');
+  return value;
+}
+
+export function directorDecisionCenter(payload) {
+  // Some campuses have no score. A malformed score is never a perfect one.
+  if (payload?.data === null) return null;
+  const dc = payload?.data?.decision_center;
+  if (!Number.isFinite(dc?.score) || !Number.isFinite(dc?.max)
+      || dc.score < 0 || dc.score > dc.max || dc.max <= 0
+      || !Array.isArray(dc.decisions) || dc.decisions.some(item => !item?.key)) {
+    throw new Error('Incomplete decision center');
+  }
+  directorTaskCount(dc.critical_count);
+  directorTaskCount(dc.warning_count);
+  return dc;
+}
+
+export function directorEvaluations(payload) {
+  const items = payload?.data;
+  if (!Array.isArray(items)) throw new Error('Missing evaluation queue');
+  const total = payload.total === undefined ? items.length : directorTaskCount(payload.total);
+  if (total < items.length || (total > 0 && !items.length)) throw new Error('Inconsistent evaluation count');
+  // A full page on a server without a total is not enough for a trend.
+  return { items, total, complete: payload.total === undefined ? items.length < 100 : total === items.length };
+}
+
 const numericCount = (value) => Math.max(0, Number(value || 0));
 
 const task = ({

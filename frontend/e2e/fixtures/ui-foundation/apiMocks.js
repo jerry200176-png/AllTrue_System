@@ -286,6 +286,12 @@ export async function installApiMocks(page, mode, pageName = '', authProfile = n
       });
     }
 
+    if (mode === 'dashboard' && p.endsWith('/admin/duplicate-sessions/p2-review')) {
+      return route.fulfill({ json: { data: { groups: [], total: 0 } } });
+    }
+    if (mode === 'dashboard' && p.endsWith('/attendance/ended-sessions')) {
+      return route.fulfill({ json: { data: [], total: 0 } });
+    }
     if (mode === 'dashboard' && p.includes('/director/operations-trust')) {
       return route.fulfill({
         status: 200,
