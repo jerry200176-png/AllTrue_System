@@ -1,5 +1,6 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
+import { whileResponsesPaused } from './fixtures/whileResponsesPaused.js';
 import { isFontCdn } from './fixtures/fontCdn.js';
 import AxeBuilder from '@axe-core/playwright';
 import path from 'node:path';
@@ -27,11 +28,11 @@ const rooms = [
   { id: 102, name: '多功能教室', capacity: 24, memo: '設備收納於後方櫃體，請保持走道暢通', is_active: false },
 ];
 
-async function installMock(page) {
+async function installMock(page, pending = Promise.resolve()) {
   let calls = 0;
   await page.route('**/api/v1/rooms**', async (route) => {
     const mode = new URL(page.url()).searchParams.get('mode') || 'normal';
-    if (mode === 'loading') await new Promise((resolve) => setTimeout(resolve, 500));
+    if (mode === 'loading') await pending;
     if (mode === 'error' && !await page.evaluate(() => Boolean(window.__classroomRetryAllowed))) {
       return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: 'temporary failure' }) });
     }
@@ -80,9 +81,11 @@ test.describe('Classroom clarity browser verification', () => {
   });
 
   test('shared states and dialogs remain recoverable', async ({ page }) => {
-    await installMock(page);
-    await page.goto('/pilot-mount.html?page=classroom&mode=loading');
-    await expect(page.locator('[data-testid="classroom-loading"][role="status"]')).toBeVisible();
+    await whileResponsesPaused(async pending => {
+      await installMock(page, pending);
+      await page.goto('/pilot-mount.html?page=classroom&mode=loading');
+      await expect(page.locator('[data-testid="classroom-loading"][role="status"]')).toBeVisible();
+    });
     await expect(page.locator('.room-mobile-card').first()).toContainText('201 教室');
 
     await page.goto('/pilot-mount.html?page=classroom&mode=empty');
