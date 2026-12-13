@@ -74,14 +74,18 @@ class McpConnectorTest extends TestCase
         $other = $this->user('D', 'other');
         $sample = ['CampusID' => $campus->id, 'title' => 'sample', 'description' => 'sample', 'severity' => 'low', 'status' => 'resolved'];
         $own = BugReport::create($sample + ['reporter_user_id' => $admin->id]);
-        BugReport::create($sample + ['reporter_user_id' => $other->id]);
+        BugReport::create(['status' => 'new', 'reporter_user_id' => $other->id] + $sample);
+        BugReportComment::create(['bug_report_id' => $own->id, 'author_user_id' => $other->id,
+            'body' => 'public reply', 'is_internal_note' => false, 'created_at' => now()]);
         $access = $this->connect($admin)['access_token'];
         $identity = $this->tool($access, 'whoami');
         $this->assertSame('super_admin', $identity['role']);
         $this->assertTrue($identity['all_campuses']);
         $this->assertContains($campus->id, array_column($identity['campuses'], 'id'));
 
+        $this->assertSame(2, BugReportService::unreadBadgeCount($admin->id, 'super_admin', []));
         $reports = $this->tool($access, 'my_reports')['reports'];
+        $this->assertSame(2, BugReportService::unreadBadgeCount($admin->id, 'super_admin', []));
         $this->assertSame([$own->id], array_column($reports, 'id'));
         $this->assertSame('resolved', $reports[0]['status']);
         $this->assertTrue(\App\Models\BugReportUserRead::where('user_id', $admin->id)->doesntExist());
