@@ -74,7 +74,7 @@
     <aside class="sidebar" :class="{ collapsed: sidebarCollapsed }">
       <div class="sidebar-brand">
         <div class="brand-logo-container">
-          <img :src="logoUrl" alt="全真一對一 Logo" class="brand-logo" onerror="this.style.display='none'" />
+          <img :src="logoUrl" alt="全真一對一 Logo" class="brand-logo" @error="$event.target.style.display = 'none'" />
         </div>
         <div class="brand-text" v-show="!sidebarCollapsed">
           <h1>全真一對一</h1>
@@ -675,7 +675,7 @@
         <div class="brand-idle-logo-wrap">
           <span class="brand-idle-ring brand-idle-ring--outer"></span>
           <span class="brand-idle-ring brand-idle-ring--inner"></span>
-          <img :src="logoUrl" alt="全真一對一 Logo" class="brand-idle-logo" onerror="this.style.display='none'" />
+          <img :src="logoUrl" alt="全真一對一 Logo" class="brand-idle-logo" @error="$event.target.style.display = 'none'" />
         </div>
         <div class="brand-idle-copy">
           <strong>{{ brandOverlayMode === 'intro' ? '歡迎回來' : '全真一對一' }}</strong>
