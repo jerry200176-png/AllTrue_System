@@ -35,8 +35,10 @@ final class AuditedTool extends Tool
 
     public function handle(Request $request): Response|ResponseFactory
     {
+        $start = hrtime(true);
         $http = request();
         $outcome = 'failure';
+        $reason = 'read_failed';
         $size = 0;
         $keys = [];
         try {
@@ -50,6 +52,8 @@ final class AuditedTool extends Tool
                 }
                 $args = $request->validate($rules);
             } catch (ValidationException) {
+                $reason = 'invalid_input';
+
                 return Response::error('請依工具的欄位與範圍修正輸入後再查詢。');
             }
             $data = $this->operation->read($http, $args);
@@ -57,12 +61,18 @@ final class AuditedTool extends Tool
             $result = Response::make(Response::text($json))->withStructuredContent($data);
             $size = strlen($json);
             $outcome = 'success';
+            $reason = 'ok';
 
             return $result;
+        } catch (\Throwable) {
+            // A transport-level error or an empty success would both hide an unavailable business source.
+            return Response::error('暫時無法查詢，請稍後再試，或回到 AllTrue 原畫面確認。');
         } finally {
             SecurityAuditEvent::append('mcp.call', $outcome, [
                 'actor_type' => 'user', 'actor_id' => $http->attributes->get('auth_user')?->id,
+                'correlation_id' => $http->attributes->get('request_id'),
             ], [
+                'duration_ms' => (int) ceil((hrtime(true) - $start) / 1_000_000), 'reason_code' => $reason,
                 'tool' => $this->name(), 'arg_keys' => implode(',', array_intersect(array_keys($request->all()), $keys)), 'result_bytes' => $size,
             ]);
         }

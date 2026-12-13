@@ -70,6 +70,10 @@ final class SearchHelp implements ReadOperation
                 $notes[] = ['title' => $u['title'], 'date' => (string) ($u['published_at'] ?? ''), 'text' => trim((string) ($u['summary'] ?? '') . ' ' . implode(' ', $items)), 'audiences' => array_map('strval', (array) ($u['audiences'] ?? []))];
             }
         }
+        if ($notes === []) {
+            throw new \RuntimeException('Staff help source unavailable.');
+        }
+
         return $notes;
     }
 
