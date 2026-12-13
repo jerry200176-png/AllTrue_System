@@ -14,6 +14,25 @@ final class DirectorTodaySessions
     ) {
     }
 
+    /** The authenticated dashboard snapshot, or null outside the director's teaching scope. */
+    public function snapshot(Request $request, int $branchId): ?array
+    {
+        $role = (string) $request->attributes->get('auth_role');
+        $campuses = array_map('intval', (array) $request->attributes->get('auth_campus_ids', []));
+        if ($role !== 'super_admin' && ($role !== 'director' || !in_array($branchId, $campuses, true))) {
+            return null;
+        }
+
+        $today = Carbon::today('Asia/Taipei');
+        return [
+            'api_kind' => 'director_today',
+            'date' => $today->toDateString(),
+            'branch_id' => $branchId,
+            'completeness' => 'full',
+            'data' => $this->read($branchId, $today, $role, $campuses),
+        ];
+    }
+
     /** @param list<int> $campuses
      *  @return list<array<string,mixed>>
      */
