@@ -379,6 +379,26 @@ class McpConnectorTest extends TestCase
         $this->assertGreaterThan(0, $meta['result_bytes']);
     }
 
+    public function test_my_reports_returns_only_own_reports_without_text(): void
+    {
+        $me = $this->allowedUser('T');
+        $someone = $this->user('T', 'someone');
+        $mine = BugReport::create(['CampusID' => 1, 'reporter_user_id' => $me->id, 'title' => 'secret title', 'description' => 'secret body', 'severity' => 'low', 'status' => 'triaged']);
+        $theirs = BugReport::create(['CampusID' => 1, 'reporter_user_id' => $someone->id, 'title' => 'other', 'description' => 'other', 'severity' => 'low', 'status' => 'new']);
+        $staff = $this->user('S', 'staff');
+        BugReportComment::create(['bug_report_id' => $mine->id, 'author_user_id' => $staff->id, 'body' => 'public reply', 'is_internal_note' => false, 'created_at' => now()]);
+        BugReportComment::create(['bug_report_id' => $mine->id, 'author_user_id' => $staff->id, 'body' => 'internal', 'is_internal_note' => true, 'created_at' => now()->addHour()]);
+
+        $raw = $this->postJson('/mcp', $this->rpc('my_reports'), $this->bearer($this->connect($me)['access_token']))->assertOk()->getContent();
+        $out = json_decode(json_decode($raw, true)['result']['content'][0]['text'], true);
+
+        $this->assertSame([$mine->id], array_column($out['reports'], 'id'));
+        $this->assertSame('triaged', $out['reports'][0]['status']);
+        $this->assertNotNull($out['reports'][0]['last_staff_reply_at']);
+        $this->assertStringNotContainsString('secret', $raw);
+        $this->assertNotContains($theirs->id, array_column($out['reports'], 'id'));
+    }
+
     public function test_my_reports_counts_verified_support_from_the_same_account_but_not_a_personal_follow_up(): void
     {
         $campus = CampusFactory::new()->create();
@@ -390,7 +410,7 @@ class McpConnectorTest extends TestCase
         BugReportService::markBugInboxSeenForSuperAdmin($admin->id);
         $this->assertSame(0, BugReportService::unreadBadgeCount($admin->id, 'super_admin', []));
         $access = $this->connect($admin)['access_token'];
-        $comment = static fn (User $author, int $minutes, bool $internal = false) => BugReportComment::create([
+        $comment = static fn (\App\Models\User $author, int $minutes, bool $internal = false) => BugReportComment::create([
             'bug_report_id' => $report->id, 'author_user_id' => $author->id, 'is_internal_note' => $internal,
             'body' => 'private identical words', 'created_at' => $report->created_at->copy()->addMinutes($minutes),
         ]);
@@ -450,26 +470,6 @@ class McpConnectorTest extends TestCase
         $this->assertSame([$second->id, $first->id], array_column($both['reports'], 'id'));
         $this->assertSame([null, $ack->created_at->toIso8601String()], array_column($both['reports'], 'last_staff_reply_at'));
         $this->assertStringNotContainsString('same text', json_encode($both, JSON_THROW_ON_ERROR));
-    }
-
-    public function test_my_reports_returns_only_own_reports_without_text(): void
-    {
-        $me = $this->allowedUser('T');
-        $someone = $this->user('T', 'someone');
-        $mine = BugReport::create(['CampusID' => 1, 'reporter_user_id' => $me->id, 'title' => 'secret title', 'description' => 'secret body', 'severity' => 'low', 'status' => 'triaged']);
-        $theirs = BugReport::create(['CampusID' => 1, 'reporter_user_id' => $someone->id, 'title' => 'other', 'description' => 'other', 'severity' => 'low', 'status' => 'new']);
-        $staff = $this->user('S', 'staff');
-        BugReportComment::create(['bug_report_id' => $mine->id, 'author_user_id' => $staff->id, 'body' => 'public reply', 'is_internal_note' => false, 'created_at' => now()]);
-        BugReportComment::create(['bug_report_id' => $mine->id, 'author_user_id' => $staff->id, 'body' => 'internal', 'is_internal_note' => true, 'created_at' => now()->addHour()]);
-
-        $raw = $this->postJson('/mcp', $this->rpc('my_reports'), $this->bearer($this->connect($me)['access_token']))->assertOk()->getContent();
-        $out = json_decode(json_decode($raw, true)['result']['content'][0]['text'], true);
-
-        $this->assertSame([$mine->id], array_column($out['reports'], 'id'));
-        $this->assertSame('triaged', $out['reports'][0]['status']);
-        $this->assertNotNull($out['reports'][0]['last_staff_reply_at']);
-        $this->assertStringNotContainsString('secret', $raw);
-        $this->assertNotContains($theirs->id, array_column($out['reports'], 'id'));
     }
 
     public function test_user_without_an_approved_campus_gets_nothing_from_any_tool(): void
