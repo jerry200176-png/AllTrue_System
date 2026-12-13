@@ -139,6 +139,61 @@ class TeacherTodaySessionsReadTest extends TestCase
             ->assertJsonPath('projected_count', 0)->assertJsonCount(0, 'data');
     }
 
+    public function test_pending_calendar_booking_on_another_date_holds_the_last_session_for_both_homepages(): void
+    {
+        $this->course->update(['SessionCount' => 1, 'RemainingSessions' => 1]);
+        $this->scheduled(['schedule_date' => '2026-06-23']);
+        $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()
+            ->assertJsonPath('projected_count', 0)->assertJsonCount(0, 'data');
+        $this->withToken($this->director)->getJson('/api/v1/director/today-sessions?branch_id=1')
+            ->assertOk()->assertJsonCount(0, 'data');
+        $this->assertDatabaseCount('ClassSession', 0);
+    }
+
+    #[TestWith(['11:30', 1])]
+    #[TestWith(['12:00', 2])]
+    public function test_teacher_only_sees_compatible_extensions_for_different_students(string $nextTime, int $expected): void
+    {
+        $this->course->forceFill(['StartDate' => '2026-06-13', 'Paid' => 0, 'SessionCount' => 2,
+            'UsedSessions' => 1, 'RemainingSessions' => 1, 'PurchasedMinutes' => 240, 'RemainingMinutes' => 120])->save();
+        $this->lesson('attended', ['SessionDate' => '2026-06-13']);
+        $other = $this->course->student()->firstOrFail()->replicate();
+        $other->save();
+        $second = $this->course->replicate()->forceFill(['StudentID' => $other->id, 'time' => $nextTime]);
+        $second->save();
+        $this->lesson('attended', ['StudentClassID' => $second->ID, 'SessionDate' => '2026-06-13',
+            'StartTime' => '14:00', 'EndTime' => '16:00']);
+        $preview = $this->withToken($this->director)->getJson('/api/v1/director/today-sessions?branch_id=1')->assertOk();
+        $this->assertTeacherPreviewMatchesAttendance($expected);
+        $preview->assertJsonCount($expected, 'data');
+    }
+
+    public function test_started_sparse_contracts_share_one_read_budget(): void
+    {
+        $read = fn (int $size) => $this->assertQueryCountAtMost(42, function () use ($size) {
+            $this->withToken($this->director)->getJson('/api/v1/director/today-sessions?branch_id=1')
+                ->assertOk()->assertJsonCount($size, 'data');
+        });
+        $course = $this->course;
+        $course->forceFill(['StartDate' => '2026-06-13', 'Paid' => 0, 'SessionCount' => 2,
+            'UsedSessions' => 1, 'RemainingSessions' => 1, 'PurchasedMinutes' => 240, 'RemainingMinutes' => 120])->save();
+        $this->lesson('attended', ['SessionDate' => '2026-06-13']);
+        $owner = $course->student()->firstOrFail();
+        $read(1);
+        for ($i = 2; $i <= 12; $i++) {
+            $student = $owner->replicate();
+            $student->save();
+            [$teacher] = $this->staff('排課測試', 10 + $i);
+            $other = $course->replicate()->forceFill(['StudentID' => $student->id, 'TeacherID' => $teacher]);
+            $other->save();
+            $this->lesson('attended', ['StudentClassID' => $other->ID, 'SessionDate' => '2026-06-13']);
+            if ($i === 2) $pair = $read($i);
+        }
+        $this->assertLessThanOrEqual($pair, $read(12));
+        $this->assertSame(12, DB::table('ClassSession')->count());
+        $this->assertSame(0, LearningRecord::count());
+    }
+
     public function test_mixed_course_previews_have_a_constant_query_budget(): void
     {
         $read = fn (int $size) => $this->assertQueryCountAtMost(40, function () use ($size) {

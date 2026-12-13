@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\ClassSession;
 use App\Models\Schedule;
 use App\Support\SessionStatus;
 use App\Support\TeachingCampus;
@@ -207,6 +208,79 @@ class TeacherClassCalendar
             ->keyBy('id');
     }
 
+    /** The latest non-extra decision owns the minute. Only an unfilled booking needs repair. */
+    public static function missingDatedBookings(): \Illuminate\Database\Query\Builder
+    {
+        return DB::table('schedules as d')
+            ->leftJoin('schedules as a', 'a.id', '=', 'd.original_schedule_id')
+            ->whereNotNull('d.student_course_id')
+            ->where('d.status', 'scheduled')
+            ->where(fn ($q) => $q->whereNull('d.type')->orWhere('d.type', '!=', 'extra'))
+            ->where(fn ($q) => $q->whereNull('a.schedule_date')->orWhereColumn('a.schedule_date', 'd.schedule_date'))
+            ->whereNotNull('d.schedule_date')->whereNotNull('d.start_time')->whereNotNull('d.end_time')
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('ClassSession as held')
+                ->whereColumn('held.StudentClassID', 'd.student_course_id')->whereColumn('held.SessionDate', 'd.schedule_date')
+                ->whereRaw('LEFT(held.StartTime, 5) = LEFT(d.start_time, 5)'))
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('schedules as newer')
+                ->whereColumn('newer.student_course_id', 'd.student_course_id')
+                ->whereColumn('newer.schedule_date', 'd.schedule_date')
+                ->whereRaw('LEFT(newer.start_time, 5) = LEFT(d.start_time, 5)')
+                ->whereColumn('newer.id', '>', 'd.id')->where('newer.status', '!=', Schedule::STATUS_SUPERSEDED)
+                ->where(fn ($type) => $type->whereNull('newer.type')->orWhere('newer.type', '!=', 'extra')));
+    }
+
+    /**
+     * Single-day attendance repairs these calendar bookings. Hold each once in count-mode
+     * quota before extending recurrence, even when a different day is opened first.
+     * @param list<int> $classIds
+     * @return array<int, list<ClassSession>>
+     */
+    public static function pendingCountReservations(array $classIds, bool $lock = false): array
+    {
+        if (!$classIds) return [];
+        $rows = self::missingDatedBookings()->whereIn('d.student_course_id', $classIds)
+            ->when($lock, fn ($q) => $q->lockForUpdate())
+            ->orderBy('d.id')
+            ->get(['d.student_course_id', 'd.schedule_date', 'd.start_time', 'd.end_time']);
+        $bookings = [];
+        foreach ($rows as $row) {
+            $id = (int) $row->student_course_id;
+            $key = $row->schedule_date . '|' . substr($row->start_time, 0, 5);
+            $bookings[$id][$key] ??= new ClassSession([
+                'StudentClassID' => $id, 'SessionDate' => $row->schedule_date,
+                'StartTime' => $row->start_time, 'EndTime' => $row->end_time,
+                'Status' => 'scheduled', 'IsContractException' => true,
+            ]);
+        }
+        return array_map('array_values', $bookings);
+    }
+
+    /** Recurrence cannot replace a cancellation, move or substitution stored only on the calendar. */
+    public static function hasDatedDecision(int $classId, array $slots, bool $lock): bool
+    {
+        $dates = array_column($slots, 'session_date');
+        $markers = DB::table('schedules as d')
+            ->leftJoin('schedules as a', 'a.id', '=', 'd.original_schedule_id')
+            ->where('d.student_course_id', $classId)
+            ->where('d.status', '!=', Schedule::STATUS_SUPERSEDED)
+            ->where(fn ($q) => $q->whereIn('d.schedule_date', $dates)
+                ->orWhereIn('d.original_schedule_date', $dates)->orWhereIn('a.schedule_date', $dates))
+            ->when($lock, fn ($q) => $q->lockForUpdate())
+            ->get(['d.schedule_date', 'd.start_time', 'd.end_time', 'd.original_schedule_date', 'd.original_start_time',
+                'a.schedule_date as anchor_date', 'a.start_time as anchor_start']);
+        foreach ($markers as $row) {
+            foreach ($slots as $slot) {
+                $date = $slot['session_date'];
+                $start = $slot['start_time'];
+                if ($date === $row->schedule_date && (!$row->start_time || !$row->end_time ||
+                    (substr($row->start_time, 0, 5) < $slot['end_time'] && substr($row->end_time, 0, 5) > $start))) return true;
+                if ($date === $row->original_schedule_date && (!$row->original_start_time || substr($row->original_start_time, 0, 5) === $start)) return true;
+                if ($date === $row->anchor_date && (!$row->anchor_start || substr($row->anchor_start, 0, 5) === $start)) return true;
+            }
+        }
+        return false;
+    }
+
     /** A dated change takes precedence over recurrence, including a cancellation or a move off this day. */
     public static function datedPreviewSlots(array $branches, string $date, array $occupied, ?int $teacherId): array
     {
@@ -242,6 +316,44 @@ class TeacherClassCalendar
             $slots[$key] = (array) $change;
         }
         return [$slots, $dated];
+    }
+
+    /**
+     * Coarse filter for the read-only dashboard. A hit still goes through the ordinary
+     * guard, including campus, room, trial, makeup and substitute exceptions.
+     * @return array<string, array<string, list<array{string,string}>>>
+     */
+    public static function possibleBookingConflicts(array $dates, array $teachers, array $students, array $ids): array
+    {
+        $sessions = DB::table('ClassSession as cs')->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
+            ->whereIn('cs.SessionDate', $dates)
+            ->where(fn ($q) => $q->whereIn('sc.TeacherID', $teachers)->orWhereIn('sc.StudentID', $students))
+            ->select(['sc.TeacherID as teacher', 'sc.StudentID as student', 'cs.SessionDate as day',
+                'cs.StartTime as start_at', 'cs.EndTime as end_at']);
+        $dated = DB::table('schedules as d')->leftJoin('StudentClass as sc', 'sc.ID', '=', 'd.student_course_id')
+            ->whereIn('d.schedule_date', $dates)
+            ->where(fn ($q) => $q->whereIn('d.teacher_id', $teachers)->orWhereIn('d.student_id', $students)
+                ->orWhereIn('sc.TeacherID', $teachers)->orWhereIn('sc.StudentID', $students))
+            ->selectRaw('COALESCE(d.teacher_id, sc.TeacherID), COALESCE(d.student_id, sc.StudentID), d.schedule_date, d.start_time, d.end_time');
+        $decisions = DB::table('schedules as d')->leftJoin('schedules as a', 'a.id', '=', 'd.original_schedule_id')
+            ->whereIn('d.student_course_id', $ids)->where('d.status', '!=', Schedule::STATUS_SUPERSEDED)
+            ->where(fn ($q) => $q->whereIn('d.schedule_date', $dates)
+                ->orWhereIn('d.original_schedule_date', $dates)->orWhereIn('a.schedule_date', $dates))
+            ->distinct()->pluck('d.student_course_id');
+        $holds = DB::table('trial_holds')->whereIn('teacher_id', $teachers)->whereIn('hold_date', $dates)
+            ->where('status', \App\Models\TrialHold::HELD)->selectRaw('teacher_id, NULL, hold_date, start_time, end_time');
+        $assigned = DB::table('LearningRecord as lr')->join('ClassSession as cs', 'cs.id', '=', 'lr.ClassSessionID')
+            ->whereIn('lr.TeacherID', $teachers)->whereIn('cs.SessionDate', $dates)->whereNull('lr.VoidedAt')
+            ->selectRaw('lr.TeacherID, NULL, cs.SessionDate, cs.StartTime, cs.EndTime');
+        $index = [];
+        foreach ($sessions->unionAll($dated)->unionAll($holds)->unionAll($assigned)->get() as $row) {
+            $interval = [substr((string) $row->start_at, 0, 5), substr((string) $row->end_at, 0, 5)];
+            if ($row->teacher) $index['t'.$row->teacher][$row->day][] = $interval;
+            if ($row->student) $index['s'.$row->student][$row->day][] = $interval;
+        }
+        foreach ($decisions as $id) $index['c'.$id] = [];
+
+        return $index;
     }
 
     /** Batch pre-filter only. Defer overlaps to the same trial, package and campus rules as booking. */

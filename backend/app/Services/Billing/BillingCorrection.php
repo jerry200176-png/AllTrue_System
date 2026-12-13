@@ -2,6 +2,7 @@
 
 namespace App\Services\Billing;
 
+use App\Exceptions\SlotOccupiedException;
 use App\Models\ClassSession;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
@@ -9,6 +10,7 @@ use App\Models\Payment;
 use App\Models\PaymentReport;
 use App\Models\SecurityAuditEvent;
 use App\Models\StudentClass;
+use App\Services\ClassSessionMaterializationService;
 use App\Services\Scheduling\ContractSessionSchedule;
 use App\Services\SessionDeductionService;
 use Illuminate\Support\Facades\DB;
@@ -43,7 +45,8 @@ final class BillingCorrection
         int $observedUsed,
         array $affectedScheduledSessions,
         int $actorId,
-        $sessions = null
+        $sessions = null,
+        ?array $schedulePlan = null
     ): string {
         $classId = (int) $studentClass->getKey();
         $rows = $sessions ?? ClassSession::query()
@@ -70,6 +73,14 @@ final class BillingCorrection
             ])->all(),
             'ledger' => $this->ledgerHistoryFingerprint($classId), // void/report cycle after preview invalidates token
         ];
+
+        if ($schedulePlan !== null) {
+            $snapshot['schedule'] = [$schedulePlan, $studentClass->teachingCampusId(), $studentClass->only([
+                'TeacherID', 'StudentID', 'SubjectID', 'room_id', 'teaching_campus_id', 'ClassType', 'ScheduleMode',
+                'StartDate', 'EndDate', 'SessionDuration', 'PackageID', 'scheduling_policy', 'Rate', 'rate_unit',
+                'Stop', 'closed_reason', 'settlement_locked_at', 'deduction_basis', 'standard_lesson_minutes',
+            ]), ContractSessionSchedule::resolveScheduleSlotsForRebuild($studentClass)];
+        }
 
         return hash_hmac('sha256', json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), (string) config('app.key'));
     }
@@ -127,15 +138,21 @@ final class BillingCorrection
     }
 
     /** Locked unpaid count-mode write; aborts with the same 404/409 responses the controller used. @return array<string, mixed> */
-    public function applyCountCorrection(StudentClass $studentClass, int $newCount, int $newCharge, string $reason, int $oldCount, int $oldCharge, string $confirmationToken, ?int $actorId): array
+    public function applyCountCorrection(StudentClass $studentClass, int $newCount, int $newCharge, string $reason, int $oldCount, int $oldCharge, string $confirmationToken, ?int $actorId, bool $withSchedule = false): array
     {
         $classId = (int) $studentClass->getKey();
 
-        return DB::transaction(function () use ($classId, $newCount, $newCharge, $reason, $oldCount, $oldCharge, $studentClass, $confirmationToken, $actorId) {
+        return DB::transaction(function () use ($classId, $newCount, $newCharge, $reason, $oldCount, $oldCharge, $studentClass, $confirmationToken, $actorId, $withSchedule) {
             // Course lock whole txn — co-lock InvoiceIssuer (FOR UPDATE before INSERT).
             $locked = StudentClass::query()->where('ID', $classId)->lockForUpdate()->first();
             if (!$locked) {
                 abort(404);
+            }
+            if (($locked->ScheduleMode ?? 'count') !== 'count') {
+                abort(response()->json([
+                    'message' => '課程計費方式已變更，請重新整理後再操作。',
+                    'code' => 'billing_correction_confirmation_stale',
+                ], 409));
             }
             if ((int) ($locked->Paid ?? 0) === 1) {
                 abort(response()->json([
@@ -204,9 +221,13 @@ final class BillingCorrection
                 ], 409));
             }
 
+            $proposal = $withSchedule ? app(BillingCountIncreasePlan::class)->forCourse(
+                $locked, $lockedSessions, $newCount, $currentObservedUsed, $excess, lock: true
+            ) : null;
+            $plan = $proposal['effects'] ?? null;
             $currentToken = $this->confirmationToken(
                 $locked, $newCount, $newCharge, $currentObservedUsed, $currentAffected,
-                (int) ($actorId ?? 0), $lockedSessions
+                (int) ($actorId ?? 0), $proposal['history'] ?? $lockedSessions, $plan
             );
             if (!hash_equals($currentToken, $confirmationToken)) {
                 abort(response()->json([
@@ -237,7 +258,7 @@ final class BillingCorrection
             }
             // Founder 2026-12-06: a raise is only for a contract with no bill (future lessons allowed), checked on the same
             // locked invoice read the writes below use.
-            if ($newCount > $oldCount && $openInvoices->isNotEmpty()) {
+            if ($newCount > $oldCount && ($openInvoices->isNotEmpty() || $this->hasSharedBill($classId, true))) {
                 abort(response()->json([
                     'message' => '課程、帳單或出席狀態已變更，請重新預覽並再次確認。',
                     'code' => 'billing_correction_confirmation_stale',
@@ -267,8 +288,20 @@ final class BillingCorrection
                 $session->Status = 'cancelled';
                 $session->save();
             }
+            foreach ($plan['sessions'] ?? [] as $slot) {
+                $this->bookConfirmedSlot($locked, $slot);
+            }
             SessionDeductionService::recomputeCounters($classId);
             $fresh = $locked->fresh();
+            if (!empty($plan['sessions'])) {
+                $booked = $proposal['reserved'] + count($plan['sessions']);
+                if ((int) $fresh->RemainingMinutes < $booked * SessionDeductionService::billingStandardMinutes($fresh)) {
+                    abort(response()->json([
+                        'message' => '課程可用分鐘數已變更，尚未更正或排課。請重新預覽。',
+                        'code' => 'billing_correction_confirmation_stale',
+                    ], 409));
+                }
+            }
 
             SecurityAuditEvent::append(
                 'student_class.billing_contract_correction',
@@ -304,6 +337,7 @@ final class BillingCorrection
                 'reason' => $reason,
                 'adjusted_invoice_count' => $adjustedInvoiceCount,
                 'cancelled_scheduled_sessions' => $currentAffected,
+                ...($plan === null ? [] : ['schedule_plan' => $plan]),
             ];
         });
     }
@@ -439,7 +473,7 @@ final class BillingCorrection
         }
         // Founder 2026-12-06 (replaces 2026-11-03 #466 / Q8=A): an unpaid contract with no bill yet may be raised, lessons
         // still to come included, so it stays one contract (續課 would open a second one). Once billed, add lessons by 續課.
-        if ($newCount > $oldCount && $openInvoiceCount > 0) {
+        if ($newCount > $oldCount && ($openInvoiceCount > 0 || $this->hasSharedBill($classId, false))) {
             $audit('billing_correction_increase_billed', 409);
             return $this->reply([
                 'message' => '這門課已經開了帳單，不能用更正把堂數改多；要加之後的課請用「續課」。',
@@ -451,19 +485,26 @@ final class BillingCorrection
         // return their exact list first and require a state-bound confirmation.
         // The confirmation is revalidated after locking payment and session
         // state in the write transaction below.
-        $excess = app(ContractSessionSchedule::class)->excessScheduledSessionsBeyondCount($classId, $newCount);
+        $sessions = ClassSession::query()->where('StudentClassID', $classId)
+            ->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')->get();
+        $excess = ContractSessionSchedule::partitionExcessScheduledRows($sessions, $newCount);
         if ($excess['past_unrecorded']->isNotEmpty()) {
             $audit('billing_correction_past_unrecorded_sessions', 422);
             return $this->reply($this->pastUnrecordedSessionsRefusal($excess['past_unrecorded'], $newCount), 422);
         }
         $affectedScheduledSessions = ContractSessionSchedule::describeRetirableSessions($excess['retirable']);
+        $withSchedule = $newCount > $oldCount && !empty($payload['with_schedule']);
+        $proposal = $withSchedule ? app(BillingCountIncreasePlan::class)->forCourse(
+            $studentClass, $sessions, $newCount, $observedUsed, $excess
+        ) : null;
+        $plan = $proposal['effects'] ?? null;
         $confirmationToken = $this->confirmationToken(
             $studentClass,
             $newCount,
             $newCharge,
             $observedUsed,
             $affectedScheduledSessions,
-            (int) ($actorId ?? 0)
+            (int) ($actorId ?? 0), $proposal['history'] ?? $sessions, $plan
         );
         if ($preview) {
             return $this->reply([
@@ -475,6 +516,7 @@ final class BillingCorrection
                 'new_charge' => $newCharge,
                 'observed_used_sessions' => $observedUsed,
                 'affected_scheduled_sessions' => $affectedScheduledSessions,
+                ...($plan === null ? [] : ['schedule_plan' => $plan]),
             ]);
         }
         if (!hash_equals($confirmationToken, (string) ($payload['confirmation_token'] ?? ''))) {
@@ -490,10 +532,35 @@ final class BillingCorrection
 
         $result = $this->applyCountCorrection(
             $studentClass, $newCount, $newCharge, (string) $payload['reason'], $oldCount, $oldCharge, $confirmationToken,
-            $actorId
+            $actorId, $withSchedule
         );
 
         return $this->reply($result);
+    }
+
+    /** The bill of a second subject may only name this contract on a line. */
+    private function hasSharedBill(int $classId, bool $lock): bool
+    {
+        return Invoice::standaloneCountLineBills([$classId])
+            ->when($lock, fn ($q) => $q->lockForUpdate())->first(['Invoice.id']) !== null;
+    }
+
+    private function bookConfirmedSlot(StudentClass $course, array $slot): void
+    {
+        try {
+            $booked = app(ClassSessionMaterializationService::class)->upsertSlot([
+                'StudentClassID' => (int) $course->ID, 'SubjectID' => $course->SubjectID,
+                'SessionDate' => $slot['session_date'], 'StartTime' => $slot['start_time'],
+                'EndTime' => $slot['end_time'], 'Status' => 'scheduled', '_student_class' => $course,
+            ]);
+            if ($booked['created']) return;
+        } catch (SlotOccupiedException) {
+            // The same response makes a late collision and an occupied series slot retryable.
+        }
+        abort(response()->json([
+            'message' => '時段已變更，尚未更正或排課。請重新預覽。',
+            'code' => 'billing_correction_confirmation_stale',
+        ], 409));
     }
 
     /**
