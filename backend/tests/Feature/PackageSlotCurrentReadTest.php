@@ -78,6 +78,54 @@ class PackageSlotCurrentReadTest extends TestCase
         }
     }
 
+    /** #4470: two requests can have the same lesson and an older view of its ledger. */
+    public function test_one_lesson_rejects_stale_debits_and_credits_but_can_be_attended_again(): void
+    {
+        $package = $this->makePackage();
+        $course = $this->makeMember($package);
+        $lesson = (int) DB::table('ClassSession')->insertGetId([
+            'StudentClassID' => $course, 'SessionDate' => '2026-04-16',
+            'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'attended',
+        ]);
+        $reader = DB::connection('package_current');
+        $reader->statement('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        $debit = fn (int $minutes) => SessionDeductionService::deductForSession($course, $lesson, minutes: $minutes);
+        $credit = fn () => SessionDeductionService::reverseForSession($course, $lesson);
+
+        // Pin the old snapshot before the other connection commits. An ordinary read
+        // must still see the old count, and the service must act on the new balance.
+        $afterCommit = function (int $oldCount, callable $other, callable $late) use ($reader, $lesson): bool {
+            $snapshotCount = fn () => $reader->table('session_deduction_ledger')->where('class_session_id', $lesson)->count();
+            $reader->beginTransaction();
+            $this->assertSame($oldCount, $snapshotCount());
+            $this->assertTrue($other());
+            $this->assertSame($oldCount, $snapshotCount());
+            DB::setDefaultConnection('package_current');
+            try {
+                $changed = $late();
+                $reader->commit();
+                return $changed;
+            } finally {
+                DB::setDefaultConnection($this->originalConnection);
+            }
+        };
+
+        $this->assertFalse($afterCommit(0, fn () => $debit(45), fn () => $debit(45)));
+        $this->assertSame(9, (int) CoursePackage::findOrFail($package)->remaining_sessions);
+        $this->assertFalse($afterCommit(1, $credit, $credit));
+        $this->assertSame(10, (int) CoursePackage::findOrFail($package)->remaining_sessions);
+
+        // With the first pair netted out, a new attendance is legitimate. The late
+        // reversal must use its 75 minutes, not the 45 in the old snapshot.
+        $this->assertTrue($afterCommit(2, fn () => $debit(75), $credit));
+        $events = DB::table('session_deduction_ledger')->where('student_class_id', $course)->orderBy('id')->get();
+        $this->assertSame(['deduct', 'reverse', 'deduct', 'reverse'], $events->pluck('event_type')->all());
+        $this->assertSame([45, 45, 75, 75], $events->pluck('minutes')->map(fn ($n) => (int) $n)->all());
+        $this->assertSame([-1, 1, -1, 1], DB::table('package_session_ledger')
+            ->where('package_id', $package)->orderBy('id')->pluck('delta')->map(fn ($n) => (int) $n)->all());
+        $this->assertSame(10, (int) CoursePackage::findOrFail($package)->remaining_sessions);
+    }
+
     public function test_slot_check_sees_a_debit_committed_after_the_callers_snapshot(): void
     {
         $this->assertSame('mysql', DB::connection()->getDriverName());
