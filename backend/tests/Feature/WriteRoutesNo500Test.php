@@ -7,7 +7,6 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
@@ -29,7 +28,6 @@ class WriteRoutesNo500Test extends TestCase
         config(['app.debug' => true]); // the failure list shows each exception class and message
         Http::fake();
         Queue::fake();
-        Mail::fake();
         Notification::fake();
         $this->withoutMiddleware(ThrottleRequests::class);
         $user = User::create(['LoginName' => 'no500-' . uniqid() . '@test.com', 'Name' => 'Super', 'PSW' => 'secret', 'type' => 'S', 'phone' => 912000002]);
