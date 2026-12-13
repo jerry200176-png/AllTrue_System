@@ -1,20 +1,30 @@
 import { mount, flushPromises } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Page from '../../pages/BugReportsPage.vue';
-import { fetchBugReports } from '../../lib/bugReportsApi';
+import { fetchBugDetail, fetchBugReports, reporterVerifyBug } from '../../lib/bugReportsApi';
 
 vi.mock('../../lib/bugReportsApi', () => ({
   fetchBugReports: vi.fn(async () => ({ data: [] })),
+  fetchBugDetail: vi.fn(),
+  reporterVerifyBug: vi.fn(),
   getToken: () => '',
 }));
 vi.mock('../../api', () => ({ getParentFeedbackUnreadCount: async () => 0 }));
 
 const latest = () => fetchBugReports.mock.calls.at(-1)[1];
+const waiting = { id: 3, status: 'resolved', reporter_user_id: 42, title: '課表顯示' };
+const feed = { total: 4, current_page: 1, last_page: 1, data: [
+  { id: 4, status: 'closed', logged_not_done: true, title: '新增篩選' },
+  waiting,
+  { id: 2, status: 'in_progress', title: '補課時段' },
+  { id: 1, status: 'closed', title: '課堂列表' },
+] };
 let page;
 afterEach(() => {
   page?.unmount();
   vi.useRealTimers();
-  vi.clearAllMocks();
+  localStorage.clear();
+  vi.resetAllMocks();
 });
 
 describe('feedback status selection', () => {
@@ -41,10 +51,134 @@ describe('feedback status selection', () => {
     expect(latest().status).toBeUndefined();
   });
 
-  it('keeps resolved reports separate from closed reports', async () => {
-    page = mount(Page, { props: { branchId: 1, userRole: 'teacher' } });
+  it.each(['director', 'teacher'])('shows verification as the next action for the %s without changing the filter', async (userRole) => {
+    fetchBugReports.mockResolvedValueOnce(feed);
+    page = mount(Page, { props: { branchId: 1, userRole } });
     await flushPromises();
-    await page.findAll('button').find((b) => b.text() === '已解決').trigger('click');
+    expect(page.get('#report-row-4').text()).toContain('已記錄，還沒做');
+    expect(page.get('#report-row-2').text()).toContain('處理中');
+    expect(page.get('#report-row-1').text()).toContain('已關閉');
+    const badge = page.get('#report-row-3 [data-slot="status-badge"]');
+    expect(badge.text()).toBe('待我確認');
+    expect(badge.attributes('data-tone')).toBe('warning');
+    await page.findAll('button').find((b) => b.text() === '待我確認').trigger('click');
     expect(latest().status).toBe('resolved');
+    await page.get('#advanced-report-filters-toggle').trigger('click');
+    expect(page.get('#report-filter-status option:checked').text()).toBe('待我確認');
+  });
+
+  it('names the reporter in the admin inbox without asking the admin to accept', async () => {
+    fetchBugReports.mockResolvedValueOnce(feed);
+    page = mount(Page, { props: { branchId: 1, userRole: 'super_admin' } });
+    await flushPromises();
+    expect(page.get('#report-row-3').text()).toContain('待回報者確認');
+    expect(page.text()).not.toContain('待我確認');
+  });
+
+  it.each([{}, { data: null }, { data: {} }, { data: [null] }, { data: [{ id: 0 }] },
+    { data: [waiting, waiting] }, { data: [{ id: 3 }] }, { data: [], total: 1 }])(
+    'offers retry for an invalid inbox %j', async (invalid) => {
+      fetchBugReports.mockResolvedValueOnce(invalid).mockResolvedValueOnce(feed);
+      page = mount(Page, { props: { branchId: 1, userRole: 'director' } });
+      await flushPromises();
+      const alert = page.get('[data-guide="bugs-list"] [role="alert"]');
+      expect(alert.text()).toContain('無法載入');
+      expect(page.text()).not.toContain('目前沒有意見與建議');
+      await alert.get('button').trigger('click');
+      await flushPromises();
+      expect(page.get('#report-row-3').text()).toContain('待我確認');
+      expect(fetchBugReports).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('still recognizes an actual empty list', async () => {
+    page = mount(Page, { props: { branchId: 1, userRole: 'director' } });
+    await flushPromises();
+    expect(page.text()).toContain('目前沒有意見與建議');
+  });
+
+  it('returns to page one once when the last matching report leaves a later page', async () => {
+    fetchBugReports.mockResolvedValueOnce({ ...feed, total: 21, last_page: 2 })
+      .mockResolvedValueOnce({ data: [], total: 20, current_page: 2, last_page: 1 })
+      .mockResolvedValueOnce(feed);
+    page = mount(Page, { props: { branchId: 1, userRole: 'director' } });
+    await flushPromises();
+    page.get('[data-guide="bugs-list"]').element.scrollIntoView = vi.fn();
+    await page.get('button[aria-label="下一頁"]').trigger('click');
+    await flushPromises();
+    expect(fetchBugReports.mock.calls.map(call => call[3])).toEqual([1, 2, 1]);
+    expect(page.get('#report-row-3').text()).toContain('待我確認');
+  });
+
+  async function openWaiting() {
+    localStorage.setItem('alltrue_session', JSON.stringify({ user: { id: 42 } }));
+    fetchBugReports.mockResolvedValueOnce(feed);
+    fetchBugDetail.mockResolvedValueOnce(waiting);
+    page = mount(Page, { props: { branchId: 1, userRole: 'director' } });
+    await flushPromises();
+    await page.get('#report-row-3').trigger('click');
+    await flushPromises();
+    return page.get('.detail-card');
+  }
+
+  it.each([
+    ['確認已修好', 'confirmed', 'closed', '已關閉'],
+    ['問題仍存在', 'reopened', 'in_progress', '處理中'],
+  ])('accepts a matching result for %s just once', async (label, verdict, status, display) => {
+    const panel = await openWaiting();
+    reporterVerifyBug.mockResolvedValueOnce({ ok: true, new_status: status });
+    const action = panel.findAll('button').find(b => b.text() === label);
+    await Promise.all([action.trigger('click'), action.trigger('click')]);
+    await flushPromises();
+    expect(reporterVerifyBug.mock.calls).toEqual([[3, verdict, '', 1]]);
+    expect(panel.get('.detail-grid').text()).toContain(display);
+    expect(panel.text()).not.toContain('待我確認');
+  });
+
+  it.each([{}, { ok: true, new_status: 'in_progress' }, { ok: false, new_status: 'closed' }, null])(
+    'offers a read without repeating verification after an uncertain result %j', async (reply) => {
+      const panel = await openWaiting();
+      if (reply === null) reporterVerifyBug.mockRejectedValueOnce(new Error('connection closed'));
+      else reporterVerifyBug.mockResolvedValueOnce(reply);
+      await panel.get('textarea').setValue('保留這筆的草稿');
+      await panel.findAll('button').find(b => b.text() === '確認已修好').trigger('click');
+      await flushPromises();
+      expect(panel.text()).not.toContain('已確認問題修復');
+      expect(panel.text()).not.toContain('確認已修好');
+      expect(panel.get('[role="alert"]').text()).toContain('確認結果');
+      expect(panel.get('[role="alert"] button').text()).toBe('重新讀取');
+      fetchBugDetail.mockResolvedValueOnce({ ...waiting, status: 'closed' });
+      await panel.get('[role="alert"] button').trigger('click');
+      await flushPromises();
+      expect(panel.get('.detail-grid').text()).toContain('已關閉');
+      expect(panel.get('textarea').element.value).toBe('保留這筆的草稿');
+      expect(reporterVerifyBug).toHaveBeenCalledTimes(1);
+      expect(fetchBugDetail).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('rejects a different report before showing controls or marking the selected row read', async () => {
+    localStorage.setItem('alltrue_session', JSON.stringify({ user: { id: 42 } }));
+    fetchBugReports.mockResolvedValueOnce(feed);
+    fetchBugDetail.mockResolvedValueOnce({ ...waiting, id: 1, title: '非本案' }).mockResolvedValueOnce({
+      ...waiting, status_logs: [{ id: 1, to_status: 'resolved' }],
+    });
+    page = mount(Page, { props: { branchId: 1, userRole: 'director' } });
+    await flushPromises();
+    await page.get('#report-row-3').trigger('click');
+    await flushPromises();
+    const card = page.get('.detail-card');
+    expect(card.get('[role="alert"]').text()).toContain('無法載入');
+    expect(card.text()).not.toContain('非本案');
+    expect(card.text()).not.toContain('確認已修好');
+    expect(localStorage.getItem('alltrue_bug_read_times')).toBeNull();
+    await card.get('[role="alert"] button').trigger('click');
+    await flushPromises();
+    expect(card.text()).toContain('問題仍存在');
+    expect(card.text()).toContain('確認已修好');
+    expect(card.get('.detail-grid').text()).toContain('待我確認');
+    expect(card.text()).toContain('已解決');
+    expect(fetchBugDetail.mock.calls).toEqual([[3], [3]]);
+    expect(reporterVerifyBug).not.toHaveBeenCalled();
   });
 });
