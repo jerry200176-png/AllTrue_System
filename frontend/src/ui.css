@@ -36,6 +36,7 @@
 @source "./pages/SmartCalendar.vue";
 @source "./pages/AttendancePage.vue";
 @source "./pages/TeacherHomePage.vue";
+@source "./pages/TrueFitWorkspacePage.vue";
 @source "./components/AttendanceDisclosureSummary.vue";
 @source "./components/TeacherAdjustModal.vue";
 @source "./components/ReportDiscrepancyModal.vue";

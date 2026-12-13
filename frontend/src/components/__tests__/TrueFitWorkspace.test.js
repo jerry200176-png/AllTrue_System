@@ -27,7 +27,7 @@ const render = async () => {
   wrapper = mount(TrueFitWorkspacePage, { props: { token: 'test-only', branchId: 1 } });
   await flushPromises();
 };
-const focus = () => wrapper.findAll('.tf-session-card__actions .at-btn--primary');
+const focus = () => wrapper.findAll('.tf-session-card__cta[data-variant="default"]');
 const progress = () => wrapper.get('[data-testid="truefit-session-progress"]').text();
 beforeEach(() => {
   calls = [];
@@ -51,6 +51,35 @@ afterEach(() => {
 });
 
 describe('TrueFit today workspace', () => {
+  it('keeps the current template, a dated header and one keyboard action for each stage', async () => {
+    await render();
+    const header = wrapper.get('[data-slot="page-header"]');
+    expect(header.get('time').attributes('datetime')).toBe(date);
+    expect(header.get('button[aria-label="重新整理"]').attributes('disabled')).toBeUndefined();
+    const card = wrapper.get('[data-slot="section-card"]');
+    const buttons = card.findAll('button[data-slot="button"]');
+    expect(buttons.map((b) => b.text())).toEqual([
+      '下一步 · 準備課程', '課堂觀察', '錯誤診斷', '補救計畫', '精熟檢核',
+    ]);
+    for (const [i, event] of ['prepare', 'observe', 'diagnose', 'remediate', 'mastery'].entries()) {
+      await buttons[i].trigger('click');
+      expect(wrapper.emitted(event)).toEqual([[session(1)]]);
+    }
+    expect(calls).toHaveLength(6);
+  });
+
+  it('keeps the empty timetable separate from an error and permits a manual retry', async () => {
+    timetable = () => list();
+    await render();
+    expect(wrapper.get('[role="status"]').text()).toContain('今天沒有待備課');
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    timetable = () => list(session(2));
+    await wrapper.get('button[aria-label="重新整理"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('練習課程 2');
+    expect(stages()).toHaveLength(5);
+  });
+
   it('proposes one existing action only after a confirmed prefix of saved work, without another read', async () => {
     stage = (q) => response(['lesson-preps', 'observations'].includes(q.path) ? saved(session(1)) : { data: null });
     await render();
@@ -139,7 +168,7 @@ describe('TrueFit today workspace', () => {
 
   it('shows the date and suggests preparation only for five confirmed empty stages', async () => {
     await render();
-    expect(wrapper.get('[data-testid="at-badge"]').text()).toContain(date);
+    expect(wrapper.get('time').text()).toContain(date);
     expect(focus()).toHaveLength(1);
     expect(focus()[0].text()).toContain('準備課程');
   });
@@ -247,11 +276,15 @@ describe('TrueFit today workspace', () => {
     expect(stages()).toHaveLength(0);
     expect(rows).toHaveLength(5);
     expect(wrapper.findAll('.tf-session-card')).toHaveLength(8);
+    expect(wrapper.findAll('.tf-session-card__progress[aria-busy="true"]')).toHaveLength(5);
+    expect(wrapper.findAll('[data-slot="skeleton"]')).toHaveLength(25);
     notify(rows[0], rows[1]); notify(rows[0]); await flushPromises();
     expect(stages()).toHaveLength(5);
     expect(wrapper.get('header button:last-child').attributes('disabled')).toBeUndefined();
     wait.resolve(response({ data: null })); await flushPromises();
     expect(stages()).toHaveLength(10);
+    expect(wrapper.findAll('.tf-session-card__progress[aria-busy="false"]')).toHaveLength(2);
+    expect(wrapper.findAll('[data-slot="skeleton"]')).toHaveLength(15);
     notify(rows[0]); await flushPromises();
     expect(stages()).toHaveLength(10);
     wrapper.unmount(); wrapper = null;

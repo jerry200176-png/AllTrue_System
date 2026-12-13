@@ -1,76 +1,93 @@
 <template>
-  <div class="tf-workspace-page">
-    <AtPageHeader
-      title="今日課程"
-      description="備課 → 觀察 → 診斷 → 補救 → 精熟"
-      icon="today"
-    >
+  <PageShell class="tf-workspace-page tw:max-w-3xl tw:px-0">
+    <PageHeader title="今日課程">
+      <template v-if="metaDate" #context>
+        <time :datetime="metaDate" class="tw:tabular-nums">{{ metaDate }}</time>
+        <span v-if="sessions.length" class="tw:tabular-nums"> · 共 {{ sessions.length }} 堂</span>
+      </template>
       <template #actions>
-        <AtButton v-if="fixtureDemoEnabled" variant="secondary" shape="rect" icon="science" @click="openFixtureDemo">合成資料驗證</AtButton>
-        <AtButton variant="ghost" shape="rect" icon="refresh" :loading="loading" @click="loadSessions">重新整理</AtButton>
+        <Button
+          type="button"
+          variant="outline"
+          :class="control.pageIcon"
+          aria-label="重新整理"
+          :disabled="loading"
+          @click="loadSessions"
+        >
+          <RefreshCw aria-hidden="true" />
+        </Button>
+        <Button v-if="fixtureDemoEnabled" type="button" variant="outline" :class="control.page" @click="openFixtureDemo">
+          <FlaskConical aria-hidden="true" />合成資料驗證
+        </Button>
       </template>
-      <template #meta>
-        <AtBadge tone="info" :label="metaDateLabel" />
-      </template>
-    </AtPageHeader>
+    </PageHeader>
 
-    <AtInlineAlert v-if="error" tone="danger" role="alert">{{ error }}</AtInlineAlert>
-
-    <div v-if="loading && !sessions.length" class="tf-loading">
-      <AtSkeleton v-for="n in 3" :key="n" :rows="1" height="88px" />
+    <Alert v-if="error" tone="danger">{{ error }}</Alert>
+    <div v-else-if="loading" class="tw:grid tw:gap-3" role="status" aria-label="讀取今日課程">
+      <Skeleton v-for="n in 3" :key="n" class="tw:h-24" />
     </div>
+    <Alert v-else-if="!sessions.length" title="今天沒有待備課的堂次">
+      若您預期應有課程，請確認課表或稍後重新整理。
+    </Alert>
 
-    <AtEmpty
-      v-else-if="!loading && !sessions.length && !error"
-      icon="event_available"
-      title="今天沒有待備課的堂次"
-      description="若您預期應有課程，請確認課表或稍後重新整理。"
-    />
-
-    <ul v-else-if="sessions.length" ref="sessionList" class="tf-session-list" aria-label="今日課程清單">
-      <li v-for="{ session, progress, key } in cards" :key="key" class="tf-session-card">
-        <div class="tf-session-card__main">
-          <p class="tf-session-card__time">
-            <span class="material-symbols-outlined" aria-hidden="true">schedule</span>
-            {{ formatTimeRange(session) }}
-          </p>
-          <h3 class="tf-session-card__student">{{ session.student_name || '學生' }}</h3>
-          <p class="tf-session-card__subject">{{ session.subject_name || '科目待確認' }}</p>
-          <p v-if="session.campus_name" class="tf-session-card__campus">{{ session.campus_name }}</p>
-          <p
-            v-if="progress"
-            class="tf-session-card__progress"
-            data-testid="truefit-session-progress"
-          >
-            {{ progress.label }}
-          </p>
-        </div>
-        <div class="tf-session-card__actions">
-          <AtButton
-            v-for="action in actions"
-            :key="action.stage"
-            :variant="progress?.next === action.stage ? 'primary' : 'ghost'"
-            shape="rect"
-            :icon="action.icon"
-            class="tf-session-card__cta"
-            @click="$emit(action.event, session)"
-          >
-            {{ progress?.next === action.stage ? '下一步 · ' : '' }}{{ action.label }}
-          </AtButton>
-        </div>
+    <ul
+      v-else
+      ref="sessionList"
+      class="tw:m-0 tw:grid tw:list-none tw:gap-3 tw:p-0"
+      aria-label="今日課程清單"
+      aria-description="備課 → 觀察 → 診斷 → 補救 → 精熟"
+    >
+      <li v-for="({ session, progress, key }, i) in cards" :key="key" class="tf-session-card tw:min-w-0">
+        <SectionCard class="tw:grid tw:items-center tw:gap-3 tw:p-4 tw:sm:grid-cols-[minmax(0,1fr)_13rem] tw:sm:p-5">
+          <div class="tw:min-w-0">
+            <p class="tw:flex tw:items-center tw:gap-2 tw:font-semibold tw:tabular-nums">
+              <Clock aria-hidden="true" :size="16" />
+              {{ formatTimeRange(session) }}
+            </p>
+            <h3 class="tw:mt-2 tw:text-tpl-list tw:font-bold tw:text-foreground">{{ session.student_name || '學生' }}</h3>
+            <p class="tw:mt-1 tw:text-tpl-secondary">
+              {{ session.subject_name || '科目待確認' }}<span v-if="session.campus_name"> · {{ session.campus_name }}</span>
+            </p>
+            <div
+              v-if="i < PROGRESS_FIRST_K"
+              class="tf-session-card__progress tw:mt-3 tw:grid tw:grid-cols-[repeat(auto-fit,minmax(5.5em,1fr))] tw:gap-1 tw:text-tpl-caption tw:text-tpl-secondary"
+              :data-testid="progress ? 'truefit-session-progress' : undefined"
+              :aria-busy="!progress"
+            >
+              <template v-if="progress">
+                <span v-for="label in progress.labels" :key="label" class="tw:whitespace-nowrap">{{ label }}</span>
+              </template>
+              <template v-else>
+                <Skeleton v-for="action in actions" :key="action.stage" class="tw:h-[1lh]" />
+              </template>
+            </div>
+          </div>
+          <div class="tw:grid tw:gap-1">
+            <Button
+              v-for="action in actions"
+              :key="action.stage"
+              type="button"
+              :class="['tf-session-card__cta', control.row]"
+              :variant="progress?.next === action.stage ? 'default' : 'ghost'"
+              @click="$emit(action.event, session)"
+            >
+              <component :is="action.icon" aria-hidden="true" />
+              {{ progress?.next === action.stage ? '下一步 · ' : '' }}{{ action.label }}
+            </Button>
+          </div>
+        </SectionCard>
       </li>
     </ul>
-  </div>
+  </PageShell>
 </template>
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import AtPageHeader from '../components/design-system/AtPageHeader.vue';
-import AtButton from '../components/design-system/AtButton.vue';
-import AtBadge from '../components/design-system/AtBadge.vue';
-import AtInlineAlert from '../components/design-system/AtInlineAlert.vue';
-import AtEmpty from '../components/design-system/AtEmpty.vue';
-import AtSkeleton from '../components/design-system/AtSkeleton.vue';
+import { BadgeCheck, Bandage, BookOpen, Brain, Clock, Eye, FlaskConical, RefreshCw } from 'lucide-vue-next';
+import { Alert } from '../components/ui/alert';
+import { Button } from '../components/ui/button';
+import { PageHeader, PageShell, SectionCard, control } from '../components/ui/page';
+import { Skeleton } from '../components/ui/skeleton';
 import {
   fetchTrueFitTodaySessions,
   fetchTrueFitLessonPrep,
@@ -88,11 +105,11 @@ import {
 /** Cap fan-out to first K sessions (Option A chatty-read mitigation). */
 const PROGRESS_FIRST_K = 5;
 const actions = [
-  { stage: 'prep', event: 'prepare', label: '準備課程', icon: 'menu_book', read: fetchTrueFitLessonPrep },
-  { stage: 'observe', event: 'observe', label: '課堂觀察', icon: 'visibility', read: fetchTrueFitObservation },
-  { stage: 'diagnose', event: 'diagnose', label: '錯誤診斷', icon: 'psychology', read: fetchTrueFitDiagnosis },
-  { stage: 'remediate', event: 'remediate', label: '補救計畫', icon: 'healing', read: fetchTrueFitRemediation },
-  { stage: 'mastery', event: 'mastery', label: '精熟檢核', icon: 'verified', read: fetchTrueFitMastery },
+  { stage: 'prep', event: 'prepare', label: '準備課程', icon: BookOpen, read: fetchTrueFitLessonPrep },
+  { stage: 'observe', event: 'observe', label: '課堂觀察', icon: Eye, read: fetchTrueFitObservation },
+  { stage: 'diagnose', event: 'diagnose', label: '錯誤診斷', icon: Brain, read: fetchTrueFitDiagnosis },
+  { stage: 'remediate', event: 'remediate', label: '補救計畫', icon: Bandage, read: fetchTrueFitRemediation },
+  { stage: 'mastery', event: 'mastery', label: '精熟檢核', icon: BadgeCheck, read: fetchTrueFitMastery },
 ];
 const fixtureDemoEnabled = import.meta.env.DEV;
 function openFixtureDemo() { window.location.hash = '#/truefit/paper-fixture'; }
@@ -110,10 +127,6 @@ const sessions = ref([]);
 const metaDate = ref('');
 const sessionList = ref(null);
 const progressByKey = ref({});
-
-const metaDateLabel = computed(() => (
-  metaDate.value ? `日期：${metaDate.value}` : '今日'
-));
 
 function formatTimeRange(session) {
   const start = String(session?.start_time || '').slice(0, 5);
@@ -171,7 +184,7 @@ async function loadProgressForSession(session, signal) {
   const payloads = Object.fromEntries(pairs);
   const presence = deriveSessionStagePresence(payloads, session);
   progressByKey.value[sessionListKey(session)] = {
-    label: formatSessionProgressStrip(presence),
+    labels: formatSessionProgressStrip(presence),
     next: suggestedSessionStage(presence, payloads),
   };
 }
@@ -255,113 +268,3 @@ onMounted(loadSessions);
 onBeforeUnmount(() => active?.abort());
 watch(() => [props.token, props.branchId], loadSessions);
 </script>
-
-<style scoped>
-.tf-workspace-page {
-  max-width: 720px;
-  margin: 0 auto;
-}
-
-.tf-loading {
-  display: grid;
-  gap: var(--ds-space-3);
-}
-
-.tf-session-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: var(--ds-space-3);
-}
-
-.tf-session-card {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--ds-space-3);
-  padding: var(--ds-space-4);
-  border: 1px solid var(--ds-hairline);
-  border-radius: var(--ds-radius-md);
-  background: var(--ds-surface-0);
-  box-shadow: var(--ds-shadow-sm);
-}
-
-.tf-session-card__main {
-  min-width: 0;
-  flex: 1 1 12rem;
-  overflow-wrap: anywhere;
-}
-
-.tf-session-card__time {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-1);
-  margin: 0 0 var(--ds-space-2);
-  font-size: var(--ds-font-size-sm);
-  color: var(--ds-text-secondary);
-  font-weight: var(--ds-font-weight-semibold);
-}
-
-.tf-session-card__time .material-symbols-outlined {
-  font-size: 18px;
-}
-
-.tf-session-card__student {
-  margin: 0;
-  font-size: var(--ds-font-size-lg);
-  color: var(--ds-text-primary);
-}
-
-.tf-session-card__subject {
-  margin: var(--ds-space-1) 0 0;
-  color: var(--ds-text-secondary);
-}
-
-.tf-session-card__campus {
-  margin: var(--ds-space-1) 0 0;
-  font-size: var(--ds-font-size-sm);
-  color: var(--ds-text-tertiary);
-}
-
-.tf-session-card__progress {
-  margin: var(--ds-space-2) 0 0;
-  font-size: var(--ds-font-size-sm);
-  line-height: 1.45;
-  color: var(--ds-text-secondary);
-}
-
-.tf-session-card__actions {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ds-space-2);
-  align-self: center;
-  flex-shrink: 0;
-}
-
-.tf-session-card__cta {
-  flex-shrink: 0;
-}
-
-@media (max-width: 560px) {
-  .tf-session-card {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .tf-session-card__main {
-    flex-basis: auto;
-    min-height: 9.5rem;
-  }
-
-  .tf-session-card__actions {
-    width: 100%;
-  }
-
-  .tf-session-card__cta {
-    width: 100%;
-    min-height: var(--ds-control-height-touch);
-  }
-}
-</style>

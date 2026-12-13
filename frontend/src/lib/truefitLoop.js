@@ -90,7 +90,7 @@ export function suggestedSessionStage(presence, payloads = {}) {
 }
 
 /**
- * Compact non-card progress text for workspace list rows.
+ * One label per stage so the list reserves a stable slot for each pending result.
  * @param {Record<string, StagePresence>|null|undefined} presence
  */
 export function formatSessionProgressStrip(presence) {
@@ -99,7 +99,7 @@ export function formatSessionProgressStrip(presence) {
     const value = presence?.[stage];
     const state = value === 'saved' ? '已存' : value === 'empty' ? '尚未' : '待確認';
     return `${label}·${state}`;
-  }).join(' · ');
+  });
 }
 
 /**
