@@ -968,12 +968,15 @@ test.describe('Tuition Collection clarity browser verification', () => {
   });
 
   test('keeps accounting loading and long Chinese content usable', async ({ page }) => {
-    await installMock(page);
-    await page.setViewportSize({ width: 390, height: 844 });
     const history = page.getByRole('tabpanel', { name: '收款紀錄', exact: true });
-    await page.goto('/tuition-collection-pilot-mount.html?mode=loading');
-    await page.getByRole('tab', { name: '收款紀錄' }).click();
-    await expect(history.getByTestId('at-skeleton')).toBeVisible();
+    await whileResponsesPaused(async pending => {
+      await installMock(page, pending);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto('/tuition-collection-pilot-mount.html?mode=loading');
+      await page.getByRole('tab', { name: '收款紀錄' }).click();
+      await expect(history.getByTestId('at-skeleton')).toBeVisible();
+    });
+    await expect(history.getByTestId('at-skeleton')).toHaveCount(0);
     await page.goto('/tuition-collection-pilot-mount.html?mode=long');
     await page.getByRole('tab', { name: '收款紀錄' }).click();
     await expect(history.getByText(/很長的學生姓名/).first()).toBeVisible();

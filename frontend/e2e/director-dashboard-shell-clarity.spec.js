@@ -1,5 +1,6 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
+import { whileResponsesPaused } from './fixtures/whileResponsesPaused.js';
 import AxeBuilder from '@axe-core/playwright';
 import { TRUST_CENTER, TRUST_STUDENTS } from './fixtures/directorTrust.js';
 import { isFontCdn } from './fixtures/fontCdn.js';
@@ -48,6 +49,7 @@ const TRUST_DECISIONS = TRUST_CENTER.decisions;
 
 async function openPilot(page, {
   mode = 'normal', viewport, pageName = 'director', paymentAlerts = [], trustCenter = null,
+  pending = Promise.resolve(),
   textSize = 'standard', studentCourses = [], overlapGroups = [], unreadNotifications = 0, firstBranchWait = null,
 }) {
   await page.setViewportSize({ width: viewport.width, height: viewport.height });
@@ -63,7 +65,6 @@ async function openPilot(page, {
     localStorage.setItem('ui_foundation_mode', initialMode);
   }, { mode, textSize });
 
-  let delayed = false;
   await page.route('**/api/v1/**', async (route) => {
     const url = new URL(route.request().url());
     const p = url.pathname;
@@ -71,10 +72,7 @@ async function openPilot(page, {
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
       return;
     }
-    if (mode === 'loading' && !delayed) {
-      delayed = true;
-      await new Promise((resolve) => setTimeout(resolve, 700));
-    }
+    if (mode === 'loading') await pending;
     if (p.endsWith('/director/today-sessions')) {
       const branch = Number(url.searchParams.get('branch_id'));
       if (branch === 1 && firstBranchWait) await firstBranchWait;
@@ -478,9 +476,13 @@ test('today preview ignores a previous campus response arriving after a switch',
 });
 
 test('director dashboard shell exposes loading state', async ({ page }) => {
-  await openPilot(page, { mode: 'loading', viewport: VIEWPORTS[0] });
-  await expect(page.getByRole('button', { name: '重新整理', exact: true })).toHaveAttribute('aria-busy', 'true');
-  await expect(page.locator('.director-task-list[aria-label="正在載入今日待辦"]')).toBeVisible();
+  const loading = page.locator('.director-task-list[aria-label="正在載入今日待辦"]');
+  await whileResponsesPaused(async pending => {
+    await openPilot(page, { mode: 'loading', viewport: VIEWPORTS[0], pending });
+    await expect(page.getByRole('button', { name: '重新整理', exact: true })).toHaveAttribute('aria-busy', 'true');
+    await expect(loading).toBeVisible();
+  });
+  await expect(loading).toHaveCount(0);
 });
 
 test('director dashboard shell exposes empty state without overflow', async ({ page }) => {
