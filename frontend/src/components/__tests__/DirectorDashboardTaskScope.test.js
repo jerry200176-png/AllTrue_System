@@ -37,7 +37,7 @@ async function open(overrides = {}) {
     if ((options?.method ?? 'GET') !== 'GET') return overrides[source]?.() ?? reply({ ok: true });
     const branch = Number(searchParams.get('branch_id') ?? searchParams.get('campus_id'));
     reads.push([source, branch]);
-    return overrides[source]?.(branch) ?? reply(atRest(branch)[source]);
+    return overrides[source]?.(branch, options?.signal) ?? reply(atRest(branch)[source]);
   }));
   view = mount(DirectorDashboard, {
     props: { branchId: 1 },
@@ -210,6 +210,47 @@ describe('director home and the work behind each count', () => {
     expect(view.get('.director-toast').text()).toContain('請假已核准');
     expect(view.find('#exception-workflow-10').exists()).toBe(false);
     expect(reads.filter(([name]) => name === 'exception-workflows')).toHaveLength(2);
+  });
+
+  it('refreshes the Taipei day even if this dashboard stayed mounted overnight', async () => {
+    let date = '2026-11-12';
+    await open({ 'today-sessions': () => reply({ ...atRest(1)['today-sessions'], date }) });
+    expect(view.get('.director-workbench-v2__updated').text()).toContain('2026/11/12 (四)');
+    vi.setSystemTime(new Date('2026-11-12T16:01:00Z'));
+    date = '2026-11-13';
+    await view.get('button[aria-label="重新整理"]').trigger('click');
+    await flushPromises();
+    expect(view.get('.director-workbench-v2__updated').text()).toContain('2026/11/13 (五)');
+    expect(view.get('.director-workbench-v2__updated').text()).toContain('00:01');
+    expect(view.text()).toContain(clearDay);
+  });
+
+  it('does not declare a fresh zero when the day changed during the read', async () => {
+    const late = pause();
+    await open({ 'p2-review': () => late.pending });
+    vi.setSystemTime(new Date('2026-11-12T16:01:00Z'));
+    late.resume(reply(atRest(1)['p2-review']));
+    await flushPromises();
+    expect(view.text()).not.toContain(clearDay);
+    expect(view.get('.director-state[role="alert"]').text()).toContain('再試一次');
+  });
+
+  it('keeps known work and allows retry when another source times out', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.setSystemTime(new Date('2026-11-12T04:00:00Z'));
+    await open({
+      'p2-review': () => reply({ data: reviews }),
+      summary: (_branch, signal) => new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('timeout')), { once: true });
+      }),
+    });
+    expect(view.text()).not.toContain(clearDay);
+    expect(view.find('.director-state[role="alert"]').exists()).toBe(false);
+    await vi.advanceTimersByTimeAsync(15000);
+    await flushPromises();
+    expect(view.get('.director-state[role="alert"]').text()).toContain('課表回報');
+    expect(view.get('.director-task__action').text()).toContain('重疊的課要審');
+    expect(view.get('.director-state[role="alert"] button').element.disabled).toBe(false);
   });
 
   it('only confirms an empty day once every task source has answered', async () => {

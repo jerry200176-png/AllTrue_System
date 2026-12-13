@@ -654,13 +654,10 @@ function handleDirectorTodoClick(task) {
 
 const branchName = computed(() => getBranchName(props.branchId));
 
+const dashboardDay = ref(ymdInTaipei());
 const todayDisplay = computed(() => {
-  const d = new Date();
-  const days = ['日', '一', '二', '三', '四', '五', '六'];
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}/${m}/${day} (${days[d.getDay()]})`;
+  const weekday = new Date(`${dashboardDay.value}T00:00:00Z`).getUTCDay();
+  return `${dashboardDay.value.replaceAll('-', '/')} (${'日一二三四五六'[weekday]})`;
 });
 
 const pendingAttendanceCount = computed(() =>
@@ -689,7 +686,7 @@ const scheduleSummary = computed(() => {
 
 // Bento cards (#4949 Phase A): presentation of values already loaded above; no new fetches.
 const owed = computed(() => owedCard(tuitionAlertRows.value));
-const oldestEvalDays = computed(() => oldestEvaluationAge(pendingEvaluations.value, localTodayYmd()));
+const oldestEvalDays = computed(() => oldestEvaluationAge(pendingEvaluations.value, dashboardDay.value));
 const TASK_LOOK = {
   attendance: [Clock, 'tpl-g-orange'], makeup: [RotateCcw, 'tpl-g-blue'], 'parent-leave': [UserRound, 'tpl-g-teal'],
   'schedule-discrepancy': [CalendarDays, 'tpl-g-indigo'], tuition: [Wallet, 'tpl-g-green'], evaluations: [ClipboardCheck, 'tpl-g-violet'],
@@ -704,7 +701,7 @@ const evalAgeLabel = computed(() => {
   return oldestEvalDays.value === 0 ? `${prefix}是今天` : `${prefix}等 ${oldestEvalDays.value} 天`;
 });
 const evalSpark = computed(() => pendingEvaluationsComplete.value
-  ? sevenDayEvalCounts(pendingEvaluations.value, localTodayYmd()) : null);
+  ? sevenDayEvalCounts(pendingEvaluations.value, dashboardDay.value) : null);
 const kpiCards = computed(() => [
   {
     source: '繳費與續課', key: 'owed', label: '要收的錢', value: owed.value.total, unit: '筆', grad: 'tpl-g-green', icon: Wallet,
@@ -744,7 +741,7 @@ const displayPaymentAlerts = computed(() =>
 const directorTodoCards = computed(() =>
   sortTodoCards((adoptionTaskRows.value || []).map((task) => {
     const dueAt = String(task?.due_at || '');
-    const now = localTodayYmd();
+    const now = dashboardDay.value;
     const slaLevel = String(task?.sla_level || '');
     const status = slaLevel === 'breached'
       ? 'breached'
@@ -1003,14 +1000,6 @@ const openPaymentCenter = (student) => {
 const formatTime = (timeStr) => timeStr || '--:--';
 
 
-const localTodayYmd = () => {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-};
-
 const getToken = () => {
   const session = JSON.parse(localStorage.getItem('alltrue_session') || '{}');
   return session?.access_token || '';
@@ -1228,30 +1217,6 @@ const submitWorkflowDecision = async () => {
   await waiveWorkflow(modal.workflow);
 };
 
-function setPaymentAlerts(payload) {
-  const alertList = Array.isArray(payload) ? payload : payload?.low_balance;
-  if (!Array.isArray(alertList)) throw new Error('Missing tuition alerts');
-  // 不再在前端二次過濾：帳務中心顯示 API 全量，主任總覽必須同筆數（API 已依 branch_id 過濾）。
-  tuitionAlertRows.value = alertList;
-  lowBalanceStudents.value = alertList
-    .map(c => ({
-      id: c.id || c.class_id,
-      student_class_id: c.student_class_id || c.id || c.class_id || null,
-      invoice_id: c.invoice_id || null,
-      student_id: c.student_id || null,
-      raw_name: c.student_name || '未命名學生',
-      name: `${c.student_name || '未命名學生'} — ${c.subject || getSubjectLabel(c.SubjectID) || ''}`,
-      remaining_lessons: c.remaining_sessions ?? c.RemainingSessions ?? 0,
-      alert_type: c.alert_type || 'unpaid',
-      payment_status: c.payment_status || null,
-      amount_pending_confirmation: c.amount_pending_confirmation === true,
-      days_until_settlement: c.days_until_settlement ?? null,
-      due_date: c.due_date ?? null,
-      settlement_day: c.settlement_day ?? null,
-      schedule_mode: c.schedule_mode ?? 'count',
-    }));
-}
-
 // Only a complete read can establish a zero. Keep unavailable sources distinct
 // from the other cards, including after a quiet refresh from KeepAlive.
 const loadData = async ({ quiet = false } = {}) => {
@@ -1260,6 +1225,7 @@ const loadData = async ({ quiet = false } = {}) => {
   dashboardRequest?.abort();
   const request = new AbortController();
   dashboardRequest = request;
+  dashboardDay.value = ymdInTaipei();
   const current = () => dashboardRequest === request && branch === Number(props.branchId);
   const { signal } = request;
   const baseUrl = getBaseUrl();
@@ -1291,10 +1257,33 @@ const loadData = async ({ quiet = false } = {}) => {
   sdLoading.value = true;
   const timeout = setTimeout(() => request.abort(), 15000);
   try {
+    const setPaymentAlerts = (payload) => {
+      const alertList = Array.isArray(payload) ? payload : payload?.low_balance;
+      if (!Array.isArray(alertList)) throw new Error('Missing tuition alerts');
+      // 不再在前端二次過濾：帳務中心顯示 API 全量，主任總覽必須同筆數（API 已依 branch_id 過濾）。
+      tuitionAlertRows.value = alertList;
+      lowBalanceStudents.value = alertList
+        .map(c => ({
+          id: c.id || c.class_id,
+          student_class_id: c.student_class_id || c.id || c.class_id || null,
+          invoice_id: c.invoice_id || null,
+          student_id: c.student_id || null,
+          raw_name: c.student_name || '未命名學生',
+          name: `${c.student_name || '未命名學生'} — ${c.subject || getSubjectLabel(c.SubjectID) || ''}`,
+          remaining_lessons: c.remaining_sessions ?? c.RemainingSessions ?? 0,
+          alert_type: c.alert_type || 'unpaid',
+          payment_status: c.payment_status || null,
+          amount_pending_confirmation: c.amount_pending_confirmation === true,
+          days_until_settlement: c.days_until_settlement ?? null,
+          due_date: c.due_date ?? null,
+          settlement_day: c.settlement_day ?? null,
+          schedule_mode: c.schedule_mode ?? 'count',
+        }));
+    };
     // Both review lists belong to this refresh, including the empty-state decision.
     await runDashboardLoaders({
       schedules: load('今日課表', () => read('director/today-sessions?branch_id=' + branch), (payload) => {
-        todaySchedules.value = directorDayRows(payload, branch, ymdInTaipei());
+        todaySchedules.value = directorDayRows(payload, branch, dashboardDay.value);
         scheduleError.value = false;
         heroLoading.value = false;
       }, () => {
@@ -1352,7 +1341,15 @@ const loadData = async ({ quiet = false } = {}) => {
       }, () => { duplicateReviewPending.value = 0; }),
     });
     if (!current()) return;
-    dashboardLastUpdated.value = new Date().toLocaleTimeString('zh-TW', {
+    const finished = new Date();
+    if (dashboardDay.value !== ymdInTaipei(finished)) {
+      unavailable.value.add('今日課表');
+      todaySchedules.value = [];
+      scheduleError.value = true;
+      return;
+    }
+    dashboardLastUpdated.value = finished.toLocaleTimeString('zh-TW', {
+      timeZone: 'Asia/Taipei',
       hour: '2-digit', minute: '2-digit', hour12: false,
     });
   } finally {
