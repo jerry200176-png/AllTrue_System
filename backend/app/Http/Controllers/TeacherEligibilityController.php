@@ -79,11 +79,12 @@ class TeacherEligibilityController extends Controller
         }
 
         $teachers = $this->fullTimeTeachers($campusIds);
+        $rules = $this->policy->ruleSummary();
 
         if ($teachers->isEmpty()) {
             return response()->json($locked !== null ? $this->withRecalculation($locked, []) : [
                 'policy_version' => config('teacher_salary.policy_version'),
-                'rule_summary' => $this->policy->ruleSummary(),
+                'rule_summary' => $rules,
                 'period' => ['type' => $period['type'], 'start' => $effectiveStart->toDateString(), 'end' => $period['end']->toDateString()],
                 'teachers' => [],
                 'total_teachers' => 0,
@@ -188,7 +189,7 @@ class TeacherEligibilityController extends Controller
 
         $firstLessonByTeacher = $this->firstLessonDateByTeacher($teacherIds);
 
-        $rows = $teachers->map(function ($teacher) use ($period, $effectiveStart, $weeks, $closureDates, $uncountedByTeacher, $nearClosures, $today, $lessonsByTeacher, $achievementByTeacher, $deductionByTeacher, $allowanceByTeacher, $cashByTeacher, $cashSourceAvailable, $allowanceSourceAvailable, $subjectUnitsByTeacher, $firstLessonByTeacher) {
+        $rows = $teachers->map(function ($teacher) use ($rules, $period, $effectiveStart, $weeks, $closureDates, $uncountedByTeacher, $nearClosures, $today, $lessonsByTeacher, $achievementByTeacher, $deductionByTeacher, $allowanceByTeacher, $cashByTeacher, $cashSourceAvailable, $allowanceSourceAvailable, $subjectUnitsByTeacher, $firstLessonByTeacher) {
             $teacherId = (int) $teacher->id;
             $weeklyRows = [];
             foreach ($weeks as [$weekStart, $weekEnd]) {
@@ -259,7 +260,8 @@ class TeacherEligibilityController extends Controller
             $result = $this->finalizePolicyResult($result['components']);
             $settlement = FulltimeSettlementComposer::compose(
                 $result['components'],
-                is_array($subjectUnits) ? $subjectUnits : null
+                is_array($subjectUnits) ? $subjectUnits : null,
+                $rules
             );
 
             return [
@@ -284,7 +286,7 @@ class TeacherEligibilityController extends Controller
 
         return response()->json([
             'policy_version' => config('teacher_salary.policy_version'),
-            'rule_summary' => $this->policy->ruleSummary(),
+            'rule_summary' => $rules,
             'effective_from' => config('teacher_salary.effective_from'),
             'period' => ['type' => $period['type'], 'start' => $effectiveStart->toDateString(), 'end' => $period['end']->toDateString()],
             'components' => ['weekly_16_segments', 'holiday_16_hours', 'weekday_afternoon', 'special_performance', 'deductions', 'admin_allowance', 'cash_adjustments', 'subject_count_bonus', 'new_hire_guarantee'],

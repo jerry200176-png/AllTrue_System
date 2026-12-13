@@ -146,7 +146,8 @@ class TeacherEligibilityPolicy
 
         return $this->result(
             self::QUALIFIES,
-            $rate > 0 ? "平日{$cutoff}前有排課，依每週段數平均。" : "平日{$cutoff}前沒有排課。",
+            $weeklyEarlySegments === [] ? '查詢期間沒有可判定的週。'
+                : (max($weeklyEarlySegments) > 0 ? "平日{$cutoff}前有排課，依每週段數平均。" : "平日{$cutoff}前沒有排課。"),
             ['weekly_early_segments' => array_map(fn ($segments) => round((float) $segments, 2), $weeklyEarlySegments), 'rate_cap' => $cap],
             0,
             $rate

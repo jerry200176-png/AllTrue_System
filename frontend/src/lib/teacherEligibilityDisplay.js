@@ -183,14 +183,15 @@ export function multiplierPendingNote(settlement) {
 }
 
 /**
- * The 加扣款 lines. The settlement puts the 16 段課 bonus first among them and the page gives that bonus its own
+ * The 加扣款 lines. The settlement puts the weekly bonus first among them and the page gives that bonus its own
  * line, so that one entry is left out: the first with the bonus's label and amount. A cash adjustment someone
  * happened to name the same stays.
  */
-export function cashAdjustments(settlement) {
+export function cashAdjustments(settlement, threshold) {
   const items = settlement?.adjustments || [];
   const bonus = Number(settlement?.weekly_segment_bonus_amount || 0);
-  const generated = bonus ? items.findIndex((item) => item.label === '16段課' && Number(item.amount) === bonus) : -1;
+  const weeklyLabel = (threshold ?? 16) + '段課';
+  const generated = bonus ? items.findIndex((item) => item.label === weeklyLabel && Number(item.amount) === bonus) : -1;
   return generated < 0 ? items : items.filter((_, index) => index !== generated);
 }
 

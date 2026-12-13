@@ -141,6 +141,7 @@ class FulltimePayrollLockTest extends TestCase
 
         // Neither teacher has lessons, so today's rules give 0: 5700 less than the locked figure.
         $compared = $this->withHeaders($headers)->getJson($url . '&compare=1')->assertOk()
+            ->assertJsonMissingPath('rule_summary')
             ->assertJsonPath('lock.status', 'locked')
             ->assertJsonPath('teachers.0.calculated_payout', 5700)
             ->assertJsonCount(1, 'teachers')->json();

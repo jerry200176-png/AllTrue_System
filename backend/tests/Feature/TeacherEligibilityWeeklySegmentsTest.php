@@ -361,6 +361,9 @@ class TeacherEligibilityWeeklySegmentsTest extends TestCase
         $this->assertStringContainsString('15段', $report->json('teachers.0.components.weekly_16_segments.reason'));
         $this->assertStringContainsString('17:30', $report->json('teachers.0.components.weekday_afternoon.reason'));
         $this->assertStringContainsString('14小時', $report->json('teachers.0.components.holiday_16_hours.reason'));
+        $labels = array_column($report->json('teachers.0.settlement.multiplier_parts'), 'label', 'key');
+        $this->assertSame('假日14小時倍率', $labels['holiday_16_hours']);
+        $this->assertSame('科目數21科倍率', $labels['subject_count_threshold']);
     }
 
     public function test_month_bonus_needs_every_week_full_and_cross_month_week_belongs_to_its_monday(): void
@@ -437,6 +440,7 @@ class TeacherEligibilityWeeklySegmentsTest extends TestCase
             ->assertOk()->json('teachers.0');
 
         $this->assertFalse($row['weekly'][0]['metrics']['finished']);
+        $this->assertSame('查詢期間沒有可判定的週。', $row['components']['weekday_afternoon']['reason']);
         $this->assertSame(5, $row['components']['weekly_16_segments']['metrics']['unfinished_weeks']);
 
         // A running week that is already fully scheduled is still a week that has not finished.

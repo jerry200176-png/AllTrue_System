@@ -85,6 +85,8 @@ class TeacherEligibilityPolicyTest extends TestCase
         // A week above five 段 is capped before the average: (5 + 2) / 2, not (9 + 2) / 2.
         $this->assertSame(3.5, $this->policy->weekdayAfternoon([9, 2])['rate']);
         $this->assertSame(0.0, $this->policy->weekdayAfternoon([])['rate']);
+        $this->assertSame('查詢期間沒有可判定的週。', $this->policy->weekdayAfternoon([])['reason']);
+        $this->assertStringContainsString('沒有排課', $this->policy->weekdayAfternoon([0])['reason']);
     }
 
     public function test_unverified_achievement_is_review_and_verified_achievement_adds_five_percent(): void

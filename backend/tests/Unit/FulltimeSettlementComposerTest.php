@@ -7,6 +7,28 @@ use PHPUnit\Framework\TestCase;
 
 class FulltimeSettlementComposerTest extends TestCase
 {
+    public function test_rule_labels_follow_the_draft_even_for_nonzero_rates_and_pending_items(): void
+    {
+        $rules = ['holiday_required_hours' => 14, 'weekly_segment_threshold' => 15, 'subject_count_rate_threshold' => 21];
+        $components = [
+            'holiday_16_hours' => ['status' => 'qualifies', 'rate' => 8],
+            'weekly_16_segments' => ['status' => 'qualifies', 'amount' => 3600],
+            'subject_count_bonus' => ['status' => 'qualifies', 'metrics' => ['subject_count' => 21, 'subject_count_rate' => 4]],
+        ];
+        $paid = FulltimeSettlementComposer::compose($components, null, $rules);
+        $this->assertEquals(112, $paid['multiplier_pct']);
+        $labels = array_column($paid['multiplier_parts'], 'label', 'key');
+        $this->assertSame('假日14小時倍率', $labels['holiday_16_hours']);
+        $this->assertSame('科目數21科倍率', $labels['subject_count_threshold']);
+        $this->assertSame('15段課', $paid['adjustments'][0]['label']);
+        $components['holiday_16_hours']['status'] = $components['weekly_16_segments']['status'] = 'review';
+        $pending = FulltimeSettlementComposer::compose($components, null, $rules);
+        $labels = array_column($pending['pending_items'], 'label', 'code');
+        $this->assertSame('假日14小時倍率', $labels['holiday_16_hours']);
+        $this->assertSame('每週15段課獎金', $labels['weekly_16_segments']);
+        $this->assertNull($pending['multiplier_pct']);
+    }
+
     /**
      * The composer applies the multiplier itself: the subject component's own
      * amount/rate must not be added on top of the tier amounts in its metrics.

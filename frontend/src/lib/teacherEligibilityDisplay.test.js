@@ -121,6 +121,11 @@ assert.deepEqual(cashAdjustments({ weekly_segment_bonus_amount: 4000, adjustment
   [{ label: '16段課', amount: 4000 }, { label: '16段課', amount: 300 }]);
 assert.deepEqual(cashAdjustments({ weekly_segment_bonus_amount: 0, adjustments: [{ label: '16段課', amount: 300 }] }), [{ label: '16段課', amount: 300 }]);
 assert.deepEqual(cashAdjustments(undefined), []);
+assert.deepEqual(cashAdjustments({
+  weekly_segment_bonus_amount: 3600, adjustments: [
+    { label: '15段課', amount: 3600 }, { label: '15段課', amount: 3600 }, { label: '16段課', amount: 3600 },
+  ],
+}, 15), [{ label: '15段課', amount: 3600 }, { label: '16段課', amount: 3600 }]);
 assert.equal(hasNoLessons({ settlement: { total_payout: 0 }, components: weekly({ total_segments: 0 }) }), true);
 assert.equal(hasNoLessons({ settlement: { total_payout: 0 }, components: weekly({ total_segments: 3 }) }), false);
 assert.equal(hasNoLessons({ settlement: { total_payout: 500 }, components: weekly({ total_segments: 0 }) }), false);

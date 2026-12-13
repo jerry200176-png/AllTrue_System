@@ -14,7 +14,7 @@ namespace App\Support;
  */
 final class FulltimeSettlementComposer
 {
-    public static function compose(array $components, ?array $subjectUnits = null): array
+    public static function compose(array $components, ?array $subjectUnits = null, array $rules = []): array
     {
         $subjectUnits ??= [];
         $subjectMetrics = $components['subject_count_bonus']['metrics'] ?? [];
@@ -23,8 +23,11 @@ final class FulltimeSettlementComposer
         $subjectCount = $subjectUnits['payroll_total'] ?? $subjectMetrics['subject_count'] ?? null;
         $subjectCountRate = (float) ($subjectMetrics['subject_count_rate'] ?? 0);
 
+        $weeklySegments = (float) ($rules['weekly_segment_threshold'] ?? 16);
+        $holidayHours = (float) ($rules['holiday_required_hours'] ?? 16);
+        $regularSubjects = (float) ($rules['subject_count_rate_threshold'] ?? 20);
         $rateComponents = [
-            'holiday_16_hours' => '假日16小時倍率',
+            'holiday_16_hours' => "假日{$holidayHours}小時倍率",
             'weekday_afternoon' => '平日下午課倍率',
             'special_performance' => '特殊表現倍率',
             'deductions' => '扣除案件',
@@ -46,13 +49,13 @@ final class FulltimeSettlementComposer
             $multiplierParts[] = ['key' => $key, 'label' => $label, 'pct' => $rate];
         }
         if ($subjectCount !== null) $multiplierPct += $subjectCountRate;
-        $multiplierParts[] = ['key' => 'subject_count_threshold', 'label' => '科目數20科倍率', 'pct' => $subjectCountRate];
+        $multiplierParts[] = ['key' => 'subject_count_threshold', 'label' => "科目數{$regularSubjects}科倍率", 'pct' => $subjectCountRate];
         // Backer floors the weighted bonus at the parity boundary.
         $weightedBonus = floor(round(($rawSubjectBonus + $rawOneToThreeBonus) * ($multiplierPct / 100.0), 8));
         $weeklyComponent = $components['weekly_16_segments'] ?? null;
         $weeklyKnown = $weeklyComponent === null || $weeklyComponent['status'] !== 'review';
         $weeklyBonus = $weeklyKnown ? (float) ($weeklyComponent['amount'] ?? 0) : 0.0;
-        if (!$weeklyKnown) $pendingItems[] = self::pendingItem('weekly_16_segments', '每週16段課獎金', $weeklyComponent);
+        if (!$weeklyKnown) $pendingItems[] = self::pendingItem('weekly_16_segments', "每週{$weeklySegments}段課獎金", $weeklyComponent);
 
         $subjectComponent = $components['subject_count_bonus'] ?? null;
         $subjectKnown = $subjectComponent === null || ($subjectComponent['status'] !== 'review' && $subjectCount !== null);
@@ -71,7 +74,7 @@ final class FulltimeSettlementComposer
 
         $adjustments = [];
         if ($weeklyBonus != 0.0) {
-            $adjustments[] = ['label' => '16段課', 'amount' => $weeklyBonus];
+            $adjustments[] = ['label' => "{$weeklySegments}段課", 'amount' => $weeklyBonus];
         }
         $cashItems = $cashComponent['metrics']['items'] ?? [];
         if ($cashKnown && $cashAmount != 0.0) {

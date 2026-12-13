@@ -182,8 +182,20 @@ describe('TeacherEligibilityPage on the template', () => {
   });
 
   it('shows the current report rules only on request, without reading or changing pay', async () => {
-    const person = teacher({ settlement: { ...teacher().settlement, one_to_three_bonus: 360 } });
-    fetchMock.mockResolvedValueOnce(json(payload({ policy_version: '115.08', rule_summary: rules, teachers: [person] })));
+    const person = teacher({ settlement: {
+      ...teacher().settlement,
+      regular_subject_count: 168, tutoring_trial_subject_count: 16, payroll_subject_count: 23,
+      subject_count_bonus: 14500, multiplier_pct: 112, weighted_bonus_amount: 16643, total_payout: 20743,
+      one_to_three_bonus: 360,
+      weekly_segment_bonus_amount: 3600,
+      multiplier_parts: [
+        { key: 'base', label: '基本', pct: 100 },
+        { key: 'holiday_16_hours', label: '假日14小時倍率', pct: 8 },
+        { key: 'subject_count_threshold', label: '科目數21科倍率', pct: 4 },
+      ],
+      adjustments: [{ label: '15段課', amount: 3600 }, { label: '代班補貼', amount: 500 }],
+    } });
+    fetchMock.mockResolvedValueOnce(json(payload({ policy_version: '115.08', rule_summary: rules, branch_subject_total: 23, teachers: [person] })));
     await mountPage();
     const notice = wrapper.get('[data-testid="eligibility-calibration-notice"]');
     expect(notice.text()).toContain('2026-11-15');
@@ -199,8 +211,13 @@ describe('TeacherEligibilityPage on the template', () => {
     const first = wrapper.get('.teacher-card');
     expect(first.get('summary').text()).toContain('每週都滿 15 段');
     expect(first.text()).toContain('一對三總計 3 × 120');
+    expect(first.text()).toContain('假日14小時倍率');
+    expect(first.text()).toContain('科目數21科倍率');
+    expect(first.text()).not.toContain('15段課');
+    expect(first.text()).toContain('代班補貼');
     expect(first.text()).not.toContain('16 段');
-    expect(first.text()).toContain('$36,000');
+    expect(first.text()).toContain('($14,500 + $360) × 112% = $16,643');
+    expect(first.text()).toContain('$20,743');
     expect(wrapper.text().match(/制度 115\.08/g)).toHaveLength(1);
   });
 

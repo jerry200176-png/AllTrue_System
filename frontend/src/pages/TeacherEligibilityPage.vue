@@ -147,7 +147,7 @@
               <div :class="[mathRow, 'multiplier-cell']"><span>乘上教師倍率<small :class="smallText">{{ multiplierBreakdown(teacher.settlement) }}</small><small v-if="multiplierPendingNote(teacher.settlement)" :class="smallText">{{ multiplierPendingNote(teacher.settlement) }}</small></span><span :class="mathValue">{{ multiplierValue(teacher.settlement) }}</span></div>
               <div :class="mathRow"><span>倍率後獎金<small :class="smallText">{{ weightedBonusFormula(teacher.settlement) }}</small></span><span :class="mathValue">{{ formatMoney(teacher.settlement?.weighted_bonus_amount) }}</span></div>
               <div :class="[mathRow, 'weekly-segment-cell']"><span>{{ weeklyTitle(teacher) }}獎金<small :class="smallText">{{ weeklyQualificationLabel(teacher) }}</small></span><span :class="mathValue">{{ formatMoney(teacher.settlement?.weekly_segment_bonus_amount ?? 0) }}</span></div>
-              <div v-for="item in cashAdjustments(teacher.settlement)" :key="item.label" :class="mathRow"><span>{{ item.label }}</span><span :class="mathValue">{{ Number(item.amount) >= 0 ? '+' : '−' }}{{ formatMoney(Math.abs(Number(item.amount))) }}</span></div>
+              <div v-for="item in cashAdjustments(teacher.settlement, weeklyThreshold(teacher))" :key="item.label" :class="mathRow"><span>{{ item.label }}</span><span :class="mathValue">{{ Number(item.amount) >= 0 ? '+' : '−' }}{{ formatMoney(Math.abs(Number(item.amount))) }}</span></div>
               <div :class="[mathRow, 'tw:border-b-0 tw:font-semibold']"><span>獎金合計</span><span :class="[mathValue, 'tw:text-[length:var(--tpl-text-list)]']">{{ formatMoney(teacher.settlement?.total_payout) }}</span></div>
             </section>
             <section>
