@@ -86,7 +86,7 @@ final class ContractSlotGuard
      * Check only net additions on a previously scheduled, unpaid one-to-one contract.
      * Opening attendance must not convert a fractional balance or an occupied time into a new booking.
      * @param list<array<string,mixed>> $proposed
-     * @param array<string,true> $held
+     * @param array<string,\App\Models\ClassSession> $held
      * @return list<array{session_date:string,start_time:string,end_time:string}>|null Null blocks the extension.
      */
     public static function attendanceAdditions(StudentClass $course, array $proposed, array $held, Collection $history): ?array

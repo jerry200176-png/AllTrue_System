@@ -1288,6 +1288,44 @@ class StudentClassBillingCorrectionTest extends TestCase
         return $saved->json('schedule_plan');
     }
 
+    public function test_shorter_calendar_booking_keeps_its_end_time_beside_the_confirmed_lesson(): void
+    {
+        $course = $this->weeklyUnbilled(['week1' => 1, 'time1' => '17:00', 'duration1' => 60,
+            'SessionCount' => 1, 'Charge' => 1100, 'RemainingSessions' => 0, 'StartDate' => '2026-09-14']);
+        ClassSession::where('StudentClassID', $course->ID)->where('SessionDate', '<', '2026-09-14')->delete();
+        ClassSession::where('StudentClassID', $course->ID)->update(['Status' => 'attended']);
+        $this->reserveOnCalendar($course, '2026-09-21', ['end_time' => '17:00', 'duration_hours' => 1]);
+        Carbon::setTestNow(Carbon::parse('2026-09-15 09:00', 'Asia/Taipei'));
+        [$token] = $this->director();
+        $plan = $this->confirmExtra($course, $token, 3);
+        $this->assertSame(1, $plan['covered']);
+        $this->assertSame([['session_date' => '2026-09-21', 'start_time' => '17:00', 'end_time' => '18:00']], $plan['sessions']);
+        Carbon::setTestNow(Carbon::parse('2026-09-21 09:00', 'Asia/Taipei'));
+        [$token] = $this->director();
+        $today = $this->withToken($token)->getJson('/api/v1/director/today-sessions?branch_id=1')->assertOk();
+        $this->withToken($token)->getJson('/api/v1/class-sessions?branch_id=1&start=2026-09-21&end=2026-09-21')->assertOk();
+        $rows = ClassSession::where('StudentClassID', $course->ID)->whereDate('SessionDate', '2026-09-21')->orderBy('StartTime')->get();
+        $this->assertSame(['16:00-17:00', '17:00-18:00'], $rows->map(fn ($s) => substr($s->StartTime, 0, 5).'-'.substr($s->EndTime, 0, 5))->all());
+        $today->assertJsonCount(2, 'data');
+        $this->assertDatabaseCount('ClassSession', 3);
+    }
+
+    public function test_automatic_extension_does_not_overlap_a_lesson_already_moved_inside_this_course(): void
+    {
+        $course = $this->weeklyUnbilled(['SessionCount' => 5, 'Charge' => 5500, 'Paid' => 0,
+            'PurchasedMinutes' => 600, 'RemainingMinutes' => 480, 'RemainingSessions' => 4]);
+        ClassSession::where('StudentClassID', $course->ID)->whereDate('SessionDate', '2026-09-14')->update([
+            'SessionDate' => '2026-09-21', 'StartTime' => '17:00', 'EndTime' => '19:00', 'IsContractException' => 1,
+            'OriginalSessionDate' => '2026-09-14', 'OriginalStartTimeHM' => '16:00',
+        ]);
+        Carbon::setTestNow(Carbon::parse('2026-09-21 09:00', 'Asia/Taipei'));
+        [$token] = $this->director();
+        $today = $this->withToken($token)->getJson('/api/v1/director/today-sessions?branch_id=1')->assertOk();
+        $this->withToken($token)->getJson('/api/v1/class-sessions?branch_id=1&start=2026-09-21&end=2026-09-21')->assertOk();
+        $this->assertDatabaseCount('ClassSession', 4);
+        $today->assertJsonCount(1, 'data');
+    }
+
     private function weeklyUnbilled(array $overrides = []): StudentClass
     {
         $this->pinClockBeforeFixtureDates();

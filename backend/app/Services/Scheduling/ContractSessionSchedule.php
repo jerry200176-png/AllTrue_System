@@ -732,13 +732,16 @@ class ContractSessionSchedule
             // first backfill (including its status and conflict order) on an exact match.
             $held = [];
             foreach ($attendanceBookings as $booking) {
-                $held[self::normalizeDateString($booking->SessionDate).'|'.substr($booking->StartTime, 0, 5)] = true;
+                $held[self::normalizeDateString($booking->SessionDate).'|'.substr($booking->StartTime, 0, 5)] = $booking;
             }
             if ($held) {
                 $free = max(0, $quotaShortfall - count($held));
                 $newSessions = array_values(array_filter($newSessions, static function (array $slot) use ($held, &$free): bool {
                     $key = $slot['SessionDate'].'|'.substr($slot['StartTime'], 0, 5);
-                    return isset($held[$key]) || $free-- > 0;
+                    // A changed duration belongs to the dated repair. Never restore the weekly end over it.
+                    return isset($held[$key])
+                        ? substr($held[$key]->EndTime, 0, 5) === substr($slot['EndTime'], 0, 5)
+                        : $free-- > 0;
                 }));
                 if (!$newSessions) return null;
             }
