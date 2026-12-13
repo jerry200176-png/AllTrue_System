@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-14-feedback-receipt
+    published_at: "2026-12-14"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 意見送出後，先核對回報編號和截圖
+    summary: 沒有回報編號時，關閉視窗前會保留草稿和截圖。按「核對本頁回報」只查詢，不會重送。
+    items:
+      - category: improved
+        text: 本頁只列最近三筆尚未結案的回報。找不到時，請到「意見與建議」確認。
+      - category: fixed
+        text: 看見「已有相同回報」或截圖未能確認時，可先看本機原圖，再用編號核對回報。
+    source_refs:
+      - "changelog:2026-12-14:feedback-receipt"

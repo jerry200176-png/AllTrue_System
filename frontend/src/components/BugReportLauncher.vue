@@ -42,13 +42,13 @@
             <X aria-hidden="true" />
           </Button>
         </DialogHeader>
-        <div class="bug-report-form" @paste="onPaste">
-          <template v-if="!submitSuccess">
-            <div v-if="openOnPage.length" class="open-on-page" role="note">
-              <p>你在這頁還有 {{ openOnPage.length }} 筆回報處理中，同一件事可以直接補充：</p>
+        <div class="bug-report-form" :inert="submitting || undefined" @paste="onPaste">
+          <template v-if="!receipt">
+            <div v-if="openOnPage.length" ref="recentReports" class="open-on-page" tabindex="-1" role="note">
+              <p>本頁最近的回報（最多 3 筆），同一件事可直接留言補充。</p>
               <ul>
                 <li v-for="r in openOnPage" :key="r.id">
-                  <button type="button" class="open-on-page-link" @click="openExistingReport(r.id)">{{ r.title || `回報 #${r.id}` }} → 補充到這筆</button>
+                  <Button variant="link" type="button" class="open-on-page-link" @click="openExistingReport(r.id)">#{{ r.id }} {{ r.title }} → 查看回報</Button>
                 </li>
               </ul>
             </div>
@@ -148,28 +148,39 @@
             </div>
           </template>
 
-          <div v-if="submitSuccess" class="success-msg" role="status" aria-live="polite">
-            <div class="submission-success">
-              <span class="material-symbols-outlined" aria-hidden="true">check_circle</span>
-              <strong>已提交<span v-if="submittedBugId">（編號 #{{ submittedBugId }}）</span></strong>
-              <p class="success-description">你可以到「意見與建議」查看處理進度與後續回覆。</p>
-              <button ref="trackReportButton" type="button" class="btn-submit success-track-button" @click="openSubmittedReport">
+          <div v-if="receipt" class="success-msg" role="status" aria-live="polite">
+            <div class="submission-success" :class="{ 'receipt-notice': receipt.notice }">
+              <Info v-if="receipt.notice" class="tw:size-5" aria-hidden="true" />
+              <CircleCheck v-else class="tw:size-5" aria-hidden="true" />
+              <strong>{{ receipt.duplicate ? '已有相同回報' : '已提交' }}（編號 #{{ receipt.id }}）</strong>
+              <p class="success-description">{{ receipt.notice || '你可以到「意見與建議」查看處理進度與後續回覆。' }}</p>
+              <details v-if="receipt.notice && attachmentFiles.length" class="receipt-previews">
+                <summary>關閉前查看這次選取的原圖</summary>
+                <template v-for="(entry, i) in attachmentFiles" :key="entry.id">
+                  <img v-if="entry.previewUrl" :src="entry.previewUrl" :alt="`本機原圖 ${i + 1}`" />
+                  <span v-else>{{ entry.file.name }}</span>
+                </template>
+              </details>
+              <Button ref="trackReportButton" type="button" class="btn-submit success-track-button" @click="openSubmittedReport">
                 查看回報進度
-              </button>
+              </Button>
             </div>
           </div>
         </div>
         <DialogFooter class="tw:min-w-0 tw:flex-col tw:border-t tw:bg-background tw:px-4 tw:py-3 tw:sm:flex-col tw:sm:px-6">
-          <p v-if="submitError" class="error-msg" role="alert">{{ submitError }}</p>
+          <p v-if="submitError" class="error-msg" role="alert" :class="{ 'receipt-hint': pendingReceipt }">{{ submitError }}</p>
           <div class="tw:flex tw:flex-wrap tw:justify-end tw:gap-2">
-            <template v-if="submitSuccess">
-              <button type="button" class="btn-cancel" @click="closeForm">關閉</button>
+            <template v-if="receipt">
+              <Button type="button" class="btn-cancel" variant="outline" @click="closeForm">關閉</Button>
             </template>
             <template v-else>
-              <button type="button" class="btn-cancel" :disabled="submitting" @click="requestCloseForm()">取消</button>
-              <button type="button" class="btn-submit" :disabled="!canSubmit || submitting" :aria-busy="submitting || undefined" @click="doSubmit">
-                {{ submitting ? '提交中…' : '送出意見' }}
-              </button>
+              <Button type="button" class="btn-cancel" variant="outline" :disabled="submitting" @click="requestCloseForm()">取消</Button>
+              <Button type="button" class="btn-submit" :variant="canCheckReceipt ? 'outline' : 'default'" :disabled="!canSubmit || submitting || checkingReceipt" :aria-busy="submitting || undefined" @click="doSubmit">
+                {{ submitting ? '提交中…' : pendingReceipt ? '重新送出' : '送出意見' }}
+              </Button>
+              <Button v-if="canCheckReceipt" type="button" class="btn-submit receipt-check" :disabled="checkingReceipt" @click="loadOpenOnPage(true)">
+                {{ checkingReceipt ? '核對中…' : '核對本頁回報' }}
+              </Button>
             </template>
           </div>
         </DialogFooter>
@@ -189,8 +200,8 @@
 </template>
 
 <script setup>
-import { ref, computed, nextTick, onMounted, onBeforeUnmount } from 'vue';
-import { X } from '@lucide/vue';
+import { ref, computed, nextTick, watch, onMounted, onBeforeUnmount } from 'vue';
+import { CircleCheck, Info, X } from '@lucide/vue';
 import ConfirmDialog from '@/components/app-overlay/ConfirmDialog.vue';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -223,8 +234,7 @@ const occurrenceAt = ref('');
 const relatedReference = ref('');
 const severity = ref('medium');
 const submitting = ref(false);
-const submitSuccess = ref(false);
-const submittedBugId = ref(null);
+const receipt = ref(null);
 const submitError = ref('');
 const attachmentError = ref('');
 const attachmentFiles = ref([]);
@@ -292,7 +302,7 @@ const isDirty = computed(() => Boolean(
 
 function requestCloseForm(reportId = null) {
   if (submitting.value) return;
-  if (!submitSuccess.value && isDirty.value) {
+  if (!receipt.value && isDirty.value) {
     pendingReportId = reportId;
     draftTrigger = document.activeElement;
     confirmDiscard.value = true;
@@ -463,6 +473,7 @@ function onFilesPicked(e) {
 }
 
 function removeAttachment(index) {
+  if (submitting.value || receipt.value) return;
   const entry = attachmentFiles.value[index];
   releasePreview(entry);
   attachmentFiles.value = attachmentFiles.value.filter((_, i) => i !== index);
@@ -472,41 +483,86 @@ function removeAttachment(index) {
 }
 
 function openForm(trigger = document.activeElement) {
+  if (submitting.value) return;
   if (!showForm.value) composerTrigger = trigger === document.body ? fabButton.value : trigger;
   showForm.value = true;
   submitError.value = '';
-  submitSuccess.value = false;
+  clearReceipt();
   attachmentError.value = '';
-  submittedBugId.value = null;
   loadOpenOnPage();
 }
 
 // F13: show the reporter's own unfinished reports on this page so the same issue is added to, not re-sent.
 const openOnPage = ref([]);
+const recentReports = ref(null);
+const pendingReceipt = ref(null);
+const checkingReceipt = ref(false);
+const canCheckReceipt = computed(() => Boolean(
+  pendingReceipt.value?.page && pendingReceipt.value.page === props.currentPageKey
+  && pendingReceipt.value.branchId === Number(effectiveBranchId.value)
+));
 let openOnPageRequest = 0;
-async function loadOpenOnPage() {
-  const requestId = ++openOnPageRequest;
+
+function clearReceipt() {
+  openOnPageRequest++;
   openOnPage.value = [];
+  checkingReceipt.value = false;
+  pendingReceipt.value = null;
+  receipt.value = null;
+}
+
+function unconfirmed(attempt) {
+  clearReceipt();
+  pendingReceipt.value = attempt;
+  submitError.value = '尚未確認是否收到。已保留草稿，請先核對回報。';
+}
+
+async function loadOpenOnPage(check = false) {
+  if (check && (!canCheckReceipt.value || checkingReceipt.value || submitting.value)) return;
+  const requestId = ++openOnPageRequest;
   const branchId = Number(effectiveBranchId.value);
-  if (!branchId || !props.currentPageKey) return;
+  const page = props.currentPageKey;
+  openOnPage.value = [];
+  if (!branchId || !page) return;
+  const current = () => requestId === openOnPageRequest && showForm.value && !receipt.value
+    && page === props.currentPageKey && branchId === Number(effectiveBranchId.value);
+  checkingReceipt.value = check;
   try {
-    const rows = await fetchOpenReportsOnPage(branchId, props.currentPageKey);
-    // A slower answer from an earlier opening must not replace the current page's list.
-    if (requestId === openOnPageRequest && showForm.value) openOnPage.value = rows;
+    const rows = await fetchOpenReportsOnPage(branchId, page);
+    if (!current()) return;
+    openOnPage.value = rows;
+    if (check) {
+      submitError.value = rows.length
+        ? '請比對本頁回報，這次沒有重送。'
+        : '本頁沒有找到近期回報，仍無法確認。請到「意見與建議」核對。';
+      await nextTick();
+      if (current() && rows.length) recentReports.value?.focus();
+    }
   } catch {
-    // Optional hint only; the form works without it.
+    if (check && current()) submitError.value = '暫時無法核對。內容仍保留，沒有重送。';
+  } finally {
+    if (requestId === openOnPageRequest) checkingReceipt.value = false;
   }
 }
+
+watch([effectiveBranchId, () => props.currentPageKey], () => {
+  openOnPageRequest++;
+  openOnPage.value = [];
+  checkingReceipt.value = false;
+  if (showForm.value && !submitting.value && !receipt.value && !pendingReceipt.value) loadOpenOnPage();
+});
 
 function openExistingReport(bugId) {
   requestCloseForm(bugId);
 }
 
 function openFilePicker() {
+  if (submitting.value || receipt.value) return;
   fileInputRef.value?.click();
 }
 
 function addAttachments(files, source = 'file') {
+  if (submitting.value || receipt.value) return;
   const normalized = source === 'paste'
     ? Array.from(files || []).map((file) => namePastedImage(file)).filter(Boolean)
     : Array.from(files || []);
@@ -550,8 +606,7 @@ function closeForm() {
   description.value = '';
   occurrenceAt.value = '';
   relatedReference.value = '';
-  submittedBugId.value = null;
-  submitSuccess.value = false;
+  clearReceipt();
   severity.value = 'medium';
   feedbackType.value = 'bug';
   submitError.value = '';
@@ -559,7 +614,7 @@ function closeForm() {
 }
 
 function openSubmittedReport() {
-  const bugId = submittedBugId.value;
+  const bugId = receipt.value.id;
   closeForm();
   emit('open-bugs', bugId);
 }
@@ -577,6 +632,7 @@ function hasFilesInTransfer(dataTransfer) {
 }
 
 function onDragEnter(event) {
+  if (submitting.value || receipt.value) return;
   if (!hasFilesInTransfer(event.dataTransfer)) return;
   attachmentDragDepth += 1;
   attachmentDragging.value = true;
@@ -606,6 +662,7 @@ function onWindowResize() {
 
 // in-app #446: other screens (e.g. the student ledger) open the form pre-filled with IDs for something staff cannot fix themselves.
 function onOpenRequest(event) {
+  if (showForm.value) return;
   const d = event?.detail || {};
   openForm();
   description.value = String(d.description || '').slice(0, 2000);
@@ -625,10 +682,20 @@ onBeforeUnmount(() => {
   clearAttachments();
 });
 
+function screenshotNotice(result, count) {
+  if (!count) return '';
+  const failed = result.attachment_errors;
+  if (!Number.isInteger(failed) || failed < 0 || failed > count) return '無法確認截圖是否存好。請打開回報核對。';
+  if (failed) return `有 ${failed} 張截圖未能確認。請查看回報，必要時留言補充。`;
+  // A deduplicated POST may keep existing attachments and skip the entire new batch.
+  if (result.duplicate) return '請核對原回報的截圖。這次選的圖片不一定有加入。';
+  return '';
+}
+
 async function doSubmit() {
-  if (!canSubmit.value || submitting.value) return;
+  if (!canSubmit.value || submitting.value || checkingReceipt.value || receipt.value) return;
   submitting.value = true;
-  submitSuccess.value = false;
+  let attempt = null;
   submitError.value = '';
 
   try {
@@ -660,16 +727,19 @@ async function doSubmit() {
       buildSha: await getBuildSha(),
     };
     // The server may redirect a report to another campus. Never carry the old campus's record there.
-    const submitForBranch = branchId => submitBugReport({
-      ...basePayload,
-      branch_id: branchId,
-      url: sourceBranch === branchId ? pageUrl.href : pageUrl.origin + '/',
-      client_info: fitClientInfo({
-        ...clientInfo,
-        ...(sourceBranch === branchId ? campusContext : { pageSnapshot: null }),
-        route: { page: page || null, branchId: branchId || null },
-      }),
-    });
+    const submitForBranch = branchId => {
+      attempt = { branchId, page };
+      return submitBugReport({
+        ...basePayload,
+        branch_id: branchId,
+        url: sourceBranch === branchId ? pageUrl.href : pageUrl.origin + '/',
+        client_info: fitClientInfo({
+          ...clientInfo,
+          ...(sourceBranch === branchId ? campusContext : { pageSnapshot: null }),
+          route: { page: page || null, branchId: branchId || null },
+        }),
+      });
+    };
     let result;
     try {
       result = await submitForBranch(reportBranch);
@@ -681,19 +751,27 @@ async function doSubmit() {
       }
     }
 
-    submittedBugId.value = result?.id ?? null;
-    submitSuccess.value = true;
+    if (!Number.isSafeInteger(result?.id) || result.id <= 0) {
+      unconfirmed(attempt);
+      return;
+    }
+    clearReceipt();
+    receipt.value = {
+      id: result.id, duplicate: result.duplicate === true,
+      notice: screenshotNotice(result, basePayload.files.length),
+    };
     title.value = '';
     description.value = '';
     occurrenceAt.value = '';
     relatedReference.value = '';
     severity.value = 'medium';
     feedbackType.value = 'bug';
-    clearAttachments();
+    if (!receipt.value.notice) clearAttachments();
     window.dispatchEvent(new CustomEvent('alltrue-refresh-badges'));
-    nextTick(() => trackReportButton.value?.focus({ preventScroll: true }));
+    nextTick(() => trackReportButton.value?.$el?.focus({ preventScroll: true }));
   } catch (e) {
-    submitError.value = '提交失敗：' + (e.message || '請稍後再試');
+    if (e?.code === 'report_unconfirmed') unconfirmed(attempt);
+    else submitError.value = '提交失敗：' + (e?.message || '請稍後再試');
   } finally {
     submitting.value = false;
   }
@@ -746,6 +824,7 @@ label {
 .open-on-page p { margin: 0 0 4px; }
 .open-on-page ul { margin: 0; padding-left: 18px; }
 .open-on-page-link {
+  display: block; max-width: 100%; height: auto; white-space: normal;
   min-height: 44px;
   padding: 4px 0;
   border: 0;
@@ -867,20 +946,10 @@ label {
 
 .btn-cancel, .btn-submit {
   min-height: 44px;
-  padding: 8px 16px;
-  border-radius: 8px;
+  height: auto;
   font-size: var(--tpl-text-body);
-  cursor: pointer;
+  white-space: normal;
 }
-.btn-cancel {
-  border: 1px solid var(--border);
-  background: var(--card-bg);
-}
-.btn-submit {
-  border: none;
-  background: var(--ui-primary); color: var(--ui-primary-foreground);
-}
-.btn-cancel:disabled, .btn-submit:disabled { opacity: 0.4; cursor: not-allowed; }
 
 .success-msg {
   margin-top: 12px;
@@ -891,13 +960,19 @@ label {
   padding: 16px; margin-top: 4px; border: 1px solid var(--success);
   border-radius: 10px; background: var(--ds-success-wash, var(--card-bg));
 }
-.submission-success .material-symbols-outlined { font-size: 20px; }
+.submission-success.receipt-notice {
+  color: var(--text); border-color: var(--border); background: var(--ds-canvas-soft);
+}
+.receipt-previews { max-width: 100%; overflow-wrap: anywhere; }
+.receipt-previews summary { min-height: 44px; padding-block: 10px; cursor: pointer; }
+.receipt-previews img { display: block; max-width: 100%; height: auto; margin-bottom: 8px; }
 .success-description { margin: 0; color: var(--text-light); }
 .success-track-button { margin-top: 2px; }
 .error-msg {
   max-height: 20dvh; overflow-y: auto; overflow-wrap: anywhere;
-  color: var(--danger); font-size: var(--tpl-text-caption);
+  color: var(--ds-danger-text); font-size: var(--tpl-text-caption);
 }
+.receipt-hint { color: var(--text); }
 
 @media (min-width: 640px) {
   .bug-report-form { padding-inline: 24px; }
