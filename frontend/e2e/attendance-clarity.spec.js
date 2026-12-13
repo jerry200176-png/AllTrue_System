@@ -1246,9 +1246,12 @@ test.describe('Attendance clarity — real Director workflow', () => {
       await expect(choices).toHaveCount(49);
       await expect(choices.first()).toHaveValue('late');
       await expect(section.getByRole('button', { name: '補登', exact: true }).first()).toBeDisabled();
+      await expect(section).toContainText('已補登：核對101');
       expect(await page.evaluate(() => window.scrollY)).toBe(before);
     } finally { release(); }
     await expect(choices).toHaveCount(59);
+    await expect(section).toContainText('已補登：核對101');
+    expect(await page.evaluate(() => window.scrollY)).toBe(before);
     expect(await choices.evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label'))))
       .toEqual(Array.from({ length: 59 }, (_, i) => '核對' + (i + 102) + ' 補登點名狀態'));
     await expect(choices.first()).toHaveValue('late');

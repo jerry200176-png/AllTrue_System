@@ -549,6 +549,11 @@ describe('#6223 — handoff from the director day to attendance', () => {
     expect(action(makeup(), '載入更多')).toBeUndefined();
     expect(reads.map(r => r.page)).toEqual(['1', '1', '2']);
     expect(writes).toHaveLength(1);
+    expect(makeup().text()).toContain('已補登');
+    await action(makeup(), '查詢').trigger('click');
+    await flushPromises();
+    expect(makeup().text()).not.toContain('已補登');
+    expect(writes).toHaveLength(1);
   });
 
   it('repairs only the last shifted page and retains selections on both previously loaded pages', async () => {
@@ -572,7 +577,9 @@ describe('#6223 — handoff from the director day to attendance', () => {
     await open({ ended: q => reads.length === 2 ? delayed.wait : queuePage(q, queue, 3) });
     const retained = choices()[1].element;
     await choices()[1].setValue('late');
+    const summary = next().text();
     await loadMore();
+    expect(next().text()).toBe(summary);
     expect(choices()).toHaveLength(3);
     expect(choices()[1].element).toBe(retained);
     expect(choices()[1].element.value).toBe('late');

@@ -1663,7 +1663,7 @@ const makeupEndDate = ref(makeupRange.end);
 const makeupLoaded = ref(false);
 const makeupReadError = ref('');
 const makeupHint = computed(() => {
-  if (makeupLoading.value) return '正在核對待補點名…';
+  if (makeupLoading.value && !makeupLoaded.value) return '正在核對待補點名…';
   if (!makeupLoaded.value || makeupReadError.value) return '待補點名還沒核對';
   const today = localTodayYmd();
   if (makeupStartDate.value > today || makeupEndDate.value < today) return '待補點名的查詢日期未含今天';
@@ -2434,7 +2434,7 @@ const fetchMakeupSessions = async ({ append = false, keepNotice = false } = {}) 
   const end = makeupEndDate.value;
   const current = () => request === makeupRequest && scope === attendanceScope;
   makeupReadError.value = '';
-  if (!keepNotice) makeupMsg.value = '';
+  if (!append && !keepNotice) makeupMsg.value = '';
   if (!append) clearMakeupRows();
   const previous = append ? { rows: makeupSessions.value, stride: makeupStride, total: makeupTotal.value } : null;
   if (!isTeacher.value && !props.branchId) return;
@@ -2473,7 +2473,7 @@ const fetchMakeupSessions = async ({ append = false, keepNotice = false } = {}) 
     makeupTotal.value = result.total;
     makeupHasMore.value = result.hasMore;
     makeupLoaded.value = true;
-    if (result.refilled && result.hasMore) await fetchMakeupSessions({ append: true, keepNotice: true });
+    if (result.refilled && result.hasMore) await fetchMakeupSessions({ append: true });
   } catch {
     if (current()) makeupReadError.value = '待補點名暫時無法讀取，請重新查詢。';
   } finally {
