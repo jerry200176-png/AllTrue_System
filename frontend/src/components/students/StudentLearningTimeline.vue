@@ -3,7 +3,7 @@
 import { computed, ref, watch } from 'vue';
 import { ChevronRight } from '@lucide/vue';
 import { profilePlans } from '../../lib/learningPlanGantt';
-import { authedFetch } from '../../lib/authedFetch';
+import { studentProfileApi as api } from '../../lib/studentProfileApi';
 import { ymdInTaipei } from '../../lib/sessionDates';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
@@ -86,13 +86,20 @@ let opener;
 // Plan units feed 已教過的單元 only; a failure shows as such and never blocks the profile. Archived plans too (#6094):
 // their completed units were still taught. Same endpoint, same access checks. Re-read after a plan edit in this dialog.
 let plansSeq = 0;
-function loadPlans(refreshed) {
+function loadPlans(refreshed, openingChart = false) {
+  const reuseArchive = openingChart && plansState.value === 'ready';
   const mine = ++plansSeq, id = props.studentId;
   plansState.value = 'loading';
-  const readPlans = query => Promise.resolve().then(() => authedFetch(`/api/v1/students/${id}/learning-plans${query}`, { headers: { Accept: 'application/json' } }))
-    .then(r => (r.ok ? r.json() : null)).then(body => profilePlans(body, id)).catch(() => null);
+  const readPlans = query => api(`/students/${id}/learning-plans${query}`)
+    .then(body => profilePlans(body, id, props.branchId)).catch(() => null);
   const active = refreshed ? refreshed.catch(() => null) : readPlans('');
-  Promise.all([active, readPlans('?status=archived')]).then(([current, archived]) => {
+  // Reuse the history from this profile unless a plan left the current list while the chart opened.
+  const history = !reuseArchive ? readPlans('?status=archived') : active.then(rows => {
+    if (mine !== plansSeq) return null;
+    const missing = rows && plans.value.some(p => p.status !== 'archived' && !rows.some(r => r.id === p.id));
+    return missing ? readPlans('?status=archived') : plans.value.filter(p => p.status === 'archived');
+  });
+  Promise.all([active, history]).then(([current, archived]) => {
     if (mine !== plansSeq) return;
     plans.value = [...(current || []), ...(archived || [])];
     plansState.value = current && archived ? 'ready' : 'error';
@@ -105,9 +112,7 @@ async function load() {
   items.value = []; plans.value = []; plansState.value = 'loading'; plansSeq += 1; nextExam.value = null; subject.value = ''; reportDrafts.value = {}; from.value = ''; until.value = ''; tab.value = 'overview';
   planSaving.value = false; targetPlanId.value = null;
   try {
-    const res = await authedFetch(`/api/v1/students/${id}/learning-timeline`, { headers: { Accept: 'application/json' } });
-    if (!res.ok) throw new Error('refused');
-    const body = await res.json();
+    const body = await api(`/students/${id}/learning-timeline`);
     if (!Array.isArray(body.items)) throw new Error('invalid');
     if (mine !== seq) return;
     items.value = body.items;
@@ -116,9 +121,7 @@ async function load() {
     loadPlans();
     // Only read secondary school dates after this student's primary permission succeeds.
     try {
-      const school = await authedFetch(`/api/v1/students/${id}/exam-periods`, { headers: { Accept: 'application/json' } });
-      if (!school.ok) throw new Error('school dates unavailable');
-      const data = await school.json();
+      const data = await api(`/students/${id}/exam-periods`);
       if (!Array.isArray(data.data)) throw new Error('invalid school dates');
       if (mine === seq) nextExam.value = data.data.filter(p => p.end_date >= ymdInTaipei(new Date()))
         .sort((a, b) => a.start_date.localeCompare(b.start_date))[0] || null;
@@ -163,7 +166,7 @@ watch(() => [props.show, props.studentId, props.branchId], () => {
                 class="tw:flex tw:flex-wrap tw:gap-x-4 tw:gap-y-1 tw:tabular-nums">
                 <template v-if="progress?.status === 'ok'">
                   <span>計畫完成 <strong>{{ progress.percent }}%</strong></span>
-                  <Button v-if="progress.behind" variant="outline" class="tw:min-h-11 tw:text-(--ds-warning-text)"
+                  <Button v-if="progress.behind" variant="outline" class="tw:min-h-11 tw:text-tpl-body tw:text-(--ds-warning-text)"
                     :aria-label="`落後 ${progress.behind} 個單元，查看第一個落後單元`" @click="openLateUnit">
                     落後 {{ progress.behind }} 個單元<ChevronRight aria-hidden="true" />
                   </Button>
@@ -199,7 +202,7 @@ watch(() => [props.show, props.studentId, props.branchId], () => {
           <!-- Keep an in-flight edit alive across tab changes until its single read-back reaches both views. -->
           <TabsContent v-show="tab === 'plan'" value="plan" :force-mount="planSaving">
             <StudentLearningPlanGantt :student-id="studentId" :branch-id="branchId" :student-grade="studentGrade"
-              :target-plan-id="targetPlanId" @saving="planSaving = $event" @changed="loadPlans" />
+              :target-plan-id="targetPlanId" @saving="planSaving = $event" @snapshot="loadPlans($event, true)" @changed="loadPlans" />
           </TabsContent>
           <TabsContent value="study"><StudentStudyWeek :student-id="studentId" :timeline-items="items" :capped-sources="coverage.capped_sources || []" :teacher-scope="userRole === 'teacher'" /></TabsContent>
           <TabsContent value="history">

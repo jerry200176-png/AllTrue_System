@@ -5,21 +5,22 @@ const YMD = /^(\d{4})-(\d{2})-(\d{2})/;
 const DAY_MS = 86400000;
 
 // The overview also reads archived plans. Only the chart needs current, schedulable units.
-const validId = id => Number.isSafeInteger(Number(id)) && Number(id) > 0;
+const validId = id => ['number', 'string'].includes(typeof id) && Number.isSafeInteger(Number(id)) && Number(id) > 0;
 const belongsTo = (row, id) => row?.student_id == null || Number(row.student_id) === Number(id);
 const uniqueBy = (rows, key) => new Set(rows.map(row => Number(row[key]))).size === rows.length;
 const validDay = day => typeof day === 'string' && day.length === 10 && YMD.test(day) && addDays(day, 0) === day;
 const validRange = (start, end) => validDay(start) && validDay(end) && start <= end;
 
-export function profilePlans(body, studentId) {
+export function profilePlans(body, studentId, campusId) {
   const rows = body?.data;
   return Array.isArray(rows) && rows.every(p => validId(p?.id) && belongsTo(p, studentId)
+    && (p.campus_id == null || !campusId || Number(p.campus_id) === Number(campusId))
     && Array.isArray(p.units) && p.units.every(u => u && typeof u === 'object'))
     && uniqueBy(rows, 'id') ? rows : null;
 }
 
-export function currentPlans(body, studentId) {
-  const rows = profilePlans(body, studentId);
+export function currentPlans(body, studentId, campusId) {
+  const rows = profilePlans(body, studentId, campusId);
   if (!rows || !uniqueBy(rows, 'student_class_id') || !rows.every(p =>
     ['draft', 'active'].includes(p.status) && validId(p.student_class_id) && validRange(p.plan_start, p.plan_end)
     && Number.isInteger(p.percent_done) && p.percent_done >= 0 && p.percent_done <= 100

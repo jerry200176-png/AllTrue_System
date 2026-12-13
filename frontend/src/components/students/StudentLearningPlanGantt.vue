@@ -2,7 +2,7 @@
 // #4970 step 4b: per-student learning-plan Gantt (pure CSS grid). Read-only bars + a list with the controls.
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { ArrowDown, Check, CircleDashed, Clock, TriangleAlert } from '@lucide/vue';
-import { authedFetch } from '../../lib/authedFetch';
+import { studentProfileApi as api } from '../../lib/studentProfileApi';
 import { GRADES, SUBJECTS } from '../../lib/constants';
 import { ymdInTaipei } from '../../lib/sessionDates';
 import {
@@ -21,7 +21,7 @@ const props = defineProps({
   studentGrade: { type: String, default: '' },
   targetPlanId: { type: [Number, String], default: null },
 });
-const emit = defineEmits(['changed', 'saving']);
+const emit = defineEmits(['changed', 'saving', 'snapshot']);
 
 const FIELD = 'tw:h-11 tw:w-full tw:min-w-0 tw:rounded-md tw:border tw:bg-background tw:px-2 tw:text-sm';
 const TITLE_W = 'var(--gantt-title-w)';
@@ -39,6 +39,8 @@ const plans = ref([]);
 const loading = ref(false);
 const loadError = ref('');
 const actionError = ref('');
+const unitNotice = ref(null);
+const targetChanged = ref(false);
 const readOnly = ref(false);
 const saving = ref(false);
 const today = ref(ymdInTaipei());
@@ -46,19 +48,6 @@ const applying = ref(null); // { course, templates, templateId, start, end, load
 const editingUnit = ref(null); // { plan, unit, start, end }
 const editingRange = ref(null); // { plan, start, end }
 const archiving = ref(null);
-
-class ApiError extends Error {
-  constructor(message, status) { super(message); this.status = status; }
-}
-async function api(path, options = {}) {
-  const res = await authedFetch(`/api/v1${path}`, {
-    ...options,
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status === 403 ? '你沒有這位學生學習計畫的權限' : body?.message || `HTTP ${res.status}`, res.status);
-  return body;
-}
 
 const courseLabel = (c) => [c.subject_name || c.subject, c.teacher_name].filter(Boolean).join('・') || `課程 ${c.id}`;
 const sections = computed(() => {
@@ -71,8 +60,8 @@ const chart = (plan) => {
   const timeline = buildTimeline(plan.plan_start, plan.plan_end);
   const units = [...(plan.units || [])].sort((a, b) => a.sort_order - b.sort_order);
   const late = units.filter(u => unitState(u, today.value) === 'behind');
-  const firstBehind = late.length === plan.units_behind ? late[0] : null;
-  return { timeline, units, firstBehind, markers: examMarkers(timeline, plan), todayPercent: markerPercent(timeline, today.value) };
+  const agrees = late.length === plan.units_behind;
+  return { timeline, units, agrees, firstBehind: agrees ? late[0] : null, markers: examMarkers(timeline, plan), todayPercent: markerPercent(timeline, today.value) };
 };
 
 // Open the chart with the today line about a third from the left of the visible track (start if today is before the plan, end if after).
@@ -106,10 +95,13 @@ async function load({ refresh = false } = {}) {
   const my = ++loadSeq;
   loading.value = true;
   loadError.value = '';
+  targetChanged.value = false;
+  unitNotice.value = null;
   if (!refresh) actionError.value = '';
   try {
-    const current = api(`/students/${id}/learning-plans`).then(body => currentPlans(body, id));
+    const current = api(`/students/${id}/learning-plans`).then(body => currentPlans(body, id, props.branchId));
     if (refresh) emit('changed', current);
+    else emit('snapshot', current);
     const [active, rows] = await Promise.all([
       api(`/student-classes?student_id=${id}&status=active&per_page=100`).then(body => activeCourses(body, id)), current,
     ]);
@@ -122,7 +114,10 @@ async function load({ refresh = false } = {}) {
       await nextTick();
       if (my !== loadSeq) return;
       plans.value.forEach(scrollToToday);
-      if (props.targetPlanId) goToUnit(props.targetPlanId);
+      if (props.targetPlanId) {
+        targetChanged.value = !targets.has(props.targetPlanId);
+        goToUnit(props.targetPlanId);
+      }
     }
   } catch (e) {
     if (my !== loadSeq) return;
@@ -140,6 +135,8 @@ async function write(path, method, body, plan = null) {
   const my = scope;
   saving.value = true;
   emit('saving', true);
+  unitNotice.value = null;
+  targetChanged.value = false;
   actionError.value = '';
   try {
     let receipt;
@@ -158,6 +155,7 @@ async function write(path, method, body, plan = null) {
     if (my !== scope) return false;
     if (!receipt?.id || (plan && receipt.id !== plan.id)
       || Number(receipt.student_class_id) !== Number(plan?.student_class_id ?? body.student_class_id)
+      || (receipt.campus_id != null && props.branchId && Number(receipt.campus_id) !== Number(props.branchId))
       || (receipt.student_id != null && Number(receipt.student_id) !== Number(props.studentId))) {
       actionError.value = '未能確認儲存結果，請先核對最新進度。';
     }
@@ -177,6 +175,10 @@ async function toggle(plan, unit, event) {
   event.target.checked = !!current?.completed_at;
   if (sent && !loadError.value && !actionError.value && (!current || checked !== !!current.completed_at)) {
     actionError.value = '最新進度與剛才的勾選不同，請再核對。';
+  }
+  if (current && actionError.value) {
+    unitNotice.value = { planId: plan.id, unitId: unit.id, text: actionError.value };
+    actionError.value = '';
   }
 }
 
@@ -240,6 +242,8 @@ watch(() => [props.studentId, props.branchId], () => {
   loadSeq += 1;
   closeApply();
   closeEdit();
+  unitNotice.value = null;
+  targetChanged.value = false;
   archiving.value = null;
   saving.value = loading.value = readOnly.value = false;
   loadError.value = '';
@@ -261,6 +265,7 @@ onBeforeUnmount(() => { scope += 1; loadSeq += 1; templateSeq += 1; });
     </div>
     <p v-else-if="studentId && !sections.length" class="tw:text-muted-foreground">這位學生目前沒有進行中的課程，還不能建立學習計畫。</p>
     <p v-if="actionError && !applying && !editingUnit && !editingRange" role="alert" class="tw:text-destructive">{{ actionError }}</p>
+    <p v-if="targetChanged" role="status">進度已變動，請核對目前的計畫。</p>
     <p v-if="readOnly" role="status" class="tw:text-muted-foreground">你只能查看這份學習計畫；要修改請由授課老師或主任操作。</p>
 
     <Card v-for="s in sections" :key="s.key" :data-testid="`plan-section-${s.key}`" class="tw:gap-3 tw:py-4">
@@ -276,11 +281,11 @@ onBeforeUnmount(() => { scope += 1; loadSeq += 1; templateSeq += 1; });
           <template v-for="c in [chart(s.plan)]" :key="s.plan.id">
             <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-2" data-testid="plan-summary">
               <Badge variant="secondary">{{ summaryText(s.plan).percent }}</Badge>
-              <Button v-if="c.firstBehind" variant="outline" size="sm" class="tw:min-h-11 tw:text-(--ds-warning-text)"
+              <Button v-if="c.firstBehind" variant="outline" size="sm" class="tw:min-h-11 tw:text-sm tw:text-(--ds-warning-text)"
                 :aria-label="`${summaryText(s.plan).behind}，查看第一個落後單元`" @click="goToUnit(s.plan.id)">
                 {{ summaryText(s.plan).behind }}<ArrowDown aria-hidden="true" />
               </Button>
-              <Badge v-else :variant="s.plan.units_behind ? 'destructive' : 'outline'">{{ summaryText(s.plan).behind }}</Badge>
+              <Badge v-else variant="outline">{{ c.agrees ? summaryText(s.plan).behind : '落後進度待核對' }}</Badge>
               <Badge variant="outline">{{ summaryText(s.plan).exam }}</Badge>
               <span class="tw:text-sm tw:text-muted-foreground">計畫期間 {{ s.plan.plan_start }} 至 {{ s.plan.plan_end }}</span>
             </div>
@@ -347,6 +352,7 @@ onBeforeUnmount(() => { scope += 1; loadSeq += 1; templateSeq += 1; });
                     <component :is="ICON[unitState(u, today)]" class="tw:size-4" aria-hidden="true" />
                     <span>{{ dateRangeText(u) }}・{{ STATE_LABELS[unitState(u, today)] }}<template v-if="lessonDoneText(u)">・{{ lessonDoneText(u) }}</template></span>
                   </p>
+                  <p v-if="unitNotice?.planId === s.plan.id && unitNotice?.unitId === u.id" role="alert" class="tw:text-sm tw:text-(--ds-danger-text)">{{ unitNotice.text }}</p>
                   <fieldset v-if="!readOnly" :disabled="saving" class="tw:m-0 tw:flex tw:flex-wrap tw:items-center tw:gap-3 tw:border-0 tw:p-0">
                     <label class="tw:flex tw:min-h-11 tw:items-center tw:gap-2 tw:leading-none">
                       <input type="checkbox" class="tw:size-5" :checked="!!u.completed_at" :aria-label="`第 ${i + 1} 單元 ${u.title} 已完成`" @change="toggle(s.plan, u, $event)" />

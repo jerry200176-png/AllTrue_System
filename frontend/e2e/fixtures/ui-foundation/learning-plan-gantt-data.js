@@ -38,7 +38,7 @@ export async function mockLearningPlanApi(page, mode = 'plan') {
     if (url.pathname.endsWith('/curriculum-templates')) {
       return json(route, { data: [{ id: 9, title: '七年級上學期數學（南一版）', units_count: 12 }, { id: 10, title: '七年級上學期數學（康軒版）', units_count: 14 }] });
     }
-    if (url.pathname.endsWith('/learning-plans') && method === 'GET') return json(route, { data: mode === 'empty' ? [] : [PLAN] });
+    if (url.pathname.endsWith('/learning-plans') && method === 'GET') return json(route, { data: mode === 'empty' || url.searchParams.get('status') === 'archived' ? [] : [PLAN] });
     if (method !== 'GET' && mode === 'readonly') return json(route, { message: 'Forbidden' }, 403);
     return json(route, { data: PLAN });
   });

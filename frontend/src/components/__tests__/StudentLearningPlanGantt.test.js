@@ -305,6 +305,105 @@ describe('student learning plan Gantt (#4970 step 4b)', () => {
     expect(w.findAll('input[type="checkbox"]')).toHaveLength(4);
   });
 
+  it('shows the read-back mismatch at the exact unit instead of leaving it checked', async () => {
+    const w = mountGantt(); await flushPromises();
+    const row = w.findAll('[data-testid="unit-item"]')[1];
+    await row.get('input[type="checkbox"]').setValue(true); await flushPromises();
+    expect(row.get('input[type="checkbox"]').element.checked).toBe(false);
+    expect(row.get('[role="alert"]').text()).toContain('不同');
+    expect(w.findAll('[role="alert"]')).toHaveLength(1);
+    expect(calls.filter(c => c.method === 'PATCH')).toHaveLength(1);
+  });
+
+  it('does not lead the teacher to the wrong unit when the count and dates disagree', async () => {
+    plans = [{ ...PLAN, units_behind: 2 }];
+    const w = mountGantt(); await flushPromises();
+    expect(w.get('[data-testid="plan-summary"]').find('button').exists()).toBe(false);
+    expect(w.get('[data-testid="plan-summary"]').text()).toContain('落後進度待核對');
+    expect(w.findAll('[data-testid="unit-item"]')).toHaveLength(4);
+  });
+
+  it('keeps a malformed template read distinct from a verified empty template list', async () => {
+    plans = [];
+    routes['GET /api/v1/curriculum-templates'] = () => json({});
+    const w = mountGantt(); await flushPromises();
+    await button(w, '套用教材範本').trigger('click'); await flushPromises();
+    expect(w.text()).toContain('範本資料不完整');
+    expect(w.text()).not.toContain('目前沒有使用中的教材範本');
+    expect(button(w, '套用').element.disabled).toBe(true);
+    expect(calls.filter(c => c.url.includes('curriculum-templates'))).toHaveLength(1);
+  });
+
+  it('accepts a class in a shared classroom but rejects a plan for a different school', async () => {
+    routes['GET /api/v1/student-classes'] = () => json({ data: [{ ...COURSE, branch_id: 4, student_id: 1 }] });
+    plans = [{ ...PLAN, campus_id: 3, student_id: 1 }];
+    const w = mountGantt(); await flushPromises();
+    expect(w.findAll('[data-testid="unit-item"]')).toHaveLength(4);
+    await w.setProps({ branchId: 4 }); await flushPromises();
+    expect(w.find('[role="alert"]').exists()).toBe(true);
+    expect(w.text()).not.toContain(PLAN.title);
+    expect(button(w, '套用教材範本')).toBeUndefined();
+  });
+
+  it('sends one request for overlapping clicks and leaves a later server rejection readable', async () => {
+    let settle;
+    routes['PATCH '] = () => new Promise(resolve => { settle = resolve; });
+    const w = mountGantt(); await flushPromises();
+    const row = w.findAll('[data-testid="unit-item"]')[1];
+    const input = row.get('input[type="checkbox"]');
+    input.element.checked = true;
+    input.element.dispatchEvent(new Event('change'));
+    input.element.dispatchEvent(new Event('change'));
+    await flushPromises();
+    expect(calls.filter(c => c.method === 'PATCH')).toHaveLength(1);
+    settle(json({ message: '這份計畫已封存' }, 422)); await flushPromises();
+    expect(input.element.checked).toBe(false);
+    expect(row.get('[role="alert"]').text()).toBe('這份計畫已封存');
+    expect(calls.filter(c => c.method === 'GET')).toHaveLength(2);
+  });
+
+  it('stops a stalled read and offers the existing retry without treating it as empty', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let signal;
+      routes['GET /api/v1/students/1/learning-plans'] = (_, init) => {
+        signal = init.signal;
+        return new Promise(() => {});
+      };
+      const w = mountGantt(); await flushPromises();
+      await vi.advanceTimersByTimeAsync(15_000); await flushPromises();
+      expect(w.get('[role="alert"]').text()).toContain('逾時');
+      expect(signal.aborted).toBe(true);
+      expect(button(w, '套用教材範本')).toBeUndefined();
+      delete routes['GET /api/v1/students/1/learning-plans'];
+      await button(w, '重新載入').trigger('click'); await flushPromises();
+      expect(w.findAll('input[type="checkbox"]')).toHaveLength(4);
+      expect(w.find('[role="alert"]').exists()).toBe(false);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('verifies a timed out receipt by reading once even when the response body is stuck', async () => {
+    const w = mountGantt(); await flushPromises();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let release;
+      routes['PATCH '] = () => ({
+        ok: true, status: 200, json: () => new Promise(resolve => { release = resolve; }),
+      });
+      await w.findAll('input[type="checkbox"]')[1].setValue(true); await flushPromises();
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(w.emitted('saving')).toEqual([[true]]);
+      await vi.advanceTimersByTimeAsync(1); await flushPromises();
+      expect(w.emitted('saving')).toEqual([[true], [false]]);
+      expect(w.get('[role="alert"]').text()).toContain('未能確認');
+      expect(w.findAll('input[type="checkbox"]')[1].element.checked).toBe(false);
+      release({ data: PLAN }); await flushPromises();
+      expect(w.get('[role="alert"]').text()).toContain('未能確認');
+      expect(calls.filter(c => c.method === 'PATCH')).toHaveLength(1);
+      expect(calls.filter(c => c.method === 'GET' && c.url.endsWith('/learning-plans'))).toHaveLength(2);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('has no axe violations (colour contrast is checked in the browser)', async () => {
     const w = mountGantt(); await flushPromises();
     document.body.appendChild(w.element);

@@ -11,6 +11,34 @@ async function open(page, { mode = 'plan', size = 'standard' } = {}) {
 }
 
 for (const viewport of [{ width: 375, height: 800 }, { width: 1536, height: 784 }]) {
+  test(`jump from progress to the first late unit without changing it @${viewport.width}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.clock.setFixedTime(TODAY);
+    await mockLearningPlanApi(page);
+    const writes = /** @type {string[]} */ ([]);
+    page.on('request', req => {
+      if (req.url().includes('/api/v1/') && req.method() !== 'GET') writes.push(req.method());
+    });
+    await page.goto('/learning-plan-gantt-pilot-mount.html?size=large');
+    const jump = page.getByTestId('overview-progress').getByRole('button', { name: /落後 2 個單元/ });
+    await expect(jump).toBeVisible();
+    expect(await jump.evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+    if (viewport.width < 600) await jump.click();
+    else await jump.press('Enter');
+    const target = page.getByTestId('unit-item').nth(4);
+    await expect(target).toBeFocused();
+    await expect(target).toBeInViewport({ ratio: 0.99 });
+    await expect(target).toContainText('一元一次方程式');
+    await expect(target).toContainText('落後');
+    await page.keyboard.press('Tab');
+    await expect(target.getByRole('checkbox')).toBeFocused();
+    await expect(target.getByRole('checkbox')).not.toBeChecked();
+    await page.getByTestId('plan-summary').getByRole('button', { name: /落後 2 個單元/ }).click();
+    await expect(target).toBeFocused();
+    await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(4);
+    expect(writes).toEqual([]);
+  });
+
   for (const size of ['standard', 'medium', 'large']) {
     test(`profile filters taught units and checks @${viewport.width} ${size}`, async ({ page }, testInfo) => {
       await page.setViewportSize(viewport);

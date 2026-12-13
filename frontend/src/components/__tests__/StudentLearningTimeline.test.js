@@ -347,6 +347,33 @@ describe('student learning profile (#4970 step3a)', () => {
     expect(study.reads).toBe(2);
   });
 
+  it('shows a new overview after the selected plan was archived before opening the chart', async () => {
+    const study = mockStudy();
+    const w = profile(); await flushPromises();
+    await w.get('[data-testid="timeline-subject"]').setValue('數學');
+    study.active = study.active.slice(0, 1); // the other subject is still behind
+    await w.get('[data-testid="overview-progress"] button').trigger('click'); await flushPromises();
+    expect(w.text()).toContain('進度已變動');
+    expect(study.submitted).toBe(0);
+    await activate(w, '總覽');
+    expect(w.find('[data-testid="overview-progress"] button').exists()).toBe(false);
+    expect(study.reads).toBe(2);
+    expect(study.archived).toBe(2); // recheck the archive only when the active set changed
+  });
+
+  it('refreshes the same unit in the overview without an extra archived read', async () => {
+    const study = mockStudy();
+    const w = profile(); await flushPromises();
+    const math = study.active[1];
+    study.active[1] = { ...math, percent_done: 100, units_behind: 0, units: [{ ...math.units[0], completed_at: '2026-11-10' }] };
+    await activate(w, '學習計畫');
+    await activate(w, '總覽');
+    expect(w.get('[data-testid="mastery"]').text()).toContain('數學計畫：約分');
+    expect(study.reads).toBe(2);
+    expect(study.archived).toBe(1);
+    expect(study.submitted).toBe(0);
+  });
+
   it('tells loading and failed plan reads apart from no units, and re-reads after a plan edit (#6094)', async () => {
     let planBody = null; let release;
     const gate = new Promise(r => { release = r; });
