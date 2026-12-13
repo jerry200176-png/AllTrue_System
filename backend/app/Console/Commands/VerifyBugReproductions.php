@@ -7,6 +7,7 @@ use App\Models\StudentClass;
 use App\Services\Billing\InvoiceAmountParityCensus;
 use App\Services\Billing\PackageMonthBillLineCensus;
 use App\Services\Billing\PaidFlagInvoiceMismatch;
+use App\Services\Scheduling\ContractScheduleCensus;
 use App\Services\Scheduling\ScheduleTeacherParityCensus;
 use App\Services\ScheduleGuardService;
 use App\Support\AppClockSql;
@@ -386,6 +387,12 @@ class VerifyBugReproductions extends Command
                 'label' => 'Schedule rows whose course no longer exists',
                 'issue' => '#6048', 'enforced' => false,
                 'sql' => ScheduleGuardService::ORPHAN_SCHEDULE_ROWS_SQL,
+            ],
+            [
+                'key' => 'contract_schedule_occupancy',
+                'label' => 'Standalone count contracts above or below purchased lessons (includes unfilled capacity)',
+                'issue' => '#6188/#4991', 'enforced' => false,
+                'census' => ContractScheduleCensus::class,
             ],
         ];
     }

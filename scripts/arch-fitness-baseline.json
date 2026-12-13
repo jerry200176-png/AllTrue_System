@@ -2,7 +2,7 @@
   "_comment": "Architecture fitness ratchets, calibrated to main. Numbers may only DECREASE (ratchet); raising requires an ADR + Principal Architect sign-off. Doc-dependent checks (FIT-3/4/11/12/13) are skip-if-absent and activate when the governance docs land (docs/CONSTITUTION.md etc.).",
   "classSessionCreateSites": 1,
   "serviceDependencyCycles": 0,
-  "statusLiteralFiles": 5,
+  "statusLiteralFiles": 4,
   "heldStatusLiteralSites": 8,
   "remainingSessionsDirectWrites": 8,
   "paidAmountDirectWrites": 3,

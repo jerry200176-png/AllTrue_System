@@ -561,7 +561,7 @@ class ContractSessionSchedule
             return null;
         }
         $classId = (int) $studentClass->ID;
-        $nonQuotaStatuses = ['cancelled', 'leave', 'leave_adjusted', 'excused'];
+        $nonQuotaStatuses = ContractScheduleQuota::excludedStatuses();
 
         // 計算現有「實際堂次數」：排除 cancelled 與 leave/excused（請假不佔用購買額度）
         // 與 cancelExcessScheduledSessions 的計算口徑保持一致
@@ -933,7 +933,7 @@ class ContractSessionSchedule
             $room = $count; // never past the member's own count, as extendSessionsIfNeeded keeps it
             foreach (ClassSession::where('StudentClassID', $classId)->get(['SessionDate', 'StartTime', 'Status']) as $row) {
                 $have[self::normalizeDateString($row->SessionDate) . '|' . substr((string) $row->StartTime, 0, 5)] = true;
-                $room -= in_array(strtolower((string) $row->Status), ['cancelled', 'leave', 'leave_adjusted', 'excused'], true) ? 0 : 1;
+                $room -= in_array(strtolower((string) $row->Status), ContractScheduleQuota::excludedStatuses(), true) ? 0 : 1;
             }
             foreach (array_slice(array_keys(array_diff_key($picked, $have)), 0, max(0, $room)) as $key) {
                 app(ClassSessionMaterializationService::class)->upsertSlot(['Status' => 'scheduled'] + $rowsByKey[$classId][$key]);
@@ -1004,7 +1004,7 @@ class ContractSessionSchedule
     public function cancelExcessScheduledSessions(int $classId, int $newCount): void
     {
         $allActive = ClassSession::where('StudentClassID', $classId)
-            ->whereNotIn('Status', ['cancelled', 'leave', 'leave_adjusted', 'excused'])
+            ->whereNotIn('Status', ContractScheduleQuota::excludedStatuses())
             ->orderBy('SessionDate')
             ->orderBy('StartTime')
             ->orderBy('id')
@@ -1064,7 +1064,7 @@ class ContractSessionSchedule
             ->where('StudentClassID', $classId)
             ->where(function ($query) {
                 $query->whereNull('Status')
-                    ->orWhereNotIn('Status', ['cancelled', 'leave', 'leave_adjusted', 'excused']);
+                    ->orWhereNotIn('Status', ContractScheduleQuota::excludedStatuses());
             })
             ->orderBy('SessionDate')
             ->orderBy('StartTime')
@@ -1096,23 +1096,9 @@ class ContractSessionSchedule
     public static function partitionExcessScheduledRows($allActive, int $newCount): array
     {
         $today = Carbon::today()->toDateString();
-        $quotaRows = self::purchasedQuotaSessionRows($allActive);
-        $isScheduled = static fn (ClassSession $session): bool => strtolower((string) $session->getAttribute('Status')) === 'scheduled';
-        $scheduledIds = $quotaRows->filter($isScheduled)->map(static fn (ClassSession $session): int => (int) $session->getKey())->values()->all();
-        $toInt = static fn ($id): int => (int) $id;
-        $signIns = $scheduledIds === [] ? collect() : StudentSignIn::query()->whereNull('VoidedAt')
-            ->whereIn('ClassSessionID', $scheduledIds)->get(['ClassSessionID', 'Status', 'SessionDeducted']);
-        $leaveStatuses = [SessionStatus::LEAVE, SessionStatus::EXCUSED, SessionStatus::LEAVE_REQUESTED];
-        $leaveIds = $signIns->filter(static fn ($signIn): bool => in_array(strtolower((string) $signIn->Status), $leaveStatuses, true))
-            ->pluck('ClassSessionID')->map($toInt)->flip();
-        $ledgerIds = $scheduledIds === [] ? collect() : DB::table('session_deduction_ledger')
-            ->whereIn('class_session_id', $scheduledIds)->groupBy('class_session_id')
-            ->havingRaw("SUM(CASE WHEN event_type = 'deduct' THEN 1 ELSE -1 END) > 0")->pluck('class_session_id');
-        $usedIds = $signIns->filter(static fn ($signIn): bool => (bool) $signIn->SessionDeducted)->pluck('ClassSessionID')
-            ->merge($ledgerIds)->map($toInt)->flip();
-        $unrecorded = $quotaRows->filter(static fn (ClassSession $session): bool => $isScheduled($session)
-            && !isset($usedIds[(int) $session->getKey()]) && !isset($leaveIds[(int) $session->getKey()]))->values();
-        $reserved = $quotaRows->count() - $leaveIds->count() - $unrecorded->count();
+        $usage = ContractScheduleQuota::split($allActive);
+        $reserved = $usage['recorded']->count();
+        $unrecorded = $usage['unrecorded'];
         [$retirable, $past] = $unrecorded->slice(max(0, $newCount - $reserved))->partition(
             static fn (ClassSession $session): bool => substr((string) $session->getAttribute('SessionDate'), 0, 10) >= $today
         );
@@ -1153,11 +1139,7 @@ class ContractSessionSchedule
      */
     public static function purchasedQuotaSessionRows($sessions)
     {
-        return $sessions->filter(static function (ClassSession $session): bool {
-            return !in_array(strtolower((string) $session->getAttribute('Status')), [
-                'cancelled', 'leave', 'leave_adjusted', 'excused',
-            ], true);
-        })->values();
+        return ContractScheduleQuota::purchasedRows($sessions);
     }
 
     /**

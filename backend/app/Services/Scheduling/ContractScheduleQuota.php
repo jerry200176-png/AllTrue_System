@@ -1,0 +1,65 @@
+<?php
+
+namespace App\Services\Scheduling;
+
+use App\Models\ClassSession;
+use App\Models\StudentSignIn;
+use App\Support\SessionStatus;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+
+/** One definition for the correction preview, its locked write and the nightly observation. */
+final class ContractScheduleQuota
+{
+    /** @return list<string> */
+    public static function excludedStatuses(): array
+    {
+        return [SessionStatus::CANCELLED, ...SessionStatus::confirmedLeaveStatuses()];
+    }
+
+    /** @return Collection<int,ClassSession> */
+    public static function purchasedRows(Collection $sessions): Collection
+    {
+        $exclude = self::excludedStatuses();
+
+        return $sessions->reject(static fn (ClassSession $session): bool =>
+            in_array(strtolower((string) $session->getAttribute('Status')), $exclude, true)
+        )->values();
+    }
+
+    /**
+     * Accept a batch of active sessions. Session IDs are unique across contracts.
+     * A scheduled row with a debit is already accounted for. A leave never holds a slot.
+     *
+     * @return array{recorded: Collection<int,ClassSession>, unrecorded: Collection<int,ClassSession>}
+     */
+    public static function split(Collection $allActive): array
+    {
+        $quotaRows = self::purchasedRows($allActive);
+        $isScheduled = static fn (ClassSession $session): bool => strtolower((string) $session->getAttribute('Status')) === SessionStatus::SCHEDULED;
+        $scheduledIds = $quotaRows->filter($isScheduled)->map(static fn (ClassSession $session): int => (int) $session->getKey())->values()->all();
+        $toInt = static fn ($id): int => (int) $id;
+        $signIns = $scheduledIds === [] ? collect() : StudentSignIn::query()->whereNull('VoidedAt')
+            ->whereIn('ClassSessionID', $scheduledIds)->get(['ClassSessionID', 'Status', 'SessionDeducted']);
+        $leaveStatuses = [SessionStatus::LEAVE, SessionStatus::EXCUSED, SessionStatus::LEAVE_REQUESTED];
+        $leaveIds = $signIns->filter(static fn ($signIn): bool => in_array(strtolower((string) $signIn->Status), $leaveStatuses, true))
+            ->pluck('ClassSessionID')->map($toInt)->flip();
+        $ledgerIds = $scheduledIds === [] ? collect() : DB::table('session_deduction_ledger')
+            ->whereIn('class_session_id', $scheduledIds)->groupBy('class_session_id')
+            ->havingRaw("SUM(CASE WHEN event_type = 'deduct' THEN 1 ELSE -1 END) > 0")->pluck('class_session_id');
+        $usedIds = $signIns->filter(static fn ($signIn): bool => (bool) $signIn->SessionDeducted)->pluck('ClassSessionID')
+            ->merge($ledgerIds)->map($toInt)->flip();
+        [$unrecorded, $recorded] = $quotaRows
+            ->reject(static fn (ClassSession $session): bool => isset($leaveIds[(int) $session->getKey()]))
+            ->partition(static fn (ClassSession $session): bool => $isScheduled($session)
+                && !isset($usedIds[(int) $session->getKey()]));
+
+        return ['recorded' => $recorded->values(), 'unrecorded' => $unrecorded->values()];
+    }
+
+    /** Attendance, sign-ins and the ledger can all describe the same lesson. */
+    public static function occupied(int $recorded, int $unrecorded, int $observedUsed, int $minutes, int $unit): int
+    {
+        return max($recorded, $observedUsed, intdiv($minutes, $unit)) + $unrecorded;
+    }
+}
