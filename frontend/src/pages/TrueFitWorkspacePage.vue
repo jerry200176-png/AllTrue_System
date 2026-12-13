@@ -2,7 +2,7 @@
   <div class="tf-workspace-page">
     <AtPageHeader
       title="今日課程"
-      description="同一堂次依序：備課 → 觀察 → 診斷 → 補救 → 精熟；也可從清單直接進入任一步。"
+      description="備課 → 觀察 → 診斷 → 補救 → 精熟"
       icon="today"
     >
       <template #actions>
@@ -10,7 +10,7 @@
         <AtButton variant="ghost" shape="rect" icon="refresh" :loading="loading" @click="loadSessions">重新整理</AtButton>
       </template>
       <template #meta>
-        <AtBadge tone="info">{{ metaDateLabel }}</AtBadge>
+        <AtBadge tone="info" :label="metaDateLabel" />
       </template>
     </AtPageHeader>
 
@@ -27,8 +27,8 @@
       description="若您預期應有課程，請確認課表或稍後重新整理。"
     />
 
-    <ul v-else class="tf-session-list" aria-label="今日課程清單">
-      <li v-for="session in sessions" :key="sessionListKey(session)" class="tf-session-card">
+    <ul v-else-if="sessions.length" ref="sessionList" class="tf-session-list" aria-label="今日課程清單">
+      <li v-for="{ session, progress, key } in cards" :key="key" class="tf-session-card">
         <div class="tf-session-card__main">
           <p class="tf-session-card__time">
             <span class="material-symbols-outlined" aria-hidden="true">schedule</span>
@@ -38,58 +38,24 @@
           <p class="tf-session-card__subject">{{ session.subject_name || '科目待確認' }}</p>
           <p v-if="session.campus_name" class="tf-session-card__campus">{{ session.campus_name }}</p>
           <p
-            v-if="progressLabelFor(session)"
+            v-if="progress"
             class="tf-session-card__progress"
             data-testid="truefit-session-progress"
           >
-            {{ progressLabelFor(session) }}
+            {{ progress.label }}
           </p>
         </div>
         <div class="tf-session-card__actions">
           <AtButton
-            variant="primary"
+            v-for="action in actions"
+            :key="action.stage"
+            :variant="progress?.next === action.stage ? 'primary' : 'ghost'"
             shape="rect"
-            icon="menu_book"
+            :icon="action.icon"
             class="tf-session-card__cta"
-            @click="$emit('prepare', session)"
+            @click="$emit(action.event, session)"
           >
-            準備課程
-          </AtButton>
-          <AtButton
-            variant="ghost"
-            shape="rect"
-            icon="visibility"
-            class="tf-session-card__cta"
-            @click="$emit('observe', session)"
-          >
-            課堂觀察
-          </AtButton>
-          <AtButton
-            variant="ghost"
-            shape="rect"
-            icon="psychology"
-            class="tf-session-card__cta"
-            @click="$emit('diagnose', session)"
-          >
-            錯誤診斷
-          </AtButton>
-          <AtButton
-            variant="ghost"
-            shape="rect"
-            icon="healing"
-            class="tf-session-card__cta"
-            @click="$emit('remediate', session)"
-          >
-            補救計畫
-          </AtButton>
-          <AtButton
-            variant="ghost"
-            shape="rect"
-            icon="verified"
-            class="tf-session-card__cta"
-            @click="$emit('mastery', session)"
-          >
-            精熟檢核
+            {{ progress?.next === action.stage ? '下一步 · ' : '' }}{{ action.label }}
           </AtButton>
         </div>
       </li>
@@ -98,7 +64,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import AtPageHeader from '../components/design-system/AtPageHeader.vue';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtBadge from '../components/design-system/AtBadge.vue';
@@ -115,12 +81,19 @@ import {
 } from '../lib/truefitApi.js';
 import {
   deriveSessionStagePresence,
-  emptySessionStagePresence,
+  suggestedSessionStage,
   formatSessionProgressStrip,
 } from '../lib/truefitLoop.js';
 
 /** Cap fan-out to first K sessions (Option A chatty-read mitigation). */
 const PROGRESS_FIRST_K = 5;
+const actions = [
+  { stage: 'prep', event: 'prepare', label: '準備課程', icon: 'menu_book', read: fetchTrueFitLessonPrep },
+  { stage: 'observe', event: 'observe', label: '課堂觀察', icon: 'visibility', read: fetchTrueFitObservation },
+  { stage: 'diagnose', event: 'diagnose', label: '錯誤診斷', icon: 'psychology', read: fetchTrueFitDiagnosis },
+  { stage: 'remediate', event: 'remediate', label: '補救計畫', icon: 'healing', read: fetchTrueFitRemediation },
+  { stage: 'mastery', event: 'mastery', label: '精熟檢核', icon: 'verified', read: fetchTrueFitMastery },
+];
 const fixtureDemoEnabled = import.meta.env.DEV;
 function openFixtureDemo() { window.location.hash = '#/truefit/paper-fixture'; }
 
@@ -135,7 +108,7 @@ const loading = ref(false);
 const error = ref('');
 const sessions = ref([]);
 const metaDate = ref('');
-/** @type {import('vue').Ref<Record<string, { status: string, label: string }>>} */
+const sessionList = ref(null);
 const progressByKey = ref({});
 
 const metaDateLabel = computed(() => (
@@ -153,7 +126,7 @@ function sessionListKey(session) {
   if (session?.class_session_id) return `s-${session.class_session_id}`;
   const classId = session?.student_class_id || 0;
   const start = String(session?.start_time || '').slice(0, 5);
-  return `p-${classId}-${start}`;
+  return `p-${classId}-${session.session_date}-${start}`;
 }
 
 function sessionQuery(session) {
@@ -168,79 +141,117 @@ function sessionQuery(session) {
   };
 }
 
-function progressLabelFor(session) {
-  const entry = progressByKey.value[sessionListKey(session)];
-  return entry?.label || '';
-}
-
-function emptyGet() {
-  return { data: null };
-}
-
-async function loadProgressForSession(session) {
+const cards = computed(() => sessions.value.map((session) => {
   const key = sessionListKey(session);
-  progressByKey.value = {
-    ...progressByKey.value,
-    [key]: { status: 'loading', label: '' },
-  };
-  const q = sessionQuery(session);
-  const token = props.token;
-  const [prep, observe, diagnose, remediate, mastery] = await Promise.all([
-    fetchTrueFitLessonPrep({ token, ...q }).catch(emptyGet),
-    fetchTrueFitObservation({ token, ...q }).catch(emptyGet),
-    fetchTrueFitDiagnosis({ token, ...q }).catch(emptyGet),
-    fetchTrueFitRemediation({ token, ...q }).catch(emptyGet),
-    fetchTrueFitMastery({ token, ...q }).catch(emptyGet),
-  ]);
-  const presence = deriveSessionStagePresence({
-    prep,
-    observe,
-    diagnose,
-    remediate,
-    mastery,
-  }) || emptySessionStagePresence();
-  progressByKey.value = {
-    ...progressByKey.value,
-    [key]: {
-      status: 'ready',
-      label: formatSessionProgressStrip(presence),
-    },
+  return { key, session, progress: progressByKey.value[key] };
+}));
+
+// A stalled stage must not block every later card or the refresh control.
+async function withReadDeadline(parent, read) {
+  const request = new AbortController();
+  const cancel = () => request.abort();
+  const timer = setTimeout(cancel, 15000);
+  parent.addEventListener('abort', cancel, { once: true });
+  try {
+    return await read(request.signal);
+  } finally {
+    clearTimeout(timer);
+    parent.removeEventListener('abort', cancel);
+  }
+}
+
+async function loadProgressForSession(session, signal) {
+  if (signal.aborted) return;
+  const query = { token: props.token, ...sessionQuery(session) };
+  const pairs = await withReadDeadline(signal, (readSignal) =>
+    Promise.all(actions.map(async ({ stage, read }) => [
+      stage, await read({ ...query, signal: readSignal }).catch(() => undefined),
+    ])));
+  if (signal.aborted) return;
+  const presence = deriveSessionStagePresence(Object.fromEntries(pairs), session);
+  progressByKey.value[sessionListKey(session)] = {
+    label: formatSessionProgressStrip(presence),
+    next: suggestedSessionStage(presence),
   };
 }
 
-async function loadProgressFanout(sessionList) {
-  const targets = (Array.isArray(sessionList) ? sessionList : []).slice(0, PROGRESS_FIRST_K);
-  if (!targets.length) {
-    progressByKey.value = {};
+function loadProgressFanout(signal) {
+  if (signal.aborted || !sessionList.value) return;
+  // Queue visible cards once per refresh. One lesson at a time, five GETs at most.
+  let queue = Promise.resolve();
+  const enqueue = (session) => {
+    queue = queue.then(() => loadProgressForSession(session, signal));
+  };
+  const targets = sessions.value.slice(0, PROGRESS_FIRST_K);
+  if (typeof IntersectionObserver !== 'function') {
+    targets.forEach(enqueue);
     return;
   }
-  // Sequential per-session keeps peak concurrency at 5 GETs (one session).
-  for (const session of targets) {
-    await loadProgressForSession(session);
-  }
+
+  const pending = new Map(targets.map((session, i) => [sessionList.value.children[i], session]));
+  const observer = new IntersectionObserver((entries) => {
+    for (const { target, isIntersecting } of entries) {
+      if (signal.aborted || !isIntersecting || !pending.has(target)) continue;
+      enqueue(pending.get(target));
+      pending.delete(target);
+      observer.unobserve(target);
+    }
+  });
+  signal.addEventListener('abort', () => observer.disconnect(), { once: true });
+  for (const node of pending.keys()) observer.observe(node);
 }
 
+function validSchedule({ data, meta } = {}) {
+  if (!Array.isArray(data) || meta?.count !== data.length || !/^\d{4}-\d{2}-\d{2}$/.test(meta.date)) return false;
+  const keys = new Set();
+  for (const row of data) {
+    if (!row || !Number.isSafeInteger(row.student_class_id) || row.student_class_id <= 0
+      || (row.class_session_id !== null && !(Number.isSafeInteger(row.class_session_id) && row.class_session_id > 0))
+      || typeof row.start_time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(row.start_time)
+      || (Number(props.branchId) > 0 && row.branch_id != null && row.branch_id !== Number(props.branchId))
+      || row.session_date !== meta.date) return false;
+    const key = sessionListKey(row);
+    if (keys.has(key)) return false;
+    keys.add(key);
+  }
+  return true;
+}
+
+let active;
 async function loadSessions() {
+  active?.abort();
+  active = new AbortController();
+  const { signal } = active;
   loading.value = true;
   error.value = '';
+  sessions.value = [];
+  metaDate.value = '';
+  progressByKey.value = {};
   try {
-    const payload = await fetchTrueFitTodaySessions({
+    const payload = await withReadDeadline(signal, (readSignal) => fetchTrueFitTodaySessions({
       token: props.token,
       branchId: props.branchId,
-    });
-    sessions.value = Array.isArray(payload?.data) ? payload.data : [];
-    metaDate.value = payload?.meta?.date || '';
-    await loadProgressFanout(sessions.value);
+      signal: readSignal,
+    }));
+    if (signal.aborted) return;
+    if (!validSchedule(payload)) throw new Error();
+    sessions.value = payload.data;
+    metaDate.value = payload.meta.date;
   } catch (e) {
-    sessions.value = [];
-    progressByKey.value = {};
-    error.value = e?.message || '載入失敗';
+    if (!signal.aborted) {
+      error.value = ['truefit_disabled', 'truefit_forbidden'].includes(e?.code)
+        ? e.message : '暫時無法確認今日課程，請重新整理。';
+    }
+    return;
   } finally {
-    loading.value = false;
+    if (!signal.aborted) loading.value = false;
   }
+  await nextTick();
+  loadProgressFanout(signal);
 }
 
 onMounted(loadSessions);
+onBeforeUnmount(() => active?.abort());
 watch(() => [props.token, props.branchId], loadSessions);
 </script>
 
@@ -279,6 +290,7 @@ watch(() => [props.token, props.branchId], loadSessions);
 .tf-session-card__main {
   min-width: 0;
   flex: 1 1 12rem;
+  overflow-wrap: anywhere;
 }
 
 .tf-session-card__time {
@@ -337,12 +349,18 @@ watch(() => [props.token, props.branchId], loadSessions);
     align-items: stretch;
   }
 
+  .tf-session-card__main {
+    flex-basis: auto;
+    min-height: 9.5rem;
+  }
+
   .tf-session-card__actions {
     width: 100%;
   }
 
   .tf-session-card__cta {
     width: 100%;
+    min-height: var(--ds-control-height-touch);
   }
 }
 </style>

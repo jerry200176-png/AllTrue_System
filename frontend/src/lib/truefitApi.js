@@ -26,12 +26,12 @@ async function throwTrueFitError(res, fallback) {
   }
 }
 
-export async function fetchTrueFitTodaySessions({ token, branchId } = {}) {
+export async function fetchTrueFitTodaySessions({ token, branchId, signal } = {}) {
   const params = new URLSearchParams();
   if (branchId) params.set('branch_id', String(branchId));
 
   const res = await fetch(`/api/v1/truefit/today-sessions?${params.toString()}`, {
-    headers: trueFitHeaders(token),
+    headers: trueFitHeaders(token), signal,
   });
   await throwTrueFitError(res, 'TrueFit 載入失敗');
   return res.json();
@@ -48,7 +48,9 @@ export async function fetchTrueFitMaterialUnits({ token, subjectHint } = {}) {
   return res.json();
 }
 
-export async function fetchTrueFitLessonPrep({ token, classSessionId, studentClassId, sessionDate, startTime } = {}) {
+async function fetchSessionStage(path, fallback, {
+  token, classSessionId, studentClassId, sessionDate, startTime, signal,
+} = {}) {
   const params = new URLSearchParams();
   if (classSessionId) {
     params.set('class_session_id', String(classSessionId));
@@ -58,11 +60,15 @@ export async function fetchTrueFitLessonPrep({ token, classSessionId, studentCla
     if (startTime) params.set('start_time', String(startTime).slice(0, 5));
   }
 
-  const res = await fetch(`/api/v1/truefit/lesson-preps?${params.toString()}`, {
-    headers: trueFitHeaders(token),
+  const res = await fetch(`/api/v1/truefit/${path}?${params.toString()}`, {
+    headers: trueFitHeaders(token), signal,
   });
-  await throwTrueFitError(res, '備課資料載入失敗');
+  await throwTrueFitError(res, fallback);
   return res.json();
+}
+
+export function fetchTrueFitLessonPrep(options) {
+  return fetchSessionStage('lesson-preps', '備課資料載入失敗', options);
 }
 
 export async function generateTrueFitLessonPrep({
@@ -98,21 +104,8 @@ export async function generateTrueFitLessonPrep({
   return res.json();
 }
 
-export async function fetchTrueFitObservation({ token, classSessionId, studentClassId, sessionDate, startTime } = {}) {
-  const params = new URLSearchParams();
-  if (classSessionId) {
-    params.set('class_session_id', String(classSessionId));
-  } else {
-    if (studentClassId) params.set('student_class_id', String(studentClassId));
-    if (sessionDate) params.set('session_date', String(sessionDate));
-    if (startTime) params.set('start_time', String(startTime).slice(0, 5));
-  }
-
-  const res = await fetch(`/api/v1/truefit/observations?${params.toString()}`, {
-    headers: trueFitHeaders(token),
-  });
-  await throwTrueFitError(res, '課堂觀察載入失敗');
-  return res.json();
+export function fetchTrueFitObservation(options) {
+  return fetchSessionStage('observations', '課堂觀察載入失敗', options);
 }
 
 export async function upsertTrueFitObservation({
@@ -144,21 +137,8 @@ export async function upsertTrueFitObservation({
   return res.json();
 }
 
-export async function fetchTrueFitDiagnosis({ token, classSessionId, studentClassId, sessionDate, startTime } = {}) {
-  const params = new URLSearchParams();
-  if (classSessionId) {
-    params.set('class_session_id', String(classSessionId));
-  } else {
-    if (studentClassId) params.set('student_class_id', String(studentClassId));
-    if (sessionDate) params.set('session_date', String(sessionDate));
-    if (startTime) params.set('start_time', String(startTime).slice(0, 5));
-  }
-
-  const res = await fetch(`/api/v1/truefit/diagnoses?${params.toString()}`, {
-    headers: trueFitHeaders(token),
-  });
-  await throwTrueFitError(res, '錯誤診斷載入失敗');
-  return res.json();
+export function fetchTrueFitDiagnosis(options) {
+  return fetchSessionStage('diagnoses', '錯誤診斷載入失敗', options);
 }
 
 export async function upsertTrueFitDiagnosis({
@@ -190,20 +170,8 @@ export async function upsertTrueFitDiagnosis({
   return res.json();
 }
 
-export async function fetchTrueFitRemediation({ token, classSessionId, studentClassId, sessionDate, startTime } = {}) {
-  const params = new URLSearchParams();
-  if (classSessionId) {
-    params.set('class_session_id', String(classSessionId));
-  } else {
-    if (studentClassId) params.set('student_class_id', String(studentClassId));
-    if (sessionDate) params.set('session_date', String(sessionDate));
-    if (startTime) params.set('start_time', String(startTime).slice(0, 5));
-  }
-  const res = await fetch(`/api/v1/truefit/remediations?${params.toString()}`, {
-    headers: trueFitHeaders(token),
-  });
-  await throwTrueFitError(res, '補救計畫載入失敗');
-  return res.json();
+export function fetchTrueFitRemediation(options) {
+  return fetchSessionStage('remediations', '補救計畫載入失敗', options);
 }
 
 export async function upsertTrueFitRemediation({
@@ -226,20 +194,8 @@ export async function upsertTrueFitRemediation({
   return res.json();
 }
 
-export async function fetchTrueFitMastery({ token, classSessionId, studentClassId, sessionDate, startTime } = {}) {
-  const params = new URLSearchParams();
-  if (classSessionId) {
-    params.set('class_session_id', String(classSessionId));
-  } else {
-    if (studentClassId) params.set('student_class_id', String(studentClassId));
-    if (sessionDate) params.set('session_date', String(sessionDate));
-    if (startTime) params.set('start_time', String(startTime).slice(0, 5));
-  }
-  const res = await fetch(`/api/v1/truefit/mastery-evidence?${params.toString()}`, {
-    headers: trueFitHeaders(token),
-  });
-  await throwTrueFitError(res, '精熟證據載入失敗');
-  return res.json();
+export function fetchTrueFitMastery(options) {
+  return fetchSessionStage('mastery-evidence', '精熟證據載入失敗', options);
 }
 
 export async function upsertTrueFitMastery({

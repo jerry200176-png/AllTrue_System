@@ -7,7 +7,7 @@ import {
   seedMasteryFromRemediation,
   TRUEFIT_LOOP_STAGES,
   deriveSessionStagePresence,
-  emptySessionStagePresence,
+  suggestedSessionStage,
   stagePresenceFromPayload,
   formatSessionProgressStrip,
   canContinueFromStage,
@@ -81,19 +81,32 @@ describe('truefitLoop continuum', () => {
     expect(seedMasteryFromRemediation({ target_misconception_label: '  ' })).toBeNull();
   });
 
-  it('derives session progress empty|saved from fan-out payloads', () => {
+  it('distinguishes empty, saved and unconfirmed progress from individual reads', () => {
     expect(stagePresenceFromPayload({ data: null })).toBe('empty');
     expect(stagePresenceFromPayload({ data: { id: 12 } })).toBe('saved');
-    expect(deriveSessionStagePresence({})).toEqual(emptySessionStagePresence());
+    expect(Object.values(deriveSessionStagePresence({}))).toEqual(Array(5).fill('unknown'));
     const presence = deriveSessionStagePresence({
       observe: { data: { id: 7, observation: {} } },
       diagnose: { data: null },
     });
-    expect(presence.prep).toBe('empty');
+    expect(presence.prep).toBe('unknown');
     expect(presence.observe).toBe('saved');
     expect(presence.diagnose).toBe('empty');
     expect(formatSessionProgressStrip(presence)).toContain('觀察·已存');
     expect(formatSessionProgressStrip(presence)).toContain('診斷·尚未');
+  });
+
+  it('suggests only an uninterrupted sequence in all 243 combinations', () => {
+    const allowed = new Map([
+      ['eeeee', 'prep'], ['seeee', 'observe'], ['sseee', 'diagnose'],
+      ['sssee', 'remediate'], ['sssse', 'mastery'],
+    ]);
+    const states = ['saved', 'empty', 'unknown'];
+    for (let code = 0; code < 243; code++) {
+      const row = TRUEFIT_LOOP_STAGES.map((key, i) => [key, states[Math.floor(code / (3 ** i)) % 3]]);
+      const pattern = row.map(([, value]) => value[0]).join('');
+      expect(suggestedSessionStage(Object.fromEntries(row)), pattern).toBe(allowed.get(pattern) ?? null);
+    }
   });
 
   it('gates continuum CTAs and seed overwrite fail-closed', () => {

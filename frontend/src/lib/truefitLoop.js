@@ -19,7 +19,7 @@ export const LOOP_STAGE_LABELS = Object.freeze({
   mastery: '精熟',
 });
 
-/** @typedef {'empty' | 'saved'} StagePresence */
+/** @typedef {'empty' | 'saved' | 'unknown'} StagePresence */
 
 const NEXT_STAGE = Object.freeze({
   prep: 'observe',
@@ -45,33 +45,38 @@ export function nextTrueFitStageCta(view) {
   return NEXT_CTA[view] || '下一步';
 }
 
-/**
- * Derive empty|saved from a single stage GET payload (`{ data: row|null }`).
+/** A missing or failed GET cannot establish that a teacher has no saved work.
  * @returns {StagePresence}
  */
-export function stagePresenceFromPayload(payload) {
-  const data = payload?.data;
-  if (!data || typeof data !== 'object') return 'empty';
-  if (data.id == null || data.id === '') return 'empty';
+export function stagePresenceFromPayload(payload, session) {
+  const row = payload?.data;
+  if (row === null) return 'empty';
+  if (!Number.isSafeInteger(row?.id) || row.id <= 0) return 'unknown';
+  if (session && (
+    row.class_session_id !== session.class_session_id
+    || row.student_class_id !== session.student_class_id
+    || row.session_date !== session.session_date
+    || row.start_time !== session.start_time.slice(0, 5)
+    || (session.branch_id != null && row.campus_id !== session.branch_id)
+  )) return 'unknown';
   return 'saved';
 }
 
-/** @returns {Record<string, StagePresence>} */
-export function emptySessionStagePresence() {
-  return Object.fromEntries(TRUEFIT_LOOP_STAGES.map((s) => [s, 'empty']));
+export function deriveSessionStagePresence(payloadsByStage = {}, session) {
+  return Object.fromEntries(TRUEFIT_LOOP_STAGES.map((stage) => [
+    stage, stagePresenceFromPayload(payloadsByStage[stage], session),
+  ]));
 }
 
-/**
- * Build session progress from per-stage GET payloads (Option A fan-out).
- * @param {Record<string, object|null|undefined>} payloadsByStage
- * @returns {Record<string, StagePresence>}
- */
-export function deriveSessionStagePresence(payloadsByStage = {}) {
-  const out = emptySessionStagePresence();
+// Suggest only the first empty stage of an uninterrupted, verified sequence.
+export function suggestedSessionStage(presence) {
+  let next = null;
   for (const stage of TRUEFIT_LOOP_STAGES) {
-    out[stage] = stagePresenceFromPayload(payloadsByStage[stage]);
+    const state = presence?.[stage];
+    if (state === 'empty') next ??= stage;
+    else if (state !== 'saved' || next) return null;
   }
-  return out;
+  return next;
 }
 
 /**
@@ -81,7 +86,8 @@ export function deriveSessionStagePresence(payloadsByStage = {}) {
 export function formatSessionProgressStrip(presence) {
   return TRUEFIT_LOOP_STAGES.map((stage) => {
     const label = LOOP_STAGE_LABELS[stage] || stage;
-    const state = presence?.[stage] === 'saved' ? '已存' : '尚未';
+    const value = presence?.[stage];
+    const state = value === 'saved' ? '已存' : value === 'empty' ? '尚未' : '待確認';
     return `${label}·${state}`;
   }).join(' · ');
 }
