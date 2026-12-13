@@ -379,6 +379,79 @@ class McpConnectorTest extends TestCase
         $this->assertGreaterThan(0, $meta['result_bytes']);
     }
 
+    public function test_my_reports_counts_verified_support_from_the_same_account_but_not_a_personal_follow_up(): void
+    {
+        $campus = CampusFactory::new()->create();
+        $admin = $this->allowedUser('S', []);
+        $staff = $this->user('D', 'colleague');
+        $report = BugReport::create(['CampusID' => $campus->id, 'reporter_user_id' => $admin->id,
+            'title' => 'private title', 'description' => 'private details', 'severity' => 'low', 'status' => 'new']);
+        // Clear only the separate new-submission badge before the public acknowledgement.
+        BugReportService::markBugInboxSeenForSuperAdmin($admin->id);
+        $this->assertSame(0, BugReportService::unreadBadgeCount($admin->id, 'super_admin', []));
+        $access = $this->connect($admin)['access_token'];
+        $comment = static fn (User $author, int $minutes, bool $internal = false) => BugReportComment::create([
+            'bug_report_id' => $report->id, 'author_user_id' => $author->id, 'is_internal_note' => $internal,
+            'body' => 'private identical words', 'created_at' => $report->created_at->copy()->addMinutes($minutes),
+        ]);
+        $ack = DB::transaction(static function () use ($comment, $report, $admin) {
+            $ack = $comment($admin, 2);
+            \App\Operations\Inapp\NativeInappCommentOrigin::recordAck($report, $ack);
+
+            return $ack;
+        });
+        $mine = $comment($admin, 3);
+        $comment($staff, 4, true);
+        $origins = array_column(BugReportService::getDetail((int) $report->id)['comments'], 'origin', 'id');
+        $this->assertSame([$ack->id => 'support', $mine->id => 'reporter'], $origins);
+        $this->assertSame(1, BugReportService::unreadBadgeCount($admin->id, 'super_admin', []));
+
+        $first = $this->tool($access, 'my_reports');
+        $this->assertSame([$report->id], array_column($first['reports'], 'id'));
+        $this->assertSame($ack->created_at->toIso8601String(), $first['reports'][0]['last_staff_reply_at']);
+        $this->assertStringNotContainsString('private', json_encode($first, JSON_THROW_ON_ERROR));
+        $this->assertSame($first, $this->tool($access, 'my_reports'));
+        $this->assertSame(1, BugReportService::unreadBadgeCount($admin->id, 'super_admin', []));
+
+        $comment($staff, 1);
+        $this->assertSame($first, $this->tool($access, 'my_reports'));
+        $latest = $comment($staff, 5);
+        $this->assertSame($latest->created_at->toIso8601String(), $this->tool($access, 'my_reports')['reports'][0]['last_staff_reply_at']);
+        $this->assertSame('new', $report->fresh()->status);
+    }
+
+    public function test_my_reports_keeps_public_evidence_on_its_own_case_across_page_and_batch_boundaries(): void
+    {
+        $campus = CampusFactory::new()->create();
+        $admin = $this->allowedUser('S', []);
+        $make = static fn () => BugReport::create(['CampusID' => $campus->id, 'reporter_user_id' => $admin->id,
+            'title' => 'private title', 'description' => 'private case', 'severity' => 'low', 'status' => 'new']);
+        $first = $make();
+        $second = $make();
+        $comment = ['author_user_id' => $admin->id, 'is_internal_note' => false, 'body' => 'same text',
+            'created_at' => now()];
+        BugReportComment::insert(array_fill(0, 100, ['bug_report_id' => $first->id] + $comment));
+        $ack = DB::transaction(static function () use ($first, $comment) {
+            $ack = BugReportComment::create(['bug_report_id' => $first->id, 'created_at' => now()->addMinute()] + $comment);
+            \App\Operations\Inapp\NativeInappCommentOrigin::recordAck($first, $ack);
+
+            return $ack;
+        });
+        BugReportComment::create(['bug_report_id' => $second->id, 'created_at' => now()->addMinutes(2)] + $comment);
+
+        $access = $this->connect($admin)['access_token'];
+        $one = $this->tool($access, 'my_reports', ['limit' => 1]);
+        $this->assertTrue($one['has_more']);
+        $this->assertSame([$second->id], array_column($one['reports'], 'id'));
+        $this->assertNull($one['reports'][0]['last_staff_reply_at']);
+
+        $both = $this->tool($access, 'my_reports', ['limit' => 2]);
+        $this->assertFalse($both['has_more']);
+        $this->assertSame([$second->id, $first->id], array_column($both['reports'], 'id'));
+        $this->assertSame([null, $ack->created_at->toIso8601String()], array_column($both['reports'], 'last_staff_reply_at'));
+        $this->assertStringNotContainsString('same text', json_encode($both, JSON_THROW_ON_ERROR));
+    }
+
     public function test_my_reports_returns_only_own_reports_without_text(): void
     {
         $me = $this->allowedUser('T');
