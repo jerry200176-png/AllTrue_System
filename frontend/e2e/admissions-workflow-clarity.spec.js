@@ -116,6 +116,8 @@ test.describe('Admissions Workflow Clarity Browser Verification', () => {
       await expect(page.locator('.admission-pipeline-node').nth(2)).toHaveClass(/current/);
       await expect(page.locator('.admission-action-buttons').getByRole('button', { name: '儲存結果' })).toBeVisible();
 
+      await expect(page.getByRole('combobox', { name: '試聽結果' })).toBeVisible();
+      await expect(page.getByRole('button', { name: '標為暫不繼續' })).toHaveCount(0);
       await page.locator('.admission-queue-item').nth(4).click();
       await expect(page.locator('.admission-pipeline-node').nth(3)).toHaveClass(/current/);
       await expect(page.locator('.admission-action-buttons').getByRole('button', { name: '轉正式報名' })).toBeVisible();
@@ -138,6 +140,41 @@ test.describe('Admissions Workflow Clarity Browser Verification', () => {
       await page.screenshot({ path: path.join(outDir, `populated-queue-${vp.name}.png`), fullPage: true });
     }
   });
+
+  for (const dropped of [false, true]) {
+    test('enrolls with one write ' + (dropped ? 'after a lost response on mobile' : 'on desktop'), async ({ page }) => {
+      const writes = [];
+      const saved = { ...getMockDetail(105), status: 'enrolled', enrolled_student_class_id: 711, next_action: 'done' };
+      await installAdmissionsMock(page);
+      await page.route('**/api/v1/**', async route => {
+        const req = route.request();
+        const path = new URL(req.url()).pathname.split('/api/v1/')[1];
+        if (req.method() === 'POST') {
+          writes.push([path, req.postDataJSON()]);
+          if (path !== 'student-classes/502/convert-trial') return route.fulfill({ status: 422, json: {} });
+          if (dropped) return route.abort('failed');
+          return route.fulfill({ status: 201, json: {
+            new_course: { id: 711 }, admission_inquiry: { id: 105, status: 'enrolled', student_class_id: 711 },
+          } });
+        }
+        if (writes.length && path === 'admission-inquiries/105') return route.fulfill({ json: saved });
+        if (writes.length && path === 'admission-inquiries') {
+          return route.fulfill({ json: { current_page: 1, last_page: 1, total: 1, data: [saved] } });
+        }
+        return route.fallback();
+      });
+      await page.setViewportSize({ width: dropped ? 390 : 1280, height: 844 });
+      await page.goto('/pilot-mount.html?page=admissions&branch=1');
+      await page.locator('.admission-queue-item').nth(4).click();
+      await page.getByLabel('正式開課日').fill('2026-12-19');
+      await page.getByRole('button', { name: '轉正式報名', exact: true }).click();
+      await expect(page.locator('.admission-detail')).toContainText('已連結正式課程');
+      await expect(page.getByRole('alert')).toHaveCount(0);
+      expect(writes).toEqual([['student-classes/502/convert-trial', {
+        sessions: 8, start_date: '2026-12-19', class_type: 'one_on_one', admission_inquiry_id: 105,
+      }]]);
+    });
+  }
 
   test('Public link copy feedback works and copies expected campus-specific route', async ({ page, context }) => {
     await installAdmissionsMock(page, { empty: true });

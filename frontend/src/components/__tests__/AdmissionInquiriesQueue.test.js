@@ -195,7 +195,74 @@ describe('分校問班', () => {
     expect(times[0]).toContain('12/14');
   });
 
-  it('keeps both enrollment requests on the original record across a campus change', async () => {
+  it('keeps a scheduled trial at the result step until the outcome is recorded', async () => {
+    const target = { ...row(1, 1, 'trial_scheduled'), trial_student_class_id: 11 };
+    await show(path => {
+      if (path === 'admission-inquiries') return list([target]);
+      if (path === 'admission-inquiries/1') return response(target);
+    });
+    expect(button('標為暫不繼續')).toBeUndefined();
+    expect(wrapper.get('select[aria-label="試聽結果"]').element.value).toBe('attended');
+    expect(button('儲存結果')).toBeDefined();
+  });
+
+  it.each(['acknowledged', 'reply lost'])('enrolls once when conversion is %s', async mode => {
+    const sent = [];
+    let detailReads = 0;
+    const target = { ...row(1, 1, 'trial_completed'), trial_result: 'attended', trial_student_class_id: 11 };
+    await show((path, params, opts) => {
+      if (opts.method === 'POST') {
+        sent.push([path, JSON.parse(opts.body)]);
+        target.status = 'enrolled';
+        target.enrolled_student_class_id = 71;
+        if (mode === 'reply lost') throw new TypeError('連線中斷');
+        return response({ new_course: { id: 71 }, admission_inquiry: { id: 1, status: 'enrolled', student_class_id: 71 } });
+      }
+      if (path === 'admission-inquiries') return list([target]);
+      if (path === 'admission-inquiries/1') { detailReads++; return response({ ...target }); }
+    });
+    await wrapper.get('input[aria-label="正式開課日"]').setValue('2026-12-19');
+    await button('轉正式報名').trigger('click');
+    await flushPromises();
+    expect(sent).toEqual([['student-classes/11/convert-trial', {
+      sessions: 8, start_date: '2026-12-19', class_type: 'one_on_one', admission_inquiry_id: 1,
+    }]]);
+    expect(detailReads).toBe(mode === 'reply lost' ? 3 : 2);
+    expect(wrapper.text()).toContain('已連結正式課程');
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+  });
+
+  it.each(['inquiry', 'course', 'missing', 'offline', 'other campus'])('never guesses an enrollment from an inconsistent response (%s)', async mode => {
+    const target = { ...row(1, 1, 'trial_completed'), trial_result: 'attended', trial_student_class_id: 11 };
+    const sent = [];
+    await show((path, params, opts) => {
+      if (opts.method === 'POST') {
+        sent.push(path);
+        if (mode === 'offline' || mode === 'other campus') throw new TypeError('連線中斷');
+        if (mode === 'missing') return response({});
+        return response({ new_course: { id: 71 }, admission_inquiry: {
+          id: mode === 'inquiry' ? 2 : 1, status: 'enrolled', student_class_id: mode === 'course' ? 72 : 71,
+        } });
+      }
+      if (path === 'admission-inquiries') return list([target]);
+      if (path === 'admission-inquiries/1') {
+        if (sent.length && mode === 'offline') throw new TypeError('連線中斷');
+        if (sent.length && mode === 'other campus') {
+          return response({ ...target, campus_id: 2, status: 'enrolled', enrolled_student_class_id: 71 });
+        }
+        return response(target);
+      }
+    });
+    await wrapper.get('input[aria-label="正式開課日"]').setValue('2026-12-19');
+    await button('轉正式報名').trigger('click');
+    await flushPromises();
+    expect(sent).toEqual(['student-classes/11/convert-trial']);
+    expect(wrapper.get('[role="alert"]').text()).toContain('重新整理');
+    expect(wrapper.text()).not.toContain('已連結正式課程');
+    expect(wrapper.get('input[aria-label="正式開課日"]').element.value).toBe('2026-12-19');
+  });
+
+  it('keeps both legacy enrollment requests on the original record across a campus change', async () => {
     const converting = delayed(), sent = [];
     await show((path, params, opts) => {
       if (path === 'admission-inquiries') {
@@ -218,7 +285,7 @@ describe('分校問班', () => {
     converting.done({ new_course: { id: 71 } });
     await flushPromises();
     expect(sent).toEqual([
-      ['student-classes/11/convert-trial', { sessions: 8, start_date: '2026-12-19', class_type: 'one_on_one' }],
+      ['student-classes/11/convert-trial', { sessions: 8, start_date: '2026-12-19', class_type: 'one_on_one', admission_inquiry_id: 1 }],
       ['admission-inquiries/1/enroll', { student_class_id: 71 }],
     ]);
     expect(wrapper.get('.admission-detail h2').text()).toBe('測試2');

@@ -211,10 +211,9 @@
               </div>
               <div v-if="detail.status === 'trial_scheduled'" class="admission-action-content">
                 <p>試聽課程已建立。試聽結束後，請在此記錄學生出席狀況與家長回饋。</p>
-                <select v-model="trialResult"><option value="attended">已出席</option><option value="no_show">未到</option><option value="cancelled">取消</option><option value="not_suitable">不合適</option></select>
+                <select v-model="trialResult" aria-label="試聽結果"><option value="attended">已出席</option><option value="no_show">未到</option><option value="cancelled">取消</option><option value="not_suitable">不合適</option></select>
                 <div class="admission-action-buttons">
                   <AtButton shape="rect" variant="primary" class="admission-button" :loading="busy" @click="recordResult">儲存結果</AtButton>
-                  <AtButton shape="rect" variant="danger" class="admission-button" :loading="busy" @click="markLost">標為暫不繼續</AtButton>
                 </div>
               </div>
               <div v-if="detail.status === 'trial_completed'" class="admission-action-content">
@@ -241,7 +240,8 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { admissionAction, convertAdmissionTrial, getAdmissionBranches, getAdmissionTeachers, getTrialHolds, submitAdmissionInquiry } from '../api';
+import { enrollAdmission } from '../lib/admissionEnrollment.js';
+import { admissionAction, getAdmissionBranches, getAdmissionTeachers, getTrialHolds, submitAdmissionInquiry } from '../api';
 import { addDays } from '../lib/calendarDateUtils.js';
 import { ymdInTaipei } from '../lib/sessionDates.js';
 import { holdDurationMinutes } from '../lib/trialHolds.js';
@@ -416,17 +416,13 @@ async function enroll() {
 async function runAction(action, payload) {
   if (busy.value || !detail.value) return false;
   const view = staffView;
-  const { id, trial_student_class_id: trialId } = detail.value;
+  const inquiry = detail.value;
   const token = props.token;
   busy.value = true;
   errorMessage.value = '';
   try {
-    if (action === 'enroll') {
-      // Both existing requests belong to the same inquiry even if the campus changes.
-      const result = await convertAdmissionTrial(token, trialId, payload);
-      payload = { student_class_id: result?.new_course?.id };
-    }
-    await admissionAction(token, id, action, payload);
+    if (action === 'enroll') await enrollAdmission(token, inquiry, payload, () => view === staffView);
+    else await admissionAction(token, inquiry.id, action, payload);
     if (view !== staffView) return false;
     await loadQueue();
     return view === staffView;
