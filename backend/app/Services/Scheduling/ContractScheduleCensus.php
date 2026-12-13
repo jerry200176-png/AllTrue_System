@@ -161,7 +161,9 @@ final class ContractScheduleCensus
                 $counts['under']++;
                 $counts['unfilled_lessons'] += -$delta;
                 $recent = ($byCourse[$id] ?? collect())->take(6)->all();
-                $last = max((string) $held->max('SessionDate'), (string) ($bookings[$id]->last_date ?? ''));
+                // As in ForwardSessionGenerator, any upcoming active row prevents a gap.
+                // Rescheduled and pending-leave rows are not necessarily unrecorded.
+                $last = max((string) ($recent[0]->SessionDate ?? ''), (string) ($bookings[$id]->last_date ?? ''));
                 $counts[$this->classifyTail($course, $recent, $last, $today)]++;
             } else {
                 $counts['balanced']++;
@@ -177,10 +179,10 @@ final class ContractScheduleCensus
      *
      * @param array<int,ClassSession> $recent
      */
-    private function classifyTail(StudentClass $course, array $recent, string $lastHeld, Carbon $today): string
+    private function classifyTail(StudentClass $course, array $recent, string $lastActive, Carbon $today): string
     {
         if ($course->scheduling_policy === 'manual_occurrence') return 'under_manual';
-        if ($lastHeld >= $today->toDateString()) return 'under_with_next';
+        if ($lastActive >= $today->toDateString()) return 'under_with_next';
 
         $rule = $this->classifier->classify($course, $recent, $today);
         if ($rule['classification'] !== CommitmentReasonCodes::CLASS_EXPLICIT) return 'under_unconfirmed';

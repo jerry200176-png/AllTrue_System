@@ -168,6 +168,21 @@ final class ContractScheduleCensusTest extends TestCase
         $this->assertSame(6, $result['mismatch_count']);
     }
 
+    public function test_a_future_active_row_prevents_a_gap_even_when_it_is_not_an_unrecorded_hold(): void
+    {
+        foreach (['rescheduled', 'leave_requested', 'leave'] as $status) {
+            $this->lesson($this->course(2), '2026-09-14', $status);
+        }
+        $this->lesson($this->course(2), '2026-09-14', 'cancelled');
+        $this->lesson($this->course(2), '2026-09-14', 'voided');
+
+        $report = $this->report();
+        $this->assertSame(5, $report['under']);
+        $this->assertSame(3, $report['under_with_next']);
+        $this->assertSame(2, $report['under_no_next_28d']);
+        $this->assertSame(8, $report['unfilled_lessons']); // confirmed leave does not spend a lesson
+    }
+
     public function test_counts_only_active_standalone_single_teacher_contracts_and_distinguishes_unsupported_minutes(): void
     {
         $package = DB::table('course_packages')->insertGetId([
