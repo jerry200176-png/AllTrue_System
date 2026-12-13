@@ -230,7 +230,7 @@ class BugReportService
         'severity_desc'   => null, // handled specially
     ];
 
-    public static function listForUser(int $userId, array $campusIds, array $filters = [], int $perPage = 20): array
+    public static function listForUser(int $userId, array $campusIds, array $filters = [], int $perPage = 20, ?int $page = null): array
     {
         $query = BugReport::query()->where('reporter_user_id', $userId)->withCount(['attachments', 'comments']);
 
@@ -241,7 +241,8 @@ class BugReportService
         self::applyFilters($query, $filters);
         self::applySort($query, $filters['sort'] ?? null, false);
 
-        $rows = $query->paginate($perPage);
+        // Keep the newest case first on timestamp ties. Tool callers pin the page independently of the HTTP query.
+        $rows = $query->orderByDesc('id')->paginate($perPage, page: $page);
 
         return self::formatPaginated($rows);
     }

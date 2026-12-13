@@ -152,8 +152,9 @@ class McpConnectorTest extends TestCase
         foreach ([['my_reports', [], 'reports'], ['search_help', ['query' => 'ZZ_NoSuchCard_6223'], 'results']] as [$tool, $input, $field]) {
             $result = $this->postJson('/mcp', $this->rpc($tool, $input), $headers)->assertOk()->json('result');
             $this->assertFalse($result['isError']);
-            $this->assertSame([$field => []], $result['structuredContent']);
-            $this->assertSame([$field => []], json_decode($result['content'][0]['text'], true, 512, JSON_THROW_ON_ERROR));
+            $expected = $tool === 'my_reports' ? ['has_more' => false, 'reports' => []] : [$field => []];
+            $this->assertSame($expected, $result['structuredContent']);
+            $this->assertSame($expected, json_decode($result['content'][0]['text'], true, 512, JSON_THROW_ON_ERROR));
         }
     }
 
@@ -431,6 +432,59 @@ class McpConnectorTest extends TestCase
         $this->assertSame([$kept->id], array_column($out['reports'], 'id'));
         $this->assertTrue($out['reports'][0]['logged_not_done']); // written down, not built: not plain "closed"
         $this->assertNotContains($left->id, array_column($out['reports'], 'id'));
+    }
+
+    public function test_director_can_check_progress_and_look_up_the_next_step_without_dismissing_the_inbox(): void
+    {
+        $campus = CampusFactory::new()->create();
+        $this->freezeTime();
+        $director = $this->allowedUser('D', [$campus->id]);
+        $staff = $this->user('S', 'staff');
+        $sample = ['CampusID' => $campus->id, 'reporter_user_id' => $director->id, 'title' => 'private title',
+            'description' => 'private details', 'severity' => 'low'];
+        $pending = BugReport::create(['status' => 'resolved'] + $sample);
+        $recorded = BugReport::create(['status' => 'closed'] + $sample);
+        BugReportStatusLog::create(['bug_report_id' => $recorded->id, 'changed_by' => $staff->id,
+            'from_status' => 'triaged', 'to_status' => 'closed', 'created_at' => now(),
+            'note' => BugReportService::CLOSED_AS_LOGGED_NOTE . ' {"kind":"suggestion"}']);
+        BugReportComment::create(['bug_report_id' => $pending->id, 'author_user_id' => $staff->id,
+            'body' => 'private reply', 'is_internal_note' => false, 'created_at' => now()]);
+        $headers = $this->bearer($this->connect($director)['access_token']);
+        $tools = $this->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'], $headers)
+            ->assertOk()->json('result.tools');
+        $names = array_column($tools, 'name');
+        $this->assertContains('my_reports', $names);
+        $this->assertContains('search_help', $names);
+
+        // 「我上次反映的處理好了嗎？」 A partial page is evidence about these rows only.
+        $recent = $this->postJson('/mcp', $this->rpc('my_reports', ['limit' => 1]), $headers)
+            ->assertOk()->json('result.structuredContent');
+        $this->assertTrue($recent['has_more']);
+        $this->assertSame($recorded->id, $recent['reports'][0]['id']);
+        $this->assertTrue($recent['reports'][0]['logged_not_done']);
+        $this->assertSame('closed', $recent['reports'][0]['status']);
+        $this->assertSame($recent, $this->postJson('/mcp?page=2', $this->rpc('my_reports', ['limit' => 1]), $headers)
+            ->assertOk()->json('result.structuredContent'));
+
+        // 「已記錄是什麼意思？還有要我確認的嗎？」 Follow the same terminology as the staff card.
+        $guide = $this->postJson('/mcp', $this->rpc('search_help', ['query' => '已記錄未做']), $headers)
+            ->assertOk()->json('result.structuredContent.results');
+        $this->assertStringContainsString('已記錄，還沒做', implode(' ', array_column($guide, 'text')));
+        $full = $this->postJson('/mcp', $this->rpc('my_reports'), $headers)
+            ->assertOk()->json('result.structuredContent');
+        $this->assertFalse($full['has_more']);
+        $this->assertStringNotContainsString('private', json_encode($full, JSON_THROW_ON_ERROR));
+        $this->assertSame([$pending->id], collect($full['reports'])->where('status', 'resolved')->pluck('id')->all());
+        $this->assertTrue(\App\Models\BugReportUserRead::where('user_id', $director->id)->doesntExist());
+
+        // The app intentionally marks this inbox as seen. Compare once, after checking the read-only result.
+        AuthToken::create(['user_id' => $director->id, 'token' => 'app-progress', 'expires_at' => now()->addHour()]);
+        $app = $this->getJson('/api/v1/bugs?branch_id='.$campus->id, $this->bearer('app-progress'))->assertOk()->json('data');
+        $fields = static fn ($row) => [$row['id'], $row['status'], $row['logged_not_done'], $row['created_at'], $row['updated_at']];
+        $this->assertSame(array_map($fields, $app), array_map($fields, $full['reports']));
+        $this->assertTrue(\App\Models\BugReportUserRead::where('user_id', $director->id)->exists());
+        $this->getJson('/api/v1/bugs?branch_id='.$campus->id.'&per_page=1&page=2', $this->bearer('app-progress'))
+            ->assertOk()->assertJsonPath('current_page', 2)->assertJsonPath('data.0.id', $pending->id);
     }
 
     public function test_search_help_follows_the_audience_rule_and_logs_declared_arguments_only(): void

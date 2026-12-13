@@ -12,6 +12,7 @@ use App\Models\UserCampus;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class BugReportApiTest extends TestCase
@@ -263,7 +264,7 @@ class BugReportApiTest extends TestCase
         $this->assertDatabaseMissing('bug_reports', ['title' => '拒絕惡意附件鍵名']);
     }
 
-    /** @dataProvider invalidAttachmentValues */
+    #[DataProvider('invalidAttachmentValues')]
     public function test_attachment_validation_rejects_non_file_entries(bool $mixed, string $value): void
     {
         Storage::fake('local');
@@ -1927,7 +1928,7 @@ class BugReportApiTest extends TestCase
             'suggestion shipped' => ['suggestion', true], 'UX shipped' => ['ux_friction', true]];
     }
 
-    /** @dataProvider selfFiledLoggedKinds */
+    #[DataProvider('selfFiledLoggedKinds')]
     public function test_self_super_admin_public_reply_reopens_only_its_logged_suggestion(string $kind, bool $shipped): void
     {
         [$token, $admin] = $this->createUserToken([1], 'self-logged@test.com', 'S');
@@ -1955,7 +1956,7 @@ class BugReportApiTest extends TestCase
             'resolved verification timeout' => ['timeout', false, false]];
     }
 
-    /** @dataProvider selfAdminCommentBoundaries */
+    #[DataProvider('selfAdminCommentBoundaries')]
     public function test_self_super_admin_comment_keeps_other_closed_paths_unchanged(string $kind, bool $internal, bool $other): void
     {
         [$token, $admin] = $this->createUserToken([1], 'self-boundary@test.com', 'S');
