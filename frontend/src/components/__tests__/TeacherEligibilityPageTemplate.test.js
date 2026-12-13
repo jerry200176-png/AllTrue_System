@@ -51,14 +51,124 @@ const mountPage = async (props = {}) => {
   return wrapper;
 };
 
+const queue = () => ({
+  events: [], achievements: [], deductions: [], admin_allowances: [],
+  cash_adjustments: [{ id: 51, teacher_id: 701, amount: 200, starts_on: '2026-11-01', reason: '測試補登', status: 'pending' }],
+});
+async function mountWithInputs() {
+  wrapper = mount(TeacherEligibilityPage, {
+    props: { branchId: 3, userRole: 'director', userId: 91 },
+    attachTo: document.body,
+  });
+  await flushPromises();
+}
+
 beforeEach(() => {
+  vi.setSystemTime(new Date(2026, 10, 15, 12));
   localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'unit-test-token' }));
   fetchMock = vi.fn(async () => json(payload()));
   vi.stubGlobal('fetch', fetchMock);
 });
-afterEach(() => { wrapper?.unmount(); wrapper = null; vi.unstubAllGlobals(); localStorage.clear(); });
+afterEach(() => { wrapper?.unmount(); wrapper = null; vi.useRealTimers(); vi.unstubAllGlobals(); localStorage.clear(); });
 
 describe('TeacherEligibilityPage on the template', () => {
+  it('waits for a scoped roster before any input read, then removes previous names on a failed campus change', async () => {
+    let release;
+    const requests = [];
+    fetchMock.mockImplementation((url) => {
+      requests.push(new URL(url, location.origin));
+      if (String(url).includes('/inputs')) return Promise.resolve(json(queue()));
+      return new Promise(resolve => { release = resolve; });
+    });
+    await mountWithInputs();
+    expect(requests.map(url => url.pathname.endsWith('/inputs'))).toEqual([false]);
+    release(json(payload({ settled_elsewhere: [{ teacher_id: 703, teacher_name: '測試跨校老師', campus_name: '其他校' }] })));
+    await flushPromises();
+    expect(requests).toHaveLength(2);
+    expect(Object.fromEntries(requests[1].searchParams)).toEqual({
+      start: '2026-11-01', end: '2026-11-30', branch_id: '3',
+    });
+    expect(wrapper.text()).toContain('測試跨校老師');
+    await wrapper.setProps({ branchId: 4 });
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('測試跨校老師');
+    release(json({ message: '讀取失敗' }, 503));
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('測試跨校老師');
+    expect(wrapper.find('.eligibility-input-panel').exists()).toBe(false);
+    expect(requests).toHaveLength(3);
+  });
+
+  it.each([
+    ['missing fields', {}],
+    ['invalid teacher', payload({ teachers: [null] })],
+    ['wrong month', payload({ period: { start: '2026-10-01', end: '2026-10-31' } })],
+    ['wrong campus', payload({ lock: { status: 'draft', branch_id: 4 } })],
+    ['invalid lock', payload({ lock: { status: 'missing' } })],
+  ])('does not enable actions or read inputs on an unusable report (%s)', async (_, report) => {
+    fetchMock.mockResolvedValue(json(report));
+    await mountWithInputs();
+    expect(wrapper.get('[role="alert"]').text()).toContain('無法載入正職薪資要件');
+    expect(wrapper.find('.eligibility-input-panel').exists()).toBe(false);
+    expect(wrapper.findAll('.header-actions button').slice(1).every(button => button.element.disabled)).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([200, 503])('waits for the totals refresh (%s) after a fast queue response before accepting another draft', async (status) => {
+    let release;
+    let reports = 0;
+    fetchMock.mockImplementation(async (url, options) => {
+      if (options?.method === 'POST') return json({ status: 'pending_hq_approval' });
+      if (String(url).includes('/inputs')) return json(queue());
+      if (++reports === 1) return json(payload());
+      return new Promise(resolve => { release = resolve; });
+    });
+    await mountWithInputs();
+    const confirm = wrapper.findAll('.eligibility-input-panel button').find(button => button.text() === '主任確認');
+    await confirm.trigger('click');
+    await flushPromises();
+    const add = wrapper.get('[data-payroll-add]');
+    expect(add.element.disabled).toBe(true);
+    await add.trigger('click');
+    await flushPromises();
+    expect(document.querySelector('[role=dialog]')).toBeNull();
+    release(json(payload(), status));
+    await flushPromises();
+    if (status === 200) expect(wrapper.get('[data-payroll-add]').element.disabled).toBe(false);
+    else expect(wrapper.get('[role=alert]').text()).toContain('待辦已更新');
+    expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
+  });
+
+  it('keeps a successful change distinct from a failed totals refresh and retries only the read', async () => {
+    await mountPage();
+    fetchMock.mockResolvedValueOnce(json({ message: '暫時無法更新' }, 503));
+    wrapper.getComponent({ name: 'TeacherEligibilityInputPanel' }).vm.$emit('changed');
+    await flushPromises();
+    const alert = wrapper.get('[role="alert"]');
+    expect(alert.text()).toContain('待辦已更新');
+    expect(alert.text()).toContain('不用再送一次');
+    expect(wrapper.find('.policy-chip').exists()).toBe(false);
+    const lock = wrapper.findAll('.header-actions button').find(button => button.text() === '鎖定本月');
+    expect(lock.element.disabled).toBe(true);
+    await alert.get('button').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(eligibilityReads()).toHaveLength(3);
+    expect(fetchMock.mock.calls.map(([, options]) => options?.method ?? 'GET')).toEqual(['GET', 'GET', 'GET']);
+  });
+
+  it('passes the current user to the queue without changing the API filter when switching people', async () => {
+    await mountPage({ userRole: 'super_admin', userId: 91 });
+    const panel = () => wrapper.getComponent({ name: 'TeacherEligibilityInputPanel' });
+    expect(panel().props('userId')).toBe(91);
+    expect(panel().props('userRole')).toBe('super_admin');
+    await wrapper.setProps({ userId: 92 });
+    await flushPromises();
+    expect(panel().props('userId')).toBe(92);
+    expect(eligibilityReads()).toHaveLength(2);
+    expect(eligibilityReads()[1]).toBe(eligibilityReads()[0]);
+  });
+
   it('is off the legacy list and uses no At* components or scoped style', () => {
     expect(legacyList).not.toContain('src/pages/TeacherEligibilityPage.vue');
     expect(source).not.toMatch(/design-system\/At/);

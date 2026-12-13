@@ -1605,6 +1605,7 @@ const PAGES = [
     names: ['王老師', '李大華老師', '陳小明'],
     rows: ['.desktop-table tbody tr td:first-child', '.teacher-card'],
     mock: async (page) => {
+      await page.clock.setFixedTime(new Date('2026-09-15T04:00:00Z'));
       const t = (id, name) => ({ teacher_id: id, teacher_name: name, overall_status: 'qualifies', review_required: false, settlement: { regular_subject_count: 4, tutoring_trial_subject_count: 2, payroll_subject_count: 6, one_to_three_count: 3, subject_count_bonus: 1200, one_to_three_bonus: 800, multiplier_pct: 105, weighted_bonus_amount: 2100, total_payout: 36000, payout_is_draft: false, adjustments: [{ label: '行政加給', amount: 500 }], multiplier_parts: [{ key: 'base', label: '基本', pct: 100 }] }, components: { weekly_16_segments: { status: 'qualifies', metrics: { regular_segments: 18, trial_segments: 2, total_segments: 20, meets_16_segments: true, course_sessions: [], weeks: [
         { metrics: { week_start: '2026-11-02', week_end: '2026-11-08', total_segments: 16.25, meets_16_segments: true, finished: true, daily_hours: { '2026-11-02': 5, '2026-11-03': 5.5 }, uncounted: { cancelled: 1 } } },
         { metrics: { week_start: '2026-11-09', week_end: '2026-11-15', total_segments: 15.25, finished: true } },
