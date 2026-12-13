@@ -71,11 +71,13 @@ it('in-app410 #4578 a failed apply is reported, not shown as a leave', async () 
   expect(deps.fetchRecords).not.toHaveBeenCalled();
 });
 it('in-app410 #4578 the make-up list shifts the renewal too and drops the lesson from the list', async () => {
-  const makeup = between('const submitMakeupMark = async (s) => {', 'const saveStatusEdit =');
+  const makeup = between('function retireMakeup(ids)', 'function retirePending(')
+    + between('const submitMakeupMark = async (s) => {', 'const saveStatusEdit =');
   const deps = {
     props: { userRole: 'director', branchId: 1, userId: 3 }, statusEditOwner: { value: 0 }, getToken: async () => 'synthetic',
     leaveBlockers: { value: [] }, leaveBlockerDate: { value: '' }, confirmSuccessorLeave: vi.fn().mockResolvedValue(true), leaveWithRenewalShift,
     makeupMsg: { value: '' }, makeupMsgType: { value: '' }, makeupMarkStatus: { value: { 11: 'leave' } }, makeupMarkSubmitting: { value: {} },
+    makeupLoading: { value: false }, makeupRequest: 0,
     makeupSessions: { value: [session, { ...session, class_session_id: 12 }] }, makeupTotal: { value: 2 },
     marking: () => false, retirePending: vi.fn(),
     fetchRecords: vi.fn(), fetchMakeupSessions: vi.fn(), statusLabelMap: { leave: '請假' }, extractApiError: e => e.message,
@@ -87,5 +89,6 @@ it('in-app410 #4578 the make-up list shifts the renewal too and drops the lesson
   expect(deps.makeupMsg.value).toBe('已補登請假並順延續約：王小明'); expect(deps.makeupMsgType.value).toBe('success');
   expect(deps.makeupSessions.value.map(r => r.class_session_id)).toEqual([12]); expect(deps.makeupTotal.value).toBe(1);
   expect(deps.retirePending).toHaveBeenCalledWith(11);
+  expect(deps.makeupMarkStatus.value).not.toHaveProperty('11');
   expect(deps.fetchRecords).toHaveBeenCalledOnce();
 });

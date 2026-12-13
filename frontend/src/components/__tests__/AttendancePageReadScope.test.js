@@ -254,6 +254,42 @@ describe('#6223 — handoff from the director day to attendance', () => {
     expect(writes).toEqual([]);
   });
 
+  const attendance = { id: 71, ClassSessionID: 45, Status: 'present', SignInDT: day + ' 08:00:00' };
+  const leave = { ...attendance, id: -46, ClassSessionID: 46, Status: 'leave', retro_leave_without_sign_in: false };
+  const recordList = (data, total) => answer({ data, current_page: 1, last_page: 1, per_page: 200, total });
+  it.each([
+    ['leave without sign-in', [leave], 0],
+    ['mixed', [attendance, leave, { ...leave, id: '-47', ClassSessionID: '47', retro_leave_without_sign_in: true }], 1],
+    ['leave with sign-in', [attendance, { ...leave, id: 72 }], 2],
+  ])('shows a full daily summary including %s', async (_label, rows, total) => {
+    await open({ records: () => recordList(rows, total) });
+    const summary = view.get('details:has([aria-label$="出缺勤摘要"])');
+    expect(summary.text()).toContain('已點名 ' + rows.length);
+    expect(view.get('[data-guide="attendance-records"]').text()).toContain('上次更新');
+    expect(writes).toEqual([]);
+  });
+
+  it.each([
+    ['missing ordinary record', [leave], 1],
+    ['wrong lesson', [{ ...leave, ClassSessionID: 44 }], 0],
+    ['wrong status', [{ ...leave, Status: 'late' }], 0],
+    ['wrong day', [{ ...leave, SignInDT: '2026-06-19 08:00:00' }], 0],
+    ['duplicate leave', [leave, leave], 0],
+    ['also signed in', [attendance, { ...leave, id: -45, ClassSessionID: 45 }], 1],
+    ['positive id not counted', [{ ...leave, id: 72 }], 0],
+  ])('keeps the summary incomplete for a mismatched supplement (%s)', async (_label, rows, total) => {
+    await open({ records: () => recordList(rows, total) });
+    expect(view.find('[aria-label$="出缺勤摘要"]').exists()).toBe(false);
+    expect(view.get('[data-guide="attendance-records"]').text()).not.toContain('上次更新');
+  });
+
+  it('never discounts a leave supplement from the weekly total', async () => {
+    await open({ records: q => q.has('date') ? list() : recordList([leave], 0) });
+    await action(view.get('[data-guide="attendance-records"]'), '最近 7 天').trigger('click');
+    await flushPromises();
+    expect(view.find('[aria-label$="出缺勤摘要"]').exists()).toBe(false);
+  });
+
   it('keeps the record summary in the selected period, distinct from the day queue', async () => {
     const records = () => view.get('[data-guide="attendance-records"]');
     const summary = () => view.get('details:has([aria-label$="出缺勤摘要"])');
@@ -423,6 +459,140 @@ describe('#6223 — handoff from the director day to attendance', () => {
     expect(makeup().find('select').exists()).toBe(false);
     expect(makeup().find('[role="alert"]').exists()).toBe(true);
     expect(writes).toEqual([]);
+  });
+
+  function queueOf(length) {
+    return Array.from({ length }, (_, i) => ({
+      ...lesson, id: 31 + i, class_session_id: 31 + i, student_name: '待核對' + (31 + i),
+    }));
+  }
+  function queuePage(q, queue, per = 50) {
+    const page = Number(q.get('page'));
+    return answer({
+      data: queue.slice((page - 1) * per, page * per),
+      current_page: page, total: queue.length, per_page: per, last_page: Math.max(1, Math.ceil(queue.length / per)),
+    });
+  }
+  async function loadMore() {
+    await action(makeup(), '載入更多').trigger('click');
+    await flushPromises();
+  }
+  async function markFirst() {
+    await makeup().get('select').setValue('absent');
+    await action(makeup(), '補登').trigger('click');
+    await flushPromises();
+  }
+  const receipt = () => answer({ ClassSessionID: 31, Status: 'absent' }, 201);
+  const choices = () => makeup().findAll('select');
+  const labels = () => choices().map(s => s.attributes('aria-label').split(' ')[0]);
+  it('keeps a verified arrival out of a makeup list still loading on first open', async () => {
+    const delayed = deferred();
+    await open({
+      today: () => list(writes.length ? [] : [scheduled]),
+      ended: () => reads.length === 1 ? delayed.wait : list(),
+      write: () => answer({ ClassSessionID: 31, Status: 'present' }, 201),
+    });
+    await action(pending(), '點名').trigger('click');
+    await flushPromises();
+    delayed.release(list([scheduled]));
+    await flushPromises();
+    expect(makeup().find('select').exists()).toBe(false);
+    expect(next().text()).toContain(complete);
+    expect(reads).toHaveLength(2);
+    expect(writes).toHaveLength(1);
+  });
+
+  it('never restores a marked lesson from the delayed initial day queue', async () => {
+    const delayed = deferred();
+    await open({
+      today: () => writes.length ? list() : delayed.wait,
+      ended: () => list([scheduled]), write: receipt,
+    });
+    await markFirst();
+    delayed.release(list([scheduled]));
+    await flushPromises();
+    expect(action(pending(), '點名')).toBeUndefined();
+    expect(next().text()).toContain(complete);
+    expect(writes).toHaveLength(1);
+  });
+
+  it.each(['single', 'batch'])('refills a shifted page after %s check-in from today', async mode => {
+    const queue = [scheduled, ...queueOf(5).slice(1)];
+    await open({
+      today: () => list(writes.length ? [] : [scheduled]),
+      ended: q => queuePage(q, queue.slice(writes.length), 3),
+      write: () => answer(mode === 'batch'
+        ? { results: [{ success: true, class_session_id: 31 }], success_count: 1, fail_count: 0 }
+        : { ClassSessionID: 31, Status: 'present' }, 201),
+    });
+    await choices()[2].setValue('late');
+    if (mode === 'batch') await pending().get('input[type="checkbox"]').setValue(true);
+    await action(pending(), mode === 'batch' ? '全部到班（1）' : '點名').trigger('click');
+    await flushPromises();
+    await loadMore();
+    expect(labels()).toEqual(queue.slice(1).map(row => row.student_name));
+    expect(choices()[1].element.value).toBe('late');
+    expect(reads.map(r => r.page)).toEqual(['1', '1', '2']);
+    expect(writes).toHaveLength(1);
+  });
+
+  it('loads all 59 remaining lessons after marking one of 60 without losing another choice', async () => {
+    const queue = queueOf(60);
+    await open({ ended: q => queuePage(q, queue.slice(writes.length)), write: receipt });
+    await choices()[1].setValue('late');
+    await markFirst();
+    expect(reads).toHaveLength(1);
+    await loadMore();
+    expect(labels()).toEqual(queue.slice(1).map(row => row.student_name));
+    expect(choices()[0].element.value).toBe('late');
+    expect(choices()[49].element.value).toBe('');
+    expect(action(makeup(), '載入更多')).toBeUndefined();
+    expect(reads.map(r => r.page)).toEqual(['1', '1', '2']);
+    expect(writes).toHaveLength(1);
+  });
+
+  it('repairs only the last shifted page and retains selections on both previously loaded pages', async () => {
+    const queue = queueOf(9);
+    await open({ ended: q => queuePage(q, queue.slice(writes.length), 3), write: receipt });
+    await loadMore();
+    await choices()[2].setValue('present');
+    await choices()[5].setValue('late');
+    await markFirst();
+    await loadMore();
+    expect(labels()).toEqual(queue.slice(1).map(row => row.student_name));
+    expect(choices()[1].element.value).toBe('present');
+    expect(choices()[4].element.value).toBe('late');
+    expect(reads.map(r => r.page)).toEqual(['1', '2', '2', '3']);
+    expect(writes).toHaveLength(1);
+  });
+
+  it('discards a page requested before the mark was confirmed', async () => {
+    const queue = queueOf(5);
+    const delayed = deferred();
+    const post = deferred();
+    await open({ ended: q => reads.length === 2 ? delayed.wait : queuePage(q, queue.slice(writes.length), 3), write: () => post.wait });
+    await markFirst();
+    await loadMore();
+    post.release(receipt());
+    await flushPromises();
+    delayed.release(queuePage(new URLSearchParams({ page: '2' }), queue, 3));
+    await flushPromises();
+    expect(labels()).toEqual(['待核對32', '待核對33']);
+    await loadMore();
+    expect(labels()).toEqual(queue.slice(1).map(row => row.student_name));
+    expect(writes).toHaveLength(1);
+  });
+
+  it('never transfers a selection if the same lesson now belongs to someone else', async () => {
+    const queue = queueOf(4);
+    await open({ ended: q => queuePage(q, queue.slice(writes.length), 3), write: receipt });
+    await choices()[1].setValue('late');
+    await markFirst();
+    queue[1].student_id++;
+    await loadMore();
+    expect(makeup().find('[role="alert"]').exists()).toBe(true);
+    expect(choices()).toHaveLength(0);
+    expect(writes).toHaveLength(1);
   });
 
   it('does not skip the remainder or show success if the next page no longer matches', async () => {

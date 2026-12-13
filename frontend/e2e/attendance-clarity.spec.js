@@ -1197,6 +1197,55 @@ test.describe('Attendance clarity — real Director workflow', () => {
     });
   }
 
+  test('keeps supplemental leave and all remaining lessons after a mark shifts a full page', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const { mutations } = await installAttendanceMocks(page, 'empty');
+    const reads = [];
+    await page.route('**/api/v1/attendance?**', route => {
+      const day = new URL(route.request().url()).searchParams.get('date');
+      const rows = [
+        { id: 42, ClassSessionID: 71, Status: 'present', person_name: '已到班學生' },
+        { id: -72, ClassSessionID: 72, Status: 'leave', person_name: '已請假學生', retro_leave_without_sign_in: false },
+      ];
+      return route.fulfill({ json: {
+        data: rows.map(r => ({ ...r, SignInDT: day + ' 08:00:00' })),
+        per_page: 200, current_page: 1, last_page: 1, total: 1,
+      } });
+    });
+    await page.route('**/api/v1/attendance/ended-sessions?**', route => {
+      const params = new URL(route.request().url()).searchParams;
+      const current = Number(params.get('page'));
+      reads.push(current);
+      const queue = Array.from({ length: 60 }, (_, i) => ({
+        ...longSession, session_date: params.get('end_date'), id: i + 101, class_session_id: i + 101,
+        student_name: '核對' + (i + 101), session_status: 'completed',
+      })).slice(mutations.length);
+      return route.fulfill({ json: {
+        data: queue.slice((current - 1) * 50, current * 50), total: queue.length,
+        per_page: 50, current_page: current, last_page: 2,
+      } });
+    });
+    await page.goto('/pilot-mount.html?page=attendance&role=director');
+    await expect(page.locator('summary').filter({ hasText: '今日點名摘要' })).toContainText('已點名 2');
+    const section = page.getByRole('region', { name: /待補點名/ });
+    const choices = section.locator('select');
+    await expect(choices).toHaveCount(50);
+    await choices.nth(1).selectOption('late');
+    await choices.first().selectOption('absent');
+    await section.getByRole('button', { name: '補登', exact: true }).first().click();
+    await expect(choices).toHaveCount(49);
+    await section.getByRole('button', { name: '載入更多' }).click();
+    await expect(choices).toHaveCount(59);
+    expect(await choices.evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label'))))
+      .toEqual(Array.from({ length: 59 }, (_, i) => '核對' + (i + 102) + ' 補登點名狀態'));
+    await expect(choices.first()).toHaveValue('late');
+    await expect(choices.nth(49)).toHaveValue('');
+    expect(reads).toEqual([1, 1, 2]);
+    expect(mutations).toEqual([expect.objectContaining({
+      path: '/api/v1/attendance', method: 'POST', body: expect.objectContaining({ ClassSessionID: 101, Status: 'absent' }),
+    })]);
+  });
+
   test('projected ordinary leave remains reversible beside an adjusted leave', async ({ page }) => {
     await installAttendanceMocks(page, 'empty');
     const rows = [false, true].map((adjusted, index) => ({

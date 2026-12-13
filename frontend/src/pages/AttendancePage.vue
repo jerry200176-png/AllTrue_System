@@ -884,7 +884,7 @@
           </tbody>
         </table>
         <div v-if="makeupHasMore" class="tw:flex tw:justify-center tw:p-3">
-          <Button type="button" variant="outline" :class="control.row" :disabled="makeupLoading" @click="fetchMakeupSessions(makeupPage + 1)">載入更多</Button>
+          <Button type="button" variant="outline" :class="control.row" :disabled="makeupLoading" @click="fetchMakeupSessions({ append: true })">載入更多</Button>
         </div>
       </template>
       <p v-if="makeupMsg" class="att-msg" :class="makeupMsgType" role="status">{{ makeupMsg }}</p>
@@ -1653,7 +1653,8 @@ const makeupMarkStatus = ref({});
 const makeupMarkSubmitting = pendingMarkSubmitting;
 const makeupMsg = ref('');
 const makeupMsgType = ref('');
-const makeupPage = ref(1);
+const makeupPageSize = 50;
+let makeupStride = makeupPageSize;
 const makeupHasMore = ref(false);
 const makeupTotal = ref(0);
 const makeupRange = recentDaysRangeTaipei(8);
@@ -2063,7 +2064,7 @@ const fetchRecords = async ({ background = false } = {}) => {
       if (!current()) return;
       if (!Array.isArray(data?.data)) throw new Error('Invalid records');
       fetchError.value = '';
-      recordsNotice.value = reviewPageMatches(data, 1, data.data.length) && data.last_page === 1 ? '' : '無法完整顯示';
+      recordsNotice.value = recordPageComplete(data, params.get('date')) ? '' : '無法完整顯示';
       records.value = data.data.map(r => ({ ...r, _editing: false, _newStatus: r.Status, _saving: false }));
       if (!recordsNotice.value) lastRefresh.value = new Date().toLocaleTimeString('zh-TW');
     } else if (res.status === 403) {
@@ -2273,13 +2274,23 @@ function marking(sessionId) {
 function retireMakeup(ids) {
   const before = makeupSessions.value.length;
   const remaining = makeupSessions.value.filter(row => !ids.has(row.class_session_id));
-  if (before === remaining.length) return;
+  if (before === remaining.length) {
+    if (ids.size && makeupLoading.value) fetchMakeupSessions({ append: makeupLoaded.value, keepNotice: true });
+    return;
+  }
+  // An earlier page request still used the offsets before this write.
+  ++makeupRequest;
+  makeupLoading.value = false;
   makeupSessions.value = remaining;
   makeupTotal.value = Math.max(0, makeupTotal.value - (before - remaining.length));
+  for (const id of ids) delete makeupMarkStatus.value[id];
 }
 
 function retirePending(id, unverified = false) {
-  if (!pendingSessions.value.some(row => row.class_session_id === id)) return;
+  if (!pendingSessions.value.some(row => row.class_session_id === id)) {
+    if (!pendingLoading.value) return;
+    if (!unverified) return void fetchPendingSessions();
+  }
   if (pendingLoading.value) {
     pendingRequest++;
     pendingLoading.value = false;
@@ -2397,6 +2408,25 @@ async function batchMarkAllPresent(scope) {
   }
 }
 
+// AttendanceController appends single-day leave rows after paginating sign-ins.
+function recordPageComplete(json, date) {
+  if (json.last_page !== 1) return false;
+  const signed = new Set();
+  const leaves = new Set();
+  for (const row of json.data) {
+    const id = String(row?.id);
+    const lesson = String(row?.ClassSessionID);
+    if (/^[1-9]\d*$/.test(id)) {
+      signed.add(lesson);
+      continue;
+    }
+    if (!date || row?.Status !== 'leave' || !/^[1-9]\d*$/.test(lesson) || id !== '-' + lesson
+      || String(row.SignInDT).slice(0, 10) !== date || leaves.has(lesson)) return false;
+    leaves.add(lesson);
+  }
+  return ![...leaves].some(id => signed.has(id)) && reviewPageMatches(json, 1, json.data.length - leaves.size);
+}
+
 function reviewPageMatches(json, page, length) {
   if (!Array.isArray(json?.data) || json.current_page !== page) return false;
   if (!Number.isSafeInteger(json.last_page) || json.last_page < page) return false;
@@ -2411,7 +2441,7 @@ function reviewPageMatches(json, page, length) {
 function clearMakeupRows() {
   makeupSessions.value = [];
   makeupTotal.value = 0;
-  makeupPage.value = 1;
+  makeupStride = makeupPageSize;
   makeupHasMore.value = false;
   makeupLoaded.value = false;
   makeupMarkStatus.value = {};
@@ -2427,7 +2457,7 @@ watch([() => props.branchId, () => props.userRole, () => props.userId, makeupSta
   clearMakeupRows();
 }, { flush: 'sync' });
 
-const fetchMakeupSessions = async (page = 1, { keepNotice = false } = {}) => {
+const fetchMakeupSessions = async ({ append = false, keepNotice = false } = {}) => {
   const request = ++makeupRequest;
   const scope = attendanceScope;
   const start = makeupStartDate.value;
@@ -2435,7 +2465,10 @@ const fetchMakeupSessions = async (page = 1, { keepNotice = false } = {}) => {
   const current = () => request === makeupRequest && scope === attendanceScope;
   makeupReadError.value = '';
   if (!keepNotice) makeupMsg.value = '';
-  if (page === 1) clearMakeupRows();
+  if (!append) clearMakeupRows();
+  // After marking a lesson, refill the shifted tail before reading the next page.
+  const page = Math.floor(makeupSessions.value.length / makeupStride) + 1;
+  const overlap = makeupSessions.value.length % makeupStride;
   if (!isTeacher.value && !props.branchId) return;
   if (!start || !end || start > end) {
     makeupReadError.value = '請確認起始和結束日期。';
@@ -2447,7 +2480,7 @@ const fetchMakeupSessions = async (page = 1, { keepNotice = false } = {}) => {
     if (!current()) return;
     if (!token) { makeupReadError.value = '請先登入後再查詢。'; return; }
     const qs = new URLSearchParams({
-      start_date: start, end_date: end, per_page: '50', page: String(page),
+      start_date: start, end_date: end, per_page: String(makeupPageSize), page: String(page),
     });
     if (props.branchId) qs.set('branch_id', String(props.branchId));
     const res = await fetch(`/api/v1/attendance/ended-sessions?${qs}`, {
@@ -2474,8 +2507,13 @@ const fetchMakeupSessions = async (page = 1, { keepNotice = false } = {}) => {
       teacher_name: r?.teacher_name || '',
       session_status: String(r?.session_status || r?.status || '').toLowerCase(),
     }));
-    const combined = [...makeupSessions.value, ...rows];
-    if (!reviewPageMatches(json, page, combined.length)
+    const stride = json?.per_page ?? (append ? makeupStride : rows.length || makeupPageSize);
+    const tail = makeupSessions.value.slice(makeupSessions.value.length - overlap);
+    const additions = rows.slice(overlap);
+    const combined = [...makeupSessions.value, ...additions];
+    if (!reviewPageMatches({ ...json, per_page: stride }, page, combined.length)
+      || (append && (json.total !== makeupTotal.value || stride !== makeupStride))
+      || tail.some((row, index) => Object.keys(row).some(key => row[key] !== rows[index]?.[key]))
       || new Set(combined.map(r => r.class_session_id)).size !== combined.length
       || rows.some(r => !/^\d{4}-\d{2}-\d{2}$/.test(r.session_date) || r.session_date < start || r.session_date > end
         || !['scheduled', 'completed', 'attended', 'absent'].includes(r.session_status)
@@ -2483,12 +2521,13 @@ const fetchMakeupSessions = async (page = 1, { keepNotice = false } = {}) => {
       makeupReadError.value = '待補點名資料不完整，請重新查詢。';
       return;
     }
-    makeupMarkStatus.value = { ...makeupMarkStatus.value, ...Object.fromEntries(rows.map(r => [r.class_session_id, ''])) };
+    makeupMarkStatus.value = { ...makeupMarkStatus.value, ...Object.fromEntries(additions.map(r => [r.class_session_id, ''])) };
     makeupSessions.value = combined;
-    makeupPage.value = page;
+    makeupStride = stride;
     makeupTotal.value = json.total;
     makeupHasMore.value = page < json.last_page;
     makeupLoaded.value = true;
+    if (overlap && makeupHasMore.value) await fetchMakeupSessions({ append: true, keepNotice: true });
   } catch {
     if (current()) makeupReadError.value = '待補點名暫時無法讀取，請重新查詢。';
   } finally {
@@ -2527,8 +2566,7 @@ const submitMakeupMark = async (s) => {
       if (shift === 'done') {
         makeupMsg.value = `已補登請假並順延續約：${s.student_name}`;
         makeupMsgType.value = 'success';
-        makeupSessions.value = makeupSessions.value.filter(r => r.class_session_id !== s.class_session_id);
-        makeupTotal.value = Math.max(0, makeupTotal.value - 1);
+        retireMakeup(new Set([s.class_session_id]));
         retirePending(s.class_session_id);
         fetchRecords();
       }
@@ -2562,8 +2600,7 @@ const submitMakeupMark = async (s) => {
       }
       makeupMsg.value = withPoolNotice(makeupMsg.value, json);
       makeupMsgType.value = 'success';
-      makeupSessions.value = makeupSessions.value.filter(r => r.class_session_id !== s.class_session_id);
-      makeupTotal.value = Math.max(0, makeupTotal.value - 1);
+      retireMakeup(new Set([s.class_session_id]));
       retirePending(s.class_session_id);
       fetchRecords();
     } else {
@@ -2585,7 +2622,7 @@ const submitMakeupMark = async (s) => {
       makeupMsg.value = '補登失敗：' + msg;
       makeupMsgType.value = 'error';
       if (isStale) {
-        fetchMakeupSessions(1, { keepNotice: true });
+        fetchMakeupSessions({ keepNotice: true });
       }
     }
   } catch (e) {

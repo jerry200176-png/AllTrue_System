@@ -6,7 +6,8 @@ import { matchesAttendanceReceipt } from '../../lib/sessionConsistency';
 // in-app #512 / #4982: the 待補點名 row must not default to 到班; a lesson the student missed was deducted by one click.
 const source = readFileSync(resolve(__dirname, '../../pages/AttendancePage.vue'), 'utf8');
 const between = (from, to) => source.slice(source.indexOf(from), source.indexOf(to, source.indexOf(from)));
-const submitSrc = between('const submitMakeupMark = async (s) => {', 'const saveStatusEdit =');
+const submitSrc = between('function retireMakeup(ids)', 'function retirePending(')
+  + between('const submitMakeupMark = async (s) => {', 'const saveStatusEdit =');
 const fetchSrc = between('const fetchMakeupSessions = async', 'const submitMakeupMark =');
 const row = { class_session_id: 11, student_id: 5, student_class_id: 1, student_name: 'S', teacher_id: 9 };
 afterEach(() => vi.unstubAllGlobals());
@@ -24,6 +25,7 @@ it('a chosen status is posted as is', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 201, json: async () => ({ ClassSessionID: 11, Status: 'absent' }) })));
   const deps = {
     makeupMsg: { value: '' }, makeupMsgType: { value: '' }, makeupMarkStatus: { value: { 11: 'absent' } }, makeupMarkSubmitting: { value: {} },
+    makeupLoading: { value: false }, makeupRequest: 0,
     makeupSessions: { value: [row] }, makeupTotal: { value: 1 }, getToken: async () => 't', fetchRecords: vi.fn(), statusLabelMap: { absent: '缺席' },
     withPoolNotice: m => m, leaveUnmarkedWithShift: vi.fn(), extractApiError: e => e.message, fetchMakeupSessions: vi.fn(),
     marking: () => false, retirePending: vi.fn(), matchesAttendanceReceipt,
@@ -35,6 +37,7 @@ it('a chosen status is posted as is', async () => {
   expect(deps.makeupMsgType.value).toBe('success');
   expect(deps.makeupSessions.value).toEqual([]);
   expect(deps.retirePending).toHaveBeenCalledWith(11);
+  expect(deps.makeupMarkStatus.value).not.toHaveProperty('11');
 });
 
 it('the list never seeds a default status and the button waits for a choice', () => {
