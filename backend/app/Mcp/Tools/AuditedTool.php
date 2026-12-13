@@ -3,37 +3,67 @@
 namespace App\Mcp\Tools;
 
 use App\Models\SecurityAuditEvent;
-use Illuminate\Http\Request as HttpRequest;
+use App\Services\StaffReads\ReadOperation;
+use Illuminate\Contracts\JsonSchema\JsonSchema;
+use Illuminate\JsonSchema\JsonSchema as Schema;
+use Illuminate\Validation\ValidationException;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
+use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Tool;
+use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
-/** Read-only tools run as the signed-in user (role + campuses from AttachAuthUser, never from arguments); each call writes one audit row (argument names only). */
-abstract class AuditedTool extends Tool
+#[IsReadOnly]
+final class AuditedTool extends Tool
 {
-    /** Argument names this tool declares; only these are ever logged (a client can send any other key). @var list<string> */
-    protected array $args = [];
+    public function __construct(string $id, private readonly ReadOperation $operation, string $title, string $description)
+    {
+        $this->name = $id;
+        $this->title = $title;
+        $this->description = $description;
+    }
 
-    /** @return array<string, mixed> */
-    abstract protected function run(Request $request, HttpRequest $http): array;
+    public function schema(JsonSchema $schema): array
+    {
+        return $this->operation->input($schema);
+    }
 
-    final public function handle(Request $request): Response
+    public function outputSchema(JsonSchema $schema): array
+    {
+        return $this->operation->output($schema);
+    }
+
+    public function handle(Request $request): Response|ResponseFactory
     {
         $http = request();
         $outcome = 'failure';
         $size = 0;
+        $keys = [];
         try {
-            $data = $this->run($request, $http);
+            $input = Schema::object($this->schema(...));
+            $keys = array_keys((array) ($input->toArray()['properties'] ?? []));
+            try {
+                // JSON Schema excludes booleans and numeric strings even when PHP can cast them.
+                $rules = Schema::rules($input);
+                foreach ($rules as $key => $constraints) {
+                    $rules[$key] = array_map(static fn ($rule) => $rule === 'integer' ? 'integer:strict' : $rule, $constraints);
+                }
+                $args = $request->validate($rules);
+            } catch (ValidationException) {
+                return Response::error('請依工具的欄位與範圍修正輸入後再查詢。');
+            }
+            $data = $this->operation->read($http, $args);
             $json = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+            $result = Response::make(Response::text($json))->withStructuredContent($data);
             $size = strlen($json);
             $outcome = 'success';
 
-            return Response::text($json);
+            return $result;
         } finally {
             SecurityAuditEvent::append('mcp.call', $outcome, [
                 'actor_type' => 'user', 'actor_id' => $http->attributes->get('auth_user')?->id,
             ], [
-                'tool' => $this->name(), 'arg_keys' => implode(',', array_intersect(array_keys($request->all()), $this->args)), 'result_bytes' => $size,
+                'tool' => $this->name(), 'arg_keys' => implode(',', array_intersect(array_keys($request->all()), $keys)), 'result_bytes' => $size,
             ]);
         }
     }

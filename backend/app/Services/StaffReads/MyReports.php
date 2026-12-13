@@ -1,0 +1,53 @@
+<?php
+
+namespace App\Services\StaffReads;
+
+use App\Models\BugReportComment;
+use App\Services\BugReportService;
+use Illuminate\Contracts\JsonSchema\JsonSchema;
+use Illuminate\Http\Request;
+
+final class MyReports implements ReadOperation
+{
+    private const DEFAULT_LIMIT = 10;
+    private const MAX_LIMIT = 20;
+
+    public function read(Request $actor, array $input): array
+    {
+        $userId = (int) $actor->attributes->get('auth_user')->id;
+        $limit = min(max((int) ($input['limit'] ?? self::DEFAULT_LIMIT), 1), self::MAX_LIMIT);
+        // listForUser treats [] as all campuses. Only the super admin may use that convention.
+        $all = $actor->attributes->get('auth_role') === 'super_admin';
+        $campusIds = $all ? [] : array_map('intval', (array) $actor->attributes->get('auth_campus_ids', []));
+        if (!$all && $campusIds === []) {
+            return ['reports' => []];
+        }
+        $rows = collect(BugReportService::listForUser($userId, $campusIds, [], $limit)['data']);
+        $lastReply = BugReportComment::query()->whereIn('bug_report_id', $rows->pluck('id'))->where('is_internal_note', false)
+            ->where('author_user_id', '!=', $userId)->groupBy('bug_report_id')->selectRaw('bug_report_id, MAX(created_at) as last_at')
+            ->pluck('last_at', 'bug_report_id');
+
+        return ['reports' => $rows->map(fn ($r) => [
+            'id' => (int) $r['id'], 'status' => (string) $r['status'], 'logged_not_done' => (bool) $r['logged_not_done'],
+            'created_at' => $r['created_at'], 'updated_at' => $r['updated_at'],
+            'last_staff_reply_at' => isset($lastReply[$r['id']]) ? \Illuminate\Support\Carbon::parse($lastReply[$r['id']])->toIso8601String() : null,
+        ])->all()];
+    }
+
+    public function input(JsonSchema $schema): array
+    {
+        return ['limit' => $schema->integer()->min(1)->max(self::MAX_LIMIT)->default(self::DEFAULT_LIMIT)];
+    }
+
+    public function output(JsonSchema $schema): array
+    {
+        return ['reports' => $schema->array()->max(self::MAX_LIMIT)->items($schema->object([
+            'id' => $schema->integer()->required(),
+            'status' => $schema->string()->required(),
+            'logged_not_done' => $schema->boolean()->required(),
+            'created_at' => $schema->string()->nullable()->required(),
+            'updated_at' => $schema->string()->nullable()->required(),
+            'last_staff_reply_at' => $schema->string()->nullable()->required(),
+        ])->withoutAdditionalProperties())->required()];
+    }
+}

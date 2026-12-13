@@ -22,6 +22,8 @@
     { "context": "communication",  "match": "Chat|Notification|Announcement|NotificationSync|FeedbackPush|Telegram|Alert|ActionInbox" },
     { "context": "parent-portal",  "match": "Parent|Line|Liff|Routing|Binding|Guardian" },
     { "context": "platform",       "match": "GlobalSearch" },
+    { "context": "platform",       "match": "^ReadOperation$" },
+    { "context": "support",        "match": "^(MyReports|SearchHelp)$" },
     { "context": "identity",       "match": "TriageToken" },
     { "context": "support",        "match": "BugReport|BugFamily|BugSafetyScreen|GitHubIssue|InappReport|InappStandingPolicy|InappRequesterGuard" },
     { "context": "curriculum",     "match": "Subject|Room|Grade|BaseData" },

@@ -80,7 +80,7 @@ explicit evidence. An empty or partial list cannot prove completion. If the user
 `search_help`. Avoid an extra identity lookup when the task already has sufficient context.
 
 The [Web controller](../backend/app/Http/Controllers/BugReportController.php) marks the
-inbox as seen on `GET /api/v1/bugs`. The [tool](../backend/app/Mcp/Tools/MyReportsTool.php)
+inbox as seen on `GET /api/v1/bugs`. The [read projection](../backend/app/Services/StaffReads/MyReports.php)
 uses the same [read service](../backend/app/Services/BugReportService.php) without that
 effect. Preserve unread counts, omit report text, and keep even a super admin's query
 limited to their own reports. This example sets the test for every automatic conversion.
@@ -91,7 +91,7 @@ limited to their own reports. This example sets the test for every automatic con
 | --- | --- | --- |
 | Inventory | [Generated route reference](REF_API_ROUTES.md) from Laravel, 591 entries at `b592283df` | Index by domain, version, method and path. Distinguish inventoried, contracted, approved and enabled. New routes enter the inventory with zero Agent access. |
 | Contract | Tested business services and Laravel MCP tool schemas | Assign a stable OpenAPI `operationId` to a reviewed operation. Derive tool name, purpose, typed inputs, bounded output, failure meaning and reference from the same definition. Check drift in CI. Keep policy and calculations in the service. |
-| Publish | [One server](../backend/app/Mcp/Servers/AllTrueServer.php) and three read tools from #6226 and #6230 | Select operations declaratively. Generate tool definitions for approved reads. Bind to a known in-process handler. Require a tailored projection for side effects or sensitive data. Unknown bindings, duplicate IDs and incompatible contracts fail validation. |
+| Publish | [One server](../backend/app/Mcp/Servers/AllTrueServer.php), [approved reads](../backend/app/Mcp/StaffReadProduct.php) and [generated tool reference](REF_MCP_TOOLS.md) | Use the reviewed list of in-process handlers. Run `php artisan mcp:catalog --json` from `backend` to inspect the contracts without invoking a tool. Require a tailored projection for side effects or sensitive data. Unknown bindings, duplicate IDs and incompatible contracts fail validation. |
 | Discover and call | `/mcp`, scoped OAuth with PKCE, account allow-list, campus checks, request throttle and audit | Compute the eligible product for `tools/list`. Recheck on every `tools/call`, including direct calls, revoked access and stale lists. Keep full schemas off unrelated tasks. |
 | Measure | HTTP and service tests in the existing CI | Exercise discovery, invocation, multi-step tasks and resulting state using synthetic records. Track regressions before expanding the pilot. |
 
