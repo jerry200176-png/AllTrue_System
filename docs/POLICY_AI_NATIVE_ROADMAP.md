@@ -1,15 +1,14 @@
 # AllTrue → AI-native SaaS — Evolution Roadmap
 
-> **Status:** Living roadmap (2026-07-10). Owner: CEO/CTO. Companion to
+> **Status:** Living roadmap (2026-12-13). Owner: CEO/CTO. Companion to
 > `docs/MODULE_PRODUCT_ENGINEERING_MATURITY_ROADMAP.md`.
-> **Principle:** every AI/BI feature reads a *stable, tested metric surface* — never
-> raw god-controller queries — so intelligence is trustworthy and cheap to evolve.
+> **Principle:** Web, App and AI share tested business services. Each interface exposes
+> only its approved operations and fields.
 
-## Where we are (2026-07-10)
+## Original baseline (2026-07-10)
 Reliability recovery is complete: canonical DB constraint (#957 D1), honest deploy
 (R62/R67), scheduler heartbeat (R68), nightly reproduction gate (#1080), private repo,
-rotated secrets. The system is **stable and self-auditing**. It is *not yet*
-**intelligent** — it reports state, it does not yet predict, explain, or act.
+rotated secrets. The original baseline covered state reporting and automated checks.
 
 ## Phase 0 — Metric surface (SHIPPED this cycle)
 - `BusinessDigestService` + `ops:business-digest` (read-only, nightly 04:10): revenue-at-risk,
@@ -37,13 +36,113 @@ rotated secrets. The system is **stable and self-auditing**. It is *not yet*
   remaining-sessions burn rate, leave frequency, evaluation sentiment (LearningRecord content).
 - v1: rule-based churn-risk score per student (no ML) surfaced to directors with the "why".
 - v2: LLM-assisted summary of at-risk students + suggested outreach (owner-approved actions only).
-- **Value:** proactive retention is the highest-leverage revenue lever for a補習班.
+- **Value:** proactive retention is the highest-leverage revenue lever for a tutoring center.
 
-## Phase 4 — AI-assisted administration (~ongoing, guardrailed)
-- LLM-drafted (human-approved) parent replies for in-app bug/feedback (extends GUIDE_SUPPORT_REPLY_MACROS).
-- Natural-language ops queries over the metric surface ("which 大安 students are churn-risk?").
-- Draft-only, never auto-execute writes; every mutation stays behind existing authz + PCR gates.
-- Delivery path (Founder 2026-12-11, epic #6223): one remote MCP server in AllTrue (`/mcp`) that directors connect to from their own AI app, instead of a built-in chat box. v1 (flag `MCP_ENABLED` + `MCP_ALLOWED_USER_IDS`, off by default): thin OAuth 2.1 (PKCE S256) over `auth_tokens` scope `mcp`, read-only tools (`whoami` first, then `search_help` and `my_reports`), one `mcp.call` audit row per call. Later versions and the draft-then-confirm writes are tracked in #6223.
+## Phase 4 — Agent-ready business capabilities
+
+**Goal (2026-12-13)** — Maintain each business decision once. A director using Web, App or a
+connected assistant should get the same answer for the same scope and instant. Each client
+gets the fields and actions it needs. Start with the director assistant, then reuse proven
+capabilities for TrueFit, operations, multi-Agent collaboration, partner integrations and multi-tenant education SaaS.
+[Track delivery and pilot decisions in #6223](https://github.com/jerry200176-png/AllTrue_System/issues/6223).
+
+### Follow one real task
+
+A director asks, “我回報的問題處理好了嗎？” Discover `my_reports`, read the caller's own
+reports in their current campuses, and distinguish a suggestion recorded for later from a
+fix awaiting verification. A closed case can mean a decision. Claim acceptance only with
+explicit evidence. An empty or partial list cannot prove completion. If the user needs instructions, look up the relevant staff guidance with
+`search_help`. Avoid an extra identity lookup when the task already has sufficient context.
+
+The [Web controller](../backend/app/Http/Controllers/BugReportController.php) marks the
+inbox as seen on `GET /api/v1/bugs`. The [tool](../backend/app/Mcp/Tools/MyReportsTool.php)
+uses the same [read service](../backend/app/Services/BugReportService.php) without that
+effect. Preserve unread counts, omit report text, and keep even a super admin's query
+limited to their own reports. This example sets the test for every automatic conversion.
+
+### From inventory to an authorized call
+
+| Stage | Existing foundation | Next step and acceptance |
+| --- | --- | --- |
+| Inventory | [Generated route reference](REF_API_ROUTES.md) from Laravel, 591 entries at `b592283df` | Index by domain, version, method and path. Distinguish inventoried, contracted, approved and enabled. New routes enter the inventory with zero Agent access. |
+| Contract | Tested business services and Laravel MCP tool schemas | Assign a stable OpenAPI `operationId` to a reviewed operation. Derive tool name, purpose, typed inputs, bounded output, failure meaning and reference from the same definition. Check drift in CI. Keep policy and calculations in the service. |
+| Publish | [One server](../backend/app/Mcp/Servers/AllTrueServer.php) and three read tools from #6226 and #6230 | Select operations declaratively. Generate tool definitions for approved reads. Bind to a known in-process handler. Require a tailored projection for side effects or sensitive data. Unknown bindings, duplicate IDs and incompatible contracts fail validation. |
+| Discover and call | `/mcp`, scoped OAuth with PKCE, account allow-list, campus checks, request throttle and audit | Compute the eligible product for `tools/list`. Recheck on every `tools/call`, including direct calls, revoked access and stale lists. Keep full schemas off unrelated tasks. |
+| Measure | HTTP and service tests in the existing CI | Exercise discovery, invocation, multi-step tasks and resulting state using synthetic records. Track regressions before expanding the pilot. |
+
+### Access, cost and reliability
+
+- Start with one read-only API product containing `whoami`, `my_reports` and `search_help`.
+  A product groups operations and limits. Effective access is the intersection of existing
+  user permissions, campus, verified Agent identity, client and task, then tenant and plan when those exist.
+  A purchase cannot expand a user's rights. Preserve the documented super-admin exception.
+  Apply the same checks to results, pagination and retries.
+- Keep `MCP_ENABLED` off by default and enforce `MCP_ALLOWED_USER_IDS`. Follow the
+  [pilot and data decisions](https://github.com/jerry200176-png/AllTrue_System/issues/6223#issuecomment-7626863772).
+  Reuse the route limit and audit outcomes without argument values. Separate per-actor,
+  product or tenant quotas only when one caller can crowd out others or costs differ.
+  Record durations, counts and sizes without report text or personal data.
+- Treat returned content as data. Ask for clarification on ambiguity. Retry transient reads
+  with a bound and backoff, respect retry hints, and stop on denial or invalid input.
+  A read must preserve domain state, including unread markers.
+- Future actions require a human-approved preview bound to actor, tenant, campus, payload,
+  version and expiry. Reauthorize at execution. Atomically deduplicate concurrent attempts,
+  return the prior result for the same request, reject changed inputs and reconcile unknown
+  outcomes before retrying. Test rollback and exactly one business effect under overlap.
+  Keep existing approval and PCR gates. Financial writes require separate Founder approval.
+
+### Adding a second MCP source
+
+Keep the current three public names stable. For additional servers, bind each approved
+`(source, operationId)` to a unique, namespaced external name. Reject duplicate public
+names at registration. Route by exact binding and never fall through to another provider.
+Treat an upstream list change as inventory awaiting review. An unknown, slow or unavailable
+source must leave independent local tasks usable. Check permissions again on each call.
+Scope any discovery cache to identity, product, task, tenant and policy revision.
+
+Use verified user **and** Agent identity, plus trusted task context. A delegated Agent gets
+at most the originating grant. Carry task correlation and each actor through the audit.
+Use independent upstream grants with minimal scope. Keep AllTrue credentials local.
+Before connecting an external service, prove collision handling, direct-call denial,
+revocation, partial failure and bounded retries with two synthetic providers.
+
+| Choice | Best fit | Costs and decision trigger |
+| --- | --- | --- |
+| Extend Laravel MCP now | One codebase, one trusted source, three reads | Reuse deployment, policy and tests. Measure binding effort and request cost. Avoid another process for the current pilot. |
+| Self-host [Envoy AI Gateway / Agent Router](https://theagentrouter.ai/docs/capabilities/mcp/) or [FastMCP composition](https://gofastmcp.com/docs/servers/composition) | Independently deployed providers need shared routing, isolation or protocol translation | Budget runtime, upgrades, on-call time and observability. Compare failure isolation and latency against the in-process baseline when a second real source is approved. |
+| Managed [API Gateway](https://cloud.google.com/api-gateway/pricing) or [Apigee](https://docs.cloud.google.com/apigee/docs/api-platform/reference/pay-as-you-go-updated-overview) with API hub | Many teams or partners need an operated gateway, onboarding, products and usage controls | Price calls, environments, networking, integration and exit effort. Check hosting and data terms before any trial. |
+
+Compare the same task mix and reliability requirements. Include engineering and incident
+hours at a consistent rate, infrastructure, usage, model tokens, and migration and exit
+costs over the same period. Choose a different gateway only if the measured savings or a
+required control justify it. Keep business decisions, portable schemas and contract tests
+in AllTrue. Run the same scenarios against any replacement before switching traffic.
+
+### Ship evidence in small steps
+
+1. **v1.1** — Fix the cached-route discrepancy, refusal audit and report status semantics
+   before pilot activation. Cover a director, a former campus, no campus and a super admin.
+2. **v1.2** — Prove the contract-to-tool path with approved reads. Compare the generated
+   reference with real discovery and validate returned data against declared schemas.
+   A new feature should need one reviewed binding plus its domain test wherever possible.
+3. **v1.3** — Run the director task above and refusal cases. Report successes over total,
+   incorrect completions, access violations, duplicate effects, calls and bytes per successful
+   task. Track latency, measured tokens when available, integration effort and recurring
+   deployment cost. Keep deterministic contract results separate from model evaluations.
+   Any unauthorized result or duplicate mutation blocks expansion.
+4. **v2–v6** — Rank the next read by staff time saved, recoverable revenue and support cost.
+   Evaluate scoped collections, attendance, renewal risk and director briefings before
+   leave and make-up drafts, proposed support replies and individually confirmed actions. Add personalization and continuous task evaluation using
+   the same product boundaries. Expand discovery infrastructure only with measured need.
+
+Design references — [Gateway operation selection](https://docs.cloud.google.com/api-gateway/docs/mcp-configure),
+[OpenAPI operations](https://spec.openapis.org/oas/v3.1.1.html#operation-object),
+[API hub inventory](https://docs.cloud.google.com/apigee/docs/apihub/operations-intro),
+[Apigee discovery and product limits](https://docs.cloud.google.com/apigee/docs/api-platform/apigee-mcp/manage-mcp-tool-access),
+[MCP tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools),
+[FastMCP conversion trade-offs](https://gofastmcp.com/integrations/openapi),
+[request identity](https://google.aip.dev/155) and [task evaluation](https://www.anthropic.com/engineering/writing-tools-for-agents).
+No added hosted gateway, model subscription or separate registry service is required for v1.
 
 ## Phase 5 — Automated engineering maintenance (~ongoing)
 - Extend the reproduction gate into a self-healing loop: when an owner-gated divergence has an
@@ -58,6 +157,5 @@ rotated secrets. The system is **stable and self-auditing**. It is *not yet*
 4. **Campus isolation & PII** — every metric/endpoint respects campus scope; no student PII leaves the box without owner sign-off (#889 PII inventory is a prerequisite for any external LLM use).
 
 ## Sequencing by the owner's priorities (impact→value→security→reliability→leverage)
-Phase 0 ✅ → **Phase 1 (BI dashboard)** → Phase 2 (anomaly) → Phase 3 (retention) in parallel with
-resolving the two open P0s (#1062 forward-generation, which Phase-0 now quantifies in NT$; and the
-canonical read-model build #957 that Phases 1-3 depend on). Phases 4-5 ride on top once 1-3 land.
+The BI sequence remains metrics → dashboard → anomaly detection → retention, using
+the tested read models from #957 and forward-coverage measures from #1062. Phase 4 can ship read-only tasks on already tested services in parallel. New BI queries depend on the corresponding scoped metrics from Phases 1–3.
