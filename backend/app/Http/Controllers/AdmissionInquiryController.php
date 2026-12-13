@@ -63,11 +63,12 @@ class AdmissionInquiryController extends Controller
     public function index(Request $request, AdmissionInquiryService $service)
     {
         abort_unless($service::enabled(), 404);
-        $query = AdmissionInquiry::query()->orderByDesc('created_at');
+        $query = AdmissionInquiry::query()->orderByDesc('created_at')->orderByDesc('id');
         $this->scope($query, $request);
         if ($request->filled('campus_id')) {
             $query->where('campus_id', (int) $request->query('campus_id'));
         }
+        $campus = clone $query;
         if ($request->filled('status')) {
             $status = (string) $request->query('status');
             abort_unless(in_array($status, [
@@ -80,9 +81,25 @@ class AdmissionInquiryController extends Controller
             ], true), 422, '狀態篩選無效。');
             $query->where('status', $status);
         }
-        $perPage = min((int) $request->query('per_page', '50'), 50);
+        // The pilot counts new inquiries once, even after they advance or close.
+        // Workload follows the current filter across all pages.
+        $now = Carbon::now('Asia/Taipei');
+        $thisWeek = $campus->reorder()
+            ->whereBetween('created_at', [$now->copy()->startOfWeek(Carbon::MONDAY), $now])
+            ->count();
+        $closed = [AdmissionInquiry::STATUS_ENROLLED, AdmissionInquiry::STATUS_LOST];
+        $stats = (clone $query)->reorder()->toBase()
+            ->selectRaw('COUNT(*) AS row_count')
+            ->selectRaw('COUNT(CASE WHEN status NOT IN (?, ?) AND assigned_to IS NULL THEN 1 END) AS unclaimed', $closed)
+            ->selectRaw('COUNT(CASE WHEN status NOT IN (?, ?) AND follow_up_at < ? THEN 1 END) AS due', [
+                ...$closed, $now->copy()->addDay()->startOfDay(),
+            ])->first();
+        $perPage = max(1, min((int) $request->query('per_page', '50'), 50));
+        $total = (int) $stats->row_count;
+        $lastPage = max(1, (int) ceil($total / $perPage));
+        $requested = min($lastPage, max(1, (int) $request->query('page', '1')));
         /** @var \Illuminate\Pagination\LengthAwarePaginator<int, AdmissionInquiry> $page */
-        $page = $query->paginate($perPage);
+        $page = $query->paginate($perPage, page: $requested, total: $total);
         $ownerNames = User::query()
             ->whereIn('id', $page->getCollection()->pluck('assigned_to')->filter()->map(fn ($id) => (int) $id)->unique()->all())
             ->pluck('Name', 'id');
@@ -99,7 +116,11 @@ class AdmissionInquiryController extends Controller
             'next_action' => $i->nextAction(),
             'last_action_at' => $i->lastActionAt(),
         ]);
-        return response()->json($page);
+        return response()->json($page->toArray() + ['summary' => [
+            'this_week' => $thisWeek,
+            'due' => (int) $stats->due,
+            'unclaimed' => (int) $stats->unclaimed,
+        ]]);
     }
 
     public function show(Request $request, AdmissionInquiry $admissionInquiry, AdmissionInquiryService $service)

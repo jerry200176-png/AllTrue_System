@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { whileResponsesPaused } from './fixtures/whileResponsesPaused.js';
 import { isFontCdn } from './fixtures/fontCdn.js';
 
 // This suite mounts a mocked Vue pilot page. Production smoke exercises only
@@ -20,7 +21,7 @@ const messages = [
   { id: 2, sender_user_id: 9001, sender_name: 'E2E Director', body: '已確認，謝謝。', message_type: 'text', created_at: '2026-09-09T09:01:00Z' },
 ];
 
-async function openChat(page, mode = 'normal') {
+async function openChat(page, mode = 'normal', pending = Promise.resolve()) {
   const consoleErrors = [];
   const failedRequests = [];
   let threadAttempts = 0;
@@ -34,7 +35,7 @@ async function openChat(page, mode = 'normal') {
   await page.route('**/api/v1/chat/**', async (route) => {
     const request = route.request();
     const url = request.url();
-    if (mode === 'loading' && request.method() === 'GET') await new Promise((resolve) => setTimeout(resolve, 700));
+    if (mode === 'loading' && request.method() === 'GET') await pending;
     if (url.includes('/messages')) {
       if (request.method() === 'POST') {
         const body = JSON.parse(request.postData() || '{}');
@@ -115,9 +116,10 @@ test('empty, loading, error, and long-content states remain clear and recoverabl
 
   const loadingPage = await context.newPage();
   await loadingPage.setViewportSize({ width: 390, height: 900 });
-  const loading = openChat(loadingPage, 'loading');
-  await expect(loadingPage.getByRole('status')).toContainText('載入聊天列表中');
-  await loading;
+  await whileResponsesPaused(async pending => {
+    await openChat(loadingPage, 'loading', pending);
+    await expect(loadingPage.getByRole('status')).toContainText('載入聊天列表中');
+  });
   await expect(loadingPage.locator('.loading-box')).toHaveCount(0);
   await expect(loadingPage.getByText('教務協作')).toBeVisible();
 
