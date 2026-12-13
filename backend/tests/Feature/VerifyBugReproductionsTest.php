@@ -10,6 +10,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -154,9 +155,8 @@ class VerifyBugReproductionsTest extends TestCase
 
     /**
      * in-app #530 / #4991: a shared-pool member whose weekly lessons stopped while the pool still has lessons.
-     *
-     * @dataProvider taipeiInstants
      */
+    #[DataProvider('taipeiInstants')]
     public function test_shared_pool_member_generation_stopped_counts_only_starved_running_members(string $taipeiNow = '2026-11-14 00:30:00'): void
     {
         Carbon::setTestNow(Carbon::parse($taipeiNow, 'Asia/Taipei'));
@@ -191,7 +191,7 @@ class VerifyBugReproductionsTest extends TestCase
         $this->assertSame(0, $this->condition($key)['count']);
     }
 
-    /** @dataProvider taipeiInstants */
+    #[DataProvider('taipeiInstants')]
     public function test_stranded_prepaid_course_uses_the_app_calendar_day(string $taipeiNow): void
     {
         Carbon::setTestNow(Carbon::parse($taipeiNow, 'Asia/Taipei'));
@@ -204,7 +204,7 @@ class VerifyBugReproductionsTest extends TestCase
         $this->assertSame(1, $this->condition($key)['count']);
     }
 
-    /** @dataProvider taipeiInstants */
+    #[DataProvider('taipeiInstants')]
     public function test_attended_session_without_learning_record_uses_the_app_clock_for_started(string $taipeiNow): void
     {
         Carbon::setTestNow(Carbon::parse($taipeiNow, 'Asia/Taipei'));
@@ -226,9 +226,8 @@ class VerifyBugReproductionsTest extends TestCase
 
     /**
      * #4991 line 3: an upcoming live lesson of a usage-locked running course blocks a slot no one can teach.
-     *
-     * @dataProvider taipeiInstants
      */
+    #[DataProvider('taipeiInstants')]
     public function test_seat_held_by_finished_contract_counts_only_live_upcoming_lessons_of_locked_running_courses(string $taipeiNow): void
     {
         Carbon::setTestNow(Carbon::parse($taipeiNow, 'Asia/Taipei'));
@@ -454,9 +453,8 @@ class VerifyBugReproductionsTest extends TestCase
      * TD-092: behaviour lock behind FIT-21's source match. Each enforced condition, seeded with one bad row while every
      * other enforced condition gets an unreachable baseline, must alone fail the command and read REGRESSED. A handle()
      * change that skips a key, zeroes its count, ignores the flag or stops counting it toward the exit code fails here.
-     *
-     * @dataProvider enforcedConditions
      */
+    #[DataProvider('enforcedConditions')]
     public function test_each_enforced_condition_alone_fails_the_command(string $key): void
     {
         $others = array_diff(array_merge(...array_values(self::enforcedConditions())), [$key]);

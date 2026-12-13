@@ -6,6 +6,7 @@ use App\Models\{Campus, Student, StudentClass};
 use App\Services\ScheduleGuardService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class ScheduleGuardCurrentReadTest extends TestCase
@@ -226,7 +227,7 @@ class ScheduleGuardCurrentReadTest extends TestCase
         return $course;
     }
 
-    /** @dataProvider unrelatedCourseScopes */
+    #[DataProvider('unrelatedCourseScopes')]
     public function test_current_class_session_scan_does_not_lock_unrelated_course_or_session(bool $sameCampus, bool $sameStudent): void
     {
         $original = $this->originalConnection;
@@ -334,7 +335,7 @@ class ScheduleGuardCurrentReadTest extends TestCase
         }
     }
 
-    /** @dataProvider sourceOccurrenceModes */
+    #[DataProvider('sourceOccurrenceModes')]
     public function test_current_source_occurrence_sees_a_substitute_committed_after_snapshot(bool $v2): void
     {
         config(['feature_flags.values.FEATURE_SCHEDULE_OCCURRENCE_V2' => $v2]);
@@ -393,7 +394,7 @@ class ScheduleGuardCurrentReadTest extends TestCase
         app(ScheduleGuardService::class)->validateCourseOccurrence($stale, $campus->id, '2026-12-29', '13:00', '15:00', true);
     }
 
-    /** @dataProvider provenanceReaders */
+    #[DataProvider('provenanceReaders')]
     public function test_current_provenance_locks_do_not_block_another_day_of_the_same_course(string $kind): void
     {
         $original = $this->originalConnection;
