@@ -214,6 +214,7 @@ describe('分校問班', () => {
       if (opts.method === 'POST') {
         sent.push([path, JSON.parse(opts.body)]);
         target.status = 'enrolled';
+        target.next_action = 'done';
         target.enrolled_student_class_id = 71;
         if (mode === 'reply lost') throw new TypeError('連線中斷');
         return response({ new_course: { id: 71 }, admission_inquiry: { id: 1, status: 'enrolled', student_class_id: 71 } });
@@ -229,6 +230,7 @@ describe('分校問班', () => {
     }]]);
     expect(detailReads).toBe(mode === 'reply lost' ? 3 : 2);
     expect(wrapper.text()).toContain('已連結正式課程');
+    expect(wrapper.find('.admission-action-box').exists()).toBe(false);
     expect(wrapper.find('[role="alert"]').exists()).toBe(false);
   });
 

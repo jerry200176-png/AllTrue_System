@@ -185,7 +185,7 @@
             <div class="admission-mini-form"><input v-model="followUpAt" type="date" aria-label="下次追蹤日期" /><AtButton shape="rect" variant="primary" class="admission-button" :loading="busy" @click="saveFollowUp">儲存追蹤</AtButton></div>
           </div>
           <div class="admission-workflow" aria-label="當前推進動作">
-            <div class="admission-action-box">
+            <div v-if="openInquiry(detail)" class="admission-action-box">
               <div v-if="detail.next_action && detail.next_action !== 'claim'" class="admission-action-title"><span class="material-symbols-outlined" aria-hidden="true">play_circle</span><strong>下一步：{{ nextActionLabel(detail.next_action) }}</strong></div>
               <div v-if="detail.status === 'new'" class="admission-action-content">
                 <textarea v-model="contactNote" aria-label="聯絡重點" rows="2" maxlength="1000" placeholder="記錄本次聯絡重點（選填）"></textarea>
@@ -230,7 +230,7 @@
                 </div>
               </div>
             </div>
-            <div v-if="detail.status === 'enrolled'" class="admission-success compact" role="status"><span class="material-symbols-outlined" aria-hidden="true">task_alt</span>已連結正式課程，學生不需重複建立。</div>
+            <div v-if="detail.status === 'enrolled'" class="admission-success compact" role="status"><span class="material-symbols-outlined" aria-hidden="true">task_alt</span>已連結正式課程</div>
             <div v-if="detail.status === 'lost'" class="admission-empty compact" role="status">此詢問已結案（暫不繼續）。</div>
           </div>
           <details v-if="detail.history?.length" class="admission-history" aria-label="詢問歷程">

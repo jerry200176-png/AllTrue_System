@@ -137,9 +137,11 @@ test.describe('Admissions Workflow Clarity Browser Verification', () => {
       await page.locator('.admission-queue-item').nth(6).click();
       await expect(page.locator('.admission-pipeline-node').nth(4)).toHaveClass(/current/);
       await expect(page.locator('.admission-detail').getByText('已連結正式課程')).toBeVisible();
+      await expect(page.locator('.admission-action-box')).toHaveCount(0);
 
       await page.locator('.admission-queue-item').nth(7).click();
       await expect(page.locator('.admission-detail').getByText('此詢問已結案（暫不繼續）')).toBeVisible();
+      await expect(page.locator('.admission-action-box')).toHaveCount(0);
 
       await page.locator('.admission-queue-item').nth(8).click();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2);
