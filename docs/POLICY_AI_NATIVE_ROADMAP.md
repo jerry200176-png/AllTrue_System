@@ -116,6 +116,38 @@ limited to their own reports. This example sets the test for every automatic con
   outcomes before retrying. Test rollback and exactly one business effect under overlap.
   Keep existing approval and PCR gates. Financial writes require separate Founder approval.
 
+### Production operations
+
+Keep these responsibilities separate in the existing products. A channel authenticates
+the caller and returns a response. The coordinator chooses a bounded next step. A model
+or a rule can propose a tool and inputs. The backend [checks access](https://docs.cloud.google.com/gemini-enterprise-agent-platform/scale/runtime/manage-agent-access)
+on each call and the business service owns the result. A client-supplied role or a model
+decision grants no authority. A model outage must leave the original workflow available.
+
+| State | Authority and lifetime |
+| --- | --- |
+| [Conversation](https://docs.cloud.google.com/gemini-enterprise-agent-platform/scale/sessions) | Keep the minimum confirmed conditions for a short time in the current account and subject. Drop or refresh them on changes. No transcript is needed for a week or time change. |
+| Task | When an action spans turns, reuse the product's draft and request state. Distinguish missing details, waiting for confirmation, in progress, result unknown, verified, failed and expired. On timeout after submission, look up the existing request before trying again. |
+| Business record | Only the product can confirm the effect. Reread its record or check the authoritative receipt. An assistant's memory, a successful tool response and an opened form cannot establish that a booking was made. |
+
+Start with [request correlation](../backend/app/Http/Middleware/AssignRequestId.php) and
+[existing audit events](../backend/app/Models/SecurityAuditEvent.php). Link attempts
+with opaque server IDs where the runner controls the task. Distinguish retries and
+stages. Group by approved operation, outcome and bounded reason. Track elapsed time
+and result bytes. Exclude prompts, arguments, replies, credentials and identifiers from
+metrics and trace payloads. Retain existing access and retention limits. Keep optional
+telemetry failures independent of the core transaction and preserve required audit gates.
+
+For each representative task report eligible cases, clarifications, verified completions,
+failures and unknown outcomes. Track tool reliability separately. Report model, token
+usage and costs only when available. External clients can leave them unknown. Record
+the source and unit of each estimate. Compare the same cohort and observation window
+before changing providers, adding a task store or running a tracing service.
+See [monitoring](https://docs.cloud.google.com/gemini-enterprise-agent-platform/scale/runtime/monitoring),
+[tracing](https://docs.cloud.google.com/gemini-enterprise-agent-platform/scale/runtime/tracing),
+[agent evaluation](https://docs.cloud.google.com/gemini-enterprise-agent-platform/optimize/evaluation/evaluate-agents)
+and [OpenTelemetry tool operations](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/execute-tool.md).
+
 ### Adding a second MCP source
 
 Keep the current three public names stable. For additional servers, bind each approved
