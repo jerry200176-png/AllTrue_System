@@ -46,6 +46,31 @@ gets the fields and actions it needs. Start with the director assistant, then re
 capabilities for TrueFit, operations, multi-Agent collaboration, partner integrations and multi-tenant education SaaS.
 [Track delivery and pilot decisions in #6223](https://github.com/jerry200176-png/AllTrue_System/issues/6223).
 
+### Three everyday tasks
+
+Use the [ADK event loop](https://adk.dev/runtime/event-loop/) as a design reference.
+The **Agent** identifies intent and asks for missing facts. A **Tool** uses the product's
+own service. The **Runner** checks access, applies a time and call budget, validates
+results and hands back control on failure. A [**Session**](https://adk.dev/sessions/session/)
+holds only the short-lived facts needed for the next turn. Scope them to the current
+account, actor, assistant, location and subject. Recheck access and refresh facts on
+change, expiry or withdrawal. Keep household, staff and café data in their own systems.
+
+| Entry point | First acceptance task | Extend where it saves work |
+| --- | --- | --- |
+| Director's chosen MCP client | “我回報的問題處理好了嗎？接下來要做什麼？” Distinguish a recorded request, a pending check and a confirmed outcome. | Use [today's classes](../backend/app/Services/DirectorTodaySessions.php) and the [decision center](../backend/app/Http/Controllers/DirectorOperationsTrustController.php) for a campus briefing. Prioritize operational follow-up, student progress, learning analysis, scheduling, make-ups, enrollment and family communication drafts. |
+| [Parent study week](../frontend/src/components/parent/ParentStudyWeek.vue) | “這週還有哪些功課沒做？上週呢？” Keep the intent across weeks. Distinguish no tasks, zero completed, partial results and a failed request. Drop the context on switching children. | Add family-visible TrueFit feedback, class schedules, leave and make-up requests. The [family session](../backend/app/Http/Controllers/ParentStudyTaskController.php) determines the child. Teacher observations and internal diagnoses stay private. |
+| Café LINE Bot in its own product | “明天下午四個人有包廂嗎？” then “三點，兩小時。” Resolve the store, capacity and time against live slots. Show why the room fits. | Open a prefilled reservation for review. Recheck availability at submission. A recommendation holds no inventory. Keep the original menu, booking form and staff contact. |
+
+Ask one focused question when a date, campus, subject or action is ambiguous. Never
+report an empty result from a failed read. For a change, show a draft, require the user's
+[confirmation](https://adk.dev/tools-custom/confirmation/) and let the existing system validate
+and execute it. Keep original controls usable independently. [Evaluate](https://adk.dev/evaluate/)
+the selected tools, final answer, actual side effects, isolation, retries and failure path.
+Report local simulations, live model results, merge, deployment and enablement separately.
+New exposure of sensitive data, permission changes, payments, major product decisions
+and production activation require a separate Founder decision.
+
 ### Follow one real task
 
 A director asks, “我回報的問題處理好了嗎？” Discover `my_reports`, read the caller's own
