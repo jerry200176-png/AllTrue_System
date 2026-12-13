@@ -1,12 +1,12 @@
 <script setup>
 // #4970 step 4b: per-student learning-plan Gantt (pure CSS grid). Read-only bars + a list with the controls.
-import { computed, nextTick, ref, watch } from 'vue';
-import { Check, CircleDashed, Clock, TriangleAlert } from '@lucide/vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { ArrowDown, Check, CircleDashed, Clock, TriangleAlert } from '@lucide/vue';
 import { authedFetch } from '../../lib/authedFetch';
 import { GRADES, SUBJECTS } from '../../lib/constants';
 import { ymdInTaipei } from '../../lib/sessionDates';
 import {
-  STATE_LABELS, barSpan, buildTimeline, dateRangeText, examMarkers, lessonDoneText, markerPercent, summaryText, unitAriaText, unitState,
+  STATE_LABELS, activeCourses, barSpan, buildTimeline, currentPlans, dateRangeText, examMarkers, lessonDoneText, markerPercent, summaryText, unitAriaText, unitState,
 } from '../../lib/learningPlanGantt';
 import ConfirmDialog from '../app-overlay/ConfirmDialog.vue';
 import { Badge } from '../ui/badge';
@@ -19,8 +19,9 @@ const props = defineProps({
   studentId: { type: [Number, String], required: true },
   branchId: { type: [Number, String], default: null },
   studentGrade: { type: String, default: '' },
+  targetPlanId: { type: [Number, String], default: null },
 });
-const emit = defineEmits(['changed']); // a plan was written: the profile overview re-reads its taught units (#6094)
+const emit = defineEmits(['changed', 'saving']);
 
 const FIELD = 'tw:h-11 tw:w-full tw:min-w-0 tw:rounded-md tw:border tw:bg-background tw:px-2 tw:text-sm';
 const TITLE_W = 'var(--gantt-title-w)';
@@ -55,7 +56,7 @@ async function api(path, options = {}) {
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
   });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status === 403 ? '你沒有這位學生學習計畫的權限' : body.message || `HTTP ${res.status}`, res.status);
+  if (!res.ok) throw new ApiError(res.status === 403 ? '你沒有這位學生學習計畫的權限' : body?.message || `HTTP ${res.status}`, res.status);
   return body;
 }
 
@@ -69,7 +70,9 @@ const sections = computed(() => {
 const chart = (plan) => {
   const timeline = buildTimeline(plan.plan_start, plan.plan_end);
   const units = [...(plan.units || [])].sort((a, b) => a.sort_order - b.sort_order);
-  return { timeline, units, markers: examMarkers(timeline, plan), todayPercent: markerPercent(timeline, today.value) };
+  const late = units.filter(u => unitState(u, today.value) === 'behind');
+  const firstBehind = late.length === plan.units_behind ? late[0] : null;
+  return { timeline, units, firstBehind, markers: examMarkers(timeline, plan), todayPercent: markerPercent(timeline, today.value) };
 };
 
 // Open the chart with the today line about a third from the left of the visible track (start if today is before the plan, end if after).
@@ -84,51 +87,97 @@ function scrollToToday(plan) {
   if (pct === null) { el.scrollLeft = today.value < plan.plan_start ? 0 : el.scrollWidth; return; }
   el.scrollLeft = Math.max(0, (pct / 100) * track - (el.clientWidth - title) / 3);
 }
-const scrollAllToToday = async () => { await nextTick(); plans.value.forEach(scrollToToday); };
+const targets = new Map();
+function setTarget(id, el) {
+  if (el) targets.set(id, el); else targets.delete(id);
+}
+function goToUnit(id) {
+  const row = targets.get(id);
+  if (!row) return;
+  row.focus({ preventScroll: true });
+  row.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+}
 
 let loadSeq = 0;
-async function load({ keepError = false } = {}) {
-  if (!props.studentId) return; // the parent clears the id on close while this is still mounted: no /students/null request
-  const my = ++loadSeq;
+let scope = 0;
+async function load({ refresh = false } = {}) {
   const id = props.studentId;
-  today.value = ymdInTaipei();
+  if (!id) return;
+  const my = ++loadSeq;
   loading.value = true;
   loadError.value = '';
-  if (!keepError) actionError.value = '';
+  if (!refresh) actionError.value = '';
   try {
-    const [c, p] = await Promise.all([api(`/student-classes?student_id=${id}&status=active&per_page=100`), api(`/students/${id}/learning-plans`)]);
+    const current = api(`/students/${id}/learning-plans`).then(body => currentPlans(body, id));
+    if (refresh) emit('changed', current);
+    const [active, rows] = await Promise.all([
+      api(`/student-classes?student_id=${id}&status=active&per_page=100`).then(body => activeCourses(body, id)), current,
+    ]);
     if (my !== loadSeq) return;
-    const list = c.data?.data ?? c.data ?? c;
-    courses.value = (Array.isArray(list) ? list : []).filter((x) => x.status !== 'inactive');
-    plans.value = p.data || [];
-    if (!keepError) scrollAllToToday(); // not after a write: keep where the user scrolled
+    today.value = ymdInTaipei();
+    targets.clear();
+    courses.value = active;
+    plans.value = rows;
+    if (!refresh) {
+      await nextTick();
+      if (my !== loadSeq) return;
+      plans.value.forEach(scrollToToday);
+      if (props.targetPlanId) goToUnit(props.targetPlanId);
+    }
   } catch (e) {
-    if (my === loadSeq) loadError.value = e.message || '載入失敗，請稍後再試';
+    if (my !== loadSeq) return;
+    courses.value = [];
+    plans.value = [];
+    loadError.value = e.message || '載入失敗，請稍後再試';
   } finally {
     if (my === loadSeq) loading.value = false;
   }
 }
 
-/** One write, then reload. A 403 means this user cannot write here: hide the write controls from then on. */
-async function write(path, method, body) {
-  if (saving.value) return false;
+/** A lost reply can still mean the write committed. Verify by reading, never by repeating the write. */
+async function write(path, method, body, plan = null) {
+  if (saving.value || loading.value || loadError.value || readOnly.value || !props.studentId) return false;
+  const my = scope;
   saving.value = true;
+  emit('saving', true);
   actionError.value = '';
   try {
-    await api(path, { method, body: JSON.stringify(body) });
-  } catch (e) {
-    if (e.status === 403) { readOnly.value = true; actionError.value = '你不是這門課的授課老師，只能查看學習計畫'; } else actionError.value = e.message;
-    saving.value = false;
-    return false;
+    let receipt;
+    try {
+      receipt = (await api(path, { method, body: JSON.stringify(body) }))?.data;
+    } catch (e) {
+      if (my !== scope) return false;
+      if (e.status >= 400 && e.status < 500 && e.status !== 408) {
+        if (e.status === 403) {
+          readOnly.value = true;
+          actionError.value = '你不是這門課的授課老師，只能查看學習計畫';
+        } else actionError.value = e.message;
+        return false;
+      }
+    }
+    if (my !== scope) return false;
+    if (!receipt?.id || (plan && receipt.id !== plan.id)
+      || Number(receipt.student_class_id) !== Number(plan?.student_class_id ?? body.student_class_id)
+      || (receipt.student_id != null && Number(receipt.student_id) !== Number(props.studentId))) {
+      actionError.value = '未能確認儲存結果，請先核對最新進度。';
+    }
+    await load({ refresh: true });
+    return my === scope;
+  } finally {
+    if (my === scope) { saving.value = false; emit('saving', false); }
   }
-  emit('changed');
-  try { await load({ keepError: true }); } finally { saving.value = false; }
-  return true;
 }
 
 async function toggle(plan, unit, event) {
+  const my = scope;
   const checked = event.target.checked;
-  if (!(await write(`/learning-plans/${plan.id}/units/${unit.id}`, 'PATCH', { completed: checked }))) event.target.checked = !checked;
+  const sent = await write(`/learning-plans/${plan.id}/units/${unit.id}`, 'PATCH', { completed: checked }, plan);
+  if (my !== scope) return;
+  const current = plans.value.find(p => p.id === plan.id)?.units.find(u => u.id === unit.id);
+  event.target.checked = !!current?.completed_at;
+  if (sent && !loadError.value && !actionError.value && (!current || checked !== !!current.completed_at)) {
+    actionError.value = '最新進度與剛才的勾選不同，請再核對。';
+  }
 }
 
 let templateSeq = 0;
@@ -140,13 +189,18 @@ async function openApply(course) {
   applying.value = { course, templates: [], templateId: '', start: today.value, end: '', loading: true, note: '' };
   const fetchTemplates = (filters) => api(`/curriculum-templates?${new URLSearchParams({ campus_id: String(props.branchId), status: 'active', ...filters })}`);
   try {
-    let list = (await fetchTemplates({ ...(subject && { subject }), ...(grade && { grade }) })).data || [];
-    let note = '';
-    if (!list.length && (subject || grade)) {
-      list = (await fetchTemplates({})).data || [];
-      note = list.length ? '沒有符合這門課科目與年級的範本，以下列出所有使用中的範本。' : '';
-    }
-    if (my === templateSeq && applying.value) Object.assign(applying.value, { templates: list, templateId: list[0]?.id ?? '', note, loading: false });
+    const read = async filters => {
+      const body = await fetchTemplates(filters);
+      if (!Array.isArray(body?.data) || body.data.some(t => !t?.id)) throw new Error('範本資料不完整，請稍後再試');
+      return body.data;
+    };
+    let list = await read({ ...(subject && { subject }), ...(grade && { grade }) });
+    if (my !== templateSeq) return;
+    const matched = subject && grade && list.length;
+    if (!list.length && (subject || grade)) list = await read({});
+    if (my !== templateSeq || !applying.value) return;
+    const note = !matched && list.length ? '科目與年級尚未完全符合，請確認後選擇範本。' : '';
+    Object.assign(applying.value, { templates: list, templateId: matched ? list[0].id : '', note, loading: false });
   } catch (e) {
     if (my === templateSeq && applying.value) { applying.value.loading = false; actionError.value = e.message; }
   }
@@ -163,13 +217,13 @@ const openUnit = (plan, unit) => { actionError.value = ''; editingUnit.value = {
 async function submitUnit(body) {
   const e = editingUnit.value;
   if (!e || (!body && (!e.start || !e.end))) { actionError.value = '請填開始日與結束日'; return; }
-  if (await write(`/learning-plans/${e.plan.id}/units/${e.unit.id}`, 'PATCH', body || { planned_start: e.start, planned_end: e.end })) editingUnit.value = null;
+  if (await write(`/learning-plans/${e.plan.id}/units/${e.unit.id}`, 'PATCH', body || { planned_start: e.start, planned_end: e.end }, e.plan)) editingUnit.value = null;
 }
 const openRange = (plan) => { actionError.value = ''; editingRange.value = { plan, start: plan.plan_start, end: plan.plan_end }; };
 async function submitRange() {
   const r = editingRange.value;
   if (!r || !r.start || !r.end) { actionError.value = '請填計畫開始日與結束日'; return; }
-  if (await write(`/learning-plans/${r.plan.id}`, 'PATCH', { plan_start: r.start, plan_end: r.end })) editingRange.value = null;
+  if (await write(`/learning-plans/${r.plan.id}`, 'PATCH', { plan_start: r.start, plan_end: r.end }, r.plan)) editingRange.value = null;
 }
 // The Action button closes the dialog and fires confirm in one click: clear after the click so confirmArchive still sees it.
 const closeConfirm = (open) => { if (!open) queueMicrotask(() => { archiving.value = null; }); };
@@ -177,11 +231,23 @@ async function confirmArchive() {
   const plan = archiving.value;
   if (!plan) return; // already closed
   archiving.value = null;
-  await write(`/learning-plans/${plan.id}`, 'PATCH', { status: 'archived' });
+  await write(`/learning-plans/${plan.id}`, 'PATCH', { status: 'archived' }, plan);
 }
 const closeEdit = () => { editingUnit.value = null; editingRange.value = null; actionError.value = ''; };
 
-watch(() => props.studentId, () => { readOnly.value = false; courses.value = []; plans.value = []; load(); }, { immediate: true });
+watch(() => [props.studentId, props.branchId], () => {
+  scope += 1;
+  loadSeq += 1;
+  closeApply();
+  closeEdit();
+  archiving.value = null;
+  saving.value = loading.value = readOnly.value = false;
+  loadError.value = '';
+  courses.value = [];
+  plans.value = [];
+  load();
+}, { immediate: true });
+onBeforeUnmount(() => { scope += 1; loadSeq += 1; templateSeq += 1; });
 </script>
 
 <template>
@@ -191,9 +257,9 @@ watch(() => props.studentId, () => { readOnly.value = false; courses.value = [];
     </div>
     <div v-else-if="loadError" role="alert" class="tw:space-y-2">
       <p>{{ loadError }}</p>
-      <Button variant="outline" class="tw:min-h-11" @click="load()">重新載入</Button>
+      <Button variant="outline" class="tw:min-h-11" @click="load({ refresh: true })">重新載入</Button>
     </div>
-    <p v-else-if="!sections.length" class="tw:text-muted-foreground">這位學生目前沒有進行中的課程，還不能建立學習計畫。</p>
+    <p v-else-if="studentId && !sections.length" class="tw:text-muted-foreground">這位學生目前沒有進行中的課程，還不能建立學習計畫。</p>
     <p v-if="actionError && !applying && !editingUnit && !editingRange" role="alert" class="tw:text-destructive">{{ actionError }}</p>
     <p v-if="readOnly" role="status" class="tw:text-muted-foreground">你只能查看這份學習計畫；要修改請由授課老師或主任操作。</p>
 
@@ -210,7 +276,11 @@ watch(() => props.studentId, () => { readOnly.value = false; courses.value = [];
           <template v-for="c in [chart(s.plan)]" :key="s.plan.id">
             <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-2" data-testid="plan-summary">
               <Badge variant="secondary">{{ summaryText(s.plan).percent }}</Badge>
-              <Badge :variant="s.plan.units_behind ? 'destructive' : 'outline'">{{ summaryText(s.plan).behind }}</Badge>
+              <Button v-if="c.firstBehind" variant="outline" size="sm" class="tw:min-h-11 tw:text-(--ds-warning-text)"
+                :aria-label="`${summaryText(s.plan).behind}，查看第一個落後單元`" @click="goToUnit(s.plan.id)">
+                {{ summaryText(s.plan).behind }}<ArrowDown aria-hidden="true" />
+              </Button>
+              <Badge v-else :variant="s.plan.units_behind ? 'destructive' : 'outline'">{{ summaryText(s.plan).behind }}</Badge>
               <Badge variant="outline">{{ summaryText(s.plan).exam }}</Badge>
               <span class="tw:text-sm tw:text-muted-foreground">計畫期間 {{ s.plan.plan_start }} 至 {{ s.plan.plan_end }}</span>
             </div>
@@ -267,7 +337,8 @@ watch(() => props.studentId, () => { readOnly.value = false; courses.value = [];
               <p v-else class="tw:text-xs tw:text-muted-foreground">圖上只標示下一次段考。</p>
 
               <ul class="tw:m-0 tw:list-none tw:space-y-2 tw:p-0" :aria-label="`${s.label} 單元清單`" data-testid="unit-list">
-                <li v-for="(u, i) in c.units" :key="u.id" class="tw:space-y-2 tw:rounded-md tw:border tw:border-border tw:p-3" data-testid="unit-item">
+                <li v-for="(u, i) in c.units" :key="u.id" :ref="el => { if (u === c.firstBehind) setTarget(s.plan.id, el); }"
+                  :tabindex="u === c.firstBehind ? -1 : undefined" class="tw:focus:outline-2 tw:focus:outline-offset-2 tw:focus:outline-primary tw:space-y-2 tw:rounded-md tw:border tw:border-border tw:p-3" data-testid="unit-item">
                   <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:break-words">
                     <strong>{{ i + 1 }}. {{ u.title }}</strong>
                     <Badge v-if="u.dates_manual" variant="outline">手動</Badge>
@@ -299,10 +370,11 @@ watch(() => props.studentId, () => { readOnly.value = false; courses.value = [];
         </DialogHeader>
         <fieldset v-if="applying" :disabled="saving" class="tw:m-0 tw:min-w-0 tw:space-y-3 tw:border-0 tw:p-0">
           <p v-if="applying.loading" role="status">範本載入中…</p>
-          <p v-else-if="!applying.templates.length">目前沒有使用中的教材範本，請先請主任到段考成績頁的「教材範本庫」建立。</p>
+          <p v-else-if="!actionError && !applying.templates.length">目前沒有使用中的教材範本，請先請主任到段考成績頁的「教材範本庫」建立。</p>
           <p v-if="applying.note" role="status" class="tw:text-sm tw:text-muted-foreground">{{ applying.note }}</p>
           <label v-if="applying.templates.length" class="tw:flex tw:flex-col tw:gap-1 tw:text-sm">教材範本
             <select v-model="applying.templateId" :class="FIELD">
+              <option disabled value="">請選擇範本</option>
               <option v-for="t in applying.templates" :key="t.id" :value="t.id">{{ t.title }}（{{ t.units_count }} 個單元）</option>
             </select>
           </label>
@@ -312,7 +384,7 @@ watch(() => props.studentId, () => { readOnly.value = false; courses.value = [];
         </fieldset>
         <DialogFooter>
           <Button variant="outline" class="tw:min-h-11" :disabled="saving" @click="closeApply">取消</Button>
-          <Button class="tw:min-h-11" :disabled="saving || !applying?.templates.length" @click="submitApply">套用</Button>
+          <Button class="tw:min-h-11" :disabled="saving || !applying?.templateId" @click="submitApply">套用</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
