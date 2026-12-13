@@ -6,7 +6,7 @@
       <div class="login-header">
         <LogoReveal>
           <div class="logo-wrapper">
-            <img :src="logoUrl" alt="全真一對一 Logo" class="login-logo" onerror="this.style.display='none'" />
+            <img :src="logoUrl" alt="全真一對一 Logo" class="login-logo" @error="$event.target.style.display = 'none'" />
           </div>
         </LogoReveal>
         <h1 class="login-title"><TextReveal text="台北全真一對一" :delay="900" /></h1>
@@ -79,7 +79,7 @@
     <div class="login-card">
       <div class="login-header">
         <div class="logo-wrapper">
-          <img :src="logoUrl" alt="全真一對一 Logo" class="login-logo" onerror="this.style.display='none'" />
+          <img :src="logoUrl" alt="全真一對一 Logo" class="login-logo" @error="$event.target.style.display = 'none'" />
         </div>
         <h1 class="login-title">忘記密碼</h1>
         <p class="login-subtitle">送出申請後請由主任或管理員協助重設</p>
