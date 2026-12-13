@@ -362,6 +362,25 @@ describe('student learning plan Gantt (#4970 step 4b)', () => {
     expect(calls.filter(c => c.method === 'GET')).toHaveLength(2);
   });
 
+  it.each([true, false])('holds the confirmed value while verifying a requested change to %s', async checked => {
+    let finish;
+    routes['PATCH '] = () => new Promise(resolve => { finish = resolve; });
+    const w = mountGantt(); await flushPromises();
+    const row = w.findAll('[data-testid="unit-item"]')[checked ? 1 : 0];
+    const box = row.get('input[type="checkbox"]');
+    await box.setValue(checked); await flushPromises();
+    expect(box.element.checked).toBe(!checked);
+    expect(row.get('[role="status"]').text()).toContain('核對中');
+    expect(w.get('[aria-label="學習計畫"]').attributes('aria-busy')).toBe('true');
+    expect(w.findAll('[data-testid="unit-item"] [role="status"]')).toHaveLength(1);
+    expect(calls.filter(c => c.method === 'PATCH').map(c => c.body)).toEqual([{ completed: checked }]);
+    finish(json({ data: PLAN })); await flushPromises();
+    expect(box.element.checked).toBe(!checked);
+    expect(row.find('[role="status"]').exists()).toBe(false);
+    expect(w.get('[aria-label="學習計畫"]').attributes('aria-busy')).toBeUndefined();
+    expect(row.get('[role="alert"]').text()).toContain('不同');
+  });
+
   it('stops a stalled read and offers the existing retry without treating it as empty', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {

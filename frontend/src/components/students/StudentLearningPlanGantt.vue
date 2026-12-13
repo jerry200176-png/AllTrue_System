@@ -40,6 +40,7 @@ const loading = ref(false);
 const loadError = ref('');
 const actionError = ref('');
 const unitNotice = ref(null);
+const pendingUnit = ref(null);
 const targetChanged = ref(false);
 const readOnly = ref(false);
 const saving = ref(false);
@@ -169,8 +170,12 @@ async function write(path, method, body, plan = null) {
 async function toggle(plan, unit, event) {
   const my = scope;
   const checked = event.target.checked;
+  event.target.checked = !!unit.completed_at;
+  if (saving.value) return;
+  pendingUnit.value = unit;
   const sent = await write(`/learning-plans/${plan.id}/units/${unit.id}`, 'PATCH', { completed: checked }, plan);
   if (my !== scope) return;
+  pendingUnit.value = null;
   const current = plans.value.find(p => p.id === plan.id)?.units.find(u => u.id === unit.id);
   event.target.checked = !!current?.completed_at;
   if (sent && !loadError.value && !actionError.value && (!current || checked !== !!current.completed_at)) {
@@ -243,6 +248,7 @@ watch(() => [props.studentId, props.branchId], () => {
   closeApply();
   closeEdit();
   unitNotice.value = null;
+  pendingUnit.value = null;
   targetChanged.value = false;
   archiving.value = null;
   saving.value = loading.value = readOnly.value = false;
@@ -255,7 +261,7 @@ onBeforeUnmount(() => { scope += 1; loadSeq += 1; templateSeq += 1; });
 </script>
 
 <template>
-  <section class="tw:space-y-4" aria-label="學習計畫" :aria-busy="loading || undefined">
+  <section class="tw:space-y-4" aria-label="學習計畫" :aria-busy="loading || saving || undefined">
     <div v-if="loading && !sections.length" class="tw:space-y-2" role="status" aria-label="學習計畫載入中">
       <Skeleton v-for="n in 3" :key="n" class="tw:h-16 tw:w-full" />
     </div>
@@ -281,7 +287,7 @@ onBeforeUnmount(() => { scope += 1; loadSeq += 1; templateSeq += 1; });
           <template v-for="c in [chart(s.plan)]" :key="s.plan.id">
             <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-2" data-testid="plan-summary">
               <Badge variant="secondary">{{ summaryText(s.plan).percent }}</Badge>
-              <Button v-if="c.firstBehind" variant="outline" size="sm" class="tw:min-h-11 tw:text-sm tw:text-(--ds-warning-text)"
+              <Button v-if="c.firstBehind" :disabled="saving" variant="outline" size="sm" class="tw:min-h-11 tw:text-sm tw:text-(--ds-warning-text)"
                 :aria-label="`${summaryText(s.plan).behind}，查看第一個落後單元`" @click="goToUnit(s.plan.id)">
                 {{ summaryText(s.plan).behind }}<ArrowDown aria-hidden="true" />
               </Button>
@@ -356,7 +362,8 @@ onBeforeUnmount(() => { scope += 1; loadSeq += 1; templateSeq += 1; });
                   <fieldset v-if="!readOnly" :disabled="saving" class="tw:m-0 tw:flex tw:flex-wrap tw:items-center tw:gap-3 tw:border-0 tw:p-0">
                     <label class="tw:flex tw:min-h-11 tw:items-center tw:gap-2 tw:leading-none">
                       <input type="checkbox" class="tw:size-5" :checked="!!u.completed_at" :aria-label="`第 ${i + 1} 單元 ${u.title} 已完成`" @change="toggle(s.plan, u, $event)" />
-                      已完成
+                      <span v-if="pendingUnit === u" role="status">核對中…</span>
+                      <template v-else>已完成</template>
                     </label>
                     <Button variant="outline" class="tw:min-h-11" @click="openUnit(s.plan, u)">調整日期</Button>
                   </fieldset>

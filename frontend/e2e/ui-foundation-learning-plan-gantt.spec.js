@@ -175,6 +175,37 @@ test('gantt states, markers and the read-only and empty variants', async ({ page
   expect(chips[0].right).toBeLessThanOrEqual(chips[1].left);
 });
 
+test('a delayed write keeps the confirmed state, and a lost reply is checked without resubmission', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  const methods = [];
+  page.on('request', req => {
+    const url = new URL(req.url());
+    if (url.pathname.includes('/learning-plans') && !url.searchParams.has('status')) methods.push(req.method());
+  });
+  await open(page);
+  const section = page.getByRole('region', { name: '學習計畫', exact: true });
+  const row = section.getByTestId('unit-item').nth(4);
+  const box = row.getByRole('checkbox');
+  let release;
+  const held = new Promise(resolve => { release = () => resolve(null); });
+  await page.route('**/api/v1/learning-plans/*/units/*', async route => {
+    await held;
+    await route.abort('failed');
+  });
+  try {
+    await box.click();
+    await expect(row.getByRole('status')).toContainText('核對中');
+    await expect(section).toHaveAttribute('aria-busy', 'true');
+    await expect(box).toBeDisabled();
+    await expect(box).not.toBeChecked();
+  } finally { release(); }
+  await expect(row.getByRole('alert')).toContainText('未能確認');
+  await expect(box).toBeEnabled();
+  await expect(box).not.toBeChecked();
+  await expect(section.getByTestId('plan-summary')).toContainText('落後 2 個單元');
+  expect(methods).toEqual(['GET', 'GET', 'PATCH', 'GET']);
+});
+
 test('read-only (403) hides the write controls; empty state offers the template dialog', async ({ browser }) => {
   const ro = await browser.newPage({ viewport: { width: 375, height: 800 } });
   await open(ro, { mode: 'readonly' });
