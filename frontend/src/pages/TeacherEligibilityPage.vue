@@ -6,24 +6,24 @@
           <Banknote class="tw:size-6 tw:shrink-0 tw:text-tpl-secondary" :stroke-width="2" aria-hidden="true" />
           正職薪資要件
         </h2>
-        <div class="header-actions tw:flex tw:w-full tw:flex-wrap tw:items-center tw:gap-2 tw:md:w-auto">
+        <div class="header-actions tw:grid tw:w-full tw:grid-cols-[repeat(auto-fit,minmax(min(100%,9em),1fr))] tw:items-center tw:gap-2 tw:md:flex tw:md:w-auto tw:md:flex-wrap">
           <Button variant="default" :class="[ctrlButton, 'tw:max-md:flex-1']" :disabled="loading || isLocked" @click="loadData">
             <RefreshCw class="tw:size-4" :stroke-width="2" aria-hidden="true" />
             {{ isLocked ? '已鎖定' : '重新結算' }}
           </Button>
-          <Button variant="outline" :class="[ctrlButton, 'tw:max-md:flex-1']" :disabled="loading || !props.branchId" @click="exportCsv()">
+          <Button variant="outline" :class="[ctrlButton, 'tw:max-md:flex-1']" :disabled="!reportReady || !props.branchId" @click="exportCsv()">
             <Download class="tw:size-4" :stroke-width="2" aria-hidden="true" />
             匯出 Excel
           </Button>
-          <Button variant="outline" :class="[ctrlButton, 'tw:max-md:flex-1']" :disabled="loading || !props.branchId" @click="exportCsv(exportCampusHoursCsv)">
+          <Button variant="outline" :class="[ctrlButton, 'tw:max-md:flex-1']" :disabled="!reportReady || !props.branchId" @click="exportCsv(exportCampusHoursCsv)">
             <Download class="tw:size-4" :stroke-width="2" aria-hidden="true" />
             各分校時數
           </Button>
-          <Button v-if="!isLocked" variant="outline" :class="[ctrlButton, 'tw:max-md:flex-1']" :disabled="loading || !props.branchId || reviewCount > 0" @click="lockMonth">
+          <Button v-if="!isLocked" variant="outline" :class="[ctrlButton, 'tw:max-md:flex-1']" :disabled="!reportReady || !props.branchId || reviewCount > 0" @click="lockMonth">
             <Lock class="tw:size-4" :stroke-width="2" aria-hidden="true" />
             鎖定本月
           </Button>
-          <Button v-else-if="isHq" variant="outline" :class="[ctrlButton, 'tw:max-md:flex-1']" :disabled="loading" @click="reopenMonth">
+          <Button v-else-if="isHq" variant="outline" :class="[ctrlButton, 'tw:max-md:flex-1']" :disabled="!reportReady" @click="reopenMonth">
             <LockOpen class="tw:size-4" :stroke-width="2" aria-hidden="true" />
             重開結算
           </Button>
@@ -32,7 +32,7 @@
       <p class="tw:mt-2 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty">依結算月份檢視獎金與待人工確認項目（不含本薪）。</p>
       <p class="tw:mt-2 tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-1 tw:text-tpl-caption tw:text-tpl-secondary">
         <span class="privilege-chip tw:rounded-full tw:bg-[var(--ds-warning-wash)] tw:px-2.5 tw:py-1 tw:font-semibold tw:text-[var(--ds-warning)]">高權限存取區</span>
-        <span>制度 {{ policyVersion }} · {{ lockLabel }}</span>
+        <span v-if="reportReady">制度 {{ policyVersion }} · {{ lockLabel }}</span>
       </p>
     </header>
 
@@ -44,7 +44,7 @@
     <p v-if="settledElsewhere.length" class="tw:mt-2 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty" data-testid="eligibility-settled-elsewhere">
       也在別的分校任教、這個月由該分校結算的老師（不重複列在這裡）：{{ settledElsewhere.map((row) => `${row.teacher_name}（${row.campus_name}）`).join('、') }}
     </p>
-    <p v-if="isLocked && recalculationNote" class="tw:mt-2 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty" data-testid="eligibility-recalculation-note">{{ recalculationNote }}</p>
+    <p v-if="reportReady && isLocked && recalculationNote" class="tw:mt-2 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty" data-testid="eligibility-recalculation-note">{{ recalculationNote }}</p>
 
     <Card class="eligibility-card filters tw:gap-0 tw:p-4 tw:shadow-none">
       <div class="tw:flex tw:flex-wrap tw:items-end tw:gap-4">
@@ -54,11 +54,11 @@
         <label :class="[fieldLabel, 'search-label']">搜尋老師
           <Input v-model.trim="search" placeholder="姓名" :class="[fieldControl, 'tw:min-w-56']" />
         </label>
-        <span class="policy-chip tw:rounded-lg tw:bg-secondary tw:px-3 tw:py-2 tw:text-tpl-caption tw:text-tpl-secondary tw:md:ml-auto">本月分校總科目數 {{ formatSubjects(branchSubjectTotal) }} 科｜制度 {{ policyVersion }}｜{{ lockLabel }}</span>
+        <span v-if="reportReady" class="policy-chip tw:rounded-lg tw:bg-secondary tw:px-3 tw:py-2 tw:text-tpl-caption tw:text-tpl-secondary tw:md:ml-auto">本月分校總科目數 {{ formatSubjects(branchSubjectTotal) }} 科｜制度 {{ policyVersion }}｜{{ lockLabel }}</span>
       </div>
     </Card>
 
-    <div v-if="loading" class="tw:flex tw:flex-col tw:gap-3" role="status" aria-live="polite" data-testid="eligibility-loading">
+    <div v-if="loading && !updatingInputs" class="tw:flex tw:flex-col tw:gap-3" role="status" aria-live="polite" data-testid="eligibility-loading">
       <span class="tw:sr-only">載入中…</span>
       <Skeleton v-for="n in 5" :key="n" class="tw:h-14 tw:w-full" />
     </div>
@@ -146,11 +146,13 @@
       <div class="tw:[&_.eligibility-input-panel_button]:min-h-11 tw:[&_.eligibility-input-panel_select]:min-h-11 tw:[&_.eligibility-input-panel_input]:min-h-11 tw:[&_.eligibility-input-panel_textarea]:min-h-11">
         <TeacherEligibilityInputPanel
           :branch-id="props.branchId"
-          :teachers="inputRoster(filteredTeachers, settledElsewhere)"
+          :teachers="inputTeachers"
+          :filtering="Boolean(search)"
           :start="periodWindow.start"
           :end="periodWindow.end"
           :user-role="props.userRole"
-          @changed="loadData"
+          :user-id="props.userId"
+          @changed="loadData('inputs')"
         />
       </div>
       <p class="footnote tw:px-1 tw:text-tpl-caption tw:text-tpl-secondary">資料不足時仍會列出試算金額並標「待人工確認／試算」，不能鎖定發放。全勤／勞健保尚未列入自動計算。</p>
@@ -189,7 +191,7 @@ import {
 } from '../lib/teacherEligibilityDisplay.js';
 import { humanizeApiErrorMessage } from '../lib/humanizeApiErrorMessage.js';
 
-const ctrlButton = 'tw:h-12 tw:px-4 tw:text-[length:var(--tpl-text-body)] tw:font-semibold tw:shadow-none';
+const ctrlButton = 'tw:h-12 tw:min-h-11 tw:px-4 tw:text-[length:var(--tpl-text-body)] tw:font-semibold tw:shadow-none';
 const fieldLabel = 'tw:flex tw:flex-col tw:gap-1.5 tw:text-tpl-caption tw:text-tpl-secondary';
 const fieldControl = 'tw:h-12 tw:rounded-lg tw:border-border tw:bg-card tw:px-3 tw:text-[length:var(--tpl-text-body)] tw:text-foreground tw:shadow-none';
 const summaryCard = 'tw:gap-1.5 tw:p-4 tw:shadow-none';
@@ -209,11 +211,13 @@ const mathValue = 'tw:shrink-0 tw:text-right tw:font-semibold tw:tabular-nums';
 const props = defineProps({
   branchId: { type: [Number, String], default: null },
   userRole: { type: String, default: '' },
+  userId: { type: [Number, String], default: null },
 });
 const now = new Date();
 const settlementMonth = ref(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`);
 const search = ref('');
 const loading = ref(false);
+const updatingInputs = ref(false);
 const error = ref('');
 const teachers = ref([]);
 const periodWindow = ref({ start: '', end: '' });
@@ -232,11 +236,14 @@ const componentOptions = [
 ];
 
 const isHq = computed(() => props.userRole === 'super_admin');
+const reportReady = computed(() => !error.value && !loading.value);
 const isLocked = computed(() => lockState.value?.status === 'locked');
 const lockLabel = computed(() => (isLocked.value ? '已鎖定結算單' : '草稿結算單'));
 
 const filteredTeachers = computed(() => teachers.value.filter(teacher => !search.value || teacher.teacher_name.includes(search.value)));
 const recalculationNote = computed(() => recalculationSummary(teachers.value));
+const inputTeachers = computed(() => inputRoster(teachers.value, settledElsewhere.value)
+  .filter(teacher => !search.value || teacher.teacher_name?.includes(search.value)));
 const reviewCount = computed(() => filteredTeachers.value.filter(t => t.review_required).length);
 const attention = computed(() => attentionItems(teachers.value));
 // Draft rows are left out: a total that mixes final and trial amounts would look more certain than it is.
@@ -303,7 +310,9 @@ async function reopenMonth() {
 // answer for a month or campus the user has already left is dropped.
 let loadNumber = 0;
 
-async function loadData() {
+async function loadData(source) {
+  // Keep the queue and its focus target mounted while the same month's totals refresh.
+  updatingInputs.value = source === 'inputs';
   const thisLoad = ++loadNumber;
   loading.value = true; error.value = '';
   try {
@@ -322,8 +331,18 @@ async function loadData() {
     lockState.value = data.lock || { status: 'draft' };
     settledElsewhere.value = data.settled_elsewhere || [];
     if (data.lock?.status === 'locked') loadRecalculation(thisLoad, range);
-  } catch (e) { if (thisLoad === loadNumber) error.value = humanizeApiErrorMessage(e?.message, '載入失敗'); }
-  finally { if (thisLoad === loadNumber) loading.value = false; }
+  } catch (e) {
+    if (thisLoad === loadNumber) {
+      error.value = source === 'inputs'
+        ? '待辦已更新，結算金額暫時讀不到。請按「重試」，不用再送一次。'
+        : humanizeApiErrorMessage(e?.message, '載入失敗');
+    }
+  } finally {
+    if (thisLoad === loadNumber) {
+      loading.value = false;
+      updatingInputs.value = false;
+    }
+  }
 }
 
 // A locked month keeps its numbers; this adds what today's rules give, next to each one. It is extra information:
@@ -348,6 +367,6 @@ function reasonText(teacher) {
   return reasons.join('；');
 }
 
-watch(() => props.branchId, loadData);
+watch(() => [props.branchId, props.userRole, props.userId], () => loadData());
 onMounted(loadData);
 </script>

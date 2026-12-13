@@ -59,6 +59,36 @@ beforeEach(() => {
 afterEach(() => { wrapper?.unmount(); wrapper = null; vi.unstubAllGlobals(); localStorage.clear(); });
 
 describe('TeacherEligibilityPage on the template', () => {
+  it('keeps a successful change distinct from a failed totals refresh and retries only the read', async () => {
+    await mountPage();
+    fetchMock.mockResolvedValueOnce(json({ message: '暫時無法更新' }, 503));
+    wrapper.getComponent({ name: 'TeacherEligibilityInputPanel' }).vm.$emit('changed');
+    await flushPromises();
+    const alert = wrapper.get('[role="alert"]');
+    expect(alert.text()).toContain('待辦已更新');
+    expect(alert.text()).toContain('不用再送一次');
+    expect(wrapper.find('.policy-chip').exists()).toBe(false);
+    const lock = wrapper.findAll('.header-actions button').find(button => button.text() === '鎖定本月');
+    expect(lock.element.disabled).toBe(true);
+    await alert.get('button').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(eligibilityReads()).toHaveLength(3);
+    expect(fetchMock.mock.calls.map(([, options]) => options?.method ?? 'GET')).toEqual(['GET', 'GET', 'GET']);
+  });
+
+  it('passes the current user to the queue without changing the API filter when switching people', async () => {
+    await mountPage({ userRole: 'super_admin', userId: 91 });
+    const panel = () => wrapper.getComponent({ name: 'TeacherEligibilityInputPanel' });
+    expect(panel().props('userId')).toBe(91);
+    expect(panel().props('userRole')).toBe('super_admin');
+    await wrapper.setProps({ userId: 92 });
+    await flushPromises();
+    expect(panel().props('userId')).toBe(92);
+    expect(eligibilityReads()).toHaveLength(2);
+    expect(eligibilityReads()[1]).toBe(eligibilityReads()[0]);
+  });
+
   it('is off the legacy list and uses no At* components or scoped style', () => {
     expect(legacyList).not.toContain('src/pages/TeacherEligibilityPage.vue');
     expect(source).not.toMatch(/design-system\/At/);

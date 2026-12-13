@@ -1,39 +1,68 @@
 <template>
-  <section class="eligibility-input-panel">
-    <div class="input-panel-heading">
+  <section ref="panel" class="eligibility-input-panel tw:rounded-xl tw:border tw:bg-card tw:p-4" aria-labelledby="payroll-input-heading">
+    <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2">
       <div>
-        <div class="eyebrow"><span class="material-symbols-outlined">fact_check</span>資料補登與審核</div>
-        <h3>把系統無法自動得知的薪資要件補進來</h3>
-        <p>全校放假與請假以課程管理為準，不必再登一次。這裡補登成果、績優、扣除與加扣款，各項沿用原核准與退回規則。</p>
+        <h3 id="payroll-input-heading" class="tw:text-tpl-list tw:font-semibold">資料補登與審核</h3>
+        <p v-if="!loading && !loadError && queueItems.length" class="tw:text-tpl-body tw:text-tpl-secondary">
+          待你處理 {{ pendingCount }} 筆，全部 {{ queueItems.length }} 筆
+        </p>
       </div>
-      <button class="btn-outline small" type="button" :disabled="loading" @click="loadInputs">
-        <span class="material-symbols-outlined">sync</span>更新待辦
-      </button>
+      <div class="tw:flex tw:flex-wrap tw:gap-2">
+        <Button v-if="!loadError" type="button" variant="ghost" class="tw:min-h-11" :disabled="busy" @click="loadInputs">更新待辦</Button>
+        <Button data-payroll-add type="button" class="tw:min-h-11" :disabled="busy || !!loadError || !teachers.length" @click="addEntry">
+          <Plus class="tw:size-4" aria-hidden="true" />新增一筆
+        </Button>
+      </div>
     </div>
-
-    <div class="workflow-steps" aria-label="資料流程">
-      <span class="workflow-step active"><b>1</b>主任補登</span>
-      <span class="workflow-arrow">→</span>
-      <span class="workflow-step"><b>2</b>主任確認</span>
-      <span class="workflow-arrow">→</span>
-      <span class="workflow-step"><b>3</b>總部核准（扣除／行政加給／現金加扣款）</span>
+    <p v-if="!teachers.length" class="tw:mt-2 tw:text-tpl-body tw:text-tpl-secondary">目前沒有可選的正職老師，請確認分校和搜尋條件。</p>
+    <p v-if="message" class="tw:mt-2 tw:text-tpl-body" role="status">{{ message }}</p>
+    <p v-if="actionError" class="tw:mt-2 tw:text-tpl-body tw:text-destructive" role="alert">{{ actionError }}</p>
+    <div v-if="loadError" class="tw:mt-2 tw:flex tw:flex-wrap tw:items-center tw:gap-2" role="alert">
+      <span class="tw:text-tpl-body tw:text-destructive">{{ loadError }}</span>
+      <Button data-payroll-retry variant="outline" type="button" class="tw:min-h-11" @click="loadInputs">重試</Button>
     </div>
-
-    <div class="input-panel-grid">
-      <form class="data-form" @submit.prevent="submitForm">
-        <div class="form-toolbar">
-          <div>
-            <span class="form-kicker">{{ editingKey ? '修改資料' : '新增資料' }}</span>
-            <strong>{{ formTitle }}</strong>
+    <p v-else-if="loading" role="status" class="tw:mt-2 tw:text-tpl-body tw:text-tpl-secondary">載入待辦中…</p>
+    <p v-else-if="!queueItems.length" class="tw:mt-2 tw:text-tpl-body tw:text-tpl-secondary">{{ filtering ? '查無符合的補登資料' : '本月尚無補登資料' }}</p>
+    <ul v-else class="tw:mt-2 tw:divide-y">
+      <li v-for="item in queueItems" :key="item.key" class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-x-4 tw:gap-y-2 tw:py-3 tw:last:pb-0">
+        <div class="tw:min-w-0 tw:flex-1 tw:basis-60 tw:text-tpl-body tw:[overflow-wrap:anywhere]">
+          <div class="tw:flex tw:flex-wrap tw:items-baseline tw:gap-x-3 tw:gap-y-1">
+            <strong>{{ item.title }}</strong>
+            <span :class="item.tone === 'done' ? 'tw:text-tpl-secondary' : 'tw:font-medium tw:text-primary'">{{ item.statusLabel }}</span>
           </div>
+          <p>{{ item.subtitle }}</p>
+          <p v-if="item.description" class="tw:text-tpl-secondary">{{ item.description }}</p>
+        </div>
+        <div v-if="item.canEdit || item.canWithdraw || item.action" class="tw:flex tw:flex-wrap tw:gap-2" role="group" :aria-label="item.title + ' ' + item.subtitle">
+          <Button v-if="item.canEdit" :data-payroll-edit="item.key" type="button" variant="outline" class="tw:min-h-11" :disabled="busy || !validId(item.id) || !teachers.length" @click="startEdit(item)">修改</Button>
+          <Button v-if="item.canWithdraw" type="button" variant="ghost" class="tw:min-h-11" :disabled="busy || !validId(item.id)" @click="act(item, true)">{{ item.tone === 'done' ? '退回' : '撤回' }}</Button>
+          <Button v-if="item.action" type="button" class="tw:min-h-11" :disabled="busy || !validId(item.id)" @click="act(item)">{{ actions[item.action].label }}</Button>
+          <span v-if="busyKey === item.key" class="tw:self-center tw:text-tpl-body" role="status">處理中…</span>
+        </div>
+      </li>
+    </ul>
+
+    <FormDialog
+      :open="editorOpen"
+      :title="editingKey ? '修改' + formTitle : '新增一筆'"
+      :description="periodLabel"
+      :dirty="dirty"
+      :loading="saving"
+      :submit-disabled="!teachers.length"
+      :submit-label="editingKey ? '儲存修改' : '送出待審核'"
+      @update:open="editorOpen = $event"
+      @close-auto-focus="restoreEditorFocus"
+      @submit="submitForm"
+    >
+      <fieldset class="data-form tw:min-w-0" :disabled="saving">
+        <label v-if="!editingKey">資料類型
           <select v-model="formType" aria-label="資料類型">
-            <!-- No new 假日／公休／請假 entries: both rates are computed from the timetable now. Old rows still list below. -->
             <option value="achievement">升學成果／年度績優</option>
             <option value="deduction">扣除案件</option>
             <option value="allowance">行政加給</option>
             <option value="cash">現金加扣款</option>
           </select>
-        </div>
+        </label>
 
         <template v-if="formType === 'event'">
           <label>資料類型
@@ -134,7 +163,7 @@
           </label>
           <div class="form-two-col">
             <label>生效日
-              <input v-model="deductionForm.starts_on" type="date" required />
+              <input v-model="deductionForm.starts_on" type="date" :required="needsStart" />
             </label>
             <label>失效日（可留白）
               <input v-model="deductionForm.ends_on" type="date" />
@@ -143,7 +172,7 @@
           <label>事實說明／審核備註
             <textarea v-model.trim="deductionForm.reason" rows="3" required placeholder="請填事實、相關紀錄與主任確認依據"></textarea>
           </label>
-          <p class="form-warning"><span class="material-symbols-outlined">security</span>扣除案件一定要經主任確認，再由總部核准；未完成不會自動扣10%。</p>
+          <p class="form-warning">扣除案件一定要經主任確認，再由總部核准；未完成不會自動扣10%。</p>
         </template>
 
         <template v-else-if="formType === 'allowance'">
@@ -167,7 +196,7 @@
               <input v-model.number="allowanceForm.rate" type="number" min="0" :max="allowanceRateMax" step="0.25" required />
             </label>
             <label>生效日
-              <input v-model="allowanceForm.starts_on" type="date" required />
+              <input v-model="allowanceForm.starts_on" type="date" :required="isRateAdjustment || needsStart" />
             </label>
           </div>
           <label>{{ isRateAdjustment ? '失效日' : '失效日（可留白）' }}
@@ -176,7 +205,7 @@
           <label>判定依據
             <textarea v-model.trim="allowanceForm.reason" rows="3" required placeholder="主任判定職務與倍率的依據"></textarea>
           </label>
-          <p class="form-warning"><span class="material-symbols-outlined">security</span>行政加給要主任確認、總部核准後才進教師倍率；未完成不能鎖定本月。</p>
+          <p class="form-warning">行政加給要主任確認、總部核准後才進教師倍率；未完成不能鎖定本月。</p>
         </template>
 
         <template v-else-if="formType === 'cash'">
@@ -191,7 +220,7 @@
           </label>
           <div class="form-two-col">
             <label>生效日
-              <input v-model="cashForm.starts_on" type="date" required />
+              <input v-model="cashForm.starts_on" type="date" :required="needsStart" />
             </label>
             <label>失效日（可留白）
               <input v-model="cashForm.ends_on" type="date" />
@@ -200,62 +229,21 @@
           <label>原因
             <textarea v-model.trim="cashForm.reason" rows="3" required placeholder="獨立現金加扣款原因，不進倍率"></textarea>
           </label>
-          <p class="form-warning"><span class="material-symbols-outlined">security</span>已鎖定月份不能新增。主任確認、總部核准後才加進獎金合計。</p>
+          <p class="form-warning">已鎖定月份不能新增。主任確認、總部核准後才加進獎金合計。</p>
         </template>
 
-        <div v-if="formError" class="form-error" role="alert">{{ formError }}</div>
-        <button class="btn-primary submit-button" type="submit" :disabled="saving || teachers.length === 0">
-          <span class="material-symbols-outlined">{{ editingKey ? 'save' : 'send' }}</span>{{ saving ? '送出中…' : (editingKey ? '儲存修改' : '送出待審核') }}
-        </button>
-        <button v-if="editingKey" class="btn-outline submit-button" type="button" :disabled="saving" @click="cancelEdit">取消修改</button>
-        <p v-if="teachers.length === 0" class="field-hint">目前分校沒有可選的正職老師，請先確認老師與分校資料。</p>
-      </form>
-
-      <div class="review-queue">
-        <div class="queue-heading">
-          <div>
-            <span class="form-kicker">待辦清單</span>
-            <strong>待主任處理 {{ pendingCount }} 筆</strong>
-          </div>
-          <span class="queue-total">共 {{ totalInputCount }} 筆</span>
-        </div>
-        <div v-if="loading" class="queue-empty">載入待辦中…</div>
-        <div v-else-if="queueItems.length === 0" class="queue-empty">
-          <span class="material-symbols-outlined">task_alt</span>
-          <strong>目前沒有待處理資料</strong>
-          <small>課程管理的連假與請假會自動算進薪資。這裡只處理成果與扣除；已核准也可退回。</small>
-        </div>
-        <div v-else class="queue-list">
-          <article v-for="item in queueItems" :key="item.key" class="queue-item">
-            <div class="queue-item-top">
-              <div>
-                <strong>{{ item.title }}</strong>
-                <small>{{ item.subtitle }}</small>
-              </div>
-              <span :class="['queue-status', item.tone]">{{ item.statusLabel }}</span>
-            </div>
-            <p v-if="item.description">{{ item.description }}</p>
-            <div class="queue-actions">
-              <button v-if="item.canEdit" class="btn-outline small" type="button" :disabled="busyKey === item.key" @click="startEdit(item)">修改</button>
-              <button v-if="item.canWithdraw" class="btn-outline small" type="button" :disabled="busyKey === item.key" @click="withdrawItem(item)">{{ busyKey === item.key ? '處理中…' : (item.tone === 'done' ? '退回' : '撤回') }}</button>
-              <button v-if="item.action === 'approve-event'" class="btn-soft" type="button" :disabled="busyKey === item.key" @click="runAction(item)">{{ busyKey === item.key ? '處理中…' : '主任核准' }}</button>
-              <button v-if="item.action === 'verify-achievement'" class="btn-soft" type="button" :disabled="busyKey === item.key" @click="runAction(item)">{{ busyKey === item.key ? '處理中…' : '確認成果' }}</button>
-              <button v-if="item.action === 'confirm-deduction'" class="btn-soft" type="button" :disabled="busyKey === item.key" @click="runAction(item)">{{ busyKey === item.key ? '處理中…' : '主任確認' }}</button>
-              <button v-if="item.action === 'approve-deduction'" class="btn-primary small" type="button" :disabled="busyKey === item.key" @click="runAction(item)">{{ busyKey === item.key ? '處理中…' : '總部核准' }}</button>
-              <button v-if="item.action === 'confirm-allowance'" class="btn-soft" type="button" :disabled="busyKey === item.key" @click="runAction(item)">{{ busyKey === item.key ? '處理中…' : '主任確認' }}</button>
-              <button v-if="item.action === 'approve-allowance'" class="btn-primary small" type="button" :disabled="busyKey === item.key" @click="runAction(item)">{{ busyKey === item.key ? '處理中…' : '總部核准' }}</button>
-            </div>
-          </article>
-        </div>
-      </div>
-    </div>
-    <p v-if="message" class="panel-message" role="status">{{ message }}</p>
+        <div v-if="formError" class="tw:mt-2 tw:text-tpl-body tw:text-destructive" role="alert">{{ formError }}</div>
+      </fieldset>
+    </FormDialog>
   </section>
 </template>
 
 <script setup>
+import { Plus } from 'lucide-vue-next';
+import { Button } from '@/components/ui/button';
+import FormDialog from '@/components/app-overlay/FormDialog.vue';
 import { ymdInTaipei } from '@/lib/sessionDates.js';
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
 import {
   approveTeacherEligibilityAdminAllowance,
   approveTeacherEligibilityCashAdjustment,
@@ -268,7 +256,6 @@ import {
   createTeacherEligibilityAdminAllowance,
   createTeacherEligibilityCashAdjustment,
   createTeacherEligibilityDeduction,
-  createTeacherEligibilityEvent,
   fetchTeacherEligibilityInputs,
   updateTeacherEligibilityAchievement,
   updateTeacherEligibilityAdminAllowance,
@@ -287,20 +274,35 @@ import { eventKindHint, eventKindLabel, eventSubtitle } from '../lib/teacherElig
 const props = defineProps({
   branchId: { type: [Number, String], default: null },
   teachers: { type: Array, default: () => [] },
+  filtering: { type: Boolean, default: false },
   userRole: { type: String, default: '' },
+  userId: { type: [Number, String], default: null },
   start: { type: String, default: '' },
   end: { type: String, default: '' },
 });
 const emit = defineEmits(['changed']);
 
 const formType = ref('achievement');
+const panel = ref(null);
 const loading = ref(false);
 const saving = ref(false);
 const busyKey = ref('');
+const editorOpen = ref(false);
+const initialValues = ref('');
 const formError = ref('');
+const loadError = ref('');
+const actionError = ref('');
 const message = ref('');
-const editingKey = ref('');
-const inputRecords = reactive({ events: [], achievements: [], deductions: [], admin_allowances: [], cash_adjustments: [] });
+const editTarget = shallowRef(null);
+const editingKey = computed(() => editTarget.value?.key || '');
+const needsStart = computed(() => !editTarget.value || editTarget.value.row.starts_on !== null);
+const busy = computed(() => loading.value || saving.value || !!busyKey.value);
+const periodLabel = computed(() => props.start && props.end ? `結算期間 ${props.start} 至 ${props.end}` : '請核對老師和生效日期。');
+const validId = id => (typeof id === 'number' || (typeof id === 'string' && /^[1-9]\d*$/.test(id))) && Number.isSafeInteger(Number(id)) && Number(id) > 0;
+const emptyRecords = () => ({ events: [], achievements: [], deductions: [], admin_allowances: [], cash_adjustments: [] });
+const inputRecords = ref(emptyRecords());
+let scope = 0;
+let readVersion = 0;
 
 const today = ymdInTaipei();
 const eventForm = reactive({
@@ -326,15 +328,15 @@ const formTitle = computed(() => ({
 }[formType.value]));
 const eventHint = computed(() => eventKindHint(eventForm.event_type));
 // A rate adjustment replaces the system's 假日／平日下午 rate for its dates; the ranges are the announcement's.
-const isRateAdjustment = computed(() => ['holiday_16h', 'weekday_afternoon'].includes(allowanceForm.role_key));
+const replacesRate = key => ['holiday_16h', 'weekday_afternoon'].includes(key);
+const isRateAdjustment = computed(() => replacesRate(allowanceForm.role_key));
 const allowanceRateMax = computed(() => (allowanceForm.role_key === 'weekday_afternoon' ? 5 : 10));
 const isHq = computed(() => props.userRole === 'super_admin');
-const totalInputCount = computed(() => queueItems.value.length);
 const queueItems = computed(() => {
   const teachersById = new Map(props.teachers.map((teacher) => [String(teacher.teacher_id), teacher.teacher_name]));
-  const teacherName = (id) => teachersById.get(String(id)) || '未指定老師';
+  const teacherName = (id) => teachersById.get(String(id)) || (validId(id) ? '老師編號 ' + id : '未指定老師');
   const items = [];
-  for (const row of inputRecords.events) {
+  for (const row of inputRecords.value.events) {
     if (row.status === 'withdrawn') continue;
     const pending = row.status !== 'approved';
     items.push({
@@ -345,7 +347,7 @@ const queueItems = computed(() => {
       action: pending ? 'approve-event' : '', canEdit: pending, canWithdraw: true,
     });
   }
-  for (const row of inputRecords.achievements) {
+  for (const row of inputRecords.value.achievements) {
     if (row.status === 'withdrawn') continue;
     const pending = row.status !== 'verified';
     items.push({
@@ -356,7 +358,7 @@ const queueItems = computed(() => {
       action: pending ? 'verify-achievement' : '', canEdit: pending, canWithdraw: true,
     });
   }
-  for (const row of inputRecords.deductions) {
+  for (const row of inputRecords.value.deductions) {
     if (row.status === 'approved' || row.status === 'withdrawn') {
       if (row.status === 'withdrawn') continue;
       items.push({
@@ -377,10 +379,10 @@ const queueItems = computed(() => {
       canEdit: !confirmed, canWithdraw: !confirmed,
     });
   }
-  for (const row of inputRecords.admin_allowances) {
+  for (const row of inputRecords.value.admin_allowances) {
     if (row.status === 'withdrawn') continue;
     // Headquarters can take back a confirmed or approved rate adjustment; that puts the system's rate back.
-    const hqCanReturn = isHq.value && ['holiday_16h', 'weekday_afternoon'].includes(row.role_key);
+    const hqCanReturn = isHq.value && replacesRate(row.role_key);
     if (row.status === 'approved') {
       items.push({
         key: `allowance-${row.id}`, kind: 'allowance', id: row.id, row,
@@ -400,7 +402,7 @@ const queueItems = computed(() => {
       canEdit: !confirmed, canWithdraw: !confirmed || hqCanReturn,
     });
   }
-  for (const row of inputRecords.cash_adjustments) {
+  for (const row of inputRecords.value.cash_adjustments) {
     if (row.status === 'withdrawn') continue;
     const amountLabel = `${Number(row.amount) > 0 ? '+' : ''}${row.amount}`;
     if (row.status === 'approved') {
@@ -422,7 +424,26 @@ const queueItems = computed(() => {
       canEdit: !confirmed, canWithdraw: !confirmed,
     });
   }
-  return items;
+  const visible = props.filtering ? items.filter(({ row }) => teachersById.has(String(row.teacher_id))) : items;
+  // Mirror the existing review steps. The API still checks every action.
+  const isMe = id => validId(props.userId) && String(props.userId) === String(id);
+  for (const item of visible) {
+    const { row } = item;
+    if (row.branch_id === null) {
+      item.subtitle += '｜未指定分校';
+      if (!isHq.value) item.canEdit = false;
+    }
+    if (isMe(row.teacher_id)) {
+      item.action = '';
+      if (item.kind !== 'allowance' || replacesRate(row.role_key)) item.canWithdraw = false;
+      if (item.kind === 'allowance' && replacesRate(row.role_key)) item.canEdit = false;
+    }
+    if (item.tone === 'hq' && isHq.value && (isMe(row.director_confirmed_by) || isMe(row.teacher_id))) {
+      item.action = '';
+      item.statusLabel = '待其他總部人員核准';
+    }
+  }
+  return visible.sort((a, b) => Number(!!(b.action || b.canEdit)) - Number(!!(a.action || a.canEdit)));
 });
 const pendingCount = computed(() => queueItems.value.filter((item) => item.action || item.canEdit).length);
 
@@ -434,9 +455,8 @@ function allowanceLabel(key) {
   return ({ admin_assist: '行政協助', head_tutor: '總導師', deputy_director: '副主任', holiday_16h: '假日倍率調整', weekday_afternoon: '平日下午倍率調整' }[key] || key || '行政加給');
 }
 
-function branchPayload(payload) { return props.branchId ? { ...payload, branch_id: Number(props.branchId) } : payload; }
 function resetForm() {
-  editingKey.value = '';
+  editTarget.value = null;
   eventForm.event_type = 'leave'; eventForm.event_date = props.start || today; eventForm.teacher_id = ''; eventForm.hours = '';
   eventForm.leave_type = ''; eventForm.holiday_leave_hours = ''; eventForm.makeup_completed = ''; eventForm.evidence = '';
   achievementForm.teacher_id = ''; achievementForm.student_id = ''; achievementForm.outcome_key = 'student_outcome'; achievementForm.subject = '';
@@ -446,32 +466,62 @@ function resetForm() {
   cashForm.teacher_id = ''; cashForm.amount = 0; cashForm.reason = ''; cashForm.starts_on = props.start || today; cashForm.ends_on = '';
 }
 
+function snapshot() {
+  return JSON.stringify([formType.value, eventForm, achievementForm, deductionForm, allowanceForm, cashForm]);
+}
+const dirty = computed(() => editorOpen.value && snapshot() !== initialValues.value);
+
 async function loadInputs() {
+  const version = ++readVersion;
   loading.value = true;
+  loadError.value = '';
   try {
     const data = await fetchTeacherEligibilityInputs({ start: props.start, end: props.end, branchId: props.branchId });
-    inputRecords.events = data.events || [];
-    inputRecords.achievements = data.achievements || [];
-    inputRecords.deductions = data.deductions || [];
-    inputRecords.admin_allowances = data.admin_allowances || [];
-    inputRecords.cash_adjustments = data.cash_adjustments || [];
+    if (version !== readVersion) return;
+    if (!Object.keys(emptyRecords()).every(key => Array.isArray(data?.[key]))) {
+      throw new Error('待辦資料不完整，請重新讀取。');
+    }
+    inputRecords.value = data;
   } catch (error) {
-    formError.value = error?.message || '無法載入薪資要件待辦';
-  } finally { loading.value = false; }
+    if (version !== readVersion) return;
+    inputRecords.value = emptyRecords();
+    loadError.value = error?.message || '無法載入薪資要件待辦';
+  } finally {
+    if (version === readVersion) loading.value = false;
+  }
 }
 
-function cancelEdit() {
-  resetForm();
+function restoreEditorFocus(event) {
+  event?.preventDefault();
+  if (editorOpen.value || busy.value || !panel.value) return;
+  const edit = editingKey.value && panel.value.querySelector(`[data-payroll-edit="${editingKey.value}"]:enabled`);
+  (edit || panel.value.querySelector('[data-payroll-add]:enabled, [data-payroll-retry]'))?.focus();
+}
+
+function showEditor() {
+  formError.value = '';
+  actionError.value = '';
   message.value = '';
+  initialValues.value = snapshot();
+  editorOpen.value = true;
+}
+
+function addEntry() {
+  if (busy.value || loadError.value || !props.teachers.length) return;
+  resetForm();
+  formType.value = 'achievement';
+  showEditor();
 }
 
 function startEdit(item) {
-  editingKey.value = item.key;
+  if (busy.value || !item.canEdit || !validId(item.id) || !queueItems.value.includes(item)) return;
+  resetForm();
+  editTarget.value = item;
   formType.value = item.kind;
   const row = item.row || {};
   if (item.kind === 'event') {
     eventForm.event_type = row.event_type || 'leave';
-    eventForm.event_date = row.event_date || today;
+    eventForm.event_date = row.event_date || '';
     eventForm.teacher_id = row.teacher_id ? String(row.teacher_id) : '';
     eventForm.hours = row.hours ?? '';
     eventForm.leave_type = row.leave_type || '';
@@ -485,116 +535,176 @@ function startEdit(item) {
     achievementForm.subject = row.subject || '';
     achievementForm.award_year = row.award_year || '';
     achievementForm.evidence = row.evidence || '';
-    achievementForm.starts_on = row.starts_on || today;
-    achievementForm.ends_on = row.ends_on || today;
+    achievementForm.starts_on = row.starts_on || '';
+    achievementForm.ends_on = row.ends_on || '';
   } else if (item.kind === 'cash') {
     cashForm.teacher_id = String(row.teacher_id || '');
     cashForm.amount = Number(row.amount || 0);
     cashForm.reason = row.reason || '';
-    cashForm.starts_on = row.starts_on || today;
+    cashForm.starts_on = row.starts_on || '';
     cashForm.ends_on = row.ends_on || '';
   } else if (item.kind === 'allowance') {
     allowanceForm.teacher_id = String(row.teacher_id || '');
     allowanceForm.role_key = row.role_key || 'admin_assist';
     allowanceForm.rate = Number(row.rate || 0);
     allowanceForm.reason = row.reason || '';
-    allowanceForm.starts_on = row.starts_on || today;
+    allowanceForm.starts_on = row.starts_on || '';
     allowanceForm.ends_on = row.ends_on || '';
   } else {
     deductionForm.teacher_id = String(row.teacher_id || '');
     deductionForm.deduction_key = row.deduction_key || 'harassment';
     deductionForm.reason = row.reason || '';
-    deductionForm.starts_on = row.starts_on || today;
+    deductionForm.starts_on = row.starts_on || '';
     deductionForm.ends_on = row.ends_on || '';
+  }
+  showEditor();
+}
+
+const actions = {
+  'approve-event': { label: '主任核准', run: approveTeacherEligibilityEvent },
+  'verify-achievement': { label: '確認成果', run: verifyTeacherEligibilityAchievement },
+  'confirm-deduction': { label: '主任確認', run: confirmTeacherEligibilityDeduction },
+  'confirm-allowance': { label: '主任確認', run: confirmTeacherEligibilityAdminAllowance },
+  'confirm-cash': { label: '主任確認', run: confirmTeacherEligibilityCashAdjustment },
+  'approve-deduction': { label: '總部核准', run: approveTeacherEligibilityDeduction },
+  'approve-allowance': { label: '總部核准', run: approveTeacherEligibilityAdminAllowance },
+  'approve-cash': { label: '總部核准', run: approveTeacherEligibilityCashAdjustment },
+};
+const withdraw = {
+  event: withdrawTeacherEligibilityEvent,
+  achievement: withdrawTeacherEligibilityAchievement,
+  deduction: withdrawTeacherEligibilityDeduction,
+  allowance: withdrawTeacherEligibilityAdminAllowance,
+  cash: withdrawTeacherEligibilityCashAdjustment,
+};
+
+async function act(item, withdrawing = false) {
+  if (busy.value || !validId(item.id) || !queueItems.value.includes(item)) return;
+  const run = withdrawing ? item.canWithdraw && withdraw[item.kind] : actions[item.action]?.run;
+  if (!run) return;
+  const target = scope;
+  busyKey.value = item.key;
+  actionError.value = '';
+  message.value = '';
+  try {
+    await run(item.id);
+    if (target !== scope) return;
+    message.value = withdrawing ? (item.tone === 'done' ? '已退回。' : '已撤回。') : '已更新待辦。';
+    emit('changed');
+    await loadInputs();
+  } catch (error) {
+    if (target === scope) actionError.value = error?.message || '無法更新待辦。';
+  } finally {
+    if (target === scope) busyKey.value = '';
   }
 }
 
-function editingId(kind) {
-  if (!editingKey.value.startsWith(`${kind}-`)) return null;
-  const id = Number(editingKey.value.slice(kind.length + 1));
-  return Number.isInteger(id) && id > 0 ? id : null;
+function entryPayload(kind) {
+  if (kind === 'event') {
+    const leave = eventForm.event_type === 'leave';
+    return {
+      ...eventForm,
+      teacher_id: leave && eventForm.teacher_id ? Number(eventForm.teacher_id) : null,
+      hours: leave && eventForm.hours !== '' ? Number(eventForm.hours) : null,
+      leave_type: leave ? eventForm.leave_type : null,
+      holiday_leave_hours: leave && eventForm.holiday_leave_hours !== '' ? Number(eventForm.holiday_leave_hours) : null,
+      makeup_completed: leave && eventForm.makeup_completed !== '' ? eventForm.makeup_completed === 'true' : null,
+    };
+  }
+  const form = writers[kind].form;
+  const payload = { ...form, teacher_id: Number(form.teacher_id), starts_on: form.starts_on || null, ends_on: form.ends_on || null };
+  if (kind === 'achievement') {
+    payload.student_id = form.student_id ? Number(form.student_id) : null;
+    payload.award_year = form.award_year ? Number(form.award_year) : null;
+  }
+  return payload;
 }
 
-async function withdrawItem(item) {
-  busyKey.value = item.key; formError.value = ''; message.value = '';
-  try {
-    if (item.kind === 'event') await withdrawTeacherEligibilityEvent(item.id);
-    if (item.kind === 'achievement') await withdrawTeacherEligibilityAchievement(item.id);
-    if (item.kind === 'deduction') await withdrawTeacherEligibilityDeduction(item.id);
-    if (item.kind === 'allowance') await withdrawTeacherEligibilityAdminAllowance(item.id);
-    if (item.kind === 'cash') await withdrawTeacherEligibilityCashAdjustment(item.id);
-    if (editingKey.value === item.key) resetForm();
-    await loadInputs(); emit('changed'); message.value = item.tone === 'done' ? '已退回，這筆不再進入薪資計算。' : '已撤回，不會進入薪資計算。';
-  } catch (error) { formError.value = error?.message || '撤回失敗'; }
-  finally { busyKey.value = ''; }
-}
+const writers = {
+  event: { update: updateTeacherEligibilityEvent },
+  achievement: { form: achievementForm, create: createTeacherEligibilityAchievement, update: updateTeacherEligibilityAchievement },
+  cash: { form: cashForm, create: createTeacherEligibilityCashAdjustment, update: updateTeacherEligibilityCashAdjustment },
+  allowance: { form: allowanceForm, create: createTeacherEligibilityAdminAllowance, update: updateTeacherEligibilityAdminAllowance },
+  deduction: { form: deductionForm, create: createTeacherEligibilityDeduction, update: updateTeacherEligibilityDeduction },
+};
 
 async function submitForm() {
-  saving.value = true; formError.value = ''; message.value = '';
+  if (!editorOpen.value || busy.value || !props.teachers.length) return;
+  const kind = formType.value;
+  const writer = writers[kind];
+  const editing = editTarget.value;
+  if (editing ? editing.kind !== kind || !validId(editing.id) || !writer?.update : !writer?.create) {
+    formError.value = '無法確認原紀錄，請關閉並更新待辦。';
+    return;
+  }
+  const target = scope;
+  saving.value = true;
+  formError.value = '';
   try {
-    if (formType.value === 'event') {
-      const payload = { ...eventForm, teacher_id: eventForm.teacher_id ? Number(eventForm.teacher_id) : null, hours: eventForm.hours === '' ? null : Number(eventForm.hours), holiday_leave_hours: eventForm.holiday_leave_hours === '' ? null : Number(eventForm.holiday_leave_hours), makeup_completed: eventForm.makeup_completed === '' ? null : eventForm.makeup_completed === 'true' };
-      if (payload.event_type !== 'leave') { payload.teacher_id = null; payload.hours = null; payload.leave_type = null; payload.holiday_leave_hours = null; payload.makeup_completed = null; }
-      const eventId = editingId('event');
-      if (eventId) await updateTeacherEligibilityEvent(eventId, branchPayload(payload));
-      else await createTeacherEligibilityEvent(branchPayload(payload));
-    } else if (formType.value === 'achievement') {
-      const payload = { ...achievementForm, teacher_id: Number(achievementForm.teacher_id), student_id: achievementForm.student_id ? Number(achievementForm.student_id) : null, award_year: achievementForm.award_year ? Number(achievementForm.award_year) : null };
-      const achievementId = editingId('achievement');
-      if (achievementId) await updateTeacherEligibilityAchievement(achievementId, branchPayload(payload));
-      else await createTeacherEligibilityAchievement(branchPayload(payload));
-    } else if (formType.value === 'cash') {
-      const cashId = editingId('cash');
-      const payload = branchPayload({ ...cashForm, teacher_id: Number(cashForm.teacher_id), ends_on: cashForm.ends_on || null });
-      if (cashId) await updateTeacherEligibilityCashAdjustment(cashId, payload);
-      else await createTeacherEligibilityCashAdjustment(payload);
-    } else if (formType.value === 'allowance') {
-      const allowanceId = editingId('allowance');
-      const payload = branchPayload({ ...allowanceForm, teacher_id: Number(allowanceForm.teacher_id), ends_on: allowanceForm.ends_on || null });
-      if (allowanceId) await updateTeacherEligibilityAdminAllowance(allowanceId, payload);
-      else await createTeacherEligibilityAdminAllowance(payload);
-    } else {
-      const deductionId = editingId('deduction');
-      const payload = branchPayload({ ...deductionForm, teacher_id: Number(deductionForm.teacher_id), ends_on: deductionForm.ends_on || null });
-      if (deductionId) await updateTeacherEligibilityDeduction(deductionId, payload);
-      else await createTeacherEligibilityDeduction(payload);
+    const payload = entryPayload(kind);
+    // An unassigned record must stay unassigned, even when viewed from a campus.
+    if (editing && editing.row.branch_id !== undefined) payload.branch_id = editing.row.branch_id;
+    else if (props.branchId) payload.branch_id = Number(props.branchId);
+    if (editing) await writer.update(Number(editing.id), payload);
+    else await writer.create(payload);
+    if (target !== scope) return;
+    editorOpen.value = false;
+    message.value = editing ? '已儲存修改。' : '已送出，可在待辦清單確認。';
+    emit('changed');
+    await loadInputs();
+  } catch (error) {
+    if (target === scope) formError.value = error?.message || '送出失敗，請檢查欄位後再試。';
+  } finally {
+    if (target === scope) {
+      saving.value = false;
+      await nextTick();
+      if (target === scope && document.activeElement === document.body) restoreEditorFocus();
     }
-    const wasEditing = Boolean(editingKey.value);
-    resetForm(); await loadInputs(); emit('changed'); message.value = wasEditing ? '已儲存修改，仍須主任核准後才會進入薪資。' : '資料已送出，請在右側待辦清單完成主任確認。核准前可修改或撤回。';
-  } catch (error) { formError.value = error?.message || '送出失敗，請檢查欄位後再試'; }
-  finally { saving.value = false; }
+  }
 }
 
-async function runAction(item) {
-  if (!item.action) return;
-  busyKey.value = item.key; formError.value = ''; message.value = '';
-  try {
-    if (item.action === 'approve-event') await approveTeacherEligibilityEvent(item.id);
-    if (item.action === 'verify-achievement') await verifyTeacherEligibilityAchievement(item.id);
-    if (item.action === 'confirm-deduction') await confirmTeacherEligibilityDeduction(item.id);
-    if (item.action === 'approve-deduction') await approveTeacherEligibilityDeduction(item.id);
-    if (item.action === 'confirm-allowance') await confirmTeacherEligibilityAdminAllowance(item.id);
-    if (item.action === 'approve-allowance') await approveTeacherEligibilityAdminAllowance(item.id);
-    if (item.action === 'confirm-cash') await confirmTeacherEligibilityCashAdjustment(item.id);
-    if (item.action === 'approve-cash') await approveTeacherEligibilityCashAdjustment(item.id);
-    await loadInputs(); emit('changed'); message.value = '待辦狀態已更新，報表將重新計算。';
-  } catch (error) { formError.value = error?.message || '審核操作失敗'; }
-  finally { busyKey.value = ''; }
+function resetScope() {
+  scope++;
+  editorOpen.value = false;
+  saving.value = false;
+  busyKey.value = '';
+  message.value = '';
+  actionError.value = '';
+  formError.value = '';
+  inputRecords.value = emptyRecords();
+  resetForm();
+  loadInputs();
 }
 
-watch(() => [props.branchId, props.start, props.end], () => { loadInputs(); });
-onMounted(loadInputs);
+watch(() => [props.branchId, props.start, props.end, props.userRole, props.userId], resetScope, { immediate: true });
+onBeforeUnmount(() => { scope++; readVersion++; });
 </script>
 
 <style scoped>
-.eligibility-input-panel { margin-bottom: 18px; padding: 18px; background: var(--ds-canvas); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--ds-shadow-1); }
-.input-panel-heading { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; }
-.eyebrow,.form-kicker { display:flex; align-items:center; gap:6px; color:var(--ds-primary-text); font-size:12px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; }
-.eyebrow .material-symbols-outlined { font-size:18px; }.input-panel-heading h3 { margin:5px 0 4px; font-size:18px; }.input-panel-heading p { margin:0; color:var(--ds-ink-mute); font-size:13px; }
-.workflow-steps { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:16px 0; color:var(--ds-ink-mute); font-size:12px; }.workflow-step { display:inline-flex; align-items:center; gap:6px; padding:6px 9px; border-radius:999px; background:var(--ds-canvas-soft); }.workflow-step.active { color:var(--ds-primary-text); background:var(--ds-primary-wash); }.workflow-step b { display:grid; width:18px; height:18px; place-items:center; border-radius:50%; background:currentColor; color:var(--ds-canvas); font-size:11px; }.workflow-arrow { color:var(--border-strong, var(--border)); }
-.input-panel-grid { display:grid; grid-template-columns:minmax(0, 1.1fr) minmax(320px, .9fr); gap:16px; }.data-form,.review-queue { padding:16px; border:1px solid var(--border); border-radius:12px; background:var(--ds-canvas-soft); }.form-toolbar,.queue-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; }.form-toolbar strong,.queue-heading strong { display:block; margin-top:3px; }.form-toolbar select { min-width:190px; }
-.data-form label { display:flex; flex-direction:column; gap:6px; margin-bottom:11px; color:var(--ds-ink-mute); font-size:12px; font-weight:600; }.data-form input,.data-form select,.data-form textarea { width:100%; box-sizing:border-box; padding:9px 10px; border:1px solid var(--border); border-radius:8px; background:var(--ds-canvas); color:var(--ds-ink); font:inherit; font-weight:400; }.data-form textarea { resize:vertical; }.form-two-col { display:grid; grid-template-columns:1fr 1fr; gap:10px; }.form-warning { display:flex; gap:7px; align-items:flex-start; margin:8px 0 12px; padding:9px 10px; border-radius:8px; color:var(--ds-warning); background:var(--ds-warning-wash); font-size:12px; line-height:1.5; }.form-warning .material-symbols-outlined { font-size:17px; }.form-error { margin:8px 0; color:var(--ds-danger); font-size:12px; }.field-hint { margin:8px 0 0; color:var(--ds-ink-mute); font-size:12px; }.submit-button { width:100%; justify-content:center; }
-.queue-total { color:var(--ds-ink-mute); font-size:12px; }.queue-empty { display:flex; min-height:150px; flex-direction:column; align-items:center; justify-content:center; gap:7px; text-align:center; color:var(--ds-ink-mute); }.queue-empty .material-symbols-outlined { font-size:28px; color:var(--ds-success); }.queue-empty small { max-width:230px; line-height:1.5; }.queue-list { display:grid; gap:9px; max-height:380px; overflow:auto; }.queue-item { padding:11px; border:1px solid var(--border); border-radius:9px; background:var(--ds-canvas); }.queue-item-top { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; }.queue-item strong { display:block; font-size:13px; }.queue-item small { display:block; margin-top:4px; color:var(--ds-ink-mute); font-size:11px; }.queue-item p { margin:9px 0; color:var(--ds-ink-mute); font-size:12px; line-height:1.5; white-space:pre-wrap; }.queue-status { flex-shrink:0; padding:4px 7px; border-radius:999px; font-size:11px; }.queue-status.pending { color:var(--ds-warning); background:var(--ds-warning-wash); }.queue-status.hq { color:var(--ds-primary-text); background:var(--ds-primary-wash); }.queue-status.done { color:var(--ds-success); background:var(--ds-success-wash, var(--ds-primary-wash)); }.queue-actions { display:flex; justify-content:flex-end; gap:7px; }.btn-soft { border:1px solid var(--ds-primary); border-radius:8px; padding:7px 10px; color:var(--ds-primary-text); background:var(--ds-primary-wash); font-size:12px; cursor:pointer; }.btn-primary { display:inline-flex; align-items:center; gap:6px; border:0; border-radius:8px; padding:9px 12px; color:var(--ds-canvas); background:var(--ds-primary); font-size:12px; cursor:pointer; }.btn-primary.small { padding:7px 10px; }.btn-primary:disabled,.btn-soft:disabled { opacity:.55; cursor:not-allowed; }.btn-outline { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--border); border-radius:8px; padding:8px 10px; color:var(--ds-ink); background:var(--ds-canvas); cursor:pointer; }.btn-outline.small { padding:7px 9px; font-size:12px; }.btn-outline .material-symbols-outlined { font-size:17px; }.panel-message { margin:12px 3px 0; color:var(--ds-success); font-size:12px; }
-@media (max-width: 960px) { .input-panel-grid { grid-template-columns:1fr; } }
-@media (max-width: 560px) { .input-panel-heading { flex-direction:column; }.form-toolbar { align-items:flex-start; flex-direction:column; }.form-toolbar select { width:100%; }.form-two-col { grid-template-columns:1fr; }.workflow-arrow { display:none; } }
+.data-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin-bottom: 12px;
+  font-weight: 500;
+}
+.data-form :is(input, select, textarea) {
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--ds-canvas);
+  color: var(--ds-ink);
+  font-size: max(1rem, 16px);
+  font-weight: 400;
+}
+.form-two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.form-warning, .field-hint { color: var(--ds-ink-mute); line-height: 1.5; margin-bottom: 8px; }
+@media (max-width: 560px) {
+  .form-two-col { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}
 </style>
