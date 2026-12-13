@@ -205,6 +205,55 @@ describe('#6223 — handoff from the director day to attendance', () => {
     expect(writes).toHaveLength(1);
   });
 
+  it.each(['director', 'teacher'])('keeps unknown, filtered, and empty days distinct for %s', async role => {
+    const records = () => view.get('[data-guide="attendance-records"]');
+    const query = () => records().get('[aria-label="查詢出缺勤日期"]');
+    const loading = deferred();
+    const dates = [];
+    await open({ role, records: q => {
+      dates.push(q.get('date'));
+      return dates.length === 1 ? list() : loading.wait;
+    } });
+    expect(records().text()).toContain('今日尚無出缺勤紀錄');
+    expect(records().text()).toContain('上次更新');
+    await query().setValue('2026-06-18');
+    await flushPromises();
+    expect(records().text()).toContain('讀取中');
+    expect(records().text()).not.toMatch(/上次更新|尚無出缺勤/);
+    loading.release(list());
+    await flushPromises();
+    expect(records().text()).toContain('2026-06-18尚無出缺勤紀錄');
+    if (role === 'director') expect(action(records(), '今天').attributes('aria-pressed')).toBe('false');
+    const name = records().get('[aria-label="搜尋學生姓名"]');
+    await name.setValue('診斷範例');
+    expect(records().text()).toContain('沒有符合篩選的紀錄');
+    expect(records().text()).not.toContain('尚無出缺勤');
+    await name.setValue('');
+    expect(records().text()).toContain('2026-06-18尚無出缺勤紀錄');
+    await query().setValue('');
+    await flushPromises();
+    expect(records().text()).toContain('請選擇日期');
+    expect(records().text()).not.toMatch(/上次更新|尚無出缺勤/);
+    await query().setValue('2026-06-21');
+    await flushPromises();
+    expect(records().text()).toContain('請選擇今天或更早的日期');
+    expect(dates).toEqual([day, '2026-06-18']);
+    expect(writes).toEqual([]);
+  });
+
+  it('does not advance the success time when a refresh fails', async () => {
+    let n = 0;
+    await open({ records: () => ++n === 1 ? list() : answer({}, 503) });
+    const records = () => view.get('[data-guide="attendance-records"]');
+    expect(records().text()).toContain('上次更新');
+    await action(view, '重新整理').trigger('click');
+    await flushPromises();
+    expect(records().text()).toContain('無法完整顯示');
+    expect(records().text()).not.toMatch(/上次更新|尚無出缺勤/);
+    expect(view.text()).toContain('載入出缺勤記錄失敗');
+    expect(writes).toEqual([]);
+  });
+
   it('keeps the record summary in the selected period, distinct from the day queue', async () => {
     const records = () => view.get('[data-guide="attendance-records"]');
     const summary = () => view.get('details:has([aria-label$="出缺勤摘要"])');
@@ -228,6 +277,9 @@ describe('#6223 — handoff from the director day to attendance', () => {
       const summary = view.findAll('summary').find(el => el.text().includes('點名摘要'));
       expect(summary.text()).toContain('無法完整顯示');
       expect(summary.text()).not.toContain('已點名 0');
+      const records = view.get('[data-guide="attendance-records"]');
+      expect(records.text()).toContain('無法完整顯示');
+      expect(records.text()).not.toMatch(/上次更新|尚無出缺勤/);
       expect(next().text()).toContain(complete);
     });
 

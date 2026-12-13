@@ -1028,7 +1028,7 @@ test.describe('Attendance clarity — real Director workflow', () => {
         campus_name: '測試分校', SignInDT: '2026-09-14 09:00:00', SignOutDT: '2026-09-14 10:00:00',
         Status: 'present', status_label: '到班', record_source: 'manual', recorded_by_name: '測試登記人',
       };
-      await page.route('**/api/v1/attendance?**', route => route.fulfill({ json: { data: [attendance] } }));
+      await page.route('**/api/v1/attendance?**', route => route.fulfill({ json: attendancePage([attendance]) }));
       const size = width < 768 ? 'large' : 'standard';
       await page.addInitScript(size => localStorage.setItem('alltrue_text_size', size), size);
       await page.goto(`/pilot-mount.html?page=attendance&role=${role}`);
@@ -1050,7 +1050,8 @@ test.describe('Attendance clarity — real Director workflow', () => {
       await expect(row).toContainText('到班');
       const filter = section.getByLabel('依出缺勤狀態篩選');
       await filter.selectOption('absent');
-      await expect(section.getByText('今日尚無出缺勤紀錄')).toBeVisible();
+      await expect(section.getByText('今日沒有符合篩選的紀錄')).toBeVisible();
+      await expect(section).not.toContainText('尚無出缺勤');
       await filter.selectOption('');
       await expect(row).toBeVisible();
       const a11y = await new AxeBuilder({ page }).include('[data-guide="attendance-records"]').analyze();
@@ -1791,9 +1792,12 @@ test.describe('Attendance clarity — real Director workflow', () => {
     await page.setViewportSize({ width: 390, height: 844 });
     const diagnostics = await installAttendanceMocks(page, 'empty');
     let valid = false;
-    await page.route('**/api/v1/attendance/ended-sessions?**', route => route.fulfill({
-      json: valid ? attendancePage([]) : { data: [] },
-    }));
+    let release;
+    const retry = new Promise(resolve => { release = resolve; });
+    await page.route('**/api/v1/attendance/ended-sessions?**', async route => {
+      if (valid) await retry;
+      return route.fulfill({ json: valid ? attendancePage([]) : { data: [] } });
+    });
     await page.goto('/pilot-mount.html?page=attendance');
     const region = page.getByRole('region', { name: /待補點名/ });
     const alert = region.getByRole('alert');
@@ -1807,7 +1811,26 @@ test.describe('Attendance clarity — real Director workflow', () => {
       expect(scan.passes.some(item => item.id === 'color-contrast')).toBe(true);
     }
     valid = true;
-    await region.getByRole('button', { name: '查詢', exact: true }).click();
+    const query = region.getByRole('button', { name: '查詢', exact: true });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await query.click();
+    await expect(query).toBeDisabled();
+    // A later axe scan misses the frame where a clickable button is still half transparent.
+    const enabled = await query.evaluateHandle(async button => {
+      await Promise.allSettled(button.getAnimations().map(animation => animation.finished));
+      const state = {};
+      const watcher = new MutationObserver(() => {
+        if (!button.disabled) {
+          state.opacity = getComputedStyle(button).opacity;
+          watcher.disconnect();
+        }
+      });
+      watcher.observe(button, { attributes: true, attributeFilter: ['disabled'] });
+      return state;
+    });
+    release();
+    await expect(query).toBeEnabled();
+    expect(await enabled.jsonValue()).toEqual({ opacity: '1' });
     await expect(alert).toHaveCount(0);
     await expect(region).toContainText('此期間沒有');
     expect(diagnostics.mutations.filter(item => item.path.startsWith('/api/v1/attendance'))).toEqual([]);

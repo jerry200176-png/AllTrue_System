@@ -661,8 +661,8 @@
           <div class="tw:flex tw:flex-wrap tw:gap-2" role="group" aria-label="紀錄日期範圍">
             <Button
               :class="control.row"
-              :aria-pressed="recordsMode === 'day'"
-              :variant="recordsMode === 'day' ? 'default' : 'outline'"
+              :aria-pressed="isRecordToday"
+              :variant="isRecordToday ? 'default' : 'outline'"
               type="button"
               @click="recordsMode = 'day'; recordsDate = localTodayYmd(); fetchRecords()"
             >今天</Button>
@@ -805,14 +805,15 @@
           </tr>
           <tr v-if="filteredRecords.length === 0">
             <td colspan="9" class="tw:p-6 tw:text-center tw:text-tpl-body tw:text-muted-foreground">
-              <span v-if="filterStatus === 'self_study'">{{ recordsMode === 'week' ? '最近 7 天暫無自修記錄' : '今日暫無自修記錄' }}</span>
-              <span v-else>{{ recordsMode === 'week' ? '最近 7 天尚無出缺勤紀錄' : '今日尚無出缺勤紀錄' }}</span>
+              <span v-if="recordsNotice">{{ recordsNotice }}</span>
+              <span v-else-if="searchName || filterStatus">{{ recordRange }}沒有符合篩選的紀錄</span>
+              <span v-else>{{ recordRange }}尚無出缺勤紀錄</span>
             </td>
           </tr>
         </tbody>
       </table>
       <template #footer>
-        每 30 秒自動更新 · 上次更新：{{ lastRefresh }}
+        每 30 秒自動更新<span v-if="!recordsNotice && lastRefresh"> · 上次更新：{{ lastRefresh }}</span>
       </template>
     </SectionCard>
 
@@ -832,7 +833,7 @@
           結束日期
           <input id="att-makeup-end" v-model="makeupEndDate" type="date" class="tw:min-w-0 tw:w-full tw:text-tpl-body" />
         </label>
-        <Button type="button" :class="control.row" :disabled="makeupLoading" @click="fetchMakeupSessions()">查詢</Button>
+        <Button type="button" :class="[control.row, 'tw:transition-colors']" :disabled="makeupLoading" @click="fetchMakeupSessions()">查詢</Button>
       </div>
       <p v-if="!isTeacher && !branchId" class="att-empty enterprise-empty">請先選擇分校</p>
       <p v-else-if="makeupLoading" class="att-empty enterprise-empty enterprise-loading" role="status">載入中…</p>
@@ -2015,8 +2016,10 @@ function focusPendingList() {
 const recordsDate = ref(localTodayYmd());
 // Admin/Director default to today; recent 7 days remains available for review.
 const recordsMode = ref('day');
+const recordToday = ref(localTodayYmd());
+const isRecordToday = computed(() => recordsMode.value === 'day' && recordsDate.value === recordToday.value);
 const recordRange = computed(() => recordsMode.value === 'week' ? '最近 7 天'
-  : recordsDate.value === localTodayYmd() ? '今日' : recordsDate.value);
+  : isRecordToday.value ? '今日' : recordsDate.value || '所選日期');
 const recordsNotice = ref('讀取中…');
 
 let recordsRequest = 0;
@@ -2024,6 +2027,11 @@ const fetchRecords = async ({ background = false } = {}) => {
   const editing = () => background && records.value.some(row => row._editing || row._saving);
   if (editing()) return;
   const request = ++recordsRequest;
+  recordToday.value = localTodayYmd();
+  if (recordsMode.value === 'day' && (!recordsDate.value || recordsDate.value > recordToday.value)) {
+    recordsNotice.value = recordsDate.value ? '請選擇今天或更早的日期' : '請選擇日期';
+    return;
+  }
   const scope = attendanceScope;
   const current = () => scope === attendanceScope && request === recordsRequest && !editing();
   try {
@@ -2057,6 +2065,7 @@ const fetchRecords = async ({ background = false } = {}) => {
       fetchError.value = '';
       recordsNotice.value = reviewPageMatches(data, 1, data.data.length) && data.last_page === 1 ? '' : '無法完整顯示';
       records.value = data.data.map(r => ({ ...r, _editing: false, _newStatus: r.Status, _saving: false }));
+      if (!recordsNotice.value) lastRefresh.value = new Date().toLocaleTimeString('zh-TW');
     } else if (res.status === 403) {
       recordsNotice.value = '無法完整顯示';
       fetchError.value = '無此分校的存取權限，請確認分校設定';
@@ -2069,7 +2078,6 @@ const fetchRecords = async ({ background = false } = {}) => {
     recordsNotice.value = '無法完整顯示';
     fetchError.value = '無法更新出缺勤紀錄，請重新整理。';
   }
-  lastRefresh.value = new Date().toLocaleTimeString('zh-TW');
 };
 
 // Single API call for both todaySessionTotal and pendingSessions (fixes duplicate fetch)
@@ -3167,6 +3175,7 @@ onBeforeUnmount(() => {
 
 watch([recordsDate, recordsMode, () => props.branchId, () => props.userRole, () => props.userId], () => {
   recordsNotice.value = '讀取中…';
+  lastRefresh.value = '';
   fetchError.value = '';
   undoLeaveMessage.value = '';
   undoErrorsBySession.value = new Map();
