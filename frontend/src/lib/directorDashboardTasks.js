@@ -23,16 +23,19 @@ export function directorDayRows(payload, branch, date) {
   const keys = new Set();
   return payload.data.map(row => {
     const projected = row?.status === 'projected';
+    const canNeedSignIn = ['scheduled', 'completed', 'attended', 'absent'].includes(row?.status);
     if (!Number.isSafeInteger(row?.student_class_id) || row.student_class_id <= 0
         || (projected ? row.id !== null : !Number.isSafeInteger(row.id) || row.id <= 0)
         || typeof row.status !== 'string' || !Object.hasOwn(DAY_STATUS_LABELS, row.status)
+        || (Object.hasOwn(row, 'ended_unmarked') && (typeof row.ended_unmarked !== 'boolean' || (row.ended_unmarked && !canNeedSignIn)))
         || !validClock(row.start_time) || !validClock(row.end_time)) {
       throw new Error('Invalid director lesson');
     }
     const key = projected ? 'preview-' + row.student_class_id + '-' + row.start_time : 'lesson-' + row.id;
     if (keys.has(key)) throw new Error('Repeated director lesson');
     keys.add(key);
-    return { ...row, key };
+    // Older servers know the course status but cannot attest to a live sign-in after class.
+    return { ...row, key, needsSignInCheck: canNeedSignIn && row.status !== 'scheduled' && !Object.hasOwn(row, 'ended_unmarked') };
   });
 }
 
@@ -123,7 +126,7 @@ export function buildDirectorDashboardTasks({
   if (numericCount(pendingAttendanceCount)) {
     tasks.push(task({
       id: 'attendance', type: 'attendance', severity: 'critical',
-      title: '今日點名尚未完成', summary: `還有 ${numericCount(pendingAttendanceCount)} 堂課需要確認到班狀態。`,
+      title: '今天待點名', summary: `還有 ${numericCount(pendingAttendanceCount)} 堂課需要確認到班狀態。`,
       count: pendingAttendanceCount, actionLabel: '前往點名', target: { page: 'attendance' },
     }));
   }
@@ -144,7 +147,7 @@ export function buildDirectorDashboardTasks({
   if (numericCount(pendingMakeupCount)) {
     tasks.push(task({
       id: 'makeup', type: 'makeup', severity: 'warning',
-      title: '補課點名待補登', summary: '已結束的補課堂次尚未完成出缺勤紀錄。',
+      title: '待補點名（含前 7 天）', summary: '已下課仍缺點名紀錄，可能與今天待點名的堂次重疊。',
       count: pendingMakeupCount, actionLabel: '補點名', target: { page: 'attendance' },
     }));
   }

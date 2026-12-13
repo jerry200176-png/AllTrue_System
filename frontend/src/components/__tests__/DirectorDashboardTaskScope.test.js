@@ -68,7 +68,7 @@ describe('director home and the work behind each count', () => {
   it('separates all nine lessons from the five eligible for roll call and the three settled', async () => {
     const statuses = ['scheduled', 'completed', 'projected', 'leave', 'absent', 'scheduled', 'leave_requested', 'rescheduled', 'suspended'];
     const data = statuses.map((status, index) => ({
-      id: status === 'projected' ? null : index + 1, student_class_id: index + 1, status, start_time: '10:00', end_time: '11:00',
+      id: status === 'projected' ? null : index + 1, student_class_id: index + 1, status, ended_unmarked: false, start_time: '10:00', end_time: '11:00',
     }));
     await open({ 'today-sessions': b => reply({ ...atRest(b)['today-sessions'], data: b === 1 ? data : [] }) });
     const hero = () => view.get('[data-testid="director-hero"]');
@@ -87,6 +87,60 @@ describe('director home and the work behind each count', () => {
     expect(hero().text()).not.toContain('3 / 5');
     expect(hero().text()).toContain('今天沒有課');
     expect(reads.filter(([type]) => type === 'today-sessions').map(([, branch]) => branch)).toEqual([1, 2]);
+  });
+
+  it('counts an ended lesson without a live sign-in just once, even when the course already says completed', async () => {
+    const data = ['scheduled', 'completed', 'absent', 'attended', 'leave', 'scheduled'].map((status, index) => ({
+      id: index + 3, student_class_id: index + 20, status, start_time: '06:00', end_time: '07:00',
+      ended_unmarked: index < 3,
+    }));
+    await open({
+      'today-sessions': b => reply({ ...atRest(b)['today-sessions'], data }),
+      'ended-sessions': () => reply({ meta: { total: 11 } }),
+    });
+    const hero = view.get('[data-testid="director-hero"]');
+    expect(hero.get('[data-testid="hero-total"]').text()).toBe('6堂');
+    expect(hero.text()).toContain('點名已處理 2 / 6');
+    expect(hero.get('[data-testid="hero-marked"]').text()).toBe('還有 4 堂沒點名，其中 3 堂已結束待補登');
+    expect(hero.get('[role="progressbar"]').attributes('aria-valuenow')).toBe('2');
+    expect(reads.filter(([type]) => type === 'today-sessions')).toHaveLength(1);
+  });
+
+  it('does not claim completion when only the course status is available from an older server', async () => {
+    const data = [{ id: 7, student_class_id: 3, status: 'completed', start_time: '08:00', end_time: '09:00' }];
+    await open({ 'today-sessions': b => reply({ ...atRest(b)['today-sessions'], data }) });
+    const hero = view.get('[data-testid="director-hero"]');
+    expect(hero.text()).toContain('課表已註記 1 / 1');
+    expect(hero.get('[role="progressbar"]').attributes('aria-valuetext')).toBe('正式 1 堂，課表已註記 1 堂');
+    expect(hero.text()).toContain('請另核對待補點名');
+    expect(hero.text()).not.toContain('點名已處理完畢');
+    expect(hero.get('button').text()).toBe('查看點名');
+    expect(view.text()).not.toContain(clearDay);
+    expect(view.text()).toContain('還有課程要核對');
+  });
+
+  it.each([['projected', true], ['leave', true], ['attended', 'false'], ['absent', null]])(
+    'rejects an inconsistent %s lesson with ended_unmarked %j',
+    async (status, ended_unmarked) => {
+      const data = [{ id: status === 'projected' ? null : 1, student_class_id: 8, status, ended_unmarked, start_time: '08:00', end_time: '09:00' }];
+      await open({ 'today-sessions': b => reply({ ...atRest(b)['today-sessions'], data }) });
+      const hero = view.get('[data-testid="director-hero"]');
+      expect(hero.get('[data-testid="hero-marked"]').text()).toBe('今日課表暫時無法載入');
+      expect(hero.find('[role="progressbar"]').exists()).toBe(false);
+    },
+  );
+
+  it('keeps the teaching day distinct from the overlapping multi-day queue', async () => {
+    const data = [{ id: 7, student_class_id: 3, status: 'completed', ended_unmarked: true, start_time: '08:00', end_time: '09:00' }];
+    await open({
+      'today-sessions': b => reply({ ...atRest(b)['today-sessions'], data }),
+      'ended-sessions': () => reply({ meta: { total: 11 } }),
+    });
+    const actions = view.findAll('.director-task__action').map(row => row.text().trim());
+    expect(actions).toHaveLength(2);
+    expect(actions).toContain('今天待點名1');
+    expect(actions).toContain('待補點名（含前 7 天）11');
+    expect(view.text()).not.toContain(clearDay);
   });
 
   it('starts the next source when a slot opens even if trust is still pending', async () => {
@@ -123,7 +177,7 @@ describe('director home and the work behind each count', () => {
 
   it.each([null, -1, '1', 1.5])('does not display invalid totals as known work (%s)', async (total) => {
     await open({ 'ended-sessions': () => reply({ meta: { total } }) });
-    expect(view.get('.director-state[role="alert"]').text()).toContain('補課點名');
+    expect(view.get('.director-state[role="alert"]').text()).toContain('待補點名');
     expect(view.text()).not.toContain(clearDay);
   });
 

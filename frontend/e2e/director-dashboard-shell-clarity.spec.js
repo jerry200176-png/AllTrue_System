@@ -77,11 +77,12 @@ async function openPilot(page, {
       const branch = Number(url.searchParams.get('branch_id'));
       if (branch === 1 && firstBranchWait) await firstBranchWait;
       const session = { id: 901, student_class_id: 801, student_name: mode === 'long' ? '測試學生超長姓名驗證主任總覽折行內容' : '測試學生甲',
-        teacher_name: '測試老師', start_time: '10:00', end_time: '11:00', status: 'scheduled', subject_name: '數學' };
+        teacher_name: '測試老師', start_time: '10:00', end_time: '11:00', status: 'scheduled', ended_unmarked: false, subject_name: '數學' };
       const preview = { ...session, id: null, student_class_id: 802, student_name: '預排學生', status: 'projected' };
       const data = mode === 'empty' || branch === 2 ? [] : mode === 'preview-only' ? [preview]
         : mode === 'unknown-status' ? [{ ...session, status: 'unknown' }]
         : mode === 'pending-change' ? [{ ...session, status: 'leave_requested' }]
+        : mode === 'missing-sign-in' ? [{ ...session, status: 'completed', ended_unmarked: true }, preview]
         : mode === 'mixed' ? [session, { ...session, id: 903, student_class_id: 803, status: 'attended' }, preview] : [session];
       await route.fulfill({ json: mode === 'old-api' ? { data: [] } : {
         api_kind: 'director_today', completeness: 'full', branch_id: branch, date: ymdInTaipei(), data,
@@ -438,6 +439,15 @@ for (const viewport of [VIEWPORTS[0], VIEWPORTS[3]]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
   });
 }
+
+test('a lesson marked completed without a live sign-in still needs attention after it ends', async ({ page }) => {
+  await openPilot(page, { viewport: VIEWPORTS[0], mode: 'missing-sign-in' });
+  const hero = page.getByTestId('director-hero');
+  await expect(hero.getByText('點名已處理 0 / 1', { exact: true })).toBeVisible();
+  await expect(hero.getByTestId('hero-marked')).toContainText('還有 1 堂沒點名，其中 1 堂已結束待補登');
+  await expect(hero.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');
+  await expect(hero.getByRole('button', { name: '去點名' })).toBeVisible();
+});
 
 test('today preview cannot turn a missing real lesson into completed attendance', async ({ page }) => {
   await openPilot(page, { viewport: VIEWPORTS[0], mode: 'preview-only' });

@@ -60,14 +60,14 @@
                   <span class="tpl-tile tpl-g-orange tw:rounded-[0.6875rem]"><Clock :size="22" :stroke-width="1.5" aria-hidden="true" /></span>
                   今天的課
                 </span>
-                <span v-if="showRollCall" class="tw:ml-auto tw:text-tpl-caption tw:tabular-nums" aria-hidden="true">點名已處理 {{ settledCount }} / {{ rollCallTotal }}</span>
+                <span v-if="showRollCall" class="tw:ml-auto tw:text-tpl-caption tw:tabular-nums" aria-hidden="true">{{ needsSignInCheck ? '課表已註記' : '點名已處理' }} {{ settledCount }} / {{ rollCallTotal }}</span>
               </div>
               <Progress
                 v-if="showRollCall"
                 :model-value="settledCount"
                 :max="rollCallTotal"
-                :get-value-label="() => '正式點名進度'"
-                :get-value-text="() => `正式 ${rollCallTotal} 堂，已處理 ${settledCount} 堂`"
+                :get-value-label="() => needsSignInCheck ? '課表註記進度' : '正式點名進度'"
+                :get-value-text="() => `正式 ${rollCallTotal} 堂，${needsSignInCheck ? '課表已註記' : '已處理'} ${settledCount} 堂`"
                 class="tw:mt-3 tw:bg-[color-mix(in_srgb,var(--ds-brand-amber)_18%,transparent)]"
                 indicator-class="tw:bg-[var(--ds-brand-amber)] tw:motion-reduce:transition-none"
               />
@@ -103,7 +103,7 @@
               <Button variant="outline" class="tw:min-h-11 tw:text-tpl-body" :disabled="dashboardChecking" @click="refreshDashboard">再試一次</Button>
             </div>
             <div v-else-if="!dashboardChecking && !dashboardPrimaryTasks.length" class="director-state">
-              <strong v-if="previewCount || requestedCount">還有課程要核對</strong>
+              <strong v-if="previewCount || requestedCount || needsSignInCheck">還有課程要核對</strong>
               <strong v-else-if="decisionCenter?.critical_count || decisionCenter?.warning_count">請查看課表正確度</strong>
               <strong v-else>今天沒有需要主任處理的事</strong>
             </div>
@@ -260,7 +260,7 @@
                     <strong>{{ schedule.student_name || '未命名學生' }}</strong>
                     <span>{{ schedule.subject || schedule.subject_name || '—' }}</span>
                     <span>{{ schedule.teacher_name || '—' }}</span>
-                    <span :class="`director-schedule-row__status director-schedule-row__status--${schedule.status}`">{{ DAY_STATUS_LABELS[schedule.status] }}</span>
+                    <span :class="`director-schedule-row__status director-schedule-row__status--${schedule.ended_unmarked ? 'scheduled' : schedule.status}`">{{ schedule.ended_unmarked ? '待補點名' : DAY_STATUS_LABELS[schedule.status] }}</span>
                   </div>
                 </div>
                 <footer v-if="pendingAttendanceCount" class="surface-panel__footer"><span>{{ pendingAttendanceCount }} 堂尚未完成點名</span><button type="button" class="text-action" @click="goToAttendance">前往點名</button></footer>
@@ -670,10 +670,12 @@ const todayDisplay = computed(() => {
 });
 
 const pendingAttendanceCount = computed(() =>
-  todaySchedules.value.filter(s => s.status === 'scheduled').length
+  todaySchedules.value.filter(s => s.status === 'scheduled' || s.ended_unmarked).length
 );
 
-// Confirmed leave and absence are settled. Open requests, moves and previews are not attendance.
+// The older multi-day queue has a different scope. Count today's missing sign-ins only once.
+const endedUnmarkedCount = computed(() => todaySchedules.value.filter(s => s.ended_unmarked).length);
+const needsSignInCheck = computed(() => todaySchedules.value.some(s => s.needsSignInCheck));
 const previewCount = computed(() => todaySchedules.value.filter(s => s.status === 'projected').length);
 const requestedCount = computed(() => todaySchedules.value.filter(s => s.status === 'leave_requested').length);
 const movedCount = computed(() => todaySchedules.value.filter(s => s.status === 'rescheduled').length);
@@ -687,6 +689,8 @@ const scheduleSummary = computed(() => {
   if (scheduleError.value) return '今日課表暫時無法載入';
   const parts = [];
   if (pendingAttendanceCount.value) parts.push('還有 ' + pendingAttendanceCount.value + ' 堂沒點名');
+  if (endedUnmarkedCount.value) parts.push('其中 ' + endedUnmarkedCount.value + ' 堂已結束待補登');
+  if (needsSignInCheck.value) parts.push('請另核對待補點名');
   if (requestedCount.value) parts.push(requestedCount.value + ' 堂請假申請中');
   if (movedCount.value) parts.push(movedCount.value + ' 堂已改期');
   if (suspendedCount.value) parts.push(suspendedCount.value + ' 堂停課');
@@ -1340,7 +1344,7 @@ const loadData = async ({ quiet = false } = {}) => {
         pendingEvaluationsTotal.value = 0;
         pendingEvaluationsComplete.value = false;
       }),
-      makeup: load('補課點名', () => read('attendance/ended-sessions?branch_id=' + branch + '&per_page=1'), (payload) => {
+      makeup: load('待補點名', () => read('attendance/ended-sessions?branch_id=' + branch + '&per_page=1'), (payload) => {
         pendingMakeupCount.value = directorTaskCount(payload?.meta?.total ?? payload?.total);
       }, () => { pendingMakeupCount.value = 0; }),
       discrepancies: load('課表回報', () => fetchDiscrepancySummary(branch, signal), (summary) => {
