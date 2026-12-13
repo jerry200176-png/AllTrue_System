@@ -162,8 +162,14 @@ test.describe('Teacher eligibility clarity browser verification', () => {
     const loading = new Promise(resolve => { release = resolve; });
     await installMock(page, loading);
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => {
+      window.addEventListener('load', () => {
+        window.__eligibilityReadyAtLoad = document.documentElement.dataset.pilotReady;
+      }, { once: true });
+    });
     await page.goto('/teacher-eligibility-pilot-mount.html?mode=loading');
     try {
+      expect(await page.evaluate(() => window.__eligibilityReadyAtLoad)).toBe('1');
       await expect(page.getByTestId('eligibility-loading')).toBeVisible();
     } finally {
       release();
