@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-13-payroll-inputs
+    published_at: "2026-12-13"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 薪資補登先看待辦
+    summary: 正職薪資要件先列出待辦。按「新增一筆」或「修改」再填資料，搜尋老師也會篩選補登。
+    items:
+      - category: fixed
+        text: 修改會保留原本類型和編號。確認過的項目由其他總部人員核准。
+    source_refs:
+      - "changelog:2026-12-13:payroll-inputs"

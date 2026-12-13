@@ -4,6 +4,7 @@ namespace App\Services\Billing;
 
 use App\Models\StudentClass;
 use App\Services\PackageSessionBatchService;
+use App\Services\Scheduling\ContractScheduleQuota;
 use App\Services\Scheduling\ContractSlotGuard;
 use App\Services\Scheduling\ContractSessionSchedule;
 use App\Services\SessionDeductionService;
@@ -40,7 +41,9 @@ final class BillingCountIncreasePlan
         // Old deductions can be detached or still labelled "scheduled". Only count them once.
         $unit = SessionDeductionService::billingStandardMinutes($course);
         $minutes = max(0, SessionDeductionService::currentUsedMinutes((int) $course->ID, $unit));
-        $taken = max($quota['recorded_count'], $observedUsed, intdiv($minutes, $unit)) + $quota['unrecorded_count'];
+        $taken = ContractScheduleQuota::occupied(
+            $quota['recorded_count'], $quota['unrecorded_count'], $observedUsed, $minutes, $unit
+        );
         $needed = min($delta, max(0, $newCount - $taken));
         $result = ['sessions' => [], 'covered' => $delta - $needed, 'unplanned' => $needed, 'reason' => null];
         if (!$needed) return $result;

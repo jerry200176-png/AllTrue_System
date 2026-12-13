@@ -21,6 +21,38 @@ class SessionDeductionService
      */
     private const USAGE_LEDGER_SOURCES = ['attendance', 'retro_leave', 'status_adjust', 'duplicate_session', 'void_attendance', 'convert_self_study'];
 
+    /**
+     * Read-only batch equivalent of currentUsedMinutes. Group null-minute events separately
+     * because each course supplies its own duration. Keep partial groups visible even
+     * when two shorter lessons sum to a whole. No row locks for the observation.
+     *
+     * @param array<int,int> $unitsByCourse
+     * @return array<int,array{net:int, fractional:bool}>
+     */
+    public static function batchUsageMinutes(array $unitsByCourse): array
+    {
+        if (!$unitsByCourse) return [];
+        $usage = array_fill_keys(array_keys($unitsByCourse), ['net' => 0, 'fractional' => false]);
+        $rows = DB::table('session_deduction_ledger')
+            ->whereIn('student_class_id', array_keys($unitsByCourse))
+            ->whereIn('source', self::USAGE_LEDGER_SOURCES)
+            ->groupBy('student_class_id', 'minutes')
+            ->select(['student_class_id', 'minutes'])
+            ->selectRaw("SUM(CASE WHEN event_type = 'deduct' THEN 1 ELSE -1 END) AS net_events")
+            ->get();
+        foreach ($rows as $row) {
+            $id = (int) $row->student_class_id;
+            $events = (int) $row->net_events;
+            if (!$events) continue;
+            $unit = $unitsByCourse[$id];
+            $minutes = (int) ($row->minutes ?? $unit);
+            $usage[$id]['net'] += $events * $minutes;
+            if ($minutes <= 0 || $minutes % $unit !== 0) $usage[$id]['fractional'] = true;
+        }
+
+        return $usage;
+    }
+
     /** Minutes this contract's ledger has debited, read as committed now (a locking read, not the transaction snapshot). */
     public static function currentUsedMinutes(int $studentClassId, int $perSession): int
     {

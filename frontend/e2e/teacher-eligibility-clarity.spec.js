@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const outDir = process.env.TEACHER_ELIGIBILITY_SHOT_DIR
+  || (process.env.UI_FOUNDATION_SHOT_DIR && path.join(process.env.UI_FOUNDATION_SHOT_DIR, 'teacher-eligibility'))
   || path.resolve(__dirname, '../../docs/design/evidence/teacher-eligibility-clarity');
 const viewports = [
   { name: '390', width: 390, height: 844 },
@@ -42,7 +43,8 @@ const response = {
   lock: { status: 'draft' },
 };
 
-async function installMock(page) {
+async function installMock(page, loading) {
+  await page.clock.setFixedTime(new Date('2026-09-15T04:00:00Z'));
   await page.addInitScript(() => { window.__teacherEligibilityRetryAllowed = false; });
   await page.route('**/api/v1/finance/teacher-eligibility**', async (route) => {
     const request = route.request();
@@ -50,7 +52,7 @@ async function installMock(page) {
     if (request.method() !== 'GET') return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
     if (url.includes('/inputs')) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ events: [], achievements: [], deductions: [], admin_allowances: [], cash_adjustments: [] }) });
     const mode = new URL(page.url()).searchParams.get('mode') || 'normal';
-    if (mode === 'loading') await new Promise((resolve) => setTimeout(resolve, 700));
+    if (mode === 'loading') await loading;
     if (mode === 'error' && !await page.evaluate(() => Boolean(window.__teacherEligibilityRetryAllowed))) {
       return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: '薪資要件資料暫時無法載入' }) });
     }
@@ -73,49 +75,132 @@ async function expectNoOverflowAndReachableControls(page) {
 }
 
 test.describe('Teacher eligibility clarity browser verification', () => {
-  test('keeps salary review readable across responsive widths', async ({ page }) => {
-    await installMock(page);
-    const consoleErrors = [];
-    const failedRequests = [];
-    page.on('console', (message) => { if (message.type() === 'error') consoleErrors.push(message.text()); });
-    page.on('requestfailed', (request) => isFontCdn(request) || failedRequests.push(`${request.method()} ${request.url()}`));
-    for (const viewport of viewports) {
+  for (const viewport of viewports) {
+    test(`keeps salary review readable at ${viewport.width}px`, async ({ page }) => {
+      await installMock(page);
+      const consoleErrors = [];
+      const failedRequests = [];
+      page.on('console', (message) => { if (message.type() === 'error') consoleErrors.push(message.text()); });
+      page.on('requestfailed', (request) => isFontCdn(request) || failedRequests.push(`${request.method()} ${request.url()}`));
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       await page.goto('/teacher-eligibility-pilot-mount.html?mode=normal');
       await expect(page.getByText('正職薪資要件', { exact: true })).toBeVisible();
-      await expect(page.locator('.teacher-card strong:visible, .desktop-table strong:visible').filter({ hasText: '王老師' })).toHaveCount(1);
-      if (viewport.width <= 900) await expect(page.locator('.mobile-list')).toBeVisible();
-      else await expect(page.locator('.desktop-table')).toBeVisible();
+      await expect(page.locator('.teacher-card summary .teacher-name:visible').filter({ hasText: '王老師' })).toHaveCount(1);
+      await expect(page.locator('.teacher-card summary .total-cell')).toContainText('36,000');
       await expectNoOverflowAndReachableControls(page);
+      if (viewport.width === 390) {
+        const rows = await page.locator('[data-guide="eligibility-header"] button').evaluateAll(buttons =>
+          new Set(buttons.map(button => Math.round(button.getBoundingClientRect().top))).size,
+        );
+        expect(rows).toBe(2);
+      }
       await page.screenshot({ path: path.join(outDir, `populated-${viewport.name}.png`), fullPage: true });
-    }
-    expect(consoleErrors).toEqual([]);
-    expect(failedRequests).toEqual([]);
-  });
+      expect(consoleErrors).toEqual([]);
+      expect(failedRequests).toEqual([]);
+    });
+  }
 
   test('exposes loading, empty, error recovery, and search feedback', async ({ page }) => {
-    await installMock(page);
+    let release;
+    const loading = new Promise(resolve => { release = resolve; });
+    await installMock(page, loading);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/teacher-eligibility-pilot-mount.html?mode=loading');
-    await expect(page.getByTestId('eligibility-loading')).toBeVisible();
+    try {
+      await expect(page.getByTestId('eligibility-loading')).toBeVisible();
+    } finally {
+      release();
+    }
+    await expect(page.getByTestId('eligibility-loading')).toHaveCount(0);
     await page.goto('/teacher-eligibility-pilot-mount.html?mode=empty');
     await expect(page.getByText('查詢期間沒有符合條件的正職老師', { exact: true })).toBeVisible();
     await page.goto('/teacher-eligibility-pilot-mount.html?mode=error');
     await expect(page.getByRole('alert')).toContainText('無法載入正職薪資要件');
     await page.evaluate(() => { window.__teacherEligibilityRetryAllowed = true; });
     await page.getByRole('button', { name: '重試' }).click();
-    await expect(page.locator('.teacher-card strong:visible, .desktop-table strong:visible').filter({ hasText: '王老師' })).toHaveCount(1);
+    await expect(page.locator('.teacher-card summary .teacher-name:visible').filter({ hasText: '王老師' })).toHaveCount(1);
     await page.getByLabel('搜尋老師').fill('不存在');
     await expect(page.getByText('查詢期間沒有符合條件的正職老師', { exact: true })).toBeVisible();
     await expectNoOverflowAndReachableControls(page);
   });
+
+  for (const [width, height, size] of [[390, 844, 'large'], [1280, 800, 'standard']]) {
+    test(`edits one payroll entry without creating another at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript((value) => localStorage.setItem('alltrue_text_size', value), size);
+      const writes = [];
+      const cash = { id: 56, teacher_id: 701, starts_on: '2026-09-01', amount: 1200, status: 'pending', reason: '測試補登' };
+      await installMock(page);
+      await page.route('**/api/v1/finance/teacher-eligibility/**', async route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        if (url.pathname.endsWith('/inputs') && request.method() === 'GET') {
+          return route.fulfill({ json: { events: [], achievements: [], deductions: [], admin_allowances: [], cash_adjustments: [cash] } });
+        }
+        if (request.method() === 'GET') return route.fallback();
+        const body = request.postDataJSON();
+        writes.push([request.method(), url.pathname.split('/teacher-eligibility/')[1], body]);
+        Object.assign(cash, body);
+        return route.fulfill({ json: {} });
+      });
+      await page.goto('/teacher-eligibility-pilot-mount.html?mode=normal');
+      const panel = page.locator('.eligibility-input-panel');
+      const add = panel.getByRole('button', { name: '新增一筆' });
+      await expect(add).toBeEnabled();
+      await expect(panel.locator('input,select,textarea')).toHaveCount(0);
+      await page.getByLabel('搜尋老師').fill('找不到老師');
+      await expect(panel.getByText('查無符合的補登資料')).toBeVisible();
+      await expect(add).toBeDisabled();
+      await page.getByLabel('搜尋老師').clear();
+      await expect(panel.getByText('測試補登')).toBeVisible();
+      await add.click();
+      const editor = page.getByRole('dialog');
+      const category = editor.getByRole('combobox', { name: '資料類型' });
+      await expect(category).toBeFocused();
+      await category.selectOption('cash');
+      await editor.getByLabel('金額（正加負扣）').fill('200');
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: '繼續編輯' }).click();
+      await expect(editor.getByLabel('金額（正加負扣）')).toHaveValue('200');
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: '放棄變更' }).click();
+      await expect(editor).toHaveCount(0);
+      await expect(add).toBeFocused();
+      expect(writes).toEqual([]);
+
+      const edit = panel.getByRole('button', { name: '修改', exact: true });
+      await edit.click();
+      await expect(editor).toBeVisible();
+      await expect(category).toHaveCount(0);
+      await expect(editor.getByLabel('金額（正加負扣）')).toHaveValue('1200');
+      const reason = editor.getByRole('textbox', { name: '原因' });
+      await reason.fill('修改原本那一筆');
+      const save = editor.getByRole('button', { name: '儲存修改' });
+      await expect(save).toBeInViewport();
+      await expect(page.locator('html')).toHaveAttribute('data-text-size', size);
+      const minimum = size === 'large' ? 19 : 17;
+      expect(await reason.evaluate(node => parseFloat(getComputedStyle(node).fontSize))).toBeGreaterThanOrEqual(minimum);
+      expect(await editor.locator('label').first().evaluate(node => parseFloat(getComputedStyle(node).fontSize))).toBeGreaterThanOrEqual(minimum);
+      expect(await editor.evaluate(node => node.scrollWidth <= node.clientWidth + 2)).toBe(true);
+      await expectNoOverflowAndReachableControls(page);
+      await page.screenshot({ path: path.join(outDir, `edit-${width}.png`) });
+      await save.click();
+      await expect(editor).toHaveCount(0);
+      await expect(panel.getByText('修改原本那一筆', { exact: true })).toBeVisible();
+      await expect(edit).toBeFocused();
+      expect(writes).toEqual([['PUT', 'cash-adjustments/56', expect.objectContaining({
+        teacher_id: 701, amount: 1200, reason: '修改原本那一筆', branch_id: 1,
+      })]]);
+      await expectNoOverflowAndReachableControls(page);
+    });
+  }
 
   test('keeps long Chinese labels usable on mobile', async ({ page }) => {
     await installMock(page);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/teacher-eligibility-pilot-mount.html?mode=normal');
     await page.getByLabel('搜尋老師').fill('王');
-    await expect(page.locator('.teacher-card strong:visible, .desktop-table strong:visible').filter({ hasText: '王老師' })).toHaveCount(1);
+    await expect(page.locator('.teacher-card summary .teacher-name:visible').filter({ hasText: '王老師' })).toHaveCount(1);
     await expectNoOverflowAndReachableControls(page);
   });
 });
