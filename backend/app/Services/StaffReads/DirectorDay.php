@@ -3,7 +3,9 @@
 namespace App\Services\StaffReads;
 
 use App\Models\Campus;
+use App\Models\ClassSession;
 use App\Services\DirectorTodaySessions;
+use App\Support\SessionStatus;
 use Carbon\Carbon;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Http\Request;
@@ -12,11 +14,6 @@ use UnexpectedValueException;
 /** Candidate only. The current three-read connector does not grant access to the director's day. */
 final class DirectorDay implements ReadOperation
 {
-    private const SETTLED = [
-        'attended', 'completed', 'leave', 'leave_adjusted', 'excused', 'absent', 'late',
-        'trial', 'trial_absent', 'tutoring_attend', 'tutoring_absent', 'duty',
-    ];
-
     public function __construct(private readonly DirectorTodaySessions $sessions)
     {
     }
@@ -35,7 +32,7 @@ final class DirectorDay implements ReadOperation
         return self::summarize($snapshot, $branch);
     }
 
-    /** Same completeness, row keys and denominator as directorDayRows and the director home ring. */
+    /** Same scope, completeness and denominator as the director home roll call. */
     public static function summarize(array $snapshot, int $branch): array
     {
         if (($snapshot['api_kind'] ?? null) !== 'director_today' || ($snapshot['completeness'] ?? null) !== 'full'
@@ -43,7 +40,12 @@ final class DirectorDay implements ReadOperation
             || !is_array($snapshot['data'] ?? null) || !array_is_list($snapshot['data'])) {
             throw new UnexpectedValueException('Incomplete director day');
         }
-        $counts = ['pending' => 0, 'settled' => 0, 'projected' => 0, 'leave_requested' => 0, 'rescheduled' => 0, 'suspended' => 0];
+        $counts = ['pending' => 0, 'settled' => 0, 'projected' => 0, 'leave_requested' => 0, 'rescheduled' => 0, 'suspended' => 0, 'ended_unmarked' => 0];
+        // Activity or confirmed leave settles the roll call. Attendance is not a measure of charges.
+        $settled = [
+            ...ClassSession::HELD_STATUSES, ...SessionStatus::confirmedLeaveStatuses(),
+            'absent', 'trial', 'trial_absent', 'tutoring_attend', 'tutoring_absent', 'duty',
+        ];
         $seen = [];
         foreach ($snapshot['data'] as $row) {
             $status = $row['status'] ?? null;
@@ -58,10 +60,17 @@ final class DirectorDay implements ReadOperation
                 throw new UnexpectedValueException('Repeated director lesson');
             }
             $seen[$key] = true;
+            $unmarked = $preview && !array_key_exists('ended_unmarked', $row) ? false : ($row['ended_unmarked'] ?? null);
+            if (!is_bool($unmarked) || ($unmarked && !in_array($status, ClassSession::ENDED_UNMARKED_STATUSES, true))) {
+                throw new UnexpectedValueException('Unverified director attendance');
+            }
+            if ($unmarked) {
+                $counts['ended_unmarked']++;
+            }
             $bucket = match (true) {
-                $status === 'scheduled' => 'pending',
-                in_array($status, self::SETTLED, true) => 'settled',
-                in_array($status, ['projected', 'leave_requested', 'rescheduled', 'suspended'], true) => $status,
+                $unmarked || $status === SessionStatus::SCHEDULED => 'pending',
+                in_array($status, $settled, true) => 'settled',
+                in_array($status, ['projected', SessionStatus::LEAVE_REQUESTED, 'rescheduled', 'suspended'], true) => $status,
                 default => throw new UnexpectedValueException('Unknown director lesson status'),
             };
             $counts[$bucket]++;
@@ -91,12 +100,13 @@ final class DirectorDay implements ReadOperation
             'branch_id' => $schema->integer()->min(1)->required(),
             'date' => $schema->string()->description('台北日期')->required(),
             'roll_call_total' => $schema->integer()->min(0)->description('正式點名母數，等於待點名加已處理')->required(),
-            'pending' => $schema->integer()->min(0)->description('待點名，含尚未上課的堂次')->required(),
+            'pending' => $schema->integer()->min(0)->description('待點名，含尚未上課和已結束待補登的堂次')->required(),
             'settled' => $schema->integer()->min(0)->description('已處理，含請假及缺席，不能當成出席人數')->required(),
             'projected' => $schema->integer()->min(0)->description('預排待核對，不列入正式點名')->required(),
             'leave_requested' => $schema->integer()->min(0)->description('請假申請中的堂次')->required(),
             'rescheduled' => $schema->integer()->min(0)->description('已改期')->required(),
             'suspended' => $schema->integer()->min(0)->description('停課')->required(),
+            'ended_unmarked' => $schema->integer()->min(0)->description('當日已結束仍待補登，已含在 pending，不可再加一次')->required(),
         ];
     }
 }

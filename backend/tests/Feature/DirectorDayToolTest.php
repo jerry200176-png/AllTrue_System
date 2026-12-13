@@ -111,7 +111,7 @@ final class DirectorDayToolTest extends TestCase
         $day = $this->checkDay($access, 1);
         $this->assertSame([
             'branch_id' => $web['branch_id'], 'date' => $web['date'], 'roll_call_total' => 5, 'pending' => 2, 'settled' => 3,
-            'projected' => 1, 'leave_requested' => 1, 'rescheduled' => 1, 'suspended' => 1,
+            'projected' => 1, 'leave_requested' => 1, 'rescheduled' => 1, 'suspended' => 1, 'ended_unmarked' => 1,
         ], $day);
         $validator = new \JsonSchema\Validator();
         $output = (object) $day;
@@ -123,7 +123,7 @@ final class DirectorDayToolTest extends TestCase
         $other = $this->checkDay($access, 2);
         $this->assertSame([$otherWeb['branch_id'], $otherWeb['date']], [$other['branch_id'], $other['date']]);
         $this->assertSame(['branch_id' => 2, 'date' => self::DAY, 'roll_call_total' => 0, 'pending' => 0, 'settled' => 0,
-            'projected' => 0, 'leave_requested' => 0, 'rescheduled' => 0, 'suspended' => 0], $other);
+            'projected' => 0, 'leave_requested' => 0, 'rescheduled' => 0, 'suspended' => 0, 'ended_unmarked' => 0], $other);
         $this->assertSame($before, $this->state());
         $events = DB::table('security_audit_events')->where('event_type', 'mcp.call')->where('outcome', 'success')
             ->where('metadata', 'like', '%director_day%')->pluck('metadata');
@@ -132,6 +132,46 @@ final class DirectorDayToolTest extends TestCase
         $this->assertSame('branch_id', $meta['arg_keys']);
         $this->assertArrayNotHasKey('branch_id', $meta);
         $this->assertArrayNotHasKey('pending', $meta);
+    }
+
+    public function test_an_ended_lesson_without_a_live_sign_in_is_pending_exactly_once_even_if_the_course_looks_finished(): void
+    {
+        Carbon::setTestNow(Carbon::parse(self::DAY . ' 08:59:59', 'Asia/Taipei'));
+        $this->app->bind(AllTrueServer::class, DirectorDayTestServer::class);
+        [$access, $actorId] = $this->client();
+        $session = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $actorId, 'token' => $session, 'expires_at' => now()->addHour()]);
+        $ids = [];
+        foreach ([5 => 'scheduled', 6 => 'completed', 7 => 'absent', 8 => 'attended'] as $hour => $status) {
+            $ids[] = $this->lesson($status, ['StartTime' => sprintf('%02d:00:00', $hour), 'EndTime' => '09:00:00']);
+        }
+        $this->lesson('leave', ['StartTime' => '04:00:00', 'EndTime' => '05:00:00']);
+        $this->lesson('scheduled');
+        $active = \App\Models\StudentSignIn::create([
+            'StudentClassID' => $this->course->ID, 'StudentID' => $this->course->StudentID, 'TeacherID' => $this->teacherId,
+            'SignInDT' => self::DAY . ' 08:00:00', 'MDT' => now(), 'ClassSessionID' => $ids[3], 'Status' => 'present',
+            'CampusID' => 1, 'SessionDeducted' => false,
+        ]);
+        $verify = function (array $expected, int $pending) use ($access, $session) {
+            $before = $this->state();
+            $web = $this->withToken($session)->getJson('/api/v1/director/today-sessions?branch_id=1')->assertOk()->json('data');
+            $this->assertSame(['leave', 'scheduled', 'completed', 'absent', 'attended', 'scheduled'], array_column($web, 'status'));
+            $actual = $this->checkDay($access, 1);
+            $this->assertSame($pending, $actual['pending']);
+            $this->assertSame(6 - $pending, $actual['settled']);
+            $this->assertSame(6, $actual['roll_call_total']);
+            $this->assertSame(count($expected), $actual['ended_unmarked']);
+            $this->assertSame($expected, collect($web)->whereStrict('ended_unmarked', true)->pluck('id')->all());
+            $this->assertEqualsCanonicalizing($expected, \App\Models\ClassSession::query()
+                ->where('SessionDate', self::DAY)->endedUnmarked(now()->format('Y-m-d H:i:s'))->pluck('id')->all());
+            $this->assertSame($before, $this->state());
+        };
+        $verify([], 2);
+        Carbon::setTestNow(now()->addSecond());
+        $verify(array_slice($ids, 0, 3), 4);
+        $active->forceFill(['VoidedAt' => now()])->save();
+        $verify($ids, 5);
+        $this->assertSame(0, $this->checkDay($access, 2)['ended_unmarked']);
     }
 
     public function test_only_the_teaching_campus_counts_and_the_source_must_be_complete(): void
@@ -180,22 +220,25 @@ final class DirectorDayToolTest extends TestCase
         $rows = [];
         foreach ($statuses as $index => $status) {
             $rows[] = ['student_class_id' => $index + 1, 'id' => $status === 'projected' ? null : $index + 1,
-                'status' => $status, 'start_time' => '10:00', 'end_time' => '11:00'];
+                'status' => $status, 'ended_unmarked' => false, 'start_time' => '10:00', 'end_time' => '11:00'];
         }
         $day = DirectorDay::summarize(['api_kind' => 'director_today', 'branch_id' => 1, 'date' => self::DAY,
             'completeness' => 'full', 'data' => $rows], 1);
         $this->assertSame(['branch_id' => 1, 'date' => self::DAY, 'roll_call_total' => 13, 'pending' => 1, 'settled' => 12,
-            'projected' => 1, 'leave_requested' => 1, 'rescheduled' => 1, 'suspended' => 1], $day);
+            'projected' => 1, 'leave_requested' => 1, 'rescheduled' => 1, 'suspended' => 1, 'ended_unmarked' => 0], $day);
     }
 
     public function test_summary_rejects_partial_stale_wrong_campus_duplicate_and_invalid_rows(): void
     {
-        $row = ['student_class_id' => 1, 'id' => 2, 'status' => 'scheduled', 'start_time' => '10:00', 'end_time' => '11:00'];
+        $row = ['student_class_id' => 1, 'id' => 2, 'status' => 'scheduled', 'ended_unmarked' => false, 'start_time' => '10:00', 'end_time' => '11:00'];
         $preview = ['id' => null, 'status' => 'projected'] + $row;
         $valid = ['api_kind' => 'director_today', 'branch_id' => 1, 'date' => self::DAY, 'completeness' => 'full', 'data' => [$row]];
         $this->assertSame(1, DirectorDay::summarize($valid, 1)['pending']);
         foreach ([['api_kind' => 'other'], ['completeness' => 'partial'], ['branch_id' => 2], ['data' => null],
             ['data' => [$row, $row]], ['data' => [$preview, $preview]], ['data' => [['status' => 'future'] + $row]],
+            ['data' => [array_diff_key($row, ['ended_unmarked' => true])]],
+            ['data' => [['ended_unmarked' => 1] + $row]], ['data' => [['ended_unmarked' => true] + $preview]],
+            ['data' => [['ended_unmarked' => true, 'status' => 'leave'] + $row]],
             ['data' => [['start_time' => '25:90'] + $row]], ['data' => [['id' => null] + $row]],
             ['data' => [['id' => 4] + $preview]], ['data' => [['student_class_id' => 0] + $row]]] as $bad) {
             try {
@@ -219,7 +262,7 @@ final class DirectorDayTestServer extends AllTrueServer
         parent::boot();
         if (in_array(request()->attributes->get('auth_role'), ['director', 'super_admin'], true)) {
             $this->tools[] = new AuditedTool('director_day', app(DirectorDay::class), '今日點名摘要',
-                '查台北今天單一分校的點名進度與預排，先用 whoami 確認分校，多間先問。待點名可能尚未上課，已處理含缺席和請假。');
+                '查台北今天授課分校的點名與預排，先用 whoami 確認單一分校。待點名含尚未開課及已結束待補登，不能相加。已處理含請假和缺席。');
         }
     }
 }
