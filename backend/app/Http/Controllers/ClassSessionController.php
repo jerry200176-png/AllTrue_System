@@ -16,6 +16,7 @@ use App\Models\StudentSignIn;
 use App\Models\User;
 use App\Models\UserCampus;
 use App\Services\StudentClassPricingService;
+use App\Services\TeacherClassCalendar;
 use App\Services\ApprovalSessionSyncService;
 use App\Services\ClassSessionMaterializationService;
 use App\Services\ContractScheduleMatcher;
@@ -568,10 +569,13 @@ class ClassSessionController extends Controller
         }
 
         $contractSchedule = app(\App\Services\Scheduling\ContractSessionSchedule::class);
+        $pending = TeacherClassCalendar::pendingCountReservations($classIds);
         foreach ($classes as $studentClass) {
-            $preloaded = collect($existingSessionsByClass[(int) $studentClass->ID] ?? []);
+            $id = (int) $studentClass->ID;
+            $preloaded = collect($existingSessionsByClass[$id] ?? []);
             try {
-                $contractSchedule->extendSessionsIfNeeded($studentClass, (int) $studentClass->SessionCount, $preloaded);
+                $contractSchedule->extendSessionsIfNeeded($studentClass, (int) $studentClass->SessionCount,
+                    $preloaded, attendanceBookings: $pending[$id] ?? []);
             } catch (SlotOccupiedException $e) {
                 // This is a best-effort read-side projection. A legacy or
                 // cross-course student overlap must not make the whole branch's

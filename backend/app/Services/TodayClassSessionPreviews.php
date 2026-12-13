@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\ClassSession;
 use App\Models\StudentClass;
 use App\Services\Scheduling\ContractSessionSchedule;
+use App\Services\Scheduling\ContractSlotGuard;
 use App\Services\Scheduling\MonthlyClassSessionPlan;
 use App\Support\SessionStatus;
 use App\Support\TeachingCampus;
@@ -71,14 +72,23 @@ final class TodayClassSessionPreviews
         $counted = $courses->filter(fn ($course) => $course->ScheduleMode === 'count'
             && (int) $course->SessionCount > 0 && (int) $course->PackageID <= 0);
         $history = $counted->isNotEmpty() ? ClassSession::whereIn('StudentClassID', $counted->keys())
-            ->get(['StudentClassID', 'SessionDate', 'StartTime', 'EndTime', 'Status', 'IsContractException'])
+            ->get(['id', 'StudentClassID', 'SessionDate', 'StartTime', 'EndTime', 'Status', 'IsContractException',
+                'OriginalSessionDate', 'OriginalStartTimeHM'])
             ->groupBy('StudentClassID') : collect();
+        $pending = TeacherClassCalendar::pendingCountReservations($weekly);
+        $plans = $checks = [];
         $now = Carbon::now();
         foreach ($weekly as $id) {
             if (!$counted->has($id)) {
                 continue;
             }
-            $plan = ContractSessionSchedule::previewMissingSessions($courses[$id], $history->get($id, collect()));
+            $extension = ContractSessionSchedule::previewAttendanceExtension($courses[$id], $history->get($id, collect()), $pending[$id] ?? []);
+            if (!in_array($date, array_column($extension['sessions'], 'SessionDate'), true)) continue;
+            $plans[$id] = $extension['sessions'];
+            if ($extension['check']) $checks[$id] = $extension['check'];
+        }
+        $blocked = ContractSlotGuard::blockedPreviews($counted, $checks);
+        foreach (array_diff_key($plans, $blocked) as $id => $plan) {
             foreach ($plan as $session) {
                 if ($session['SessionDate'] === $date) {
                     $key = SubstituteScheduleService::occurrenceKey($id, $date, $session['StartTime']);

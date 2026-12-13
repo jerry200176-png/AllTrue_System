@@ -221,12 +221,13 @@ final class BillingCorrection
                 ], 409));
             }
 
-            $plan = $withSchedule ? app(BillingCountIncreasePlan::class)->forCourse(
+            $proposal = $withSchedule ? app(BillingCountIncreasePlan::class)->forCourse(
                 $locked, $lockedSessions, $newCount, $currentObservedUsed, $excess, lock: true
             ) : null;
+            $plan = $proposal['effects'] ?? null;
             $currentToken = $this->confirmationToken(
                 $locked, $newCount, $newCharge, $currentObservedUsed, $currentAffected,
-                (int) ($actorId ?? 0), $lockedSessions, $plan
+                (int) ($actorId ?? 0), $proposal['history'] ?? $lockedSessions, $plan
             );
             if (!hash_equals($currentToken, $confirmationToken)) {
                 abort(response()->json([
@@ -293,7 +294,7 @@ final class BillingCorrection
             SessionDeductionService::recomputeCounters($classId);
             $fresh = $locked->fresh();
             if (!empty($plan['sessions'])) {
-                $booked = $excess['unrecorded_count'] + count($plan['sessions']);
+                $booked = $proposal['reserved'] + count($plan['sessions']);
                 if ((int) $fresh->RemainingMinutes < $booked * SessionDeductionService::billingStandardMinutes($fresh)) {
                     abort(response()->json([
                         'message' => '課程可用分鐘數已變更，尚未更正或排課。請重新預覽。',
@@ -493,16 +494,17 @@ final class BillingCorrection
         }
         $affectedScheduledSessions = ContractSessionSchedule::describeRetirableSessions($excess['retirable']);
         $withSchedule = $newCount > $oldCount && !empty($payload['with_schedule']);
-        $plan = $withSchedule ? app(BillingCountIncreasePlan::class)->forCourse(
+        $proposal = $withSchedule ? app(BillingCountIncreasePlan::class)->forCourse(
             $studentClass, $sessions, $newCount, $observedUsed, $excess
         ) : null;
+        $plan = $proposal['effects'] ?? null;
         $confirmationToken = $this->confirmationToken(
             $studentClass,
             $newCount,
             $newCharge,
             $observedUsed,
             $affectedScheduledSessions,
-            (int) ($actorId ?? 0), $sessions, $plan
+            (int) ($actorId ?? 0), $proposal['history'] ?? $sessions, $plan
         );
         if ($preview) {
             return $this->reply([

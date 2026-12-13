@@ -522,9 +522,9 @@ class ContractSessionSchedule
      *         only these "Y-m-d|H:i" slots (array, from fillSharedPool). Null: a shared count package member is capped at
      *         the pool's unplanned remainder, anything else is uncapped.
      */
-    public function extendSessionsIfNeeded(StudentClass $studentClass, int $newCount, ?\Illuminate\Support\Collection $preloadedExistingSessions = null, int|array|null $futureCap = null): void
+    public function extendSessionsIfNeeded(StudentClass $studentClass, int $newCount, ?\Illuminate\Support\Collection $preloadedExistingSessions = null, int|array|null $futureCap = null, ?array $attendanceBookings = null): void
     {
-        $plan = self::extensionPlan($studentClass, $newCount, $preloadedExistingSessions, $futureCap);
+        $plan = self::extensionPlan($studentClass, $newCount, $preloadedExistingSessions, $futureCap, attendanceBookings: $attendanceBookings);
         if ($plan === null) {
             return;
         }
@@ -540,22 +540,22 @@ class ContractSessionSchedule
      * lesson on one date. A preview never performs a swap or a counter sync.
      *
      * @param \Illuminate\Support\Collection<int, ClassSession> $history All rows, including cancellations.
-     * @return list<array<string, mixed>>
+     * @return array{sessions:list<array<string,mixed>>, check:array}
      */
-    public static function previewMissingSessions(StudentClass $course, \Illuminate\Support\Collection $history): array
+    public static function previewAttendanceExtension(StudentClass $course, \Illuminate\Support\Collection $history, array $attendanceBookings): array
     {
-        $plan = self::extensionPlan($course, (int) $course->SessionCount, $history, null, true);
+        $plan = self::extensionPlan($course, (int) $course->SessionCount, $history, null, true, $attendanceBookings);
 
-        return $plan['newSessions'] ?? [];
+        return ['sessions' => $plan['newSessions'] ?? [], 'check' => $plan['check'] ?? []];
     }
 
     /**
      * Read only. Null means no operation, an empty plan means only the counters need syncing.
      * @param \Illuminate\Support\Collection<int, ClassSession>|null $preloadedExistingSessions
      * @param int|array<string, true>|null $futureCap
-     * @return array{newSessions: list<array<string, mixed>>, expectedKeys: array<string, true>, nonQuotaStatuses: list<string>, now: Carbon}|array{}|null
+     * @return array{newSessions: list<array<string, mixed>>, expectedKeys: array<string, true>, nonQuotaStatuses: list<string>, now: Carbon, check:array}|array{}|null
      */
-    private static function extensionPlan(StudentClass $studentClass, int $newCount, ?\Illuminate\Support\Collection $preloadedExistingSessions, int|array|null $futureCap, bool $preview = false): ?array
+    private static function extensionPlan(StudentClass $studentClass, int $newCount, ?\Illuminate\Support\Collection $preloadedExistingSessions, int|array|null $futureCap, bool $preview = false, ?array $attendanceBookings = null): ?array
     {
         if ((string) ($studentClass->scheduling_policy ?? 'auto_recurrence') === ManualSessionBookingService::POLICY) {
             return null;
@@ -726,7 +726,29 @@ class ContractSessionSchedule
             }));
         }
 
-        return compact('newSessions', 'expectedKeys', 'nonQuotaStatuses', 'now');
+        $check = [];
+        if ($attendanceBookings !== null && $newSessions) {
+            // A dated booking holds credit, but is not yet history. Preserve the regular
+            // first backfill (including its status and conflict order) on an exact match.
+            $held = [];
+            foreach ($attendanceBookings as $booking) {
+                $held[self::normalizeDateString($booking->SessionDate).'|'.substr($booking->StartTime, 0, 5)] = true;
+            }
+            if ($held) {
+                $free = max(0, $quotaShortfall - count($held));
+                $newSessions = array_values(array_filter($newSessions, static function (array $slot) use ($held, &$free): bool {
+                    $key = $slot['SessionDate'].'|'.substr($slot['StartTime'], 0, 5);
+                    return isset($held[$key]) || $free-- > 0;
+                }));
+                if (!$newSessions) return null;
+            }
+            if ($quotaShortfall > 0) {
+                $check = ContractSlotGuard::attendanceAdditions($studentClass, $newSessions, $held, $existingSessions);
+                if ($check === null || (!$preview && $check && ContractSlotGuard::obstacle($studentClass, $check, false) !== null)) return null;
+            }
+        }
+
+        return compact('newSessions', 'expectedKeys', 'nonQuotaStatuses', 'now', 'check');
     }
 
     /** @param array{newSessions: list<array<string, mixed>>, expectedKeys: array<string, true>, nonQuotaStatuses: list<string>, now: Carbon} $plan */
