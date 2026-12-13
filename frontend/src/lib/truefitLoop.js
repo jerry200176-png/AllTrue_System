@@ -68,13 +68,23 @@ export function deriveSessionStagePresence(payloadsByStage = {}, session) {
   ]));
 }
 
-// Suggest only the first empty stage of an uninterrupted, verified sequence.
-export function suggestedSessionStage(presence) {
+// The remediation and mastery contracts require an accepted teacher decision.
+// A saved draft is still shown as saved, with all manual entry points available.
+function accepted(record) {
+  return record?.teacher_decision === 'accepted';
+}
+
+export function suggestedSessionStage(presence, payloads = {}) {
   let next = null;
   for (const stage of TRUEFIT_LOOP_STAGES) {
     const state = presence?.[stage];
     if (state === 'empty') next ??= stage;
     else if (state !== 'saved' || next) return null;
+    else if (stage === 'diagnose' || stage === 'remediate') {
+      const row = payloads[stage]?.data;
+      const content = stage === 'diagnose' ? row?.diagnosis : row?.remediation;
+      if (!accepted(row) || !accepted(content)) return null;
+    }
   }
   return next;
 }
@@ -156,7 +166,7 @@ export function seedDiagnosisFromObservation(observation) {
  * @returns {object|null}
  */
 export function seedRemediationFromDiagnosis(diagnosis) {
-  if (!diagnosis || typeof diagnosis !== 'object') return null;
+  if (!accepted(diagnosis)) return null;
   const primary = diagnosis.primary_misconception || {};
   const label = String(primary.label || '').trim();
   if (!label) return null;
@@ -182,7 +192,7 @@ export function seedRemediationFromDiagnosis(diagnosis) {
  * @returns {object|null}
  */
 export function seedMasteryFromRemediation(remediation) {
-  if (!remediation || typeof remediation !== 'object') return null;
+  if (!accepted(remediation)) return null;
   const label = String(remediation.target_misconception_label || '').trim();
   if (!label) return null;
 

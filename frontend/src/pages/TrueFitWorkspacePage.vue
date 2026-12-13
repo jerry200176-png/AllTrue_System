@@ -168,10 +168,11 @@ async function loadProgressForSession(session, signal) {
       stage, await read({ ...query, signal: readSignal }).catch(() => undefined),
     ])));
   if (signal.aborted) return;
-  const presence = deriveSessionStagePresence(Object.fromEntries(pairs), session);
+  const payloads = Object.fromEntries(pairs);
+  const presence = deriveSessionStagePresence(payloads, session);
   progressByKey.value[sessionListKey(session)] = {
     label: formatSessionProgressStrip(presence),
-    next: suggestedSessionStage(presence),
+    next: suggestedSessionStage(presence, payloads),
   };
 }
 

@@ -100,6 +100,23 @@ describe('TrueFit today workspace', () => {
     expect(focus()).toHaveLength(0);
   });
 
+  it.each([
+    ['pending', 'pending', false], ['edited', 'edited', false], ['rejected', 'rejected', false],
+    ['rejected', 'accepted', false], ['accepted', 'accepted', true],
+  ])('requires an accepted diagnosis before suggesting remediation (%s, %s)', async (decision, content, allowed) => {
+    stage = ({ path }) => {
+      if (path === 'diagnoses') return response({ data: {
+        ...saved(session(1)).data, teacher_decision: decision, diagnosis: { teacher_decision: content },
+      } });
+      return response(['lesson-preps', 'observations'].includes(path) ? saved(session(1)) : { data: null });
+    };
+    await render();
+    expect(progress()).toContain('診斷·已存');
+    expect(focus()).toHaveLength(allowed ? 1 : 0);
+    expect(wrapper.findAll('.tf-session-card__cta')).toHaveLength(5);
+    if (allowed) expect(focus()[0].text()).toContain('補救計畫');
+  });
+
   it('keys projected lessons by course, day and start time', async () => {
     const projected = { ...session(4), class_session_id: null };
     timetable = () => list(projected);

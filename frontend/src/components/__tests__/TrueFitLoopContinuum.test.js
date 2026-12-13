@@ -49,6 +49,7 @@ describe('truefitLoop continuum', () => {
 
   it('seeds remediation and mastery from prior stage payloads', () => {
     const rem = seedRemediationFromDiagnosis({
+      teacher_decision: 'accepted',
       primary_misconception: {
         label: '分母相加',
         statement: 'x',
@@ -61,11 +62,19 @@ describe('truefitLoop continuum', () => {
     expect(rem.material_anchors).toContain('通分');
 
     const mas = seedMasteryFromRemediation({
+      teacher_decision: 'accepted',
       target_misconception_label: '分母相加',
       success_criteria: ['能正確通分'],
     });
     expect(mas.target_misconception_label).toBe('分母相加');
     expect(mas.retrieval_prompt).toBe('能正確通分');
+  });
+
+  it.each(['pending', 'rejected', 'edited', undefined])('does not carry a %s decision forward', (decision) => {
+    const diagnosis = { teacher_decision: decision, primary_misconception: { label: '分母相加' } };
+    const remediation = { teacher_decision: decision, target_misconception_label: '分母相加' };
+    expect(seedRemediationFromDiagnosis(diagnosis)).toBeNull();
+    expect(seedMasteryFromRemediation(remediation)).toBeNull();
   });
 
   it('returns null for null or partial prior payloads (fail closed)', () => {
@@ -101,11 +110,16 @@ describe('truefitLoop continuum', () => {
       ['eeeee', 'prep'], ['seeee', 'observe'], ['sseee', 'diagnose'],
       ['sssee', 'remediate'], ['sssse', 'mastery'],
     ]);
+    const accepted = { teacher_decision: 'accepted' };
+    const payloads = {
+      diagnose: { data: { ...accepted, diagnosis: accepted } },
+      remediate: { data: { ...accepted, remediation: accepted } },
+    };
     const states = ['saved', 'empty', 'unknown'];
     for (let code = 0; code < 243; code++) {
       const row = TRUEFIT_LOOP_STAGES.map((key, i) => [key, states[Math.floor(code / (3 ** i)) % 3]]);
       const pattern = row.map(([, value]) => value[0]).join('');
-      expect(suggestedSessionStage(Object.fromEntries(row)), pattern).toBe(allowed.get(pattern) ?? null);
+      expect(suggestedSessionStage(Object.fromEntries(row), payloads), pattern).toBe(allowed.get(pattern) ?? null);
     }
   });
 
