@@ -40,7 +40,12 @@ class StudentStudyTaskController extends Controller
             $q->where('due_date', '<=', $data['to']);
         }
 
-        return response()->json(['data' => $q->orderBy('due_date')->orderBy('id')->limit(self::MAX_ROWS)->get()->all()]);
+        $tasks = $q->orderBy('due_date')->orderBy('id')->limit(self::MAX_ROWS + 1)->get();
+
+        return response()->json([
+            'data' => $tasks->take(self::MAX_ROWS)->all(),
+            'has_more' => $tasks->count() > self::MAX_ROWS,
+        ]);
     }
 
     public function store(Request $request, Student $student): JsonResponse
