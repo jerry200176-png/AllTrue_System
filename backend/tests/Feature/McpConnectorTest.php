@@ -497,7 +497,11 @@ class McpConnectorTest extends TestCase
 
         $directorCard = $ask($director, '預排課會算進點名進度嗎？');
         $this->assertCount(1, $directorCard);
-        $this->assertSame('今日課表分開顯示預排和點名', $directorCard[0]['title']);
+        // A newer release may explain the same rule. Check its source, and keep testing the original title.
+        $original = '今日課表分開顯示預排和點名';
+        $this->assertSame($original, $ask($director, $original)[0]['title']);
+        $this->assertSame($directorCard, $ask($director, $directorCard[0]['title']));
+        $this->assertStringContainsString('預排', $directorCard[0]['text']);
         $this->assertStringContainsString('不計入點名進度', $directorCard[0]['text']);
         $this->assertNotEmpty($directorCard[0]['date']);
         $this->assertSame($directorCard, $ask($director, '預排課會算進點名進度嗎。'));
