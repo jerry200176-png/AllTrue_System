@@ -98,6 +98,72 @@ class McpConnectorTest extends TestCase
         $this->assertStringContainsString('待驗收', $description);
     }
 
+    public function test_discovery_matches_the_generated_contract_and_accepts_composable_read_results(): void
+    {
+        $campus = CampusFactory::new()->create();
+        $me = $this->allowedUser('D', [$campus->id]);
+        BugReport::create(['CampusID' => $campus->id, 'reporter_user_id' => $me->id, 'title' => 'private',
+            'description' => 'private', 'severity' => 'low', 'status' => 'resolved']);
+        $headers = $this->bearer($this->connect($me)['access_token']);
+        $list = $this->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'], $headers)
+            ->assertOk()->json('result.tools');
+        $this->assertSame(['whoami', 'search_help', 'my_reports'], array_column($list, 'name'));
+        $this->assertSame(0, \Illuminate\Support\Facades\Artisan::call('mcp:catalog', ['--json' => true]));
+        $this->assertSame($list, json_decode(\Illuminate\Support\Facades\Artisan::output(), true, 512, JSON_THROW_ON_ERROR));
+        $cases = ['whoami' => [], 'search_help' => ['query' => '各科輪流排', 'limit' => 1], 'my_reports' => ['limit' => 1]];
+        foreach ($list as $tool) {
+            $name = $tool['name'];
+            $this->assertTrue($tool['annotations']['readOnlyHint']);
+            $result = $this->postJson('/mcp', $this->rpc($name, $cases[$name]), $headers)->assertOk()->json('result');
+            $this->assertFalse($result['isError']);
+            $this->assertSame($result['structuredContent'], json_decode($result['content'][0]['text'], true, 512, JSON_THROW_ON_ERROR));
+            $instance = json_decode($result['content'][0]['text']);
+            $schema = json_decode(json_encode($tool['outputSchema'], JSON_THROW_ON_ERROR));
+            $validator = new \JsonSchema\Validator();
+            $validator->validate($instance, $schema);
+            $this->assertTrue($validator->isValid(), $name.' '.json_encode($validator->getErrors()));
+        }
+    }
+
+    public function test_invalid_business_inputs_return_a_repairable_error_and_do_not_log_values(): void
+    {
+        $access = $this->connect($this->allowedUser())['access_token'];
+        $badInputs = [
+            ['search_help', []],
+            ['search_help', ['query' => ['private-value']]],
+            ['my_reports', ['limit' => 21]],
+            ['my_reports', ['limit' => '2']],
+            ['search_help', ['query' => '課務', 'limit' => true]],
+        ];
+        foreach ($badInputs as [$name, $args]) {
+            $result = $this->postJson('/mcp', $this->rpc($name, $args), $this->bearer($access))->assertOk()->json('result');
+            $this->assertTrue($result['isError']);
+            $this->assertArrayNotHasKey('structuredContent', $result);
+            $this->assertStringNotContainsString('private-value', json_encode($result, JSON_THROW_ON_ERROR));
+        }
+        $denied = DB::table('security_audit_events')->where('event_type', 'mcp.call')->where('outcome', 'failure')->get();
+        $this->assertCount(count($badInputs), $denied);
+        $this->assertStringNotContainsString('private-value', $denied->toJson());
+    }
+
+    public function test_empty_reads_are_successful_lists_distinct_from_tool_errors(): void
+    {
+        $headers = $this->bearer($this->connect($this->allowedUser())['access_token']);
+        foreach ([['my_reports', [], 'reports'], ['search_help', ['query' => 'ZZ_NoSuchCard_6223'], 'results']] as [$tool, $input, $field]) {
+            $result = $this->postJson('/mcp', $this->rpc($tool, $input), $headers)->assertOk()->json('result');
+            $this->assertFalse($result['isError']);
+            $this->assertSame([$field => []], $result['structuredContent']);
+            $this->assertSame([$field => []], json_decode($result['content'][0]['text'], true, 512, JSON_THROW_ON_ERROR));
+        }
+    }
+
+    public function test_catalog_reference_matches_the_approved_read_operations(): void
+    {
+        $this->assertSame(0, \Illuminate\Support\Facades\Artisan::call('mcp:catalog'));
+        $this->assertSame(file_get_contents(base_path('../docs/REF_MCP_TOOLS.md')), \Illuminate\Support\Facades\Artisan::output(),
+            'Regenerate from backend with php artisan mcp:catalog > ../docs/REF_MCP_TOOLS.md');
+    }
+
     public function test_discovery_and_unauthenticated_call_challenge(): void
     {
         $this->getJson('/.well-known/oauth-authorization-server')->assertOk()

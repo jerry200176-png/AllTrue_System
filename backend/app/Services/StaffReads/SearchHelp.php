@@ -1,31 +1,25 @@
 <?php
 
-namespace App\Mcp\Tools;
+namespace App\Services\StaffReads;
 
 use Illuminate\Contracts\JsonSchema\JsonSchema;
-use Illuminate\Http\Request as HttpRequest;
-use Laravel\Mcp\Request;
-use Laravel\Mcp\Server\Attributes\Description;
-use Laravel\Mcp\Server\Attributes\Name;
-use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
+use Illuminate\Http\Request;
 use Symfony\Component\Yaml\Yaml;
 
-#[Name('search_help')]
-#[Description('搜尋系統的使用說明與功能更新（給主任、老師看的版本更新紀錄）：回傳標題、日期和簡短說明。')]
-#[IsReadOnly]
-class SearchHelpTool extends AuditedTool
+final class SearchHelp implements ReadOperation
 {
-    protected array $args = ['query', 'limit'];
+    private const DEFAULT_LIMIT = 5;
+    private const MAX_LIMIT = 10;
 
-    protected function run(Request $request, HttpRequest $http): array
+    public function read(Request $actor, array $input): array
     {
-        $terms = array_values(array_filter(preg_split('/\s+/u', mb_strtolower(mb_substr(trim((string) $request->get('query')), 0, 100))) ?: []));
-        $limit = min(max((int) ($request->get('limit') ?? 5), 1), 10);
+        $terms = array_values(array_filter(preg_split('/\s+/u', mb_strtolower(mb_substr(trim((string) $input['query']), 0, 100))) ?: []));
+        $limit = min(max((int) ($input['limit'] ?? self::DEFAULT_LIMIT), 1), self::MAX_LIMIT);
         if ($terms === []) {
             return ['results' => []];
         }
         $hits = [];
-        $role = (string) $http->attributes->get('auth_role');
+        $role = (string) $actor->attributes->get('auth_role');
         foreach ($this->notes() as $note) {
             if (!self::visibleTo($note['audiences'], $role)) {
                 continue;
@@ -79,11 +73,20 @@ class SearchHelpTool extends AuditedTool
         return $notes;
     }
 
-    public function schema(JsonSchema $schema): array
+    public function input(JsonSchema $schema): array
     {
         return [
             'query' => $schema->string()->min(1)->max(100)->description('要查的詞，例如「請假」「各科輪流排」')->required(),
-            'limit' => $schema->integer()->min(1)->max(10)->description('最多幾筆，預設 5'),
+            'limit' => $schema->integer()->min(1)->max(self::MAX_LIMIT)->default(self::DEFAULT_LIMIT),
         ];
+    }
+
+    public function output(JsonSchema $schema): array
+    {
+        return ['results' => $schema->array()->max(self::MAX_LIMIT)->items($schema->object([
+            'title' => $schema->string()->required(),
+            'date' => $schema->string()->required(),
+            'text' => $schema->string()->max(300)->required(),
+        ])->withoutAdditionalProperties())->required()];
     }
 }
