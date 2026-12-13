@@ -19,6 +19,7 @@ use App\Services\Scheduling\ContractSessionSchedule;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class StudentClassBillingCorrectionTest extends TestCase
@@ -668,9 +669,8 @@ class StudentClassBillingCorrectionTest extends TestCase
      * Taipei "today", never on the runner's wall clock or UTC date. Dated
      * today it is retired exactly as previewed; dated yesterday and never
      * recorded, the correction is refused (fail closed).
-     *
-     * @dataProvider taipeiMidnightBoundaryProvider
      */
+    #[DataProvider('taipeiMidnightBoundaryProvider')]
     public function test_tail_reservation_retirement_follows_the_taipei_calendar_day(string $utcNow, bool $tailIsRetirable): void
     {
         Carbon::setTestNow(Carbon::parse($utcNow, 'UTC'));
