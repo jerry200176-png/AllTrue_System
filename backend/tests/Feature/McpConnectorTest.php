@@ -517,6 +517,28 @@ class McpConnectorTest extends TestCase
         $this->assertStringContainsString('依日期輪流', $ask($director, '各科輪流排')[0]['text']);
     }
 
+    public function test_search_help_keeps_spaced_chinese_questions_together_without_changing_keyword_search(): void
+    {
+        $director = $this->connect($this->allowedUser())['access_token'];
+        $ask = fn (string $query) => $this->tool($director, 'search_help', ['query' => $query, 'limit' => 2])['results'];
+
+        $expected = $ask('預排課會算進點名進度嗎？');
+        $this->assertStringContainsString('不計入點名進度', $expected[0]['text']);
+        $this->assertSame($expected, $ask('預排課 會算進點名進度嗎？'));
+        $this->assertSame($expected, $ask('預排課會算進點名進度嗎　?'));
+        $this->assertSame($expected, $ask("預排課會算進\n點名進度嗎"));
+        $this->assertSame([], $ask('預排課 能不能寄放腳踏車'));
+        $this->assertSame([], $ask('XYZ_404 預排課 會算進點名進度嗎？'));
+        $this->assertSame([], $ask('AB_103 點名'));
+        $this->assertSame([], $ask('颱風 什麼時候來？'));
+
+        $keywords = $ask('預排 點名');
+        $this->assertNotEmpty($keywords);
+        $this->assertSame($keywords, $ask('點名　預排'));
+        $this->assertStringContainsString('預排', $keywords[0]['title'].$keywords[0]['text']);
+        $this->assertStringContainsString('點名', $keywords[0]['title'].$keywords[0]['text']);
+    }
+
     public function test_search_help_follows_the_audience_rule_and_logs_declared_arguments_only(): void
     {
         $title = '結案欠款可確認不收'; // a director-only card
