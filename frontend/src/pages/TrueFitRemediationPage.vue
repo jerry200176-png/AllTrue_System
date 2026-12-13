@@ -2,7 +2,7 @@
   <div class="tf-rem-page">
     <AtPageHeader
       title="補救計畫"
-      description="依已確認診斷制定結構化補救計畫（教師確認；非外部 LLM）。"
+      description="依已接受的診斷安排練習，訂出成功標準。"
       icon="healing"
     >
       <template #actions>
@@ -17,7 +17,7 @@
         <strong>{{ sessionLabel }}</strong>
       </div>
       <AtEmpty v-if="!session" icon="event_busy" title="尚未選定課程" description="請從今日課程清單選擇一堂課。" />
-      <form v-else class="tf-rem-form" @submit.prevent="savePlan">
+      <TrueFitStageForm v-else class="tf-rem-form" :load="loadExisting" :saving="saving" @save="savePlan">
         <AtField label="目標迷思標籤">
           <input v-model="targetLabel" type="text" class="tf-rem-input" required />
         </AtField>
@@ -55,13 +55,15 @@
             進入精熟檢核
           </AtButton>
         </div>
-      </form>
+      </TrueFitStageForm>
     </AtCard>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, ref } from 'vue';
+import TrueFitStageForm from '../components/truefit/TrueFitStageForm.vue';
+import { lessonRecord } from '../lib/truefitRoute.js';
 import AtPageHeader from '../components/design-system/AtPageHeader.vue';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtCard from '../components/design-system/AtCard.vue';
@@ -142,30 +144,24 @@ function applySeedIfEmpty(seed) {
   if (!criteriaText.value && seed.success_criteria?.length) criteriaText.value = seed.success_criteria.join('\n');
 }
 async function loadExisting() {
-  if (!props.session) return;
-  error.value = '';
-  try {
-    const [remPayload, diagPayload] = await Promise.all([
-      fetchTrueFitRemediation({ token: props.token, ...sessionQuery() }),
-      fetchTrueFitDiagnosis({ token: props.token, ...sessionQuery() }).catch(() => null),
-    ]);
-    savedRecordId.value = remPayload?.data?.id || null;
-    if (remPayload?.data?.source_diagnosis_id != null) {
-      sourceDiagnosisId.value = Number(remPayload.data.source_diagnosis_id) || null;
-    } else if (diagPayload?.data?.id) {
-      sourceDiagnosisId.value = Number(diagPayload.data.id) || null;
-    }
-    applyPlan(remPayload?.data?.remediation || null);
-    const seed = seedRemediationFromDiagnosis(diagPayload?.data?.diagnosis || null);
-    if (shouldApplyContinuumSeed({ savedRecordId: savedRecordId.value, seed })) {
-      applySeedIfEmpty(seed);
-    }
-  } catch (e) {
-    error.value = e?.message || '補救計畫載入失敗';
+  const query = { token: props.token, ...sessionQuery() };
+  const [payload, previous] = await Promise.all([
+    fetchTrueFitRemediation(query),
+    fetchTrueFitDiagnosis(query)
+      .then((result) => lessonRecord(result, props.session, 'diagnosis', { allowEmpty: true }))
+      .catch(() => null),
+  ]);
+  const row = lessonRecord(payload, props.session, 'remediation', { allowEmpty: true });
+  savedRecordId.value = row?.id ?? null;
+  sourceDiagnosisId.value = row?.source_diagnosis_id ?? previous?.id ?? null;
+  applyPlan(row?.remediation);
+  const seed = seedRemediationFromDiagnosis(previous?.diagnosis);
+  if (shouldApplyContinuumSeed({ savedRecordId: savedRecordId.value, seed })) {
+    applySeedIfEmpty(seed);
   }
 }
 async function savePlan() {
-  if (!props.session) return;
+  if (saving.value || !props.session) return;
   const practice = linesToList(practiceText.value);
   const anchors = linesToList(anchorsText.value);
   const criteria = linesToList(criteriaText.value);
@@ -191,11 +187,12 @@ async function savePlan() {
         source_diagnosis_id: sourceDiagnosisId.value,
       },
     });
-    savedRecordId.value = payload?.data?.id || null;
-    if (payload?.data?.source_diagnosis_id != null) {
-      sourceDiagnosisId.value = Number(payload.data.source_diagnosis_id) || null;
+    const row = lessonRecord(payload, props.session, 'remediation');
+    savedRecordId.value = row.id;
+    if (row.source_diagnosis_id != null) {
+      sourceDiagnosisId.value = Number(row.source_diagnosis_id) || null;
     }
-    applyPlan(payload?.data?.remediation || null);
+    applyPlan(row.remediation);
     savedHint.value = '補救計畫已儲存';
   } catch (e) {
     error.value = e?.message || '補救計畫儲存失敗';
@@ -203,13 +200,7 @@ async function savePlan() {
     saving.value = false;
   }
 }
-onMounted(loadExisting);
-watch(() => props.session, () => {
-  savedHint.value = '';
-  savedRecordId.value = null;
-  sourceDiagnosisId.value = null;
-  loadExisting();
-});
+
 </script>
 
 <style scoped>

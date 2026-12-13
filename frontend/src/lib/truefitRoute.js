@@ -154,7 +154,8 @@ export function matchTodaySession(seed, sessions = []) {
   const seedDate = normalizeSessionDate(seed.session_date);
 
   if (seed.class_session_id) {
-    return sessions.find((row) => Number(row?.class_session_id) === Number(seed.class_session_id)) || null;
+    return sessions.find((row) => Number(row?.class_session_id) === Number(seed.class_session_id)
+      && (!seedDate || row.session_date === seedDate)) || null;
   }
 
   const seedClassId = Number(seed.student_class_id || 0);
@@ -168,4 +169,23 @@ export function matchTodaySession(seed, sessions = []) {
     }
     return true;
   }) || null;
+}
+
+// A failed or unrelated read must never turn into a new, blank editable record.
+export function lessonRecord(payload, session, field, { allowEmpty = false } = {}) {
+  const row = payload?.data;
+  if (row === null && allowEmpty) return null;
+  const content = row?.[field];
+  if (!Number.isSafeInteger(row?.id) || row.id < 1 || !content || typeof content !== 'object'
+    || Array.isArray(content) || !Object.keys(content).length
+    || (['diagnosis', 'remediation', 'mastery'].includes(field)
+      && (!row.teacher_decision || row.teacher_decision !== content.teacher_decision))
+    || row.class_session_id !== session.class_session_id
+    || (session.student_class_id != null && row.student_class_id !== session.student_class_id)
+    || (session.start_time && row.start_time !== session.start_time.slice(0, 5))
+    || row.session_date !== session.session_date
+    || (session.branch_id != null && row.campus_id !== session.branch_id)) {
+    throw new Error('無法確認這堂課的紀錄，請返回課表核對。');
+  }
+  return row;
 }
