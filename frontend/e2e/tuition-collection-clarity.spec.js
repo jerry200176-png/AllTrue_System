@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { whileResponsesPaused } from './fixtures/whileResponsesPaused.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
@@ -581,11 +582,11 @@ function payload(mode) {
   }
   return rows;
 }
-async function installMock(page) {
+async function installMock(page, pending = Promise.resolve()) {
   await page.addInitScript(() => { window.__tuitionCollectionRetryAllowed = false; });
   await page.route('**/api/v1/alerts/tuition**', async (route) => {
     const mode = new URL(page.url()).searchParams.get('mode') || 'normal';
-    if (mode === 'loading') await new Promise((resolve) => setTimeout(resolve, 700));
+    if (mode === 'loading') await pending;
     if (mode === 'error' && !await page.evaluate(() => Boolean(window.__tuitionCollectionRetryAllowed))) {
       return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: 'tuition alerts unavailable' }) });
     }
@@ -593,7 +594,7 @@ async function installMock(page) {
   });
   await page.route('**/api/v1/accounting/payments**', async (route) => {
     const mode = new URL(page.url()).searchParams.get('mode') || 'normal';
-    if (mode === 'loading') await new Promise((resolve) => setTimeout(resolve, 700));
+    if (mode === 'loading') await pending;
     if (mode === 'error' && !await page.evaluate(() => Boolean(window.__tuitionCollectionRetryAllowed))) {
       return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: 'accounting payments unavailable' }) });
     }
@@ -610,7 +611,7 @@ async function installMock(page) {
   });
   await page.route('**/api/v1/accounting/settled-courses**', async (route) => {
     const mode = new URL(page.url()).searchParams.get('mode') || 'normal';
-    if (mode === 'loading') await new Promise((resolve) => setTimeout(resolve, 700));
+    if (mode === 'loading') await pending;
     if (mode === 'error' && !await page.evaluate(() => Boolean(window.__tuitionCollectionRetryAllowed))) {
       return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: 'settled courses unavailable' }) });
     }
@@ -784,11 +785,14 @@ test.describe('Tuition Collection clarity browser verification', () => {
   });
 
   test('uses clear loading, empty, error, and retry feedback', async ({ page }) => {
-    await installMock(page);
-    await page.setViewportSize({ width: 390, height: 844 });
-    // 預設「帳單」清單的載入／錯誤／重試；
-    await page.goto('/tuition-collection-pilot-mount.html?mode=loading');
-    await expect(page.getByTestId('bill-loading')).toBeVisible();
+    await whileResponsesPaused(async pending => {
+      await installMock(page, pending);
+      await page.setViewportSize({ width: 390, height: 844 });
+      // 預設「帳單」清單的載入／錯誤／重試；
+      await page.goto('/tuition-collection-pilot-mount.html?mode=loading');
+      await expect(page.getByTestId('bill-loading')).toBeVisible();
+    });
+    await expect(page.getByTestId('bill-loading')).toHaveCount(0);
     await page.goto('/tuition-collection-pilot-mount.html?mode=empty');
     await expect(page.getByTestId('bill-empty')).toBeVisible();
     await page.goto('/tuition-collection-pilot-mount.html?mode=error');

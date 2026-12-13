@@ -1,5 +1,6 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
+import { whileResponsesPaused } from './fixtures/whileResponsesPaused.js';
 import { isFontCdn } from './fixtures/fontCdn.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,11 +29,11 @@ const rows = [
   { branch_id: 2, branch_name: '新莊分校', status: 'green', headline: '目前沒有紅色或黃色訊號。', dimensions: { ...dimensions, teaching: { ...dimensions.teaching, label: '穩定', status: 'green', next_step: '維持目前追蹤' } } },
 ];
 
-async function installMock(page) {
+async function installMock(page, pending = Promise.resolve()) {
   await page.addInitScript(() => { window.__branchHealthRetryAllowed = false; });
   await page.route('**/api/v1/admin/branch-health', async (route) => {
     const mode = new URL(page.url()).searchParams.get('mode') || 'normal';
-    if (mode === 'loading') await new Promise((resolve) => setTimeout(resolve, 500));
+    if (mode === 'loading') await pending;
     if (mode === 'error' && !await page.evaluate(() => Boolean(window.__branchHealthRetryAllowed))) {
       return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: '分校健康資料暫時無法載入' }) });
     }
@@ -82,15 +83,17 @@ test.describe('Branch health clarity browser verification', () => {
   });
 
   test('selects a branch and exposes loading, empty, and retryable error states', async ({ page }) => {
-    await installMock(page);
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/pilot-mount.html?page=branch-health&role=super_admin&mode=normal');
-    await page.getByRole('button', { name: '台北分校' }).last().click();
-    await expect(page.getByRole('heading', { name: '台北分校 詳情' })).toBeVisible();
-    await expect(page.locator('.branch-health__mobile-headline').filter({ hasText: '教學訊號需要優先查看' })).toBeVisible();
+    await whileResponsesPaused(async pending => {
+      await installMock(page, pending);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto('/pilot-mount.html?page=branch-health&role=super_admin&mode=normal');
+      await page.getByRole('button', { name: '台北分校' }).last().click();
+      await expect(page.getByRole('heading', { name: '台北分校 詳情' })).toBeVisible();
+      await expect(page.locator('.branch-health__mobile-headline').filter({ hasText: '教學訊號需要優先查看' })).toBeVisible();
 
-    await page.goto('/pilot-mount.html?page=branch-health&role=super_admin&mode=loading');
-    await expect(page.getByTestId('branch-health-skeleton')).toBeVisible();
+      await page.goto('/pilot-mount.html?page=branch-health&role=super_admin&mode=loading');
+      await expect(page.getByTestId('branch-health-skeleton')).toBeVisible();
+    });
     await expect(page.getByRole('heading', { name: '台北分校 詳情' })).toBeVisible();
 
     await page.goto('/pilot-mount.html?page=branch-health&role=super_admin&mode=empty');

@@ -317,6 +317,8 @@ for (const viewport of [VIEWPORTS[0], VIEWPORTS.at(-1)]) {
     expect(await workspace.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await analysis.locator('summary').press('Space');
     await expect(analysis.getByRole('region', { name: '老師評量完成率' })).toBeHidden();
+    // The native details element hides immediately. Vue unmounts on the later toggle event.
+    await expect(analysis.locator('.director-analysis__body')).toHaveCount(0);
     await expect(workflows.getByText('收款與核帳', { exact: true })).toBeVisible();
 
     await analysis.locator('summary').press('Enter');
