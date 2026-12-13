@@ -2911,7 +2911,12 @@ watch(currentBranch, (value, previous) => {
   refreshUnreadNotifications();
 });
 
-watch([active, isStandaloneParent], async ([p]) => {
+// A teacher can already be searching while /me resolves the initial role home.
+// Treat the placeholder and the teacher home as one page for navigation cleanup.
+const navigationPage = computed(() => isTeacher.value
+  ? resolveActiveAfterProfileLoad({ role: role.value, currentActive: active.value })
+  : active.value);
+watch([navigationPage, isStandaloneParent], async ([p]) => {
   const onboardingContinues = guideTour.mode.value === 'onboarding';
   guideTour.handlePageChange();
   // #143 防護：切換頁面時強制清除任何殘留的 scroll lock（body position:fixed/overflow:hidden）

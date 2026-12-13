@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-13-teacher-search-landing
+    published_at: "2026-12-13"
+    audiences:
+      - teacher
+    importance: digest
+    title: 登入後搜尋不會突然收起
+    summary: 剛登入就搜尋功能時，教學工作台載入完成後仍會保留搜尋結果。
+    items:
+      - category: fixed
+        text: 例如搜尋「科目數統計」，可直接點選進入，電腦和手機都不用重新輸入。
+    source_refs:
+      - "changelog:2026-12-13:teacher-search-landing"
