@@ -319,6 +319,50 @@ class TeacherEligibilityWeeklySegmentsTest extends TestCase
     }
 
     /** A week crossing a month end is judged whole in its Monday's month; the 4,000 needs every week full. */
+    public function test_rule_summary_uses_this_reports_settings_and_leaves_out_the_salary_table(): void
+    {
+        $expected = [
+            'policy_version' => '115.08',
+            'effective_from' => '2026-07-01',
+            'weekly_segment_threshold' => 15,
+            'weekly_segment_month_bonus' => 3600,
+            'holiday_required_hours' => 14,
+            'holiday_multiplier_pass' => 8,
+            'weekday_cutoff' => '17:30',
+            'weekday_extra_rate_per_segment' => 1.5,
+            'weekday_rate_cap' => 6,
+            'new_hire_guarantee_amount' => 2300,
+            'new_hire_guarantee_months' => 4,
+            'one_to_three_unit_bonus' => 120,
+            'subject_count_rate_threshold' => 21,
+            'subject_count_rate_bonus' => 4,
+        ];
+        foreach ($expected as $name => $value) {
+            config(['teacher_salary.'.$name => $value]);
+        }
+        config(['teacher_salary.unrelated' => 99]);
+        $director = $this->createDirector();
+        $this->withHeaders($this->auth($director['token']));
+        $url = '/api/v1/finance/teacher-eligibility?period=month&branch_id=1&start=2026-07-01&end=2026-07-31';
+
+        $this->getJson('/api/v1/finance/teacher-eligibility?period=month&branch_id=1&start=2026-06-01&end=2026-06-30')
+            ->assertOk()->assertJsonMissingPath('rule_summary');
+        $empty = $this->getJson($url)->assertOk()->assertJsonPath('teachers', []);
+        $this->assertEquals($expected, $empty->json('rule_summary'));
+
+        $teacher = $this->createTeacher();
+        $this->createAttendedSession($teacher->id, 'one_on_one', '2026-07-27', '15:30', 120);
+        $report = $this->getJson($url)->assertOk();
+        $this->assertEquals($expected, $report->json('rule_summary'));
+        $report->assertJsonMissingPath('rule_summary.subject_count_table')
+            ->assertJsonMissingPath('rule_summary.unrelated')
+            ->assertJsonPath('policy_version', '115.08')
+            ->assertJsonPath('teachers.0.components.weekly_16_segments.metrics.weeks.3.metrics.segment_threshold', 15);
+        $this->assertStringContainsString('15段', $report->json('teachers.0.components.weekly_16_segments.reason'));
+        $this->assertStringContainsString('17:30', $report->json('teachers.0.components.weekday_afternoon.reason'));
+        $this->assertStringContainsString('14小時', $report->json('teachers.0.components.holiday_16_hours.reason'));
+    }
+
     public function test_month_bonus_needs_every_week_full_and_cross_month_week_belongs_to_its_monday(): void
     {
         $director = $this->createDirector();

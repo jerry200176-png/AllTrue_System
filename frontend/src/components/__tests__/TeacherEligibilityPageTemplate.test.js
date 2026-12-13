@@ -24,6 +24,12 @@ const teacher = (over = {}) => ({
   components: { weekly_16_segments: { status: 'qualifies', metrics: { total_segments: 20, meets_16_segments: true, week_count: 1, qualifying_weeks: 1, weeks: [{ metrics: { week_start: '2026-08-03', week_end: '2026-08-09', total_segments: 20, meets_16_segments: true } }] } } },
   ...over,
 });
+const rules = {
+  policy_version: '115.08', effective_from: '2026-07-01', weekly_segment_threshold: 15, weekly_segment_month_bonus: 3600,
+  holiday_required_hours: 14, holiday_multiplier_pass: 8, weekday_cutoff: '17:30', weekday_extra_rate_per_segment: 1.5,
+  weekday_rate_cap: 6, new_hire_guarantee_months: 4, new_hire_guarantee_amount: 2300,
+  one_to_three_unit_bonus: 120, subject_count_rate_threshold: 21, subject_count_rate_bonus: 4,
+};
 const payload = (over = {}) => ({
   teachers: [teacher(), teacher({ teacher_id: 702, teacher_name: '測試老師乙', overall_status: 'review', review_required: true })],
   period: { start: '2026-11-01', end: '2026-11-30' },
@@ -173,6 +179,54 @@ describe('TeacherEligibilityPage on the template', () => {
     expect(legacyList).not.toContain('src/pages/TeacherEligibilityPage.vue');
     expect(source).not.toMatch(/design-system\/At/);
     expect(source).not.toContain('<style');
+  });
+
+  it('shows the current report rules only on request, without reading or changing pay', async () => {
+    const person = teacher({ settlement: { ...teacher().settlement, one_to_three_bonus: 360 } });
+    fetchMock.mockResolvedValueOnce(json(payload({ policy_version: '115.08', rule_summary: rules, teachers: [person] })));
+    await mountPage();
+    const notice = wrapper.get('[data-testid="eligibility-calibration-notice"]');
+    expect(notice.text()).toContain('2026-11-15');
+    const guide = wrapper.get('details[data-payroll-rules]');
+    expect(guide.element.open).toBe(false);
+    expect(guide.get('summary').text()).toContain('獎金規則');
+    await guide.get('summary').trigger('click');
+    expect(guide.element.open).toBe(true);
+    for (const fragment of ['15 段', '3,600', '14 小時', '8%', '17:30', '1.5%', '6%', '4 個月', '2,300', '120 元', '21 科', '4%']) {
+      expect(guide.text()).toContain(fragment);
+    }
+    expect(eligibilityReads()).toHaveLength(1);
+    const first = wrapper.get('.teacher-card');
+    expect(first.get('summary').text()).toContain('每週都滿 15 段');
+    expect(first.text()).toContain('一對三總計 3 × 120');
+    expect(first.text()).not.toContain('16 段');
+    expect(first.text()).toContain('$36,000');
+    expect(wrapper.text().match(/制度 115\.08/g)).toHaveLength(1);
+  });
+
+  it.each([
+    ['older server', {}],
+    ['other version', { rule_summary: { ...rules, policy_version: '114.12' } }],
+    ['not effective', { rule_summary: { ...rules, effective_from: '2027-01-01' } }],
+    ['invalid calendar date', { rule_summary: { ...rules, effective_from: '2026-02-30' } }],
+    ['invalid date on current version', { policy_version: '115.07', rule_summary: { ...rules, policy_version: '115.07', effective_from: '2026-06-31' } }],
+    ['missing hours', { rule_summary: { ...rules, holiday_required_hours: null } }],
+    ['invalid time', { rule_summary: { ...rules, weekday_cutoff: '24:99' } }],
+    ['locked month', { lock: { status: 'locked' }, rule_summary: rules }],
+    ['locked current policy', { policy_version: '115.07', lock: { status: 'locked' } }],
+  ])('never guesses the rules for %s or keeps another campus visible', async (_reason, data) => {
+    fetchMock.mockResolvedValueOnce(json(payload({ policy_version: '115.08', rule_summary: rules })));
+    await mountPage();
+    expect(wrapper.find('[data-payroll-rules]').exists()).toBe(true);
+    fetchMock.mockImplementation(async () => json(payload({ policy_version: '115.08', ...data })));
+    await wrapper.setProps({ branchId: 4 });
+    await flushPromises();
+    expect(wrapper.find('[data-payroll-rules]').exists()).toBe(false);
+    expect(wrapper.find('.teacher-card').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="eligibility-calibration-notice"]').exists()).toBe(true);
+    expect(wrapper.find('.teacher-card').text()).not.toContain('× 120');
+    expect(wrapper.find('.teacher-card').text()).not.toContain('× 100');
+    expect(wrapper.find('.teacher-card').text()).not.toContain('16 段');
   });
 
   it('keeps the guide hook, one h2, the same read and one line per teacher', async () => {

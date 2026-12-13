@@ -32,7 +32,7 @@ class TeacherEligibilityController extends Controller
                 'period' => ['type' => $period['type'], 'start' => $period['start']->toDateString(), 'end' => $period['end']->toDateString()],
                 'teachers' => [],
                 'total_teachers' => 0,
-                'message' => '115.07制度生效日前沒有可計算資料。',
+                'message' => '此期間早於制度生效日，沒有可計算資料。',
             ]);
         }
 
@@ -83,6 +83,7 @@ class TeacherEligibilityController extends Controller
         if ($teachers->isEmpty()) {
             return response()->json($locked !== null ? $this->withRecalculation($locked, []) : [
                 'policy_version' => config('teacher_salary.policy_version'),
+                'rule_summary' => $this->policy->ruleSummary(),
                 'period' => ['type' => $period['type'], 'start' => $effectiveStart->toDateString(), 'end' => $period['end']->toDateString()],
                 'teachers' => [],
                 'total_teachers' => 0,
@@ -283,6 +284,7 @@ class TeacherEligibilityController extends Controller
 
         return response()->json([
             'policy_version' => config('teacher_salary.policy_version'),
+            'rule_summary' => $this->policy->ruleSummary(),
             'effective_from' => config('teacher_salary.effective_from'),
             'period' => ['type' => $period['type'], 'start' => $effectiveStart->toDateString(), 'end' => $period['end']->toDateString()],
             'components' => ['weekly_16_segments', 'holiday_16_hours', 'weekday_afternoon', 'special_performance', 'deductions', 'admin_allowance', 'cash_adjustments', 'subject_count_bonus', 'new_hire_guarantee'],
@@ -810,6 +812,7 @@ class TeacherEligibilityController extends Controller
 
     private function aggregateWeeklyStatus(array $weeklyRows): array
     {
+        $threshold = (float) ($weeklyRows[0]['metrics']['segment_threshold'] ?? config('teacher_salary.weekly_segment_threshold', 16));
         $qualifying = collect($weeklyRows)->where('status', TeacherEligibilityPolicy::QUALIFIES);
         $allPass = $weeklyRows !== [] && $qualifying->count() === count($weeklyRows);
         $unfinished = collect($weeklyRows)->filter(fn ($row) => !($row['metrics']['finished'] ?? true))->count();
@@ -822,7 +825,9 @@ class TeacherEligibilityController extends Controller
 
         return [
             'status' => $allPass ? TeacherEligibilityPolicy::QUALIFIES : TeacherEligibilityPolicy::NOT_QUALIFIES,
-            'reason' => $weeklyRows === [] ? '查詢期間沒有從週一開始的完整週。' : ($allPass ? '查詢期間每週均排滿16段。' : ($unfinished > 0 ? "還有 {$unfinished} 週沒結束，結束後才判定。" : '查詢期間有未排滿16段的週。')),
+            'reason' => $weeklyRows === [] ? '查詢期間沒有從週一開始的完整週。'
+                : ($allPass ? "查詢期間每週均排滿{$threshold}段。"
+                    : ($unfinished > 0 ? "還有 {$unfinished} 週沒結束，結束後才判定。" : "查詢期間有未排滿{$threshold}段的週。")),
             'metrics' => [
                 'weeks' => $weeklyRows,
                 'qualifying_weeks' => $qualifying->count(),

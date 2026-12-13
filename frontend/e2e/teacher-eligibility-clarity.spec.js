@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 import { isFontCdn } from './fixtures/fontCdn.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,23 +23,43 @@ const response = {
     overall_status: 'qualifies',
     review_required: false,
     settlement: {
-      regular_subject_count: 4,
-      tutoring_trial_subject_count: 2,
-      payroll_subject_count: 6,
+      regular_subject_count: 64,
+      tutoring_trial_subject_count: 16,
+      payroll_subject_count: 10,
       one_to_three_count: 3,
-      subject_count_bonus: 1200,
-      one_to_three_bonus: 800,
+      subject_count_bonus: 3000,
+      one_to_three_bonus: 300,
       multiplier_pct: 105,
-      weighted_bonus_amount: 2100,
-      total_payout: 36000,
+      weighted_bonus_amount: 3465,
+      weekly_segment_bonus_amount: 4000,
+      total_payout: 7965,
       payout_is_draft: false,
-      adjustments: [{ label: '行政加給', amount: 500 }],
-      multiplier_parts: [{ key: 'base', label: '基本', pct: 100 }],
+      adjustments: [{ label: '16段課', amount: 4000 }, { label: '代班補貼', amount: 500 }],
+      multiplier_parts: [{ key: 'base', label: '基本', pct: 100 }, { key: 'weekday_afternoon', label: '平日下午', pct: 5 }],
     },
-    components: { weekly_16_segments: { status: 'qualifies', metrics: { total_segments: 20, meets_16_segments: true, week_count: 1, qualifying_weeks: 1, weeks: [{ metrics: { week_start: '2026-08-03', week_end: '2026-08-09', total_segments: 20, meets_16_segments: true } }] } }, subject_count_bonus: { status: 'qualifies', amount: 1200 } },
+    components: {
+      weekly_16_segments: {
+        status: 'qualifies',
+        metrics: {
+          total_segments: 20, meets_16_segments: true, week_count: 1, qualifying_weeks: 1,
+          weeks: [{ metrics: {
+            week_start: '2026-09-07', week_end: '2026-09-13', total_segments: 20, meets_16_segments: true,
+            segment_threshold: 16, finished: true,
+            daily_hours: { '2026-09-07': 8, '2026-09-08': 8, '2026-09-09': 8, '2026-09-10': 8, '2026-09-11': 8 },
+          } }],
+        },
+      },
+      subject_count_bonus: { status: 'qualifies', amount: 3300 },
+    },
   }],
   period: { start: '2026-09-01', end: '2026-09-30' },
   policy_version: '115.07',
+  rule_summary: {
+    policy_version: '115.07', effective_from: '2026-07-01', weekly_segment_threshold: 16, weekly_segment_month_bonus: 4000,
+    holiday_required_hours: 16, holiday_multiplier_pass: 10, weekday_cutoff: '18:00', weekday_extra_rate_per_segment: 1,
+    weekday_rate_cap: 5, new_hire_guarantee_months: 3, new_hire_guarantee_amount: 2000,
+    one_to_three_unit_bonus: 100, subject_count_rate_threshold: 20, subject_count_rate_bonus: 5,
+  },
   branch_subject_total: 12,
   lock: { status: 'draft' },
 };
@@ -87,7 +108,9 @@ test.describe('Teacher eligibility clarity browser verification', () => {
       await page.goto('/teacher-eligibility-pilot-mount.html?mode=normal');
       await expect(page.getByText('正職薪資要件', { exact: true })).toBeVisible();
       await expect(page.locator('.teacher-card summary .teacher-name:visible').filter({ hasText: '王老師' })).toHaveCount(1);
-      await expect(page.locator('.teacher-card summary .total-cell')).toContainText('36,000');
+      await expect(page.locator('.teacher-card summary .total-cell')).toContainText('7,965');
+      await expect(page.locator('.teacher-card')).toContainText('一對三總計 3 × 100');
+      await expect(page.locator('.teacher-card')).toContainText('($3,000 + $300) × 105% = $3,465');
       await expectNoOverflowAndReachableControls(page);
       if (viewport.width === 390) {
         const rows = await page.locator('[data-guide="eligibility-header"] button').evaluateAll(buttons =>
@@ -100,6 +123,39 @@ test.describe('Teacher eligibility clarity browser verification', () => {
       expect(failedRequests).toEqual([]);
     });
   }
+
+  test('reads monthly bonus rules on a large-text phone without another report request', async ({ page }) => {
+    const reports = [];
+    page.on('request', request => {
+      if (new URL(request.url()).pathname.endsWith('/teacher-eligibility')) reports.push(request.method());
+    });
+    await installMock(page);
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/teacher-eligibility-pilot-mount.html?mode=normal');
+    const guide = page.locator('details[data-payroll-rules]');
+    const toggle = guide.locator('summary');
+    await expect(toggle).toBeVisible();
+    await expect(guide.locator('dl')).toBeHidden();
+    await expect(page.getByTestId('eligibility-calibration-notice')).toContainText('2026-11-15');
+    expect((await toggle.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    await expect(guide.locator('dl')).toBeVisible();
+    await expect(guide).toContainText('每週滿 16 段');
+    await expect(guide).toContainText('4,000');
+    await expectNoOverflowAndReachableControls(page);
+    const { violations } = await new AxeBuilder({ page }).include('[data-payroll-rules]')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    expect(violations.filter(v => ['serious', 'critical'].includes(v.impact ?? '')).map(v => v.id)).toEqual([]);
+    if (process.env.TEACHER_ELIGIBILITY_SHOT_DIR) {
+      await page.screenshot({ path: path.join(outDir, 'rule-summary-390.png'), fullPage: true });
+    }
+    await page.keyboard.press('Space');
+    await expect(guide.locator('dl')).toBeHidden();
+    await expect(toggle).toBeFocused();
+    expect(reports).toEqual(['GET']);
+  });
 
   test('exposes loading, empty, error recovery, and search feedback', async ({ page }) => {
     let release;

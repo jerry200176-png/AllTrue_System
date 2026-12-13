@@ -35,6 +35,18 @@ class TeacherEligibilityPolicy
         }
     }
 
+    /** Only current, public calculation inputs. Never include tables or a teacher's pay or adjustments. */
+    public function ruleSummary(): array
+    {
+        return array_intersect_key($this->settings, array_flip([
+            'policy_version', 'effective_from', 'weekly_segment_threshold', 'weekly_segment_month_bonus',
+            'holiday_required_hours', 'holiday_multiplier_pass', 'weekday_cutoff',
+            'weekday_extra_rate_per_segment', 'weekday_rate_cap', 'new_hire_guarantee_months',
+            'new_hire_guarantee_amount', 'one_to_three_unit_bonus', 'subject_count_rate_threshold',
+            'subject_count_rate_bonus',
+        ]));
+    }
+
     public function evaluate(array $input): array
     {
         $components = [
@@ -87,7 +99,7 @@ class TeacherEligibilityPolicy
 
         return $this->result(
             $qualified ? self::QUALIFIES : self::NOT_QUALIFIES,
-            $qualified ? '每週排課段數達到16段。' : '每週排課段數未達16段。',
+            $qualified ? "每週排課段數達到{$threshold}段。" : "每週排課段數未達{$threshold}段。",
             ['weekly_segments' => round((float) $segments, 2), 'segment_threshold' => $threshold],
             0, // the 16段課獎金 is decided per month, from all of its weeks
             0
@@ -109,7 +121,9 @@ class TeacherEligibilityPolicy
 
         return $this->result(
             $qualified ? self::QUALIFIES : self::NOT_QUALIFIES,
-            $qualified ? '每週六日排課均達16小時。' : ($weeklyWeekendHours === [] ? '查詢期間沒有可判定的週。' : '有一週六日排課未達16小時。'),
+            $weeklyWeekendHours === []
+                ? ($qualified ? '全校停課週免計，其餘週尚無可判定資料。' : '查詢期間沒有可判定的週。')
+                : ($qualified ? "每週六日排課均達{$required}小時。" : "有一週六日排課未達{$required}小時。"),
             ['required_hours' => $required, 'waived_weeks' => $waivedWeeks, 'weekly_weekend_hours' => array_map(fn ($hours) => round((float) $hours, 2), $weeklyWeekendHours)],
             0,
             $qualified ? (float) $this->setting('holiday_multiplier_pass', 10) : 0
@@ -127,11 +141,12 @@ class TeacherEligibilityPolicy
         $cap = (float) $this->setting('weekday_rate_cap', 5);
         $perSegment = (float) $this->setting('weekday_extra_rate_per_segment', 1);
         $weeklyRates = array_map(fn ($segments) => min($cap, (float) $segments * $perSegment), $weeklyEarlySegments);
+        $cutoff = $this->weekdayCutoff();
         $rate = $weeklyRates === [] ? 0.0 : round(array_sum($weeklyRates) / count($weeklyRates), 2);
 
         return $this->result(
             self::QUALIFIES,
-            $rate > 0 ? '平日18:00前有排課，依每週段數平均。' : '平日18:00前沒有排課。',
+            $rate > 0 ? "平日{$cutoff}前有排課，依每週段數平均。" : "平日{$cutoff}前沒有排課。",
             ['weekly_early_segments' => array_map(fn ($segments) => round((float) $segments, 2), $weeklyEarlySegments), 'rate_cap' => $cap],
             0,
             $rate
@@ -175,6 +190,7 @@ class TeacherEligibilityPolicy
     public function newHireGuarantee(?string $firstLessonDate, ?string $periodStart, bool $everyWeekFull): array
     {
         $months = (int) $this->setting('new_hire_guarantee_months', 3);
+        $threshold = (float) $this->setting('weekly_segment_threshold', 16);
         $metrics = ['first_lesson_date' => $firstLessonDate, 'guarantee_months' => $months];
         if ($firstLessonDate === null || $periodStart === null) {
             return $this->result(self::NOT_QUALIFIES, '找不到第一堂課日期，不適用新進保底。', $metrics);
@@ -182,13 +198,13 @@ class TeacherEligibilityPolicy
         $month = (int) round(Carbon::parse($firstLessonDate)->startOfMonth()->diffInMonths(Carbon::parse($periodStart)->startOfMonth(), false)) + 1;
         $metrics['guarantee_month'] = $month;
         if ($month < 1 || $month > $months) {
-            return $this->result(self::NOT_QUALIFIES, '不在到職前三個月內，不適用新進保底。', $metrics);
+            return $this->result(self::NOT_QUALIFIES, "不在到職前{$months}個月內，不適用新進保底。", $metrics);
         }
         if (!$everyWeekFull) {
-            return $this->result(self::NOT_QUALIFIES, '有一週未排滿16段，這個月沒有新進保底。', $metrics);
+            return $this->result(self::NOT_QUALIFIES, "有一週未排滿{$threshold}段，這個月沒有新進保底。", $metrics);
         }
 
-        return $this->result(self::QUALIFIES, "到職第{$month}個月且每週排滿16段，倍率後獎金有保底。", $metrics, (float) $this->setting('new_hire_guarantee_amount', 2000));
+        return $this->result(self::QUALIFIES, "到職第{$month}個月且每週排滿{$threshold}段，倍率後獎金有保底。", $metrics, (float) $this->setting('new_hire_guarantee_amount', 2000));
     }
 
     /** HH:MM; weekday lesson time before it counts toward the 平日下午 rate. */
@@ -435,7 +451,7 @@ class TeacherEligibilityPolicy
         return $this->result(
             self::QUALIFIES,
             $subjectBonus + $oneToThreeBonus > 0
-                ? '依115.07科目數獎金表（科目數無條件捨去）及一對三每次獎金計算。'
+                ? '依科目數獎金表（科目數無條件捨去）及一對三每次獎金計算。'
                 : '查詢期間沒有科目數獎金。',
             [
                 'subject_count' => $payrollCount,

@@ -1,3 +1,5 @@
+import { ymdInTaipei } from './sessionDates.js';
+
 export const EVENT_KIND_HINTS = {
   holiday: '少用。全校放假請在課程管理用「連假批次請假」，薪資會自動讀取，不必在這裡再登一次。',
   official_closure: '少用。官方活動或統一公休也請先在課程管理處理堂次；這裡只補薪資例外資料。',
@@ -18,6 +20,23 @@ export function eventSubtitle(row, teacherName) {
     return `${date}｜${teacherName}`;
   }
   return `${date}｜全分校`;
+}
+
+// A draft can explain its own settings. Historical snapshots keep the recorded amounts.
+export function payrollRules(report) {
+  const rules = report?.rule_summary;
+  if (!rules || report.lock?.status !== 'draft' || !report.policy_version
+    || rules.policy_version !== report.policy_version || !report.period?.start) return null;
+  const date = rules.effective_from;
+  if (typeof date !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(date) || date > report.period.start
+    || !Number.isFinite(Date.parse(date)) || ymdInTaipei(new Date(date)) !== date
+    || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(rules.weekday_cutoff)) return null;
+  const required = [
+    'weekly_segment_threshold', 'weekly_segment_month_bonus', 'holiday_required_hours', 'holiday_multiplier_pass',
+    'weekday_extra_rate_per_segment', 'weekday_rate_cap', 'new_hire_guarantee_months', 'new_hire_guarantee_amount',
+    'one_to_three_unit_bonus', 'subject_count_rate_threshold', 'subject_count_rate_bonus',
+  ];
+  return required.every(key => Number.isFinite(rules[key]) && rules[key] >= 0) ? rules : null;
 }
 
 export function formatMoney(value) {
@@ -45,10 +64,10 @@ function plainNumber(value) {
  * One week of the 每週16段 check, in words a director can act on: the verdict with how far short it is, then what
  * each day held and how many lessons were left out, so a short week explains itself.
  */
-export function weekExplanation(week) {
+export function weekExplanation(week, fallback = 16) {
   const total = Number(week?.total_segments ?? 0);
-  const threshold = Number(week?.segment_threshold ?? 16);
-  let verdict = `未達（差 ${plainNumber(Math.max(0, threshold - total))} 段）`;
+  const threshold = week?.segment_threshold ?? fallback;
+  let verdict = threshold == null ? '未達標' : `未達（差 ${plainNumber(Math.max(0, threshold - total))} 段）`;
   if (week?.closure_dates?.length) verdict = '停課週不列入';
   else if (week?.finished === false) verdict = '還沒結束，先不判定';
   else if (week?.meets_16_segments) verdict = '達標';
@@ -142,14 +161,14 @@ export function multiplierBreakdown(settlement) {
     .map((part, index) => `${part.label} ${index > 0 && Number(part.pct) > 0 ? '+' : ''}${Number(part.pct)}%`).join('、');
 }
 
-/**
- * How the 一對三獎金 comes about: 「一對三總計 3 × 100」. A month locked under the earlier rules keeps its old
- * amount, which was not count × 100; there the line only states the count and that the amount is the locked one.
- */
-export function oneToThreeFormula(settlement) {
-  const count = Number(settlement?.one_to_three_count || 0);
-  const flat = Math.round(count * 100) === Math.round(Number(settlement?.one_to_three_bonus || 0));
-  return `一對三總計 ${formatSubjects(settlement?.one_to_three_count)}${flat ? ' × 100' : '（金額是鎖定當時的算法）'}`;
+/** Only show multiplication when the report's rate explains the recorded amount. */
+export function oneToThreeFormula(settlement, unit = 100, locked = true) {
+  const total = settlement?.one_to_three_count;
+  const amount = settlement?.one_to_three_bonus;
+  const flat = Number.isFinite(unit) && total != null && amount != null
+    && Math.round(Number(total) * unit * 100) === Math.round(Number(amount) * 100);
+  const detail = flat ? ' × ' + unit : locked ? '（金額是鎖定當時的算法）' : '';
+  return '一對三總計 ' + formatSubjects(total) + detail;
 }
 
 /** The 教師倍率 as a figure; 「—」 while a part of it still awaits confirmation (the settlement sends null then). */
@@ -190,14 +209,15 @@ export function hasNoLessons(teacher) {
 }
 
 /** One line under a teacher's name: what the amount rests on, and the first thing still open. */
-export function teacherSummaryLine(teacher) {
+export function teacherSummaryLine(teacher, threshold = 16) {
   const parts = [`科目數 ${formatSubjects(teacher?.settlement?.payroll_subject_count)} 科`];
   const metrics = teacher?.components?.weekly_16_segments?.metrics || {};
   const weeks = Number(metrics.week_count || 0);
   const full = Number(metrics.qualifying_weeks || 0);
   if (weeks && Number(metrics.unfinished_weeks || 0)) parts.push(`還有 ${metrics.unfinished_weeks} 週沒結束`);
-  else if (weeks && full >= weeks) parts.push('每週都滿 16 段');
-  else if (weeks) parts.push(`${weeks} 週裡有 ${weeks - full} 週沒滿 16 段`);
+  else if (weeks && threshold == null) parts.push(full + '/' + weeks + ' 週達標');
+  else if (weeks && full >= weeks) parts.push(`每週都滿 ${threshold} 段`);
+  else if (weeks) parts.push(`${weeks} 週裡有 ${weeks - full} 週沒滿 ${threshold} 段`);
   if (teacher?.settlement?.new_hire_guarantee_applied) parts.push('新進保底');
   const pending = (teacher?.pending_items?.length ? teacher.pending_items : teacher?.settlement?.pending_items) || [];
   if (pending.length) parts.push(`${pending[0].label}還沒處理完`);
