@@ -44,6 +44,7 @@ class CancelPastDuplicateLessonTest extends TestCase
         }
         $this->assertSame(4, (int) StudentClass::find($renewal->ID)->UsedSessions);
         $rows = DB::table('ClassSession')->count();
+        $endDate = StudentClass::find($renewal->ID)->EndDate;
 
         $this->withHeaders(['Authorization' => "Bearer {$token}"])
             ->patchJson("/api/v1/class-sessions/{$duplicate}", ['status' => 'cancelled', 'reason' => '與舊合約同一堂重複'])
@@ -51,7 +52,9 @@ class CancelPastDuplicateLessonTest extends TestCase
 
         $this->assertSame('cancelled', DB::table('ClassSession')->where('id', $duplicate)->value('Status'));
         $this->assertSame(3, (int) StudentClass::find($renewal->ID)->UsedSessions);
-        $this->assertSame($rows, DB::table('ClassSession')->count(), 'no make-up row in the past');
+        $this->assertSame(1, (int) StudentClass::find($renewal->ID)->RemainingSessions, 'the lesson is back on the course');
+        $this->assertSame($endDate, StudentClass::find($renewal->ID)->EndDate, 'no make-up date means no new end date');
+        $this->assertSame($rows, DB::table('ClassSession')->count(), 'no make-up row in the past (main wrote one on 2026-11-06)');
         $this->assertSame(1, (int) StudentClass::find($next->ID)->UsedSessions, 'the other course keeps its lesson');
     }
 }
