@@ -3169,7 +3169,7 @@ onBeforeUnmount(endDashboardScope);
 .director-state .material-symbols-outlined { color: var(--ds-success); font-size: 25px; }
 .director-state--compact { display: flex; align-items: center; gap: 9px; min-height: 52px; padding: 18px 22px; }
 .director-state--error { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 6px 4px; }
-.director-state--error strong, .director-inline-error { color: var(--ds-danger); }
+.director-state--error strong, .director-inline-error { color: var(--ds-danger-text); }
 .director-inline-error { margin: 0 22px 16px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--ds-danger) 35%, var(--ds-hairline)); border-radius: 6px; background: var(--ds-danger-wash); font-size: 12px; }
 .director-risk-disclosure summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); font-weight: 800; cursor: pointer; list-style: none; }
 .director-risk-disclosure summary::-webkit-details-marker { display: none; }

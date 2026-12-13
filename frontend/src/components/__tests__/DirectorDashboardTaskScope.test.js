@@ -103,6 +103,22 @@ describe('director home and the work behind each count', () => {
     expect(view.text()).not.toContain(clearDay);
   });
 
+  it('shows server counts and reads the same campus endpoints after URL assembly', async () => {
+    const data = Array.from({ length: 100 }, (_, n) => ({ id: n + 1, session_date: '2026-11-11' }));
+    await open({
+      'learning-records': () => reply({ data, total: 211 }),
+      count: () => reply({ notifications_unread: 7 }),
+    });
+    const counts = view.findAll('.director-task__action').map(button => button.text());
+    expect(counts).toEqual(expect.arrayContaining(['評量要審211', '新通知7']));
+    const paths = vi.mocked(fetch).mock.calls.map(([url]) => new URL(url, 'https://example.invalid'));
+    for (const tail of ['/v1/action-inbox/count', '/v1/director/today-sessions', '/v1/learning-records']) {
+      const urls = paths.filter(u => u.pathname.endsWith(tail));
+      expect(urls.map(u => u.searchParams.get('branch_id'))).toEqual(['1']);
+    }
+    expect(paths.some(u => u.pathname.endsWith('/v1/class-sessions'))).toBe(false);
+  });
+
   it('can rely on the original explicit unread total but not a missing fallback', async () => {
     let fallback = { data: [], unread_count: 3 };
     await open({ notifications: () => reply(fallback), count: () => reply({}, false) });

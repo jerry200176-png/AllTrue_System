@@ -226,6 +226,16 @@ export async function installApiMocks(page, mode, pageName = '', authProfile = n
       });
     }
 
+    if (pageName === 'director' && ['normal', 'empty'].includes(mode)) {
+      // Use each source's empty contract. A blanket {data: []} is an incomplete read for several sources.
+      if (p.endsWith('/alerts/tuition')) return route.fulfill({ json: [] });
+      if (p.endsWith('/director/operations-trust')) return route.fulfill({ json: { data: null } });
+      if (p.endsWith('/learning-records') || p.endsWith('/attendance/ended-sessions')) return route.fulfill({ json: { data: [], total: 0 } });
+      if (p.endsWith('/exception-workflows')) return route.fulfill({ json: { data: [], meta: { count: 0 } } });
+      if (p.endsWith('/schedule-discrepancies/summary')) return route.fulfill({ json: { pending: 0, acknowledged: 0, resolved: 0, withdrawn: 0 } });
+      if (p.endsWith('/admin/duplicate-sessions/p2-review')) return route.fulfill({ json: { data: { groups: [], total: 0 } } });
+    }
+
     if (mode === 'dashboard' && p.endsWith('/alerts/tuition')) {
       return route.fulfill({
         status: 200,
