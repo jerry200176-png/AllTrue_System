@@ -218,17 +218,22 @@ class StudentController extends Controller
 
     public function store(Request $request)
     {
+        $request->validate(['name' => 'required|string|max:255']); // #6197: an empty body was a 500
         $input = $request->all();
 
-        $campusIds = $request->attributes->get('auth_campus_ids', []);
-        $campusId = $input['branch_id'] ?? $input['campus_id'] ?? ($campusIds[0] ?? 0);
+        $campusIds = array_map('intval', (array) $request->attributes->get('auth_campus_ids', []));
+        $campusId = (int) ($input['branch_id'] ?? $input['campus_id'] ?? ($campusIds[0] ?? 0));
+        // A director adds students only to a campus they run, as update() and the other student writes check.
+        if ($request->attributes->get('auth_role') !== 'super_admin' && !in_array($campusId, $campusIds, true)) {
+            return response()->json(['message' => 'Forbidden'], 403);
+        }
 
         $gradeCode = $input['grade'] ?? 'J1';
         $classId = self::GRADE_TO_CLASS[$gradeCode] ?? 7;
 
         $student = Student::create([
             'name'         => trim($input['name']),
-            'CampusID'     => (int) $campusId,
+            'CampusID'     => $campusId,
             'ClassID'      => $classId,
             'SchoolName'   => $input['school'] ?? $input['SchoolName'] ?? null,
             'Phone'        => $input['phone'] ?? $input['Phone'] ?? null,
