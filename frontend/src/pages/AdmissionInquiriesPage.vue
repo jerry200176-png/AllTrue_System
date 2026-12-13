@@ -74,8 +74,8 @@
         icon="how_to_reg"
       >
         <template #actions>
-          <AtButton shape="rect" variant="secondary" class="admission-button" :aria-label="copySuccess ? '已複製連結' : '複製公開問班連結'" :title="publicFormUrl" @click="copyPublicLink"><span class="material-symbols-outlined" aria-hidden="true">content_copy</span>{{ copySuccess ? '已複製連結' : '複製連結' }}</AtButton>
-          <AtButton shape="rect" variant="secondary" class="admission-button" aria-label="查看公開問班表單" @click="openPublicForm"><span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>查看表單</AtButton>
+          <AtButton shape="rect" variant="secondary" class="admission-button" :aria-label="copySuccess ? '已複製連結' : '複製連結（公開問班）'" :title="publicFormUrl" @click="copyPublicLink"><span class="material-symbols-outlined" aria-hidden="true">content_copy</span>{{ copySuccess ? '已複製連結' : '複製連結' }}</AtButton>
+          <AtButton shape="rect" variant="secondary" class="admission-button" aria-label="查看表單（公開問班）" @click="openPublicForm"><span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>查看表單</AtButton>
           <AtButton shape="rect" variant="secondary" class="admission-button" icon="refresh" :loading="loading" :disabled="busy" @click="loadQueue()">重新整理</AtButton>
         </template>
       </AtPageHeader>

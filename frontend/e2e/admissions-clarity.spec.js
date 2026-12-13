@@ -106,7 +106,10 @@ test.describe('Admissions Director workflow real Vue page', () => {
     await expect(page.getByRole('button', { name: '由我負責' })).toBeVisible();
     await page.getByRole('button', { name: /家長已明確預約/ }).click();
     await expect(page.getByRole('button', { name: '建立試聽（帶入學生資料）' })).toBeVisible();
-    await page.getByRole('button', { name: '複製公開問班連結' }).first().click();
+    const copy = page.getByRole('button', { name: '複製連結（公開問班）', exact: true });
+    await expect(copy).toContainText('複製連結');
+    await expect(page.getByRole('button', { name: '查看表單（公開問班）', exact: true })).toContainText('查看表單');
+    await copy.click();
     await expect(page.getByRole('button', { name: '已複製連結' })).toBeVisible();
   });
 
