@@ -4069,12 +4069,6 @@ class StudentClassController extends Controller
                 'new_course_id' => (int) $studentClass->getAttribute('trial_converted_to_id'),
             ], 409);
         }
-        if ((int) ($studentClass->getAttribute('Paid') ?? 0) === 1) {
-            return response()->json([
-                'message' => '試聽課程已有收款紀錄，請先由帳務流程處理後再轉正式。',
-                'code' => 'trial_payment_locked',
-            ], 422);
-        }
 
         $sessions = (int) $data['sessions'];
         $startDate = Carbon::parse($data['start_date'])->toDateString();

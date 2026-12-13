@@ -229,6 +229,36 @@ class TrialConversionTest extends TestCase
         $this->assertSame(['enrolled'], array_column($detail->json('history'), 'reason_code'));
     }
 
+    public function test_payment_posted_after_route_binding_blocks_the_conversion_before_mutations(): void
+    {
+        [$token, $trial, $inquiry, $futureTrial] = $this->completedInquiry();
+        // The route has an unpaid snapshot. Simulate payment before the conversion takes its lock.
+        $paid = false;
+        StudentClass::retrieved(static function (StudentClass $row) use ($trial, &$paid): void {
+            if (!$paid && $row->is($trial)) {
+                $paid = true;
+                StudentClass::whereKey($row->getKey())->update(['Paid' => 1]);
+            }
+        });
+        $this->withHeaders(['Authorization' => "Bearer {$token}"])
+            ->postJson("/api/v1/student-classes/{$trial->ID}/convert-trial", [
+                'admission_inquiry_id' => $inquiry->id, 'sessions' => 8, 'start_date' => '2026-09-01',
+            ])->assertStatus(422)->assertJsonPath('code', 'trial_payment_locked');
+
+        $this->assertTrue($paid);
+        $this->postJson("/api/v1/student-classes/{$trial->ID}/convert-trial", [
+            'sessions' => 8, 'start_date' => '2026-09-01',
+        ])->assertStatus(422)->assertJsonPath('code', 'trial_payment_locked');
+        $this->assertSame(1, (int) $trial->fresh()->Paid);
+        $this->assertNull($trial->fresh()->trial_converted_to_id);
+        $this->assertSame(0, (int) $trial->fresh()->Stop);
+        $this->assertSame('scheduled', $futureTrial->fresh()->Status);
+        $this->assertSame(1, StudentClass::where('StudentID', $trial->StudentID)->count());
+        $this->assertSame(AdmissionInquiry::STATUS_TRIAL_COMPLETED, $inquiry->fresh()->status);
+        $this->assertNull($inquiry->fresh()->enrolled_student_class_id);
+        $this->assertNotNull($inquiry->fresh()->follow_up_at);
+    }
+
     public function test_last_step_refused_reverts_the_course_and_restores_future_trial_sessions(): void
     {
         [$token, $trial, $inquiry, $futureTrial] = $this->completedInquiry();

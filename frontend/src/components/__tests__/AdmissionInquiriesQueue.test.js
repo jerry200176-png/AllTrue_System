@@ -234,7 +234,7 @@ describe('分校問班', () => {
     expect(wrapper.find('[role="alert"]').exists()).toBe(false);
   });
 
-  it.each(['inquiry', 'course', 'missing', 'offline', 'other campus'])('never guesses an enrollment from an inconsistent response (%s)', async mode => {
+  it.each(['inquiry', 'course', 'missing', 'offline', 'other campus', 'different saved course'])('never guesses an enrollment from an inconsistent response (%s)', async mode => {
     const target = { ...row(1, 1, 'trial_completed'), trial_result: 'attended', trial_student_class_id: 11 };
     const sent = [];
     await show((path, params, opts) => {
@@ -243,7 +243,7 @@ describe('分校問班', () => {
         if (mode === 'offline' || mode === 'other campus') throw new TypeError('連線中斷');
         if (mode === 'missing') return response({});
         return response({ new_course: { id: 71 }, admission_inquiry: {
-          id: mode === 'inquiry' ? 2 : 1, status: 'enrolled', student_class_id: mode === 'course' ? 72 : 71,
+          id: mode === 'inquiry' ? 2 : 1, status: 'enrolled', student_class_id: mode === 'inquiry' ? 71 : 72,
         } });
       }
       if (path === 'admission-inquiries') return list([target]);
@@ -251,6 +251,9 @@ describe('分校問班', () => {
         if (sent.length && mode === 'offline') throw new TypeError('連線中斷');
         if (sent.length && mode === 'other campus') {
           return response({ ...target, campus_id: 2, status: 'enrolled', enrolled_student_class_id: 71 });
+        }
+        if (sent.length && mode === 'different saved course') {
+          return response({ ...target, status: 'enrolled', enrolled_student_class_id: 72 });
         }
         return response(target);
       }
@@ -262,6 +265,30 @@ describe('分校問班', () => {
     expect(wrapper.get('[role="alert"]').text()).toContain('重新整理');
     expect(wrapper.text()).not.toContain('已連結正式課程');
     expect(wrapper.get('input[aria-label="正式開課日"]').element.value).toBe('2026-12-19');
+  });
+
+  it.each(['acknowledged', 'missing', 'incomplete', 'other course', 'read back'])('checks the legacy enrollment reply without repeating either write (%s)', async mode => {
+    const target = { ...row(1, 1, 'trial_completed'), trial_result: 'attended', trial_student_class_id: 11 };
+    const sent = [];
+    const saved = ['acknowledged', 'read back'].includes(mode);
+    await show((path, params, opts) => {
+      if (opts.method === 'POST') {
+        sent.push(path);
+        if (path.endsWith('convert-trial')) return response({ new_course: { id: 71 } });
+        if (saved) Object.assign(target, { status: 'enrolled', enrolled_student_class_id: 71, next_action: 'done' });
+        if (mode === 'missing' || mode === 'read back') return response({});
+        return response({ status: mode === 'incomplete' ? 'trial_completed' : 'enrolled', student_class_id: mode === 'other course' ? 72 : 71 });
+      }
+      if (path === 'admission-inquiries') return list([target]);
+      if (path === 'admission-inquiries/1') return response({ ...target });
+    });
+    await wrapper.get('input[aria-label="正式開課日"]').setValue('2026-12-19');
+    await button('轉正式報名').trigger('click');
+    await flushPromises();
+    expect(sent).toEqual(['student-classes/11/convert-trial', 'admission-inquiries/1/enroll']);
+    expect(wrapper.text().includes('已連結正式課程')).toBe(saved);
+    if (saved) expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    else expect(wrapper.get('[role="alert"]').text()).toContain('重新整理');
   });
 
   it('keeps both legacy enrollment requests on the original record across a campus change', async () => {
