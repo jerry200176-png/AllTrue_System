@@ -1,0 +1,1 @@
+# Write routes that still answer 500 to an empty body (#6197). Only delete lines: fix the route, then remove it here.
