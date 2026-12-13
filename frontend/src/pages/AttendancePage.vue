@@ -836,12 +836,12 @@
         <Button type="button" :class="[control.row, 'tw:transition-colors']" :disabled="makeupLoading" @click="fetchMakeupSessions()">查詢</Button>
       </div>
       <p v-if="!isTeacher && !branchId" class="att-empty enterprise-empty">請先選擇分校</p>
-      <p v-else-if="makeupLoading" class="att-empty enterprise-empty enterprise-loading" role="status">載入中…</p>
+      <p v-else-if="makeupLoading && !makeupLoaded" class="att-empty enterprise-empty enterprise-loading" role="status">載入中…</p>
       <p v-else-if="makeupReadError" role="alert" class="att-msg error">{{ makeupReadError }}</p>
       <p v-else-if="!makeupLoaded" class="att-empty enterprise-empty">請按「查詢」核對所選日期。</p>
       <p v-else-if="makeupSessions.length === 0 && !makeupHasMore" class="att-empty enterprise-empty">此期間沒有尚未點名的已結束節次；已點名的課不會出現在這裡</p>
       <template v-else>
-        <table :class="[dataTable.table, dataTable.stackTable, 'tw:w-full tw:border-collapse tw:wrap-anywhere']" aria-label="待補點名堂次">
+        <table :class="[dataTable.table, dataTable.stackTable, 'tw:w-full tw:border-collapse tw:wrap-anywhere']" aria-label="待補點名堂次" :aria-busy="makeupLoading">
           <thead :class="dataTable.stackHead">
             <tr>
               <th scope="col" :class="dataTable.head">學生</th>
@@ -876,7 +876,7 @@
               <td :class="[dataTable.cell, dataTable.stackCell, 'tw:text-right tw:max-lg:self-end']">
                 <Button
                   type="button" :class="control.row"
-                  :disabled="marking(s.class_session_id) || !makeupMarkStatus[s.class_session_id]"
+                  :disabled="makeupLoading || marking(s.class_session_id) || !makeupMarkStatus[s.class_session_id]"
                   @click="submitMakeupMark(s)"
                 >{{ makeupMarkSubmitting[s.class_session_id] ? '送出中…' : '補登' }}</Button>
               </td>
@@ -884,7 +884,7 @@
           </tbody>
         </table>
         <div v-if="makeupHasMore" class="tw:flex tw:justify-center tw:p-3">
-          <Button type="button" variant="outline" :class="control.row" :disabled="makeupLoading" @click="fetchMakeupSessions({ append: true })">載入更多</Button>
+          <Button type="button" variant="outline" :class="control.row" :disabled="makeupLoading" @click="fetchMakeupSessions({ append: true })">{{ makeupLoading ? '載入中…' : '載入更多' }}</Button>
         </div>
       </template>
       <p v-if="makeupMsg" class="att-msg" :class="makeupMsgType" role="status">{{ makeupMsg }}</p>
@@ -1081,6 +1081,7 @@ import { useTimeoutFn } from '@vueuse/core';
 import { useSelection } from '../composables/useSelection';
 import { fetchMyDiscrepancies, STATUS_LABELS as DISCREPANCY_STATUS_LABELS } from '../lib/scheduleDiscrepanciesApi';
 import { classifyAttendanceSessionRows, matchesAttendanceReceipt } from '../lib/sessionConsistency';
+import { makeupPageSize, nextMakeupPage, readMakeupPage, recordPageComplete, reviewPageMatches } from '../lib/attendancePages';
 import { attendanceMarkConfirmHint } from '../lib/attendanceMarkConfirmHint';
 import { httpFailureMessage } from '../lib/humanizeApiErrorMessage';
 import { trackAdoptionEvent } from '../lib/adoptionTelemetry';
@@ -1653,7 +1654,6 @@ const makeupMarkStatus = ref({});
 const makeupMarkSubmitting = pendingMarkSubmitting;
 const makeupMsg = ref('');
 const makeupMsgType = ref('');
-const makeupPageSize = 50;
 let makeupStride = makeupPageSize;
 const makeupHasMore = ref(false);
 const makeupTotal = ref(0);
@@ -2408,36 +2408,6 @@ async function batchMarkAllPresent(scope) {
   }
 }
 
-// AttendanceController appends single-day leave rows after paginating sign-ins.
-function recordPageComplete(json, date) {
-  if (json.last_page !== 1) return false;
-  const signed = new Set();
-  const leaves = new Set();
-  for (const row of json.data) {
-    const id = String(row?.id);
-    const lesson = String(row?.ClassSessionID);
-    if (/^[1-9]\d*$/.test(id)) {
-      signed.add(lesson);
-      continue;
-    }
-    if (!date || row?.Status !== 'leave' || !/^[1-9]\d*$/.test(lesson) || id !== '-' + lesson
-      || String(row.SignInDT).slice(0, 10) !== date || leaves.has(lesson)) return false;
-    leaves.add(lesson);
-  }
-  return ![...leaves].some(id => signed.has(id)) && reviewPageMatches(json, 1, json.data.length - leaves.size);
-}
-
-function reviewPageMatches(json, page, length) {
-  if (!Array.isArray(json?.data) || json.current_page !== page) return false;
-  if (!Number.isSafeInteger(json.last_page) || json.last_page < page) return false;
-  if (!Number.isSafeInteger(json.total) || json.total < length) return false;
-  if ((json.total > length) !== (json.last_page > page)) return false;
-  if (json.per_page != null && (!Number.isSafeInteger(json.per_page) || json.per_page < 1
-    || length !== Math.min(page * json.per_page, json.total)
-    || json.last_page !== Math.max(1, Math.ceil(json.total / json.per_page)))) return false;
-  return json.data.length > 0 || !(json.last_page > page);
-}
-
 function clearMakeupRows() {
   makeupSessions.value = [];
   makeupTotal.value = 0;
@@ -2466,9 +2436,7 @@ const fetchMakeupSessions = async ({ append = false, keepNotice = false } = {}) 
   makeupReadError.value = '';
   if (!keepNotice) makeupMsg.value = '';
   if (!append) clearMakeupRows();
-  // After marking a lesson, refill the shifted tail before reading the next page.
-  const page = Math.floor(makeupSessions.value.length / makeupStride) + 1;
-  const overlap = makeupSessions.value.length % makeupStride;
+  const previous = append ? { rows: makeupSessions.value, stride: makeupStride, total: makeupTotal.value } : null;
   if (!isTeacher.value && !props.branchId) return;
   if (!start || !end || start > end) {
     makeupReadError.value = '請確認起始和結束日期。';
@@ -2480,7 +2448,7 @@ const fetchMakeupSessions = async ({ append = false, keepNotice = false } = {}) 
     if (!current()) return;
     if (!token) { makeupReadError.value = '請先登入後再查詢。'; return; }
     const qs = new URLSearchParams({
-      start_date: start, end_date: end, per_page: String(makeupPageSize), page: String(page),
+      start_date: start, end_date: end, per_page: String(makeupPageSize), page: String(nextMakeupPage(previous)),
     });
     if (props.branchId) qs.set('branch_id', String(props.branchId));
     const res = await fetch(`/api/v1/attendance/ended-sessions?${qs}`, {
@@ -2493,41 +2461,19 @@ const fetchMakeupSessions = async ({ append = false, keepNotice = false } = {}) 
     }
     const json = await res.json().catch(() => null);
     if (!current()) return;
-    const id = value => typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value)) ? Number(value) : 0;
-    const rows = (Array.isArray(json?.data) ? json.data : []).map(r => ({
-      class_session_id: id(r?.class_session_id ?? r?.id),
-      student_id: id(r?.student_id),
-      student_class_id: id(r?.student_class_id),
-      teacher_id: id(r?.teacher_id),
-      session_date: String(r?.session_date || ''),
-      start_time: String(r?.start_time || '').slice(0, 5),
-      end_time: String(r?.end_time || '').slice(0, 5),
-      student_name: r?.student_name || '',
-      subject_name: r?.subject_name || '',
-      teacher_name: r?.teacher_name || '',
-      session_status: String(r?.session_status || r?.status || '').toLowerCase(),
-    }));
-    const stride = json?.per_page ?? (append ? makeupStride : rows.length || makeupPageSize);
-    const tail = makeupSessions.value.slice(makeupSessions.value.length - overlap);
-    const additions = rows.slice(overlap);
-    const combined = [...makeupSessions.value, ...additions];
-    if (!reviewPageMatches({ ...json, per_page: stride }, page, combined.length)
-      || (append && (json.total !== makeupTotal.value || stride !== makeupStride))
-      || tail.some((row, index) => Object.keys(row).some(key => row[key] !== rows[index]?.[key]))
-      || new Set(combined.map(r => r.class_session_id)).size !== combined.length
-      || rows.some(r => !/^\d{4}-\d{2}-\d{2}$/.test(r.session_date) || r.session_date < start || r.session_date > end
-        || !['scheduled', 'completed', 'attended', 'absent'].includes(r.session_status)
-        || ![r.class_session_id, r.student_id, r.student_class_id].every(id => Number.isSafeInteger(id) && id > 0))) {
+    const result = readMakeupPage(json, previous, start, end);
+    if (!result) {
       makeupReadError.value = '待補點名資料不完整，請重新查詢。';
       return;
     }
-    makeupMarkStatus.value = { ...makeupMarkStatus.value, ...Object.fromEntries(additions.map(r => [r.class_session_id, ''])) };
-    makeupSessions.value = combined;
-    makeupStride = stride;
-    makeupTotal.value = json.total;
-    makeupHasMore.value = page < json.last_page;
+    const choices = Object.fromEntries(result.additions.map(row => [row.class_session_id, '']));
+    makeupMarkStatus.value = { ...makeupMarkStatus.value, ...choices };
+    makeupSessions.value = result.rows;
+    makeupStride = result.stride;
+    makeupTotal.value = result.total;
+    makeupHasMore.value = result.hasMore;
     makeupLoaded.value = true;
-    if (overlap && makeupHasMore.value) await fetchMakeupSessions({ append: true, keepNotice: true });
+    if (result.refilled && result.hasMore) await fetchMakeupSessions({ append: true, keepNotice: true });
   } catch {
     if (current()) makeupReadError.value = '待補點名暫時無法讀取，請重新查詢。';
   } finally {
@@ -2551,7 +2497,7 @@ const submitMakeupMark = async (s) => {
     makeupMsg.value = '補登結果尚未確認，請先查詢待補點名和出缺勤紀錄，不要重複送出。';
     makeupMsgType.value = 'error';
   }
-  if (!owns() || marking(s.class_session_id)) return;
+  if (makeupLoading.value || !owns() || marking(s.class_session_id)) return;
   makeupMarkSubmitting.value = { ...makeupMarkSubmitting.value, [s.class_session_id]: true };
   let sent = false;
   try {

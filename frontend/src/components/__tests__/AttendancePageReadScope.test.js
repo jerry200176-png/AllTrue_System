@@ -566,6 +566,27 @@ describe('#6223 — handoff from the director day to attendance', () => {
     expect(writes).toHaveLength(1);
   });
 
+  it('keeps the same list and selection visible during a slow page append', async () => {
+    const queue = queueOf(5);
+    const delayed = deferred();
+    await open({ ended: q => reads.length === 2 ? delayed.wait : queuePage(q, queue, 3) });
+    const retained = choices()[1].element;
+    await choices()[1].setValue('late');
+    await loadMore();
+    expect(choices()).toHaveLength(3);
+    expect(choices()[1].element).toBe(retained);
+    expect(choices()[1].element.value).toBe('late');
+    expect(action(makeup(), '載入中…').attributes('disabled')).toBeDefined();
+    expect(makeup().findAll('tbody button')[1].attributes('disabled')).toBeDefined();
+    delayed.release(queuePage(new URLSearchParams({ page: '2' }), queue, 3));
+    await flushPromises();
+    expect(choices()).toHaveLength(5);
+    expect(choices()[1].element).toBe(retained);
+    expect(choices()[1].element.value).toBe('late');
+    expect(makeup().findAll('tbody button')[1].attributes('disabled')).toBeUndefined();
+    expect(writes).toEqual([]);
+  });
+
   it('discards a page requested before the mark was confirmed', async () => {
     const queue = queueOf(5);
     const delayed = deferred();

@@ -1201,6 +1201,8 @@ test.describe('Attendance clarity — real Director workflow', () => {
     await page.setViewportSize({ width: 390, height: 844 });
     const { mutations } = await installAttendanceMocks(page, 'empty');
     const reads = [];
+    let release;
+    const waiting = new Promise(resolve => { release = resolve; });
     await page.route('**/api/v1/attendance?**', route => {
       const day = new URL(route.request().url()).searchParams.get('date');
       const rows = [
@@ -1212,10 +1214,11 @@ test.describe('Attendance clarity — real Director workflow', () => {
         per_page: 200, current_page: 1, last_page: 1, total: 1,
       } });
     });
-    await page.route('**/api/v1/attendance/ended-sessions?**', route => {
+    await page.route('**/api/v1/attendance/ended-sessions?**', async route => {
       const params = new URL(route.request().url()).searchParams;
       const current = Number(params.get('page'));
       reads.push(current);
+      if (reads.length === 2) await waiting;
       const queue = Array.from({ length: 60 }, (_, i) => ({
         ...longSession, session_date: params.get('end_date'), id: i + 101, class_session_id: i + 101,
         student_name: '核對' + (i + 101), session_status: 'completed',
@@ -1234,7 +1237,17 @@ test.describe('Attendance clarity — real Director workflow', () => {
     await choices.first().selectOption('absent');
     await section.getByRole('button', { name: '補登', exact: true }).first().click();
     await expect(choices).toHaveCount(49);
-    await section.getByRole('button', { name: '載入更多' }).click();
+    const load = section.getByRole('button', { name: '載入更多' });
+    await load.scrollIntoViewIfNeeded();
+    const before = await page.evaluate(() => window.scrollY);
+    try {
+      await load.click();
+      await expect(section.getByRole('button', { name: '載入中…' })).toBeDisabled();
+      await expect(choices).toHaveCount(49);
+      await expect(choices.first()).toHaveValue('late');
+      await expect(section.getByRole('button', { name: '補登', exact: true }).first()).toBeDisabled();
+      expect(await page.evaluate(() => window.scrollY)).toBe(before);
+    } finally { release(); }
     await expect(choices).toHaveCount(59);
     expect(await choices.evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label'))))
       .toEqual(Array.from({ length: 59 }, (_, i) => '核對' + (i + 102) + ' 補登點名狀態'));
