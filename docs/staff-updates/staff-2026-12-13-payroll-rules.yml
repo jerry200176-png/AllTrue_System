@@ -5,7 +5,7 @@ updates:
       - director
       - super_admin
     importance: digest
-    title: 在薪資草稿查看獎金規則
+    title: 正職薪資可查當月獎金規則
     summary: 正職薪資要件選好月份後，可展開「查看獎金規則」，核對每週排課、倍率和新進保底。
     items:
       - category: fixed
