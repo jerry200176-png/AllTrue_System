@@ -8,9 +8,9 @@ const row = (id, campus = 1, status = 'new') => ({
 });
 const response = data => ({ ok: true, json: async () => data });
 const delayed = () => {
-  let done;
-  const promise = new Promise(resolve => { done = resolve; });
-  return { promise, done: data => done(response(data)) };
+  let done, fail;
+  const promise = new Promise((resolve, reject) => { done = resolve; fail = reject; });
+  return { promise, done: data => done(response(data)), fail: () => fail(new Error('讀取失敗')) };
 };
 let wrapper;
 const button = name => wrapper.findAll('button').find(b => b.text().includes(name));
@@ -139,6 +139,62 @@ describe('分校問班', () => {
     expect(wrapper.text()).toContain('新暫留');
   });
 
+  it.each(['success', 'failure'])('keeps the latest holds after a booking when the first request is a late %s', async result => {
+    const initial = delayed();
+    let loads = 0;
+    const target = row(1, 1, 'contacted');
+    await show((path) => {
+      if (path === 'admission-inquiries') return list([target]);
+      if (path === 'admission-inquiries/1') return response(target);
+      if (path === 'admission-inquiries/1/trial') return response({});
+      if (path === 'teachers') return response([{ id: 1, name: '測試老師' }]);
+      if (path === 'trial-holds') {
+        if (++loads === 1) return initial.promise;
+        return response({ data: [{ id: 2, campus_id: 1, teacher_name: '最新暫留' }] });
+      }
+    });
+    await wrapper.get('select[required]').setValue('1');
+    await wrapper.get('input[aria-label="試聽日期"]').setValue('2026-12-18');
+    await button('建立試聽').trigger('click');
+    await flushPromises();
+    expect(loads).toBe(2);
+    expect(wrapper.text()).toContain('最新暫留');
+    if (result === 'success') initial.done({ data: [{ id: 1, campus_id: 1, teacher_name: '舊暫留' }] });
+    else initial.fail();
+    await flushPromises();
+    expect(wrapper.text()).toContain('最新暫留');
+    expect(wrapper.text()).not.toContain('舊暫留');
+  });
+
+  it.each(['no_show', 'cancelled', 'not_suitable', null])('does not offer or start conversion after %s', async trial_result => {
+    const trial = { ...row(1, 1, 'trial_completed'), trial_student_class_id: 11, trial_result };
+    const sent = [];
+    await show((path, params, opts) => {
+      if (opts.method === 'POST') sent.push(path);
+      if (path === 'admission-inquiries') return list([trial]);
+      if (path === 'admission-inquiries/1') return response(trial);
+    });
+    expect(button('轉正式報名')).toBeUndefined();
+    expect(wrapper.find('input[aria-label="正式開課日"]').exists()).toBe(false);
+    expect(button('標為暫不繼續')).toBeDefined();
+    expect(sent).toEqual([]);
+  });
+
+  it('interprets legacy history times as Taipei even on a device abroad', async () => {
+    const history = [
+      { reason_code: 'submit', occurred_at: '2026-12-14 23:30:00' },
+      { reason_code: 'contacted', occurred_at: '2026-12-14T15:30:00Z' },
+    ];
+    await show(path => {
+      if (path === 'admission-inquiries') return list([row(1)]);
+      if (path === 'admission-inquiries/1') return response({ ...row(1), history });
+    });
+    const times = wrapper.findAll('.admission-history time').map(t => t.text());
+    expect(times).toHaveLength(2);
+    expect(times[0]).toBe(times[1]);
+    expect(times[0]).toContain('12/14');
+  });
+
   it('keeps both enrollment requests on the original record across a campus change', async () => {
     const converting = delayed(), sent = [];
     await show((path, params, opts) => {
@@ -152,7 +208,7 @@ describe('分校問班', () => {
       }
       if (path.startsWith('admission-inquiries/')) {
         const campus = Number(path.split('/')[1]);
-        return response({ ...row(campus, campus, 'trial_completed'), trial_student_class_id: 10 + campus });
+        return response({ ...row(campus, campus, 'trial_completed'), trial_result: 'attended', trial_student_class_id: 10 + campus });
       }
     });
     await wrapper.get('input[aria-label="正式開課日"]').setValue('2026-12-19');

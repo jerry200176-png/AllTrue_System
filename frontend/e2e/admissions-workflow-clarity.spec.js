@@ -22,7 +22,7 @@ const MOCK_INQUIRIES = [
   makeInq(103, 'contacted', '陳***', 'Physics', 'E2E Director', '2026-09-01', 'schedule_trial'),
   makeInq(104, 'trial_scheduled', '張***', 'Science', 'E2E Director', null, 'record_result', { trial_student_class_id: 501 }),
   makeInq(105, 'trial_completed', '李***', 'Chinese', 'E2E Director', null, 'enroll', { trial_student_class_id: 502, trial_result: 'attended' }),
-  makeInq(106, 'trial_completed', '黃***', 'Social', 'E2E Director', null, 'enroll_or_lost', { trial_student_class_id: 503, trial_result: 'no_show' }),
+  makeInq(106, 'trial_completed', '黃***', 'Social', 'E2E Director', null, 'mark_lost', { trial_student_class_id: 503, trial_result: 'no_show' }),
   makeInq(107, 'enrolled', '周***', 'Math', 'E2E Director', null, 'done', { trial_student_class_id: 504, enrolled_student_class_id: 601 }),
   makeInq(108, 'lost', '孫***', 'Biology', 'E2E Director', null, 'done'),
   makeInq(109, 'new', '歐陽長名測試學員超長名稱驗證不爆版', 'Chemistry', null, null, 'claim'),
@@ -119,6 +119,11 @@ test.describe('Admissions Workflow Clarity Browser Verification', () => {
       await page.locator('.admission-queue-item').nth(4).click();
       await expect(page.locator('.admission-pipeline-node').nth(3)).toHaveClass(/current/);
       await expect(page.locator('.admission-action-buttons').getByRole('button', { name: '轉正式報名' })).toBeVisible();
+
+      await page.locator('.admission-queue-item').nth(5).click();
+      await expect(page.locator('.admission-action-content')).toContainText('未到');
+      await expect(page.getByRole('button', { name: '轉正式報名', exact: true })).toHaveCount(0);
+      await expect(page.locator('.admission-action-buttons').getByRole('button', { name: '標為暫不繼續' })).toBeVisible();
 
       await page.locator('.admission-queue-item').nth(6).click();
       await expect(page.locator('.admission-pipeline-node').nth(4)).toHaveClass(/current/);

@@ -218,10 +218,10 @@
                 </div>
               </div>
               <div v-if="detail.status === 'trial_completed'" class="admission-action-content">
-                <p>試聽已完成（結果：<strong>{{ resultLabel(detail.trial_result) }}</strong>）。若學生決定繼續上課，可直接轉為正式報名；若暫不繼續亦可結案。</p>
-                <div class="admission-mini-form"><input v-model="formal.sessions" type="number" min="1" max="500" aria-label="正式堂數" /><input v-model="formal.start_date" type="date" aria-label="正式開課日" /></div>
+                <p>試聽結果為<strong>{{ resultLabel(detail.trial_result) || '未記錄' }}</strong>。{{ canEnroll ? '確認堂數與開課日後即可報名。' : '僅已出席的試聽可轉正式報名。' }}</p>
+                <div v-if="canEnroll" class="admission-mini-form"><input v-model="formal.sessions" type="number" min="1" max="500" aria-label="正式堂數" /><input v-model="formal.start_date" type="date" aria-label="正式開課日" /></div>
                 <div class="admission-action-buttons">
-                  <AtButton shape="rect" variant="primary" class="admission-button" :loading="busy" :disabled="!formal.start_date" @click="enroll">轉正式報名</AtButton>
+                  <AtButton v-if="canEnroll" shape="rect" variant="primary" class="admission-button" :loading="busy" :disabled="!formal.start_date" @click="enroll">轉正式報名</AtButton>
                   <AtButton shape="rect" variant="danger" class="admission-button" :loading="busy" @click="markLost">標為暫不繼續</AtButton>
                 </div>
               </div>
@@ -282,16 +282,20 @@ function applyHold() {
   const hold = holdsHere.value.find((h) => String(h.id) === String(trial.value.trial_hold_id));
   if (hold) trial.value = { ...trial.value, teacher_id: hold.teacher_id, trial_date: hold.hold_date, start_time: hold.start_time, duration_minutes: holdDurationMinutes(hold) };
 }
+let holdRequest = 0;
 async function loadTrialHolds(view) {
+  const request = ++holdRequest;
   const today = ymdInTaipei();
   // ponytail: a failed read only hides the picker; the trial can still be booked by hand.
   try {
     const rows = await getTrialHolds(props.token, today, addDays(today, 60));
-    if (view === staffView) trialHolds.value = Array.isArray(rows) ? rows : [];
+    if (view === staffView && request === holdRequest) trialHolds.value = Array.isArray(rows) ? rows : [];
   } catch {
-    if (view === staffView) trialHolds.value = [];
+    if (view === staffView && request === holdRequest) trialHolds.value = [];
   }
 }
+const canEnroll = computed(() => detail.value?.status === 'trial_completed'
+  && detail.value.trial_result === 'attended' && Boolean(detail.value.trial_student_class_id));
 const formal = ref({ sessions: 8, start_date: '' });
 const grades = GRADES, subjects = SUBJECTS;
 const slots = ['平日下午', '平日晚上', '週六上午', '週六下午', '週日上午'];
@@ -303,7 +307,13 @@ const PIPELINE_STAGES = [{ key: 'new', label: '新詢問' }, { key: 'contacted',
 const statusLabel = s => statusNames[s] || s;
 const nextActionLabel = a => nextActionNames[a] || a;
 const resultLabel = r => ({ attended: '已出席', no_show: '未到', cancelled: '取消', not_suitable: '不合適' }[r] || r);
-const formatDateTime = v => v ? new Date(v).toLocaleString('zh-TW', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Taipei' }) : '';
+function formatDateTime(value) {
+  if (!value) return '';
+  // Audit events use Taipei SQL timestamps. ISO times already include their own offset.
+  const taipei = /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(?:\.\d+)?$/.test(value);
+  const time = new Date(taipei ? value.replace(' ', 'T') + '+08:00' : value);
+  return Number.isNaN(time.getTime()) ? '' : time.toLocaleString('zh-TW', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Taipei' });
+}
 const historyLabel = e => ({ submit: '收到問班需求', contacted: '已聯絡家長', owner_assigned: '認領負責', trial_scheduled: '已安排試聽', trial_completed: '已記錄試聽結果', enrolled: '已連結正式課程', lost: '已結案', follow_up_saved: '已更新追蹤' }[e.reason_code] || '更新詢問');
 
 const publicFormUrl = computed(() => {
@@ -399,7 +409,8 @@ async function scheduleTrial() {
 async function recordResult() { await runAction('trial-result', { trial_result: trialResult.value }); }
 async function markLost() { await runAction('lost', { staff_notes: contactNote.value }); }
 async function enroll() {
-  if (!detail.value?.trial_student_class_id || !formal.value.start_date) { errorMessage.value = '請填寫正式開課日。'; return; }
+  if (!canEnroll.value) return;
+  if (!formal.value.start_date) { errorMessage.value = '請填寫正式開課日。'; return; }
   await runAction('enroll', { sessions: Number(formal.value.sessions), start_date: formal.value.start_date, class_type: 'one_on_one' });
 }
 async function runAction(action, payload) {
