@@ -65,6 +65,30 @@ afterEach(() => {
 });
 
 describe('director home and the work behind each count', () => {
+  it('separates all nine lessons from the five eligible for roll call and the three settled', async () => {
+    const statuses = ['scheduled', 'completed', 'projected', 'leave', 'absent', 'scheduled', 'leave_requested', 'rescheduled', 'suspended'];
+    const data = statuses.map((status, index) => ({
+      id: status === 'projected' ? null : index + 1, student_class_id: index + 1, status, start_time: '10:00', end_time: '11:00',
+    }));
+    await open({ 'today-sessions': b => reply({ ...atRest(b)['today-sessions'], data: b === 1 ? data : [] }) });
+    const hero = () => view.get('[data-testid="director-hero"]');
+    expect(hero().get('[data-testid="hero-total"]').text()).toBe('9堂');
+    expect(hero().text()).toContain('點名已處理 3 / 5');
+    expect(hero().text()).toContain('還有 2 堂沒點名');
+    const progress = hero().get('[role="progressbar"]');
+    expect(progress.attributes('aria-valuenow')).toBe('3');
+    expect(progress.attributes('aria-valuemax')).toBe('5');
+    expect(progress.attributes('aria-valuetext')).toBe('正式 5 堂，已處理 3 堂');
+    await hero().get('button').trigger('click');
+    expect(view.emitted('navigate').at(-1)).toEqual([{ target: 'attendance' }]);
+    await view.setProps({ branchId: 2 });
+    await flushPromises();
+    expect(hero().find('[role="progressbar"]').exists()).toBe(false);
+    expect(hero().text()).not.toContain('3 / 5');
+    expect(hero().text()).toContain('今天沒有課');
+    expect(reads.filter(([type]) => type === 'today-sessions').map(([, branch]) => branch)).toEqual([1, 2]);
+  });
+
   it('starts the next source when a slot opens even if trust is still pending', async () => {
     const trust = pause();
     await open({ 'operations-trust': () => trust.pending, 'p2-review': () => reply({ data: reviews }) });
