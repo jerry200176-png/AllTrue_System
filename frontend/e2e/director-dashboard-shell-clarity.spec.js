@@ -77,11 +77,12 @@ async function openPilot(page, {
       const branch = Number(url.searchParams.get('branch_id'));
       if (branch === 1 && firstBranchWait) await firstBranchWait;
       const session = { id: 901, student_class_id: 801, student_name: mode === 'long' ? '測試學生超長姓名驗證主任總覽折行內容' : '測試學生甲',
-        teacher_name: '測試老師', start_time: '10:00', end_time: '11:00', status: 'scheduled', subject_name: '數學' };
+        teacher_name: '測試老師', start_time: '10:00', end_time: '11:00', status: 'scheduled', ended_unmarked: false, subject_name: '數學' };
       const preview = { ...session, id: null, student_class_id: 802, student_name: '預排學生', status: 'projected' };
       const data = mode === 'empty' || branch === 2 ? [] : mode === 'preview-only' ? [preview]
         : mode === 'unknown-status' ? [{ ...session, status: 'unknown' }]
         : mode === 'pending-change' ? [{ ...session, status: 'leave_requested' }]
+        : mode === 'missing-sign-in' ? [{ ...session, status: 'completed', ended_unmarked: true }, preview]
         : mode === 'mixed' ? [session, { ...session, id: 903, student_class_id: 803, status: 'attended' }, preview] : [session];
       await route.fulfill({ json: mode === 'old-api' ? { data: [] } : {
         api_kind: 'director_today', completeness: 'full', branch_id: branch, date: ymdInTaipei(), data,
@@ -425,7 +426,12 @@ for (const viewport of [VIEWPORTS[0], VIEWPORTS[3]]) {
     await openPilot(page, { viewport, mode: 'mixed' });
     await expect(page.getByTestId('hero-marked')).toContainText('還有 1 堂沒點名');
     await expect(page.getByTestId('hero-marked')).toContainText('1 堂預排待核對');
-    await expect(page.getByRole('img', { name: '正式 2 堂已點名 1 堂' })).toBeVisible();
+    const hero = page.getByTestId('director-hero');
+    await expect(hero.getByText('點名已處理 1 / 2', { exact: true })).toBeVisible();
+    const progress = hero.getByRole('progressbar', { name: '正式點名進度' });
+    await expect(progress).toHaveAttribute('aria-valuetext', '正式 2 堂，已處理 1 堂');
+    await expect(progress).toHaveAttribute('aria-valuenow', '1');
+    await expect(progress).toHaveAttribute('aria-valuemax', '2');
     await page.getByRole('tab', { name: '完整營運', exact: true }).click();
     await expect(page.getByText('預排學生', { exact: true })).toBeVisible();
     await expect(page.getByText('預排待核對', { exact: true })).toBeVisible();
@@ -434,9 +440,20 @@ for (const viewport of [VIEWPORTS[0], VIEWPORTS[3]]) {
   });
 }
 
+test('a lesson marked completed without a live sign-in still needs attention after it ends', async ({ page }) => {
+  await openPilot(page, { viewport: VIEWPORTS[0], mode: 'missing-sign-in' });
+  const hero = page.getByTestId('director-hero');
+  await expect(hero.getByText('點名已處理 0 / 1', { exact: true })).toBeVisible();
+  await expect(hero.getByTestId('hero-marked')).toContainText('還有 1 堂沒點名，其中 1 堂已結束待補登');
+  await expect(hero.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');
+  await expect(hero.getByRole('button', { name: '去點名' })).toBeVisible();
+});
+
 test('today preview cannot turn a missing real lesson into completed attendance', async ({ page }) => {
   await openPilot(page, { viewport: VIEWPORTS[0], mode: 'preview-only' });
   await expect(page.getByTestId('hero-marked')).toHaveText('1 堂預排待核對');
+  await expect(page.getByTestId('director-hero').getByRole('progressbar')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '查看點名', exact: true })).toBeVisible();
 });
 
 test('today preview refuses to treat an unknown status as attendance', async ({ page }) => {
@@ -447,7 +464,8 @@ test('today preview refuses to treat an unknown status as attendance', async ({ 
 test('today preview never counts a pending leave as marked attendance', async ({ page }) => {
   await openPilot(page, { viewport: VIEWPORTS[0], mode: 'pending-change' });
   await expect(page.getByTestId('hero-marked')).toHaveText('1 堂請假申請中');
-  await expect(page.getByRole('img', { name: '正式 0 堂已點名 0 堂' })).toBeVisible();
+  await expect(page.getByTestId('director-hero').getByRole('progressbar')).toHaveCount(0);
+  await expect(page.getByTestId('director-hero')).not.toContainText('0 / 0');
 });
 
 test('today preview on an older server never reports a false empty day', async ({ page }) => {
@@ -467,6 +485,7 @@ test('today preview ignores a previous campus response arriving after a switch',
   await started;
   await page.getByRole('button', { name: '切換至分校二' }).click();
   await expect(page.getByTestId('hero-marked')).toHaveText('今天沒有課');
+  await expect(page.getByTestId('director-hero').getByRole('progressbar')).toHaveCount(0);
   const finished = page.waitForResponse(first);
   release();
   await (await finished).finished();

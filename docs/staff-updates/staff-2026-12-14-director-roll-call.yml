@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-14-director-roll-call
+    published_at: "2026-12-14"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 主任首頁分清今天待點名和待補登的課
+    summary: 「今天的課」顯示點名已處理幾堂。已下課待補登的堂次算在今天待點名裡，不必再加一次。
+    items:
+      - category: improved
+        text: 已核准的請假和已登記的缺席算已處理。預排、請假申請中、改期和停課另列，不計入點名進度。
+      - category: fixed
+        text: 「待補點名」也包含前七天的課。若只顯示「課表已註記」，請到點名頁核對是否仍需補登。
+    source_refs:
+      - "changelog:2026-12-14:director-roll-call"
