@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Mcp\Servers\AllTrueServer;
 use App\Mcp\Tools\AuditedTool;
+use App\Models\AuthToken;
 use App\Services\StaffReads\DirectorDay;
 use Carbon\Carbon;
 use Database\Factories\CampusFactory;
@@ -22,7 +23,8 @@ final class DirectorDayToolTest extends TestCase
 
     private const NAME = 'director_day';
 
-    private function client(string $type = 'D', array $branches = [1, 2]): string
+    /** @return array{string, int} Connector access and the same synthetic staff member's ID. */
+    private function client(string $type = 'D', array $branches = [1, 2]): array
     {
         config(['ai_mcp.enabled' => true, 'app.debug' => false]);
         foreach ([1 => '青山分校', 2 => '海岸分校'] as $id => $name) {
@@ -31,7 +33,9 @@ final class DirectorDayToolTest extends TestCase
             }
         }
 
-        return $this->connect($this->allowedUser($type, $branches))['access_token'];
+        $actor = $this->allowedUser($type, $branches);
+
+        return [$this->connect($actor)['access_token'], (int) $actor->id];
     }
 
     private function discover(string $access): array
@@ -65,11 +69,11 @@ final class DirectorDayToolTest extends TestCase
 
     public function test_current_product_and_teacher_cannot_list_or_call_the_candidate(): void
     {
-        $access = $this->client();
+        [$access] = $this->client();
         $this->assertSame(['whoami', 'search_help', 'my_reports'], array_column($this->discover($access), 'name'));
         $this->assertSame(-32602, $this->callDay($access, ['branch_id' => 1], 400)['error']['code']);
         $this->app->bind(AllTrueServer::class, DirectorDayTestServer::class);
-        $teacher = $this->client('T');
+        [$teacher] = $this->client('T');
         $this->assertNotContains(self::NAME, array_column($this->discover($teacher), 'name'));
         $this->assertSame(-32602, $this->callDay($teacher, ['branch_id' => 1], 400)['error']['code']);
     }
@@ -77,7 +81,10 @@ final class DirectorDayToolTest extends TestCase
     public function test_ask_which_campus_then_check_today_and_repeat_without_creating_a_lesson(): void
     {
         $this->app->bind(AllTrueServer::class, DirectorDayTestServer::class);
-        $access = $this->client();
+        [$access, $actorId] = $this->client();
+        $webSession = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $actorId, 'token' => $webSession, 'expires_at' => now()->addHour()]);
+        $this->assertSame($actorId, (int) AuthToken::query()->where('token', $access)->sole()->user_id);
         $identity = $this->tool($access, 'whoami');
         $this->assertSame('director', $identity['role']);
         $this->assertSame([1, 2], array_column($identity['campuses'], 'id'));
@@ -98,7 +105,7 @@ final class DirectorDayToolTest extends TestCase
                 'StartTime' => sprintf('%02d:00:00', $hour), 'EndTime' => sprintf('%02d:00:00', $hour + 1)]);
         }
         $before = $this->state();
-        $web = $this->withToken($this->director)->getJson('/api/v1/director/today-sessions?branch_id=1')->assertOk()->json();
+        $web = $this->withToken($webSession)->getJson('/api/v1/director/today-sessions?branch_id=1')->assertOk()->json();
         $this->assertSame(['scheduled', 'completed', 'projected', 'leave', 'absent', 'scheduled',
             'leave_requested', 'rescheduled', 'suspended'], array_column($web['data'], 'status'));
         $day = $this->checkDay($access, 1);
@@ -111,7 +118,10 @@ final class DirectorDayToolTest extends TestCase
         $validator->validate($output, json_decode(json_encode($tool['outputSchema'], JSON_THROW_ON_ERROR)));
         $this->assertTrue($validator->isValid(), json_encode($validator->getErrors()));
         $this->assertSame($day, $this->checkDay($access, 1));
+        $otherWeb = $this->withToken($webSession)->getJson('/api/v1/director/today-sessions?branch_id=2')->assertOk()->json();
+        $this->assertSame([], $otherWeb['data']);
         $other = $this->checkDay($access, 2);
+        $this->assertSame([$otherWeb['branch_id'], $otherWeb['date']], [$other['branch_id'], $other['date']]);
         $this->assertSame(['branch_id' => 2, 'date' => self::DAY, 'roll_call_total' => 0, 'pending' => 0, 'settled' => 0,
             'projected' => 0, 'leave_requested' => 0, 'rescheduled' => 0, 'suspended' => 0], $other);
         $this->assertSame($before, $this->state());
@@ -127,11 +137,11 @@ final class DirectorDayToolTest extends TestCase
     public function test_only_the_teaching_campus_counts_and_the_source_must_be_complete(): void
     {
         $this->app->bind(AllTrueServer::class, DirectorDayTestServer::class);
-        $access = $this->client('D', [1]);
+        [$access] = $this->client('D', [1]);
         $this->course->forceFill(['teaching_campus_id' => 2])->save();
         $this->assertUnavailable($this->callDay($access, ['branch_id' => 2]));
         $this->assertSame(0, $this->checkDay($access, 1)['projected']);
-        $hq = $this->client('S', []);
+        [$hq] = $this->client('S', []);
         $this->assertUnavailable($this->callDay($hq, ['branch_id' => 999999]));
         $preview = $this->checkDay($hq, 2);
         $this->assertSame(1, $preview['projected']);
