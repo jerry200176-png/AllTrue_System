@@ -55,22 +55,57 @@ afterEach(() => {
 });
 
 describe('補登與待辦（#5313）', () => {
+  it('counts only actionable reviews and keeps returned or finished records accessible on demand', async () => {
+    reads.mockResolvedValue(feed({
+      events: [{ id: 43, event_type: 'holiday', status: 'approved', event_date: props.start, evidence: '先前資料' }],
+    }));
+    await start({ userId: 78 });
+    expect(panel.text()).toContain('待你處理 0 筆，全部 2 筆');
+    expect(panel.text()).toContain('舊紀錄');
+    expect(panel.text()).not.toContain('先前資料');
+    const history = button('查看已處理 1 筆');
+    expect(history.attributes('aria-expanded')).toBe('false');
+    await history.trigger('click');
+    expect(panel.text()).toContain('先前資料');
+    expect(button('退回').element.disabled).toBe(false);
+    expect(button('收起已處理 1 筆').attributes('aria-expanded')).toBe('true');
+    await panel.setProps({ branchId: 5 });
+    await flushPromises();
+    expect(panel.text()).not.toContain('先前資料');
+  });
+
+  it.each([
+    [null],
+    [{ ...cash, branch_id: 9 }],
+  ])('does not offer actions when the queue returns missing or mismatched campus data (%s)', async row => {
+    reads.mockResolvedValue(feed({ cash_adjustments: [row] }));
+    await start();
+    expect(panel.get('[role=alert]').text()).toContain('資料不完整');
+    expect(panel.get('[data-payroll-add]').element.disabled).toBe(true);
+    expect(panel.find('[data-payroll-edit]').exists()).toBe(false);
+  });
+
   it.each([
     ['cash_adjustments', 'CashAdjustment', {}],
     ['admin_allowances', 'AdminAllowance', { role_key: 'admin_assist', rate: 5 }],
     ['deductions', 'Deduction', { deduction_key: 'harassment' }],
-  ])('keeps an existing open period unchanged when only the explanation changes on %s', async (list, endpoint, extra) => {
+  ])('keeps a missing start blank and requires an explicit date for %s', async (list, endpoint, extra) => {
     const record = { ...cash, ...extra, starts_on: null, ends_on: null, branch_id: 4 };
     reads.mockResolvedValue(feed({ cash_adjustments: [], [list]: [record] }));
     await start();
     const entry = await open('修改');
     expect(entry.findAll('input[type=date]').map(input => input.element.value)).toEqual(['', '']);
-    expect(entry.get('input[type=date]').element.required).toBe(false);
+    expect(entry.get('input[type=date]').element.required).toBe(true);
     await entry.get('textarea').setValue('更正說明');
     await entry.trigger('submit');
     await flushPromises();
+    expect(api['updateTeacherEligibility' + endpoint]).not.toHaveBeenCalled();
+    expect(form().get('[role=alert]').text()).toContain('生效日');
+    await entry.get('input[type=date]').setValue('2026-09-03');
+    await entry.trigger('submit');
+    await flushPromises();
     expect(api['updateTeacherEligibility' + endpoint]).toHaveBeenCalledExactlyOnceWith(53,
-      expect.objectContaining({ branch_id: 4, starts_on: null, ends_on: null, reason: '更正說明' }));
+      expect.objectContaining({ branch_id: 4, starts_on: '2026-09-03', ends_on: null, reason: '更正說明' }));
   });
 
   it('requires explicit dates for an incomplete achievement instead of choosing today', async () => {

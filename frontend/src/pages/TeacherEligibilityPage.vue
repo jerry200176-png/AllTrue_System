@@ -41,7 +41,7 @@
     <Alert tone="info" title="本頁已照總部 115.07 公告計算" class="tw:border-[var(--ds-warning)] tw:bg-[var(--ds-warning-wash)] tw:text-tpl-body" data-testid="eligibility-calibration-notice">
       獎金、倍率、每週 16 段與新進保底都已照公告更新。2026-11-15 以前鎖定的月份仍是舊算法的數字；打開那個月份，會在獎金合計下面顯示照現在算法重算的金額與差額。
     </Alert>
-    <p v-if="settledElsewhere.length" class="tw:mt-2 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty" data-testid="eligibility-settled-elsewhere">
+    <p v-if="reportReady && settledElsewhere.length" class="tw:mt-2 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty" data-testid="eligibility-settled-elsewhere">
       也在別的分校任教、這個月由該分校結算的老師（不重複列在這裡）：{{ settledElsewhere.map((row) => `${row.teacher_name}（${row.campus_name}）`).join('、') }}
     </p>
     <p v-if="reportReady && isLocked && recalculationNote" class="tw:mt-2 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty" data-testid="eligibility-recalculation-note">{{ recalculationNote }}</p>
@@ -49,7 +49,7 @@
     <Card class="eligibility-card filters tw:gap-0 tw:p-4 tw:shadow-none">
       <div class="tw:flex tw:flex-wrap tw:items-end tw:gap-4">
         <label :class="fieldLabel">結算月份
-          <Input v-model="settlementMonth" type="month" :class="[fieldControl, 'tw:min-w-40']" @change="loadData" />
+          <Input v-model="settlementMonth" type="month" :class="[fieldControl, 'tw:min-w-40']" />
         </label>
         <label :class="[fieldLabel, 'search-label']">搜尋老師
           <Input v-model.trim="search" placeholder="姓名" :class="[fieldControl, 'tw:min-w-56']" />
@@ -145,6 +145,8 @@
       </Card>
       <div class="tw:[&_.eligibility-input-panel_button]:min-h-11 tw:[&_.eligibility-input-panel_select]:min-h-11 tw:[&_.eligibility-input-panel_input]:min-h-11 tw:[&_.eligibility-input-panel_textarea]:min-h-11">
         <TeacherEligibilityInputPanel
+          v-if="lockState.status"
+          :refreshing="updatingInputs"
           :branch-id="props.branchId"
           :teachers="inputTeachers"
           :filtering="Boolean(search)"
@@ -216,7 +218,7 @@ const props = defineProps({
 const now = new Date();
 const settlementMonth = ref(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`);
 const search = ref('');
-const loading = ref(false);
+const loading = ref(true);
 const updatingInputs = ref(false);
 const error = ref('');
 const teachers = ref([]);
@@ -236,8 +238,8 @@ const componentOptions = [
 ];
 
 const isHq = computed(() => props.userRole === 'super_admin');
-const reportReady = computed(() => !error.value && !loading.value);
-const isLocked = computed(() => lockState.value?.status === 'locked');
+const reportReady = computed(() => !error.value && !loading.value && Boolean(lockState.value.status));
+const isLocked = computed(() => reportReady.value && lockState.value.status === 'locked');
 const lockLabel = computed(() => (isLocked.value ? '已鎖定結算單' : '草稿結算單'));
 
 const filteredTeachers = computed(() => teachers.value.filter(teacher => !search.value || teacher.teacher_name.includes(search.value)));
@@ -306,6 +308,18 @@ async function reopenMonth() {
   }
 }
 
+function matchesReport(data, range) {
+  if (data?.period?.start !== range.start || data?.period?.end !== range.end) return false;
+  const roster = rows => Array.isArray(rows) && rows.every(row =>
+    Number.isSafeInteger(Number(row?.teacher_id)) && Number(row.teacher_id) > 0 && typeof row.teacher_name === 'string');
+  if (!roster(data.teachers) || (data.settled_elsewhere !== undefined && !roster(data.settled_elsewhere))) return false;
+  // Months before this policy took effect have no lock, only an empty roster and a message.
+  if (!data.lock) return data.teachers.length === 0 && Boolean(data.message);
+  if (!['draft', 'locked'].includes(data.lock.status)) return false;
+  if (data.lock.month && data.lock.month !== range.start.slice(0, 7)) return false;
+  return !props.branchId || data.lock.branch_id === undefined || Number(data.lock.branch_id) === Number(props.branchId);
+}
+
 // Every read carries the number of the load it belongs to; only the newest load may put anything on screen, so a slow
 // answer for a month or campus the user has already left is dropped.
 let loadNumber = 0;
@@ -317,6 +331,7 @@ async function loadData(source) {
   loading.value = true; error.value = '';
   try {
     const range = monthWindow(settlementMonth.value);
+    if (!range.start || !range.end) throw new Error('請選擇結算月份。');
     const data = await fetchTeacherEligibility({
       period: 'month',
       branchId: props.branchId,
@@ -324,11 +339,12 @@ async function loadData(source) {
       end: range.end,
     });
     if (thisLoad !== loadNumber) return;
-    teachers.value = data.teachers || [];
-    periodWindow.value = { start: data.period?.start || range.start || '', end: data.period?.end || range.end || '' };
+    if (!matchesReport(data, range)) throw new Error('無法核對分校、月份或老師名單，請重新讀取。');
+    teachers.value = data.teachers;
+    periodWindow.value = range;
     policyVersion.value = data.policy_version || policyVersion.value;
     branchSubjectTotal.value = Number(data.branch_subject_total ?? 0);
-    lockState.value = data.lock || { status: 'draft' };
+    lockState.value = data.lock || {};
     settledElsewhere.value = data.settled_elsewhere || [];
     if (data.lock?.status === 'locked') loadRecalculation(thisLoad, range);
   } catch (e) {
@@ -350,7 +366,7 @@ async function loadData(source) {
 async function loadRecalculation(thisLoad, range) {
   try {
     const data = await fetchTeacherEligibility({ period: 'month', branchId: props.branchId, start: range.start, end: range.end, compare: true });
-    if (thisLoad === loadNumber && data.lock?.status === 'locked') teachers.value = data.teachers || teachers.value;
+    if (thisLoad === loadNumber && matchesReport(data, range) && data.lock?.status === 'locked') teachers.value = data.teachers;
   } catch { /* the locked figures stay on screen */ }
 }
 
@@ -367,6 +383,6 @@ function reasonText(teacher) {
   return reasons.join('；');
 }
 
-watch(() => [props.branchId, props.userRole, props.userId], () => loadData());
+watch(() => [props.branchId, props.userRole, props.userId, settlementMonth.value], () => loadData());
 onMounted(loadData);
 </script>

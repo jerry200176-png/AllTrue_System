@@ -44,6 +44,7 @@ const response = {
 };
 
 async function installMock(page, loading) {
+  await page.clock.setFixedTime(new Date('2026-09-15T04:00:00Z'));
   await page.addInitScript(() => { window.__teacherEligibilityRetryAllowed = false; });
   await page.route('**/api/v1/finance/teacher-eligibility**', async (route) => {
     const request = route.request();
@@ -173,6 +174,10 @@ test.describe('Teacher eligibility clarity browser verification', () => {
       await reason.fill('修改原本那一筆');
       const save = editor.getByRole('button', { name: '儲存修改' });
       await expect(save).toBeInViewport();
+      await expect(page.locator('html')).toHaveAttribute('data-text-size', size);
+      const minimum = size === 'large' ? 19 : 17;
+      expect(await reason.evaluate(node => parseFloat(getComputedStyle(node).fontSize))).toBeGreaterThanOrEqual(minimum);
+      expect(await editor.locator('label').first().evaluate(node => parseFloat(getComputedStyle(node).fontSize))).toBeGreaterThanOrEqual(minimum);
       expect(await editor.evaluate(node => node.scrollWidth <= node.clientWidth + 2)).toBe(true);
       await expectNoOverflowAndReachableControls(page);
       await page.screenshot({ path: path.join(outDir, `edit-${width}.png`) });

@@ -23,24 +23,30 @@
     </div>
     <p v-else-if="loading" role="status" class="tw:mt-2 tw:text-tpl-body tw:text-tpl-secondary">載入待辦中…</p>
     <p v-else-if="!queueItems.length" class="tw:mt-2 tw:text-tpl-body tw:text-tpl-secondary">{{ filtering ? '查無符合的補登資料' : '本月尚無補登資料' }}</p>
-    <ul v-else class="tw:mt-2 tw:divide-y">
-      <li v-for="item in queueItems" :key="item.key" class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-x-4 tw:gap-y-2 tw:py-3 tw:last:pb-0">
-        <div class="tw:min-w-0 tw:flex-1 tw:basis-60 tw:text-tpl-body tw:[overflow-wrap:anywhere]">
-          <div class="tw:flex tw:flex-wrap tw:items-baseline tw:gap-x-3 tw:gap-y-1">
-            <strong>{{ item.title }}</strong>
-            <span :class="item.tone === 'done' ? 'tw:text-tpl-secondary' : 'tw:font-medium tw:text-primary'">{{ item.statusLabel }}</span>
+    <div v-else>
+      <Button v-if="completedCount && !filtering" type="button" variant="ghost" class="tw:mt-1 tw:min-h-11"
+        :aria-expanded="showCompleted" aria-controls="payroll-queue" @click="showCompleted = !showCompleted">
+        {{ showCompleted ? '收起' : '查看' }}已處理 {{ completedCount }} 筆
+      </Button>
+      <ul id="payroll-queue" class="tw:mt-2 tw:divide-y">
+        <li v-for="item in visibleItems" :key="item.key" class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-x-4 tw:gap-y-2 tw:py-3 tw:last:pb-0">
+          <div class="tw:min-w-0 tw:flex-1 tw:basis-60 tw:text-tpl-body tw:tabular-nums tw:[overflow-wrap:anywhere]">
+            <div class="tw:flex tw:flex-wrap tw:items-baseline tw:gap-x-3 tw:gap-y-1">
+              <strong>{{ item.title }}</strong>
+              <span :class="item.tone === 'done' ? 'tw:text-tpl-secondary' : 'tw:font-medium tw:text-primary'">{{ item.statusLabel }}</span>
+            </div>
+            <p>{{ item.subtitle }}</p>
+            <p v-if="item.description" class="tw:text-tpl-secondary">{{ item.description }}</p>
           </div>
-          <p>{{ item.subtitle }}</p>
-          <p v-if="item.description" class="tw:text-tpl-secondary">{{ item.description }}</p>
-        </div>
-        <div v-if="item.canEdit || item.canWithdraw || item.action" class="tw:flex tw:flex-wrap tw:gap-2" role="group" :aria-label="item.title + ' ' + item.subtitle">
-          <Button v-if="item.canEdit" :data-payroll-edit="item.key" type="button" variant="outline" class="tw:min-h-11" :disabled="busy || !validId(item.id) || !teachers.length" @click="startEdit(item)">修改</Button>
-          <Button v-if="item.canWithdraw" type="button" variant="ghost" class="tw:min-h-11" :disabled="busy || !validId(item.id)" @click="act(item, true)">{{ item.tone === 'done' ? '退回' : '撤回' }}</Button>
-          <Button v-if="item.action" type="button" class="tw:min-h-11" :disabled="busy || !validId(item.id)" @click="act(item)">{{ actions[item.action].label }}</Button>
-          <span v-if="busyKey === item.key" class="tw:self-center tw:text-tpl-body" role="status">處理中…</span>
-        </div>
-      </li>
-    </ul>
+          <div v-if="item.canEdit || item.canWithdraw || item.action" class="tw:flex tw:flex-wrap tw:gap-2" role="group" :aria-label="item.title + ' ' + item.subtitle">
+            <Button v-if="item.canEdit" :data-payroll-edit="item.key" type="button" variant="outline" class="tw:min-h-11" :disabled="busy || !validId(item.id) || !teachers.length" @click="startEdit(item)">修改</Button>
+            <Button v-if="item.canWithdraw" type="button" variant="ghost" class="tw:min-h-11" :disabled="busy || !validId(item.id)" @click="act(item, true)">{{ item.tone === 'done' ? '退回' : '撤回' }}</Button>
+            <Button v-if="item.action" type="button" class="tw:min-h-11" :disabled="busy || !validId(item.id)" @click="act(item)">{{ actions[item.action].label }}</Button>
+            <span v-if="busyKey === item.key" class="tw:self-center tw:text-tpl-body" role="status">處理中…</span>
+          </div>
+        </li>
+      </ul>
+    </div>
 
     <FormDialog
       :open="editorOpen"
@@ -54,7 +60,7 @@
       @close-auto-focus="restoreEditorFocus"
       @submit="submitForm"
     >
-      <fieldset class="data-form tw:min-w-0" :disabled="saving">
+      <fieldset class="data-form tw:min-w-0 tw:tabular-nums" :disabled="saving">
         <label v-if="!editingKey">資料類型
           <select v-model="formType" aria-label="資料類型">
             <option value="achievement">升學成果／年度績優</option>
@@ -163,7 +169,7 @@
           </label>
           <div class="form-two-col">
             <label>生效日
-              <input v-model="deductionForm.starts_on" type="date" :required="needsStart" />
+              <input v-model="deductionForm.starts_on" type="date" required />
             </label>
             <label>失效日（可留白）
               <input v-model="deductionForm.ends_on" type="date" />
@@ -172,7 +178,7 @@
           <label>事實說明／審核備註
             <textarea v-model.trim="deductionForm.reason" rows="3" required placeholder="請填事實、相關紀錄與主任確認依據"></textarea>
           </label>
-          <p class="form-warning">扣除案件一定要經主任確認，再由總部核准；未完成不會自動扣10%。</p>
+          <p class="form-warning">主任確認、總部核准後才會扣除。</p>
         </template>
 
         <template v-else-if="formType === 'allowance'">
@@ -196,7 +202,7 @@
               <input v-model.number="allowanceForm.rate" type="number" min="0" :max="allowanceRateMax" step="0.25" required />
             </label>
             <label>生效日
-              <input v-model="allowanceForm.starts_on" type="date" :required="isRateAdjustment || needsStart" />
+              <input v-model="allowanceForm.starts_on" type="date" required />
             </label>
           </div>
           <label>{{ isRateAdjustment ? '失效日' : '失效日（可留白）' }}
@@ -205,7 +211,7 @@
           <label>判定依據
             <textarea v-model.trim="allowanceForm.reason" rows="3" required placeholder="主任判定職務與倍率的依據"></textarea>
           </label>
-          <p class="form-warning">行政加給要主任確認、總部核准後才進教師倍率；未完成不能鎖定本月。</p>
+          <p class="form-warning">主任確認、總部核准後才計入倍率並允許鎖定。</p>
         </template>
 
         <template v-else-if="formType === 'cash'">
@@ -220,7 +226,7 @@
           </label>
           <div class="form-two-col">
             <label>生效日
-              <input v-model="cashForm.starts_on" type="date" :required="needsStart" />
+              <input v-model="cashForm.starts_on" type="date" required />
             </label>
             <label>失效日（可留白）
               <input v-model="cashForm.ends_on" type="date" />
@@ -229,7 +235,7 @@
           <label>原因
             <textarea v-model.trim="cashForm.reason" rows="3" required placeholder="獨立現金加扣款原因，不進倍率"></textarea>
           </label>
-          <p class="form-warning">已鎖定月份不能新增。主任確認、總部核准後才加進獎金合計。</p>
+          <p class="form-warning">主任確認、總部核准後才計入獎金。已鎖定月份無法變更。</p>
         </template>
 
         <div v-if="formError" class="tw:mt-2 tw:text-tpl-body tw:text-destructive" role="alert">{{ formError }}</div>
@@ -243,7 +249,7 @@ import { Plus } from 'lucide-vue-next';
 import { Button } from '@/components/ui/button';
 import FormDialog from '@/components/app-overlay/FormDialog.vue';
 import { ymdInTaipei } from '@/lib/sessionDates.js';
-import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
+import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
 import {
   approveTeacherEligibilityAdminAllowance,
   approveTeacherEligibilityCashAdjustment,
@@ -275,6 +281,7 @@ const props = defineProps({
   branchId: { type: [Number, String], default: null },
   teachers: { type: Array, default: () => [] },
   filtering: { type: Boolean, default: false },
+  refreshing: { type: Boolean, default: false },
   userRole: { type: String, default: '' },
   userId: { type: [Number, String], default: null },
   start: { type: String, default: '' },
@@ -295,8 +302,7 @@ const actionError = ref('');
 const message = ref('');
 const editTarget = shallowRef(null);
 const editingKey = computed(() => editTarget.value?.key || '');
-const needsStart = computed(() => !editTarget.value || editTarget.value.row.starts_on !== null);
-const busy = computed(() => loading.value || saving.value || !!busyKey.value);
+const busy = computed(() => props.refreshing || loading.value || saving.value || !!busyKey.value);
 const periodLabel = computed(() => props.start && props.end ? `結算期間 ${props.start} 至 ${props.end}` : '請核對老師和生效日期。');
 const validId = id => (typeof id === 'number' || (typeof id === 'string' && /^[1-9]\d*$/.test(id))) && Number.isSafeInteger(Number(id)) && Number(id) > 0;
 const emptyRecords = () => ({ events: [], achievements: [], deductions: [], admin_allowances: [], cash_adjustments: [] });
@@ -332,6 +338,7 @@ const replacesRate = key => ['holiday_16h', 'weekday_afternoon'].includes(key);
 const isRateAdjustment = computed(() => replacesRate(allowanceForm.role_key));
 const allowanceRateMax = computed(() => (allowanceForm.role_key === 'weekday_afternoon' ? 5 : 10));
 const isHq = computed(() => props.userRole === 'super_admin');
+const needsReview = item => item.action && validId(item.id);
 const queueItems = computed(() => {
   const teachersById = new Map(props.teachers.map((teacher) => [String(teacher.teacher_id), teacher.teacher_name]));
   const teacherName = (id) => teachersById.get(String(id)) || (validId(id) ? '老師編號 ' + id : '未指定老師');
@@ -443,9 +450,15 @@ const queueItems = computed(() => {
       item.statusLabel = '待其他總部人員核准';
     }
   }
-  return visible.sort((a, b) => Number(!!(b.action || b.canEdit)) - Number(!!(a.action || a.canEdit)));
+  const priority = item => needsReview(item) ? 0 : item.tone === 'done' ? 2 : 1;
+  return visible.sort((a, b) => priority(a) - priority(b));
 });
-const pendingCount = computed(() => queueItems.value.filter((item) => item.action || item.canEdit).length);
+const showCompleted = ref(false);
+const pendingCount = computed(() => queueItems.value.filter(needsReview).length);
+const completedCount = computed(() => queueItems.value.filter(item => item.tone === 'done').length);
+const visibleItems = computed(() => showCompleted.value || props.filtering
+  ? queueItems.value
+  : queueItems.value.filter(item => item.tone !== 'done'));
 
 function achievementLabel(key) { return ({ employee_of_year: '年度績優員工', other_commendation: '其他值得表揚' }[key] || '學生升學成果'); }
 function deductionLabel(key) {
@@ -478,7 +491,10 @@ async function loadInputs() {
   try {
     const data = await fetchTeacherEligibilityInputs({ start: props.start, end: props.end, branchId: props.branchId });
     if (version !== readVersion) return;
-    if (!Object.keys(emptyRecords()).every(key => Array.isArray(data?.[key]))) {
+    const validRows = rows => Array.isArray(rows) && rows.every(row =>
+      row && typeof row === 'object' && !Array.isArray(row)
+      && (!props.branchId || row.branch_id == null || Number(row.branch_id) === Number(props.branchId)));
+    if (!Object.keys(emptyRecords()).every(key => validRows(data?.[key]))) {
       throw new Error('待辦資料不完整，請重新讀取。');
     }
     inputRecords.value = data;
@@ -490,6 +506,13 @@ async function loadInputs() {
     if (version === readVersion) loading.value = false;
   }
 }
+
+let focusAfterSave = false;
+watch(busy, pending => {
+  if (pending || !focusAfterSave) return;
+  focusAfterSave = false;
+  if (document.activeElement === document.body) restoreEditorFocus();
+}, { flush: 'post' });
 
 function restoreEditorFocus(event) {
   event?.preventDefault();
@@ -642,12 +665,17 @@ async function submitForm() {
   formError.value = '';
   try {
     const payload = entryPayload(kind);
+    if (kind !== 'event' && !payload.starts_on) {
+      formError.value = '請填寫生效日，才能核對適用月份。';
+      return;
+    }
     // An unassigned record must stay unassigned, even when viewed from a campus.
     if (editing && editing.row.branch_id !== undefined) payload.branch_id = editing.row.branch_id;
     else if (props.branchId) payload.branch_id = Number(props.branchId);
     if (editing) await writer.update(Number(editing.id), payload);
     else await writer.create(payload);
     if (target !== scope) return;
+    focusAfterSave = true;
     editorOpen.value = false;
     message.value = editing ? '已儲存修改。' : '已送出，可在待辦清單確認。';
     emit('changed');
@@ -655,16 +683,14 @@ async function submitForm() {
   } catch (error) {
     if (target === scope) formError.value = error?.message || '送出失敗，請檢查欄位後再試。';
   } finally {
-    if (target === scope) {
-      saving.value = false;
-      await nextTick();
-      if (target === scope && document.activeElement === document.body) restoreEditorFocus();
-    }
+    if (target === scope) saving.value = false;
   }
 }
 
 function resetScope() {
   scope++;
+  showCompleted.value = false;
+  focusAfterSave = false;
   editorOpen.value = false;
   saving.value = false;
   busyKey.value = '';
@@ -681,7 +707,14 @@ onBeforeUnmount(() => { scope++; readVersion++; });
 </script>
 
 <style scoped>
+.data-form {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: var(--tpl-text-body);
+}
 .data-form label {
+  font-size: inherit;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -695,11 +728,12 @@ onBeforeUnmount(() => { scope++; readVersion++; });
   min-height: 44px;
   box-sizing: border-box;
   padding: 9px 10px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--ui-border);
   border-radius: 8px;
   background: var(--ds-canvas);
   color: var(--ds-ink);
-  font-size: max(1rem, 16px);
+  /* Preserve the iOS zoom floor in styles.css at the selected text size. */
+  font-size: max(16px, var(--tpl-text-body)) !important;
   font-weight: 400;
 }
 .form-two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
