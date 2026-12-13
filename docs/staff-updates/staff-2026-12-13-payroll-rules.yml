@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-13-payroll-rules
+    published_at: "2026-12-13"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 正職薪資可查當月獎金規則
+    summary: 正職薪資要件選好月份後，可展開「查看獎金規則」，核對每週排課、倍率和新進保底。
+    items:
+      - category: fixed
+        text: 已鎖定月份保留原金額。重算完成後，可在獎金合計下方核對差額。
+    source_refs:
+      - "changelog:2026-12-13:payroll-rules"

@@ -15,6 +15,25 @@ class TeacherEligibilityPolicyTest extends TestCase
         $this->policy = new TeacherEligibilityPolicy(require __DIR__ . '/../../config/teacher_salary.php');
     }
 
+    public function test_rule_summary_and_explanations_use_the_overridden_policy(): void
+    {
+        $settings = require __DIR__ . '/../../config/teacher_salary.php';
+        $policy = new TeacherEligibilityPolicy([
+            'weekly_segment_threshold' => 15, 'holiday_required_hours' => 14,
+            'weekday_cutoff' => '17:30', 'new_hire_guarantee_months' => 4, 'one_to_three_unit_bonus' => 120,
+        ] + $settings);
+
+        $rules = $policy->ruleSummary();
+        $this->assertArrayNotHasKey('subject_count_table', $rules);
+        $this->assertSame(15, $rules['weekly_segment_threshold']);
+        $this->assertStringContainsString('15段', $policy->weekly16(['segments' => 15])['reason']);
+        $this->assertStringContainsString('14小時', $policy->holiday16([13])['reason']);
+        $this->assertStringContainsString('17:30', $policy->weekdayAfternoon([1])['reason']);
+        $this->assertStringContainsString('前4個月', $policy->newHireGuarantee('2026-07-01', '2026-11-01', true)['reason']);
+        $this->assertStringContainsString('15段', $policy->newHireGuarantee('2026-07-01', '2026-10-01', false)['reason']);
+        $this->assertEquals(3 * $rules['one_to_three_unit_bonus'], $policy->subjectCountBonus(6, 3)['metrics']['one_to_three_bonus']);
+    }
+
     public function test_weekly_sixteen_scheduled_segments_qualifies(): void
     {
         $result = $this->policy->weekly16(['segments' => 16]);
@@ -66,6 +85,8 @@ class TeacherEligibilityPolicyTest extends TestCase
         // A week above five 段 is capped before the average: (5 + 2) / 2, not (9 + 2) / 2.
         $this->assertSame(3.5, $this->policy->weekdayAfternoon([9, 2])['rate']);
         $this->assertSame(0.0, $this->policy->weekdayAfternoon([])['rate']);
+        $this->assertSame('查詢期間沒有可判定的週。', $this->policy->weekdayAfternoon([])['reason']);
+        $this->assertStringContainsString('沒有排課', $this->policy->weekdayAfternoon([0])['reason']);
     }
 
     public function test_unverified_achievement_is_review_and_verified_achievement_adds_five_percent(): void

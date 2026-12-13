@@ -106,6 +106,9 @@ assert.equal(multiplierBreakdown(undefined), '');
 assert.equal(oneToThreeFormula({ one_to_three_count: 24.5, one_to_three_bonus: 2450 }), '一對三總計 24.5 × 100');
 // A month locked under the earlier table: the stored amount is not count × 100, so the line does not claim it is.
 assert.equal(oneToThreeFormula({ one_to_three_count: 20, one_to_three_bonus: 4600 }), '一對三總計 20（金額是鎖定當時的算法）');
+assert.equal(weekExplanation({ total_segments: 13 }, 15).verdict, '13 段・未達（差 2 段）');
+assert.equal(weekExplanation({ total_segments: 13 }, null).verdict, '13 段・未達標');
+assert.equal(weekExplanation({ total_segments: 13, segment_threshold: 17 }, 15).verdict, '13 段・未達（差 4 段）');
 // An unconfirmed multiplier stays unknown; the trial rate is said beside it, not shown as the figure.
 assert.equal(multiplierValue({ multiplier_pct: 105 }), '105%');
 assert.equal(multiplierValue({ multiplier_pct: null, known_multiplier_pct: 103 }), '—');
@@ -118,6 +121,11 @@ assert.deepEqual(cashAdjustments({ weekly_segment_bonus_amount: 4000, adjustment
   [{ label: '16段課', amount: 4000 }, { label: '16段課', amount: 300 }]);
 assert.deepEqual(cashAdjustments({ weekly_segment_bonus_amount: 0, adjustments: [{ label: '16段課', amount: 300 }] }), [{ label: '16段課', amount: 300 }]);
 assert.deepEqual(cashAdjustments(undefined), []);
+assert.deepEqual(cashAdjustments({
+  weekly_segment_bonus_amount: 3600, adjustments: [
+    { label: '15段課', amount: 3600 }, { label: '15段課', amount: 3600 }, { label: '16段課', amount: 3600 },
+  ],
+}, 15), [{ label: '15段課', amount: 3600 }, { label: '16段課', amount: 3600 }]);
 assert.equal(hasNoLessons({ settlement: { total_payout: 0 }, components: weekly({ total_segments: 0 }) }), true);
 assert.equal(hasNoLessons({ settlement: { total_payout: 0 }, components: weekly({ total_segments: 3 }) }), false);
 assert.equal(hasNoLessons({ settlement: { total_payout: 500 }, components: weekly({ total_segments: 0 }) }), false);

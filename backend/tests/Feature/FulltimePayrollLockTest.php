@@ -111,6 +111,7 @@ class FulltimePayrollLockTest extends TestCase
 
         $this->withHeaders($headers)->getJson('/api/v1/finance/teacher-eligibility?period=month&start=2026-08-01&end=2026-08-31&branch_id=1')
             ->assertOk()->assertJsonPath('teachers.0.settlement.total_payout', 5700)
+            ->assertJsonMissingPath('rule_summary')
             ->assertJsonPath('teachers.0.calculated_payout', 5700)->assertJsonMissingPath('teachers.0.settlement.base_salary');
         $csv = $this->withHeaders($headers)->get('/api/v1/finance/teacher-eligibility/export?month=2026-08&branch_id=1')->assertOk()->streamedContent();
         $this->assertStringNotContainsString('底薪', $csv);
@@ -135,10 +136,12 @@ class FulltimePayrollLockTest extends TestCase
         $url = '/api/v1/finance/teacher-eligibility?period=month&start=2026-08-01&end=2026-08-31&branch_id=1';
 
         $this->withHeaders($headers)->getJson($url)->assertOk()
-            ->assertJsonPath('lock.status', 'locked')->assertJsonMissingPath('teachers.0.recalculated');
+            ->assertJsonPath('lock.status', 'locked')->assertJsonMissingPath('rule_summary')
+            ->assertJsonMissingPath('teachers.0.recalculated');
 
         // Neither teacher has lessons, so today's rules give 0: 5700 less than the locked figure.
         $compared = $this->withHeaders($headers)->getJson($url . '&compare=1')->assertOk()
+            ->assertJsonMissingPath('rule_summary')
             ->assertJsonPath('lock.status', 'locked')
             ->assertJsonPath('teachers.0.calculated_payout', 5700)
             ->assertJsonCount(1, 'teachers')->json();

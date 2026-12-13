@@ -32,14 +32,14 @@
       <p class="tw:mt-2 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty">依結算月份檢視獎金與待人工確認項目（不含本薪）。</p>
       <p class="tw:mt-2 tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-1 tw:text-tpl-caption tw:text-tpl-secondary">
         <span class="privilege-chip tw:rounded-full tw:bg-[var(--ds-warning-wash)] tw:px-2.5 tw:py-1 tw:font-semibold tw:text-[var(--ds-warning)]">高權限存取區</span>
-        <span v-if="reportReady">制度 {{ policyVersion }} · {{ lockLabel }}</span>
+        <span v-if="reportReady"><template v-if="policyVersion">制度 {{ policyVersion }} · </template>{{ lockLabel }}</span>
       </p>
     </header>
 
     <!-- P0 2026-11-15: remove once the Founder has decided what happens to months locked under the old rules. -->
     <!-- A standing notice, not an interruption: info tone keeps role=status; the warning colours are set by hand. -->
-    <Alert tone="info" title="本頁已照總部 115.07 公告計算" class="tw:border-[var(--ds-warning)] tw:bg-[var(--ds-warning-wash)] tw:text-tpl-body" data-testid="eligibility-calibration-notice">
-      獎金、倍率、每週 16 段與新進保底都已照公告更新。2026-11-15 以前鎖定的月份仍是舊算法的數字；打開那個月份，會在獎金合計下面顯示照現在算法重算的金額與差額。
+    <Alert tone="info" class="tw:border-[var(--ds-warning)] tw:bg-[var(--ds-warning-wash)] tw:text-tpl-body" data-testid="eligibility-calibration-notice">
+      <strong>舊制提醒</strong>　2026-11-15 前鎖定的月份保留原金額。重算完成後，可在獎金合計下方核對差額。
     </Alert>
     <p v-if="reportReady && settledElsewhere.length" class="tw:mt-2 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty" data-testid="eligibility-settled-elsewhere">
       也在別的分校任教、這個月由該分校結算的老師（不重複列在這裡）：{{ settledElsewhere.map((row) => `${row.teacher_name}（${row.campus_name}）`).join('、') }}
@@ -54,8 +54,39 @@
         <label :class="[fieldLabel, 'search-label']">搜尋老師
           <Input v-model.trim="search" placeholder="姓名" :class="[fieldControl, 'tw:min-w-56']" />
         </label>
-        <span v-if="reportReady" class="policy-chip tw:rounded-lg tw:bg-secondary tw:px-3 tw:py-2 tw:text-tpl-caption tw:text-tpl-secondary tw:md:ml-auto">本月分校總科目數 {{ formatSubjects(branchSubjectTotal) }} 科｜制度 {{ policyVersion }}｜{{ lockLabel }}</span>
+        <span v-if="reportReady" class="policy-chip tw:rounded-lg tw:bg-secondary tw:px-3 tw:py-2 tw:text-tpl-caption tw:text-tpl-secondary tw:md:ml-auto">本月分校總科目數 {{ formatSubjects(branchSubjectTotal) }} 科</span>
       </div>
+      <details v-if="reportReady && rules" data-payroll-rules class="tw:mt-2 tw:border-t tw:border-border">
+        <summary class="tw:min-h-11 tw:cursor-pointer tw:rounded-md tw:py-3 tw:text-tpl-body tw:font-semibold tw:focus-visible:outline-2 tw:focus-visible:outline-offset-2">
+          查看獎金規則
+        </summary>
+        <dl class="tw:grid tw:gap-x-6 tw:gap-y-3 tw:text-tpl-body tw:text-pretty tw:md:grid-cols-2">
+          <div>
+            <dt class="tw:font-semibold">每週排課</dt>
+            <dd>每週滿 {{ rules.weekly_segment_threshold }} 段，當月獎金 {{ formatMoney(rules.weekly_segment_month_bonus) }}。每 2 小時算 1 段，重疊時段只算一次。</dd>
+          </div>
+          <div>
+            <dt class="tw:font-semibold">科目與一對三</dt>
+            <dd>核薪科目數捨去小數後查表。正課達 {{ rules.subject_count_rate_threshold }} 科，倍率加 {{ rules.subject_count_rate_bonus }}%。一對三每單位 {{ rules.one_to_three_unit_bonus }} 元。</dd>
+          </div>
+          <div>
+            <dt class="tw:font-semibold">假日倍率</dt>
+            <dd>每個判定週的週六、日合計排滿 {{ rules.holiday_required_hours }} 小時，建議加 {{ rules.holiday_multiplier_pass }}%。</dd>
+          </div>
+          <div>
+            <dt class="tw:font-semibold">平日倍率</dt>
+            <dd>平日 {{ rules.weekday_cutoff }} 前的排課每段加 {{ rules.weekday_extra_rate_per_segment }}%，每週上限 {{ rules.weekday_rate_cap }}%，再按週平均。</dd>
+          </div>
+          <div>
+            <dt class="tw:font-semibold">新進保底</dt>
+            <dd>從第一堂課當月起 {{ rules.new_hire_guarantee_months }} 個月，每週都達標時，倍率後獎金至少 {{ formatMoney(rules.new_hire_guarantee_amount) }}。</dd>
+          </div>
+          <div>
+            <dt class="tw:font-semibold">跨月與停課</dt>
+            <dd>每週歸入週一所在的月份。全校停課週視為段數達標，假日時數免審，平日不列入平均。未結束的週暫不判定。</dd>
+          </div>
+        </dl>
+      </details>
     </Card>
 
     <div v-if="loading && !updatingInputs" class="tw:flex tw:flex-col tw:gap-3" role="status" aria-live="polite" data-testid="eligibility-loading">
@@ -100,7 +131,7 @@
         <details v-for="teacher in activeTeachers" :key="teacher.teacher_id" class="teacher-card tw:border-b tw:border-border tw:last:border-b-0" :open="filteredTeachers.length === 1">
           <summary class="tw:flex tw:min-h-14 tw:cursor-pointer tw:flex-wrap tw:items-center tw:gap-x-4 tw:gap-y-1 tw:py-3">
             <strong class="teacher-name tw:text-tpl-list tw:[word-break:keep-all]">{{ teacher.teacher_name }}</strong>
-            <span class="tw:min-w-0 tw:flex-1 tw:basis-64 tw:text-tpl-caption tw:text-tpl-secondary tw:text-pretty">{{ teacherSummaryLine(teacher) }}</span>
+            <span class="tw:min-w-0 tw:flex-1 tw:basis-64 tw:text-tpl-caption tw:text-tpl-secondary tw:text-pretty">{{ teacherSummaryLine(teacher, weeklyThreshold(teacher)) }}</span>
             <span :class="['status', statusChip, isDraft(teacher) ? statusTone.review : statusTone.pass]">{{ isDraft(teacher) ? '要處理' : '可發放' }}</span>
             <span class="total-cell tw:flex tw:min-w-24 tw:flex-col tw:items-end">
               <b class="tw:text-xl tw:tabular-nums">{{ formatMoney(teacher.settlement?.total_payout) }}</b>
@@ -112,19 +143,19 @@
             <section>
               <h3 class="tw:text-tpl-body tw:font-semibold">怎麼算出來的</h3>
               <div :class="mathRow"><span>科目數獎金<small :class="smallText">核薪總科目數 {{ formatSubjects(teacher.settlement?.payroll_subject_count) }} 科（正課 {{ formatSubjectUnits(teacher.settlement?.regular_subject_count) }}＋輔導試聽 {{ formatSubjectUnits(teacher.settlement?.tutoring_trial_subject_count) }}）</small></span><span :class="mathValue">{{ formatMoney(teacher.settlement?.subject_count_bonus) }}</span></div>
-              <div :class="mathRow"><span>一對三獎金<small :class="smallText">{{ oneToThreeFormula(teacher.settlement) }}</small></span><span :class="mathValue">{{ formatMoney(teacher.settlement?.one_to_three_bonus) }}</span></div>
+              <div :class="mathRow"><span>一對三獎金<small :class="smallText">{{ oneToThreeFormula(teacher.settlement, unitBonus, isLocked) }}</small></span><span :class="mathValue">{{ formatMoney(teacher.settlement?.one_to_three_bonus) }}</span></div>
               <div :class="[mathRow, 'multiplier-cell']"><span>乘上教師倍率<small :class="smallText">{{ multiplierBreakdown(teacher.settlement) }}</small><small v-if="multiplierPendingNote(teacher.settlement)" :class="smallText">{{ multiplierPendingNote(teacher.settlement) }}</small></span><span :class="mathValue">{{ multiplierValue(teacher.settlement) }}</span></div>
               <div :class="mathRow"><span>倍率後獎金<small :class="smallText">{{ weightedBonusFormula(teacher.settlement) }}</small></span><span :class="mathValue">{{ formatMoney(teacher.settlement?.weighted_bonus_amount) }}</span></div>
-              <div :class="[mathRow, 'weekly-segment-cell']"><span>每週 16 段獎金<small :class="smallText">{{ weeklyQualificationLabel(teacher) }}</small></span><span :class="mathValue">{{ formatMoney(teacher.settlement?.weekly_segment_bonus_amount ?? 0) }}</span></div>
-              <div v-for="item in cashAdjustments(teacher.settlement)" :key="item.label" :class="mathRow"><span>{{ item.label }}</span><span :class="mathValue">{{ Number(item.amount) >= 0 ? '+' : '−' }}{{ formatMoney(Math.abs(Number(item.amount))) }}</span></div>
+              <div :class="[mathRow, 'weekly-segment-cell']"><span>{{ weeklyTitle(teacher) }}獎金<small :class="smallText">{{ weeklyQualificationLabel(teacher) }}</small></span><span :class="mathValue">{{ formatMoney(teacher.settlement?.weekly_segment_bonus_amount ?? 0) }}</span></div>
+              <div v-for="item in cashAdjustments(teacher.settlement, weeklyThreshold(teacher))" :key="item.label" :class="mathRow"><span>{{ item.label }}</span><span :class="mathValue">{{ Number(item.amount) >= 0 ? '+' : '−' }}{{ formatMoney(Math.abs(Number(item.amount))) }}</span></div>
               <div :class="[mathRow, 'tw:border-b-0 tw:font-semibold']"><span>獎金合計</span><span :class="[mathValue, 'tw:text-[length:var(--tpl-text-list)]']">{{ formatMoney(teacher.settlement?.total_payout) }}</span></div>
             </section>
             <section>
-              <h3 class="tw:text-tpl-body tw:font-semibold">每週 16 段（一段 2 小時）</h3>
+              <h3 class="tw:text-tpl-body tw:font-semibold">{{ weeklyTitle(teacher) }}（一段 2 小時）</h3>
               <p :class="smallText">看課表上的時間，同一時段重疊的課只算一次。每一週都滿，才有這筆獎金。</p>
               <div v-for="week in weeklyWeeks(teacher)" :key="week.week_start" :class="[mathRow, 'tw:flex-wrap tw:items-start tw:gap-y-1']">
                 <span class="tw:min-w-0 tw:flex-1 tw:basis-28">{{ week.week_start.slice(5).replace('-', '/') }}–{{ week.week_end.slice(5).replace('-', '/') }}</span>
-                <span :class="[mathValue, 'tw:min-w-0 tw:max-w-full tw:text-pretty']">{{ weekExplanation(week).verdict }}</span>
+                <span :class="[mathValue, 'tw:min-w-0 tw:max-w-full tw:text-pretty']">{{ weekExplanation(week, weeklyThreshold(teacher)).verdict }}</span>
                 <small :class="[smallText, 'tw:basis-full']">{{ weekExplanation(week).detail }}</small>
               </div>
               <p v-if="!weeklyWeeks(teacher).length" :class="smallText">這個月沒有可以判定的週。</p>
@@ -183,6 +214,7 @@ import {
   monthWindow,
   multiplierBreakdown,
   oneToThreeFormula,
+  payrollRules,
   multiplierPendingNote,
   multiplierValue,
   recalculationSummary,
@@ -223,13 +255,14 @@ const updatingInputs = ref(false);
 const error = ref('');
 const teachers = ref([]);
 const periodWindow = ref({ start: '', end: '' });
-const policyVersion = ref('115.07');
+const policyVersion = ref('');
+const rules = ref(null);
 const branchSubjectTotal = ref(0);
 const lockState = ref({ status: 'draft' });
 const settledElsewhere = ref([]);
 const componentOptions = [
-  { key: 'weekly_16_segments', label: '每週16段' },
-  { key: 'holiday_16_hours', label: '假日16小時' },
+  { key: 'weekly_16_segments', label: '每週排課' },
+  { key: 'holiday_16_hours', label: '假日倍率' },
   { key: 'weekday_afternoon', label: '平日下午課' },
   { key: 'special_performance', label: '特殊表現' },
   { key: 'deductions', label: '扣除案件' },
@@ -240,6 +273,8 @@ const componentOptions = [
 const isHq = computed(() => props.userRole === 'super_admin');
 const reportReady = computed(() => !error.value && !loading.value && Boolean(lockState.value.status));
 const isLocked = computed(() => reportReady.value && lockState.value.status === 'locked');
+const legacyPolicy = ref(false);
+const unitBonus = computed(() => rules.value?.one_to_three_unit_bonus ?? (legacyPolicy.value ? 100 : null));
 const lockLabel = computed(() => (isLocked.value ? '已鎖定結算單' : '草稿結算單'));
 
 const filteredTeachers = computed(() => teachers.value.filter(teacher => !search.value || teacher.teacher_name.includes(search.value)));
@@ -258,12 +293,22 @@ function weeklyMetrics(teacher) {
   return teacher.components?.weekly_16_segments?.metrics || {};
 }
 
+function weeklyThreshold(teacher) {
+  return weeklyWeeks(teacher)[0]?.segment_threshold ?? rules.value?.weekly_segment_threshold ?? (legacyPolicy.value ? 16 : null);
+}
+
+function weeklyTitle(teacher) {
+  const target = weeklyThreshold(teacher);
+  return target == null ? '每週排課' : '每週 ' + target + ' 段';
+}
+
 function weeklyQualificationLabel(teacher) {
   const metrics = weeklyMetrics(teacher);
   // A single week in view that is still running has no verdict yet, whatever its schedule says so far.
   if (metrics.week_count === 1 && metrics.unfinished_weeks) return '這一週還沒結束，先不判定';
-  if (metrics.meets_16_segments === true) return '已達 16 段';
-  if (metrics.meets_16_segments === false) return '未達 16 段';
+  const target = weeklyThreshold(teacher);
+  if (metrics.meets_16_segments === true) return target == null ? '已達標' : '已達 ' + target + ' 段';
+  if (metrics.meets_16_segments === false) return target == null ? '未達標' : '未達 ' + target + ' 段';
   if (metrics.week_count && metrics.unfinished_weeks) return `${metrics.qualifying_weeks || 0}/${metrics.week_count} 週達標，${metrics.unfinished_weeks} 週還沒結束`;
   if (metrics.week_count) return `${metrics.qualifying_weeks || 0}/${metrics.week_count} 週達標`;
   return teacher.components?.weekly_16_segments?.status === 'review' ? '待確認段數' : '未判定';
@@ -342,7 +387,9 @@ async function loadData(source) {
     if (!matchesReport(data, range)) throw new Error('無法核對分校、月份或老師名單，請重新讀取。');
     teachers.value = data.teachers;
     periodWindow.value = range;
-    policyVersion.value = data.policy_version || policyVersion.value;
+    policyVersion.value = data.policy_version || '';
+    rules.value = payrollRules(data);
+    legacyPolicy.value = data.lock?.status === 'draft' && data.policy_version === '115.07' && !('rule_summary' in data);
     branchSubjectTotal.value = Number(data.branch_subject_total ?? 0);
     lockState.value = data.lock || {};
     settledElsewhere.value = data.settled_elsewhere || [];
