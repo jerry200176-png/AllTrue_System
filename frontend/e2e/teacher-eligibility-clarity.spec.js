@@ -62,13 +62,14 @@ async function installMock(page, loading) {
 }
 
 async function expectNoOverflowAndReachableControls(page) {
+  const controls = page.locator('button:visible, select:visible, input:visible, textarea:visible');
+  await expect(controls.first()).toBeVisible();
   // The opening dialog scales from 95% to 100%. Measure the actual hit area
   // with the same 44px minimum after it has reached its final size.
-  await expect.poll(() => page.locator('button, select, input, textarea').evaluateAll(nodes =>
+  await expect.poll(() => controls.evaluateAll(nodes =>
     nodes.flatMap(node => {
-      const { width, height } = node.getBoundingClientRect();
-      if (!width || !height || getComputedStyle(node).visibility === 'hidden' || height >= 44) return [];
-      return [{ tag: node.tagName, height }];
+      const { height } = node.getBoundingClientRect();
+      return height >= 44 ? [] : [{ tag: node.tagName, height }];
     })
   )).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2)).toBe(true);
