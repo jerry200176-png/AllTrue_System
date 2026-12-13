@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const outDir = path.resolve(__dirname, '../../docs/design/evidence/admissions-clarity');
+const outDir = process.env.ADMISSIONS_SHOT_DIR || path.resolve(__dirname, '../../docs/design/evidence/admissions-clarity');
 const viewports = [
   { name: 'mobile-390', width: 390, height: 844 },
   { name: 'tablet-768', width: 768, height: 1024 },

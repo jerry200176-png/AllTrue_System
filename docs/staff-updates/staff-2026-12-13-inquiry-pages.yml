@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-13-inquiry-pages
+    published_at: "2026-12-13"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 新生問班可換頁，也能看本週筆數
+    summary: 清單上方可看本週問班、待認領和需聯絡筆數。超過五十筆時可換頁。
+    items:
+      - category: fixed
+        text: 追蹤日期按台北時間顯示。切換分校或詢問時，先前的資料不會蓋過目前的選擇。
+    source_refs:
+      - "changelog:2026-12-13:inquiry-pages"

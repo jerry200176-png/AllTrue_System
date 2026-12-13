@@ -4,6 +4,7 @@ import { isFontCdn } from './fixtures/fontCdn.js';
 
 const inquiry = {
   id: 7101,
+  campus_id: 1,
   status: 'new',
   student_name: '林小安超長姓名用來驗證招生清單與詳情在手機仍然可讀',
   parent_name: '林媽媽',
@@ -134,9 +135,73 @@ test.describe('Admissions Director workflow real Vue page', () => {
     await page.setViewportSize({ width: 412, height: 915 });
     await page.goto('/pilot-mount.html?page=admissions&branch=1');
     await expect(page.getByRole('alert')).toContainText('招生詢問暫時無法載入');
+    await expect(page.getByRole('heading', { name: '目前沒有新詢問' })).toHaveCount(0);
+    await expect(page.locator('.admission-stats-strip')).toHaveCount(0);
+    await installAdmissionMocks(page, 'empty');
+    await page.getByRole('button', { name: '重新整理' }).click();
     await expect(page.getByRole('heading', { name: '目前沒有新詢問' })).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => document.documentElement.clientWidth));
     expect(consoleErrors.filter((message) => !message.includes('status of 503 (Service Unavailable)'))).toEqual([]);
     expect(failedRequests).toEqual([]);
   });
 });
+
+for (const width of [390, 1280]) {
+  test('finds inquiry 51 and keeps the correct week, record and follow-up day @' + width, async ({ page }) => {
+    const visits = [];
+    const writes = [];
+    await installAdmissionMocks(page);
+    await page.route('**/api/v1/admission-inquiries**', async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const endpoint = url.pathname.split('/admission-inquiries')[1];
+      if (!endpoint && request.method() === 'GET') {
+        const current = Number(url.searchParams.get('page') || 1);
+        visits.push([url.searchParams.get('campus_id'), current]);
+        const data = Array.from({ length: current === 1 ? 50 : 1 }, (_, i) => ({
+          id: current === 1 ? 100 - i : 50, campus_id: 1, status: 'new', subject: '英文',
+          student_name: current === 1 ? '林***' : '張***', parent_phone: '******5678',
+        }));
+        return route.fulfill({ json: { data, current_page: current, last_page: 2, total: 51,
+          summary: { this_week: 7, due: 5, unclaimed: 51 } } });
+      }
+      if (request.method() === 'GET' && ['/100', '/50'].includes(endpoint)) {
+        return route.fulfill({ json: { ...detail, id: Number(endpoint.slice(1)),
+          student_name: endpoint === '/50' ? '張同學' : '林同學', follow_up_at: '2026-12-13T16:00:00.000000Z' } });
+      }
+      if (request.method() === 'POST' && endpoint === '/50/follow-up') {
+        writes.push([endpoint, request.postDataJSON().follow_up_at]);
+        return route.fulfill({ json: {} });
+      }
+      return route.fulfill({ status: 404, json: {} });
+    });
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto('/pilot-mount.html?page=admissions&branch=1');
+    await expect(page.locator('.admission-queue-item')).toHaveCount(50);
+    await expect(page.getByText('本週新問班 7 筆')).toBeVisible();
+    await expect(page.getByText('共 51 筆詢問')).toBeVisible();
+    if (process.env.ADMISSIONS_SHOT_DIR) {
+      await page.screenshot({ path: process.env.ADMISSIONS_SHOT_DIR + '/page-1-' + width + '.png', fullPage: true });
+    }
+    const next = page.getByRole('button', { name: '下一頁' });
+    expect((await next.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    await next.click();
+    await expect(page.locator('.admission-queue-item')).toHaveCount(1);
+    await expect(page.locator('.admission-queue-item')).toBeFocused();
+    await expect(next).toBeDisabled();
+    await expect(page.getByRole('heading', { name: '張同學' })).toBeVisible();
+    await expect(page.getByLabel('下次追蹤日期')).toHaveValue('2026-12-14');
+    if (process.env.ADMISSIONS_SHOT_DIR) {
+      await page.screenshot({ path: process.env.ADMISSIONS_SHOT_DIR + '/page-2-' + width + '.png', fullPage: true });
+    }
+    await page.getByRole('button', { name: '儲存追蹤' }).click();
+    await expect.poll(() => visits.length).toBe(3);
+    await expect(page.getByRole('heading', { name: '張同學' })).toBeVisible();
+    await page.getByRole('button', { name: '上一頁' }).click();
+    await expect(page.getByRole('heading', { name: '林同學' })).toBeVisible();
+    expect(visits).toEqual([['1', 1], ['1', 2], ['1', 2], ['1', 1]]);
+    expect(writes).toEqual([['/50/follow-up', '2026-12-14']]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}

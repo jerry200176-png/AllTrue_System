@@ -66,6 +66,87 @@ class AdmissionInquiryApiTest extends TestCase
             ->assertJsonPath('data', []);
     }
 
+    private function addInquiry(int $campusId, int $index, string $received, array $changes = []): AdmissionInquiry
+    {
+        return AdmissionInquiry::forceCreate($changes + [
+            'created_at' => Carbon::parse($received, 'Asia/Taipei'),
+            'campus_id' => $campusId, 'status' => AdmissionInquiry::STATUS_NEW,
+            'student_name' => '王同學', 'parent_name' => '測試家長', 'parent_phone' => '0912345678',
+            'parent_phone_hash' => hash('sha256', 'phone-'.$index),
+            'student_name_hash' => hash('sha256', 'student-'.$index),
+            'grade' => 'J1', 'subject' => 'English', 'consent_at' => now(),
+        ]);
+    }
+
+    public function test_queue_totals_and_follow_ups_cover_all_pages_with_stable_order_and_masking(): void
+    {
+        config(['perfflags.admissions_funnel_v1' => true]);
+        $this->travelTo(Carbon::parse('2026-12-14 10:00:00', 'Asia/Taipei'));
+        $campusId = (int) Campus::factory()->create(['active' => true])->id;
+        $token = $this->directorToken($campusId);
+        $ids = [];
+        for ($i = 1; $i <= 51; $i++) {
+            $ids[] = $this->addInquiry($campusId, $i, '2026-12-14 00:00:00', [
+                'follow_up_at' => $i === 1 ? '2026-12-14 00:00:00' : '2026-12-15 00:00:00',
+            ])->id;
+        }
+
+        $url = '/api/v1/admission-inquiries?campus_id='.$campusId;
+        $this->withHeaders(['Authorization' => "Bearer {$token}"]);
+        $first = $this->getJson($url.'&per_page=200')->assertOk()
+            ->assertJsonCount(50, 'data')->assertJsonPath('total', 51)->assertJsonPath('last_page', 2)
+            ->assertJsonPath('summary.this_week', 51)->assertJsonPath('summary.unclaimed', 51)
+            ->assertJsonPath('summary.due', 1);
+        $second = $this->getJson($url.'&page=2')->assertOk()
+            ->assertJsonCount(1, 'data')->assertJsonPath('current_page', 2)
+            ->assertJsonPath('data.0.student_name', '王***')
+            ->assertJsonPath('data.0.parent_phone', '******5678')
+            ->assertJsonPath('summary', $first->json('summary'));
+        $this->assertSame(array_reverse($ids), array_merge(
+            array_column($first->json('data'), 'id'), array_column($second->json('data'), 'id')
+        ));
+        $this->getJson($url.'&per_page=0')->assertOk()->assertJsonPath('per_page', 1);
+        $this->getJson($url.'&page=2&status=new')->assertOk()->assertJsonPath('current_page', 2);
+        AdmissionInquiry::whereKey($ids[0])->update(['status' => AdmissionInquiry::STATUS_ENROLLED]);
+        $this->getJson($url.'&page=2&status=new')->assertOk()->assertJsonPath('current_page', 1)
+            ->assertJsonCount(50, 'data')->assertJsonPath('summary.this_week', 51)
+            ->assertJsonPath('summary.unclaimed', 50)->assertJsonPath('summary.due', 0);
+    }
+
+    public function test_week_starts_at_taipei_monday_and_uses_the_same_staff_scope_including_empty_scope(): void
+    {
+        config(['perfflags.admissions_funnel_v1' => true]);
+        $this->travelTo(Carbon::parse('2026-12-14 00:01:00', 'Asia/Taipei'));
+        $a = (int) Campus::factory()->create(['active' => true])->id;
+        $b = (int) Campus::factory()->create(['active' => true])->id;
+        $token = $this->directorToken($a);
+        $this->addInquiry($a, 1, '2026-12-13 23:59:59', ['follow_up_at' => '2026-12-13']);
+        $this->addInquiry($a, 2, '2026-12-14 00:00:00', [
+            'status' => AdmissionInquiry::STATUS_LOST, 'follow_up_at' => '2026-12-14',
+        ]);
+        $this->addInquiry($a, 3, '2026-12-14 00:00:01', [
+            'status' => AdmissionInquiry::STATUS_CONTACTED,
+            'assigned_to' => UserCampus::where('CampusID', $a)->value('UserID'),
+        ]);
+        $this->addInquiry($b, 4, '2026-12-14 00:00:00', ['follow_up_at' => '2026-12-14']);
+
+        $url = '/api/v1/admission-inquiries';
+        $this->withHeaders(['Authorization' => "Bearer {$token}"]);
+        $this->getJson($url)->assertOk()->assertJsonCount(3, 'data')
+            ->assertJsonPath('summary', ['this_week' => 2, 'due' => 1, 'unclaimed' => 1]);
+        $this->getJson($url.'?status=lost')->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('summary', ['this_week' => 2, 'due' => 0, 'unclaimed' => 0]);
+        $this->getJson($url.'?campus_id='.$b)->assertOk()->assertJsonCount(0, 'data')
+            ->assertJsonPath('summary', ['this_week' => 0, 'due' => 0, 'unclaimed' => 0]);
+
+        $request = \Illuminate\Http\Request::create($url, 'GET', ['campus_id' => $a]);
+        $request->attributes->add(['auth_role' => 'director', 'auth_campus_ids' => []]);
+        $response = app(\App\Http\Controllers\AdmissionInquiryController::class)
+            ->index($request, app(\App\Services\AdmissionInquiryService::class))->getData(true);
+        $this->assertSame([], $response['data']);
+        $this->assertSame(['this_week' => 0, 'due' => 0, 'unclaimed' => 0], $response['summary']);
+    }
+
     public function test_director_cannot_read_another_campus_inquiry(): void
     {
         config(['perfflags.admissions_funnel_v1' => true]);

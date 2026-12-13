@@ -71,33 +71,37 @@
     <template v-if="!standalone">
       <AtPageHeader
         title="新生問班"
-        description="集中處理分校家長問班需求、預約體驗試聽並推進正式報名。"
         icon="how_to_reg"
       >
         <template #actions>
-          <AtButton shape="rect" variant="secondary" class="admission-button" :title="publicFormUrl" @click="copyPublicLink"><span class="material-symbols-outlined" aria-hidden="true">content_copy</span>{{ copySuccess ? '已複製連結' : '複製公開問班連結' }}</AtButton>
-          <AtButton shape="rect" variant="secondary" class="admission-button" @click="openPublicForm"><span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>查看公開問班表單</AtButton>
-          <AtButton shape="rect" variant="secondary" class="admission-button" icon="refresh" :loading="loading" @click="loadQueue">重新整理</AtButton>
+          <AtButton shape="rect" variant="secondary" class="admission-button" :aria-label="copySuccess ? '已複製連結' : '複製公開問班連結'" :title="publicFormUrl" @click="copyPublicLink"><span class="material-symbols-outlined" aria-hidden="true">content_copy</span>{{ copySuccess ? '已複製連結' : '複製連結' }}</AtButton>
+          <AtButton shape="rect" variant="secondary" class="admission-button" aria-label="查看公開問班表單" @click="openPublicForm"><span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>查看表單</AtButton>
+          <AtButton shape="rect" variant="secondary" class="admission-button" icon="refresh" :loading="loading" :disabled="busy" @click="loadQueue()">重新整理</AtButton>
         </template>
       </AtPageHeader>
       <div class="admission-filters-bar">
         <div class="admission-filters" role="search" aria-label="詢問篩選">
           <label for="admission-status-filter">狀態
-            <select id="admission-status-filter" v-model="statusFilter" @change="loadQueue">
+            <select id="admission-status-filter" v-model="statusFilter" :disabled="busy" @change="loadQueue(1)">
               <option value="">全部</option>
               <option v-for="(label, key) in statusNames" :key="key" :value="key">{{ label }}</option>
             </select>
           </label>
         </div>
-        <div class="admission-stats-strip" aria-label="處理摘要">
+        <div v-if="loaded" class="admission-stats-strip" aria-label="處理摘要">
+          <span v-if="summary?.this_week != null" class="admission-stat-chip">本週新問班 {{ summary.this_week }} 筆</span>
           <span v-if="urgentCount" class="admission-stat-chip urgent"><span class="material-symbols-outlined" aria-hidden="true">schedule</span>{{ urgentCount }} 筆需盡速聯絡</span>
           <span v-if="unclaimedCount" class="admission-stat-chip unassigned"><span class="material-symbols-outlined" aria-hidden="true">person_alert</span>{{ unclaimedCount }} 筆待認領</span>
-          <span class="admission-stat-chip"><span class="material-symbols-outlined" aria-hidden="true">inbox</span>共 {{ inquiries.length }} 筆詢問</span>
+          <span class="admission-stat-chip"><span class="material-symbols-outlined" aria-hidden="true">inbox</span>共 {{ total }} 筆詢問</span>
         </div>
       </div>
       <p v-if="errorMessage" class="admission-error" role="alert" aria-live="assertive">{{ errorMessage }}</p>
       <div v-if="loading" class="admission-skeleton" role="status" aria-label="載入詢問中"><div v-for="n in 4" :key="n" class="admission-skeleton-row"></div></div>
-      <div v-else-if="!inquiries.length" class="admission-empty">
+      <div v-else-if="loaded && !inquiries.length && statusFilter" class="admission-empty compact">
+        <h2>沒有「{{ statusLabel(statusFilter) }}」的詢問</h2>
+        <Button type="button" variant="outline" @click="clearFilter">查看全部詢問</Button>
+      </div>
+      <div v-else-if="loaded && !inquiries.length" class="admission-empty">
         <span class="material-symbols-outlined admission-empty-icon" aria-hidden="true">how_to_reg</span>
         <h2>目前沒有新詢問</h2>
         <p class="admission-empty-lead">公開問班送出後，這裡會出現下一步工作。主任可在此進行「聯絡家長 → 安排試聽 → 記錄結果 → 正式報名」完整推進。</p>
@@ -120,21 +124,29 @@
           <p>您可以開啟公開問班表單代為記錄，或點擊「複製公開問班連結」將表單分享至 LINE 官方帳號、社群貼文或即時訊息。家長送出後將立即在此顯示，學生資料不需在排課時重複建檔。</p>
         </div>
       </div>
-      <div v-else class="admission-staff-grid">
+      <div v-else-if="loaded" class="admission-staff-grid">
         <section class="admission-queue" aria-label="詢問清單">
-          <button v-for="item in inquiries" :key="item.id" type="button" :class="['admission-queue-item', { selected: selectedId === item.id }]" :aria-pressed="selectedId === item.id" @click="selectInquiry(item.id)">
-            <div class="admission-queue-top">
-              <span :class="['admission-status', 'status-' + item.status]">{{ statusLabel(item.status) }}</span>
-              <span v-if="getFollowUpMeta(item.follow_up_at)" :class="['admission-badge', getFollowUpMeta(item.follow_up_at).type]">{{ getFollowUpMeta(item.follow_up_at).label }}</span>
-              <span v-else-if="!item.owner_id && !['enrolled', 'lost'].includes(item.status)" class="admission-badge unassigned">待認領</span>
-            </div>
-            <strong>{{ item.student_name }}</strong>
-            <small>{{ item.subject }} · {{ item.parent_phone }}</small>
-            <small>負責：{{ item.owner_name || '尚未認領' }}</small>
-            <small class="admission-next">下一步：{{ nextActionLabel(item.next_action) }}</small>
-          </button>
+          <nav v-if="lastPage > 1" aria-label="詢問換頁" class="admission-pages">
+            <Button type="button" variant="outline" :disabled="busy || page === 1" @click="changePage(page - 1)">上一頁</Button>
+            <span role="status">第 {{ page }}／{{ lastPage }} 頁</span>
+            <Button type="button" variant="outline" :disabled="busy || page >= lastPage" @click="changePage(page + 1)">下一頁</Button>
+          </nav>
+          <div ref="queueList" class="admission-rows">
+            <button v-for="item in inquiries" :key="item.id" type="button" :class="['admission-queue-item', { selected: selectedId === item.id }]" :aria-pressed="selectedId === item.id" :disabled="busy" @click="selectInquiry(item.id)">
+              <div class="admission-queue-top">
+                <span :class="['admission-status', 'status-' + item.status]">{{ statusLabel(item.status) }}</span>
+                <span v-if="openInquiry(item) && getFollowUpMeta(item.follow_up_at)" :class="['admission-badge', getFollowUpMeta(item.follow_up_at).type]">{{ getFollowUpMeta(item.follow_up_at).label }}</span>
+                <span v-else-if="!item.owner_id && openInquiry(item)" class="admission-badge unassigned">待認領</span>
+              </div>
+              <strong>{{ item.student_name }}</strong>
+              <small>{{ item.subject }} · {{ item.parent_phone }}</small>
+              <small v-if="item.owner_name">負責：{{ item.owner_name }}</small>
+              <small v-if="item.next_action && item.next_action !== 'claim' && openInquiry(item)" class="admission-next">下一步：{{ nextActionLabel(item.next_action) }}</small>
+            </button>
+          </div>
         </section>
-        <article v-if="detail" id="admission-detail" class="admission-detail">
+        <p v-if="loadingDetail" role="status">載入詢問內容中…</p>
+        <article v-else-if="detail" id="admission-detail" class="admission-detail">
           <div class="admission-pipeline-wrapper" aria-label="招生推進階段">
             <div class="admission-pipeline">
               <div v-for="(stage, idx) in PIPELINE_STAGES" :key="stage.key" :class="['admission-pipeline-node', getStageState(stage.key, detail.status)]">
@@ -146,39 +158,32 @@
           <div class="admission-detail-head">
             <div>
               <span :class="['admission-status', 'status-' + detail.status]">{{ statusLabel(detail.status) }}</span>
-              <span v-if="getFollowUpMeta(detail.follow_up_at)" :class="['admission-badge', getFollowUpMeta(detail.follow_up_at).type]">{{ getFollowUpMeta(detail.follow_up_at).label }}</span>
+              <span v-if="openInquiry(detail) && getFollowUpMeta(detail.follow_up_at)" :class="['admission-badge', getFollowUpMeta(detail.follow_up_at).type]">{{ getFollowUpMeta(detail.follow_up_at).label }}</span>
               <h2>{{ detail.student_name }}</h2>
-              <p>{{ detail.grade }} · {{ detail.school_name }} · {{ detail.subject }}</p>
+              <p>{{ [detail.grade, detail.school_name, detail.subject].filter(Boolean).join(' · ') }}</p>
             </div>
             <a class="admission-phone" :href="'tel:' + detail.parent_phone"><span class="material-symbols-outlined" aria-hidden="true">phone</span>{{ detail.parent_name }} · {{ detail.parent_phone }}</a>
           </div>
           <dl class="admission-meta">
-            <div><dt>年級與學校</dt><dd>{{ detail.grade || '未填' }} · {{ detail.school_name || '未填' }}</dd></div>
             <div><dt>方便時段</dt><dd>{{ (detail.preferred_slots || []).join('、') || '未填' }}</dd></div>
-            <div><dt>目前負責</dt><dd>{{ detail.owner_name || '尚未認領' }}</dd></div>
-            <div><dt>下一步</dt><dd>{{ nextActionLabel(detail.next_action) }}</dd></div>
-            <div><dt>下次追蹤</dt><dd>{{ detail.follow_up_at ? formatDate(detail.follow_up_at) : '尚未安排' }}</dd></div>
+            <div>
+              <dt>目前負責</dt>
+              <dd>
+                <AtButton v-if="!detail.owner_id && openInquiry(detail)" shape="rect" variant="primary" class="admission-button" :loading="busy" @click="claimInquiry">由我負責</AtButton>
+                <span v-else>{{ detail.owner_name || '未指派' }}</span>
+              </dd>
+            </div>
           </dl>
-          <p v-if="detail.public_notes" class="admission-note"><strong>家長留言備註：</strong>{{ detail.public_notes }}</p>
-          <div v-if="!detail.owner_id && !['enrolled', 'lost'].includes(detail.status)" class="admission-panel admission-owner-panel">
-            <h3>先認領這筆詢問</h3>
-            <p class="admission-hint">認領後你會成為負責主任，後續聯絡與追蹤都會留在這筆紀錄。</p>
-            <AtButton shape="rect" variant="primary" class="admission-button" :loading="busy" @click="claimInquiry">由我負責</AtButton>
-          </div>
-          <div v-if="!['enrolled', 'lost'].includes(detail.status)" class="admission-panel">
+          <p v-if="detail.public_notes" class="admission-note"><strong>家長留言　</strong>{{ detail.public_notes }}</p>
+          <div v-if="openInquiry(detail)" class="admission-panel">
             <h3>安排下次追蹤</h3>
             <div class="admission-mini-form"><input v-model="followUpAt" type="date" aria-label="下次追蹤日期" /><AtButton shape="rect" variant="primary" class="admission-button" :loading="busy" @click="saveFollowUp">儲存追蹤</AtButton></div>
           </div>
-          <section v-if="detail.history?.length" class="admission-history" aria-label="詢問歷程">
-            <h3>處理歷程</h3>
-            <ol><li v-for="event in detail.history" :key="event.occurred_at + event.reason_code"><strong>{{ historyLabel(event) }}</strong><time>{{ formatDateTime(event.occurred_at) }}</time></li></ol>
-          </section>
           <div class="admission-workflow" aria-label="當前推進動作">
             <div class="admission-action-box">
-              <div class="admission-action-title"><span class="material-symbols-outlined" aria-hidden="true">play_circle</span><strong>當前建議下一步：{{ nextActionLabel(detail.next_action) }}</strong></div>
+              <div v-if="detail.next_action && detail.next_action !== 'claim'" class="admission-action-title"><span class="material-symbols-outlined" aria-hidden="true">play_circle</span><strong>下一步：{{ nextActionLabel(detail.next_action) }}</strong></div>
               <div v-if="detail.status === 'new'" class="admission-action-content">
-                <p>請先電話聯絡家長確認學生目前學習狀況、想加強科目，並評估是否預約體驗試聽。</p>
-                <textarea v-model="contactNote" rows="2" maxlength="1000" placeholder="記錄本次聯絡重點（選填）"></textarea>
+                <textarea v-model="contactNote" aria-label="聯絡重點" rows="2" maxlength="1000" placeholder="記錄本次聯絡重點（選填）"></textarea>
                 <div class="admission-action-buttons">
                   <AtButton shape="rect" variant="primary" class="admission-button" :loading="busy" @click="contactInquiry">記錄已電訪聯絡</AtButton>
                   <AtButton shape="rect" variant="danger" class="admission-button" :loading="busy" @click="markLost">標為暫不繼續</AtButton>
@@ -224,6 +229,10 @@
             <div v-if="detail.status === 'enrolled'" class="admission-success compact" role="status"><span class="material-symbols-outlined" aria-hidden="true">task_alt</span>已連結正式課程，學生不需重複建立。</div>
             <div v-if="detail.status === 'lost'" class="admission-empty compact" role="status">此詢問已結案（暫不繼續）。</div>
           </div>
+          <details v-if="detail.history?.length" class="admission-history" aria-label="詢問歷程">
+            <summary>處理歷程（{{ detail.history.length }}）</summary>
+            <ol><li v-for="event in detail.history" :key="event.occurred_at + event.reason_code"><strong>{{ historyLabel(event) }}</strong><time>{{ formatDateTime(event.occurred_at) }}</time></li></ol>
+          </details>
         </article>
       </div>
     </template>
@@ -231,8 +240,8 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
-import { admissionAction, convertAdmissionTrial, getAdmissionBranches, getAdmissionInquiry, getAdmissionInquiries, getAdmissionTeachers, getTrialHolds, submitAdmissionInquiry } from '../api';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { admissionAction, convertAdmissionTrial, getAdmissionBranches, getAdmissionTeachers, getTrialHolds, submitAdmissionInquiry } from '../api';
 import { addDays } from '../lib/calendarDateUtils.js';
 import { ymdInTaipei } from '../lib/sessionDates.js';
 import { holdDurationMinutes } from '../lib/trialHolds.js';
@@ -241,18 +250,31 @@ import { buildPublicAdmissionsUrl, parsePublicAdmissionsContext, matchPresetCamp
 import perfFlags from '../lib/perfFlags';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtPageHeader from '../components/design-system/AtPageHeader.vue';
+import { Button } from '../components/ui/button';
+import { admissionDay, openInquiry, useAdmissionQueue } from '../composables/useAdmissionQueue.js';
 
 const props = defineProps({ standalone: { type: Boolean, default: false }, branchId: { type: [Number, String], default: null }, token: { type: String, default: '' }, enabled: { type: Boolean, default: null } });
 const standalone = computed(() => props.standalone);
 const clientEnabled = computed(() => props.enabled !== null && props.enabled !== undefined ? Boolean(props.enabled) : Boolean(perfFlags.ADMISSIONS_FUNNEL_V1));
-const branches = ref([]), presetBranchInfo = ref(null), inquiries = ref([]), teachers = ref([]), detail = ref(null);
-const selectedId = ref(null), step = ref(1), busy = ref(false), loading = ref(false), submitted = ref(false);
-const errorMessage = ref(''), contactNote = ref(''), followUpAt = ref(''), statusFilter = ref('');
+const branches = ref([]), presetBranchInfo = ref(null), teachers = ref([]);
+const step = ref(1), busy = ref(false), submitted = ref(false);
+const errorMessage = ref(''), contactNote = ref(''), followUpAt = ref('');
+const {
+  inquiries, selectedId, detail, loaded, loading, loadingDetail, page, lastPage, total,
+  statusFilter, summary, unclaimedCount, urgentCount, loadQueue, selectInquiry,
+} = useAdmissionQueue(props, errorMessage);
+const queueList = ref(null);
+async function changePage(target) {
+  await loadQueue(target);
+  await nextTick();
+  queueList.value?.querySelector('[aria-pressed="true"]')?.focus();
+}
 const trialResult = ref('attended'), showDirectTrial = ref(false), copySuccess = ref(false);
 let copyTimer = null;
 
 const publicForm = ref({ campus_id: '', parent_name: '', parent_phone: '', student_name: '', grade: '', school_name: '', subject: '', preferred_slots: [''], public_notes: '', consent: false });
-const trial = ref({ teacher_id: '', trial_date: '', start_time: '16:00', duration_minutes: 120, trial_hold_id: '' });
+const newTrial = () => ({ teacher_id: '', trial_date: '', start_time: '16:00', duration_minutes: 120, trial_hold_id: '' });
+const trial = ref(newTrial());
 // 試聽暫留 (in-app #575): a held slot prefills the trial; the server checks it still matches and releases it.
 const trialHolds = ref([]);
 const holdsHere = computed(() => trialHolds.value.filter((h) => Number(h.campus_id) === Number(props.branchId)));
@@ -260,10 +282,15 @@ function applyHold() {
   const hold = holdsHere.value.find((h) => String(h.id) === String(trial.value.trial_hold_id));
   if (hold) trial.value = { ...trial.value, teacher_id: hold.teacher_id, trial_date: hold.hold_date, start_time: hold.start_time, duration_minutes: holdDurationMinutes(hold) };
 }
-async function loadTrialHolds() {
+async function loadTrialHolds(view) {
   const today = ymdInTaipei();
   // ponytail: a failed read only hides the picker; the trial can still be booked by hand.
-  try { trialHolds.value = await getTrialHolds(props.token, today, addDays(today, 60)); } catch { trialHolds.value = []; }
+  try {
+    const rows = await getTrialHolds(props.token, today, addDays(today, 60));
+    if (view === staffView) trialHolds.value = Array.isArray(rows) ? rows : [];
+  } catch {
+    if (view === staffView) trialHolds.value = [];
+  }
 }
 const formal = ref({ sessions: 8, start_date: '' });
 const grades = GRADES, subjects = SUBJECTS;
@@ -276,24 +303,17 @@ const PIPELINE_STAGES = [{ key: 'new', label: '新詢問' }, { key: 'contacted',
 const statusLabel = s => statusNames[s] || s;
 const nextActionLabel = a => nextActionNames[a] || a;
 const resultLabel = r => ({ attended: '已出席', no_show: '未到', cancelled: '取消', not_suitable: '不合適' }[r] || r);
-const formatDate = v => String(v).slice(0, 10);
-const formatDateTime = v => v ? new Date(v).toLocaleString('zh-TW', { dateStyle: 'short', timeStyle: 'short' }) : '';
+const formatDateTime = v => v ? new Date(v).toLocaleString('zh-TW', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Taipei' }) : '';
 const historyLabel = e => ({ submit: '收到問班需求', contacted: '已聯絡家長', owner_assigned: '認領負責', trial_scheduled: '已安排試聽', trial_completed: '已記錄試聽結果', enrolled: '已連結正式課程', lost: '已結案', follow_up_saved: '已更新追蹤' }[e.reason_code] || '更新詢問');
 
 const publicFormUrl = computed(() => {
   if (typeof window === 'undefined') return buildPublicAdmissionsUrl({ branchId: props.branchId });
   return buildPublicAdmissionsUrl({ origin: window.location.origin || '', pathname: window.location.pathname || '', branchId: props.branchId });
 });
-const unclaimedCount = computed(() => inquiries.value.filter(i => !i.owner_id && !['enrolled', 'lost'].includes(i.status)).length);
-const urgentCount = computed(() => inquiries.value.filter(i => {
-  const m = getFollowUpMeta(i.follow_up_at);
-  return m && (m.type === 'overdue' || m.type === 'today');
-}).length);
-
 function getFollowUpMeta(dateStr) {
-  if (!dateStr) return null;
-  const target = String(dateStr).slice(0, 10), now = new Date();
-  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const target = admissionDay(dateStr);
+  if (!target) return null;
+  const today = ymdInTaipei();
   if (target < today) return { type: 'overdue', label: `逾期 (${target.slice(5)})` };
   if (target === today) return { type: 'today', label: '今日需追蹤' };
   return { type: 'future', label: `追蹤 ${target.slice(5)}` };
@@ -354,56 +374,82 @@ function resetPublic() {
   setPublicStep(1);
 }
 
-async function loadQueue() {
-  if (!props.token || !props.branchId) return;
-  loading.value = true; errorMessage.value = '';
-  try {
-    const data = await getAdmissionInquiries(props.token, props.branchId, statusFilter.value || undefined);
-    inquiries.value = data.data || [];
-    if (selectedId.value && inquiries.value.some(i => i.id === selectedId.value)) await selectInquiry(selectedId.value);
-    else if (inquiries.value[0]) await selectInquiry(inquiries.value[0].id);
-    else { selectedId.value = null; detail.value = null; }
-  } catch (err) { errorMessage.value = err.message; } finally { loading.value = false; }
-}
-async function selectInquiry(id) {
-  selectedId.value = id; errorMessage.value = ''; showDirectTrial.value = false;
-  try { detail.value = await getAdmissionInquiry(props.token, id); contactNote.value = detail.value.staff_notes || ''; followUpAt.value = detail.value.follow_up_at ? formatDate(detail.value.follow_up_at) : ''; } catch (err) { errorMessage.value = err.message; }
+let staffView = 0;
+watch(detail, (row) => {
+  showDirectTrial.value = false;
+  contactNote.value = row?.staff_notes || '';
+  followUpAt.value = admissionDay(row?.follow_up_at);
+  trial.value = newTrial();
+  formal.value = { sessions: 8, start_date: '' };
+  trialResult.value = 'attended';
+});
+
+function clearFilter() {
+  statusFilter.value = '';
+  loadQueue(1);
 }
 
 async function claimInquiry() { await runAction('claim'); }
 async function saveFollowUp() { await runAction('follow-up', { follow_up_at: followUpAt.value || null, staff_notes: contactNote.value }); }
 async function contactInquiry() { await runAction('contact', { staff_notes: contactNote.value }); }
 async function scheduleTrial() {
-  await runAction('trial', { ...trial.value, teacher_id: Number(trial.value.teacher_id), duration_minutes: Number(trial.value.duration_minutes), trial_hold_id: trial.value.trial_hold_id ? Number(trial.value.trial_hold_id) : null });
-  if (!errorMessage.value) { trial.value = { ...trial.value, trial_hold_id: '' }; await loadTrialHolds(); }
+  const scheduled = await runAction('trial', { ...trial.value, teacher_id: Number(trial.value.teacher_id), duration_minutes: Number(trial.value.duration_minutes), trial_hold_id: trial.value.trial_hold_id ? Number(trial.value.trial_hold_id) : null });
+  if (scheduled) await loadTrialHolds(staffView);
 }
 async function recordResult() { await runAction('trial-result', { trial_result: trialResult.value }); }
 async function markLost() { await runAction('lost', { staff_notes: contactNote.value }); }
 async function enroll() {
   if (!detail.value?.trial_student_class_id || !formal.value.start_date) { errorMessage.value = '請填寫正式開課日。'; return; }
-  busy.value = true; errorMessage.value = '';
-  try {
-    const conv = await convertAdmissionTrial(props.token, detail.value.trial_student_class_id, { sessions: Number(formal.value.sessions), start_date: formal.value.start_date, class_type: 'one_on_one' });
-    await admissionAction(props.token, detail.value.id, 'enroll', { student_class_id: conv?.new_course?.id });
-    await selectInquiry(detail.value.id); await loadQueue();
-  } catch (err) { errorMessage.value = err.message; } finally { busy.value = false; }
+  await runAction('enroll', { sessions: Number(formal.value.sessions), start_date: formal.value.start_date, class_type: 'one_on_one' });
 }
 async function runAction(action, payload) {
-  if (!detail.value) return;
-  busy.value = true; errorMessage.value = '';
-  try { await admissionAction(props.token, detail.value.id, action, payload); await selectInquiry(detail.value.id); await loadQueue(); } catch (err) { errorMessage.value = err.message; } finally { busy.value = false; }
-}
-async function loadStaff() {
-  await loadQueue();
-  try { teachers.value = await getAdmissionTeachers(props.token, props.branchId); } catch (err) { errorMessage.value = err.message; }
-  await loadTrialHolds();
+  if (busy.value || !detail.value) return false;
+  const view = staffView;
+  const { id, trial_student_class_id: trialId } = detail.value;
+  const token = props.token;
+  busy.value = true;
+  errorMessage.value = '';
+  try {
+    if (action === 'enroll') {
+      // Both existing requests belong to the same inquiry even if the campus changes.
+      const result = await convertAdmissionTrial(token, trialId, payload);
+      payload = { student_class_id: result?.new_course?.id };
+    }
+    await admissionAction(token, id, action, payload);
+    if (view !== staffView) return false;
+    await loadQueue();
+    return view === staffView;
+  } catch (err) {
+    if (view === staffView) errorMessage.value = err.message;
+    return false;
+  } finally {
+    if (view === staffView) busy.value = false;
+  }
 }
 
-onMounted(async () => { if (standalone.value) await loadPublic(); else await loadStaff(); });
-watch(() => props.branchId, async (val, prev) => {
+async function loadStaff() {
+  const view = ++staffView;
+  teachers.value = [];
+  trialHolds.value = [];
+  busy.value = false;
+  errorMessage.value = '';
+  await loadQueue(1);
+  if (view !== staffView || !props.token || !props.branchId) return;
+  try {
+    const rows = await getAdmissionTeachers(props.token, props.branchId);
+    if (view === staffView) teachers.value = rows;
+  } catch (err) {
+    if (view === staffView && !errorMessage.value) errorMessage.value = err.message;
+  }
+  if (view === staffView) await loadTrialHolds(view);
+}
+
+onMounted(() => standalone.value ? loadPublic() : loadStaff());
+watch([() => props.branchId, () => props.token], () => {
   if (standalone.value) applyPresetBranch();
-  else if (val && val !== prev) await loadStaff();
+  else loadStaff();
 });
+onBeforeUnmount(() => { staffView++; clearTimeout(copyTimer); });
 </script>
 
 <style scoped>
@@ -428,11 +474,16 @@ input, select, textarea { width: 100%; min-height: 44px; padding: 10px 12px; bor
 .admission-page-staff { padding-bottom: 48px; } .admission-staff-header { display: flex; justify-content: space-between; gap: 24px; align-items: start; margin-bottom: 16px; flex-wrap: wrap; } .admission-staff-header h1 { margin-bottom: 4px; }
 .admission-filters { max-width: 240px; margin-bottom: 0; } .admission-filters label { margin: 0; }
 .admission-staff-grid { display: grid; grid-template-columns: minmax(280px, 340px) minmax(0, 1fr); gap: 20px; align-items: start; } .admission-queue, .admission-detail, .admission-panel { border: 1px solid var(--ds-hairline); border-radius: var(--ds-radius-lg); background: var(--ds-canvas); box-shadow: var(--ds-shadow-1); }
+.admission-pages { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px; padding: 8px; border-bottom: 1px solid var(--ds-hairline); }
+.admission-pages button { min-height: 44px; }
+.admission-pages, .admission-stat-chip { font-variant-numeric: tabular-nums; }
+.admission-rows { max-height: 68dvh; overflow: auto; }
 .admission-queue { overflow: hidden; } .admission-queue-item { display: grid; gap: 5px; width: 100%; padding: 16px; border: 0; border-bottom: 1px solid var(--ds-hairline); background: transparent; color: var(--ds-ink); text-align: left; cursor: pointer; } .admission-queue-item.selected { background: var(--ds-primary-wash); box-shadow: inset 3px 0 var(--ds-cta); } .admission-queue-item small { color: var(--ds-ink-mute); } .admission-next { color: var(--ds-cta) !important; font-weight: 600; }
 .admission-status { display: inline-flex; width: fit-content; padding: 3px 8px; border-radius: 999px; background: var(--ds-info-wash); color: var(--ds-cta); font-size: 11px; font-weight: 700; }
 .admission-detail { padding: clamp(18px, 4vw, 28px); display: grid; gap: 16px; } .admission-detail-head { display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; padding-bottom: 16px; border-bottom: 1px solid var(--ds-hairline); } .admission-detail h2 { margin: 10px 0 4px; } .admission-detail p { color: var(--ds-ink-mute); margin: 0; } .admission-phone { color: var(--ds-cta); font-weight: 700; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; }
 .admission-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin: 0; padding: 14px; background: var(--ds-canvas-soft); border-radius: var(--ds-radius-md); } .admission-meta div { display: grid; gap: 2px; } .admission-meta dt { font-size: 12px; color: var(--ds-ink-mute); } .admission-meta dd { margin: 0; font-weight: 600; }
-.admission-owner-panel { margin-top: 4px; } .admission-history { margin-top: 10px; padding: 14px; border: 1px solid var(--ds-hairline); border-radius: var(--ds-radius-lg); background: var(--ds-canvas-soft); } .admission-history h3 { margin-bottom: 10px; font-size: 15px; } .admission-history ol { display: grid; gap: 8px; margin: 0; padding-left: 20px; } .admission-history li { display: flex; justify-content: space-between; gap: 12px; color: var(--ds-ink); font-size: 13px; } .admission-history time { color: var(--ds-ink-mute); font-size: 12px; white-space: nowrap; }
+.admission-history { padding: 0 14px; border: 1px solid var(--ds-hairline); border-radius: var(--ds-radius-lg); background: var(--ds-canvas-soft); } .admission-history summary { cursor: pointer; min-height: 44px; line-height: 44px; font-weight: 600; }
+.admission-history[open] { padding-bottom: 14px; } .admission-history ol { display: grid; gap: 8px; margin: 0; padding-left: 20px; } .admission-history li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; color: var(--ds-ink); font-size: 13px; } .admission-history time { color: var(--ds-ink-mute); font-size: 12px; white-space: nowrap; }
 .admission-note { margin: 0; padding: 12px; background: var(--ds-primary-wash); border-radius: var(--ds-radius-md); font-size: 13px; } .admission-workflow { display: grid; gap: 14px; } .admission-panel { display: grid; gap: 10px; padding: 16px; box-shadow: none; } .admission-panel h3 { font-size: 15px; margin: 0; } .admission-mini-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; } .admission-hold-pick { display: grid; gap: 4px; font-size: var(--ds-font-size-md); font-weight: 600; } .admission-hold-pick select { min-height: 44px; font-weight: 400; }
 .admission-empty, .admission-loading { display: grid; justify-items: center; gap: 14px; padding: 48px 24px; text-align: center; color: var(--ds-ink-mute); } .admission-empty.compact { padding: 18px; border: 1px dashed var(--ds-hairline); border-radius: var(--ds-radius-md); display: flex; align-items: center; gap: 10px; text-align: left; } .admission-empty .material-symbols-outlined { font-size: 48px; color: var(--ds-primary-text); }
 .admission-skeleton { display: grid; gap: 12px; margin-bottom: 20px; } .admission-skeleton-row { height: 64px; border-radius: var(--ds-radius-md); background: linear-gradient(90deg, var(--ds-surface-0), var(--ds-primary-wash), var(--ds-surface-0)); background-size: 200% 100%; animation: admission-shimmer 1.2s ease-in-out infinite; }
@@ -503,7 +554,8 @@ input, select, textarea { width: 100%; min-height: 44px; padding: 10px 12px; bor
 @media (max-width: 720px) {
   .admission-header-actions { width: 100%; } .admission-header-actions .admission-button { flex: 1; }
   .admission-filters-bar { flex-direction: column; align-items: stretch; }
-  .admission-staff-grid { grid-template-columns: 1fr; }
+  .admission-staff-grid { grid-template-columns: minmax(0, 1fr); }
+  .admission-rows { max-height: 31dvh; }
   .admission-meta { grid-template-columns: 1fr 1fr; }
   .admission-action-buttons { flex-direction: column; align-items: stretch; }
   .admission-action-buttons .admission-button,
