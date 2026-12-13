@@ -789,6 +789,13 @@ class CourseLeaveCascadeService
             $purchased,
             self::contractSlotKeys($course)
         );
+        // #3893: cancelling a duplicate lesson long after it happened would put its make-up in the past, usually on a renewal's
+        // lesson, and the whole cancel was refused. A cancelled lesson's make-up never goes in the past: the lesson goes back
+        // to the course, and the next lesson is booked forward as usual.
+        if ($plan['append'] && strtolower((string) $leaveSession->Status) === 'cancelled'
+            && $plan['append'] < Carbon::today()->toDateString()) {
+            return [self::fetchCourseSessionRows($courseId), null, null];
+        }
         $newSession = null;
         $twoLessonDate = self::lessonsOnDate($sessions, $normalizedLeaveDate) > 1;
         if ((int) $plan['append_count'] > 0 && $plan['append']) {
