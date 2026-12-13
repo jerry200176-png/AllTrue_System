@@ -1,5 +1,5 @@
 <template>
-  <main :class="['admission-page', standalone ? 'admission-page-public' : 'admission-page-staff at-page']">
+  <main :class="['admission-page', standalone ? 'admission-page-public' : 'admission-page-staff']">
     <section v-if="standalone && !clientEnabled" class="admission-public-card admission-disabled" role="status">
       <div class="admission-kicker">全真一對一</div>
       <h1>問班入口準備中</h1>
@@ -11,10 +11,10 @@
       <p class="admission-lead">留下需求，分校主任會與您聯絡安排試聽。</p>
 
       <div v-if="submitted" class="admission-success" role="status">
-        <span class="material-symbols-outlined" aria-hidden="true">check_circle</span>
+        <CircleCheck :size="44" aria-hidden="true" />
         <h2>已收到問班需求</h2>
         <p>謝謝您，我們會依照您留下的時段與需求聯絡。</p>
-        <AtButton shape="rect" variant="primary" class="admission-button" @click="resetPublic">再提交一筆需求</AtButton>
+        <Button type="button" class="admission-button" @click="resetPublic">再提交一筆需求</Button>
       </div>
 
       <form v-else class="admission-form" @submit.prevent="submitPublic">
@@ -35,7 +35,7 @@
           <label for="admission-parent-name">家長稱呼 <span>*</span><input id="admission-parent-name" v-model.trim="publicForm.parent_name" required maxlength="64" autocomplete="name" /></label>
           <label for="admission-parent-phone">聯絡電話 <span>*</span><input id="admission-parent-phone" v-model.trim="publicForm.parent_phone" required maxlength="32" inputmode="tel" autocomplete="tel" /></label>
           <label for="admission-student-name">學生姓名 <span>*</span><input id="admission-student-name" v-model.trim="publicForm.student_name" required maxlength="64" /></label>
-          <AtButton shape="rect" variant="primary" class="admission-button" @click="advancePublicStep">下一步</AtButton>
+          <Button type="button" class="admission-button" @click="advancePublicStep">下一步</Button>
         </fieldset>
         <fieldset v-else>
           <legend id="admission-step-title" tabindex="-1">孩子想學什麼？</legend>
@@ -61,24 +61,21 @@
           <label>補充說明 <textarea v-model.trim="publicForm.public_notes" maxlength="500" rows="3" placeholder="例如：希望加強的單元（選填）"></textarea></label>
           <label class="admission-consent"><input v-model="publicForm.consent" type="checkbox" required /> 我同意 AllTrue 以此需求聯絡我 <span>*</span></label>
           <div class="admission-actions">
-            <AtButton shape="rect" variant="secondary" class="admission-button secondary" @click="setPublicStep(1)">上一步</AtButton>
-            <AtButton shape="rect" variant="primary" class="admission-button" type="submit" :loading="busy">送出問班需求</AtButton>
+            <Button type="button" variant="outline" class="admission-button" @click="setPublicStep(1)">上一步</Button>
+            <Button class="admission-button" type="submit" :aria-busy="busy || undefined" :disabled="busy">送出問班需求</Button>
           </div>
         </fieldset>
       </form>
     </section>
 
-    <template v-if="!standalone">
-      <AtPageHeader
-        title="新生問班"
-        icon="how_to_reg"
-      >
+    <PageShell v-if="!standalone">
+      <PageHeader title="新生問班">
         <template #actions>
-          <AtButton shape="rect" variant="secondary" class="admission-button" :aria-label="copySuccess ? '已複製連結' : '複製連結（公開問班）'" :title="publicFormUrl" @click="copyPublicLink"><span class="material-symbols-outlined" aria-hidden="true">content_copy</span>{{ copySuccess ? '已複製連結' : '複製連結' }}</AtButton>
-          <AtButton shape="rect" variant="secondary" class="admission-button" aria-label="查看表單（公開問班）" @click="openPublicForm"><span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>查看表單</AtButton>
-          <AtButton shape="rect" variant="secondary" class="admission-button" icon="refresh" :loading="loading" :disabled="busy" @click="loadQueue()">重新整理</AtButton>
+          <Button type="button" variant="outline" class="admission-button" :aria-label="copySuccess ? '已複製連結' : '複製連結（公開問班）'" :title="publicFormUrl" @click="copyPublicLink"><Copy :size="16" aria-hidden="true" />{{ copySuccess ? '已複製連結' : '複製連結' }}</Button>
+          <Button type="button" variant="outline" class="admission-button" aria-label="查看表單（公開問班）" @click="openPublicForm"><ExternalLink :size="16" aria-hidden="true" />查看表單</Button>
+          <Button type="button" variant="outline" class="admission-button" :aria-busy="loading || undefined" :disabled="loading || busy" @click="loadQueue()"><RefreshCw aria-hidden="true" />重新整理</Button>
         </template>
-      </AtPageHeader>
+      </PageHeader>
       <div class="admission-filters-bar">
         <div class="admission-filters" role="search" aria-label="詢問篩選">
           <label for="admission-status-filter">狀態
@@ -90,19 +87,31 @@
         </div>
         <div v-if="loaded" class="admission-stats-strip" aria-label="處理摘要">
           <span v-if="summary?.this_week != null" class="admission-stat-chip">本週新問班 {{ summary.this_week }} 筆</span>
-          <span v-if="urgentCount" class="admission-stat-chip urgent"><span class="material-symbols-outlined" aria-hidden="true">schedule</span>{{ urgentCount }} 筆需盡速聯絡</span>
-          <span v-if="unclaimedCount" class="admission-stat-chip unassigned"><span class="material-symbols-outlined" aria-hidden="true">person_alert</span>{{ unclaimedCount }} 筆待認領</span>
-          <span class="admission-stat-chip"><span class="material-symbols-outlined" aria-hidden="true">inbox</span>共 {{ total }} 筆詢問</span>
+          <template v-if="canFilterWork">
+            <Button v-for="choice in workChoices" :key="choice.key" type="button" variant="outline"
+              :class="['admission-stat-chip', choice.tone]" :disabled="busy" :aria-pressed="workFilter === choice.key"
+              @click="selectWork(choice.key)">
+              <component :is="workFilter === choice.key ? Check : choice.icon" aria-hidden="true" />
+              {{ choice.count }} 筆{{ choice.label }}
+            </Button>
+          </template>
+          <template v-else>
+            <span v-if="urgentCount" class="admission-stat-chip urgent"><Clock :size="16" aria-hidden="true" />{{ urgentCount }} 筆需盡速聯絡</span>
+            <span v-if="unclaimedCount" class="admission-stat-chip unassigned"><UserRoundSearch :size="16" aria-hidden="true" />{{ unclaimedCount }} 筆待認領</span>
+          </template>
+          <span class="admission-stat-chip"><Inbox :size="16" aria-hidden="true" />{{ workFilter ? '符合' : '共' }} {{ total }} 筆詢問</span>
         </div>
       </div>
       <p v-if="errorMessage" class="admission-error" role="alert" aria-live="assertive">{{ errorMessage }}</p>
+      <Button v-if="errorMessage && workFilter && !loaded" type="button" variant="outline" @click="clearFilter">查看全部詢問</Button>
       <div v-if="loading" class="admission-skeleton" role="status" aria-label="載入詢問中"><div v-for="n in 4" :key="n" class="admission-skeleton-row"></div></div>
-      <div v-else-if="loaded && !inquiries.length && statusFilter" class="admission-empty compact">
-        <h2>沒有「{{ statusLabel(statusFilter) }}」的詢問</h2>
+      <div v-else-if="loaded && !inquiries.length && (statusFilter || workFilter)" class="admission-empty compact">
+        <h2 v-if="workFilter">目前沒有符合篩選的待辦</h2>
+        <h2 v-else>沒有「{{ statusLabel(statusFilter) }}」的詢問</h2>
         <Button type="button" variant="outline" @click="clearFilter">查看全部詢問</Button>
       </div>
       <div v-else-if="loaded && !inquiries.length" class="admission-empty">
-        <span class="material-symbols-outlined admission-empty-icon" aria-hidden="true">how_to_reg</span>
+        <UserRoundCheck :size="48" aria-hidden="true" />
         <h2>目前沒有新詢問</h2>
         <p class="admission-empty-lead">公開問班送出後，這裡會出現下一步工作。主任可在此進行「聯絡家長 → 安排試聽 → 記錄結果 → 正式報名」完整推進。</p>
         <div class="admission-empty-flow" aria-label="招生處理流程">
@@ -115,12 +124,12 @@
           <div class="admission-flow-step"><div class="admission-flow-num">4</div><strong>試聽轉正報名</strong><small>試聽後沿用資料轉正式課</small></div>
         </div>
         <div class="admission-empty-actions">
-          <AtButton shape="rect" variant="primary" class="admission-button" @click="copyPublicLink"><span class="material-symbols-outlined" aria-hidden="true">content_copy</span>{{ copySuccess ? '已複製問班連結！' : '複製公開問班連結' }}</AtButton>
-          <AtButton shape="rect" variant="secondary" class="admission-button secondary" @click="openPublicForm"><span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>查看公開問班表單</AtButton>
-          <AtButton shape="rect" variant="secondary" class="admission-button secondary" :loading="loading" @click="loadQueue"><span v-if="!loading" class="material-symbols-outlined" aria-hidden="true">refresh</span>重新整理</AtButton>
+          <Button type="button" class="admission-button" @click="copyPublicLink"><Copy :size="16" aria-hidden="true" />{{ copySuccess ? '已複製問班連結！' : '複製公開問班連結' }}</Button>
+          <Button type="button" variant="outline" class="admission-button" @click="openPublicForm"><ExternalLink :size="16" aria-hidden="true" />查看公開問班表單</Button>
+          <Button type="button" variant="outline" class="admission-button" :aria-busy="loading || undefined" :disabled="loading" @click="loadQueue()"><RefreshCw v-if="!loading" :size="16" aria-hidden="true" />重新整理</Button>
         </div>
         <div class="admission-empty-hint-card">
-          <div class="admission-hint-title"><span class="material-symbols-outlined" aria-hidden="true">help_outline</span><strong>家長若透過 LINE、電話或現場來訪？</strong></div>
+          <div class="admission-hint-title"><CircleHelp :size="16" aria-hidden="true" /><strong>家長若透過 LINE、電話或現場來訪？</strong></div>
           <p>您可以開啟公開問班表單代為記錄，或點擊「複製公開問班連結」將表單分享至 LINE 官方帳號、社群貼文或即時訊息。家長送出後將立即在此顯示，學生資料不需在排課時重複建檔。</p>
         </div>
       </div>
@@ -132,10 +141,10 @@
             <Button type="button" variant="outline" :disabled="busy || page >= lastPage" @click="changePage(page + 1)">下一頁</Button>
           </nav>
           <div ref="queueList" class="admission-rows">
-            <button v-for="item in inquiries" :key="item.id" type="button" :class="['admission-queue-item', { selected: selectedId === item.id }]" :aria-pressed="selectedId === item.id" :disabled="busy" @click="selectInquiry(item.id)">
+            <button v-for="{ item, badge } in queueItems" :key="item.id" type="button" :class="['admission-queue-item', { selected: selectedId === item.id }]" :aria-pressed="selectedId === item.id" :disabled="busy" @click="selectInquiry(item.id)">
               <div class="admission-queue-top">
                 <span :class="['admission-status', 'status-' + item.status]">{{ statusLabel(item.status) }}</span>
-                <span v-if="openInquiry(item) && getFollowUpMeta(item.follow_up_at)" :class="['admission-badge', getFollowUpMeta(item.follow_up_at).type]">{{ getFollowUpMeta(item.follow_up_at).label }}</span>
+                <span v-if="badge" :class="['admission-badge', badge.type]">{{ badge.label }}</span>
                 <span v-else-if="!item.owner_id && openInquiry(item)" class="admission-badge unassigned">待認領</span>
               </div>
               <strong>{{ item.student_name }}</strong>
@@ -153,7 +162,7 @@
                 :aria-current="stage.key === detail.status ? 'step' : undefined"
                 :class="['admission-pipeline-node', getStageState(stage.key, detail.status)]">
                 <span class="admission-pipeline-marker" aria-hidden="true">
-                  <span v-if="getStageState(stage.key, detail.status) === 'completed'" class="material-symbols-outlined">check</span>
+                  <Check v-if="getStageState(stage.key, detail.status) === 'completed'" :size="14" aria-hidden="true" />
                   <span v-else>{{ idx + 1 }}</span>
                 </span>
                 <span class="admission-pipeline-label">{{ stage.label }}</span>
@@ -163,18 +172,18 @@
           <div class="admission-detail-head">
             <div>
               <span :class="['admission-status', 'status-' + detail.status]">{{ statusLabel(detail.status) }}</span>
-              <span v-if="openInquiry(detail) && getFollowUpMeta(detail.follow_up_at)" :class="['admission-badge', getFollowUpMeta(detail.follow_up_at).type]">{{ getFollowUpMeta(detail.follow_up_at).label }}</span>
+              <span v-if="detailBadge" :class="['admission-badge', detailBadge.type]">{{ detailBadge.label }}</span>
               <h2>{{ detail.student_name }}</h2>
               <p>{{ [detail.grade, detail.school_name, detail.subject].filter(Boolean).join(' · ') }}</p>
             </div>
-            <a class="admission-phone" :href="'tel:' + detail.parent_phone"><span class="material-symbols-outlined" aria-hidden="true">phone</span>{{ detail.parent_name }} · {{ detail.parent_phone }}</a>
+            <a class="admission-phone" :href="'tel:' + detail.parent_phone"><Phone :size="16" aria-hidden="true" />{{ detail.parent_name }} · {{ detail.parent_phone }}</a>
           </div>
           <dl class="admission-meta">
             <div><dt>方便時段</dt><dd>{{ (detail.preferred_slots || []).join('、') || '未填' }}</dd></div>
             <div>
               <dt>目前負責</dt>
               <dd>
-                <AtButton v-if="!detail.owner_id && openInquiry(detail)" shape="rect" variant="primary" class="admission-button" :loading="busy" @click="claimInquiry">由我負責</AtButton>
+                <Button v-if="!detail.owner_id && openInquiry(detail)" type="button" class="admission-button" :aria-busy="busy || undefined" :disabled="busy" @click="claimInquiry">由我負責</Button>
                 <span v-else>{{ detail.owner_name || '未指派' }}</span>
               </dd>
             </div>
@@ -182,16 +191,16 @@
           <p v-if="detail.public_notes" class="admission-note"><strong>家長留言　</strong>{{ detail.public_notes }}</p>
           <div v-if="openInquiry(detail)" class="admission-panel">
             <h3>安排下次追蹤</h3>
-            <div class="admission-mini-form"><input v-model="followUpAt" type="date" aria-label="下次追蹤日期" /><AtButton shape="rect" variant="primary" class="admission-button" :loading="busy" @click="saveFollowUp">儲存追蹤</AtButton></div>
+            <div class="admission-mini-form"><input v-model="followUpAt" type="date" aria-label="下次追蹤日期" /><Button type="button" class="admission-button" :aria-busy="busy || undefined" :disabled="busy" @click="saveFollowUp">儲存追蹤</Button></div>
           </div>
           <div class="admission-workflow" aria-label="當前推進動作">
             <div v-if="openInquiry(detail)" class="admission-action-box">
-              <div v-if="detail.next_action && detail.next_action !== 'claim'" class="admission-action-title"><span class="material-symbols-outlined" aria-hidden="true">play_circle</span><strong>下一步：{{ nextActionLabel(detail.next_action) }}</strong></div>
+              <div v-if="detail.next_action && detail.next_action !== 'claim'" class="admission-action-title"><CirclePlay :size="16" aria-hidden="true" /><strong>下一步：{{ nextActionLabel(detail.next_action) }}</strong></div>
               <div v-if="detail.status === 'new'" class="admission-action-content">
                 <textarea v-model="contactNote" aria-label="聯絡重點" rows="2" maxlength="1000" placeholder="記錄本次聯絡重點（選填）"></textarea>
                 <div class="admission-action-buttons">
-                  <AtButton shape="rect" variant="primary" class="admission-button" :loading="busy" @click="contactInquiry">記錄已電訪聯絡</AtButton>
-                  <AtButton shape="rect" variant="danger" class="admission-button" :loading="busy" @click="markLost">標為暫不繼續</AtButton>
+                  <Button type="button" class="admission-button" :aria-busy="busy || undefined" :disabled="busy" @click="contactInquiry">記錄已電訪聯絡</Button>
+                  <Button type="button" variant="destructive" class="admission-button" :aria-busy="busy || undefined" :disabled="busy" @click="markLost">標為暫不繼續</Button>
                 </div>
                 <div class="admission-direct-trial-toggle"><button type="button" class="admission-link-btn" @click="showDirectTrial = !showDirectTrial">{{ showDirectTrial ? '收起直接排試聽' : '家長已明確預約？點此直接安排試聽 →' }}</button></div>
               </div>
@@ -210,27 +219,27 @@
                   <input v-model="trial.duration_minutes" type="number" min="30" max="480" step="30" required aria-label="分鐘數" />
                 </div>
                 <div class="admission-action-buttons">
-                  <AtButton shape="rect" variant="primary" class="admission-button" :loading="busy" :disabled="!trial.teacher_id || !trial.trial_date" @click="scheduleTrial">建立試聽（帶入學生資料）</AtButton>
-                  <AtButton v-if="detail.status === 'contacted'" shape="rect" variant="danger" class="admission-button" :loading="busy" @click="markLost">標為暫不繼續</AtButton>
+                  <Button type="button" class="admission-button" :aria-busy="busy || undefined" :disabled="busy || !trial.teacher_id || !trial.trial_date" @click="scheduleTrial">建立試聽（帶入學生資料）</Button>
+                  <Button v-if="detail.status === 'contacted'" type="button" variant="destructive" class="admission-button" :aria-busy="busy || undefined" :disabled="busy" @click="markLost">標為暫不繼續</Button>
                 </div>
               </div>
               <div v-if="detail.status === 'trial_scheduled'" class="admission-action-content">
                 <p>試聽課程已建立。試聽結束後，請在此記錄學生出席狀況與家長回饋。</p>
                 <select v-model="trialResult" aria-label="試聽結果"><option value="attended">已出席</option><option value="no_show">未到</option><option value="cancelled">取消</option><option value="not_suitable">不合適</option></select>
                 <div class="admission-action-buttons">
-                  <AtButton shape="rect" variant="primary" class="admission-button" :loading="busy" @click="recordResult">儲存結果</AtButton>
+                  <Button type="button" class="admission-button" :aria-busy="busy || undefined" :disabled="busy" @click="recordResult">儲存結果</Button>
                 </div>
               </div>
               <div v-if="detail.status === 'trial_completed'" class="admission-action-content">
                 <p>試聽結果為<strong>{{ resultLabel(detail.trial_result) || '未記錄' }}</strong>。{{ canEnroll ? '確認堂數與開課日後即可報名。' : '僅已出席的試聽可轉正式報名。' }}</p>
                 <div v-if="canEnroll" class="admission-mini-form"><input v-model="formal.sessions" type="number" min="1" max="500" aria-label="正式堂數" /><input v-model="formal.start_date" type="date" aria-label="正式開課日" /></div>
                 <div class="admission-action-buttons">
-                  <AtButton v-if="canEnroll" shape="rect" variant="primary" class="admission-button" :loading="busy" :disabled="!formal.start_date" @click="enroll">轉正式報名</AtButton>
-                  <AtButton shape="rect" variant="danger" class="admission-button" :loading="busy" @click="markLost">標為暫不繼續</AtButton>
+                  <Button v-if="canEnroll" type="button" class="admission-button" :aria-busy="busy || undefined" :disabled="busy || !formal.start_date" @click="enroll">轉正式報名</Button>
+                  <Button type="button" variant="destructive" class="admission-button" :aria-busy="busy || undefined" :disabled="busy" @click="markLost">標為暫不繼續</Button>
                 </div>
               </div>
             </div>
-            <div v-if="detail.status === 'enrolled'" class="admission-success compact" role="status"><span class="material-symbols-outlined" aria-hidden="true">task_alt</span>已連結正式課程</div>
+            <div v-if="detail.status === 'enrolled'" class="admission-success compact" role="status"><CircleCheck :size="16" aria-hidden="true" />已連結正式課程</div>
             <div v-if="detail.status === 'lost'" class="admission-empty compact" role="status">此詢問已結案（暫不繼續）。</div>
           </div>
           <details v-if="detail.history?.length" class="admission-history" aria-label="詢問歷程">
@@ -239,7 +248,7 @@
           </details>
         </article>
       </div>
-    </template>
+    </PageShell>
   </main>
 </template>
 
@@ -253,8 +262,8 @@ import { holdDurationMinutes } from '../lib/trialHolds.js';
 import { GRADES, SUBJECTS } from '../lib/constants';
 import { buildPublicAdmissionsUrl, parsePublicAdmissionsContext, matchPresetCampus } from '../lib/admissionsUrl';
 import perfFlags from '../lib/perfFlags';
-import AtButton from '../components/design-system/AtButton.vue';
-import AtPageHeader from '../components/design-system/AtPageHeader.vue';
+import { Check, CircleCheck, CircleHelp, CirclePlay, Clock, Copy, ExternalLink, Inbox, Phone, RefreshCw, UserRoundCheck, UserRoundSearch } from 'lucide-vue-next';
+import { PageHeader, PageShell } from '../components/ui/page';
 import { Button } from '../components/ui/button';
 import { admissionDay, openInquiry, useAdmissionQueue } from '../composables/useAdmissionQueue.js';
 
@@ -266,8 +275,17 @@ const step = ref(1), busy = ref(false), submitted = ref(false);
 const errorMessage = ref(''), contactNote = ref(''), followUpAt = ref('');
 const {
   inquiries, selectedId, detail, loaded, loading, loadingDetail, page, lastPage, total,
-  statusFilter, summary, unclaimedCount, urgentCount, loadQueue, selectInquiry,
+  statusFilter, workFilter, canFilterWork, followUpThrough, summary, unclaimedCount, urgentCount, loadQueue, selectInquiry,
 } = useAdmissionQueue(props, errorMessage);
+const workChoices = computed(() => [
+  { key: 'due', tone: 'urgent', icon: Clock, count: urgentCount.value, label: '需盡速聯絡' },
+  { key: 'unclaimed', tone: 'unassigned', icon: UserRoundSearch, count: unclaimedCount.value, label: '待認領' },
+].filter(choice => choice.count > 0 || workFilter.value === choice.key));
+
+function selectWork(work) {
+  workFilter.value = workFilter.value === work ? '' : work;
+  changePage(1);
+}
 const queueList = ref(null);
 async function changePage(target) {
   await loadQueue(target);
@@ -325,10 +343,16 @@ const publicFormUrl = computed(() => {
   if (typeof window === 'undefined') return buildPublicAdmissionsUrl({ branchId: props.branchId });
   return buildPublicAdmissionsUrl({ origin: window.location.origin || '', pathname: window.location.pathname || '', branchId: props.branchId });
 });
+const queueItems = computed(() => inquiries.value.map(item => ({
+  item, badge: openInquiry(item) ? getFollowUpMeta(item.follow_up_at) : null,
+})));
+const detailBadge = computed(() => detail.value && openInquiry(detail.value)
+  ? getFollowUpMeta(detail.value.follow_up_at) : null);
+
 function getFollowUpMeta(dateStr) {
   const target = admissionDay(dateStr);
   if (!target) return null;
-  const today = ymdInTaipei();
+  const today = followUpThrough.value || ymdInTaipei();
   if (target < today) return { type: 'overdue', label: `逾期 (${target.slice(5)})` };
   if (target === today) return { type: 'today', label: '今日需追蹤' };
   return { type: 'future', label: `追蹤 ${target.slice(5)}` };
@@ -400,6 +424,7 @@ watch(detail, (row) => {
 });
 
 function clearFilter() {
+  workFilter.value = '';
   statusFilter.value = '';
   loadQueue(1);
 }
@@ -440,6 +465,7 @@ async function runAction(action, payload) {
 }
 
 async function loadStaff() {
+  workFilter.value = '';
   const view = ++staffView;
   teachers.value = [];
   trialHolds.value = [];
@@ -478,12 +504,10 @@ h1 { margin: 8px 0; font-size: clamp(26px, 5vw, 36px); line-height: 1.2; }
 fieldset { border: 0; } legend { margin-bottom: 16px; font-size: 18px; font-weight: 700; }
 label { display: grid; gap: 6px; margin: 14px 0; font-size: 13px; font-weight: 600; } label span { color: var(--ds-danger); }
 input, select, textarea { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--ds-hairline-input); border-radius: var(--ds-radius-md); background: var(--ds-canvas); color: var(--ds-ink); font: inherit; } textarea { min-height: 90px; resize: vertical; }
-.admission-button:not(.at-btn) { min-height: 44px; padding: 10px 18px; border: 0; border-radius: var(--ds-radius-md); background: var(--ds-cta); color: var(--ds-on-cta); font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px; } .admission-button:not(.at-btn):disabled { opacity: .55; cursor: wait; } .admission-button.secondary:not(.at-btn) { border: 1px solid var(--ds-hairline-input); background: transparent; color: var(--ds-ink); }
 .admission-actions { display: flex; justify-content: space-between; gap: 12px; margin-top: 22px; } .admission-actions .admission-button:last-child { flex: 1; }
 .admission-consent { display: flex; align-items: center; gap: 8px; } .admission-consent input { width: 20px; min-height: 20px; }
 .admission-error { margin: 14px 0; padding: 10px 12px; border-radius: var(--ds-radius-md); background: var(--ds-danger-wash); color: var(--ds-danger); }
-.admission-success { display: grid; gap: 10px; justify-items: start; padding: 24px 0; } .admission-success .material-symbols-outlined { color: var(--ds-success); font-size: 44px; } .admission-success.compact { display: flex; align-items: center; padding: 16px; border-radius: var(--ds-radius-md); background: var(--ds-success-wash); color: var(--ds-success); }
-.admission-page-staff { padding-bottom: 48px; } .admission-staff-header { display: flex; justify-content: space-between; gap: 24px; align-items: start; margin-bottom: 16px; flex-wrap: wrap; } .admission-staff-header h1 { margin-bottom: 4px; }
+.admission-success { display: grid; gap: 10px; justify-items: start; padding: 24px 0; } .admission-success > svg { color: var(--ds-success); } .admission-success.compact { display: flex; align-items: center; padding: 16px; border-radius: var(--ds-radius-md); background: var(--ds-success-wash); color: var(--ds-success); }
 .admission-filters { max-width: 240px; margin-bottom: 0; } .admission-filters label { margin: 0; }
 .admission-staff-grid { display: grid; grid-template-columns: minmax(280px, 340px) minmax(0, 1fr); gap: 20px; align-items: start; } .admission-queue, .admission-detail, .admission-panel { border: 1px solid var(--ds-hairline); border-radius: var(--ds-radius-lg); background: var(--ds-canvas); box-shadow: var(--ds-shadow-1); }
 .admission-pages { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px; padding: 8px; border-bottom: 1px solid var(--ds-hairline); }
@@ -497,18 +521,20 @@ input, select, textarea { width: 100%; min-height: 44px; padding: 10px 12px; bor
 .admission-history { padding: 0 14px; border: 1px solid var(--ds-hairline); border-radius: var(--ds-radius-lg); background: var(--ds-canvas-soft); } .admission-history summary { cursor: pointer; min-height: 44px; line-height: 44px; font-weight: 600; }
 .admission-history[open] { padding-bottom: 14px; } .admission-history ol { display: grid; gap: 8px; margin: 0; padding-left: 20px; } .admission-history li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; color: var(--ds-ink); font-size: 13px; } .admission-history time { color: var(--ds-ink-mute); font-size: 12px; white-space: nowrap; }
 .admission-note { margin: 0; padding: 12px; background: var(--ds-primary-wash); border-radius: var(--ds-radius-md); font-size: 13px; } .admission-workflow { display: grid; gap: 14px; } .admission-panel { display: grid; gap: 10px; padding: 16px; box-shadow: none; } .admission-panel h3 { font-size: 15px; margin: 0; } .admission-mini-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; } .admission-hold-pick { display: grid; gap: 4px; font-size: var(--ds-font-size-md); font-weight: 600; } .admission-hold-pick select { min-height: 44px; font-weight: 400; }
-.admission-empty, .admission-loading { display: grid; justify-items: center; gap: 14px; padding: 48px 24px; text-align: center; color: var(--ds-ink-mute); } .admission-empty.compact { padding: 18px; border: 1px dashed var(--ds-hairline); border-radius: var(--ds-radius-md); display: flex; align-items: center; gap: 10px; text-align: left; } .admission-empty .material-symbols-outlined { font-size: 48px; color: var(--ds-primary-text); }
+.admission-empty, .admission-loading { display: grid; justify-items: center; gap: 14px; padding: 48px 24px; text-align: center; color: var(--ds-ink-mute); } .admission-empty.compact { padding: 18px; border: 1px dashed var(--ds-hairline); border-radius: var(--ds-radius-md); display: flex; align-items: center; gap: 10px; text-align: left; } .admission-empty > svg { color: var(--ds-primary-text); }
 .admission-skeleton { display: grid; gap: 12px; margin-bottom: 20px; } .admission-skeleton-row { height: 64px; border-radius: var(--ds-radius-md); background: linear-gradient(90deg, var(--ds-surface-0), var(--ds-primary-wash), var(--ds-surface-0)); background-size: 200% 100%; animation: admission-shimmer 1.2s ease-in-out infinite; }
 @keyframes admission-shimmer { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
 
 /* Clarity workflow extensions */
 .admission-branch-preset-hint { display: block; margin-top: 4px; font-size: 13px; color: var(--ds-cta); font-weight: 500; }
-.admission-header-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .admission-filters-bar { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
 .admission-stats-strip { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .admission-stat-chip { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 999px; background: var(--ds-canvas-soft); border: 1px solid var(--ds-hairline); font-size: 12px; color: var(--ds-ink); }
 .admission-stat-chip.unassigned { background: var(--ds-primary-wash); color: var(--ds-cta); font-weight: 600; }
 .admission-stat-chip.urgent { background: var(--ds-warning-wash); color: var(--ds-warning); font-weight: 600; }
+button.admission-stat-chip { min-height: 44px; height: auto; font-size: 14px; color: var(--ds-ink); }
+button.admission-stat-chip[aria-pressed="true"] { box-shadow: inset 0 0 0 2px currentColor; }
+button.admission-stat-chip:focus-visible { outline: 2px solid var(--ds-cta); outline-offset: 2px; }
 .admission-empty-lead { max-width: 580px; font-size: 14px; line-height: 1.6; margin: 0; }
 .admission-empty-flow { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 14px 10px; border-radius: var(--ds-radius-md); background: var(--ds-canvas-soft); border: 1px solid var(--ds-hairline); flex-wrap: wrap; }
 .admission-flow-step { display: grid; justify-items: center; gap: 2px; min-width: 100px; text-align: center; }
@@ -546,37 +572,15 @@ input, select, textarea { width: 100%; min-height: 44px; padding: 10px 12px; bor
 .admission-link-btn { min-height: 44px; padding: 8px 0; border: 0; background: transparent; color: var(--ds-cta); font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: underline; }
 .danger-text { color: var(--ds-danger); }
 
-/* Use the shared control rhythm for this workflow's actions. */
-.admission-page .at-btn {
-  min-height: var(--ds-control-height-touch, 44px);
-}
-.admission-page .at-btn.admission-button {
-  border-radius: var(--ds-radius-md);
-  font-weight: 700;
-}
-.admission-page .at-btn.admission-button.at-btn--primary {
-  background: var(--ds-cta);
-  color: var(--ds-on-cta);
-}
-.admission-page .at-btn.admission-button.at-btn--secondary {
-  background: var(--ds-canvas);
-  color: var(--ds-primary-text);
-  border-color: var(--ds-primary);
-}
-.admission-page .at-btn.admission-button.at-btn--danger {
-  background: var(--ds-danger);
-  color: var(--ds-on-cta);
-}
+.admission-button { min-height: 44px; height: auto; max-width: 100%; white-space: normal; }
 
 @media (max-width: 720px) {
-  .admission-header-actions { width: 100%; } .admission-header-actions .admission-button { flex: 1; }
   .admission-filters-bar { flex-direction: column; align-items: stretch; }
   .admission-staff-grid { grid-template-columns: minmax(0, 1fr); }
   .admission-rows { max-height: 31dvh; }
   .admission-meta { grid-template-columns: 1fr 1fr; }
   .admission-action-buttons { flex-direction: column; align-items: stretch; }
-  .admission-action-buttons .admission-button,
-  .admission-action-buttons .at-btn { width: 100%; }
+  .admission-action-buttons .admission-button { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; } }
 </style>

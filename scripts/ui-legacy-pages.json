@@ -27,7 +27,6 @@
   "src/components/tuition/ContractCard.vue",
   "src/components/tuition/MonthlyDraftsPanel.vue",
   "src/components/tuition/PaymentAllocation.vue",
-  "src/pages/AdmissionInquiriesPage.vue",
   "src/pages/BranchManagementPage.vue",
   "src/pages/ChatPage.vue",
   "src/pages/DirectorAccountsPage.vue",
