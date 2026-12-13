@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\McpOAuthController;
+use App\Http\Middleware\AssignRequestId;
 use App\Http\Middleware\McpGate;
 use App\Http\Middleware\RequireMcpEnabled;
 use App\Mcp\Servers\AllTrueServer;
@@ -19,5 +20,5 @@ Route::post('/oauth/token', [McpOAuthController::class, 'token'])->middleware('t
 
 // Apply the runtime flag to every method the package registers, including its 405 responses.
 Route::middleware(RequireMcpEnabled::class)->group(static function () {
-    Mcp::web('/mcp', AllTrueServer::class)->middleware([McpGate::class, 'throttle:120,1']);
+    Mcp::web('/mcp', AllTrueServer::class)->middleware([AssignRequestId::class.':server', McpGate::class, 'throttle:120,1']);
 });

@@ -7,6 +7,14 @@ use Tests\TestCase;
 
 class SecurityAuditEventTest extends TestCase
 {
+    public function test_duration_must_be_a_non_negative_integer(): void
+    {
+        foreach ([-1, 'private-text', '50', 0.5, true] as $invalid) {
+            $this->assertSame([], SecurityAuditEvent::metadata(['duration_ms' => $invalid]));
+        }
+        $this->assertSame(['duration_ms' => 0], SecurityAuditEvent::metadata(['duration_ms' => 0]));
+    }
+
     public function test_refs_are_stable_hashed_and_not_plaintext(): void
     {
         $ref = SecurityAuditEvent::ref('line_user', 'Uaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');

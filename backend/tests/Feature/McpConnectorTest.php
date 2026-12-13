@@ -379,6 +379,153 @@ class McpConnectorTest extends TestCase
         $this->assertGreaterThan(0, $meta['result_bytes']);
     }
 
+    public function test_help_source_outage_is_not_an_empty_success(): void
+    {
+        $access = $this->connect($this->allowedUser())['access_token'];
+        $base = base_path();
+        try {
+            // Simulate a runtime without the checked-out staff cards. Never move real files.
+            $this->app->setBasePath($base.'/missing-staff-docs/backend');
+            $failed = $this->postJson('/mcp', $this->rpc('search_help', ['query' => '請假']), $this->bearer($access))
+                ->assertOk()->assertJsonPath('result.isError', true);
+            $this->assertArrayNotHasKey('structuredContent', $failed->json('result'));
+        } finally {
+            $this->app->setBasePath($base);
+        }
+        $retry = $this->postJson('/mcp', $this->rpc('search_help', ['query' => 'ZZ_NoSuchCard_6223']), $this->bearer($access));
+        $retry->assertOk()->assertJsonPath('result.isError', false)->assertJsonPath('result.structuredContent.results', []);
+    }
+
+    public function test_staff_help_distinguishes_an_incomplete_catalog_from_a_real_miss_and_recovers(): void
+    {
+        $headers = $this->bearer($this->connect($this->allowedUser())['access_token']);
+        $base = base_path();
+        $root = sys_get_temp_dir().'/alltrue-staff-cards-'.\Illuminate\Support\Str::uuid();
+        $legacy = $root.'/docs/STAFF_UPDATES.yml';
+        $current = $root.'/docs/staff-updates/topic.yml';
+        $card = static fn (string $id, string $title): string => json_encode(['updates' => [[
+            'id' => $id, 'published_at' => '2026-12-13', 'audiences' => ['director'], 'title' => $title,
+            'summary' => '每週任務', 'items' => [['category' => 'improved', 'text' => '開啟清單']],
+        ]]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        $ask = fn (string $word) => $this->postJson('/mcp', $this->rpc('search_help', ['query' => $word]), $headers)->assertOk();
+        try {
+            mkdir($root.'/backend', 0700, true);
+            mkdir(dirname($current), 0700, true);
+            $this->app->setBasePath($root.'/backend');
+            file_put_contents($legacy, $card('old', '複習進度'));
+            foreach ([null, 'updates: [', 'updates: []', 'updates: [{title: 標題}]'] as $partial) {
+                if ($partial !== null) {
+                    file_put_contents($current, $partial);
+                }
+                $failure = $ask('新任務')->assertJsonPath('result.isError', true);
+                $this->assertArrayNotHasKey('structuredContent', $failure->json('result'));
+            }
+            file_put_contents($current, $card('new', '新任務 0 項'));
+            $ask('0')->assertJsonPath('result.isError', false)->assertJsonPath('result.structuredContent.results.0.title', '新任務 0 項');
+            $ask('不存在')->assertJsonPath('result.isError', false)->assertJsonPath('result.structuredContent.results', []);
+            unlink($legacy);
+            $ask('複習')->assertJsonPath('result.isError', true);
+        } finally {
+            $this->app->setBasePath($base);
+            (new \Illuminate\Filesystem\Filesystem())->deleteDirectory($root);
+        }
+    }
+
+    public function test_a_failed_tool_and_retry_have_independent_trace_ids_and_no_payload_in_the_audit(): void
+    {
+        $user = $this->allowedUser();
+        $access = $this->connect($user)['access_token'];
+        $clientId = (string) \Illuminate\Support\Str::uuid();
+        $headers = $this->bearer($access) + ['X-Request-Id' => $clientId];
+        $failOnce = true;
+        DB::listen(function ($query) use (&$failOnce) {
+            if ($failOnce && str_contains($query->sql, 'bug_reports')) {
+                $failOnce = false;
+                throw new \RuntimeException('private backend failure');
+            }
+        });
+        $call = $this->rpc('my_reports');
+        $failed = $this->postJson('/mcp', $call, $headers)->assertOk()->assertJsonPath('result.isError', true);
+        $this->assertStringNotContainsString('private', $failed->getContent());
+        $this->assertStringContainsString('原畫面', $failed->json('result.content.0.text'));
+        $this->assertArrayNotHasKey('structuredContent', $failed->json('result'));
+        $retry = $this->postJson('/mcp', $call, $headers)->assertOk()->assertJsonPath('result.isError', false);
+        $bad = $this->postJson('/mcp', $this->rpc('search_help', ['query' => ['private question']]), $headers)
+            ->assertOk()->assertJsonPath('result.isError', true);
+
+        config(['ai_mcp.allowed_user_ids' => []]);
+        $revoked = $this->postJson('/mcp', $call, $headers)->assertForbidden();
+        $ids = [];
+        foreach ([[$failed, 'read_failed'], [$retry, 'ok'], [$bad, 'invalid_input'], [$revoked, 'not_allowed']] as [$response, $reason]) {
+            $id = $response->headers->get('X-Request-Id');
+            $this->assertTrue(\Illuminate\Support\Str::isUuid($id));
+            $this->assertNotSame($clientId, $id);
+            $ids[] = $id;
+            $event = DB::table('security_audit_events')->where('event_type', 'mcp.call')->where('correlation_id', $id)->sole();
+            $this->assertStringNotContainsString('private', $event->metadata);
+            $this->assertStringNotContainsString($access, $event->metadata);
+            $meta = json_decode($event->metadata, true, 512, JSON_THROW_ON_ERROR);
+            $this->assertSame($reason, $meta['reason_code']);
+            if ($response !== $revoked) {
+                $this->assertSame(\App\Models\SecurityAuditEvent::ref('user', $user->id), $event->actor_ref);
+                $this->assertIsInt($meta['duration_ms']);
+                $this->assertGreaterThanOrEqual(0, $meta['duration_ms']);
+            }
+        }
+        $this->assertCount(4, array_unique($ids));
+    }
+
+    public function test_usage_counts_attempts_separately_from_denials_and_unknown_business_outcomes(): void
+    {
+        $this->freezeTime();
+        $this->assertSame(0, \Illuminate\Support\Facades\Artisan::call('mcp:usage'));
+        $empty = json_decode(\Illuminate\Support\Facades\Artisan::output(), false, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame('{}', json_encode($empty->tools));
+        $this->assertSame('{}', json_encode($empty->gate_refusals));
+        $event = static function (string $tool, string $outcome, array $meta, int $age = 1) {
+            DB::table('security_audit_events')->insert([
+                'event_type' => 'mcp.call', 'correlation_id' => (string) \Illuminate\Support\Str::uuid(),
+                'occurred_at' => now()->subHours($age), 'outcome' => $outcome, 'retention_until' => now()->addDay(),
+                'metadata' => json_encode(['tool' => $tool, 'arg_keys' => 'private-field'] + $meta, JSON_THROW_ON_ERROR),
+            ]);
+        };
+        $event('my_reports', 'success', ['result_bytes' => 64, 'duration_ms' => 45]);
+        $event('my_reports', 'success', ['result_bytes' => 16]); // historical row, no timer
+        $event('my_reports', 'failure', ['duration_ms' => 15, 'reason_code' => 'invalid_input']);
+        $event('my_reports', 'failure', ['duration_ms' => 60, 'reason_code' => 'read_failed']);
+        $event('my_reports', 'success', ['duration_ms' => 999], 25);
+        // Half-open window. Zero is a measurement, a missing value or invalid legacy value is not.
+        $event('whoami', 'success', ['duration_ms' => 0, 'result_bytes' => 0], 24);
+        $event('whoami', 'success', ['duration_ms' => 2, 'result_bytes' => 8]);
+        $event('whoami', 'success', ['duration_ms' => 3, 'result_bytes' => 4]);
+        $event('whoami', 'failure', ['duration_ms' => -7, 'result_bytes' => -4]);
+        $event('whoami', 'failure', ['duration_ms' => '12', 'result_bytes' => '8']);
+        $event('whoami', 'failure', ['duration_ms' => 999], 0);
+        $event('private-tool', 'failure', ['reason_code' => 'private-description']);
+        $event('private-tool', 'denied', ['reason_code' => 'no_campus']);
+        $event('private-tool', 'denied', ['reason_code' => 'private-reason']);
+        $this->assertSame(0, \Illuminate\Support\Facades\Artisan::call('mcp:usage'));
+        $raw = \Illuminate\Support\Facades\Artisan::output();
+        $this->assertStringNotContainsString('private', $raw);
+        $report = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame(now()->startOfSecond()->toIso8601String(), $report['before']);
+        $this->assertSame(now()->startOfSecond()->subHours(24)->toIso8601String(), $report['since']);
+        $this->assertSame([
+            'attempts' => 5, 'successes' => 3, 'invalid_input' => 0, 'read_failed' => 0, 'other_failures' => 2,
+            'timed' => 3, 'max_ms' => 3, 'result_bytes' => 12, 'mean_ms' => 1.67,
+        ], $report['tools']['whoami']);
+        $this->assertSame(['no_campus' => 1, 'other' => 1], $report['gate_refusals']);
+        $this->assertSame([
+            'attempts' => 4, 'successes' => 2, 'invalid_input' => 1, 'read_failed' => 1, 'other_failures' => 0,
+            'timed' => 3, 'max_ms' => 60, 'result_bytes' => 80, 'mean_ms' => 40,
+        ], $report['tools']['my_reports']);
+        $this->assertSame(1, $report['tools']['other']['other_failures']);
+        $this->assertNull($report['tools']['other']['mean_ms']);
+        $this->assertNull($report['verified_tasks']);
+        $this->assertNull($report['model_tokens']);
+        $this->assertNull($report['model_cost']);
+    }
+
     public function test_my_reports_returns_only_own_reports_without_text(): void
     {
         $me = $this->allowedUser('T');

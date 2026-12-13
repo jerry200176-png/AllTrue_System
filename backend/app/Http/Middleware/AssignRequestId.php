@@ -13,12 +13,14 @@ use Illuminate\Support\Str;
  */
 class AssignRequestId
 {
-    public function handle(Request $request, Closure $next)
+    public function handle(Request $request, Closure $next, string $source = 'client')
     {
-        $id = (string) $request->header('X-Request-Id', '');
+        // A public connector must never supply an identifier used in our audit trail.
+        $id = $source === 'server' ? '' : (string) $request->header('X-Request-Id', '');
         if (!preg_match('/^[A-Za-z0-9-]{8,64}$/', $id)) {
             $id = (string) Str::uuid();
         }
+        $request->attributes->set('request_id', $id);
         Log::withContext(['request_id' => $id]);
 
         $response = $next($request);
