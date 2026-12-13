@@ -26,6 +26,7 @@ use App\Support\Utf8mb3SearchSanitizer;
 use App\Services\Billing\InvoiceIssuer;
 use App\Services\Billing\BillingCorrection;
 use App\Services\Billing\ContractMoneyState;
+use App\Services\AdmissionEnrollment;
 use App\Services\Billing\ContractRenewal;
 use App\Services\BillingModeConversionArchiveService;
 use App\Services\BillingPayableResolver;
@@ -4049,6 +4050,7 @@ class StudentClassController extends Controller
         }
 
         $data = $request->validate([
+            'admission_inquiry_id' => 'sometimes|required|integer|min:1',
             'sessions' => 'required|integer|min:1|max:500',
             'start_date' => 'required|date',
             'class_type' => 'nullable|in:one_on_one,one_on_two,one_on_three,tutoring',
@@ -4067,24 +4069,21 @@ class StudentClassController extends Controller
                 'new_course_id' => (int) $studentClass->getAttribute('trial_converted_to_id'),
             ], 409);
         }
-        if ((int) ($studentClass->getAttribute('Paid') ?? 0) === 1) {
-            return response()->json([
-                'message' => '試聽課程已有收款紀錄，請先由帳務流程處理後再轉正式。',
-                'code' => 'trial_payment_locked',
-            ], 422);
-        }
 
         $sessions = (int) $data['sessions'];
         $startDate = Carbon::parse($data['start_date'])->toDateString();
         $newClassType = (string) ($data['class_type'] ?? 'one_on_one');
 
         $actor = $request->attributes->get('auth_user');
-        $result = app(ContractRenewal::class)->convertTrial(
+        $convert = fn () => app(ContractRenewal::class)->convertTrial(
             $studentClass, $sessions, $startDate, $newClassType,
             (int) ($actor->id ?? 0), (string) $request->attributes->get('auth_role'),
             fn (...$args) => $this->detectTeacherConflicts(...$args),
             fn (StudentClass $locked) => $this->authorizeStudentClassAccess($locked)
         );
+        $result = isset($data['admission_inquiry_id'])
+            ? AdmissionEnrollment::convert($request, (int) $data['admission_inquiry_id'], $studentClass, $convert)
+            : $convert();
 
         return response()->json($result['body'], $result['status']);
     }

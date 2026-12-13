@@ -6,14 +6,13 @@ use App\Models\AdmissionInquiry;
 use App\Models\Campus;
 use App\Models\SecurityAuditEvent;
 use App\Models\Student;
-use App\Models\StudentClass;
 use App\Models\TrialHold;
 use App\Models\User;
+use App\Services\AdmissionEnrollment;
 use App\Services\AdmissionInquiryService;
 use App\Services\EnrollmentService;
 use App\Services\ParentBinding\GuardianSyncService;
 use Carbon\Carbon;
-use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -127,7 +126,7 @@ class AdmissionInquiryController extends Controller
     public function show(Request $request, AdmissionInquiry $admissionInquiry, AdmissionInquiryService $service)
     {
         abort_unless($service::enabled(), 404);
-        $this->authorizeInquiry($request, $admissionInquiry);
+        AdmissionEnrollment::authorize($request, $admissionInquiry);
         return response()->json([
             'id' => $admissionInquiry->id, 'campus_id' => $admissionInquiry->campus_id,
             'status' => $admissionInquiry->status, 'parent_name' => $admissionInquiry->parent_name,
@@ -157,7 +156,7 @@ class AdmissionInquiryController extends Controller
     public function claim(Request $request, AdmissionInquiry $admissionInquiry)
     {
         $this->ensureEnabled();
-        $this->authorizeInquiry($request, $admissionInquiry);
+        AdmissionEnrollment::authorize($request, $admissionInquiry);
         $actor = $request->attributes->get('auth_user');
         abort_unless($actor?->id, 422, '目前登入者無法認領詢問。');
         return DB::transaction(function () use ($request, $admissionInquiry, $actor) {
@@ -169,7 +168,7 @@ class AdmissionInquiryController extends Controller
             }
             if (!$admissionInquiry->assigned_to) {
                 $admissionInquiry->update(['assigned_to' => (int) $actor->id]);
-                $this->audit($request, $admissionInquiry, 'owner_assigned');
+                AdmissionEnrollment::audit($request, $admissionInquiry, 'owner_assigned');
             }
             return response()->json(['owner_id' => $admissionInquiry->assigned_to, 'owner_name' => $actor->Name ?? null]);
         });
@@ -178,36 +177,40 @@ class AdmissionInquiryController extends Controller
     public function followUp(Request $request, AdmissionInquiry $admissionInquiry)
     {
         $this->ensureEnabled();
-        $this->authorizeInquiry($request, $admissionInquiry);
-        abort_if(in_array($admissionInquiry->status, [AdmissionInquiry::STATUS_ENROLLED, AdmissionInquiry::STATUS_LOST], true), 422, '已結案的詢問不能安排追蹤。');
-        $data = $request->validate([
-            'follow_up_at' => 'nullable|date',
-            'staff_notes' => 'nullable|string|max:1000',
-        ]);
-        $admissionInquiry->fill([
-            'follow_up_at' => !empty($data['follow_up_at']) ? Carbon::parse($data['follow_up_at'])->startOfDay() : null,
-            'staff_notes' => array_key_exists('staff_notes', $data) ? $data['staff_notes'] : $admissionInquiry->staff_notes,
-            'assigned_to' => $admissionInquiry->assigned_to ?: $request->attributes->get('auth_user')->id,
-        ])->save();
-        $this->audit($request, $admissionInquiry, 'follow_up_saved');
-        return response()->json(['status' => $admissionInquiry->status, 'follow_up_at' => $admissionInquiry->follow_up_at]);
+        AdmissionEnrollment::authorize($request, $admissionInquiry);
+        return AdmissionEnrollment::change($request, (int) $admissionInquiry->id, static function (AdmissionInquiry $locked) use ($request) {
+            abort_if(in_array($locked->status, [AdmissionInquiry::STATUS_ENROLLED, AdmissionInquiry::STATUS_LOST], true), 422, '已結案的詢問不能安排追蹤。');
+            $data = $request->validate([
+                'follow_up_at' => 'nullable|date',
+                'staff_notes' => 'nullable|string|max:1000',
+            ]);
+            $locked->fill([
+                'follow_up_at' => !empty($data['follow_up_at']) ? Carbon::parse($data['follow_up_at'])->startOfDay() : null,
+                'staff_notes' => array_key_exists('staff_notes', $data) ? $data['staff_notes'] : $locked->staff_notes,
+                'assigned_to' => $locked->assigned_to ?: $request->attributes->get('auth_user')->id,
+            ])->save();
+            AdmissionEnrollment::audit($request, $locked, 'follow_up_saved');
+            return response()->json(['status' => $locked->status, 'follow_up_at' => $locked->follow_up_at]);
+        });
     }
 
     public function contact(Request $request, AdmissionInquiry $admissionInquiry)
     {
         $this->ensureEnabled();
-        $this->authorizeInquiry($request, $admissionInquiry);
-        $data = $request->validate(['staff_notes' => 'nullable|string|max:1000']);
-        abort_if(in_array($admissionInquiry->status, [AdmissionInquiry::STATUS_ENROLLED, AdmissionInquiry::STATUS_LOST], true), 422, '此詢問已結案。');
-        $admissionInquiry->fill(['status' => AdmissionInquiry::STATUS_CONTACTED, 'staff_notes' => $data['staff_notes'] ?? $admissionInquiry->staff_notes, 'contacted_at' => $admissionInquiry->contacted_at ?: now(), 'assigned_to' => $request->attributes->get('auth_user')->id ?? null])->save();
-        $this->audit($request, $admissionInquiry, 'contacted');
-        return response()->json(['status' => $admissionInquiry->status]);
+        AdmissionEnrollment::authorize($request, $admissionInquiry);
+        return AdmissionEnrollment::change($request, (int) $admissionInquiry->id, static function (AdmissionInquiry $locked) use ($request) {
+            $data = $request->validate(['staff_notes' => 'nullable|string|max:1000']);
+            abort_unless(in_array($locked->status, [AdmissionInquiry::STATUS_NEW, AdmissionInquiry::STATUS_CONTACTED], true), 422, '目前狀態不可改為已聯絡。');
+            $locked->fill(['status' => AdmissionInquiry::STATUS_CONTACTED, 'staff_notes' => $data['staff_notes'] ?? $locked->staff_notes, 'contacted_at' => $locked->contacted_at ?: now(), 'assigned_to' => $request->attributes->get('auth_user')->id ?? null])->save();
+            AdmissionEnrollment::audit($request, $locked, 'contacted');
+            return response()->json(['status' => $locked->status]);
+        });
     }
 
     public function scheduleTrial(Request $request, AdmissionInquiry $admissionInquiry, EnrollmentService $enrollmentService)
     {
         $this->ensureEnabled();
-        $this->authorizeInquiry($request, $admissionInquiry);
+        AdmissionEnrollment::authorize($request, $admissionInquiry);
         $data = $request->validate(['teacher_id' => 'required|integer|exists:User,id', 'trial_date' => 'required|date', 'start_time' => 'required|date_format:H:i', 'duration_minutes' => 'required|integer|min:30|max:480', 'trial_hold_id' => 'nullable|integer|min:1']);
         return DB::transaction(function () use ($request, $data, $admissionInquiry, $enrollmentService) {
             // Serialize the handoff before invoking EnrollmentService. Without the
@@ -273,7 +276,7 @@ class AdmissionInquiryController extends Controller
             $hold?->update(['status' => TrialHold::CONVERTED, 'converted_student_class_id' => $classId, 'resolved_by' => $request->attributes->get('auth_user')->id, 'resolved_at' => now()]);
             $student = Student::query()->whereKey($studentId)->firstOrFail();
             app(GuardianSyncService::class)->syncPrimaryFromStudent($student);
-            $this->audit($request, $admissionInquiry, 'trial_scheduled');
+            AdmissionEnrollment::audit($request, $admissionInquiry, 'trial_scheduled');
             return response()->json(['status' => $admissionInquiry->status, 'student_id' => $studentId, 'student_class_id' => $classId], 201);
         }, 3); // retry the whole handoff on a deadlock: the nested enrollment transaction cannot retry itself (TD-094)
     }
@@ -281,58 +284,59 @@ class AdmissionInquiryController extends Controller
     public function recordResult(Request $request, AdmissionInquiry $admissionInquiry)
     {
         $this->ensureEnabled();
-        $this->authorizeInquiry($request, $admissionInquiry);
-        $data = $request->validate(['trial_result' => 'required|in:attended,no_show,cancelled,not_suitable']);
-        if ($admissionInquiry->status === AdmissionInquiry::STATUS_TRIAL_COMPLETED && $admissionInquiry->trial_result === $data['trial_result']) {
-            return response()->json(['status' => $admissionInquiry->status, 'trial_result' => $admissionInquiry->trial_result]);
-        }
-        abort_unless($admissionInquiry->status === AdmissionInquiry::STATUS_TRIAL_SCHEDULED, 422, '目前狀態不可記錄試聽結果。');
-        $admissionInquiry->update(['status' => AdmissionInquiry::STATUS_TRIAL_COMPLETED, 'trial_result' => $data['trial_result'], 'trial_completed_at' => now(), 'assigned_to' => $admissionInquiry->assigned_to ?: $request->attributes->get('auth_user')->id]);
-        $this->audit($request, $admissionInquiry, 'trial_completed');
-        return response()->json(['status' => $admissionInquiry->status, 'trial_result' => $admissionInquiry->trial_result]);
+        AdmissionEnrollment::authorize($request, $admissionInquiry);
+        return AdmissionEnrollment::change($request, (int) $admissionInquiry->id, static function (AdmissionInquiry $locked) use ($request) {
+            $data = $request->validate(['trial_result' => 'required|in:attended,no_show,cancelled,not_suitable']);
+            if ($locked->status === AdmissionInquiry::STATUS_TRIAL_COMPLETED && $locked->trial_result === $data['trial_result']) {
+                return response()->json(['status' => $locked->status, 'trial_result' => $locked->trial_result]);
+            }
+            abort_unless($locked->status === AdmissionInquiry::STATUS_TRIAL_SCHEDULED, 422, '目前狀態不可記錄試聽結果。');
+            $locked->update(['status' => AdmissionInquiry::STATUS_TRIAL_COMPLETED, 'trial_result' => $data['trial_result'], 'trial_completed_at' => now(), 'assigned_to' => $locked->assigned_to ?: $request->attributes->get('auth_user')->id]);
+            AdmissionEnrollment::audit($request, $locked, 'trial_completed');
+            return response()->json(['status' => $locked->status, 'trial_result' => $locked->trial_result]);
+        });
     }
 
     public function linkEnrollment(Request $request, AdmissionInquiry $admissionInquiry)
     {
         $this->ensureEnabled();
-        $this->authorizeInquiry($request, $admissionInquiry);
+        AdmissionEnrollment::authorize($request, $admissionInquiry);
         $data = $request->validate(['student_class_id' => 'required|integer|exists:StudentClass,ID']);
-        if ($admissionInquiry->status === AdmissionInquiry::STATUS_ENROLLED && (int) $admissionInquiry->enrolled_student_class_id === (int) $data['student_class_id']) {
-            return response()->json(['status' => $admissionInquiry->status, 'student_id' => $admissionInquiry->student_id, 'student_class_id' => $data['student_class_id']]);
-        }
-        abort_unless($admissionInquiry->status === AdmissionInquiry::STATUS_TRIAL_COMPLETED && $admissionInquiry->trial_result === 'attended', 422, '請先記錄已出席的試聽結果。');
-        $newCourse = StudentClass::query()->whereKey($data['student_class_id'])->firstOrFail();
-        abort_unless((int) $newCourse->getAttribute('StudentID') === (int) $admissionInquiry->student_id, 422, '報名課程與詢問學生不一致。');
-        $trial = StudentClass::query()->whereKey($admissionInquiry->trial_student_class_id)->firstOrFail();
-        abort_unless((int) $trial->getAttribute('trial_converted_to_id') === (int) $newCourse->getAttribute('ID'), 422, '請先完成既有試聽轉正式流程。');
-        $admissionInquiry->update(['status' => AdmissionInquiry::STATUS_ENROLLED, 'enrolled_student_class_id' => $newCourse->getAttribute('ID'), 'enrolled_at' => now(), 'assigned_to' => $admissionInquiry->assigned_to ?: $request->attributes->get('auth_user')->id, 'follow_up_at' => null]);
-        $this->audit($request, $admissionInquiry, 'enrolled');
-        return response()->json(['status' => $admissionInquiry->status, 'student_id' => $admissionInquiry->student_id, 'student_class_id' => $newCourse->getAttribute('ID')]);
+        return AdmissionEnrollment::change($request, (int) $admissionInquiry->id, static function (AdmissionInquiry $locked) use ($request, $data) {
+            AdmissionEnrollment::link($request, $locked, (int) $data['student_class_id']);
+
+            return response()->json([
+                'status' => $locked->status, 'student_id' => $locked->student_id,
+                'student_class_id' => (int) $locked->enrolled_student_class_id,
+            ]);
+        });
     }
 
     public function markLost(Request $request, AdmissionInquiry $admissionInquiry)
     {
         $this->ensureEnabled();
-        $this->authorizeInquiry($request, $admissionInquiry);
-        $data = $request->validate(['staff_notes' => 'nullable|string|max:1000']);
-        if ($admissionInquiry->status === AdmissionInquiry::STATUS_LOST) {
-            return response()->json(['status' => $admissionInquiry->status]);
-        }
-        abort_if($admissionInquiry->status === AdmissionInquiry::STATUS_ENROLLED, 422, '已報名的詢問不可標為暫不繼續。');
-        $allowed = in_array($admissionInquiry->status, [
-            AdmissionInquiry::STATUS_NEW,
-            AdmissionInquiry::STATUS_CONTACTED,
-            AdmissionInquiry::STATUS_TRIAL_COMPLETED,
-        ], true);
-        abort_unless($allowed, 422, '目前狀態不可標為暫不繼續。');
-        $admissionInquiry->fill([
-            'status' => AdmissionInquiry::STATUS_LOST,
-            'staff_notes' => $data['staff_notes'] ?? $admissionInquiry->staff_notes,
-            'assigned_to' => $admissionInquiry->assigned_to ?: $request->attributes->get('auth_user')->id,
-            'follow_up_at' => null,
-        ])->save();
-        $this->audit($request, $admissionInquiry, 'lost');
-        return response()->json(['status' => $admissionInquiry->status]);
+        AdmissionEnrollment::authorize($request, $admissionInquiry);
+        return AdmissionEnrollment::change($request, (int) $admissionInquiry->id, static function (AdmissionInquiry $locked) use ($request) {
+            $data = $request->validate(['staff_notes' => 'nullable|string|max:1000']);
+            if ($locked->status === AdmissionInquiry::STATUS_LOST) {
+                return response()->json(['status' => $locked->status]);
+            }
+            abort_if($locked->status === AdmissionInquiry::STATUS_ENROLLED, 422, '已報名的詢問不可標為暫不繼續。');
+            $allowed = in_array($locked->status, [
+                AdmissionInquiry::STATUS_NEW,
+                AdmissionInquiry::STATUS_CONTACTED,
+                AdmissionInquiry::STATUS_TRIAL_COMPLETED,
+            ], true);
+            abort_unless($allowed, 422, '目前狀態不可標為暫不繼續。');
+            $locked->fill([
+                'status' => AdmissionInquiry::STATUS_LOST,
+                'staff_notes' => $data['staff_notes'] ?? $locked->staff_notes,
+                'assigned_to' => $locked->assigned_to ?: $request->attributes->get('auth_user')->id,
+                'follow_up_at' => null,
+            ])->save();
+            AdmissionEnrollment::audit($request, $locked, 'lost');
+            return response()->json(['status' => $locked->status]);
+        });
     }
 
     private function scope($query, Request $request): void
@@ -346,22 +350,6 @@ class AdmissionInquiryController extends Controller
     private function ensureEnabled(): void
     {
         abort_unless(AdmissionInquiryService::enabled(), 404);
-    }
-
-    private function authorizeInquiry(Request $request, AdmissionInquiry $inquiry): void
-    {
-        if ($request->attributes->get('auth_role') === 'super_admin') {
-            return;
-        }
-        if (!in_array((int) $inquiry->campus_id, array_map('intval', (array) $request->attributes->get('auth_campus_ids', [])), true)) {
-            throw new AuthorizationException('Forbidden');
-        }
-    }
-
-    private function audit(Request $request, AdmissionInquiry $inquiry, string $reason): void
-    {
-        $actor = $request->attributes->get('auth_user');
-        SecurityAuditEvent::append('admission_inquiry.state_transition', 'success', ['campus_id' => $inquiry->campus_id, 'actor_type' => 'user', 'actor_id' => $actor->id ?? null, 'subject_type' => 'admission_inquiry', 'subject_id' => $inquiry->id], ['reason_code' => $reason]);
     }
 
     /** @return array<int, array<string, mixed>> */

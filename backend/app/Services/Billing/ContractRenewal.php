@@ -1118,6 +1118,13 @@ final class ContractRenewal
                     'new_course_id' => (int) $source->getAttribute('trial_converted_to_id'),
                 ], 409);
             }
+            // A payment may have arrived while conversion waited for the inquiry or course.
+            if ((int) $source->getAttribute('Paid') === 1) {
+                return $this->reply([
+                    'message' => '試聽課程已有收款紀錄，請先由帳務流程處理後再轉正式。',
+                    'code' => 'trial_payment_locked',
+                ], 422);
+            }
 
             $slots = ContractSessionSchedule::resolveScheduleSlotsForRebuild($source);
             if (empty($slots)) {
