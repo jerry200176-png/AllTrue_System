@@ -80,6 +80,24 @@ class ParentStudyTaskApiTest extends TestCase
         $this->assertSame(20, $res->json('data.0.minutes'));
     }
 
+    public function test_family_can_tell_if_the_current_childs_week_is_partial_without_exposing_an_extra_task(): void
+    {
+        $campus = (int) CampusFactory::new()->create()->id;
+        $child = $this->makeStudent($campus);
+        $token = $this->guardianToken($child);
+        $url = self::URL . '?week_start=2026-11-18';
+        $this->asParent($token)->getJson($url)->assertOk()->assertJsonPath('has_more', false)->assertJsonCount(0, 'data');
+        for ($i = 0; $i < 100; $i++) {
+            $this->makeTask($child);
+        }
+        $this->makeTask($this->makeStudent($campus));
+        $this->makeTask($child, ['due_date' => '2026-11-23']);
+        $this->asParent($token)->getJson($url)->assertOk()->assertJsonPath('has_more', false)->assertJsonCount(100, 'data');
+        $this->makeTask($child, ['title' => 'extra task']);
+        $this->asParent($token)->getJson($url)->assertOk()->assertJsonPath('has_more', true)
+            ->assertJsonCount(100, 'data')->assertJsonMissing(['title' => 'extra task']);
+    }
+
     public function test_default_week_is_this_week_in_taipei(): void
     {
         $campus = (int) CampusFactory::new()->create()->id;
