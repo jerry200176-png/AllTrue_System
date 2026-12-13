@@ -17,6 +17,8 @@ class ForwardSessionGenerationTest extends TestCase
 {
     use RefreshDatabase;
 
+    private static int $lastStudentId = 96000;
+
     private ForwardSessionGenerator $gen;
     private Carbon $today;
 
@@ -469,7 +471,7 @@ class ForwardSessionGenerationTest extends TestCase
 
     private function course(int $remaining): int
     {
-        $studentId = 96000 + random_int(1, 8999);
+        $studentId = ++self::$lastStudentId; // own range: a student id never equals a course, teacher or campus id
         DB::table('Student')->insert([
             'id' => $studentId, 'name' => 'FWD Test', 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1,
         ]);
