@@ -123,7 +123,8 @@ test.describe('Admissions Workflow Clarity Browser Verification', () => {
       await expect(page.locator('.admission-action-buttons').getByRole('button', { name: '儲存結果' })).toBeVisible();
 
       await expect(page.getByRole('combobox', { name: '試聽結果' })).toBeVisible();
-      await expect(page.getByRole('button', { name: '標為暫不繼續' })).toHaveCount(0);
+      await expect(page.locator('.admission-queue-item').nth(5)).toContainText('下一步：標為暫不繼續');
+      await expect(page.getByRole('button', { name: '標為暫不繼續', exact: true })).toHaveCount(0);
       await page.locator('.admission-queue-item').nth(4).click();
       await expect(page.locator('.admission-pipeline-node').nth(3)).toHaveClass(/current/);
       await expect(page.locator('.admission-action-buttons').getByRole('button', { name: '轉正式報名' })).toBeVisible();
