@@ -635,7 +635,7 @@ class ContractSessionSchedule
         }
 
         if ($currentCount >= $newCount
-            && ($preview || $hasLockedQuotaSession || $hasLockedQuotaOutsideContract || !$hasScheduledOutsideContract)) {
+            && ($attendanceBookings !== null || $preview || $hasLockedQuotaSession || $hasLockedQuotaOutsideContract || !$hasScheduledOutsideContract)) {
             return [];
         }
 

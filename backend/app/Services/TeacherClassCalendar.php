@@ -208,6 +208,27 @@ class TeacherClassCalendar
             ->keyBy('id');
     }
 
+    /** The latest non-extra decision owns the minute. Only an unfilled booking needs repair. */
+    public static function missingDatedBookings(): \Illuminate\Database\Query\Builder
+    {
+        return DB::table('schedules as d')
+            ->leftJoin('schedules as a', 'a.id', '=', 'd.original_schedule_id')
+            ->whereNotNull('d.student_course_id')
+            ->where('d.status', 'scheduled')
+            ->where(fn ($q) => $q->whereNull('d.type')->orWhere('d.type', '!=', 'extra'))
+            ->where(fn ($q) => $q->whereNull('a.schedule_date')->orWhereColumn('a.schedule_date', 'd.schedule_date'))
+            ->whereNotNull('d.schedule_date')->whereNotNull('d.start_time')->whereNotNull('d.end_time')
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('ClassSession as held')
+                ->whereColumn('held.StudentClassID', 'd.student_course_id')->whereColumn('held.SessionDate', 'd.schedule_date')
+                ->whereRaw('LEFT(held.StartTime, 5) = LEFT(d.start_time, 5)'))
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('schedules as newer')
+                ->whereColumn('newer.student_course_id', 'd.student_course_id')
+                ->whereColumn('newer.schedule_date', 'd.schedule_date')
+                ->whereRaw('LEFT(newer.start_time, 5) = LEFT(d.start_time, 5)')
+                ->whereColumn('newer.id', '>', 'd.id')->where('newer.status', '!=', Schedule::STATUS_SUPERSEDED)
+                ->where(fn ($type) => $type->whereNull('newer.type')->orWhere('newer.type', '!=', 'extra')));
+    }
+
     /**
      * Single-day attendance repairs these calendar bookings. Hold each once in count-mode
      * quota before extending recurrence, even when a different day is opened first.
@@ -217,16 +238,7 @@ class TeacherClassCalendar
     public static function pendingCountReservations(array $classIds, bool $lock = false): array
     {
         if (!$classIds) return [];
-        $rows = DB::table('schedules as d')
-            ->leftJoin('schedules as a', 'a.id', '=', 'd.original_schedule_id')
-            ->whereIn('d.student_course_id', $classIds)
-            ->where('d.status', 'scheduled')
-            ->where(fn ($q) => $q->whereNull('d.type')->orWhere('d.type', '!=', 'extra'))
-            ->where(fn ($q) => $q->whereNull('a.schedule_date')->orWhereColumn('a.schedule_date', 'd.schedule_date'))
-            ->whereNotNull('d.schedule_date')->whereNotNull('d.start_time')->whereNotNull('d.end_time')
-            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('ClassSession as held')
-                ->whereColumn('held.StudentClassID', 'd.student_course_id')->whereColumn('held.SessionDate', 'd.schedule_date')
-                ->whereRaw('LEFT(held.StartTime, 5) = LEFT(d.start_time, 5)'))
+        $rows = self::missingDatedBookings()->whereIn('d.student_course_id', $classIds)
             ->when($lock, fn ($q) => $q->lockForUpdate())
             ->orderBy('d.id')
             ->get(['d.student_course_id', 'd.schedule_date', 'd.start_time', 'd.end_time']);

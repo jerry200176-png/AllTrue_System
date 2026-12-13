@@ -1237,6 +1237,57 @@ class StudentClassBillingCorrectionTest extends TestCase
     }
 
 
+    public function test_a_newer_calendar_cancellation_retires_the_old_booking_for_quota_and_repair(): void
+    {
+        $course = $this->weeklyUnbilled();
+        $this->reserveOnCalendar($course, '2026-09-21');
+        $this->reserveOnCalendar($course, '2026-09-21', ['status' => 'cancelled']);
+        [$token] = $this->director();
+        $plan = $this->confirmExtra($course, $token, 5);
+        $this->withToken($token)->getJson('/api/v1/class-sessions?branch_id=1&start=2026-09-21&end=2026-09-21')->assertOk();
+        $this->assertSame(1, $plan['unplanned']);
+        $this->assertDatabaseCount('ClassSession', 4);
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['2026-09-22'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['2026-09-28'])]
+    public function test_accepted_dated_lesson_is_not_swapped_back_to_the_series(string $booked): void
+    {
+        $course = $this->weeklyUnbilled(['StartDate' => '2026-09-14', 'SessionCount' => 1, 'Charge' => 1100,
+            'RemainingSessions' => 1, 'UsedSessions' => 0]);
+        ClassSession::where('StudentClassID', $course->ID)->where('SessionDate', '<', '2026-09-14')->delete();
+        $this->reserveOnCalendar($course, $booked);
+        [$token] = $this->director();
+        $this->assertSame(1, $this->confirmExtra($course, $token, 2)['covered']);
+        foreach ([$booked, '2026-09-21', $booked] as $date) {
+            $this->withToken($token)->getJson("/api/v1/class-sessions?branch_id=1&start=$date&end=$date")->assertOk();
+        }
+        $this->assertDatabaseHas('ClassSession', ['StudentClassID' => $course->ID, 'SessionDate' => $booked, 'Status' => 'scheduled']);
+        $this->assertDatabaseCount('ClassSession', 2);
+    }
+
+    public function test_overlapping_weekly_times_left_unplanned_are_not_added_by_attendance(): void
+    {
+        $course = $this->weeklyUnbilled(['week1' => 1, 'time1' => '16:30', 'duration1' => 60,
+            'SessionCount' => 1, 'Charge' => 1100, 'RemainingSessions' => 0]);
+        ClassSession::where('StudentClassID', $course->ID)->where('Status', 'scheduled')->delete();
+        [$token] = $this->director();
+        $this->assertSame(3, $this->confirmExtra($course, $token, 4)['unplanned']);
+        $this->withToken($token)->getJson('/api/v1/class-sessions?branch_id=1&start=2026-08-31&end=2026-08-31')->assertOk();
+        $this->assertDatabaseCount('ClassSession', 1);
+    }
+
+    private function confirmExtra(StudentClass $course, string $token, int $count): array
+    {
+        $url = "/api/v1/student-classes/{$course->ID}/billing-correction";
+        $body = ['new_session_count' => $count, 'new_charge' => 1100 * $count, 'reason' => '核對原排課', 'with_schedule' => true];
+        $preview = $this->withToken($token)->postJson($url, $body + ['preview' => true])->assertOk();
+        $saved = $this->withToken($token)->postJson($url, $body + ['confirmation_token' => $preview->json('confirmation_token')])->assertOk();
+        $this->assertSame($preview->json('schedule_plan'), $saved->json('schedule_plan'));
+
+        return $saved->json('schedule_plan');
+    }
+
     private function weeklyUnbilled(array $overrides = []): StudentClass
     {
         $this->pinClockBeforeFixtureDates();

@@ -245,54 +245,17 @@ class ClassSessionController extends Controller
             return;
         }
 
-        $schedules = Schedule::query()
-            ->whereDate('schedule_date', $start)
-            ->where('status', 'scheduled')
-            ->where(function ($query) {
-                $query->whereNull('type')->orWhere('type', '!=', 'extra');
-            })
-            ->whereNotNull('student_course_id')
-            ->when(!empty($campusIds), fn ($query) => $query->whereIn('branch_id', $campusIds))
-            ->get();
+        $schedules = TeacherClassCalendar::missingDatedBookings()->where('d.schedule_date', $start)
+            ->when($campusIds, fn ($q) => $q->whereIn('d.branch_id', $campusIds))
+            ->orderBy('d.id')->get(['d.student_course_id', 'd.start_time', 'd.end_time']);
+        if ($schedules->isEmpty()) return;
 
-        // #319 perf: this runs on EVERY same-day read (Teacher Home polls it each
-        // minute) over all schedules of the day. Batch-load courses, anchor dates and
-        // already-materialized slots so steady state is O(1) queries, not ~5 per row.
-        $courseIds = $schedules->pluck('student_course_id')->map(fn ($v) => (int) $v)->unique()->values()->all();
-        $courses = $courseIds === []
-            ? collect()
-            : StudentClass::query()->whereIn('ID', $courseIds)->get()->keyBy(fn ($c) => (int) $c->getAttribute('ID'));
-        $anchorIds = $schedules->pluck('original_schedule_id')->map(fn ($v) => (int) $v)->filter(fn ($v) => $v > 0)->unique()->values()->all();
-        $anchorDates = $anchorIds === [] ? collect() : Schedule::query()->whereIn('id', $anchorIds)->pluck('schedule_date', 'id');
-        $existingSlots = [];
-        if ($courseIds !== []) {
-            ClassSession::query()
-                ->whereIn('StudentClassID', $courseIds)
-                ->whereDate('SessionDate', $start)
-                ->get(['StudentClassID', 'StartTime'])
-                ->each(function ($r) use (&$existingSlots) {
-                    $existingSlots[(int) $r->StudentClassID . '|' . substr((string) $r->StartTime, 0, 5)] = true;
-                });
-        }
-
+        // Keep the read path batched even when the campus has many exceptions.
+        $courses = StudentClass::whereIn('ID', $schedules->pluck('student_course_id')->unique())->get()->keyBy('ID');
         foreach ($schedules as $schedule) {
             $course = $courses->get((int) $schedule->student_course_id);
             if (!$course || (int) ($course->Stop ?? 0) === 1) {
                 continue;
-            }
-
-            // A cross-date reschedule is materialized by the reschedule flow;
-            // repairing it here would create a duplicate ghost occurrence.
-            $anchorId = (int) ($schedule->original_schedule_id ?? 0);
-            if ($anchorId > 0) {
-                $anchorDate = $anchorDates->get($anchorId);
-                if ($anchorDate && Carbon::parse($anchorDate)->toDateString() !== $start) {
-                    continue;
-                }
-            }
-
-            if (isset($existingSlots[(int) $course->getAttribute('ID') . '|' . substr((string) ($schedule->start_time ?? ''), 0, 5)])) {
-                continue; // upsertSlot would be a no-op (same course/date/HH:MM exists)
             }
 
             $startTime = substr((string) ($schedule->start_time ?? ''), 0, 8);
@@ -315,6 +278,8 @@ class ClassSessionController extends Controller
                 'EndTime' => $endTime,
                 'Status' => 'scheduled',
                 'Note' => 'auto-materialized-from-schedule-read-repair',
+                'IsContractException' => $course->ScheduleMode === 'count'
+                    && !app(ContractScheduleMatcher::class)->matchesContract($start, $startTime, $endTime, $course),
             ]);
         }
     }
@@ -549,7 +514,7 @@ class ClassSessionController extends Controller
             })
             ->when($role === 'teacher', fn ($q) => $q->where('StudentClass.TeacherID', $teacherId))
             ->when(!empty($campusIds), fn ($q) => $q->whereIn('st.CampusID', $campusIds))
-            ->select('StudentClass.*')
+            ->select('StudentClass.*')->orderBy('StudentClass.ID')
             ->get();
 
         // TD-018 Offender A pattern applied to count-mode: batch-preload existing

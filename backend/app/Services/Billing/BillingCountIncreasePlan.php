@@ -53,7 +53,7 @@ final class BillingCountIncreasePlan
             || $course->Stop || $course->Paid || (int) $course->TeacherID <= 0) return $unplanned;
 
         $slots = $this->tail($course, $history, $needed);
-        if (count($slots) !== $needed) return $unplanned;
+        if (count($slots) !== $needed || ContractSlotGuard::overlaps($slots)) return $unplanned;
         $reason = ContractSlotGuard::obstacle($course, $slots, $lock);
         if ($reason !== null) return ['reason' => $reason] + $result;
 
@@ -78,15 +78,12 @@ final class BillingCountIncreasePlan
         $candidates = ContractSessionSchedule::buildSessionsForCount((int) $course->ID, $from->toDateString(),
             $needed + count($pattern) + min(count($moved), $needed), $pattern, (int) $course->SessionDuration);
         $sessions = [];
-        $previousEnd = $last;
         foreach ($candidates as $slot) {
             $date = $slot['SessionDate'];
             $start = substr($slot['StartTime'], 0, 5);
             $end = substr($slot['EndTime'], 0, 5);
             if ($date.' '.$start <= $now->format('Y-m-d H:i') || $date.' '.$start < $last || isset($moved[$date.' '.$start])) continue;
-            if (($until && $date > $until) || $end <= $start) return [];
-            if ($date.' '.$start < $previousEnd) return [];
-            $previousEnd = $date.' '.$end;
+            if ($until && $date > $until) return [];
             $sessions[] = ['session_date' => $date, 'start_time' => $start, 'end_time' => $end];
             if (count($sessions) === $needed) break;
         }

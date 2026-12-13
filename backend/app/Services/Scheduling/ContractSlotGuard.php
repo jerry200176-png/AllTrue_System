@@ -47,6 +47,18 @@ final class ContractSlotGuard
         return $moved;
     }
 
+    /** Contract generators return chronological slots. An adjacent start is valid. */
+    public static function overlaps(array $slots): bool
+    {
+        $last = '';
+        foreach ($slots as $slot) {
+            if ($slot['start_time'] >= $slot['end_time'] || $slot['session_date'].' '.$slot['start_time'] < $last) return true;
+            $last = $slot['session_date'].' '.$slot['end_time'];
+        }
+
+        return false;
+    }
+
     /** @param list<array{session_date:string,start_time:string,end_time:string}> $slots */
     public static function obstacle(StudentClass $course, array $slots, bool $lock): ?string
     {
@@ -90,11 +102,11 @@ final class ContractSlotGuard
             }
         }
         if (!$slots) return [];
-        if ($course->isActualDurationBasis() || $course->isUsageSettlementLocked() || !self::weeklyPattern($course)) return null;
+        if (self::overlaps($slots) || $course->isActualDurationBasis() || $course->isUsageSettlementLocked() || !self::weeklyPattern($course)) return null;
         $moved = self::originalTimes($history);
         $until = substr((string) $course->EndDate, 0, 10);
         foreach ($slots as $slot) {
-            if (($until && $slot['session_date'] > $until) || $slot['end_time'] <= $slot['start_time']
+            if (($until && $slot['session_date'] > $until)
                 || isset($moved[$slot['session_date'].' '.$slot['start_time']])) return null;
         }
         $unit = SessionDeductionService::billingStandardMinutes($course);
@@ -120,7 +132,7 @@ final class ContractSlotGuard
         $dates = array_unique(array_column(array_merge(...array_values($checks)), 'session_date'));
         $busy = TeacherClassCalendar::possibleBookingConflicts($dates, $teachers,
             $candidates->pluck('StudentID')->unique()->all(), array_keys($checks));
-        $blocked = [];
+        $blocked = $accepted = [];
         foreach ($checks as $id => $slots) {
             $course = $candidates[$id];
             $campus = (int) $course->getAttribute('enrollment_campus');
@@ -143,7 +155,20 @@ final class ContractSlotGuard
                     }
                 }
             }
-            if ($verify && self::obstacle($course, $verify, false) !== null) $blocked[$id] = true;
+            if ($verify && self::obstacle($course, $verify, false) !== null) {
+                $blocked[$id] = true;
+                continue;
+            }
+            // The writer visits contracts in ID order. Each accepted one-to-one batch occupies its teacher.
+            foreach ($slots as $slot) {
+                foreach ($accepted[$course->TeacherID][$slot['session_date']] ?? [] as $prior) {
+                    if ($prior['start_time'] < $slot['end_time'] && $prior['end_time'] > $slot['start_time']) {
+                        $blocked[$id] = true;
+                        continue 3;
+                    }
+                }
+            }
+            foreach ($slots as $slot) $accepted[$course->TeacherID][$slot['session_date']][] = $slot;
         }
 
         return $blocked;

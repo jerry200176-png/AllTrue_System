@@ -150,6 +150,24 @@ class TeacherTodaySessionsReadTest extends TestCase
         $this->assertDatabaseCount('ClassSession', 0);
     }
 
+    #[TestWith(['11:30', 1])]
+    #[TestWith(['12:00', 2])]
+    public function test_teacher_only_sees_compatible_extensions_for_different_students(string $nextTime, int $expected): void
+    {
+        $this->course->forceFill(['StartDate' => '2026-06-13', 'Paid' => 0, 'SessionCount' => 2,
+            'UsedSessions' => 1, 'RemainingSessions' => 1, 'PurchasedMinutes' => 240, 'RemainingMinutes' => 120])->save();
+        $this->lesson('attended', ['SessionDate' => '2026-06-13']);
+        $other = $this->course->student()->firstOrFail()->replicate();
+        $other->save();
+        $second = $this->course->replicate()->forceFill(['StudentID' => $other->id, 'time' => $nextTime]);
+        $second->save();
+        $this->lesson('attended', ['StudentClassID' => $second->ID, 'SessionDate' => '2026-06-13',
+            'StartTime' => '14:00', 'EndTime' => '16:00']);
+        $preview = $this->withToken($this->director)->getJson('/api/v1/director/today-sessions?branch_id=1')->assertOk();
+        $this->assertTeacherPreviewMatchesAttendance($expected);
+        $preview->assertJsonCount($expected, 'data');
+    }
+
     public function test_started_sparse_contracts_share_one_read_budget(): void
     {
         $read = fn (int $size) => $this->assertQueryCountAtMost(42, function () use ($size) {
