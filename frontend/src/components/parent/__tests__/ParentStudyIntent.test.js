@@ -49,24 +49,47 @@ describe('parent study questions', () => {
     ['今天還沒完成幾項作業？', 'pending', '2026-12-07', '2026-12-13'],
     ['本週有哪些還沒做完的任務？', 'pending', '2026-12-07', null],
     ['這週尚未完成幾項？', 'pending', '2026-12-07', null],
-    ['昨天已經做完的作業有哪些', 'completed', '2026-12-07', '2026-12-12'],
+    ['昨天的作業已經做完哪些', 'completed', '2026-12-07', '2026-12-12'],
+    ['本週到期的作業完成幾項', 'completed', '2026-12-07', null],
+    ['這週到期的任務還剩多少', 'pending', '2026-12-07', null],
+    ['今天有幾項到期', 'summary', '2026-12-07', '2026-12-13'],
     ['請問本週功課都寫完了嗎？', 'summary', '2026-12-07', null],
     ['今天有什麼作業', 'summary', '2026-12-07', '2026-12-13'],
     ['這禮拜的進度如何？', 'summary', '2026-12-07', null],
     ['這一週全部都做完了嗎', 'summary', '2026-12-07', null],
     ['明天要做什麼？', 'pending', '2026-12-14', '2026-12-14'],
     ['下個星期還有幾項任務？', 'pending', '2026-12-14', null],
-    ['請問本週已經完成了幾項', 'completed', '2026-12-07', null],
+    ['請問本週的任務已經完成了幾項', 'completed', '2026-12-07', null],
+    ['上週沒有寫完的作業有哪些', 'pending', '2026-11-30', null],
   ])('recognizes %s', (text, intent, start, day) => {
     expect(ask(text)).toEqual({ intent, start, day });
   });
 
   it('distinguishes no assignment, zero completed, a partial list and a finished week', () => {
     expect(studyAnswer(ask('昨天有功課嗎'), rows, false)).toContain('沒有安排');
-    expect(studyAnswer(ask('今天完成幾項'), rows, false)).toContain('完成 0 項');
+    expect(studyAnswer(ask('今天的作業完成幾項'), rows, false)).toContain('完成 0 項');
     expect(studyAnswer(ask('本週進度'), rows, true)).toContain('清單不完整');
     expect(studyAnswer(ask('這週哪些功課沒做'), rows.slice(0, 1), false)).toContain('都完成');
     expect(studyAnswer(ask('今天進度'), rows, false)).toContain('共 2 項，完成 0 項');
+  });
+
+  it.each(['今天完成幾項', '昨天已經做完的作業有哪些', '這週寫完哪些功課', '上週完成了什麼？', '孩子今天完成多少？', '請問本週已經完成了幾項'])(
+    'clarifies a completion-date request before counting by due date for %s', (text) => {
+      const turn = ask(text, ask('這週進度'));
+      expect(turn.message).toContain('到期');
+      expect(turn.intent).toBeUndefined();
+      expect(ask('好', turn.clarify).intent).toBe('completed');
+      expect(ask('不要', turn.clarify).intent).toBeUndefined();
+      expect(ask('換成下週功課', turn.clarify)).toEqual({ start: '2026-12-14', day: null, intent: 'summary' });
+      expect(ask('好').intent).toBeUndefined();
+    });
+
+  it('labels the due window, even when a different week contains the completion', () => {
+    const monday = { title: '整理錯題', due_date: '2026-12-07', done_at: '2026-12-06' };
+    const reply = studyAnswer(ask('本週的作業已完成幾項'), [...rows, monday], false);
+    expect(reply).toContain('12/07 – 12/13 到期');
+    expect(reply).toContain('已完成 2 項');
+    expect(reply).toContain('整理錯題');
   });
 
   it.each(['哥哥這週的作業？', '今天數學作業做完了嗎', '明年有作業嗎', '上週和下週進度', '幫我請假',

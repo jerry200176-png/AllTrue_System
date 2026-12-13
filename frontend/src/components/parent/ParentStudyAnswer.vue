@@ -46,10 +46,10 @@ function reveal(event) {
   remember(focus.value.question);
 }
 
-function ask() {
-  if (props.loading || !question.value.trim()) return;
+function ask(text) {
+  if (props.loading || !text.trim()) return;
   const previous = Date.now() < expiresAt ? context.value : null;
-  const result = studyQuestion(question.value, ymdInTaipei(), previous);
+  const result = studyQuestion(text, ymdInTaipei(), previous);
   question.value = '';
   prompt.value = result.message || '';
   remember(result.message ? result.clarify ?? null : result);
@@ -72,8 +72,12 @@ const answer = computed(() => {
     <summary class="tw:cursor-pointer tw:py-3 tw:text-tpl-body tw:font-semibold" @click="reveal">
       {{ prompt || (context && context !== focus?.question) ? '問讀書進度' : focus?.label || '問讀書進度' }}
     </summary>
-    <p role="status" class="tw:m-0 tw:mb-2 tw:text-tpl-body tw:whitespace-pre-line tw:break-words" data-testid="study-answer">{{ answer }}</p>
-    <form class="tw:flex tw:gap-2" @submit.prevent="ask">
+    <p role="status" class="tw:m-0 tw:mb-2 tw:text-tpl-body tw:whitespace-pre-line tw:break-words" data-testid="study-answer">
+      <Button v-if="context?.confirmDue" type="button" variant="outline"
+        class="tw:h-auto tw:min-h-11 tw:max-w-full tw:whitespace-normal tw:py-2 tw:text-tpl-body tw:text-balance" @click="ask('好')">{{ answer }}</Button>
+      <template v-else>{{ answer }}</template>
+    </p>
+    <form class="tw:flex tw:gap-2" @submit.prevent="ask(question)">
       <Input v-model="question" class="tw:h-11 tw:min-w-0" aria-label="詢問目前孩子的讀書任務" maxlength="80"
         autocomplete="off" placeholder="這週還有哪些功課沒做？" />
       <Button type="submit" class="tw:h-11 tw:shrink-0" :disabled="loading || !question.trim()">查詢</Button>

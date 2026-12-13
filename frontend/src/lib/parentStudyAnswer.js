@@ -1,4 +1,4 @@
-import { addDays } from './learningPlanGantt';
+import { addDays, formatMd } from './learningPlanGantt';
 import { dayLabel, weekRangeText, weekStartOf, weekTaskProgress } from './studyWeek';
 
 const weeks = { 上週: -7, 本週: 0, 下週: 7 };
@@ -10,6 +10,10 @@ export function studyQuestion(raw, today, previous = null) {
   const text = raw.normalize('NFKC').replace(/[\s，,。！？!?、]/g, '')
     .replace(/禮拜|星期|周/g, '週').replace(/個週/g, '週').replace(/這一?週/g, '本週')
     .replace(/([上下])一週/g, '$1週');
+  if (previous?.confirmDue) {
+    if (/^(?:好啊?|是的?|對|可以|想看)$/.test(text)) return previous.confirmDue;
+    previous = null;
+  }
   if (/請假|補課|幫我(改|送|填|做|完成)|打勾|標記|取消|刪除/.test(text)) {
     return { message: '這裡只能查讀書任務，沒有送出或更改資料。' };
   }
@@ -24,11 +28,11 @@ export function studyQuestion(raw, today, previous = null) {
     .replace(/(?:我家|我的)?孩子/, '').replace(/[呢嗎啊呀吧了的]/g, '');
   const rest = request.replace(/(讀書任務|讀書|任務|作業|功課|進度|幾項|幾個|幾件|哪些|多少|什麼|怎麼樣|如何|還有|還|有|全部|都|已經|已|尚未|未|沒|完成|做完|寫完|做|寫|要|需要|可以|看|一共|總共|項|個|件|剩下|剩|到期|安排|是|了)/g, '');
   if (rest) return { message: help };
-  const unfinished = /(?:沒|未)(?:完成|做完?|寫完?)/g;
-  const pending = /剩|還有|要做|要寫|到期/.test(request) || unfinished.test(request);
-  const completed = /已(?:經)?(?:完成|做完|寫完)|(?:完成|做完|寫完)(?:幾|多少|哪些)/.test(request.replace(unfinished, ''));
+  const unfinished = /(?:沒有?|未)(?:完成|做完?|寫完?)/g;
+  const pending = /剩|還有|要做|要寫/.test(request) || unfinished.test(request);
+  const completed = /已(?:經)?(?:完成|做完|寫完)|(?:完成|做完|寫完)(?:幾|多少|哪些|什麼)/.test(request.replace(unfinished, ''));
   if (pending && completed) return { message: '要先看還沒完成，還是已經完成的任務？' };
-  const summary = /進度|全部|都|功課|讀書|任務|作業|安排|完成/.test(request);
+  const summary = /進度|全部|都|功課|讀書|任務|作業|安排|完成|到期/.test(request);
   const intent = pending ? 'pending' : completed ? 'completed' : summary ? 'summary' : null;
   if (!intent && (request || !previous || !dates.length)) return { message: help };
 
@@ -37,8 +41,18 @@ export function studyQuestion(raw, today, previous = null) {
   const start = day ? weekStartOf(day)
     : date in weeks ? addDays(weekStartOf(today), weeks[date]) : previous?.start;
   if (!start) return { message: help, clarify: { intent } };
-  return { intent: intent || previous.intent, start, day: day || null };
+  const query = { intent: intent || previous.intent, start, day: day || null };
+  // The API filters by due_date. A task completed today may be absent from this entire week.
+  if (date && completed && !request.includes('到期')) {
+    const between = text.slice(text.indexOf(date) + date.length, text.search(/完成|做完|寫完/));
+    if (!/功課|作業|任務/.test(between)) {
+      return { message: `改查 ${day ? formatMd(day) : weekRangeText(start)} 到期的任務`, clarify: { confirmDue: query } };
+    }
+  }
+  return query;
 }
+
+const duePeriod = ({ day, start }) => `${day ? dayLabel(day) : weekRangeText(start)} 到期`;
 
 function dayRows(tasks, day) {
   return day ? tasks.filter((row) => row.due_date === day) : tasks;
@@ -57,12 +71,12 @@ export function studyFocus(tasks, start, today) {
 }
 
 export function studyAnswer(question, tasks, partial, compact = false) {
-  const { intent, start, day } = question;
-  const period = day ? dayLabel(day) : weekRangeText(start);
+  const { intent, day } = question;
+  const period = duePeriod(question);
   if (partial) return `${period} 的清單不完整，暫時無法確認完成情況。`;
   const rows = dayRows(tasks, day);
   const progress = weekTaskProgress(rows);
-  if (progress.status !== 'ok') return `${period} 沒有安排讀書任務。`;
+  if (progress.status !== 'ok') return `沒有安排 ${period}的讀書任務。`;
   const { done, total } = progress;
   if (intent === 'summary') return `${period} 共 ${total} 項，完成 ${done} 項，還有 ${total - done} 項。`;
   const finished = intent === 'completed';

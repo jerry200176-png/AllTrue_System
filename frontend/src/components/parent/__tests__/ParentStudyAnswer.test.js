@@ -113,6 +113,43 @@ describe('opt-in parent study questions', () => {
     expect(answer()).toContain('想看');
   });
 
+  it('confirms the meaning of a completion day before a read, scoped to the current child', async () => {
+    await ask('今天完成幾項？');
+    expect(answer()).toContain('12/13 到期');
+    expect(wrapper.get('[data-testid="study-answer"] button').text()).toContain('12/13 到期');
+    expect(getParentStudyTasks).toHaveBeenCalledTimes(1);
+    getParentStudyTasks.mockResolvedValueOnce({ ...week, data: [
+      { ...row('昨天到期今天補完', '2026-12-12'), done_at: '2026-12-13' },
+      { ...row('提前完成'), id: 2, done_at: '2026-12-10' },
+    ] });
+    await wrapper.get('[data-testid="study-answer"] button').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="study-answer"] button').exists()).toBe(false);
+    expect(getParentStudyTasks).toHaveBeenCalledTimes(2);
+    expect(answer()).toContain('12/13 到期');
+    expect(answer()).toContain('提前完成');
+    expect(answer()).not.toContain('今天補完');
+    await ask('昨天完成幾項');
+    await wrapper.setProps({ token: 'other-child' });
+    await flushPromises();
+    await ask('好');
+    expect(getParentStudyTasks).toHaveBeenCalledTimes(3);
+    expect(answer()).not.toContain('提前完成');
+  });
+
+  it('accepts a text confirmation for a due period and expires the choice', async () => {
+    await ask('今天完成了哪些？');
+    await ask('好');
+    expect(answer()).toContain('12/13 到期');
+    expect(getParentStudyTasks).toHaveBeenCalledTimes(2);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await ask('今天完成了哪些？');
+    await vi.advanceTimersByTimeAsync(300_001);
+    expect(wrapper.find('[data-testid="study-answer"] button').exists()).toBe(false);
+    await ask('好');
+    expect(getParentStudyTasks).toHaveBeenCalledTimes(2);
+  });
+
   it('waits for a missing date and does not reuse context after an unsupported scope', async () => {
     await ask('還剩幾項功課沒做？');
     expect(answer()).toContain('哪一天');
