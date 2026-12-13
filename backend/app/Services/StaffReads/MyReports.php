@@ -20,14 +20,15 @@ final class MyReports implements ReadOperation
         $all = $actor->attributes->get('auth_role') === 'super_admin';
         $campusIds = $all ? [] : array_map('intval', (array) $actor->attributes->get('auth_campus_ids', []));
         if (!$all && $campusIds === []) {
-            return ['reports' => []];
+            return ['has_more' => false, 'reports' => []];
         }
-        $rows = collect(BugReportService::listForUser($userId, $campusIds, [], $limit)['data']);
+        $page = BugReportService::listForUser($userId, $campusIds, [], $limit, page: 1);
+        $rows = collect($page['data']);
         $lastReply = BugReportComment::query()->whereIn('bug_report_id', $rows->pluck('id'))->where('is_internal_note', false)
             ->where('author_user_id', '!=', $userId)->groupBy('bug_report_id')->selectRaw('bug_report_id, MAX(created_at) as last_at')
             ->pluck('last_at', 'bug_report_id');
 
-        return ['reports' => $rows->map(fn ($r) => [
+        return ['has_more' => $page['last_page'] > 1, 'reports' => $rows->map(fn ($r) => [
             'id' => (int) $r['id'], 'status' => (string) $r['status'], 'logged_not_done' => (bool) $r['logged_not_done'],
             'created_at' => $r['created_at'], 'updated_at' => $r['updated_at'],
             'last_staff_reply_at' => isset($lastReply[$r['id']]) ? \Illuminate\Support\Carbon::parse($lastReply[$r['id']])->toIso8601String() : null,
@@ -41,7 +42,7 @@ final class MyReports implements ReadOperation
 
     public function output(JsonSchema $schema): array
     {
-        return ['reports' => $schema->array()->max(self::MAX_LIMIT)->items($schema->object([
+        return ['has_more' => $schema->boolean()->required(), 'reports' => $schema->array()->max(self::MAX_LIMIT)->items($schema->object([
             'id' => $schema->integer()->required(),
             'status' => $schema->string()->required(),
             'logged_not_done' => $schema->boolean()->required(),

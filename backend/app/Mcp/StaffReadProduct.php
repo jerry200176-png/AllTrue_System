@@ -13,7 +13,7 @@ final class StaffReadProduct
     private const READS = [
         ['whoami', MyCampuses::class, '身分', '查自己的角色與可見分校，含分校編號和名稱。'],
         ['search_help', SearchHelp::class, '教職員更新', '用關鍵字搜尋適用的教職員功能更新，取得標題、日期和摘要。'],
-        ['my_reports', MyReports::class, '意見與建議', '查自己回報的進度與最後回覆時間，不含內文，不標已讀。logged_not_done=true 表示已記錄、還沒做。resolved 是待驗收，closed 只表示結案，不能據此認定已修好。'],
+        ['my_reports', MyReports::class, '意見與建議', '查本人近期回報與最後回覆時間，保留未讀。has_more 表示只列部分。logged_not_done 表示已記錄還沒做，resolved 待驗收，closed 結案未必修好。'],
     ];
 
     /** @return list<AuditedTool> */
