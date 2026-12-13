@@ -65,7 +65,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('handoff from the director day to attendance', () => {
+describe('#6223 — handoff from the director day to attendance', () => {
   it.each(['director', 'teacher'])('keeps an ended but unmarked lesson actionable for %s', async (role) => {
     await open({ role, ended: () => list([lesson]) });
     expect(view.text()).not.toContain('今日待點名堂次已全部完成');
