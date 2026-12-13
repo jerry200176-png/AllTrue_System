@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { leaveWithRenewalShift } from '../../lib/leaveSuccessorShift.js';
 import { withPoolNotice } from '../../lib/sharedPoolNotice.js';
+import { matchesAttendanceReceipt } from '../../lib/sessionConsistency';
 
 // Run the page's own pending-list command (and its shift runner) with synthetic boundary adapters.
 const source = readFileSync(resolve(__dirname, '../../pages/AttendancePage.vue'), 'utf8');
@@ -20,6 +21,7 @@ function setup({ role = 'director', preview = plan, accepted = true } = {}) {
     leaveBlockers: { value: [] }, leaveBlockerDate: { value: '' }, pendingMarkMsg: { value: '' }, pendingMarkMsgType: { value: '' }, pendingMarkSubmitting: { value: {} },
     confirmSuccessorLeave: vi.fn().mockResolvedValue(accepted), leaveWithRenewalShift, statusLabelMap: { leave: '請假', present: '出席' },
     trackAdoptionEvent: vi.fn(), fetchPendingSessions: vi.fn(), fetchRecords: vi.fn(), extractApiError: e => e.message, withPoolNotice,
+    marking: () => false, retireMakeup: vi.fn(), matchesAttendanceReceipt,
   };
   vi.stubGlobal('fetch', vi.fn(async url => ({ ok: true, status: 200, json: async () => url.endsWith('/preview') ? preview : url.endsWith('/apply') ? { applied: true } : {} })));
   const names = Object.keys(deps);
@@ -75,6 +77,7 @@ it('in-app410 #4578 the make-up list shifts the renewal too and drops the lesson
     leaveBlockers: { value: [] }, leaveBlockerDate: { value: '' }, confirmSuccessorLeave: vi.fn().mockResolvedValue(true), leaveWithRenewalShift,
     makeupMsg: { value: '' }, makeupMsgType: { value: '' }, makeupMarkStatus: { value: { 11: 'leave' } }, makeupMarkSubmitting: { value: {} },
     makeupSessions: { value: [session, { ...session, class_session_id: 12 }] }, makeupTotal: { value: 2 },
+    marking: () => false, retirePending: vi.fn(),
     fetchRecords: vi.fn(), fetchMakeupSessions: vi.fn(), statusLabelMap: { leave: '請假' }, extractApiError: e => e.message,
   };
   vi.stubGlobal('fetch', vi.fn(async url => ({ ok: true, status: 200, json: async () => url.endsWith('/preview') ? plan : { applied: true } })));
@@ -83,5 +86,6 @@ it('in-app410 #4578 the make-up list shifts the renewal too and drops the lesson
   expect(urls()).toEqual(['/api/v1/schedules/leave-successor-shift/preview', '/api/v1/schedules/leave-successor-shift/apply']);
   expect(deps.makeupMsg.value).toBe('已補登請假並順延續約：王小明'); expect(deps.makeupMsgType.value).toBe('success');
   expect(deps.makeupSessions.value.map(r => r.class_session_id)).toEqual([12]); expect(deps.makeupTotal.value).toBe(1);
+  expect(deps.retirePending).toHaveBeenCalledWith(11);
   expect(deps.fetchRecords).toHaveBeenCalledOnce();
 });

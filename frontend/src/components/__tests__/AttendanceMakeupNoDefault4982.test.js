@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
+import { matchesAttendanceReceipt } from '../../lib/sessionConsistency';
 
 // in-app #512 / #4982: the 待補點名 row must not default to 到班; a lesson the student missed was deducted by one click.
 const source = readFileSync(resolve(__dirname, '../../pages/AttendancePage.vue'), 'utf8');
@@ -20,15 +21,20 @@ it('submitting a make-up row with no chosen status posts nothing', async () => {
 });
 
 it('a chosen status is posted as is', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 201, json: async () => ({}) })));
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 201, json: async () => ({ ClassSessionID: 11, Status: 'absent' }) })));
   const deps = {
     makeupMsg: { value: '' }, makeupMsgType: { value: '' }, makeupMarkStatus: { value: { 11: 'absent' } }, makeupMarkSubmitting: { value: {} },
     makeupSessions: { value: [row] }, makeupTotal: { value: 1 }, getToken: async () => 't', fetchRecords: vi.fn(), statusLabelMap: { absent: '缺席' },
     withPoolNotice: m => m, leaveUnmarkedWithShift: vi.fn(), extractApiError: e => e.message, fetchMakeupSessions: vi.fn(),
+    marking: () => false, retirePending: vi.fn(), matchesAttendanceReceipt,
   };
   const names = Object.keys(deps);
   await Function(...names, `${submitSrc}\nreturn submitMakeupMark;`)(...names.map(n => deps[n]))(row);
   expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({ ClassSessionID: 11, Status: 'absent' });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(deps.makeupMsgType.value).toBe('success');
+  expect(deps.makeupSessions.value).toEqual([]);
+  expect(deps.retirePending).toHaveBeenCalledWith(11);
 });
 
 it('the list never seeds a default status and the button waits for a choice', () => {

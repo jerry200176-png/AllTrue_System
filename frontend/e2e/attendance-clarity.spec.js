@@ -1,5 +1,6 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
+import { ymdInTaipei } from '../src/lib/sessionDates.js';
 import { isFontCdn } from './fixtures/fontCdn.js';
 import path from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
@@ -19,7 +20,7 @@ const longSession = {
   class_session_id: 9101,
   student_id: 3101,
   student_class_id: 4101,
-  session_date: new Date().toISOString().slice(0, 10),
+  session_date: ymdInTaipei(),
   student_name: '測試學生超長姓名用於驗證出缺勤卡片折行與操作可達性',
   subject_name: '英文進階與閱讀理解課程',
   teacher_name: '測試老師超長顯示名稱',
@@ -46,6 +47,10 @@ function sessionsFor(mode) {
   return [{ ...longSession, student_name: '測試學生甲', subject_name: '數學', teacher_name: '測試老師' }];
 }
 
+function attendancePage(data) {
+  return { data, total: data.length, current_page: 1, last_page: 1 };
+}
+
 async function installAttendanceMocks(page, mode) {
   const consoleErrors = [];
   const failedRequests = [];
@@ -62,6 +67,10 @@ async function installAttendanceMocks(page, mode) {
 
     if (method !== 'GET') {
       mutations.push({ path: pathname, method, body: route.request().postDataJSON() });
+      if (pathname.endsWith('/attendance')) {
+        const { ClassSessionID, Status } = route.request().postDataJSON();
+        return route.fulfill({ status: 201, json: { ClassSessionID, Status } });
+      }
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
     }
 
@@ -70,11 +79,13 @@ async function installAttendanceMocks(page, mode) {
       if (mode === 'error') {
         return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: '出缺勤資料暫時無法載入' }) });
       }
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: sessionsFor(mode) }) });
+      const sessions = sessionsFor(mode).map(row => ({ ...row, session_date: url.searchParams.get('start') }));
+      return route.fulfill({ json: attendancePage(sessions) });
     }
 
+    if (pathname.endsWith('/attendance/ended-sessions')) return route.fulfill({ json: attendancePage([]) });
     if (pathname.endsWith('/attendance')) {
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [], total: 0 }) });
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(attendancePage([])) });
     }
     if (pathname.includes('/teacher-attendance')) {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [] }) });
@@ -1221,7 +1232,10 @@ test.describe('Attendance clarity — real Director workflow', () => {
     await page.route('**/api/v1/attendance/ended-sessions?**', async route => {
       const branch = campus(route);
       if (branch === '1' && removed) await readGate;
-      await route.fulfill({ json: { data: [{ ...longSession, class_session_id: 75, student_name: branch === '1' ? '甲校補登' : '乙校補登' }] } });
+      await route.fulfill({ json: attendancePage([{
+        ...longSession, class_session_id: 75, session_date: new URL(route.request().url()).searchParams.get('end_date'),
+        student_name: branch === '1' ? '甲校補登' : '乙校補登',
+      }]) });
     });
     await page.goto('/pilot-mount.html?page=attendance&mode=switch-branch');
     const undo = page.getByRole('button', { name: '取消請假', exact: true });
@@ -1277,6 +1291,7 @@ test.describe('Attendance clarity — real Director workflow', () => {
     test(`ended sessions can be reviewed and marked in portrait @${width}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       const diagnostics = await installAttendanceMocks(page, 'empty');
+      await page.clock.setFixedTime(new Date('2026-09-08T12:00:00+08:00'));
       const queried = [];
       await page.route('**/api/v1/attendance/ended-sessions?**', route => {
         const params = new URL(route.request().url()).searchParams;
@@ -1312,6 +1327,8 @@ test.describe('Attendance clarity — real Director workflow', () => {
       }
       const status = row.getByRole('combobox');
       await expect(status.locator('option:checked')).toHaveText('請選擇');
+      // The placeholder, horizontal padding and native arrow must fit even with long names.
+      expect(await status.evaluate(el => el.clientWidth / parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(6);
       // Chromium can shift the three native select glyphs one pixel between renders.
       await expect(row).toHaveScreenshot(`attendance-makeup-${width}.png`, { animations: 'disabled', maxDiffPixels: 480 });
       await expect(status.locator('option[value="leave"]')).toHaveCount(1);
@@ -1457,7 +1474,7 @@ test.describe('Attendance clarity — real Director workflow', () => {
         }
         if (response === 'invalid') return route.fulfill({ json: {} });
         const data = response === 'incomplete' ? [{ status: 'scheduled' }] : sessionsFor(response);
-        return route.fulfill({ json: { data } });
+        return route.fulfill({ json: attendancePage(data) });
       });
       await page.goto('/pilot-mount.html?page=attendance&role=teacher');
       const summary = page.getByRole('region', { name: '先完成今日點名' });
@@ -1468,6 +1485,7 @@ test.describe('Attendance clarity — real Director workflow', () => {
       release();
       await expect(summary.getByRole('alert')).toContainText('HTTP 503');
       await expect(page.getByText('今日待點名堂次已全部完成')).toHaveCount(0);
+      await expect(page.getByText('目前清單沒有今天待點名的課')).toHaveCount(0);
       response = 'invalid';
       await retry.click();
       await expect(summary.getByRole('alert')).toContainText('載入待點名堂次失敗，請重新整理');
@@ -1477,6 +1495,7 @@ test.describe('Attendance clarity — real Director workflow', () => {
       await expect(summary.getByRole('alert')).toContainText('資料不完整');
       await expect(evaluate).toHaveCount(0);
       await expect(page.getByText('今日待點名堂次已全部完成')).toHaveCount(0);
+      await expect(page.getByText('目前清單沒有今天待點名的課')).toHaveCount(0);
       response = 'dense';
       await retry.click();
       const start = summary.getByRole('button', { name: '開始點名' });
@@ -1716,9 +1735,42 @@ test.describe('Attendance clarity — real Director workflow', () => {
     });
   }
 
+  test('review a missing sign-in without acting on the old campus when the replacement fails', async ({ page }) => {
+    await page.setViewportSize(viewports[0]);
+    await page.clock.setFixedTime(new Date('2026-09-08T12:00:00+08:00'));
+    const diagnostics = await installAttendanceMocks(page, 'empty');
+    const day = '2026-09-08';
+    const row = { ...longSession, status: 'completed', session_status: 'completed', session_date: day, student_name: '甲校待補登' };
+    await page.route('**/api/v1/class-sessions?**', route => route.fulfill({ json: attendancePage([row]) }));
+    await page.route('**/api/v1/attendance/ended-sessions?**', route => {
+      if (new URL(route.request().url()).searchParams.get('branch_id') === '2') {
+        return route.fulfill({ status: 503, json: {} });
+      }
+      return route.fulfill({ json: attendancePage([row]) });
+    });
+    await page.goto('/pilot-mount.html?page=attendance&mode=switch-branch');
+    const panel = page.locator('[data-guide="attendance-makeup"]');
+    const dayPanel = page.locator('[data-guide="attendance-pending-list"]');
+    await expect(dayPanel).toContainText('今天還有待補點名的課');
+    await expect(dayPanel).not.toContainText('全部完成');
+    await dayPanel.getByRole('button', { name: '查看待補點名' }).click();
+    await expect(panel).toBeFocused();
+    await expect(panel.getByRole('combobox')).toHaveValue('');
+    await panel.getByRole('combobox').selectOption('absent');
+    await page.getByRole('button', { name: '切換至分校二' }).click();
+    await expect(panel.getByRole('alert')).toBeVisible();
+    await expect(panel).not.toContainText('甲校待補登');
+    await expect(panel.getByRole('combobox')).toHaveCount(0);
+    await expect(dayPanel).not.toContainText('全部完成');
+    await expect(dayPanel.getByRole('button', { name: '前往評量審核' })).toHaveCount(0);
+    await expectNoOverflow(page);
+    expect(diagnostics.mutations).toEqual([]);
+  });
+
   test('empty state exposes the next action', async ({ page }) => {
     const diagnostics = await openAttendance(page, 'empty', viewports[0]);
-    await expect(page.getByText('今日待點名堂次已全部完成', { exact: true })).toBeVisible();
+    await expect(page.getByText('目前清單沒有今天待點名的課', { exact: true })).toBeVisible();
+    await expect(page.getByText('今日待點名堂次已全部完成')).toHaveCount(0);
     await expect(page.getByRole('button', { name: '前往評量審核' })).toBeVisible();
     await expectNoOverflow(page);
     expect(diagnostics.consoleErrors).toEqual([]);

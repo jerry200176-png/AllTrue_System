@@ -1,4 +1,4 @@
-import { FINAL_LEAVE_STATUSES, LEAVE_STATUSES } from './sessionStatus.js';
+import { FINAL_LEAVE_STATUSES, LEAVE_STATUSES, SESSION_STATUS_LABELS } from './sessionStatus.js';
 
 export const NON_FILLABLE_LEARNING_STATUSES = new Set([
   'absent',
@@ -163,6 +163,16 @@ function keepPreferredSlot(map, key, candidate) {
   }
 }
 
+// The leave flow issues a date receipt. Ordinary marks identify the lesson and its status.
+export function matchesAttendanceReceipt(receipt, lesson, status) {
+  if (status === 'leave') {
+    return !!lesson.session_date && receipt?.leave_session_date === lesson.session_date && receipt?.status_label === '請假';
+  }
+  const id = lesson.class_session_id;
+  return Number.isSafeInteger(id) && id > 0 && receipt?.Status === status
+    && (receipt.ClassSessionID === id || receipt.ClassSessionID === String(id));
+}
+
 export function classifyAttendanceSessionRows(rows = []) {
   const totalBest = new Map();
   const pendingBest = new Map();
@@ -181,10 +191,13 @@ export function classifyAttendanceSessionRows(rows = []) {
     const normalized = normalizeSessionRow(row);
     const key = studentSlotKey(normalized);
     if (!key || !(normalized.class_session_id > 0 && normalized.student_id > 0 && normalized.student_class_id > 0)) {
-      if (!normalized.status || normalized.status === 'scheduled') incomplete = true;
+      if (normalized.status !== 'cancelled' && !FINAL_LEAVE_STATUSES.has(normalized.status)) incomplete = true;
       continue;
     }
-    if (!normalized.status) incomplete = true;
+    if (!Object.hasOwn(SESSION_STATUS_LABELS, normalized.status)
+      && !['present', 'rescheduled', 'suspended', 'trial', 'trial_absent', 'tutoring_attend', 'tutoring_absent', 'duty'].includes(normalized.status)) {
+      incomplete = true;
+    }
     if (normalized.status === 'scheduled') {
       keepPreferredSlot(pendingBest, key, normalized);
       continue;
