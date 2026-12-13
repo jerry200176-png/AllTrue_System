@@ -49,7 +49,7 @@ if (import.meta.env.VITE_SENTRY_DSN) {
       return stripCspReport(event);
     },
   });
-  installCspReports(Sentry);
+  installCspReports({ captureMessage: Sentry.captureMessage });
 }
 
 app.mount('#app');
