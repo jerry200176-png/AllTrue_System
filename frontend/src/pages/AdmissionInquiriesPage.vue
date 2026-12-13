@@ -147,13 +147,18 @@
         </section>
         <p v-if="loadingDetail" role="status">載入詢問內容中…</p>
         <article v-else-if="detail" id="admission-detail" class="admission-detail">
-          <div class="admission-pipeline-wrapper" aria-label="招生推進階段">
-            <div class="admission-pipeline">
-              <div v-for="(stage, idx) in PIPELINE_STAGES" :key="stage.key" :class="['admission-pipeline-node', getStageState(stage.key, detail.status)]">
-                <div class="admission-pipeline-marker"><span v-if="getStageState(stage.key, detail.status) === 'completed'" class="material-symbols-outlined" aria-hidden="true">check</span><span v-else>{{ idx + 1 }}</span></div>
+          <div class="admission-pipeline-wrapper">
+            <ol class="admission-pipeline" aria-label="招生進度">
+              <li v-for="(stage, idx) in PIPELINE_STAGES" :key="stage.key"
+                :aria-current="stage.key === detail.status ? 'step' : undefined"
+                :class="['admission-pipeline-node', getStageState(stage.key, detail.status)]">
+                <span class="admission-pipeline-marker" aria-hidden="true">
+                  <span v-if="getStageState(stage.key, detail.status) === 'completed'" class="material-symbols-outlined">check</span>
+                  <span v-else>{{ idx + 1 }}</span>
+                </span>
                 <span class="admission-pipeline-label">{{ stage.label }}</span>
-              </div>
-            </div>
+              </li>
+            </ol>
           </div>
           <div class="admission-detail-head">
             <div>
@@ -199,7 +204,7 @@
                   </select>
                 </label>
                 <div class="admission-mini-form">
-                  <select v-model="trial.teacher_id" required><option value="" disabled>選擇老師</option><option v-for="teacher in teachers" :key="teacher.id" :value="teacher.id">{{ teacher.name || teacher.Name || teacher.username }}</option></select>
+                  <select v-model="trial.teacher_id" aria-label="試聽老師" required><option value="" disabled>選擇老師</option><option v-for="teacher in teachers" :key="teacher.id" :value="teacher.id">{{ teacher.name || teacher.Name || teacher.username }}</option></select>
                   <input v-model="trial.trial_date" type="date" required aria-label="試聽日期" />
                   <input v-model="trial.start_time" type="time" required aria-label="開始時間" />
                   <input v-model="trial.duration_minutes" type="number" min="30" max="480" step="30" required aria-label="分鐘數" />
@@ -515,19 +520,24 @@ input, select, textarea { width: 100%; min-height: 44px; padding: 10px 12px; bor
 .admission-empty-hint-card p { margin: 0; font-size: 12px; line-height: 1.5; color: var(--ds-ink); }
 .admission-queue-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
 .admission-badge { display: inline-flex; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
-.admission-badge.overdue { background: var(--ds-danger-wash); color: var(--ds-danger); }
-.admission-badge.today { background: var(--ds-warning-wash); color: var(--ds-warning); }
+.admission-badge.overdue { background: var(--ds-danger-wash); color: var(--ds-danger-text); }
+.admission-badge.today { background: var(--ds-warning-wash); color: var(--ds-warning-text); }
 .admission-badge.future { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); }
 .admission-badge.unassigned { background: var(--ds-primary-wash); color: var(--ds-cta); }
-.admission-pipeline-wrapper { padding: 12px 14px; border-radius: var(--ds-radius-md); background: var(--ds-canvas-soft); border: 1px solid var(--ds-hairline); overflow-x: auto; }
-.admission-pipeline { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 440px; }
-.admission-pipeline-node { display: flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: var(--ds-ink-mute); flex: 1; }
+.admission-pipeline-wrapper { container-type: inline-size; padding: 12px 14px; border-radius: var(--ds-radius-md); background: var(--ds-canvas-soft); border: 1px solid var(--ds-hairline); }
+.admission-pipeline { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: center; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.admission-pipeline-node { display: flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: var(--ds-ink-mute); }
 .admission-pipeline-node:not(:last-child)::after { content: ''; flex: 1; height: 2px; background: var(--ds-hairline); margin: 0 4px; }
 .admission-pipeline-node.completed { color: var(--ds-success); } .admission-pipeline-node.completed::after { background: var(--ds-success); }
 .admission-pipeline-node.current { color: var(--ds-cta); font-weight: 800; }
-.admission-pipeline-marker { width: 20px; height: 20px; border-radius: 50%; background: var(--ds-hairline); color: var(--ds-ink-mute); display: grid; place-items: center; font-size: 10px; font-weight: 800; }
+.admission-pipeline-marker { flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--ds-hairline); color: var(--ds-ink-mute); display: grid; place-items: center; font-size: 10px; font-weight: 800; }
 .admission-pipeline-node.completed .admission-pipeline-marker { background: var(--ds-success); color: var(--ds-on-primary); }
 .admission-pipeline-node.current .admission-pipeline-marker { background: var(--ds-cta); color: var(--ds-on-cta); }
+@container (max-width: 480px) {
+  .admission-pipeline { align-items: start; }
+  .admission-pipeline-node { flex-direction: column; text-align: center; overflow-wrap: anywhere; }
+  .admission-pipeline-node:not(:last-child)::after { display: none; }
+}
 .admission-action-box { display: grid; gap: 12px; padding: 16px; border-radius: var(--ds-radius-lg); background: var(--ds-canvas); border: 2px solid var(--ds-cta); }
 .admission-action-title { display: flex; align-items: center; gap: 6px; color: var(--ds-cta); font-size: 15px; font-weight: 700; }
 .admission-action-content { display: grid; gap: 10px; }

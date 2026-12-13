@@ -1,5 +1,6 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -110,6 +111,11 @@ test.describe('Admissions Workflow Clarity Browser Verification', () => {
       await page.locator('.admission-queue-item').nth(1).click();
       await expect(page.locator('.admission-pipeline-wrapper')).toBeVisible();
       await expect(page.locator('.admission-pipeline-node').nth(1)).toHaveClass(/current/);
+      const progress = page.getByRole('list', { name: '招生進度' });
+      await expect(progress.getByRole('listitem')).toHaveCount(5);
+      await expect(progress.locator('[aria-current="step"]')).toContainText('已聯絡');
+      expect(await progress.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+      await expect(page.getByRole('combobox', { name: '試聽老師' })).toBeVisible();
       await expect(page.locator('.admission-action-buttons').getByRole('button', { name: '建立試聽（帶入學生資料）' })).toBeVisible();
 
       await page.locator('.admission-queue-item').nth(3).click();
@@ -139,6 +145,17 @@ test.describe('Admissions Workflow Clarity Browser Verification', () => {
       expect(overflow).toBe(true);
       await page.screenshot({ path: path.join(outDir, `populated-queue-${vp.name}.png`), fullPage: true });
     }
+  });
+
+  test('populated trial booking keeps overdue labels and all five steps accessible', async ({ page }) => {
+    await installAdmissionsMock(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/pilot-mount.html?page=admissions&branch=1');
+    await page.locator('.admission-queue-item').nth(2).click();
+    await expect(page.getByRole('combobox', { name: '試聽老師' })).toBeVisible();
+    await expect(page.locator('.admission-detail .admission-badge.overdue')).toBeVisible();
+    const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    expect(violations.filter(v => ['serious', 'critical'].includes(v.impact ?? '')).map(v => v.id)).toEqual([]);
   });
 
   for (const dropped of [false, true]) {
