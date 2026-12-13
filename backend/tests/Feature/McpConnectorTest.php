@@ -487,6 +487,32 @@ class McpConnectorTest extends TestCase
             ->assertOk()->assertJsonPath('current_page', 2)->assertJsonPath('data.0.id', $pending->id);
     }
 
+    public function test_search_help_uses_visible_cards_to_answer_questions_without_guessing_a_live_count(): void
+    {
+        $director = $this->connect($this->allowedUser())['access_token'];
+        $teacher = $this->connect($this->allowedUser('T'))['access_token'];
+        $ask = fn (string $token, string $question) => $this->tool($token, 'search_help', [
+            'query' => $question, 'limit' => 1,
+        ])['results'];
+
+        $directorCard = $ask($director, '預排課會算進點名進度嗎？');
+        $this->assertCount(1, $directorCard);
+        $this->assertSame('今日課表分開顯示預排和點名', $directorCard[0]['title']);
+        $this->assertStringContainsString('不計入點名進度', $directorCard[0]['text']);
+        $this->assertNotEmpty($directorCard[0]['date']);
+        $this->assertSame($directorCard, $ask($director, '預排課會算進點名進度嗎。'));
+
+        $teacherCard = $ask($teacher, '老師在哪裡核對預排課？');
+        $this->assertStringContainsString('點名頁', $teacherCard[0]['text']);
+        $this->assertNotContains($directorCard[0]['title'], array_column($ask($teacher, '預排課會算進點名進度嗎？'), 'title'));
+        $this->assertSame([], $ask($director, '今天還有幾堂沒點名？'));
+        $this->assertSame([], $ask($director, '請問學校營養午餐怎麼退費？'));
+        $this->assertSame([], $ask($director, '預排課能不能寄放腳踏車？'));
+        $this->assertSame([], $ask($director, '點名點名點名點名？'));
+        $this->assertSame([], $ask($director, 'XYZ_404預排課會算進點名進度嗎？'));
+        $this->assertStringContainsString('依日期輪流', $ask($director, '各科輪流排')[0]['text']);
+    }
+
     public function test_search_help_follows_the_audience_rule_and_logs_declared_arguments_only(): void
     {
         $title = '結案欠款可確認不收'; // a director-only card
