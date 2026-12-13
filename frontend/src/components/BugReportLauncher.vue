@@ -175,7 +175,7 @@
             </template>
             <template v-else>
               <Button type="button" class="btn-cancel" variant="outline" :disabled="submitting" @click="requestCloseForm()">取消</Button>
-              <Button type="button" class="btn-submit" :variant="canCheckReceipt ? 'outline' : 'default'" :disabled="!canSubmit || submitting || checkingReceipt" :aria-busy="submitting || undefined" @click="doSubmit">
+              <Button type="button" class="btn-submit tw:disabled:pointer-events-auto tw:disabled:cursor-not-allowed" :variant="canCheckReceipt ? 'outline' : 'default'" :disabled="!canSubmit || submitting || checkingReceipt" :aria-busy="submitting || undefined" @click="doSubmit">
                 {{ submitting ? '提交中…' : pendingReceipt ? '重新送出' : '送出意見' }}
               </Button>
               <Button v-if="canCheckReceipt" type="button" class="btn-submit receipt-check" :disabled="checkingReceipt" @click="loadOpenOnPage(true)">

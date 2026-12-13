@@ -1315,10 +1315,10 @@ test.describe('Bug reports clarity browser verification', () => {
     await page.getByRole('button', { name: '提供意見與建議' }).click();
 
     const overlay = page.locator('[data-slot="dialog-overlay"]');
-    const nav = page.locator('.mobile-bottom-nav');
     const submit = page.getByRole('button', { name: '送出意見' });
     await expect(overlay).toBeVisible();
     await expect(submit).toBeVisible();
+    await expect(submit).toBeDisabled();
 
     const layers = await page.evaluate(() => {
       const overlay = document.querySelector('[data-slot="dialog-overlay"]');
@@ -1335,6 +1335,10 @@ test.describe('Bug reports clarity browser verification', () => {
     });
     expect(layers.overlayZ).toBeGreaterThan(layers.navZ);
     expect(layers.submitReceivesPointer).toBe(true);
+
+    await page.locator('#bug-report-description').fill('點名仍在載入');
+    await expect(submit).toBeEnabled();
+    await submit.click({ trial: true });
   });
 
   test('keeps one clear reporter workflow across responsive widths', async ({ page }) => {
