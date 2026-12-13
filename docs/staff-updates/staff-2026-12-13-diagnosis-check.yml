@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-13-diagnosis-check
+    published_at: "2026-12-13"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 診斷報告會保留新驗收題
+    summary: 老師換了驗收題，重新產生報告時會列出新題，保留舊題的通過紀錄。
+    items:
+      - category: fixed
+        text: 同一題再次驗收還需要提示時，報告會列出老師記下的補強方式和下次驗收題。
+    source_refs:
+      - "changelog:2026-12-13:diagnosis-check"
