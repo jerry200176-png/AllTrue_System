@@ -3258,7 +3258,7 @@ watch([() => props.branchId, () => props.userRole, () => props.userId], () => {
   margin-top: 10px; padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 500;
 }
 .att-msg.success { background: var(--success-bg); color: var(--success); }
-.att-msg.error { background: var(--danger-bg); color: var(--danger); }
+.att-msg.error { background: var(--danger-bg); color: var(--ds-danger-text); }
 
 /* ──────── Responsive ──────── */
 @media (max-width: 768px) {

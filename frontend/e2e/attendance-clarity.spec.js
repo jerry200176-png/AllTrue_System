@@ -1786,6 +1786,34 @@ test.describe('Attendance clarity — real Director workflow', () => {
     expect(diagnostics.failedRequests).toEqual([]);
   });
 
+  // #6223 An unpaginated response is a failed verification, even if data is empty.
+  test('incomplete makeup data is readable and can be checked again', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const diagnostics = await installAttendanceMocks(page, 'empty');
+    let valid = false;
+    await page.route('**/api/v1/attendance/ended-sessions?**', route => route.fulfill({
+      json: valid ? attendancePage([]) : { data: [] },
+    }));
+    await page.goto('/pilot-mount.html?page=attendance');
+    const region = page.getByRole('region', { name: /待補點名/ });
+    const alert = region.getByRole('alert');
+    await expect(alert).toContainText('資料不完整');
+    await expect(alert).toBeVisible();
+    await expect(region).not.toContainText('此期間沒有');
+    for (const mode of ['light', 'dark']) {
+      await page.locator('html').evaluate((root, value) => root.setAttribute('data-theme', value), mode);
+      const scan = await new AxeBuilder({ page }).include('.att-msg.error').withRules(['color-contrast']).analyze();
+      expect(scan.violations).toEqual([]);
+      expect(scan.passes.some(item => item.id === 'color-contrast')).toBe(true);
+    }
+    valid = true;
+    await region.getByRole('button', { name: '查詢', exact: true }).click();
+    await expect(alert).toHaveCount(0);
+    await expect(region).toContainText('此期間沒有');
+    expect(diagnostics.mutations.filter(item => item.path.startsWith('/api/v1/attendance'))).toEqual([]);
+    expect(diagnostics.failedRequests).toEqual([]);
+  });
+
   test('error state keeps recovery visible', async ({ page }) => {
     const diagnostics = await openAttendance(page, 'error', viewports[3]);
     await expect(page.getByRole('alert')).toContainText('載入待點名堂次失敗');

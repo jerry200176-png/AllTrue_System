@@ -6,13 +6,13 @@ updates:
       - director
       - super_admin
     importance: digest
-    title: 今天還要補點名嗎
-    summary: 當天清單沒有待點名的課時，若還有下課後缺少紀錄的堂次，可按「查看待補點名」直接核對。
+    title: 下課後漏點名，去哪裡補登
+    summary: 當天清單已空，仍可能有已下課的課沒點名。按「查看待補點名」就能核對。
     items:
       - category: fixed
-        text: 變更日期後，按「查詢」再選要補登的課。切換分校或日期不會沿用剛才的選擇。
+        text: 切換分校後要重新選課。變更日期後，按「查詢」再選一次要補登的課。
       - category: improved
-        text: 補登結果若無法確認，先查待補點名與出缺勤紀錄。請勿重複送出。
+        text: 沒收到回應或補登結果無法確認時，先查待補點名與出缺勤紀錄。請勿重複送出。
       - category: fixed
         text: 主任查看近七天或指定日期的出缺勤紀錄時，點名摘要會跟著顯示所選期間。
     source_refs:
