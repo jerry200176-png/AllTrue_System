@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Models\UserCampus;
 use Database\Factories\CampusFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
@@ -396,10 +397,23 @@ class McpConnectorTest extends TestCase
         $retry->assertOk()->assertJsonPath('result.isError', false)->assertJsonPath('result.structuredContent.results', []);
     }
 
+    public function test_help_can_answer_from_valid_cards_when_cache_reads_and_writes_fail(): void
+    {
+        $request = \Illuminate\Http\Request::create('/');
+        $request->attributes->set('auth_role', 'director');
+        $help = app(\App\Services\StaffReads\SearchHelp::class);
+        Cache::shouldReceive('get')->once()->andThrow(new \RuntimeException('read failed'));
+        Cache::shouldReceive('put')->once()->andThrow(new \RuntimeException('write failed'));
+        $reply = $help->read($request, ['query' => '各科輪流排', 'limit' => 1]);
+        $this->assertCount(1, $reply['results']);
+        $this->assertStringContainsString('各科輪流排', $reply['results'][0]['title'].' '.$reply['results'][0]['text']);
+    }
+
     public function test_staff_help_distinguishes_an_incomplete_catalog_from_a_real_miss_and_recovers(): void
     {
         $headers = $this->bearer($this->connect($this->allowedUser())['access_token']);
         $base = base_path();
+        $teacher = $this->connect($this->allowedUser('T'))['access_token'];
         $root = sys_get_temp_dir().'/alltrue-staff-cards-'.\Illuminate\Support\Str::uuid();
         $legacy = $root.'/docs/STAFF_UPDATES.yml';
         $current = $root.'/docs/staff-updates/topic.yml';
@@ -423,6 +437,29 @@ class McpConnectorTest extends TestCase
             file_put_contents($current, $card('new', '新任務 0 項'));
             $ask('0')->assertJsonPath('result.isError', false)->assertJsonPath('result.structuredContent.results.0.title', '新任務 0 項');
             $ask('不存在')->assertJsonPath('result.isError', false)->assertJsonPath('result.structuredContent.results', []);
+            $cacheKey = 'mcp.staff-updates.parsed-v1';
+            $cached = Cache::get($cacheKey);
+            $this->assertIsArray($cached);
+            $this->assertCount(2, $cached['cards']);
+            $this->assertSame(['revision', 'cards'], array_keys($cached));
+            $this->assertStringNotContainsString('不存在', json_encode($cached, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+            $this->assertSame([], $this->tool($teacher, 'search_help', ['query' => '新任務'])['results']);
+            $this->assertSame($cached, Cache::get($cacheKey));
+
+            // A new release can keep the same byte length and timestamp.
+            $mtime = filemtime($current);
+            file_put_contents($current, $card('new', '新任務 1 項'));
+            touch($current, $mtime);
+            $ask('新任務')->assertJsonPath('result.structuredContent.results.0.title', '新任務 1 項');
+            $this->assertNotSame($cached['revision'], Cache::get($cacheKey)['revision']);
+            file_put_contents($current, str_replace('director', 'teacher', $card('new', '新任務 1 項')));
+            $ask('新任務')->assertJsonPath('result.structuredContent.results', []);
+            $this->assertSame('新任務 1 項', $this->tool($teacher, 'search_help', ['query' => '新任務'])['results'][0]['title']);
+
+            file_put_contents($current, 'updates: []');
+            $ask('複習')->assertJsonPath('result.isError', true);
+            file_put_contents($current, $card('new', '已復原'));
+            $ask('已復原')->assertJsonPath('result.structuredContent.results.0.title', '已復原');
             unlink($legacy);
             $ask('複習')->assertJsonPath('result.isError', true);
         } finally {
