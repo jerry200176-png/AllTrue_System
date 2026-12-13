@@ -43,6 +43,61 @@ class McpConnectorTest extends TestCase
         $this->getJson('/mcp')->assertStatus(405)->assertHeader('Allow', 'POST');
     }
 
+    public function test_compiled_connector_routes_respect_the_flag_without_a_rebuild(): void
+    {
+        $router = app('router');
+        $routes = new \Illuminate\Routing\RouteCollection();
+        foreach ($router->getRoutes() as $route) {
+            if ($route->uri() === 'mcp') {
+                $copy = clone $route;
+                $copy->prepareForSerialization();
+                $routes->add($copy);
+            }
+        }
+        $router->setCompiledRoutes($routes->compile());
+
+        config(['ai_mcp.enabled' => false]);
+        $this->getJson('/mcp')->assertNotFound();
+        $this->deleteJson('/mcp')->assertNotFound();
+        $this->postJson('/mcp', $this->rpc('whoami'))->assertNotFound();
+
+        config(['ai_mcp.enabled' => true]);
+        $this->getJson('/mcp')->assertStatus(405)->assertHeader('Allow', 'POST');
+        $this->deleteJson('/mcp')->assertStatus(405)->assertHeader('Allow', 'POST');
+        $this->postJson('/mcp', $this->rpc('whoami'))->assertUnauthorized()->assertHeader('WWW-Authenticate');
+    }
+
+    public function test_super_admin_can_discover_progress_but_only_read_own_reports_without_marking_them_seen(): void
+    {
+        $campus = CampusFactory::new()->create();
+        $admin = $this->allowedUser('S', []);
+        $other = $this->user('D', 'other');
+        $sample = ['CampusID' => $campus->id, 'title' => 'sample', 'description' => 'sample', 'severity' => 'low', 'status' => 'resolved'];
+        $own = BugReport::create($sample + ['reporter_user_id' => $admin->id]);
+        BugReport::create(['status' => 'new', 'reporter_user_id' => $other->id] + $sample);
+        BugReportComment::create(['bug_report_id' => $own->id, 'author_user_id' => $other->id,
+            'body' => 'public reply', 'is_internal_note' => false, 'created_at' => now()]);
+        $access = $this->connect($admin)['access_token'];
+        $identity = $this->tool($access, 'whoami');
+        $this->assertSame('super_admin', $identity['role']);
+        $this->assertTrue($identity['all_campuses']);
+        $this->assertContains($campus->id, array_column($identity['campuses'], 'id'));
+
+        $this->assertSame(2, BugReportService::unreadBadgeCount($admin->id, 'super_admin', []));
+        $reports = $this->tool($access, 'my_reports')['reports'];
+        $this->assertSame(2, BugReportService::unreadBadgeCount($admin->id, 'super_admin', []));
+        $this->assertSame([$own->id], array_column($reports, 'id'));
+        $this->assertSame('resolved', $reports[0]['status']);
+        $this->assertTrue(\App\Models\BugReportUserRead::where('user_id', $admin->id)->doesntExist());
+
+        $list = $this->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 2, 'method' => 'tools/list'], $this->bearer($access))
+            ->assertOk()->json('result.tools');
+        $description = collect($list)->firstWhere('name', 'my_reports')['description'];
+        $this->assertStringContainsString('logged_not_done', $description);
+        $this->assertStringContainsString('已記錄', $description);
+        $this->assertStringContainsString('待驗收', $description);
+    }
+
     public function test_discovery_and_unauthenticated_call_challenge(): void
     {
         $this->getJson('/.well-known/oauth-authorization-server')->assertOk()
@@ -286,6 +341,14 @@ class McpConnectorTest extends TestCase
         foreach (['my_reports', 'whoami', 'search_help'] as $tool) {
             $this->postJson('/mcp', $this->rpc($tool, $tool === 'search_help' ? ['query' => 'x'] : []), $this->bearer($access))
                 ->assertStatus(403)->assertJsonPath('message', 'No campus assigned. Contact administrator.');
+        }
+
+        $calls = DB::table('security_audit_events')->where('event_type', 'mcp.call')->where('actor_ref', \App\Models\SecurityAuditEvent::ref('user', $me->id))->get();
+        $this->assertCount(3, $calls);
+        foreach ($calls as $call) {
+            $this->assertSame('denied', $call->outcome);
+            $this->assertSame('no_campus', json_decode($call->metadata, true)['reason_code']);
+            $this->assertStringNotContainsString('query', $call->metadata);
         }
     }
 

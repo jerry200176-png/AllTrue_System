@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\McpOAuthController;
 use App\Http\Middleware\McpGate;
+use App\Http\Middleware\RequireMcpEnabled;
 use App\Mcp\Servers\AllTrueServer;
 use Illuminate\Support\Facades\Route;
 use Laravel\Mcp\Facades\Mcp;
@@ -16,7 +17,7 @@ Route::post('/oauth/register', [McpOAuthController::class, 'register'])->middlew
 Route::match(['get', 'post'], '/oauth/authorize', [McpOAuthController::class, 'authorizePage'])->middleware('throttle:30,1');
 Route::post('/oauth/token', [McpOAuthController::class, 'token'])->middleware('throttle:60,1');
 
-Mcp::web('/mcp', AllTrueServer::class)->middleware([McpGate::class, 'throttle:120,1']);
-// Registered after the package's own GET/DELETE routes on purpose: a later route with the same method and URI replaces the earlier one,
-// so the flag also hides their 405 answers while MCP_ENABLED is off.
-Route::match(['get', 'delete'], '/mcp', [McpOAuthController::class, 'mcpOtherMethods']);
+// Apply the runtime flag to every method the package registers, including its 405 responses.
+Route::middleware(RequireMcpEnabled::class)->group(static function () {
+    Mcp::web('/mcp', AllTrueServer::class)->middleware([McpGate::class, 'throttle:120,1']);
+});

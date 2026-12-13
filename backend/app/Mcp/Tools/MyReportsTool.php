@@ -12,7 +12,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('my_reports')]
-#[Description('使用者自己在系統內送出的意見與回報：編號、處理狀態、送出與更新時間、客服最後回覆時間。只有自己的，不含內容。')]
+#[Description('查自己回報的進度與最後回覆時間，不含內文，不標已讀。logged_not_done=true 表示已記錄、還沒做。resolved 是待驗收，closed 只表示結案，不能據此認定已修好。')]
 #[IsReadOnly]
 class MyReportsTool extends AuditedTool
 {
