@@ -533,7 +533,7 @@ input, select, textarea { width: 100%; min-height: 44px; padding: 10px 12px; bor
 .admission-stat-chip.unassigned { background: var(--ds-primary-wash); color: var(--ds-cta); font-weight: 600; }
 .admission-stat-chip.urgent { background: var(--ds-warning-wash); color: var(--ds-warning); font-weight: 600; }
 button.admission-stat-chip { min-height: 44px; height: auto; font-size: 14px; color: var(--ds-ink); }
-button.admission-stat-chip[aria-pressed="true"] { box-shadow: inset 0 0 0 2px currentColor; }
+button.admission-stat-chip[aria-pressed="true"] { border-color: currentColor; }
 button.admission-stat-chip:focus-visible { outline: 2px solid var(--ds-cta); outline-offset: 2px; }
 .admission-empty-lead { max-width: 580px; font-size: 14px; line-height: 1.6; margin: 0; }
 .admission-empty-flow { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 14px 10px; border-radius: var(--ds-radius-md); background: var(--ds-canvas-soft); border: 1px solid var(--ds-hairline); flex-wrap: wrap; }
