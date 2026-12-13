@@ -43,7 +43,7 @@ rotated secrets. The original baseline covered state reporting and automated che
 **Goal (2026-12-13)** — Maintain each business decision once. A director using Web, App or a
 connected assistant should get the same answer for the same scope and instant. Each client
 gets the fields and actions it needs. Start with the director assistant, then reuse proven
-capabilities for TrueFit, operations, partner integrations and multi-tenant education SaaS.
+capabilities for TrueFit, operations, multi-Agent collaboration, partner integrations and multi-tenant education SaaS.
 [Track delivery and pilot decisions in #6223](https://github.com/jerry200176-png/AllTrue_System/issues/6223).
 
 ### Follow one real task
@@ -74,7 +74,7 @@ limited to their own reports. This example sets the test for every automatic con
 
 - Start with one read-only API product containing `whoami`, `my_reports` and `search_help`.
   A product groups operations and limits. Effective access is the intersection of existing
-  user permissions, campus, client and use case, then tenant and plan when those exist.
+  user permissions, campus, verified Agent identity, client and task, then tenant and plan when those exist.
   A purchase cannot expand a user's rights. Preserve the documented super-admin exception.
   Apply the same checks to results, pagination and retries.
 - Keep `MCP_ENABLED` off by default and enforce `MCP_ALLOWED_USER_IDS`. Follow the
@@ -90,6 +90,33 @@ limited to their own reports. This example sets the test for every automatic con
   return the prior result for the same request, reject changed inputs and reconcile unknown
   outcomes before retrying. Test rollback and exactly one business effect under overlap.
   Keep existing approval and PCR gates. Financial writes require separate Founder approval.
+
+### Adding a second MCP source
+
+Keep the current three public names stable. For additional servers, bind each approved
+`(source, operationId)` to a unique, namespaced external name. Reject duplicate public
+names at registration. Route by exact binding and never fall through to another provider.
+Treat an upstream list change as inventory awaiting review. An unknown, slow or unavailable
+source must leave independent local tasks usable. Check permissions again on each call.
+Scope any discovery cache to identity, product, task, tenant and policy revision.
+
+Use verified user **and** Agent identity, plus trusted task context. A delegated Agent gets
+at most the originating grant. Carry task correlation and each actor through the audit.
+Use independent upstream grants with minimal scope. Keep AllTrue credentials local.
+Before connecting an external service, prove collision handling, direct-call denial,
+revocation, partial failure and bounded retries with two synthetic providers.
+
+| Choice | Best fit | Costs and decision trigger |
+| --- | --- | --- |
+| Extend Laravel MCP now | One codebase, one trusted source, three reads | Reuse deployment, policy and tests. Measure binding effort and request cost. Avoid another process for the current pilot. |
+| Self-host [Envoy AI Gateway / Agent Router](https://theagentrouter.ai/docs/capabilities/mcp/) or [FastMCP composition](https://gofastmcp.com/docs/servers/composition) | Independently deployed providers need shared routing, isolation or protocol translation | Budget runtime, upgrades, on-call time and observability. Compare failure isolation and latency against the in-process baseline when a second real source is approved. |
+| Managed [API Gateway](https://cloud.google.com/api-gateway/pricing) or [Apigee](https://docs.cloud.google.com/apigee/docs/api-platform/reference/pay-as-you-go-updated-overview) with API hub | Many teams or partners need an operated gateway, onboarding, products and usage controls | Price calls, environments, networking, integration and exit effort. Check hosting and data terms before any trial. |
+
+Compare the same task mix and reliability requirements. Include engineering and incident
+hours at a consistent rate, infrastructure, usage, model tokens, and migration and exit
+costs over the same period. Choose a different gateway only if the measured savings or a
+required control justify it. Keep business decisions, portable schemas and contract tests
+in AllTrue. Run the same scenarios against any replacement before switching traffic.
 
 ### Ship evidence in small steps
 
