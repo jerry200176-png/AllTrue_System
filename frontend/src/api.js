@@ -133,17 +133,21 @@ export async function setParentNotificationPreferences(token, { learningFeedback
   return data;
 }
 
-export async function listExceptionWorkflows(token, { branchId, type, status } = {}) {
+export async function listExceptionWorkflows(token, { branchId, type, status, signal } = {}) {
   const params = new URLSearchParams();
   if (branchId) params.set('branch_id', String(branchId));
   if (type) params.set('type', String(type));
   if (status) params.set('status', String(status));
   const res = await fetch(`${API_BASE}/exception-workflows?${params}`, {
+    signal,
     headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data?.message || '無法取得補課案件');
-  return Array.isArray(data?.data) ? data.data : [];
+  if (!Array.isArray(data?.data) || (data.meta?.count !== undefined && data.meta.count !== data.data.length)) {
+    throw new Error('暫時無法核對請假案件，請重新整理。');
+  }
+  return data.data;
 }
 
 export async function getExceptionWorkflow(token, workflowId) {
@@ -596,10 +600,11 @@ export async function submitAdmissionInquiry(payload) {
   return admissionFetch('/admission-inquiries', { method: 'POST', body: payload });
 }
 
-export async function getAdmissionInquiries(token, branchId, status, page = 1) {
+export async function getAdmissionInquiries(token, branchId, status, page = 1, work = '') {
   const params = new URLSearchParams({ campus_id: String(branchId) });
   if (status) params.set('status', status);
   if (page > 1) params.set('page', String(page));
+  if (work) params.set('work', work);
   return admissionFetch('/admission-inquiries?' + params.toString(), { token });
 }
 

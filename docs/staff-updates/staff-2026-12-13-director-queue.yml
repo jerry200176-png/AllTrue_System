@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-13-director-queue
+    published_at: "2026-12-13"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 主任首頁看得到待審的重疊課程
+    summary: 在「今天要處理」點「重疊的課要審」，就能查看待審的課程。旁邊的數字是重疊的組數。
+    items:
+      - category: fixed
+        text: 切換分校後，上一間分校的結果不會蓋掉目前的待辦。看到「還沒確認」時可以按「再試一次」，其他已列出的工作仍可處理。
+    source_refs:
+      - "changelog:2026-12-13:director-queue"

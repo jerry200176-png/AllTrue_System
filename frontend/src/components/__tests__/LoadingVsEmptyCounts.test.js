@@ -30,16 +30,17 @@ describe('loading shows placeholders, not fake zero / fake empty', () => {
 describe('one source per count on the director dashboard', () => {
   const s = read('DirectorDashboard.vue');
   it('pending evaluations use the server total, not the 100-row page length', () => {
-    expect(s).toContain('pendingJson.total');
+    expect(s).toContain('directorEvaluations(payload)');
+    expect(s).toContain('pendingEvaluationsTotal.value = total');
     expect(s).not.toMatch(/\{\{ pendingEvaluations\.length \}\}/);
   });
   it('unread notifications come from action-inbox/count like sidebar and center', () => {
-    expect(s).toContain('/v1/action-inbox/count');
+    expect(s).toContain("read('action-inbox/count?branch_id=' + branch)");
   });
   it('only real lessons can be marked, including when there are previews', () => {
     expect(s).toContain('todaySchedules.value.length - previewCount.value');
     expect(s).toContain('rollCallTotal.value - pendingAttendanceCount.value');
-    expect(s).toContain('/v1/director/today-sessions?branch_id=');
+    expect(s).toContain("read('director/today-sessions?branch_id=' + branch)");
     expect(s).not.toContain('/v1/class-sessions');
     expect(s).not.toContain(".from('schedules')");
   });

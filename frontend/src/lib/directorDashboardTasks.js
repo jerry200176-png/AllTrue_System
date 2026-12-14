@@ -23,17 +23,48 @@ export function directorDayRows(payload, branch, date) {
   const keys = new Set();
   return payload.data.map(row => {
     const projected = row?.status === 'projected';
+    const canNeedSignIn = ['scheduled', 'completed', 'attended', 'absent'].includes(row?.status);
     if (!Number.isSafeInteger(row?.student_class_id) || row.student_class_id <= 0
         || (projected ? row.id !== null : !Number.isSafeInteger(row.id) || row.id <= 0)
         || typeof row.status !== 'string' || !Object.hasOwn(DAY_STATUS_LABELS, row.status)
+        || (Object.hasOwn(row, 'ended_unmarked') && (typeof row.ended_unmarked !== 'boolean' || (row.ended_unmarked && !canNeedSignIn)))
         || !validClock(row.start_time) || !validClock(row.end_time)) {
       throw new Error('Invalid director lesson');
     }
     const key = projected ? 'preview-' + row.student_class_id + '-' + row.start_time : 'lesson-' + row.id;
     if (keys.has(key)) throw new Error('Repeated director lesson');
     keys.add(key);
-    return { ...row, key };
+    // Older servers know the course status but cannot attest to a live sign-in after class.
+    return { ...row, key, needsSignInCheck: canNeedSignIn && row.status !== 'scheduled' && !Object.hasOwn(row, 'ended_unmarked') };
   });
+}
+
+export function directorTaskCount(value) {
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error('Missing dashboard count');
+  return value;
+}
+
+export function directorDecisionCenter(payload) {
+  // Some campuses have no score. A malformed score is never a perfect one.
+  if (payload?.data === null) return null;
+  const dc = payload?.data?.decision_center;
+  if (!Number.isFinite(dc?.score) || !Number.isFinite(dc?.max)
+      || dc.score < 0 || dc.score > dc.max || dc.max <= 0
+      || !Array.isArray(dc.decisions) || dc.decisions.some(item => !item?.key)) {
+    throw new Error('Incomplete decision center');
+  }
+  directorTaskCount(dc.critical_count);
+  directorTaskCount(dc.warning_count);
+  return dc;
+}
+
+export function directorEvaluations(payload) {
+  const items = payload?.data;
+  if (!Array.isArray(items)) throw new Error('Missing evaluation queue');
+  const total = payload.total === undefined ? items.length : directorTaskCount(payload.total);
+  if (total < items.length || (total > 0 && !items.length)) throw new Error('Inconsistent evaluation count');
+  // A full page on a server without a total is not enough for a trend.
+  return { items, total, complete: payload.total === undefined ? items.length < 100 : total === items.length };
 }
 
 const numericCount = (value) => Math.max(0, Number(value || 0));
@@ -80,6 +111,7 @@ export function sortDirectorDashboardTasks(tasks = []) {
 
 export function buildDirectorDashboardTasks({
   pendingAttendanceCount = 0,
+  needsSignInCheck = false,
   lowBalanceCount = 0,
   paymentLabel = '筆待留意',
   pendingMakeupCount = 0,
@@ -95,8 +127,15 @@ export function buildDirectorDashboardTasks({
   if (numericCount(pendingAttendanceCount)) {
     tasks.push(task({
       id: 'attendance', type: 'attendance', severity: 'critical',
-      title: '今日點名尚未完成', summary: `還有 ${numericCount(pendingAttendanceCount)} 堂課需要確認到班狀態。`,
+      title: '今天待點名', summary: `還有 ${numericCount(pendingAttendanceCount)} 堂課需要確認到班狀態。`,
       count: pendingAttendanceCount, actionLabel: '前往點名', target: { page: 'attendance' },
+    }));
+  }
+  if (needsSignInCheck && !numericCount(pendingAttendanceCount) && !numericCount(pendingMakeupCount)) {
+    tasks.push(task({
+      id: 'makeup', type: 'makeup', severity: 'warning',
+      title: '核對待補點名', summary: '只有課表註記，請到點名頁確認是否仍有待補登的課程。',
+      actionLabel: '查看點名', target: { page: 'attendance' },
     }));
   }
   if (numericCount(exceptionWorkflowCount)) {
@@ -116,7 +155,7 @@ export function buildDirectorDashboardTasks({
   if (numericCount(pendingMakeupCount)) {
     tasks.push(task({
       id: 'makeup', type: 'makeup', severity: 'warning',
-      title: '補課點名待補登', summary: '已結束的補課堂次尚未完成出缺勤紀錄。',
+      title: '待補點名（含前 7 天）', summary: '已下課仍缺點名紀錄，可能與今天待點名的堂次重疊。',
       count: pendingMakeupCount, actionLabel: '補點名', target: { page: 'attendance' },
     }));
   }

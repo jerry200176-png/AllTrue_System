@@ -9,6 +9,7 @@ export const TRUST_CENTER = {
   status: 'red',
   headline: '今天有 1 件 Critical 必須先處理（分數已被硬門檻封頂）。',
   critical_count: 1,
+  warning_count: 2,
   decisions: [
     { key: 'stranded_paid', severity: 'critical', target: 'course-mgmt', title: '兩堂已付款課程待排課', why: '行事曆還沒有這兩堂課。', next_step: '選擇學生後核對固定上課時段。', action_label: '打開名單處理', has_drilldown: true, people_total: 2, people: TRUST_STUDENTS },
     { key: 'calendar_duplicate', severity: 'warning', target: 'duplicate-review', title: '兩組重疊課程待審核', why: '同一時段有兩筆課程。', next_step: '到重疊課程審核逐組核對。', action_label: '去審核重疊課', has_drilldown: true, people_total: 2, people: TRUST_STUDENTS },
