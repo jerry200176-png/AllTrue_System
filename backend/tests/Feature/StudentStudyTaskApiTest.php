@@ -145,6 +145,25 @@ class StudentStudyTaskApiTest extends TestCase
         $this->as($director)->deleteJson("/api/v1/study-tasks/{$task->id}")->assertOk();
     }
 
+    public function test_task_window_reports_only_overflow_for_this_student_and_these_dates(): void
+    {
+        [$campus, , $teacher, $student] = $this->world();
+        $url = "/api/v1/students/{$student->id}/study-tasks?from=2026-11-16&to=2026-11-22";
+        $this->as($teacher)->getJson($url)->assertOk()->assertJsonPath('has_more', false)->assertJsonCount(0, 'data');
+        $row = ['student_id' => $student->id, 'campus_id' => $campus, 'title' => '已完成的練習',
+            'kind' => 'homework', 'due_date' => '2026-11-16', 'done_at' => '2026-11-16 18:00:00'];
+        StudentStudyTask::query()->insert(array_fill(0, 499, $row));
+        $this->as($teacher)->getJson($url)->assertOk()->assertJsonPath('has_more', false)->assertJsonCount(499, 'data');
+        $this->task($this->student($campus));
+        $this->task($student, ['due_date' => '2026-11-23']);
+        $last = $this->task($student, ['due_date' => '2026-11-22', 'done_at' => '2026-11-22 10:00:00']);
+        $this->as($teacher)->getJson($url)->assertOk()->assertJsonPath('has_more', false)
+            ->assertJsonCount(500, 'data')->assertJsonPath('data.499.id', $last->id);
+        $this->task($student, ['title' => '仍需訂正', 'due_date' => '2026-11-22']);
+        $this->as($teacher)->getJson($url)->assertOk()->assertJsonPath('has_more', true)
+            ->assertJsonCount(500, 'data')->assertJsonPath('data.499.id', $last->id)->assertJsonMissing(['title' => '仍需訂正']);
+    }
+
     public function test_index_filters_by_due_date_range_and_orders_by_date(): void
     {
         [, $director, , $student] = $this->world();

@@ -29,6 +29,24 @@ export function groupByDay(tasks, days) {
   return out;
 }
 
+// The staff API returns a timestamp; a missing or malformed status cannot count as a finished task.
+export function isStudentTask(row, studentId, days) {
+  if (!Number.isSafeInteger(row?.id) || row.id < 1 || row.student_id !== Number(studentId)
+    || !days.includes(row.due_date) || typeof row.title !== 'string' || !row.title.trim()) return false;
+  const time = row.done_at;
+  return time === null || (typeof time === 'string' && /^\d{4}-\d\d-\d\d[ T]/.test(time)
+    && Number.isFinite(Date.parse(time.replace(' ', 'T'))) && addDays(time.slice(0, 10), 0) === time.slice(0, 10));
+}
+
+export function studentWeekList(body, studentId, days) {
+  const rows = body?.data;
+  if (!Array.isArray(rows) || (body.has_more !== undefined && typeof body.has_more !== 'boolean')
+    || (body.has_more && !rows.length) || rows.some((t) => !isStudentTask(t, studentId, days))
+    || new Set(rows.map((t) => t.id)).size !== rows.length) throw new Error('Invalid study week');
+  // Older API versions silently cap the response at 500.
+  return { rows, partial: body.has_more ?? rows.length >= 500 };
+}
+
 /** Units of active plans whose date range touches the week, each tagged with its plan title. */
 export function unitsInWeek(plans, start) {
   const end = addDays(start, 6);

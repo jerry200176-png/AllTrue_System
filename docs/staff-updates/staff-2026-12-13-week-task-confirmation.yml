@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-13-week-task-confirmation
+    published_at: "2026-12-13"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 本週讀書任務會核對儲存結果
+    summary: 勾完最後一項時先顯示「確認中」，儲存成功才顯示「全部完成」。
+    items:
+      - category: fixed
+        text: 清單不完整時會提示只列出幾項，讀取失敗可按「再試一次」。
+    source_refs:
+      - "changelog:2026-12-13:week-task-confirmation"
