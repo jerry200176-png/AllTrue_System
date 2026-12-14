@@ -2692,7 +2692,10 @@ onMounted(async () => {
             const nextContext = nextSession.user?.id && nextRole ? `${nextSession.user.id}:${nextRole}` : null;
             const sameContext = Boolean(previousContext && previousContext === nextContext);
             const tokenChanged = session.value?.access_token !== nextSession.access_token;
-            if (!sameContext) directorBranchAuthorization.reset();
+            if (!sameContext) {
+                directorBranchAuthorization.reset();
+                resetTrueFitBackendFlag();
+            }
             session.value = nextSession;
             userProfile.value = null;
             await fetchProfile(getSessionUserId(nextSession), revision);
@@ -2818,7 +2821,10 @@ const handleLoginSuccess = async ({ user, profile }) => {
       await clearLocalIdentity(revision, { clearAuthStorage: true });
       return;
     }
-    if (session.value?.access_token !== data.session.access_token) directorBranchAuthorization.reset();
+    if (session.value?.access_token !== data.session.access_token) {
+      directorBranchAuthorization.reset();
+      resetTrueFitBackendFlag();
+    }
     session.value = data.session;
     userProfile.value = profile ?? null;
 

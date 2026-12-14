@@ -259,7 +259,7 @@ final class TrueFitStudentContextService
                 throw ValidationException::withMessages(['class_session_id' => ['Forbidden']]);
             }
 
-            return $this->contextFromCourse($course, $request);
+            return $this->contextFromCourse($course);
         }
 
         $studentClassId = (int) $request->input('student_class_id', 0);
@@ -275,13 +275,13 @@ final class TrueFitStudentContextService
             throw ValidationException::withMessages(['student_class_id' => ['Forbidden']]);
         }
 
-        return $this->contextFromCourse($course, $request);
+        return $this->contextFromCourse($course);
     }
 
     /**
      * @return array{campus_id:int,student_id:int,student_enabled:bool,student_class_id:int,subject_name:string}
      */
-    private function contextFromCourse(StudentClass $course, Request $request): array
+    private function contextFromCourse(StudentClass $course): array
     {
         /** @var Student|null $student */
         $student = $course->getRelationValue('student');
@@ -292,22 +292,31 @@ final class TrueFitStudentContextService
             'student_id' => (int) ($course->StudentID ?? 0),
             'student_enabled' => $studentEnabled,
             'student_class_id' => (int) $course->ID,
-            'subject_name' => $this->subjectNameFromCourse($course, $request),
+            'subject_name' => $this->subjectNameFromCourse($course),
         ];
     }
 
-    private function subjectNameFromCourse(StudentClass $course, Request $request): string
+    private function subjectNameFromCourse(StudentClass $course): string
     {
         /** @var \Illuminate\Database\Eloquent\Model|null $subject */
         $subject = $course->getRelationValue('subjectRecord');
         if ($subject) {
-            $name = (string) ($subject->getAttribute('Subject_Name') ?? $subject->getAttribute('Name') ?? $subject->getAttribute('name') ?? '');
+            $name = trim((string) ($subject->getAttribute('Subject_Name') ?? $subject->getAttribute('Name') ?? $subject->getAttribute('name') ?? ''));
             if ($name !== '') {
                 return $name;
             }
         }
 
-        return (string) ($request->input('subject_name', '') ?? '');
+        // Legacy fallback strictly from authoritative server DB (BaseData where Name='課程'), never from client input.
+        $subjectId = (int) ($course->SubjectID ?? 0);
+        if ($subjectId > 0) {
+            $baseName = trim((string) (\Illuminate\Support\Facades\DB::table('BaseData')->where('Name', '課程')->where('id', $subjectId)->value('Val') ?? ''));
+            if ($baseName !== '') {
+                return $baseName;
+            }
+        }
+
+        return '';
     }
 
     private function resolveCampusIdFromCourse(StudentClass $course): int

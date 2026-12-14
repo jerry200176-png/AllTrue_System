@@ -259,6 +259,14 @@ final class TrueFitFourBranchPilotTest extends TestCase
         $this->withAuth($otherTeacher['token'])
             ->getJson('/api/v1/truefit/student-context?class_session_id=' . $session->id)
             ->assertStatus(422);
+
+        // Client-supplied ?subject_name=英文 on a course with unlinked SubjectID must NOT enumerate other subjects.
+        $unlinkedCourse = $this->makeCourse($student->id, $teacher['user']->id, 17, 999999);
+        $unlinkedSession = $this->makeSession($unlinkedCourse->ID, '2026-12-14', '18:30:00', '20:00:00');
+        $this->withAuth($teacher['token'])
+            ->getJson('/api/v1/truefit/student-context?class_session_id=' . $unlinkedSession->id . '&subject_name=' . urlencode('英文'))
+            ->assertOk()
+            ->assertJsonCount(0, 'data.recent_exam_scores');
     }
 
     public function test_kill_switches_disable_truefit_immediately(): void
