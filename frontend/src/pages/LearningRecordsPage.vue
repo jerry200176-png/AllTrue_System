@@ -292,7 +292,7 @@
     </div>
 
     <SectionCard
-      v-if="isTeacher && pageMode === 'records'"
+      v-if="isTeacher && pageMode === 'records' && feedbackFilter === 'all'"
       title="課表"
       tabindex="-1"
       data-guide="learning-teacher-schedule"
@@ -1699,7 +1699,7 @@ import {
   resolveLearningSessionState,
 } from '../lib/sessionConsistency';
 import { resolveLearningRecordsDefaultWindowStart } from '../lib/learningRecordsWindow';
-import { resolveDeepLinkBranchId, shouldLiftDefaultWindowForDate, feedbackFocusState } from '../lib/learningRecordTarget';
+import { resolveDeepLinkBranchId, shouldLiftDefaultWindowForDate, feedbackFocusState, feedbackFilterTransition } from '../lib/learningRecordTarget';
 import { compareLearningRecords } from '../lib/learningRecordSort';
 import { deduplicateLearningRecordSessions, selectFormDaySession, pickSessionRecord, sessionRecordId } from '../lib/learningRecordSessionPolicy';
 import {
@@ -5245,12 +5245,28 @@ watch([() => props.targetRecordId, () => props.targetSession], async ([recordId,
 // 切換家長回饋篩選時改走伺服器端重新抓取（feedback 已是 server 篩選參數，#138/#139）。
 // applyFeedbackFocus 內部自行抓取，故以此旗標避免重複請求。
 let _suppressFeedbackRefetch = false;
-watch(feedbackFilter, () => {
-  if (feedbackFilter.value !== 'unread' && recentlyReadFeedbackIds.value.size > 0) {
+watch(feedbackFilter, (val) => {
+  if (val !== 'unread' && recentlyReadFeedbackIds.value.size > 0) {
     recentlyReadFeedbackIds.value = new Set();
   }
   if (_suppressFeedbackRefetch) return;
-  fetchRecords();
+  const prevRt = reviewTab.value;
+  const prevWin = resolvedDefaultWindowStart.value;
+  const next = feedbackFilterTransition(val, { isTeacher: isTeacher.value });
+  if (next.widenToAll) {
+    defaultWindowDisabled.value = next.liftWindow;
+    onlyUnfilled.value = next.onlyUnfilled;
+    if (isTeacher.value) {
+      teacherFilterTab.value = next.teacherFilterTab;
+      teacherPriorityFilter.value = next.teacherPriorityFilter;
+    } else {
+      reviewTab.value = next.reviewTab;
+    }
+  }
+  // If reviewTab or resolvedDefaultWindowStart changed, watch([reviewTab, resolvedDefaultWindowStart]) handles the single fetch.
+  if (reviewTab.value === prevRt && resolvedDefaultWindowStart.value === prevWin) {
+    fetchRecords();
+  }
 });
 
 async function applyFeedbackFocus() {
