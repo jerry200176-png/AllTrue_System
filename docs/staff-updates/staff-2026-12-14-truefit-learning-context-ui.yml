@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-14-truefit-learning-context-ui
+    published_at: "2026-12-14"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: TrueFit 串接既有評量與成績
+    summary: 四校老師在 TrueFit 各階段可直接對照近期評量、段考、計畫與先前診斷補強。
+    items:
+      - category: added
+        text: 在 TrueFit 五個課堂階段頁新增「既有學習脈絡」唯讀面板與返回評量／段考連結。
+    source_refs:
+      - "changelog:2026-12-14:truefit-learning-context-ui"
