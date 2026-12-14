@@ -55,22 +55,31 @@
           <!-- 今天的課 -->
           <BlurFade class="tw:lg:col-start-1" data-testid="director-hero">
             <Card class="tpl-card tw:gap-0 tw:rounded-3xl tw:p-5 tw:shadow-tpl-card tw:bg-[linear-gradient(160deg,color-mix(in_srgb,var(--ds-brand-sun)_14%,var(--ds-canvas)),var(--ds-canvas)_55%)]">
-              <div class="tw:flex tw:items-center tw:gap-3 tw:text-tpl-body tw:font-bold">
-                <span class="tpl-tile tpl-g-orange tw:rounded-[0.6875rem]"><Clock :size="22" :stroke-width="1.5" aria-hidden="true" /></span>
-                今天的課
+              <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-1 tw:text-tpl-body tw:font-bold">
+                <span class="tw:flex tw:items-center tw:gap-3">
+                  <span class="tpl-tile tpl-g-orange tw:rounded-[0.6875rem]"><Clock :size="22" :stroke-width="1.5" aria-hidden="true" /></span>
+                  今天的課
+                </span>
+                <span v-if="showRollCall" class="tw:ml-auto tw:text-tpl-caption tw:tabular-nums" aria-hidden="true">{{ needsSignInCheck ? '課表已註記' : '點名已處理' }} {{ settledCount }} / {{ rollCallTotal }}</span>
               </div>
-              <div class="tw:mt-3 tw:flex tw:items-center tw:gap-5">
-                <ActivityRing v-if="!scheduleError" :done="attendedCount" :total="rollCallTotal" :label="`正式 ${rollCallTotal} 堂已點名 ${attendedCount} 堂`" />
-                <div>
-                  <p class="director-num tw:text-tpl-num tw:font-bold tw:leading-none tw:tracking-tighter" data-testid="hero-total">
-                    <span v-if="heroLoading || scheduleError" aria-hidden="true">—</span>
-                    <NumberTicker v-else :value="todaySchedules.length" /><span class="tw:ml-1 tw:text-tpl-unit tw:font-bold">堂</span>
-                  </p>
-                  <p class="tw:mt-1 tw:text-tpl-body tw:text-tpl-secondary" data-testid="hero-marked" role="status">{{ scheduleSummary }}</p>
-                </div>
+              <Progress
+                v-if="showRollCall"
+                :model-value="settledCount"
+                :max="rollCallTotal"
+                :get-value-label="() => needsSignInCheck ? '課表註記進度' : '正式點名進度'"
+                :get-value-text="() => `正式 ${rollCallTotal} 堂，${needsSignInCheck ? '課表已註記' : '已處理'} ${settledCount} 堂`"
+                class="tw:mt-3 tw:bg-[color-mix(in_srgb,var(--ds-brand-amber)_18%,transparent)]"
+                indicator-class="tw:bg-[var(--ds-brand-amber)] tw:motion-reduce:transition-none"
+              />
+              <div class="tw:mt-3 tw:flex tw:flex-wrap tw:items-center tw:gap-x-4 tw:gap-y-2">
+                <p class="director-num tw:text-tpl-num tw:font-bold tw:leading-none tw:tracking-tighter" data-testid="hero-total">
+                  <span v-if="heroLoading || scheduleError" aria-hidden="true">—</span>
+                  <NumberTicker v-else :value="todaySchedules.length" /><span class="tw:ml-1 tw:text-tpl-unit tw:font-bold">堂</span>
+                </p>
+                <p class="tw:flex-[1_1_9rem] tw:text-tpl-body tw:text-tpl-secondary" data-testid="hero-marked" role="status">{{ scheduleSummary }}</p>
               </div>
               <ShineBorder class="tw:mt-4" radius="1rem">
-                <Button class="tw:h-14 tw:w-full tw:rounded-2xl tw:bg-[var(--ds-brand-sun)] tw:hover:bg-[var(--ds-brand-gold)] tw:text-[length:var(--tpl-text-body)] tw:font-bold tw:text-[var(--ds-brand-glyph)] tw:motion-safe:active:scale-[0.96]" @click="goToAttendance">去點名</Button>
+                <Button class="tw:h-14 tw:w-full tw:rounded-2xl tw:bg-[var(--ds-brand-sun)] tw:hover:bg-[var(--ds-brand-gold)] tw:text-[length:var(--tpl-text-body)] tw:font-bold tw:text-[var(--ds-brand-glyph)] tw:motion-safe:active:scale-[0.96]" @click="goToAttendance">{{ pendingAttendanceCount ? '去點名' : '查看點名' }}</Button>
               </ShineBorder>
             </Card>
           </BlurFade>
@@ -251,7 +260,7 @@
                     <strong>{{ schedule.student_name || '未命名學生' }}</strong>
                     <span>{{ schedule.subject || schedule.subject_name || '—' }}</span>
                     <span>{{ schedule.teacher_name || '—' }}</span>
-                    <span :class="`director-schedule-row__status director-schedule-row__status--${schedule.status}`">{{ DAY_STATUS_LABELS[schedule.status] }}</span>
+                    <span :class="`director-schedule-row__status director-schedule-row__status--${schedule.ended_unmarked ? 'scheduled' : schedule.status}`">{{ schedule.ended_unmarked ? '待補點名' : DAY_STATUS_LABELS[schedule.status] }}</span>
                   </div>
                 </div>
                 <footer v-if="pendingAttendanceCount" class="surface-panel__footer"><span>{{ pendingAttendanceCount }} 堂尚未完成點名</span><button type="button" class="text-action" @click="goToAttendance">前往點名</button></footer>
@@ -386,7 +395,7 @@ import { authedFetchRetry401 } from '../lib/authedFetch';
 import logoUrl from '../assets/logo.png';
 import { Clock, Wallet, RefreshCw, ClipboardCheck, Bell, UserRound, CalendarDays, ChevronRight, RotateCcw, Copy, MessageCircle, ListChecks, ShieldCheck } from 'lucide-vue-next';
 import { Card } from '@/components/ui/card';
-import { ActivityRing } from '@/components/ui/activity-ring';
+import { Progress } from '@/components/ui/progress';
 import { Sparkline } from '@/components/ui/sparkline';
 import { Button } from '@/components/ui/button';
 import { pageShell } from '@/components/ui/page';
@@ -661,27 +670,32 @@ const todayDisplay = computed(() => {
 });
 
 const pendingAttendanceCount = computed(() =>
-  todaySchedules.value.filter(s => s.status === 'scheduled').length
+  todaySchedules.value.filter(s => s.status === 'scheduled' || s.ended_unmarked).length
 );
 
-// Confirmed leave and absence are settled. Open requests, moves and previews are not attendance.
+// The older multi-day queue has a different scope. Count today's missing sign-ins only once.
+const endedUnmarkedCount = computed(() => todaySchedules.value.filter(s => s.ended_unmarked).length);
+const needsSignInCheck = computed(() => todaySchedules.value.some(s => s.needsSignInCheck));
 const previewCount = computed(() => todaySchedules.value.filter(s => s.status === 'projected').length);
 const requestedCount = computed(() => todaySchedules.value.filter(s => s.status === 'leave_requested').length);
 const movedCount = computed(() => todaySchedules.value.filter(s => s.status === 'rescheduled').length);
 const suspendedCount = computed(() => todaySchedules.value.filter(s => s.status === 'suspended').length);
 const rollCallTotal = computed(() => todaySchedules.value.length - previewCount.value
   - requestedCount.value - movedCount.value - suspendedCount.value);
-const attendedCount = computed(() => rollCallTotal.value - pendingAttendanceCount.value);
+const settledCount = computed(() => rollCallTotal.value - pendingAttendanceCount.value);
+const showRollCall = computed(() => !heroLoading.value && !scheduleError.value && rollCallTotal.value > 0);
 const scheduleSummary = computed(() => {
   if (heroLoading.value) return '載入中…';
   if (scheduleError.value) return '今日課表暫時無法載入';
   const parts = [];
   if (pendingAttendanceCount.value) parts.push('還有 ' + pendingAttendanceCount.value + ' 堂沒點名');
+  if (endedUnmarkedCount.value) parts.push('其中 ' + endedUnmarkedCount.value + ' 堂已結束待補登');
+  if (needsSignInCheck.value) parts.push('請另核對待補點名');
   if (requestedCount.value) parts.push(requestedCount.value + ' 堂請假申請中');
   if (movedCount.value) parts.push(movedCount.value + ' 堂已改期');
   if (suspendedCount.value) parts.push(suspendedCount.value + ' 堂停課');
   if (previewCount.value) parts.push(previewCount.value + ' 堂預排待核對');
-  return parts.join('，') || (rollCallTotal.value ? '都點名了' : '今天沒有課');
+  return parts.join('，') || (rollCallTotal.value ? '點名已處理完畢' : '今天沒有課');
 });
 
 // Bento cards (#4949 Phase A): presentation of values already loaded above; no new fetches.
@@ -763,6 +777,7 @@ const directorTodoCards = computed(() =>
 
 const dashboardTasks = computed(() => buildDirectorDashboardTasks({
   pendingAttendanceCount: pendingAttendanceCount.value,
+  needsSignInCheck: needsSignInCheck.value,
   lowBalanceCount: lowBalanceStudents.value.length,
   paymentLabel: paymentActionLaneLabel.value,
   pendingMakeupCount: pendingMakeupCount.value,
