@@ -5,6 +5,7 @@ namespace App\Services\Mcp;
 use App\Models\AuthToken;
 use App\Models\SecurityAuditEvent;
 use App\Models\User;
+use App\Services\StaffCapabilityAuthorizer;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -18,9 +19,68 @@ final class McpOAuth
         return (bool) config('ai_mcp.enabled');
     }
 
+    /**
+     * Pilot campuses whose directors may connect ("*" = all, [] = none; 0 never passes).
+     *
+     * @return list<int>|string
+     */
+    public static function allowedDirectorCampusIds(): array|string
+    {
+        $raw = config('ai_mcp.allowed_director_campus_ids', '');
+        if (is_array($raw)) {
+            return array_values(array_unique(array_filter(array_map('intval', $raw), static fn (int $id) => $id > 0)));
+        }
+        $trimmed = trim((string) $raw);
+        if ($trimmed === '') {
+            return [];
+        }
+        if ($trimmed === '*') {
+            return '*';
+        }
+
+        return array_values(array_unique(array_filter(
+            array_map('intval', explode(',', $trimmed)),
+            static fn (int $id) => $id > 0
+        )));
+    }
+
     public static function userAllowed(?User $user): bool
     {
-        return $user !== null && in_array((int) $user->getKey(), (array) config('ai_mcp.allowed_user_ids'), true);
+        if ($user === null) {
+            return false;
+        }
+        if (in_array(strtolower(trim((string) ($user->status ?? ''))), ['inactive', 'suspended'], true)) {
+            return false;
+        }
+        if ((string) $user->type === 'U' || (bool) ($user->MustChangePassword ?? false)) {
+            return false;
+        }
+
+        $userId = (int) $user->getKey();
+        if (in_array($userId, (array) config('ai_mcp.allowed_user_ids', []), true)) {
+            return true;
+        }
+        if ((bool) config('ai_mcp.allow_super_admin', false) && (string) $user->type === 'S') {
+            return true;
+        }
+
+        $allowedCampuses = self::allowedDirectorCampusIds();
+        if ($allowedCampuses === []) {
+            return false;
+        }
+
+        $authorizer = app(StaffCapabilityAuthorizer::class);
+        $isDirector = (string) $user->type === 'D' || $authorizer->holdsDirectorGrant($userId);
+        if (!$isDirector) {
+            return false;
+        }
+
+        $directorCampuses = $authorizer->capabilityCampusMap($user)[StaffCapabilityAuthorizer::CAP_DIRECTOR] ?? [];
+        if ($directorCampuses === []) {
+            return false;
+        }
+
+        return $allowedCampuses === '*' || array_intersect($directorCampuses, $allowedCampuses) !== [];
     }
 
     /** One of the pinned callback URLs (config ai_mcp.redirect_urls; a trailing * stands for exactly one plain segment: no dots, slashes, % or query), or http on the machine itself (desktop clients, any port and path). No user-info, no fragment. */

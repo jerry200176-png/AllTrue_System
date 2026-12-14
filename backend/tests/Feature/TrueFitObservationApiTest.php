@@ -24,6 +24,7 @@ class TrueFitObservationApiTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        config(['perfflags.truefit_campus_ids' => '*']);
         config(['app.timezone' => 'Asia/Taipei']);
         Carbon::setTestNow(Carbon::parse('2026-09-16 09:00:00', 'Asia/Taipei'));
     }
