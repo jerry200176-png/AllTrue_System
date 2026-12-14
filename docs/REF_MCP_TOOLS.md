@@ -38,3 +38,15 @@
 ```
 
 </details>
+
+## 今日點名摘要 · director_day
+
+查台北今天授課分校的點名與預排，先用 whoami 確認單一分校。待點名含尚未開課及已結束待補登，不能相加。已處理含請假和缺席。
+
+<details><summary>輸入與結果格式</summary>
+
+```json
+{"inputSchema":{"properties":{"branch_id":{"description":"從 whoami 核對的單一分校編號","minimum":1,"type":"integer"}},"type":"object","required":["branch_id"],"additionalProperties":false},"outputSchema":{"properties":{"branch_id":{"minimum":1,"type":"integer"},"date":{"description":"台北日期","type":"string"},"roll_call_total":{"description":"正式點名母數，等於待點名加已處理","minimum":0,"type":"integer"},"pending":{"description":"待點名，含尚未上課和已結束待補登的堂次","minimum":0,"type":"integer"},"settled":{"description":"已處理，含請假及缺席，不能當成出席人數","minimum":0,"type":"integer"},"projected":{"description":"預排待核對，不列入正式點名","minimum":0,"type":"integer"},"leave_requested":{"description":"請假申請中的堂次","minimum":0,"type":"integer"},"rescheduled":{"description":"已改期","minimum":0,"type":"integer"},"suspended":{"description":"停課","minimum":0,"type":"integer"},"ended_unmarked":{"description":"當日已結束仍待補登，已含在 pending，不可再加一次","minimum":0,"type":"integer"}},"type":"object","required":["branch_id","date","roll_call_total","pending","settled","projected","leave_requested","rescheduled","suspended","ended_unmarked"]}}
+```
+
+</details>
