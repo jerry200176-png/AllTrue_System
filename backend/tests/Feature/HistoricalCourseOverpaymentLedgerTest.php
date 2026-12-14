@@ -98,7 +98,42 @@ class HistoricalCourseOverpaymentLedgerTest extends TestCase
             ['id' => 9004, 'InvoiceID' => 7303, 'Amount' => 2000, 'Method' => 'transfer', 'PaidAt' => '2026-10-05 10:00:00', 'payment_report_id' => 8004],
         ]);
 
-        // Case 4: Active (non-removed) course overpay keeps original self-service wording.
+        // Case 4: Applied receipt + unlinked cash overpay -> must NOT misattribute applied receipt 8005.
+        DB::table('Invoice')->insert([
+            'id' => 7305, 'StudentID' => $studentId, 'StudentClassID' => 7296,
+            'TotalAmount' => 4000, 'PaidAmount' => 6000, 'Status' => 'paid',
+            'IssueDate' => '2026-10-01', 'DueDate' => '2026-10-15',
+        ]);
+        DB::table('payment_reports')->insert([
+            'id' => 8005, 'StudentID' => $studentId, 'StudentClassID' => 7296, 'InvoiceID' => 7305,
+            'reported_by_name' => '測試家長', 'reported_amount' => 4000, 'payment_method' => 'transfer', 'status' => 'confirmed',
+            'payment_date' => '2026-10-06', 'confirmed_by' => $user->id,
+            'report_token_hash' => hash('sha256', 't-8005'), 'token_expires_at' => now()->addDay(),
+        ]);
+        DB::table('Payment')->insert([
+            ['id' => 9006, 'InvoiceID' => 7305, 'Amount' => 4000, 'Method' => 'transfer', 'PaidAt' => '2026-10-06 10:00:00', 'payment_report_id' => 8005],
+            ['id' => 9007, 'InvoiceID' => 7305, 'Amount' => 2000, 'Method' => 'cash', 'PaidAt' => '2026-10-06 11:00:00', 'payment_report_id' => null],
+        ]);
+
+        // Case 5: Reversed receipt + unlinked overpay -> must NOT misattribute reversed receipt 8006.
+        DB::table('Invoice')->insert([
+            'id' => 7306, 'StudentID' => $studentId, 'StudentClassID' => 7295,
+            'TotalAmount' => 2000, 'PaidAmount' => 3000, 'Status' => 'paid',
+            'IssueDate' => '2026-10-01', 'DueDate' => '2026-10-15',
+        ]);
+        DB::table('payment_reports')->insert([
+            'id' => 8006, 'StudentID' => $studentId, 'StudentClassID' => 7295, 'InvoiceID' => 7306,
+            'reported_by_name' => '測試家長', 'reported_amount' => 2000, 'payment_method' => 'transfer', 'status' => 'voided',
+            'payment_date' => '2026-10-07', 'confirmed_by' => $user->id,
+            'report_token_hash' => hash('sha256', 't-8006'), 'token_expires_at' => now()->addDay(),
+        ]);
+        DB::table('Payment')->insert([
+            ['id' => 9008, 'InvoiceID' => 7306, 'Amount' => 2000, 'Method' => 'transfer', 'PaidAt' => '2026-10-07 10:00:00', 'payment_report_id' => 8006],
+            ['id' => 9009, 'InvoiceID' => 7306, 'Amount' => -2000, 'Method' => 'void', 'PaidAt' => '2026-10-07 10:30:00', 'payment_report_id' => 8006],
+            ['id' => 9010, 'InvoiceID' => 7306, 'Amount' => 3000, 'Method' => 'cash', 'PaidAt' => '2026-10-07 11:00:00', 'payment_report_id' => null],
+        ]);
+
+        // Case 6: Active (non-removed) course overpay keeps original self-service wording.
         DB::table('Invoice')->insert([
             'id' => 7304, 'StudentID' => $studentId, 'StudentClassID' => $activeCourseId,
             'TotalAmount' => 4000, 'PaidAmount' => 5000, 'Status' => 'paid',
@@ -139,7 +174,19 @@ class HistoricalCourseOverpaymentLedgerTest extends TestCase
         $this->assertNull($a3['report_id']);
         $this->assertSame('manual_review', $a3['action']['type']);
 
-        // Case 4: active course unchanged.
+        // Case 4: applied receipt + unlinked overpay -> must NOT misattribute applied receipt.
+        $a5 = $byInvoice->get(7305);
+        $this->assertNotNull($a5);
+        $this->assertNull($a5['report_id']);
+        $this->assertSame('manual_review', $a5['action']['type']);
+
+        // Case 5: reversed receipt + unlinked overpay -> must NOT misattribute reversed receipt.
+        $a6 = $byInvoice->get(7306);
+        $this->assertNotNull($a6);
+        $this->assertNull($a6['report_id']);
+        $this->assertSame('manual_review', $a6['action']['type']);
+
+        // Case 6: active course unchanged.
         $a4 = $byInvoice->get(7304);
         $this->assertNotNull($a4);
         $this->assertNull($a4['report_id']);

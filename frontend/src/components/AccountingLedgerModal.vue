@@ -847,11 +847,12 @@ const ledgerExceptions = computed(() => {
   const historicalReports = new Set(history.flatMap((inv) => [...(inv.reports || []), ...(inv.payments || [])]).map((r) => Number(r.report_id)).filter((id) => id > 0));
   const uniqueOverpayReportId = (inv) => {
     if (!inv) return null;
-    const overpayIds = [...new Set((inv.payments || []).filter((p) => !p.is_void && (Number(p.unapplied_amount || 0) > 0 || p.application_status === 'overpayment_pending_review') && Number(p.report_id) > 0).map((p) => Number(p.report_id)))];
-    if (overpayIds.length === 1) return overpayIds[0];
-    if (overpayIds.length > 1) return null;
-    const activeIds = [...new Set((inv.payments || []).filter((p) => !p.is_void && Number(p.amount || 0) > 0 && Number(p.report_id) > 0).map((p) => Number(p.report_id)))];
-    return activeIds.length === 1 ? activeIds[0] : null;
+    const unappliedRows = (inv.payments || []).filter((p) => !p.is_void
+      && !['voided', 'refunded'].includes(p.application_status)
+      && (Number(p.unapplied_amount || 0) > 0 || p.application_status === 'overpayment_pending_review'));
+    if (!unappliedRows.length || unappliedRows.some((p) => !(Number(p.report_id) > 0))) return null;
+    const overpayIds = [...new Set(unappliedRows.map((p) => Number(p.report_id)))];
+    return overpayIds.length === 1 ? overpayIds[0] : null;
   };
   (payload.value?.anomalies || []).forEach((a, idx) => {
     const manual = a.action?.type === 'manual_review' || historicalIds.has(Number(a.invoice_id)) || historicalReports.has(Number(a.report_id));

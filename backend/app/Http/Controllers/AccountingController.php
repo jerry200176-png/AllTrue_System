@@ -650,15 +650,20 @@ class AccountingController extends Controller
 
             if ($overpaidAmount > 0) {
                 if ($historical) {
-                    $overpayReportIds = $paymentRows
-                        ->filter(fn (array $row) => !$row['is_void'] && ($row['unapplied_amount'] ?? 0) > 0 && !empty($row['report_id']))
-                        ->pluck('report_id')->map(fn ($id) => (int) $id)->unique()->values();
-                    if ($overpayReportIds->isEmpty()) {
-                        $overpayReportIds = $paymentRows
-                            ->filter(fn (array $row) => !$row['is_void'] && ($row['amount'] ?? 0) > 0 && !empty($row['report_id']))
-                            ->pluck('report_id')->map(fn ($id) => (int) $id)->unique()->values();
+                    // Only attach report_id when every active unapplied payment row on this invoice
+                    // points to the exact same receipt (never fall back to applied/reversed rows or guess).
+                    $unappliedRows = $paymentRows
+                        ->filter(fn (array $row) => !$row['is_void']
+                            && !in_array($row['application_status'] ?? '', ['voided', 'refunded'], true)
+                            && (($row['unapplied_amount'] ?? 0) > 0 || ($row['application_status'] ?? '') === 'overpayment_pending_review'))
+                        ->values();
+                    $singleReportId = null;
+                    if ($unappliedRows->isNotEmpty() && $unappliedRows->every(fn (array $row) => !empty($row['report_id']))) {
+                        $overpayReportIds = $unappliedRows->pluck('report_id')->map(fn ($id) => (int) $id)->unique()->values();
+                        if ($overpayReportIds->count() === 1) {
+                            $singleReportId = $overpayReportIds->first();
+                        }
                     }
-                    $singleReportId = $overpayReportIds->count() === 1 ? $overpayReportIds->first() : null;
                     array_unshift($invoiceAnomalies, $this->ledgerAnomaly(
                         'overpayment_pending_review',
                         'critical',

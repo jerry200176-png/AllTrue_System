@@ -165,23 +165,35 @@ describe('學生帳務 · 要總部處理的項目', () => {
       receipts: [],
       invoices: [
         {
-          id: 485, student_class_id: 1390, historical_course_missing: true, status: 'paid',
+          id: 7301, student_class_id: 7299, historical_course_missing: true, status: 'paid',
           total_amount: 4000, paid_amount: 8000, calculated_applied_amount: 4000, overpaid_amount: 4000, outstanding_amount: 0,
-          payments: [{ id: 689, amount: 8000, applied_amount: 4000, unapplied_amount: 4000, application_status: 'partially_applied', report_id: 686 }],
+          payments: [{ id: 9001, amount: 8000, applied_amount: 4000, unapplied_amount: 4000, application_status: 'partially_applied', report_id: 8001 }],
           reports: [],
         },
         {
-          id: 486, student_class_id: 1391, historical_course_missing: true, status: 'paid',
+          id: 7302, student_class_id: 7298, historical_course_missing: true, status: 'paid',
           total_amount: 0, paid_amount: 2000, calculated_applied_amount: 0, overpaid_amount: 2000, outstanding_amount: 0,
-          payments: [{ id: 690, amount: 2000, applied_amount: 0, unapplied_amount: 2000, application_status: 'overpayment_pending_review', report_id: 687 }],
+          payments: [{ id: 9002, amount: 2000, applied_amount: 0, unapplied_amount: 2000, application_status: 'overpayment_pending_review', report_id: 8002 }],
+          reports: [],
+        },
+        {
+          id: 7303, student_class_id: 7297, historical_course_missing: true, status: 'paid',
+          total_amount: 4000, paid_amount: 6000, calculated_applied_amount: 4000, overpaid_amount: 2000, outstanding_amount: 0,
+          // Applied receipt 8003 + unlinked cash overpay: must NOT misattribute 8003 to the overpayment.
+          payments: [
+            { id: 9003, amount: 4000, applied_amount: 4000, unapplied_amount: 0, application_status: 'applied', report_id: 8003 },
+            { id: 9004, amount: 2000, applied_amount: 0, unapplied_amount: 2000, application_status: 'overpayment_pending_review', report_id: null },
+          ],
           reports: [],
         },
       ],
       anomalies: [
-        // Legacy server wording on partial overpay without report_id: frontend should still hide dead advice and resolve unique receipt 686.
-        { code: 'overpayment_pending_review', severity: 'critical', message: '同一張帳單的收款超過應收金額，多出的部分請撤銷或轉到其他帳單。', invoice_id: 485, student_class_id: 1390, report_id: null },
+        // Legacy server wording on partial overpay without report_id: frontend should still hide dead advice and resolve unique receipt 8001.
+        { code: 'overpayment_pending_review', severity: 'critical', message: '同一張帳單的收款超過應收金額，多出的部分請撤銷或轉到其他帳單。', invoice_id: 7301, student_class_id: 7299, report_id: null },
         // Full overpay with both invoice anomaly and payment row must render ONE card, not two.
-        { code: 'overpayment_pending_review', severity: 'critical', message: '原課程已移除，這張帳單收款超過應收金額，多出 NT$ 2,000，無法在這裡撤銷或轉移。請按「回報給總部」核對這筆多收。', invoice_id: 486, student_class_id: 1391, report_id: 687, action: { type: 'manual_review', label: '回報給總部核對多收', report_id: 687 } },
+        { code: 'overpayment_pending_review', severity: 'critical', message: '原課程已移除，這張帳單收款超過應收金額，多出 NT$ 2,000，無法在這裡撤銷或轉移。請按「回報給總部」核對這筆多收。', invoice_id: 7302, student_class_id: 7298, report_id: 8002, action: { type: 'manual_review', label: '回報給總部核對多收', report_id: 8002 } },
+        // Applied receipt + unlinked overpay: report_id must stay omitted.
+        { code: 'overpayment_pending_review', severity: 'critical', message: '原課程已移除，這張帳單收款超過應收金額，多出 NT$ 2,000，無法在這裡撤銷或轉移。請按「回報給總部」核對這筆多收。', invoice_id: 7303, student_class_id: 7297, report_id: null, action: { type: 'manual_review', label: '回報給總部核對多收' } },
       ],
     };
     const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ledger }));
@@ -194,15 +206,20 @@ describe('學生帳務 · 要總部處理的項目', () => {
       await flushPromises();
       expect(w.text()).not.toContain('撤銷或轉到其他帳單');
       expect(w.findAll('button.ledger-action--danger')).toHaveLength(0);
+      await w.get('button.ledger-more').trigger('click');
       const buttons = w.findAll('[data-testid="ledger-exception-report"]');
-      expect(buttons).toHaveLength(2); // exactly one per invoice, never duplicated for full overpay
+      expect(buttons).toHaveLength(3); // exactly one per invoice, never duplicated for full overpay
       await buttons[0].trigger('click');
       expect(sent).toHaveLength(1);
-      expect(sent[0].relatedReference).toBe('學生ID 55 / 帳單ID 485 / 課程ID 1390 / 收據ID 686');
+      expect(sent[0].relatedReference).toBe('學生ID 55 / 帳單ID 7301 / 課程ID 7299 / 收據ID 8001');
       expect(sent[0].description).toContain('收款超過帳單應收金額（overpayment_pending_review）');
       expect(sent[0].description).toContain('應收 4000、已沖抵 4000、多收 4000');
       expect(sent[0].description).not.toContain('沒有記進帳單');
       expect(sent[0].description).not.toContain('合成王小明');
+      await buttons[2].trigger('click');
+      expect(sent).toHaveLength(2);
+      expect(sent[1].relatedReference).toBe('學生ID 55 / 帳單ID 7303 / 課程ID 7297');
+      expect(sent[1].relatedReference).not.toContain('收據ID');
       expect(fetchMock.mock.calls.every(([, opts]) => !opts?.method || opts.method === 'GET')).toBe(true);
     } finally {
       window.removeEventListener('alltrue-open-bug-report', onReport);
