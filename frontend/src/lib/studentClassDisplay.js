@@ -465,10 +465,20 @@ const LEDGER_CODE_WORDS = {
 export function buildLedgerIssueReport(a, inv, studentId) {
   const ids = [`學生ID ${studentId || '-'}`, `帳單ID ${a?.invoice_id || inv?.id || '-'}`, `課程ID ${a?.student_class_id || inv?.student_class_id || '-'}`];
   if (a?.report_id) ids.push(`收據ID ${a.report_id}`);
-  const recorded = inv ? Number(inv.calculated_applied_amount || 0) + Number(inv.overpaid_amount || 0) : null;
-  const nums = inv ? `應收 ${inv.total_amount}、帳單記錄已收 ${inv.paid_amount}、收款紀錄合計 ${recorded}` : '';
+  const applied = inv ? Number(inv.calculated_applied_amount || 0) : 0;
+  const overpaid = inv ? Number(inv.overpaid_amount || 0) : 0;
+  const partialOverpay = a?.code === 'overpayment_pending_review' && Boolean(inv?.historical_course_missing) && applied > 0 && overpaid > 0;
+  const recorded = inv ? applied + overpaid : null;
+  const codeText = partialOverpay
+    ? `收款超過帳單應收金額（${a.code}）`
+    : (LEDGER_CODE_WORDS[a?.code] ? `${LEDGER_CODE_WORDS[a.code]}（${a.code}）` : (a?.code || 'ledger'));
+  const nums = inv
+    ? (partialOverpay
+      ? `應收 ${inv.total_amount}、已沖抵 ${applied}、多收 ${overpaid}（收款紀錄合計 ${recorded}）`
+      : `應收 ${inv.total_amount}、帳單記錄已收 ${inv.paid_amount}、收款紀錄合計 ${recorded}`)
+    : '';
   return {
-    description: `學生帳務出現「${LEDGER_CODE_WORDS[a?.code] ? `${LEDGER_CODE_WORDS[a.code]}（${a.code}）` : (a?.code || 'ledger')}」${a?.report_id ? '' : '，沒有可撤銷的收款'}，請核對。${nums}`,
+    description: `學生帳務出現「${codeText}」${a?.report_id ? '' : '，沒有可撤銷的收款'}，請核對。${nums}`,
     relatedReference: ids.join(' / '),
   };
 }

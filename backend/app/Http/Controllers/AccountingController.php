@@ -517,15 +517,6 @@ class AccountingController extends Controller
             $paidAmount = (int) ($invoice->PaidAmount ?? 0);
             $invoiceAnomalies = [];
 
-            if ($overpaidAmount > 0) {
-                $invoiceAnomalies[] = $this->ledgerAnomaly(
-                    'overpayment_pending_review',
-                    'critical',
-                    '同一張帳單的收款超過應收金額，多出的部分請撤銷或轉到其他帳單。',
-                    $invoice
-                );
-            }
-
             // The stored amount equal to the whole payment total is the overpay above, not a second mismatch (in-app #446).
             if ($paidAmount !== $appliedAmount && !($overpaidAmount > 0 && $paidAmount === $netApplied)) {
                 $invoiceAnomalies[] = $this->ledgerAnomaly(
@@ -656,6 +647,34 @@ class AccountingController extends Controller
             $invoiceReports = ($reportsByInvoiceId->get((int) $invoice->id, collect()))
                 ->map(fn (PaymentReport $report) => $this->ledgerReportRow($report))
                 ->values();
+
+            if ($overpaidAmount > 0) {
+                if ($historical) {
+                    $overpayReportIds = $paymentRows
+                        ->filter(fn (array $row) => !$row['is_void'] && ($row['unapplied_amount'] ?? 0) > 0 && !empty($row['report_id']))
+                        ->pluck('report_id')->map(fn ($id) => (int) $id)->unique()->values();
+                    if ($overpayReportIds->isEmpty()) {
+                        $overpayReportIds = $paymentRows
+                            ->filter(fn (array $row) => !$row['is_void'] && ($row['amount'] ?? 0) > 0 && !empty($row['report_id']))
+                            ->pluck('report_id')->map(fn ($id) => (int) $id)->unique()->values();
+                    }
+                    $singleReportId = $overpayReportIds->count() === 1 ? $overpayReportIds->first() : null;
+                    array_unshift($invoiceAnomalies, $this->ledgerAnomaly(
+                        'overpayment_pending_review',
+                        'critical',
+                        '原課程已移除，這張帳單收款超過應收金額，多出 NT$ '.number_format($overpaidAmount).'，無法在這裡撤銷或轉移。請按「回報給總部」核對這筆多收。',
+                        $invoice,
+                        $singleReportId
+                    ));
+                } else {
+                    array_unshift($invoiceAnomalies, $this->ledgerAnomaly(
+                        'overpayment_pending_review',
+                        'critical',
+                        '同一張帳單的收款超過應收金額，多出的部分請撤銷或轉到其他帳單。',
+                        $invoice
+                    ));
+                }
+            }
 
             foreach ($invoiceReports as $reportRow) {
                 if ($reportRow['status'] === 'confirmed' && empty($reportRow['payment_id'])) {
@@ -1202,6 +1221,9 @@ class AccountingController extends Controller
 
     private function ledgerAnomalyAction(string $code, ?int $reportId, ?int $paymentId, bool $sourceCourseAvailable = true): array
     {
+        if (!$sourceCourseAvailable && $code === 'overpayment_pending_review') {
+            return ['type' => 'manual_review', 'label' => '回報給總部核對多收', ...($reportId ? ['report_id' => $reportId] : [])];
+        }
         if ($reportId && !$sourceCourseAvailable) {
             return ['type' => 'manual_review', 'label' => '回報給總部核對收據', 'report_id' => $reportId];
         }
