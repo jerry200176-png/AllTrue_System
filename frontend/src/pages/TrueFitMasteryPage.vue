@@ -2,7 +2,7 @@
   <div class="tf-mas-page">
     <AtPageHeader
       title="精熟檢核"
-      description="延遲提取／精熟證據（教師登錄；非外部 LLM 自動評分）。"
+      description="隔一段時間再試一次，記下學生能否獨立解題。"
       icon="verified"
     >
       <template #actions>
@@ -17,14 +17,14 @@
         <strong>{{ sessionLabel }}</strong>
       </div>
       <AtEmpty v-if="!session" icon="event_busy" title="尚未選定課程" description="請從今日課程清單選擇一堂課。" />
-      <form v-else class="tf-mas-form" @submit.prevent="saveEvidence">
+      <TrueFitStageForm v-else class="tf-mas-form" :load="loadExisting" :saving="saving" @save="saveEvidence">
         <AtField label="目標迷思標籤">
           <input v-model="targetLabel" type="text" class="tf-mas-input" required />
         </AtField>
         <AtField label="提取提示／檢核題">
           <textarea v-model="retrievalPrompt" rows="2" class="tf-mas-input" required />
         </AtField>
-        <AtField label="學生回應摘要" hint="最小化；勿貼上原始 PII">
+        <AtField label="學生回應摘要" hint="只寫解題重點，請勿貼上個人資料。">
           <textarea v-model="responseSummary" rows="2" class="tf-mas-input" />
         </AtField>
         <AtField label="精熟結果">
@@ -55,13 +55,15 @@
             返回今日課程
           </AtButton>
         </div>
-      </form>
+      </TrueFitStageForm>
     </AtCard>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, ref } from 'vue';
+import TrueFitStageForm from '../components/truefit/TrueFitStageForm.vue';
+import { lessonRecord } from '../lib/truefitRoute.js';
 import AtPageHeader from '../components/design-system/AtPageHeader.vue';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtCard from '../components/design-system/AtCard.vue';
@@ -150,31 +152,25 @@ function applySeedIfEmpty(seed) {
 }
 
 async function loadExisting() {
-  if (!props.session) return;
-  error.value = '';
-  try {
-    const [masPayload, remPayload] = await Promise.all([
-      fetchTrueFitMastery({ token: props.token, ...sessionQuery() }),
-      fetchTrueFitRemediation({ token: props.token, ...sessionQuery() }).catch(() => null),
-    ]);
-    savedRecordId.value = masPayload?.data?.id || null;
-    if (masPayload?.data?.source_remediation_id != null) {
-      sourceRemediationId.value = Number(masPayload.data.source_remediation_id) || null;
-    } else if (remPayload?.data?.id) {
-      sourceRemediationId.value = Number(remPayload.data.id) || null;
-    }
-    applyEvidence(masPayload?.data?.mastery || null);
-    const seed = seedMasteryFromRemediation(remPayload?.data?.remediation || null);
-    if (shouldApplyContinuumSeed({ savedRecordId: savedRecordId.value, seed })) {
-      applySeedIfEmpty(seed);
-    }
-  } catch (e) {
-    error.value = e?.message || '精熟證據載入失敗';
+  const query = { token: props.token, ...sessionQuery() };
+  const [payload, previous] = await Promise.all([
+    fetchTrueFitMastery(query),
+    fetchTrueFitRemediation(query)
+      .then((result) => lessonRecord(result, props.session, 'remediation', { allowEmpty: true }))
+      .catch(() => null),
+  ]);
+  const row = lessonRecord(payload, props.session, 'mastery', { allowEmpty: true });
+  savedRecordId.value = row?.id ?? null;
+  sourceRemediationId.value = row?.source_remediation_id ?? previous?.id ?? null;
+  applyEvidence(row?.mastery);
+  const seed = seedMasteryFromRemediation(previous?.remediation);
+  if (shouldApplyContinuumSeed({ savedRecordId: savedRecordId.value, seed })) {
+    applySeedIfEmpty(seed);
   }
 }
 
 async function saveEvidence() {
-  if (!props.session) return;
+  if (saving.value || !props.session) return;
   if (!String(targetLabel.value || '').trim() || !String(retrievalPrompt.value || '').trim()) {
     error.value = '目標迷思標籤與提取提示為必填';
     return;
@@ -197,11 +193,12 @@ async function saveEvidence() {
         source_remediation_id: sourceRemediationId.value,
       },
     });
-    savedRecordId.value = payload?.data?.id || null;
-    if (payload?.data?.source_remediation_id != null) {
-      sourceRemediationId.value = Number(payload.data.source_remediation_id) || null;
+    const row = lessonRecord(payload, props.session, 'mastery');
+    savedRecordId.value = row.id;
+    if (row.source_remediation_id != null) {
+      sourceRemediationId.value = Number(row.source_remediation_id) || null;
     }
-    applyEvidence(payload?.data?.mastery || null);
+    applyEvidence(row.mastery);
     savedHint.value = '精熟證據已儲存';
   } catch (e) {
     error.value = e?.message || '精熟證據儲存失敗';
@@ -210,13 +207,7 @@ async function saveEvidence() {
   }
 }
 
-onMounted(loadExisting);
-watch(() => props.session, () => {
-  savedHint.value = '';
-  savedRecordId.value = null;
-  sourceRemediationId.value = null;
-  loadExisting();
-});
+
 </script>
 
 <style scoped>

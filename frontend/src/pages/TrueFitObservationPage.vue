@@ -2,7 +2,7 @@
   <div class="tf-obs-page">
     <AtPageHeader
       title="課堂觀察"
-      description="以結構化欄位記錄課堂觀察（教師輸入；非外部 LLM）。"
+      description="記下學生的解題步驟，以及卡住的地方。"
       icon="visibility"
     >
       <template #actions>
@@ -26,7 +26,7 @@
         description="請從今日課程清單選擇一堂課再進入觀察記錄。"
       />
 
-      <form v-else class="tf-obs-form" @submit.prevent="saveObservation">
+      <TrueFitStageForm v-else class="tf-obs-form" :load="loadExisting" :saving="saving" @save="saveObservation">
         <AtField label="觸及的學習目標" hint="多項以換行分隔">
           <textarea v-model="objectivesTouchedText" rows="2" class="tf-obs-input" />
         </AtField>
@@ -94,13 +94,15 @@
             進入錯誤診斷
           </AtButton>
         </div>
-      </form>
+      </TrueFitStageForm>
     </AtCard>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, reactive, ref } from 'vue';
+import TrueFitStageForm from '../components/truefit/TrueFitStageForm.vue';
+import { lessonRecord } from '../lib/truefitRoute.js';
 import AtPageHeader from '../components/design-system/AtPageHeader.vue';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtCard from '../components/design-system/AtCard.vue';
@@ -121,7 +123,7 @@ defineEmits(['back', 'continue']);
 const error = ref('');
 const savedHint = ref('');
 const saving = ref(false);
-const loading = ref(false);
+
 const savedRecordId = ref(null);
 
 const objectivesTouchedText = ref('');
@@ -215,25 +217,14 @@ function buildObservationPayload() {
 }
 
 async function loadExisting() {
-  if (!props.session) return;
-  loading.value = true;
-  error.value = '';
-  try {
-    const payload = await fetchTrueFitObservation({
-      token: props.token,
-      ...sessionQuery(),
-    });
-    savedRecordId.value = payload?.data?.id || null;
-    applyObservation(payload?.data?.observation || null);
-  } catch (e) {
-    error.value = e?.message || '課堂觀察載入失敗';
-  } finally {
-    loading.value = false;
-  }
+  const payload = await fetchTrueFitObservation({ token: props.token, ...sessionQuery() });
+  const row = lessonRecord(payload, props.session, 'observation', { allowEmpty: true });
+  savedRecordId.value = row?.id ?? null;
+  applyObservation(row?.observation);
 }
 
 async function saveObservation() {
-  if (!props.session) return;
+  if (saving.value || !props.session) return;
   saving.value = true;
   error.value = '';
   savedHint.value = '';
@@ -243,8 +234,9 @@ async function saveObservation() {
       ...sessionQuery(),
       observation: buildObservationPayload(),
     });
-    savedRecordId.value = payload?.data?.id || null;
-    applyObservation(payload?.data?.observation || null);
+    const row = lessonRecord(payload, props.session, 'observation');
+    savedRecordId.value = row.id;
+    applyObservation(row.observation);
     savedHint.value = '觀察已儲存';
   } catch (e) {
     error.value = e?.message || '課堂觀察儲存失敗';
@@ -253,12 +245,6 @@ async function saveObservation() {
   }
 }
 
-onMounted(loadExisting);
-watch(() => props.session, () => {
-  savedHint.value = '';
-  savedRecordId.value = null;
-  loadExisting();
-});
 </script>
 
 <style scoped>
