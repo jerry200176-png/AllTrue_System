@@ -72,14 +72,20 @@
         @remediate="goRemediate"
         @mastery="goMastery"
       />
+      <TrueFitStudentContextPanel
+        v-if="!resolving && isStageView && selectedSession"
+        :session="selectedSession"
+        :token="token"
+      />
     </main>
   </div>
 </template>
 
 <script setup>
-import { onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import AtSkeleton from '../components/design-system/AtSkeleton.vue';
 import AtButton from '../components/design-system/AtButton.vue';
+import TrueFitStudentContextPanel from '../components/truefit/TrueFitStudentContextPanel.vue';
 import TrueFitWorkspacePage from './TrueFitWorkspacePage.vue';
 import TrueFitPrepPlaceholderPage from './TrueFitPrepPlaceholderPage.vue';
 import TrueFitObservationPage from './TrueFitObservationPage.vue';
@@ -108,6 +114,9 @@ const { token, branchId } = defineProps({
 });
 
 const route = ref({ view: 'workspace' });
+const isStageView = computed(() =>
+  ['prep', 'observe', 'diagnose', 'remediate', 'mastery'].includes(route.value?.view)
+);
 const selectedSession = ref(null);
 const resolving = ref(false);
 const navigation = ref(0);
