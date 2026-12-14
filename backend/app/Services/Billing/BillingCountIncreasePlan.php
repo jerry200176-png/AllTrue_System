@@ -48,9 +48,11 @@ final class BillingCountIncreasePlan
         $result = ['sessions' => [], 'covered' => $delta - $needed, 'unplanned' => $needed, 'reason' => null];
         if (!$needed) return $result;
         $unplanned = ['reason' => 'manual'] + $result;
+        // #6345: 1-on-2 / 1-on-3 share ContractSlotGuard -> ScheduleGuardService capacity checks (2/3 students max).
         if ($needed > PackageSessionBatchService::MAX_SLOTS || (!$quota['recorded_count'] && !$quota['unrecorded_count'])
             || $course->isActualDurationBasis() || $minutes % $unit !== 0
-            || $course->ScheduleMode !== 'count' || $course->ClassType !== 'one_on_one'
+            || $course->ScheduleMode !== 'count'
+            || !in_array((string) $course->ClassType, ['one_on_one', 'one_on_two', 'one_on_three'], true)
             || ($course->scheduling_policy ?? 'auto_recurrence') !== 'auto_recurrence'
             || $course->isPartOfPackage() || $course->isUsageSettlementLocked()
             || $course->Stop || $course->Paid || (int) $course->TeacherID <= 0) return $unplanned;

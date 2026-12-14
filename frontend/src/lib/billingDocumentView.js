@@ -17,6 +17,18 @@ function paymentSlipPlanningNotice(raw) {
   return `${planning.title}。購買 ${planning.counts.purchased} 堂，明細有 ${planning.counts.courseScheduled} 堂會占用額度；請先核對課程安排。`;
 }
 
+/** #6345: never print unconfirmed virtual dates as scheduled lessons; state the real gap clearly instead. */
+function paymentSlipUnscheduledNotice(raw) {
+  if (raw.invoice_id || raw.whole_invoice_total === true) return null;
+  if (raw.schedule_mode !== 'count' || raw.deduction_basis === 'actual_duration') return null;
+  const purchased = Number(raw.sessions_purchased || 0);
+  if (!Number.isInteger(purchased) || purchased <= 0) return null;
+  const effectiveCount = (raw.sessions || []).filter(row => rowOccupiesPurchasedQuota(row)).length;
+  if (effectiveCount >= purchased) return null;
+  const remainingToSchedule = purchased - effectiveCount;
+  return `已排 ${effectiveCount} 堂／共購 ${purchased} 堂（尚有 ${remainingToSchedule} 堂待排課）`;
+}
+
 export function formatAmount(n) {
   return 'NT$ ' + Number(n || 0).toLocaleString('zh-TW');
 }
@@ -110,9 +122,12 @@ export function slipPlainText(doc) {
   if (doc.planning_notice) lines.push(doc.planning_notice);
   if (doc.sessions?.length) {
     lines.push(`${doc.session_title || '本期上課日期'}（共 ${doc.sessions.length} ${doc.session_count_unit || '堂'}）`);
+    if (doc.unscheduled_notice) lines.push(doc.unscheduled_notice);
     // Same rule as the image: a slip for several subjects names the subject on each date.
     const manySubjects = new Set(doc.sessions.map((s) => s.subject).filter(Boolean)).size > 1;
     doc.sessions.forEach((s, i) => lines.push([`${i + 1}.`, formatSessionDate(s.date), formatTime(s), manySubjects ? s.subject : '', STATUS_ZH[s.status] || s.status || '排定'].filter(Boolean).join(' ')));
+  } else if (doc.unscheduled_notice) {
+    lines.push(doc.unscheduled_notice);
   }
   if (doc.note) lines.push(`備註：${doc.note}`);
   if (doc.footer_note) lines.push(doc.footer_note);
@@ -219,6 +234,7 @@ export function paymentSlipView(raw) {
     // Course history also contains leave records that do not consume lessons.
     session_count_unit: raw.schedule_mode === 'date' && !wholeInvoiceTotal ? '堂' : '筆',
     planning_notice: paymentSlipPlanningNotice(raw),
+    unscheduled_notice: paymentSlipUnscheduledNotice(raw),
     sessions: raw.sessions || [],
     footer_note: SLIP_FOOTER,
     generated_on: generatedOn,
