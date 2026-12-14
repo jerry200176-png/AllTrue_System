@@ -64,28 +64,28 @@ export function useDuplicateReview() {
   /**
    * 載入審核清單。
    */
+  let loadSequence = 0;
   async function load({ campusId, status } = {}) {
+    const request = ++loadSequence;
     loading.value = true;
     error.value = '';
     try {
-      const payload = await fetchP2ReviewGroups({ campusId, status });
-      const raw = Array.isArray(payload?.groups)
-        ? payload.groups
-        : Array.isArray(payload?.data?.groups)
-          ? payload.data.groups
-          : [];
-      groups.value = raw.map((g) => ({
+      const list = await fetchP2ReviewGroups({ campusId, status });
+      if (request !== loadSequence) return;
+      groups.value = list.groups.map((g) => ({
         ...g,
         _key: groupKey(g),
         _resolved_keeper_sc_id: g.resolved_keeper_sc_id ?? null,
         _submitted: !!g.resolved_keeper_sc_id,
       }));
-      total.value = payload?.total ?? payload?.data?.total ?? groups.value.length;
+      total.value = list.total;
     } catch (e) {
+      if (request !== loadSequence) return;
+      total.value = 0;
       error.value = e?.message || '載入審核清單失敗';
       groups.value = [];
     } finally {
-      loading.value = false;
+      if (request === loadSequence) loading.value = false;
     }
   }
 

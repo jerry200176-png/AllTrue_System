@@ -139,8 +139,8 @@ async function openPilot(page, {
       await route.fulfill({ json: { data, current_page: 1, last_page: 1, total: data.length, page_by: 'student' } });
       return;
     }
-    if (p.endsWith('/admin/duplicate-sessions/p2-review') && overlapGroups.length) {
-      await route.fulfill({ json: { groups: overlapGroups, total: overlapGroups.length } });
+    if (p.endsWith('/admin/duplicate-sessions/p2-review')) {
+      await route.fulfill({ json: { data: { groups: overlapGroups, total: overlapGroups.length } } });
       return;
     }
     if (p.endsWith('/me')) {
@@ -459,6 +459,14 @@ test('today preview on an older server never reports a false empty day', async (
 });
 
 test('today preview ignores a previous campus response arriving after a switch', async ({ page }) => {
+  // Simulate a transport that delivers an already-started reply despite abort.
+  // Keep the old response assertion so this exercises the scope check itself.
+  await page.addInitScript(() => {
+    const request = window.fetch.bind(window);
+    window.fetch = (url, init) => String(url).endsWith('/director/today-sessions?branch_id=1')
+      ? request(url, { ...init, signal: undefined })
+      : request(url, init);
+  });
   let release;
   const firstBranchWait = new Promise(resolve => { release = resolve; });
   const first = '**/director/today-sessions?branch_id=1';
@@ -483,6 +491,24 @@ test('director dashboard shell exposes loading state', async ({ page }) => {
     await expect(loading).toBeVisible();
   });
   await expect(loading).toHaveCount(0);
+});
+
+test('the director task and review page agree on the same nested P2 response', async ({ page }) => {
+  const overlapGroups = [1, 2].map(id => ({
+    id: 'pending-overlap-' + id, student_id: 100 + id, student_name: '待核對學生' + id,
+    session_date: '2026-11-02', start_time: '15:00', sides: [],
+  }));
+  await openPilot(page, { mode: 'empty', pageName: 'app', viewport: VIEWPORTS[0], overlapGroups });
+  const task = page.getByRole('button', { name: /重疊的課要審/ });
+  await expect(task).toBeVisible();
+  await expect(task.locator('.director-task__count')).toHaveText('2');
+  await expect(page.getByText('今天沒有需要主任處理的事', { exact: true })).toHaveCount(0);
+  await task.focus();
+  await task.press('Enter');
+  await expect(page.getByRole('heading', { name: '重複課程審核', exact: true })).toBeVisible();
+  const names = page.locator('.dsr-mobile .dsr-student-name');
+  await expect(names.first()).toBeVisible();
+  await expect(names).toHaveText(overlapGroups.map(group => group.student_name));
 });
 
 test('director dashboard shell exposes empty state without overflow', async ({ page }) => {
@@ -519,8 +545,10 @@ for (const viewport of [VIEWPORTS[0], VIEWPORTS[4]]) {
 
     for (const [index, navigationCase] of navigationCases.entries()) {
       if (index > 0) {
-        await page.goto('/pilot-mount.html?page=app&mode=payment-navigation');
-        await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
+        // Follow the same session back. A reload would hide stale selection and KeepAlive issues.
+        await page.getByRole('button', { name: '關閉學生帳務', exact: true }).click();
+        await expect(page.locator('.ledger-modal')).toBeHidden();
+        await page.getByRole('button', { name: '回到主任今日工作', exact: true }).click();
       }
       await expect(page.getByRole('heading', { name: '今天', exact: true })).toBeVisible({ timeout: 10_000 });
       await page.getByRole('tab', { name: '完整營運', exact: true }).click();
