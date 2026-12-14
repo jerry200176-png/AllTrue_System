@@ -5,12 +5,14 @@ namespace App\Services\TrueFit;
 use App\Models\ClassSession;
 use App\Models\ExamScore;
 use App\Models\LearningRecord;
+use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\StudentLearningPlan;
 use App\Models\StudentStudyTask;
 use App\Models\TrueFitDiagnosis;
 use App\Models\TrueFitMasteryEvidence;
 use App\Models\TrueFitRemediation;
+use App\Services\TeacherScopeService;
 use App\Services\TrueFitService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -36,20 +38,13 @@ final class TrueFitStudentContextService
         $campusId = $session['campus_id'];
         $today = Carbon::now(config('app.timezone', 'Asia/Taipei'))->toDateString();
 
-        // 1. Existing assessments & learning progress (LearningRecord: non-voided, scoped to course/student).
+        // 1. Existing assessments & learning progress strictly scoped to this teacher-owned course
+        //    (never leaks another teacher's or another campus's LearningRecord).
         $recentLearningRecords = LearningRecord::query()
             ->active()
-            ->where(function ($q) use ($studentId, $studentClassId) {
-                $q->where('StudentClassID', $studentClassId);
-                if ($studentId > 0) {
-                    $q->orWhere('StudentID', $studentId);
-                }
-            })
-            ->whereHas('studentClass', static function ($q) use ($campusId) {
-                $q->where(static function ($inner) use ($campusId) {
-                    $inner->whereHas('student', static fn ($sq) => $sq->where('CampusID', $campusId))
-                        ->orWhere('by1', $campusId);
-                });
+            ->where('StudentClassID', $studentClassId)
+            ->whereDoesntHave('classSession', static function ($q) {
+                $q->whereRaw("LOWER(COALESCE(Status, '')) = 'cancelled'");
             })
             ->orderByDesc('SessionDate')
             ->orderByDesc('id')
@@ -73,13 +68,26 @@ final class TrueFitStudentContextService
             ->values()
             ->all();
 
-        // 2. Existing exam grades (ExamScore scoped to the same campus and student).
+        // 2. Existing exam grades: published/closed rounds only, same campus, active student,
+        //    actual score or absent, and strictly scoped to this course's subject aliases.
         $recentExamScores = [];
-        if ($studentId > 0) {
+        $subjectAliases = $session['subject_name'] !== ''
+            ? TeacherScopeService::subjectNameAliases($session['subject_name'])
+            : [];
+        if ($studentId > 0 && $session['student_enabled'] && $subjectAliases !== []) {
             $recentExamScores = ExamScore::query()
                 ->with(['subject.round'])
                 ->where('student_id', $studentId)
-                ->whereHas('subject.round', static fn ($q) => $q->where('campus_id', $campusId))
+                ->where(static function ($q) {
+                    $q->whereNotNull('score')->orWhere('is_absent', true);
+                })
+                ->whereHas('subject', static function ($sq) use ($campusId, $subjectAliases) {
+                    $sq->whereIn('name', $subjectAliases)
+                        ->whereHas('round', static function ($rq) use ($campusId) {
+                            $rq->where('campus_id', $campusId)
+                                ->whereIn('status', ['published', 'closed']);
+                        });
+                })
                 ->orderByDesc('id')
                 ->limit(5)
                 ->get()
@@ -229,7 +237,7 @@ final class TrueFitStudentContextService
     }
 
     /**
-     * @return array{campus_id:int,student_id:int,student_class_id:int,subject_name:string}
+     * @return array{campus_id:int,student_id:int,student_enabled:bool,student_class_id:int,subject_name:string}
      */
     private function resolveSessionContext(Request $request, int $teacherId): array
     {
@@ -251,12 +259,7 @@ final class TrueFitStudentContextService
                 throw ValidationException::withMessages(['class_session_id' => ['Forbidden']]);
             }
 
-            return [
-                'campus_id' => $this->resolveCampusIdFromCourse($course),
-                'student_id' => (int) ($course->StudentID ?? 0),
-                'student_class_id' => (int) $course->ID,
-                'subject_name' => $this->subjectNameFromCourse($course, $request),
-            ];
+            return $this->contextFromCourse($course, $request);
         }
 
         $studentClassId = (int) $request->input('student_class_id', 0);
@@ -272,9 +275,22 @@ final class TrueFitStudentContextService
             throw ValidationException::withMessages(['student_class_id' => ['Forbidden']]);
         }
 
+        return $this->contextFromCourse($course, $request);
+    }
+
+    /**
+     * @return array{campus_id:int,student_id:int,student_enabled:bool,student_class_id:int,subject_name:string}
+     */
+    private function contextFromCourse(StudentClass $course, Request $request): array
+    {
+        /** @var Student|null $student */
+        $student = $course->getRelationValue('student');
+        $studentEnabled = $student instanceof Student ? (int) ($student->getAttribute('enable') ?? 1) === 1 : false;
+
         return [
             'campus_id' => $this->resolveCampusIdFromCourse($course),
             'student_id' => (int) ($course->StudentID ?? 0),
+            'student_enabled' => $studentEnabled,
             'student_class_id' => (int) $course->ID,
             'subject_name' => $this->subjectNameFromCourse($course, $request),
         ];
@@ -285,7 +301,7 @@ final class TrueFitStudentContextService
         /** @var \Illuminate\Database\Eloquent\Model|null $subject */
         $subject = $course->getRelationValue('subjectRecord');
         if ($subject) {
-            $name = (string) ($subject->getAttribute('Name') ?? $subject->getAttribute('name') ?? '');
+            $name = (string) ($subject->getAttribute('Subject_Name') ?? $subject->getAttribute('Name') ?? $subject->getAttribute('name') ?? '');
             if ($name !== '') {
                 return $name;
             }
@@ -308,11 +324,6 @@ final class TrueFitStudentContextService
         $fromStudent = (int) ($student ? ($student->getAttribute('CampusID') ?? 0) : 0);
         if ($fromStudent > 0) {
             return $fromStudent;
-        }
-
-        $fromBy1 = (int) ($course->by1 ?? 0);
-        if ($fromBy1 > 0) {
-            return $fromBy1;
         }
 
         throw ValidationException::withMessages(['campus_id' => ['Unable to resolve campus']]);

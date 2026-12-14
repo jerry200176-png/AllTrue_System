@@ -14,16 +14,13 @@
     <AdmissionInquiriesPage :standalone="true" :branch-id="publicAdmissionBranchId" />
   </div>
 
-  <div v-else-if="isTrueFitEntryRequested && !isTrueFitFeatureEnabled()" class="standalone-truefit-shell">
-    <div class="standalone-truefit-disabled">
+  <div v-else-if="isTrueFitEntryRequested" class="standalone-truefit-shell">
+    <div v-if="!isTrueFitCompileEnabled()" class="standalone-truefit-disabled">
       <h1>TrueFit</h1>
       <p>TrueFit 尚未在此環境啟用。請聯絡主任或工程團隊確認功能旗標。</p>
       <button type="button" class="standalone-truefit-link" @click="returnFromTrueFitEntry">返回教務系統</button>
     </div>
-  </div>
-
-  <div v-else-if="isStandaloneTrueFit" class="standalone-truefit-shell">
-    <div v-if="loading || showBootSpinner" class="loading-screen" role="status" aria-busy="true" aria-label="載入中">
+    <div v-else-if="loading || showBootSpinner" class="loading-screen" role="status" aria-busy="true" aria-label="載入中">
       <template v-if="showBootSpinner">
         <div class="spinner"></div>
         <span>載入 TrueFit…</span>
@@ -33,6 +30,11 @@
     <div v-else-if="role !== 'teacher'" class="standalone-truefit-disabled">
       <h1>TrueFit</h1>
       <p>TrueFit 是教師備課工作台，目前僅開放老師帳號使用。</p>
+      <button type="button" class="standalone-truefit-link" @click="returnFromTrueFitEntry">返回教務系統</button>
+    </div>
+    <div v-else-if="!isStandaloneTrueFit" class="standalone-truefit-disabled">
+      <h1>TrueFit</h1>
+      <p>您目前所屬分校尚未開放 TrueFit 試點。</p>
       <button type="button" class="standalone-truefit-link" @click="returnFromTrueFitEntry">返回教務系統</button>
     </div>
     <TrueFitApp
@@ -976,7 +978,7 @@ import {
 import { parseTrueFitRoute, buildTrueFitWorkspaceUrl, buildAdminReturnUrl } from './lib/truefitRoute.js';
 import { isTrueFitHost } from './lib/truefitHost.js';
 import { unfilledTargetFromNav } from './lib/learningUnfilledTarget.js';
-import { isTrueFitFeatureEnabled, loadTrueFitBackendFlag, resetTrueFitBackendFlag } from './lib/truefitFlags.js';
+import { isTrueFitCompileEnabled, isTrueFitFeatureEnabled, loadTrueFitBackendFlag, resetTrueFitBackendFlag } from './lib/truefitFlags.js';
 
 installActingAsFetchBridge();
 
@@ -2182,7 +2184,9 @@ async function switchStaffMode(nextMode, { page = null } = {}) {
   if (!canSwitchStaffMode(staffCapabilities.value)) return;
   const normalized = writeActingAs(nextMode);
   if (!normalized || normalized === role.value) return;
+  const revision = beginAuthRevision();
   directorBranchAuthorization.reset();
+  resetTrueFitBackendFlag();
   if (session.value?.user) {
     session.value.user.role = normalized;
     localStorage.setItem('alltrue_session', JSON.stringify(session.value));
@@ -2199,7 +2203,7 @@ async function switchStaffMode(nextMode, { page = null } = {}) {
     preserveInboxContext: Boolean(page) && hasInboxDeepLink(window.location.search),
     preserveCourseContext: page === 'course-mgmt' && Boolean(parseCourseFocusSearch(window.location.search)),
   });
-  await fetchProfile(getSessionUserId(session.value));
+  await fetchProfile(getSessionUserId(session.value), revision);
   if (normalized === 'director') await ensureDirectorBranches();
 }
 
@@ -2695,6 +2699,7 @@ onMounted(async () => {
             await ensureDirectorBranches({ refresh: sameContext && tokenChanged });
             triggerBrandIntroOncePerSessionToken();
         } else {
+            resetTrueFitBackendFlag();
             userProfile.value = null;
             localStorage.removeItem('alltrue_session');
         }

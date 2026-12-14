@@ -41,4 +41,17 @@ describe('truefitFlags four-branch runtime gate', () => {
     expect(isTrueFitFeatureEnabled()).toBe(false);
     expect(await loadTrueFitBackendFlag('')).toBe(false);
   });
+
+  it('ignores stale in-flight 200 responses after logout or user switch', async () => {
+    let resolveSlow;
+    const slowPromise = new Promise((resolve) => { resolveSlow = resolve; });
+    vi.stubGlobal('fetch', vi.fn().mockReturnValueOnce(slowPromise));
+
+    const pending = loadTrueFitBackendFlag('tok-pilot-slow');
+    resetTrueFitBackendFlag();
+    resolveSlow({ ok: true, status: 200 });
+    await pending;
+
+    expect(isTrueFitFeatureEnabled()).toBe(false);
+  });
 });

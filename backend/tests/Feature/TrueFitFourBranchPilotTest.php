@@ -14,6 +14,7 @@ use App\Models\StudentClass;
 use App\Models\StudentLearningPlan;
 use App\Models\StudentPlanUnit;
 use App\Models\StudentStudyTask;
+use App\Models\Subject;
 use App\Models\TrueFitDiagnosis;
 use App\Models\TrueFitMasteryEvidence;
 use App\Models\TrueFitRemediation;
@@ -143,13 +144,15 @@ final class TrueFitFourBranchPilotTest extends TestCase
         $teacher = $this->makeTeacher('xinglong_t', [17]);
         $otherTeacher = $this->makeTeacher('other_t', [17]);
         $student = $this->makeStudent('興隆學生', 17);
-        $course = $this->makeCourse($student->id, $teacher['user']->id, 17);
+        $mathSubject = Subject::create(['School_id' => 1, 'Grade_no' => 1, 'Subject_Name' => '數學', 'CampusID' => 17]);
+        $course = $this->makeCourse($student->id, $teacher['user']->id, 17, (int) $mathSubject->id);
+        $otherCourse = $this->makeCourse($student->id, $otherTeacher['user']->id, 17, (int) $mathSubject->id);
         $session = $this->makeSession($course->ID, '2026-12-14', '16:00:00', '18:00:00');
         $pastSession = $this->makeSession($course->ID, '2026-12-07', '16:00:00', '18:00:00');
+        $otherPastSession = $this->makeSession($otherCourse->ID, '2026-12-08', '16:00:00', '18:00:00');
 
         // Existing LearningRecord (assessment + progress + TrueFit loop fields).
         LearningRecord::create([
-            'StudentID' => $student->id,
             'StudentClassID' => $course->ID,
             'ClassSessionID' => $pastSession->id,
             'TeacherID' => $teacher['user']->id,
@@ -166,11 +169,34 @@ final class TrueFitFourBranchPilotTest extends TestCase
             'Status' => 'approved',
         ]);
 
-        // Existing ExamScore on pilot campus 17 (should appear) vs another campus 25 (must NOT appear).
+        // Another teacher's LearningRecord for the same student must NEVER leak.
+        LearningRecord::create([
+            'StudentClassID' => $otherCourse->ID,
+            'ClassSessionID' => $otherPastSession->id,
+            'TeacherID' => $otherTeacher['user']->id,
+            'Subject' => '數學',
+            'SessionDate' => '2026-12-08',
+            'Content' => '他師評量不可外洩',
+            'Progress' => '他師進度',
+            'StuckPoints' => '他師機密卡點',
+            'Status' => 'approved',
+        ]);
+
+        // Existing ExamScore on pilot campus 17 (published math should appear).
         $round17 = ExamRound::create(['campus_id' => 17, 'title' => '115上第二次段考', 'status' => 'published', 'exam_date' => '2026-12-01', 'grade_ids' => [1]]);
         $sub17 = ExamRoundSubject::create(['exam_round_id' => $round17->id, 'name' => '數學', 'sort_order' => 1, 'max_score' => 100]);
         ExamScore::create(['exam_round_id' => $round17->id, 'exam_round_subject_id' => $sub17->id, 'student_id' => $student->id, 'score' => 76, 'is_absent' => false]);
 
+        // Different subject on same campus & round must NOT leak.
+        $sub17Eng = ExamRoundSubject::create(['exam_round_id' => $round17->id, 'name' => '英文', 'sort_order' => 2, 'max_score' => 100]);
+        ExamScore::create(['exam_round_id' => $round17->id, 'exam_round_subject_id' => $sub17Eng->id, 'student_id' => $student->id, 'score' => 91, 'is_absent' => false]);
+
+        // Draft exam round on same campus must NOT leak.
+        $draftRound17 = ExamRound::create(['campus_id' => 17, 'title' => '未發布草稿段考', 'status' => 'draft', 'exam_date' => '2026-12-10', 'grade_ids' => [1]]);
+        $draftSub17 = ExamRoundSubject::create(['exam_round_id' => $draftRound17->id, 'name' => '數學', 'sort_order' => 1, 'max_score' => 100]);
+        ExamScore::create(['exam_round_id' => $draftRound17->id, 'exam_round_subject_id' => $draftSub17->id, 'student_id' => $student->id, 'score' => 88, 'is_absent' => false]);
+
+        // Another campus exam round must NOT leak.
         $round25 = ExamRound::create(['campus_id' => 25, 'title' => '跨校段考', 'status' => 'published', 'exam_date' => '2026-12-02', 'grade_ids' => [1]]);
         $sub25 = ExamRoundSubject::create(['exam_round_id' => $round25->id, 'name' => '數學', 'sort_order' => 1, 'max_score' => 100]);
         ExamScore::create(['exam_round_id' => $round25->id, 'exam_round_subject_id' => $sub25->id, 'student_id' => $student->id, 'score' => 99, 'is_absent' => false]);
@@ -225,8 +251,9 @@ final class TrueFitFourBranchPilotTest extends TestCase
             ->assertJsonPath('data.latest_truefit.remediation.target_label', '配方係數遺漏')
             ->assertJsonPath('data.latest_truefit.mastery.outcome', 'partial');
 
-        // Cross-campus exam score must NOT leak.
+        // Cross-campus, draft, and other-subject exam scores AND other-teacher learning records must NOT leak.
         $this->assertCount(1, $res->json('data.recent_exam_scores'));
+        $this->assertCount(1, $res->json('data.recent_learning_records'));
 
         // Another teacher on the same campus cannot read this teacher's session context.
         $this->withAuth($otherTeacher['token'])
@@ -285,13 +312,13 @@ final class TrueFitFourBranchPilotTest extends TestCase
         ]);
     }
 
-    private function makeCourse(int $studentId, int $teacherId, int $campusId): StudentClass
+    private function makeCourse(int $studentId, int $teacherId, int $campusId, int $subjectId = 1): StudentClass
     {
         $class = new StudentClass();
         $class->StudentID = $studentId;
         $class->TeacherID = $teacherId;
         $class->GradeID = 1;
-        $class->SubjectID = 1;
+        $class->SubjectID = $subjectId;
         $class->by1 = $campusId;
         $class->StartDate = '2026-12-01';
         $class->TotalHours = 20;
