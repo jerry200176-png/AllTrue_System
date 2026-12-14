@@ -1,5 +1,6 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
+import { ymdInTaipei } from '../src/lib/sessionDates.js';
 import { isFontCdn } from './fixtures/fontCdn.js';
 import path from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
@@ -19,7 +20,7 @@ const longSession = {
   class_session_id: 9101,
   student_id: 3101,
   student_class_id: 4101,
-  session_date: new Date().toISOString().slice(0, 10),
+  session_date: ymdInTaipei(),
   student_name: '測試學生超長姓名用於驗證出缺勤卡片折行與操作可達性',
   subject_name: '英文進階與閱讀理解課程',
   teacher_name: '測試老師超長顯示名稱',
@@ -46,6 +47,10 @@ function sessionsFor(mode) {
   return [{ ...longSession, student_name: '測試學生甲', subject_name: '數學', teacher_name: '測試老師' }];
 }
 
+function attendancePage(data) {
+  return { data, total: data.length, current_page: 1, last_page: 1 };
+}
+
 async function installAttendanceMocks(page, mode) {
   const consoleErrors = [];
   const failedRequests = [];
@@ -62,6 +67,10 @@ async function installAttendanceMocks(page, mode) {
 
     if (method !== 'GET') {
       mutations.push({ path: pathname, method, body: route.request().postDataJSON() });
+      if (pathname.endsWith('/attendance')) {
+        const { ClassSessionID, Status } = route.request().postDataJSON();
+        return route.fulfill({ status: 201, json: { ClassSessionID, Status } });
+      }
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
     }
 
@@ -70,11 +79,13 @@ async function installAttendanceMocks(page, mode) {
       if (mode === 'error') {
         return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: '出缺勤資料暫時無法載入' }) });
       }
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: sessionsFor(mode) }) });
+      const sessions = sessionsFor(mode).map(row => ({ ...row, session_date: url.searchParams.get('start') }));
+      return route.fulfill({ json: attendancePage(sessions) });
     }
 
+    if (pathname.endsWith('/attendance/ended-sessions')) return route.fulfill({ json: attendancePage([]) });
     if (pathname.endsWith('/attendance')) {
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [], total: 0 }) });
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(attendancePage([])) });
     }
     if (pathname.includes('/teacher-attendance')) {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [] }) });
@@ -1017,7 +1028,7 @@ test.describe('Attendance clarity — real Director workflow', () => {
         campus_name: '測試分校', SignInDT: '2026-09-14 09:00:00', SignOutDT: '2026-09-14 10:00:00',
         Status: 'present', status_label: '到班', record_source: 'manual', recorded_by_name: '測試登記人',
       };
-      await page.route('**/api/v1/attendance?**', route => route.fulfill({ json: { data: [attendance] } }));
+      await page.route('**/api/v1/attendance?**', route => route.fulfill({ json: attendancePage([attendance]) }));
       const size = width < 768 ? 'large' : 'standard';
       await page.addInitScript(size => localStorage.setItem('alltrue_text_size', size), size);
       await page.goto(`/pilot-mount.html?page=attendance&role=${role}`);
@@ -1039,7 +1050,8 @@ test.describe('Attendance clarity — real Director workflow', () => {
       await expect(row).toContainText('到班');
       const filter = section.getByLabel('依出缺勤狀態篩選');
       await filter.selectOption('absent');
-      await expect(section.getByText('今日尚無出缺勤紀錄')).toBeVisible();
+      await expect(section.getByText('今日沒有符合篩選的紀錄')).toBeVisible();
+      await expect(section).not.toContainText('尚無出缺勤');
       await filter.selectOption('');
       await expect(row).toBeVisible();
       const a11y = await new AxeBuilder({ page }).include('[data-guide="attendance-records"]').analyze();
@@ -1185,6 +1197,71 @@ test.describe('Attendance clarity — real Director workflow', () => {
     });
   }
 
+  test('keeps supplemental leave and all remaining lessons after a mark shifts a full page', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const { mutations } = await installAttendanceMocks(page, 'empty');
+    const reads = [];
+    let release;
+    const waiting = new Promise(resolve => { release = resolve; });
+    await page.route('**/api/v1/attendance?**', route => {
+      const day = new URL(route.request().url()).searchParams.get('date');
+      const rows = [
+        { id: 42, ClassSessionID: 71, Status: 'present', person_name: '已到班學生' },
+        { id: -72, ClassSessionID: 72, Status: 'leave', person_name: '已請假學生', retro_leave_without_sign_in: false },
+      ];
+      return route.fulfill({ json: {
+        data: rows.map(r => ({ ...r, SignInDT: day + ' 08:00:00' })),
+        per_page: 200, current_page: 1, last_page: 1, total: 1,
+      } });
+    });
+    await page.route('**/api/v1/attendance/ended-sessions?**', async route => {
+      const params = new URL(route.request().url()).searchParams;
+      const current = Number(params.get('page'));
+      reads.push(current);
+      if (reads.length === 2) await waiting;
+      const queue = Array.from({ length: 60 }, (_, i) => ({
+        ...longSession, session_date: params.get('end_date'), id: i + 101, class_session_id: i + 101,
+        student_name: '核對' + (i + 101), session_status: 'completed',
+      })).slice(mutations.length);
+      return route.fulfill({ json: {
+        data: queue.slice((current - 1) * 50, current * 50), total: queue.length,
+        per_page: 50, current_page: current, last_page: 2,
+      } });
+    });
+    await page.goto('/pilot-mount.html?page=attendance&role=director');
+    await expect(page.locator('summary').filter({ hasText: '今日點名摘要' })).toContainText('已點名 2');
+    const section = page.getByRole('region', { name: /待補點名/ });
+    const choices = section.locator('select');
+    await expect(choices).toHaveCount(50);
+    await choices.nth(1).selectOption('late');
+    await choices.first().selectOption('absent');
+    await section.getByRole('button', { name: '補登', exact: true }).first().click();
+    await expect(choices).toHaveCount(49);
+    const load = section.getByRole('button', { name: '載入更多' });
+    await load.scrollIntoViewIfNeeded();
+    const before = await page.evaluate(() => window.scrollY);
+    try {
+      await load.click();
+      await expect(section.getByRole('button', { name: '載入中…' })).toBeDisabled();
+      await expect(choices).toHaveCount(49);
+      await expect(choices.first()).toHaveValue('late');
+      await expect(section.getByRole('button', { name: '補登', exact: true }).first()).toBeDisabled();
+      await expect(section).toContainText('已補登：核對101');
+      expect(await page.evaluate(() => window.scrollY)).toBe(before);
+    } finally { release(); }
+    await expect(choices).toHaveCount(59);
+    await expect(section).toContainText('已補登：核對101');
+    expect(await page.evaluate(() => window.scrollY)).toBe(before);
+    expect(await choices.evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label'))))
+      .toEqual(Array.from({ length: 59 }, (_, i) => '核對' + (i + 102) + ' 補登點名狀態'));
+    await expect(choices.first()).toHaveValue('late');
+    await expect(choices.nth(49)).toHaveValue('');
+    expect(reads).toEqual([1, 1, 2]);
+    expect(mutations).toEqual([expect.objectContaining({
+      path: '/api/v1/attendance', method: 'POST', body: expect.objectContaining({ ClassSessionID: 101, Status: 'absent' }),
+    })]);
+  });
+
   test('projected ordinary leave remains reversible beside an adjusted leave', async ({ page }) => {
     await installAttendanceMocks(page, 'empty');
     const rows = [false, true].map((adjusted, index) => ({
@@ -1221,7 +1298,10 @@ test.describe('Attendance clarity — real Director workflow', () => {
     await page.route('**/api/v1/attendance/ended-sessions?**', async route => {
       const branch = campus(route);
       if (branch === '1' && removed) await readGate;
-      await route.fulfill({ json: { data: [{ ...longSession, class_session_id: 75, student_name: branch === '1' ? '甲校補登' : '乙校補登' }] } });
+      await route.fulfill({ json: attendancePage([{
+        ...longSession, class_session_id: 75, session_date: new URL(route.request().url()).searchParams.get('end_date'),
+        student_name: branch === '1' ? '甲校補登' : '乙校補登',
+      }]) });
     });
     await page.goto('/pilot-mount.html?page=attendance&mode=switch-branch');
     const undo = page.getByRole('button', { name: '取消請假', exact: true });
@@ -1277,6 +1357,7 @@ test.describe('Attendance clarity — real Director workflow', () => {
     test(`ended sessions can be reviewed and marked in portrait @${width}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       const diagnostics = await installAttendanceMocks(page, 'empty');
+      await page.clock.setFixedTime(new Date('2026-09-08T12:00:00+08:00'));
       const queried = [];
       await page.route('**/api/v1/attendance/ended-sessions?**', route => {
         const params = new URL(route.request().url()).searchParams;
@@ -1312,6 +1393,8 @@ test.describe('Attendance clarity — real Director workflow', () => {
       }
       const status = row.getByRole('combobox');
       await expect(status.locator('option:checked')).toHaveText('請選擇');
+      // The placeholder, horizontal padding and native arrow must fit even with long names.
+      expect(await status.evaluate(el => el.clientWidth / parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(6);
       // Chromium can shift the three native select glyphs one pixel between renders.
       await expect(row).toHaveScreenshot(`attendance-makeup-${width}.png`, { animations: 'disabled', maxDiffPixels: 480 });
       await expect(status.locator('option[value="leave"]')).toHaveCount(1);
@@ -1457,7 +1540,7 @@ test.describe('Attendance clarity — real Director workflow', () => {
         }
         if (response === 'invalid') return route.fulfill({ json: {} });
         const data = response === 'incomplete' ? [{ status: 'scheduled' }] : sessionsFor(response);
-        return route.fulfill({ json: { data } });
+        return route.fulfill({ json: attendancePage(data) });
       });
       await page.goto('/pilot-mount.html?page=attendance&role=teacher');
       const summary = page.getByRole('region', { name: '先完成今日點名' });
@@ -1468,6 +1551,7 @@ test.describe('Attendance clarity — real Director workflow', () => {
       release();
       await expect(summary.getByRole('alert')).toContainText('HTTP 503');
       await expect(page.getByText('今日待點名堂次已全部完成')).toHaveCount(0);
+      await expect(page.getByText('目前清單沒有今天待點名的課')).toHaveCount(0);
       response = 'invalid';
       await retry.click();
       await expect(summary.getByRole('alert')).toContainText('載入待點名堂次失敗，請重新整理');
@@ -1477,6 +1561,7 @@ test.describe('Attendance clarity — real Director workflow', () => {
       await expect(summary.getByRole('alert')).toContainText('資料不完整');
       await expect(evaluate).toHaveCount(0);
       await expect(page.getByText('今日待點名堂次已全部完成')).toHaveCount(0);
+      await expect(page.getByText('目前清單沒有今天待點名的課')).toHaveCount(0);
       response = 'dense';
       await retry.click();
       const start = summary.getByRole('button', { name: '開始點名' });
@@ -1716,9 +1801,42 @@ test.describe('Attendance clarity — real Director workflow', () => {
     });
   }
 
+  test('review a missing sign-in without acting on the old campus when the replacement fails', async ({ page }) => {
+    await page.setViewportSize(viewports[0]);
+    await page.clock.setFixedTime(new Date('2026-09-08T12:00:00+08:00'));
+    const diagnostics = await installAttendanceMocks(page, 'empty');
+    const day = '2026-09-08';
+    const row = { ...longSession, status: 'completed', session_status: 'completed', session_date: day, student_name: '甲校待補登' };
+    await page.route('**/api/v1/class-sessions?**', route => route.fulfill({ json: attendancePage([row]) }));
+    await page.route('**/api/v1/attendance/ended-sessions?**', route => {
+      if (new URL(route.request().url()).searchParams.get('branch_id') === '2') {
+        return route.fulfill({ status: 503, json: {} });
+      }
+      return route.fulfill({ json: attendancePage([row]) });
+    });
+    await page.goto('/pilot-mount.html?page=attendance&mode=switch-branch');
+    const panel = page.locator('[data-guide="attendance-makeup"]');
+    const dayPanel = page.locator('[data-guide="attendance-pending-list"]');
+    await expect(dayPanel).toContainText('今天還有待補點名的課');
+    await expect(dayPanel).not.toContainText('全部完成');
+    await dayPanel.getByRole('button', { name: '查看待補點名' }).click();
+    await expect(panel).toBeFocused();
+    await expect(panel.getByRole('combobox')).toHaveValue('');
+    await panel.getByRole('combobox').selectOption('absent');
+    await page.getByRole('button', { name: '切換至分校二' }).click();
+    await expect(panel.getByRole('alert')).toBeVisible();
+    await expect(panel).not.toContainText('甲校待補登');
+    await expect(panel.getByRole('combobox')).toHaveCount(0);
+    await expect(dayPanel).not.toContainText('全部完成');
+    await expect(dayPanel.getByRole('button', { name: '前往評量審核' })).toHaveCount(0);
+    await expectNoOverflow(page);
+    expect(diagnostics.mutations).toEqual([]);
+  });
+
   test('empty state exposes the next action', async ({ page }) => {
     const diagnostics = await openAttendance(page, 'empty', viewports[0]);
-    await expect(page.getByText('今日待點名堂次已全部完成', { exact: true })).toBeVisible();
+    await expect(page.getByText('目前清單沒有今天待點名的課', { exact: true })).toBeVisible();
+    await expect(page.getByText('今日待點名堂次已全部完成')).toHaveCount(0);
     await expect(page.getByRole('button', { name: '前往評量審核' })).toBeVisible();
     await expectNoOverflow(page);
     expect(diagnostics.consoleErrors).toEqual([]);
@@ -1731,6 +1849,56 @@ test.describe('Attendance clarity — real Director workflow', () => {
     await expectTouchTargets(page);
     await expectNoOverflow(page);
     expect(diagnostics.consoleErrors).toEqual([]);
+    expect(diagnostics.failedRequests).toEqual([]);
+  });
+
+  // #6223 An unpaginated response is a failed verification, even if data is empty.
+  test('incomplete makeup data is readable and can be checked again', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const diagnostics = await installAttendanceMocks(page, 'empty');
+    let valid = false;
+    let release;
+    const retry = new Promise(resolve => { release = resolve; });
+    await page.route('**/api/v1/attendance/ended-sessions?**', async route => {
+      if (valid) await retry;
+      return route.fulfill({ json: valid ? attendancePage([]) : { data: [] } });
+    });
+    await page.goto('/pilot-mount.html?page=attendance');
+    const region = page.getByRole('region', { name: /待補點名/ });
+    const alert = region.getByRole('alert');
+    await expect(alert).toContainText('資料不完整');
+    await expect(alert).toBeVisible();
+    await expect(region).not.toContainText('此期間沒有');
+    for (const mode of ['light', 'dark']) {
+      await page.locator('html').evaluate((root, value) => root.setAttribute('data-theme', value), mode);
+      const scan = await new AxeBuilder({ page }).include('.att-msg.error').withRules(['color-contrast']).analyze();
+      expect(scan.violations).toEqual([]);
+      expect(scan.passes.some(item => item.id === 'color-contrast')).toBe(true);
+    }
+    valid = true;
+    const query = region.getByRole('button', { name: '查詢', exact: true });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await query.click();
+    await expect(query).toBeDisabled();
+    // A later axe scan misses the frame where a clickable button is still half transparent.
+    const enabled = await query.evaluateHandle(async button => {
+      await Promise.allSettled(button.getAnimations().map(animation => animation.finished));
+      const state = {};
+      const watcher = new MutationObserver(() => {
+        if (!button.disabled) {
+          state.opacity = getComputedStyle(button).opacity;
+          watcher.disconnect();
+        }
+      });
+      watcher.observe(button, { attributes: true, attributeFilter: ['disabled'] });
+      return state;
+    });
+    release();
+    await expect(query).toBeEnabled();
+    expect(await enabled.jsonValue()).toEqual({ opacity: '1' });
+    await expect(alert).toHaveCount(0);
+    await expect(region).toContainText('此期間沒有');
+    expect(diagnostics.mutations.filter(item => item.path.startsWith('/api/v1/attendance'))).toEqual([]);
     expect(diagnostics.failedRequests).toEqual([]);
   });
 
