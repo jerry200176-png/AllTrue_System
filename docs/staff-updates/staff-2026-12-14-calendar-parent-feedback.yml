@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-14-calendar-parent-feedback
+    published_at: "2026-12-14"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 課表單堂資訊顯示家長留言
+    summary: 在「我的課表」點開單堂詳細資訊時，現在會顯示該課程既有評量的家長留言與回覆入口。
+    items:
+      - category: fixed
+        text: 老師與主任在課表單堂檢視即可看到家長留言，並一鍵跳轉至「家長回覆／家長留言」處理。
+    source_refs:
+      - "changelog:2026-12-14:calendar-parent-feedback"
