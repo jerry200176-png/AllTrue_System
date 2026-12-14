@@ -234,7 +234,7 @@ onBeforeUnmount(() => {
 .tf-ctx {
   margin-top: var(--ds-space-4);
   border: 1px solid var(--ds-hairline);
-  border-radius: var(--ds-radius-xl);
+  border-radius: var(--ds-radius-lg);
   background: var(--ds-surface-0);
 }
 

@@ -1,6 +1,5 @@
-<!-- release-notes: staff_update=staff-2026-12-14-truefit-learning-context-ui -->
-
 ## 2026-12-14 — TrueFit 課堂階段串接既有學習脈絡面板（Refs #6223）
+<!-- release-notes: staff_update=staff-2026-12-14-truefit-learning-context-ui -->
 
 ### 變更摘要
 - `frontend/src/lib/truefitStudentContextApi.js`：唯讀讀取 `GET /api/v1/truefit/student-context`（支援 `AbortSignal`）。
