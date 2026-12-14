@@ -62,7 +62,8 @@ class DirectorTodaySessionsReadTest extends TestCase
         $data = $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.id', $id)->assertJsonPath('data.0.status', 'attended')->json('data.0');
         $this->assertEqualsCanonicalizing(['id', 'student_class_id', 'student_name', 'teacher_name',
-            'subject_name', 'start_time', 'end_time', 'status'], array_keys($data));
+            'subject_name', 'start_time', 'end_time', 'status', 'ended_unmarked'], array_keys($data));
+        $this->assertFalse($data['ended_unmarked']);
     }
 
     public function test_head_office_can_read_another_teaching_campus_only_when_that_campus_is_selected(): void
