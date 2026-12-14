@@ -1,10 +1,17 @@
 <?php
 
-// #6223 AI connector. OFF by default.
+// #6223 AI connector.
+// Pilot (Founder 2026-12-14): 興隆(17), 木柵(16), 新店(9), 大安(15) directors + super_admin.
+// Instant kill-switch: MCP_ENABLED=false returns 404 on every /oauth/* and /mcp route.
 return [
-    'enabled' => (bool) env('MCP_ENABLED', false),
-    // Comma-separated User ids that may connect, e.g. MCP_ALLOWED_USER_IDS=12,57. Empty = nobody.
+    'enabled' => (bool) env('MCP_ENABLED', true),
+    // Comma-separated User ids explicitly allowed regardless of campus list, e.g. MCP_ALLOWED_USER_IDS=12,57.
     'allowed_user_ids' => array_values(array_filter(array_map('intval', explode(',', (string) env('MCP_ALLOWED_USER_IDS', ''))))),
+    // Comma-separated Campus ids whose directors may connect ("*" = all campuses, "" = none).
+    // Pilot default: 9 新店, 15 大安, 16 木柵, 17 興隆.
+    'allowed_director_campus_ids' => trim((string) env('MCP_ALLOWED_DIRECTOR_CAMPUS_IDS', '9,15,16,17')),
+    // Allow super_admin accounts (type = 'S') to connect with the same read-only tools.
+    'allow_super_admin' => (bool) env('MCP_ALLOW_SUPER_ADMIN', true),
     // Dynamically registered clients may only redirect to these exact callback URLs (a trailing * = prefix), plus localhost for desktop apps.
     // Add more with MCP_REDIRECT_URLS (comma-separated). ponytail: ChatGPT paths are from memory of OpenAI's connector docs; check on the pilot.
     'redirect_urls' => ['https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback',

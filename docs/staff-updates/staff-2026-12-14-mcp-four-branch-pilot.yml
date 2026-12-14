@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-14-mcp-four-branch-pilot
+    published_at: "2026-12-14"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 四校主任開放 AI 唯讀連線
+    summary: 興隆、木柵、新店、大安主任可連線 AI，唯讀查分校、本人回報與操作說明。
+    items:
+      - category: added
+        text: 在 AI 軟體新增連線（daan.lifenet.com.tw/mcp），用原帳號登入即可唯讀查詢。
+      - category: improved
+        text: 到「個人資料 › 安全性」移除「AI 連線」工作階段即可立即撤銷授權。
+    source_refs:
+      - "changelog:2026-12-14:mcp-four-branch-pilot"

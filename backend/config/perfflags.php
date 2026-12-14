@@ -95,9 +95,13 @@ return [
     // DARK LAUNCH: tables may exist while both public and staff routes stay off.
     'admissions_funnel_v1' => (bool) env('ADMISSIONS_FUNNEL_V1', false),
 
-    // TrueFit V1: teacher learning workspace shell (read-only Slice 0).
-    // DARK LAUNCH: default OFF. Requires VITE_TRUEFIT_V1 on frontend build too.
-    'truefit_v1' => (bool) env('TRUEFIT_V1', false),
+    // TrueFit V1: teacher learning workspace + structured continuum loop.
+    // Pilot (Founder 2026-12-14): 興隆(17), 木柵(16), 新店(9), 大安(15).
+    // Instant kill-switch: TRUEFIT_V1=false (404 everywhere) or TRUEFIT_CAMPUS_IDS="" (no campus).
+    'truefit_v1' => (bool) env('TRUEFIT_V1', true),
+    // Campuses enabled for TrueFit ("*" = all, "" = none; 0 never passes).
+    // Pilot default: 9 新店, 15 大安, 16 木柵, 17 興隆.
+    'truefit_campus_ids' => env('TRUEFIT_CAMPUS_IDS', '9,15,16,17'),
 
     // in-app #413: inbox sync re-checks deduction_failed / lr_feedback source rows and
     // auto-resolves handled items. Default ON (Founder 2026-10-29, #4154). Rollback:
