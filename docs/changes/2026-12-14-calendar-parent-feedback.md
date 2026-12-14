@@ -1,6 +1,5 @@
-<!-- release-notes: staff_update=staff-2026-12-14-calendar-parent-feedback -->
-
 ## 2026-12-14 — 課表單堂檢視顯示家長留言（Refs #6346）
+<!-- release-notes: staff_update=staff-2026-12-14-calendar-parent-feedback -->
 
 ### 變更摘要
 - `frontend/src/lib/calendarEvalRecords.js`：保留 `/api/v1/learning-records` 回傳的 `parent_feedback`（內容、未讀、待回覆與回覆數）。
