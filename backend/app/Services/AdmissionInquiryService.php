@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Models\AdmissionInquiry;
+use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
 final class AdmissionInquiryService
@@ -10,6 +12,41 @@ final class AdmissionInquiryService
     public static function enabled(): bool
     {
         return (bool) config('perfflags.admissions_funnel_v1', false);
+    }
+
+    /**
+     * The caller has already scoped this queue to the reader, campus and inquiry stage.
+     * Keep the two shortcuts stable while changing the view. An inquiry can satisfy both.
+     *
+     * @param Builder<AdmissionInquiry> $queue
+     * @return array{rows: Builder<AdmissionInquiry>, total: int, due: int, unclaimed: int}
+     */
+    public function worklist(Builder $queue, Carbon $now, string $work): array
+    {
+        $closed = [AdmissionInquiry::STATUS_ENROLLED, AdmissionInquiry::STATUS_LOST];
+        $conditions = [
+            'due' => ['status NOT IN (?, ?) AND follow_up_at < ?', [...$closed, $now->copy()->addDay()->startOfDay()]],
+            'unclaimed' => ['status NOT IN (?, ?) AND assigned_to IS NULL', $closed],
+        ];
+        abort_unless($work === '' || isset($conditions[$work]), 422, '待辦篩選無效。');
+
+        $counts = (clone $queue)->reorder()->toBase()->selectRaw('COUNT(*) AS row_count');
+        foreach ($conditions as $key => [$condition, $bindings]) {
+            $counts->selectRaw("COUNT(CASE WHEN {$condition} THEN 1 END) AS {$key}", $bindings);
+        }
+        $totals = $counts->first();
+        $rows = clone $queue;
+        if ($work !== '') {
+            [$condition, $bindings] = $conditions[$work];
+            $rows->whereRaw($condition, $bindings);
+        }
+
+        return [
+            'rows' => $rows,
+            'total' => (int) ($work === '' ? $totals->row_count : $totals->$work),
+            'due' => (int) $totals->due,
+            'unclaimed' => (int) $totals->unclaimed,
+        ];
     }
 
     public static function normalizePhone(string $phone): string

@@ -87,19 +87,15 @@ class AdmissionInquiryController extends Controller
         $thisWeek = $campus->reorder()
             ->whereBetween('created_at', [$now->copy()->startOfWeek(Carbon::MONDAY), $now])
             ->count();
-        $closed = [AdmissionInquiry::STATUS_ENROLLED, AdmissionInquiry::STATUS_LOST];
-        $stats = (clone $query)->reorder()->toBase()
-            ->selectRaw('COUNT(*) AS row_count')
-            ->selectRaw('COUNT(CASE WHEN status NOT IN (?, ?) AND assigned_to IS NULL THEN 1 END) AS unclaimed', $closed)
-            ->selectRaw('COUNT(CASE WHEN status NOT IN (?, ?) AND follow_up_at < ? THEN 1 END) AS due', [
-                ...$closed, $now->copy()->addDay()->startOfDay(),
-            ])->first();
+        $work = $request->query('work', '');
+        abort_unless(is_string($work), 422, '待辦篩選無效。');
+        $stats = $service->worklist($query, $now, $work);
         $perPage = max(1, min((int) $request->query('per_page', '50'), 50));
-        $total = (int) $stats->row_count;
+        $total = $stats['total'];
         $lastPage = max(1, (int) ceil($total / $perPage));
         $requested = min($lastPage, max(1, (int) $request->query('page', '1')));
         /** @var \Illuminate\Pagination\LengthAwarePaginator<int, AdmissionInquiry> $page */
-        $page = $query->paginate($perPage, page: $requested, total: $total);
+        $page = $stats['rows']->paginate($perPage, page: $requested, total: $total);
         $ownerNames = User::query()
             ->whereIn('id', $page->getCollection()->pluck('assigned_to')->filter()->map(fn ($id) => (int) $id)->unique()->all())
             ->pluck('Name', 'id');
@@ -116,11 +112,15 @@ class AdmissionInquiryController extends Controller
             'next_action' => $i->nextAction(),
             'last_action_at' => $i->lastActionAt(),
         ]);
-        return response()->json($page->toArray() + ['summary' => [
-            'this_week' => $thisWeek,
-            'due' => (int) $stats->due,
-            'unclaimed' => (int) $stats->unclaimed,
-        ]]);
+        return response()->json($page->toArray() + [
+            'work_filter' => $work,
+            'follow_up_through' => $now->toDateString(),
+            'summary' => [
+                'this_week' => $thisWeek,
+                'due' => $stats['due'],
+                'unclaimed' => $stats['unclaimed'],
+            ],
+        ]);
     }
 
     public function show(Request $request, AdmissionInquiry $admissionInquiry, AdmissionInquiryService $service)

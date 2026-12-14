@@ -31,7 +31,230 @@ async function show(route) {
 }
 afterEach(() => { wrapper?.unmount(); wrapper = null; vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-describe('分校問班', () => {
+describe('分校問班（#6223）', () => {
+  async function chooseFrom(count) {
+    const calls = [];
+    const day = '2026-12-14';
+    const item = (id) => ({ ...row(id), owner_id: null, follow_up_at: id === 1 ? '2026-12-13T16:00:00Z' : null });
+    await show((path, query, opts) => {
+      expect(opts?.method ?? 'GET').toBe('GET');
+      if (path !== 'admission-inquiries') {
+        if (path.startsWith('admission-inquiries/')) return response(item(Number(path.split('/')[1])));
+        return;
+      }
+      const work = query.get('work') ?? '';
+      calls.push([work, query.get('page') || '1']);
+      return list(work === 'due' ? [item(1)] : Array.from({ length: Math.min(50, count) }, (_, i) => item(count - i)), {
+        total: work === 'due' ? 1 : count, last_page: work === 'due' ? 1 : Math.ceil(count / 50), per_page: 50,
+        work_filter: work, follow_up_through: day, summary: { due: 1, unclaimed: count, this_week: 8 },
+      });
+    });
+    const pick = async kind => {
+      await wrapper.get('button.' + kind).trigger('click');
+      await flushPromises();
+    };
+    return { calls, pick };
+  }
+
+  it('opens the 151st inquiry without requesting intervening pages', async () => {
+    const { calls, pick } = await chooseFrom(151);
+    expect(wrapper.findAll('.admission-rows button')).toHaveLength(50);
+    expect(wrapper.get('.admission-detail h2').text()).toBe('測試151');
+    await pick('urgent');
+    expect(wrapper.get('button.urgent').attributes('aria-pressed')).toBe('true');
+    expect(wrapper.get('.admission-detail h2').text()).toBe('測試1');
+    expect(wrapper.get('.admission-queue .today').text()).toBe('今日需追蹤');
+    expect(wrapper.find('.admission-pages').exists()).toBe(false);
+    expect(wrapper.text()).toContain('本週新問班 8 筆');
+    expect(wrapper.text()).toContain('151 筆待認領');
+    expect(calls).toEqual([['', '1'], ['due', '1']]);
+  });
+
+  it('switches between overlapping views and returns to the full queue on the second click', async () => {
+    const { calls, pick } = await chooseFrom(8);
+    await pick('urgent');
+    expect(wrapper.findAll('.admission-rows button')).toHaveLength(1);
+    await pick('unassigned');
+    expect(wrapper.findAll('.admission-rows button')).toHaveLength(8);
+    expect(wrapper.get('button.urgent').attributes('aria-pressed')).toBe('false');
+    expect(wrapper.get('button.unassigned').attributes('aria-pressed')).toBe('true');
+    expect(wrapper.get('.admission-detail h2').text()).toBe('測試1');
+    await pick('unassigned');
+    expect(calls).toEqual([['', '1'], ['due', '1'], ['unclaimed', '1'], ['', '1']]);
+    expect(wrapper.get('button.unassigned').attributes('aria-pressed')).toBe('false');
+  });
+
+  it.each([
+    ['server ignores work', { work_filter: '' }],
+    ['bad count', { total: 2 }],
+    ['wrong day', { follow_up_through: '2026-02-30' }],
+    ['missing day', { follow_up_through: null }],
+    ['closed inquiry', { data: [{ ...row(8, 1, 'lost'), follow_up_at: '2026-12-14' }] }],
+    ['unknown status', { data: [{ ...row(8, 1, 'unverified'), follow_up_at: '2026-12-14' }] }],
+    ['duplicate row', { data: [8, 8].map(id => ({ ...row(id), follow_up_at: '2026-12-14' })), total: 2, summary: { due: 2, unclaimed: 2 } }],
+    ['wrong page', { current_page: 2, last_page: 2, per_page: 1, total: 2, summary: { due: 2, unclaimed: 2 } }],
+    ['invalid id', { data: [{ ...row([8]), follow_up_at: '2026-12-14' }] }],
+    ['not due', { data: [{ ...row(8), follow_up_at: '2026-12-15' }] }],
+  ])('does not offer an unrelated detail when the %s', async (_label, bad) => {
+    const details = [];
+    const marked = { ...row(8), follow_up_at: '2026-12-14' };
+    await show((path, query) => {
+      if (path === 'admission-inquiries') {
+        const work = query.get('work') ?? '';
+        return list([marked], {
+          per_page: 50, work_filter: work, follow_up_through: '2026-12-14',
+          summary: { this_week: 1, unclaimed: 1, due: 1 }, ...(work ? bad : {}),
+        });
+      }
+      if (path.startsWith('admission-inquiries/')) { details.push(path); return response(marked); }
+    });
+    await wrapper.get('button.urgent').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[role="alert"]').text()).toContain('核對');
+    expect(wrapper.find('.admission-detail h2').exists()).toBe(false);
+    expect(details).toEqual(['admission-inquiries/8']);
+    await button('查看全部詢問').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('.admission-detail h2').text()).toBe('測試8');
+  });
+
+  it.each([
+    { due: 5, unclaimed: 1 }, { due: 1, unclaimed: '1' }, { due: 1, unclaimed: -1 },
+  ])('rejects an impossible workload instead of prompting the director with it (%j)', async summary => {
+    await show(path => {
+      if (path === 'admission-inquiries') return list([row(4)], { summary, work_filter: '', follow_up_through: '2026-12-14' });
+    });
+    expect(wrapper.get('[role="alert"]').text()).toContain('核對');
+    expect(wrapper.find('.admission-stat-chip').exists()).toBe(false);
+    expect(wrapper.find('.admission-detail').exists()).toBe(false);
+  });
+
+  it.each(['list', 'detail'])('keeps the selected inquiry stage when the %s changes', async changed => {
+    const marked = { ...row(8), owner_id: null, follow_up_at: '2026-12-14' };
+    const advanced = { ...marked, status: 'contacted' };
+    let filtered = false;
+    const requests = [];
+    await show((path, query) => {
+      if (path === 'admission-inquiries') {
+        const work = query.get('work') || '';
+        requests.push([work, query.get('status')]);
+        filtered = work === 'due';
+        return list([filtered && changed === 'list' ? advanced : marked], {
+          work_filter: work, per_page: 50, follow_up_through: '2026-12-14', summary: { due: 1, unclaimed: 1 },
+        });
+      }
+      if (path === 'admission-inquiries/8') return response(filtered ? advanced : marked);
+    });
+    await wrapper.get('#admission-status-filter').setValue('new');
+    await flushPromises();
+    await wrapper.get('button.urgent').trigger('click');
+    await flushPromises();
+    expect(requests.at(-1)).toEqual(['due', 'new']);
+    expect(wrapper.get('[role="alert"]').text()).toMatch(changed === 'list' ? /核對/ : /條件已變更/);
+    expect(wrapper.find('.admission-detail h2').exists()).toBe(false);
+    expect(button('由我負責')).toBeUndefined();
+  });
+
+  it('does not offer work shortcuts on a previous server', async () => {
+    await show((path) => {
+      if (path === 'admission-inquiries') return list([row(12)], { summary: { due: 1, unclaimed: 1 } });
+      if (path === 'admission-inquiries/12') return response(row(12));
+    });
+    expect(wrapper.find('button.urgent').exists()).toBe(false);
+    expect(wrapper.find('button.unassigned').exists()).toBe(false);
+    expect(wrapper.text()).toContain('1 筆需盡速聯絡');
+    expect(wrapper.get('.admission-detail h2').text()).toBe('測試12');
+  });
+
+  it('discards an older lookup and a held detail after the director changes branches', async () => {
+    const held = delayed(), old = delayed(), requests = [];
+    const marked = (id, campus = 1) => ({ ...row(id, campus), owner_id: null, follow_up_at: '2026-12-13' });
+    const payload = (work, id, campus = 1) => ({
+      data: [marked(id, campus)], work_filter: work, total: 1, current_page: 1, last_page: 1, per_page: 50,
+      follow_up_through: '2026-12-14', summary: { due: 1, unclaimed: 1, this_week: 1 },
+    });
+    let second = false;
+    await show((path, query) => {
+      if (path === 'admission-inquiries') {
+        const work = query.get('work') || '';
+        const campus = Number(query.get('campus_id'));
+        requests.push([campus, work]);
+        if (work === 'due' && !second) return old.promise;
+        if (work === 'due') return response(payload(work, 8));
+        return response(payload('', campus, campus));
+      }
+      if (path === 'admission-inquiries/8') return held.promise;
+      if (path.startsWith('admission-inquiries/')) {
+        const id = Number(path.split('/')[1]);
+        return response(marked(id, id));
+      }
+    });
+    await wrapper.get('button.urgent').trigger('click');
+    await wrapper.setProps({ branchId: 2 });
+    await flushPromises();
+    old.done(payload('due', 10));
+    await flushPromises();
+    expect(wrapper.get('.admission-detail h2').text()).toBe('測試2');
+    second = true;
+    await wrapper.setProps({ branchId: 1 });
+    await flushPromises();
+    await wrapper.get('button.urgent').trigger('click');
+    await flushPromises();
+    await wrapper.setProps({ branchId: 2 });
+    await flushPromises();
+    held.done(marked(8));
+    await flushPromises();
+    expect(wrapper.get('.admission-detail h2').text()).toBe('測試2');
+    expect(wrapper.get('button.urgent').attributes('aria-pressed')).toBe('false');
+    expect(requests).toEqual([[1, ''], [1, 'due'], [2, ''], [1, ''], [1, 'due'], [2, '']]);
+  });
+
+  it('refreshes a view that just became empty without presenting the setup workflow', async () => {
+    let listed = 0;
+    const marked = { ...row(4), owner_id: null, follow_up_at: '2026-12-14' };
+    await show((path, query) => {
+      if (path === 'admission-inquiries') {
+        const work = query.get('work') || '';
+        const empty = work === 'due' && ++listed > 1;
+        return list(empty ? [] : [marked], {
+          per_page: 50, work_filter: work, follow_up_through: '2026-12-14',
+          summary: { this_week: 1, due: empty ? 0 : 1, unclaimed: 1 },
+        });
+      }
+      if (path === 'admission-inquiries/4') return response(marked);
+    });
+    await wrapper.get('button.urgent').trigger('click');
+    await flushPromises();
+    await button('重新整理').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('目前沒有符合篩選的待辦');
+    expect(wrapper.text()).not.toContain('公開問班送出後');
+    expect(wrapper.find('.admission-detail h2').exists()).toBe(false);
+    expect(wrapper.get('button.urgent').attributes('aria-pressed')).toBe('true');
+    await button('查看全部詢問').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('.admission-detail h2').text()).toBe('測試4');
+  });
+
+  it('prevents an action if another colleague already claimed the inquiry before detail arrives', async () => {
+    let selected = false;
+    const item = { ...row(6), owner_id: null };
+    await show((path, query) => {
+      if (path === 'admission-inquiries') {
+        const work = query.get('work') || '';
+        selected = work === 'unclaimed';
+        return list([item], { work_filter: work, per_page: 50, follow_up_through: '2026-12-14',
+          summary: { this_week: 0, due: 0, unclaimed: 1 } });
+      }
+      if (path === 'admission-inquiries/6') return response({ ...item, owner_id: selected ? 42 : null });
+    });
+    await wrapper.get('button.unassigned').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[role="alert"]').text()).toContain('待辦條件已變更');
+    expect(wrapper.find('.admission-detail h2').exists()).toBe(false);
+    expect(button('由我負責')).toBeUndefined();
+  });
+
   it('shows the week and all matches, preserves pagination and resets it when filtering', async () => {
     const requests = [];
     await show((path, params) => {

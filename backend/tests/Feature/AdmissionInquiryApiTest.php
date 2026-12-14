@@ -78,6 +78,52 @@ class AdmissionInquiryApiTest extends TestCase
         ]);
     }
 
+    // #6223 — one inquiry can be due for follow-up and still have no owner.
+    public function test_queue_work_is_confirmed_by_the_server_across_midnight_filters_and_campuses(): void
+    {
+        config(['perfflags.admissions_funnel_v1' => true]);
+        $this->travelTo(Carbon::parse('2026-12-13 23:59:59', 'Asia/Taipei'));
+        $campus = (int) Campus::factory()->create(['active' => true])->id;
+        $other = (int) Campus::factory()->create(['active' => true])->id;
+        $token = $this->directorToken($campus);
+        $this->withHeaders(['Authorization' => "Bearer {$token}"]);
+        $created = '2026-12-13 13:00:00';
+        $yesterday = ['follow_up_at' => '2026-12-12 00:00:00'];
+        $today = $this->addInquiry($campus, 1, $created, [
+            'status' => AdmissionInquiry::STATUS_CONTACTED, 'follow_up_at' => '2026-12-14 00:00:00',
+        ]);
+        $late = $this->addInquiry($campus, 2, $created, ['assigned_to' => User::query()->where('Name', '招生主任')->firstOrFail()->id] + $yesterday);
+        $free = $this->addInquiry($campus, 3, $created);
+        $this->addInquiry($campus, 4, $created, ['status' => AdmissionInquiry::STATUS_ENROLLED] + $yesterday);
+        $this->addInquiry($campus, 5, $created, ['status' => AdmissionInquiry::STATUS_LOST] + $yesterday);
+        $this->addInquiry($other, 6, $created, $yesterday);
+        $url = '/api/v1/admission-inquiries?campus_id='.$campus;
+        $this->getJson($url.'&work=due')->assertOk()->assertJsonPath('work_filter', 'due')
+            ->assertJsonPath('follow_up_through', '2026-12-13')->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $late->id);
+
+        $this->travelTo(Carbon::parse('2026-12-14 00:00:00', 'Asia/Taipei'));
+        $all = $this->getJson($url)->assertOk()->assertJsonPath('work_filter', '')
+            ->assertJsonPath('total', 5)->assertJsonPath('summary', ['this_week' => 0, 'due' => 2, 'unclaimed' => 2]);
+        $this->getJson($url.'&work=due&per_page=1&page=4')->assertOk()
+            ->assertJsonPath('follow_up_through', '2026-12-14')->assertJsonPath('current_page', 2)
+            ->assertJsonPath('last_page', 2)->assertJsonPath('total', 2)
+            ->assertJsonPath('data.0.id', $today->id)->assertJsonPath('summary', $all->json('summary'));
+        $unclaimed = $this->getJson($url.'&work=unclaimed')->assertOk()->assertJsonPath('work_filter', 'unclaimed')
+            ->assertJsonPath('summary', $all->json('summary'))->assertJsonPath('total', 2);
+        $this->assertSame([$free->id, $today->id], array_column($unclaimed->json('data'), 'id'));
+        $this->getJson($url.'&status=new&work=due')->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $late->id)->assertJsonPath('summary.due', 1);
+        $this->getJson($url.'&status=lost&work=unclaimed')->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson($url.'&work=unrecognized')->assertStatus(422);
+        $this->getJson('/api/v1/admission-inquiries?campus_id='.$other.'&work=due')
+            ->assertOk()->assertJsonPath('total', 0)->assertJsonCount(0, 'data');
+        $this->assertNull($today->fresh()->assigned_to);
+        $this->assertSame(AdmissionInquiry::STATUS_CONTACTED, $today->fresh()->status);
+        config(['perfflags.admissions_funnel_v1' => false]);
+        $this->getJson($url.'&work=due')->assertNotFound();
+    }
+
     public function test_queue_totals_and_follow_ups_cover_all_pages_with_stable_order_and_masking(): void
     {
         config(['perfflags.admissions_funnel_v1' => true]);
@@ -97,6 +143,10 @@ class AdmissionInquiryApiTest extends TestCase
             ->assertJsonCount(50, 'data')->assertJsonPath('total', 51)->assertJsonPath('last_page', 2)
             ->assertJsonPath('summary.this_week', 51)->assertJsonPath('summary.unclaimed', 51)
             ->assertJsonPath('summary.due', 1);
+        $this->getJson($url.'&work=due')->assertOk()->assertJsonPath('work_filter', 'due')
+            ->assertJsonCount(1, 'data')->assertJsonPath('total', 1)->assertJsonPath('last_page', 1)
+            ->assertJsonPath('summary', $first->json('summary'))->assertJsonPath('data.0.id', $ids[0])
+            ->assertJsonPath('data.0.student_name', '王***')->assertJsonPath('data.0.parent_phone', '******5678');
         $second = $this->getJson($url.'&page=2')->assertOk()
             ->assertJsonCount(1, 'data')->assertJsonPath('current_page', 2)
             ->assertJsonPath('data.0.student_name', '王***')

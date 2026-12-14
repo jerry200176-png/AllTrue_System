@@ -27,6 +27,7 @@
 @source "./components/app-overlay";
 @source "./components/parent";
 @source "./pages/DirectorDashboard.vue";
+@source "./pages/AdmissionInquiriesPage.vue";
 @source "./components/TextSizeToggle.vue";
 @source "./components/course-management";
 @source "./pages/CourseManagement.vue";
