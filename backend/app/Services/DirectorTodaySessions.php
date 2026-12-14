@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\ClassSession;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 
@@ -12,6 +13,25 @@ final class DirectorTodaySessions
         private ClassSessionIndexReadService $index,
         private TodayClassSessionPreviews $previews,
     ) {
+    }
+
+    /** The authenticated dashboard snapshot, or null outside the director's teaching scope. */
+    public function snapshot(Request $request, int $branchId): ?array
+    {
+        $role = (string) $request->attributes->get('auth_role');
+        $campuses = array_map('intval', (array) $request->attributes->get('auth_campus_ids', []));
+        if ($role !== 'super_admin' && ($role !== 'director' || !in_array($branchId, $campuses, true))) {
+            return null;
+        }
+
+        $today = Carbon::today('Asia/Taipei');
+        return [
+            'api_kind' => 'director_today',
+            'date' => $today->toDateString(),
+            'branch_id' => $branchId,
+            'completeness' => 'full',
+            'data' => $this->read($branchId, $today, $role, $campuses),
+        ];
     }
 
     /** @param list<int> $campuses
@@ -28,7 +48,13 @@ final class DirectorTodaySessions
         ]);
         $scope->attributes->set('auth_role', $role);
         $scope->attributes->set('auth_campus_ids', $campuses);
-        $rows = $this->index->buildQuery($scope)->orderBy('cs.id')->limit(15001)->get();
+        // Keep the visible teaching campus and today's rows. The separate makeup list spans other dates.
+        // #504: a completed lesson can still lack a live sign-in. Check it in the same SQL snapshot.
+        $unmarked = ClassSession::query()->select('ClassSession.id')
+            ->whereColumn('ClassSession.id', 'cs.id')->where('sc.Stop', 0)
+            ->endedUnmarked(Carbon::now('Asia/Taipei')->format('Y-m-d H:i:s'));
+        $rows = $this->index->buildQuery($scope)->selectSub($unmarked, 'ended_unmarked_id')
+            ->orderBy('cs.id')->limit(15001)->get();
         abort_if($rows->count() > 15000, 413, 'Today exceeds the session read limit');
 
         $result = $occupied = [];
@@ -45,6 +71,7 @@ final class DirectorTodaySessions
                 'student_name' => $item->student_name, 'teacher_name' => $item->teacher_name,
                 'subject_name' => $item->subject_name, 'start_time' => $item->start_time,
                 'end_time' => $item->end_time, 'status' => $status,
+                'ended_unmarked' => $row->ended_unmarked_id !== null,
             ];
         }
 

@@ -44,9 +44,14 @@ function read({ items, subject }) {
   const rows = (items || []).filter((r) => r.subject === subject);
   const lessons = rows.filter((r) => r.type === 'evaluation' && r.approval_status === 'approved' && r.session_status !== 'cancelled').sort(newestFirst);
   const checks = gradedChecks(lessons), latest = latestPerCheck(checks);
-  // One lesson's note, so 卡點, 做法 and 驗收 belong together. Once its check was done independently it is settled.
   const found = lessons.find((r) => line(r.stuck_points) || line(r.remedy) || line(r.next_check));
-  const note = found && checks.some((c) => c.source === found.id && c.result === 'independent') ? null : found;
+  const question = String(found?.next_check || '').trim();
+  const grades = checks.filter((c) => c.source === found?.id);
+  // Grading saves the original wording. A replacement needs its own result, but clearing a check must not revive a settled note.
+  const settled = question
+    ? grades.find((c) => c.text === question)?.result === 'independent'
+    : grades.some((c) => c.result === 'independent');
+  const note = settled ? null : found;
   const exams = rows.filter((r) => r.type === 'exam_score' && examKind(r.title) === '段考' && (r.is_absent || r.score != null)).sort(newestFirst);
   return { lessons, latest, note, exam: exams[0], before: exams.find((e) => e.round_id !== exams[0].round_id && e.exam_subject === exams[0].exam_subject) };
 }

@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-13-plan-unit
+    published_at: "2026-12-13"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 學習檔案可直接查看落後單元
+    summary: 在「總覽」選好科目，點「落後」的數字，就會前往第一個落後單元。查看時不會自動勾選或改日期。
+    items:
+      - category: fixed
+        text: 勾選後若提示要核對，先看最新進度。若無法讀取，按「重新載入」只會查詢，不會再送一次。
+    source_refs:
+      - "changelog:2026-12-13:plan-unit"

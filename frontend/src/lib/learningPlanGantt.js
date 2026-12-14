@@ -4,6 +4,44 @@
 const YMD = /^(\d{4})-(\d{2})-(\d{2})/;
 const DAY_MS = 86400000;
 
+// The overview also reads archived plans. Only the chart needs current, schedulable units.
+const validId = id => ['number', 'string'].includes(typeof id) && Number.isSafeInteger(Number(id)) && Number(id) > 0;
+const belongsTo = (row, id) => row?.student_id == null || Number(row.student_id) === Number(id);
+const uniqueBy = (rows, key) => new Set(rows.map(row => Number(row[key]))).size === rows.length;
+const validDay = day => typeof day === 'string' && day.length === 10 && YMD.test(day) && addDays(day, 0) === day;
+const validRange = (start, end) => validDay(start) && validDay(end) && start <= end;
+
+export function profilePlans(body, studentId, campusId) {
+  const rows = body?.data;
+  return Array.isArray(rows) && rows.every(p => validId(p?.id) && belongsTo(p, studentId)
+    && (p.campus_id == null || !campusId || Number(p.campus_id) === Number(campusId))
+    && Array.isArray(p.units) && p.units.every(u => u && typeof u === 'object'))
+    && uniqueBy(rows, 'id') ? rows : null;
+}
+
+export function currentPlans(body, studentId, campusId) {
+  const rows = profilePlans(body, studentId, campusId);
+  if (!rows || !uniqueBy(rows, 'student_class_id') || !rows.every(p =>
+    ['draft', 'active'].includes(p.status) && validId(p.student_class_id) && validRange(p.plan_start, p.plan_end)
+    && Number.isInteger(p.percent_done) && p.percent_done >= 0 && p.percent_done <= 100
+    && Number.isInteger(p.units_behind) && p.units_behind >= 0 && p.units_behind <= p.units.length
+    && uniqueBy(p.units, 'id') && p.units.every(u => validId(u.id) && (u.plan_id == null || Number(u.plan_id) === Number(p.id))
+      && 'completed_at' in u && validRange(u.planned_start, u.planned_end)))) {
+    throw new Error('學習計畫資料不完整，請重新載入');
+  }
+  return rows;
+}
+
+export function activeCourses(body, studentId) {
+  const page = Array.isArray(body?.data) ? body : body?.data;
+  const rows = Array.isArray(body) ? body : page?.data;
+  if (!Array.isArray(rows) || (page?.total != null && Number(page.total) !== rows.length)
+    || Number(page?.last_page) > 1 || !rows.every(c => validId(c?.id) && belongsTo(c, studentId)) || !uniqueBy(rows, 'id')) {
+    throw new Error('課程資料不完整，請重新載入');
+  }
+  return rows.filter(c => c.status !== 'inactive');
+}
+
 /** Whole day number of a date string (UTC-based, DST free); NaN when not a date. */
 export function dayNumber(ymd) {
   const m = YMD.exec(String(ymd ?? ''));

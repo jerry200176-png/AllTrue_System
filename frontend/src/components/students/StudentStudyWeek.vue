@@ -18,12 +18,12 @@
 //  - The progress strip (step 3) derives from the same state: the shown week's `tasks` (so an optimistic tick moves it at once and a rollback
 //    moves it back), the loaded `plans`, and the timeline the parent loaded. It owns no state and fetches nothing.
 //  - A 403 on any write means this user may read but not write for this student: the write controls go away and one line says why.
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { CalendarDays, Plus } from '@lucide/vue';
 import { authedFetch } from '../../lib/authedFetch';
 import { ymdInTaipei } from '../../lib/sessionDates';
 import { addDays, dateRangeText, summaryText } from '../../lib/learningPlanGantt';
-import { KIND_LABELS, KIND_OPTIONS, dayLabel, groupByDay, unitsInWeek, weekDays, weekRangeText, weekStartOf } from '../../lib/studyWeek';
+import { KIND_LABELS, KIND_OPTIONS, dayLabel, groupByDay, isStudentTask, studentWeekList, unitsInWeek, weekDays, weekRangeText, weekStartOf } from '../../lib/studyWeek';
 import StudyProgressStrip from './StudyProgressStrip.vue';
 import ConfirmDialog from '../app-overlay/ConfirmDialog.vue';
 import { SectionCard, StatusBadge, control } from '../ui/page';
@@ -46,6 +46,7 @@ const READ_ONLY_LINE = '你不是這位學生的授課老師，只能查看讀�
 const today = ref(ymdInTaipei());
 const weekStart = ref(weekStartOf(today.value));
 const tasks = ref([]);
+const partial = ref(false);
 const plans = ref([]);
 const loading = ref(true);
 const loadError = ref('');
@@ -54,7 +55,7 @@ const plansLoading = ref(true);
 const actionError = ref('');
 const notice = ref('');
 const readOnly = ref(false);
-const pending = ref({}); // task id -> true while a request for that task is in flight
+const pending = ref({}); // task id -> true during the write, 'recheck' while verifying a lost reply
 const form = ref(null); // { id|null, title, kind, due_date, minutes, note, plan_unit_id }; null = dialog closed
 const formError = ref('');
 const formKey = (f) => JSON.stringify([f.title, f.kind, f.due_date, String(f.minutes ?? ''), f.note, String(f.plan_unit_id ?? '')]);
@@ -82,6 +83,9 @@ const days = computed(() => weekDays(weekStart.value));
 const byDay = computed(() => groupByDay(tasks.value, days.value));
 const isThisWeek = computed(() => weekStart.value === weekStartOf(today.value));
 const doneCount = computed(() => tasks.value.filter((t) => t.done_at).length);
+const confirming = computed(() => saving.value || copying.value || tasks.value.some((t) => pending.value[t.id]));
+const waitingForFinish = computed(() => confirming.value && doneCount.value === tasks.value.length);
+const showCount = computed(() => tasks.value.length && !partial.value && !loadError.value && !waitingForFinish.value);
 const activePlans = computed(() => plans.value.filter((p) => p.status === 'active'));
 const weekUnits = computed(() => unitsInWeek(plans.value, weekStart.value));
 const unitTitle = computed(() => Object.fromEntries(plans.value.flatMap((p) => (p.units || []).map((u) => [u.id, u.title]))));
@@ -96,7 +100,7 @@ function mergeList(list, started) {
   const local = new Map(tasks.value.map((t) => [t.id, t]));
   return list.flatMap((t) => {
     const c = confirmedAt[t.id];
-    if (!pending.value[t.id] && !(c && c.at > started)) return [t];
+    if (pending.value[t.id] !== true && !(c && c.at > started)) return [t];
     return c?.gone ? [] : [local.get(t.id) ?? t];
   });
 }
@@ -107,12 +111,15 @@ async function load({ keep = false } = {}) {
   const id = props.studentId;
   const start = weekStart.value;
   const started = ++clock;
-  if (!keep) { tasks.value = []; loading.value = true; }
+  if (!keep || loadError.value) { tasks.value = []; partial.value = false; loading.value = true; }
   loadError.value = '';
   try {
     const body = await api(`/students/${id}/study-tasks?from=${start}&to=${addDays(start, 6)}`);
     if (my !== loadSeq) return; // another week (or student) was asked for since: this answer is stale
-    tasks.value = Array.isArray(body.data) ? mergeList(body.data, started) : [];
+    const list = studentWeekList(body, id, weekDays(start));
+    tasks.value = mergeList(list.rows, started);
+    partial.value = list.partial;
+    return true;
   } catch (e) {
     if (my === loadSeq) loadError.value = e.status === 403 ? e.message : '讀書計畫載入失敗，請再試一次';
   } finally {
@@ -127,7 +134,8 @@ async function loadPlans() {
   planError.value = false; plansLoading.value = true;
   try {
     const body = await api(`/students/${props.studentId}/learning-plans`);
-    if (my === planSeq) plans.value = Array.isArray(body.data) ? body.data : [];
+    if (!Array.isArray(body.data)) throw new Error('Invalid plans');
+    if (my === planSeq) plans.value = body.data;
   } catch { if (my === planSeq) planError.value = true; }
   finally { if (my === planSeq) plansLoading.value = false; }
 }
@@ -137,15 +145,24 @@ const prevWeek = () => goTo(addDays(weekStart.value, -7));
 const nextWeek = () => goTo(addDays(weekStart.value, 7));
 const thisWeek = () => { today.value = ymdInTaipei(); goTo(weekStartOf(today.value)); };
 
-const setPending = (id, on) => { const next = { ...pending.value }; if (on) next[id] = true; else delete next[id]; pending.value = next; };
+const setPending = (id, state) => {
+  const next = { ...pending.value };
+  if (state) next[id] = state;
+  else delete next[id];
+  pending.value = next;
+};
 const patchLocal = (id, patch) => { tasks.value = tasks.value.map((t) => (t.id === id ? { ...t, ...patch } : t)); };
 const markReadOnly = (e) => { if (e.status === 403) readOnly.value = true; };
 const GONE_LINE = '這個任務已不存在，已重新整理';
 /** A 404 on a write: the task was removed elsewhere. Say so and show the server's list again. */
 async function handleGone() { actionError.value = GONE_LINE; await load({ keep: true }); }
 
+let studentVersion = 0;
 async function toggle(task) {
   if (pending.value[task.id] || readOnly.value) return;
+  const version = studentVersion;
+  const start = weekStart.value;
+  const current = () => version === studentVersion && start === weekStart.value;
   const done = !task.done_at;
   const before = task.done_at;
   setPending(task.id, true);
@@ -153,14 +170,30 @@ async function toggle(task) {
   patchLocal(task.id, { done_at: done ? today.value : null });
   try {
     const body = await api(`/study-tasks/${task.id}`, { method: 'PATCH', body: JSON.stringify({ done }) });
-    if (body.data) patchLocal(task.id, body.data);
+    if (!current()) return;
+    if (!isStudentTask(body.data, props.studentId, days.value) || body.data.id !== task.id || !!body.data.done_at !== done) {
+      throw new Error('Unconfirmed task');
+    }
+    patchLocal(task.id, body.data);
     markConfirmed(task.id);
   } catch (e) {
+    if (!current()) return;
     patchLocal(task.id, { done_at: before });
     markReadOnly(e);
     if (e.status === 404) await handleGone();
-    else actionError.value = e.status === 403 ? e.message : `「${task.title}」沒有儲存成功，已還原。${e.message}`;
-  } finally { setPending(task.id, false); }
+    else if (!e.status || e.status >= 500) {
+      // A lost response can follow a successful save. Re-read, never re-send the mutation.
+      setPending(task.id, 'recheck');
+      const refreshed = await load({ keep: true });
+      if (!current() || !refreshed) return;
+      const confirmed = tasks.value.find((t) => t.id === task.id);
+      if (!confirmed || !!confirmed.done_at !== done) {
+        actionError.value = confirmed
+          ? `重新確認後，「${task.title}」已還原為${confirmed.done_at ? '已完成' : '未完成'}。`
+          : `無法確認「${task.title}」的完成狀態。`;
+      }
+    } else actionError.value = e.status === 403 ? e.message : `「${task.title}」沒有儲存成功，已還原。${e.message}`;
+  } finally { if (version === studentVersion) setPending(task.id, false); }
 }
 
 function openAdd(date) {
@@ -290,7 +323,11 @@ async function applyPicked() {
   }
 }
 
+function invalidateStudent() { studentVersion += 1; loadSeq += 1; planSeq += 1; }
+onBeforeUnmount(invalidateStudent);
 watch(() => props.studentId, () => {
+  invalidateStudent();
+  partial.value = false;
   copying.value = false; picker.value = null; lastPicker.value = null;
   readOnly.value = false; plans.value = []; tasks.value = []; pending.value = {}; form.value = null; deleting.value = null;
   actionError.value = ''; notice.value = ''; today.value = ymdInTaipei(); weekStart.value = weekStartOf(today.value);
@@ -301,9 +338,10 @@ watch(weekStart, () => load());
 
 <template>
   <section class="tw:@container tw:flex tw:flex-col tw:gap-3 tw:text-tpl-body" aria-label="本週讀書計畫" :aria-busy="loading || undefined" data-testid="study-week">
-    <StudyProgressStrip :tasks="tasks" :tasks-loading="loading" :tasks-error="!!loadError" :plans="plans" :plans-loading="plansLoading" :plans-error="planError"
+    <StudyProgressStrip :tasks="tasks" :tasks-loading="loading" :tasks-confirming="waitingForFinish" :tasks-error="!!loadError" :tasks-partial="partial"
+      :plans="plans" :plans-loading="plansLoading" :plans-error="planError"
       :attendance-items="timelineItems" :capped-sources="cappedSources" :today="today" :teacher-scope="teacherScope" />
-    <SectionCard title="讀書計畫" :count="tasks.length ? `${doneCount}/${tasks.length}` : null">
+    <SectionCard title="讀書計畫" :count="showCount ? `${doneCount}/${tasks.length}` : null">
       <template #actions>
         <Button variant="outline" :class="control.row" aria-label="上一週" data-testid="week-prev" @click="prevWeek">上一週</Button>
         <span class="tw:min-w-24 tw:text-center tw:font-semibold tw:tabular-nums tw:max-md:order-first tw:max-md:basis-full tw:max-md:text-left" data-testid="week-label" role="status">{{ weekRangeText(weekStart) }}</span>
@@ -332,7 +370,7 @@ watch(weekStart, () => load());
         <Alert v-if="actionError" tone="danger" data-testid="action-error">{{ actionError }}</Alert>
         <Alert v-if="readOnly" tone="info" data-testid="read-only-note">{{ READ_ONLY_LINE }}</Alert>
         <p v-if="notice" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary" role="status" data-testid="notice">{{ notice }}</p>
-        <p v-if="!readOnly && tasks.length" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary">點任務名稱可以修改內容或改到另一天。</p>
+        <p v-if="!readOnly && !actionError && !loadError && tasks.length" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary">點任務名稱可以修改內容或改到另一天。</p>
       </div>
 
       <div v-if="!loading && !loadError && !tasks.length" class="tw:flex tw:flex-col tw:items-center tw:gap-3 tw:border-t tw:border-border tw:px-5 tw:py-10 tw:text-center" data-testid="week-empty">
@@ -372,7 +410,7 @@ watch(weekStart, () => load());
               </component>
             </li>
           </ul>
-          <p v-else class="tw:m-0 tw:py-2 tw:text-tpl-caption tw:text-tpl-secondary">沒有安排</p>
+          <p v-else-if="!partial" class="tw:m-0 tw:py-2 tw:text-tpl-caption tw:text-tpl-secondary">沒有安排</p>
         </div>
       </div>
     </SectionCard>

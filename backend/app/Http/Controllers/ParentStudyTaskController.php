@@ -23,6 +23,8 @@ use Illuminate\Support\Carbon;
  */
 class ParentStudyTaskController extends Controller
 {
+    private const WEEK_LIMIT = 100;
+
     /** Tasks of the session's child whose due date is in the Mon–Sun week of `week_start` (default: this week, Asia/Taipei). */
     public function week(Request $request): JsonResponse
     {
@@ -44,12 +46,13 @@ class ParentStudyTaskController extends Controller
         $tasks = StudentStudyTask::query()
             ->where('campus_id', $student->CampusID)->where('student_id', $student->id)
             ->whereBetween('due_date', [$start, $end])
-            ->orderBy('due_date')->orderBy('id')->limit(100)->get();
+            ->orderBy('due_date')->orderBy('id')->limit(self::WEEK_LIMIT + 1)->get();
 
         return response()->json([
             'week_start' => $start,
             'week_end' => $end,
-            'data' => $tasks->map(fn (StudentStudyTask $t) => [
+            'has_more' => $tasks->count() > self::WEEK_LIMIT,
+            'data' => $tasks->take(self::WEEK_LIMIT)->map(fn (StudentStudyTask $t) => [
                 'id' => (int) $t->id,
                 'title' => (string) $t->title,
                 'kind' => (string) $t->kind,

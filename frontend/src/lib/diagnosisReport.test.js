@@ -84,6 +84,46 @@ test('a check the child already passed is not asked for again', () => {
   assert.doesNotMatch(text, /下次課驗收|上課時卡在|延續/);
 });
 
+test('passing the original check does not settle a new question on the same lesson', () => {
+  const items = [
+    lesson({ id: 701, date: '2026-11-28', next_check: '異分母加減' }),
+    graded('通分', 'independent', { check_of_record_id: 701 }),
+  ];
+  const text = buildReport({ ...base, items });
+  assert.match(text, /已經能獨立完成：通分。/);
+  assert.match(text, /下次課驗收：異分母加減/);
+  assert.doesNotMatch(text, /已經能獨立完成：異分母加減|下次課驗收：通分/);
+});
+
+test('the most recent approved result for that check decides whether to keep the next step', () => {
+  const source = lesson({ id: 702, date: '2026-11-28', next_check: '通分', remedy: '先畫分數條' });
+  const result = (id, start_time, grade, extra = {}) => graded('通分', grade, {
+    id, start_time, check_of_record_id: 702, ...extra,
+  });
+  const items = [source, result(730, '09:00', 'independent'), result(720, '12:00', 'hinted'),
+    result(740, '16:00', 'independent', { approval_status: 'pending' }),
+    result(750, '17:00', 'independent', { session_status: 'cancelled' })];
+  const text = buildReport({ ...base, items });
+  assert.match(text, /還在練：通分。/);
+  assert.match(text, /延續 11\/28 的做法：先畫分數條/);
+  assert.match(text, /下次課驗收：通分/);
+  const done = buildReport({ ...base, items: [result(710, '18:00', 'independent'), ...items] });
+  assert.match(done, /已經能獨立完成：通分。/);
+  assert.doesNotMatch(done, /還在練|下次課驗收|延續/);
+});
+
+test('a pass belongs to the original lesson and its saved question, regardless of other grades', () => {
+  const source = lesson({ id: 703, date: '2026-11-28', next_check: '通分', remedy: '分數條' });
+  const other = graded('通分', 'independent', { check_of_record_id: 704, course_id: 31 });
+  const pass = graded('通分', 'independent', { check_of_record_id: 703, date: '2026-12-01' });
+  const changed = graded('加減', 'hinted', { check_of_record_id: 703 });
+  assert.match(buildReport({ ...base, items: [source, other] }), /下次課驗收：通分/);
+  for (const next_check of ['  通分  ', null]) {
+    const text = buildReport({ ...base, items: [{ ...source, next_check }, pass, other, changed] });
+    assert.doesNotMatch(text, /下次課驗收|延續/);
+  }
+});
+
 test('an exam under way is not called upcoming, one round is one exam, and last year is dated with its year', () => {
   const items = [exam(2, '2026-12-01', '第二次段考', 70, { exam_subject: '理化' }), exam(2, '2026-12-01', '第二次段考', 82, { exam_subject: '自然' }), lesson({ date: '2025-12-03', stuck_points: '單位換算' })];
   const text = buildReport({ ...base, items, nextExam: { label: '第三次段考', start_date: '2026-12-11', end_date: '2026-12-13' } });
