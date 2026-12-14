@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { submitBugReport, addBugComment, BUG_RATE_LIMIT_MESSAGE } from '../../lib/bugReportsApi.js';
+import { submitBugReport, addBugComment, fetchOpenReportsOnPage, BUG_RATE_LIMIT_MESSAGE } from '../../lib/bugReportsApi.js';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -20,6 +20,71 @@ describe('429 message', () => {
   it('other errors keep their own message', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 403, json: async () => ({ message: 'Forbidden' }) })));
     await expect(submitBugReport({ branch_id: 1, title: 't', description: 'd' })).rejects.toThrow('Forbidden');
+  });
+});
+
+describe('uncertain submission acknowledgements', () => {
+  const draft = { branch_id: 1, title: 't', description: 'd' };
+  it.each([408, 500, 502, 503, 504])('does not interpret HTTP %i as proof that nothing was stored', async status => {
+    const send = vi.fn(async () => ({ ok: false, status, json: async () => ({ message: 'interrupted' }) }));
+    vi.stubGlobal('fetch', send);
+    await expect(submitBugReport(draft)).rejects.toMatchObject({ code: 'report_unconfirmed' });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('distinguishes a dropped connection or truncated receipt from a rejected form', async () => {
+    const send = vi.fn().mockRejectedValueOnce(new TypeError('offline'))
+      .mockResolvedValueOnce({ ok: true, status: 201, json: async () => { throw new SyntaxError(); } })
+      .mockResolvedValueOnce({ ok: false, status: 422, json: async () => ({ errors: { title: ['請填標題'] } }) })
+      .mockResolvedValueOnce({ ok: false, status: 403, json: async () => ({ code: 'campus_not_authorized', allowed_campus_ids: [2] }) });
+    vi.stubGlobal('fetch', send);
+    await expect(submitBugReport(draft)).rejects.toMatchObject({ code: 'report_unconfirmed' });
+    await expect(submitBugReport(draft)).rejects.toMatchObject({ code: 'report_unconfirmed' });
+    await expect(submitBugReport(draft)).rejects.toThrow('請填標題');
+    await expect(submitBugReport(draft)).rejects.toMatchObject({ code: 'campus_not_authorized', allowed_campus_ids: [2] });
+    expect(send).toHaveBeenCalledTimes(4);
+  });
+
+  it('releases a stalled upload and a stalled confirmation lookup without another write', async () => {
+    vi.useFakeTimers();
+    try {
+      const send = vi.fn((_, options) => new Promise((resolve, reject) => {
+        options.signal?.addEventListener('abort', () => reject(new DOMException('expired', 'AbortError')));
+      }));
+      vi.stubGlobal('fetch', send);
+      const write = submitBugReport(draft);
+      const lookup = fetchOpenReportsOnPage(1, 'attendance');
+      const settled = Promise.allSettled([write, lookup]);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(send.mock.calls.map(c => c[1].signal?.aborted)).toEqual([true, true]);
+      const [a,b] = await settled;
+      expect(a.reason.code).toBe('report_unconfirmed');
+      expect(b.status).toBe('rejected');
+      expect(send).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('does not turn missing or malformed lookup data into an empty list', async () => {
+    const send = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({}) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: [{ id: null }] }) });
+    vi.stubGlobal('fetch', send);
+    await expect(fetchOpenReportsOnPage(1, 'attendance')).rejects.toThrow();
+    await expect(fetchOpenReportsOnPage(1, 'attendance')).rejects.toThrow();
+  });
+
+  it('does not wait indefinitely for optional release diagnostics', async () => {
+    vi.useFakeTimers();
+    try {
+      const get = vi.fn((_, options) => new Promise((resolve, reject) => {
+        options.signal?.addEventListener('abort', () => reject(new DOMException('expired', 'AbortError')));
+      }));
+      vi.stubGlobal('fetch', get);
+      const { getBuildSha } = await import('../../lib/recentApiFailures.js');
+      const sha = getBuildSha();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(get.mock.calls[0][1].signal?.aborted).toBe(true);
+      await expect(sha).resolves.toBeNull();
+    } finally { vi.useRealTimers(); }
   });
 });
 

@@ -44,15 +44,24 @@ async function parse(res) {
  * @param {object} [opts]
  * @param {number|string} [opts.campusId] 分校 ID（director 必填）
  * @param {string} [opts.status] pending | all，預設 pending
- * @returns {Promise<{ groups: Array }>}
+ * @param {AbortSignal} [opts.signal]
+ * @returns {Promise<{ groups: Array, total: number }>}
  */
-export async function fetchP2ReviewGroups({ campusId, status = 'pending' } = {}) {
+export async function fetchP2ReviewGroups({ campusId, status = 'pending', signal } = {}) {
   const params = new URLSearchParams();
   if (campusId) params.set('campus_id', String(campusId));
   if (status && status !== 'all') params.set('status', status);
   const qs = params.toString() ? `?${params}` : '';
-  const res = await fetch(`${API}/admin/duplicate-sessions/p2-review${qs}`, { headers: headers() });
-  return parse(res);
+  const res = await fetch(`${API}/admin/duplicate-sessions/p2-review${qs}`, { headers: headers(), signal });
+  // The controller wraps the complete list in data. Older clients also receive a flat list.
+  const payload = await parse(res);
+  const list = payload?.data ?? payload;
+  const groups = list?.groups;
+  if (!Array.isArray(groups) || (list.total !== undefined && list.total !== groups.length)
+      || groups.some((g) => !g || typeof g !== 'object' || Array.isArray(g))) {
+    throw new Error('暫時無法核對重疊課程，請重新整理。');
+  }
+  return { groups, total: groups.length };
 }
 
 /**

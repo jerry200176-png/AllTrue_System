@@ -119,10 +119,16 @@ export function resetRecentApiFailuresForTest() {
 let buildShaPromise = null;
 /** build_sha from /version.json, fetched once; null on any error. */
 export function getBuildSha() {
-  buildShaPromise ||= fetch('/version.json', { cache: 'no-store' })
-    .then((r) => (r.ok ? r.json() : null))
-    .then((j) => (typeof j?.build_sha === 'string' ? j.build_sha : null))
-    .catch(() => null);
+  if (!buildShaPromise) {
+    const controller = new AbortController();
+    // Optional diagnostics must not hold the submit button indefinitely.
+    const timer = setTimeout(() => controller.abort(), 1800);
+    buildShaPromise = fetch('/version.json', { cache: 'no-store', signal: controller.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => (typeof j?.build_sha === 'string' ? j.build_sha : null))
+      .catch(() => null)
+      .finally(() => clearTimeout(timer));
+  }
   return buildShaPromise;
 }
 

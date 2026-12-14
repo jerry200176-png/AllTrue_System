@@ -16,7 +16,7 @@
             <div>
             <h1 class="tw:text-tpl-page tw:font-bold tw:tracking-tight">今天</h1>
             <p class="director-workbench-v2__updated tw:mt-1 tw:text-tpl-caption tw:text-tpl-secondary" role="status">
-              {{ branchName }}・{{ todayDisplay }}・{{ dashboardLoading ? '更新中…' : `更新 ${dashboardLastUpdated || '--:--'}` }}
+              {{ branchName }}・{{ todayDisplay }}・{{ dashboardUpdate }}
             </p>
             </div>
           </div>
@@ -27,8 +27,8 @@
               variant="outline"
               size="icon"
               aria-label="重新整理"
-              :aria-busy="dashboardLoading"
-              :disabled="dashboardLoading"
+              :aria-busy="dashboardChecking"
+              :disabled="dashboardChecking"
               @click="refreshDashboard"
             >
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" :class="{ 'tw:animate-spin': dashboardLoading }"><path d="M21 12a9 9 0 1 1-3-6.7L21 8" /><path d="M21 3v5h-5" /></svg>
@@ -55,29 +55,38 @@
           <!-- 今天的課 -->
           <BlurFade class="tw:lg:col-start-1" data-testid="director-hero">
             <Card class="tpl-card tw:gap-0 tw:rounded-3xl tw:p-5 tw:shadow-tpl-card tw:bg-[linear-gradient(160deg,color-mix(in_srgb,var(--ds-brand-sun)_14%,var(--ds-canvas)),var(--ds-canvas)_55%)]">
-              <div class="tw:flex tw:items-center tw:gap-3 tw:text-tpl-body tw:font-bold">
-                <span class="tpl-tile tpl-g-orange tw:rounded-[0.6875rem]"><Clock :size="22" :stroke-width="1.5" aria-hidden="true" /></span>
-                今天的課
+              <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-1 tw:text-tpl-body tw:font-bold">
+                <span class="tw:flex tw:items-center tw:gap-3">
+                  <span class="tpl-tile tpl-g-orange tw:rounded-[0.6875rem]"><Clock :size="22" :stroke-width="1.5" aria-hidden="true" /></span>
+                  今天的課
+                </span>
+                <span v-if="showRollCall" class="tw:ml-auto tw:text-tpl-caption tw:tabular-nums" aria-hidden="true">{{ needsSignInCheck ? '課表已註記' : '點名已處理' }} {{ settledCount }} / {{ rollCallTotal }}</span>
               </div>
-              <div class="tw:mt-3 tw:flex tw:items-center tw:gap-5">
-                <ActivityRing v-if="!scheduleError" :done="attendedCount" :total="rollCallTotal" :label="`正式 ${rollCallTotal} 堂已點名 ${attendedCount} 堂`" />
-                <div>
-                  <p class="director-num tw:text-tpl-num tw:font-bold tw:leading-none tw:tracking-tighter" data-testid="hero-total">
-                    <span v-if="heroLoading || scheduleError" aria-hidden="true">—</span>
-                    <NumberTicker v-else :value="todaySchedules.length" /><span class="tw:ml-1 tw:text-tpl-unit tw:font-bold">堂</span>
-                  </p>
-                  <p class="tw:mt-1 tw:text-tpl-body tw:text-tpl-secondary" data-testid="hero-marked" role="status">{{ scheduleSummary }}</p>
-                </div>
+              <Progress
+                v-if="showRollCall"
+                :model-value="settledCount"
+                :max="rollCallTotal"
+                :get-value-label="() => needsSignInCheck ? '課表註記進度' : '正式點名進度'"
+                :get-value-text="() => `正式 ${rollCallTotal} 堂，${needsSignInCheck ? '課表已註記' : '已處理'} ${settledCount} 堂`"
+                class="tw:mt-3 tw:bg-[color-mix(in_srgb,var(--ds-brand-amber)_18%,transparent)]"
+                indicator-class="tw:bg-[var(--ds-brand-amber)] tw:motion-reduce:transition-none"
+              />
+              <div class="tw:mt-3 tw:flex tw:flex-wrap tw:items-center tw:gap-x-4 tw:gap-y-2">
+                <p class="director-num tw:text-tpl-num tw:font-bold tw:leading-none tw:tracking-tighter" data-testid="hero-total">
+                  <span v-if="heroLoading || scheduleError" aria-hidden="true">—</span>
+                  <NumberTicker v-else :value="todaySchedules.length" /><span class="tw:ml-1 tw:text-tpl-unit tw:font-bold">堂</span>
+                </p>
+                <p class="tw:flex-[1_1_9rem] tw:text-tpl-body tw:text-tpl-secondary" data-testid="hero-marked" role="status">{{ scheduleSummary }}</p>
               </div>
               <ShineBorder class="tw:mt-4" radius="1rem">
-                <Button class="tw:h-14 tw:w-full tw:rounded-2xl tw:bg-[var(--ds-brand-sun)] tw:hover:bg-[var(--ds-brand-gold)] tw:text-[length:var(--tpl-text-body)] tw:font-bold tw:text-[var(--ds-brand-glyph)] tw:motion-safe:active:scale-[0.96]" @click="goToAttendance">去點名</Button>
+                <Button class="tw:h-14 tw:w-full tw:rounded-2xl tw:bg-[var(--ds-brand-sun)] tw:hover:bg-[var(--ds-brand-gold)] tw:text-[length:var(--tpl-text-body)] tw:font-bold tw:text-[var(--ds-brand-glyph)] tw:motion-safe:active:scale-[0.96]" @click="goToAttendance">{{ pendingAttendanceCount ? '去點名' : '查看點名' }}</Button>
               </ShineBorder>
             </Card>
           </BlurFade>
 
           <!-- 今天要處理: existing task queue as a grouped list -->
           <BlurFade as="section" :delay="60" class="director-workbench-v2__primary tw:lg:col-start-2 tw:lg:row-start-1 tw:lg:row-span-2" aria-labelledby="director-focus-title">
-            <h2 id="director-focus-title" class="tw:mb-3 tw:ml-1 tw:text-tpl-list tw:font-bold">今天要處理（{{ dashboardPrimaryTasks.length }}）</h2>
+            <h2 id="director-focus-title" class="tw:mb-3 tw:ml-1 tw:text-tpl-list tw:font-bold">今天要處理<template v-if="!dashboardChecking && !dashboardPrimaryError && dashboardPrimaryTasks.length">（{{ dashboardPrimaryTasks.length }} 類）</template></h2>
             <div v-if="dashboardLoading" class="director-task-list" role="status" aria-live="polite" aria-label="正在載入今日待辦">
               <div v-for="n in 3" :key="n" class="director-task director-task--loading" aria-hidden="true">
                 <span class="director-skeleton__index"></span>
@@ -90,15 +99,15 @@
               </div>
             </div>
             <div v-else-if="dashboardPrimaryError" class="director-state director-state--error" role="alert">
-              <strong>今日資料暫時無法載入</strong>
-              <span>{{ dashboardPrimaryError }}</span>
-              <Button variant="secondary" class="tw:h-14 tw:text-[length:var(--tpl-text-body)]" @click="refreshDashboard">再試一次</Button>
+              <strong>{{ dashboardPrimaryError }}</strong>
+              <Button variant="outline" class="tw:min-h-11 tw:text-tpl-body" :disabled="dashboardChecking" @click="refreshDashboard">再試一次</Button>
             </div>
-            <div v-else-if="!dashboardPrimaryTasks.length" class="director-state">
-              <strong>今天沒有需要主任處理的事</strong>
-              <span>課務與待辦都已經有明確狀態。</span>
+            <div v-else-if="!dashboardChecking && !dashboardPrimaryTasks.length" class="director-state">
+              <strong v-if="previewCount || requestedCount">還有課程要核對</strong>
+              <strong v-else-if="decisionCenter?.critical_count || decisionCenter?.warning_count">請查看課表正確度</strong>
+              <strong v-else>今天沒有需要主任處理的事</strong>
             </div>
-            <ol v-else class="director-task-list tpl-card tw:m-0 tw:list-none tw:overflow-hidden tw:rounded-3xl tw:p-0 tw:shadow-tpl-card">
+            <ol v-if="!dashboardLoading && dashboardPrimaryTasks.length" class="director-task-list tpl-card tw:m-0 tw:list-none tw:overflow-hidden tw:rounded-3xl tw:p-0 tw:shadow-tpl-card">
               <li
                 v-for="task in dashboardPrimaryTasks"
                 :key="task.id"
@@ -160,16 +169,21 @@
                     <span class="tpl-tile tw:rounded-[0.6875rem] tw:shadow-tpl-tile" :class="kpi.grad"><component :is="kpi.icon" :size="22" :stroke-width="1.5" aria-hidden="true" /></span>
                     {{ kpi.label }}
                   </div>
-                  <p v-if="!kpi.countInQueue" class="director-num tw:mt-3 tw:text-tpl-num-sm tw:font-bold tw:leading-none tw:tracking-tighter"><NumberTicker :value="kpi.value" /><span class="tw:ml-1 tw:text-tpl-unit tw:font-bold">{{ kpi.unit }}</span></p>
-                  <p class="tw:mt-1 tw:text-tpl-body tw:text-tpl-secondary">{{ kpi.sub }}</p>
-                  <Sparkline v-if="kpi.spark" :values="kpi.spark" :tone="kpi.tone" :label="kpi.sparkLabel" />
+                  <p v-if="unavailable.has(kpi.source) || dashboardLoading" class="tw:mt-3 tw:text-tpl-body tw:text-tpl-secondary" role="status">
+                    {{ dashboardLoading ? '更新中…' : '尚未確認' }}
+                  </p>
+                  <template v-else>
+                    <p v-if="!kpi.countInQueue" class="director-num tw:mt-3 tw:text-tpl-num-sm tw:font-bold tw:leading-none tw:tracking-tighter"><NumberTicker :value="kpi.value" /><span class="tw:ml-1 tw:text-tpl-unit tw:font-bold">{{ kpi.unit }}</span></p>
+                    <p class="tw:mt-1 tw:text-tpl-body tw:text-tpl-secondary">{{ kpi.sub }}</p>
+                    <Sparkline v-if="kpi.spark" :values="kpi.spark" :tone="kpi.tone" :label="kpi.sparkLabel" />
+                  </template>
                 </Card>
               </button>
             </BlurFade>
           </div>
 
           <aside class="director-workbench-v2__aside tw:lg:col-span-2" aria-label="課表正確度">
-            <details v-if="operationsTrust?.decision_center" class="director-trust-note tpl-card tw:rounded-3xl tw:px-5 tw:py-0 tw:text-tpl-body tw:shadow-tpl-card">
+            <details v-if="decisionCenter" class="director-trust-note tpl-card tw:rounded-3xl tw:px-5 tw:py-0 tw:text-tpl-body tw:shadow-tpl-card">
               <summary class="tw:min-h-18 tw:gap-4 tw:px-0 tw:text-tpl-body tw:font-semibold tw:text-foreground" title="依課表衝突、缺漏與待確認事項計算的分數，滿分 100。">
                 <span class="tpl-tile tpl-g-green tw:rounded-[0.6875rem] tw:shadow-tpl-tile"><ShieldCheck :size="22" :stroke-width="1.5" aria-hidden="true" /></span>
                 <span class="tw:flex-1">課表正確度</span>
@@ -246,14 +260,14 @@
                     <strong>{{ schedule.student_name || '未命名學生' }}</strong>
                     <span>{{ schedule.subject || schedule.subject_name || '—' }}</span>
                     <span>{{ schedule.teacher_name || '—' }}</span>
-                    <span :class="`director-schedule-row__status director-schedule-row__status--${schedule.status}`">{{ DAY_STATUS_LABELS[schedule.status] }}</span>
+                    <span :class="`director-schedule-row__status director-schedule-row__status--${schedule.ended_unmarked ? 'scheduled' : schedule.status}`">{{ schedule.ended_unmarked ? '待補點名' : DAY_STATUS_LABELS[schedule.status] }}</span>
                   </div>
                 </div>
                 <footer v-if="pendingAttendanceCount" class="surface-panel__footer"><span>{{ pendingAttendanceCount }} 堂尚未完成點名</span><button type="button" class="text-action" @click="goToAttendance">前往點名</button></footer>
               </section>
 
               <section id="exception-workflows-sec" class="surface-panel director-inbox" aria-labelledby="director-leave-title">
-                <header class="surface-panel__header"><div><h3 id="director-leave-title">家長請假</h3><p>每筆案件只在這裡做決策：安排補課、核准不補課，或退回。</p></div><span class="surface-panel__count">{{ exceptionWorkflowCount }} 筆</span></header>
+                <header class="surface-panel__header"><div><h3 id="director-leave-title">家長請假</h3><p>每筆案件只在這裡做決策：安排補課、核准不補課，或退回。</p></div><span class="surface-panel__count">{{ dashboardLoading || exceptionWorkflowError ? '—' : exceptionWorkflowCount + ' 筆' }}</span></header>
                 <div v-if="workflowFocusError" class="director-inline-error" role="alert">{{ workflowFocusError }}</div>
                 <div v-if="exceptionWorkflowLoading" class="director-state director-state--compact" role="status">案件載入中…</div>
                 <div v-else-if="exceptionWorkflowError" class="director-inline-error" role="alert">{{ exceptionWorkflowError }}</div>
@@ -291,17 +305,24 @@
               </section>
 
               <section id="evals-sec" class="surface-panel" aria-labelledby="director-evals-title">
-                <header class="surface-panel__header"><div><h3 id="director-evals-title">評量待審核</h3><p>確認後，家長才能看到完整回饋。</p></div><span class="surface-panel__count">{{ pendingEvaluationsTotal }} 筆</span></header>
-                <div v-if="!pendingEvaluations.length" class="director-state director-state--compact"><span class="material-symbols-outlined" aria-hidden="true">task_alt</span><span>目前沒有待審核評量。</span></div>
+                <header class="surface-panel__header"><div><h3 id="director-evals-title">評量待審核</h3><p>確認後，家長才能看到完整回饋。</p></div><span class="surface-panel__count">{{ dashboardLoading || unavailable.has('評量') ? '—' : pendingEvaluationsTotal + ' 筆' }}</span></header>
+                <div v-if="dashboardLoading || unavailable.has('評量')" class="director-state director-state--compact">{{ dashboardLoading ? '更新中…' : '評量尚未確認' }}</div>
+                <div v-else-if="!pendingEvaluations.length" class="director-state director-state--compact"><span class="material-symbols-outlined" aria-hidden="true">task_alt</span><span>目前沒有待審核評量。</span></div>
                 <div v-else class="director-evaluation-list"><article v-for="evaluation in pendingEvaluations.slice(0, 8)" :key="evaluation.id" class="director-evaluation-row"><div><strong>{{ evaluation.student_name }}</strong><span>{{ evaluation.student_class_label || evaluation.Subject || '—' }} · {{ evaluation.SessionDate || '未提供日期' }}</span></div><div><button type="button" class="button button--quiet" @click="emit('navigate', { target: 'learning', recordId: evaluation.id })">查看</button><button type="button" class="button button--primary" @click="approveEvaluation(evaluation)">核准</button><button type="button" class="button" @click="requestEvaluationChanges(evaluation)">需修改</button></div></article></div>
                 <footer v-if="pendingEvaluationsTotal > 8" class="surface-panel__footer"><span>還有 {{ pendingEvaluationsTotal - 8 }} 筆</span><button type="button" class="text-action" @click="emit('navigate', { target: 'learning' })">查看全部</button></footer>
               </section>
             </div>
 
             <aside class="director-workbench-v2__full-side">
-              <section id="payments-sec" class="surface-panel" aria-labelledby="director-payments-title"><header class="surface-panel__header"><div><h3 id="director-payments-title">繳費與續課</h3><p>{{ paymentActionLaneLabel }}</p></div><span class="surface-panel__count">{{ lowBalanceStudents.length }}</span></header><div v-if="!lowBalanceStudents.length" class="director-state director-state--compact"><span>目前沒有需要跟進的繳費提醒。</span></div><div v-else class="director-payment-list"><div v-for="student in displayPaymentAlerts" :key="student.id" class="director-payment-row"><div><strong>{{ student.name }}</strong><span :class="paymentAlertBadgeClass(student)">{{ paymentAlertBadgeText(student) }}</span></div><div class="director-payment-row__actions"><button v-if="isPaymentNoticeAvailable(student)" type="button" class="text-action" @click="openPaymentSlip(student)">繳費單</button><button type="button" class="text-action" @click="openPaymentCenter(student)">前往帳務中心</button><button type="button" class="text-action" @click="copyPaymentMessage(student)">複製通知</button></div></div></div><footer v-if="lowBalanceStudents.length > paymentAlertLimit" class="surface-panel__footer"><button type="button" class="text-action" @click="showAllPayments = !showAllPayments">{{ showAllPayments ? '收起' : `顯示全部 ${lowBalanceStudents.length} 筆` }}</button></footer></section>
-              <section class="surface-panel" aria-labelledby="director-discrepancy-title"><header class="surface-panel__header"><div><h3 id="director-discrepancy-title">課表回報</h3><p>老師回報的差異需要主任留下處理結果。</p></div><span class="surface-panel__count">{{ sdSummary.pending }}</span></header><div v-if="sdLoading" class="director-state director-state--compact" role="status">載入中…</div><div v-else-if="sdSummary.pending" class="director-state director-state--compact"><span>{{ sdSummary.pending }} 筆待確認</span><button type="button" class="text-action" @click="goToScheduleDiscrepancy">查看回報</button></div><div v-else class="director-state director-state--compact"><span class="material-symbols-outlined" aria-hidden="true">task_alt</span><span>目前沒有待確認的課表回報。</span></div></section>
-              <section id="notifications-sec" class="surface-panel" aria-labelledby="director-notifications-title"><header class="surface-panel__header"><div><h3 id="director-notifications-title">通知摘要</h3><p>只顯示未讀通知的最新幾筆。</p></div><span class="surface-panel__count">{{ unreadNotificationCount }}</span></header><div v-if="!notificationSummary.length" class="director-state director-state--compact"><span>目前沒有未讀通知。</span></div><div v-else class="director-notification-list"><div v-for="notification in notificationSummary" :key="notification.id"><strong>{{ notification.title }}</strong><span>{{ notification.typeLabel }}</span></div></div><footer class="surface-panel__footer"><button type="button" class="text-action" @click="goToNotifications">前往通知中心</button></footer></section>
+              <section id="payments-sec" class="surface-panel" aria-labelledby="director-payments-title"><header class="surface-panel__header"><div><h3 id="director-payments-title">繳費與續課</h3><p>{{ dashboardLoading || unavailable.has('繳費與續課') ? '' : paymentActionLaneLabel }}</p></div><span class="surface-panel__count">{{ dashboardLoading || unavailable.has('繳費與續課') ? '—' : lowBalanceStudents.length }}</span></header>
+                <div v-if="dashboardLoading || unavailable.has('繳費與續課')" class="director-state director-state--compact">{{ dashboardLoading ? '更新中…' : '繳費與續課尚未確認' }}</div>
+                <div v-else-if="!lowBalanceStudents.length" class="director-state director-state--compact"><span>目前沒有需要跟進的繳費提醒。</span></div><div v-else class="director-payment-list"><div v-for="student in displayPaymentAlerts" :key="student.id" class="director-payment-row"><div><strong>{{ student.name }}</strong><span :class="paymentAlertBadgeClass(student)">{{ paymentAlertBadgeText(student) }}</span></div><div class="director-payment-row__actions"><button v-if="isPaymentNoticeAvailable(student)" type="button" class="text-action" @click="openPaymentSlip(student)">繳費單</button><button type="button" class="text-action" @click="openPaymentCenter(student)">前往帳務中心</button><button type="button" class="text-action" @click="copyPaymentMessage(student)">複製通知</button></div></div></div><footer v-if="lowBalanceStudents.length > paymentAlertLimit" class="surface-panel__footer"><button type="button" class="text-action" @click="showAllPayments = !showAllPayments">{{ showAllPayments ? '收起' : `顯示全部 ${lowBalanceStudents.length} 筆` }}</button></footer></section>
+              <section class="surface-panel" aria-labelledby="director-discrepancy-title"><header class="surface-panel__header"><div><h3 id="director-discrepancy-title">課表回報</h3><p>老師回報的差異需要主任留下處理結果。</p></div><span class="surface-panel__count">{{ sdLoading || unavailable.has('課表回報') ? '—' : sdSummary.pending }}</span></header><div v-if="sdLoading" class="director-state director-state--compact" role="status">載入中…</div>
+                <div v-else-if="unavailable.has('課表回報')" class="director-state director-state--compact">課表回報尚未確認</div>
+                <div v-else-if="sdSummary.pending" class="director-state director-state--compact"><span>{{ sdSummary.pending }} 筆待確認</span><button type="button" class="text-action" @click="goToScheduleDiscrepancy">查看回報</button></div><div v-else class="director-state director-state--compact"><span class="material-symbols-outlined" aria-hidden="true">task_alt</span><span>目前沒有待確認的課表回報。</span></div></section>
+              <section id="notifications-sec" class="surface-panel" aria-labelledby="director-notifications-title"><header class="surface-panel__header"><div><h3 id="director-notifications-title">通知摘要</h3><p>只顯示未讀通知的最新幾筆。</p></div><span class="surface-panel__count">{{ dashboardLoading || unavailable.has('通知') ? '—' : unreadNotificationCount }}</span></header>
+                <div v-if="dashboardLoading || unavailable.has('通知')" class="director-state director-state--compact">{{ dashboardLoading ? '更新中…' : '通知尚未確認' }}</div>
+                <div v-else-if="!notificationSummary.length" class="director-state director-state--compact"><span>目前沒有未讀通知。</span></div><div v-else class="director-notification-list"><div v-for="notification in notificationSummary" :key="notification.id"><strong>{{ notification.title }}</strong><span>{{ notification.typeLabel }}</span></div></div><footer class="surface-panel__footer"><button type="button" class="text-action" @click="goToNotifications">前往通知中心</button></footer></section>
               <section v-if="directorTodoCards.length" class="surface-panel" aria-labelledby="director-other-work-title"><header class="surface-panel__header"><div><h3 id="director-other-work-title">其他營運工作</h3><p>需要追蹤的項目，不佔用今天的主佇列。</p></div><span class="surface-panel__count">{{ directorTodoCards.length }}</span></header><div v-if="adoptionTaskLoading" class="director-state director-state--compact" role="status">載入中…</div><div v-else class="director-other-work-list"><button v-for="work in directorTodoCards.slice(0, 6)" :key="work.id" type="button" @click="handleDirectorTodoClick(work)"><span>{{ work.title }}</span><small>{{ work.description }}</small><span class="material-symbols-outlined" aria-hidden="true">arrow_forward</span></button></div></section>
               <details class="director-analysis" :open="analysisOpen" @toggle="analysisOpen = $event.currentTarget.open">
                 <summary>近期紀錄與分析</summary>
@@ -374,7 +395,7 @@ import { authedFetchRetry401 } from '../lib/authedFetch';
 import logoUrl from '../assets/logo.png';
 import { Clock, Wallet, RefreshCw, ClipboardCheck, Bell, UserRound, CalendarDays, ChevronRight, RotateCcw, Copy, MessageCircle, ListChecks, ShieldCheck } from 'lucide-vue-next';
 import { Card } from '@/components/ui/card';
-import { ActivityRing } from '@/components/ui/activity-ring';
+import { Progress } from '@/components/ui/progress';
 import { Sparkline } from '@/components/ui/sparkline';
 import { Button } from '@/components/ui/button';
 import { pageShell } from '@/components/ui/page';
@@ -412,7 +433,7 @@ import {
 import { parseInboxCount } from '../lib/actionInboxContract.js';
 import { formatDirectorPersonName } from '../lib/studentClassDisplay.js';
 import { formatCourseRef } from '../lib/studentBillingRows.js';
-import { buildDirectorDashboardTasks, DAY_STATUS_LABELS, directorDayRows } from '../lib/directorDashboardTasks.js';
+import { buildDirectorDashboardTasks, DAY_STATUS_LABELS, directorDayRows, directorEvaluations, directorDecisionCenter, directorTaskCount } from '../lib/directorDashboardTasks.js';
 import { runDashboardLoaders } from '../lib/dashboardLoadPlan.js';
 import { trackedFetch } from '../lib/loadingBar';
 
@@ -428,12 +449,12 @@ const workflowFocusError = ref('');
 const todaySchedules = ref([]);
 const scheduleError = ref(false);
 const heroLoading = ref(true);
-let daySequence = 0;
+
 const pendingEvaluations = ref([]);
 // 伺服器全量筆數（列表只載入前 100 筆，不能用 length 當總數）
 const pendingEvaluationsTotal = ref(0);
 const pendingEvaluationsComplete = ref(false);
-const operationsTrust = ref(null);
+const decisionCenter = ref(null);
 const lowBalanceStudents = ref([]);
 const tuitionAlertRows = ref([]); // raw /alerts/tuition rows: the home cards classify them with billRows()
 const unreadNotificationCount = ref(0);
@@ -517,7 +538,22 @@ const adoptionActivityLoading = ref(false);
 const adoptionWeeklyMetrics = ref(null);
 const adoptionWeeklyMetricsLoading = ref(false);
 const dashboardLoading = ref(false);
-const dashboardPrimaryError = ref('');
+const dashboardChecking = ref(true);
+const unavailable = ref(new Set());
+const dashboardPrimaryError = computed(() => {
+  const missing = [...unavailable.value];
+  if (!missing.length) return '';
+  const names = missing.slice(0, 2).join('、');
+  return names + (missing.length > 2 ? '等 ' + missing.length + ' 項' : '') + '還沒確認';
+});
+const dashboardUpdate = computed(() => {
+  if (dashboardChecking.value) return '更新中…';
+  if (dashboardPrimaryError.value) return '待核對';
+  return '更新 ' + (dashboardLastUpdated.value || '--:--');
+});
+let campusVersion = 0;
+let dashboardRequest;
+let leaveRequest = 0;
 const dashboardLastUpdated = ref('');
 const secondaryLoading = ref(false);
 const secondaryLoaded = ref(false);
@@ -538,32 +574,6 @@ function setDashboardViewMode(mode) {
   }
 }
 
-// Pending-work counts that feed the to-do list (these pages have no sidebar row).
-async function loadDuplicateReviewSummary() {
-  if (props.branchId == null) return;
-  try {
-    const res = await fetchP2ReviewGroups({ campusId: props.branchId });
-    duplicateReviewPending.value = Array.isArray(res?.groups) ? res.groups.length : 0;
-  } catch (e) {
-    console.warn('loadDuplicateReviewSummary', e);
-    duplicateReviewPending.value = 0;
-  }
-}
-
-const loadPendingReviewSummaries = () => Promise.all([loadScheduleDiscrepancySummary(), loadDuplicateReviewSummary()]);
-
-async function loadScheduleDiscrepancySummary() {
-  if (props.branchId == null) return;
-  sdLoading.value = true;
-  try {
-    sdSummary.value = await fetchDiscrepancySummary(props.branchId);
-  } catch (e) {
-    console.warn('loadScheduleDiscrepancySummary', e);
-    sdSummary.value = { pending: 0, acknowledged: 0, resolved: 0, withdrawn: 0 };
-  } finally {
-    sdLoading.value = false;
-  }
-}
 
 function goToScheduleDiscrepancy() {
   emit('navigate', { target: 'schedule-discrepancy' });
@@ -571,6 +581,7 @@ function goToScheduleDiscrepancy() {
 
 async function loadAdoptionTaskTracker(token, baseUrl) {
   if (!props.branchId) return;
+  const scope = campusVersion;
   adoptionTaskLoading.value = true;
   try {
     const params = new URLSearchParams({ branch_id: String(props.branchId) });
@@ -579,16 +590,18 @@ async function loadAdoptionTaskTracker(token, baseUrl) {
     });
     if (!res.ok) return;
     const json = await res.json().catch(() => ({}));
+    if (scope !== campusVersion) return;
     adoptionTaskRows.value = Array.isArray(json?.data) ? json.data : [];
   } catch (e) {
     console.warn('loadAdoptionTaskTracker', e);
   } finally {
-    adoptionTaskLoading.value = false;
+    if (scope === campusVersion) adoptionTaskLoading.value = false;
   }
 }
 
 async function loadAdoptionActivityLog(token, baseUrl) {
   if (!props.branchId) return;
+  const scope = campusVersion;
   adoptionActivityLoading.value = true;
   try {
     const params = new URLSearchParams({ branch_id: String(props.branchId) });
@@ -597,16 +610,18 @@ async function loadAdoptionActivityLog(token, baseUrl) {
     });
     if (!res.ok) return;
     const json = await res.json().catch(() => ({}));
+    if (scope !== campusVersion) return;
     adoptionActivityRows.value = Array.isArray(json?.data) ? json.data : [];
   } catch (e) {
     console.warn('loadAdoptionActivityLog', e);
   } finally {
-    adoptionActivityLoading.value = false;
+    if (scope === campusVersion) adoptionActivityLoading.value = false;
   }
 }
 
 async function loadAdoptionWeeklyMetrics(token, baseUrl) {
   if (!props.branchId) return;
+  const scope = campusVersion;
   adoptionWeeklyMetricsLoading.value = true;
   try {
     const params = new URLSearchParams({ branch_id: String(props.branchId) });
@@ -615,11 +630,12 @@ async function loadAdoptionWeeklyMetrics(token, baseUrl) {
     });
     if (!res.ok) return;
     const json = await res.json().catch(() => ({}));
+    if (scope !== campusVersion) return;
     adoptionWeeklyMetrics.value = json?.data || null;
   } catch (e) {
     console.warn('loadAdoptionWeeklyMetrics', e);
   } finally {
-    adoptionWeeklyMetricsLoading.value = false;
+    if (scope === campusVersion) adoptionWeeklyMetricsLoading.value = false;
   }
 }
 
@@ -647,42 +663,44 @@ function handleDirectorTodoClick(task) {
 
 const branchName = computed(() => getBranchName(props.branchId));
 
+const dashboardDay = ref(ymdInTaipei());
 const todayDisplay = computed(() => {
-  const d = new Date();
-  const days = ['日', '一', '二', '三', '四', '五', '六'];
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}/${m}/${day} (${days[d.getDay()]})`;
+  const weekday = new Date(`${dashboardDay.value}T00:00:00Z`).getUTCDay();
+  return `${dashboardDay.value.replaceAll('-', '/')} (${'日一二三四五六'[weekday]})`;
 });
 
 const pendingAttendanceCount = computed(() =>
-  todaySchedules.value.filter(s => s.status === 'scheduled').length
+  todaySchedules.value.filter(s => s.status === 'scheduled' || s.ended_unmarked).length
 );
 
-// Confirmed leave and absence are settled. Open requests, moves and previews are not attendance.
+// The older multi-day queue has a different scope. Count today's missing sign-ins only once.
+const endedUnmarkedCount = computed(() => todaySchedules.value.filter(s => s.ended_unmarked).length);
+const needsSignInCheck = computed(() => todaySchedules.value.some(s => s.needsSignInCheck));
 const previewCount = computed(() => todaySchedules.value.filter(s => s.status === 'projected').length);
 const requestedCount = computed(() => todaySchedules.value.filter(s => s.status === 'leave_requested').length);
 const movedCount = computed(() => todaySchedules.value.filter(s => s.status === 'rescheduled').length);
 const suspendedCount = computed(() => todaySchedules.value.filter(s => s.status === 'suspended').length);
 const rollCallTotal = computed(() => todaySchedules.value.length - previewCount.value
   - requestedCount.value - movedCount.value - suspendedCount.value);
-const attendedCount = computed(() => rollCallTotal.value - pendingAttendanceCount.value);
+const settledCount = computed(() => rollCallTotal.value - pendingAttendanceCount.value);
+const showRollCall = computed(() => !heroLoading.value && !scheduleError.value && rollCallTotal.value > 0);
 const scheduleSummary = computed(() => {
   if (heroLoading.value) return '載入中…';
   if (scheduleError.value) return '今日課表暫時無法載入';
   const parts = [];
   if (pendingAttendanceCount.value) parts.push('還有 ' + pendingAttendanceCount.value + ' 堂沒點名');
+  if (endedUnmarkedCount.value) parts.push('其中 ' + endedUnmarkedCount.value + ' 堂已結束待補登');
+  if (needsSignInCheck.value) parts.push('請另核對待補點名');
   if (requestedCount.value) parts.push(requestedCount.value + ' 堂請假申請中');
   if (movedCount.value) parts.push(movedCount.value + ' 堂已改期');
   if (suspendedCount.value) parts.push(suspendedCount.value + ' 堂停課');
   if (previewCount.value) parts.push(previewCount.value + ' 堂預排待核對');
-  return parts.join('，') || (rollCallTotal.value ? '都點名了' : '今天沒有課');
+  return parts.join('，') || (rollCallTotal.value ? '點名已處理完畢' : '今天沒有課');
 });
 
 // Bento cards (#4949 Phase A): presentation of values already loaded above; no new fetches.
 const owed = computed(() => owedCard(tuitionAlertRows.value));
-const oldestEvalDays = computed(() => oldestEvaluationAge(pendingEvaluations.value, localTodayYmd()));
+const oldestEvalDays = computed(() => oldestEvaluationAge(pendingEvaluations.value, dashboardDay.value));
 const TASK_LOOK = {
   attendance: [Clock, 'tpl-g-orange'], makeup: [RotateCcw, 'tpl-g-blue'], 'parent-leave': [UserRound, 'tpl-g-teal'],
   'schedule-discrepancy': [CalendarDays, 'tpl-g-indigo'], tuition: [Wallet, 'tpl-g-green'], evaluations: [ClipboardCheck, 'tpl-g-violet'],
@@ -697,29 +715,29 @@ const evalAgeLabel = computed(() => {
   return oldestEvalDays.value === 0 ? `${prefix}是今天` : `${prefix}等 ${oldestEvalDays.value} 天`;
 });
 const evalSpark = computed(() => pendingEvaluationsComplete.value
-  ? sevenDayEvalCounts(pendingEvaluations.value, localTodayYmd()) : null);
+  ? sevenDayEvalCounts(pendingEvaluations.value, dashboardDay.value) : null);
 const kpiCards = computed(() => [
   {
-    key: 'owed', label: '要收的錢', value: owed.value.total, unit: '筆', grad: 'tpl-g-green', icon: Wallet,
+    source: '繳費與續課', key: 'owed', label: '要收的錢', value: owed.value.total, unit: '筆', grad: 'tpl-g-green', icon: Wallet,
     sub: owed.value.waiting ? `${owed.value.unpaid} 筆未繳、${owed.value.waiting} 筆待確認` : `${owed.value.unpaid} 筆未繳`,
     definition: '未繳、月結逾期，以及家長已回報待確認入帳的筆數。',
     open: () => emit('navigate', { target: 'tuition-collect', intent: owed.value.intent }),
   },
   {
-    key: 'renewal', label: '快上完', value: renewalCount(tuitionAlertRows.value), unit: '筆', grad: 'tpl-g-blue', icon: RefreshCw,
+    source: '繳費與續課', key: 'renewal', label: '快上完', value: renewalCount(tuitionAlertRows.value), unit: '筆', grad: 'tpl-g-blue', icon: RefreshCw,
     sub: '要提醒續課',
     definition: '已繳費但堂數快用完，或月結即將到繳費日的課程。',
     open: () => emit('navigate', { target: 'tuition-collect', intent: 'renewal' }),
   },
   {
-    key: 'evals', label: '評量要審', value: pendingEvaluationsTotal.value, unit: '份', tone: 'bronze', grad: 'tpl-g-violet', icon: ClipboardCheck, spark: evalSpark.value, sparkLabel: '近 7 天上課日的待審評量數',
+    source: '評量', key: 'evals', label: '評量要審', value: pendingEvaluationsTotal.value, unit: '份', tone: 'bronze', grad: 'tpl-g-violet', icon: ClipboardCheck, spark: evalSpark.value, sparkLabel: '近 7 天上課日的待審評量數',
     sub: evalAgeLabel.value,
     definition: DASHBOARD_SUMMARY_DEFINITIONS.pendingEvaluations,
     countInQueue: dashboardPrimaryTasks.value.some((task) => task.id === 'evaluations'),
     open: () => emit('navigate', { target: 'learning' }),
   },
   {
-    key: 'notifications', label: '新通知', value: unreadNotificationCount.value, unit: '則', grad: 'tpl-g-pink', icon: Bell,
+    source: '通知', key: 'notifications', label: '新通知', value: unreadNotificationCount.value, unit: '則', grad: 'tpl-g-pink', icon: Bell,
     sub: '點開看',
     definition: DASHBOARD_SUMMARY_DEFINITIONS.unreadNotifications,
     open: goToNotifications,
@@ -737,7 +755,7 @@ const displayPaymentAlerts = computed(() =>
 const directorTodoCards = computed(() =>
   sortTodoCards((adoptionTaskRows.value || []).map((task) => {
     const dueAt = String(task?.due_at || '');
-    const now = localTodayYmd();
+    const now = dashboardDay.value;
     const slaLevel = String(task?.sla_level || '');
     const status = slaLevel === 'breached'
       ? 'breached'
@@ -759,6 +777,7 @@ const directorTodoCards = computed(() =>
 
 const dashboardTasks = computed(() => buildDirectorDashboardTasks({
   pendingAttendanceCount: pendingAttendanceCount.value,
+  needsSignInCheck: needsSignInCheck.value,
   lowBalanceCount: lowBalanceStudents.value.length,
   paymentLabel: paymentActionLaneLabel.value,
   pendingMakeupCount: pendingMakeupCount.value,
@@ -805,22 +824,7 @@ const oldestBugAgeLabel = computed(() => {
   return hours >= 24 ? `${(hours / 24).toFixed(1)} 天` : `${Math.round(hours)} 小時`;
 });
 
-const decisionCenter = computed(() => {
-  const dc = operationsTrust.value?.decision_center;
-  if (dc && typeof dc.score === 'number') return dc;
-  return {
-    score: 100,
-    max: 100,
-    status: 'green',
-    headline: '正在載入信任狀態…',
-    decisions: [],
-    policy_notes: [],
-  };
-});
-
-const trustDecisions = computed(() =>
-  Array.isArray(decisionCenter.value.decisions) ? decisionCenter.value.decisions : []
-);
+const trustDecisions = computed(() => decisionCenter.value?.decisions ?? []);
 const trustDecisionRows = computed(() => trustDecisions.value.map(item => {
   const rows = item.has_drilldown && (item.target === 'course-mgmt' || item.target === 'duplicate-review')
     ? trustStudentRows(item, 20)
@@ -1011,14 +1015,6 @@ const openPaymentCenter = (student) => {
 const formatTime = (timeStr) => timeStr || '--:--';
 
 
-const localTodayYmd = () => {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-};
-
 const getToken = () => {
   const session = JSON.parse(localStorage.getItem('alltrue_session') || '{}');
   return session?.access_token || '';
@@ -1055,21 +1051,30 @@ const addDaysYmd = (days) => {
   return `${y}-${m}-${day}`;
 };
 
-const loadExceptionWorkflows = async () => {
+const loadExceptionWorkflows = async (signal) => {
   if (!props.branchId) return;
-  const token = getToken();
+  const branchId = props.branchId;
+  const request = ++leaveRequest;
+  const current = () => request === leaveRequest && branchId === props.branchId;
   exceptionWorkflowLoading.value = true;
   exceptionWorkflowError.value = '';
   try {
-    const rows = await listExceptionWorkflows(token, { branchId: props.branchId, type: 'student_leave' });
+    const rows = await listExceptionWorkflows(getToken(), { branchId, type: 'student_leave', signal });
+    if (!current()) return;
+    if (rows.some(row => !row?.status || (row.campus_id != null && row.campus_id !== Number(branchId)))) {
+      throw new Error('請假清單尚未確認');
+    }
     exceptionWorkflows.value = rows
       .filter(row => isPendingWorkflowStatus(row.status))
       .sort((a, b) => String(a.due_at || a.created_at || '').localeCompare(String(b.due_at || b.created_at || '')));
-  } catch (e) {
-    exceptionWorkflowError.value = e?.message || '家長請假載入失敗';
+    unavailable.value.delete('家長請假');
+  } catch {
+    if (!current()) return;
+    unavailable.value.add('家長請假');
+    exceptionWorkflowError.value = '家長請假載入失敗';
     exceptionWorkflows.value = [];
   } finally {
-    exceptionWorkflowLoading.value = false;
+    if (current()) exceptionWorkflowLoading.value = false;
   }
 };
 
@@ -1103,20 +1108,23 @@ const closeWorkflowDecision = () => {
 };
 
 const loadWorkflowDetail = async (workflow) => {
+  const scope = campusVersion;
   const token = getToken();
   workflowActionId.value = workflow.id;
   exceptionWorkflowError.value = '';
   try {
     const detail = await getExceptionWorkflow(token, workflow.id);
+    if (scope !== campusVersion) return;
     setWorkflowCandidates(workflow.id, detail?.candidates || []);
   } catch (e) {
-    exceptionWorkflowError.value = e?.message || '案件詳情載入失敗';
+    if (scope === campusVersion) exceptionWorkflowError.value = e?.message || '案件詳情載入失敗';
   } finally {
-    workflowActionId.value = null;
+    if (scope === campusVersion) workflowActionId.value = null;
   }
 };
 
 const generateCandidates = async (workflow) => {
+  const scope = campusVersion;
   const token = getToken();
   workflowActionId.value = workflow.id;
   exceptionWorkflowError.value = '';
@@ -1127,51 +1135,57 @@ const generateCandidates = async (workflow) => {
       endDate: window.endDate,
       limit: MAKEUP_CANDIDATE_LIMIT,
     });
+    if (scope !== campusVersion) return;
     setWorkflowCandidates(workflow.id, result?.candidates || []);
     await loadExceptionWorkflows();
   } catch (e) {
+    if (scope !== campusVersion) return;
     exceptionWorkflowError.value = e?.message || '產生候選時段失敗';
   } finally {
-    workflowActionId.value = null;
+    if (scope === campusVersion) workflowActionId.value = null;
   }
 };
 
 const confirmCandidate = async (workflow, candidate) => {
+  const scope = campusVersion;
   const token = getToken();
   workflowActionId.value = workflow.id;
   exceptionWorkflowError.value = '';
   try {
     await confirmExceptionWorkflowCandidate(token, workflow.id, candidate.id);
+    if (scope !== campusVersion) return;
     setWorkflowCandidates(workflow.id, []);
-    await loadExceptionWorkflows();
     loadData();
     workflowDecisionModal.value = null;
     showWorkflowToast('補課已安排，原請假案件已結案');
     window.dispatchEvent(new CustomEvent('alltrue-refresh-badges'));
   } catch (e) {
+    if (scope !== campusVersion) return;
     workflowDecisionError.value = e?.message || '確認補課失敗';
   } finally {
-    workflowActionId.value = null;
+    if (scope === campusVersion) workflowActionId.value = null;
   }
 };
 
 const waiveWorkflow = async (workflow) => {
   const reason = workflowDecisionReason.value.trim();
+  const scope = campusVersion;
   const token = getToken();
   workflowActionId.value = workflow.id;
   exceptionWorkflowError.value = '';
   try {
     await waiveExceptionWorkflow(token, workflow.id, { reason });
+    if (scope !== campusVersion) return;
     setWorkflowCandidates(workflow.id, []);
-    await loadExceptionWorkflows();
     loadData();
     workflowDecisionModal.value = null;
     showWorkflowToast('請假已核准，案件已結案');
     window.dispatchEvent(new CustomEvent('alltrue-refresh-badges'));
   } catch (e) {
+    if (scope !== campusVersion) return;
     workflowDecisionError.value = e?.message || '標記不補課失敗';
   } finally {
-    workflowActionId.value = null;
+    if (scope === campusVersion) workflowActionId.value = null;
   }
 };
 
@@ -1181,20 +1195,22 @@ const rejectWorkflow = async (workflow) => {
     workflowDecisionError.value = '請填寫退回原因';
     return;
   }
+  const scope = campusVersion;
   const token = getToken();
   workflowActionId.value = workflow.id;
   exceptionWorkflowError.value = '';
   try {
     await rejectExceptionWorkflow(token, workflow.id, { reason });
+    if (scope !== campusVersion) return;
     setWorkflowCandidates(workflow.id, []);
-    await loadExceptionWorkflows();
     loadData();
     workflowDecisionModal.value = null;
     showWorkflowToast('請假已退回，原堂次已恢復排課');
   } catch (e) {
+    if (scope !== campusVersion) return;
     workflowDecisionError.value = e?.message || '退回請假失敗';
   } finally {
-    workflowActionId.value = null;
+    if (scope === campusVersion) workflowActionId.value = null;
   }
 };
 
@@ -1216,47 +1232,49 @@ const submitWorkflowDecision = async () => {
   await waiveWorkflow(modal.workflow);
 };
 
-async function loadTodaySchedule(token, baseUrl) {
-  const mine = ++daySequence;
-  const branch = Number(props.branchId);
-  const current = () => mine === daySequence && Number(props.branchId) === branch;
-  heroLoading.value = !todaySchedules.value.length;
-  scheduleError.value = false;
-  try {
-    const res = await authedFetchRetry401(baseUrl + '/v1/director/today-sessions?branch_id=' + branch, {
-      headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
-    });
-    if (!res.ok) throw new Error('Director day unavailable');
-    const payload = await res.json();
-    if (current()) todaySchedules.value = directorDayRows(payload, branch, ymdInTaipei());
-  } catch {
-    if (current()) {
-      todaySchedules.value = [];
-      scheduleError.value = true;
-    }
-  } finally {
-    if (current()) heroLoading.value = false;
-  }
-}
-
+// Only a complete read can establish a zero. Keep unavailable sources distinct
+// from the other cards, including after a quiet refresh from KeepAlive.
 const loadData = async ({ quiet = false } = {}) => {
   if (!props.branchId) return;
-
-  const token = getToken();
+  const branch = Number(props.branchId);
+  dashboardRequest?.abort();
+  const request = new AbortController();
+  dashboardRequest = request;
+  dashboardDay.value = ymdInTaipei();
+  const current = () => dashboardRequest === request && branch === Number(props.branchId);
+  const { signal } = request;
   const baseUrl = getBaseUrl();
-  if (!quiet) dashboardLoading.value = true;
-  dashboardPrimaryError.value = '';
-
-  try {
-    const alertsPromise = (async () => {
-      try {
-    const alertsParams = new URLSearchParams({ branch_id: String(props.branchId) });
-    const alertsResp = await authedFetchRetry401(`${baseUrl}/v1/alerts/tuition?${alertsParams}`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }
+  const token = getToken();
+  const read = async (path) => {
+    const res = await authedFetchRetry401(baseUrl + '/v1/' + path, {
+      signal, headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
     });
-    if (alertsResp.ok) {
-      const alertsJson = await alertsResp.json();
-      const alertList = Array.isArray(alertsJson) ? alertsJson : (alertsJson.low_balance || []);
+    if (!res.ok) throw new Error('Dashboard read failed');
+    return res.json();
+  };
+  const load = (name, fetchResult, apply, reset) => async () => {
+    if (!current()) return;
+    try {
+      const result = await fetchResult();
+      if (!current()) return;
+      apply(result);
+      unavailable.value.delete(name);
+    } catch {
+      if (!current()) return;
+      unavailable.value.add(name);
+      reset();
+    }
+  };
+
+  if (!quiet) dashboardLoading.value = true;
+  dashboardChecking.value = true;
+  heroLoading.value = !todaySchedules.value.length;
+  sdLoading.value = true;
+  const timeout = setTimeout(() => request.abort(), 15000);
+  try {
+    const setPaymentAlerts = (payload) => {
+      const alertList = Array.isArray(payload) ? payload : payload?.low_balance;
+      if (!Array.isArray(alertList)) throw new Error('Missing tuition alerts');
       // 不再在前端二次過濾：帳務中心顯示 API 全量，主任總覽必須同筆數（API 已依 branch_id 過濾）。
       tuitionAlertRows.value = alertList;
       lowBalanceStudents.value = alertList
@@ -1276,97 +1294,92 @@ const loadData = async ({ quiet = false } = {}) => {
           settlement_day: c.settlement_day ?? null,
           schedule_mode: c.schedule_mode ?? 'count',
         }));
-    }
-      } catch (err) {
-        console.error('Failed to load alerts:', err);
-      }
-    })();
-
-    const trustPromise = (async () => {
-      try {
-        const trustParams = new URLSearchParams({ branch_id: String(props.branchId) });
-        const trustResp = await authedFetchRetry401(`${baseUrl}/v1/director/operations-trust?${trustParams}`, {
-          headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-        });
-        if (trustResp.ok) {
-          const trustJson = await trustResp.json();
-          operationsTrust.value = trustJson?.data || null;
-          const dc = operationsTrust.value?.decision_center;
-          if (dc) {
-            const branch = Number(props.branchId) || 0;
-            const keys = Array.isArray(dc.decisions) ? dc.decisions.map((d) => d.key).filter(Boolean) : [];
-            await trackTrustEventOnce('director_trust_score_shown', branch, {
-              score: Number(dc.score) || 0,
-              status: String(dc.status || ''),
-              critical_count: Number(dc.critical_count) || 0,
-              warning_count: Number(dc.warning_count) || 0,
-              decision_count: keys.length,
-              decision_keys: keys,
-            }, 'score');
-            await nextTick();
-            setupTrustImpressions();
-          }
-        } else {
-          operationsTrust.value = null;
-        }
-      } catch (err) {
-        console.error('Failed to load operations trust:', err);
-        operationsTrust.value = null;
-      }
-    })();
-
+    };
+    // Both review lists belong to this refresh, including the empty-state decision.
     await runDashboardLoaders({
-      schedules: () => loadTodaySchedule(token, baseUrl),
-      alerts: () => alertsPromise,
-      trust: () => trustPromise,
-      notifications: () => loadNotificationSummary(token, baseUrl),
-      workflows: () => loadExceptionWorkflows(),
+      schedules: load('今日課表', () => read('director/today-sessions?branch_id=' + branch), (payload) => {
+        todaySchedules.value = directorDayRows(payload, branch, dashboardDay.value);
+        scheduleError.value = false;
+        heroLoading.value = false;
+      }, () => {
+        todaySchedules.value = [];
+        scheduleError.value = true;
+        heroLoading.value = false;
+      }),
+      alerts: load('繳費與續課', () => read('alerts/tuition?branch_id=' + branch), setPaymentAlerts, () => {
+        tuitionAlertRows.value = [];
+        lowBalanceStudents.value = [];
+      }),
+      trust: load('課表正確度', () => read('director/operations-trust?branch_id=' + branch), (payload) => {
+        const dc = directorDecisionCenter(payload);
+        decisionCenter.value = dc;
+        if (!dc) return;
+        const keys = dc.decisions.map((d) => d.key).filter(Boolean);
+        void trackTrustEventOnce('director_trust_score_shown', branch, {
+          score: dc.score,
+          status: String(dc.status || ''),
+          critical_count: dc.critical_count,
+          warning_count: dc.warning_count,
+          decision_count: keys.length,
+          decision_keys: keys,
+        }, 'score');
+        nextTick(() => {
+          if (current()) setupTrustImpressions();
+        });
+      }, () => { decisionCenter.value = null; }),
+      workflows: () => current() && loadExceptionWorkflows(signal),
+      notifications: load('通知', () => readNotifications(read, branch), ({ count, items }) => {
+        unreadNotificationCount.value = count;
+        notificationSummary.value = items;
+      }, () => {
+        unreadNotificationCount.value = 0;
+        notificationSummary.value = [];
+      }),
+      evaluations: load('評量', () => read('learning-records?branch_id=' + branch + '&status=pending,changes_requested&only_started=1&per_page=100&sort=session_date'), (payload) => {
+        const { items, total, complete } = directorEvaluations(payload);
+        pendingEvaluations.value = items;
+        pendingEvaluationsTotal.value = total;
+        pendingEvaluationsComplete.value = complete;
+      }, () => {
+        pendingEvaluations.value = [];
+        pendingEvaluationsTotal.value = 0;
+        pendingEvaluationsComplete.value = false;
+      }),
+      makeup: load('待補點名', () => read('attendance/ended-sessions?branch_id=' + branch + '&per_page=1'), (payload) => {
+        pendingMakeupCount.value = directorTaskCount(payload?.meta?.total ?? payload?.total);
+      }, () => { pendingMakeupCount.value = 0; }),
+      discrepancies: load('課表回報', () => fetchDiscrepancySummary(branch, signal), (summary) => {
+        sdSummary.value = { pending: directorTaskCount(summary?.pending) };
+      }, () => { sdSummary.value = { pending: 0 }; }),
+      duplicates: load('重疊課程', () => fetchP2ReviewGroups({ campusId: branch, signal }), (list) => {
+        duplicateReviewPending.value = list.total;
+      }, () => { duplicateReviewPending.value = 0; }),
     });
-
-
-  try {
-    const pendingRes = await authedFetchRetry401(
-      `${baseUrl}/v1/learning-records?branch_id=${props.branchId}&status=pending,changes_requested&only_started=1&per_page=100&sort=session_date`,
-      { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } }
-    );
-    if (pendingRes.ok) {
-      const pendingJson = await pendingRes.json();
-      pendingEvaluations.value = pendingJson.data || [];
-      pendingEvaluationsTotal.value = Number(pendingJson.total ?? pendingEvaluations.value.length);
-      // OFFSET pagination reports the full total. Without it, a full page may be truncated.
-      pendingEvaluationsComplete.value = pendingJson.total != null
-        ? pendingEvaluations.value.length === pendingEvaluationsTotal.value
-        : pendingEvaluations.value.length < 100;
+    if (!current()) return;
+    const finished = new Date();
+    if (dashboardDay.value !== ymdInTaipei(finished)) {
+      unavailable.value.add('今日課表');
+      todaySchedules.value = [];
+      scheduleError.value = true;
+      return;
     }
-  } catch (err) {
-    console.error('Failed to load pending evaluations:', err);
-  }
-
-  try {
-    const makeupParams = new URLSearchParams({ branch_id: String(props.branchId), per_page: '1' });
-    const makeupRes = await authedFetchRetry401(`${baseUrl}/v1/attendance/ended-sessions?${makeupParams}`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }
-    });
-    if (makeupRes.ok) {
-      const makeupJson = await makeupRes.json();
-      pendingMakeupCount.value = Number(makeupJson?.meta?.total ?? makeupJson?.total ?? 0);
-    }
-  } catch (err) {
-    console.error('Failed to load makeup count:', err);
-  }
-
-    dashboardLastUpdated.value = new Date().toLocaleTimeString('zh-TW', {
+    dashboardLastUpdated.value = finished.toLocaleTimeString('zh-TW', {
+      timeZone: 'Asia/Taipei',
       hour: '2-digit', minute: '2-digit', hour12: false,
     });
-  } catch (err) {
-    dashboardPrimaryError.value = err?.message || '部分今日資料無法載入';
   } finally {
-    dashboardLoading.value = false;
+    clearTimeout(timeout);
+    if (current()) {
+      dashboardChecking.value = false;
+      dashboardLoading.value = false;
+      sdLoading.value = false;
+    }
   }
 };
 
 const loadSecondaryData = async () => {
   if (!props.branchId || secondaryLoading.value || secondaryLoaded.value) return;
+  const scope = campusVersion;
   const token = getToken();
   const baseUrl = getBaseUrl();
   secondaryLoading.value = true;
@@ -1376,6 +1389,7 @@ const loadSecondaryData = async () => {
     loadAdoptionWeeklyMetrics(token, baseUrl),
   ]);
 
+  if (scope !== campusVersion) return;
   secondaryLoaded.value = true;
   secondaryLoading.value = false;
 };
@@ -1393,7 +1407,6 @@ const fetchTeacherAssessmentFillRates = async ({ branch_id, days = 14 }) => {
 const refreshDashboard = async () => {
   secondaryLoaded.value = false;
   await loadData();
-  await loadPendingReviewSummaries();
   if (dashboardViewMode.value === 'full') await loadSecondaryData();
 };
 
@@ -1402,34 +1415,24 @@ const notificationTypeLabel = (type) => {
   return map[type] || '通知';
 };
 
-const loadNotificationSummary = async (token, baseUrl) => {
+const readNotifications = async (read, branch) => {
+  const json = await read('notifications?branch_id=' + branch + '&read=unread&per_page=3');
+  if (!Array.isArray(json?.data)) throw new Error('Missing notification summary');
+  // Prefer the same count as the sidebar. Older responses may supply their own explicit count.
+  let count;
   try {
-    const params = new URLSearchParams({
-      branch_id: String(props.branchId), read: 'unread', per_page: '3',
-    });
-    const res = await authedFetchRetry401(`${baseUrl}/v1/notifications?${params}`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }
-    });
-    if (!res.ok) { unreadNotificationCount.value = 0; notificationSummary.value = []; return; }
-    const json = await res.json();
-    // 數字與側欄／通知中心同源（action-inbox/count）；列表端點只負責摘要清單。
-    try {
-      const countRes = await authedFetchRetry401(`${baseUrl}/v1/action-inbox/count?branch_id=${props.branchId}`, {
-        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }
-      });
-      unreadNotificationCount.value = countRes.ok
-        ? parseInboxCount(await countRes.json()).notificationsUnread
-        : Number(json.unread_count || 0);
-    } catch {
-      unreadNotificationCount.value = Number(json.unread_count || 0);
-    }
-    notificationSummary.value = (json.data || []).map(item => ({
-      id: item.id, title: item.Title || '通知', typeLabel: notificationTypeLabel(item.Type),
-    }));
-  } catch (err) {
-    console.error('Failed to load notification summary:', err);
-    unreadNotificationCount.value = 0; notificationSummary.value = [];
+    const payload = await read('action-inbox/count?branch_id=' + branch);
+    directorTaskCount(payload?.notifications_unread);
+    count = parseInboxCount(payload).notificationsUnread;
+  } catch {
+    count = directorTaskCount(json.unread_count);
   }
+  return {
+    count,
+    items: json.data.map(item => ({
+      id: item.id, title: item.Title || '通知', typeLabel: notificationTypeLabel(item.Type),
+    })),
+  };
 };
 
 const goToNotifications = () => emit('navigate', { target: 'notifications' });
@@ -1485,6 +1488,7 @@ const getSubjectLabel = (val) => {
 
 const approveEvaluation = async (evalItem) => {
   if (!confirm('確認核准此評量？')) return;
+  const scope = campusVersion;
   const token = getToken();
   const baseUrl = getBaseUrl();
   try {
@@ -1493,18 +1497,20 @@ const approveEvaluation = async (evalItem) => {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({}),
     });
+    if (scope !== campusVersion) return;
     if (res.ok) {
       pendingEvaluations.value = pendingEvaluations.value.filter(e => e.id !== evalItem.id);
       pendingEvaluationsTotal.value = Math.max(0, pendingEvaluationsTotal.value - 1);
       loadData();
-    } else { const err = await res.json(); alert('核准失敗: ' + (err.message || '')); }
-  } catch { alert('核准失敗'); }
+    } else { const err = await res.json(); if (scope === campusVersion) alert('核准失敗: ' + (err.message || '')); }
+  } catch { if (scope === campusVersion) alert('核准失敗'); }
 };
 
 // One way to send an evaluation back (Founder 2026-12-04): 需修改, whose note becomes the director's comment.
 const requestEvaluationChanges = async (evalItem) => {
   const note = prompt('請寫要老師修改的地方（會存成主任評語，老師看得到，家長看不到）：');
   if (!note) return;
+  const scope = campusVersion;
   const token = getToken();
   const baseUrl = getBaseUrl();
   try {
@@ -1513,14 +1519,24 @@ const requestEvaluationChanges = async (evalItem) => {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ ReviewNote: note }),
     });
-    loadData();
+    if (scope === campusVersion) loadData();
   } catch (e) { console.error(e); }
 };
 
 const copyPaymentMessage = async (student) => {
+  const scope = campusVersion;
   const token = getToken();
   const baseUrl = getBaseUrl();
   const studentId = student.student_id;
+  const copy = async (message, success = '繳費通知已複製到剪貼簿！') => {
+    if (scope !== campusVersion) return;
+    try {
+      await navigator.clipboard.writeText(message);
+      if (scope === campusVersion) alert(success);
+    } catch {
+      if (scope === campusVersion) prompt('請手動複製以下訊息：', message);
+    }
+  };
 
   if (student.alert_type === 'low_sessions') {
     const n = Number(student.remaining_lessons ?? 0);
@@ -1529,9 +1545,7 @@ const copyPaymentMessage = async (student) => {
       ? '課程堂數已用完；若需繼續上課，請與補習班聯繫安排續課。'
       : `課程目前僅剩 ${n} 堂，即將用完；如需續課，請與補習班聯繫。`;
     const msg = `親愛的家長您好，\n\n${name} 同學：${line}\n\n如有疑問，歡迎聯繫補習班，謝謝！`;
-    try { await navigator.clipboard.writeText(msg); alert('續課提醒已複製到剪貼簿！'); }
-    catch { prompt('請手動複製以下訊息：', msg); }
-    return;
+    return copy(msg, '續課提醒已複製到剪貼簿！');
   }
 
   if (student.alert_type === 'monthly_due_soon') {
@@ -1542,16 +1556,12 @@ const copyPaymentMessage = async (student) => {
     else line = `月結繳費日將至（剩 ${d} 天），請留意於期限內完成繳費。`;
     const due = student.due_date ? `（繳費日：${student.due_date}）` : '';
     const msg = `親愛的家長您好，\n\n${student.raw_name || student.name.split(' — ')[0]} 同學${due}\n${line}\n\n如有疑問，歡迎聯繫補習班，謝謝！`;
-    try { await navigator.clipboard.writeText(msg); alert('繳費通知已複製到剪貼簿！'); }
-    catch { prompt('請手動複製以下訊息：', msg); }
-    return;
+    return copy(msg);
   }
 
   if (!studentId) {
     const msg = `親愛的家長您好，\n\n${student.raw_name || student.name.split(' — ')[0]} 同學的課程剩餘 ${student.remaining_lessons} 堂，請盡速繳費，以免影響上課。\n\n如有疑問，歡迎聯繫補習班，謝謝！`;
-    try { await navigator.clipboard.writeText(msg); alert('繳費通知已複製到剪貼簿！'); }
-    catch { prompt('請手動複製以下訊息：', msg); }
-    return;
+    return copy(msg);
   }
 
   try {
@@ -1560,10 +1570,9 @@ const copyPaymentMessage = async (student) => {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.message || '取得失敗');
-    try { await navigator.clipboard.writeText(data.message); alert('繳費通知已複製到剪貼簿！'); }
-    catch { prompt('請手動複製以下訊息：', data.message); }
+    return copy(data.message);
   } catch (e) {
-    alert('無法取得繳費通知：' + (e.message || ''));
+    if (scope === campusVersion) alert('無法取得繳費通知：' + (e.message || ''));
   }
 };
 
@@ -1573,10 +1582,12 @@ const scrollTo = (section) => {
 };
 
 const applyFocusFromInbox = async () => {
+  const scope = campusVersion;
   const section = props.focusSection || (props.focusWorkflowId ? 'exception-workflows' : null);
   const wfId = Number(props.focusWorkflowId || 0);
   if (!section && wfId <= 0) return;
   await nextTick();
+  if (scope !== campusVersion) return;
   if (section) scrollTo(section);
   if (wfId <= 0) return;
   workflowFocusError.value = '';
@@ -1584,7 +1595,8 @@ const applyFocusFromInbox = async () => {
   if (!match) {
     try {
       match = await getExceptionWorkflow(getToken(), wfId);
-      if (!match) { workflowFocusError.value = '找不到此案件或沒有權限'; return; }
+      if (scope !== campusVersion || wfId !== Number(props.focusWorkflowId)) return;
+      if (!match || (match.campus_id != null && match.campus_id !== Number(props.branchId))) { workflowFocusError.value = '找不到此案件或沒有權限'; return; }
       exceptionWorkflows.value = reconcileFocusedWorkflowList(exceptionWorkflows.value, match);
       if (!isPendingWorkflowStatus(match.status)) {
         // Already handled (waived/confirmed/rejected) — do not resurrect it into the
@@ -1593,11 +1605,12 @@ const applyFocusFromInbox = async () => {
         return;
       }
     } catch (err) {
-      workflowFocusError.value = err?.message || '無法載入指定案件';
+      if (scope === campusVersion) workflowFocusError.value = err?.message || '無法載入指定案件';
       return;
     }
   }
   await nextTick();
+  if (scope !== campusVersion) return;
   const row = document.getElementById(`exception-workflow-${wfId}`);
   if (row) {
     row.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1612,41 +1625,77 @@ const applyFocusFromInbox = async () => {
 
 watch(() => [props.focusWorkflowId, props.focusSection, exceptionWorkflows.value.length], () => { applyFocusFromInbox(); });
 
-watch(() => props.branchId, () => {
-  daySequence += 1;
-  todaySchedules.value = [];
+function endDashboardScope() {
+  campusVersion += 1;
+  leaveRequest += 1;
+  dashboardRequest?.abort();
+  dashboardRequest = null;
   teardownTrustImpressions();
+  if (workflowToastTimer) clearTimeout(workflowToastTimer);
+}
+
+watch(() => props.branchId, () => {
+  endDashboardScope();
+  unavailable.value.clear();
+  dashboardLastUpdated.value = '';
+  dashboardChecking.value = true;
+  todaySchedules.value = [];
+  decisionCenter.value = null;
+  pendingEvaluations.value = [];
+  pendingEvaluationsTotal.value = 0;
+  pendingEvaluationsComplete.value = false;
+  tuitionAlertRows.value = [];
+  lowBalanceStudents.value = [];
+  pendingMakeupCount.value = 0;
+  notificationSummary.value = [];
+  unreadNotificationCount.value = 0;
+  duplicateReviewPending.value = 0;
+  sdSummary.value = { pending: 0 };
+  exceptionWorkflows.value = [];
+  exceptionWorkflowError.value = '';
+  workflowCandidates.value = {};
+  selectedWorkflowCandidates.value = {};
+  selectedWorkflowCandidateDates.value = {};
+  workflowActionId.value = null;
+  closeWorkflowDecision();
+  workflowToast.value = '';
+  workflowFocusError.value = '';
+  paymentSlipOpen.value = false;
+  paymentSlipInvoiceId.value = null;
+  paymentSlipStudentClassId.value = null;
+  showAllPayments.value = false;
   secondaryLoaded.value = false;
+  secondaryLoading.value = false;
   analysisOpen.value = false;
+  adoptionTaskLoading.value = false;
+  adoptionActivityLoading.value = false;
+  adoptionWeeklyMetricsLoading.value = false;
   adoptionTaskRows.value = [];
   adoptionActivityRows.value = [];
   adoptionWeeklyMetrics.value = null;
   loadData();
-  loadPendingReviewSummaries();
   if (dashboardViewMode.value === 'full') loadSecondaryData();
 });
 onMounted(async () => {
+  const scope = campusVersion;
   trackTrustEventOnce('dashboard_opened', Number(props.branchId) || 0, {
     role: 'director',
     page: 'director-dashboard',
   }, 'open');
   await loadData();
-  await loadPendingReviewSummaries();
+  if (scope !== campusVersion) return;
   if (dashboardViewMode.value === 'full') await loadSecondaryData();
-  applyFocusFromInbox();
+  if (scope === campusVersion) applyFocusFromInbox();
 });
 
 // Kept alive by App.vue: refresh in the background on return, keeping the cards on screen.
 let dashboardActivatedOnce = false;
 onActivated(() => {
-  if (dashboardActivatedOnce) { void loadData({ quiet: true }); void loadPendingReviewSummaries(); }
+  if (dashboardActivatedOnce) void loadData({ quiet: true });
   dashboardActivatedOnce = true;
 });
 
-onBeforeUnmount(() => {
-  teardownTrustImpressions();
-  if (workflowToastTimer) clearTimeout(workflowToastTimer);
-});
+onBeforeUnmount(endDashboardScope);
 </script>
 
 <style scoped>
@@ -3134,7 +3183,8 @@ onBeforeUnmount(() => {
 .director-state strong { color: var(--ds-ink); font-size: 14px; }
 .director-state .material-symbols-outlined { color: var(--ds-success); font-size: 25px; }
 .director-state--compact { display: flex; align-items: center; gap: 9px; min-height: 52px; padding: 18px 22px; }
-.director-state--error strong, .director-inline-error { color: var(--ds-danger); }
+.director-state--error { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 6px 4px; }
+.director-state--error strong, .director-inline-error { color: var(--ds-danger-text); }
 .director-inline-error { margin: 0 22px 16px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--ds-danger) 35%, var(--ds-hairline)); border-radius: 6px; background: var(--ds-danger-wash); font-size: 12px; }
 .director-risk-disclosure summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); font-weight: 800; cursor: pointer; list-style: none; }
 .director-risk-disclosure summary::-webkit-details-marker { display: none; }

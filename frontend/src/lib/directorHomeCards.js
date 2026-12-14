@@ -32,10 +32,8 @@ export function oldestEvaluationAge(evaluations = [], todayYmd) {
 
 // Plain-word row titles for the 今天要處理 list; unknown ids keep their own title.
 const PLAIN_TITLES = Object.freeze({
-  attendance: '沒點名的課',
   'parent-leave': '家長請假',
   tuition: '催繳與續課',
-  makeup: '補點名要補登',
   'schedule-discrepancy': '老師回報課表不對',
   'duplicate-review': '重疊的課要審',
   evaluations: '評量要審',

@@ -63,6 +63,55 @@ async function installAdmissionsMock(page, { empty = false } = {}) {
 }
 
 test.describe('Admissions Workflow Clarity Browser Verification', () => {
+  test('jump directly to an overdue inquiry without opening unrelated details or writing', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.clock.setFixedTime(new Date('2026-12-14T00:00:00+08:00'));
+    const requests = [];
+    const writes = [];
+    function lead(id) {
+      return { id, campus_id: 1, status: 'new', student_name: id === 1 ? '到期案例' : '後續案例' + id,
+        parent_phone: '******1234', subject: 'Math', owner_id: null, next_action: 'claim',
+        follow_up_at: id === 1 ? '2026-12-13T16:00:00Z' : '2026-12-15', history: [], preferred_slots: [] };
+    }
+    await page.route('**/api/v1/**', async route => {
+      const request = route.request();
+      if (request.method() !== 'GET') {
+        writes.push(request.method());
+        return route.fulfill({ status: 409, json: {} });
+      }
+      const url = new URL(request.url());
+      const p = url.pathname;
+      if (p.endsWith('/admission-inquiries')) {
+        const work = url.searchParams.get('work') || '';
+        requests.push([work, url.searchParams.get('page') || '1']);
+        const data = work === 'due' ? [lead(1)] : Array.from({ length: 50 }, (_, i) => lead(151 - i));
+        return route.fulfill({ json: {
+          data, current_page: 1, last_page: work === 'due' ? 1 : 4, per_page: 50, total: work === 'due' ? 1 : 151,
+          summary: { due: 1, unclaimed: 151, this_week: 8 }, work_filter: work, follow_up_through: '2026-12-14',
+        } });
+      }
+      if (p.includes('/admission-inquiries/')) {
+        const id = Number(p.split('/').at(-1));
+        requests.push(id);
+        return route.fulfill({ json: lead(id) });
+      }
+      return route.fulfill({ json: p.endsWith('/teachers') ? [] : { data: [] } });
+    });
+    await page.goto('/pilot-mount.html?page=admissions&branch=1');
+    const title = page.locator('.admission-detail h2');
+    await expect(title).toContainText('後續案例151');
+    const today = page.getByRole('button', { name: '1 筆需盡速聯絡' });
+    await today.click();
+    await expect(title).toContainText('到期案例');
+    await expect(today).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.admission-rows button')).toBeFocused();
+    await expect(page.locator('.admission-rows .today')).toHaveText('今日需追蹤');
+    expect(requests).toEqual([['', '1'], 151, ['due', '1'], 1]);
+    expect(writes).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+
+
   test.beforeAll(async () => {
     if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
   });

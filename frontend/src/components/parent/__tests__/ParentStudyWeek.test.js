@@ -133,6 +133,39 @@ describe('ParentStudyWeek (issue 5269 step 4)', () => {
     expect(w.text()).not.toContain('預習第三章');
   });
 
+  it('keeps questions out of the default parent experience', async () => {
+    const w = await mountIt();
+    expect(w.find('details').exists()).toBe(false);
+    expect(w.find('input').exists()).toBe(false);
+  });
+
+  it.each([
+    null, {}, { data: {} }, { data: [], has_more: true }, { data: ROWS, has_more: '0' },
+    { data: [], week_start: '2026-11-02' }, { data: ROWS, week_end: '2026-11-18' },
+    { data: [...ROWS, ROWS[0]] }, { data: [row(4, '2026-11-16')] }, { data: [null] },
+    { data: [row(4, '2026-11-10', { done_at: '2026-02-30' })] },
+    { data: [row(4, '2026-11-10', { title: ' ' })] },
+    { data: [row(4, '2026-11-10', { done_at: undefined })] },
+  ])('does not mistake a malformed or mismatched week for a valid answer (%#)', async (body) => {
+    getParentStudyTasks.mockResolvedValueOnce(body);
+    const w = await mountIt();
+    expect(byId(w, 'study-retry').exists()).toBe(true);
+    expect(byId(w, 'study-days').exists()).toBe(false);
+    expect(byId(w, 'study-empty').exists()).toBe(false);
+  });
+
+  it('requires proof of completeness at the original limit', async () => {
+    const data = Array.from({ length: 100 }, (_, i) => row(i + 1, '2026-11-10', { done_at: '2026-11-12' }));
+    getParentStudyTasks.mockResolvedValueOnce({ data });
+    const legacy = await mountIt();
+    expect(legacy.text()).toContain('只列出前 100 項');
+    expect(legacy.text()).not.toContain('都完成');
+    expect(legacy.find('[role="progressbar"]').exists()).toBe(false);
+    getParentStudyTasks.mockResolvedValueOnce({ data, has_more: false });
+    const complete = await mountIt();
+    expect(complete.text()).toContain('100 項任務都完成');
+  });
+
   it('has no axe violations in the list, empty and error states', async () => {
     const ok = await mountIt();
     expect((await axe.run(ok.element)).violations.map((v) => v.id)).toEqual([]);

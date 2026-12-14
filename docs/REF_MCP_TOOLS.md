@@ -17,12 +17,12 @@
 
 ## 教職員更新 · search_help
 
-用關鍵字搜尋適用的教職員功能更新，取得標題、日期和摘要。
+查操作說明，依身分回傳更新標題、日期和摘要。無法查即時狀態或代操作。無相符說明請澄清。
 
 <details><summary>輸入與結果格式</summary>
 
 ```json
-{"inputSchema":{"properties":{"query":{"description":"要查的詞，例如「請假」「各科輪流排」","minLength":1,"maxLength":100,"type":"string"},"limit":{"default":5,"minimum":1,"maximum":10,"type":"integer"}},"type":"object","required":["query"]},"outputSchema":{"properties":{"results":{"maxItems":10,"items":{"additionalProperties":false,"properties":{"title":{"type":"string"},"date":{"type":"string"},"text":{"maxLength":300,"type":"string"}},"type":"object","required":["title","date","text"]},"type":"array"}},"type":"object","required":["results"]}}
+{"inputSchema":{"properties":{"query":{"description":"操作關鍵字或中文問句，例如「各科輪流排」「預排課會算進點名進度嗎？」","minLength":1,"maxLength":100,"type":"string"},"limit":{"default":5,"minimum":1,"maximum":10,"type":"integer"}},"type":"object","required":["query"]},"outputSchema":{"properties":{"results":{"maxItems":10,"items":{"additionalProperties":false,"properties":{"title":{"type":"string"},"date":{"type":"string"},"text":{"maxLength":300,"type":"string"}},"type":"object","required":["title","date","text"]},"type":"array"}},"type":"object","required":["results"]}}
 ```
 
 </details>

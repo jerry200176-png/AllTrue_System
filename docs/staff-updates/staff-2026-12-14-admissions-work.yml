@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-14-admissions-work
+    published_at: "2026-12-14"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 從問班待辦找出今天要聯絡的家庭
+    summary: 分校已開放「新生問班」時，按「需盡速聯絡」篩出今天到期或已逾期的詢問。再按一次取消。
+    items:
+      - category: improved
+        text: 要查待認領的問班，按「待認領」就能看還沒有人負責的詢問。同一筆也可能到了聯絡日，兩個數字不要相加。
+      - category: improved
+        text: 查看清單不會替你認領，也不會傳訊息給家長。
+    source_refs:
+      - "changelog:2026-12-14:admissions-work"
