@@ -654,8 +654,8 @@ class AccountingController extends Controller
                     // points to the exact same receipt (never fall back to applied/reversed rows or guess).
                     $unappliedRows = $paymentRows
                         ->filter(fn (array $row) => !$row['is_void']
-                            && !in_array($row['application_status'] ?? '', ['voided', 'refunded'], true)
-                            && (($row['unapplied_amount'] ?? 0) > 0 || ($row['application_status'] ?? '') === 'overpayment_pending_review'))
+                            && !in_array($row['application_status'], ['voided', 'refunded'], true)
+                            && ($row['unapplied_amount'] > 0 || $row['application_status'] === 'overpayment_pending_review'))
                         ->values();
                     $singleReportId = null;
                     if ($unappliedRows->isNotEmpty() && $unappliedRows->every(fn (array $row) => !empty($row['report_id']))) {
