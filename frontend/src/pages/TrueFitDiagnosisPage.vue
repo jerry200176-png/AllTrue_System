@@ -2,7 +2,7 @@
   <div class="tf-diag-page">
     <AtPageHeader
       title="錯誤診斷"
-      description="依課堂觀察提出結構化診斷提案，並由教師確認（非外部 LLM）。"
+      description="根據課堂觀察找出可能的錯因，並由老師確認。"
       icon="psychology"
     >
       <template #actions>
@@ -26,7 +26,7 @@
         description="請從今日課程清單選擇一堂課再進入診斷。"
       />
 
-      <form v-else class="tf-diag-form" @submit.prevent="saveDiagnosis">
+      <TrueFitStageForm v-else class="tf-diag-form" :load="loadExisting" :saving="saving" @save="saveDiagnosis">
         <fieldset class="tf-diag-fieldset">
           <legend>主要迷思</legend>
           <AtField label="標籤">
@@ -78,13 +78,15 @@
             進入補救計畫
           </AtButton>
         </div>
-      </form>
+      </TrueFitStageForm>
     </AtCard>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, reactive, ref } from 'vue';
+import TrueFitStageForm from '../components/truefit/TrueFitStageForm.vue';
+import { lessonRecord } from '../lib/truefitRoute.js';
 import AtPageHeader from '../components/design-system/AtPageHeader.vue';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtCard from '../components/design-system/AtCard.vue';
@@ -193,31 +195,25 @@ function applySeedIfEmpty(seed) {
 }
 
 async function loadExisting() {
-  if (!props.session) return;
-  error.value = '';
-  try {
-    const [diagPayload, obsPayload] = await Promise.all([
-      fetchTrueFitDiagnosis({ token: props.token, ...sessionQuery() }),
-      fetchTrueFitObservation({ token: props.token, ...sessionQuery() }).catch(() => null),
-    ]);
-    savedRecordId.value = diagPayload?.data?.id || null;
-    if (diagPayload?.data?.source_observation_id != null) {
-      sourceObservationId.value = Number(diagPayload.data.source_observation_id) || null;
-    } else if (obsPayload?.data?.id) {
-      sourceObservationId.value = Number(obsPayload.data.id) || null;
-    }
-    applyDiagnosis(diagPayload?.data?.diagnosis || null);
-    const seed = seedDiagnosisFromObservation(obsPayload?.data?.observation || null);
-    if (shouldApplyContinuumSeed({ savedRecordId: savedRecordId.value, seed })) {
-      applySeedIfEmpty(seed);
-    }
-  } catch (e) {
-    error.value = e?.message || '錯誤診斷載入失敗';
+  const query = { token: props.token, ...sessionQuery() };
+  const [payload, previous] = await Promise.all([
+    fetchTrueFitDiagnosis(query),
+    fetchTrueFitObservation(query)
+      .then((result) => lessonRecord(result, props.session, 'observation', { allowEmpty: true }))
+      .catch(() => null),
+  ]);
+  const row = lessonRecord(payload, props.session, 'diagnosis', { allowEmpty: true });
+  savedRecordId.value = row?.id ?? null;
+  sourceObservationId.value = row?.source_observation_id ?? previous?.id ?? null;
+  applyDiagnosis(row?.diagnosis);
+  const seed = seedDiagnosisFromObservation(previous?.observation);
+  if (shouldApplyContinuumSeed({ savedRecordId: savedRecordId.value, seed })) {
+    applySeedIfEmpty(seed);
   }
 }
 
 async function saveDiagnosis() {
-  if (!props.session) return;
+  if (saving.value || !props.session) return;
   const checks = linesToList(checksText.value);
   if (!checks.length) {
     error.value = '請至少填寫一項建議下一步檢查';
@@ -241,11 +237,12 @@ async function saveDiagnosis() {
         source_observation_id: sourceObservationId.value,
       },
     });
-    savedRecordId.value = payload?.data?.id || null;
-    if (payload?.data?.source_observation_id != null) {
-      sourceObservationId.value = Number(payload.data.source_observation_id) || null;
+    const row = lessonRecord(payload, props.session, 'diagnosis');
+    savedRecordId.value = row.id;
+    if (row.source_observation_id != null) {
+      sourceObservationId.value = Number(row.source_observation_id) || null;
     }
-    applyDiagnosis(payload?.data?.diagnosis || null);
+    applyDiagnosis(row.diagnosis);
     savedHint.value = '診斷已儲存';
   } catch (e) {
     error.value = e?.message || '錯誤診斷儲存失敗';
@@ -254,13 +251,6 @@ async function saveDiagnosis() {
   }
 }
 
-onMounted(loadExisting);
-watch(() => props.session, () => {
-  savedHint.value = '';
-  savedRecordId.value = null;
-  sourceObservationId.value = null;
-  loadExisting();
-});
 </script>
 
 <style scoped>
