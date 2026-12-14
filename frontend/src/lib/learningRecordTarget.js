@@ -66,3 +66,26 @@ export function feedbackFocusState({ isTeacher = false } = {}) {
     isTeacher: Boolean(isTeacher),
   };
 }
+
+/**
+ * 老師／主任在「評量待辦／學習評量表」點選「新留言／有留言／尚未回覆」篩選時，
+ * 家長留言只會出現在已核准的評量上；若停留在「待審核」或預設 90 天視窗，交集恆為 0（#6346）。
+ * 自動放寬狀態與視窗至全部，並收起老師課表區塊，讓留言立即顯現。
+ */
+export function feedbackFilterTransition(feedbackMode, { isTeacher = false } = {}) {
+  if (['has', 'unread', 'awaiting_reply'].includes(feedbackMode)) {
+    return {
+      widenToAll: true,
+      reviewTab: 'all',
+      teacherFilterTab: 'all',
+      teacherPriorityFilter: 'all',
+      onlyUnfilled: false,
+      liftWindow: true,
+      hideTeacherSchedule: Boolean(isTeacher),
+    };
+  }
+  return {
+    widenToAll: false,
+    hideTeacherSchedule: false,
+  };
+}
