@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-13-feedback-confirmation
+    published_at: "2026-12-13"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 找出等你確認的回報
+    summary: 在「我的意見與建議」選「待我確認」，就能找到原本列為「已解決」、等你再試的項目。
+    items:
+      - category: improved
+        text: 重試原本的操作後，選「確認已修好」或「問題仍存在」。管理員的清單會顯示「待回報者確認」。
+      - category: fixed
+        text: 送出後若看到「尚未確認結果」，按「重新讀取」只會查詢這筆回報，不會再送一次。
+    source_refs:
+      - "changelog:2026-12-13:feedback-confirmation"
