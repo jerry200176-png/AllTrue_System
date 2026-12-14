@@ -5,6 +5,7 @@ namespace App\Services\TrueFit;
 use App\Models\ClassSession;
 use App\Models\StudentClass;
 use App\Models\TrueFitObservation;
+use App\Services\TrueFitService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -223,7 +224,8 @@ final class TrueFitObservationService
     private function assertCampusAccess(Request $request, int $campusId): void
     {
         $campusIds = $request->attributes->get('auth_campus_ids', []);
-        if (!empty($campusIds) && !in_array($campusId, $campusIds, true)) {
+        $clean = is_array($campusIds) ? array_map('intval', $campusIds) : [];
+        if ($clean === [] || !in_array($campusId, $clean, true) || !TrueFitService::enabledForCampus($campusId)) {
             throw ValidationException::withMessages(['campus_id' => ['Forbidden: campus not accessible']]);
         }
     }

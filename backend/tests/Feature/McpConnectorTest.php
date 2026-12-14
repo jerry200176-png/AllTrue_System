@@ -123,6 +123,74 @@ class McpConnectorTest extends TestCase
         }
     }
 
+    // #6223: a user's narrower question must never be answered with an unfiltered list.
+    public function test_unsupported_filters_are_not_silently_dropped_or_audited_as_success(): void
+    {
+        $user = $this->allowedUser();
+        $report = BugReport::create([
+            'CampusID' => 1, 'reporter_user_id' => $user->id, 'title' => '測試意見',
+            'description' => '測試說明', 'severity' => 'low', 'status' => 'new',
+        ]);
+        $access = $this->connect($user)['access_token'];
+        $headers = $this->bearer($access);
+        $cases = [
+            ['my_reports', ['limit' => 1, 'status' => 'resolved']],
+            ['my_reports', ['report_id' => $report->id + 1]],
+            ['search_help', ['query' => '請假', 'semester' => 'sample-period']],
+            ['whoami', ['branch_id' => 1]],
+        ];
+        foreach ($cases as [$tool, $arguments]) {
+            $result = $this->postJson('/mcp', $this->rpc($tool, $arguments), $headers)
+                ->assertOk()->json('result');
+            $this->assertTrue($result['isError'], $tool);
+            $this->assertArrayNotHasKey('structuredContent', $result);
+            $this->assertStringContainsString('條件', $result['content'][0]['text']);
+            $this->assertStringNotContainsString('sample-period', json_encode($result, JSON_THROW_ON_ERROR));
+        }
+
+        $events = DB::table('security_audit_events')->where('event_type', 'mcp.call')->orderBy('id')->get();
+        $this->assertCount(count($cases), $events);
+        foreach ($events as $event) {
+            $this->assertSame('failure', $event->outcome);
+            $meta = json_decode($event->metadata, true, flags: JSON_THROW_ON_ERROR);
+            $this->assertSame(0, $meta['result_bytes']);
+            $this->assertContains($meta['arg_keys'] ?? '', ['', 'limit', 'query']);
+            $this->assertStringNotContainsString('sample-period', $event->metadata);
+            $this->assertStringNotContainsString('semester', $event->metadata);
+        }
+
+        // Transport metadata is distinct from a user's filter. Normal read and retry still work.
+        $request = $this->rpc('my_reports', ['limit' => 1]);
+        $request['params']['_meta'] = ['progressToken' => 'sample-progress'];
+        $result = $this->postJson('/mcp', $request, $headers)->assertOk()->json('result');
+        $this->assertFalse($result['isError']);
+        $this->assertSame([$report->id], array_column($result['structuredContent']['reports'], 'id'));
+        $this->assertSame('new', $result['structuredContent']['reports'][0]['status']);
+    }
+
+    public function test_the_discovered_input_contract_and_runtime_agree_on_extra_filters(): void
+    {
+        $headers = $this->bearer($this->connect($this->allowedUser())['access_token']);
+        $payload = $this->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'], $headers)
+            ->assertOk()->getContent();
+        $tools = json_decode($payload, false, flags: JSON_THROW_ON_ERROR)->result->tools;
+        $this->assertSame(['whoami', 'search_help', 'my_reports'], array_column($tools, 'name'));
+        foreach ($tools as $tool) {
+            $schema = $tool->inputSchema;
+            $this->assertFalse($schema->additionalProperties ?? true, $tool->name);
+            $valid = $tool->name === 'search_help' ? ['query' => '請假'] : [];
+            foreach ([false, true] as $extra) {
+                $args = (object) ($valid + ($extra ? ['semester' => 'spring'] : []));
+                $validator = new \JsonSchema\Validator();
+                $validator->validate($args, $schema);
+                $this->assertSame(!$extra, $validator->isValid(), $tool->name);
+                $result = $this->postJson('/mcp', $this->rpc($tool->name, (array) $args), $headers)
+                    ->assertOk()->json('result');
+                $this->assertSame($extra, $result['isError']);
+            }
+        }
+    }
+
     public function test_invalid_business_inputs_return_a_repairable_error_and_do_not_log_values(): void
     {
         $access = $this->connect($this->allowedUser())['access_token'];
@@ -614,12 +682,21 @@ class McpConnectorTest extends TestCase
     {
         $title = '結案欠款可確認不收'; // a director-only card
         $teacher = $this->tool($this->connect($this->allowedUser('T'))['access_token'], 'search_help', ['query' => $title]);
-        $director = $this->tool($this->connect($this->allowedUser('D'))['access_token'], 'search_help', ['query' => $title, 'personal_note' => '0912345678']);
+        $access = $this->connect($this->allowedUser('D'))['access_token'];
+        $director = $this->tool($access, 'search_help', ['query' => $title]);
 
         $this->assertNotContains($title, array_column($teacher['results'], 'title'));
         $this->assertContains($title, array_column($director['results'], 'title'));
+
+        $args = ['query' => $title, 'personal_note' => '0912345678'];
+        $result = $this->postJson('/mcp', $this->rpc('search_help', $args), $this->bearer($access))->assertOk()->json('result');
+        $this->assertTrue($result['isError']);
+        $this->assertArrayNotHasKey('structuredContent', $result);
+        $this->assertStringNotContainsString('0912345678', json_encode($result, JSON_THROW_ON_ERROR));
         $meta = json_decode(DB::table('security_audit_events')->where('event_type', 'mcp.call')->latest('id')->value('metadata'), true);
         $this->assertSame('query', $meta['arg_keys']); // the undeclared key is not stored
+        $this->assertStringNotContainsString('personal_note', json_encode($meta, JSON_THROW_ON_ERROR));
+        $this->assertStringNotContainsString('0912345678', json_encode($meta, JSON_THROW_ON_ERROR));
     }
 
     public function test_search_help_returns_staff_release_notes_and_logs_argument_names_only(): void

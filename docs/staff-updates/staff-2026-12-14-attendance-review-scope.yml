@@ -1,0 +1,19 @@
+updates:
+  - id: staff-2026-12-14-attendance-review-scope
+    published_at: "2026-12-14"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 下課後漏點名，去哪裡補登
+    summary: 當天清單已空，仍可能有已下課的課沒點名。按「查看待補點名」就能核對。
+    items:
+      - category: fixed
+        text: 切換分校後要重新選課。變更日期後，按「查詢」再選一次要補登的課。
+      - category: improved
+        text: 沒收到回應或補登結果無法確認時，先查待補點名與出缺勤紀錄。請勿重複送出。
+      - category: fixed
+        text: 主任查看近七天或指定日期的出缺勤紀錄時，點名摘要會跟著顯示所選期間。
+    source_refs:
+      - "changelog:2026-12-14:attendance-review-scope"
