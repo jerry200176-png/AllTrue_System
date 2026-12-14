@@ -251,6 +251,31 @@
               </tr>
             </tbody>
           </table>
+          <div v-if="parentFeedbackRecords.length > 0" class="eval-feedback-box" data-testid="calendar-parent-feedback">
+            <div class="eval-feedback-head">
+              <span class="eval-summary-title tw:m-0">家長留言（{{ parentFeedbackRecords.length }} 則）</span>
+              <Button
+                type="button"
+                variant="outline"
+                :class="control.row"
+                data-testid="calendar-goto-parent-messages"
+                @click="$emit('goto-parent-messages')"
+              >
+                {{ session.isTeacher ? '前往家長回覆' : '前往家長留言' }}
+              </Button>
+            </div>
+            <ul class="eval-feedback-list">
+              <li v-for="ev in parentFeedbackRecords" :key="`fb-${ev.id}`" class="eval-feedback-item">
+                <div class="eval-feedback-meta">
+                  <span>{{ ev.session_date }}</span>
+                  <span v-if="isFeedbackUnread(ev)" class="eval-feedback-badge eval-feedback-badge--unread">新留言</span>
+                  <span v-else-if="ev.parent_feedback?.awaiting_staff_reply" class="eval-feedback-badge">尚未回覆</span>
+                  <span v-else class="eval-feedback-badge eval-feedback-badge--replied">已回覆</span>
+                </div>
+                <p class="eval-feedback-content">{{ ev.parent_feedback.content }}</p>
+              </li>
+            </ul>
+          </div>
         </div>
         <div v-else-if="session.evalStatus === 'ready'" class="eval-empty">（尚無評量紀錄）</div>
       </section>
@@ -275,7 +300,7 @@
 </template>
 
 <script setup>
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { Alert } from '../../ui/alert';
 import { Button } from '../../ui/button';
 import { control } from '../../ui/page/tones.js';
@@ -319,8 +344,15 @@ const props = defineProps({
   },
 });
 const evaluationSection = ref(null);
+const parentFeedbackRecords = computed(() =>
+  (props.session?.evalRecords || []).filter((ev) => Boolean(ev?.parent_feedback?.content))
+);
+const isFeedbackUnread = (ev) =>
+  props.session?.isTeacher
+    ? Boolean(ev?.parent_feedback?.unread_for_teacher)
+    : Boolean(ev?.parent_feedback?.unread_for_director);
 defineEmits([
-  'close', 'close-auto-focus', 'leave', 'reschedule', 'substitute', 'substitute-v2', 'goto-attendance', 'goto-learning', 'all-lessons', 'history',
+  'close', 'close-auto-focus', 'leave', 'reschedule', 'substitute', 'substitute-v2', 'goto-attendance', 'goto-learning', 'goto-parent-messages', 'all-lessons', 'history',
   'show-cancel-confirm', 'dismiss-cancel-confirm', 'confirm-cancel',
   'restore-session', 'open-move-contract', 'submit-move-contract',
   'delete-exception', 'cancel-makeup', 'teacher-change', 'retry-evaluations',
@@ -578,6 +610,65 @@ defineEmits([
   color: var(--ds-ink-mute);
 }
 .eval-empty { color: var(--ds-ink-mute); }
+.eval-feedback-box {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ds-hairline);
+}
+.eval-feedback-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.eval-feedback-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.eval-feedback-item {
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border-radius: var(--ds-radius-lg);
+  border: 1px solid var(--ds-hairline);
+  background: var(--ds-canvas);
+}
+.eval-feedback-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  font-size: var(--ds-font-size-xs);
+  color: var(--ds-ink-secondary);
+  margin-bottom: var(--ds-space-1);
+}
+.eval-feedback-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--ds-space-2);
+  border-radius: var(--ds-radius-pill);
+  font-size: var(--ds-font-size-xs);
+  font-weight: 600;
+  background: var(--ds-warning-wash);
+  color: var(--ds-warning-text);
+}
+.eval-feedback-badge--unread {
+  background: var(--ds-primary-wash);
+  color: var(--ds-primary-text);
+}
+.eval-feedback-badge--replied {
+  background: var(--ds-surface-2);
+  color: var(--ds-ink-secondary);
+}
+.eval-feedback-content {
+  margin: 0;
+  font-size: var(--ds-font-size-sm);
+  color: var(--ds-ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 .session-edit-actions {
   width: 100%;
   display: flex;
