@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Mcp\StaffReadProduct;
 use App\Models\AuthToken;
 use App\Models\Campus;
 use App\Models\SecurityAuditEvent;
@@ -9,6 +10,7 @@ use App\Models\User;
 use App\Models\UserLoginActivity;
 use App\Models\UserNotificationPreference;
 use App\Models\UserCampus;
+use App\Services\Mcp\McpOAuth;
 use App\Support\PublicAvatarUrl;
 use App\Services\TeacherScopeService;
 use Carbon\Carbon;
@@ -914,6 +916,7 @@ class AuthController extends Controller
                 return [
                     'token_id' => (int) $token->id,
                     'device_label' => $token->scope === 'mcp' ? 'AI 連線' : ($deviceLabel ?: 'Unknown Device'),
+                    'scope' => (string) ($token->scope ?? 'session'),
                     'created_at' => $token->created_at ? Carbon::parse($token->created_at)->toIso8601String() : null,
                     'expires_at' => $token->getAttribute('expires_at') ? Carbon::parse($token->getAttribute('expires_at'))->toIso8601String() : null,
                     'is_current' => $currentTokenId ? ((int) $token->id === (int) $currentTokenId) : false,
@@ -921,9 +924,22 @@ class AuthController extends Controller
             })->values()->all();
         }
 
+        $authUser = $request->attributes->get('auth_user');
+        $authRole = (string) $request->attributes->get('auth_role', '');
+        $mcpEligible = $authUser instanceof User
+            && McpOAuth::enabled()
+            && McpOAuth::userAllowed($authUser)
+            && $authUser->type !== 'U'
+            && !(bool) ($authUser->MustChangePassword ?? false);
+
         return [
             'recent_logins' => $recentLogins,
             'active_sessions' => $activeSessions,
+            'mcp' => [
+                'eligible' => $mcpEligible,
+                'endpoint' => $mcpEligible ? url('/mcp') : null,
+                'tools' => $mcpEligible ? StaffReadProduct::describe($authRole) : [],
+            ],
         ];
     }
 

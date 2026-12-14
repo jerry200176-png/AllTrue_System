@@ -105,10 +105,15 @@ class McpConnectorTest extends TestCase
         $headers = $this->bearer($this->connect($me)['access_token']);
         $list = $this->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'], $headers)
             ->assertOk()->json('result.tools');
-        $this->assertSame(['whoami', 'search_help', 'my_reports'], array_column($list, 'name'));
+        $this->assertSame(['whoami', 'search_help', 'my_reports', 'director_day'], array_column($list, 'name'));
         $this->assertSame(0, \Illuminate\Support\Facades\Artisan::call('mcp:catalog', ['--json' => true]));
         $this->assertSame($list, json_decode(\Illuminate\Support\Facades\Artisan::output(), true, 512, JSON_THROW_ON_ERROR));
-        $cases = ['whoami' => [], 'search_help' => ['query' => '各科輪流排', 'limit' => 1], 'my_reports' => ['limit' => 1]];
+        $cases = [
+            'whoami' => [],
+            'search_help' => ['query' => '各科輪流排', 'limit' => 1],
+            'my_reports' => ['limit' => 1],
+            'director_day' => ['branch_id' => $campus->id],
+        ];
         foreach ($list as $tool) {
             $name = $tool['name'];
             $this->assertTrue($tool['annotations']['readOnlyHint']);
@@ -174,11 +179,15 @@ class McpConnectorTest extends TestCase
         $payload = $this->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'], $headers)
             ->assertOk()->getContent();
         $tools = json_decode($payload, false, flags: JSON_THROW_ON_ERROR)->result->tools;
-        $this->assertSame(['whoami', 'search_help', 'my_reports'], array_column($tools, 'name'));
+        $this->assertSame(['whoami', 'search_help', 'my_reports', 'director_day'], array_column($tools, 'name'));
         foreach ($tools as $tool) {
             $schema = $tool->inputSchema;
             $this->assertFalse($schema->additionalProperties ?? true, $tool->name);
-            $valid = $tool->name === 'search_help' ? ['query' => '請假'] : [];
+            $valid = match ($tool->name) {
+                'search_help' => ['query' => '請假'],
+                'director_day' => ['branch_id' => 1],
+                default => [],
+            };
             foreach ([false, true] as $extra) {
                 $args = (object) ($valid + ($extra ? ['semester' => 'spring'] : []));
                 $validator = new \JsonSchema\Validator();
@@ -402,8 +411,13 @@ class McpConnectorTest extends TestCase
         $second = $this->connect($user);
         $this->travel(61)->minutes(); // both access tokens expired, refresh tokens alive
 
-        $list = $this->getJson('/api/v1/me/security', $this->bearer('plain-session'))->assertOk()->json('data.active_sessions');
+        $security = $this->getJson('/api/v1/me/security', $this->bearer('plain-session'))->assertOk()->json('data');
+        $this->assertTrue($security['mcp']['eligible']);
+        $this->assertSame(url('/mcp'), $security['mcp']['endpoint']);
+        $this->assertSame(['whoami', 'search_help', 'my_reports', 'director_day'], array_column($security['mcp']['tools'], 'id'));
+        $list = $security['active_sessions'];
         $ai = array_values(array_filter($list, fn ($s) => $s['device_label'] === 'AI 連線'));
+        $this->assertSame('mcp', $ai[0]['scope']);
         $this->assertCount(2, $ai);
 
         $this->deleteJson('/api/v1/me/security/sessions/' . $ai[0]['token_id'], [], $this->bearer('plain-session'))->assertOk()->assertJsonPath('revoked_count', 1);

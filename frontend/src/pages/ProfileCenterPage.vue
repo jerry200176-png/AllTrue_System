@@ -272,6 +272,14 @@
           <div v-else class="empty-text">目前沒有可用的登入裝置資訊。</div>
         </div>
 
+        <McpConnectorPanel
+          v-if="securitySummary.mcp?.eligible"
+          :mcp="securitySummary.mcp"
+          :sessions="securitySummary.active_sessions"
+          :revoking-id="revokingSessionId"
+          @revoke="handleRevokeSession"
+        />
+
         <TriageTokenPanel v-if="isSuperAdmin" v-model:secret="triageSecret" v-model:pending="triagePending" :token="token" />
         <PopInappAgentKeyPanel v-if="isSuperAdmin" :token="token" @update:pending="popKeyPending = $event" />
         <ContractLookupPanel v-if="isSuperAdmin" :token="token" />
@@ -349,6 +357,7 @@ import TextSizeToggle from '../components/TextSizeToggle.vue';
 import AtSubmitButton from '../components/design-system/AtSubmitButton.vue';
 import AtPageHeader from '../components/design-system/AtPageHeader.vue';
 import AvatarCropModal from '../components/AvatarCropModal.vue';
+import McpConnectorPanel from '../components/McpConnectorPanel.vue';
 import TriageTokenPanel from '../components/TriageTokenPanel.vue';
 import PopInappAgentKeyPanel from '../components/PopInappAgentKeyPanel.vue';
 import ContractLookupPanel from '../components/ContractLookupPanel.vue';
@@ -359,6 +368,7 @@ import {
   getNotificationPrefs,
   getSecuritySummary,
   logoutOtherSessions,
+  revokeSession,
   updateMe,
   updateNotificationPrefs,
   uploadAvatar,
@@ -411,6 +421,7 @@ const avatarCropSrc = ref('');
 const savingPassword = ref(false);
 const uploadingAvatar = ref(false);
 const revokingOtherSessions = ref(false);
+const revokingSessionId = ref(null);
 
 const profileMsg = ref(null);
 const passwordMsg = ref(null);
@@ -435,6 +446,7 @@ const prefs = ref(defaultPrefs());
 const securitySummary = ref({
   recent_logins: [],
   active_sessions: [],
+  mcp: null,
 });
 
 const LEVEL_OPTIONS = [
@@ -624,6 +636,7 @@ function normalizeSecuritySummary(raw) {
   return {
     recent_logins: Array.isArray(raw?.recent_logins) ? raw.recent_logins : [],
     active_sessions: Array.isArray(raw?.active_sessions) ? raw.active_sessions : [],
+    mcp: raw?.mcp && typeof raw.mcp === 'object' ? raw.mcp : null,
   };
 }
 
@@ -832,6 +845,24 @@ async function handleLogoutOtherDevices() {
     securityMsg.value = { type: 'error', text: error.message || '登出其他裝置失敗。' };
   } finally {
     revokingOtherSessions.value = false;
+  }
+}
+
+async function handleRevokeSession(sessionId) {
+  securityMsg.value = null;
+  revokingSessionId.value = sessionId;
+  try {
+    const res = await revokeSession(props.token, sessionId);
+    const revoked = Number(res?.revoked_count || 0);
+    securityMsg.value = {
+      type: 'success',
+      text: revoked > 0 ? '已中斷該 AI 連線。' : '該連線已失效或不存在。',
+    };
+    await refreshSecurity();
+  } catch (error) {
+    securityMsg.value = { type: 'error', text: error.message || '中斷連線失敗。' };
+  } finally {
+    revokingSessionId.value = null;
   }
 }
 

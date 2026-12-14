@@ -15,6 +15,7 @@ class AllTrueServer extends Server
 {
     protected function boot(): void
     {
-        $this->tools = StaffReadProduct::tools();
+        $role = request()->attributes->get('auth_role');
+        $this->tools = StaffReadProduct::tools(is_string($role) ? $role : '');
     }
 }
