@@ -10,7 +10,7 @@ use Illuminate\Support\Str;
 
 /**
  * ADR-POP-015 §3 requester credential: a super-admin-issued `pop_inapp_agent` ApiClient that may only draft and
- * dry-run the operations InappStandingPolicy governs (plus HUMAN_APPROVED_OPERATIONS), on an explicit campus list. Only the key's sha256 is stored.
+ * dry-run the operations InappStandingPolicy governs, on an explicit campus list. Only the key's sha256 is stored.
  */
 final class InappAgentClients
 {
