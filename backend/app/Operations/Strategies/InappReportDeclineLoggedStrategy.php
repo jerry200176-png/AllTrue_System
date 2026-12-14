@@ -2,7 +2,7 @@
 
 namespace App\Operations\Strategies;
 
-use App\Models\{BugReport, BugReportComment};
+use App\Models\{BugReport, BugReportComment, User};
 use App\Operations\Inapp\{InappReportReplyGuard, InappReportResolveEvidence, InappSafetyHold, InappStandingPolicy};
 use App\Services\BugReportService;
 use Illuminate\Support\Facades\DB;
@@ -88,11 +88,14 @@ final class InappReportDeclineLoggedStrategy
     public function verify(array $plan, array $result): array
     {
         $bugId = (int) ($result['bug_id'] ?? 0);
+        $authorId = (int) ($result['author_id'] ?? 0);
         $silent = ($result['silent'] ?? false) === true;
         $replyOk = $silent
             ? ($result['comment_id'] ?? null) === null
+                && (int) BugReport::query()->whereKey($bugId)->value('reporter_user_id') === $authorId
+                && User::query()->whereKey($authorId)->where('type', 'S')->exists()
             : (($reply = BugReportComment::query()->whereKey((int) ($result['comment_id'] ?? 0))->where('bug_report_id', $bugId)
-                ->where('is_internal_note', false)->where('author_user_id', (int) ($result['author_id'] ?? 0))->first()) !== null
+                ->where('is_internal_note', false)->where('author_user_id', $authorId)->first()) !== null
                 && hash_equals((string) ($result['reply_sha256'] ?? ''), hash('sha256', (string) $reply->body)));
         $close = BugReportService::loggedCloseDisposition($bugId);
         $ok = ($result['ok'] ?? false) === true && BugReport::query()->whereKey($bugId)->value('status') === 'closed'

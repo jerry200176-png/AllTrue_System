@@ -3,6 +3,15 @@
 > 本 repo 對 Founder 常設決定的**唯一**定義。`AGENTS.md`、`CLAUDE.md` 只放指向本檔的連結，不得另寫摘要或複本。
 > 艦隊層權威表：portfolio-ops `governance/AUTONOMY_POLICY.md`（portfolio-ops#134）。兩者不一致時開 PR 修正本檔；**較嚴格的規則優先**：艦隊層只能放寬本檔未另加限制之處，不得削弱本 repo 較嚴格的本地規則或安全規則（例如聚焦回歸測試、權威紀錄核對、產品 P0／紅線）。
 
+<a id="inapp-decline-standing"></a>
+## 2026-12-14（一）（已於 GitHub 標記不做之已記錄回報納入常駐核准並支援管理員自提單靜默移出；FSD-2026-12-14-DECLINE）
+
+Founder 在對話中回答「改」。情境：#290、#424 等已記錄未做回報的對應 GitHub issue 早已正式關為 `not_planned`，卻仍要求 Founder 於系統畫面重複點第二次手動核准，且管理員自己提的建議因「不能自審」反而隱藏核准卡片而卡死。
+
+1. `inapp-report-decline-logged` 納入 `founder-standing-inapp-lifecycle`（catalog23／policy10，policy `decision_reference` 附 `FSD-2026-12-14-DECLINE`）：只要對應 GitHub issue 已為 `closed` 且 `state_reason=not_planned`、通過所有本地與遠端預檢、每日上限與 ADR-POP-015 kill switches，即由常駐政策自動核准並交 Pi-local POP 執行。
+2. 若該筆回報的回報人本身即為執行的 `super_admin`（`User.type = 'S'`），寫入 `closed→closed` 的 `not_planned` 狀態紀錄並移出「已記錄未做」，不再張貼多餘的自我回覆留言；其他回報人仍依既有規範張貼一則受檢核的公開回覆。
+3. 其餘不變：非 `not_planned`（如 `open`／`completed`）、safety hold、校區不符、issue 不符或執行前狀態變動一律 fail closed；既有人工作為 fallback quorum 與所有 kill switches 維持不變。
+
 <a id="inapp-shipped-fix-resolve"></a>
 ## 2026-12-07（一）（修好上線的回報不分分類都走自動結案；FSD-2026-12-07-INAPP-SHIPPED-FIX-RESOLVE）
 

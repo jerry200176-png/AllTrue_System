@@ -97,7 +97,7 @@ final class InappAgentClients
             $operation = (string) $row->operation_id;
         }
 
-        return isset(InappStandingPolicy::OPERATIONS[$operation]) || in_array($operation, self::HUMAN_APPROVED_OPERATIONS, true);
+        return isset(InappStandingPolicy::OPERATIONS[$operation]);
     }
 
     /**

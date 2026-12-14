@@ -1392,20 +1392,6 @@ final class PopOperationService
             return $roles;
         }
 
-        // #6159: declining a logged report is a product decision; one super_admin approval with a founder-go reference, never a policy.
-        if (($entry['id'] ?? null) === Strategies\InappReportDeclineLoggedStrategy::OPERATION
-            && ($entry['strategy_class'] ?? null) === Strategies\InappReportDeclineLoggedStrategy::class
-            && $policy === 'founder-explicit-inapp-decline-logged'
-            && ($entry['founder_approval_required'] ?? false) === true
-            && ($entry['reversible'] ?? null) === false
-            && ($entry['transaction_required'] ?? false) === true
-            && ($entry['verification_required'] ?? false) === true
-            && ($entry['approval_required'] ?? false) === true
-            && ($entry['execution_authority'] ?? null) === 'pop-pi-local'
-            && $roles === ['super_admin']) {
-            return $roles;
-        }
-
         // ADR-POP-015: super_admin is the fallback quorum; InappStandingPolicy may approve instead (quorumRoles).
         if (InappStandingPolicy::governs($entry) && $policy === InappStandingPolicy::ID && $roles === ['super_admin']) {
             return $roles;
