@@ -1710,11 +1710,16 @@ async function exportAccountingPDF() {
           <tbody>${rowsHtml}</tbody>
         </table>
         <div class="footer">產生時間：${new Date().toLocaleString('zh-TW')}</div>
-        <script>window.onload = () => setTimeout(() => window.print(), 250);<\/script>
       </body>
       </html>
     `);
     printWindow.document.close();
+    setTimeout(() => {
+      if (!printWindow.closed) {
+        printWindow.focus();
+        printWindow.print();
+      }
+    }, 250);
     showToast('已開啟 PDF 列印報表');
   } catch (e) {
     if (!printWindow.closed) {
