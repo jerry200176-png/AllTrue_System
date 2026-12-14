@@ -10,11 +10,19 @@ use App\Services\PackageSessionBatchService;
 use App\Services\ScheduleGuardService;
 use App\Services\SessionDeductionService;
 use App\Services\TeacherClassCalendar;
+use App\Support\ClassTypeCapacity;
 use Illuminate\Support\Collection;
 
 /** A correction and a later attendance backfill cannot disagree on whether a new slot is safe. */
 final class ContractSlotGuard
 {
+    /** @var list<string> */
+    public const AUTO_EXTEND_CLASS_TYPES = ['one_on_one', 'one_on_two', 'one_on_three'];
+
+    public static function supportsAutoExtend(StudentClass $course): bool
+    {
+        return in_array((string) $course->ClassType, self::AUTO_EXTEND_CLASS_TYPES, true);
+    }
     /** @return list<array{weekday:int,time:string,duration_minutes?:int}> */
     public static function weeklyPattern(StudentClass $course): array
     {
@@ -83,7 +91,7 @@ final class ContractSlotGuard
     }
 
     /**
-     * Check only net additions on a previously scheduled, unpaid one-to-one contract.
+     * Check only net additions on a previously scheduled, unpaid auto-extendable contract (1:1, 1:2, 1:3).
      * Opening attendance must not convert a fractional balance or an occupied time into a new booking.
      * @param list<array<string,mixed>> $proposed
      * @param array<string,\App\Models\ClassSession> $held
@@ -91,7 +99,7 @@ final class ContractSlotGuard
      */
     public static function attendanceAdditions(StudentClass $course, array $proposed, array $held, Collection $history): ?array
     {
-        if ($course->ClassType !== 'one_on_one' || $course->Paid || $history->isEmpty()
+        if (!self::supportsAutoExtend($course) || $course->Paid || $history->isEmpty()
             || $course->PurchasedMinutes === null || $course->RemainingMinutes === null) return [];
         $slots = [];
         foreach ($proposed as $row) {
@@ -159,16 +167,43 @@ final class ContractSlotGuard
                 $blocked[$id] = true;
                 continue;
             }
-            // The writer visits contracts in ID order. Each accepted one-to-one batch occupies its teacher.
+            // The writer visits contracts in ID order. Track accepted teacher/student slots by class type
+            // so 1:1 stays exclusive and 1:2/1:3 batches never exceed their capacity ceiling.
+            $classType = (string) $course->ClassType;
+            $studentId = (int) $course->StudentID;
+            $cap = min(ClassTypeCapacity::for($classType), ScheduleGuardService::TEACHER_SLOT_ABSOLUTE_MAX);
             foreach ($slots as $slot) {
-                foreach ($accepted[$course->TeacherID][$slot['session_date']] ?? [] as $prior) {
+                $day = $slot['session_date'];
+                $priorTeacherCount = 0;
+                foreach ($accepted[$course->TeacherID][$day] ?? [] as $prior) {
                     if ($prior['start_time'] < $slot['end_time'] && $prior['end_time'] > $slot['start_time']) {
+                        if ($classType === 'one_on_one' || $prior['class_type'] === 'one_on_one'
+                            || $prior['student_id'] === $studentId) {
+                            $blocked[$id] = true;
+                            continue 3;
+                        }
+                        $priorTeacherCount++;
+                    }
+                }
+                if ($priorTeacherCount > 0) {
+                    $dbTeacherCount = 0;
+                    foreach ($busy['t'.$course->TeacherID][$day] ?? [] as [$start, $end]) {
+                        if (!$start || !$end || ($start < $slot['end_time'] && $end > $slot['start_time'])) {
+                            $dbTeacherCount++;
+                        }
+                    }
+                    if ($dbTeacherCount + $priorTeacherCount >= $cap) {
                         $blocked[$id] = true;
-                        continue 3;
+                        continue 2;
                     }
                 }
             }
-            foreach ($slots as $slot) $accepted[$course->TeacherID][$slot['session_date']][] = $slot;
+            foreach ($slots as $slot) {
+                $accepted[$course->TeacherID][$slot['session_date']][] = $slot + [
+                    'class_type' => $classType,
+                    'student_id' => $studentId,
+                ];
+            }
         }
 
         return $blocked;

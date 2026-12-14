@@ -1569,6 +1569,132 @@ class StudentClassBillingCorrectionTest extends TestCase
         ], $overrides));
     }
 
+    public function test_one_on_three_count_increase_materializes_tail_within_capacity_and_blocks_when_full(): void
+    {
+        $course = $this->weeklyUnbilled(['ClassType' => 'one_on_three']);
+        [$token] = $this->director();
+        $url = "/api/v1/student-classes/{$course->ID}/billing-correction";
+
+        // Two existing one_on_three classmates share the exact same teacher slot (2 + 1 = 3 <= capacity 3).
+        foreach ([1, 2] as $_) {
+            $mateStudent = $this->student();
+            $mateCourse = $this->course($mateStudent->id, [
+                'TeacherID' => $course->TeacherID, 'ClassType' => 'one_on_three',
+                'StartDate' => '2026-08-24', 'week' => 1, 'time' => '16:00',
+            ]);
+            foreach (['2026-09-21', '2026-09-28'] as $date) {
+                ClassSession::create([
+                    'StudentClassID' => $mateCourse->ID, 'SessionDate' => $date,
+                    'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'scheduled',
+                ]);
+            }
+        }
+
+        $payload = ['new_session_count' => 6, 'new_charge' => 6600, 'reason' => '一對三加堂', 'with_schedule' => true];
+        $preview = $this->withToken($token)->postJson($url, $payload + ['preview' => true])->assertOk()
+            ->assertJsonPath('schedule_plan.unplanned', 0)
+            ->assertJsonPath('schedule_plan.reason', null)
+            ->assertJsonCount(2, 'schedule_plan.sessions')
+            ->assertJsonPath('schedule_plan.sessions.0.session_date', '2026-09-21')
+            ->assertJsonPath('schedule_plan.sessions.1.session_date', '2026-09-28');
+
+        $this->withToken($token)->postJson($url, $payload + ['confirmation_token' => $preview->json('confirmation_token')])
+            ->assertOk()
+            ->assertJsonPath('new_session_count', 6)
+            ->assertJsonPath('new_charge', 6600);
+
+        $this->assertSame(6, ClassSession::where('StudentClassID', $course->ID)->count());
+
+        // Adding a 3rd classmate on 2026-10-05 fills capacity=3; extending to 7 must fail closed as conflict
+        // and remain unplanned even after director today-sessions + ordinary attendance reads.
+        $thirdStudent = $this->student();
+        $thirdCourse = $this->course($thirdStudent->id, [
+            'TeacherID' => $course->TeacherID, 'ClassType' => 'one_on_three',
+            'StartDate' => '2026-08-24', 'week' => 1, 'time' => '16:00',
+        ]);
+        ClassSession::create([
+            'StudentClassID' => $thirdCourse->ID, 'SessionDate' => '2026-10-05',
+            'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'scheduled',
+        ]);
+        // Also occupy 2026-10-05 for the first two classmates so 3 students are already booked.
+        foreach (StudentClass::where('TeacherID', $course->TeacherID)->where('ID', '!=', $course->ID)->where('ID', '!=', $thirdCourse->ID)->get() as $mate) {
+            ClassSession::create([
+                'StudentClassID' => $mate->ID, 'SessionDate' => '2026-10-05',
+                'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'scheduled',
+            ]);
+        }
+
+        $fullBody = ['new_session_count' => 7, 'new_charge' => 7700, 'reason' => '滿員檢查', 'with_schedule' => true];
+        $fullPreview = $this->withToken($token)->postJson($url, $fullBody + ['preview' => true])->assertOk()
+            ->assertJsonPath('schedule_plan.sessions', [])
+            ->assertJsonPath('schedule_plan.unplanned', 1)
+            ->assertJsonPath('schedule_plan.reason', 'conflict');
+
+        $this->withToken($token)->postJson($url, $fullBody + ['confirmation_token' => $fullPreview->json('confirmation_token')])
+            ->assertOk()
+            ->assertJsonPath('schedule_plan.unplanned', 1);
+        $this->assertSame(6, ClassSession::where('StudentClassID', $course->ID)->count());
+
+        Carbon::setTestNow(Carbon::parse('2026-10-05 08:00:00', 'Asia/Taipei'));
+        [$token] = $this->director();
+        $today = $this->withToken($token)->getJson('/api/v1/director/today-sessions?branch_id=1')->assertOk();
+        $todayIds = collect($today->json('sessions') ?? [])->pluck('student_class_id')->all();
+        $this->assertNotContains($course->ID, $todayIds);
+        $this->withToken($token)->getJson('/api/v1/class-sessions?branch_id=1&start=2026-10-05&end=2026-10-05')->assertOk();
+        $this->assertSame(6, ClassSession::where('StudentClassID', $course->ID)->count());
+    }
+
+    public function test_one_on_two_count_increase_allows_one_classmate_and_blocks_one_on_one_overlap(): void
+    {
+        $course = $this->weeklyUnbilled(['ClassType' => 'one_on_two']);
+        [$token] = $this->director();
+        $url = "/api/v1/student-classes/{$course->ID}/billing-correction";
+
+        // One existing one_on_two classmate shares 2026-09-21 (1 + 1 = 2 <= capacity 2).
+        $mateStudent = $this->student();
+        $mateCourse = $this->course($mateStudent->id, [
+            'TeacherID' => $course->TeacherID, 'ClassType' => 'one_on_two',
+            'StartDate' => '2026-08-24', 'week' => 1, 'time' => '16:00',
+        ]);
+        ClassSession::create([
+            'StudentClassID' => $mateCourse->ID, 'SessionDate' => '2026-09-21',
+            'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'scheduled',
+        ]);
+
+        $this->withToken($token)->postJson($url, [
+            'new_session_count' => 5, 'new_charge' => 5500, 'reason' => '一對二加堂', 'with_schedule' => true, 'preview' => true,
+        ])->assertOk()
+            ->assertJsonPath('schedule_plan.unplanned', 0)
+            ->assertJsonPath('schedule_plan.sessions.0.session_date', '2026-09-21');
+
+        // A one_on_one course on 2026-09-28 blocks extending to 6 sessions and stays unplanned after reads.
+        $soloStudent = $this->student();
+        $soloCourse = $this->course($soloStudent->id, [
+            'TeacherID' => $course->TeacherID, 'ClassType' => 'one_on_one',
+            'StartDate' => '2026-08-24', 'week' => 1, 'time' => '16:00',
+        ]);
+        ClassSession::create([
+            'StudentClassID' => $soloCourse->ID, 'SessionDate' => '2026-09-28',
+            'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'scheduled',
+        ]);
+
+        $conflictBody = ['new_session_count' => 6, 'new_charge' => 6600, 'reason' => '一對一衝堂檢查', 'with_schedule' => true];
+        $conflictPreview = $this->withToken($token)->postJson($url, $conflictBody + ['preview' => true])->assertOk()
+            ->assertJsonPath('schedule_plan.sessions', [])
+            ->assertJsonPath('schedule_plan.unplanned', 2)
+            ->assertJsonPath('schedule_plan.reason', 'conflict');
+
+        $this->withToken($token)->postJson($url, $conflictBody + ['confirmation_token' => $conflictPreview->json('confirmation_token')])
+            ->assertOk()
+            ->assertJsonPath('schedule_plan.unplanned', 2);
+        $this->assertSame(4, ClassSession::where('StudentClassID', $course->ID)->count());
+
+        Carbon::setTestNow(Carbon::parse('2026-09-28 08:00:00', 'Asia/Taipei'));
+        [$token] = $this->director();
+        $this->withToken($token)->getJson('/api/v1/class-sessions?branch_id=1&start=2026-09-28&end=2026-09-28')->assertOk();
+        $this->assertSame(0, ClassSession::where('StudentClassID', $course->ID)->whereDate('SessionDate', '2026-09-28')->count());
+    }
+
     private function openInvoice(int $studentId, int $classId, string $issueDate, int $amount = 8000): Invoice
     {
         $invoice = Invoice::create(['StudentID' => $studentId, 'StudentClassID' => $classId,

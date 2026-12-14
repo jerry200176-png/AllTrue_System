@@ -67,6 +67,9 @@
     <p v-if="doc.planning_notice" class="slip-planning-notice" data-testid="slip-planning-notice" role="note">
       {{ doc.planning_notice }}
     </p>
+    <p v-if="doc.unscheduled_notice" class="slip-unscheduled-notice" data-testid="slip-unscheduled-notice">
+      {{ doc.unscheduled_notice }}
+    </p>
     <section v-if="doc.sessions.length" class="slip-sessions">
       <div class="slip-section-title">
         {{ doc.session_title || '本期上課日期' }}
@@ -278,6 +281,16 @@ const hiddenCount = computed(() => Math.max(0, props.doc.sessions.length - MAX_S
   padding: 10px 12px;
   font-size: var(--ds-font-size-sm);
   line-height: 1.6;
+}
+.slip-unscheduled-notice {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--slip-line);
+  border-radius: var(--ds-radius-lg);
+  background: var(--slip-soft);
+  color: var(--slip-ink-2);
+  font-size: var(--ds-font-size-xs);
+  line-height: 1.5;
 }
 .slip-session-list li {
   display: flex;
