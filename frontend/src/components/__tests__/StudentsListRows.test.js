@@ -211,6 +211,25 @@ describe('student table rows', () => {
     }
   });
 
+  it('hides the learning profile with the cached page and clears the selected student before showing another campus', async () => {
+    const wrapper = await mountRows();
+    try {
+      const profile = () => wrapper.findComponent({ name: 'StudentLearningTimeline' });
+      rowOf(wrapper, 2001).findComponent(ActionMenu).vm.$emit('select', 'timeline');
+      await flushPromises();
+      expect(profile().props('studentId')).toBe(2001);
+      wrapper.vm.studentsPageActive = false;
+      await flushPromises();
+      expect(profile().props('show')).toBe(false);
+      wrapper.vm.studentsPageActive = true;
+      await flushPromises();
+      expect(profile().props('show')).toBe(true);
+      await wrapper.setProps({ branchId: 2 }); await flushPromises();
+      expect(profile().props('show')).toBe(false);
+      expect(profile().props('studentId')).toBeNull();
+    } finally { wrapper.unmount(); }
+  });
+
   it('gives the phone expand control a name and aria-expanded that follow the row', async () => {
     const wrapper = await mountRows();
     try {

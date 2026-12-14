@@ -281,6 +281,99 @@ describe('student learning profile (#4970 step3a)', () => {
     const text = w.get('[data-testid="mastery"]').text();
     expect(text).toContain('10/15 · 通分'); expect(text).not.toContain('通分（還不會）');
   });
+  function mockStudy() {
+    const current = {
+      id: 7, title: '數學計畫', student_class_id: 8, course_subject: '數學', status: 'active', plan_start: '2026-10-01', plan_end: '2026-12-10',
+      percent_done: 0, units_behind: 1,
+      units: [{ id: 3, sort_order: 1, title: '約分', planned_start: '2026-10-01', planned_end: '2026-10-08', completed_at: null }],
+    };
+    const english = { ...current, id: 9, student_class_id: 10, course_subject: '英文', title: '英文計畫', units: [{ ...current.units[0], id: 4, title: '時態' }] };
+    const study = { active: [english, current], reads: 0, archived: 0, submitted: 0, reply: null };
+    authedFetch.mockImplementation(async (url, init) => {
+      if (init?.method === 'PATCH') { study.submitted++; return study.reply; }
+      if (url.endsWith('/learning-timeline')) return response({ items: [] });
+      if (url.endsWith('/learning-plans')) { study.reads++; return response({ data: study.active }); }
+      if (url.includes('archived')) study.archived++;
+      return response({ data: [] });
+    });
+    return study;
+  }
+
+  it('opens the matching subject at its first late unit without ticking it', async () => {
+    const study = mockStudy();
+    const w = profile(); document.body.appendChild(w.element);
+    try {
+      await flushPromises();
+      await w.get('[data-testid="timeline-subject"]').setValue('數學');
+      await w.get('[data-testid="overview-progress"] button').trigger('click'); await flushPromises();
+      expect(document.activeElement?.textContent).toContain('約分');
+      expect(document.activeElement?.textContent).not.toContain('時態');
+      expect(study.submitted).toBe(0);
+      expect(w.findAll('input[type="checkbox"]').every(b => !b.element.checked)).toBe(true);
+    } finally { w.element.remove(); }
+  });
+
+  it.each([false, true])('uses one updated current read for both views even if the teacher changes tabs (%s)', async leave => {
+    const study = mockStudy();
+    const w = profile(); await flushPromises();
+    await activate(w, '學習計畫');
+    let release;
+    study.reply = new Promise(resolve => { release = resolve; });
+    const { reads, archived } = study;
+    await w.findAll('input[type="checkbox"]')[1].setValue(true);
+    if (leave) await activate(w, '總覽');
+    const math = study.active[1];
+    const saved = { ...math, percent_done: 100, units_behind: 0, units: [{ ...math.units[0], completed_at: '2026-11-10' }] };
+    study.active = [study.active[0], saved];
+    release(response({ data: saved })); await flushPromises();
+    if (!leave) {
+      expect(w.findAll('input[type="checkbox"]')[1].element.checked).toBe(true);
+      await activate(w, '總覽');
+    }
+    expect(w.get('[data-testid="mastery"]').text()).toContain('數學計畫：約分');
+    expect(w.get('[data-testid="overview-progress"]').text()).toContain('完成 50%');
+    expect(study.submitted).toBe(1);
+    expect(study.reads - reads).toBe(1);
+    expect(study.archived - archived).toBe(1);
+  });
+
+  it('clears the previous student report when the campus changes even with the same student id', async () => {
+    const study = mockStudy();
+    const w = profile(); await flushPromises();
+    expect(w.get('[data-testid="overview-progress"]').text()).toContain('落後 2');
+    study.active = [];
+    await w.setProps({ branchId: 2 }); await flushPromises();
+    expect(w.find('[data-testid="overview-progress"]').exists()).toBe(false);
+    expect(study.reads).toBe(2);
+  });
+
+  it('shows a new overview after the selected plan was archived before opening the chart', async () => {
+    const study = mockStudy();
+    const w = profile(); await flushPromises();
+    await w.get('[data-testid="timeline-subject"]').setValue('數學');
+    study.active = study.active.slice(0, 1); // the other subject is still behind
+    await w.get('[data-testid="overview-progress"] button').trigger('click'); await flushPromises();
+    expect(w.text()).toContain('進度已變動');
+    expect(study.submitted).toBe(0);
+    await activate(w, '總覽');
+    expect(w.find('[data-testid="overview-progress"] button').exists()).toBe(false);
+    expect(study.reads).toBe(2);
+    expect(study.archived).toBe(2); // recheck the archive only when the active set changed
+  });
+
+  it('refreshes the same unit in the overview without an extra archived read', async () => {
+    const study = mockStudy();
+    const w = profile(); await flushPromises();
+    const math = study.active[1];
+    study.active[1] = { ...math, percent_done: 100, units_behind: 0, units: [{ ...math.units[0], completed_at: '2026-11-10' }] };
+    await activate(w, '學習計畫');
+    await activate(w, '總覽');
+    expect(w.get('[data-testid="mastery"]').text()).toContain('數學計畫：約分');
+    expect(study.reads).toBe(2);
+    expect(study.archived).toBe(1);
+    expect(study.submitted).toBe(0);
+  });
+
   it('tells loading and failed plan reads apart from no units, and re-reads after a plan edit (#6094)', async () => {
     let planBody = null; let release;
     const gate = new Promise(r => { release = r; });

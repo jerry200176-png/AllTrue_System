@@ -1,7 +1,9 @@
 <script setup>
 // #4970 step3a: one student profile built from existing, authorized records only.
 import { computed, ref, watch } from 'vue';
-import { authedFetch } from '../../lib/authedFetch';
+import { ChevronRight } from '@lucide/vue';
+import { profilePlans } from '../../lib/learningPlanGantt';
+import { studentProfileApi as api } from '../../lib/studentProfileApi';
 import { ymdInTaipei } from '../../lib/sessionDates';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
@@ -26,9 +28,16 @@ const items = ref([]), subject = ref(''), from = ref(''), until = ref(''), tab =
 const loading = ref(false), error = ref(''), schoolError = ref(false), schoolLoading = ref(false), nextExam = ref(null);
 const coverage = ref({ limit_per_source: 300, capped_sources: [] });
 const plans = ref([]), plansState = ref('loading');
+const planSaving = ref(false);
+const targetPlanId = ref(null);
+function openLateUnit() {
+  targetPlanId.value = subjectPlans.value.find(p => p.status === 'active' && p.units_behind > 0)?.id;
+  tab.value = 'plan';
+}
+watch(tab, value => { if (value !== 'plan') targetPlanId.value = null; });
 const subjects = computed(() => [...new Set([...items.value.map(i => i.subject), ...plans.value.map(p => p.course_subject)].filter(Boolean))]);
 const subjectPlans = computed(() => plansForSubject(plans.value, items.value, subject.value));
-const progress = computed(() => plansState.value === 'ready' ? planProgress(subjectPlans.value) : null);
+const progress = computed(() => !planSaving.value && plansState.value === 'ready' ? planProgress(subjectPlans.value) : null);
 const attendance = computed(() => attendanceThisMonth(items.value, ymdInTaipei(), coverage.value.capped_sources, subject.value));
 const showSummary = computed(() => !from.value && !until.value && (progress.value?.status === 'ok' || attendance.value.status === 'ok'));
 const inPeriod = day => (!from.value || day >= from.value) && (!until.value || day <= until.value);
@@ -77,12 +86,20 @@ let opener;
 // Plan units feed 已教過的單元 only; a failure shows as such and never blocks the profile. Archived plans too (#6094):
 // their completed units were still taught. Same endpoint, same access checks. Re-read after a plan edit in this dialog.
 let plansSeq = 0;
-function loadPlans() {
+function loadPlans(refreshed, openingChart = false) {
+  const reuseArchive = openingChart && plansState.value === 'ready';
   const mine = ++plansSeq, id = props.studentId;
   plansState.value = 'loading';
-  const readPlans = query => Promise.resolve().then(() => authedFetch(`/api/v1/students/${id}/learning-plans${query}`, { headers: { Accept: 'application/json' } }))
-    .then(r => (r.ok ? r.json() : null)).then(b => (Array.isArray(b?.data) ? b.data : null)).catch(() => null);
-  Promise.all([readPlans(''), readPlans('?status=archived')]).then(([current, archived]) => {
+  const readPlans = query => api(`/students/${id}/learning-plans${query}`)
+    .then(body => profilePlans(body, id, props.branchId)).catch(() => null);
+  const active = refreshed ? refreshed.catch(() => null) : readPlans('');
+  // Reuse the history from this profile unless a plan left the current list while the chart opened.
+  const history = !reuseArchive ? readPlans('?status=archived') : active.then(rows => {
+    if (mine !== plansSeq) return null;
+    const missing = rows && plans.value.some(p => p.status !== 'archived' && !rows.some(r => r.id === p.id));
+    return missing ? readPlans('?status=archived') : plans.value.filter(p => p.status === 'archived');
+  });
+  Promise.all([active, history]).then(([current, archived]) => {
     if (mine !== plansSeq) return;
     plans.value = [...(current || []), ...(archived || [])];
     plansState.value = current && archived ? 'ready' : 'error';
@@ -93,10 +110,9 @@ async function load() {
   const mine = ++seq, id = props.studentId;
   loading.value = true; error.value = ''; schoolError.value = false; schoolLoading.value = false;
   items.value = []; plans.value = []; plansState.value = 'loading'; plansSeq += 1; nextExam.value = null; subject.value = ''; reportDrafts.value = {}; from.value = ''; until.value = ''; tab.value = 'overview';
+  planSaving.value = false; targetPlanId.value = null;
   try {
-    const res = await authedFetch(`/api/v1/students/${id}/learning-timeline`, { headers: { Accept: 'application/json' } });
-    if (!res.ok) throw new Error('refused');
-    const body = await res.json();
+    const body = await api(`/students/${id}/learning-timeline`);
     if (!Array.isArray(body.items)) throw new Error('invalid');
     if (mine !== seq) return;
     items.value = body.items;
@@ -105,9 +121,7 @@ async function load() {
     loadPlans();
     // Only read secondary school dates after this student's primary permission succeeds.
     try {
-      const school = await authedFetch(`/api/v1/students/${id}/exam-periods`, { headers: { Accept: 'application/json' } });
-      if (!school.ok) throw new Error('school dates unavailable');
-      const data = await school.json();
+      const data = await api(`/students/${id}/exam-periods`);
       if (!Array.isArray(data.data)) throw new Error('invalid school dates');
       if (mine === seq) nextExam.value = data.data.filter(p => p.end_date >= ymdInTaipei(new Date()))
         .sort((a, b) => a.start_date.localeCompare(b.start_date))[0] || null;
@@ -115,7 +129,10 @@ async function load() {
   } catch { if (mine === seq) error.value = '載入失敗，請稍後再試'; }
   finally { if (mine === seq) { loading.value = false; schoolLoading.value = false; } }
 }
-watch(() => [props.show, props.studentId], () => { if (props.show && props.studentId) { opener = document.activeElement; load(); } else seq += 1; }, { immediate: true });
+watch(() => [props.show, props.studentId, props.branchId], () => {
+  if (props.show && props.studentId) { opener = document.activeElement; load(); }
+  else { seq += 1; plansSeq += 1; }
+}, { immediate: true });
 </script>
 
 <template>
@@ -149,7 +166,10 @@ watch(() => [props.show, props.studentId], () => { if (props.show && props.stude
                 class="tw:flex tw:flex-wrap tw:gap-x-4 tw:gap-y-1 tw:tabular-nums">
                 <template v-if="progress?.status === 'ok'">
                   <span>計畫完成 <strong>{{ progress.percent }}%</strong></span>
-                  <span v-if="progress.behind" class="tw:text-[color:var(--ds-warning-text)]">落後 {{ progress.behind }} 個單元</span>
+                  <Button v-if="progress.behind" variant="outline" class="tw:min-h-11 tw:text-tpl-body tw:text-(--ds-warning-text)"
+                    :aria-label="`落後 ${progress.behind} 個單元，查看第一個落後單元`" @click="openLateUnit">
+                    落後 {{ progress.behind }} 個單元<ChevronRight aria-hidden="true" />
+                  </Button>
                 </template>
                 <span v-if="attendance.status === 'ok'">{{ userRole === 'teacher' ? '我的課' : '' }}本月出席 <strong>{{ attendance.came }}/{{ attendance.total }}</strong> 堂</span>
               </div>
@@ -159,7 +179,7 @@ watch(() => [props.show, props.studentId], () => { if (props.show && props.stude
             <Card data-testid="mastery"><CardHeader><CardTitle class="tw:text-tpl-list">{{ from || until ? '期間內的掌握狀況' : '掌握狀況' }}</CardTitle></CardHeader><CardContent class="tw:space-y-3 tw:break-words">
               <section><h3 class="tw:font-semibold">已教過的單元</h3>
                 <p v-for="p in taughtUnits" :key="p.id">{{ p.title }}：{{ p.units.join('、') }}</p>
-                <p v-if="plansState === 'loading'" role="status" class="tw:text-muted-foreground">學習計畫載入中…</p>
+                <p v-if="planSaving || plansState === 'loading'" role="status" class="tw:text-muted-foreground">學習計畫載入中…</p>
                 <p v-else-if="plansState === 'error'" role="status" class="tw:text-muted-foreground">學習計畫暫時無法完整載入，已教過的單元可能不齊。</p>
                 <p v-else-if="!taughtUnits.length" class="tw:text-muted-foreground">{{ subject || from || until ? '沒有符合篩選的已完成單元。' : '學習計畫還沒有勾選完成的單元。' }}</p></section>
               <section><h3 class="tw:font-semibold">已掌握</h3>
@@ -179,7 +199,11 @@ watch(() => [props.show, props.studentId], () => { if (props.show && props.stude
               <p v-else>目前沒有符合學校、年級與本學期的後續校考日期。</p>
             </CardContent></Card>
           </TabsContent>
-          <TabsContent value="plan"><StudentLearningPlanGantt :student-id="studentId" :branch-id="branchId" :student-grade="studentGrade" @changed="loadPlans" /></TabsContent>
+          <!-- Keep an in-flight edit alive across tab changes until its single read-back reaches both views. -->
+          <TabsContent v-show="tab === 'plan'" value="plan" :force-mount="planSaving">
+            <StudentLearningPlanGantt :student-id="studentId" :branch-id="branchId" :student-grade="studentGrade"
+              :target-plan-id="targetPlanId" @saving="planSaving = $event" @snapshot="loadPlans($event, true)" @changed="loadPlans" />
+          </TabsContent>
           <TabsContent value="study"><StudentStudyWeek :student-id="studentId" :timeline-items="items" :capped-sources="coverage.capped_sources || []" :teacher-scope="userRole === 'teacher'" /></TabsContent>
           <TabsContent value="history">
             <p v-if="!history.length">尚無符合篩選的上課紀錄。</p>
