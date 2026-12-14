@@ -52,7 +52,7 @@ final class BillingCountIncreasePlan
         if ($needed > PackageSessionBatchService::MAX_SLOTS || (!$quota['recorded_count'] && !$quota['unrecorded_count'])
             || $course->isActualDurationBasis() || $minutes % $unit !== 0
             || $course->ScheduleMode !== 'count'
-            || !in_array((string) $course->ClassType, ['one_on_one', 'one_on_two', 'one_on_three'], true)
+            || !ContractSlotGuard::supportsAutoExtend($course)
             || ($course->scheduling_policy ?? 'auto_recurrence') !== 'auto_recurrence'
             || $course->isPartOfPackage() || $course->isUsageSettlementLocked()
             || $course->Stop || $course->Paid || (int) $course->TeacherID <= 0) return $unplanned;

@@ -327,9 +327,15 @@ describe('BillingDocument header layout (in-app #444)', () => {
     });
     expect(withLeave.unscheduled_notice).toBe('已排 2 堂／共購 8 堂（尚有 6 堂待排課）');
 
-    // Hidden when all purchased sessions are already materialized, or for date-mode / actual_duration / invoice slips.
+    // Hidden when all purchased sessions are already materialized, or for shared packages / manual_occurrence / early-stopped / date-mode / actual_duration slips.
     const full = paymentSlipView({ ...baseCourse, sessions_purchased: 2 });
     expect(full.unscheduled_notice).toBeNull();
+    const sharedPackage = paymentSlipView({ ...baseCourse, package_id: 7 });
+    expect(sharedPackage.unscheduled_notice).toBeNull();
+    const manualPolicy = paymentSlipView({ ...baseCourse, scheduling_policy: 'manual_occurrence' });
+    expect(manualPolicy.unscheduled_notice).toBeNull();
+    const earlyStopped = paymentSlipView({ ...baseCourse, sessions_purchased: 8, charged_sessions: 2 });
+    expect(earlyStopped.unscheduled_notice).toBeNull();
     const monthly = paymentSlipView({ ...baseCourse, schedule_mode: 'date' });
     expect(monthly.unscheduled_notice).toBeNull();
     const actualDuration = paymentSlipView({ ...baseCourse, deduction_basis: 'actual_duration' });

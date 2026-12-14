@@ -1,6 +1,7 @@
 // View models for BillingDocument.vue (payment slip + receipt) and the small
 // formatters it shares. Pure functions: no DOM, no fetch.
 import { buildSessionPlanningStatus } from './sessionPlanningStatus.js';
+import { isPackageMember } from './courseMoneyState.js';
 import { rowOccupiesPurchasedQuota } from './sessionOccurrenceFilter.js';
 import { SESSION_STATUS_LABELS } from './sessionStatus.js';
 
@@ -21,9 +22,13 @@ function paymentSlipPlanningNotice(raw) {
 function paymentSlipUnscheduledNotice(raw) {
   if (raw.invoice_id || raw.whole_invoice_total === true) return null;
   if (raw.schedule_mode !== 'count' || raw.deduction_basis === 'actual_duration') return null;
+  if (isPackageMember(raw)) return null;
+  if (String(raw.scheduling_policy || 'auto_recurrence') === 'manual_occurrence') return null;
   const purchased = Number(raw.sessions_purchased || 0);
   if (!Number.isInteger(purchased) || purchased <= 0) return null;
   const effectiveCount = (raw.sessions || []).filter(row => rowOccupiesPurchasedQuota(row)).length;
+  const charged = Number(raw.charged_sessions);
+  if (Number.isInteger(charged) && charged > 0 && charged < purchased && effectiveCount >= charged) return null;
   if (effectiveCount >= purchased) return null;
   const remainingToSchedule = purchased - effectiveCount;
   return `已排 ${effectiveCount} 堂／共購 ${purchased} 堂（尚有 ${remainingToSchedule} 堂待排課）`;
