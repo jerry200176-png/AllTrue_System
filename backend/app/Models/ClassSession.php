@@ -224,6 +224,8 @@ class ClassSession extends Model
         return $this->belongsTo(\App\Models\Subject::class, 'SubjectID', 'id');
     }
 
+    public const ENDED_UNMARKED_STATUSES = ['scheduled', 'absent', 'completed', 'attended'];
+
     /**
      * 待補點名 (#4770): an ended lesson with no live sign-in. The attendance list and the nav badge share it.
      * In-app #504: a lesson already marked taught (completed / attended) but never signed in is listed too, the same set the
@@ -232,7 +234,7 @@ class ClassSession extends Model
     public function scopeEndedUnmarked($query, string $now)
     {
         return $query->whereDoesntHave('signIns', fn ($q) => $q->whereNull('VoidedAt'))
-            ->whereIn('ClassSession.Status', ['scheduled', 'absent', 'completed', 'attended'])
+            ->whereIn('ClassSession.Status', self::ENDED_UNMARKED_STATUSES)
             ->whereRaw("CONCAT(ClassSession.SessionDate, ' ', COALESCE(ClassSession.EndTime, '23:59:59')) <= ?", [$now]);
     }
 
