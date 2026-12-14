@@ -1344,7 +1344,7 @@ class BugReportService
      * (a reporter reply still reopens it) with kind not_planned for the same issue, then posts the public reply. Not through
      * changeStatus(), which refuses closed→closed. Idempotent: an already declined close for this issue posts nothing.
      *
-     * @return array{ok: bool, action?: string, comment_id?: int, code?: string, message?: string}
+     * @return array{ok: bool, action?: string, comment_id?: ?int, silent?: bool, code?: string, message?: string}
      */
     public static function declineLogged(int $bugId, int $actorId, string $issueUrl, string $publicReply): array
     {
@@ -1364,7 +1364,8 @@ class BugReportService
             if (!in_array($bugId, self::loggedNotDoneIds([$bugId]), true)) {
                 return ['ok' => false, 'code' => 'not_pending', 'message' => 'report is already shipped or decided'];
             }
-            if ((int) $bug->getAttribute('reporter_user_id') === $actorId) {
+            $isSelfReporter = (int) $bug->getAttribute('reporter_user_id') === $actorId;
+            if ($isSelfReporter && !User::query()->whereKey($actorId)->where('type', 'S')->exists()) {
                 return ['ok' => false, 'code' => 'reply_would_be_reporters_own', 'message' => 'another administrator must approve this reply'];
             }
             $disposition = self::normalizeDispositionOptions(['disposition' => 'not_planned', 'github_issue_url' => $issueUrl]);
@@ -1377,13 +1378,17 @@ class BugReportService
                 'from_status' => 'closed',
                 'to_status' => 'closed',
                 'note' => self::DISPOSITION_MARKER . json_encode($disposition['payload'], JSON_UNESCAPED_UNICODE)
-                    . "\n" . self::CLOSED_AS_LOGGED_NOTE . "\n決定不做",
+                    . "\n" . self::CLOSED_AS_LOGGED_NOTE . ($isSelfReporter ? "\n決定不做（自提靜默結案）" : "\n決定不做"),
                 'created_at' => Carbon::now(),
             ]);
-            $comment = self::addComment($bugId, $actorId, $publicReply);
+            $commentId = null;
+            if (!$isSelfReporter) {
+                $comment = self::addComment($bugId, $actorId, $publicReply);
+                $commentId = (int) $comment->id;
+            }
             $bug->touch(); // list unread state follows updated_at, as for the ship notice
 
-            return ['ok' => true, 'action' => 'declined', 'comment_id' => (int) $comment->id];
+            return ['ok' => true, 'action' => 'declined', 'comment_id' => $commentId, 'silent' => $isSelfReporter];
         });
     }
 

@@ -2,7 +2,7 @@
 
 namespace App\Operations\Strategies;
 
-use App\Models\{BugReport, BugReportComment};
+use App\Models\{BugReport, BugReportComment, User};
 use App\Operations\Inapp\{InappReportReplyGuard, InappReportResolveEvidence, InappSafetyHold, InappStandingPolicy};
 use App\Services\BugReportService;
 use Illuminate\Support\Facades\DB;
@@ -60,25 +60,27 @@ final class InappReportDeclineLoggedStrategy
             throw new RuntimeException('inapp_decline_request_untrusted');
         $p = json_decode((string) $request->parameters, true, 512, JSON_THROW_ON_ERROR);
         try {
-            $actor = InappStandingPolicy::attributionUserId($request); // the approving super admin
+            $actor = InappStandingPolicy::attributionUserId($request); // issuing or approving super admin
             $receipt = DB::table('pop_execution_records')->where('operation_id', $request->id)
                 ->where('phase', 'dry-run')->orderByDesc('attempt_no')->first();
             $review = $receipt?->result === 'succeeded' ? (json_decode($receipt->payload, true)['plan'] ?? []) : [];
-            $commentId = DB::transaction(function () use ($p, $actor, $review): int {
+            $outcome = DB::transaction(function () use ($p, $actor, $review, $request): array {
                 $bug = BugReport::query()->whereKey($p['bug_id'])->lockForUpdate()->first();
+                InappStandingPolicy::assertKillSwitchesOpen((string) $request->id);
                 if (!$bug || !$this->matchesReview($bug, $p, $review)) throw new RuntimeException('inapp_decline_source_changed');
                 $done = BugReportService::declineLogged((int) $bug->id, $actor, $p['github_issue_url'], $p['public_reply']);
                 if (($done['code'] ?? null) === 'reply_would_be_reporters_own') throw new RuntimeException('inapp_reply_would_be_reporters_own');
                 if (($done['action'] ?? null) !== 'declined') throw new RuntimeException('inapp_decline_rejected');
 
-                return (int) $done['comment_id'];
+                return ['comment_id' => $done['comment_id'] ?? null, 'silent' => (bool) ($done['silent'] ?? false)];
             });
         } catch (RuntimeException $e) {
             if (\App\Support\DeadlockRetry::causedBy($e)) throw $e;
             return ['ok' => false, 'errors' => [str_starts_with($e->getMessage(), 'inapp_') ? $e->getMessage() : 'inapp_decline_failed'], 'bug_id' => $p['bug_id']];
         }
 
-        return ['ok' => true, 'bug_id' => $p['bug_id'], 'campus_id' => $p['campus_id'], 'status' => 'closed', 'comment_id' => $commentId,
+        return ['ok' => true, 'bug_id' => $p['bug_id'], 'campus_id' => $p['campus_id'], 'status' => 'closed',
+            'comment_id' => $outcome['comment_id'], 'silent' => $outcome['silent'],
             'author_id' => $actor, 'issue_url' => $p['github_issue_url'], 'reply_sha256' => hash('sha256', $p['public_reply'])];
     }
 
@@ -86,13 +88,20 @@ final class InappReportDeclineLoggedStrategy
     public function verify(array $plan, array $result): array
     {
         $bugId = (int) ($result['bug_id'] ?? 0);
-        $reply = BugReportComment::query()->whereKey((int) ($result['comment_id'] ?? 0))->where('bug_report_id', $bugId)
-            ->where('is_internal_note', false)->where('author_user_id', (int) ($result['author_id'] ?? 0))->first();
+        $authorId = (int) ($result['author_id'] ?? 0);
+        $silent = ($result['silent'] ?? false) === true;
+        $replyOk = $silent
+            ? ($result['comment_id'] ?? null) === null
+                && (int) BugReport::query()->whereKey($bugId)->value('reporter_user_id') === $authorId
+                && User::query()->whereKey($authorId)->where('type', 'S')->exists()
+            : (($reply = BugReportComment::query()->whereKey((int) ($result['comment_id'] ?? 0))->where('bug_report_id', $bugId)
+                ->where('is_internal_note', false)->where('author_user_id', $authorId)->first()) !== null
+                && hash_equals((string) ($result['reply_sha256'] ?? ''), hash('sha256', (string) $reply->body)));
         $close = BugReportService::loggedCloseDisposition($bugId);
         $ok = ($result['ok'] ?? false) === true && BugReport::query()->whereKey($bugId)->value('status') === 'closed'
             && ($close['kind'] ?? null) === 'not_planned' && ($close['github_issue_url'] ?? null) === ($result['issue_url'] ?? false)
             && !in_array($bugId, BugReportService::loggedNotDoneIds([$bugId]), true)
-            && $reply !== null && hash_equals((string) ($result['reply_sha256'] ?? ''), hash('sha256', (string) $reply->body));
+            && $replyOk;
 
         return ['ok' => $ok, 'errors' => $ok ? [] : ['decline_not_verified'], 'checks' => ['closed', 'not_planned', 'left_logged_list', 'public_reply']];
     }

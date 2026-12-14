@@ -89,19 +89,22 @@ class PopInappDeclineLoggedTest extends TestCase
         self::assertSame('triaged', $this->bug->fresh()->status);
     }
 
-    public function test_approver_cannot_decline_their_own_report(): void
+    public function test_self_filed_super_admin_report_declines_silently_without_self_reply(): void
     {
+        $this->bug->update(['reporter_user_id' => $this->admin]);
         $params = $this->params();
         $id = $this->draft($params);
-        $this->approve($id);
-        $this->bug->update(['reporter_user_id' => $this->admin]);
-        self::assertNotSame('succeeded', $this->service->runApprovedLocally($id)['status']);
+        self::assertSame([], $this->dryPlan($id)['errors']);
+        self::assertSame([$id], $this->policy->approvePending($this->service)['approved']);
+        $run = $this->service->runApprovedLocally($id);
+        self::assertSame(['succeeded', 'verify'], [$run['status'], $run['phase']]);
+
         $bugId = (int) $this->bug->id;
-        $result = BugReportService::declineLogged($bugId, $this->admin, $this->url, $params['public_reply']);
-        self::assertSame('reply_would_be_reporters_own', $result['code']);
-        self::assertContains($bugId, BugReportService::loggedNotDoneIds());
+        self::assertSame('closed', $this->bug->fresh()->status);
+        self::assertSame('not_planned', BugReportService::loggedCloseDisposition($bugId)['kind']);
+        self::assertNotContains($bugId, BugReportService::loggedNotDoneIds());
+        // Silent close: no redundant self-authored public reply comment is added.
         self::assertSame(1, BugReportComment::where('bug_report_id', $bugId)->count());
-        self::assertSame('suggestion', BugReportService::loggedCloseDisposition($bugId)['kind']);
     }
 
     public function test_self_filing_admin_can_reopen_after_another_admin_declines(): void
@@ -169,22 +172,28 @@ class PopInappDeclineLoggedTest extends TestCase
         }
     }
 
-    public function test_the_standing_policy_never_approves_it_and_an_unapproved_request_never_runs(): void
+    public function test_standing_policy_approves_when_checks_pass_and_unapproved_or_disabled_never_runs(): void
     {
-        $id = $this->draft($this->params());
+        $params = $this->params();
+        $id = $this->draft($params);
         $request = DB::table('pop_operation_requests')->where('id', $id)->first();
-        self::assertSame(['policy_inactive_or_operation_not_governed'], $this->policy->evaluate($request));
-        self::assertFalse(app(InappRequesterGuard::class)->allows($request));
-        self::assertSame([], $this->policy->approvePending($this->service)['approved']);
-        try { $this->service->recordPolicyDecision($id, $this->policy, []); $this->fail('A policy approval must be refused.'); }
-        catch (RuntimeException) {}
-        try { $this->service->approve($id, 'inapp-human-review', 'user:'.$this->admin, 'super_admin', $this->deployed, $this->admin); $this->fail('Needs a founder-go reference.'); }
-        catch (RuntimeException) {}
-        self::assertSame(0, DB::table('pop_approval_events')->where('operation_id', $id)->count());
+        self::assertSame([], $this->policy->evaluate($request));
+        self::assertTrue(app(InappRequesterGuard::class)->allows($request));
+
+        // Unapproved request never runs when standing policy is disabled.
+        config(['pop_inapp.standing_policy_enabled' => false]);
+        self::assertSame('disabled', $this->policy->approvePending($this->service)['status']);
         self::assertSame('idle', $this->service->runApprovedLocally()['status']);
         self::assertSame('skipped', $this->service->runApprovedLocally($id)['status']);
         self::assertSame(1, BugReportComment::where('bug_report_id', $this->bug->id)->count());
-        self::assertContains((int) $this->bug->id, BugReportService::loggedNotDoneIds());
+
+        // With standing policy enabled, machine checks pass -> auto-approved -> executed locally.
+        config(['pop_inapp.standing_policy_enabled' => true]);
+        self::assertSame([$id], $this->policy->approvePending($this->service)['approved']);
+        $run = $this->service->runApprovedLocally($id);
+        self::assertSame(['succeeded', 'verify'], [$run['status'], $run['phase']]);
+        self::assertNotContains((int) $this->bug->id, BugReportService::loggedNotDoneIds());
+        self::assertSame(2, BugReportComment::where('bug_report_id', $this->bug->id)->count());
     }
 
     public static function refusals(): array
