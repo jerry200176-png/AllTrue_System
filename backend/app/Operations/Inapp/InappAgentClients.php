@@ -18,8 +18,8 @@ final class InappAgentClients
     public const SCOPES = ['pop:draft', 'pop:dry-run'];
     /** Distinct from `pop_machine_` (control plane) and `sk_live_` (attendance devices). */
     public const KEY_PREFIX = 'alltrue_pop_inapp_';
-    /** #6159: also drafted and dry-run by this client, but never policy-approved (InappRequesterGuard stays policy-only). */
-    public const HUMAN_APPROVED_OPERATIONS = [\App\Operations\Strategies\InappReportDeclineLoggedStrategy::OPERATION];
+    /** @var list<string> Operations drafted/dry-run by this client outside InappStandingPolicy. */
+    public const HUMAN_APPROVED_OPERATIONS = [];
 
     /** POP request actor recorded by PopMachineAuth for this client. */
     public static function actor(int $clientId): string

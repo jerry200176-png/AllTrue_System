@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Operations\PopLockName;
 use App\Operations\PopOperationCatalog;
 use App\Operations\PopOperationService;
+use App\Operations\Strategies\InappReportDeclineLoggedStrategy;
 use App\Operations\Strategies\InappReportProgressReplyStrategy;
 use App\Operations\Strategies\InappReportFollowupCommentStrategy;
 use App\Operations\Strategies\InappReportReporterTimeoutStrategy;
@@ -27,6 +28,7 @@ final class InappStandingPolicy
     // kinds in InappReportResolveAfterDeployStrategy::SHIPPABLE_KINDS.
     public const LOGGED_DISPOSITIONS = ['suggestion', 'ux_friction'];
     public const OPERATIONS = [
+        InappReportDeclineLoggedStrategy::OPERATION => InappReportDeclineLoggedStrategy::class,
         InappReportFollowupCommentStrategy::OPERATION => InappReportFollowupCommentStrategy::class,
         InappReportProgressReplyStrategy::OPERATION => InappReportProgressReplyStrategy::class,
         InappReportReporterTimeoutStrategy::OPERATION => InappReportReporterTimeoutStrategy::class,
