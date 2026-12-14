@@ -80,6 +80,50 @@ describe('CalendarSessionEditModal parent feedback visibility (#6346)', () => {
     expect(wrapper.emitted('goto-parent-messages')).toHaveLength(1);
   });
 
+  it('shows director CTA and awaiting/replied badges when read by director', () => {
+    const wrapper = mountSheet({
+      isTeacher: false,
+      evalRecords: [
+        {
+          id: 101,
+          session_date: '2026-12-07',
+          subject: '數學',
+          teacher_name: '王老師',
+          status: 'approved',
+          status_label: '已審核',
+          parent_feedback: {
+            id: 502,
+            content: '請問作業頁數',
+            unread_for_teacher: false,
+            unread_for_director: false,
+            awaiting_staff_reply: true,
+            reply_count: 0,
+          },
+        },
+        {
+          id: 102,
+          session_date: '2026-12-01',
+          subject: '數學',
+          teacher_name: '王老師',
+          status: 'approved',
+          status_label: '已審核',
+          parent_feedback: {
+            id: 503,
+            content: '謝謝老師說明',
+            unread_for_teacher: false,
+            unread_for_director: false,
+            awaiting_staff_reply: false,
+            reply_count: 1,
+          },
+        },
+      ],
+    });
+    const block = wrapper.get('[data-testid="calendar-parent-feedback"]');
+    expect(block.text()).toContain('尚未回覆');
+    expect(block.text()).toContain('已回覆');
+    expect(wrapper.get('[data-testid="calendar-goto-parent-messages"]').text()).toContain('前往家長留言');
+  });
+
   it('hides parent feedback block when no record has parent feedback', () => {
     const wrapper = mountSheet({
       evalRecords: [

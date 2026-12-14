@@ -631,28 +631,28 @@ defineEmits([
   gap: 8px;
 }
 .eval-feedback-item {
-  padding: 10px 12px;
-  border-radius: 8px;
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border-radius: var(--ds-radius-lg);
   border: 1px solid var(--ds-hairline);
   background: var(--ds-canvas);
 }
 .eval-feedback-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: var(--tpl-text-caption);
+  gap: var(--ds-space-2);
+  font-size: var(--ds-font-size-xs);
   color: var(--ds-ink-secondary);
-  margin-bottom: 4px;
+  margin-bottom: var(--ds-space-1);
 }
 .eval-feedback-badge {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: var(--tpl-text-caption);
+  padding: 2px var(--ds-space-2);
+  border-radius: var(--ds-radius-pill);
+  font-size: var(--ds-font-size-xs);
   font-weight: 600;
   background: var(--ds-warning-wash);
-  color: var(--ds-primary-text);
+  color: var(--ds-warning-text);
 }
 .eval-feedback-badge--unread {
   background: var(--ds-primary-wash);
@@ -664,7 +664,7 @@ defineEmits([
 }
 .eval-feedback-content {
   margin: 0;
-  font-size: var(--tpl-text-body);
+  font-size: var(--ds-font-size-sm);
   color: var(--ds-ink);
   white-space: pre-wrap;
   word-break: break-word;
