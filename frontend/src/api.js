@@ -600,10 +600,11 @@ export async function submitAdmissionInquiry(payload) {
   return admissionFetch('/admission-inquiries', { method: 'POST', body: payload });
 }
 
-export async function getAdmissionInquiries(token, branchId, status, page = 1) {
+export async function getAdmissionInquiries(token, branchId, status, page = 1, work = '') {
   const params = new URLSearchParams({ campus_id: String(branchId) });
   if (status) params.set('status', status);
   if (page > 1) params.set('page', String(page));
+  if (work) params.set('work', work);
   return admissionFetch('/admission-inquiries?' + params.toString(), { token });
 }
 
