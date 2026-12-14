@@ -36,6 +36,11 @@ class ParentStudyTaskApiTest extends TestCase
         parent::tearDown();
     }
 
+    private function makeCampusId(): int
+    {
+        return (int) CampusFactory::new()->createOne()->getKey();
+    }
+
     private function makeStudent(int $campus): Student
     {
         return Student::create(['name' => '虛構學生', 'CampusID' => $campus, 'ClassID' => 3, 'SchoolName' => '甲測試國中',
@@ -64,7 +69,7 @@ class ParentStudyTaskApiTest extends TestCase
 
     public function test_parent_sees_only_own_childs_tasks_of_the_requested_week(): void
     {
-        $campus = (int) CampusFactory::new()->create()->id;
+        $campus = $this->makeCampusId();
         $child = $this->makeStudent($campus);
         $other = $this->makeStudent($campus);
         $this->makeTask($child, ['title' => '週一預習', 'kind' => 'preview', 'due_date' => '2026-11-09', 'minutes' => 20]);
@@ -80,9 +85,27 @@ class ParentStudyTaskApiTest extends TestCase
         $this->assertSame(20, $res->json('data.0.minutes'));
     }
 
+    public function test_family_can_tell_if_the_current_childs_week_is_partial_without_exposing_an_extra_task(): void
+    {
+        $campus = $this->makeCampusId();
+        $child = $this->makeStudent($campus);
+        $token = $this->guardianToken($child);
+        $url = self::URL . '?week_start=2026-11-18';
+        $this->asParent($token)->getJson($url)->assertOk()->assertJsonPath('has_more', false)->assertJsonCount(0, 'data');
+        for ($i = 0; $i < 100; $i++) {
+            $this->makeTask($child);
+        }
+        $this->makeTask($this->makeStudent($campus));
+        $this->makeTask($child, ['due_date' => '2026-11-23']);
+        $this->asParent($token)->getJson($url)->assertOk()->assertJsonPath('has_more', false)->assertJsonCount(100, 'data');
+        $this->makeTask($child, ['title' => 'extra task']);
+        $this->asParent($token)->getJson($url)->assertOk()->assertJsonPath('has_more', true)
+            ->assertJsonCount(100, 'data')->assertJsonMissing(['title' => 'extra task']);
+    }
+
     public function test_default_week_is_this_week_in_taipei(): void
     {
-        $campus = (int) CampusFactory::new()->create()->id;
+        $campus = $this->makeCampusId();
         $child = $this->makeStudent($campus);
         $this->makeTask($child, ['title' => '本週', 'due_date' => '2026-11-14']);
         $this->makeTask($child, ['title' => '下週', 'due_date' => '2026-11-16']);
@@ -94,7 +117,7 @@ class ParentStudyTaskApiTest extends TestCase
 
     public function test_exposed_fields_are_exactly_the_decided_set_and_hide_staff_only_data(): void
     {
-        $campus = (int) CampusFactory::new()->create()->id;
+        $campus = $this->makeCampusId();
         $child = $this->makeStudent($campus);
         $teacher = User::create(['LoginName' => 'ts' . random_int(1, 99999) . '@example.com', 'Name' => 'Staff', 'PSW' => 'secret',
             'type' => 'T', 'phone' => (string) random_int(900000000, 999999999), 'MustChangePassword' => false]);
@@ -116,7 +139,7 @@ class ParentStudyTaskApiTest extends TestCase
 
     public function test_every_guardian_of_the_child_can_read_and_each_login_is_scoped_to_that_child(): void
     {
-        $campus = (int) CampusFactory::new()->create()->id;
+        $campus = $this->makeCampusId();
         $child = $this->makeStudent($campus);
         $sibling = $this->makeStudent($campus);
         $this->makeTask($child, ['title' => '孩子的']);
@@ -130,7 +153,7 @@ class ParentStudyTaskApiTest extends TestCase
 
     public function test_a_student_id_in_the_request_cannot_reach_another_child(): void
     {
-        $campus = (int) CampusFactory::new()->create()->id;
+        $campus = $this->makeCampusId();
         $child = $this->makeStudent($campus);
         $stranger = $this->makeStudent($campus);
         $this->makeTask($child, ['title' => '自己的']);
@@ -144,8 +167,8 @@ class ParentStudyTaskApiTest extends TestCase
 
     public function test_parent_of_another_campus_sees_only_that_campuss_child(): void
     {
-        $campusA = (int) CampusFactory::new()->create()->id;
-        $campusB = (int) CampusFactory::new()->create()->id;
+        $campusA = $this->makeCampusId();
+        $campusB = $this->makeCampusId();
         $a = $this->makeStudent($campusA);
         $b = $this->makeStudent($campusB);
         $this->makeTask($a, ['title' => 'A 校任務']);
@@ -157,8 +180,8 @@ class ParentStudyTaskApiTest extends TestCase
 
     public function test_a_task_left_on_the_old_campus_after_a_transfer_is_not_shown(): void
     {
-        $campusA = (int) CampusFactory::new()->create()->id;
-        $campusB = (int) CampusFactory::new()->create()->id;
+        $campusA = $this->makeCampusId();
+        $campusB = $this->makeCampusId();
         $child = $this->makeStudent($campusB);
         $this->makeTask($child, ['title' => '舊校留下的', 'campus_id' => $campusA]);
         $this->makeTask($child, ['title' => '現校的']);
@@ -169,7 +192,7 @@ class ParentStudyTaskApiTest extends TestCase
 
     public function test_no_token_unknown_token_expired_session_and_staff_token_are_refused(): void
     {
-        $campus = (int) CampusFactory::new()->create()->id;
+        $campus = $this->makeCampusId();
         $child = $this->makeStudent($campus);
         $this->makeTask($child);
 
@@ -187,7 +210,7 @@ class ParentStudyTaskApiTest extends TestCase
 
     public function test_the_parent_endpoint_cannot_write(): void
     {
-        $campus = (int) CampusFactory::new()->create()->id;
+        $campus = $this->makeCampusId();
         $child = $this->makeStudent($campus);
         $task = $this->makeTask($child);
         $token = $this->guardianToken($child);
@@ -201,7 +224,7 @@ class ParentStudyTaskApiTest extends TestCase
 
     public function test_a_bad_week_start_is_rejected(): void
     {
-        $campus = (int) CampusFactory::new()->create()->id;
+        $campus = $this->makeCampusId();
         $token = $this->guardianToken($this->makeStudent($campus));
 
         $this->asParent($token)->getJson(self::URL . '?week_start=11/09')->assertStatus(422);
@@ -210,7 +233,7 @@ class ParentStudyTaskApiTest extends TestCase
 
     public function test_a_week_returns_at_most_100_tasks(): void
     {
-        $campus = (int) CampusFactory::new()->create()->id;
+        $campus = $this->makeCampusId();
         $child = $this->makeStudent($campus);
         for ($i = 0; $i < 105; $i++) {
             $this->makeTask($child, ['title' => "任務{$i}", 'due_date' => '2026-11-18']);
@@ -223,7 +246,7 @@ class ParentStudyTaskApiTest extends TestCase
     public function test_a_session_whose_guardian_link_was_revoked_is_refused(): void
     {
         config(['perfflags.multi_guardian_enabled' => true]);
-        $campus = (int) CampusFactory::new()->create()->id;
+        $campus = $this->makeCampusId();
         $child = $this->makeStudent($campus);
         $this->makeTask($child);
         $line = 'U' . bin2hex(random_bytes(16));
