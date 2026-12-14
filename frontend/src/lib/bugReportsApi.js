@@ -39,6 +39,16 @@ async function json(res) {
   return res.json();
 }
 
+async function awaitReportRequest(ms, read) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    return await read(controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * @param {object} data — branch_id, title, description, severity?, page_key?, url?, client_info?
  * @param {File[]} [data.files] — 截圖（jpeg/png/gif/webp），最多 5 張、每張 ≤5MB
@@ -67,8 +77,18 @@ export async function submitBugReport(data) {
     body = JSON.stringify(fields);
   }
 
-  const res = await fetch(`${API}/bugs`, { method: 'POST', headers: h, body });
-  return json(res);
+  // A network/receipt failure can follow a committed report. Only an explicit rejection is final.
+  return awaitReportRequest(90_000, async signal => {
+    let res;
+    try {
+      res = await fetch(`${API}/bugs`, { method: 'POST', headers: h, body, signal });
+      if (res.ok) return await res.json();
+      if (res.status !== 408 && res.status < 500) return json(res);
+    } catch {
+      // The response body may also have been cut off after a successful POST.
+    }
+    throw Object.assign(new Error('尚未確認是否收到回報'), { code: 'report_unconfirmed' });
+  });
 }
 
 export { MAX_BUG_ATTACHMENTS };
@@ -89,8 +109,14 @@ export async function fetchBugReports(branchId, filters = {}, perPage = 20, page
 /** F13: the reporter's own unfinished reports on this page (read-only; does not mark the inbox seen). */
 export async function fetchOpenReportsOnPage(branchId, pageKey) {
   const params = new URLSearchParams({ branch_id: branchId, page_key: pageKey });
-  const res = await globalThis.fetch(`${API}/bugs/open-on-page?${params}`, { headers: headers() });
-  return (await json(res)).data || [];
+  return awaitReportRequest(12_000, async signal => {
+    const res = await globalThis.fetch(`${API}/bugs/open-on-page?${params}`, { headers: headers(), signal });
+    const rows = (await json(res))?.data;
+    if (!Array.isArray(rows) || rows.some(row => !Number.isSafeInteger(row?.id) || row.id <= 0)) {
+      throw new Error('無法核對本頁回報');
+    }
+    return rows;
+  });
 }
 
 export async function fetchBugDetail(bugId) {
