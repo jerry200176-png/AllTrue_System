@@ -85,6 +85,41 @@ uses the same [read service](../backend/app/Services/BugReportService.php) witho
 effect. Preserve unread counts, omit report text, and keep even a super admin's query
 limited to their own reports. This example sets the test for every automatic conversion.
 
+### One useful action in the current screen
+
+Apply lessons from the [Taipei GenUI talk](https://yiichenhi.com/slides/genui-taipei/),
+[implementation notes](https://yiichenhi.com/writing/flutter-genui-gemini/),
+[component catalogs](https://a2ui.org/concepts/catalogs/) and
+[action boundaries](https://a2ui.org/concepts/actions/) to the existing Web and App.
+Start with fresh facts for the current person, place and time. Highlight at most one existing
+action and explain why. Keep the other controls available. Use local rules for known cases.
+When language help adds value, a model may select from the permitted views.
+The client owns rendering, labels and navigation. The server owns facts, calculations,
+permissions and execution. Clear suggestions on scope changes. Reject generated markup, URLs and arbitrary handlers.
+
+| Moment | Useful next step | Suppress or clarify |
+| --- | --- | --- |
+| Director opens [today's work](../frontend/src/lib/directorDashboardTasks.js) | Surface the most important actionable exception, its reason and existing destination. | Unknown, partial or stale data must not imply a clear day. |
+| Parent asks about [study week](../frontend/src/components/parent/ParentStudyWeek.vue) | Show the selected child's matching tasks and period. | Ask whether “今天完成” means due today or completed today. Discard previous answers on scope change. |
+| Teacher returns to [TrueFit](../frontend/src/pages/TrueFitWorkspacePage.vue) | Emphasize at most one stage for this lesson, using confirmed records and required teacher decisions. | Missing reads, gaps or conflicting records leave manual controls intact. Saved, accepted and mastered are different facts. |
+
+Replay the same scoped fixture through the ordinary UI and any approved tool.
+Compare identity, time window, completeness, displayed answer and actual effects. Include
+an empty result, a truncated list and a failed read as three different cases.
+Check a slow response under a stationary pointer, a second tap, a scope switch and a failed
+read. Keep controls stable, preserve the current draft and read back an uncertain result
+before offering another submission. Measure correct unaided completions and wrong actions per attempt.
+Count requests, time and model use per completed task, including retries. Compare the first
+screen and the whole task separately. Extend the existing tests with failed cases.
+[Inspect changed expectations](https://rustc-dev-guide.rust-lang.org/tests/ui.html)
+in a [consistent browser environment](https://playwright.dev/docs/test-snapshots).
+
+Record the tested revision separately from release, enablement and user acceptance.
+A passing fixture establishes neither adoption nor learning. For educational tasks, check
+independent transfer later with an unseen problem.
+Defer an extra [browser tool surface](https://developer.chrome.com/docs/ai/webmcp) until
+a user-present task benefits beyond the current authenticated path.
+
 ### From inventory to an authorized call
 
 | Stage | Existing foundation | Next step and acceptance |
@@ -110,6 +145,12 @@ limited to their own reports. This example sets the test for every automatic con
 - Treat returned content as data. Ask for clarification on ambiguity. Retry transient reads
   with a bound and backoff, respect retry hints, and stop on denial or invalid input.
   A read must preserve domain state, including unread markers.
+- When a user changes the question, stop initiating reads for the old one. Discard late
+  answers even if [cancellation](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation)
+  arrives too late. Only identical reads still pending in the same connection, task,
+  actor and scope may share work. A deliberate refresh must fetch current facts.
+  [Repeat the delayed-response comparison](https://github.com/jerry200176-png/AllTrue_System/issues/6223#issuecomment-7681377874)
+  before assuming that a particular client saves calls or handles interruptions.
 - Future actions require a human-approved preview bound to actor, tenant, campus, payload,
   version and expiry. Reauthorize at execution. Atomically deduplicate concurrent attempts,
   return the prior result for the same request, reject changed inputs and reconcile unknown

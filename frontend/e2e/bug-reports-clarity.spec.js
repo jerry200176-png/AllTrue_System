@@ -78,6 +78,9 @@ async function expectNoOverflowAndReachableControls(page) {
 }
 
 test.describe('feedback composer in portrait', () => {
+  const screenshot = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64',
+  );
   test.use({ isMobile: true, hasTouch: true });
 
   for (const [width, height] of [[390, 844], [402, 874]]) {
@@ -117,9 +120,7 @@ test.describe('feedback composer in portrait', () => {
           const scan = await new AxeBuilder({ page }).include('.bug-report-dialog').analyze();
           expect(scan.violations).toEqual([]);
         }
-        const file = { name: `${'很長的截圖檔名'.repeat(10)}.png`, mimeType: 'image/png', buffer: Buffer.from(
-          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/m1sAAAAASUVORK5CYII=', 'base64',
-        ) };
+        const file = { name: `${'很長的截圖檔名'.repeat(10)}.png`, mimeType: 'image/png', buffer: screenshot };
         await composer.locator('input[type="file"]').setInputFiles(file);
         const remove = composer.getByRole('button', { name: `移除 ${file.name}` });
         await expect(remove).toBeVisible();
@@ -152,9 +153,15 @@ test.describe('feedback composer in portrait', () => {
     }
   }
 
-  test('keeps the draft and attachment after a failed submit and focuses the success action on retry', async ({ page }) => {
+  test('keeps the draft and attachment when receipt is unknown and focuses the success action on retry', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await installMock(page);
+    let reads = 0;
+    await page.route('**/api/v1/bugs/open-on-page?**', async (route) => {
+      expect(route.request().method()).toBe('GET');
+      reads++;
+      return route.fulfill({ json: { data: reads === 1 ? [] : [{ id: 72, title: '同頁回報', status: 'resolved' }] } });
+    });
     const payloads = [];
     await page.route('**/api/v1/bugs', async (route) => {
       if (route.request().method() !== 'POST') return route.fallback();
@@ -162,7 +169,7 @@ test.describe('feedback composer in portrait', () => {
       if (payloads.length === 1) {
         return route.fulfill({ status: 503, json: { message: '暫時無法提交，請重試' } });
       }
-      return route.fulfill({ status: 201, json: { id: 101 } });
+      return route.fulfill({ status: 201, json: { id: 101, attachment_errors: 1 } });
     });
     await page.goto('/bug-reports-pilot-mount.html?mode=launcher');
     const launcher = page.getByRole('button', { name: '提供意見與建議' });
@@ -174,18 +181,34 @@ test.describe('feedback composer in portrait', () => {
     await composer.locator('input[type="file"]').setInputFiles({
       name: 'synthetic-capture.png',
       mimeType: 'image/png',
-      buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/m1sAAAAASUVORK5CYII=', 'base64'),
+      buffer: screenshot,
     });
 
     await send.tap();
     const error = composer.getByRole('alert');
-    await expect(error).toContainText('暫時無法提交，請重試');
+    await expect(error).toContainText('尚未確認是否收到');
     await expect(error).toBeInViewport({ ratio: 1 });
     await expect(description).toHaveValue('synthetic report draft');
     await expect(composer.getByRole('button', { name: '移除 synthetic-capture.png' })).toBeVisible();
-    await send.tap();
+    await composer.getByRole('button', { name: '核對本頁回報' }).tap();
+    await expect(composer.getByRole('note')).toBeFocused();
+    await expect(composer.getByRole('note')).toContainText('#72');
+    const scan = await new AxeBuilder({ page }).include('.bug-report-dialog').analyze();
+    expect(scan.violations).toEqual([]);
+    expect(reads).toBe(2);
+    expect(payloads).toHaveLength(1);
+    await expect(description).toHaveValue('synthetic report draft');
+    await composer.getByRole('button', { name: '重新送出' }).tap();
     await expect(composer.getByRole('status').filter({ hasText: '#101' })).toBeVisible();
+    await expect(composer.getByRole('status').filter({ hasText: '#101' })).toContainText('1 張截圖未能確認');
     await expect(composer.getByRole('button', { name: '查看回報進度' })).toBeFocused();
+    await composer.getByText('關閉前查看這次選取的原圖').tap();
+    const original = composer.getByRole('img', { name: '本機原圖 1' });
+    await expect(original).toBeVisible();
+    await original.evaluate(async img => {
+      if (!(img instanceof HTMLImageElement)) throw new Error('Original screenshot missing');
+      await img.decode();
+    });
     expect(payloads).toHaveLength(2);
     for (const payload of payloads) {
       expect(payload).toContain('synthetic report draft');
@@ -1292,10 +1315,10 @@ test.describe('Bug reports clarity browser verification', () => {
     await page.getByRole('button', { name: '提供意見與建議' }).click();
 
     const overlay = page.locator('[data-slot="dialog-overlay"]');
-    const nav = page.locator('.mobile-bottom-nav');
     const submit = page.getByRole('button', { name: '送出意見' });
     await expect(overlay).toBeVisible();
     await expect(submit).toBeVisible();
+    await expect(submit).toBeDisabled();
 
     const layers = await page.evaluate(() => {
       const overlay = document.querySelector('[data-slot="dialog-overlay"]');
@@ -1312,6 +1335,10 @@ test.describe('Bug reports clarity browser verification', () => {
     });
     expect(layers.overlayZ).toBeGreaterThan(layers.navZ);
     expect(layers.submitReceivesPointer).toBe(true);
+
+    await page.locator('#bug-report-description').fill('點名仍在載入');
+    await expect(submit).toBeEnabled();
+    await submit.click({ trial: true });
   });
 
   test('keeps one clear reporter workflow across responsive widths', async ({ page }) => {

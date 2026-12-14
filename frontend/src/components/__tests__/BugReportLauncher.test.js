@@ -16,7 +16,7 @@ import { registerPageDiagnostics } from '../../lib/pageDiagnostics';
 import * as diagnostics from '../../lib/recentApiFailures';
 
 vi.mock('../../lib/bugReportsApi', () => ({
-  submitBugReport: vi.fn(() => Promise.resolve({ id: 1 })),
+  submitBugReport: vi.fn(() => Promise.resolve({ id: 1, attachment_errors: 0 })),
   fetchOpenReportsOnPage: vi.fn(() => Promise.resolve([])),
 }));
 
@@ -230,6 +230,145 @@ describe('bug report attachments', () => {
     wrapper.unmount();
   });
 
+  async function sendDraft(files = [makeFile()]) {
+    const wrapper = await openLauncher();
+    if (files.length) {
+      bodyElement('.bug-report-form').dispatchEvent(makeEvent('paste', makeTransfer(files)));
+    }
+    const text = bodyElement('#bug-report-description');
+    text.value = '本機測試，點名還在等待';
+    text.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+    bodyElement('.btn-submit').click();
+    await flushPromises();
+    return wrapper;
+  }
+
+  it.each([null, {}, { id: 0 }, { id: true }, { id: '41' }, { id: -2 }, { id: 1.5 }])(
+    'retains the draft until a report number is confirmed (%j)', async result => {
+      submitBugReport.mockResolvedValueOnce(result);
+      const wrapper = await sendDraft();
+      expect(bodyCount('.submission-success')).toBe(0);
+      expect(bodyElement('.error-msg').textContent).toContain('尚未確認');
+      expect(bodyElement('#bug-report-description').value).toContain('點名還在等待');
+      expect(bodyCount('.att-preview')).toBe(1);
+      expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+      expect(submitBugReport).toHaveBeenCalledTimes(1);
+      wrapper.unmount();
+    });
+
+  it('checks the same page without retrying the write or treating three results as a total', async () => {
+    submitBugReport.mockRejectedValueOnce(Object.assign(new Error('test interruption'), { code: 'report_unconfirmed' }));
+    const wrapper = await sendDraft();
+    expect(bodyElement('.error-msg').textContent).toContain('尚未確認');
+    expect(fetchOpenReportsOnPage).toHaveBeenCalledTimes(1);
+    fetchOpenReportsOnPage.mockResolvedValueOnce([
+      { id: 77, title: '最新一筆', status: 'resolved' },
+      { id: 76, title: '另一件事', status: 'triaged' },
+      { id: 75, title: '等待中', status: 'new' },
+    ]);
+    bodyElement('.receipt-check').click();
+    await flushPromises();
+    expect(fetchOpenReportsOnPage).toHaveBeenLastCalledWith(9, 'attendance');
+    expect(fetchOpenReportsOnPage).toHaveBeenCalledTimes(2);
+    expect(submitBugReport).toHaveBeenCalledTimes(1);
+    expect(bodyElement('.open-on-page').textContent).toContain('最近');
+    expect(bodyElement('.open-on-page').textContent).not.toContain('3 筆回報處理中');
+    expect(bodyElement('.open-on-page-link').textContent).toContain('最新一筆');
+    expect(bodyElement('.open-on-page-link').textContent).toContain('#77');
+    expect(bodyCount('.att-preview')).toBe(1);
+    expect(bodyElement('#bug-report-description').value).toContain('點名還在等待');
+    wrapper.unmount();
+  });
+
+  it('does not infer failure from an empty or unavailable lookup, or leak a late result on reopen', async () => {
+    submitBugReport.mockResolvedValueOnce(null);
+    const wrapper = await sendDraft();
+    fetchOpenReportsOnPage.mockResolvedValueOnce([]);
+    bodyElement('.receipt-check').click();
+    await flushPromises();
+    expect(bodyElement('.error-msg').textContent).toContain('沒有找到');
+    fetchOpenReportsOnPage.mockRejectedValueOnce(new Error('offline'));
+    bodyElement('.receipt-check').click();
+    await flushPromises();
+    expect(bodyElement('.error-msg').textContent).toContain('無法核對');
+    let finish;
+    fetchOpenReportsOnPage.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    bodyElement('.receipt-check').click();
+    await nextTick();
+    expect(bodyElement('.receipt-check').disabled).toBe(true);
+    expect(bodyElement('.btn-submit').disabled).toBe(true);
+    bodyElement('.btn-cancel').click();
+    await nextTick();
+    bodyElement('[data-testid="confirm-dialog-confirm"]').click();
+    await flushPromises();
+    await wrapper.find('.fab').trigger('click');
+    finish([{ id: 81, title: '已經關閉的視窗' }]);
+    await flushPromises();
+    expect(bodyCount('.receipt-check')).toBe(0);
+    expect(bodyCount('.open-on-page')).toBe(0);
+    expect(bodyCount('.error-msg')).toBe(0);
+    expect(submitBugReport).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it.each([
+    [{ id: 41, attachment_errors: 1 }, '1 張截圖未能確認'],
+    [{ id: 41, duplicate: true, attachment_errors: 0 }, '請核對原回報的截圖'],
+    [{ id: 41 }, '無法確認截圖'],
+    [{ id: 41, attachment_errors: 9 }, '無法確認截圖'],
+  ])('keeps the receipt and flags unverified pictures (%j)', async (result, line) => {
+    submitBugReport.mockResolvedValueOnce(result);
+    const wrapper = await sendDraft();
+    const status = bodyElement('.submission-success');
+    expect(status.textContent).toContain('#41');
+    expect(status.textContent).toContain(line);
+    expect(status.textContent).not.toContain('後續回覆');
+    expect(status.querySelector('.receipt-previews summary').textContent).toContain('關閉前');
+    expect(status.querySelector('.receipt-previews img').getAttribute('src')).toBe('blob:bug-preview-1');
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    expect(bodyCount('#bug-report-description')).toBe(0);
+    expect(submitBugReport).toHaveBeenCalledTimes(1);
+    bodyElement('.success-track-button').click();
+    await flushPromises();
+    expect(wrapper.emitted('open-bugs')).toEqual([[41]]);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:bug-preview-1');
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
+    await wrapper.find('.fab').trigger('click');
+    expect(document.body.textContent).not.toContain(line);
+    wrapper.unmount();
+  });
+
+  it('distinguishes an existing report from a new submission without requiring another form', async () => {
+    submitBugReport.mockResolvedValueOnce({ id: 41, duplicate: true, attachment_errors: 0 });
+    const wrapper = await sendDraft([]);
+    expect(bodyElement('.submission-success').textContent).toContain('已有相同回報');
+    expect(bodyElement('.submission-success').textContent).not.toContain('截圖');
+    expect(bodyElement('.submission-success').textContent).toContain('#41');
+    wrapper.unmount();
+  });
+
+  it('freezes the submitted snapshot until the response, including paste, drop, external prefill and double taps', async () => {
+    let finish;
+    submitBugReport.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const wrapper = await sendDraft();
+    const form = bodyElement('.bug-report-form');
+    expect(form.hasAttribute('inert')).toBe(true);
+    form.dispatchEvent(makeEvent('paste', makeTransfer([makeFile('late.png')])));
+    bodyElement('.attachment-dropzone').dispatchEvent(makeEvent('drop', makeTransfer([makeFile('late2.png')])));
+    bodyElement('.att-remove').click();
+    window.dispatchEvent(new CustomEvent('alltrue-open-bug-report', { detail: { description: '另一個畫面' } }));
+    bodyElement('.btn-submit').click();
+    finish({ id: null });
+    await flushPromises();
+    expect(form.hasAttribute('inert')).toBe(false);
+    expect(bodyElement('#bug-report-description').value).toContain('點名還在等待');
+    expect(bodyCount('.att-preview')).toBe(1);
+    expect(bodyElement('.att-name').textContent).not.toContain('late');
+    expect(submitBugReport).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
   it('keeps the report acknowledgement open and opens bug tracking from the CTA', async () => {
     const wrapper = await openLauncher();
     const textarea = bodyElement('#bug-report-description');
@@ -392,10 +531,13 @@ describe('bug report composer accessibility', () => {
     expect(source).toMatch(/\.feedback-type-option span \{[\s\S]*?min-width: 0;/);
   });
 
-  it('keeps the composer actions explicit non-submit buttons', () => {
-    expect(source).toMatch(/<button\s+type="button"\s+class="fab"/);
-    expect(source).toMatch(/<button type="button" class="btn-cancel"/);
-    expect(source).toMatch(/<button type="button" class="btn-submit"/);
+  it('keeps the composer actions explicit non-submit buttons', async () => {
+    const wrapper = await openLauncher();
+    for (const button of [wrapper.get('.fab').element, bodyElement('.btn-cancel'), bodyElement('.btn-submit')]) {
+      expect(button.tagName).toBe('BUTTON');
+      expect(button.getAttribute('type')).toBe('button');
+    }
+    wrapper.unmount();
   });
 
   it('uses the design-system modal layer above phone bottom navigation', () => {

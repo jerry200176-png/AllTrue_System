@@ -12,7 +12,9 @@ import { attendanceThisMonth, planProgress, weekTaskProgress } from '../../lib/s
 const props = defineProps({
   tasks: { type: Array, required: true },
   tasksLoading: { type: Boolean, default: false },
+  tasksConfirming: { type: Boolean, default: false },
   tasksError: { type: Boolean, default: false },
+  tasksPartial: { type: Boolean, default: false },
   plans: { type: Array, required: true },
   plansLoading: { type: Boolean, default: false },
   plansError: { type: Boolean, default: false },
@@ -40,6 +42,8 @@ const weekFigure = computed(() => {
   const w = week.value;
   if (props.tasksLoading) return { loading: true };
   if (props.tasksError) return { reason: '這週的任務載入失敗' };
+  if (props.tasksConfirming) return { value: '確認中', loading: true };
+  if (props.tasksPartial) return { reason: `只列出前 ${w.total} 項` };
   if (w.status === 'none') return { reason: '這週還沒有安排任務' };
   const all = w.done === w.total;
   return { value: `${w.done}/${w.total}`, unit: '項', percent: w.percent, sub: all ? '全部完成' : `還剩 ${w.total - w.done} 項`, tone: all ? 'success' : 'neutral' };
