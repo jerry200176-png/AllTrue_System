@@ -976,7 +976,7 @@ import {
 import { parseTrueFitRoute, buildTrueFitWorkspaceUrl, buildAdminReturnUrl } from './lib/truefitRoute.js';
 import { isTrueFitHost } from './lib/truefitHost.js';
 import { unfilledTargetFromNav } from './lib/learningUnfilledTarget.js';
-import { isTrueFitFeatureEnabled, loadTrueFitBackendFlag } from './lib/truefitFlags.js';
+import { isTrueFitFeatureEnabled, loadTrueFitBackendFlag, resetTrueFitBackendFlag } from './lib/truefitFlags.js';
 
 installActingAsFetchBridge();
 
@@ -1080,6 +1080,7 @@ const isCurrentAuth = (revision) => isCurrentAuthRevision(revision, authRevision
 async function clearLocalIdentity(revision, { clearAuthStorage = false } = {}) {
   if (!isCurrentAuth(revision)) return;
   directorBranchAuthorization.reset();
+  resetTrueFitBackendFlag();
   const hadInMemorySession = session.value != null;
   session.value = null;
   userProfile.value = null;
@@ -2786,12 +2787,20 @@ const fetchProfile = async (_uid, revision = authRevision) => {
           currentActive: active.value,
         });
         if (nextActive !== active.value) active.value = nextActive;
-        if (mustChangePassword) return;
+        if (mustChangePassword) {
+            resetTrueFitBackendFlag();
+            return;
+        }
         if (me.role === 'teacher') {
             ensureTeacherBranch();
+            await loadTrueFitBackendFlag(token);
+            if (!isCurrentAuth(revision)) return;
             applyDeepLinkFromUrl();
         } else if (isDirectorRole(me.role)) {
+            resetTrueFitBackendFlag();
             applyDeepLinkFromUrl();
+        } else {
+            resetTrueFitBackendFlag();
         }
     } catch { /* Preserve the current authenticated identity on transport failure. */ }
 };

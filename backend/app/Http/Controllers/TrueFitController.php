@@ -7,6 +7,7 @@ use App\Services\TrueFit\TrueFitObservationService;
 use App\Services\TrueFit\TrueFitDiagnosisService;
 use App\Services\TrueFit\TrueFitRemediationService;
 use App\Services\TrueFit\TrueFitMasteryService;
+use App\Services\TrueFit\TrueFitStudentContextService;
 use App\Services\TrueFitService;
 use App\Services\TrueFitTodaySessionsReadService;
 use Illuminate\Http\Request;
@@ -30,7 +31,37 @@ class TrueFitController extends Controller
             return $branchDenied;
         }
 
-        $payload = app(TrueFitTodaySessionsReadService::class)->fetchTodaySessions($request, $teacherId);
+        $allowedCampuses = $this->allowedTrueFitCampuses($request);
+        $scopedRequest = clone $request;
+        $scopedRequest->attributes->set('auth_campus_ids', $allowedCampuses);
+
+        $payload = app(TrueFitTodaySessionsReadService::class)->fetchTodaySessions($scopedRequest, $teacherId);
+        $payload['data'] = array_values(array_filter(
+            $payload['data'],
+            static fn (array $row): bool => in_array((int) ($row['branch_id'] ?? 0), $allowedCampuses, true)
+        ));
+        $payload['meta']['count'] = count($payload['data']);
+
+        return response()->json($payload);
+    }
+
+    /**
+     * Pure-read student learning context for a TrueFit session: recent assessments,
+     * exam scores, learning plan / weekly study tasks, and prior TrueFit diagnosis/remediation.
+     */
+    public function studentContext(Request $request)
+    {
+        if ($denied = $this->denyUnlessTeacherTrueFit($request)) {
+            return $denied;
+        }
+
+        $teacherId = (int) $request->attributes->get('auth_teacher_id');
+
+        try {
+            $payload = app(TrueFitStudentContextService::class)->fetchForTeacher($request, $teacherId);
+        } catch (ValidationException $e) {
+            return response()->json(['message' => 'Invalid request', 'errors' => $e->errors()], 422);
+        }
 
         return response()->json($payload);
     }
@@ -263,19 +294,36 @@ class TrueFitController extends Controller
             return response()->json(['message' => 'Teacher not linked'], 403);
         }
 
+        if ($this->allowedTrueFitCampuses($request) === []) {
+            return response()->json([
+                'message' => 'TrueFit is not enabled for your campus',
+                'code' => 'truefit_campus_not_enabled',
+            ], 403);
+        }
+
         return null;
     }
 
     private function denyUnlessBranchAllowed(Request $request)
     {
+        $allowedCampuses = $this->allowedTrueFitCampuses($request);
+        if ($allowedCampuses === []) {
+            return response()->json(['message' => 'Forbidden: branch not accessible'], 403);
+        }
+
         $requestedCampus = (int) ($request->input('branch_id') ?? $request->input('campus_id') ?? 0);
-        if ($requestedCampus > 0) {
-            $campusIds = $request->attributes->get('auth_campus_ids', []);
-            if (!empty($campusIds) && !in_array($requestedCampus, $campusIds, true)) {
-                return response()->json(['message' => 'Forbidden: branch not accessible'], 403);
-            }
+        if ($requestedCampus > 0 && !in_array($requestedCampus, $allowedCampuses, true)) {
+            return response()->json(['message' => 'Forbidden: branch not accessible'], 403);
         }
 
         return null;
+    }
+
+    /** @return list<int> */
+    private function allowedTrueFitCampuses(Request $request): array
+    {
+        $campusIds = $request->attributes->get('auth_campus_ids', []);
+
+        return TrueFitService::allowedCampusesFor(is_array($campusIds) ? $campusIds : []);
     }
 }
