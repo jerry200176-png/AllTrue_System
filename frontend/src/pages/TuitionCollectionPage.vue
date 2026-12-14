@@ -1435,6 +1435,15 @@ const ledgerReportId = ref(null);
 const ledgerStudentId = ref(null);
 const ledgerInitialAction = ref(null);
 // #6189: a report sent from this page names the record that was open (numeric ids only, no names).
+const pendingPrintTimers = new Set();
+
+onUnmounted(() => {
+  for (const timerId of pendingPrintTimers) {
+    clearTimeout(timerId);
+  }
+  pendingPrintTimers.clear();
+});
+
 onUnmounted(registerPageDiagnostics('tuition-collect', () => ({
   tab: activeAccountingTab.value,
   ledger: ledgerOpen.value ? { studentClassId: ledgerStudentClassId.value, reportId: ledgerReportId.value, studentId: ledgerStudentId.value } : null,
@@ -1710,11 +1719,21 @@ async function exportAccountingPDF() {
           <tbody>${rowsHtml}</tbody>
         </table>
         <div class="footer">產生時間：${new Date().toLocaleString('zh-TW')}</div>
-        <script>window.onload = () => setTimeout(() => window.print(), 250);<\/script>
       </body>
       </html>
     `);
     printWindow.document.close();
+    const timerId = setTimeout(() => {
+      pendingPrintTimers.delete(timerId);
+      if (printWindow.closed) return;
+      try {
+        printWindow.focus?.();
+        printWindow.print?.();
+      } catch {
+        // Ignore popup close/security races when triggering print.
+      }
+    }, 250);
+    pendingPrintTimers.add(timerId);
     showToast('已開啟 PDF 列印報表');
   } catch (e) {
     if (!printWindow.closed) {
