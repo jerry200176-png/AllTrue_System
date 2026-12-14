@@ -195,17 +195,26 @@
           <Button type="button" :class="control.row" @click="focusPendingList">開始點名</Button>
         </template>
         <template v-else-if="!pendingLoading && !pendingLoadError">
-          <p>今日沒有待點名堂次。</p>
-          <Button type="button" :class="control.row" data-test="btn-snapshot-learning" @click="goToLearningRecords">下一步：填寫課堂評量</Button>
+          <template v-if="makeupHint">
+            <p>{{ makeupHint }}</p>
+            <Button type="button" :class="control.row" @click="focusMakeupList">查看待補點名</Button>
+          </template>
+          <template v-else>
+            <p>今日沒有待點名堂次。</p>
+            <Button type="button" :class="control.row" data-test="btn-snapshot-learning" @click="goToLearningRecords">下一步：填寫課堂評量</Button>
+          </template>
         </template>
       </div>
     </SectionCard>
 
     <!-- Stats Summary -->
     <details v-else :class="disclosureCard">
-      <AttendanceDisclosureSummary title="查看今日點名摘要">已點名 {{ markedSessionsCount }} · 待處理 {{ pendingSessions.length }}</AttendanceDisclosureSummary>
-      <StatStrip class="tw:m-3.5" aria-label="今日出缺勤摘要">
-        <StatItem label="已點名" :value="markedSessionsCount" :sub="`今日課表 ${todaySessionTotal} 堂`" tone="neutral" />
+      <AttendanceDisclosureSummary :title="`查看${recordRange}點名摘要`">
+        <template v-if="recordsNotice">{{ recordsNotice }}</template>
+        <template v-else>已點名 {{ markedSessionsCount }} 堂</template>
+      </AttendanceDisclosureSummary>
+      <StatStrip v-if="!recordsNotice" class="tw:m-3.5" :aria-label="`${recordRange}出缺勤摘要`">
+        <StatItem label="已點名" :value="markedSessionsCount" :sub="recordRange === '今日' && !pendingLoading && !pendingLoadError ? `今日課表 ${todaySessionTotal} 堂` : recordRange" tone="neutral" />
         <StatItem label="到班" :value="stats.present" tone="success" />
         <StatItem label="遲到" :value="stats.late" tone="warning" />
         <StatItem label="缺席／請假" :value="stats.absent + stats.excused" tone="danger" />
@@ -219,7 +228,7 @@
       <p class="tw:mb-3 tw:text-tpl-caption tw:text-tpl-secondary">
         {{ isTeacher
           ? '你今天尚未點名的堂次。點名後立即核課並扣堂。'
-          : '該分校今日已結束但尚未點名的堂次。點名後到班/遲到會自動扣堂。' }}
+          : '這份清單含今天尚未開始的課。點名後到班/遲到會自動扣堂。' }}
       </p>
       <template v-if="pendingLoadError">
         <div v-if="!isTeacher" class="tw:grid tw:justify-items-start tw:gap-2">
@@ -230,16 +239,22 @@
       <div v-if="!isTeacher && !branchId" class="att-empty enterprise-empty">請先選擇分校</div>
       <div v-else-if="pendingLoading" class="att-empty enterprise-empty enterprise-loading" role="status" aria-live="polite">載入中…</div>
       <div v-else-if="!pendingLoadError && pendingSessions.length === 0" class="tw:my-2 tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3 tw:rounded-2xl tw:bg-muted tw:p-4" role="status" data-test="attendance-next-action">
-        <div class="tw:flex tw:min-w-0 tw:items-start tw:gap-3">
-          <CircleCheck aria-hidden="true" class="tw:mt-0.5 tw:size-6 tw:shrink-0 tw:text-[var(--ds-success-text)]" />
-          <div>
-            <strong class="tw:text-tpl-body">今日待點名堂次已全部完成</strong>
-            <p class="tw:mt-1 tw:text-tpl-caption tw:text-tpl-secondary">{{ isTeacher ? '教學現場點名已記錄完畢。下一步請前往填寫課堂評量與進度。' : '本分校今日課堂均已點名。下一步可前往學習評量審核。' }}</p>
+        <template v-if="makeupHint">
+          <strong>{{ makeupHint }}</strong>
+          <Button v-if="!isTeacher" type="button" :class="control.row" @click="focusMakeupList">查看待補點名<ArrowRight aria-hidden="true" /></Button>
+        </template>
+        <template v-else>
+          <div class="tw:flex tw:min-w-0 tw:items-start tw:gap-3">
+            <CircleCheck aria-hidden="true" class="tw:mt-0.5 tw:size-6 tw:shrink-0 tw:text-[var(--ds-success-text)]" />
+            <div>
+              <strong class="tw:text-tpl-body">目前清單沒有今天待點名的課</strong>
+              <p class="tw:mt-1 tw:text-tpl-caption tw:text-tpl-secondary">{{ isTeacher ? '可前往填寫課堂評量與進度。' : '可前往學習評量審核。' }}</p>
+            </div>
           </div>
-        </div>
-        <Button type="button" :class="control.row" @click="goToLearningRecords">
-          {{ isTeacher ? '前往填寫評量' : '前往評量審核' }}<ArrowRight aria-hidden="true" />
-        </Button>
+          <Button type="button" :class="control.row" @click="goToLearningRecords">
+            {{ isTeacher ? '前往填寫評量' : '前往評量審核' }}<ArrowRight aria-hidden="true" />
+          </Button>
+        </template>
       </div>
       <template v-else-if="pendingSessions.length">
         <SelectionBar class="att-batch-bar tw:mb-3 tw:rounded-xl" label="待點名堂次勾選">
@@ -310,7 +325,7 @@
                     <Button
                       :class="control.row"
                       type="button"
-                      :disabled="pendingMarkSubmitting[s.class_session_id]"
+                      :disabled="marking(s.class_session_id)"
                       @click="submitPendingMark(s, $event.currentTarget)"
                     >
                       {{ pendingMarkSubmitting[s.class_session_id] ? '送出中…' : '點名' }}
@@ -389,7 +404,7 @@
                 <Button
                   :class="control.row"
                   type="button"
-                  :disabled="pendingMarkSubmitting[s.class_session_id]"
+                  :disabled="marking(s.class_session_id)"
                   @click="submitPendingMark(s, $event.currentTarget)"
                 >
                   {{ pendingMarkSubmitting[s.class_session_id] ? '送出中…' : '確認' }}
@@ -646,8 +661,8 @@
           <div class="tw:flex tw:flex-wrap tw:gap-2" role="group" aria-label="紀錄日期範圍">
             <Button
               :class="control.row"
-              :aria-pressed="recordsMode === 'day'"
-              :variant="recordsMode === 'day' ? 'default' : 'outline'"
+              :aria-pressed="isRecordToday"
+              :variant="isRecordToday ? 'default' : 'outline'"
               type="button"
               @click="recordsMode = 'day'; recordsDate = localTodayYmd(); fetchRecords()"
             >今天</Button>
@@ -790,19 +805,20 @@
           </tr>
           <tr v-if="filteredRecords.length === 0">
             <td colspan="9" class="tw:p-6 tw:text-center tw:text-tpl-body tw:text-muted-foreground">
-              <span v-if="filterStatus === 'self_study'">{{ recordsMode === 'week' ? '最近 7 天暫無自修記錄' : '今日暫無自修記錄' }}</span>
-              <span v-else>{{ recordsMode === 'week' ? '最近 7 天尚無出缺勤紀錄' : '今日尚無出缺勤紀錄' }}</span>
+              <span v-if="recordsNotice">{{ recordsNotice }}</span>
+              <span v-else-if="searchName || filterStatus">{{ recordRange }}沒有符合篩選的紀錄</span>
+              <span v-else>{{ recordRange }}尚無出缺勤紀錄</span>
             </td>
           </tr>
         </tbody>
       </table>
       <template #footer>
-        每 30 秒自動更新 · 上次更新：{{ lastRefresh }}
+        每 30 秒自動更新<span v-if="!recordsNotice && lastRefresh"> · 上次更新：{{ lastRefresh }}</span>
       </template>
     </SectionCard>
 
     <!-- Makeup Attendance (事後補點名) -->
-    <SectionCard title="待補點名（已結束節次）" :count="makeupSessions.length ? makeupTotal : null" data-guide="attendance-makeup">
+    <SectionCard title="待補點名（已結束節次）" :count="makeupSessions.length ? makeupTotal : null" data-guide="attendance-makeup" tabindex="-1">
       <p class="tw:mx-4 tw:mb-3 tw:text-tpl-body tw:text-tpl-secondary tw:md:mx-5">
         {{ isTeacher
           ? '你過去尚未點名的已結束堂次。選擇日期範圍查詢，補登後會依課程類型更新堂次與帳務；月結請假不補尾。'
@@ -817,13 +833,15 @@
           結束日期
           <input id="att-makeup-end" v-model="makeupEndDate" type="date" class="tw:min-w-0 tw:w-full tw:text-tpl-body" />
         </label>
-        <Button type="button" :class="control.row" :disabled="makeupLoading" @click="fetchMakeupSessions()">查詢</Button>
+        <Button type="button" :class="[control.row, 'tw:transition-colors']" :disabled="makeupLoading" @click="fetchMakeupSessions()">查詢</Button>
       </div>
       <p v-if="!isTeacher && !branchId" class="att-empty enterprise-empty">請先選擇分校</p>
-      <p v-else-if="makeupLoading" class="att-empty enterprise-empty enterprise-loading" role="status">載入中…</p>
-      <p v-else-if="makeupSessions.length === 0" class="att-empty enterprise-empty">此期間沒有尚未點名的已結束節次；已點名的課不會出現在這裡</p>
+      <p v-else-if="makeupLoading && !makeupLoaded" class="att-empty enterprise-empty enterprise-loading" role="status">載入中…</p>
+      <p v-else-if="makeupReadError" role="alert" class="att-msg error">{{ makeupReadError }}</p>
+      <p v-else-if="!makeupLoaded" class="att-empty enterprise-empty">請按「查詢」核對所選日期。</p>
+      <p v-else-if="makeupSessions.length === 0 && !makeupHasMore" class="att-empty enterprise-empty">此期間沒有尚未點名的已結束節次；已點名的課不會出現在這裡</p>
       <template v-else>
-        <table :class="[dataTable.table, dataTable.stackTable, 'tw:w-full tw:border-collapse tw:wrap-anywhere']" aria-label="待補點名堂次">
+        <table :class="[dataTable.table, dataTable.stackTable, 'tw:w-full tw:border-collapse tw:wrap-anywhere']" aria-label="待補點名堂次" :aria-busy="makeupLoading">
           <thead :class="dataTable.stackHead">
             <tr>
               <th scope="col" :class="dataTable.head">學生</th>
@@ -847,7 +865,7 @@
                   :id="`makeup-reason-${s.class_session_id}`"
                   class="tw:mb-1 tw:block tw:w-0 tw:min-w-full tw:text-tpl-caption tw:text-tpl-secondary">課程已上，缺點名紀錄</span>
                 <select :aria-describedby="taughtSessionStatuses.has(s.session_status) ? `makeup-reason-${s.class_session_id}` : undefined"
-                  v-model="makeupMarkStatus[s.class_session_id]" class="tw:min-h-11 tw:max-w-full tw:text-tpl-body" :aria-label="`${s.student_name || ''} 補登點名狀態`.trim()">
+                  v-model="makeupMarkStatus[s.class_session_id]" :disabled="marking(s.class_session_id)" class="tw:min-h-11 tw:lg:min-w-[6.5em] tw:max-w-full tw:text-tpl-body" :aria-label="`${s.student_name || ''} 補登點名狀態`.trim()">
                   <option value="" disabled>請選擇</option>
                   <option value="present">到班</option>
                   <option value="late">遲到</option>
@@ -858,7 +876,7 @@
               <td :class="[dataTable.cell, dataTable.stackCell, 'tw:text-right tw:max-lg:self-end']">
                 <Button
                   type="button" :class="control.row"
-                  :disabled="makeupMarkSubmitting[s.class_session_id] || !makeupMarkStatus[s.class_session_id]"
+                  :disabled="makeupLoading || marking(s.class_session_id) || !makeupMarkStatus[s.class_session_id]"
                   @click="submitMakeupMark(s)"
                 >{{ makeupMarkSubmitting[s.class_session_id] ? '送出中…' : '補登' }}</Button>
               </td>
@@ -866,7 +884,7 @@
           </tbody>
         </table>
         <div v-if="makeupHasMore" class="tw:flex tw:justify-center tw:p-3">
-          <Button type="button" variant="outline" :class="control.row" :disabled="makeupLoading" @click="fetchMakeupSessions(makeupPage + 1)">載入更多</Button>
+          <Button type="button" variant="outline" :class="control.row" :disabled="makeupLoading" @click="fetchMakeupSessions({ append: true })">{{ makeupLoading ? '載入中…' : '載入更多' }}</Button>
         </div>
       </template>
       <p v-if="makeupMsg" class="att-msg" :class="makeupMsgType" role="status">{{ makeupMsg }}</p>
@@ -1062,7 +1080,8 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/tabs'
 import { useTimeoutFn } from '@vueuse/core';
 import { useSelection } from '../composables/useSelection';
 import { fetchMyDiscrepancies, STATUS_LABELS as DISCREPANCY_STATUS_LABELS } from '../lib/scheduleDiscrepanciesApi';
-import { classifyAttendanceSessionRows } from '../lib/sessionConsistency';
+import { classifyAttendanceSessionRows, matchesAttendanceReceipt } from '../lib/sessionConsistency';
+import { makeupPageSize, nextMakeupPage, readMakeupPage, recordPageComplete, reviewPageMatches } from '../lib/attendancePages';
 import { attendanceMarkConfirmHint } from '../lib/attendanceMarkConfirmHint';
 import { httpFailureMessage } from '../lib/humanizeApiErrorMessage';
 import { trackAdoptionEvent } from '../lib/adoptionTelemetry';
@@ -1095,12 +1114,12 @@ async function confirmOwnedLeave(options) {
 }
 // An unmarked lesson (pending or make-up list) is where a director's leave can shift a pre-created renewal (#4578).
 // Resolves 'ordinary' to continue with the ordinary leave; any other value means this call already handled the lesson.
-async function leaveUnmarkedWithShift(sessionId, token, fail) {
+async function leaveUnmarkedWithShift(sessionId, token, fail, stillVisible = () => true) {
   leaveBlockers.value = [];
   const owner = statusEditOwner.value;
   try {
     return await leaveWithRenewalShift({
-      role: props.userRole, sessionId, token, ask: confirmSuccessorLeave, owns: () => statusEditOwner.value === owner,
+      role: props.userRole, sessionId, token, ask: confirmSuccessorLeave, owns: () => statusEditOwner.value === owner && stillVisible(),
       onBlocked: (plan) => { leaveBlockers.value = plan.blockers; leaveBlockerDate.value = plan.leave_session.date || ''; fail('續約順延有阻擋原因，這堂沒有請假；請看頁面上方的說明'); },
     });
   } catch (e) {
@@ -1110,7 +1129,7 @@ async function leaveUnmarkedWithShift(sessionId, token, fail) {
 }
 function cancelLeaveConfirmation() { if (leaveConfirmOwner.value && confirmState.value === leaveConfirmOwner.value) settleConfirm(false); }
 onBeforeUnmount(() => { statusEditOwner.value += 1; cancelLeaveConfirmation(); });
-watch(() => [props.branchId, props.userRole], () => { statusEditOwner.value += 1; cancelLeaveConfirmation(); leaveBlockers.value = []; leaveBlockerDate.value = ''; }, { flush: 'sync' });
+watch(() => [props.branchId, props.userRole, props.userId], () => { statusEditOwner.value += 1; cancelLeaveConfirmation(); leaveBlockers.value = []; leaveBlockerDate.value = ''; }, { flush: 'sync' });
 
 const isTeacher = computed(() => props.userRole === 'teacher');
 const isDirectorOrAdmin = computed(() => props.userRole === 'director' || props.userRole === 'super_admin');
@@ -1632,20 +1651,31 @@ const taughtSessionStatuses = new Set(['attended', 'completed']);
 const makeupSessions = ref([]);
 const makeupLoading = ref(false);
 const makeupMarkStatus = ref({});
-const makeupMarkSubmitting = ref({});
+const makeupMarkSubmitting = pendingMarkSubmitting;
 const makeupMsg = ref('');
 const makeupMsgType = ref('');
-const makeupPage = ref(1);
+let makeupStride = makeupPageSize;
 const makeupHasMore = ref(false);
 const makeupTotal = ref(0);
-const makeupStartDate = ref((() => {
-  const d = new Date(); d.setDate(d.getDate() - 7);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-})());
-const makeupEndDate = ref((() => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-})());
+const makeupRange = recentDaysRangeTaipei(8);
+const makeupStartDate = ref(makeupRange.start);
+const makeupEndDate = ref(makeupRange.end);
+const makeupLoaded = ref(false);
+const makeupReadError = ref('');
+const makeupHint = computed(() => {
+  if (makeupLoading.value && !makeupLoaded.value) return '正在核對待補點名…';
+  if (!makeupLoaded.value || makeupReadError.value) return '待補點名還沒核對';
+  const today = localTodayYmd();
+  if (makeupStartDate.value > today || makeupEndDate.value < today) return '待補點名的查詢日期未含今天';
+  if (makeupSessions.value.some(row => row.session_date === today)) return '今天還有待補點名的課';
+  return makeupHasMore.value ? '待補點名清單尚未載完' : '';
+});
+
+function focusMakeupList() {
+  const panel = document.querySelector('[data-guide="attendance-makeup"]');
+  panel?.focus({ preventScroll: true });
+  panel?.scrollIntoView?.({ block: 'start' });
+}
 
 let refreshTimer = null;
 
@@ -1987,18 +2017,28 @@ function focusPendingList() {
 const recordsDate = ref(localTodayYmd());
 // Admin/Director default to today; recent 7 days remains available for review.
 const recordsMode = ref('day');
+const recordToday = ref(localTodayYmd());
+const isRecordToday = computed(() => recordsMode.value === 'day' && recordsDate.value === recordToday.value);
+const recordRange = computed(() => recordsMode.value === 'week' ? '最近 7 天'
+  : isRecordToday.value ? '今日' : recordsDate.value || '所選日期');
+const recordsNotice = ref('讀取中…');
 
 let recordsRequest = 0;
 const fetchRecords = async ({ background = false } = {}) => {
   const editing = () => background && records.value.some(row => row._editing || row._saving);
   if (editing()) return;
   const request = ++recordsRequest;
+  recordToday.value = localTodayYmd();
+  if (recordsMode.value === 'day' && (!recordsDate.value || recordsDate.value > recordToday.value)) {
+    recordsNotice.value = recordsDate.value ? '請選擇今天或更早的日期' : '請選擇日期';
+    return;
+  }
   const scope = attendanceScope;
   const current = () => scope === attendanceScope && request === recordsRequest && !editing();
   try {
     const token = await getToken();
     if (!current()) return;
-    if (!token) return;
+    if (!token) throw new Error('Missing session');
     const params = new URLSearchParams({ per_page: '200' });
     if (isTeacher.value) {
       // Teacher always queries a specific date (today by default, retroactive via date picker).
@@ -2022,17 +2062,23 @@ const fetchRecords = async ({ background = false } = {}) => {
     if (res.ok) {
       const data = await res.json();
       if (!current()) return;
-      records.value = (data.data || []).map(r => ({ ...r, _editing: false, _newStatus: r.Status, _saving: false }));
+      if (!Array.isArray(data?.data)) throw new Error('Invalid records');
+      fetchError.value = '';
+      recordsNotice.value = recordPageComplete(data, params.get('date')) ? '' : '無法完整顯示';
+      records.value = data.data.map(r => ({ ...r, _editing: false, _newStatus: r.Status, _saving: false }));
+      if (!recordsNotice.value) lastRefresh.value = new Date().toLocaleTimeString('zh-TW');
     } else if (res.status === 403) {
+      recordsNotice.value = '無法完整顯示';
       fetchError.value = '無此分校的存取權限，請確認分校設定';
     } else {
+      recordsNotice.value = '無法完整顯示';
       fetchError.value = `載入出缺勤記錄失敗（HTTP ${res.status}），請重新整理`;
     }
   } catch (e) {
     if (!current()) return;
-    console.error('fetchRecords', e);
+    recordsNotice.value = '無法完整顯示';
+    fetchError.value = '無法更新出缺勤紀錄，請重新整理。';
   }
-  lastRefresh.value = new Date().toLocaleTimeString('zh-TW');
 };
 
 // Single API call for both todaySessionTotal and pendingSessions (fixes duplicate fetch)
@@ -2075,8 +2121,14 @@ const fetchPendingSessions = async () => {
     if (!Array.isArray(json?.data)) throw new Error('載入待點名堂次失敗，請重新整理。');
     const rows = json.data;
 
+    if (today !== localTodayYmd() || rows.some(r => (r?.session_date ?? r?.SessionDate) !== today)) {
+      failureMessage = '待點名資料不完整或課表日期與今天不符，請重新載入。';
+      throw new Error(failureMessage);
+    }
     const classified = classifyAttendanceSessionRows(rows);
-    if (classified.incomplete) pendingLoadError.value = '部分待點名堂次資料不完整，請重新載入。';
+    if (classified.incomplete || !reviewPageMatches(json, 1, rows.length) || json.last_page > 1) {
+      pendingLoadError.value = '部分待點名資料不完整，請另核對今日課表。';
+    }
     todaySessionTotal.value = classified.totalCount;
     const pending = classified.pending.map((r) => ({
       ...r,
@@ -2126,19 +2178,25 @@ function extractApiError(err) {
 }
 
 async function doSubmitPendingMark(s, status) {
+  if (marking(s.class_session_id)) return;
+  const owner = statusEditOwner.value;
+  const current = () => statusEditOwner.value === owner;
   pendingMarkMsg.value = '';
   pendingMarkSubmitting.value = { ...pendingMarkSubmitting.value, [s.class_session_id]: true };
   try {
     const token = await getToken();
+    if (!current()) return;
     if (!token) {
       const msg = '請先登入';
       pendingMarkMsg.value = msg; pendingMarkMsgType.value = 'error';
       throw new Error(msg);
     }
     if (status === 'leave') {
-      const failPending = (msg) => { pendingMarkMsg.value = msg; pendingMarkMsgType.value = 'error'; };
+      const failPending = (msg) => { if (current()) { pendingMarkMsg.value = msg; pendingMarkMsgType.value = 'error'; } };
       const shift = await leaveUnmarkedWithShift(s.class_session_id, token, failPending);
+      if (!current()) return;
       if (shift === 'done') {
+        retireMakeup(new Set([s.class_session_id]));
         pendingMarkMsg.value = `已請假並順延續約：${s.student_name}`;
         pendingMarkMsgType.value = 'success';
         trackAdoptionEvent('attendance_marked', props.branchId, { role: props.userRole, status });
@@ -2158,8 +2216,11 @@ async function doSubmitPendingMark(s, status) {
         mark_mode: 'arrival',
       })
     });
+    if (!current()) return;
     if (res.ok) {
       const json = await res.json().catch(() => ({}));
+      if (!current()) return;
+      if (matchesAttendanceReceipt(json, s, status)) retireMakeup(new Set([s.class_session_id]));
       const label = statusLabelMap[status] || status;
       if (status === 'leave' && json.leave_mode === 'monthly_bounded') {
         pendingMarkMsg.value = `已請假：${s.student_name}，月結日期區間不變，不補尾堂`;
@@ -2174,6 +2235,7 @@ async function doSubmitPendingMark(s, status) {
       await Promise.all([fetchPendingSessions(), fetchRecords()]);
     } else {
       const err = await res.json().catch(() => ({}));
+      if (!current()) return;
       let msg;
       if (res.status === 428 && err.code === 'PASSWORD_CHANGE_REQUIRED') {
         msg = '請先至帳號設定變更密碼後再操作';
@@ -2187,6 +2249,7 @@ async function doSubmitPendingMark(s, status) {
       throw new Error(msg);
     }
   } catch (e) {
+    if (!current()) return;
     if (!pendingMarkMsg.value) {
       pendingMarkMsg.value = '核課失敗：網路錯誤';
       pendingMarkMsgType.value = 'error';
@@ -2203,6 +2266,40 @@ async function doSubmitPendingMark(s, status) {
 const batchSubmitting = ref(false);
 const batchFeedback = ref('');
 const submittedSessions = ref(new Set());
+// A finished scheduled lesson can be visible in both lists. Key the lock to the lesson.
+function marking(sessionId) {
+  return !!pendingMarkSubmitting.value[sessionId] || (batchSubmitting.value && submittedSessions.value.has(sessionId));
+}
+
+function retireMakeup(ids) {
+  const before = makeupSessions.value.length;
+  const remaining = makeupSessions.value.filter(row => !ids.has(row.class_session_id));
+  if (before === remaining.length) {
+    if (ids.size && makeupLoading.value) fetchMakeupSessions({ append: makeupLoaded.value, keepNotice: true });
+    return;
+  }
+  // An earlier page request still used the offsets before this write.
+  ++makeupRequest;
+  makeupLoading.value = false;
+  makeupSessions.value = remaining;
+  makeupTotal.value = Math.max(0, makeupTotal.value - (before - remaining.length));
+  for (const id of ids) delete makeupMarkStatus.value[id];
+}
+
+function retirePending(id, unverified = false) {
+  if (!pendingSessions.value.some(row => row.class_session_id === id)) {
+    if (!pendingLoading.value) return;
+    if (!unverified) return void fetchPendingSessions();
+  }
+  if (pendingLoading.value) {
+    pendingRequest++;
+    pendingLoading.value = false;
+  }
+  pendingSessions.value = pendingSessions.value.filter(row => row.class_session_id !== id);
+  if (unverified) pendingLoadError.value = '補登結果尚未確認，請先查詢出缺勤紀錄。';
+}
+
+const batchLocked = computed(() => batchSubmitting.value || selection.keys.some(id => pendingMarkSubmitting.value[id]));
 const batchButtonLabel = computed(() => {
   if (batchSubmitting.value) return '送出中…';
   return selection.keys.every(id => submittedSessions.value.has(id)) ? batchFeedback.value : '';
@@ -2211,14 +2308,14 @@ const queueBatchButton = ref(null);
 const stickyBatchButton = ref(null);
 const refreshButton = ref(null);
 const batchButtonAttrs = computed(() => ({
-  'aria-disabled': batchSubmitting.value || undefined,
+  'aria-disabled': batchLocked.value || undefined,
   'aria-busy': batchSubmitting.value || undefined,
 }));
 const feedbackDuration = ref(1600);
 const feedbackTimeout = useTimeoutFn(() => { batchFeedback.value = ''; }, feedbackDuration, { immediate: false });
 
 async function submitSelectedSessions(event) {
-  if (batchSubmitting.value || !selection.count) return;
+  if (batchLocked.value || !selection.count) return;
   const scope = attendanceScope;
   const fromSticky = event.currentTarget === stickyBatchButton.value?.$el;
   submittedSessions.value = new Set(selection.keys);
@@ -2289,6 +2386,8 @@ async function batchMarkAllPresent(scope) {
     }
 
     if (json.success_count > 0) {
+      retireMakeup(new Set((json.results || []).filter(r => r.success === true && sessionMap[r.class_session_id])
+        .map(r => Number(r.class_session_id))));
       pendingMarkMsg.value = `批次完成：${json.success_count} 成功` + (json.fail_count > 0 ? `，${json.fail_count} 失敗` : '');
       pendingMarkMsgType.value = json.fail_count > 0 ? 'error' : 'success';
       trackAdoptionEvent('attendance_batch_marked', branchId, { count: json.success_count, role: props.userRole });
@@ -2309,76 +2408,79 @@ async function batchMarkAllPresent(scope) {
   }
 }
 
+function clearMakeupRows() {
+  makeupSessions.value = [];
+  makeupTotal.value = 0;
+  makeupStride = makeupPageSize;
+  makeupHasMore.value = false;
+  makeupLoaded.value = false;
+  makeupMarkStatus.value = {};
+}
+
 let makeupRequest = 0;
-const fetchMakeupSessions = async (page = 1) => {
+// Never reuse visible rows or selections outside the scope that produced them.
+watch([() => props.branchId, () => props.userRole, () => props.userId, makeupStartDate, makeupEndDate], () => {
+  ++makeupRequest;
+  makeupLoading.value = false;
+  makeupReadError.value = '';
+  makeupMsg.value = '';
+  clearMakeupRows();
+}, { flush: 'sync' });
+
+const fetchMakeupSessions = async ({ append = false, keepNotice = false } = {}) => {
   const request = ++makeupRequest;
   const scope = attendanceScope;
-  const role = props.userRole;
   const start = makeupStartDate.value;
   const end = makeupEndDate.value;
-  const current = () => request === makeupRequest && scope === attendanceScope && role === props.userRole
-    && start === makeupStartDate.value && end === makeupEndDate.value;
-  if (!isTeacher.value && !props.branchId) { makeupSessions.value = []; makeupLoading.value = false; return; }
+  const current = () => request === makeupRequest && scope === attendanceScope;
+  makeupReadError.value = '';
+  if (!append && !keepNotice) makeupMsg.value = '';
+  if (!append) clearMakeupRows();
+  const previous = append ? { rows: makeupSessions.value, stride: makeupStride, total: makeupTotal.value } : null;
+  if (!isTeacher.value && !props.branchId) return;
+  if (!start || !end || start > end) {
+    makeupReadError.value = '請確認起始和結束日期。';
+    return;
+  }
   makeupLoading.value = true;
-  makeupMsg.value = '';
   try {
     const token = await getToken();
-    if (!token || !current()) return;
+    if (!current()) return;
+    if (!token) { makeupReadError.value = '請先登入後再查詢。'; return; }
     const qs = new URLSearchParams({
-      start_date: makeupStartDate.value,
-      end_date: makeupEndDate.value,
-      per_page: '50',
-      page: String(page),
+      start_date: start, end_date: end, per_page: String(makeupPageSize), page: String(nextMakeupPage(previous)),
     });
     if (props.branchId) qs.set('branch_id', String(props.branchId));
     const res = await fetch(`/api/v1/attendance/ended-sessions?${qs}`, {
       headers: { 'Authorization': `Bearer ${token}` }
     });
     if (!current()) return;
-    if (res.ok) {
-      const json = await res.json().catch(() => ({}));
-      if (!current()) return;
-      const rows = (Array.isArray(json?.data) ? json.data : []).map(r => ({
-        class_session_id: Number(r.class_session_id || r.id || 0),
-        student_id: Number(r.student_id || 0),
-        student_class_id: Number(r.student_class_id || 0),
-        teacher_id: Number(r.teacher_id || 0),
-        session_date: String(r.session_date || '').slice(0, 10),
-        start_time: String(r.start_time || '').slice(0, 5),
-        end_time: String(r.end_time || '').slice(0, 5),
-        student_name: r.student_name || '',
-        subject_name: r.subject_name || '',
-        teacher_name: r.teacher_name || '',
-        session_status: String(r.session_status || 'scheduled').toLowerCase(),
-      })).filter(r => r.class_session_id > 0 && r.student_id > 0 && r.student_class_id > 0);
-
-      if (page === 1) {
-        makeupSessions.value = rows;
-      } else {
-        makeupSessions.value = [...makeupSessions.value, ...rows];
-      }
-      makeupPage.value = page;
-      makeupTotal.value = json.total ?? makeupSessions.value.length;
-      makeupHasMore.value = json.current_page < json.last_page;
-      const next = {};
-      makeupSessions.value.forEach(r => { next[r.class_session_id] = makeupMarkStatus.value[r.class_session_id] || ''; });
-      makeupMarkStatus.value = next;
-    } else if (res.status === 403) {
-      makeupMsg.value = '無此分校的存取權限';
-      makeupMsgType.value = 'error';
-    } else {
-      const err = await res.json().catch(() => ({}));
-      if (!current()) return;
-      makeupMsg.value = '查詢失敗：' + (err.message || `HTTP ${res.status}`);
-      makeupMsgType.value = 'error';
+    if (!res.ok) {
+      makeupReadError.value = res.status === 403 ? '無此分校的存取權限' : '待補點名暫時無法讀取，請重新查詢。';
+      return;
     }
-  } catch (e) {
+    const json = await res.json().catch(() => null);
     if (!current()) return;
-    console.error('fetchMakeupSessions', e);
-    makeupMsg.value = '查詢失敗：網路錯誤';
-    makeupMsgType.value = 'error';
+    const result = readMakeupPage(json, previous, start, end);
+    if (!result) {
+      makeupReadError.value = '待補點名資料不完整，請重新查詢。';
+      return;
+    }
+    const choices = Object.fromEntries(result.additions.map(row => [row.class_session_id, '']));
+    makeupMarkStatus.value = { ...makeupMarkStatus.value, ...choices };
+    makeupSessions.value = result.rows;
+    makeupStride = result.stride;
+    makeupTotal.value = result.total;
+    makeupHasMore.value = result.hasMore;
+    makeupLoaded.value = true;
+    if (result.refilled && result.hasMore) await fetchMakeupSessions({ append: true });
+  } catch {
+    if (current()) makeupReadError.value = '待補點名暫時無法讀取，請重新查詢。';
   } finally {
-    if (request === makeupRequest) makeupLoading.value = false;
+    if (request === makeupRequest) {
+      makeupLoading.value = false;
+      if (makeupReadError.value) clearMakeupRows();
+    }
   }
 };
 
@@ -2386,21 +2488,37 @@ const submitMakeupMark = async (s) => {
   makeupMsg.value = '';
   const status = makeupMarkStatus.value[s.class_session_id];
   if (!status) { makeupMsg.value = '請先選擇點名狀態'; makeupMsgType.value = 'error'; return; }
+  const owns = () => makeupSessions.value.includes(s);
+  function requireReview() {
+    ++makeupRequest;
+    makeupLoading.value = false;
+    retirePending(s.class_session_id, true);
+    clearMakeupRows();
+    makeupMsg.value = '補登結果尚未確認，請先查詢待補點名和出缺勤紀錄，不要重複送出。';
+    makeupMsgType.value = 'error';
+  }
+  if (makeupLoading.value || !owns() || marking(s.class_session_id)) return;
   makeupMarkSubmitting.value = { ...makeupMarkSubmitting.value, [s.class_session_id]: true };
+  let sent = false;
   try {
     const token = await getToken();
+    if (!owns()) return;
     if (!token) { makeupMsg.value = '請先登入'; makeupMsgType.value = 'error'; return; }
     if (status === 'leave') {
-      const shift = await leaveUnmarkedWithShift(s.class_session_id, token, (msg) => { makeupMsg.value = msg; makeupMsgType.value = 'error'; });
+      const shift = await leaveUnmarkedWithShift(s.class_session_id, token, (msg) => {
+        if (owns()) { makeupMsg.value = msg; makeupMsgType.value = 'error'; }
+      }, owns);
+      if (!owns()) return;
       if (shift === 'done') {
         makeupMsg.value = `已補登請假並順延續約：${s.student_name}`;
         makeupMsgType.value = 'success';
-        makeupSessions.value = makeupSessions.value.filter(r => r.class_session_id !== s.class_session_id);
-        makeupTotal.value = Math.max(0, makeupTotal.value - 1);
+        retireMakeup(new Set([s.class_session_id]));
+        retirePending(s.class_session_id);
         fetchRecords();
       }
       if (shift !== 'ordinary') return;
     }
+    sent = true;
     const res = await fetch('/api/v1/attendance', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
@@ -2412,8 +2530,12 @@ const submitMakeupMark = async (s) => {
         Status: status,
       })
     });
+    if (!owns()) return;
+    if (res.status >= 500 || res.status === 408) return requireReview();
     if (res.ok) {
       const json = await res.json().catch(() => ({}));
+      if (!owns()) return;
+      if (!matchesAttendanceReceipt(json, s, status)) return requireReview();
       const label = statusLabelMap[status] || status;
       if (status === 'leave' && json.leave_mode === 'monthly_bounded') {
         makeupMsg.value = `已補登請假：${s.student_name}，月結日期區間不變，不補尾堂`;
@@ -2424,11 +2546,12 @@ const submitMakeupMark = async (s) => {
       }
       makeupMsg.value = withPoolNotice(makeupMsg.value, json);
       makeupMsgType.value = 'success';
-      makeupSessions.value = makeupSessions.value.filter(r => r.class_session_id !== s.class_session_id);
-      makeupTotal.value = Math.max(0, makeupTotal.value - 1);
+      retireMakeup(new Set([s.class_session_id]));
+      retirePending(s.class_session_id);
       fetchRecords();
     } else {
       const err = await res.json().catch(() => ({}));
+      if (!owns()) return;
       let msg;
       const staleKeywords = ['找不到可請假的堂次', '課程尚無堂次可請假', '該堂已完成請假登記', '已完成堂次不可請假', 'Attendance already recorded'];
       const errText = err.message || '';
@@ -2438,18 +2561,19 @@ const submitMakeupMark = async (s) => {
       } else if (res.status === 403) {
         msg = err.message === 'Forbidden' ? '無此課程的操作權限（非授課或代課老師）' : (err.message || '權限不足');
       } else if (isStale) {
-        msg = '此堂次狀態已變更，清單已自動更新';
+        msg = '此堂次狀態已變更，請重新核對清單';
       } else {
         msg = extractApiError(err);
       }
       makeupMsg.value = '補登失敗：' + msg;
       makeupMsgType.value = 'error';
       if (isStale) {
-        fetchMakeupSessions();
+        fetchMakeupSessions({ keepNotice: true });
       }
     }
   } catch (e) {
-    if (!makeupMsg.value) {
+    if (sent && owns()) return requireReview();
+    if (owns() && !makeupMsg.value) {
       makeupMsg.value = '補登失敗：網路錯誤';
       makeupMsgType.value = 'error';
     }
@@ -3026,11 +3150,16 @@ onBeforeUnmount(() => {
   discrepancyRequest++;
   attendanceScope++;
   pendingRequest++;
+  makeupRequest++;
+  clearMakeupRows();
   if (refreshTimer) clearInterval(refreshTimer);
   document.removeEventListener('keydown', handleEsc);
 });
 
-watch([recordsDate, recordsMode, () => props.branchId, () => props.userRole], () => {
+watch([recordsDate, recordsMode, () => props.branchId, () => props.userRole, () => props.userId], () => {
+  recordsNotice.value = '讀取中…';
+  lastRefresh.value = '';
+  fetchError.value = '';
   undoLeaveMessage.value = '';
   undoErrorsBySession.value = new Map();
   records.value = [];
@@ -3041,7 +3170,9 @@ watch([recordsDate, recordsMode, () => props.branchId, () => props.userRole], ()
   }
 }, { flush: 'sync' });
 
-watch(() => props.branchId, () => {
+watch([() => props.branchId, () => props.userRole, () => props.userId], () => {
+  confirmDialog.visible = false;
+  confirmDialog.onConfirm = null;
   closeDiscrepancyModal();
   discrepancyMap.value = {};
   discrepancyToast.visible = false;
@@ -3119,7 +3250,7 @@ watch(() => props.branchId, () => {
   margin-top: 10px; padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 500;
 }
 .att-msg.success { background: var(--success-bg); color: var(--success); }
-.att-msg.error { background: var(--danger-bg); color: var(--danger); }
+.att-msg.error { background: var(--danger-bg); color: var(--ds-danger-text); }
 
 /* ──────── Responsive ──────── */
 @media (max-width: 768px) {
