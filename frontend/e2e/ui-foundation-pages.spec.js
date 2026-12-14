@@ -1829,6 +1829,7 @@ test.describe('UI foundation — real Vue page evidence', () => {
     await expect(page.locator('#evals-sec')).toContainText('目前沒有待審核評量。');
 
     await expect(page.locator('#payments-sec .surface-panel__count')).toHaveText('0');
+    await expect(page.locator('.director-state[role="alert"]')).toHaveCount(0);
     await expect(page.locator('#payments-sec')).toContainText('目前沒有需要跟進的繳費提醒。');
   });
 

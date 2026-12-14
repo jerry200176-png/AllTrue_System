@@ -100,6 +100,30 @@ assert.deepEqual(dashboardStarted, ['slow', 'fast', 'failed'], 'all dashboard ca
 assert.equal(dashboardResults[1].value, 'fast', 'successful dashboard card should be preserved');
 assert.equal(dashboardResults[2].status, 'rejected', 'one dashboard card failure should stay isolated');
 
+// A slow digest must not delay the remaining cards or create a larger request burst.
+let releaseDigest;
+let releaseFirstWave;
+let notifySixth;
+const digest = new Promise((resolve) => { releaseDigest = resolve; });
+const firstWave = new Promise((resolve) => { releaseFirstWave = resolve; });
+const sixthStarted = new Promise((resolve) => { notifySixth = resolve; });
+const started = [];
+const bounded = runDashboardLoaders(Array.from({ length: 9 }, (_, i) => async () => {
+  started.push(i);
+  if (i === 0) await digest;
+  if (i > 0 && i < 5) await firstWave;
+  if (i === 5) notifySixth();
+  if (i === 6) throw new Error('unavailable');
+  return i;
+}));
+await Promise.resolve();
+assert.deepEqual(started, [0, 1, 2, 3, 4]);
+releaseFirstWave();
+await sixthStarted;
+assert.equal(started.includes(5), true);
+releaseDigest();
+assert.deepEqual((await bounded).map(result => result.value ?? result.status), [0, 1, 2, 3, 4, 5, 'rejected', 7, 8]);
+
 // teacher 視圖：branchId 為 0，視窗 branchId 也為 0 → 以日期判斷
 assert.equal(
   isRangeWithinFetchedBounds(

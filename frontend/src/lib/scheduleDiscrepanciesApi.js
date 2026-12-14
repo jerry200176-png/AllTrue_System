@@ -90,11 +90,11 @@ export async function fetchDiscrepancies({ branchId, status, includeArchived = f
   return parse(res);
 }
 
-export async function fetchDiscrepancySummary(branchId) {
+export async function fetchDiscrepancySummary(branchId, signal) {
   const params = new URLSearchParams();
   if (branchId) params.set('branch_id', String(branchId));
   const qs = params.toString() ? `?${params}` : '';
-  const res = await fetch(`${API}/schedule-discrepancies/summary${qs}`, { headers: headers() });
+  const res = await fetch(`${API}/schedule-discrepancies/summary${qs}`, { headers: headers(), signal });
   return parse(res);
 }
 
