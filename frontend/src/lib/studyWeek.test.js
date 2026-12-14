@@ -1,11 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { KIND_OPTIONS, attendanceThisMonth, dayLabel, groupByDay, planProgress, unitsInWeek, weekDays, weekRangeText, weekStartOf, weekTaskProgress } from './studyWeek';
+import { KIND_OPTIONS, attendanceThisMonth, dayLabel, groupByDay, planProgress, studentWeekList, unitsInWeek, weekDays, weekRangeText, weekStartOf, weekTaskProgress } from './studyWeek';
 
 const sign = (date, attendance, extra = {}) => ({
   type: 'attendance', date, attendance, attended: ({ 到班: true, 遲到: true, 補課: true, 缺席: false, 請假: false })[attendance] ?? null, ...extra,
 });
 
 describe('progress strip measures (issue 5269 step 3)', () => {
+  it('treats the old cap as uncertain unless the server confirms the full list', () => {
+    const data = Array.from({ length: 500 }, (_, n) => ({
+      id: n + 1, title: '習題', student_id: 1, due_date: '2026-11-10', done_at: '2026-11-10 20:00:00',
+    }));
+    const read = (response) => studentWeekList(response, '1', weekDays('2026-11-09'));
+    expect(read({ data: data.slice(0, 499) }).partial).toBe(false);
+    expect(read({ data }).partial).toBe(true);
+    expect(read({ data, has_more: true }).partial).toBe(true);
+    expect(read({ data, has_more: false }).partial).toBe(false);
+  });
+
   it('week tasks: done / total, and no figure at all for an empty week', () => {
     expect(weekTaskProgress([])).toEqual({ status: 'none' });
     expect(weekTaskProgress([{ done_at: 'x' }, { done_at: null }, { done_at: null }])).toEqual({ status: 'ok', done: 1, total: 3, percent: 33 });

@@ -1040,7 +1040,7 @@
     </Dialog>
 
     <StudentLearningTimeline
-      :show="!!timelineStudent"
+      :show="studentsPageActive && !!timelineStudent"
       :student-id="timelineStudent?.id"
       :student-name="timelineStudent?.name || ''"
       :branch-id="branchId"
@@ -3906,7 +3906,10 @@ const importStudents = async (event) => {
   }
 };
 
-watch(() => props.branchId, () => { loadStudents(); loadTeachers(); loadAllStudentCourses(); void loadPartnerCampuses(); });
+watch(() => props.branchId, (branch, previous) => {
+  if (Number(branch) !== Number(previous)) timelineStudent.value = null;
+  loadStudents(); loadTeachers(); loadAllStudentCourses(); void loadPartnerCampuses();
+});
 watch(() => [props.initialStudentId, props.initialCourseId, props.initialStudentIntent], async () => {
   handledInitialFocusKey.value = null;
   // A kept-alive list may still carry filters/search from before. An explicit jump to a student missing from

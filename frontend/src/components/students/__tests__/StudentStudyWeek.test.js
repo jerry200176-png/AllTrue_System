@@ -445,6 +445,125 @@ describe('StudentStudyWeek (issue 5269 step 2)', () => {
     const fig = (w, key) => byId(w, `progress-${key}`);
     const sub = (w, key) => byId(w, `progress-${key}-sub`).text();
 
+    it('keeps a partial result useful without labelling the week complete or later days empty', async () => {
+      routes['GET /api/v1/students/1/study-tasks'] = (url) => json(url.includes('from=2026-11-16')
+        ? { data: [], has_more: false }
+        : { data: [task(1, '2026-11-09', { done_at: '2026-11-10T02:00:00.000000Z' })], has_more: true });
+      const w = await mountIt({ timelineItems: TIMELINE });
+      expect(byId(w, 'task-1').exists()).toBe(true);
+      expect(fig(w, 'week').find('dd').text()).toBe('—');
+      expect(sub(w, 'week')).toContain('只列出前 1 項');
+      expect(w.text()).not.toMatch(/全部完成|沒有安排|（1\/1）/);
+      expect(fig(w, 'plan').text()).toContain('25%');
+      expect(fig(w, 'attendance').text()).toContain('67%');
+      await byId(w, 'week-next').trigger('click'); await flushPromises();
+      expect(sub(w, 'week')).toBe('這週還沒有安排任務');
+      expect(w.text()).not.toContain('只列出');
+    });
+
+    it.each([
+      ['no list', {}], ['shape', { data: {} }], ['invalid flag', { data: [], has_more: 0 }],
+      ['missing rows', { data: [], has_more: true }], ['duplicate', { data: [TASKS[0], TASKS[0]] }],
+      ['student', { data: [task(4, '2026-11-10', { student_id: 2 })] }],
+      ['day', { data: [task(4, '2026-11-16')] }],
+      ['completion', { data: [task(4, '2026-11-10', { done_at: 'not-a-date' })] }],
+    ])('does not publish a count or an empty week on invalid %s', async (_, response) => {
+      routes['GET /api/v1/students/1/study-tasks'] = () => json(response);
+      const w = await mountIt();
+      expect(sub(w, 'week')).toContain('載入失敗');
+      expect(byId(w, 'week-grid').exists()).toBe(false);
+      expect(byId(w, 'empty-add').exists()).toBe(false);
+      delete routes['GET /api/v1/students/1/study-tasks'];
+      await button(w, '再試一次').trigger('click'); await flushPromises();
+      expect(fig(w, 'week').text()).toContain('1/3');
+    });
+
+    it('waits for the last tick to save before showing a completed week', async () => {
+      tasks = [TASKS[0]];
+      let resolve;
+      routes['PATCH /api/v1/study-tasks/1'] = () => new Promise((r) => { resolve = r; });
+      const w = await mountIt();
+      await byId(w, 'done-1').setValue(true);
+      expect(byId(w, 'done-1').element.checked).toBe(true);
+      expect(w.text()).not.toMatch(/全部完成|（1\/1）/);
+      expect(fig(w, 'week').attributes('aria-busy')).toBe('true');
+      expect(fig(w, 'week').text()).toContain('確認中');
+      resolve(json({ data: { ...tasks[0], done_at: '2026-11-13T11:30:00.000000Z' } }));
+      await flushPromises();
+      expect(sub(w, 'week')).toBe('全部完成');
+      expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(1);
+    });
+
+    it.each([
+      {}, { data: { ...TASKS[0], id: 9 } }, { data: TASKS[0] },
+    ])('rechecks an unconfirmed tick without a second mutation', async (response) => {
+      tasks = [TASKS[0]];
+      routes['PATCH /api/v1/study-tasks/1'] = () => json(response);
+      const w = await mountIt();
+      await byId(w, 'done-1').setValue(true); await flushPromises();
+      expect(byId(w, 'done-1').element.checked).toBe(false);
+      expect(sub(w, 'week')).toBe('還剩 1 項');
+      expect(calls.filter((c) => c.url.includes('study-tasks')).map((c) => c.method)).toEqual(['GET', 'PATCH', 'GET']);
+      expect(byId(w, 'action-error').text()).toContain('確認');
+    });
+
+    it('does not publish a guessed outcome when both the tick and recheck fail', async () => {
+      tasks = [TASKS[0]];
+      const w = await mountIt();
+      routes['PATCH /api/v1/study-tasks/1'] = () => json({}, 503);
+      routes['GET /api/v1/students/1/study-tasks'] = () => json({}, 502);
+      await byId(w, 'done-1').setValue(true); await flushPromises();
+      expect(sub(w, 'week')).toContain('載入失敗');
+      expect(w.text()).not.toMatch(/全部完成|（0\/1）|（1\/1）|沒有安排|已還原/);
+      routes['GET /api/v1/students/1/study-tasks'] = () => json({ data: [{ ...tasks[0], done_at: '2026-11-13 09:12:31' }] });
+      await button(w, '再試一次').trigger('click'); await flushPromises();
+      expect(sub(w, 'week')).toBe('全部完成');
+      expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(1);
+    });
+
+    it('keeps an acknowledged tick while rechecking another task that lost its reply', async () => {
+      tasks = TASKS.slice(0, 2);
+      const w = await mountIt();
+      let retry;
+      let confirm;
+      const done = (task) => ({ ...task, done_at: '2026-11-13 18:30:00' });
+      routes['PATCH /api/v1/study-tasks/1'] = () => new Promise((r) => { confirm = r; });
+      routes['PATCH /api/v1/study-tasks/2'] = () => Promise.reject(new Error('斷線'));
+      routes['GET /api/v1/students/1/study-tasks'] = () => new Promise((r) => { retry = r; });
+      await byId(w, 'done-1').setValue(true);
+      await byId(w, 'done-2').setValue(true); await flushPromises();
+      confirm(json({ data: done(tasks[0]) })); await flushPromises();
+      retry(json({ data: [tasks[0], done(tasks[1])] })); await flushPromises();
+      expect(byId(w, 'done-1').element.checked).toBe(true);
+      expect(byId(w, 'done-2').element.checked).toBe(true);
+      expect(sub(w, 'week')).toBe('全部完成');
+      expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(2);
+      expect(byId(w, 'action-error').exists()).toBe(false);
+    });
+
+    it('does not infer that a task was deleted when it is outside the visible result', async () => {
+      const w = await mountIt();
+      routes['PATCH /api/v1/study-tasks/1'] = () => json({});
+      routes['GET /api/v1/students/1/study-tasks'] = () => json({ data: TASKS.slice(1), has_more: true });
+      await byId(w, 'done-1').setValue(true); await flushPromises();
+      expect(byId(w, 'action-error').text()).toContain('無法確認');
+      expect(w.text()).not.toContain('不存在');
+    });
+
+    it('does not apply a delayed refusal to another student or repeat the write', async () => {
+      let reply;
+      const w = await mountIt();
+      routes['PATCH /api/v1/study-tasks/1'] = () => new Promise((r) => { reply = r; });
+      await byId(w, 'done-1').setValue(true);
+      tasks = [task(42, '2026-11-11', { title: '另一份功課', student_id: 2 })];
+      await w.setProps({ studentId: 2 }); await flushPromises();
+      reply(json({ message: 'Forbidden' }, 403)); await flushPromises();
+      expect(w.text()).not.toContain('預習第三章');
+      expect(byId(w, 'read-only-note').exists()).toBe(false);
+      expect(byId(w, 'done-42').element.disabled).toBe(false);
+      expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(1);
+    });
+
     it('shows each measure from its own source', async () => {
       const w = await mountIt({ timelineItems: TIMELINE });
       expect(fig(w, 'plan').text()).toContain('25%'); // the plan API's percent_done
@@ -464,7 +583,7 @@ describe('StudentStudyWeek (issue 5269 step 2)', () => {
 
     it('a plan with nothing behind is neutral; a finished week turns success', async () => {
       routes['GET /api/v1/students/1/learning-plans'] = () => json({ data: [{ ...PLAN, units_behind: 0 }] });
-      tasks = [task(1, '2026-11-09', { done_at: 'x' })];
+      tasks = [task(1, '2026-11-09', { done_at: '2026-11-10 20:00:00' })];
       const w = await mountIt({ timelineItems: TIMELINE });
       expect(sub(w, 'plan')).toBe('沒有落後的單元');
       expect(fig(w, 'plan').find('dd').classes().join(' ')).not.toContain('warning');
@@ -557,7 +676,7 @@ describe('StudentStudyWeek (issue 5269 step 2)', () => {
     });
 
     it('changing week re-reads the tasks measure; ticking a task moves it at once', async () => {
-      routes['GET /api/v1/students/1/study-tasks'] = (url) => json({ data: url.includes('from=2026-11-16') ? [task(7, '2026-11-17', { done_at: 'x' }), task(8, '2026-11-18', { done_at: 'x' })] : tasks });
+      routes['GET /api/v1/students/1/study-tasks'] = (url) => json({ data: url.includes('from=2026-11-16') ? [task(7, '2026-11-17', { done_at: '2026-11-10 20:00:00' }), task(8, '2026-11-18', { done_at: '2026-11-10 20:00:00' })] : tasks });
       routes['PATCH /api/v1/study-tasks/1'] = () => json({ data: { ...tasks[0], done_at: '2026-11-13 09:00:00' } });
       const w = await mountIt({ timelineItems: TIMELINE });
       expect(fig(w, 'week').text()).toContain('1/3');

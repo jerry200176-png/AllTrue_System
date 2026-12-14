@@ -399,6 +399,79 @@ class McpConnectorTest extends TestCase
         $this->assertNotContains($theirs->id, array_column($out['reports'], 'id'));
     }
 
+    public function test_my_reports_counts_verified_support_from_the_same_account_but_not_a_personal_follow_up(): void
+    {
+        $campus = CampusFactory::new()->create();
+        $admin = $this->allowedUser('S', []);
+        $staff = $this->user('D', 'colleague');
+        $report = BugReport::create(['CampusID' => $campus->id, 'reporter_user_id' => $admin->id,
+            'title' => 'private title', 'description' => 'private details', 'severity' => 'low', 'status' => 'new']);
+        // Clear only the separate new-submission badge before the public acknowledgement.
+        BugReportService::markBugInboxSeenForSuperAdmin($admin->id);
+        $this->assertSame(0, BugReportService::unreadBadgeCount($admin->id, 'super_admin', []));
+        $access = $this->connect($admin)['access_token'];
+        $comment = static fn (\App\Models\User $author, int $minutes, bool $internal = false) => BugReportComment::create([
+            'bug_report_id' => $report->id, 'author_user_id' => $author->id, 'is_internal_note' => $internal,
+            'body' => 'private identical words', 'created_at' => $report->created_at->copy()->addMinutes($minutes),
+        ]);
+        $ack = DB::transaction(static function () use ($comment, $report, $admin) {
+            $ack = $comment($admin, 2);
+            \App\Operations\Inapp\NativeInappCommentOrigin::recordAck($report, $ack);
+
+            return $ack;
+        });
+        $mine = $comment($admin, 3);
+        $comment($staff, 4, true);
+        $origins = array_column(BugReportService::getDetail((int) $report->id)['comments'], 'origin', 'id');
+        $this->assertSame([$ack->id => 'support', $mine->id => 'reporter'], $origins);
+        $this->assertSame(1, BugReportService::unreadBadgeCount($admin->id, 'super_admin', []));
+
+        $first = $this->tool($access, 'my_reports');
+        $this->assertSame([$report->id], array_column($first['reports'], 'id'));
+        $this->assertSame($ack->created_at->toIso8601String(), $first['reports'][0]['last_staff_reply_at']);
+        $this->assertStringNotContainsString('private', json_encode($first, JSON_THROW_ON_ERROR));
+        $this->assertSame($first, $this->tool($access, 'my_reports'));
+        $this->assertSame(1, BugReportService::unreadBadgeCount($admin->id, 'super_admin', []));
+
+        $comment($staff, 1);
+        $this->assertSame($first, $this->tool($access, 'my_reports'));
+        $latest = $comment($staff, 5);
+        $this->assertSame($latest->created_at->toIso8601String(), $this->tool($access, 'my_reports')['reports'][0]['last_staff_reply_at']);
+        $this->assertSame('new', $report->fresh()->status);
+    }
+
+    public function test_my_reports_keeps_public_evidence_on_its_own_case_across_page_and_batch_boundaries(): void
+    {
+        $campus = CampusFactory::new()->create();
+        $admin = $this->allowedUser('S', []);
+        $make = static fn () => BugReport::create(['CampusID' => $campus->id, 'reporter_user_id' => $admin->id,
+            'title' => 'private title', 'description' => 'private case', 'severity' => 'low', 'status' => 'new']);
+        $first = $make();
+        $second = $make();
+        $comment = ['author_user_id' => $admin->id, 'is_internal_note' => false, 'body' => 'same text',
+            'created_at' => now()];
+        BugReportComment::insert(array_fill(0, 100, ['bug_report_id' => $first->id] + $comment));
+        $ack = DB::transaction(static function () use ($first, $comment) {
+            $ack = BugReportComment::create(['bug_report_id' => $first->id, 'created_at' => now()->addMinute()] + $comment);
+            \App\Operations\Inapp\NativeInappCommentOrigin::recordAck($first, $ack);
+
+            return $ack;
+        });
+        BugReportComment::create(['bug_report_id' => $second->id, 'created_at' => now()->addMinutes(2)] + $comment);
+
+        $access = $this->connect($admin)['access_token'];
+        $one = $this->tool($access, 'my_reports', ['limit' => 1]);
+        $this->assertTrue($one['has_more']);
+        $this->assertSame([$second->id], array_column($one['reports'], 'id'));
+        $this->assertNull($one['reports'][0]['last_staff_reply_at']);
+
+        $both = $this->tool($access, 'my_reports', ['limit' => 2]);
+        $this->assertFalse($both['has_more']);
+        $this->assertSame([$second->id, $first->id], array_column($both['reports'], 'id'));
+        $this->assertSame([null, $ack->created_at->toIso8601String()], array_column($both['reports'], 'last_staff_reply_at'));
+        $this->assertStringNotContainsString('same text', json_encode($both, JSON_THROW_ON_ERROR));
+    }
+
     public function test_user_without_an_approved_campus_gets_nothing_from_any_tool(): void
     {
         $me = $this->allowedUser('D', []);
@@ -485,6 +558,58 @@ class McpConnectorTest extends TestCase
         $this->assertTrue(\App\Models\BugReportUserRead::where('user_id', $director->id)->exists());
         $this->getJson('/api/v1/bugs?branch_id='.$campus->id.'&per_page=1&page=2', $this->bearer('app-progress'))
             ->assertOk()->assertJsonPath('current_page', 2)->assertJsonPath('data.0.id', $pending->id);
+    }
+
+    public function test_search_help_uses_visible_cards_to_answer_questions_without_guessing_a_live_count(): void
+    {
+        $director = $this->connect($this->allowedUser())['access_token'];
+        $teacher = $this->connect($this->allowedUser('T'))['access_token'];
+        $ask = fn (string $token, string $question) => $this->tool($token, 'search_help', [
+            'query' => $question, 'limit' => 1,
+        ])['results'];
+
+        $directorCard = $ask($director, '預排課會算進點名進度嗎？');
+        $this->assertCount(1, $directorCard);
+        // A newer release may explain the same rule. Check its source, and keep testing the original title.
+        $original = '今日課表分開顯示預排和點名';
+        $this->assertSame($original, $ask($director, $original)[0]['title']);
+        $this->assertSame($directorCard, $ask($director, $directorCard[0]['title']));
+        $this->assertStringContainsString('預排', $directorCard[0]['text']);
+        $this->assertStringContainsString('不計入點名進度', $directorCard[0]['text']);
+        $this->assertNotEmpty($directorCard[0]['date']);
+        $this->assertSame($directorCard, $ask($director, '預排課會算進點名進度嗎。'));
+
+        $teacherCard = $ask($teacher, '老師在哪裡核對預排課？');
+        $this->assertStringContainsString('點名頁', $teacherCard[0]['text']);
+        $this->assertNotContains($directorCard[0]['title'], array_column($ask($teacher, '預排課會算進點名進度嗎？'), 'title'));
+        $this->assertSame([], $ask($director, '今天還有幾堂沒點名？'));
+        $this->assertSame([], $ask($director, '請問學校營養午餐怎麼退費？'));
+        $this->assertSame([], $ask($director, '預排課能不能寄放腳踏車？'));
+        $this->assertSame([], $ask($director, '點名點名點名點名？'));
+        $this->assertSame([], $ask($director, 'XYZ_404預排課會算進點名進度嗎？'));
+        $this->assertStringContainsString('依日期輪流', $ask($director, '各科輪流排')[0]['text']);
+    }
+
+    public function test_search_help_keeps_spaced_chinese_questions_together_without_changing_keyword_search(): void
+    {
+        $director = $this->connect($this->allowedUser())['access_token'];
+        $ask = fn (string $query) => $this->tool($director, 'search_help', ['query' => $query, 'limit' => 2])['results'];
+
+        $expected = $ask('預排課會算進點名進度嗎？');
+        $this->assertStringContainsString('不計入點名進度', $expected[0]['text']);
+        $this->assertSame($expected, $ask('預排課 會算進點名進度嗎？'));
+        $this->assertSame($expected, $ask('預排課會算進點名進度嗎　?'));
+        $this->assertSame($expected, $ask("預排課會算進\n點名進度嗎"));
+        $this->assertSame([], $ask('預排課 能不能寄放腳踏車'));
+        $this->assertSame([], $ask('XYZ_404 預排課 會算進點名進度嗎？'));
+        $this->assertSame([], $ask('AB_103 點名'));
+        $this->assertSame([], $ask('颱風 什麼時候來？'));
+
+        $keywords = $ask('預排 點名');
+        $this->assertNotEmpty($keywords);
+        $this->assertSame($keywords, $ask('點名　預排'));
+        $this->assertStringContainsString('預排', $keywords[0]['title'].$keywords[0]['text']);
+        $this->assertStringContainsString('點名', $keywords[0]['title'].$keywords[0]['text']);
     }
 
     public function test_search_help_follows_the_audience_rule_and_logs_declared_arguments_only(): void
