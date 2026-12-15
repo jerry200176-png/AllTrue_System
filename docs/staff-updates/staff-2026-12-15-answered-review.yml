@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-15-answered-review
+    published_at: "2026-12-15"
+    audiences:
+      - super_admin
+    importance: digest
+    title: 兩筆舊問題可核對後標記為已回答
+    summary: 在「已記錄未做」核對第384號與第458號回報的原答覆，不會重發通知。
+    items:
+      - category: improved
+        text: 確認原答覆已解決問題，再填入該案核准依據。僅第458號可由原提問的總部人員確認。回報人仍可留言重開。
+    source_refs:
+      - "changelog:2026-12-15:answered-review"

@@ -67,7 +67,8 @@ final class PopInappAgentClientTest extends TestCase
         $this->assertTrue($client->ExpiresAt->equalTo(now()->addDays(7)));
 
         $list = $this->getJson('/api/v1/admin/pop-inapp-agent-clients', $this->as($this->admin))->assertOk()
-            ->assertJsonPath('data.0.id', $client->id)->assertJsonPath('ttl_days', 7)->assertJsonPath('operations', array_keys(InappStandingPolicy::OPERATIONS));
+            ->assertJsonPath('data.0.id', $client->id)->assertJsonPath('ttl_days', 7)->assertJsonPath('operations', array_keys(InappStandingPolicy::OPERATIONS))
+            ->assertJsonPath('human_approval_operations', ['inapp-report-mark-answered']);
         $this->assertStringNotContainsString($key, $list->getContent());
         $this->assertStringNotContainsString(hash('sha256', $key), $list->getContent());
         $this->assertSame(1, DB::table('security_audit_events')->where('event_type', 'pop_inapp_agent.issued')->count());

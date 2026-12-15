@@ -119,6 +119,8 @@ describe('PopInappAgentKeyPanel', () => {
 
     await w.get('[data-testid="pop-key-revoke"]').trigger('click');
     expect(w.get('[data-testid="pop-key-revoke-text"]').text()).toContain('還沒執行的申請會一起取消');
+    expect(w.get('[data-testid="pop-key-revoke-text"]').text()).toContain('「已回答」即使經人工核准，尚未執行也會失效');
+    expect(w.get('[data-testid="pop-key-revoke-text"]').text()).not.toContain('親自核准的申請不受影響');
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
 
     await w.get('[data-testid="pop-key-confirm"]').trigger('click');
