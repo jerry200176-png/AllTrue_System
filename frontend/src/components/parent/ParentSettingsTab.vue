@@ -3,7 +3,10 @@ import { CheckCircle2 } from 'lucide-vue-next';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import TextSizeToggle from '../TextSizeToggle.vue';
+import { defineAsyncControl } from '../defineAsyncPage';
 import ParentTelegramBind from '../ParentTelegramBind.vue';
+
+const ParentUpdatesCard = defineAsyncControl(() => import('./ParentUpdatesCard.vue'));
 
 defineProps({
   studentName: { type: String, default: '' },
@@ -14,7 +17,7 @@ defineProps({
   learningFeedbackPush: { type: Boolean, default: true },
   telegramBindAvailable: { type: Boolean, default: false },
   token: { type: String, default: '' },
-  parentReleaseNotes: { type: Array, default: () => [] },
+  parentReleaseNotes: Array,
 });
 
 const emit = defineEmits(['toggle-feedback-push', 'logout']);
@@ -81,19 +84,7 @@ const emit = defineEmits(['toggle-feedback-push', 'logout']);
     </Card>
 
     <!-- 與您有關的更新 -->
-    <Card v-if="parentReleaseNotes.length" class="tw:gap-0 tw:py-5 tw:shadow-none" data-guide="parent-updates">
-      <CardHeader class="tw:px-5 tw:pb-2">
-        <CardTitle class="tw:m-0 tw:text-tpl-list tw:font-bold">與您有關的更新</CardTitle>
-      </CardHeader>
-      <CardContent class="tw:px-5">
-        <ul class="tw:m-0 tw:flex tw:list-none tw:flex-col tw:divide-y tw:divide-border tw:p-0">
-          <li v-for="note in parentReleaseNotes" :key="note.id" class="tw:py-3 tw:first:pt-1 tw:last:pb-1">
-            <p class="tw:m-0 tw:text-tpl-body tw:font-semibold tw:text-foreground">{{ note.title }}</p>
-            <p class="tw:m-0 tw:mt-1 tw:text-tpl-caption tw:text-tpl-secondary">{{ note.summary }}</p>
-          </li>
-        </ul>
-      </CardContent>
-    </Card>
+    <ParentUpdatesCard :parent-release-notes="parentReleaseNotes" />
 
     <!-- 登出 -->
     <Button

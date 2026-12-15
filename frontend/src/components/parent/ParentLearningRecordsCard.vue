@@ -1,6 +1,7 @@
 <script setup>
 import { BookOpen, ChevronDown, Loader2, MessageSquare } from 'lucide-vue-next';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { onMounted } from 'vue';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { StatusBadge } from '@/components/ui/page';
@@ -24,6 +25,7 @@ defineProps({
 });
 
 const emit = defineEmits([
+  'panel-ready',
   'update:lrSubjectFilter',
   'jump-feedback',
   'toggle-record',
@@ -36,6 +38,8 @@ const emit = defineEmits([
   'load-more',
   'goto-schedule',
 ]);
+
+onMounted(() => emit('panel-ready'));
 
 const perfLabel = (v) => ({ good: '表現優良', average: '表現普通', bad: '需加強' }[v] || v || '');
 const hwLabel = (v) => ({ completed: '作業已完成', partial: '作業部分完成', incomplete: '作業未完成', missing: '作業還沒交' }[v] || '');

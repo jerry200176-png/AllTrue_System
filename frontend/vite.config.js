@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite';
+import { parentStartup, PARENT_APP_LIMIT, PARENT_STARTUP_LIMIT } from './scripts/parent-startup-budget.mjs';
 import vue from '@vitejs/plugin-vue';
 import tailwindcss from '@tailwindcss/vite';
 import path from 'path';
@@ -45,6 +46,14 @@ export default defineConfig({
   plugins: [
     vue(),
     tailwindcss(),
+    {
+      name: 'parent-startup-budget',
+      apply: 'build',
+      writeBundle(_, bundle) {
+        const { files, bytes, appBytes } = parentStartup(bundle);
+        console.log(`Parent startup: ${files} JS/CSS files, ${bytes} / ${PARENT_STARTUP_LIMIT} bytes gzip (app ${appBytes} / ${PARENT_APP_LIMIT})`);
+      },
+    },
     {
       name: 'emit-version-json',
       generateBundle() {

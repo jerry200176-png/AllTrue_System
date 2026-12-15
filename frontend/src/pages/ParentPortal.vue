@@ -134,7 +134,7 @@
       <template v-if="activeTab === 'learning'">
         <div id="parent-panel-learning" class="tw:flex tw:flex-col tw:gap-4" role="tabpanel" aria-labelledby="parent-tab-learning">
 
-        <ParentLearningExtras section="top" :announcements="dashboard.announcements || []" />
+        <ParentLearningExtras v-if="dashboard.announcements?.length" section="top" :announcements="dashboard.announcements" />
 
         <!-- 這週的讀書任務（唯讀，#5269）：換孩子會換 token，元件跟著重載 -->
         <ParentStudyWeek :key="token" :token="token" />
@@ -157,6 +157,7 @@
           :feedback-length="feedbackLength"
           :can-submit-feedback="canSubmitFeedback"
           :format-feedback-time="formatFeedbackTime"
+          @panel-ready="revealPanel('records')"
           @jump-feedback="jumpToFirstFeedbackSlot"
           @toggle-record="toggleRecord"
           @feedback-box-open="onFeedbackBoxOpen"
@@ -182,6 +183,7 @@
           :fb-success="fbSuccess"
           :fb-error="fbError"
           :fb-can-submit="fbCanSubmit"
+          @panel-ready="revealPanel('attendance')"
           @show-all-attendance="showAllAttendance = true"
           @submit-voice="submitFeedbackForm"
         />
@@ -193,6 +195,7 @@
       <!-- ═══ Tab: 課表 ═══ -->
       <ParentScheduleTab
         v-if="activeTab === 'schedule'"
+        @panel-ready="revealPanel('schedule')"
         :remaining-by-subject="dashboard.remaining_by_subject || {}"
         :upcoming-sessions="dashboard.upcoming_sessions || []"
         :classes="dashboard.classes || []"
@@ -235,7 +238,6 @@
         :learning-feedback-push="learningFeedbackPush"
         :telegram-bind-available="Boolean(dashboard?.student?.telegram_bind_available)"
         :token="token"
-        :parent-release-notes="parentReleaseNotes"
         @toggle-feedback-push="onLearningFeedbackPushToggle"
         @logout="logout"
       />
@@ -271,16 +273,10 @@ import { BookOpen, CalendarDays, Home, Loader2, ReceiptText, Settings } from 'lu
 import { onMounted, ref, computed, reactive, nextTick, watch } from 'vue';
 import { getParentDashboard, parentLogin, parentLoginLine, parentSwitchStudent, upsertParentLearningRecordFeedback, parentReplyLearningRecordFeedback, getParentLearningRecordFeedback, submitParentFeedback, parentRequestLeave, getParentNotificationPreferences, setParentNotificationPreferences } from '../api';
 import { trackParentPortalEvent } from '../lib/adoptionTelemetry';
-import { listActiveParentUpdates } from '../lib/parentReleaseNotes';
+import { defineAsyncControl } from '../components/defineAsyncPage';
 import ParentHome from '../components/parent/ParentHome.vue';
-import ParentScheduleTab from '../components/parent/ParentScheduleTab.vue';
-import ParentBillingTab from '../components/parent/ParentBillingTab.vue';
-import ParentLearningRecordsCard from '../components/parent/ParentLearningRecordsCard.vue';
-import ParentLearningExtras from '../components/parent/ParentLearningExtras.vue';
 import ParentLoginCard from '../components/parent/ParentLoginCard.vue';
 import ParentSettingsTab from '../components/parent/ParentSettingsTab.vue';
-import ParentStudyWeek from '../components/parent/ParentStudyWeek.vue';
-import ParentExamResults from '../components/parent/ParentExamResults.vue';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -290,6 +286,14 @@ import { pickNextLesson, pickAmountDueForDashboard, pickLatestFeedback } from '.
 import { lessonStatusLabel } from '../lib/parentLabels';
 import { isSessionStartedOrPast, isLateLeave, canRequestParentLeave } from '../lib/parentLeavePolicy';
 import { courseLessonView } from '../lib/parentCourseLessons';
+
+// Keep login, home and settings (including logout) available without another download.
+const ParentScheduleTab = defineAsyncControl(() => import('../components/parent/ParentScheduleTab.vue'), { panel: true });
+const ParentBillingTab = defineAsyncControl(() => import('../components/parent/ParentBillingTab.vue'), { panel: true });
+const ParentLearningRecordsCard = defineAsyncControl(() => import('../components/parent/ParentLearningRecordsCard.vue'), { panel: true });
+const ParentLearningExtras = defineAsyncControl(() => import('../components/parent/ParentLearningExtras.vue'));
+const ParentStudyWeek = defineAsyncControl(() => import('../components/parent/ParentStudyWeek.vue'));
+const ParentExamResults = defineAsyncControl(() => import('../components/parent/ParentExamResults.vue'));
 
 function resolveParentLiffId() {
   const q = new URLSearchParams(window.location.search);
@@ -365,13 +369,29 @@ const lessonViews = computed(() => Object.fromEntries(
 function expandLessons(courseId) {
   if (!expandedLessonCourses.value.includes(courseId)) expandedLessonCourses.value = [...expandedLessonCourses.value, courseId];
 }
-async function openAttendanceTimeline() {
-  activeTab.value = 'learning';
-  await nextTick();
-  document.getElementById('pp-attendance-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-}
 const activeTab = ref('home');
-const parentReleaseNotes = computed(() => listActiveParentUpdates());
+// nextTick alone can finish before a lazy tab is mounted. A later navigation
+// invalidates the request, even when the family returns to the same tab.
+let requestedPanel = null;
+function openAttendanceTimeline() {
+  activeTab.value = 'learning';
+  // Records appear above attendance. Either download may finish first.
+  requestedPanel = { tab: 'learning', waitingFor: new Set(['records', 'attendance']) };
+}
+
+async function revealPanel(part) {
+  const request = requestedPanel;
+  if (!request?.waitingFor.delete(part) || request.waitingFor.size) return;
+  await nextTick();
+  if (request !== requestedPanel || activeTab.value !== request.tab) return;
+  requestedPanel = null;
+  if (request.tab === 'learning') {
+    document.getElementById('pp-attendance-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } else {
+    document.getElementById('parent-panel-schedule')?.scrollIntoView({ block: 'start' });
+  }
+}
+
 const parentTabKeys = ['home', 'schedule', 'learning', 'billing'];
 const leaveSessionId = ref(null);
 const leaveReason = ref('');
@@ -392,11 +412,10 @@ const parentHome = computed(() => {
   };
 });
 
-async function startLeaveFromHome(session) {
+function startLeaveFromHome(session) {
   activeTab.value = 'schedule';
   openLeaveBox(session);
-  await nextTick();
-  document.getElementById('parent-panel-schedule')?.scrollIntoView({ block: 'start' });
+  requestedPanel = { tab: 'schedule', waitingFor: new Set(['schedule']) };
 }
 
 async function gotoParentTarget(target, source = 'hub_card') {
@@ -479,6 +498,10 @@ const campusScope = ref('all');
 const appliedCampusScope = ref('all');
 const switchingCampus = ref(false);
 const switchingStudent = ref(false);
+
+watch([activeTab, token, switchingStudent, switchingCampus, appliedCampusScope, () => dashboard.value?.student?.id], () => {
+  requestedPanel = null;
+}, { flush: 'sync' });
 
 const setStudents = (list) => {
   const next = Array.isArray(list) && list.length > 1 ? list : null;
@@ -767,13 +790,7 @@ const applyTabFromUrl = (tab) => {
 
   const validTabs = ['learning', 'schedule', 'billing'];
   if (tab === 'attendance') {
-    activeTab.value = 'learning';
-    nextTick(() => {
-      setTimeout(() => {
-        const el = document.getElementById('pp-attendance-section');
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 120);
-    });
+    openAttendanceTimeline();
   } else if (validTabs.includes(tab)) {
     activeTab.value = tab;
   }
