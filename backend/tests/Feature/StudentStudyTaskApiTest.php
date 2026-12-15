@@ -274,6 +274,62 @@ class StudentStudyTaskApiTest extends TestCase
         $this->as($director)->deleteJson('/api/v1/study-tasks/999999')->assertNotFound();
     }
 
+    public function test_review_uses_a_visible_active_unit_and_does_not_mark_the_lesson_done(): void
+    {
+        [$campus, $director, $teacher, $student] = $this->world();
+        $unit = $this->unit($student, $campus, (int) StudentClass::where('StudentID', $student->id)->value('ID'));
+        $plans = "/api/v1/students/{$student->id}/learning-plans";
+        $tasks = "/api/v1/students/{$student->id}/study-tasks";
+        foreach ([$director, $teacher] as $actor) {
+            $this->as($actor)->getJson($plans)->assertOk()->assertJsonPath('can_assign_study_task', true);
+        }
+        $body = ['title' => '複習 A', 'kind' => 'review', 'due_date' => '2026-11-14', 'plan_unit_id' => $unit->id];
+        $receipt = $this->as($teacher)->postJson($tasks, $body)->assertCreated()
+            ->assertJsonPath('data.kind', 'review')->assertJsonPath('data.student_id', $student->id)
+            ->assertJsonPath('data.plan_unit_id', $unit->id)->assertJsonPath('data.done_at', null);
+        $this->assertNull($unit->fresh()->completed_at);
+        StudentLearningPlan::whereKey($unit->plan_id)->update(['status' => 'archived']);
+        $this->as($teacher)->postJson($tasks, $body)->assertUnprocessable();
+        $this->as($teacher)->patchJson('/api/v1/study-tasks/'.$receipt->json('data.id'), [
+            'title' => '仍可更新原任務', 'plan_unit_id' => $unit->id,
+        ])->assertOk()->assertJsonPath('data.plan_unit_id', $unit->id);
+        $this->assertSame(1, StudentStudyTask::count());
+    }
+
+    public function test_an_old_task_cannot_treat_a_replaced_unit_as_its_current_archived_link(): void
+    {
+        [$campus, , , $student] = $this->world();
+        $unit = $this->unit($student, $campus, (int) StudentClass::where('StudentID', $student->id)->value('ID'));
+        $task = $this->task($student, ['plan_unit_id' => $unit->id, 'title' => '原任務']);
+        StudentLearningPlan::whereKey($unit->plan_id)->update(['status' => 'archived']);
+        // A second request unlinked this unit after route model binding.
+        StudentStudyTask::whereKey($task->id)->update(['plan_unit_id' => null]);
+        $request = \Illuminate\Http\Request::create('/study-tasks/'.$task->id, 'PATCH',
+            ['title' => '過期內容', 'plan_unit_id' => $unit->id]);
+        $request->attributes->set('auth_role', 'director');
+        $request->attributes->set('auth_campus_ids', [$campus]);
+        $response = app(StudentStudyTaskController::class)->update($request, $task);
+        $this->assertSame(409, $response->getStatusCode());
+        $this->assertNull($task->fresh()->plan_unit_id);
+        $this->assertSame('原任務', $task->fresh()->title);
+    }
+
+    public function test_a_task_cannot_link_a_teachers_hidden_course_or_an_inactive_plan(): void
+    {
+        [$campus, $director, $teacher, $student] = $this->world();
+        $other = $this->staff('T', $campus);
+        $unit = $this->unit($student, $campus, (int) $this->course($student, $other['id'])->ID);
+        $task = $this->task($student);
+        $body = ['title' => '複習 A', 'kind' => 'review', 'due_date' => '2026-11-14', 'plan_unit_id' => $unit->id];
+        foreach (['active' => $teacher, 'draft' => $director, 'archived' => $director] as $status => $actor) {
+            StudentLearningPlan::whereKey($unit->plan_id)->update(['status' => $status]);
+            $this->as($actor)->postJson("/api/v1/students/{$student->id}/study-tasks", $body)->assertUnprocessable();
+            $this->as($actor)->patchJson("/api/v1/study-tasks/{$task->id}", $body)->assertUnprocessable();
+        }
+        $this->assertSame(1, StudentStudyTask::count());
+        $this->assertNull($task->fresh()->plan_unit_id);
+    }
+
     public function test_substitute_teacher_can_read_but_not_write(): void
     {
         [$campus, , , $student] = $this->world();
@@ -286,6 +342,8 @@ class StudentStudyTaskApiTest extends TestCase
             'branch_id' => $campus, 'status' => 'scheduled', 'student_course_id' => $course->ID, 'original_schedule_id' => 1,
         ]);
 
+        $this->as($sub)->getJson("/api/v1/students/{$student->id}/learning-plans")
+            ->assertOk()->assertJsonPath('can_assign_study_task', false);
         $this->as($sub)->getJson("/api/v1/students/{$student->id}/study-tasks")->assertOk()->assertJsonCount(1, 'data');
         $this->as($sub)->postJson("/api/v1/students/{$student->id}/study-tasks", ['title' => 'x', 'due_date' => '2026-11-20'])->assertForbidden();
         $this->as($sub)->patchJson("/api/v1/study-tasks/{$task->id}", ['title' => 'y'])->assertForbidden();

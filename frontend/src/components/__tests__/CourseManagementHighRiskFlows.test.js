@@ -91,8 +91,12 @@ describe('CourseManagement high-risk flow characterization', () => {
     expect(flow).toContain("purchaseError.value = '請輸入正確堂數'");
     expect(flow).toContain("purchaseError.value = '請選擇新批次開始日期'");
     expect(flow).toContain('`/api/v1/student-classes/${course.id}/convert-trial`');
-    expect(flow).toContain('`/api/v1/student-classes/${course.id}/purchase-batch`');
-    expect(flow).toContain("mode: 'new_purchase'");
+    const batch = readFileSync(resolve(__dirname, '../../lib/renewalBatch.js'), 'utf8');
+    expect(flow).toContain('await submitRenewalBatch(');
+    expect(batch).toContain("'/api/v1/student-classes/' + course.id");
+    expect(batch).toContain("post('purchase-batch', { ...body, mode: 'new_purchase' }");
+    expect(batch).toContain("post('renewal-preview'");
+    expect(batch).toContain("post('renewal-confirm'");
     expect(flow).toContain('await updatePackage(packageId, { total_sessions: nextTotal });');
     expect(flow).toContain('purchaseSubmitting.value = false;');
   });

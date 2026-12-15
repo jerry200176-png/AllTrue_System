@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { h, ref, KeepAlive } from 'vue';
 import { mount, flushPromises } from '@vue/test-utils';
 import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ConfirmDialogHost from '../ConfirmDialogHost.vue';
-import { askConfirm, confirmState } from '../../../composables/useConfirmDialog';
+import { askConfirm, confirmState, useScopedConfirm } from '../../../composables/useConfirmDialog';
 
 const q = (sel) => document.body.querySelector(sel);
 let w;
@@ -41,6 +42,33 @@ describe('ConfirmDialogHost / askConfirm', () => {
     expect(btn('建立共用方案').className).not.toContain('tw:bg-destructive');
     btn('建立共用方案').click();
     expect(await answer).toBe(true);
+  });
+
+  it('deactivation cancels the page review and a late answer cannot reopen it on return', async () => {
+    const shown = ref(true);
+    let capture;
+    const Page = { setup() {
+      capture = useScopedConfirm(() => 1);
+      return () => h(ConfirmDialogHost);
+    } };
+    w = mount({ render: () => h(KeepAlive, null, () => shown.value ? h(Page) : null) }, { attachTo: document.body });
+    const first = capture();
+    const pending = first.ask('上一頁的金額');
+    await flushPromises();
+    expect(q('[role="alertdialog"]').textContent).toContain('上一頁的金額');
+    shown.value = false;
+    await flushPromises();
+    expect(confirmState.value).toBeNull();
+    expect(await pending).toBe(false);
+    shown.value = true;
+    await flushPromises();
+    expect(first.owns()).toBe(false);
+    expect(await first.ask('遲到的預覽')).toBe(false);
+    expect(q('[role="alertdialog"]')).toBeNull();
+    const fresh = capture().ask('新的金額');
+    await flushPromises();
+    btn('確定').click();
+    expect(await fresh).toBe(true);
   });
 
   it('Esc resolves false; asking again cancels the one still open', async () => {

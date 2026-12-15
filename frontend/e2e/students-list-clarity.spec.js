@@ -242,7 +242,7 @@ test.describe('one existing entry for renewal (#429)', () => {
           }
           if (request.method() === 'POST' && url.pathname === '/api/v1/student-classes/9101/purchase-batch') {
             writes.push(request.postDataJSON());
-            return route.fulfill({ status: 201, json: { new_course: { id: 9102, created_sessions: 8 } } });
+            return route.fulfill({ status: 201, json: { new_course: { id: 9102, session_count: 8, created_sessions: 8, paid: 0 } } });
           }
           if (request.method() !== 'GET') {
             writes.push({ method: request.method(), path: url.pathname });

@@ -22,7 +22,7 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { CalendarDays, Plus } from '@lucide/vue';
 import { authedFetch } from '../../lib/authedFetch';
 import { ymdInTaipei } from '../../lib/sessionDates';
-import { addDays, dateRangeText, summaryText } from '../../lib/learningPlanGantt';
+import { addDays, currentPlans, dateRangeText, summaryText } from '../../lib/learningPlanGantt';
 import { KIND_LABELS, KIND_OPTIONS, dayLabel, groupByDay, isStudentTask, studentWeekList, unitsInWeek, weekDays, weekRangeText, weekStartOf } from '../../lib/studyWeek';
 import StudyProgressStrip from './StudyProgressStrip.vue';
 import ConfirmDialog from '../app-overlay/ConfirmDialog.vue';
@@ -35,6 +35,8 @@ import { Skeleton } from '../ui/skeleton';
 // `timelineItems` / `cappedSources`: the learning timeline the profile dialog already loaded (the attendance figure reads it; nothing is fetched here).
 const props = defineProps({
   studentId: { type: [Number, String], required: true },
+  studentName: { type: String, default: '' },
+  reviewTarget: { type: Object, default: null },
   timelineItems: { type: Array, default: null },
   cappedSources: { type: Array, default: () => [] },
   teacherScope: { type: Boolean, default: false },
@@ -90,6 +92,14 @@ const activePlans = computed(() => plans.value.filter((p) => p.status === 'activ
 const weekUnits = computed(() => unitsInWeek(plans.value, weekStart.value));
 const unitTitle = computed(() => Object.fromEntries(plans.value.flatMap((p) => (p.units || []).map((u) => [u.id, u.title]))));
 const unitOptions = computed(() => activePlans.value.map((p) => ({ plan: p, units: [...(p.units || [])].sort((a, b) => a.sort_order - b.sort_order) })).filter((g) => g.units.length));
+const reviewContext = computed(() => {
+  if (!form.value?.fromPlan || !form.value.plan_unit_id) return '';
+  for (const { plan, units } of unitOptions.value) {
+    const i = units.findIndex(u => Number(u.id) === Number(form.value.plan_unit_id));
+    if (i >= 0) return [props.studentName, plan.title, '第 ' + (i + 1) + ' 單元 ' + units[i].title].filter(Boolean).join(' · ');
+  }
+  return '';
+});
 
 let loadSeq = 0;
 let clock = 0; // one counter for list requests and mutation confirmations
@@ -128,19 +138,25 @@ async function load({ keep = false } = {}) {
 }
 
 let planSeq = 0;
-async function loadPlans() {
+async function loadPlans(target) {
   if (!props.studentId) return; // the parent clears the id on close while this is still mounted: no /students/null request
   const my = ++planSeq;
   planError.value = false; plansLoading.value = true;
   try {
     const body = await api(`/students/${props.studentId}/learning-plans`);
     if (!Array.isArray(body.data)) throw new Error('Invalid plans');
-    if (my === planSeq) plans.value = body.data;
+    if (my !== planSeq) return;
+    if (body.can_assign_study_task === false) readOnly.value = true;
+    plans.value = target ? currentPlans(body, props.studentId, target.campusId) : body.data;
+    return body.can_assign_study_task === true;
   } catch { if (my === planSeq) planError.value = true; }
   finally { if (my === planSeq) plansLoading.value = false; }
 }
 
-const goTo = (start) => { weekStart.value = start; notice.value = ''; actionError.value = ''; };
+function goTo(start) {
+  notice.value = ''; actionError.value = '';
+  if (weekStart.value !== start) { weekStart.value = start; load(); }
+}
 const prevWeek = () => goTo(addDays(weekStart.value, -7));
 const nextWeek = () => goTo(addDays(weekStart.value, 7));
 const thisWeek = () => { today.value = ymdInTaipei(); goTo(weekStartOf(today.value)); };
@@ -196,6 +212,41 @@ async function toggle(task) {
   } finally { if (version === studentVersion) setPending(task.id, false); }
 }
 
+function scheduledReview(unitId) {
+  const existing = tasks.value.find(t => t.kind === 'review' && Number(t.plan_unit_id) === Number(unitId));
+  return existing ? `這個單元已安排在 ${dayLabel(existing.due_date)} 複習，可直接修改該任務。` : '';
+}
+const reviewConflict = computed(() => {
+  const f = form.value;
+  return f?.fromPlan && f.kind === 'review' && f.plan_unit_id && days.value.includes(f.due_date)
+    ? scheduledReview(f.plan_unit_id) : '';
+});
+// A generated title follows the selection until the teacher types a title of their own.
+watch([() => form.value?.plan_unit_id, () => form.value?.kind], () => {
+  const f = form.value;
+  if (!f?.suggestTitle) return;
+  const title = unitTitle.value[f.plan_unit_id];
+  const name = typeof title === 'string' ? title.trim() : '';
+  f.title = name ? Array.from(KIND_LABELS[f.kind] + name).slice(0, 120).join('') : '';
+});
+
+async function startWeek(target) {
+  const version = studentVersion;
+  const [allowed, ready] = await Promise.all([loadPlans(target), load()]);
+  if (!target || version !== studentVersion || target !== props.reviewTarget || form.value || !isThisWeek.value || readOnly.value) return;
+  const plan = activePlans.value.find(p => Number(p.id) === target.planId
+    && Number(p.student_id) === target.studentId && Number(p.campus_id) === target.campusId);
+  const unit = plan?.units.find(u => Number(u.id) === target.unitId && Number(u.plan_id) === target.planId);
+  if (!allowed || !ready || partial.value || target.studentId !== Number(props.studentId) || typeof unit?.title !== 'string' || !unit.title.trim()) {
+    actionError.value = '無法核對這個單元和本週任務，請重新開啟學習計畫。';
+    return;
+  }
+  const existing = scheduledReview(target.unitId);
+  if (existing) { notice.value = existing; return; }
+  openAdd(today.value);
+  Object.assign(form.value, { fromPlan: true, suggestTitle: true, kind: 'review', plan_unit_id: target.unitId });
+}
+
 function openAdd(date) {
   formError.value = '';
   form.value = { id: null, title: '', kind: 'homework', due_date: date, minutes: '', note: '', plan_unit_id: '' };
@@ -212,7 +263,8 @@ const closeForm = () => { if (saving.value) return; form.value = null; formError
 
 async function submit() {
   const f = form.value;
-  if (!f || saving.value || readOnly.value) return;
+  if (!f || saving.value || readOnly.value || reviewConflict.value) return;
+  const version = studentVersion;
   const minutes = String(f.minutes ?? '').trim();
   if (!f.title.trim()) { formError.value = '請填任務名稱'; return; }
   if (!f.due_date) { formError.value = '請選日期'; return; }
@@ -220,10 +272,25 @@ async function submit() {
   const body = { title: f.title.trim(), kind: f.kind, due_date: f.due_date, minutes: minutes ? Number(minutes) : null, note: f.note.trim() || null, plan_unit_id: f.plan_unit_id ? Number(f.plan_unit_id) : null };
   saving.value = true; formError.value = ''; actionError.value = '';
   if (f.id) setPending(f.id, true);
+  let savedReviewId;
   try {
     const res = await api(f.id ? `/study-tasks/${f.id}` : `/students/${props.studentId}/study-tasks`, { method: f.id ? 'PATCH' : 'POST', body: JSON.stringify(body) });
+    if (version !== studentVersion) return;
+    if (f.fromPlan && (!isStudentTask(res.data, props.studentId, [body.due_date]) || res.data.done_at !== null
+      || res.data.title !== body.title || res.data.kind !== body.kind || res.data.plan_unit_id !== body.plan_unit_id
+      || res.data.minutes !== body.minutes || res.data.note !== body.note)) throw new Error('Invalid review receipt');
+    if (f.fromPlan) savedReviewId = res.data.id;
     if (f.id) { if (res.data) patchLocal(f.id, res.data); markConfirmed(f.id); }
   } catch (e) {
+    if (version !== studentVersion) return;
+    if (f.fromPlan && (!e.status || e.status >= 500)) {
+      form.value = null;
+      actionError.value = '無法核對是否已儲存，請先查看任務再決定是否新增。';
+      weekStart.value = weekStartOf(body.due_date);
+      load();
+      saving.value = false;
+      return;
+    }
     markReadOnly(e);
     saving.value = false;
     if (f.id) setPending(f.id, false);
@@ -231,10 +298,19 @@ async function submit() {
     formError.value = e.message; // the dialog stays open with everything the user typed
     return;
   }
+  if (f.fromPlan) weekStart.value = weekStartOf(body.due_date);
   const moved = f.id && !days.value.includes(body.due_date);
   if (form.value === f) form.value = null;
   notice.value = moved ? `已移到 ${dayLabel(body.due_date)}，不在這一週` : f.id ? '已儲存' : '已新增';
-  try { await load({ keep: true }); } finally { saving.value = false; if (f.id) setPending(f.id, false); }
+  try {
+    await load({ keep: !f.fromPlan });
+    if (savedReviewId && version === studentVersion && days.value.includes(body.due_date)
+      && !tasks.value.some(t => t.id === savedReviewId && t.due_date === body.due_date && t.plan_unit_id === body.plan_unit_id)) {
+      notice.value = '已儲存，清單還沒顯示這筆任務。請重新整理核對，不用再新增。';
+    }
+  } finally {
+    if (version === studentVersion) { saving.value = false; if (f.id) setPending(f.id, false); }
+  }
 }
 
 // The Action button closes the dialog and fires confirm in one click: clear after the click so confirmDelete still sees it.
@@ -331,9 +407,9 @@ watch(() => props.studentId, () => {
   copying.value = false; picker.value = null; lastPicker.value = null;
   readOnly.value = false; plans.value = []; tasks.value = []; pending.value = {}; form.value = null; deleting.value = null;
   actionError.value = ''; notice.value = ''; today.value = ymdInTaipei(); weekStart.value = weekStartOf(today.value);
-  loadPlans(); load();
+  saving.value = false;
+  startWeek(props.reviewTarget);
 }, { immediate: true });
-watch(weekStart, () => load());
 </script>
 
 <template>
@@ -418,11 +494,11 @@ watch(weekStart, () => load());
     <Dialog :open="!!form" @update:open="(o) => { if (!o) closeForm(); }">
       <DialogContent class="tw:max-h-[calc(100dvh-1rem)] tw:overflow-y-auto tw:text-tpl-body">
         <DialogHeader>
-          <DialogTitle class="tw:text-tpl-list">{{ form?.id ? '修改任務' : '新增任務' }}</DialogTitle>
-          <DialogDescription class="tw:text-tpl-caption">{{ form?.id ? '改日期就是把任務移到另一天。' : '學生這天要完成的一件事。' }}</DialogDescription>
+          <DialogTitle class="tw:text-tpl-list">{{ form?.id ? '修改任務' : form?.fromPlan && form.kind === 'review' ? '安排複習' : '新增任務' }}</DialogTitle>
+          <DialogDescription class="tw:text-tpl-caption tw:break-words">{{ reviewContext || (form?.id ? '改日期就是把任務移到另一天。' : '學生這天要完成的一件事。') }}</DialogDescription>
         </DialogHeader>
         <fieldset v-if="form" :disabled="saving" class="tw:m-0 tw:min-w-0 tw:space-y-3 tw:border-0 tw:p-0">
-          <label class="tw:flex tw:flex-col tw:gap-1">任務名稱<input v-model="form.title" type="text" maxlength="120" autocomplete="off" :class="FIELD" data-testid="f-title" /></label>
+          <label class="tw:flex tw:flex-col tw:gap-1">任務名稱<input v-model="form.title" @input="form.suggestTitle = false" type="text" maxlength="120" autocomplete="off" :class="FIELD" data-testid="f-title" /></label>
           <div class="tw:grid tw:gap-3 tw:sm:grid-cols-2">
             <label class="tw:flex tw:flex-col tw:gap-1">種類
               <select v-model="form.kind" :class="FIELD" data-testid="f-kind"><option v-for="k in KIND_OPTIONS" :key="k.value" :value="k.value">{{ k.label }}</option></select>
@@ -433,18 +509,19 @@ watch(weekStart, () => load());
           <label v-if="unitOptions.length" class="tw:flex tw:flex-col tw:gap-1">對應的單元（選填）
             <select v-model="form.plan_unit_id" :class="FIELD" data-testid="f-unit">
               <option value="">不對應單元</option>
-              <optgroup v-for="g in unitOptions" :key="g.plan.id" :label="g.plan.title"><option v-for="u in g.units" :key="u.id" :value="u.id">{{ u.title }}</option></optgroup>
+              <optgroup v-for="g in unitOptions" :key="g.plan.id" :label="g.plan.title"><option v-for="(u, i) in g.units" :key="u.id" :value="u.id">{{ form.fromPlan ? '第 ' + (i + 1) + ' 單元 · ' : '' }}{{ u.title }}</option></optgroup>
             </select>
           </label>
           <label class="tw:flex tw:flex-col tw:gap-1">備註（選填）<textarea v-model="form.note" maxlength="255" rows="2" :class="[FIELD, 'tw:h-auto tw:py-2']" data-testid="f-note"></textarea></label>
         </fieldset>
         <p v-if="formDirty" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary" role="status" data-testid="apply-hint">要套用到同班，請先按「儲存」；套用的是已儲存的內容。</p>
+        <Alert v-if="reviewConflict" tone="info" data-testid="review-conflict">{{ reviewConflict }}</Alert>
         <Alert v-if="formError" tone="danger" data-testid="form-error">{{ formError }}</Alert>
         <DialogFooter>
           <Button v-if="form?.id" variant="outline" :class="[control.page, 'tw:text-destructive tw:sm:mr-auto']" :disabled="saving || readOnly" data-testid="f-delete" @click="askDelete">刪除</Button>
           <Button v-if="form?.id" variant="outline" :class="control.page" :disabled="saving || readOnly || formDirty" data-testid="f-apply" @click="openPicker(tasks.find((t) => t.id === form.id))">套用到同班其他學生</Button>
           <Button variant="outline" :class="control.page" :disabled="saving" @click="closeForm">取消</Button>
-          <Button :class="control.page" :disabled="saving || readOnly" data-testid="f-save" @click="submit">儲存</Button>
+          <Button :class="control.page" :disabled="!form || saving || readOnly || !!reviewConflict" data-testid="f-save" @click="submit">儲存</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
