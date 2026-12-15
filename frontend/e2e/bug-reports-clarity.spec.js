@@ -155,6 +155,42 @@ test.describe('feedback composer in portrait', () => {
     }
   }
 
+  test('a sign-in change in a second tab retires the draft before any upload', async ({ page, context, baseURL }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const tab = await context.newPage();
+    await tab.route('**/switch-fixture', route => route.fulfill({ contentType: 'text/html', body: '<title>session</title>' }));
+    await tab.goto(new URL('/switch-fixture', baseURL).href);
+    const selectUser = id => tab.evaluate(value => {
+      localStorage.setItem('alltrue_session', JSON.stringify({ user: { id: value, campuses: [1] } }));
+    }, id);
+    await selectUser(101);
+    await installMock(page);
+    const writes = [];
+    await page.route('**/api/v1/bugs', route => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      writes.push('POST');
+      return route.fulfill({ status: 201, json: { id: 101, attachment_errors: 0 } });
+    });
+    await page.goto('/bug-reports-pilot-mount.html?mode=launcher');
+    const launcher = page.getByRole('button', { name: '提供意見與建議' });
+    await launcher.tap();
+    const composer = page.getByRole('dialog', { name: '意見與建議' });
+    await composer.getByLabel(/請告訴我們發生了什麼/).fill('原帳號的草稿');
+    await composer.locator('input[type="file"]').setInputFiles({
+      name: 'before-switch.png', mimeType: 'image/png', buffer: screenshot,
+    });
+    await expect(composer.getByRole('button', { name: '移除 before-switch.png' })).toBeVisible();
+    await selectUser(102);
+    await expect(composer).toHaveCount(0);
+    await expect(page.getByText('原帳號的草稿')).toHaveCount(0);
+    await selectUser(101);
+    await launcher.tap();
+    await expect(composer.getByLabel(/請告訴我們發生了什麼/)).toHaveValue('');
+    await expect(composer.getByRole('button', { name: '移除 before-switch.png' })).toHaveCount(0);
+    expect(writes).toEqual([]);
+    await tab.close();
+  });
+
   test('keeps the draft and attachment when receipt is unknown and focuses the success action on retry', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await installMock(page);

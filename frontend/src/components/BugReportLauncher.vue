@@ -143,8 +143,8 @@
             </select>
 
             <div class="context-info">
-              <span class="material-symbols-outlined">info</span>
-              將自動附帶當前頁面：<strong>{{ currentPageKey || '未知' }}</strong>
+              <span class="material-symbols-outlined" aria-hidden="true">info</span>
+              回報來源 <strong>{{ draft?.screenLabel || '未指定頁面' }}</strong>
             </div>
           </template>
 
@@ -168,14 +168,14 @@
           </div>
         </div>
         <DialogFooter class="tw:min-w-0 tw:flex-col tw:border-t tw:bg-background tw:px-4 tw:py-3 tw:sm:flex-col tw:sm:px-6">
-          <p v-if="submitError" class="error-msg" role="alert" :class="{ 'receipt-hint': pendingReceipt }">{{ submitError }}</p>
+          <p v-if="draftMessage" class="error-msg" role="alert" :class="{ 'receipt-hint': pendingReceipt }">{{ draftMessage }}</p>
           <div class="tw:flex tw:flex-wrap tw:justify-end tw:gap-2">
             <template v-if="receipt">
               <Button type="button" class="btn-cancel" variant="outline" @click="closeForm">關閉</Button>
             </template>
             <template v-else>
               <Button type="button" class="btn-cancel" variant="outline" :disabled="submitting" @click="requestCloseForm()">取消</Button>
-              <Button type="button" class="btn-submit tw:disabled:pointer-events-auto tw:disabled:cursor-not-allowed" :variant="canCheckReceipt ? 'outline' : 'default'" :disabled="!canSubmit || submitting || checkingReceipt" :aria-busy="submitting || undefined" @click="doSubmit">
+              <Button v-if="!roleDenied" type="button" class="btn-submit tw:disabled:pointer-events-auto tw:disabled:cursor-not-allowed" :variant="canCheckReceipt ? 'outline' : 'default'" :disabled="!canSubmit || submitting || checkingReceipt" :aria-busy="submitting || undefined" @click="doSubmit">
                 {{ submitting ? '提交中…' : pendingReceipt ? '重新送出' : '送出意見' }}
               </Button>
               <Button v-if="canCheckReceipt" type="button" class="btn-submit receipt-check" :disabled="checkingReceipt" @click="loadOpenOnPage(true)">
@@ -200,7 +200,7 @@
 </template>
 
 <script setup>
-import { ref, computed, nextTick, watch, onMounted, onBeforeUnmount } from 'vue';
+import { ref, shallowRef, computed, nextTick, watch, onMounted, onBeforeUnmount } from 'vue';
 import { CircleCheck, Info, X } from '@lucide/vue';
 import ConfirmDialog from '@/components/app-overlay/ConfirmDialog.vue';
 import { Button } from '@/components/ui/button';
@@ -213,12 +213,18 @@ import {
   namePastedImage,
   validateBugAttachments,
 } from '../lib/bugReportAttachments';
+import { getSessionUserId, readStoredSession } from '../lib/authSessionIdentity';
+import { useToast } from '../composables/useToast';
+import { buildAppPageUrl } from '../lib/appNavigationHistory';
 import { getPageSnapshot } from '../lib/pageDiagnostics';
 import { fitClientInfo, getBuildSha, getRecentApiFailures, getRecentClicks, getRecentMessages } from '../lib/recentApiFailures';
 
 const props = defineProps({
+  reporterId: { type: String, default: null },
   branchId: { type: [Number, String], default: null },
+  branchName: { type: String, default: '' },
   currentPageKey: { type: String, default: '' },
+  currentPageLabel: { type: String, default: '' },
 });
 
 const showForm = ref(false);
@@ -236,6 +242,7 @@ const severity = ref('medium');
 const submitting = ref(false);
 const receipt = ref(null);
 const submitError = ref('');
+const roleDenied = ref(false);
 const attachmentError = ref('');
 const attachmentFiles = ref([]);
 const feedbackType = ref('bug');
@@ -266,34 +273,61 @@ const descriptionPlaceholder = computed(() => ({
   feature: '例如：希望可以依月份查看每位老師的授課統計。',
 }[feedbackType.value]));
 
-function getAuthorizedCampuses() {
-  try {
-    const raw = localStorage.getItem('alltrue_session');
-    if (!raw) return [];
-    const s = JSON.parse(raw);
-    const user = s?.user;
-    const campuses = user?.campuses || user?.campus_ids || user?.branch_ids || [];
-    return Array.isArray(campuses) ? campuses.map(Number).filter(Boolean) : [];
-  } catch {
-    return [];
-  }
+// The launcher stays mounted during navigation. A report belongs to the screen that opened it.
+const draft = shallowRef(null);
+const toast = useToast();
+
+function reportBranch(user, source) {
+  const campuses = user?.campuses || user?.campus_ids || user?.branch_ids || [];
+  const authorized = Array.isArray(campuses) ? campuses.map(Number).filter(Boolean) : [];
+  if (authorized.length && !authorized.includes(source)) return authorized[0];
+  return source || Number(localStorage.getItem('app_branch')) || 1;
 }
 
-const effectiveBranchId = computed(() => {
-  const propId = Number(props.branchId);
-  const authorized = getAuthorizedCampuses();
-  if (authorized.length > 0) {
-    if (propId && authorized.includes(propId)) {
-      return propId;
-    }
-    return authorized[0];
+function beginDraft(prefilled) {
+  const session = readStoredSession();
+  const reporter = getSessionUserId(session);
+  if (props.reporterId && reporter !== props.reporterId) {
+    toast.warning('登入帳號已變更，請重新整理後再回報。');
+    return false;
   }
-  if (propId) return propId;
-  const saved = Number(localStorage.getItem('app_branch'));
-  return saved || 1;
-});
+  const sourceBranch = Number(props.branchId);
+  const page = props.currentPageKey;
+  draft.value = {
+    reporter, sourceBranch, page, prefilled,
+    screenLabel: [props.branchName, props.currentPageLabel || page].filter(Boolean).join(' · '),
+    branchId: reportBranch(session?.user, sourceBranch),
+    pageUrl: new URL(buildAppPageUrl({ page }), window.location.origin),
+    campusContext: {
+      pageSnapshot: getPageSnapshot(page),
+      recentApiFailures: getRecentApiFailures(),
+      recentClicks: getRecentClicks(),
+      recentMessages: getRecentMessages(),
+    },
+  };
+  return true;
+}
 
-const canSubmit = computed(() => Boolean(description.value.trim() && effectiveBranchId.value));
+// Check both sides of every wait, including the automatic campus retry. Never retain the credential.
+function currentDraft(context, observedReporter = context?.reporter) {
+  if (!context || context !== draft.value) return false;
+  if (context.reporter === observedReporter && context.reporter === getSessionUserId(readStoredSession())
+    && (!props.reporterId || context.reporter === props.reporterId)) return true;
+  closeForm();
+  toast.warning('登入帳號已變更，請重新整理後再回報。');
+  return false;
+}
+
+function onSessionChange(event) {
+  if (!draft.value || (event.key !== 'alltrue_session' && event.key !== null)) return;
+  if (event.storageArea && event.storageArea !== localStorage) return;
+  // A logout or switch can already have been reversed by the time its event arrives.
+  currentDraft(draft.value, getSessionUserId(readStoredSession(event.newValue)));
+}
+
+watch(() => props.reporterId, () => closeForm(), { flush: 'sync' });
+
+const canSubmit = computed(() => Boolean(!roleDenied.value && description.value.trim() && draft.value?.branchId));
 
 const isDirty = computed(() => Boolean(
   title.value.trim() || description.value.trim() || occurrenceAt.value || relatedReference.value.trim()
@@ -312,6 +346,7 @@ function requestCloseForm(reportId = null) {
 }
 
 function finishClosingForm(reportId) {
+  if (reportId != null && !currentDraft(draft.value)) return;
   closeForm();
   if (reportId != null) emit('open-bugs', reportId);
 }
@@ -482,9 +517,9 @@ function removeAttachment(index) {
   }
 }
 
-function openForm(trigger = document.activeElement) {
-  if (submitting.value) return;
-  if (!showForm.value) composerTrigger = trigger === document.body ? fabButton.value : trigger;
+function openForm(trigger, prefilled = false) {
+  if (submitting.value || showForm.value || !beginDraft(prefilled)) return;
+  composerTrigger = trigger === document.body ? fabButton.value : trigger;
   showForm.value = true;
   submitError.value = '';
   clearReceipt();
@@ -497,16 +532,30 @@ const openOnPage = ref([]);
 const recentReports = ref(null);
 const pendingReceipt = ref(null);
 const checkingReceipt = ref(false);
-const canCheckReceipt = computed(() => Boolean(
-  pendingReceipt.value?.page && pendingReceipt.value.page === props.currentPageKey
-  && pendingReceipt.value.branchId === Number(effectiveBranchId.value)
-));
+const canCheckReceipt = computed(() => Boolean(!roleDenied.value && pendingReceipt.value?.page && pendingReceipt.value.branchId));
+const draftMessage = computed(() => {
+  if (!roleDenied.value || receipt.value || submitting.value) return submitError.value;
+  // A denied lookup says nothing about whether an earlier write was accepted.
+  return pendingReceipt.value
+    ? '操作身分已失效，尚未確認是否收到。請先複製回報內容，重新登入後到「意見與建議」核對，先別重送。'
+    : '目前的操作身分已失效，這次沒有送出。請先複製回報內容，再重新登入。';
+});
+
 let openOnPageRequest = 0;
 
-function clearReceipt() {
+function clearOpenOnPage() {
   openOnPageRequest++;
   openOnPage.value = [];
   checkingReceipt.value = false;
+}
+
+function blockDeniedRole() {
+  roleDenied.value = true;
+  clearOpenOnPage();
+}
+
+function clearReceipt() {
+  clearOpenOnPage();
   pendingReceipt.value = null;
   receipt.value = null;
 }
@@ -519,16 +568,17 @@ function unconfirmed(attempt) {
 
 async function loadOpenOnPage(check = false) {
   if (check && (!canCheckReceipt.value || checkingReceipt.value || submitting.value)) return;
+  const context = draft.value;
+  if (!currentDraft(context)) return;
   const requestId = ++openOnPageRequest;
-  const branchId = Number(effectiveBranchId.value);
-  const page = props.currentPageKey;
+  const { branchId, page } = check ? pendingReceipt.value : context;
   openOnPage.value = [];
   if (!branchId || !page) return;
-  const current = () => requestId === openOnPageRequest && showForm.value && !receipt.value
-    && page === props.currentPageKey && branchId === Number(effectiveBranchId.value);
+  const activeDraft = () => showForm.value && !receipt.value && currentDraft(context);
+  const current = () => requestId === openOnPageRequest && activeDraft();
   checkingReceipt.value = check;
   try {
-    const rows = await fetchOpenReportsOnPage(branchId, page);
+    const rows = await fetchOpenReportsOnPage(branchId, page, context.reporter);
     if (!current()) return;
     openOnPage.value = rows;
     if (check) {
@@ -538,19 +588,14 @@ async function loadOpenOnPage(check = false) {
       await nextTick();
       if (current() && rows.length) recentReports.value?.focus();
     }
-  } catch {
-    if (check && current()) submitError.value = '暫時無法核對。內容仍保留，沒有重送。';
+  } catch (error) {
+    // A new lookup supersedes old rows, but a role denial still applies to this unconfirmed draft.
+    if (error?.code === 'acting_context_denied' && activeDraft()) blockDeniedRole();
+    else if (check && current()) submitError.value = '暫時無法核對。內容仍保留，沒有重送。';
   } finally {
     if (requestId === openOnPageRequest) checkingReceipt.value = false;
   }
 }
-
-watch([effectiveBranchId, () => props.currentPageKey], () => {
-  openOnPageRequest++;
-  openOnPage.value = [];
-  checkingReceipt.value = false;
-  if (showForm.value && !submitting.value && !receipt.value && !pendingReceipt.value) loadOpenOnPage();
-});
 
 function openExistingReport(bugId) {
   requestCloseForm(bugId);
@@ -596,6 +641,9 @@ function clearAttachments() {
 }
 
 function closeForm() {
+  draft.value = null;
+  roleDenied.value = false;
+  submitting.value = false;
   showForm.value = false;
   confirmDiscard.value = false;
   pendingReportId = null;
@@ -614,6 +662,7 @@ function closeForm() {
 }
 
 function openSubmittedReport() {
+  if (!currentDraft(draft.value)) return;
   const bugId = receipt.value.id;
   closeForm();
   emit('open-bugs', bugId);
@@ -664,7 +713,8 @@ function onWindowResize() {
 function onOpenRequest(event) {
   if (showForm.value) return;
   const d = event?.detail || {};
-  openForm();
+  openForm(document.activeElement, true);
+  if (!draft.value) return;
   description.value = String(d.description || '').slice(0, 2000);
   relatedReference.value = String(d.relatedReference || '').slice(0, 300);
   feedbackType.value = 'bug';
@@ -672,11 +722,14 @@ function onOpenRequest(event) {
 
 onMounted(() => {
   fabPos.value = loadFabPos();
+  window.addEventListener('storage', onSessionChange);
   window.addEventListener('resize', onWindowResize);
   window.addEventListener('alltrue-open-bug-report', onOpenRequest);
 });
 
 onBeforeUnmount(() => {
+  draft.value = null;
+  window.removeEventListener('storage', onSessionChange);
   window.removeEventListener('resize', onWindowResize);
   window.removeEventListener('alltrue-open-bug-report', onOpenRequest);
   clearAttachments();
@@ -694,21 +747,14 @@ function screenshotNotice(result, count) {
 
 async function doSubmit() {
   if (!canSubmit.value || submitting.value || checkingReceipt.value || receipt.value) return;
+  const context = draft.value;
+  if (!currentDraft(context)) return;
   submitting.value = true;
   let attempt = null;
   submitError.value = '';
 
   try {
-    const sourceBranch = Number(props.branchId);
-    const reportBranch = Number(effectiveBranchId.value);
-    const page = props.currentPageKey;
-    const pageUrl = new URL(window.location.href);
-    const campusContext = {
-      pageSnapshot: getPageSnapshot(page),
-      recentApiFailures: getRecentApiFailures(),
-      recentClicks: getRecentClicks(),
-      recentMessages: getRecentMessages(),
-    };
+    const { sourceBranch, branchId: reportBranchId, page, pageUrl, campusContext } = context;
     const basePayload = {
       title: title.value.trim() || defaultTitle(),
       description: description.value.trim(),
@@ -726,8 +772,12 @@ async function doSubmit() {
       feedbackType: feedbackType.value,
       buildSha: await getBuildSha(),
     };
+    if (!currentDraft(context) || roleDenied.value) return;
     // The server may redirect a report to another campus. Never carry the old campus's record there.
     const submitForBranch = branchId => {
+      if (sourceBranch !== branchId && (context.prefilled || basePayload.files.length || clientInfo.relatedReference)) {
+        throw new Error('這份回報含有原分校資料，未改送其他分校。已保留草稿，請確認原分校權限。');
+      }
       attempt = { branchId, page };
       return submitBugReport({
         ...basePayload,
@@ -738,19 +788,21 @@ async function doSubmit() {
           ...(sourceBranch === branchId ? campusContext : { pageSnapshot: null }),
           route: { page: page || null, branchId: branchId || null },
         }),
-      });
+      }, context.reporter);
     };
     let result;
     try {
-      result = await submitForBranch(reportBranch);
+      result = await submitForBranch(pendingReceipt.value?.branchId || reportBranchId);
     } catch (err) {
-      if (err.code === 'campus_not_authorized' && Array.isArray(err.allowed_campus_ids) && err.allowed_campus_ids.length > 0) {
+      if (!currentDraft(context)) return;
+      if (!roleDenied.value && err.code === 'campus_not_authorized' && Array.isArray(err.allowed_campus_ids) && err.allowed_campus_ids.length > 0) {
         result = await submitForBranch(Number(err.allowed_campus_ids[0]));
       } else {
         throw err;
       }
     }
 
+    if (!currentDraft(context)) return;
     if (!Number.isSafeInteger(result?.id) || result.id <= 0) {
       unconfirmed(attempt);
       return;
@@ -770,10 +822,12 @@ async function doSubmit() {
     window.dispatchEvent(new CustomEvent('alltrue-refresh-badges'));
     nextTick(() => trackReportButton.value?.$el?.focus({ preventScroll: true }));
   } catch (e) {
+    if (!currentDraft(context)) return;
     if (e?.code === 'report_unconfirmed') unconfirmed(attempt);
+    else if (e?.code === 'acting_context_denied') blockDeniedRole();
     else submitError.value = '提交失敗：' + (e?.message || '請稍後再試');
   } finally {
-    submitting.value = false;
+    if (context === draft.value) submitting.value = false;
   }
 }
 </script>

@@ -176,7 +176,7 @@ describe('bug report attachments', () => {
     await flushPromises();
     await nextTick();
 
-    expect(submitBugReport).toHaveBeenCalledWith(expect.objectContaining({ files: [image] }));
+    expect(submitBugReport).toHaveBeenCalledWith(expect.objectContaining({ files: [image] }), null);
     expect(document.body.textContent).toContain('編號 #1');
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:bug-preview-1');
     wrapper.unmount();
@@ -269,7 +269,7 @@ describe('bug report attachments', () => {
     ]);
     bodyElement('.receipt-check').click();
     await flushPromises();
-    expect(fetchOpenReportsOnPage).toHaveBeenLastCalledWith(9, 'attendance');
+    expect(fetchOpenReportsOnPage).toHaveBeenLastCalledWith(9, 'attendance', null);
     expect(fetchOpenReportsOnPage).toHaveBeenCalledTimes(2);
     expect(submitBugReport).toHaveBeenCalledTimes(1);
     expect(bodyElement('.open-on-page').textContent).toContain('最近');
@@ -425,7 +425,7 @@ describe('bug report attachments', () => {
     bodyElement('.btn-submit').click();
     await flushPromises();
 
-    expect(submitBugReport).toHaveBeenCalledWith(expect.objectContaining({ branch_id: 2 }));
+    expect(submitBugReport).toHaveBeenCalledWith(expect.objectContaining({ branch_id: 2 }), null);
     unregister();
     const info = JSON.parse(submitBugReport.mock.calls[0][0].client_info);
     expect(info.route).toEqual({ page: 'students', branchId: 2 });
@@ -465,6 +465,392 @@ describe('bug report attachments', () => {
     expect(retried.route).toEqual({ page: 'students', branchId: 2 });
     expect(bodyElement('.submission-success').textContent).toContain('編號 #88');
     wrapper.unmount();
+  });
+
+  it('keeps a draft and its receipt check on the original page and campus when the background changes', async () => {
+    const unregister = registerPageDiagnostics('students', () => ({ studentId: 81 }));
+    const wrapper = await openLauncher({ currentPageKey: 'students', currentPageLabel: '學生管理', branchName: '新店' });
+    try {
+      const text = bodyElement('#bug-report-description');
+      text.value = '原校這筆學生資料';
+      text.dispatchEvent(new Event('input', { bubbles: true }));
+      await nextTick();
+      unregister();
+      await wrapper.setProps({ branchId: 15, currentPageKey: 'attendance', currentPageLabel: '出缺勤', branchName: '大安' });
+      expect(bodyElement('.context-info strong').textContent).toBe('新店 · 學生管理');
+      submitBugReport.mockResolvedValueOnce(null);
+      bodyElement('.btn-submit').click();
+      await flushPromises();
+      const [payload] = submitBugReport.mock.calls[0];
+      expect(payload).toMatchObject({ branch_id: 9, page_key: 'students' });
+      expect(JSON.parse(payload.client_info).pageSnapshot).toEqual({ studentId: 81 });
+      expect(bodyElement('.context-info strong').textContent).toBe('新店 · 學生管理');
+      expect(JSON.stringify(payload)).not.toContain('新店 · 學生管理');
+      bodyElement('.receipt-check').click();
+      await flushPromises();
+      expect(fetchOpenReportsOnPage).toHaveBeenLastCalledWith(9, 'students', null);
+      expect(fetchOpenReportsOnPage).not.toHaveBeenCalledWith(15, 'attendance', null);
+      expect(submitBugReport).toHaveBeenCalledTimes(1);
+    } finally {
+      unregister();
+      wrapper.unmount();
+    }
+  });
+
+  function setReporter(id) {
+    localStorage.setItem('alltrue_session', JSON.stringify({ user: { id, campuses: [9, 15] } }));
+  }
+
+  it('builds the diagnostic URL only from the opening app page', async () => {
+    window.history.replaceState(null, '', '/private/path?app_page=students&private=hidden-value#unused');
+    const wrapper = await sendDraft([]);
+    try {
+      const [payload] = submitBugReport.mock.calls[0];
+      expect(payload.url).toBe(window.location.origin + '/?app_page=attendance');
+      expect(JSON.stringify(payload)).not.toMatch(/private\/path|hidden-value|unused/);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each(['local', 'rejected'])('keeps a prefilled report in the composer on %s campus correction', async reason => {
+    setReporter(1);
+    if (reason === 'local') {
+      localStorage.setItem('alltrue_session', JSON.stringify({ user: { id: 1, campuses: [15] } }));
+    } else {
+      submitBugReport.mockRejectedValueOnce(Object.assign(new Error('campus'), {
+        code: 'campus_not_authorized', allowed_campus_ids: [15],
+      }));
+    }
+    const wrapper = mount(BugReportLauncher, {
+      props: { reporterId: '1', branchId: 9, currentPageKey: 'tuition-collect' },
+    });
+    try {
+      const detail = { description: '合成帳款 123 元', relatedReference: 'course/81' };
+      window.dispatchEvent(new CustomEvent('alltrue-open-bug-report', { detail }));
+      await flushPromises();
+      bodyElement('.btn-submit').click();
+      await flushPromises();
+      expect(submitBugReport.mock.calls.map(([p]) => p.branch_id)).toEqual(reason === 'local' ? [] : [9]);
+      expect(bodyElement('.error-msg').textContent).toContain('未改送其他分校');
+      expect(bodyElement('#bug-report-description').value).toBe(detail.description);
+      expect(bodyElement('#bug-related-reference').value).toBe(detail.relatedReference);
+      expect(bodyCount('.submission-success')).toBe(0);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('does not move an attached screenshot to another campus after a rejection', async () => {
+    setReporter(1);
+    submitBugReport.mockRejectedValueOnce(Object.assign(new Error('campus'), {
+      code: 'campus_not_authorized', allowed_campus_ids: [15],
+    }));
+    const wrapper = await sendDraft();
+    try {
+      expect(submitBugReport.mock.calls.map(([p]) => p.branch_id)).toEqual([9]);
+      expect(bodyElement('.error-msg').textContent).toContain('未改送其他分校');
+      expect(bodyCount('.att-preview')).toBe(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([null, '{', JSON.stringify({ user: { id: 2 } }), 'clear'])(
+    'observes the queued account change %s even if the original account returned before delivery',
+    async newValue => {
+      setReporter(1);
+      let finish;
+      vi.spyOn(diagnostics, 'getBuildSha').mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+      const wrapper = await sendDraft();
+      try {
+        window.dispatchEvent(new StorageEvent('storage', newValue === 'clear' ? {} : { key: 'alltrue_session', newValue }));
+        finish('test-build');
+        await flushPromises();
+        expect(submitBugReport).not.toHaveBeenCalled();
+        expect(bodyCount('.bug-report-dialog')).toBe(0);
+        expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
+
+  it('keeps a draft when another tab refreshes the same account', async () => {
+    setReporter(1);
+    const wrapper = await openLauncher({ reporterId: '1' });
+    try {
+      window.dispatchEvent(new StorageEvent('storage', {
+        key: 'alltrue_session', newValue: JSON.stringify({ user: { id: '1' } }),
+      }));
+      await flushPromises();
+      expect(bodyCount('.bug-report-dialog')).toBe(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each(['signout', 'switch', 'unmount'])('does not send an old draft after %s while waiting for build info', async reason => {
+    setReporter(1);
+    let finish;
+    vi.spyOn(diagnostics, 'getBuildSha').mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const wrapper = await sendDraft();
+    try {
+      expect(submitBugReport).not.toHaveBeenCalled();
+      if (reason === 'switch') setReporter(2);
+      if (reason === 'signout') localStorage.removeItem('alltrue_session');
+      if (reason === 'unmount') wrapper.unmount();
+      finish('test-build');
+      await flushPromises();
+      expect(submitBugReport).not.toHaveBeenCalled();
+      expect(bodyCount('.att-preview')).toBe(0);
+      expect(bodyCount('.submission-success')).toBe(0);
+      expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
+    } finally {
+      if (reason !== 'unmount') wrapper.unmount();
+    }
+  });
+
+  it('blocks submission on a rejected opening lookup and resets with a fresh draft', async () => {
+    fetchOpenReportsOnPage.mockRejectedValueOnce(roleDenial());
+    const wrapper = await openLauncher();
+    try {
+      await flushPromises();
+      expect(bodyElement('.error-msg').textContent).toContain('身分已失效');
+      expect(bodyCount('.btn-submit')).toBe(0);
+      expect(submitBugReport).not.toHaveBeenCalled();
+      bodyElement('.btn-cancel').click();
+      await flushPromises();
+      await wrapper.find('.fab').trigger('click');
+      await flushPromises();
+      expect(bodyCount('.error-msg')).toBe(0);
+      expect(bodyCount('.btn-submit')).toBe(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('keeps a missing receipt uncertain when the lookup is refused, without another check or send', async () => {
+    submitBugReport.mockResolvedValueOnce(null);
+    const wrapper = await sendDraft();
+    try {
+      const check = bodyElement('.receipt-check');
+      const send = bodyElement('.btn-submit');
+      fetchOpenReportsOnPage.mockRejectedValueOnce(roleDenial());
+      check.click();
+      await flushPromises();
+      expect(bodyElement('.error-msg').textContent).toContain('尚未確認');
+      expect(bodyElement('.error-msg').textContent).toContain('身分已失效');
+      expect(bodyElement('.error-msg').textContent).not.toContain('這次沒有送出');
+      expect(bodyCount('.btn-submit')).toBe(0);
+      expect(bodyCount('.att-preview')).toBe(1);
+      expect(bodyElement('#bug-report-description').value).not.toBe('');
+      check.click();
+      send.click();
+      await flushPromises();
+      expect(fetchOpenReportsOnPage).toHaveBeenCalledTimes(2);
+      expect(submitBugReport).toHaveBeenCalledTimes(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('honours an opening lookup denial that arrives while preparing a submit', async () => {
+    let reject;
+    let finish;
+    fetchOpenReportsOnPage.mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
+    vi.spyOn(diagnostics, 'getBuildSha').mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const wrapper = await sendDraft();
+    try {
+      reject(roleDenial());
+      await flushPromises();
+      finish('test-build');
+      await flushPromises();
+      expect(submitBugReport).not.toHaveBeenCalled();
+      expect(bodyElement('.error-msg').textContent).toContain('身分已失效');
+      expect(bodyCount('.btn-submit')).toBe(0);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each(['unknown', 'confirmed', 'campus'])('honours an in-flight %s result after a late role denial', async outcome => {
+    let deny;
+    let finish;
+    fetchOpenReportsOnPage.mockReturnValueOnce(new Promise((_, fail) => { deny = fail; }));
+    submitBugReport.mockReturnValueOnce(new Promise((resolve, reject) => {
+      finish = () => {
+        if (outcome === 'confirmed') return resolve({ id: 98 });
+        if (outcome === 'campus') return reject(Object.assign(new Error(), { code: 'campus_not_authorized', allowed_campus_ids: [15] }));
+        reject(Object.assign(new Error(), { code: 'report_unconfirmed' }));
+      };
+    }));
+    const wrapper = await sendDraft([]);
+    try {
+      deny(roleDenial());
+      await flushPromises();
+      expect(bodyCount('.error-msg')).toBe(0);
+      finish();
+      await flushPromises();
+      expect(submitBugReport).toHaveBeenCalledTimes(1);
+      if (outcome === 'confirmed') {
+        expect(bodyElement('.submission-success').textContent).toContain('#98');
+        expect(bodyCount('.error-msg')).toBe(0);
+      } else {
+        expect(bodyElement('.error-msg').textContent).toContain(outcome === 'unknown' ? '尚未確認' : '沒有送出');
+        expect(bodyCount('.btn-submit')).toBe(0);
+      }
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each(['offline', 'no-id', 'check-in-flight', 'success', 'new-draft'])(
+    'honours a late role denial only for the open draft without a receipt (%s)', async outcome => {
+      let deny;
+      fetchOpenReportsOnPage.mockReturnValueOnce(new Promise((_, fail) => { deny = fail; }));
+      if (outcome === 'offline') {
+        submitBugReport.mockRejectedValueOnce(Object.assign(new Error(), { code: 'report_unconfirmed' }));
+      } else {
+        submitBugReport.mockResolvedValueOnce(outcome === 'success' ? { id: 98 } : {});
+      }
+      const wrapper = await sendDraft();
+      try {
+        let finishCheck;
+        if (outcome === 'check-in-flight') {
+          fetchOpenReportsOnPage.mockReturnValueOnce(new Promise(resolve => { finishCheck = resolve; }));
+          bodyElement('.receipt-check').click();
+          await nextTick();
+        } else if (outcome === 'new-draft') {
+          bodyElement('.btn-cancel').click();
+          await nextTick();
+          bodyElement('[data-testid="confirm-dialog-confirm"]').click();
+          await flushPromises();
+          await wrapper.find('.fab').trigger('click');
+          await flushPromises();
+        }
+        deny(roleDenial());
+        await flushPromises();
+        finishCheck?.([{ id: 1, title: '舊的查詢' }]);
+        await flushPromises();
+        if (outcome === 'success' || outcome === 'new-draft') {
+          expect(bodyCount('.error-msg')).toBe(0);
+          if (outcome === 'success') expect(bodyElement('.submission-success').textContent).toContain('#98');
+          else expect(bodyCount('.btn-submit')).toBe(1);
+        } else {
+          expect(bodyElement('.error-msg').textContent).toContain('身分已失效');
+          expect(bodyElement('.error-msg').textContent).toContain('尚未確認');
+          expect(bodyCount('.btn-submit')).toBe(0);
+          expect(bodyCount('.att-preview')).toBe(1);
+          expect(bodyCount('.open-on-page')).toBe(0);
+        }
+        expect(submitBugReport).toHaveBeenCalledTimes(1);
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
+
+  function roleDenial() {
+    return Object.assign(new Error('Forbidden'), { code: 'acting_context_denied' });
+  }
+
+  it('keeps the draft and explains how to recover when the acting role is refused', async () => {
+    submitBugReport.mockRejectedValueOnce(roleDenial());
+    const wrapper = await sendDraft();
+    try {
+      expect(bodyElement('.error-msg').textContent).toContain('這次沒有送出');
+      expect(bodyElement('.error-msg').textContent).toContain('先複製回報內容');
+      expect(bodyCount('.btn-submit')).toBe(0);
+      expect(bodyElement('#bug-report-description').value).not.toBe('');
+      expect(bodyCount('.att-preview')).toBe(1);
+      expect(submitBugReport).toHaveBeenCalledTimes(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('does not retry a rejected campus or expose a late receipt under a new reporter', async () => {
+    setReporter(1);
+    let reject;
+    submitBugReport.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+    const wrapper = await sendDraft();
+    try {
+      expect(submitBugReport).toHaveBeenCalledTimes(1);
+      setReporter(2);
+      reject(Object.assign(new Error('campus'), { code: 'campus_not_authorized', allowed_campus_ids: [15] }));
+      await flushPromises();
+      expect(submitBugReport).toHaveBeenCalledTimes(1);
+      expect(bodyCount('.submission-success')).toBe(0);
+      expect(bodyCount('.att-preview')).toBe(0);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('blocks opening an old account’s prefilled form when a different account is active', async () => {
+    setReporter(2);
+    const wrapper = await openLauncher({ reporterId: '1' });
+    window.dispatchEvent(new CustomEvent('alltrue-open-bug-report', { detail: { description: '舊頁資料' } }));
+    await flushPromises();
+    expect(bodyCount('.bug-report-dialog')).toBe(0);
+    expect(fetchOpenReportsOnPage).not.toHaveBeenCalled();
+    expect(submitBugReport).not.toHaveBeenCalled();
+    await wrapper.setProps({ reporterId: '2' });
+    await wrapper.find('.fab').trigger('click');
+    expect(bodyElement('#bug-report-description').value).toBe('');
+    expect(fetchOpenReportsOnPage).toHaveBeenCalledWith(9, 'attendance', '2');
+    wrapper.unmount();
+  });
+
+  it('ignores an earlier success in a new draft even when the same account signs back in', async () => {
+    setReporter(1);
+    let finish;
+    submitBugReport.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const wrapper = await sendDraft();
+    expect(submitBugReport.mock.calls[0][1]).toBe('1');
+    setReporter(2);
+    window.dispatchEvent(new StorageEvent('storage', { key: 'alltrue_session' }));
+    await flushPromises();
+    expect(bodyCount('.bug-report-dialog')).toBe(0);
+    setReporter(1);
+    await wrapper.find('.fab').trigger('click');
+    const text = bodyElement('#bug-report-description');
+    text.value = '新的內容';
+    text.dispatchEvent(new Event('input', { bubbles: true }));
+    finish({ id: 77 });
+    await flushPromises();
+    expect(bodyElement('#bug-report-description').value).toBe('新的內容');
+    expect(bodyCount('.submission-success')).toBe(0);
+    expect(bodyCount('.att-preview')).toBe(0);
+    expect(bodyElement('.btn-submit').disabled).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('checks and retries only the actual fallback campus, with the other campus’s data stripped', async () => {
+    setReporter(1);
+    const unregister = registerPageDiagnostics('attendance', () => ({ studentId: 81 }));
+    const error = Object.assign(new Error('campus'), { code: 'campus_not_authorized', allowed_campus_ids: [15] });
+    submitBugReport.mockRejectedValueOnce(error).mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 88 });
+    const wrapper = await sendDraft([]);
+    try {
+      await wrapper.setProps({ branchId: 15, currentPageKey: 'students' });
+      bodyElement('.receipt-check').click();
+      await flushPromises();
+      expect(fetchOpenReportsOnPage).toHaveBeenLastCalledWith(15, 'attendance', '1');
+      expect(submitBugReport).toHaveBeenCalledTimes(2);
+      bodyElement('.btn-submit').click();
+      await flushPromises();
+      expect(submitBugReport.mock.calls.map(([p]) => p.branch_id)).toEqual([9, 15, 15]);
+      for (const [payload] of submitBugReport.mock.calls.slice(1)) {
+        expect(payload.url).toBe(window.location.origin + '/');
+        expect(JSON.parse(payload.client_info)).toMatchObject({ pageSnapshot: null, route: { page: 'attendance', branchId: 15 } });
+      }
+      expect(bodyElement('.submission-success').textContent).toContain('#88');
+    } finally {
+      unregister();
+      wrapper.unmount();
+    }
   });
 
   it('prompts confirmation when closing dirty form and aborts if user cancels', async () => {
@@ -557,7 +943,7 @@ describe('open reports on this page (F13)', () => {
     const wrapper = await openLauncher({ currentPageKey: 'calendar' });
     await flushPromises();
 
-    expect(fetchOpenReportsOnPage).toHaveBeenCalledWith(9, 'calendar');
+    expect(fetchOpenReportsOnPage).toHaveBeenCalledWith(9, 'calendar', null);
     bodyElement('.open-on-page-link').click();
     await flushPromises();
     expect(wrapper.emitted('open-bugs')).toEqual([[359]]);

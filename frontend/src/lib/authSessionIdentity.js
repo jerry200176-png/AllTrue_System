@@ -1,3 +1,13 @@
+// Read once when an operation needs both the account and the request header from the same session.
+export function readStoredSession(serialized) {
+  try {
+    const raw = serialized === undefined ? localStorage.getItem('alltrue_session') : serialized;
+    return JSON.parse(raw || 'null');
+  } catch {
+    return null;
+  }
+}
+
 export function getSessionUserId(candidate) {
   const id = candidate?.user?.id;
   if (typeof id !== 'string' && typeof id !== 'number') return null;

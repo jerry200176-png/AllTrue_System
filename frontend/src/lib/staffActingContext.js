@@ -110,7 +110,8 @@ export function installActingAsFetchBridge(target = globalThis) {
     new HeadersCtor(init?.headers || undefined).forEach((value, key) => headers.set(key, value));
     if (!headers.has(ACTING_AS_HEADER)) headers.set(ACTING_AS_HEADER, actingAs);
     const pending = originalFetch(input, { ...init, headers });
-    if (typeof pending?.then !== 'function') return pending;
+    // Draft-scoped requests own their recovery. A late 403 must not clear a newer role or replay their body.
+    if (init?.retryActingAs === false || typeof pending?.then !== 'function') return pending;
     // Stale context (e.g. capability revoked): backend answers 403 acting_context_denied.
     // Drop the stored context and retry once without the header.
     return pending.then(async (resp) => {
