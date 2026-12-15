@@ -20,13 +20,23 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
       const writes = [];
       let releaseConflict;
       const firstResponse = new Promise(resolve => { releaseConflict = resolve; });
-      await page.route('**/student-classes/7101/purchase-batch', async route => {
-        writes.push(route.request().postDataJSON());
+      const period = { created_sessions: 8, first_session_date: '2027-01-05', last_session_date: '2027-02-23' };
+      const teacher_id = Number(target.teacher_id || target.TeacherID || 0);
+      await page.route('**/student-classes/7101/renewal-preview', route => route.fulfill({ json: {
+        mode: 'purchase_batch', severity: 'ok', preview_id: 'p-7101', state_hash: 's-7101', source_course: { id: 7101 },
+        schedule: { ...period, day_time_slots: route.request().postDataJSON().day_time_slots },
+        proposed_course: { sessions: 8, teacher_id, charge: 8000 }, billing: { amount_due: 8000 },
+      } }));
+      await page.route('**/student-classes/7101/renewal-confirm', async route => {
+        const { payload, preview_id, state_hash } = route.request().postDataJSON();
+        expect([preview_id, state_hash]).toEqual(['p-7101', 's-7101']);
+        writes.push(payload);
         if (writes.length === 1) {
           await firstResponse;
           return route.fulfill({ status: 409, json: { message: '老師在這個時段已有其他課程' } });
         }
-        return route.fulfill({ json: { new_course: { created_sessions: 8 } } });
+        return route.fulfill({ status: 201, json: { preview_id, mode: 'purchase_batch', receipt_id: 'receipt',
+          new_course: { ...period, id: 7102, session_count: 8, charge: 8000, paid: 0, teacher_id } } });
       });
       await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1');
       await expect(page.locator('html')).toHaveAttribute('data-text-size', size);
@@ -45,7 +55,7 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
       await expect(dialog.getByLabel('新批次開始日期')).toBeVisible();
       const time = dialog.getByLabel('開始時間', { exact: true });
       const bodyPixels = { standard: 17, medium: 18, large: 19 }[size];
-      for (const control of [time, dialog.getByRole('combobox'), dialog.getByLabel('課長（分鐘）'), dialog.locator('legend')]) {
+      for (const control of [time, dialog.getByLabel('新批次老師'), dialog.getByRole('combobox', { name: '星期', exact: true }), dialog.getByLabel('課長（分鐘）'), dialog.locator('legend')]) {
         await expect(control).toHaveCSS('font-size', bodyPixels + 'px');
       }
       await expect(dialog.locator('label[for="purchase-sheet-start"]')).toHaveCSS('font-size', (bodyPixels - 2) + 'px');
@@ -79,6 +89,7 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
         expect(accessibility.violations).toEqual([]);
       }
       await confirm.click();
+      await page.getByTestId('confirm-dialog-confirm').click();
       await expect.poll(() => writes.length).toBe(1);
       for (const label of ['續課堂數', '新批次開始日期', '新批次單堂費用', '開始時間', '課長（分鐘）']) {
         await expect(dialog.getByLabel(label, { exact: true })).toBeDisabled();
@@ -91,6 +102,7 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
       await time.fill('16:15');
       await expect(error).toHaveCount(0);
       await confirm.click();
+      await page.getByTestId('confirm-dialog-confirm').click();
       await expect(dialog).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
       expect(writes).toHaveLength(2);

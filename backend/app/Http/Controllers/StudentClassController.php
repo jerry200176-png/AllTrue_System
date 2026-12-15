@@ -3724,7 +3724,9 @@ class StudentClassController extends Controller
                     'sessions'   => $payload['sessions'] ?? null,
                     'start_date' => $payload['start_date'] ?? null,
                     'mode'       => 'new_purchase',
+                    'class_type' => $lockedStudentClass->ClassType ?: 'one_on_one',
                     'day_time_slots' => $payload['day_time_slots'] ?? null,
+                    'teacher_id' => $payload['teacher_id'] ?? null,
                     'price_per_session' => $payload['price_per_session'] ?? null,
                     'discount'   => $payload['discount'] ?? null,
                 ]);
@@ -3750,7 +3752,8 @@ class StudentClassController extends Controller
 
         return app(ContractRenewal::class)->confirm(
             $studentClass, $data, $this->currentActorId(), (string) $request->attributes->get('auth_role'),
-            $this->canApplyTransactionDiscount($request), $execute
+            $this->canApplyTransactionDiscount($request), $execute,
+            array_map('intval', (array) $request->attributes->get('auth_campus_ids', []))
         );
     }
 
@@ -4038,7 +4041,9 @@ class StudentClassController extends Controller
 
         $pricePerSession = isset($data['price_per_session']) ? (float) $data['price_per_session'] : null;
         $result = app(ContractRenewal::class)->purchaseBatch(
-            $studentClass, $sessions, $startDate, $mode, $newClassType, $discountInput, $actorId, $actorRole, $pricePerSession, $data['day_time_slots'] ?? []
+            $studentClass, $sessions, $startDate, $mode, $newClassType, $discountInput, $actorId, $actorRole,
+            $pricePerSession, $data['day_time_slots'] ?? [], isset($data['teacher_id']) ? (int) $data['teacher_id'] : null,
+            array_map('intval', (array) $request->attributes->get('auth_campus_ids', []))
         );
 
         return response()->json($result['body'], $result['status']);
@@ -6175,6 +6180,7 @@ class StudentClassController extends Controller
     {
         $key = $prefix . 'day_time_slots';
         return [
+            $prefix . 'teacher_id' => 'nullable|integer|min:1|prohibited_if:mode,renew_monthly',
             $key => 'nullable|array|min:1|max:7|prohibited_if:mode,renew_monthly',
             "$key.*" => 'required|array:day,start_time,duration_minutes',
             "$key.*.day" => 'required|integer|min:1|max:7',

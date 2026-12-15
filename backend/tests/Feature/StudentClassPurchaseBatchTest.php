@@ -532,6 +532,9 @@ class StudentClassPurchaseBatchTest extends TestCase
         )->assertCreated();
 
         $newCourse = StudentClass::where('ID', (int) $res->json('new_course.id'))->first();
+        $res->assertJsonPath('new_course.session_count', 120)
+            ->assertJsonPath('new_course.created_sessions', $preview->json('schedule.created_sessions'));
+        $this->assertLessThan(120, $res->json('new_course.created_sessions'));
         $this->assertSame(240, (int) $preview->json('proposed_course.total_hours'));
         $this->assertSame(240, (int) $newCourse->TotalHours);
         $this->assertSame(240000, (int) $newCourse->Charge);
@@ -572,7 +575,11 @@ class StudentClassPurchaseBatchTest extends TestCase
             'MDT' => now(),
             'Notify_Token' => '',
         ]);
+        $instructor = User::create(['Name' => '續課老師', 'LoginName' => uniqid('hourly').'@example.test',
+            'PSW' => 'test', 'type' => 'T', 'phone' => '0900000000', 'MustChangePassword' => false]);
+        UserCampus::create(['CampusID' => 1, 'UserID' => $instructor->id, 'Admin' => 0, 'Approved' => 1]);
         $source = $this->createStudentClass($student->id, $overrides + [
+            'TeacherID' => $instructor->id,
             'SessionCount' => 8,
             'RemainingSessions' => 1,
             'UsedSessions' => 7,

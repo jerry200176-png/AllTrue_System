@@ -218,6 +218,7 @@ export function formatRenewSuccessMessage({
   studentName = '',
   subject = '',
   sessions = null,
+  scheduled = null,
   firstDate = '',
   lastDate = '',
 } = {}) {
@@ -229,6 +230,9 @@ export function formatRenewSuccessMessage({
   }
   const n = sessions != null && sessions !== '' ? Number(sessions) : null;
   const range = firstDate && lastDate ? `，上課 ${firstDate} 至 ${lastDate}` : '';
+  if (Number.isInteger(scheduled) && scheduled >= 0 && scheduled < n) {
+    return head + '已新增續課 ' + n + ' 堂，已排 ' + scheduled + ' 堂' + range + '，待排 ' + (n - scheduled) + ' 堂。請到新批次核對時段。';
+  }
   const countPart = Number.isFinite(n) ? ` ${n} 堂` : '';
   return `${head}已新增續課${countPart}${range}。請到新批次查看日期；原課程不會追加堂次。`;
 }

@@ -261,6 +261,34 @@ class ContractRenewalTest extends TestCase
         $this->assertSame($before, StudentClass::query()->count());
     }
 
+    public function test_confirmation_rolls_back_an_edited_batch_if_the_written_amount_disagrees_with_the_preview(): void
+    {
+        $source = $this->course();
+        $teacher = \App\Models\User::create(['Name' => '課程教師', 'LoginName' => uniqid('teacher').'@example.test',
+            'PSW' => 'test', 'type' => 'T', 'phone' => '0900000000', 'MustChangePassword' => false]);
+        \App\Models\UserCampus::create(['CampusID' => 1, 'UserID' => $teacher->id, 'Admin' => 0, 'Approved' => 1]);
+        $payload = ['sessions' => 2, 'teacher_id' => $teacher->id, 'start_date' => '2032-04-06',
+            'day_time_slots' => [['day' => 2, 'start_time' => '16:00', 'duration_minutes' => 60]]];
+        $svc = app(ContractRenewal::class);
+        $preview = $svc->preview($source, $payload + ['mode' => 'purchase_batch'], 1, 'director');
+        $confirmation = ['preview_id' => $preview['preview_id'], 'state_hash' => $preview['state_hash'],
+            'mode' => 'purchase_batch', 'payload' => $payload];
+        $before = StudentClass::count();
+        try {
+            $svc->confirm($source, $confirmation, 1, 'director', true, function () use ($svc, $source, $teacher, $payload) {
+                $result = $svc->purchaseBatch($source, 2, '2032-04-06', 'new_purchase', 'one_on_one', null, 1,
+                    'director', null, $payload['day_time_slots'], (int) $teacher->id, [1]);
+                $this->assertSame(201, $result['status']);
+                $result['body']['new_course']['charge'] += 1;
+                return response()->json($result['body'], 201);
+            }, [1]);
+            $this->fail('a mismatched receipt must roll back the outer transaction');
+        } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
+            $this->assertSame(409, $e->getResponse()->getStatusCode());
+        }
+        $this->assertSame($before, StudentClass::count());
+    }
+
     public function test_confirm_rejects_stale_hash_blocked_preview_and_passes_receipt_through(): void
     {
         $svc = app(ContractRenewal::class);
@@ -270,20 +298,29 @@ class ContractRenewalTest extends TestCase
         $data = ['preview_id' => $p['preview_id'], 'state_hash' => $p['state_hash'], 'mode' => 'purchase_batch', 'payload' => $payload];
         $never = function () { $this->fail('execute must not run'); };
 
-        $stale = $svc->confirm($c, ['state_hash' => 'x'] + $data, 1, 'director', true, $never);
+        foreach ([[], [2]] as $campuses) {
+            try {
+                $svc->confirm($c, $data, 1, 'director', true, $never, $campuses);
+                $this->fail('a missing or foreign billing scope must not authorize a renewal');
+            } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
+                $this->assertSame(403, $e->getResponse()->getStatusCode());
+            }
+        }
+
+        $stale = $svc->confirm($c, ['state_hash' => 'x'] + $data, 1, 'director', true, $never, [1]);
         $this->assertSame(409, $stale->getStatusCode());
 
         $bad = ['sessions' => 0, 'start_date' => '2032-04-06'];
         $pb = $svc->preview($c, $bad + ['mode' => 'purchase_batch'], 1, 'director');
-        $blocked = $svc->confirm($c, ['preview_id' => $pb['preview_id'], 'state_hash' => $pb['state_hash'], 'mode' => 'purchase_batch', 'payload' => $bad], 1, 'director', true, $never);
+        $blocked = $svc->confirm($c, ['preview_id' => $pb['preview_id'], 'state_hash' => $pb['state_hash'], 'mode' => 'purchase_batch', 'payload' => $bad], 1, 'director', true, $never, [1]);
         $this->assertSame(422, $blocked->getStatusCode());
 
-        $ok = $svc->confirm($c, $data, 1, 'director', true, fn ($mode, $pl, $pv, $locked) => response()->json(['new_course' => ['id' => 9]], 201));
+        $ok = $svc->confirm($c, $data, 1, 'director', true, fn ($mode, $pl, $pv, $locked) => response()->json(['new_course' => ['id' => 9]], 201), [1]);
         $this->assertSame(201, $ok->getStatusCode());
         $this->assertSame('purchase_batch', $ok->getData(true)['mode']);
         $this->assertSame(['view_new_course', 'record_payment'], $ok->getData(true)['next_actions']);
 
-        $fail = $svc->confirm($c, $data, 1, 'director', true, fn () => response()->json(['message' => 'boom'], 409));
+        $fail = $svc->confirm($c, $data, 1, 'director', true, fn () => response()->json(['message' => 'boom'], 409), [1]);
         $this->assertSame('boom', $fail->getData(true)['message']);
     }
 }

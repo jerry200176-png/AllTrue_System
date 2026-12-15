@@ -163,6 +163,8 @@ const renewMsg = formatRenewSuccessMessage({
 assert.equal(renewMsg, '王小明的英文已建立新一期。舊期已結算，請到新一期帳單核帳。');
 assert.equal(primaryLeaksInternalId(renewMsg), false);
 
+assert.match(formatRenewSuccessMessage({ sessions: 120, scheduled: 105 }), /120 堂.*已排 105 堂.*待排 15 堂/);
+
 const purchaseMsg = formatRenewSuccessMessage({
   kind: 'purchase',
   studentName: '王小明',
