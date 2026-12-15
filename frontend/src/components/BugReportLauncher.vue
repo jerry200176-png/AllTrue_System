@@ -574,8 +574,8 @@ async function loadOpenOnPage(check = false) {
   const { branchId, page } = check ? pendingReceipt.value : context;
   openOnPage.value = [];
   if (!branchId || !page) return;
-  const current = () => requestId === openOnPageRequest && showForm.value && !receipt.value
-    && currentDraft(context);
+  const activeDraft = () => showForm.value && !receipt.value && currentDraft(context);
+  const current = () => requestId === openOnPageRequest && activeDraft();
   checkingReceipt.value = check;
   try {
     const rows = await fetchOpenReportsOnPage(branchId, page, context.reporter);
@@ -589,9 +589,9 @@ async function loadOpenOnPage(check = false) {
       if (current() && rows.length) recentReports.value?.focus();
     }
   } catch (error) {
-    if (!current()) return;
-    if (error?.code === 'acting_context_denied') blockDeniedRole();
-    else if (check) submitError.value = '暫時無法核對。內容仍保留，沒有重送。';
+    // A new lookup supersedes old rows, but a role denial still applies to this unconfirmed draft.
+    if (error?.code === 'acting_context_denied' && activeDraft()) blockDeniedRole();
+    else if (check && current()) submitError.value = '暫時無法核對。內容仍保留，沒有重送。';
   } finally {
     if (requestId === openOnPageRequest) checkingReceipt.value = false;
   }

@@ -705,6 +705,52 @@ describe('bug report attachments', () => {
     }
   });
 
+  it.each(['offline', 'no-id', 'check-in-flight', 'success', 'new-draft'])(
+    'honours a late role denial only for the open draft without a receipt (%s)', async outcome => {
+      let deny;
+      fetchOpenReportsOnPage.mockReturnValueOnce(new Promise((_, fail) => { deny = fail; }));
+      if (outcome === 'offline') {
+        submitBugReport.mockRejectedValueOnce(Object.assign(new Error(), { code: 'report_unconfirmed' }));
+      } else {
+        submitBugReport.mockResolvedValueOnce(outcome === 'success' ? { id: 98 } : {});
+      }
+      const wrapper = await sendDraft();
+      try {
+        let finishCheck;
+        if (outcome === 'check-in-flight') {
+          fetchOpenReportsOnPage.mockReturnValueOnce(new Promise(resolve => { finishCheck = resolve; }));
+          bodyElement('.receipt-check').click();
+          await nextTick();
+        } else if (outcome === 'new-draft') {
+          bodyElement('.btn-cancel').click();
+          await nextTick();
+          bodyElement('[data-testid="confirm-dialog-confirm"]').click();
+          await flushPromises();
+          await wrapper.find('.fab').trigger('click');
+          await flushPromises();
+        }
+        deny(roleDenial());
+        await flushPromises();
+        finishCheck?.([{ id: 1, title: '舊的查詢' }]);
+        await flushPromises();
+        if (outcome === 'success' || outcome === 'new-draft') {
+          expect(bodyCount('.error-msg')).toBe(0);
+          if (outcome === 'success') expect(bodyElement('.submission-success').textContent).toContain('#98');
+          else expect(bodyCount('.btn-submit')).toBe(1);
+        } else {
+          expect(bodyElement('.error-msg').textContent).toContain('身分已失效');
+          expect(bodyElement('.error-msg').textContent).toContain('尚未確認');
+          expect(bodyCount('.btn-submit')).toBe(0);
+          expect(bodyCount('.att-preview')).toBe(1);
+          expect(bodyCount('.open-on-page')).toBe(0);
+        }
+        expect(submitBugReport).toHaveBeenCalledTimes(1);
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
+
   function roleDenial() {
     return Object.assign(new Error('Forbidden'), { code: 'acting_context_denied' });
   }
