@@ -193,15 +193,17 @@ final class PrivacyLegacyAttachmentAndAvatarTest extends TestCase
         Storage::fake('public');
         Storage::fake('local');
         [$headers, $user] = $this->makeUser('avatar-save@example.com');
-        $path = "avatars/{$user->id}/avatar.png";
+        $path = null;
         $orphan = 'avatars/999998/avatar.jpg';
         Storage::disk('public')->put($orphan, 'orphan');
         $observed = false;
-        User::saving(function (User $model) use ($user, $path, &$observed): void {
+        User::saving(function (User $model) use ($user, &$path, &$observed): void {
             if ($model->getKey() !== $user->getKey() || !$model->isDirty('AvatarUrl') || $observed) {
                 return;
             }
             $observed = true;
+            $path = $model->AvatarUrl;
+            $this->assertStringStartsWith("avatars/{$user->id}/", $path);
             Storage::disk('public')->assertExists($path);
             $this->assertNull(User::query()->whereKey($model->getKey())->value('AvatarUrl'));
             $this->artisan('privacy:prune-logs')->assertSuccessful();
@@ -281,7 +283,7 @@ final class PrivacyLegacyAttachmentAndAvatarTest extends TestCase
             $this->withHeaders($otherHeaders)->post('/api/v1/me/avatar', [
                 'avatar' => UploadedFile::fake()->image('avatar.png', 24, 24),
             ])->assertOk();
-            Storage::disk('public')->assertExists("avatars/{$other->id}/avatar.png");
+            Storage::disk('public')->assertExists($other->refresh()->AvatarUrl);
         } finally {
             $lock->release();
         }
@@ -290,14 +292,15 @@ final class PrivacyLegacyAttachmentAndAvatarTest extends TestCase
             'avatar' => UploadedFile::fake()->image('avatar.png', 24, 24),
         ])->assertOk();
         Storage::disk('public')->assertMissing($path);
-        Storage::disk('public')->assertExists("avatars/{$user->id}/avatar.png");
+        $uploaded = $user->refresh()->AvatarUrl;
+        Storage::disk('public')->assertExists($uploaded);
         $this->withHeaders($headers)->putJson('/api/v1/me', [
             'avatar_url' => null,
             'name' => '測試改名',
         ])->assertOk();
         $this->assertNull($user->refresh()->AvatarUrl);
         $this->assertSame('測試改名', $user->Name);
-        Storage::disk('public')->assertMissing("avatars/{$user->id}/avatar.png");
+        Storage::disk('public')->assertMissing($uploaded);
     }
 
     public function test_failed_profile_write_releases_lock_keeps_prior_file_and_allows_retry(): void
@@ -345,7 +348,7 @@ final class PrivacyLegacyAttachmentAndAvatarTest extends TestCase
             'avatar' => UploadedFile::fake()->image('avatar.png', 30, 30),
         ])->assertOk();
         $public->assertMissing($path);
-        $public->assertExists("avatars/{$user->id}/avatar.png");
+        $public->assertExists($user->refresh()->AvatarUrl);
     }
 
     public function test_delayed_profile_cannot_restore_the_old_photo_or_clear_a_newer_one(): void
@@ -439,6 +442,74 @@ final class PrivacyLegacyAttachmentAndAvatarTest extends TestCase
         $this->withHeaders($headers)->putJson('/api/v1/me', ['avatar_url' => $external])->assertOk();
         $this->assertSame($external, $user->refresh()->AvatarUrl);
         $public->assertMissing($other);
+    }
+
+    public function test_delayed_clear_cannot_delete_a_same_extension_replacement(): void
+    {
+        $public = Storage::fake('public');
+        [$headers, $user] = $this->makeUser('same-extension@example.com');
+        $old = "avatars/{$user->id}/avatar.jpg";
+        $public->put($old, 'previous');
+        $user->update(['AvatarUrl' => $old]);
+        $pending = \Illuminate\Http\Request::create('/api/v1/me', 'PUT', ['avatar_url' => null]);
+        $pending->attributes->set('auth_user', clone $user);
+
+        $this->withHeaders($headers)->post('/api/v1/me/avatar', [
+            'avatar' => UploadedFile::fake()->image('avatar.jpg', 40, 40),
+        ])->assertOk();
+        $new = $user->refresh()->AvatarUrl;
+        $bytes = $public->get($new);
+        $response = app(\App\Http\Controllers\AuthController::class)->updateMe($pending);
+
+        $this->assertSame(409, $response->getStatusCode());
+        $this->assertNotSame($old, $new);
+        $this->assertSame($new, $user->refresh()->AvatarUrl);
+        $this->assertNotEmpty($bytes);
+        $this->assertSame($bytes, $public->get($new));
+        $public->assertMissing($old);
+    }
+
+    public function test_same_extension_upload_veto_leaves_only_the_original_bytes(): void
+    {
+        $public = Storage::fake('public');
+        [$headers, $user] = $this->makeUser('veto-jpg@example.com');
+        $old = "avatars/{$user->id}/avatar.jpg";
+        $public->put($old, 'prior');
+        $user->update(['AvatarUrl' => $old]);
+        User::saving(fn (User $model) => $model->getKey() !== $user->getKey());
+
+        $this->withHeaders($headers)->post('/api/v1/me/avatar', [
+            'avatar' => UploadedFile::fake()->image('avatar.jpg', 32, 32),
+        ])->assertStatus(500);
+        $this->assertSame($old, $user->refresh()->AvatarUrl);
+        $this->assertTrue($public->get($old) === 'prior');
+        $this->assertSame([$old], $public->allFiles('avatars'));
+    }
+
+    public function test_equivalent_avatar_paths_cannot_retire_the_active_file(): void
+    {
+        $public = Storage::fake('public');
+        Storage::fake('local');
+        [$headers, $user] = $this->makeUser('canonical@example.com');
+        $old = "avatars/{$user->id}/avatar.jpg";
+        $public->put($old, 'prior');
+        $user->update(['AvatarUrl' => $old]);
+        foreach (['./', '/', '%2E/', '%2F'] as $alias) {
+            $url = "/storage/avatars/{$user->id}/{$alias}avatar.jpg?v=1";
+            $this->withHeaders($headers)->putJson('/api/v1/me', ['avatar_url' => $url])->assertOk();
+            $this->assertSame('prior', $public->get($old));
+            $this->assertSame($old, PublicAvatarUrl::storedPath($user->refresh()->AvatarUrl));
+        }
+        foreach (['%2e%2e/', '%5C', '%00'] as $bad) {
+            $url = "/storage/avatars/{$user->id}/{$bad}avatar.jpg";
+            $this->withHeaders($headers)->putJson('/api/v1/me', ['avatar_url' => $url])->assertStatus(409);
+            $this->assertSame('prior', $public->get($old));
+            $this->assertSame($old, $user->refresh()->AvatarUrl);
+        }
+        // Pre-existing references also need to survive the scheduler.
+        $user->update(['AvatarUrl' => "/storage/avatars/{$user->id}//./avatar.jpg"]);
+        $this->artisan('privacy:prune-logs')->assertSuccessful();
+        $this->assertSame('prior', $public->get($old));
     }
 
     /** @return array{0: array<string, string>, 1: User} */

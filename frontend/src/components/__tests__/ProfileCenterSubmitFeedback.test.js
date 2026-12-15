@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import ProfileCenterPage from '../../pages/ProfileCenterPage.vue';
-import { getMe, updateMe } from '../../lib/profileService';
+import AvatarCropModal from '../AvatarCropModal.vue';
+import { getMe, updateMe, uploadAvatar } from '../../lib/profileService';
 
 // #4488: the save button says 已儲存 only after the server call resolved.
 vi.mock('../../lib/profileService', () => ({
@@ -77,5 +78,55 @@ describe('ProfileCenterPage save feedback', () => {
     await flushPromises();
     expect(face(button)).toContain('未儲存');
     expect(w.text()).toContain('伺服器忙碌');
+  });
+
+  it('keeps an explicit upload conflict visible even if a different device changed the photo', async () => {
+    const w = await mountPage();
+    const before = getMe.mock.calls.length;
+    getMe.mockResolvedValue({ avatar_url: '/storage/avatars/7/other.jpg' });
+    uploadAvatar.mockRejectedValueOnce(Object.assign(new Error('頭像已變更，請重新整理後再試。'), { status: 409 }));
+    w.getComponent(AvatarCropModal).vm.$emit('confirm', new File(['jpg'], 'avatar.jpg'));
+    await flushPromises();
+    expect(w.get('.section-msg.error').text()).toContain('頭像已變更');
+    expect(w.find('.section-msg.success').exists()).toBe(false);
+    expect(getMe).toHaveBeenCalledTimes(before);
+    expect(w.emitted('profile-updated')).toBeUndefined();
+  });
+
+  it('only reports success for an acknowledged upload, including after retry', async () => {
+    const w = await mountPage();
+    const file = new File(['jpg'], 'avatar.jpg');
+    const crop = w.getComponent(AvatarCropModal);
+    getMe.mockResolvedValue({ avatar_url: '/storage/avatars/7/unknown.jpg' });
+    uploadAvatar.mockRejectedValueOnce(new TypeError('network error'));
+    crop.vm.$emit('confirm', file);
+    await flushPromises();
+    expect(w.get('.avatar-box img').attributes('src')).toBe('/storage/avatars/7/unknown.jpg');
+    expect(w.get('.section-msg.error').text()).toContain('無法確認');
+    expect(w.find('.section-msg.success').exists()).toBe(false);
+
+    uploadAvatar.mockResolvedValueOnce({ avatar_url: '/storage/avatars/7/mine.jpg' });
+    crop.vm.$emit('confirm', file);
+    await flushPromises();
+    expect(w.get('.section-msg.success').text()).toBe('頭像更新成功。');
+    expect(w.get('.avatar-box img').attributes('src')).toBe('/storage/avatars/7/mine.jpg');
+  });
+
+  it('rejects a success response without an avatar URL and prevents an overlapping upload', async () => {
+    const w = await mountPage();
+    let settle;
+    uploadAvatar.mockReturnValueOnce(new Promise((resolve) => { settle = resolve; }));
+    const crop = w.getComponent(AvatarCropModal);
+    const file = new File(['jpg'], 'avatar.jpg');
+    crop.vm.$emit('confirm', file);
+    crop.vm.$emit('confirm', file);
+    await w.vm.$nextTick();
+    expect(w.get('input[type="file"]').element.disabled).toBe(true);
+    expect(uploadAvatar).toHaveBeenCalledTimes(1);
+    settle({});
+    await flushPromises();
+    expect(w.get('.section-msg.error').text()).toContain('無法確認');
+    expect(w.get('input[type="file"]').element.disabled).toBe(false);
+    expect(w.emitted('profile-updated')).toBeUndefined();
   });
 });

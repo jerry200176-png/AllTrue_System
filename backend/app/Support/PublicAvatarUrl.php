@@ -64,22 +64,25 @@ class PublicAvatarUrl
             $path = substr($s, strlen('/storage/'));
             $path = explode('?', $path, 2)[0];
             $path = explode('#', $path, 2)[0];
-            $path = urldecode($path);
+            $path = rawurldecode($path);
         } elseif (str_starts_with($s, 'http://') || str_starts_with($s, 'https://')) {
             // Delimiter must NOT be '#': '#' also appears inside [^?\s#].
             if (preg_match('~/storage/([^?\s#]+)~', $s, $m)) {
-                $path = urldecode($m[1]);
+                $path = rawurldecode($m[1]);
             }
         } elseif (!str_contains($s, '://')) {
             $path = explode('?', ltrim($s, '/'), 2)[0];
-            $path = explode('#', $path, 2)[0];
+            $path = rawurldecode(explode('#', $path, 2)[0]);
         }
 
-        if ($path === null || $path === '' || str_contains($path, '..') || str_contains($path, '\\')) {
+        if ($path === null || $path === '' || str_contains($path, '..') || str_contains($path, '\\') || preg_match('/[\x00-\x1f\x7f]/', $path)) {
             return null;
         }
 
-        return ltrim($path, '/') ?: null;
+        // Match Flysystem's handling of redundant separators and "." before comparing keep/delete paths.
+        $segments = array_filter(explode('/', $path), static fn (string $part) => $part !== '' && $part !== '.');
+
+        return implode('/', $segments) ?: null;
     }
 
     /**

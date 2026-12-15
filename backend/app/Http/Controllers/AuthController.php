@@ -694,7 +694,8 @@ class AuthController extends Controller
             };
         }
 
-        return 'avatar.' . $ext;
+        // Each replacement needs its own version even for two JPEGs in the same second.
+        return 'avatar-' . Str::uuid() . '.' . $ext;
     }
 
     /** Save the profile and its avatar together while the orphan sweep is excluded for this user. */
@@ -726,14 +727,23 @@ class AuthController extends Controller
             } elseif ($avatar !== null) {
                 // A later profile request can echo a cached URL after the old file has been retired.
                 $candidate = PublicAvatarUrl::storedPath($avatar);
-                if ($candidate !== null && str_starts_with($candidate, 'avatars/')
-                    && $candidate !== PublicAvatarUrl::storedPath($oldAvatar)
-                    && (!str_starts_with($candidate, "avatars/{$user->id}/") || !Storage::disk('public')->fileExists($candidate))) {
-                    return response()->json(['message' => '無法確認這張頭像，請重新整理後再試。'], 409);
+                $external = preg_match('~^https?://~', $avatar) && !str_contains($avatar, '/storage/');
+                if ($candidate === null && !$external) {
+                    return response()->json(['message' => '頭像網址無效，請重新選擇照片。'], 409);
+                }
+                if ($candidate !== null && str_starts_with($candidate, 'avatars/')) {
+                    if (!str_starts_with($candidate, "avatars/{$user->id}/")
+                        || ($candidate !== PublicAvatarUrl::storedPath($oldAvatar) && !Storage::disk('public')->fileExists($candidate))) {
+                        return response()->json(['message' => '無法確認這張頭像，請重新整理後再試。'], 409);
+                    }
+                    $path = $candidate;
                 }
             }
             $user->AvatarUrl = $path;
             if (!$user->save()) {
+                if ($avatar instanceof UploadedFile) {
+                    PublicAvatarUrl::deleteOwnedFile($path, (int) $user->id, PublicAvatarUrl::storedPath($oldAvatar));
+                }
                 return response()->json(['message' => '頭像資料未儲存，請稍後再試。'], 500);
             }
             PublicAvatarUrl::deleteOwnedFile($oldAvatar, (int) $user->id, PublicAvatarUrl::storedPath($path));
@@ -983,7 +993,7 @@ class AuthController extends Controller
         if ($url === null || $url === '') {
             return null;
         }
-        // Same path after re-upload (e.g. avatars/1/avatar.jpg) must change in the browser; append file mtime.
+        // Keep the cache-busting version for legacy fixed-name files.
         $diskPath = self::avatarStoredPathForDisk($avatar);
         try {
             if ($diskPath !== null && $diskPath !== '' && Storage::disk('public')->exists($diskPath)) {

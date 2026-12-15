@@ -42,6 +42,7 @@
               ref="avatarInputRef"
               type="file"
               aria-label="上傳個人頭像"
+              :disabled="uploadingAvatar"
               accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
               @change="onAvatarSelected"
             />
@@ -52,7 +53,7 @@
           </div>
 
           <div class="form-panel">
-            <div v-if="profileMsg" :class="['section-msg', profileMsg.type]">{{ profileMsg.text }}</div>
+            <div v-if="profileMsg" role="status" :class="['section-msg', profileMsg.type]">{{ profileMsg.text }}</div>
             <div class="form-group">
               <label for="pf-name">姓名</label>
               <input id="pf-name" v-model.trim="profileForm.name" type="text" placeholder="請輸入姓名" />
@@ -668,26 +669,28 @@ async function onAvatarCropped(file) {
 }
 
 async function submitAvatarFile(file) {
-  if (!file) return;
+  if (!file || uploadingAvatar.value) return;
   uploadingAvatar.value = true;
   profileMsg.value = null;
   try {
     const result = await uploadAvatar(props.token, file);
-    avatarUrl.value = result?.avatar_url || '';
+    if (!result?.avatar_url) throw new Error('無法確認頭像是否已上傳。');
+    avatarUrl.value = result.avatar_url;
     profileMsg.value = { type: 'success', text: '頭像更新成功。' };
     emit('profile-updated', { avatar_url: avatarUrl.value });
   } catch (error) {
-    profileMsg.value = { type: 'error', text: error.message || '頭像上傳失敗。' };
+    if (error?.status >= 400) {
+      profileMsg.value = { type: 'error', text: error.message || '頭像上傳失敗。' };
+      return;
+    }
+    // A different session may have updated the photo. Refresh the preview without claiming our upload succeeded.
+    profileMsg.value = { type: 'error', text: '無法確認這次上傳的結果，請檢查頭像後再試。' };
     try {
       const me = await getMe(props.token);
       const next = me?.avatar_url || '';
       if (next && next !== avatarUrl.value) {
         avatarUrl.value = next;
         emit('profile-updated', { avatar_url: avatarUrl.value });
-        profileMsg.value = {
-          type: 'success',
-          text: '頭像已更新（連線中斷或逾時時仍可能成功，已為您同步顯示）。',
-        };
       }
     } catch {
       /* keep upload error */
@@ -1052,12 +1055,12 @@ onMounted(loadData);
 
 .section-msg.success {
   background: var(--success-bg);
-  color: var(--success);
+  color: var(--ds-success-text);
 }
 
 .section-msg.error {
   background: var(--danger-bg);
-  color: var(--danger);
+  color: var(--ds-danger-text);
 }
 
 .grid.two {
