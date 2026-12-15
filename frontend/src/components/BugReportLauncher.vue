@@ -76,7 +76,10 @@
 
             <label for="bug-report-description">請告訴我們發生了什麼 <span class="required">*</span></label>
             <textarea id="bug-report-description" v-model="description" class="form-textarea" :placeholder="descriptionPlaceholder" rows="4" maxlength="5000" aria-required="true" aria-describedby="bug-report-description-hint"></textarea>
-            <p id="bug-report-description-hint" class="description-hint">不用判斷是不是問題，照你看到的情況寫就可以。若只在特定資料出現，再補充時間或資料編號；請勿填寫密碼。</p>
+            <p id="bug-report-description-hint" class="description-hint">
+              <template v-if="draft?.initialReference && relatedReference === draft.initialReference">已帶入這門課的連結，可在下方「相關資料」刪除。請勿填寫密碼。</template>
+              <template v-else>不用判斷是不是問題，照你看到的情況寫就可以。若只在特定資料出現，再補充時間或資料編號。請勿填寫密碼。</template>
+            </p>
 
             <div class="triage-context" aria-label="協助定位問題的補充資訊">
               <label for="bug-occurrence-at">發生時間 <span class="optional">（選填）</span></label>
@@ -330,7 +333,8 @@ watch(() => props.reporterId, () => closeForm(), { flush: 'sync' });
 const canSubmit = computed(() => Boolean(!roleDenied.value && description.value.trim() && draft.value?.branchId));
 
 const isDirty = computed(() => Boolean(
-  title.value.trim() || description.value.trim() || occurrenceAt.value || relatedReference.value.trim()
+  title.value.trim() || description.value.trim() || occurrenceAt.value
+  || relatedReference.value.trim() !== (draft.value?.initialReference ?? '')
   || attachmentFiles.value.length > 0 || feedbackType.value !== 'bug' || severity.value !== 'medium'
 ));
 
@@ -717,6 +721,9 @@ function onOpenRequest(event) {
   if (!draft.value) return;
   description.value = String(d.description || '').slice(0, 2000);
   relatedReference.value = String(d.relatedReference || '').slice(0, 300);
+  if (d.source === 'course-manager' && draft.value.page === 'course-mgmt') {
+    draft.value.initialReference = relatedReference.value;
+  }
   feedbackType.value = 'bug';
 }
 

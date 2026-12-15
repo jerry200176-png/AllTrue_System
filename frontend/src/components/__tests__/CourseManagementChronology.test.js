@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { shallowMount, flushPromises } from '@vue/test-utils';
 import CourseManagement from '../../pages/CourseManagement.vue';
+import { reportCourseFocusUrl } from '../../lib/appNavigationHistory.js';
 import { ENDED_REVIEW_LABEL } from '../../lib/courseMoneyState.js';
 
 const fixture = vi.hoisted(() => ({ courses: [], total: 0, lastPage: 1, courseManager: false }));
@@ -44,6 +45,100 @@ beforeEach(() => {
     json: async () => ({ data: [], current_page: 1, last_page: 1, total: 0, by_class: {} }), text: async () => '{}' })));
 });
 afterEach(() => { wrapper?.unmount(); vi.unstubAllGlobals(); });
+
+describe('#6189 report from a selected course', () => {
+  let reported;
+  const row = (extra = {}) => contract(89, '2026-09-01', null, {
+    student: { id: 900493, CampusID: '15' }, branch_id: 9, memo: 'do-not-copy', ...extra,
+  });
+  const manager = () => wrapper.getComponent({ name: 'CourseManager' });
+  const report = () => manager().vm.$emit('report', trigger);
+  const trigger = document.createElement('button');
+
+  beforeEach(() => {
+    fixture.courseManager = true;
+    window.history.replaceState(null, '', '/?app_page=course-mgmt&course_id=99&other=omitted#old');
+    document.body.append(trigger);
+    reported = vi.fn();
+    window.addEventListener('alltrue-open-bug-report', reported);
+  });
+  afterEach(() => {
+    window.removeEventListener('alltrue-open-bug-report', reported);
+    trigger.remove();
+    window.history.replaceState(null, '', '/');
+  });
+
+  it.each(['director', 'super_admin'])('uses the exact contract and student campus, even for a shared room (%s)', async role => {
+    await open([row({ id: 78 }), row({ id: 111, student_id: 8, student: { id: 8, CampusID: 15 } }), row()], role);
+    const page = wrapper.vm.$.setupState;
+    await page.openCourseManager(page.courses[2], 'sessions');
+    expect(manager().props('canReport')).toBe(true);
+    report();
+    expect(document.activeElement).toBe(trigger);
+    expect(reported).toHaveBeenCalledTimes(1);
+    const { detail } = reported.mock.calls[0][0];
+    const link = window.location.origin + '/?app_page=course-mgmt&branch_id=15&student_id=900493&course_id=89';
+    expect(detail).toEqual({ source: 'course-manager', relatedReference: link });
+    expect(reportCourseFocusUrl(window.location.href, detail.relatedReference)).toBe(link);
+    expect(page.courseManagerTab).toBe('sessions');
+    expect(page.courseManagerOpen).toBe(true);
+  });
+
+  it.each([
+    ['room only', { student: null, branch_id: 15 }],
+    ['other campus', { student: { id: 900493, CampusID: 9 }, branch_id: 15 }],
+    ['other student', { student: { id: 8, CampusID: 15 } }],
+    ['ambiguous ownership', { student: { id: 900493, CampusID: 15, campus_id: 9 } }],
+    ['conflicting student', { StudentID: 88 }],
+    ['conflicting course', { ID: 88 }],
+    ['unsafe id', { id: 9007199254740992 }],
+    ['array id', { id: [89] }],
+    ['array student', { student_id: [900493] }],
+    ['two matches', {}, true],
+  ])('still allows a report without guessing a link for %s', async (_, extra, duplicate) => {
+    await open(duplicate ? [row(), row()] : [row(extra)]);
+    const page = wrapper.vm.$.setupState;
+    await page.openCourseManager(page.courses[0]);
+    report();
+    expect(reported).toHaveBeenCalledTimes(1);
+    expect(reported.mock.calls[0][0].detail.relatedReference).toBeFalsy();
+  });
+
+  it('never reuses the preceding list after a refresh, failure or a school change', async () => {
+    await open([row()]);
+    const page = wrapper.vm.$.setupState;
+    await page.openCourseManager(page.courses[0]);
+    page.listRefreshFailed = true;
+    report();
+    page.listRefreshFailed = false;
+    const pending = page.reloadCoursesQuietly();
+    report();
+    await pending;
+    page.courseManagerCourse = row();
+    report();
+    await wrapper.setProps({ branchId: 9 });
+    await flushPromises();
+    if (page.courseManagerOpen) report();
+    expect(reported.mock.calls.length).toBeGreaterThanOrEqual(3);
+    for (const [event] of reported.mock.calls) expect(event.detail.relatedReference).toBeFalsy();
+  });
+
+  it('ignores a stale action behind the ledger, during save and outside a director role', async () => {
+    await open([row()]);
+    const page = wrapper.vm.$.setupState;
+    await page.openCourseManager(page.courses[0]);
+    page.ledgerOpen = true;
+    report();
+    page.ledgerOpen = false;
+    page.courseEditSaving = true;
+    report();
+    page.courseEditSaving = false;
+    await wrapper.setProps({ userRole: 'teacher' });
+    expect(manager().props('canReport')).toBe(false);
+    report();
+    expect(reported).not.toHaveBeenCalled();
+  });
+});
 
 describe('#527: real CourseManagement newest-first contracts', () => {
   it('shows the next step on an ended course requiring invoice review', async () => {

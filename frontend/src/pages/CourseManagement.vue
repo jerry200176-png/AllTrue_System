@@ -890,6 +890,7 @@
       :get-session-state-label="getSessionStateLabel" :get-session-number="getSessionNumber" :get-session-number-map="getSessionNumberMap"
       :session-row-key="sessionRowKey" :is-user-note="isUserNote" :format-makeup-date="formatMakeupDate"
       @close="requestCloseCourseManager" @update:tab="onCourseManagerTab" @action="onCourseManagerAction"
+      :can-report="isDirectorRole(userRole)" @report="reportCurrentCourse"
       @open-session="onCourseManagerOpenSession" @move-lesson="onCourseManagerMoveLesson" @restore-cancelled="openRestoreCancelled"
       :can-restore-cancelled="canRestoreCancelled"
       @create-day="(payload) => openCourseSessionCalendarCreate(courseManagerCourse, payload)"
@@ -1518,6 +1519,7 @@ import { registerPageDiagnostics } from '../lib/pageDiagnostics';
 import { buildCourseListSnapshot } from '../lib/courseListSnapshot';
 import { authedFetch, getAccessToken } from '../lib/authedFetch';
 import { isDirectorRole } from '../lib/roleCapabilities.js';
+import { courseReportReference } from '../lib/courseReportReference.js';
 import { useTransferSessions } from '../composables/course-management/useTransferSessions';
 import { useContractAmendment } from '../composables/course-management/useContractAmendment';
 import { useCoursePause } from '../composables/course-management/useCoursePause';
@@ -3110,6 +3112,20 @@ function syncCourseManagerCourseFromList() {
   const next = (courses.value || []).find((x) => Number(x.id) === Number(courseManagerCourse.value.id));
   if (!next) { closeCourseManager(); return; }
   courseManagerCourse.value = next;
+}
+function reportCurrentCourse(trigger) {
+  const row = courseManagerCourse.value;
+  if (!pageVisible || !courseManagerEnabled || !courseManagerOpen.value || !row
+    || ledgerOpen.value || courseEditSaving.value || !isDirectorRole(props.userRole)) return;
+  const verified = courseListSource === 'primary' && courseListBranchId === props.branchId
+    && !coursesLoading.value && !listRefreshFailed.value && courseReportIds;
+  const relatedReference = verified
+    ? courseReportReference(window.location.origin, props.branchId, row, courses.value, courseReportIds.get(row))
+    : null;
+  trigger?.focus({ preventScroll: true });
+  window.dispatchEvent(new CustomEvent('alltrue-open-bug-report', {
+    detail: { source: 'course-manager', relatedReference },
+  }));
 }
 async function onCourseManagerTab(tab) {
   if (courseEditSaving.value || tab === courseManagerTab.value) return;
@@ -4868,6 +4884,7 @@ const formatMoney = (value) => {
 // Resolves { ok: true } when this request won, undefined when superseded, and { ok: false, error } when both
 // list sources fail (shows the refresh-failure hint; rows are kept only for the same query, listKey).
 let courseListBranchId = null; // campus whose rows courses.value holds
+let courseReportIds = null; // Original IDs before Number() coercion, bound to the winning list's rows.
 let courseListSource = null; // 'primary' | 'fallback': which source fed courses.value (in-app #540 report snapshot)
 let quietRefreshNext = false; // set by the re-activation refetch: no loading flag, rows stay on screen
 const restoreCancelledUnit = ref(null);
@@ -4892,6 +4909,7 @@ const loadCourses = async (page = 1) => {
   const requestId = ++courseLoadRequestId;
   closedCourseNotice.value = null;
   courseNavigationError.value = '';
+  courseReportIds = null; // A quiet refresh also invalidates the old selection.
   const quiet = quietRefreshNext;
   quietRefreshNext = false;
   if (!props.branchId) {
@@ -4972,6 +4990,9 @@ const loadCourses = async (page = 1) => {
         courses.value = result;
         courseListOutcome.succeeded(listKey);
         clearRowCachesForWinningRequest(requestId, courseLoadRequestId, sessionCaches);
+        if (courseManagerEnabled) {
+          courseReportIds = new WeakMap(courses.value.map((row, i) => [row, arr[i]?.id ?? arr[i]?.ID]));
+        }
         resetExpandedStudentGroups(groupCoursesByStudent(result));
         syncCourseManagerCourseFromList();
         sessionDataLoadFailed.value = false;

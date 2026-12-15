@@ -853,6 +853,50 @@ describe('bug report attachments', () => {
     }
   });
 
+  it('returns from an untouched course link without a discard prompt and resets it for a general report', async () => {
+    setReporter(1);
+    const wrapper = mount(BugReportLauncher, { props: { reporterId: '1', branchId: 9, currentPageKey: 'course-mgmt' } });
+    try {
+      const relatedReference = window.location.origin + '/?app_page=course-mgmt&branch_id=9&student_id=7&course_id=89';
+      const detail = { source: 'course-manager', relatedReference };
+      window.dispatchEvent(new CustomEvent('alltrue-open-bug-report', { detail }));
+      await flushPromises();
+      expect(bodyElement('#bug-related-reference').value).toBe(relatedReference);
+      expect(bodyElement('#bug-report-description-hint').textContent).toContain('已帶入這門課的連結');
+      expect(bodyElement('.btn-submit').disabled).toBe(true);
+      bodyElement('.btn-cancel').click();
+      await flushPromises();
+      expect(bodyCount('[role="alertdialog"]')).toBe(0);
+      expect(bodyCount('.bug-report-dialog')).toBe(0);
+      await wrapper.get('.fab').trigger('click');
+      await flushPromises();
+      expect(bodyElement('#bug-related-reference').value).toBe('');
+      expect(bodyElement('#bug-report-description-hint').textContent).not.toContain('已帶入這門課的連結');
+      expect(submitBugReport).not.toHaveBeenCalled();
+    } finally { wrapper.unmount(); }
+  });
+
+  it.each([['course-manager', ''], ['course-manager', '補充資料'], ['other', null]])('preserves a changed or other reference (%s %s)', async (source, edit) => {
+    setReporter(1);
+    const wrapper = mount(BugReportLauncher, { props: { reporterId: '1', branchId: 9, currentPageKey: 'course-mgmt' } });
+    try {
+      const detail = { source, relatedReference: window.location.origin + '/?app_page=course-mgmt&branch_id=9&student_id=7&course_id=89' };
+      window.dispatchEvent(new CustomEvent('alltrue-open-bug-report', { detail }));
+      await flushPromises();
+      if (edit !== null) {
+        const field = bodyElement('#bug-related-reference');
+        field.value = edit;
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        await nextTick();
+        expect(bodyElement('#bug-report-description-hint').textContent).not.toContain('已帶入這門課的連結');
+      }
+      bodyElement('.btn-cancel').click();
+      await flushPromises();
+      expect(bodyElement('[role="alertdialog"]').textContent).toContain('放棄這筆回報草稿？');
+      expect(submitBugReport).not.toHaveBeenCalled();
+    } finally { wrapper.unmount(); }
+  });
+
   it('prompts confirmation when closing dirty form and aborts if user cancels', async () => {
     const wrapper = await openLauncher();
     const textarea = bodyElement('#bug-report-description');
