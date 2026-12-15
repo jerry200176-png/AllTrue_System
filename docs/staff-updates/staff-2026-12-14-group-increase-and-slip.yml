@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-14-group-increase-and-slip
+    published_at: "2026-12-14"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 一對二、一對三加堂排課與待排提示
+    summary: 未付款加堂支援一對二與一對三自動排課，未排滿時繳費單會標明尚有幾堂待排。
+    items:
+      - category: improved
+        text: 一對二與一對三更正加堂時，未超班型上限會自動建立課堂，滿員或衝堂則保留手動排課。
+      - category: improved
+        text: 堂數制繳費單尚未排滿購買堂數時，會標示「已排／共購／待排」堂數避免誤解。
+    source_refs:
+      - "changelog:2026-12-14:group-increase-and-slip"

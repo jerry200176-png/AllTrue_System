@@ -486,6 +486,7 @@
       @goto-attendance="goToAttendanceFromSession"
       @all-lessons="openAllLessonsInCourseMgmt"
       @goto-learning="goToLearningFromSession"
+      @goto-parent-messages="goToParentMessagesFromSession"
       @retry-evaluations="loadCourseEvalRecords(editingCourseId)"
       @history="showModal = false; historyOpen = true"
     />
@@ -2711,6 +2712,11 @@ const goToAttendanceFromSession = () => {
 
 const goToLearningFromSession = () => {
   emit('navigate', { target: 'learning' });
+  showModal.value = false;
+};
+
+const goToParentMessagesFromSession = () => {
+  emit('navigate', { target: 'learning', focus: 'feedback' });
   showModal.value = false;
 };
 

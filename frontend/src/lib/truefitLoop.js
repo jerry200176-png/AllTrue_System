@@ -19,7 +19,7 @@ export const LOOP_STAGE_LABELS = Object.freeze({
   mastery: '精熟',
 });
 
-/** @typedef {'empty' | 'saved'} StagePresence */
+/** @typedef {'empty' | 'saved' | 'unknown'} StagePresence */
 
 const NEXT_STAGE = Object.freeze({
   prep: 'observe',
@@ -45,45 +45,61 @@ export function nextTrueFitStageCta(view) {
   return NEXT_CTA[view] || '下一步';
 }
 
-/**
- * Derive empty|saved from a single stage GET payload (`{ data: row|null }`).
+/** A missing or failed GET cannot establish that a teacher has no saved work.
  * @returns {StagePresence}
  */
-export function stagePresenceFromPayload(payload) {
-  const data = payload?.data;
-  if (!data || typeof data !== 'object') return 'empty';
-  if (data.id == null || data.id === '') return 'empty';
+export function stagePresenceFromPayload(payload, session) {
+  const row = payload?.data;
+  if (row === null) return 'empty';
+  if (!Number.isSafeInteger(row?.id) || row.id <= 0) return 'unknown';
+  if (session && (
+    row.class_session_id !== session.class_session_id
+    || row.student_class_id !== session.student_class_id
+    || row.session_date !== session.session_date
+    || row.start_time !== session.start_time.slice(0, 5)
+    || (session.branch_id != null && row.campus_id !== session.branch_id)
+  )) return 'unknown';
   return 'saved';
 }
 
-/** @returns {Record<string, StagePresence>} */
-export function emptySessionStagePresence() {
-  return Object.fromEntries(TRUEFIT_LOOP_STAGES.map((s) => [s, 'empty']));
+export function deriveSessionStagePresence(payloadsByStage = {}, session) {
+  return Object.fromEntries(TRUEFIT_LOOP_STAGES.map((stage) => [
+    stage, stagePresenceFromPayload(payloadsByStage[stage], session),
+  ]));
 }
 
-/**
- * Build session progress from per-stage GET payloads (Option A fan-out).
- * @param {Record<string, object|null|undefined>} payloadsByStage
- * @returns {Record<string, StagePresence>}
- */
-export function deriveSessionStagePresence(payloadsByStage = {}) {
-  const out = emptySessionStagePresence();
+// The remediation and mastery contracts require an accepted teacher decision.
+// A saved draft is still shown as saved, with all manual entry points available.
+function accepted(record) {
+  return record?.teacher_decision === 'accepted';
+}
+
+export function suggestedSessionStage(presence, payloads = {}) {
+  let next = null;
   for (const stage of TRUEFIT_LOOP_STAGES) {
-    out[stage] = stagePresenceFromPayload(payloadsByStage[stage]);
+    const state = presence?.[stage];
+    if (state === 'empty') next ??= stage;
+    else if (state !== 'saved' || next) return null;
+    else if (stage === 'diagnose' || stage === 'remediate') {
+      const row = payloads[stage]?.data;
+      const content = stage === 'diagnose' ? row?.diagnosis : row?.remediation;
+      if (!accepted(row) || !accepted(content)) return null;
+    }
   }
-  return out;
+  return next;
 }
 
 /**
- * Compact non-card progress text for workspace list rows.
+ * One label per stage so the list reserves a stable slot for each pending result.
  * @param {Record<string, StagePresence>|null|undefined} presence
  */
 export function formatSessionProgressStrip(presence) {
   return TRUEFIT_LOOP_STAGES.map((stage) => {
     const label = LOOP_STAGE_LABELS[stage] || stage;
-    const state = presence?.[stage] === 'saved' ? '已存' : '尚未';
+    const value = presence?.[stage];
+    const state = value === 'saved' ? '已存' : value === 'empty' ? '尚未' : '待確認';
     return `${label}·${state}`;
-  }).join(' · ');
+  });
 }
 
 /**
@@ -150,7 +166,7 @@ export function seedDiagnosisFromObservation(observation) {
  * @returns {object|null}
  */
 export function seedRemediationFromDiagnosis(diagnosis) {
-  if (!diagnosis || typeof diagnosis !== 'object') return null;
+  if (!accepted(diagnosis)) return null;
   const primary = diagnosis.primary_misconception || {};
   const label = String(primary.label || '').trim();
   if (!label) return null;
@@ -176,7 +192,7 @@ export function seedRemediationFromDiagnosis(diagnosis) {
  * @returns {object|null}
  */
 export function seedMasteryFromRemediation(remediation) {
-  if (!remediation || typeof remediation !== 'object') return null;
+  if (!accepted(remediation)) return null;
   const label = String(remediation.target_misconception_label || '').trim();
   if (!label) return null;
 

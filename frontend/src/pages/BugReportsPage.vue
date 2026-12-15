@@ -221,7 +221,7 @@
                   <option value="new">新提交</option>
                   <option value="triaged">已分類</option>
                   <option value="in_progress">處理中</option>
-                  <option value="resolved">已解決</option>
+                  <option value="resolved">{{ statusLabel('resolved') }}</option>
                   <option value="closed">已關閉</option>
                 </select>
               </div>
@@ -404,16 +404,19 @@
           <p class="tw:text-tpl-body tw:text-tpl-secondary">正在載入意見與建議詳情</p>
           <Skeleton v-for="row in 5" :key="row" aria-hidden="true" class="tw:h-6 tw:motion-reduce:animate-none" />
         </div>
-        <Alert v-else-if="detailError" tone="danger" title="無法載入意見與建議詳情" class="tw:mt-3 tw:text-tpl-body">
-          <p class="tw:text-tpl-body">{{ detailError }}</p>
-          <Button type="button" variant="outline" :class="[control.row, 'tw:mt-2']" @click="detailTitleEl?.focus({ preventScroll: true }); selectBug(activeBug)">
-            重試
+        <Alert v-else-if="detailError" tone="danger" :title="detailError.title" class="tw:mt-3 tw:text-tpl-body">
+          <p v-if="detailError.message" class="tw:text-tpl-body">{{ detailError.message }}</p>
+          <Button
+            type="button" variant="outline" :class="[control.row, 'tw:mt-2']"
+            @click="detailTitleEl?.focus({ preventScroll: true }); selectBug(activeBug, null, { keepDraft: true })"
+          >
+            {{ detailError.retry }}
           </Button>
         </Alert>
         <template v-else-if="detail">
           <!-- Resolved: reporter sees verification prompt; others see read-only banner -->
           <Alert v-if="detail.status === 'resolved' && isReporter" tone="warning" title="請確認問題是否已修好" class="tw:mt-3">
-            <p class="tw:mt-1 tw:text-tpl-body">開發者已標記修復完成，請確認後讓此問題正式關閉。</p>
+            <p class="tw:mt-1 tw:text-tpl-body">請先重試原本的操作，再依結果選擇。</p>
             <div class="tw:mt-3 tw:grid tw:gap-2 tw:sm:flex tw:sm:flex-wrap">
               <Button
                 type="button" variant="outline" :class="control.page"
@@ -427,7 +430,7 @@
               >{{ outcomeLabels.confirm }}</Button>
             </div>
           </Alert>
-          <Alert v-else-if="detail.status === 'resolved'" tone="success" title="已解決（待回報者確認）" class="tw:mt-3 tw:text-tpl-unit">
+          <Alert v-else-if="detail.status === 'resolved'" title="已解決（待回報者確認）" class="tw:mt-3 tw:text-tpl-unit">
             <p class="tw:mt-1 tw:whitespace-pre-wrap tw:text-tpl-body tw:[overflow-wrap:anywhere]">
               {{ resolutionNote || '等待原始回報者確認後正式關閉。' }}
             </p>
@@ -566,7 +569,7 @@
                 <label for="report-status-next" class="tw:text-tpl-caption tw:font-semibold">更新狀態</label>
                 <select id="report-status-next" v-model="newStatus" :class="reportFieldControl">
                   <option value="">請選擇</option>
-                  <option v-for="s in allowedTransitions" :key="s" :value="s">{{ statusLabel(s) }}</option>
+                  <option v-for="s in allowedTransitions" :key="s" :value="s">{{ transitionLabel(s) }}</option>
                 </select>
               </div>
               <div :class="reportField">
@@ -625,7 +628,7 @@
           <div v-if="detail.status_logs?.length" class="tw:my-4 tw:grid tw:gap-2">
             <strong>狀態歷程</strong>
             <div v-for="(log, i) in detail.status_logs" :key="i" class="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-tpl-caption tw:[overflow-wrap:anywhere]">
-              <StatusBadge :tone="reportStatusTones[log.to_status]">{{ statusLabel(log.to_status) }}</StatusBadge>
+              <StatusBadge :tone="reportStatusTones[log.to_status]">{{ transitionLabel(log.to_status) }}</StatusBadge>
               <span class="tw:text-tpl-secondary">{{ log.changed_by_name }} · {{ formatDate(log.created_at) }}</span>
               <span v-if="statusLogDisplayNote(log)" class="tw:min-w-0 tw:italic">{{ statusLogDisplayNote(log) }}</span>
             </div>
@@ -686,7 +689,7 @@ const bugs = ref([]);
 const PAGE_LABELS = Object.fromEntries(
   ['director', 'teacher'].flatMap((role) => [...getNavigationGroups(role).flatMap((g) => g.items.flatMap((i) => i.tabs || [i])), ...getToolbarItems(role), ...getTodoPages(role)].map((t) => [t.page, t.label])),
 );
-const reportStatusTones = { logged: 'warning', triaged: 'warning', resolved: 'success' };
+const reportStatusTones = { logged: 'warning', triaged: 'warning', resolved: 'warning' };
 const reportSeverityTones = { critical: toneText.danger, high: toneText.warning, medium: 'tw:text-tpl-secondary', low: 'tw:text-tpl-secondary' };
 const activeBug = ref(null);
 const detailCardEl = ref(null);
@@ -695,7 +698,7 @@ const detail = ref(null);
 const loading = ref(false);
 const loadingDetail = ref(false);
 const listError = ref('');
-const detailError = ref('');
+const detailError = ref(null);
 
 // Reporters default to 'all' so they see progress on their submitted bugs.
 // Super-admins default to 'pending' because they need an action queue.
@@ -783,7 +786,7 @@ let lastFocusedBugId = null;
 const isSuperAdmin = computed(() => props.userRole === 'super_admin');
 const quickFilters = computed(() => isSuperAdmin.value
   ? [['pending', '待處理'], ['all', '全部'], ['logged', '已記錄未做'], ['closed', '已關閉']]
-  : [['all', '全部'], ['pending', '處理中'], ['resolved', '已解決'], ['logged', '已記錄未做'], ['closed', '已關閉']]);
+  : [['all', '全部'], ['pending', '處理中'], ['resolved', statusLabel('resolved')], ['logged', '已記錄未做'], ['closed', '已關閉']]);
 
 const currentUserId = computed(() => {
   try {
@@ -805,13 +808,17 @@ async function doReporterVerify(verdict) {
   try {
     const res = await reporterVerifyBug(scope.bug.id, verdict, '', scope.branchId);
     if (!isCurrentDetailScope(scope)) return;
+    const expected = verdict === 'confirmed' ? 'closed' : 'in_progress';
+    if (res?.ok !== true || res.new_status !== expected) throw new Error('Unconfirmed result');
     detail.value = { ...detail.value, status: res.new_status };
     actionFeedback.value = { tone: 'success', text: verdict === 'confirmed' ? '已確認問題修復。' : '已重新開啟此問題，開發者會繼續處理。' };
     await loadBugs();
-  } catch (e) {
-    if (isCurrentDetailScope(scope)) {
-      actionFeedback.value = { tone: 'error', text: e.message || '操作失敗，請重試。' };
-    }
+  } catch {
+    if (!isCurrentDetailScope(scope)) return;
+    // The server may already have applied the decision. Only offer a read.
+    detail.value = null;
+    actionFeedback.value = null;
+    detailError.value = { title: '尚未確認結果', retry: '重新讀取' };
   } finally {
     verifying.value = false;
   }
@@ -1061,6 +1068,17 @@ function bugLoadErrorMessage(e, fallback) {
   return fallback;
 }
 
+function validReport(row) {
+  return Number.isSafeInteger(row?.id) && row.id > 0 && typeof row.status === 'string' && row.status.trim() !== '';
+}
+
+function validInbox(result) {
+  const rows = result?.data;
+  if (!Array.isArray(rows) || !rows.every(validReport)) return false;
+  if (rows.length === 0 && result.total > 0) return false;
+  return new Set(rows.map(row => row.id)).size === rows.length;
+}
+
 async function loadBugs() {
   const requestId = ++listRequestId;
   const branchId = props.branchId;
@@ -1082,10 +1100,18 @@ async function loadBugs() {
     if (filterDateTo.value) filters.date_to = filterDateTo.value;
     const data = await fetchBugReports(branchId, filters, perPage.value, currentPage.value);
     if (requestId !== listRequestId) return;
-    bugs.value = data.data || [];
+    // A filtered result can lose its last page after verification. Recover once.
+    if (currentPage.value > 1 && data?.current_page === currentPage.value && data.total > 0
+      && Number.isSafeInteger(data.last_page) && data.last_page > 0 && data.last_page < currentPage.value
+      && Array.isArray(data.data) && !data.data.length) {
+      currentPage.value = 1;
+      return loadBugs();
+    }
+    if (!validInbox(data)) throw new Error('Invalid report list');
+    bugs.value = data.data;
     currentPage.value = data.current_page || 1;
     lastPage.value = data.last_page || 1;
-    total.value = data.total || 0;
+    total.value = data.total ?? data.data.length;
     window.dispatchEvent(new CustomEvent('alltrue-refresh-badges'));
     const requestedId = String(props.focusBugId || '');
     if (requestedId && requestedId !== lastFocusedBugId) {
@@ -1118,7 +1144,7 @@ function resetDetail() {
   detailSessionId += 1;
   activeBug.value = null;
   detail.value = null;
-  detailError.value = '';
+  detailError.value = null;
   loadingDetail.value = false;
 }
 
@@ -1146,7 +1172,7 @@ async function selectBug(bug, event = null, { keepActionForm = false, keepDraft 
   if (changedReport) detail.value = null;
   activeBug.value = bug;
   loadingDetail.value = true;
-  detailError.value = '';
+  detailError.value = null;
   // Refreshing after a reply keeps the pending status form (e.g. the resolve SHA) so staff can
   // send the reply and then resolve without re-entering evidence (GitHub #3750).
   if (!keepActionForm) {
@@ -1170,6 +1196,7 @@ async function selectBug(bug, event = null, { keepActionForm = false, keepDraft 
   try {
     const nextDetail = await fetchBugDetail(bug.id);
     if (requestId !== detailRequestId) return;
+    if (!validReport(nextDetail) || nextDetail.id !== bug.id) throw new Error('Invalid report detail');
     detail.value = nextDetail;
     // Mark as read so unread dot clears after opening
     markBugRead(bug.id);
@@ -1177,7 +1204,11 @@ async function selectBug(bug, event = null, { keepActionForm = false, keepDraft 
     if (requestId !== detailRequestId) return;
     console.error('[Bugs] fetchDetail:', e);
     detail.value = null;
-    detailError.value = bugLoadErrorMessage(e, '無法載入詳情，請稍後再試');
+    detailError.value = {
+      title: '無法載入意見與建議詳情',
+      message: bugLoadErrorMessage(e, '請稍後再試'),
+      retry: '重試',
+    };
   } finally {
     if (requestId === detailRequestId) {
       loadingDetail.value = false;
@@ -1274,6 +1305,11 @@ function scrollToTop() {
 }
 
 function statusLabel(s) {
+  if (s === 'resolved') return isSuperAdmin.value ? '待回報者確認' : '待我確認';
+  return transitionLabel(s);
+}
+
+function transitionLabel(s) {
   return { new: '新提交', triaged: '已分類', in_progress: '處理中', resolved: '已解決', closed: '已關閉' }[s] || s;
 }
 

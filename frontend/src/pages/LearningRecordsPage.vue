@@ -292,7 +292,7 @@
     </div>
 
     <SectionCard
-      v-if="isTeacher && pageMode === 'records'"
+      v-if="isTeacher && pageMode === 'records' && feedbackFilter === 'all'"
       title="課表"
       tabindex="-1"
       data-guide="learning-teacher-schedule"
@@ -1699,7 +1699,7 @@ import {
   resolveLearningSessionState,
 } from '../lib/sessionConsistency';
 import { resolveLearningRecordsDefaultWindowStart } from '../lib/learningRecordsWindow';
-import { resolveDeepLinkBranchId, shouldLiftDefaultWindowForDate, feedbackFocusState } from '../lib/learningRecordTarget';
+import { resolveDeepLinkBranchId, shouldLiftDefaultWindowForDate, feedbackFocusState, feedbackFilterTransition } from '../lib/learningRecordTarget';
 import { compareLearningRecords } from '../lib/learningRecordSort';
 import { deduplicateLearningRecordSessions, selectFormDaySession, pickSessionRecord, sessionRecordId } from '../lib/learningRecordSessionPolicy';
 import {
@@ -4361,7 +4361,11 @@ const downloadSingleRecord = async () => {
   }
 };
 
-const focusTeacherSchedule = () => {
+const focusTeacherSchedule = async () => {
+  if (feedbackFilter.value !== 'all') {
+    feedbackFilter.value = 'all';
+    await nextTick();
+  }
   const scheduleEl = document.querySelector('[data-guide="learning-teacher-schedule"]');
   if (!scheduleEl) return;
   scheduleEl.focus({ preventScroll: true });
@@ -5245,12 +5249,27 @@ watch([() => props.targetRecordId, () => props.targetSession], async ([recordId,
 // 切換家長回饋篩選時改走伺服器端重新抓取（feedback 已是 server 篩選參數，#138/#139）。
 // applyFeedbackFocus 內部自行抓取，故以此旗標避免重複請求。
 let _suppressFeedbackRefetch = false;
-watch(feedbackFilter, () => {
-  if (feedbackFilter.value !== 'unread' && recentlyReadFeedbackIds.value.size > 0) {
+let _suppressWindowRefetch = false;
+watch(feedbackFilter, (val) => {
+  if (val !== 'unread' && recentlyReadFeedbackIds.value.size > 0) {
     recentlyReadFeedbackIds.value = new Set();
   }
   if (_suppressFeedbackRefetch) return;
+  const next = feedbackFilterTransition(val, { isTeacher: isTeacher.value });
+  // Suppress same-flush refetch from watch([reviewTab, resolvedDefaultWindowStart]) so feedback switches fire exactly one fetchRecords().
+  _suppressWindowRefetch = true;
+  if (next.widenToAll) {
+    defaultWindowDisabled.value = next.liftWindow;
+    onlyUnfilled.value = next.onlyUnfilled;
+    if (isTeacher.value) {
+      teacherFilterTab.value = next.teacherFilterTab;
+      teacherPriorityFilter.value = next.teacherPriorityFilter;
+    } else {
+      reviewTab.value = next.reviewTab;
+    }
+  }
   fetchRecords();
+  nextTick(() => { _suppressWindowRefetch = false; });
 });
 
 async function applyFeedbackFocus() {
@@ -5610,6 +5629,7 @@ watch(() => [props.userId, props.branchId, props.userRole], () => {
  * 以 resolvedDefaultWindowStart 字串值為追蹤源，只在值真正變動時觸發。
  */
 watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
+  if (_suppressWindowRefetch) return;
   if (rt === prt && win === pwin) return;
   // 主任切換審核分頁（status 改走 server 篩選）或窗口狀態變化時，重抓列表。
   // 監聽陣列在同一 tick 多源變動只觸發一次，避免重複請求。初始 fetch 由 onMounted 處理。

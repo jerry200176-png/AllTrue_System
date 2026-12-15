@@ -14,7 +14,7 @@ use Tests\Concerns\BuildsMcpClient;
 use Tests\Concerns\BuildsTodayClassSessions;
 use Tests\TestCase;
 
-/** #6223. This fourth operation is NOT part of the current connector consent or product. */
+/** #6223. Production director_day read tool: available to directors and super_admin, never teachers. */
 final class DirectorDayToolTest extends TestCase
 {
     use BuildsMcpClient;
@@ -67,20 +67,17 @@ final class DirectorDayToolTest extends TestCase
         $this->assertStringNotContainsString('今日測試', json_encode($reply, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
     }
 
-    public function test_current_product_and_teacher_cannot_list_or_call_the_candidate(): void
+    public function test_director_lists_director_day_while_teacher_cannot_list_or_call_it(): void
     {
         [$access] = $this->client();
-        $this->assertSame(['whoami', 'search_help', 'my_reports'], array_column($this->discover($access), 'name'));
-        $this->assertSame(-32602, $this->callDay($access, ['branch_id' => 1], 400)['error']['code']);
-        $this->app->bind(AllTrueServer::class, DirectorDayTestServer::class);
+        $this->assertSame(['whoami', 'search_help', 'my_reports', 'director_day'], array_column($this->discover($access), 'name'));
         [$teacher] = $this->client('T');
-        $this->assertNotContains(self::NAME, array_column($this->discover($teacher), 'name'));
+        $this->assertSame(['whoami', 'search_help', 'my_reports'], array_column($this->discover($teacher), 'name'));
         $this->assertSame(-32602, $this->callDay($teacher, ['branch_id' => 1], 400)['error']['code']);
     }
 
     public function test_ask_which_campus_then_check_today_and_repeat_without_creating_a_lesson(): void
     {
-        $this->app->bind(AllTrueServer::class, DirectorDayTestServer::class);
         [$access, $actorId] = $this->client();
         $webSession = bin2hex(random_bytes(16));
         AuthToken::create(['user_id' => $actorId, 'token' => $webSession, 'expires_at' => now()->addHour()]);
@@ -137,7 +134,6 @@ final class DirectorDayToolTest extends TestCase
     public function test_an_ended_lesson_without_a_live_sign_in_is_pending_exactly_once_even_if_the_course_looks_finished(): void
     {
         Carbon::setTestNow(Carbon::parse(self::DAY . ' 08:59:59', 'Asia/Taipei'));
-        $this->app->bind(AllTrueServer::class, DirectorDayTestServer::class);
         [$access, $actorId] = $this->client();
         $session = bin2hex(random_bytes(16));
         AuthToken::create(['user_id' => $actorId, 'token' => $session, 'expires_at' => now()->addHour()]);
@@ -176,7 +172,6 @@ final class DirectorDayToolTest extends TestCase
 
     public function test_only_the_teaching_campus_counts_and_the_source_must_be_complete(): void
     {
-        $this->app->bind(AllTrueServer::class, DirectorDayTestServer::class);
         [$access] = $this->client('D', [1]);
         $this->course->forceFill(['teaching_campus_id' => 2])->save();
         $this->assertUnavailable($this->callDay($access, ['branch_id' => 2]));
@@ -251,18 +246,5 @@ final class DirectorDayToolTest extends TestCase
         Carbon::setTestNow(Carbon::parse(self::DAY . ' 16:01:00', 'UTC'));
         $this->expectException(\UnexpectedValueException::class);
         DirectorDay::summarize($valid, 1);
-    }
-}
-
-/** Discovery in the test container only. Direct reads still enforce the dashboard's scope. */
-final class DirectorDayTestServer extends AllTrueServer
-{
-    protected function boot(): void
-    {
-        parent::boot();
-        if (in_array(request()->attributes->get('auth_role'), ['director', 'super_admin'], true)) {
-            $this->tools[] = new AuditedTool('director_day', app(DirectorDay::class), '今日點名摘要',
-                '查台北今天授課分校的點名與預排，先用 whoami 確認單一分校。待點名含尚未開課及已結束待補登，不能相加。已處理含請假和缺席。');
-        }
     }
 }

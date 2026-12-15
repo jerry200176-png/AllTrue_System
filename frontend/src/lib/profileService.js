@@ -92,3 +92,11 @@ export async function logoutOtherSessions(token) {
   });
   return parseResponse(res);
 }
+
+export async function revokeSession(token, sessionId) {
+  const res = await fetch(`${API_BASE}/me/security/sessions/${sessionId}`, {
+    method: 'DELETE',
+    headers: buildHeaders(token),
+  });
+  return parseResponse(res);
+}

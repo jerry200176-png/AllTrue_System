@@ -21,8 +21,12 @@
       </div>
     </header>
 
-    <main class="truefit-shell__main">
-      <TrueFitPaperFixturePage v-if="route.view === 'paper-fixture' && fixtureDemoEnabled" @back="goWorkspace" />
+    <main :key="navigation" class="truefit-shell__main">
+      <template v-if="resolving">
+        <AtButton variant="ghost" shape="rect" icon="arrow_back" @click="goWorkspace">返回今日課程</AtButton>
+        <AtSkeleton :rows="3" height="88px" />
+      </template>
+      <TrueFitPaperFixturePage v-else-if="route.view === 'paper-fixture' && fixtureDemoEnabled" @back="goWorkspace" />
       <TrueFitPrepPlaceholderPage
         v-else-if="route.view === 'prep'"
         :session="selectedSession"
@@ -68,13 +72,20 @@
         @remediate="goRemediate"
         @mastery="goMastery"
       />
+      <TrueFitStudentContextPanel
+        v-if="!resolving && isStageView && selectedSession"
+        :session="selectedSession"
+        :token="token"
+      />
     </main>
   </div>
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import AtSkeleton from '../components/design-system/AtSkeleton.vue';
 import AtButton from '../components/design-system/AtButton.vue';
+import TrueFitStudentContextPanel from '../components/truefit/TrueFitStudentContextPanel.vue';
 import TrueFitWorkspacePage from './TrueFitWorkspacePage.vue';
 import TrueFitPrepPlaceholderPage from './TrueFitPrepPlaceholderPage.vue';
 import TrueFitObservationPage from './TrueFitObservationPage.vue';
@@ -102,104 +113,58 @@ const { token, branchId } = defineProps({
   branchId: { type: [Number, String, null], default: null },
 });
 
-const route = ref(parseTrueFitRoute() || { view: 'workspace' });
+const route = ref({ view: 'workspace' });
+const isStageView = computed(() =>
+  ['prep', 'observe', 'diagnose', 'remediate', 'mastery'].includes(route.value?.view)
+);
 const selectedSession = ref(null);
+const resolving = ref(false);
+const navigation = ref(0);
 const fixtureDemoEnabled = import.meta.env.DEV;
-let hydrateRequestId = 0;
+let activeHash;
 
-const selectedSessionId = computed(() => route.value?.classSessionId || null);
+// A selected card already contains the lesson. Only an incoming link needs labels.
+async function openRoute(session = null) {
+  activeHash = window.location.hash;
+  const turn = ++navigation.value;
+  const next = parseTrueFitRoute() || { view: 'workspace' };
+  route.value = next;
+  selectedSession.value = session;
+  const seed = session ? null : seedSessionFromPrepRoute(next);
+  resolving.value = Boolean(seed);
+  if (!seed) return;
 
-function sessionRouteKey(r) {
-  if (!r || !['prep','observe','diagnose','remediate','mastery'].includes(r.view)) return '';
-  const kind = r.view;
-  if (r.classSessionId) return `${kind}:m:${r.classSessionId}`;
-  return `${kind}:p:${r.studentClassId || 0}-${r.projectedStartHm || '0000'}-${r.sessionDate || ''}`;
+  let match = null;
+  try {
+    const payload = await fetchTrueFitTodaySessions({ token, branchId });
+    match = matchTodaySession(seed, payload?.data);
+  } catch {
+    // The stage API still checks the authenticated teacher and lesson.
+  }
+  if (turn !== navigation.value) return;
+  selectedSession.value = match ? { ...seed, ...match } : seed;
+  resolving.value = false;
 }
 
 function syncRouteFromHash() {
-  const next = parseTrueFitRoute() || { view: 'workspace' };
-  const prevKey = sessionRouteKey(route.value);
-  const nextKey = sessionRouteKey(next);
-  route.value = next;
-  if (prevKey && nextKey && prevKey !== nextKey) {
-    selectedSession.value = null;
-  }
-  hydrateSessionFromRoute();
-}
-
-function hydrateSessionFromRoute() {
-  const r = route.value;
-  if (!r || !['prep','observe','diagnose','remediate','mastery'].includes(r.view)) return;
-
-  if (!selectedSession.value) {
-    selectedSession.value = seedSessionFromPrepRoute(r);
-  } else if (!selectedSession.value.session_date && r.sessionDate) {
-    selectedSession.value = {
-      ...selectedSession.value,
-      session_date: r.sessionDate,
-    };
-  }
-
-  enrichSelectedSessionFromToday();
-}
-
-async function enrichSelectedSessionFromToday() {
-  const seed = selectedSession.value;
-  const r = route.value;
-  if (!seed || !r || !['prep','observe','diagnose','remediate','mastery'].includes(r.view) || !token) return;
-
-  const requestId = ++hydrateRequestId;
-  try {
-    const payload = await fetchTrueFitTodaySessions({ token, branchId });
-    if (requestId !== hydrateRequestId) return;
-    const sessions = Array.isArray(payload?.data) ? payload.data : [];
-    const matched = matchTodaySession(seed, sessions);
-    if (!matched) return;
-    selectedSession.value = {
-      ...seed,
-      ...matched,
-      session_date: r.sessionDate || matched.session_date || seed.session_date,
-    };
-  } catch {
-    // Seeded session remains usable.
-  }
+  if (window.location.hash !== activeHash) openRoute();
 }
 
 function goWorkspace() {
   window.location.hash = buildTrueFitWorkspaceUrl();
-  selectedSession.value = null;
-  syncRouteFromHash();
+  openRoute();
 }
 
-function goPrep(session) {
-  selectedSession.value = session;
-  window.location.hash = buildTrueFitPrepUrl(session);
-  syncRouteFromHash();
+function select(session, buildUrl) {
+  window.location.hash = buildUrl(session);
+  openRoute(session);
 }
 
-function goObserve(session) {
-  selectedSession.value = session;
-  window.location.hash = buildTrueFitObserveUrl(session);
-  syncRouteFromHash();
-}
-
-function goDiagnose(session) {
-  selectedSession.value = session;
-  window.location.hash = buildTrueFitDiagnoseUrl(session);
-  syncRouteFromHash();
-}
-
-function goRemediate(session) {
-  selectedSession.value = session;
-  window.location.hash = buildTrueFitRemediateUrl(session);
-  syncRouteFromHash();
-}
-
-function goMastery(session) {
-  selectedSession.value = session;
-  window.location.hash = buildTrueFitMasteryUrl(session);
-  syncRouteFromHash();
-}
+const goPrep = (session) => select(session, buildTrueFitPrepUrl);
+const goObserve = (session) => select(session, buildTrueFitObserveUrl);
+const goDiagnose = (session) => select(session, buildTrueFitDiagnoseUrl);
+const goRemediate = (session) => select(session, buildTrueFitRemediateUrl);
+const goMastery = (session) => select(session, buildTrueFitMasteryUrl);
 
 function returnToAdmin() {
   window.location.href = buildAdminReturnUrl();
@@ -207,14 +172,12 @@ function returnToAdmin() {
 
 if (typeof window !== 'undefined') {
   window.addEventListener('hashchange', syncRouteFromHash);
+  openRoute();
 }
-
-hydrateSessionFromRoute();
-
-watch(selectedSessionId, (id) => {
-  if (!id && !route.value?.studentClassId) {
-    selectedSession.value = null;
-  }
+watch(() => [token, branchId], goWorkspace);
+onBeforeUnmount(() => {
+  navigation.value++;
+  window.removeEventListener('hashchange', syncRouteFromHash);
 });
 </script>
 

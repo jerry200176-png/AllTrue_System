@@ -2,7 +2,7 @@
   <div class="tf-prep-page">
     <AtPageHeader
       title="AI 備課簡報"
-      description="選擇教材單元後，由系統產生結構化 Teacher Brief（fixture，非外部 LLM）。"
+      description="選擇示範教材，準備教學目標、提問和提示。"
       icon="menu_book"
     >
       <template #actions>
@@ -10,7 +10,12 @@
       </template>
     </AtPageHeader>
 
-    <AtInlineAlert v-if="error" tone="danger" role="alert">{{ error }}</AtInlineAlert>
+    <AtInlineAlert v-if="error" tone="danger" role="alert">
+      {{ error }}
+      <template v-if="!ready" #action>
+        <AtButton variant="ghost" shape="rect" icon="refresh" @click="loadPrep">重新讀取</AtButton>
+      </template>
+    </AtInlineAlert>
 
     <AtCard class="tf-prep-card">
       <div v-if="sessionLabel" class="tf-prep-context" role="status">
@@ -27,12 +32,12 @@
 
       <template v-else>
         <div class="tf-prep-form">
-          <AtField label="教材／單元" hint="合成教材目錄（v0.1），不含真實版權教材內容。">
+          <AtField label="教材／單元" hint="僅用合成教材，未連接外部模型。">
             <AtSelect
               v-model="selectedUnitKey"
               :options="unitOptions"
               placeholder="請選擇教材單元"
-              :disabled="loadingUnits || generating"
+              :disabled="!ready || generating"
             />
           </AtField>
           <AtButton
@@ -40,7 +45,7 @@
             shape="rect"
             icon="auto_awesome"
             :loading="generating"
-            :disabled="!selectedUnitKey || generating"
+            :disabled="!ready || !selectedUnitKey || generating"
             @click="generateBrief"
           >
             產生 Teacher Brief
@@ -54,7 +59,7 @@
         <section v-if="brief" class="tf-brief" aria-label="Teacher Brief">
           <header class="tf-brief__header">
             <h2 class="tf-brief__title">{{ brief.material_title || 'Teacher Brief' }}</h2>
-            <AtBadge tone="info">{{ prepMetaLabel }}</AtBadge>
+            <AtBadge tone="info" :label="prepMetaLabel" />
           </header>
 
           <div class="tf-brief__block" v-for="block in briefBlocks" :key="block.key">
@@ -103,7 +108,8 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref } from 'vue';
+import { lessonRecord } from '../lib/truefitRoute.js';
 import AtPageHeader from '../components/design-system/AtPageHeader.vue';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtCard from '../components/design-system/AtCard.vue';
@@ -128,7 +134,7 @@ const props = defineProps({
 defineEmits(['back', 'continue']);
 
 const error = ref('');
-const loadingUnits = ref(false);
+const ready = ref(false);
 const loadingPrep = ref(false);
 const generating = ref(false);
 const units = ref([]);
@@ -153,7 +159,7 @@ const unitOptions = computed(() => units.value.map((u) => ({
 
 const prepMetaLabel = computed(() => {
   const provider = prep.value?.brief_provider || 'fixture';
-  return `provider: ${provider}`;
+  return provider === 'fixture' ? '示範資料' : provider;
 });
 
 const briefBlocks = computed(() => {
@@ -184,49 +190,35 @@ function sessionQuery() {
   };
 }
 
-async function loadUnits() {
-  loadingUnits.value = true;
-  error.value = '';
-  try {
-    const payload = await fetchTrueFitMaterialUnits({
-      token: props.token,
-      subjectHint: props.session?.subject_name || '',
-    });
-    units.value = Array.isArray(payload?.data) ? payload.data : [];
-  } catch (e) {
-    units.value = [];
-    error.value = e?.message || '教材單元載入失敗';
-  } finally {
-    loadingUnits.value = false;
-  }
-}
-
-async function loadExistingPrep() {
-  if (!props.session) {
-    prep.value = null;
-    return;
-  }
+async function loadPrep() {
+  if (!props.session || loadingPrep.value) return;
   loadingPrep.value = true;
+  ready.value = false;
   error.value = '';
+  const [menu, result] = await Promise.allSettled([
+    fetchTrueFitMaterialUnits({ token: props.token, subjectHint: props.session.subject_name || '' }),
+    fetchTrueFitLessonPrep({ token: props.token, ...sessionQuery() }),
+  ]);
   try {
-    const payload = await fetchTrueFitLessonPrep({
-      token: props.token,
-      ...sessionQuery(),
-    });
-    prep.value = payload?.data || null;
-    if (prep.value?.material_unit_key) {
-      selectedUnitKey.value = prep.value.material_unit_key;
+    if (result.status !== 'fulfilled') throw new Error();
+    prep.value = lessonRecord(result.value, props.session, 'brief', { allowEmpty: true });
+    if (menu.status !== 'fulfilled' || !Array.isArray(menu.value?.data)
+      || menu.value.data.some((unit) => !unit?.key)) {
+      error.value = '教材單元暫時無法載入。';
+      return;
     }
-  } catch (e) {
-    prep.value = null;
-    error.value = e?.message || '備課資料載入失敗';
+    units.value = menu.value.data;
+    selectedUnitKey.value = units.value.find((unit) => unit.key === prep.value?.material_unit_key)?.key || '';
+    ready.value = true;
+  } catch {
+    error.value = '暫時無法確認這堂課的備課紀錄。';
   } finally {
     loadingPrep.value = false;
   }
 }
 
 async function generateBrief() {
-  if (!props.session || !selectedUnitKey.value) return;
+  if (generating.value || !ready.value || !props.session || !selectedUnitKey.value) return;
   generating.value = true;
   error.value = '';
   try {
@@ -236,7 +228,7 @@ async function generateBrief() {
       subjectName: props.session.subject_name || '',
       ...sessionQuery(),
     });
-    prep.value = payload?.data || null;
+    prep.value = lessonRecord(payload, props.session, 'brief');
   } catch (e) {
     error.value = e?.message || 'Teacher Brief 產生失敗';
   } finally {
@@ -244,17 +236,7 @@ async function generateBrief() {
   }
 }
 
-onMounted(async () => {
-  await loadUnits();
-  await loadExistingPrep();
-});
-
-watch(() => props.session, async () => {
-  selectedUnitKey.value = '';
-  prep.value = null;
-  await loadUnits();
-  await loadExistingPrep();
-});
+onMounted(loadPrep);
 </script>
 
 <style scoped>

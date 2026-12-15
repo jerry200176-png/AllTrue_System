@@ -1,6 +1,6 @@
 # AllTrue Production Operations Catalog
 # Authority: ADR-POP-005 | Phase 2: approved catalog operations execute via Pi-local POP
-version: 22
+version: 23
 
 operations:
   reviewed-legacy-reversal-restatement:
@@ -658,8 +658,8 @@ operations:
     business_owner: director-support
     technical_owner: platform-support
     approver_roles: [super_admin]
-    approval_policy: founder-explicit-inapp-decline-logged
-    founder_approval_required: true
+    approval_policy: founder-standing-inapp-lifecycle
+    founder_approval_required: false
     runbook: docs/pop/adr/ADR-POP-015-standing-policy-inapp-lifecycle.md
     alert_group: LINE:ops-support
     escalation_policy: support-escalation

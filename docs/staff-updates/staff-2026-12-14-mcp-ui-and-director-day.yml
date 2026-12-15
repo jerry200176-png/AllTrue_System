@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-14-mcp-ui-and-director-day
+    published_at: "2026-12-14"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 個人中心 AI 助手連線與點名查詢
+    summary: 帳號安全頁現可直接複製 AI 助手連線網址並中斷連線，並新增今日點名摘要唯讀查詢。
+    items:
+      - category: added
+        text: 試點分校主任與管理員可在「個人中心 → 帳號安全」複製連線網址、查看步驟並隨時中斷已授權的 AI 連線。
+      - category: added
+        text: 主任與管理員連上 AI 助手後，可直接詢問所屬分校今日點名、待點名、請假申請中與已結束待補登堂數。
+    source_refs:
+      - "changelog:2026-12-14:mcp-ui-and-director-day"

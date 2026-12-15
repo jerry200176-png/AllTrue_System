@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-14-learning-feedback-filter
+    published_at: "2026-12-14"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 點選新留言立即顯示家長留言
+    summary: 在評量待辦點「新留言／有留言／尚未回覆」時，會自動包含已核准評量並收起課表，不再顯示空白。
+    items:
+      - category: fixed
+        text: 修正老師在「待審核」狀態下點「新留言」時看不到家長留言的問題。
+    source_refs:
+      - "changelog:2026-12-14:learning-feedback-filter"

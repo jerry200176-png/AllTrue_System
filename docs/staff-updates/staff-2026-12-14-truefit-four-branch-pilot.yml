@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-14-truefit-four-branch-pilot
+    published_at: "2026-12-14"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 四校老師開放 TrueFit
+    summary: 興隆、木柵、新店、大安老師可從側邊欄進入 TrueFit，串接既有評量與進度。
+    items:
+      - category: added
+        text: 老師登入後在「今日教學 › TrueFit」開啟今日課次工作台，沿用既有權限。
+      - category: improved
+        text: 工作台同步串接既有評量、段考成績與學習計畫脈絡，協助診斷與補強。
+    source_refs:
+      - "changelog:2026-12-14:truefit-four-branch-pilot"

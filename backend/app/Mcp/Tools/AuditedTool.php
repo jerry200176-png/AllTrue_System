@@ -33,6 +33,14 @@ final class AuditedTool extends Tool
         return $this->operation->output($schema);
     }
 
+    public function toArray(): array
+    {
+        $descriptor = parent::toArray();
+        $descriptor['inputSchema']['additionalProperties'] = false;
+
+        return $descriptor;
+    }
+
     public function handle(Request $request): Response|ResponseFactory
     {
         $start = hrtime(true);
@@ -45,6 +53,10 @@ final class AuditedTool extends Tool
             $input = Schema::object($this->schema(...));
             $keys = array_keys((array) ($input->toArray()['properties'] ?? []));
             try {
+                // Validator returns only declared keys. Dropping a filter would answer a broader question.
+                if (array_diff(array_keys($request->all()), $keys) !== []) {
+                    throw ValidationException::withMessages(['arguments' => 'Unsupported condition']);
+                }
                 // JSON Schema excludes booleans and numeric strings even when PHP can cast them.
                 $rules = Schema::rules($input);
                 foreach ($rules as $key => $constraints) {
@@ -54,7 +66,7 @@ final class AuditedTool extends Tool
             } catch (ValidationException) {
                 $reason = 'invalid_input';
 
-                return Response::error('請依工具的欄位與範圍修正輸入後再查詢。');
+                return Response::error('查詢條件不符合工具的欄位或範圍。請先釐清條件，不要省略條件改查全部。');
             }
             $data = $this->operation->read($http, $args);
             $json = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);

@@ -246,8 +246,8 @@ final class PopOperationService
             throw new RuntimeException('POP request catalog version is stale; create a new draft.');
         }
 
-        // Recheck the live decision for both approval endpoints before acquiring either database lock.
-        if ($request->operation_id === InappReportDeclineLoggedStrategy::OPERATION) {
+        // Recheck the live decision for human approval endpoints before acquiring either database lock.
+        if (!$byStandingPolicy && $request->operation_id === InappReportDeclineLoggedStrategy::OPERATION) {
             if (!preg_match('/^founder-go-[A-Za-z0-9_.:#\/-]+$/D', $approvalReference)) throw new RuntimeException('Decline review requires a case reference.');
             if (!($this->safePlan($entry, $parameters, $requestId)['ok'] ?? false)) throw new RuntimeException('Decline review no longer eligible.');
         }
@@ -261,7 +261,7 @@ final class PopOperationService
                 throw new RuntimeException('POP standing-policy daily cap is exhausted; fail closed.');
             }
             $lockedParameters = json_decode((string) $locked->parameters, true, 512, JSON_THROW_ON_ERROR);
-            if ($locked->operation_id === InappReportDeclineLoggedStrategy::OPERATION) {
+            if (!$byStandingPolicy && $locked->operation_id === InappReportDeclineLoggedStrategy::OPERATION) {
                 // Serialize every human approval path for this report before the first snapshot read.
                 $bugId = (int) $lockedParameters['bug_id'];
                 BugReport::whereKey($bugId)->lockForUpdate()->first();
@@ -1385,20 +1385,6 @@ final class PopOperationService
             && ($entry['snapshot_required'] ?? false) === true
             && ($entry['transaction_required'] ?? false) === true
             && ($entry['rollback_supported'] ?? false) === true
-            && ($entry['verification_required'] ?? false) === true
-            && ($entry['approval_required'] ?? false) === true
-            && ($entry['execution_authority'] ?? null) === 'pop-pi-local'
-            && $roles === ['super_admin']) {
-            return $roles;
-        }
-
-        // #6159: declining a logged report is a product decision; one super_admin approval with a founder-go reference, never a policy.
-        if (($entry['id'] ?? null) === Strategies\InappReportDeclineLoggedStrategy::OPERATION
-            && ($entry['strategy_class'] ?? null) === Strategies\InappReportDeclineLoggedStrategy::class
-            && $policy === 'founder-explicit-inapp-decline-logged'
-            && ($entry['founder_approval_required'] ?? false) === true
-            && ($entry['reversible'] ?? null) === false
-            && ($entry['transaction_required'] ?? false) === true
             && ($entry['verification_required'] ?? false) === true
             && ($entry['approval_required'] ?? false) === true
             && ($entry['execution_authority'] ?? null) === 'pop-pi-local'

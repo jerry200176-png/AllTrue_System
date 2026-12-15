@@ -298,4 +298,51 @@ describe('BillingDocument header layout (in-app #444)', () => {
     const rcpt = readFileSync(resolve(process.cwd(), 'src/components/ReceiptModal.vue'), 'utf8');
     expect(rcpt).toContain('<BillingDocument');
   });
+
+  it('#6345 clarifies unscheduled lessons when count-mode purchased sessions exceed materialized sessions', () => {
+    const baseCourse = {
+      student_class_id: 9, student_name: '測試', subject: '英文', schedule_mode: 'count',
+      sessions_purchased: 8, charged_sessions: 8, remaining_sessions: 7,
+      deduction_basis: 'fixed_session', scheduling_policy: 'auto_recurrence',
+      package_id: null, estimated_amount: 8000,
+      sessions: [
+        { class_session_id: 1, date: '2026-12-12', status: 'attended', start_time: '10:30', end_time: '12:00' },
+        { class_session_id: 2, date: '2026-12-19', status: 'scheduled', start_time: '10:30', end_time: '12:00' },
+      ],
+    };
+    const partial = paymentSlipView(baseCourse);
+    expect(partial.unscheduled_notice).toBe('已排 2 堂／共購 8 堂（尚有 6 堂待排課）');
+    expect(partial.amount).toBe(8000);
+    expect(slipPlainText(partial)).toContain('已排 2 堂／共購 8 堂（尚有 6 堂待排課）');
+    const w = mount(BillingDocument, { props: { doc: partial } });
+    expect(w.get('[data-testid="slip-unscheduled-notice"]').text()).toBe('已排 2 堂／共購 8 堂（尚有 6 堂待排課）');
+
+    // Leave/cancelled rows do not consume purchased quota, so unscheduled count stays accurate.
+    const withLeave = paymentSlipView({
+      ...baseCourse,
+      sessions: [
+        ...baseCourse.sessions,
+        { class_session_id: 3, date: '2026-12-26', status: 'leave_adjusted', start_time: '10:30', end_time: '12:00' },
+      ],
+    });
+    expect(withLeave.unscheduled_notice).toBe('已排 2 堂／共購 8 堂（尚有 6 堂待排課）');
+
+    // Hidden when all purchased sessions are already materialized, or for shared packages / manual_occurrence / early-stopped / date-mode / actual_duration slips.
+    const full = paymentSlipView({ ...baseCourse, sessions_purchased: 2 });
+    expect(full.unscheduled_notice).toBeNull();
+    const sharedPackage = paymentSlipView({ ...baseCourse, package_id: 7 });
+    expect(sharedPackage.unscheduled_notice).toBeNull();
+    const manualPolicy = paymentSlipView({ ...baseCourse, scheduling_policy: 'manual_occurrence' });
+    expect(manualPolicy.unscheduled_notice).toBeNull();
+    const earlyStopped = paymentSlipView({ ...baseCourse, sessions_purchased: 8, charged_sessions: 2 });
+    expect(earlyStopped.unscheduled_notice).toBeNull();
+    const monthly = paymentSlipView({ ...baseCourse, schedule_mode: 'date' });
+    expect(monthly.unscheduled_notice).toBeNull();
+    const actualDuration = paymentSlipView({ ...baseCourse, deduction_basis: 'actual_duration' });
+    expect(actualDuration.unscheduled_notice).toBeNull();
+    const zeroScheduled = paymentSlipView({ ...baseCourse, sessions: [] });
+    expect(zeroScheduled.unscheduled_notice).toBe('已排 0 堂／共購 8 堂（尚有 8 堂待排課）');
+    expect(mount(BillingDocument, { props: { doc: zeroScheduled } }).get('[data-testid="slip-unscheduled-notice"]').text())
+      .toBe('已排 0 堂／共購 8 堂（尚有 8 堂待排課）');
+  });
 });

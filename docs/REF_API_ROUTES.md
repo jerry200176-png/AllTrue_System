@@ -1033,4 +1033,5 @@
 | POST | `api/v1/truefit/observations` | `TrueFitController@upsertObservation` | role+campus |
 | GET | `api/v1/truefit/remediations` | `TrueFitController@showRemediation` | role+campus |
 | POST | `api/v1/truefit/remediations` | `TrueFitController@upsertRemediation` | role+campus |
+| GET | `api/v1/truefit/student-context` | `TrueFitController@studentContext` | role+campus |
 | GET | `api/v1/truefit/today-sessions` | `TrueFitController@todaySessions` | role+campus |

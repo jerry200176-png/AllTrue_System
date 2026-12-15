@@ -841,34 +841,51 @@ const ledgerBothEmpty = computed(() => !hasScopedInvoice.value && (payload.value
 const ledgerExceptions = computed(() => {
   const rows = [];
   const byReceipt = new Map(); // in-app #474: one card per receipt, however many checks it fails
+  const invoiceById = new Map((payload.value?.invoices || []).map((inv) => [Number(inv.id), inv]));
   const history = (payload.value?.invoices || []).filter((inv) => inv.historical_course_missing);
   const historicalIds = new Set(history.map((inv) => Number(inv.id)));
   const historicalReports = new Set(history.flatMap((inv) => [...(inv.reports || []), ...(inv.payments || [])]).map((r) => Number(r.report_id)).filter((id) => id > 0));
+  const uniqueOverpayReportId = (inv) => {
+    if (!inv) return null;
+    const unappliedRows = (inv.payments || []).filter((p) => !p.is_void
+      && !['voided', 'refunded'].includes(p.application_status)
+      && (Number(p.unapplied_amount || 0) > 0 || p.application_status === 'overpayment_pending_review'));
+    if (!unappliedRows.length || unappliedRows.some((p) => !(Number(p.report_id) > 0))) return null;
+    const overpayIds = [...new Set(unappliedRows.map((p) => Number(p.report_id)))];
+    return overpayIds.length === 1 ? overpayIds[0] : null;
+  };
   (payload.value?.anomalies || []).forEach((a, idx) => {
     const manual = a.action?.type === 'manual_review' || historicalIds.has(Number(a.invoice_id)) || historicalReports.has(Number(a.report_id));
-    const anomaly = manual ? { ...a, action: { ...a.action, type: 'manual_review' } } : a;
-    const same = a.report_id ? byReceipt.get(a.report_id) : null;
+    const inv = invoiceById.get(Number(a.invoice_id));
+    const resolvedReportId = a.report_id || (a.code === 'overpayment_pending_review' && inv?.historical_course_missing ? uniqueOverpayReportId(inv) : null);
+    const resolvedMessage = a.code === 'overpayment_pending_review' && inv?.historical_course_missing && /撤銷或轉到其他帳單/.test(a.message || '')
+      ? `原課程已移除，這張帳單多收 ${formatCurrency(inv.overpaid_amount || 0)}，無法在這裡撤銷或轉移。請按「回報給總部」核對這筆多收。`
+      : a.message;
+    const anomaly = manual
+      ? { ...a, ...(resolvedReportId ? { report_id: resolvedReportId } : {}), action: { ...a.action, type: 'manual_review' } }
+      : a;
+    const same = resolvedReportId ? byReceipt.get(resolvedReportId) : null;
     if (same) {
       same.codes.push(a.code);
       same.can_void = same.can_void || anomaly.action?.type === 'void_report';
-      if (manual) Object.assign(same, { ask_hq: true, message: a.message, anomaly });
+      if (manual) Object.assign(same, { ask_hq: true, message: resolvedMessage, anomaly });
       return;
     }
     const row = {
-      key: `a-${idx}-${a.code}-${a.report_id || 'na'}-${a.payment_id || 'na'}`,
+      key: `a-${idx}-${a.code}-${resolvedReportId || 'na'}-${a.payment_id || 'na'}`,
       codes: [a.code],
       title: anomalyLabel(a.code),
-      message: a.message,
+      message: resolvedMessage,
       detail: formatLedgerAnomalyDetail(anomaly),
-      report_id: a.report_id || null,
+      report_id: resolvedReportId || null,
       can_void: anomaly.action?.type === 'void_report',
       ask_hq: manual,
-      drift_line: formatLedgerDriftLine((payload.value?.invoices || []).find((i) => Number(i.id) === Number(a.invoice_id))),
+      drift_line: formatLedgerDriftLine(inv),
       anomaly,
       severity: a.severity === 'critical' ? 0 : 1,
     };
     rows.push(row);
-    if (a.report_id) byReceipt.set(a.report_id, row);
+    if (resolvedReportId) byReceipt.set(resolvedReportId, row);
   });
   rows.forEach((row) => {
     // A server refusal wins over generic receipt advice, including duplicate anomaly cards (#5511).
@@ -877,8 +894,11 @@ const ledgerExceptions = computed(() => {
     if (help) Object.assign(row, help, { detail: '', action_label: '撤銷收據' });
   });
   (payload.value?.invoices || []).forEach((inv) => {
+    const hasHistoricalOverpayCard = !!inv.historical_course_missing
+      && rows.some((row) => row.codes?.includes('overpayment_pending_review') && Number(row.anomaly?.invoice_id) === Number(inv.id));
     (inv.payments || []).forEach((p) => {
       if (p.application_status !== 'overpayment_pending_review') return;
+      if (hasHistoricalOverpayCard) return;
       rows.push({
         key: `p-${p.id}`,
         title: `多收 ${formatCurrency(p.unapplied_amount)}`,
@@ -890,7 +910,7 @@ const ledgerExceptions = computed(() => {
         can_void: !inv.historical_course_missing && !!p.report_id && !p.is_void,
         ask_hq: !!inv.historical_course_missing,
         drift_line: formatLedgerDriftLine(inv),
-        anomaly: { code: 'overpayment_pending_review', invoice_id: inv.id, student_class_id: inv.student_class_id },
+        anomaly: { code: 'overpayment_pending_review', invoice_id: inv.id, student_class_id: inv.student_class_id, ...(p.report_id ? { report_id: p.report_id } : {}) },
         severity: 1,
       });
     });

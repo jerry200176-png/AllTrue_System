@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { resolveDeepLinkBranchId, shouldLiftDefaultWindowForDate, feedbackFocusState } from './learningRecordTarget.js';
+import { resolveDeepLinkBranchId, shouldLiftDefaultWindowForDate, feedbackFocusState, feedbackFilterTransition } from './learningRecordTarget.js';
 
 // 核心回歸 (#54 / #82)：深連結帶的目標分校與目前分校不同時，必須用「目標分校」查課次，
 // 否則跨分校的補填提醒點進去會查無該堂。
@@ -85,6 +85,30 @@ import { resolveDeepLinkBranchId, shouldLiftDefaultWindowForDate, feedbackFocusS
   const z = feedbackFocusState();
   assert.equal(z.feedbackFilter, 'awaiting_reply');
   assert.equal(z.isTeacher, false);
+}
+
+// feedbackFilterTransition (#6346 / in-app #673): clicking 新留言/有留言/尚未回覆 while on 待審核
+// must widen status to all and lift the 90-day window so approved records with parent feedback appear.
+{
+  for (const mode of ['unread', 'has', 'awaiting_reply']) {
+    const t = feedbackFilterTransition(mode, { isTeacher: true });
+    assert.equal(t.widenToAll, true);
+    assert.equal(t.teacherFilterTab, 'all');
+    assert.equal(t.teacherPriorityFilter, 'all');
+    assert.equal(t.onlyUnfilled, false);
+    assert.equal(t.liftWindow, true);
+    assert.equal(t.hideTeacherSchedule, true);
+
+    const d = feedbackFilterTransition(mode, { isTeacher: false });
+    assert.equal(d.widenToAll, true);
+    assert.equal(d.reviewTab, 'all');
+    assert.equal(d.onlyUnfilled, false);
+    assert.equal(d.liftWindow, true);
+    assert.equal(d.hideTeacherSchedule, false);
+  }
+  const reset = feedbackFilterTransition('all', { isTeacher: true });
+  assert.equal(reset.widenToAll, false);
+  assert.equal(reset.hideTeacherSchedule, false);
 }
 
 console.log('learningRecordTarget.test.js OK');

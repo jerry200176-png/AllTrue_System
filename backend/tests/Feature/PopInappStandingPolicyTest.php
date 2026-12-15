@@ -59,7 +59,7 @@ final class PopInappStandingPolicyTest extends TestCase
 
         self::assertSame([$id], $this->policy->approvePending($this->service)['approved']);
         $event = DB::table('pop_approval_events')->where('operation_id', $id)->sole();
-        self::assertSame(['approved', 'policy', 'policy:founder-standing-inapp-lifecycle@9', 'FSD-2026-10-14-II:#4069:#4073:FSD-2026-11-15-INAPP-SUGGESTION-WRITEBACK:FSD-2026-11-17-INAPP-SUBSTANTIVE-FOLLOWUP:#6022', null, str_repeat('a', 40), true, 'approved'],
+        self::assertSame(['approved', 'policy', 'policy:founder-standing-inapp-lifecycle@10', 'FSD-2026-10-14-II:#4069:#4073:#6022:FSD-2026-12-14-DECLINE', null, str_repeat('a', 40), true, 'approved'],
             [$event->event_type, $event->approver_role, $event->approver, $event->approval_reference, $event->approver_id, $event->commit_sha, $event->token_hash !== null, $this->storedStatus($id)]);
 
         self::assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
@@ -117,7 +117,7 @@ final class PopInappStandingPolicyTest extends TestCase
         match ($switch) {
             'flag' => config(['pop_inapp.standing_policy_enabled' => false]),
             'frozen' => $this->editPolicy('lifecycle: active', 'lifecycle: frozen'),
-            'version' => $this->editPolicy('version: 9', 'version: 10'),
+            'version' => $this->editPolicy('version: 10', 'version: 11'),
             'requester' => $this->allowRequester(false),
         };
 
@@ -165,6 +165,32 @@ final class PopInappStandingPolicyTest extends TestCase
         $record = json_decode((string) DB::table('pop_execution_records')->where('operation_id', $id)->where('phase', 'execute')->value('payload'), true);
         self::assertSame([[$keep], [$replied, $moved]], [$record['closed_ids'], $record['skipped_ids']]);
         self::assertSame(['closed', 'resolved', 'in_progress'], BugReport::query()->whereKey([$keep, $replied, $moved])->orderBy('id')->pluck('status')->all());
+    }
+
+    public function test_stale_catalog_version_request_is_denied_and_does_not_block_newer_requests(): void
+    {
+        $staleBug = $this->eligibleBug();
+        $freshBug = $this->eligibleBug();
+        $staleId = $this->drafted([$staleBug], 'req-stale');
+        DB::table('pop_operation_requests')->where('id', $staleId)->update([
+            'catalog_version' => 1,
+            'created_at' => now()->subMinute(),
+        ]);
+        $freshId = $this->drafted([$freshBug], 'req-fresh');
+
+        // Pass 1: stale head-of-line request is cleanly recorded as policy_denied instead of throwing.
+        $first = $this->policy->approvePending($this->service, 1);
+        self::assertSame([[], [$staleId]], [$first['approved'], $first['denied']]);
+        self::assertTrue(DB::table('pop_approval_events')->where('operation_id', $staleId)->where('event_type', 'policy_denied')->exists());
+
+        // Pass 2: newer valid request is immediately approved and executes cleanly.
+        $second = $this->policy->approvePending($this->service, 1);
+        self::assertSame([[$freshId], []], [$second['approved'], $second['denied']]);
+        self::assertSame('succeeded', $this->service->runApprovedLocally($freshId)['status']);
+        self::assertSame(['resolved', 'closed'], [
+            BugReport::query()->whereKey($staleBug)->value('status'),
+            BugReport::query()->whereKey($freshBug)->value('status'),
+        ]);
     }
 
     private function drafted(array $bugIds, string $rid = 'req-001', ?string $key = null, int $campus = 1): string
