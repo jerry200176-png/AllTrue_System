@@ -947,7 +947,7 @@ class AuthController extends Controller
             return null;
         }
         // Same path after re-upload (e.g. avatars/1/avatar.jpg) must change in the browser; append file mtime.
-        $diskPath = PublicAvatarUrl::storedPath($avatar);
+        $diskPath = self::avatarStoredPathForDisk($avatar);
         try {
             if ($diskPath !== null && $diskPath !== '' && Storage::disk('public')->exists($diskPath)) {
                 $v = Storage::disk('public')->lastModified($diskPath);
@@ -964,6 +964,14 @@ class AuthController extends Controller
         }
 
         return $url;
+    }
+
+    /**
+     * Path under storage/app/public for delete/compare (delegates to canonical PublicAvatarUrl::storedPath).
+     */
+    private static function avatarStoredPathForDisk(?string $stored): ?string
+    {
+        return PublicAvatarUrl::storedPath($stored);
     }
 
     private function normalizePhone($raw): ?string
