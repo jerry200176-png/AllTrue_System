@@ -22,7 +22,7 @@ class LeaveTeacherStageController extends Controller
             (string) $request->attributes->get('auth_role'),
             (int) $request->attributes->get('auth_user')->id,
             array_map('intval', $request->attributes->get('auth_campus_ids', [])),
-        )->map(fn (ExceptionWorkflow $w) => $this->serializeCase($w));
+        )->map(fn (ExceptionWorkflow $w) => $this->serializeCase($w, true));
 
         return response()->json(['data' => $items]);
     }
@@ -94,11 +94,11 @@ class LeaveTeacherStageController extends Controller
         }
     }
 
-    private function serializeCase(ExceptionWorkflow $w): array
+    private function serializeCase(ExceptionWorkflow $w, bool $includeSuggestions = false): array
     {
         $payload = $w->payload ?? [];
 
-        return [
+        $out = [
             'id' => (int) $w->id,
             'status' => $w->status,
             'due_at' => optional($w->due_at)->toIso8601String(),
@@ -110,5 +110,11 @@ class LeaveTeacherStageController extends Controller
                 'end_time' => substr((string) $w->classSession->EndTime, 0, 5),
             ] : null,
         ];
+
+        if ($includeSuggestions) {
+            $out['suggested_slots'] = $this->stage->suggestSlots($w);
+        }
+
+        return $out;
     }
 }

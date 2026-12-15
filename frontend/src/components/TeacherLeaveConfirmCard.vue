@@ -12,7 +12,7 @@
           <Badge v-if="cases.length > 0" variant="secondary" data-testid="teacher-leave-count">{{ cases.length }} 筆待處理</Badge>
         </div>
         <p class="tw:m-0 tw:text-sm tw:text-muted-foreground">
-          確認請假並提供 1–5 個可補課時段後，系統會通知家長自行選擇完成補課排程。
+          系統已先篩選不撞堂、不衝堂的可補課時段；勾選要提供給家長的時段即可送出，也可留空僅確認請假由分校安排。
         </p>
       </CardHeader>
 
@@ -31,6 +31,13 @@
               <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
                 <strong class="tw:text-sm">{{ item.student_name || '學生' }}</strong>
                 <Badge v-if="item.is_late" variant="outline">遲請假</Badge>
+                <Badge
+                  v-if="suggestedList(item).length > 0"
+                  variant="secondary"
+                  :data-testid="`teacher-leave-suggested-badge-${item.id}`"
+                >
+                  系統已篩選 {{ suggestedList(item).length }} 個無衝堂時段
+                </Badge>
               </div>
               <p v-if="item.lesson" class="tw:m-0 tw:mt-0.5 tw:text-sm tw:tabular-nums tw:text-muted-foreground">
                 原課堂：{{ item.lesson.date }} {{ item.lesson.start_time }}–{{ item.lesson.end_time }}
@@ -44,23 +51,56 @@
               :data-testid="`teacher-leave-open-${item.id}`"
               @click="openCase(item)"
             >
-              確認並提供補課時段
+              {{ suggestedList(item).length > 0 ? '勾選補課時段並確認' : '確認請假或新增時段' }}
             </Button>
           </div>
 
           <div v-if="activeCaseId === item.id" class="tw:space-y-3 tw:border-t tw:border-border tw:pt-3" :data-testid="`teacher-leave-editor-${item.id}`">
+            <div v-if="suggestedSelections.length > 0" class="tw:space-y-2" data-testid="teacher-leave-suggested-list">
+              <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2">
+                <span class="tw:text-sm tw:font-medium">系統篩選的無衝堂時段（可直接勾選，最多 {{ MAX_SLOTS }} 個）</span>
+                <span class="tw:text-sm tw:text-muted-foreground">已選 {{ totalSelectedCount }}/{{ MAX_SLOTS }}</span>
+              </div>
+              <div class="tw:grid tw:grid-cols-1 tw:gap-2 tw:sm:grid-cols-2">
+                <label
+                  v-for="(sug, idx) in suggestedSelections"
+                  :key="`${sug.date}-${sug.start_time}-${sug.end_time}`"
+                  class="tw:flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:gap-2 tw:rounded-md tw:border tw:border-border tw:px-3 tw:py-2 tw:text-sm"
+                  :data-testid="`suggested-slot-row-${idx}`"
+                >
+                  <input
+                    v-model="sug.selected"
+                    type="checkbox"
+                    class="tw:h-4 tw:w-4 tw:shrink-0"
+                    :disabled="submitting || (!sug.selected && totalSelectedCount >= MAX_SLOTS)"
+                    :data-testid="`suggested-slot-${idx}`"
+                  />
+                  <span class="tw:min-w-0 tw:tabular-nums">
+                    <strong>{{ sug.date }} {{ sug.start_time }}–{{ sug.end_time }}</strong>
+                    <span v-if="sug.note" class="tw:block tw:text-sm tw:text-muted-foreground">{{ sug.note }}</span>
+                  </span>
+                </label>
+              </div>
+            </div>
+
+            <p v-else class="tw:m-0 tw:text-sm tw:text-muted-foreground" data-testid="teacher-leave-no-suggestions">
+              系統暫未篩選出近 14 天內的空檔；您可自行填寫補課時段，或直接點「僅確認請假（交分校安排）」。
+            </p>
+
             <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2">
-              <span class="tw:text-sm tw:font-medium">可提供補課時段（選填，最多 5 個）</span>
+              <span class="tw:text-sm tw:font-medium">
+                {{ suggestedSelections.length > 0 ? '自行新增其他時段（選填）' : '手動填寫補課時段（選填，最多 5 個）' }}
+              </span>
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 class="tw:min-h-11"
-                :disabled="draftSlots.length >= MAX_SLOTS || submitting"
+                :disabled="selectedSuggestedCount + draftSlots.length >= MAX_SLOTS || submitting"
                 data-testid="teacher-leave-add-slot"
                 @click="addSlot(item)"
               >
-                新增補課時段（{{ draftSlots.length }}/{{ MAX_SLOTS }}）
+                新增補課時段（{{ selectedSuggestedCount + draftSlots.length }}/{{ MAX_SLOTS }}）
               </Button>
             </div>
 
@@ -95,7 +135,7 @@
                 <input
                   v-model="slot.end_time"
                   type="time"
-                  class="tw:h-11 tw:w-full tw:rounded-md tw:border tw:bg-background tw:px-2 tw:text-sm tw:text-foreground"
+                  class="tw:h-11 tw:w-full tw:rounded-md tw:border tw:border-border tw:bg-background tw:px-2 tw:text-sm tw:text-foreground"
                   :disabled="submitting"
                   :data-testid="`slot-end-${idx}`"
                 />
@@ -119,9 +159,20 @@
                 class="tw:min-h-11"
                 :disabled="submitting"
                 :data-testid="`teacher-leave-submit-${item.id}`"
-                @click="submitConfirm(item)"
+                @click="submitConfirm(item, false)"
               >
-                {{ submitting ? '送出中…' : (draftSlots.length > 0 ? '送出確認並通知家長選時段' : '僅確認請假（交分校安排補課）') }}
+                {{ submitting ? '送出中…' : (totalSelectedCount > 0 ? `送出確認並提供 ${totalSelectedCount} 個補課時段` : '僅確認請假（交分校安排補課）') }}
+              </Button>
+              <Button
+                v-if="totalSelectedCount > 0"
+                type="button"
+                variant="outline"
+                class="tw:min-h-11"
+                :disabled="submitting"
+                :data-testid="`teacher-leave-confirm-only-${item.id}`"
+                @click="submitConfirm(item, true)"
+              >
+                僅確認請假（交分校安排）
               </Button>
               <Button
                 type="button"
@@ -141,7 +192,7 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { authedFetchRetry401 } from '../lib/authedFetch';
 import { Alert } from './ui/alert';
 import { Badge } from './ui/badge';
@@ -152,11 +203,28 @@ const MAX_SLOTS = 5;
 
 const cases = ref([]);
 const activeCaseId = ref(null);
+const suggestedSelections = ref([]);
 const draftSlots = ref([]);
 const submitting = ref(false);
 const submitError = ref('');
 const successNotice = ref('');
 const requestKeys = new Map();
+
+function suggestedList(item) {
+  return Array.isArray(item?.suggested_slots) ? item.suggested_slots.slice(0, MAX_SLOTS) : [];
+}
+
+const selectedSuggestedCount = computed(
+  () => suggestedSelections.value.filter((s) => s.selected).length,
+);
+
+const filledDraftCount = computed(
+  () => draftSlots.value.filter((s) => Boolean(s.date)).length,
+);
+
+const totalSelectedCount = computed(
+  () => selectedSuggestedCount.value + filledDraftCount.value,
+);
 
 function getRequestKey(caseId) {
   if (!requestKeys.has(caseId)) {
@@ -185,17 +253,27 @@ function openCase(item) {
   activeCaseId.value = item.id;
   submitError.value = '';
   successNotice.value = '';
-  draftSlots.value = [
-    {
-      date: '',
-      start_time: item.lesson?.start_time || '16:00',
-      end_time: item.lesson?.end_time || '18:00',
-    },
-  ];
+  const suggestions = suggestedList(item);
+  suggestedSelections.value = suggestions.map((s) => ({
+    date: s.date,
+    start_time: String(s.start_time || '').slice(0, 5),
+    end_time: String(s.end_time || '').slice(0, 5),
+    note: s.note || '',
+    selected: true,
+  }));
+  draftSlots.value = suggestions.length > 0
+    ? []
+    : [
+        {
+          date: '',
+          start_time: item.lesson?.start_time || '16:00',
+          end_time: item.lesson?.end_time || '18:00',
+        },
+      ];
 }
 
 function addSlot(item) {
-  if (draftSlots.value.length >= MAX_SLOTS) return;
+  if (selectedSuggestedCount.value + draftSlots.value.length >= MAX_SLOTS) return;
   draftSlots.value.push({
     date: '',
     start_time: item.lesson?.start_time || '16:00',
@@ -209,29 +287,49 @@ function removeSlot(idx) {
 
 function cancelEdit() {
   activeCaseId.value = null;
+  suggestedSelections.value = [];
   draftSlots.value = [];
   submitError.value = '';
 }
 
-async function submitConfirm(item) {
+async function submitConfirm(item, confirmOnly = false) {
   submitError.value = '';
   const cleaned = [];
-  for (let i = 0; i < draftSlots.value.length; i += 1) {
-    const s = draftSlots.value[i];
-    if (!s.date && !s.start_time && !s.end_time) continue;
-    if (!s.date || !s.start_time || !s.end_time) {
-      submitError.value = `第 ${i + 1} 個補課時段請填寫完整日期與起訖時間`;
+  if (!confirmOnly) {
+    const seen = new Set();
+    for (const s of suggestedSelections.value) {
+      if (!s.selected) continue;
+      const key = `${s.date}|${s.start_time}|${s.end_time}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      cleaned.push({ date: s.date, start_time: s.start_time, end_time: s.end_time });
+    }
+    for (let i = 0; i < draftSlots.value.length; i += 1) {
+      const s = draftSlots.value[i];
+      if (!s.date) continue;
+      if (!s.start_time || !s.end_time) {
+        submitError.value = `第 ${i + 1} 個自訂補課時段請填寫完整日期與起訖時間`;
+        return;
+      }
+      if (s.start_time >= s.end_time) {
+        submitError.value = `第 ${i + 1} 個自訂補課時段的結束時間必須晚於開始時間`;
+        return;
+      }
+      const normalized = {
+        date: s.date,
+        start_time: s.start_time.slice(0, 5),
+        end_time: s.end_time.slice(0, 5),
+      };
+      const key = `${normalized.date}|${normalized.start_time}|${normalized.end_time}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        cleaned.push(normalized);
+      }
+    }
+    if (cleaned.length > MAX_SLOTS) {
+      submitError.value = `最多提供 ${MAX_SLOTS} 個補課時段`;
       return;
     }
-    if (s.start_time >= s.end_time) {
-      submitError.value = `第 ${i + 1} 個補課時段的結束時間必須晚於開始時間`;
-      return;
-    }
-    cleaned.push({
-      date: s.date,
-      start_time: s.start_time.slice(0, 5),
-      end_time: s.end_time.slice(0, 5),
-    });
   }
 
   submitting.value = true;
@@ -255,6 +353,7 @@ async function submitConfirm(item) {
     requestKeys.delete(item.id);
     cases.value = cases.value.filter((c) => c.id !== item.id);
     activeCaseId.value = null;
+    suggestedSelections.value = [];
     draftSlots.value = [];
     const who = item.student_name || '學生';
     successNotice.value = cleaned.length > 0

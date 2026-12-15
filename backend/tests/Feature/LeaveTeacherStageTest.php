@@ -320,11 +320,60 @@ class LeaveTeacherStageTest extends TestCase
         $this->assertSame('open', ExceptionWorkflow::find($id)->status);
     }
 
-    public function test_xindian_pilot_campus_9_is_enabled_in_default_config(): void
+    public function test_four_pilot_campuses_are_enabled_in_default_config(): void
     {
         $cfg = require base_path('config/leave_teacher.php');
-        $this->assertContains(9, $cfg['campus_ids']);
+        foreach ([9, 15, 16, 17] as $pilotCampusId) {
+            $this->assertContains($pilotCampusId, $cfg['campus_ids']);
+        }
         $this->assertNotContains(1, $cfg['campus_ids']);
+    }
+
+    public function test_pending_suggests_conflict_free_slots_read_only_and_teacher_can_submit_them(): void
+    {
+        [$teacher, $teacherToken] = $this->makeTeacher();
+        [$student, $course, $session, $phone] = $this->makeCase($teacher->id);
+        $parent = $this->parentLogin($student->name, $phone);
+        $id = (int) $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", [], $this->bearer($parent))
+            ->assertOk()->json('workflow.id');
+
+        // Block teacher on 2026-05-07 18:30-20:30 and student on 2026-05-08 18:30-20:30.
+        $this->occupyTeacher($teacher->id, '2026-05-07');
+        ClassSession::create([
+            'StudentClassID' => $course->ID, 'SessionDate' => '2026-05-08',
+            'StartTime' => '18:30', 'EndTime' => '20:30', 'Status' => 'scheduled',
+        ]);
+
+        $pending = $this->getJson('/api/v1/leave-cases/pending', $this->bearer($teacherToken))->assertOk();
+        $suggested = $pending->json('data.0.suggested_slots');
+        $this->assertIsArray($suggested);
+        $this->assertNotEmpty($suggested);
+        $this->assertLessThanOrEqual(5, count($suggested));
+        // Strictly read-only: listing pending cases must not create candidate rows or advance status.
+        $this->assertSame(0, DB::table('exception_workflow_candidates')->where('workflow_id', $id)->count());
+        $this->assertSame('teacher_pending', ExceptionWorkflow::find($id)->status);
+
+        foreach ($suggested as $slot) {
+            $this->assertNotSame('2026-05-07|18:30|20:30', "{$slot['date']}|{$slot['start_time']}|{$slot['end_time']}");
+            $this->assertNotSame('2026-05-08|18:30|20:30', "{$slot['date']}|{$slot['start_time']}|{$slot['end_time']}");
+        }
+
+        // Teacher confirms directly with two of the system-suggested slots without typing anything.
+        $chosen = array_map(
+            fn (array $s) => ['date' => $s['date'], 'start_time' => $s['start_time'], 'end_time' => $s['end_time']],
+            array_slice($suggested, 0, 2),
+        );
+        $this->postJson("/api/v1/leave-cases/{$id}/teacher-confirm", [
+            'request_key' => 'auto-sugg-1',
+            'slots' => $chosen,
+        ], $this->bearer($teacherToken))->assertOk()->assertJsonPath('data.status', 'parent_choosing');
+
+        $parentSlots = $this->getJson("/api/v1/parent/leave-cases/{$id}/slots", $this->bearer($parent))
+            ->assertOk()->assertJsonCount(count($chosen), 'data.slots')->json('data.slots');
+        $this->postJson("/api/v1/parent/leave-cases/{$id}/pick", [
+            'request_key' => 'auto-pick-1',
+            'slot_id' => $parentSlots[0]['id'],
+        ], $this->bearer($parent))->assertOk()->assertJsonPath('data.case.status', 'confirmed');
     }
 
     public function test_substitute_counts_as_the_lessons_teacher(): void

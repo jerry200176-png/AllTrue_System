@@ -98,4 +98,60 @@ describe('TeacherLeaveConfirmCard (#6224)', () => {
     expect(w.find('[data-testid="teacher-leave-case-77"]').exists()).toBe(true);
     expect(w.get('[data-testid="slot-date-0"]').element.value).toBe('2026-12-22');
   });
+
+  it('pre-selects system-screened conflict-free slots and lets teacher uncheck or confirm-only', async () => {
+    authedFetchRetry401
+      .mockResolvedValueOnce(json({
+        data: [
+          {
+            id: 88,
+            status: 'teacher_pending',
+            student_name: '陳小安',
+            is_late: false,
+            lesson: { date: '2026-12-18', start_time: '18:30', end_time: '20:30' },
+            suggested_slots: [
+              { date: '2026-12-19', start_time: '18:30', end_time: '20:30', note: '老師此時段無其他學生' },
+              { date: '2026-12-20', start_time: '18:30', end_time: '20:30', note: '老師此時段無其他學生' },
+            ],
+          },
+          {
+            id: 89,
+            status: 'teacher_pending',
+            student_name: '張小寶',
+            is_late: false,
+            lesson: { date: '2026-12-18', start_time: '16:00', end_time: '18:00' },
+            suggested_slots: [
+              { date: '2026-12-21', start_time: '16:00', end_time: '18:00', note: '老師此時段無其他學生' },
+            ],
+          },
+        ],
+      }))
+      .mockResolvedValueOnce(json({ data: { id: 88, status: 'parent_choosing' } }))
+      .mockResolvedValueOnce(json({ data: { id: 89, status: 'teacher_confirmed' } }));
+
+    const w = mount(TeacherLeaveConfirmCard);
+    await flushPromises();
+
+    expect(w.get('[data-testid="teacher-leave-suggested-badge-88"]').text()).toContain('2 個無衝堂時段');
+    await w.get('[data-testid="teacher-leave-open-88"]').trigger('click');
+
+    // Uncheck the second suggestion and submit the first without manual typing.
+    await w.get('[data-testid="suggested-slot-1"]').setValue(false);
+    await w.get('[data-testid="teacher-leave-submit-88"]').trigger('click');
+    await flushPromises();
+
+    const [, init1] = authedFetchRetry401.mock.calls[1];
+    expect(JSON.parse(init1.body).slots).toEqual([
+      { date: '2026-12-19', start_time: '18:30', end_time: '20:30' },
+    ]);
+
+    // Case 89: teacher can confirm leave only without being forced to offer slots.
+    await w.get('[data-testid="teacher-leave-open-89"]').trigger('click');
+    await w.get('[data-testid="teacher-leave-confirm-only-89"]').trigger('click');
+    await flushPromises();
+
+    const [, init2] = authedFetchRetry401.mock.calls[2];
+    expect(JSON.parse(init2.body).slots).toEqual([]);
+    expect(w.get('[data-testid="teacher-leave-success"]').text()).toContain('由分校協助安排補課');
+  });
 });

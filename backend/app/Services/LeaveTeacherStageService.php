@@ -20,11 +20,13 @@ use Illuminate\Support\Facades\DB;
 class LeaveTeacherStageService
 {
     public const MAX_SLOTS = 5;
+    public const SUGGEST_WINDOW_DAYS = 14;
 
     public function __construct(
         private readonly ExceptionWorkflowService $workflows,
         private readonly ExceptionWorkflowController $booking,
         private readonly NotificationDeliveryService $deliveries,
+        private readonly ExceptionWorkflowCandidateGenerator $candidateGenerator,
     ) {
     }
 
@@ -79,7 +81,7 @@ class LeaveTeacherStageService
     /** @return \Illuminate\Database\Eloquent\Collection<int, ExceptionWorkflow> */
     public function pendingFor(string $role, int $userId, array $campusIds)
     {
-        $q = ExceptionWorkflow::query()->with(['student', 'classSession'])
+        $q = ExceptionWorkflow::query()->with(['student', 'classSession', 'studentClass'])
             ->where('type', 'student_leave')->where('status', ExceptionWorkflow::TEACHER_PENDING);
         if ($role === 'teacher') {
             $q->where('teacher_user_id', $userId);
@@ -88,6 +90,79 @@ class LeaveTeacherStageService
         }
 
         return $q->orderBy('due_at')->limit(100)->get();
+    }
+
+    /**
+     * Read-only conflict-free makeup slot suggestions for the teacher to choose from.
+     * Every returned slot passes both ExceptionWorkflowCandidateGenerator and the same
+     * ScheduleGuardService teacher/room/student overlap checks used at booking time.
+     *
+     * @return array<int, array{date: string, start_time: string, end_time: string, note: string}>
+     */
+    public function suggestSlots(ExceptionWorkflow $w, int $limit = self::MAX_SLOTS): array
+    {
+        $w->loadMissing(['studentClass', 'classSession']);
+        if (!$w->studentClass || !$w->classSession || $this->isMonthly($w->studentClass) || !empty($w->payload['is_late'])) {
+            return [];
+        }
+
+        $tz = config('app.timezone', 'Asia/Taipei');
+        $now = now($tz);
+        $sourceDate = Carbon::parse($w->classSession->SessionDate, $tz)->startOfDay();
+        $start = $now->copy()->startOfDay()->addDay()->max($sourceDate->copy()->addDay());
+        $end = $start->copy()->addDays(self::SUGGEST_WINDOW_DAYS - 1);
+        $preferredStart = substr((string) $w->classSession->StartTime, 0, 5);
+
+        try {
+            $rawCandidates = $this->candidateGenerator->preview(
+                $w,
+                $start->toDateString(),
+                $end->toDateString(),
+                max($limit * 3, 15),
+                (int) $w->teacher_user_id > 0 ? (int) $w->teacher_user_id : null,
+                $preferredStart !== '' ? $preferredStart : null,
+            );
+        } catch (\Throwable) {
+            return [];
+        }
+
+        $verified = [];
+        $seen = [];
+        foreach ($rawCandidates as $raw) {
+            $date = Carbon::parse((string) $raw['candidate_date'])->toDateString();
+            $startTime = substr((string) $raw['start_time'], 0, 5);
+            $endTime = substr((string) $raw['end_time'], 0, 5);
+            $dedupKey = "{$date}|{$startTime}|{$endTime}";
+            if (isset($seen[$dedupKey]) || $endTime <= $startTime) {
+                continue;
+            }
+            $startAt = Carbon::parse("{$date} {$startTime}", $tz);
+            if ($startAt->lte($now)) {
+                continue;
+            }
+            $candidate = new ExceptionWorkflowCandidate([
+                'workflow_id' => $w->id,
+                'candidate_date' => $date,
+                'start_time' => $startTime,
+                'end_time' => $endTime,
+                'teacher_id' => $w->teacher_user_id ?: null,
+            ]);
+            if (!$this->slotFree($w, $candidate, false)) {
+                continue;
+            }
+            $seen[$dedupKey] = true;
+            $verified[] = [
+                'date' => $date,
+                'start_time' => $startTime,
+                'end_time' => $endTime,
+                'note' => (string) (($raw['reasons'][0] ?? null) ?: '老師與學生皆無衝堂'),
+            ];
+            if (count($verified) >= $limit) {
+                break;
+            }
+        }
+
+        return $verified;
     }
 
     /**
@@ -169,10 +244,10 @@ class LeaveTeacherStageService
     }
 
     /**
-     * Teacher/room/campus capacity re-checked under the existing guard lock (call inside the write transaction),
-     * and the student's own other lessons on any campus. The teacher is whoever teaches the original lesson.
+     * Teacher/room/campus capacity checked via ScheduleGuardService (lock=true inside write transactions,
+     * lock=false for read-only suggestion screening), plus the student's own other lessons on any campus.
      */
-    private function slotFree(ExceptionWorkflow $w, ExceptionWorkflowCandidate $candidate): bool
+    private function slotFree(ExceptionWorkflow $w, ExceptionWorkflowCandidate $candidate, bool $lock = true): bool
     {
         $w->loadMissing(['studentClass', 'classSession']);
         $date = Carbon::parse($candidate->candidate_date)->toDateString();
@@ -184,7 +259,7 @@ class LeaveTeacherStageService
         $guard = app(ScheduleGuardService::class);
 
         return $w->studentClass !== null
-            && $guard->validateCourseOccurrence($w->studentClass, (int) $w->campus_id, $date, $start, $end, true, $source) === []
+            && $guard->validateCourseOccurrence($w->studentClass, (int) $w->campus_id, $date, $start, $end, $lock, $source) === []
             && $guard->studentOverlapConflict($w->studentClass, $date, $start, $end) === null;
     }
 
