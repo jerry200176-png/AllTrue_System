@@ -32,6 +32,7 @@ export function mapCalendarCourse(c) {
     sessions_purchased: c.sessions_purchased ?? c.SessionCount ?? 0,
     scheduling_policy: c.scheduling_policy || 'auto_recurrence',
     room_id: c.RoomID || c.room_id || '',
+    room_name: String(c.room_name ?? '').trim(),
   };
 }
 

@@ -1,3 +1,4 @@
+import { roomKey, roomNames, unknownRoomName } from './calendarRoomLabels.js';
 import { classTypeLabel } from './calendarFormat.js';
 import { getStudentCourseSubjectDisplayLabel } from './studentCourseSubjectDisplay.js';
 
@@ -101,7 +102,7 @@ function scheduleKey(schedule) {
 export function projectPrintRows({ courses = [], sessions = [], schedules = [], teachers = [], rooms = [], range }) {
   const courseMap = new Map(courses.map((course) => [courseKey(course), course]));
   const teacherMap = new Map(teachers.map((teacher) => [String(first(teacher?.id, teacher?.teacher_id)), first(teacher?.name, teacher?.username, teacher?.Name, '未指派')]));
-  const roomMap = new Map(rooms.map((room) => [String(first(room?.id, room?.room_id)), first(room?.name, room?.label, room?.room_name, '')]));
+  const roomMap = roomNames(rooms);
   const scheduleMap = new Map();
   schedules.forEach((schedule) => {
     const key = scheduleKey(schedule);
@@ -121,7 +122,7 @@ export function projectPrintRows({ courses = [], sessions = [], schedules = [], 
     const course = courseMap.get(String(first(session?.studentClassId, session?.student_class_id, session?.StudentClassID))) || {};
     const scheduleEntries = scheduleMap.get(key) || [];
     const teacherId = first(session?.teacherId, session?.teacher_id, course?.teacher_id);
-    const roomId = first(course?.room_id, course?.RoomID, session?.room_id, session?.roomId);
+    const roomId = roomKey(first(course?.room_id, course?.RoomID, session?.room_id, session?.roomId));
     const markers = [...new Set([
       ...exceptionMarkers({}, session, first(course?.teacher_id, course?.TeacherID)),
       ...scheduleEntries.flatMap((schedule) => exceptionMarkers(schedule, session, first(course?.teacher_id, course?.TeacherID))),
@@ -138,7 +139,7 @@ export function projectPrintRows({ courses = [], sessions = [], schedules = [], 
       subjectName: getStudentCourseSubjectDisplayLabel(course?.subject || course?.subject_name ? course : { subject: first(session?.subjectName, session?.subject, '') }) || '—',
       classTypeLabel: classTypeLabel(first(course?.class_type_label, course?.class_type, '—')),
       effectiveTeacherName: first(session?.teacherName, session?.teacher_name, teacherMap.get(String(teacherId)), '未指派'),
-      roomLabel: roomMap.get(String(roomId)) || first(course?.room_name, session?.room_name, '未設定教室'),
+      roomLabel: roomMap.get(roomId) || first(course?.room_name, session?.room_name, roomId ? unknownRoomName : '未設定教室'),
       statusCode: first(session?.status, session?.Status, 'scheduled'),
       statusLabel: labelStatus(first(session?.status, session?.Status)),
       markers,

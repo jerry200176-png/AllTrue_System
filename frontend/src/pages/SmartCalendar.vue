@@ -105,7 +105,7 @@
                 <div class="toolbar-filters">
                   <select v-model="roomFilter" class="toolbar-room-select tw:h-11 tw:max-w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-3 tw:text-tpl-caption tw:text-foreground" title="依教室篩選老師欄" aria-label="依教室篩選">
                     <option value="">全部教室</option>
-                    <option v-for="r in allRoomOptions" :key="r" :value="r">教室 {{ r }}</option>
+                    <option v-for="r in allRoomOptions" :key="r.id" :value="r.id">{{ r.name }}</option>
                   </select>
                   <Input v-model="teacherSearch" type="search" class="tw:h-11 tw:basis-36 tw:grow tw:text-tpl-caption" placeholder="搜尋老師…" aria-label="搜尋老師" autocomplete="off" />
                   <Input v-model="studentSearch" type="search" class="tw:h-11 tw:basis-36 tw:grow tw:text-tpl-caption" placeholder="搜尋學生…" aria-label="搜尋學生" autocomplete="off" />
@@ -708,6 +708,7 @@ import {
   normalizeTimeTo30,
   computeEndTime,
 } from '../lib/calendarFormat.js';
+import { calendarRoomOptions, courseRoomKey, roomCaption, roomKey, roomNames, unknownRoomName } from '../lib/calendarRoomLabels.js';
 import { resolveCalendarDropAction } from '../lib/calendarDropRouting.js';
 // #740 Step 3：教師配色（有狀態 memo）
 import { getTeacherCardColors, getTeacherColor, getTeacherOnColor, setTeacherColorChoices } from '../lib/teacherColor.js';
@@ -985,7 +986,7 @@ const schedulerInitialTeacherId = computed(() => resolveCreateTeacherId(modalFor
 const schedulerRooms = computed(() => (
   (pickerRoomList.value.length ? pickerRoomList.value : roomList.value || []).map((r) => ({
     id: Number(r?.id ?? 0),
-    name: r?.name || `#${r?.id ?? ''}`,
+    name: r?.name || unknownRoomName,
   })).filter((r) => Number.isFinite(r.id) && r.id > 0)
 ));
 
@@ -1764,16 +1765,23 @@ const filterTeacherOptions = computed(() => {
   });
 });
 
+const allRoomOptions = computed(() => {
+  const assigned = isTeacher.value
+    ? courses.value.filter(c => String(c.teacher_id) === currentTeacherId.value)
+    : courses.value;
+  return calendarRoomOptions(assigned, roomList.value, pickerRoomList.value);
+});
+const roomLabels = computed(() => roomNames(allRoomOptions.value));
+function teacherRooms(assigned) {
+  const roomIds = [...new Set(assigned.map(courseRoomKey).filter(Boolean))];
+  return { roomIds, roomLabel: roomCaption(roomIds, roomLabels.value) };
+}
+
 const visibleTeachers = computed(() => {
   const teacherList = filterTeacherOptions.value.map(t => {
     const aliasSet = new Set((t.alias_ids || [t.id]).map((id) => Number(id)));
     const teacherCourses = courses.value.filter(c => aliasSet.has(Number(c.teacher_id || 0)));
-    const rooms = [...new Set(teacherCourses.map(c => c.room_id || c.RoomID).filter(Boolean))];
-    return {
-      ...t,
-      roomLabel: rooms.length > 0 ? `教室 ${rooms.join(', ')}` : '',
-      roomIds: rooms
-    };
+    return { ...t, ...teacherRooms(teacherCourses) };
   });
   let filtered = teacherList;
   if (roomFilter.value) {
@@ -1812,8 +1820,7 @@ const visibleTeachers = computed(() => {
         filtered = [{
           id: mine.teacher_id,
           username: mine.teacher_name || '我的課表',
-          roomLabel: '',
-          roomIds: [],
+          ...teacherRooms(courses.value.filter(c => String(c.teacher_id) === currentTeacherId.value)),
         }];
       }
     }
@@ -1913,15 +1920,6 @@ const weekViewSelectedLabel = computed(() => {
     .filter(Boolean);
   if (names.length <= 3) return names.join('、');
   return names.slice(0, 2).join('、') + ` 等 ${names.length} 位`;
-});
-
-const allRoomOptions = computed(() => {
-  const roomSet = new Set();
-  courses.value.forEach(c => {
-    const rid = c.room_id || c.RoomID;
-    if (rid) roomSet.add(String(rid));
-  });
-  return Array.from(roomSet).sort();
 });
 
 const isTeacherGridCompact = computed(() => visibleTeachers.value.length >= 10);
@@ -2025,7 +2023,13 @@ const teacherGroups = computed(() => {
 });
 
 // --- Room Loading & CRUD ---
+const roomRows = json => Array.isArray(json) ? json : (Array.isArray(json?.data) ? json.data : []);
+let roomRequestSeq = 0;
+onUnmounted(() => { roomRequestSeq += 1; });
 const loadRooms = async () => {
+  const request = ++roomRequestSeq;
+  const branch = props.branchId;
+  const current = () => request === roomRequestSeq && branch === props.branchId;
   const session = JSON.parse(localStorage.getItem('alltrue_session') || '{}');
   const token = session?.access_token || '';
   if (!token || (!isTeacher.value && !props.branchId)) return;
@@ -2037,8 +2041,10 @@ const loadRooms = async () => {
     });
     if (res.ok) {
       const json = await res.json();
-      roomList.value = Array.isArray(json) ? json : (json?.data || []);
+      if (!current()) return;
+      roomList.value = roomRows(json);
     }
+    if (!current()) return;
     // #5874: never keep the previous campus's shared rooms; until (or unless) the new list arrives the picker uses roomList.
     pickerRoomList.value = [];
     if (props.branchId) {
@@ -2047,7 +2053,7 @@ const loadRooms = async () => {
       });
       if (shared.ok) {
         const json = await shared.json();
-        pickerRoomList.value = Array.isArray(json) ? json : [];
+        if (current()) pickerRoomList.value = roomRows(json);
       }
     }
   } catch (e) {
@@ -2660,8 +2666,8 @@ const currentRollCall = computed(() => {
 // #740 Modals：sessionEdit 分組 props（display 類見 getStudentName 之後）
 const sessionEditSession = computed(() => {
   const c = courses.value.find((item) => item.id === editingCourseId.value);
-  const roomId = c?.room_id || c?.RoomID || modalForm.value.room_id || '';
-  const roomName = roomId ? `教室 ${roomId}` : '';
+  const roomId = courseRoomKey(c) || roomKey(modalForm.value.room_id);
+  const roomName = roomId ? roomCaption([roomId], roomLabels.value) : '';
   const branchName = branchNameMap.value?.[String(props.branchId)] || '';
 
   return {
@@ -2905,7 +2911,13 @@ const getStudentName = (sid) => {
 
 const reloadCalendarData = () => reloadCalendarDataCore(loadRooms, loadSubjects);
 
-watch(() => props.branchId, () => { reloadCalendarData(); void loadPartnerCampuses(); });
+watch(() => props.branchId, () => {
+  roomFilter.value = '';
+  roomList.value = [];
+  pickerRoomList.value = [];
+  reloadCalendarData();
+  void loadPartnerCampuses();
+});
 
 watch(
   [displayYear, displayMonth, displayWeek, weekOffset],
