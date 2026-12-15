@@ -751,7 +751,7 @@ import { isDirectorRole } from '../lib/roleCapabilities.js';
 import { summarizeBatchResults } from '../lib/batchResultSummary.js';
 import { usePageLifetime } from '../composables/usePageLifetime';
 import { useToast } from '../composables/useToast';
-import { authedFetch } from '../lib/authedFetch.js';
+import { authedFetch as authedFetchForPage } from '../lib/authedFetch.js';
 import WaiveCourseDialog from '../components/tuition/WaiveCourseDialog.vue';
 import { exportBillsXlsx } from '../lib/billExport.js';
 import * as paymentActions from '../lib/paymentActions.js';
@@ -809,6 +809,7 @@ const props = defineProps({
 const emit = defineEmits(['navigate', 'clear-initial-tab', 'clear-initial-context']);
 
 const pageLifetime = usePageLifetime();
+const authedFetch = pageLifetime.guardFetch(authedFetchForPage);
 const loading = ref(false);
 const error = ref('');
 
@@ -1497,7 +1498,7 @@ async function exportBills(payload) {
   if (!payload.items.length || csvExporting.value) return;
   csvExporting.value = true;
   try {
-    await exportBillsXlsx({ branchId: props.branchId, ...payload });
+    await exportBillsXlsx({ branchId: props.branchId, ...payload }, () => pageLifetime.active);
     showToast(`已匯出 ${payload.items.length} 筆`);
   } catch (e) {
     showToast(humanizeApiErrorMessage(e.message, '匯出失敗'), 'error');
@@ -1639,6 +1640,7 @@ async function exportAccountingCSV() {
   accountingExporting.value = true;
   try {
     const payload = await fetchAccountingExportRows();
+    if (!pageLifetime.active) return;
     const data = payload.data || [];
     if (!data.length) {
       showToast('目前篩選條件沒有可匯出的收據流水紀錄', 'warning');
@@ -1667,6 +1669,7 @@ async function exportAccountingPDF() {
 
   try {
     const payload = await fetchAccountingExportRows();
+    if (!pageLifetime.active) { printWindow.close(); return; }
     const data = payload.data || [];
     if (!data.length) {
       printWindow.close();
@@ -1846,19 +1849,23 @@ function openVoidDialog(row) {
 }
 
 async function confirmVoid() {
-  if (!voidTarget.value || !voidReason.value.trim()) return;
+  if (!pageLifetime.active || voidLoading.value || !voidTarget.value || !voidReason.value.trim()) return;
+  const target = voidTarget.value;
+  const reason = voidReason.value.trim();
 
   voidLoading.value = true;
   try {
     // Issue 4011: a package row's receipt can sit on a non-anchor member; reverse the report the row shows, not the anchor's.
     const pkgReceipt = voidTarget.value.package_id != null ? Number(voidTarget.value.receipt_report_id || 0) : 0;
     const reportId = Number(voidTarget.value.report_id || 0) || pkgReceipt || await findConfirmedReportForClass(voidTarget.value);
+    if (!pageLifetime.active || !voidDialogOpen.value || voidTarget.value !== target) return;
     if (!reportId) {
       showToast('找不到此課程的已確認核帳紀錄', 'error');
       return;
     }
 
-    const res = await paymentActions.voidReport(reportId, voidReason.value.trim());
+    const res = await paymentActions.voidReport(reportId, reason);
+    if (!pageLifetime.active || voidTarget.value !== target) return;
     if (!res.ok) throw new Error(res.message);
     voidDialogOpen.value = false;
     showToast('已撤銷收款，狀態已重置', 'warning');

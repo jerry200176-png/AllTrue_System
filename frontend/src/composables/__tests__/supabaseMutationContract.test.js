@@ -40,4 +40,31 @@ describe('API compatibility query builder', () => {
     expect(data).toEqual({ id: 5984 });
     expect(fetchMock.mock.calls[0][1].method).toBe('GET');
   });
+
+  it.each([401, 419])('does not clear a new login for a late %s from a calendar write', async status => {
+    const session = { user: { id: 17 }, access_token: 'offline-first' };
+    const next = JSON.stringify({ user: { id: 42 }, access_token: 'offline-next' });
+    localStorage.setItem('alltrue_session', JSON.stringify(session));
+    const notify = vi.spyOn(supabase.auth, '_notify');
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      localStorage.setItem('alltrue_session', next);
+      return new Response('{}', { status });
+    });
+    const { error } = await supabase.from('schedules').delete().eq('id', 42);
+    expect(error?.message).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(notify).not.toHaveBeenCalled();
+    expect(localStorage.getItem('alltrue_session')).toBe(next);
+  });
+
+  it.each([401, 419])('still signs out the current session on %s', async status => {
+    const session = { user: { id: 17 }, access_token: 'offline-current' };
+    localStorage.setItem('alltrue_session', JSON.stringify(session));
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status }));
+    const notify = vi.spyOn(supabase.auth, '_notify');
+    const { error } = await supabase.from('schedules').select('id');
+    expect(error?.message).toBeTruthy();
+    expect(notify).toHaveBeenCalledWith('SIGNED_OUT', null);
+    expect(localStorage.getItem('alltrue_session')).toBeNull();
+  });
 });

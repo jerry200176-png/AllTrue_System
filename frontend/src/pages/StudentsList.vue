@@ -671,8 +671,8 @@
                 <Label for="student-rfid">RFID</Label>
                 <Input id="student-rfid" v-model="studentForm.rfid" readonly :class="[STUDENT_EDITOR_INPUT, 'tw:bg-muted']" placeholder="刷卡後點「綁定卡片」" />
                 <div class="tw:flex tw:flex-wrap tw:gap-2">
-                  <button type="button" :class="rowAction.secondary" @click="bindRfidFromTemp">{{ studentForm.rfid ? '重新綁定卡片' : '綁定卡片' }}</button>
-                  <button v-if="editingStudentId && studentForm.rfid" type="button" :class="rowAction.secondary" @click="unbindStudentRfid">解除綁定</button>
+                  <button type="button" :class="rowAction.secondary" :disabled="studentSaving || studentForm.cardBusy" @click="bindRfidFromTemp">{{ studentForm.rfid ? '重新綁定卡片' : '綁定卡片' }}</button>
+                  <button v-if="editingStudentId && studentForm.rfid" type="button" :class="rowAction.secondary" :disabled="studentSaving || studentForm.cardBusy" @click="unbindStudentRfid">解除綁定</button>
                 </div>
               </div>
             </section>
@@ -760,9 +760,10 @@
           </div>
         </div>
 
+        <p v-if="studentSaveError" :class="['tw:m-0 tw:max-h-32 tw:shrink-0 tw:overflow-y-auto tw:px-4 tw:py-2 tw:text-tpl-body', toneText.danger]" role="alert">{{ studentSaveError }}</p>
         <DialogFooter class="tw:shrink-0 tw:flex-row tw:justify-end tw:border-t tw:border-border tw:px-4 tw:py-3 tw:sm:px-6">
           <Button type="button" variant="outline" :class="control.row" @click="closeStudentModal">取消</Button>
-          <Button type="button" :class="control.row" @click="submitStudent">儲存</Button>
+          <Button type="button" :class="control.row" :disabled="studentSaving || studentForm.cardBusy" @click="submitStudent">{{ studentSaving ? '儲存中…' : '儲存' }}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -1078,12 +1079,12 @@
 import { ymdInTaipei } from '@/lib/sessionDates.js';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
 import LinePairingDialog from '../components/LinePairingDialog.vue';
-import { askConfirm, useScopedConfirm } from '../composables/useConfirmDialog';
+import { useScopedConfirm } from '../composables/useConfirmDialog';
 import { ref, onMounted, onActivated, onDeactivated, onUnmounted, watch, computed, nextTick } from 'vue';
 import { usePageLifetime } from '../composables/usePageLifetime';
 import { registerPageDiagnostics } from '../lib/pageDiagnostics';
 import { supabase } from '../supabase';
-import { authedFetch, getAccessToken } from '../lib/authedFetch';
+import { authedFetch as authedFetchForPage, getAccessToken } from '../lib/authedFetch';
 import { humanizeApiErrorMessage } from '../lib/humanizeApiErrorMessage.js';
 import { slotSaveErrorMessage } from '../lib/scheduleDisplay.js';
 import { dayLabel } from '../lib/calendarFormat';
@@ -1175,7 +1176,7 @@ import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Textarea } from '../components/ui/textarea';
 import { trialTargetPayload } from '../lib/trialTarget.js';
-import { trackedFetch } from '../lib/loadingBar';
+import { trackedFetch as trackedFetchForPage } from '../lib/loadingBar';
 
 const props = defineProps({
   branchId: [String, Number],
@@ -1245,6 +1246,9 @@ const runStudentMenu = (id, student) => {
 const studentsLoaded = ref(false);
 const studentsLoadError = ref('');
 const pageLifetime = usePageLifetime();
+const { alert, confirm } = pageLifetime;
+const trackedFetch = pageLifetime.guardFetch(trackedFetchForPage);
+const authedFetch = pageLifetime.guardFetch(authedFetchForPage);
 let studentsRequestSequence = 0;
 const branchStudentTotal = ref(0);
 const studentCourses = ref({}); // { studentId: [courses] }
@@ -1273,6 +1277,8 @@ const identityError = ref('');
 
 // Student modal
 const showStudentModal = ref(false);
+const studentSaving = ref(false);
+const studentSaveError = ref('');
 const studentsPageActive = ref(true);
 const studentEditorOpen = computed(() => showStudentModal.value && studentsPageActive.value);
 const STUDENT_TOOL_DIALOG = 'tw:flex tw:max-h-[calc(100dvh-2rem)] tw:flex-col tw:gap-0 tw:p-0';
@@ -2445,6 +2451,8 @@ const focusInitialStudent = async () => {
 
 // --- Student CRUD ---
 const openAddStudent = () => {
+  studentSaveError.value = '';
+  studentSaving.value = false;
   editingStudentId.value = null;
   studentForm.value = { name: '', grade: 'J1', phone: '', school: '', parent_name: '', parent_phone: '', status: 'active', notes: '', latest_payment_note: '', rfid: '' };
   showStudentModal.value = true;
@@ -2452,6 +2460,8 @@ const openAddStudent = () => {
 };
 
 const editStudent = (student) => {
+  studentSaveError.value = '';
+  studentSaving.value = false;
   editingStudentId.value = student.id;
   studentForm.value = {
     name: student.name,
@@ -2832,31 +2842,42 @@ const deleteStudent = async (student) => {
   }
 };
 
+const ownsStudentForm = form => pageLifetime.active && showStudentModal.value && studentForm.value === form;
 const bindRfidFromTemp = async () => {
+  const form = studentForm.value;
+  if (studentSaving.value || form.cardBusy || !ownsStudentForm(form)) return;
   if (!props.branchId) { alert('請先選擇分校'); return; }
+  form.cardBusy = true;
   try {
     const token = await getAccessToken();
+    if (!ownsStudentForm(form)) return;
     if (!token) { alert('請重新登入'); return; }
     const res = await authedFetch(`/api/v1/temp-rfid?campus_id=${props.branchId}`, {
       headers: {}
     }, token);
     const json = await res.json().catch(() => ({}));
+    if (!ownsStudentForm(form)) return;
     if (!res.ok) {
       alert(`取得暫存 RFID 失敗（HTTP ${res.status}）${json?.message ? '：' + json.message : ''}`);
       return;
     }
     if (json?.data?.rfid) {
-      studentForm.value.rfid = json.data.rfid;
+      form.rfid = json.data.rfid;
+      form.pendingCard = form.rfid;
     } else {
       alert('暫無刷卡資料，請先刷卡後 5 分鐘內點擊綁定');
     }
   } catch (e) {
-    alert('取得暫存 RFID 失敗');
+    if (ownsStudentForm(form)) alert('取得暫存 RFID 失敗');
+  } finally {
+    form.cardBusy = false;
   }
 };
 
 // in-app #381: release the card immediately (server-side; the campus gate applies).
 const unbindStudentRfid = async () => {
+  const form = studentForm.value;
+  if (studentSaving.value || form.cardBusy || !ownsStudentForm(form)) return;
   const st = students.value.find(s => s.id === editingStudentId.value);
   // Destructive: only with a resolved server ID (a Supabase fallback id could hit another student).
   // Only rows loaded from the Laravel API carry a trustworthy id (id === _laravelId); fallback rows are
@@ -2864,25 +2885,31 @@ const unbindStudentRfid = async () => {
   const laravelId = st && st._laravelId && Number(st._laravelId) === Number(st.id) ? st._laravelId : null;
   if (!laravelId) { alert('目前無法確認學生的系統編號，請重新整理後再試。'); return; }
   if (!confirm('確定要解除這張卡片的綁定嗎？解除後學生刷這張卡不會再記錄到課，卡片可以再綁給別人。')) return;
+  form.cardBusy = true;
   try {
     const token = await getAccessToken();
+    if (!ownsStudentForm(form)) return;
     if (!token) { alert('請重新登入'); return; }
     const res = await authedFetch(`/api/v1/students/${laravelId}/bind-card`, { method: 'DELETE' }, token);
     const json = await res.json().catch(() => ({}));
+    if (!ownsStudentForm(form)) return;
     if (!res.ok) {
       alert(`解除綁定失敗（HTTP ${res.status}）${json?.message ? '：' + json.message : ''}`);
       return;
     }
-    studentForm.value.rfid = '';
+    form.rfid = '';
+    form.pendingCard = '';
     // No second "mirror" write: `supabase` here is the same Laravel API, and the DELETE above already cleared the card (#3758).
     loadStudents();
   } catch (e) {
-    alert('解除綁定失敗');
+    if (ownsStudentForm(form)) alert('解除綁定失敗');
+  } finally {
+    form.cardBusy = false;
   }
 };
 
 const submitStudent = async () => {
-  if (!studentEditorOpen.value) return;
+  if (!studentEditorOpen.value || studentSaving.value || studentForm.value.cardBusy || !pageLifetime.active) return;
   const trimmedName = (studentForm.value.name || '').trim();
   if (!trimmedName) { alert('姓名不得為空'); return; }
   studentForm.value.name = trimmedName;
@@ -2902,68 +2929,50 @@ const submitStudent = async () => {
     payload.parent_name = studentForm.value.parent_name;
     payload.parent_phone = studentForm.value.parent_phone;
   }
-  if (studentForm.value.rfid) payload.rfid = studentForm.value.rfid;
-  if (editingStudentId.value) {
-    payload.status = studentForm.value.status;
-    const st = students.value.find(s => s.id === editingStudentId.value);
-    const laravelId = st?._laravelId ?? st?.id;
-    if (laravelId) {
-      try {
-        const token = await getAccessToken();
-        if (token) {
-          const res = await authedFetch(`/api/v1/students/${laravelId}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-          }, token);
-          if (res.ok) {
-            if (payload.rfid) {
-              await authedFetch(`/api/v1/students/${laravelId}/bind-card`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ rfid: payload.rfid })
-              }, token);
-            }
-            // Dual-source sync: Laravel (primary) succeeded — mirror to Supabase so
-            // loadStudents() fallback path reads the same cleared/updated values
-            // (especially for notes clear operations). Fire-and-forget.
-            supabase
-              .from('students')
-              .update(payload)
-              .eq('id', editingStudentId.value)
-              .then(({ error }) => {
-                if (error) console.warn('Supabase mirror update failed (non-blocking):', error?.message);
-              });
-            closeStudentModal();
-            loadStudents();
-            loadAllStudentCourses();
-            return;
-          }
-        }
-      } catch (_) {}
+  const form = studentForm.value;
+  // A normal edit must not rebind a card that may have been released in another tab.
+  const card = form.pendingCard;
+  const originalId = editingStudentId.value;
+  const owns = () => ownsStudentForm(form) && editingStudentId.value === originalId;
+  studentSaveError.value = '';
+  studentSaving.value = true;
+  try {
+    const token = await getAccessToken();
+    if (!owns()) return;
+    if (!token) {
+      studentSaveError.value = '登入已過期，請重新登入後再儲存。';
+      return;
     }
-    await supabase.from('students').update(payload).eq('id', editingStudentId.value);
-    if (payload.rfid && laravelId) {
-      const token = await getAccessToken();
-      if (token) {
-        await authedFetch(`/api/v1/students/${laravelId}/bind-card`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ rfid: payload.rfid })
-        }, token);
-      }
-    }
-    if (payload.status !== 'active') {
-      await supabase.from('student-classes').update({ status: 'inactive' }).eq('student_id', editingStudentId.value);
-    }
-  } else {
-    // 新增：優先呼叫 Laravel API，成功後列表會從 Laravel 載入並顯示
-    try {
-      const token = await getAccessToken();
-      if (!token) {
-        alert('無法新增：請重新登入後再試');
+    if (originalId) {
+      payload.status = form.status;
+      const st = students.value.find(s => s.id === originalId);
+      const id = st?._laravelId ?? originalId;
+      // supabase.from('students').update() is an adapter for this same PUT.
+      // Neither an acknowledgement nor a lost response should submit it again.
+      const res = await authedFetch(`/api/v1/students/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(payload),
+      }, token);
+      if (!owns()) return;
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        if (owns()) studentSaveError.value = humanizeApiErrorMessage(body.message || '未能確認儲存結果，請先核對學生資料。');
         return;
       }
+      if (card) {
+        const bound = await authedFetch(`/api/v1/students/${id}/bind-card`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ rfid: card }),
+        }, token).catch(() => null);
+        if (!owns()) return;
+        if (!bound?.ok) {
+          studentSaveError.value = '學生資料已儲存，卡片綁定結果尚未確認。請先核對卡片。';
+          return;
+        }
+      }
+    } else {
       const body = {
         branch_id: Number(props.branchId),
         name: payload.name,
@@ -2975,42 +2984,41 @@ const submitStudent = async () => {
         notes: payload.notes || '',
         status: 'active'
       };
-      if (payload.rfid) body.rfid = payload.rfid;
+      if (card) body.rfid = card;
       const res = await authedFetch('/api/v1/students', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
         body: JSON.stringify(body)
       }, token);
-      if (res.ok) {
-        closeStudentModal();
-        loadStudents();
-        loadAllStudentCourses();
+      if (!owns()) return;
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        const details = err?.errors ? Object.values(err.errors || {}).flat().join(' ') : '';
+        const generic = String(err?.message || '').trim();
+        const msg = (details && (!generic || generic === 'The given data was invalid.' || generic === 'The given data was invalid'))
+          ? details
+          : (generic || details || '新增學生失敗，請稍後再試');
+        if (owns()) studentSaveError.value = humanizeApiErrorMessage(msg);
         return;
       }
-      const err = await res.json().catch(() => ({}));
-      const details = err?.errors ? Object.values(err.errors || {}).flat().join(' ') : '';
-      const generic = String(err?.message || '').trim();
-      const msg = (details && (!generic || generic === 'The given data was invalid.' || generic === 'The given data was invalid'))
-        ? details
-        : (generic || details || '新增學生失敗，請稍後再試');
-      alert(msg);
-      return;
-    } catch (e) {
-      console.warn('Laravel create student failed', e);
-      alert('連線失敗：' + (e?.message || '請檢查網路或稍後再試'));
-      return;
     }
+    closeStudentModal();
+    loadStudents();
+    loadAllStudentCourses();
+  } catch {
+    if (owns()) studentSaveError.value = '連線中斷，還沒確認是否儲存。請先核對學生資料，避免重複送出。';
+  } finally {
+    if (studentForm.value === form) studentSaving.value = false;
   }
-  closeStudentModal();
-  loadStudents();
-  loadAllStudentCourses();
 };
 
 // --- Course CRUD ---
 const loadRoomsForBranch = async () => {
+  if (!pageLifetime.active) return;
   if (!props.branchId) { rooms.value = []; return; }
   try {
     const token = await getAccessToken();
+    if (!pageLifetime.active) return;
     const headers = { 'Accept': 'application/json' };
     if (token) headers['Authorization'] = `Bearer ${token}`;
     const res = await trackedFetch(`/api/v1/rooms?branch_id=${props.branchId}&shared=1`, { credentials: 'include', headers });
@@ -3025,11 +3033,14 @@ const loadRoomsForBranch = async () => {
   }
 };
 
+const beginAddCourse = useScopedConfirm(() => [props.branchId, props.userRole]);
 const openAddCourse = async (student) => {
+  const review = beginAddCourse();
   const sid = Number(student?._laravelId ?? student?.id ?? 0);
   if (sid > 0) {
     try {
       const token = await getAccessToken();
+      if (!review.owns()) return;
       if (token) {
         // in-app #427: the server's 進行中 verdict, every campus (same as the create-time guard).
         const res = await authedFetch(`/api/v1/students/${sid}/active-courses`, {
@@ -3037,8 +3048,9 @@ const openAddCourse = async (student) => {
         }, token);
         if (res.ok) {
           const json = await res.json();
+          if (!review.owns()) return;
           const active = json?.courses || [];
-          if (json?.precheck_scope === 'teacher_courses' && !await askConfirm({
+          if (json?.precheck_scope === 'teacher_courses' && !await review.ask({
             title: '請先確認是否重複建課',
             message: '此預檢只列出你可見的課程，無法排除其他老師的課程重複。請先向主任確認；送出時仍會檢查，這不是強制建立。',
             confirmLabel: '繼續填寫',
@@ -3053,11 +3065,11 @@ const openAddCourse = async (student) => {
       }
     } catch { /* proceed normally if check fails */ }
   }
-  proceedOpenAddCourse(student);
+  if (review.owns()) proceedOpenAddCourse(student);
 };
 
 const proceedOpenAddCourse = (student) => {
-  if (courseEditSaving.value) return;
+  if (!pageLifetime.active || courseEditSaving.value) return;
   showDuplicateInterceptModal.value = false;
   selectedStudent.value = student;
   editingCourseId.value = null;

@@ -8,6 +8,7 @@
  * In production, /api resolves to the same origin (Nginx on port 80).
  */
 import { actingAsHeaders } from './lib/staffActingContext.js';
+import { readStoredSession } from './lib/authSessionIdentity.js';
 import { humanizeApiErrorMessage } from './lib/humanizeApiErrorMessage.js';
 
 const API_BASE = (import.meta.env.VITE_API_BASE || '/api') + '/v1';
@@ -338,6 +339,11 @@ class QueryBuilder {
         }
 
         if ((resp.status === 401 || resp.status === 419) && token) {
+            // The response belongs to the original request. A sign-in or token
+            // refresh in any tab must not be cleared by a previous session's 401.
+            if (readStoredSession()?.access_token !== token) {
+                return { data: null, error: { message: '登入狀態已變更，請先核對結果。' } };
+            }
             return forceSignOut(json?.error?.message || '登入已過期，請重新登入');
         }
 

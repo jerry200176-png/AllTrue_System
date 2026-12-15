@@ -8,6 +8,8 @@ import { getPageSnapshot } from '../../lib/pageDiagnostics';
 import TuitionCollectionPage from '../../pages/TuitionCollectionPage.vue';
 import StudentsList from '../../pages/StudentsList.vue';
 import CourseManagement from '../../pages/CourseManagement.vue';
+import SharedPoolRebalanceButton from '../course-management/SharedPoolRebalanceButton.vue';
+import renewalPreview from '../../composables/__tests__/fixtures/leaveSuccessorPreview4210.json';
 import SmartCalendar from '../../pages/SmartCalendar.vue';
 
 // Use the real app switcher, page cache and report providers. Stub the network and dialog bodies.
@@ -271,4 +273,376 @@ it('does not retry the old partner campus list as the new account', async () => 
   await pending;
   await flushPromises();
   expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/campuses'))).toEqual([]);
+});
+
+// Hold the first response at the switch. A new login can already be in storage
+// before the old component resumes its async handler.
+function holdRequest(match) {
+  let finish;
+  const original = fetchMock.getMockImplementation();
+  fetchMock.mockImplementation((url, init) => {
+    if (finish || !match(String(url), init?.method || 'GET')) return original(url, init);
+    return new Promise(resolve => {
+      finish = (body, status) => resolve(new Response(JSON.stringify(body), { status }));
+    });
+  });
+  return async (body, status = 200) => {
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+    user = { ...user, id: 411 };
+    const next = { access_token: 'other-fixture', user };
+    localStorage.setItem('alltrue_session', JSON.stringify(next));
+    await authChanged('SIGNED_IN', next);
+    await flushPromises();
+    fetchMock.mockClear();
+    finish(body, status);
+    await flushPromises();
+  };
+}
+const laterCalls = (path, method) => fetchMock.mock.calls.filter(([url, init]) =>
+  String(url).includes(path) && (!method || init?.method === method));
+
+it('never voids a receipt for the previous account after the ledger lookup', async () => {
+  await openPage('tuition-collect', TuitionCollectionPage);
+  const page = app.getComponent(TuitionCollectionPage).vm.$.setupState;
+  const finish = holdRequest(url => url.includes('/payment-reports?student_class_id='));
+  page.openVoidDialog({ id: 4242 });
+  page.voidReason = '合成測試原因';
+  const pending = page.confirmVoid();
+  await finish({ data: [{ id: 88 }] });
+  await pending;
+  expect(laterCalls('/payment-reports/88')).toEqual([]);
+});
+
+it('never starts the next calendar deletion under the new account', async () => {
+  await openPage('calendar', SmartCalendar);
+  const page = app.getComponent(SmartCalendar).vm.$.setupState;
+  page.editingException = { original_id: 101, original_schedule_id: 102 };
+  page.showModal = true;
+  const finish = holdRequest((url, method) => method === 'DELETE' && url.endsWith('/schedules/101'));
+  const pending = page.deleteException();
+  expect(confirmState.value?.title).toContain('刪除');
+  settleConfirm(true);
+  await finish({});
+  await pending;
+  expect(laterCalls('/schedules/', 'DELETE')).toEqual([]);
+});
+
+it('never saves additional teacher colors for an old column on a new account', async () => {
+  await openPage('calendar', SmartCalendar);
+  const page = app.getComponent(SmartCalendar).vm.$.setupState;
+  const finish = holdRequest((url, method) => method === 'PUT' && url.endsWith('/teacher-colors/1'));
+  const pending = page.saveTeacherColor([1, 2], 'blue');
+  await finish({ colors: {} });
+  await pending;
+  expect(laterCalls('/teacher-colors/', 'PUT')).toEqual([]);
+});
+
+it.each([200, 422])('never repeats the old student update after a late %i', async status => {
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  const finish = holdRequest((url, method) => method === 'PUT' && url.endsWith('/students/99'));
+  page.showStudentModal = true;
+  page.editingStudentId = 99;
+  page.studentForm.name = '合成學生';
+  const pending = page.submitStudent();
+  await finish({}, status);
+  await pending;
+  expect(laterCalls('/students/', 'PUT')).toEqual([]);
+  expect(laterCalls('/bind-card')).toEqual([]);
+});
+
+it.each(['teacher_courses', 'all'])('does not reopen a %s course precheck after switching accounts', async precheck_scope => {
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  const finish = holdRequest(url => url.endsWith('/students/99/active-courses'));
+  const pending = page.openAddCourse({ id: 99 });
+  await finish({ courses: [], precheck_scope });
+  expect(confirmState.value).toBeNull();
+  await pending;
+  expect(laterCalls('/rooms?')).toEqual([]);
+});
+
+it('does not invite the next account to apply a previous renewal preview', async () => {
+  await openPage('course-mgmt', CourseManagement);
+  const page = app.getComponent(CourseManagement).vm.$.setupState;
+  const finish = holdRequest(url => url.endsWith('/leave-successor-shift/preview'));
+  const pending = page.shiftSkippedBulkLeave({ class_session_id: renewalPreview.leave_session.id });
+  await finish({ ...renewalPreview, eligible: true, apply_enabled: true, blockers: [] });
+  expect(confirmState.value).toBeNull();
+  await pending;
+  expect(laterCalls('/leave-successor-shift/apply')).toEqual([]);
+});
+
+it('closes a package preview if the button was removed before the answer', async () => {
+  let finish;
+  fetchMock.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const button = shallowMount(SharedPoolRebalanceButton, { props: { packageId: 17 } });
+  await button.get('button').trigger('click');
+  expect(laterCalls('/course-packages/17/rebalance')).toHaveLength(1);
+  button.unmount();
+  finish(new Response(JSON.stringify({ subjects: [], remaining_sessions: 5 })));
+  await flushPromises();
+  expect(confirmState.value).toBeNull();
+  expect(laterCalls('/course-packages/17/rebalance')).toHaveLength(1);
+});
+
+it.each([200, 422, 'offline'])('submits a student edit once and preserves unconfirmed edits (%s)', async status => {
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  page.showStudentModal = true;
+  page.editingStudentId = 99;
+  page.studentForm.name = '合成學生';
+  page.studentForm.notes = '';
+  const original = fetchMock.getMockImplementation();
+  fetchMock.mockImplementation((url, init) => {
+    if (init?.method !== 'PUT') return original(url, init);
+    if (status === 'offline') return Promise.reject(new TypeError('offline'));
+    return Promise.resolve(new Response('{}', { status }));
+  });
+  await Promise.all([page.submitStudent(), page.submitStudent()]);
+  await flushPromises();
+  const writes = laterCalls('/students/99', 'PUT');
+  expect(writes).toHaveLength(1);
+  expect(JSON.parse(writes[0][1].body).notes).toBe('');
+  expect(page.showStudentModal).toBe(status !== 200);
+  if (status !== 200) {
+    expect(page.studentForm.name).toBe('合成學生');
+    expect(page.studentSaveError).toBeTruthy();
+  }
+});
+
+async function editCalendar() {
+  await openPage('calendar', SmartCalendar);
+  const page = app.getComponent(SmartCalendar).vm.$.setupState;
+  const lesson = { student_id: 99, teacher_id: 101, subject: '合成', start_time: '13:00', end_time: '14:00', duration_hours: 1 };
+  page.courses = [{ ...lesson, id: 8, day_of_week: 2 }, { ...lesson, id: 9, day_of_week: 3 }];
+  page.editingCourseId = 8;
+  page.editingActionDate = '2026-12-15';
+  page.sessionDatesByCourseId = { 8: [{ id: 16, session_date: '2026-12-15', start_time: '13:00' }] };
+  Object.assign(page.modalForm, lesson);
+  page.showModal = true;
+  vi.stubGlobal('alert', vi.fn());
+  return page;
+}
+
+it('does not offer an old contract or move its lesson on the next account', async () => {
+  const page = await editCalendar();
+  page.moveContract = { open: true, targetId: 9, reason: '合成說明' };
+  vi.stubGlobal('confirm', vi.fn(() => true));
+  const finish = holdRequest(url => url.endsWith('/16/reassign-contract'));
+  const pending = page.submitMoveContract();
+  const counts = { old: { id: 8 }, new: { id: 9 } };
+  await finish({ before: counts, after: counts, warnings: [] });
+  await pending;
+  expect(confirm).not.toHaveBeenCalled();
+  expect(laterCalls('/reassign-contract')).toEqual([]);
+  expect(alert).not.toHaveBeenCalled();
+});
+
+it('stops a sibling course edit after the account switch', async () => {
+  const page = await editCalendar();
+  const finish = holdRequest((url, method) => method === 'PUT' && url.endsWith('/student-classes/8'));
+  const pending = page.submitModal();
+  await finish({});
+  await pending;
+  expect(laterCalls('/student-classes/', 'PUT')).toEqual([]);
+  expect(alert).not.toHaveBeenCalled();
+});
+
+it('submits both sibling courses once when the account stays the same', async () => {
+  const page = await editCalendar();
+  await page.submitModal();
+  expect(laterCalls('/student-classes/', 'PUT').map(([url]) => String(url).split('/').at(-1))).toEqual(['8', '9']);
+  expect(alert).toHaveBeenCalledWith('已儲存');
+});
+
+it('does not continue a backfill as a different account', async () => {
+  await openPage('course-mgmt', CourseManagement);
+  const page = app.getComponent(CourseManagement).vm.$.setupState;
+  vi.stubGlobal('alert', vi.fn());
+  Object.assign(page.backfillForm, { student_id: 99, teacher_id: 101, sessions_purchased: 6 });
+  page.backfillSelectedDates = ['2026-12-14'];
+  const finish = holdRequest((url, method) => method === 'POST' && url.endsWith('/student-classes'));
+  const pending = page.submitBackfill();
+  await finish({ id: 8 });
+  await pending;
+  expect(laterCalls('/learning-records/', 'POST')).toEqual([]);
+  expect(laterCalls('/students/', 'PUT')).toEqual([]);
+  expect(alert).not.toHaveBeenCalled();
+});
+
+it('stops a paired write when another tab changes the stored account before this tab remounts', async () => {
+  await openPage('calendar', SmartCalendar);
+  const page = app.getComponent(SmartCalendar).vm.$.setupState;
+  page.editingException = { original_id: 101, original_schedule_id: 102 };
+  page.showModal = true;
+  const original = fetchMock.getMockImplementation();
+  fetchMock.mockImplementation((url, init) => {
+    if (String(url).endsWith('/schedules/101')) localStorage.setItem('alltrue_session',
+      JSON.stringify({ user: { ...user, id: 411 }, access_token: 'offline-other' }));
+    return original(url, init);
+  });
+  const pending = page.deleteException();
+  settleConfirm(true);
+  await pending;
+  expect(laterCalls('/schedules/101', 'DELETE')).toHaveLength(1);
+  expect(laterCalls('/schedules/102', 'DELETE')).toEqual([]);
+});
+
+it.each(['bills', 'receipts'])('never downloads a late %s export for the next account', async kind => {
+  await openPage('tuition-collect', TuitionCollectionPage);
+  const page = app.getComponent(TuitionCollectionPage).vm.$.setupState;
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL() { return 'blob:offline'; }
+    static revokeObjectURL() {}
+  });
+  const finish = holdRequest(url => url.includes('/export'));
+  const pending = kind === 'bills' ? page.exportBills({ items: [{ id: 8 }] }) : page.exportAccountingCSV();
+  await finish({ data: [{ student_name: '合成學生' }] });
+  await pending;
+  expect(click).not.toHaveBeenCalled();
+});
+
+it.each(['account', 'role', 'logout', 'clear'])('retires the old tab on a storage %s without changing the other login', async kind => {
+  await openPage('calendar', SmartCalendar);
+  await openRecord('calendar');
+  const next = { ...user, id: kind === 'account' ? 411 : user.id, role: kind === 'role' ? 'teacher' : user.role };
+  const id = 'alltrue_session';
+  const oldValue = localStorage.getItem(id);
+  const newValue = ['logout', 'clear'].includes(kind) ? null : JSON.stringify({ user: next, access_token: 'other-fixture' });
+  if (newValue) localStorage.setItem(id, newValue);
+  else localStorage.removeItem(id);
+  window.dispatchEvent(new StorageEvent('storage', kind === 'clear' ? {} : { key: id, oldValue, newValue }));
+  await flushPromises();
+  expect(app.findComponent(SmartCalendar).exists()).toBe(false);
+  expect(app.text()).toContain('登入狀態已變更');
+  expect(app.get('a[href="/"]').text()).toContain('重新開啟');
+  expect(localStorage.getItem(id)).toBe(newValue);
+  expect(selected('calendar')?.studentClassId).toBeFalsy();
+});
+
+it('ignores other tabs changing unrelated settings or refreshing the same account', async () => {
+  await openPage('calendar', SmartCalendar);
+  await openRecord('calendar');
+  const newValue = JSON.stringify({ user, access_token: 'fresh-fixture' });
+  localStorage.setItem('alltrue_session', newValue);
+  window.dispatchEvent(new StorageEvent('storage', { key: 'app_branch', newValue: '15' }));
+  window.dispatchEvent(new StorageEvent('storage', { key: 'alltrue_session', newValue }));
+  await flushPromises();
+  expect(selected('calendar')?.studentClassId).toBe(4242);
+  expect(app.text()).not.toContain('登入狀態已變更');
+});
+
+it.each(['same', 'new', 'refused'])('uses the card endpoint only for explicit re-binding (%s)', async kind => {
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  const student = page.students.find(s => s.id === 99);
+  page.editStudent({ ...student, rfid: 'fixture-original' });
+  const original = fetchMock.getMockImplementation();
+  fetchMock.mockImplementation((url, init) => {
+    if (String(url).includes('/temp-rfid')) return new Response(JSON.stringify({ data: { rfid: 'fixture-change' } }));
+    if (String(url).endsWith('/bind-card')) return new Response('{}', { status: kind === 'refused' ? 422 : 200 });
+    return original(url, init);
+  });
+  if (kind !== 'same') await page.bindRfidFromTemp();
+  await page.submitStudent();
+  await flushPromises();
+  const writes = laterCalls('/students/99', 'PUT');
+  expect(writes).toHaveLength(1);
+  expect(JSON.parse(writes[0][1].body)).not.toHaveProperty('rfid');
+  const binds = laterCalls('/bind-card', 'POST');
+  expect(binds).toHaveLength(kind === 'same' ? 0 : 1);
+  if (kind !== 'same') expect(JSON.parse(binds[0][1].body)).toEqual({ rfid: 'fixture-change' });
+  expect(page.showStudentModal).toBe(kind === 'refused');
+  if (kind === 'refused') expect(page.studentSaveError).toContain('卡片');
+});
+
+it('does not put a late card on a different open student', async () => {
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  page.editStudent({ id: 99, name: '甲同學' });
+  const original = fetchMock.getMockImplementation();
+  let release;
+  fetchMock.mockImplementation((url, init) => String(url).includes('/temp-rfid')
+    ? new Promise(resolve => { release = () => resolve(new Response(JSON.stringify({ data: { rfid: 'fixture-original' } }))); })
+    : original(url, init));
+  const pending = page.bindRfidFromTemp();
+  await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+  page.closeStudentModal();
+  page.editStudent({ id: 98, name: '乙同學' });
+  release();
+  await pending;
+  expect(page.studentForm.rfid).toBe('');
+  expect(laterCalls('/bind-card', 'POST')).toEqual([]);
+});
+
+it.each(['same', 'refreshed', 'changed'])('applies badge expiry to the issuing session only (%s)', async kind => {
+  await openPage('calendar', SmartCalendar);
+  const original = fetchMock.getMockImplementation();
+  const signOut = vi.spyOn(supabase.auth, 'signOut').mockResolvedValue({});
+  let answer;
+  fetchMock.mockImplementation((url, init) => String(url).includes('/notifications/unread-count?')
+    ? new Promise(resolve => { answer = () => resolve(new Response('{}', { status: 401 })); })
+    : original(url, init));
+  const pending = state().runBadgeRefresh();
+  await vi.waitFor(() => expect(answer).toBeTypeOf('function'));
+  if (kind !== 'same') {
+    const next = { user: { ...user, id: kind === 'changed' ? 411 : user.id }, access_token: 'offline-next' };
+    localStorage.setItem('alltrue_session', JSON.stringify(next));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'alltrue_session', newValue: JSON.stringify(next) }));
+    await flushPromises();
+  }
+  answer();
+  await pending;
+  expect(signOut).toHaveBeenCalledTimes(kind === 'same' ? 1 : 0);
+  if (kind !== 'same') expect(JSON.parse(localStorage.getItem('alltrue_session')).access_token).toBe('offline-next');
+});
+
+it.each([200, 401])('does not replace a login in storage when the old profile answers %i before the storage event', async status => {
+  await openPage('students', StudentsList);
+  const original = fetchMock.getMockImplementation();
+  const signOut = vi.spyOn(supabase.auth, 'signOut').mockResolvedValue({});
+  const next = JSON.stringify({ user: { ...user, id: 411 }, access_token: 'offline-other' });
+  fetchMock.mockImplementation((url, init) => {
+    if (!String(url).endsWith('/me')) return original(url, init);
+    localStorage.setItem('alltrue_session', next);
+    return Promise.resolve(new Response(JSON.stringify(user), { status }));
+  });
+  await state().fetchProfile(String(user.id));
+  expect(signOut).not.toHaveBeenCalled();
+  expect(localStorage.getItem('alltrue_session')).toBe(next);
+});
+
+it('creates a student with a scanned card once even on double submit', async () => {
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  page.openAddStudent();
+  page.studentForm.name = '合成新增';
+  const original = fetchMock.getMockImplementation();
+  fetchMock.mockImplementation((url, init) => String(url).includes('/temp-rfid')
+    ? new Response(JSON.stringify({ data: { rfid: 'fixture-new' } }))
+    : original(url, init));
+  await page.bindRfidFromTemp();
+  await Promise.all([page.submitStudent(), page.submitStudent()]);
+  const posts = laterCalls('/students', 'POST');
+  expect(posts).toHaveLength(1);
+  expect(JSON.parse(posts[0][1].body)).toMatchObject({ name: '合成新增', branch_id: 9, rfid: 'fixture-new' });
+  expect(laterCalls('/bind-card')).toEqual([]);
+  expect(page.showStudentModal).toBe(false);
+});
+
+it('never tries to change courses on a refused student status edit', async () => {
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  page.editStudent({ id: 99, name: '合成學生', status: 'active' });
+  page.studentForm.status = 'paused';
+  const original = fetchMock.getMockImplementation();
+  fetchMock.mockImplementation((url, init) => init?.method === 'PUT'
+    ? new Response('{}', { status: 422 }) : original(url, init));
+  await page.submitStudent();
+  expect(laterCalls('/students/99', 'PUT')).toHaveLength(1);
+  expect(laterCalls('/student-classes', 'PUT')).toEqual([]);
+  expect(page.showStudentModal).toBe(true);
+  expect(page.studentForm.status).toBe('paused');
 });

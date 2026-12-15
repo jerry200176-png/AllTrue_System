@@ -1,4 +1,10 @@
 <template>
+  <main v-if="retiredTab" class="loading-screen tw:px-5 tw:text-center" role="alert">
+    <h1 class="tw:m-0 tw:text-tpl-list tw:font-semibold tw:text-foreground">登入狀態已變更</h1>
+    <p class="tw:m-0 tw:max-w-sm tw:text-tpl-body tw:text-foreground">另一個分頁已登出或切換身分。<br>若剛送出操作，請先回原分校核對結果。</p>
+    <a href="/" :class="buttonVariants({ class: 'tw:min-h-12 tw:text-tpl-body tw:no-underline' })">重新開啟教務系統</a>
+  </main>
+  <template v-else>
   <!-- Update available banner -->
   <Transition name="update-banner">
     <div v-if="updateAvailable && !updateDismissed" class="update-banner" role="alert">
@@ -861,6 +867,7 @@
       </div>
     </div>
   </Transition>
+  </template>
 </template>
 
 <script setup>
@@ -954,6 +961,8 @@ import { fetchTeacherTodayAttendance } from './lib/teacherTodayAttendance';
 import { clearAllDraftsByTeacher } from './lib/learningRecordDrafts';
 import { clearUiBreadcrumbs } from './lib/recentApiFailures';
 import { settleConfirm } from './composables/useConfirmDialog';
+import { changedPageOwner, providePageScope, storedPageOwner } from './composables/usePageLifetime';
+import { buttonVariants } from './components/ui/button';
 import { isReleaseTokenSeen, addSeenReleaseToken } from './lib/staffReleasePolicy';
 import { latestStaffReleaseVersions } from './lib/staffReleaseTokens.generated';
 import {
@@ -970,7 +979,7 @@ import { resolveActiveAfterProfileLoad } from './lib/resolveActiveAfterProfileLo
 import { createDashboardReturnContext } from './lib/dashboardReturnContext';
 import GlobalSearchResults from './components/GlobalSearchResults.vue';
 import { createLatestRequestGuard, fetchGlobalSearch, MIN_QUERY_LENGTH } from './lib/globalSearchApi';
-import { getSessionUserId, isCurrentAuthRevision, shouldClearLocalIdentity } from './lib/authSessionIdentity';
+import { getSessionUserId, isCurrentAuthRevision, readStoredSession, shouldClearLocalIdentity } from './lib/authSessionIdentity';
 import {
   actingAsHeaders,
   readActingAs,
@@ -1536,6 +1545,7 @@ let unreadPollingTimer = null;
 let _badgePollingPaused = false;
 
 function _startBadgePolling() {
+  if (retiredTab.value) return;
   _stopBadgePolling();
   _badgePollingPaused = false;
 
@@ -2049,6 +2059,7 @@ const pageScroll = new Map();
 // would keep a second copy of the previous account's or campus's open forms.
 // Token refresh in the same account, role and campus must leave edits intact.
 const pageCacheRevision = ref(0);
+providePageScope(pageCacheRevision);
 
 function setActivePage(page, { history = 'push', preserveInboxContext = false } = {}) {
   page = retiredPageTarget(page);
@@ -2655,6 +2666,23 @@ async function retryDirectorBranches() {
   await ensureDirectorBranches();
 }
 
+// Another tab can replace the browser session between two steps. Retire only
+// this view. Do not sign out the new account or reopen an old deep link as it.
+const retiredTab = ref(false);
+function checkOtherTab(event) {
+  if (event.type === 'storage' && event.key !== null && event.key !== 'alltrue_session') return;
+  if (retiredTab.value || !session.value || isStandaloneParent.value || isStandaloneAdmission.value || isTrueFitEntryRequested.value) return;
+  const owner = { id: getSessionUserId(session.value), role: session.value.user?.role };
+  if (!changedPageOwner(owner, storedPageOwner())) return;
+  retiredTab.value = true;
+  beginAuthRevision(); // A late profile response must not overwrite the new session in storage.
+  pageCacheRevision.value += 1;
+  settleConfirm(false);
+  clearUiBreadcrumbs();
+  toast.clear();
+  _stopBadgePolling();
+}
+
 // Auth Listener
 let removeUiSfxClickListener = () => {};
 onMounted(async () => {
@@ -2662,6 +2690,8 @@ onMounted(async () => {
     systemThemeMq?.addEventListener('change', onSystemThemeChange);
     removeUiSfxClickListener = installUiSfxClickListener();
     window.addEventListener('popstate', onPopStateDeepLink);
+    window.addEventListener('storage', checkOtherTab);
+    window.addEventListener('pageshow', checkOtherTab);
 
     // Branches and session are independent: start both so a slow public branch
     // request does not delay auth/profile initialization.
@@ -2761,7 +2791,8 @@ const fetchProfile = async (_uid, revision = authRevision) => {
             },
         });
 
-        if (!isCurrentAuth(revision)) return;
+        // Another tab's storage update can become visible before its event.
+        if (!isCurrentAuth(revision) || retiredTab.value || readStoredSession()?.access_token !== token) return;
         if (shouldClearLocalIdentity({ responseStatus: res.status, session: session.value })) {
             await clearLocalIdentity(revision, { clearAuthStorage: true });
             return;
@@ -2773,6 +2804,7 @@ const fetchProfile = async (_uid, revision = authRevision) => {
 
         const me = await res.json();
         if (!isCurrentAuth(revision) || getSessionUserId(session.value) !== _uid) return;
+        if (retiredTab.value || readStoredSession()?.access_token !== token) return;
         const mustChangePassword = Boolean(me?.must_change_password);
         const caps = Array.isArray(me?.capabilities) ? me.capabilities : [];
         staffCapabilities.value = caps;
@@ -3055,6 +3087,8 @@ onBeforeUnmount(() => {
   systemThemeMq?.removeEventListener('change', onSystemThemeChange);
   removeUiSfxClickListener();
   window.removeEventListener('popstate', onPopStateDeepLink);
+  window.removeEventListener('storage', checkOtherTab);
+  window.removeEventListener('pageshow', checkOtherTab);
   guideTour.closeTour();
   clearOnboardingPrompt();
   dismissOnboardingCompletion();
@@ -3113,6 +3147,7 @@ async function onFeedbackQueueChanged() {
 let badgeRefreshInFlight = null;
 let badgeRefreshAgain = false;
 function refreshUnreadNotifications() {
+  if (retiredTab.value) return;
   if (badgeRefreshInFlight) {
     badgeRefreshAgain = true;
     return badgeRefreshInFlight;
@@ -3131,6 +3166,7 @@ function refreshUnreadNotifications() {
 }
 
 async function runBadgeRefresh() {
+  if (retiredTab.value) return;
   if (!session.value?.access_token || !currentBranch.value || (isDirector.value && !directorBranchReady.value)) {
     unreadNotificationCount.value = 0;
     urgentNotificationCount.value = 0;
@@ -3144,6 +3180,9 @@ async function runBadgeRefresh() {
 
   if (isDirector.value) {
     const scope = inboxScopeKey(currentBranch.value);
+    const token = session.value.access_token;
+    const current = () => !retiredTab.value && token === session.value?.access_token
+      && token === readStoredSession()?.access_token && scope === inboxScopeKey(currentBranch.value);
     try {
       const baseUrl = import.meta.env.VITE_API_BASE || '/api';
       const params = new URLSearchParams({ branch_id: String(currentBranch.value) });
@@ -3152,6 +3191,7 @@ async function runBadgeRefresh() {
         fetch(`${baseUrl}/v1/notifications/unread-count?${params}`, { headers: hdrs }),
         fetch(`${baseUrl}/v1/action-inbox/count?${params}`, { headers: hdrs }),
       ]);
+      if (!current()) return;
       if (notifRes.status === 401 || inboxRes.status === 401) {
         await supabase.auth.signOut();
         session.value = null;
@@ -3160,17 +3200,20 @@ async function runBadgeRefresh() {
       }
       if (!notifRes.ok) throw new Error('unread-count request failed');
       const json = await notifRes.json();
+      if (!current()) return;
       unreadNotificationCount.value = Number(json.unread_count || 0);
       urgentNotificationCount.value = Number(json.urgent_unread_count || 0);
       badgeByType.value = json.by_type || {};
 
       if (!inboxRes.ok) throw new Error('action-inbox count failed');
       const c = parseInboxCount(await inboxRes.json());
+      if (!current()) return;
       unreadNotificationCount.value = Number(c.notificationsUnread || 0);
       inboxNeedsAttentionCount.value = Number(c.badgeTotal || 0);
       inboxUrgentTotal.value = Number(c.urgentTotal || 0);
       inboxCountScopeKey.value = scope;
     } catch {
+      if (!current()) return;
       const prev = { notificationsUnread: unreadNotificationCount.value, casesUnresolved: 0, casesOverdue: 0, casesDueSoon: 0, casesCandidateReady: 0, urgentTotal: inboxUrgentTotal.value, badgeTotal: inboxNeedsAttentionCount.value };
       const merged = mergeInboxCountState(prev, null, { failed: true, scopeKey: scope, prevScopeKey: inboxCountScopeKey.value || null });
       unreadNotificationCount.value = merged.notificationsUnread;

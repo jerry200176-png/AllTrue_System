@@ -464,7 +464,7 @@ import AtHelpDisclosure from './design-system/AtHelpDisclosure.vue';
 import { useMonthlyRenewal } from '../composables/course-management/useMonthlyRenewal';
 import PaymentEntryModal from './PaymentEntryModal.vue';
 import PaymentAllocation from './tuition/PaymentAllocation.vue';
-import { trackedFetch } from '../lib/loadingBar';
+import { trackedFetch as trackedFetchForPage } from '../lib/loadingBar';
 import {
   canShowReceiptCoverage,
   coverageFromReceipt,
@@ -708,6 +708,7 @@ async function loadCoverage(kind, id) {
 }
 
 const ledgerLifetime = usePageLifetime();
+const trackedFetch = ledgerLifetime.guardFetch(trackedFetchForPage);
 let ledgerRequestVersion = 0;
 let userMovedInLedger = false;
 function keepLedgerPosition() {
