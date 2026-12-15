@@ -18,7 +18,7 @@ test.describe('billing renewal on iPhone', () => {
         class_type: 'one_on_one', schedule_mode: 'count', payment_type: 'session',
         payment_status: 'renew_needed', payable_outstanding: 0, sessions_purchased: 8,
         sessions_used: 7, remaining_sessions: 1, rate_per_30min: 1000, rate_unit: 'session',
-        status: 'active', branch_id: 1, teacher_id: 3000, teacher_name: teacher,
+        status: 'active', branch_id: schedule === 'change' ? 2 : 1, student: { CampusID: 1 }, teacher_id: 3000, teacher_name: teacher,
         teaching_campus_id: schedule === 'partner' ? 3 : null,
         scheduling_policy: schedule === 'manual' ? 'manual_occurrence' : 'auto_recurrence',
         ...(schedule === 'legacy'
@@ -57,7 +57,8 @@ test.describe('billing renewal on iPhone', () => {
           const params = new URL(request.url()).searchParams;
           if (!params.has('teaching_campus_id')) return route.fulfill({ json: [{ id: 52, name: '待審老師', branch_ids: [1] }] });
           expect(params.get('student_id')).toBe('99');
-          const partner = params.get('teaching_campus_id') === '3';
+          const partner = schedule === 'partner';
+          expect(params.get('teaching_campus_id')).toBe(partner ? '3' : '1');
           return route.fulfill({ json: partner ? [{ id: 51, name: '合作分校老師' }] : [{ id: 50, name: '新老師' }] });
         }
         if (pathname.endsWith('/42/renewal-preview')) {

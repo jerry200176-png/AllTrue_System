@@ -32,6 +32,14 @@ describe('standalone count renewal', () => {
     expect(renewalAssignment({ ...course, scheduling_policy: 'manual_occurrence' }).original_slots).toEqual([]);
   });
 
+  it('looks up the teaching or student campus even when a room belongs to the site next door', () => {
+    const room = { branch_id: 3, student: { CampusID: 1 } };
+    expect(renewalAssignment(room, 3).teaching_campus_id).toBe(1);
+    expect(renewalAssignment({ ...room, teaching_campus_id: 5 }, 3).teaching_campus_id).toBe(5);
+    expect(renewalAssignment({ branch_id: 3, student_campus_id: 1 }, 3).teaching_campus_id).toBe(1);
+    expect(renewalAssignment({ branch_id: 3 }, 1).teaching_campus_id).toBe(1);
+  });
+
   it('uses the server price and date, confirms once, and verifies the receipt', async () => {
     const { ask, request, submit } = flow();
     expect(await submit()).toMatchObject({ id: 11, teacher_id: 5, paid: 0 });

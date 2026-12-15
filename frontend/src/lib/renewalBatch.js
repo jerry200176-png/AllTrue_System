@@ -37,7 +37,8 @@ export function renewalAssignment(course, branchId) {
     replacement: null,
     original_teacher_id: Number(course.teacher_id ?? course.TeacherID),
     original_teacher: course.teacher_name || '',
-    teaching_campus_id: Number(course.teaching_campus_id || course.campus_id || course.branch_id || branchId) || null,
+    // branch_id is the room's campus, which may differ even when the student is taught at home (#5855).
+    teaching_campus_id: Number(course.teaching_campus_id || course.student_campus_id || course.student?.CampusID || branchId) || null,
     student_id: Number(course.student_id ?? course.StudentID),
   };
 }

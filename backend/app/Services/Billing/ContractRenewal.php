@@ -377,6 +377,7 @@ final class ContractRenewal
                 'price_per_session' => isset($data['price_per_session']) ? (float) $data['price_per_session'] : null,
                 ...(isset($data['teacher_id']) || !empty($data['day_time_slots']) ? [
                     'teacher_id' => (int) ($data['teacher_id'] ?? $studentClass->TeacherID),
+                    'class_type' => (string) $studentClass->ClassType,
                     'billing_campus_id' => (int) $student?->CampusID, 'teaching_campus_id' => $studentClass->teachingCampusId(),
                     'room_id' => $studentClass->room_id,
                 ] : []),
@@ -467,7 +468,8 @@ final class ContractRenewal
         }
         $globalDur = max(30, (int) ($studentClass->SessionDuration ?? 120));
         $slots = $this->purchaseSlots($studentClass, $data['day_time_slots'] ?? []);
-        $assignment = $this->purchaseAssignment($studentClass, $slots, isset($data['teacher_id']) ? (int) $data['teacher_id'] : null);
+        $assignment = $this->purchaseAssignment($studentClass, $slots,
+            isset($data['teacher_id']) ? (int) $data['teacher_id'] : null, !empty($data['day_time_slots']));
         $totalHours = 0;
         $charge = 0;
         $plan = ($startDate && $sessions > 0) ? $this->batchStartAfterSource($studentClass, $startDate, $slots, !empty($data['day_time_slots'])) : null;
@@ -599,11 +601,12 @@ final class ContractRenewal
     }
 
     /** Use the same teacher for eligibility, occupancy and the new contract. Never edit the source. */
-    private function purchaseAssignment(StudentClass $source, array $slots, ?int $teacherId, bool $lock = false): StudentClass
+    private function purchaseAssignment(StudentClass $source, array $slots, ?int $teacherId, bool $timeEdited, bool $lock = false): StudentClass
     {
-        if ($teacherId === null) {
+        if ($teacherId === null && !$timeEdited) {
             return $source;
         }
+        $teacherId ??= (int) $source->TeacherID;
         if ($source->PackageID || (string) $source->ScheduleMode !== 'count'
             || in_array(strtolower((string) $source->ClassType), ['trial', 'tutoring'], true)) {
             throw \Illuminate\Validation\ValidationException::withMessages(['teacher_id' => '僅限單科堂數制新批次更換老師。']);
@@ -902,11 +905,11 @@ final class ContractRenewal
                 return $this->reply(['message' => '系統更新中，請稍後再試續報。', 'errors' => ['maintenance' => ['續報功能正在更新，請稍後再試。']]], 503);
             }
 
-            if ($requestedTeacherId !== null && $newClassType === 'tutoring') {
+            if (($requestedTeacherId !== null || $requestedSlots) && $newClassType === 'tutoring') {
                 throw \Illuminate\Validation\ValidationException::withMessages(['teacher_id' => '單科續課不能改為輔導課。']);
             }
             $slots = $this->purchaseSlots($studentClass, $requestedSlots);
-            $assignment = $this->purchaseAssignment($studentClass, $slots, $requestedTeacherId, true);
+            $assignment = $this->purchaseAssignment($studentClass, $slots, $requestedTeacherId, (bool) $requestedSlots, true);
             $planStart = $this->batchStartAfterSource(
                 $studentClass, $startDate, $slots, $requestedSlots !== []
             )['start'];
@@ -1025,7 +1028,7 @@ final class ContractRenewal
             }
             $newPayload['purchase_request_key'] = $requestKey;
 
-            if ($requestedTeacherId === null && ($teachingRefusal = $this->teachingCampusRefusal($studentClass))) {
+            if (!$requestedSlots && $requestedTeacherId === null && ($teachingRefusal = $this->teachingCampusRefusal($studentClass))) {
                 return $teachingRefusal;
             }
             if ($requestedSlots || $requestedTeacherId !== null) {

@@ -575,7 +575,11 @@ class StudentClassPurchaseBatchTest extends TestCase
             'MDT' => now(),
             'Notify_Token' => '',
         ]);
+        $instructor = User::create(['Name' => '續課老師', 'LoginName' => uniqid('hourly').'@example.test',
+            'PSW' => 'test', 'type' => 'T', 'phone' => '0900000000', 'MustChangePassword' => false]);
+        UserCampus::create(['CampusID' => 1, 'UserID' => $instructor->id, 'Admin' => 0, 'Approved' => 1]);
         $source = $this->createStudentClass($student->id, $overrides + [
+            'TeacherID' => $instructor->id,
             'SessionCount' => 8,
             'RemainingSessions' => 1,
             'UsedSessions' => 7,

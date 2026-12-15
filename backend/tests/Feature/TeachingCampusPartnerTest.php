@@ -288,6 +288,31 @@ class TeachingCampusPartnerTest extends TestCase
         $this->assertSame(1, StudentClass::count());
     }
 
+    public function test_time_only_edits_revalidate_the_original_teacher_at_the_students_campus(): void
+    {
+        $source = $this->renewableCourse();
+        $source->forceFill(['teaching_campus_id' => null, 'TeacherID' => $this->homeTeacherId])->save();
+        $base = "/api/v1/student-classes/{$source->ID}";
+        $this->withToken($this->directorToken);
+        $date = now()->addDays(14);
+        $payload = ['sessions' => 2, 'start_date' => $date->toDateString(),
+            'day_time_slots' => [['day' => $date->dayOfWeekIso, 'start_time' => '16:00', 'duration_minutes' => 60]]];
+        $preview = $this->postJson("$base/renewal-preview", ['mode' => 'purchase_batch'] + $payload)->assertOk();
+        $confirmation = ['mode' => 'purchase_batch', 'preview_id' => $preview->json('preview_id'),
+            'state_hash' => $preview->json('state_hash'), 'payload' => $payload];
+        $source->update(['ClassType' => 'one_on_two']);
+        $this->postJson("$base/renewal-confirm", $confirmation)->assertConflict();
+        $source->update(['ClassType' => 'one_on_one']);
+        foreach ([[0, 'active'], [1, 'inactive']] as [$approved, $status]) {
+            DB::table('UserCampus')->where('UserID', $this->homeTeacherId)->update(['Approved' => $approved]);
+            DB::table('User')->where('id', $this->homeTeacherId)->update(['status' => $status]);
+            $this->postJson("$base/renewal-confirm", $confirmation)->assertUnprocessable();
+            $this->postJson("$base/renewal-preview", ['mode' => 'purchase_batch'] + $payload)->assertUnprocessable();
+            $this->postJson("$base/purchase-batch", $payload)->assertUnprocessable();
+        }
+        $this->assertSame(1, StudentClass::count());
+    }
+
     public function test_renewal_teacher_must_be_active_at_the_teaching_campus_even_after_preview(): void
     {
         $source = $this->renewableCourse();
