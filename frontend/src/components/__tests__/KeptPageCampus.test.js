@@ -408,3 +408,47 @@ it.each(['count', 'list', 'copy'])('ignores late notifications after switching c
   expect(window.prompt).not.toHaveBeenCalled();
   expect(window.alert).not.toHaveBeenCalled();
 });
+
+it('releases the mobile menu scroll lock when the old page retires', async () => {
+  await openPage('students', StudentsList);
+  state().showMoreMenu = true;
+  await flushPromises();
+  expect(document.body.style.position).toBe('fixed');
+  changeLogin('account', true);
+  await flushPromises();
+  expect(app.get('a[href="/"]').text()).toContain('重新開啟');
+  expect(state().showMoreMenu).toBe(false);
+  expect(document.body.style.position).toBe('');
+  expect(document.body.style.top).toBe('');
+});
+
+it.each([true, false, 'repeated'])('rechecks a delayed campus list with the current login (event %s)', async event => {
+  const original = fetchMock.getMockImplementation();
+  const issued = [];
+  let release;
+  fetchMock.mockImplementation((url, init) => {
+    if (!String(url).endsWith('/campuses')) return original(url, init);
+    issued.push(new Headers(init.headers).get('Authorization'));
+    if (issued.length === 1) {
+      return new Promise(resolve => { release = () => resolve(Response.json([campuses[0]])); });
+    }
+    if (event === 'repeated') changeLogin('same', false);
+    return Response.json([campuses[1]]);
+  });
+  app = shallowMount(App);
+  await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+  const key = 'alltrue_session';
+  const newValue = JSON.stringify({ user: { ...user, campuses: [15] }, access_token: 'offline-renewed' });
+  localStorage.setItem(key, newValue);
+  localStorage.setItem('app_branch', '15');
+  if (event === true) window.dispatchEvent(new StorageEvent('storage', { key, newValue }));
+  release();
+  await vi.waitFor(() => expect(state().loading).toBe(false));
+  expect(issued).toEqual(['Bearer offline-fixture', 'Bearer offline-renewed']);
+  expect(localStorage.getItem('app_branch')).toBe('15');
+  expect(state().directorBranchReady).toBe(event !== 'repeated');
+  if (event !== 'repeated') {
+    expect(state().currentBranch).toBe(15);
+    expect(branches.value.map(b => b.id)).toEqual([15]);
+  }
+});

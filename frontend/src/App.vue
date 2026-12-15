@@ -961,7 +961,7 @@ import { fetchTeacherTodayAttendance } from './lib/teacherTodayAttendance';
 import { clearAllDraftsByTeacher } from './lib/learningRecordDrafts';
 import { clearUiBreadcrumbs } from './lib/recentApiFailures';
 import { settleConfirm } from './composables/useConfirmDialog';
-import { captureRequestScope, changedPageOwner, pageOwner, storedPageOwner } from './lib/requestScope';
+import { captureRequestScope, changedPageOwner, invalidateRequestScope, pageOwner, storedPageOwner } from './lib/requestScope';
 import { buttonVariants } from './components/ui/button';
 import { isReleaseTokenSeen, addSeenReleaseToken } from './lib/staffReleasePolicy';
 import { latestStaffReleaseVersions } from './lib/staffReleaseTokens.generated';
@@ -2645,7 +2645,8 @@ async function ensureDirectorBranches({ refresh = false } = {}) {
     await directorBranchAuthorization.load(contextKey, () => loadBranchesForDirector(s.access_token), (list) => {
         if (!sessionCurrent()) return;
         branches.value = list;
-        const savedBranch = localStorage.getItem('app_branch');
+        const savedBranch = refresh && currentBranch.value != null
+            ? String(currentBranch.value) : localStorage.getItem('app_branch');
         const resolved = resolveSavedBranchChoice(savedBranch, list);
         if (resolved != null) {
             currentBranch.value = resolved;
@@ -2655,7 +2656,7 @@ async function ensureDirectorBranches({ refresh = false } = {}) {
         } else {
             currentBranch.value = list[0].id;
         }
-    }, { refresh });
+    }, { refresh, credential: () => sessionCurrent(s) ? s.access_token : null });
 }
 
 async function retryDirectorBranches() {
@@ -2685,6 +2686,9 @@ function ownerCurrent(owner, stored = storedPageOwner()) {
 
 function retireTab() {
   retiredTab.value = true;
+  invalidateRequestScope();
+  showMoreMenu.value = false;
+  forceUnlockScroll();
   // A reload keeps sessionStorage. Drop just this tab's role so reopening
   // uses the latest choice without reverting another tab's login.
   writeStoredActingAs(null, window.sessionStorage);
@@ -2700,7 +2704,7 @@ function retireTab() {
 function canSendFromTab() {
   if (retiredTab.value) return false;
   if (isStandaloneParent.value || isStandaloneAdmission.value || isTrueFitEntryRequested.value) return true;
-  if (!session.value) return !loading.value || ownerCurrent(initialOwner);
+  if (!session.value) return ownerCurrent(loading.value ? initialOwner : pageOwner(null));
   return sessionCurrent();
 }
 
@@ -2708,7 +2712,11 @@ installActingAsFetchBridge(globalThis, canSendFromTab);
 
 function checkOtherTab(event) {
   if (event.type === 'storage' && event.key !== null && event.key !== 'alltrue_session') return;
-  canSendFromTab();
+  const previous = session.value?.access_token;
+  if (!canSendFromTab()) return;
+  if (!loading.value && previous && session.value?.access_token !== previous) {
+    void ensureDirectorBranches({ refresh: true });
+  }
 }
 
 // Auth Listener
