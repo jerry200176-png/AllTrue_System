@@ -110,7 +110,7 @@
         </div>
       </div>
     </section>
-
+    <TeacherLeaveConfirmCard />
     <!-- Clock-in Status Card (sibling button below: never nest a button inside the card button) -->
     <div class="th-clockin-wrap">
     <button
@@ -121,7 +121,6 @@
       :class="clockinCardClass"
       @click="goAttendance"
     >
-
       <span class="th-clockin-header">
         <span class="th-clockin-icon-wrap" aria-hidden="true">
           <Fingerprint class="tw:size-5" />
@@ -132,7 +131,6 @@
         </span>
         <ChevronRight class="th-clockin-arrow" aria-hidden="true" />
       </span>
-
       <span class="th-clockin-chips" v-if="!clockinLoading && !clockinError">
         <span class="th-clockin-chip">
           <span class="th-chip-label">簽到</span>
@@ -365,6 +363,7 @@ import { quietly } from '../lib/loadingBar.js';
 import { resolveLearningSessionState } from '../lib/sessionConsistency.js';
 import { dedupeSessionsByStudentSlot } from '../lib/classSessionPick';
 import ReportDiscrepancyModal from '../components/ReportDiscrepancyModal.vue';
+import TeacherLeaveConfirmCard from '../components/TeacherLeaveConfirmCard.vue';
 import TeacherMonthlyAttendance from '../components/TeacherMonthlyAttendance.vue';
 import AttendanceDisclosureSummary from '../components/AttendanceDisclosureSummary.vue';
 import { Alert } from '@/components/ui/alert';
