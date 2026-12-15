@@ -275,6 +275,8 @@
     <BugReportLauncher
       v-if="session && !isStandaloneParent && (isDirector || isTeacher)"
       :reporter-id="getSessionUserId(session)"
+      :branch-name="currentBranchName"
+      :current-page-label="activeReportPageLabel"
       :branch-id="currentBranch"
       :current-page-key="active"
       @open-bugs="openSubmittedBug"
@@ -2342,6 +2344,10 @@ const mobileMoreFilteredGroups = computed(() => {
 });
 // Hub items (報表與薪資 / 設定 / 系統管理) show their tabs above the active page; each tab is still its own ?app_page= key.
 const activeNavItem = computed(() => findNavItem(sidebarNavGroups.value, active.value));
+const activeReportPageLabel = computed(() => activeNavItem.value?.tabs?.find(tab => tab.page === active.value)?.label
+  || activeNavItem.value?.label
+  || [...toolbarItems.value, ...getTodoPages(role.value)].find(item => item.page === active.value)?.label
+  || '');
 const activeHub = computed(() => (activeNavItem.value?.tabs ? activeNavItem.value : null));
 const isNavItemActive = (item) => item.page === active.value || Boolean(item.tabs?.some(tab => tab.page === active.value));
 const sidebarPrimaryGroups = computed(() => sidebarNavGroups.value.filter(group => group.primary !== false));

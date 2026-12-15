@@ -11,5 +11,7 @@ updates:
     items:
       - category: fixed
         text: 送出後若需要核對，會查詢實際收件的分校。切換登入帳號後，舊草稿會關閉。
+      - category: fixed
+        text: 送出前可以核對回報來源。若原分校無法收件，含有自動帶入的說明、相關資料或截圖的回報會留在草稿，請確認原分校權限。
     source_refs:
       - "changelog:2026-12-15:report-draft"

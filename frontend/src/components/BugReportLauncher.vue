@@ -143,8 +143,8 @@
             </select>
 
             <div class="context-info">
-              <span class="material-symbols-outlined">info</span>
-              將自動附帶當前頁面：<strong>{{ currentPageKey || '未知' }}</strong>
+              <span class="material-symbols-outlined" aria-hidden="true">info</span>
+              回報來源 <strong>{{ draft?.screenLabel || '未指定頁面' }}</strong>
             </div>
           </template>
 
@@ -215,13 +215,16 @@ import {
 } from '../lib/bugReportAttachments';
 import { getSessionUserId, readStoredSession } from '../lib/authSessionIdentity';
 import { useToast } from '../composables/useToast';
+import { buildAppPageUrl } from '../lib/appNavigationHistory';
 import { getPageSnapshot } from '../lib/pageDiagnostics';
 import { fitClientInfo, getBuildSha, getRecentApiFailures, getRecentClicks, getRecentMessages } from '../lib/recentApiFailures';
 
 const props = defineProps({
   reporterId: { type: String, default: null },
   branchId: { type: [Number, String], default: null },
+  branchName: { type: String, default: '' },
   currentPageKey: { type: String, default: '' },
+  currentPageLabel: { type: String, default: '' },
 });
 
 const showForm = ref(false);
@@ -280,7 +283,7 @@ function reportBranch(user, source) {
   return source || Number(localStorage.getItem('app_branch')) || 1;
 }
 
-function beginDraft() {
+function beginDraft(prefilled) {
   const session = readStoredSession();
   const reporter = getSessionUserId(session);
   if (props.reporterId && reporter !== props.reporterId) {
@@ -290,9 +293,10 @@ function beginDraft() {
   const sourceBranch = Number(props.branchId);
   const page = props.currentPageKey;
   draft.value = {
-    reporter, sourceBranch, page,
+    reporter, sourceBranch, page, prefilled,
+    screenLabel: [props.branchName, props.currentPageLabel || page].filter(Boolean).join(' · '),
     branchId: reportBranch(session?.user, sourceBranch),
-    pageUrl: new URL(window.location.href),
+    pageUrl: new URL(buildAppPageUrl({ page }), window.location.origin),
     campusContext: {
       pageSnapshot: getPageSnapshot(page),
       recentApiFailures: getRecentApiFailures(),
@@ -304,9 +308,9 @@ function beginDraft() {
 }
 
 // Check both sides of every wait, including the automatic campus retry. Never retain the credential.
-function currentDraft(context) {
+function currentDraft(context, observedReporter = context?.reporter) {
   if (!context || context !== draft.value) return false;
-  if (context.reporter === getSessionUserId(readStoredSession())
+  if (context.reporter === observedReporter && context.reporter === getSessionUserId(readStoredSession())
     && (!props.reporterId || context.reporter === props.reporterId)) return true;
   closeForm();
   toast.warning('登入帳號已變更，請重新整理後再回報。');
@@ -314,7 +318,10 @@ function currentDraft(context) {
 }
 
 function onSessionChange(event) {
-  if (event.key === 'alltrue_session' || event.key === null) currentDraft(draft.value);
+  if (!draft.value || (event.key !== 'alltrue_session' && event.key !== null)) return;
+  if (event.storageArea && event.storageArea !== localStorage) return;
+  // A logout or switch can already have been reversed by the time its event arrives.
+  currentDraft(draft.value, getSessionUserId(readStoredSession(event.newValue)));
 }
 
 watch(() => props.reporterId, () => closeForm(), { flush: 'sync' });
@@ -509,8 +516,8 @@ function removeAttachment(index) {
   }
 }
 
-function openForm(trigger = document.activeElement) {
-  if (submitting.value || showForm.value || !beginDraft()) return;
+function openForm(trigger, prefilled = false) {
+  if (submitting.value || showForm.value || !beginDraft(prefilled)) return;
   composerTrigger = trigger === document.body ? fabButton.value : trigger;
   showForm.value = true;
   submitError.value = '';
@@ -685,7 +692,7 @@ function onWindowResize() {
 function onOpenRequest(event) {
   if (showForm.value) return;
   const d = event?.detail || {};
-  openForm();
+  openForm(document.activeElement, true);
   if (!draft.value) return;
   description.value = String(d.description || '').slice(0, 2000);
   relatedReference.value = String(d.relatedReference || '').slice(0, 300);
@@ -747,6 +754,9 @@ async function doSubmit() {
     if (!currentDraft(context)) return;
     // The server may redirect a report to another campus. Never carry the old campus's record there.
     const submitForBranch = branchId => {
+      if (sourceBranch !== branchId && (context.prefilled || basePayload.files.length || clientInfo.relatedReference)) {
+        throw new Error('這份回報含有原分校資料，未改送其他分校。已保留草稿，請確認原分校權限。');
+      }
       attempt = { branchId, page };
       return submitBugReport({
         ...basePayload,

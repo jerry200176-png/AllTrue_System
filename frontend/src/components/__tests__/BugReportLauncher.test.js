@@ -469,20 +469,23 @@ describe('bug report attachments', () => {
 
   it('keeps a draft and its receipt check on the original page and campus when the background changes', async () => {
     const unregister = registerPageDiagnostics('students', () => ({ studentId: 81 }));
-    const wrapper = await openLauncher({ currentPageKey: 'students' });
+    const wrapper = await openLauncher({ currentPageKey: 'students', currentPageLabel: '學生管理', branchName: '新店' });
     try {
       const text = bodyElement('#bug-report-description');
       text.value = '原校這筆學生資料';
       text.dispatchEvent(new Event('input', { bubbles: true }));
       await nextTick();
       unregister();
-      await wrapper.setProps({ branchId: 15, currentPageKey: 'attendance' });
+      await wrapper.setProps({ branchId: 15, currentPageKey: 'attendance', currentPageLabel: '出缺勤', branchName: '大安' });
+      expect(bodyElement('.context-info strong').textContent).toBe('新店 · 學生管理');
       submitBugReport.mockResolvedValueOnce(null);
       bodyElement('.btn-submit').click();
       await flushPromises();
       const [payload] = submitBugReport.mock.calls[0];
       expect(payload).toMatchObject({ branch_id: 9, page_key: 'students' });
       expect(JSON.parse(payload.client_info).pageSnapshot).toEqual({ studentId: 81 });
+      expect(bodyElement('.context-info strong').textContent).toBe('新店 · 學生管理');
+      expect(JSON.stringify(payload)).not.toContain('新店 · 學生管理');
       bodyElement('.receipt-check').click();
       await flushPromises();
       expect(fetchOpenReportsOnPage).toHaveBeenLastCalledWith(9, 'students', null);
@@ -497,6 +500,95 @@ describe('bug report attachments', () => {
   function setReporter(id) {
     localStorage.setItem('alltrue_session', JSON.stringify({ user: { id, campuses: [9, 15] } }));
   }
+
+  it('builds the diagnostic URL only from the opening app page', async () => {
+    window.history.replaceState(null, '', '/private/path?app_page=students&private=hidden-value#unused');
+    const wrapper = await sendDraft([]);
+    try {
+      const [payload] = submitBugReport.mock.calls[0];
+      expect(payload.url).toBe(window.location.origin + '/?app_page=attendance');
+      expect(JSON.stringify(payload)).not.toMatch(/private\/path|hidden-value|unused/);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each(['local', 'rejected'])('keeps a prefilled report in the composer on %s campus correction', async reason => {
+    setReporter(1);
+    if (reason === 'local') {
+      localStorage.setItem('alltrue_session', JSON.stringify({ user: { id: 1, campuses: [15] } }));
+    } else {
+      submitBugReport.mockRejectedValueOnce(Object.assign(new Error('campus'), {
+        code: 'campus_not_authorized', allowed_campus_ids: [15],
+      }));
+    }
+    const wrapper = mount(BugReportLauncher, {
+      props: { reporterId: '1', branchId: 9, currentPageKey: 'tuition-collect' },
+    });
+    try {
+      const detail = { description: '合成帳款 123 元', relatedReference: 'course/81' };
+      window.dispatchEvent(new CustomEvent('alltrue-open-bug-report', { detail }));
+      await flushPromises();
+      bodyElement('.btn-submit').click();
+      await flushPromises();
+      expect(submitBugReport.mock.calls.map(([p]) => p.branch_id)).toEqual(reason === 'local' ? [] : [9]);
+      expect(bodyElement('.error-msg').textContent).toContain('未改送其他分校');
+      expect(bodyElement('#bug-report-description').value).toBe(detail.description);
+      expect(bodyElement('#bug-related-reference').value).toBe(detail.relatedReference);
+      expect(bodyCount('.submission-success')).toBe(0);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('does not move an attached screenshot to another campus after a rejection', async () => {
+    setReporter(1);
+    submitBugReport.mockRejectedValueOnce(Object.assign(new Error('campus'), {
+      code: 'campus_not_authorized', allowed_campus_ids: [15],
+    }));
+    const wrapper = await sendDraft();
+    try {
+      expect(submitBugReport.mock.calls.map(([p]) => p.branch_id)).toEqual([9]);
+      expect(bodyElement('.error-msg').textContent).toContain('未改送其他分校');
+      expect(bodyCount('.att-preview')).toBe(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([null, '{', JSON.stringify({ user: { id: 2 } }), 'clear'])(
+    'observes the queued account change %s even if the original account returned before delivery',
+    async newValue => {
+      setReporter(1);
+      let finish;
+      vi.spyOn(diagnostics, 'getBuildSha').mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+      const wrapper = await sendDraft();
+      try {
+        window.dispatchEvent(new StorageEvent('storage', newValue === 'clear' ? {} : { key: 'alltrue_session', newValue }));
+        finish('test-build');
+        await flushPromises();
+        expect(submitBugReport).not.toHaveBeenCalled();
+        expect(bodyCount('.bug-report-dialog')).toBe(0);
+        expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
+
+  it('keeps a draft when another tab refreshes the same account', async () => {
+    setReporter(1);
+    const wrapper = await openLauncher({ reporterId: '1' });
+    try {
+      window.dispatchEvent(new StorageEvent('storage', {
+        key: 'alltrue_session', newValue: JSON.stringify({ user: { id: '1' } }),
+      }));
+      await flushPromises();
+      expect(bodyCount('.bug-report-dialog')).toBe(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
 
   it.each(['signout', 'switch', 'unmount'])('does not send an old draft after %s while waiting for build info', async reason => {
     setReporter(1);
