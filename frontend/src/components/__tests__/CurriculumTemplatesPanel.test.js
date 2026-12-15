@@ -37,6 +37,25 @@ const btn = (w, text) => w.findAll('button').find((b) => b.text() === text);
 const bodyOf = (f, method) => JSON.parse(f.mock.calls.find(([, o]) => o?.method === method)[1].body);
 
 describe('教材範本庫 panel', () => {
+  it('creates units in one transaction on a capable campus and never follows with a destructive PUT', async () => {
+    const f = vi.fn(async (input, options = {}) => ({
+      ok: true, json: async () => options.method === 'POST'
+        ? { data: { ...JSON.parse(options.body), id: 46 } } : { data: [], can_create_with_units: true },
+    }));
+    vi.stubGlobal('fetch', f);
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await flushPromises();
+    await btn(w, '新增範本').trigger('click');
+    await w.get('.ctp-editor input').setValue('一本書');
+    await btn(w, '加單元').trigger('click');
+    await w.get('input[aria-label="單元 1 名稱"]').setValue('加法');
+    await btn(w, '儲存').trigger('click'); await flushPromises();
+    expect(f.mock.calls.filter(([, o]) => o?.method === 'POST')).toHaveLength(1);
+    expect(bodyOf(f, 'POST')).toMatchObject({ campus_id: 1, title: '一本書', units: [{ title: '加法' }] });
+    expect(f.mock.calls.some(([, o]) => o?.method === 'PUT')).toBe(false);
+    expect(w.find('.ctp-editor').exists()).toBe(false);
+  });
+
   it('lists templates with unit count and filters by subject', async () => {
     const f = stub();
     const w = mount(Panel, { props: { branchId: 1, isDirector: true } });

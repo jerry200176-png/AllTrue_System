@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-15-first-curriculum
+    published_at: "2026-12-15"
+    audiences:
+      - director
+      - super_admin
+      - teacher
+    importance: digest
+    title: 從學生的學習計畫建立第一份教材範本
+    summary: 從學生管理的「學習檔案」進入「學習計畫」，按「套用教材範本」。
+    items:
+      - category: improved
+        text: 主任或總部可按「建立教材範本」，帶入出版社目錄或自行編排，再按「儲存並啟用範本」。
+      - category: improved
+        text: 本分校的老師可重複使用範本。選好日期按「套用」，才會建立學生的學習計畫。
+    source_refs:
+      - "changelog:2026-12-15:first-curriculum"

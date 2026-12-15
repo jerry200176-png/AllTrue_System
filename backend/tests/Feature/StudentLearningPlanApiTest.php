@@ -122,6 +122,55 @@ class StudentLearningPlanApiTest extends TestCase
             ->assertJsonPath('data.0.course_subject', $expected);
     }
 
+    public static function changedOwnership(): array
+    {
+        return [['other-campus'], ['different-student'], ['new-teacher']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('changedOwnership')]
+    public function test_template_application_rechecks_ownership_while_copying_units(string $change): void
+    {
+        $campus = (int) CampusFactory::new()->create()->id;
+        $other = (int) CampusFactory::new()->create()->id;
+        $student = $this->student($campus);
+        $teacher = $this->staff('T', $campus);
+        $course = $this->course($student, $teacher['id']);
+        $next = $this->staff('T', $campus);
+        $second = $this->student($campus);
+        $template = $this->template($campus);
+        $changed = false;
+        DB::connection()->beforeExecuting(
+            static function (string $sql) use (&$changed, $student, $course, $change, $other, $second, $next): void {
+                if ($changed || !str_contains($sql, 'Student')
+                    || !(str_contains(strtolower($sql), 'for update') || str_contains(strtolower($sql), 'lock in share mode'))) return;
+                $changed = true;
+                match ($change) {
+                    'other-campus' => Student::whereKey($student->id)->update(['CampusID' => $other]),
+                    'different-student' => StudentClass::whereKey($course->ID)->update(['StudentID' => $second->id]),
+                    'new-teacher' => StudentClass::whereKey($course->ID)->update(['TeacherID' => $next['id']]),
+                };
+            });
+        $this->create($teacher, $student, $course, $template)->assertForbidden();
+        self::assertTrue($changed);
+        $this->assertDatabaseCount('student_learning_plans', 0);
+        $this->assertDatabaseCount('student_plan_units', 0);
+    }
+
+    public function test_an_active_template_that_lost_its_units_cannot_use_up_the_open_plan_slot(): void
+    {
+        $campus = (int) CampusFactory::new()->create()->id;
+        $dir = $this->staff('A', $campus);
+        $student = $this->student($campus);
+        $course = $this->course($student, $this->staff('T', $campus)['id']);
+        $tpl = $this->template($campus);
+        $tpl->units()->delete();
+        $this->create($dir, $student, $course, $tpl)->assertUnprocessable()
+            ->assertJsonPath('message', '這份範本沒有單元，請重新選擇或請主任加入單元');
+        $this->assertDatabaseCount('student_learning_plans', 0);
+        $this->create($dir, $student, $course, $this->template($campus))->assertCreated();
+        $this->assertDatabaseCount('student_learning_plans', 1);
+    }
+
     public function test_create_copies_template_units_and_dates_follow_the_school_exam_dates(): void
     {
         $campus = (int) CampusFactory::new()->create()->id;

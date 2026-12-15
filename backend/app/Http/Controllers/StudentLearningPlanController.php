@@ -94,22 +94,34 @@ class StudentLearningPlanController extends Controller
         if (!$this->courseWritable($request, (int) $course->ID)) {
             return $this->forbidden();
         }
-        $template = CurriculumTemplate::query()->whereKey($data['template_id'])->where('campus_id', $student->CampusID)->where('status', 'active')->first();
-        if ($template === null) {
-            return response()->json(['message' => '找不到可用的教材範本（需為使用中）'], 422);
-        }
         $start = $this->day($data['plan_start']);
         $end = isset($data['plan_end']) ? $this->day($data['plan_end']) : $start->copy()->addWeeks(18);
 
         $plan = null;
-        $error = DB::transaction(function () use ($request, $student, $course, $template, $data, $start, $end, &$plan) {
-            // Same lock as update(): the course row, so two requests cannot both pass the one-open-plan check.
+        $error = DB::transaction(function () use ($request, $student, $course, $data, $start, $end, &$plan) {
+            // Match study-task lock order. A transfer or teacher reassignment may have won the race.
+            $current = Student::whereKey($student->id)->where('CampusID', $student->CampusID)->sharedLock()->first();
+            $teacher = $this->teacherId($request);
             $locked = StudentClass::query()->where('ID', $course->ID)->lockForUpdate()->first();
-            if ($locked === null || (int) $locked->Stop !== 0) {
+            if (!$current || !$locked || (int) $locked->StudentID !== (int) $current->id
+                || ($teacher !== null && ($teacher <= 0 || (int) $locked->TeacherID !== $teacher))) {
+                return $this->forbidden();
+            }
+            if ((int) $locked->Stop !== 0) {
                 return '這門課已停課，不能建立學習計畫';
             }
             if ($this->hasOpenPlan((int) $course->ID)) {
                 return '這門課已經有學習計畫';
+            }
+            // Serialize against archive and unit replacement, including a legacy two-step create.
+            $template = CurriculumTemplate::query()->whereKey($data['template_id'])
+                ->where('campus_id', $student->CampusID)->where('status', 'active')->lockForUpdate()->first();
+            if ($template === null) {
+                return '找不到可用的教材範本（需為使用中）';
+            }
+            $units = $template->units()->lockForUpdate()->get()->values();
+            if ($units->isEmpty()) {
+                return '這份範本沒有單元，請重新選擇或請主任加入單元';
             }
             $plan = StudentLearningPlan::create([
                 'campus_id' => (int) $student->CampusID, 'student_id' => $student->id, 'student_class_id' => (int) $course->ID,
@@ -117,7 +129,7 @@ class StudentLearningPlanController extends Controller
                 'status' => 'active', 'plan_start' => $start->toDateString(), 'plan_end' => $end->toDateString(),
                 'created_by' => $request->attributes->get('auth_user')?->id,
             ]);
-            foreach ($template->units()->get()->values() as $i => $u) {
+            foreach ($units as $i => $u) {
                 StudentPlanUnit::create(['plan_id' => $plan->id, 'sort_order' => $i + 1, 'title' => $u->title, 'note' => $u->note,
                     'exam_sequence' => $u->exam_sequence, 'planned_start' => $start->toDateString(), 'planned_end' => $end->toDateString()]);
             }
@@ -125,6 +137,10 @@ class StudentLearningPlanController extends Controller
 
             return null;
         });
+
+        if ($error instanceof JsonResponse) {
+            return $error;
+        }
 
         return $error !== null ? response()->json(['message' => $error], 422)
             : response()->json(['data' => $this->present($plan->load('units'), $student)], 201);

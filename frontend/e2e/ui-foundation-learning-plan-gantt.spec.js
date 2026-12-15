@@ -1,7 +1,7 @@
 // @ts-check
 // #4970 step 4b: layout contract of the learning-plan Gantt in a real browser (synthetic data, fixed "today").
 import { test, expect } from '@playwright/test';
-import { mockLearningPlanApi, TODAY } from './fixtures/ui-foundation/learning-plan-gantt-data.js';
+import { mockLearningPlanApi, PLAN, TODAY } from './fixtures/ui-foundation/learning-plan-gantt-data.js';
 
 async function open(page, { mode = 'plan', size = 'standard' } = {}) {
   await page.clock.setFixedTime(TODAY);
@@ -275,3 +275,79 @@ test('read-only (403) hides the write controls; empty state offers the template 
   await expect(empty.getByRole('combobox', { name: '教材範本' })).toBeVisible();
   await empty.close();
 });
+
+for (const width of [375, 1280]) {
+  test(`first campus template from the plan at large @${width}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 800 });
+    await open(page, { mode: 'empty', size: 'large' });
+    const writes = [];
+    let template;
+    let plan;
+    await page.route('**/api/v1/**', async route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      const read = request.method() === 'GET';
+      if (!read) writes.push([request.method(), path]);
+      if (path === '/api/v1/curriculum-templates') {
+        if (read) return route.fulfill({ json: { data: [], can_create_with_units: true } });
+        template = { ...request.postDataJSON(), id: 33 };
+        return route.fulfill({ status: 201, json: { data: template } });
+      }
+      if (path === '/api/v1/students/1/learning-plans' && !read) {
+        expect(request.postDataJSON()).toMatchObject({ template_id: 33, student_class_id: 7 });
+        plan = { ...PLAN, title: template.title, units: PLAN.units.slice(0, 11).map((u, i) => ({ ...u, title: template.units[i].title })) };
+        return route.fulfill({ status: 201, json: { data: plan } });
+      }
+      if (path.endsWith('/learning-plans') && plan && read) return route.fulfill({ json: { data: [plan] } });
+      return route.fallback();
+    });
+    await page.getByRole('button', { name: '套用教材範本', exact: true }).click();
+    const apply = page.getByRole('dialog', { name: '套用教材範本', exact: true });
+    const start = apply.getByRole('button', { name: '建立教材範本' });
+    await expect(start).toBeVisible();
+    await expect(apply.getByLabel('計畫開始日')).toHaveCount(0);
+    await start.click();
+    const editor = page.getByRole('dialog', { name: '建立教材範本', exact: true });
+    await expect(editor.getByText(/本分校老師/)).toBeVisible();
+    const list = editor.getByLabel('從出版社目錄帶入');
+    const fitsLine = el => {
+      const style = getComputedStyle(el);
+      const space = el.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+      return space >= Math.ceil(parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.3);
+    };
+    await list.selectOption({ label: '翰林 · 上學期' });
+    await editor.getByRole('button', { name: '帶入', exact: true }).click();
+    const field = editor.getByLabel('單元 1 名稱', { exact: true });
+    await expect(field).toHaveValue('1-1 正數與負數');
+    await field.fill('複習正負數');
+    expect(writes).toEqual([]);
+    await editor.evaluate(el => Promise.allSettled(el.getAnimations().map(a => a.finished)));
+    expect(await editor.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await editor.evaluate(el => el.scrollTo(0, 0));
+    const save = editor.getByRole('button', { name: '儲存並啟用範本' });
+    await expect(save).toBeInViewport({ ratio: 0.99 });
+    await expect(editor.getByText(/共 11 個單元/)).toBeVisible();
+    const details = editor.getByRole('button', { name: '編輯備註、段考與順序' });
+    await details.click();
+    const exam = editor.getByLabel('單元 1 對應段考', { exact: true });
+    await exam.selectOption('2');
+    expect.soft(await exam.evaluate(fitsLine)).toBe(true);
+    await editor.getByRole('button', { name: '收合詳細設定' }).click();
+    await expect(editor.getByText(/段考二/).first()).toBeVisible();
+    if (process.env.UI_FOUNDATION_SHOT_DIR) {
+      await editor.evaluate(el => el.scrollTo(0, 0));
+      await page.screenshot({ scale: 'css', path: process.env.UI_FOUNDATION_SHOT_DIR + '/template-' + testInfo.project.name + '-' + width + '.png' });
+    }
+    expect.soft(await list.evaluate(fitsLine)).toBe(true);
+    await save.click();
+    await expect(apply.getByRole('combobox', { name: '教材範本' })).toHaveValue('33');
+    expect(writes).toEqual([['POST', '/api/v1/curriculum-templates']]);
+    expect(template).toMatchObject({ campus_id: 1, grade: 'J1', subject: 'Math', status: 'active' });
+    expect(await apply.getByRole('combobox', { name: '教材範本' }).evaluate(fitsLine)).toBe(true);
+    expect(template.units).toHaveLength(11);
+    expect(template.units[0]).toMatchObject({ title: '複習正負數', exam_sequence: 2 });
+    await apply.getByRole('button', { name: '套用', exact: true }).click();
+    await expect(page.getByTestId('gantt-bar')).toHaveCount(11);
+    expect(writes).toEqual([['POST', '/api/v1/curriculum-templates'], ['POST', '/api/v1/students/1/learning-plans']]);
+  });
+}

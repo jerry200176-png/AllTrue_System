@@ -9,6 +9,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /** 教材範本庫 (#4970 step 2). Reads: director+teacher; writes: director. Campus-scoped; archive, never delete. */
 class CurriculumTemplateController extends Controller
@@ -37,7 +38,10 @@ class CurriculumTemplateController extends Controller
             }
         }
 
-        return response()->json(['data' => $q->orderBy('subject')->orderBy('grade')->orderByDesc('id')->get()]);
+        return response()->json([
+            'data' => $q->orderBy('subject')->orderBy('grade')->orderByDesc('id')->get(),
+            'can_create_with_units' => $this->isDirector($request),
+        ]);
     }
 
     public function show(Request $request, CurriculumTemplate $template): JsonResponse
@@ -60,7 +64,19 @@ class CurriculumTemplateController extends Controller
         }
         $data['created_by'] = (int) ($request->attributes->get('auth_user')->id ?? 0);
 
-        return response()->json(['data' => CurriculumTemplate::create($data)], 201);
+        // Older clients create metadata first. An inline creation must never publish a partial template.
+        if (!$request->exists('units')) {
+            return response()->json(['data' => CurriculumTemplate::create($data)], 201);
+        }
+        $units = $this->validatedUnits($request, ($data['status'] ?? 'draft') === 'active');
+        $template = DB::transaction(function () use ($data, $units) {
+            $template = CurriculumTemplate::create($data);
+            $this->insertUnits($template, $units);
+
+            return $template->load('units');
+        });
+
+        return response()->json(['data' => $template], 201);
     }
 
     public function update(Request $request, CurriculumTemplate $template): JsonResponse
@@ -79,17 +95,7 @@ class CurriculumTemplateController extends Controller
         if (!$this->isDirector($request) || !$this->campusAllowed($request, (int) $template->campus_id)) {
             return $this->forbidden();
         }
-        $units = $request->validate([
-            'units' => ['present', 'array', 'max:80'],
-            'units.*.title' => ['required', 'string', 'max:120'],
-            'units.*.note' => ['nullable', 'string', 'max:255'],
-            'units.*.exam_sequence' => ['nullable', 'integer', 'between:1,3'],
-        ])['units'];
-        foreach ($units as $u) {
-            if (trim((string) $u['title']) === '') {
-                return response()->json(['message' => '單元名稱不能空白'], 422);
-            }
-        }
+        $units = $this->validatedUnits($request);
 
         $blocked = false;
         DB::transaction(function () use ($template, $units, &$blocked) {
@@ -101,16 +107,7 @@ class CurriculumTemplateController extends Controller
                 return;
             }
             CurriculumTemplateUnit::query()->where('template_id', $template->id)->delete();
-            foreach (array_values($units) as $i => $u) {
-                $note = trim((string) ($u['note'] ?? ''));
-                CurriculumTemplateUnit::create([
-                    'template_id' => $template->id,
-                    'sort_order' => $i + 1,
-                    'title' => trim((string) $u['title']),
-                    'note' => $note === '' ? null : $note,
-                    'exam_sequence' => $u['exam_sequence'] ?? null,
-                ]);
-            }
+            $this->insertUnits($template, $units);
             $template->touch();
         });
 
@@ -129,6 +126,37 @@ class CurriculumTemplateController extends Controller
         $template->update(['status' => 'archived']);
 
         return response()->json(['data' => $template->fresh()]);
+    }
+
+    private function validatedUnits(Request $request, bool $requireUnits = false): array
+    {
+        $units = $request->validate([
+            'units' => ['present', 'array', $requireUnits ? 'min:1' : 'min:0', 'max:80'],
+            'units.*.title' => ['required', 'string', 'max:120'],
+            'units.*.note' => ['nullable', 'string', 'max:255'],
+            'units.*.exam_sequence' => ['nullable', 'integer', 'between:1,3'],
+        ])['units'];
+        foreach ($units as $u) {
+            if (trim((string) $u['title']) === '') {
+                throw ValidationException::withMessages(['units' => '單元名稱不能空白']);
+            }
+        }
+
+        return $units;
+    }
+
+    private function insertUnits(CurriculumTemplate $template, array $units): void
+    {
+        foreach (array_values($units) as $i => $u) {
+            $note = trim((string) ($u['note'] ?? ''));
+            CurriculumTemplateUnit::create([
+                'template_id' => $template->id,
+                'sort_order' => $i + 1,
+                'title' => trim((string) $u['title']),
+                'note' => $note === '' ? null : $note,
+                'exam_sequence' => $u['exam_sequence'] ?? null,
+            ]);
+        }
     }
 
     private function validated(Request $request, bool $full): array

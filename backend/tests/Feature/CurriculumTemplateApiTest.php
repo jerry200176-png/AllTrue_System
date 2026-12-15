@@ -39,6 +39,70 @@ class CurriculumTemplateApiTest extends TestCase
             'academic_year' => 115, 'semester' => 1, 'title' => '七上數學範本'];
     }
 
+    public function test_director_can_save_a_complete_template_without_creating_a_student_plan(): void
+    {
+        $a = (int) CampusFactory::new()->create()->id;
+        $b = (int) CampusFactory::new()->create()->id;
+        $teacher = $this->staff('T', $a);
+        $dir = $this->staff('A', $a);
+        $url = '/api/v1/curriculum-templates';
+        $this->as($teacher)->getJson("$url?campus_id=$a")->assertOk()->assertJsonPath('can_create_with_units', false);
+        $this->as($dir)->getJson("$url?campus_id=$a")->assertOk()->assertJsonPath('can_create_with_units', true);
+        $data = $this->payload($a, ['status' => 'active', 'units' => [
+            ['title' => '  負數  ', 'note' => '  複習  ', 'exam_sequence' => 2],
+            ['title' => '指數', 'sort_order' => 9, 'template_id' => 999],
+        ]]);
+        $this->as($teacher)->postJson($url, $data)->assertForbidden();
+        $this->as($this->staff('A', $b))->postJson($url, $data)->assertForbidden();
+        $id = $this->as($dir)->postJson($url, $data)->assertCreated()
+            ->assertJsonPath('data.status', 'active')->assertJsonPath('data.campus_id', $a)
+            ->assertJsonCount(2, 'data.units')->assertJsonPath('data.units.0.title', '負數')
+            ->assertJsonPath('data.units.0.note', '複習')->assertJsonPath('data.units.0.exam_sequence', 2)
+            ->assertJsonPath('data.units.1.sort_order', 2)->json('data.id');
+        $this->as($teacher)->getJson("$url?campus_id=$a&status=active")->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $id)->assertJsonPath('data.0.units_count', 2);
+        $this->assertDatabaseCount('student_learning_plans', 0);
+        $this->assertDatabaseCount('student_study_tasks', 0);
+    }
+
+    public function test_incomplete_units_cannot_leave_an_empty_active_template(): void
+    {
+        $campus = (int) CampusFactory::new()->create()->id;
+        $admin = $this->staff('S', $campus);
+        foreach ([[], null, [['title' => '正常'], ['title' => ' ']], [['title' => '單元', 'exam_sequence' => 4]],
+                  array_fill(0, 81, ['title' => '單元'])] as $units) {
+            $this->as($admin)->postJson('/api/v1/curriculum-templates',
+                $this->payload($campus, ['status' => 'active', 'units' => $units]))->assertUnprocessable();
+        }
+        $this->assertDatabaseCount('curriculum_templates', 0);
+        $this->assertDatabaseCount('curriculum_template_units', 0);
+    }
+
+    public function test_a_failure_saving_the_second_unit_rolls_back_the_template_and_first_unit(): void
+    {
+        $campus = (int) CampusFactory::new()->create()->id;
+        $director = $this->staff('A', $campus);
+        $count = 0;
+        \Illuminate\Support\Facades\DB::connection()->beforeExecuting(
+            static function (string $sql) use (&$count): void {
+                if (str_starts_with($sql, 'insert into') && str_contains($sql, 'curriculum_template_units') && ++$count === 2) {
+                    throw new \RuntimeException('unit write failed');
+                }
+            });
+        $this->withoutExceptionHandling();
+        try {
+            $this->as($director)->postJson('/api/v1/curriculum-templates', $this->payload($campus, [
+                'status' => 'active', 'units' => [['title' => '單元甲'], ['title' => '單元乙']],
+            ]));
+            self::fail('Expected the injected second unit failure.');
+        } catch (\RuntimeException $e) {
+            self::assertSame('unit write failed', $e->getMessage());
+        }
+        self::assertSame(2, $count);
+        $this->assertDatabaseCount('curriculum_templates', 0);
+        $this->assertDatabaseCount('curriculum_template_units', 0);
+    }
+
     public function test_director_crud_teacher_read_only_and_campus_isolation(): void
     {
         $a = (int) CampusFactory::new()->create()->id;

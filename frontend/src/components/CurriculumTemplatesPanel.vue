@@ -1,6 +1,6 @@
 <template>
   <div class="ctp tw:flex tw:flex-col tw:gap-4">
-    <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
+    <div v-if="!createFor" class="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
       <select v-model="filters.subject" aria-label="科目" :class="selectClass" @change="load">
         <option value="">全部科目</option>
         <option v-for="s in SUBJECTS" :key="s.value" :value="s.value">{{ s.label }}</option>
@@ -19,13 +19,14 @@
     </div>
     <Alert v-if="error" tone="danger">{{ error }}</Alert>
 
-    <SectionCard v-if="editor" class="ctp-editor" :title="editor.id ? (isDirector ? '編輯範本' : '範本內容') : '新增範本'">
+    <SectionCard v-if="editor" class="ctp-editor" :class="{ 'tw:overflow-visible': !!createFor }" :title="editorTitle">
       <fieldset :disabled="saving" class="tw:m-0 tw:flex tw:min-w-0 tw:flex-col tw:gap-4 tw:border-0 tw:px-4 tw:pb-4 tw:md:px-5">
+        <p v-if="createFor" class="tw:m-0 tw:text-sm">啟用後，本分校老師可重複使用這份範本。下一步再選擇是否套用到學生。</p>
         <div v-if="isDirector && !editor.id && catalogOptions.length" class="tw:flex tw:items-end tw:gap-3 tw:max-md:flex-col tw:max-md:items-stretch">
           <label :class="fieldLabel" class="tw:min-w-0 tw:flex-1">出版社目錄（選填）
-            <select v-model="catalogKey" aria-label="從出版社目錄帶入" :class="selectField">
+            <select v-model="catalogKey" ref="catalogMenu" aria-label="從出版社目錄帶入" :class="selectField">
               <option value="">請選擇</option>
-              <option v-for="c in catalogOptions" :key="c.key" :value="c.key">{{ c.label }}</option>
+              <option v-for="c in catalogOptions" :key="c.key" :value="c.key">{{ createFor ? c.publisher + (c.semester === 1 ? ' · 上學期' : ' · 下學期') : c.label }}</option>
             </select>
           </label>
           <Button variant="outline" :class="control.page" :disabled="!catalogKey" @click="applyCatalog">帶入</Button>
@@ -37,17 +38,19 @@
           <label :class="fieldLabel">出版社（選填）
             <Input v-model.trim="editor.publisher" maxlength="40" :disabled="!isDirector" :class="field" />
           </label>
-          <label :class="fieldLabel">科目
+          <label v-if="!createFor?.subject" :class="fieldLabel">科目
             <select v-model="editor.subject" :disabled="!isDirector || !!editor.id" :class="selectField">
+              <option v-if="createFor" disabled value="">請選擇科目</option>
               <option v-for="s in SUBJECTS" :key="s.value" :value="s.value">{{ s.label }}</option>
             </select>
           </label>
-          <label :class="fieldLabel">年級
+          <label v-if="!createFor?.grade" :class="fieldLabel">年級
             <select v-model="editor.grade" :disabled="!isDirector || !!editor.id" :class="selectField">
+              <option v-if="createFor" disabled value="">請選擇年級</option>
               <option v-for="g in GRADES" :key="g.value" :value="g.value">{{ g.label }}</option>
             </select>
           </label>
-          <label :class="fieldLabel">狀態
+          <label v-if="!createFor" :class="fieldLabel">狀態
             <select v-model="editor.status" :disabled="!isDirector" :class="selectField">
               <option value="draft">草稿</option>
               <option value="active">使用中</option>
@@ -57,7 +60,10 @@
         </div>
 
         <div class="tw:flex tw:flex-col tw:gap-3">
-          <h4 class="tw:m-0 tw:text-tpl-body tw:font-bold">單元<span class="tw:font-normal tw:text-tpl-secondary">（由上到下就是上課順序）</span></h4>
+          <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-1">
+            <h4 class="tw:m-0 tw:text-tpl-body tw:font-bold">單元<span class="tw:font-normal tw:text-tpl-secondary">{{ createFor ? '（共 ' + editor.units.length + ' 個單元）' : '（由上到下就是上課順序）' }}</span></h4>
+            <Button v-if="createFor && editor.units.length" variant="outline" :class="control.row" :aria-expanded="detailsOpen" @click="detailsOpen = !detailsOpen">{{ detailsOpen ? '收合詳細設定' : '編輯備註、段考與順序' }}</Button>
+          </div>
           <p v-if="isDirector && unitsReadOnly" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary">已封存的範本不能改單元；要改請先把狀態改回草稿或使用中。</p>
           <p v-if="!editor.units.length" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary">還沒有單元。</p>
           <ol v-if="editor.units.length" class="tw:m-0 tw:list-none tw:p-0">
@@ -65,8 +71,9 @@
               <span class="tw:flex tw:h-11 tw:items-center tw:text-tpl-caption tw:font-semibold tw:tabular-nums tw:text-tpl-secondary">{{ i + 1 }}</span>
               <div class="tw:flex tw:min-w-0 tw:flex-col tw:gap-2">
                 <Input v-model.trim="u.title" maxlength="120" :disabled="unitsReadOnly" :aria-label="`單元 ${i + 1} 名稱`" :class="field" placeholder="單元名稱" />
-                <Input v-model.trim="u.note" maxlength="255" :disabled="unitsReadOnly" :aria-label="`單元 ${i + 1} 備註`" :class="field" placeholder="備註（選填）" />
-                <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+                <p v-if="createFor && !detailsOpen && unitSummary(u)" class="tw:m-0 tw:text-tpl-body tw:text-tpl-secondary tw:wrap-anywhere">{{ unitSummary(u) }}</p>
+                <Input v-if="!createFor || detailsOpen" v-model.trim="u.note" maxlength="255" :disabled="unitsReadOnly" :aria-label="`單元 ${i + 1} 備註`" :class="field" placeholder="備註（選填）" />
+                <div v-if="!createFor || detailsOpen" class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
                   <select v-model="u.exam_sequence" :disabled="unitsReadOnly" :aria-label="`單元 ${i + 1} 對應段考`" :class="selectClass">
                     <option :value="null">不對應段考</option>
                     <option v-for="e in EXAMS" :key="e.seq" :value="e.seq">{{ e.label }}</option>
@@ -83,15 +90,18 @@
           <div v-if="!unitsReadOnly"><Button variant="outline" :class="control.row" @click="addUnit">加單元</Button></div>
         </div>
 
-        <Alert v-if="formError" tone="danger">{{ formError }}</Alert>
-        <div class="tw:flex tw:justify-end tw:gap-2 tw:max-md:flex-col">
-          <Button variant="ghost" :class="control.page" :disabled="saving" @click="closeEditor">{{ isDirector ? '取消' : '關閉' }}</Button>
-          <Button v-if="isDirector" :class="control.page" :disabled="saving" @click="save">儲存</Button>
+        <div :class="{ 'tw:sticky tw:bottom-0 tw:z-10 tw:-mx-4 tw:space-y-2 tw:border-t tw:border-border tw:bg-card tw:px-4 tw:py-2 tw:md:-mx-5 tw:md:px-5': createFor }">
+          <Alert v-if="formError" tone="danger">{{ formError }}</Alert>
+          <div class="tw:flex tw:justify-end tw:gap-2" :class="createFor ? 'tw:flex-wrap' : 'tw:max-md:flex-col'">
+            <Button variant="ghost" :class="[control.page, createFor && 'tw:max-md:px-2']" :disabled="saving" @click="closeEditor">{{ isDirector ? '取消' : '關閉' }}</Button>
+            <Button v-if="needsReload" :class="[control.page, createFor && 'tw:max-md:px-2']" @click="refreshAfterSave">重新載入範本</Button>
+            <Button v-else-if="isDirector" :class="[control.page, createFor && 'tw:max-md:px-2']" :disabled="saving" @click="save">{{ createFor ? '儲存並啟用範本' : '儲存' }}</Button>
+          </div>
         </div>
       </fieldset>
     </SectionCard>
 
-    <SectionCard title="教材範本" :count="loading ? null : templates.length">
+    <SectionCard v-if="!createFor" title="教材範本" :count="loading ? null : templates.length">
       <div v-if="loading" class="tw:flex tw:flex-col tw:gap-2 tw:px-4 tw:pb-4 tw:md:px-5" aria-busy="true">
         <Skeleton v-for="n in 3" :key="n" class="tw:h-18 tw:w-full tw:motion-reduce:animate-none" />
       </div>
@@ -130,7 +140,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { BookOpen } from 'lucide-vue-next';
 import { Alert } from './ui/alert';
 import { Button } from './ui/button';
@@ -145,11 +155,15 @@ import { authedFetch } from '../lib/authedFetch';
 const props = defineProps({
   branchId: { type: [Number, String], required: true },
   isDirector: { type: Boolean, default: false },
+  createFor: { type: Object, default: null },
 });
+const emit = defineEmits(['created', 'cancel', 'reload', 'saving']);
+const canCreateWithUnits = ref(false);
+const needsReload = ref(false);
 
 // Same control shapes as 各校段考日期 (SchoolExamPeriodsPanel): 48px pill selects, 44px fields.
-const selectClass = 'tw:h-12 tw:w-auto tw:min-w-0 tw:rounded-full tw:border tw:bg-background tw:px-4 tw:text-tpl-body tw:max-md:flex-1 tw:max-md:basis-36';
-const selectField = 'tw:h-11 tw:w-full tw:min-w-0 tw:rounded-xl tw:border tw:bg-background tw:px-3 tw:text-tpl-body';
+const selectClass = 'tw:py-0 tw:h-12 tw:w-auto tw:min-w-0 tw:rounded-full tw:border tw:bg-background tw:px-4 tw:text-tpl-body tw:max-md:flex-1 tw:max-md:basis-36';
+const selectField = 'tw:py-0 tw:h-11 tw:w-full tw:min-w-0 tw:rounded-xl tw:border tw:bg-background tw:px-3 tw:text-tpl-body';
 const field = 'tw:h-11 tw:text-[length:var(--tpl-text-body)] tw:md:text-[length:var(--tpl-text-body)]';
 const fieldLabel = 'tw:flex tw:min-w-0 tw:flex-col tw:gap-1 tw:text-tpl-caption tw:font-medium tw:text-tpl-secondary';
 const EXAMS = [
@@ -167,6 +181,13 @@ const loading = ref(false);
 const error = ref('');
 const templates = ref([]);
 const editor = ref(null);
+const detailsOpen = ref(false);
+const editorTitle = computed(() => {
+  if (!props.createFor) return editor.value?.id ? (props.isDirector ? '編輯範本' : '範本內容') : '新增範本';
+  const { subject, grade } = props.createFor;
+  return [grade && gradeLabel(grade), subject && subjectLabel(subject)].filter(Boolean).join(' · ') || '課程資料';
+});
+const unitSummary = u => [EXAMS.find(e => e.seq === u.exam_sequence)?.label, u.note].filter(Boolean).join(' · ');
 const formError = ref('');
 const saving = ref(false);
 const confirm = ref(null);
@@ -194,7 +215,8 @@ async function api(path, options = {}) {
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(res.status === 403 ? '你沒有這間分校範本庫的權限' : body.message || `HTTP ${res.status}`);
+    const message = res.status === 403 ? '你沒有這間分校範本庫的權限' : body.message || '請稍後再試';
+    throw Object.assign(new Error(message), { status: res.status });
   }
   return body;
 }
@@ -208,7 +230,10 @@ async function load() {
   for (const [k, v] of Object.entries(filters)) if (v) qs.set(k, v);
   try {
     const res = await api(`/curriculum-templates?${qs}`);
-    if (my === loadSeq) templates.value = res.data || [];
+    if (my === loadSeq) {
+      templates.value = res.data || [];
+      canCreateWithUnits.value = res.can_create_with_units === true;
+    }
   } catch (e) {
     if (my === loadSeq) {
       templates.value = [];
@@ -220,23 +245,34 @@ async function load() {
 }
 
 function closeEditor() {
+  needsReload.value = false;
   openSeq += 1; // a pending detail load must not reopen the editor
   editor.value = null;
+  if (props.createFor) emit('cancel');
+}
+
+function refreshAfterSave() {
+  if (props.createFor) emit('reload');
+  else { closeEditor(); load(); }
 }
 
 function startCreate() {
+  if (!props.isDirector) return;
+  needsReload.value = false;
   openSeq += 1;
   formError.value = '';
   catalogKey.value = '';
   editor.value = {
-    id: null, title: '', publisher: '', status: 'draft', units: [],
-    subject: filters.subject || SUBJECTS[0].value, grade: filters.grade || GRADES[0].value,
+    id: null, title: '', publisher: '', status: props.createFor ? 'active' : 'draft', units: [],
+    subject: props.createFor ? props.createFor.subject : filters.subject || SUBJECTS[0].value,
+    grade: props.createFor ? props.createFor.grade : filters.grade || GRADES[0].value,
   };
 }
 
 // Publisher tables of contents for the subject and grade being created; picking one only fills the form.
 const catalogOptions = computed(() => (editor.value ? catalogFor(editor.value.subject, editor.value.grade) : []));
 const catalogKey = ref('');
+const catalogMenu = ref(null);
 watch(catalogOptions, () => {
   catalogKey.value = '';
   if (confirm.value?.kind === 'catalog') confirm.value = null;
@@ -289,14 +325,23 @@ function move(i, delta) {
 
 async function save() {
   const e = editor.value;
-  if (!e || saving.value) return;
+  if (!props.isDirector || !e || saving.value || needsReload.value) return;
   formError.value = '';
   // The shared Input does not apply v-model.trim, so trim here before validating and sending.
   e.title = (e.title || '').trim();
   e.publisher = (e.publisher || '').trim();
   for (const u of e.units) { u.title = (u.title || '').trim(); u.note = (u.note || '').trim(); }
+  const together = !e.id && (!!props.createFor || canCreateWithUnits.value);
+  if (!e.subject || !e.grade) {
+    formError.value = '請選擇科目與年級';
+    return;
+  }
   if (!e.title) {
     formError.value = '請填範本名稱';
+    return;
+  }
+  if (together && e.status === 'active' && !e.units.length) {
+    formError.value = '請加入至少一個單元再啟用';
     return;
   }
   if (e.units.some((u) => !u.title)) {
@@ -304,6 +349,7 @@ async function save() {
     return;
   }
   saving.value = true;
+  if (props.createFor) emit('saving', true);
   try {
     const meta = { title: e.title, publisher: e.publisher || null, status: e.status };
     let id = e.id;
@@ -320,18 +366,34 @@ async function save() {
     } else {
       const res = await api('/curriculum-templates', {
         method: 'POST',
-        body: JSON.stringify({ ...meta, campus_id: Number(props.branchId), subject: e.subject, grade: e.grade }),
+        body: JSON.stringify({ ...meta, campus_id: Number(props.branchId), subject: e.subject, grade: e.grade, ...(together && { units }) }),
       });
-      id = res.data.id;
-      e.id = id; // a retry after a failed units save must not create a second template
-      await putUnits();
+      if (editor.value !== e || !props.isDirector) return;
+      if (together) {
+        const t = res.data;
+        if (!Number.isSafeInteger(t?.id) || t.id <= 0 || Number(t.campus_id) !== Number(props.branchId)
+          || t.status !== e.status || t.subject !== e.subject || t.grade !== e.grade || t.title !== e.title
+          || !Array.isArray(t.units) || t.units.length !== units.length) throw new Error('範本儲存回覆不完整');
+        if (props.createFor) {
+          emit('created', { id: t.id, title: t.title, units_count: t.units.length });
+          return;
+        }
+      } else {
+        id = res.data.id;
+        e.id = id; // legacy API retries update the same template
+        await putUnits();
+      }
     }
     if (editor.value === e) editor.value = null; // only close the editor that started this save
     await load();
   } catch (err) {
-    formError.value = err.message || '儲存失敗';
+    if (editor.value !== e) return;
+    // A missing receipt does not imply rollback. Check the list before allowing another POST.
+    needsReload.value = together && !(err.status >= 400 && err.status < 500);
+    formError.value = needsReload.value ? '無法確認是否已儲存，請重新載入範本，避免重複建立。' : err.message || '儲存失敗';
   } finally {
     saving.value = false;
+    if (props.createFor) emit('saving', false);
   }
 }
 
@@ -364,11 +426,17 @@ async function archive(t) {
   }
 }
 
-onMounted(load);
+onMounted(() => {
+  if (!props.createFor) return load();
+  startCreate();
+  nextTick(() => catalogMenu.value?.focus());
+});
 watch(() => props.branchId, () => {
   confirm.value = null;
   openSeq += 1;
   editor.value = null;
+  canCreateWithUnits.value = needsReload.value = false;
+  if (props.createFor) { emit('cancel'); return; }
   templates.value = []; // old-campus cards must never stay clickable; load() shows the skeleton
   load();
 });

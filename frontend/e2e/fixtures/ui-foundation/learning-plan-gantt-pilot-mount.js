@@ -23,7 +23,7 @@ initTextSize();
 createApp({
   name: 'LearningPlanGanttPilotMount',
   setup() {
-    return () => h(Profile, { show: true, studentId: 1, studentName: '林小明', branchId: 1, studentGrade: 'J1' });
+    return () => h(Profile, { show: true, studentId: 1, studentName: '林小明', branchId: 1, studentGrade: 'J1', userRole: 'director' });
   },
 }).mount('#app');
 

@@ -213,7 +213,7 @@ watch(() => [props.show, props.studentId, props.branchId], () => {
           <!-- Keep an in-flight edit alive across tab changes until its single read-back reaches both views. -->
           <TabsContent v-show="tab === 'plan'" value="plan" :force-mount="planSaving">
             <StudentLearningPlanGantt :student-id="studentId" :branch-id="branchId" :student-grade="studentGrade"
-              :target-plan-id="targetPlanId" @review="openReview" @saving="planSaving = $event" @snapshot="loadPlans($event, true)" @changed="loadPlans" />
+              :can-manage-templates="['super_admin', 'director'].includes(userRole)" :target-plan-id="targetPlanId" @review="openReview" @saving="planSaving = $event" @snapshot="loadPlans($event, true)" @changed="loadPlans" />
           </TabsContent>
           <TabsContent value="study"><StudentStudyWeek :student-id="studentId" :student-name="studentName" :review-target="reviewTarget" :timeline-items="items" :capped-sources="coverage.capped_sources || []" :teacher-scope="userRole === 'teacher'" /></TabsContent>
           <TabsContent value="history">

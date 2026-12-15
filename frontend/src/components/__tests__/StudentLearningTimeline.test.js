@@ -24,6 +24,13 @@ beforeEach(() => {
 });
 afterEach(() => { wrappers.splice(0).forEach(w => w.unmount()); });
 describe('student learning profile (#4970 step3a)', () => {
+  it.each([['director', true], ['super_admin', true], ['teacher', false], ['', false]])('passes only template manager roles to the plan (%s)', async (userRole, allowed) => {
+    const w = profile();
+    await w.setProps({ userRole, branchId: 9 }); await flushPromises();
+    await activate(w, '學習計畫');
+    expect(w.getComponent(StudentLearningPlanGantt).props('canManageTemplates')).toBe(allowed);
+  });
+
   it('summarises the current subject in the existing progress card without fetching again or mixing dates', async () => {
     const sign = { type: 'attendance', date: '2026-11-09', attended: true, subject: '數學' };
     const items = [{ ...sign, id: 1 }, { ...sign, id: 2, subject: '英文', attended: false },

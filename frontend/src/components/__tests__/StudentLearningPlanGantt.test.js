@@ -73,6 +73,128 @@ describe('student learning plan Gantt (#4970 step 4b)', () => {
     expect(calls.some((c) => c.url.includes('null'))).toBe(false);
   });
 
+  async function openEmptyLibrary(props = { canManageTemplates: true }, capability = true, data = []) {
+    plans = [];
+    routes['GET /api/v1/curriculum-templates'] = () => json({ data, can_create_with_units: capability });
+    const w = mountGantt(props); await flushPromises();
+    await button(w, '套用教材範本').trigger('click'); await flushPromises();
+    return w;
+  }
+
+  async function prepareFirstBook(w) {
+    await button(w, '建立教材範本').trigger('click'); await flushPromises();
+    expect(w.text()).toContain('本分校');
+    await w.get('select[aria-label="從出版社目錄帶入"]').setValue('Math-J1-1-翰林');
+    await button(w, '帶入').trigger('click');
+    await w.get('input[aria-label="單元 1 名稱"]').setValue('先複習正負數');
+  }
+
+  it('previews the publisher units, saves once for this campus and requires a separate student action', async () => {
+    routes['POST /api/v1/curriculum-templates'] = (url, init) => json({ data: { id: 55, ...JSON.parse(init.body) } });
+    const w = await openEmptyLibrary();
+    expect(button(w, '套用')).toBeUndefined();
+    await prepareFirstBook(w);
+    const writes = () => calls.filter(c => c.method !== 'GET');
+    expect(writes()).toHaveLength(0);
+    await button(w, '儲存並啟用範本').trigger('click'); await flushPromises();
+    expect(writes()).toHaveLength(1);
+    expect(writes()[0].body).toMatchObject({ campus_id: 3, subject: 'Math', grade: 'J1', status: 'active', publisher: '翰林' });
+    expect(writes()[0].body.units).toHaveLength(11);
+    expect(writes()[0].body.units[0].title).toBe('先複習正負數');
+    expect(w.text()).toContain('七年級上學期數學（翰林）（11 個單元）');
+    plans = [PLAN];
+    await button(w, '套用').trigger('click'); await flushPromises();
+    expect(writes()).toHaveLength(2);
+    expect(writes()[1]).toMatchObject({ url: '/api/v1/students/1/learning-plans', body: { student_class_id: 7, template_id: 55 } });
+    expect(w.findAll('[data-testid="gantt-bar"]')).toHaveLength(4);
+  });
+
+  it.each([[false, true], [true, false], [true, null]])('requires the director role (%s) and campus capability (%s)', async (canManageTemplates, capability) => {
+    const w = await openEmptyLibrary({ canManageTemplates }, capability);
+    expect(button(w, '建立教材範本')).toBeUndefined();
+    expect(button(w, '套用')).toBeUndefined();
+    expect(w.text()).toContain('教材範本庫');
+    expect(w.text()).not.toContain('計畫開始日');
+    expect(calls.every(c => c.method === 'GET')).toBe(true);
+  });
+
+  it('excludes empty active shells and keeps cancellation read-only', async () => {
+    const w = await openEmptyLibrary({ canManageTemplates: true }, true, [{ id: 90, title: '沒有單元', units_count: 0 }]);
+    expect(button(w, '套用')).toBeUndefined();
+    await prepareFirstBook(w);
+    await w.get('.ctp-editor').findAll('button').find(b => b.text() === '取消').trigger('click');
+    expect(button(w, '建立教材範本')).toBeDefined();
+    expect(calls.every(c => c.method === 'GET')).toBe(true);
+  });
+
+  it('requires one unit, ignores repeated clicks and never attaches an old campus save to a new student', async () => {
+    let release;
+    routes['POST /api/v1/curriculum-templates'] = (url, init) => new Promise(resolve => {
+      release = () => resolve(json({ data: { id: 72, ...JSON.parse(init.body) } }));
+    });
+    const w = await openEmptyLibrary();
+    await button(w, '建立教材範本').trigger('click'); await flushPromises();
+    await w.get('.ctp-editor input').setValue('第一期');
+    await button(w, '儲存並啟用範本').trigger('click');
+    expect(w.text()).toContain('至少一個單元');
+    expect(calls.every(c => c.method === 'GET')).toBe(true);
+    await button(w, '加單元').trigger('click');
+    await w.get('input[aria-label="單元 1 名稱"]').setValue('比例');
+    const go = button(w, '儲存並啟用範本');
+    await Promise.all([go.trigger('click'), go.trigger('click')]);
+    expect(calls.filter(c => c.method === 'POST')).toHaveLength(1);
+    await w.setProps({ studentId: 2, branchId: 4 }); await flushPromises();
+    release(); await flushPromises();
+    expect(w.text()).not.toContain('第一期');
+    expect(button(w, '套用')).toBeUndefined();
+    expect(w.emitted('saving').at(-1)).toEqual([false]);
+  });
+
+  it('requires a complete same-campus receipt and reloads the list before a retry after an ambiguous response', async () => {
+    const w = await openEmptyLibrary();
+    routes['POST /api/v1/curriculum-templates'] = (url, init) => json({ data: { ...JSON.parse(init.body), id: 66, campus_id: 9 } });
+    await prepareFirstBook(w);
+    await button(w, '儲存並啟用範本').trigger('click'); await flushPromises();
+    expect(button(w, '套用')).toBeUndefined();
+    expect(w.text()).toContain('重新載入範本');
+    expect(button(w, '儲存並啟用範本')).toBeUndefined();
+    await button(w, '重新載入範本').trigger('click'); await flushPromises();
+    expect(button(w, '建立教材範本')).toBeDefined();
+    expect(calls.filter(c => c.method !== 'GET')).toHaveLength(1);
+  });
+
+  it.each([
+    { id: 18, title: 'broken' }, { id: 19, campus_id: 4, title: 'foreign', units_count: 9 },
+    { id: 22, status: 'archived', title: 'inactive', units_count: 2 },
+  ])('does not mistake an incomplete or stale library for an empty one', async row => {
+    const w = await openEmptyLibrary({ canManageTemplates: true }, true, [row]);
+    expect(w.text()).toContain('範本資料不完整');
+    expect(w.text()).not.toContain(row.title);
+    expect(button(w, '建立教材範本')).toBeUndefined();
+    expect(button(w, '套用')).toBeUndefined();
+  });
+
+  it('keeps missing grade explicit, accepts a manual template and retains edits on validation errors', async () => {
+    const w = await openEmptyLibrary({ canManageTemplates: true, studentGrade: '' });
+    await button(w, '建立教材範本').trigger('click'); await flushPromises();
+    const grade = w.get('.ctp-editor select');
+    expect(grade.element.value).toBe('');
+    await button(w, '儲存並啟用範本').trigger('click');
+    expect(w.text()).toContain('請選擇科目與年級');
+    await grade.setValue('J1');
+    await w.get('.ctp-editor input').setValue('本校進度');
+    await button(w, '加單元').trigger('click');
+    await w.get('input[aria-label="單元 1 名稱"]').setValue('計算');
+    routes['POST /api/v1/curriculum-templates'] = () => json({ message: '請確認教材內容' }, 422);
+    await button(w, '儲存並啟用範本').trigger('click'); await flushPromises();
+    expect(w.text()).toContain('請確認教材內容');
+    expect(w.get('input[aria-label="單元 1 名稱"]').element.value).toBe('計算');
+    expect(button(w, '儲存並啟用範本')).toBeDefined();
+    await w.setProps({ canManageTemplates: false });
+    expect(w.find('.ctp-editor').exists()).toBe(false);
+    expect(calls.filter(c => c.method === 'POST')).toHaveLength(1);
+  });
+
   it('empty state -> apply a template filtered by subject and grade -> chart appears', async () => {
     plans = [];
     const w = mountGantt(); await flushPromises();
@@ -344,8 +466,9 @@ describe('student learning plan Gantt (#4970 step 4b)', () => {
     const w = mountGantt(); await flushPromises();
     await button(w, '套用教材範本').trigger('click'); await flushPromises();
     expect(w.text()).toContain('範本資料不完整');
-    expect(w.text()).not.toContain('目前沒有使用中的教材範本');
-    expect(button(w, '套用').element.disabled).toBe(true);
+    expect(w.text()).not.toContain('目前沒有可套用的教材範本');
+    expect(button(w, '套用')).toBeUndefined();
+    expect(button(w, '建立教材範本')).toBeUndefined();
     expect(calls.filter(c => c.url.includes('curriculum-templates'))).toHaveLength(1);
   });
 
