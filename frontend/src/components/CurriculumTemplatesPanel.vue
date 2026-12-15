@@ -40,8 +40,10 @@
             <Input v-model.trim="editor.publisher" maxlength="40" :disabled="!isDirector" :class="field" />
           </label>
           <label v-if="!createFor?.subject" :class="fieldLabel">科目
-            <select v-model="editor.subject" :disabled="!isDirector || !!editor.id" :class="selectField">
+            <select v-model="editor.subject" aria-label="科目" :disabled="!isDirector || !!editor.id" :class="selectField">
               <option v-if="createFor" disabled value="">請選擇科目</option>
+              <option v-if="createFor?.customSubject" :value="createFor.customSubject">{{ createFor.customSubject }}</option>
+              <option v-else-if="editor.id && !SUBJECTS.some(s => s.value === editor.subject)" :value="editor.subject">{{ editor.subject }}</option>
               <option v-for="s in SUBJECTS" :key="s.value" :value="s.value">{{ s.label }}</option>
             </select>
           </label>
@@ -304,10 +306,15 @@ async function openEditor(t) {
   formError.value = '';
   error.value = '';
   try {
-    const { data } = await api(`/curriculum-templates/${t.id}`);
+    const body = await api(`/curriculum-templates/${t.id}`);
     if (my !== openSeq) return;
+    const { data, edit_revision: revision } = body;
+    if (!data || data.id !== t.id || (data.campus_id != null && Number(data.campus_id) !== Number(props.branchId))
+      || !Array.isArray(data.units) || (revision !== undefined && !/^[a-f0-9]{64}$/.test(revision))) {
+      throw new Error('範本資料不完整，請重新載入');
+    }
     editor.value = {
-      id: data.id, title: data.title, publisher: data.publisher || '', status: data.status,
+      revision, id: data.id, title: data.title, publisher: data.publisher || '', status: data.status,
       subject: data.subject, grade: data.grade, draftAtOpen: data.status === 'draft',
       archivedAtOpen: data.status === 'archived', units: (data.units || []).map(newUnit),
     };
@@ -353,6 +360,7 @@ async function save() {
     formError.value = '單元名稱不能空白';
     return;
   }
+  const editingTogether = !!e.revision && !(e.archivedAtOpen && e.status === 'archived');
   saving.value = true;
   if (props.createFor) emit('saving', true);
   try {
@@ -371,15 +379,26 @@ async function save() {
       }
       await patch();
     };
-    if (id && e.draftAtOpen && e.status === 'active') {
+    if (editingTogether) {
+      const result = await api(`/curriculum-templates/${id}`, {
+        method: 'PATCH', body: JSON.stringify({ ...meta, edit_revision: e.revision, units }),
+      });
+      if (!current()) return;
+      const updated = result?.data;
+      if (updated?.id !== id || Number(updated.campus_id) !== Number(props.branchId) || updated.status !== e.status
+        || updated.title !== e.title || !Array.isArray(updated.units) || updated.units.length !== units.length) {
+        throw new Error('範本儲存回覆不完整');
+      }
+    } else if (id && e.draftAtOpen && e.status === 'active') {
       await finishDraft(); // retry the same draft without activating it before the units exist
     } else if (id && e.status === 'archived') {
-      // Archive last (units are refused once archived); an already-archived template only gets its meta saved.
+      // Older servers require two requests for an existing edit. Complete both
+      // against the captured ID, even if the user has left the editor in between.
       if (!e.archivedAtOpen) await putUnits();
-      if (current()) await patch();
+      await patch();
     } else if (id) {
       await patch();
-      if (current()) await putUnits();
+      await putUnits();
     } else {
       const res = await api('/curriculum-templates', {
         method: 'POST',
@@ -410,8 +429,11 @@ async function save() {
   } catch (err) {
     if (editor.value !== e) return;
     // A missing receipt does not imply rollback. Check the list before allowing another POST.
-    needsReload.value = !e.id && !(err.status >= 400 && err.status < 500 && err.status !== 408);
-    formError.value = needsReload.value ? '無法確認是否已儲存，請重新載入範本，避免重複建立。' : err.message || '儲存失敗';
+    const changed = editingTogether && err.status === 409;
+    const rejected = err.status >= 400 && err.status < 500 && err.status !== 408;
+    needsReload.value = changed || ((!e.id || editingTogether) && !rejected);
+    formError.value = changed ? '範本已變動，請重新載入後核對。'
+      : needsReload.value ? '無法確認是否已儲存，請重新載入範本，避免重複送出。' : err.message || '儲存失敗';
   } finally {
     saving.value = false;
     if (props.createFor) emit('saving', false);
@@ -455,7 +477,7 @@ onMounted(() => {
 onUnmounted(() => {
   loadSeq += 1;
   openSeq += 1;
-  editor.value = null; // stop multi-request legacy saves if the user left the library
+  editor.value = null; // an unfinished legacy creation must stay a draft
 });
 watch(() => props.branchId, () => {
   confirm.value = null;

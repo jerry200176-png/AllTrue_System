@@ -50,7 +50,10 @@ class CurriculumTemplateController extends Controller
             return $this->forbidden();
         }
 
-        return response()->json(['data' => $template->load('units')]);
+        $template->load('units');
+
+        return response()->json(['data' => $template] + ($this->isDirector($request)
+            ? ['edit_revision' => $this->editRevision($template)] : []));
     }
 
     public function store(Request $request): JsonResponse
@@ -84,9 +87,37 @@ class CurriculumTemplateController extends Controller
         if (!$this->isDirector($request) || !$this->campusAllowed($request, (int) $template->campus_id)) {
             return $this->forbidden();
         }
-        $template->update($this->validated($request, false));
+        $data = $this->validated($request, false);
+        if (!$request->exists('units') && !$request->exists('edit_revision')) {
+            $template->update($data);
 
-        return response()->json(['data' => $template->fresh()]);
+            return response()->json(['data' => $template->fresh()]);
+        }
+        $edit = $request->validate([
+            'edit_revision' => ['required', 'string', 'regex:/^[a-f0-9]{64}$/D'],
+            'status' => ['required', Rule::in(CurriculumTemplate::STATUSES)],
+        ]);
+        $units = $this->validatedUnits($request, $edit['status'] === 'active');
+
+        // A status transition and its outline are a single edit. The revision also
+        // covers unit-only edits made by older clients in the same clock second.
+        return DB::transaction(function () use ($request, $template, $data, $edit, $units): JsonResponse {
+            $current = CurriculumTemplate::query()->whereKey($template->id)->lockForUpdate()->firstOrFail();
+            if (!$this->campusAllowed($request, (int) $current->campus_id)) {
+                return $this->forbidden();
+            }
+            $current->load('units');
+            if (!hash_equals($this->editRevision($current), $edit['edit_revision'])) {
+                return response()->json(['message' => '範本已變動，請重新載入後核對'], 409);
+            }
+            if ($current->status === 'archived' && $edit['status'] === 'archived') {
+                return response()->json(['message' => '已封存的範本不能改單元，請先改回草稿或使用中'], 422);
+            }
+            $current->update($data);
+            $this->replaceLockedUnits($current, $units);
+
+            return response()->json(['data' => $current->fresh()->load('units')]);
+        });
     }
 
     /** Replace every unit in one call; the array order is the sort order. All or nothing. */
@@ -106,9 +137,7 @@ class CurriculumTemplateController extends Controller
 
                 return;
             }
-            CurriculumTemplateUnit::query()->where('template_id', $template->id)->delete();
-            $this->insertUnits($template, $units);
-            $template->touch();
+            $this->replaceLockedUnits($locked, $units);
         });
 
         if ($blocked) {
@@ -143,6 +172,20 @@ class CurriculumTemplateController extends Controller
         }
 
         return $units;
+    }
+
+    /** Called with the template row locked by both the editor and legacy unit-only PUT. */
+    private function replaceLockedUnits(CurriculumTemplate $template, array $units): void
+    {
+        CurriculumTemplateUnit::query()->where('template_id', $template->id)->delete();
+        $this->insertUnits($template, $units);
+        $template->touch();
+    }
+
+    /** Fingerprint the loaded template and its ordered units, never a permission check. */
+    private function editRevision(CurriculumTemplate $template): string
+    {
+        return hash('sha256', $template->toJson(JSON_THROW_ON_ERROR));
     }
 
     private function insertUnits(CurriculumTemplate $template, array $units): void

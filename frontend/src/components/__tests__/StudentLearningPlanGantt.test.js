@@ -89,6 +89,37 @@ describe('student learning plan Gantt (#4970 step 4b)', () => {
     await w.get('input[aria-label="單元 1 名稱"]').setValue('先複習正負數');
   }
 
+  it.each(['作文', '', null])('never treats the fallback Math key for %s as verified or preselects another subject', async name => {
+    routes['GET /api/v1/student-classes'] = () => json({ data: [{ ...COURSE, subject_name: name }] });
+    const w = await openEmptyLibrary({ canManageTemplates: true }, true, [{ id: 9, title: '七上數學', units_count: 8 }]);
+    expect(w.text()).toContain(name || '科目待確認');
+    expect(calls.filter(c => c.url.includes('/curriculum-templates')).every(c => !c.url.includes('subject=Math'))).toBe(true);
+    expect(w.get('select option[value="9"]').element.selected).toBe(false);
+    await button(w, '建立教材範本').trigger('click'); await flushPromises();
+    const select = w.get('.ctp-editor select[aria-label="科目"]');
+    expect(select.element.value).toBe('');
+    expect(w.find('select[aria-label="從出版社目錄帶入"]').exists()).toBe(false);
+    await w.get('.ctp-editor input').setValue('第一冊');
+    await button(w, '加單元').trigger('click');
+    await w.get('input[aria-label="單元 1 名稱"]').setValue('第一單元');
+    await button(w, '儲存並啟用範本').trigger('click'); await flushPromises();
+    expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0);
+    await select.setValue(name || 'Chinese');
+    routes['POST /api/v1/curriculum-templates'] = (url, init) => json({ data: { id: 58, ...JSON.parse(init.body) } });
+    await button(w, '儲存並啟用範本').trigger('click'); await flushPromises();
+    expect(calls.filter(c => c.method === 'POST').map(c => c.body.subject)).toEqual([name || 'Chinese']);
+  });
+
+  it.each([['國語', 'Chinese'], ['理化', 'Science'], ['自然', 'Science'], ['地科', 'Science'], ['English', 'English']])(
+    'filters with the known course subject %s despite the compatibility key', async (name, key) => {
+      routes['GET /api/v1/student-classes'] = () => json({ data: [{ ...COURSE, subject_name: name }] });
+      const w = await openEmptyLibrary();
+      expect(calls.find(c => c.url.includes('/curriculum-templates')).url).toContain('subject=' + key);
+      await button(w, '建立教材範本').trigger('click'); await flushPromises();
+      expect(w.find('.ctp-editor select[aria-label="科目"]').exists()).toBe(false);
+    },
+  );
+
   it('previews the publisher units, saves once for this campus and requires a separate student action', async () => {
     routes['POST /api/v1/curriculum-templates'] = (url, init) => json({ data: { id: 55, ...JSON.parse(init.body) } });
     const w = await openEmptyLibrary();

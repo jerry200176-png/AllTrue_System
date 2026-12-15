@@ -429,6 +429,74 @@ describe('教材範本庫 panel', () => {
     expect(w.text()).not.toContain('Forbidden');
   });
 
+  it.each([['active', 'archived'], ['archived', 'active']])(
+    'keeps units and visibility in one request when leaving mid-edit from %s to %s', async (status, nextStatus) => {
+      const revision = 'b'.repeat(64);
+      let release;
+      const f = vi.fn(async (url, o = {}) => {
+        const item = { ...DETAIL, campus_id: 1, status };
+        if (o.method) {
+          await new Promise(resolve => { release = resolve; });
+          return { ok: true, json: async () => ({ data: { ...item, ...JSON.parse(o.body) } }) };
+        }
+        return { ok: true, json: async () => /templates\/5$/.test(url) ? { data: item, edit_revision: revision } : { data: [item] } };
+      });
+      vi.stubGlobal('fetch', f);
+      const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+      await flushPromises();
+      await btn(w, '編輯').trigger('click'); await flushPromises();
+      await w.findAll('.ctp-editor select').find(s => s.element.value === status).setValue(nextStatus);
+      await w.get('input[aria-label="單元 1 名稱"]').setValue('本次編輯');
+      await btn(w, '儲存').trigger('click'); await flushPromises();
+      await w.setProps({ branchId: 2 }); await flushPromises();
+      release(); await flushPromises();
+      expect(f.mock.calls.map(([, o]) => o.method).filter(Boolean)).toEqual(['PATCH']);
+      expect(bodyOf(f, 'PATCH')).toMatchObject({
+        status: nextStatus, edit_revision: revision, units: [{ title: '本次編輯' }, { title: '第二章' }],
+      });
+      expect(w.find('.ctp-editor').exists()).toBe(false);
+    },
+  );
+
+  it('requires a fresh read if another director edited the same template', async () => {
+    const f = vi.fn(async (url, o = {}) => {
+      if (o.method) return { ok: false, status: 409, json: async () => ({ message: '範本已變動，請重新載入' }) };
+      return { ok: true, json: async () => /templates\/5$/.test(url) ? { data: DETAIL, edit_revision: 'd'.repeat(64) } : { data: [TEMPLATE] } };
+    });
+    vi.stubGlobal('fetch', f);
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await flushPromises(); await btn(w, '編輯').trigger('click'); await flushPromises();
+    await btn(w, '儲存').trigger('click'); await flushPromises();
+    expect(btn(w, '儲存')).toBeUndefined();
+    expect(w.text()).toContain('範本已變動');
+    expect(btn(w, '重新載入範本')).toBeDefined();
+    expect(f.mock.calls.map(([, o]) => o.method).filter(Boolean)).toEqual(['PATCH']);
+  });
+
+  it.each([['active', 'archived', 'PUT', 'PATCH'], ['archived', 'active', 'PATCH', 'PUT']])(
+    'completes the existing legacy edit on the same ID if leaving during %s to %s', async (status, nextStatus, first, second) => {
+      let release;
+      const f = vi.fn(async (url, o = {}) => {
+        const data = { ...DETAIL, campus_id: 1, status };
+        if (o.method === first) await new Promise(resolve => { release = resolve; });
+        return { ok: true, json: async () => ({ data: /templates\/5$/.test(url) || o.method ? data : [data] }) };
+      });
+      vi.stubGlobal('fetch', f);
+      const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+      await flushPromises(); await btn(w, '編輯').trigger('click'); await flushPromises();
+      await w.findAll('.ctp-editor select').find(s => s.element.value === status).setValue(nextStatus);
+      await btn(w, '儲存').trigger('click'); await flushPromises();
+      await w.setProps({ branchId: 2 }); await flushPromises();
+      release(); await flushPromises();
+      const writes = f.mock.calls.filter(([, o]) => o.method);
+      expect(writes.map(([, o]) => o.method)).toEqual([first, second]);
+      for (const [url, o] of writes) {
+        expect(url).toBe('/api/v1/curriculum-templates/5' + (o.method === 'PUT' ? '/units' : ''));
+      }
+      expect(w.find('.ctp-editor').exists()).toBe(false);
+    },
+  );
+
   it('archiving from the editor saves units first, then the status, without error', async () => {
     const f = stub();
     const w = mount(Panel, { props: { branchId: 1, isDirector: true } });

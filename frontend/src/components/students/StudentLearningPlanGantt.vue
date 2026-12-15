@@ -3,7 +3,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { ArrowDown, Check, CircleDashed, Clock, TriangleAlert } from '@lucide/vue';
 import { studentProfileApi as api } from '../../lib/studentProfileApi';
-import { GRADES, SUBJECTS } from '../../lib/constants';
+import { getSubjectLabel, GRADES, SUBJECTS } from '../../lib/constants';
 import { ymdInTaipei } from '../../lib/sessionDates';
 import {
   STATE_LABELS, activeCourses, barSpan, buildTimeline, currentPlans, dateRangeText, examMarkers, lessonDoneText, markerPercent, summaryText, unitAriaText, unitState,
@@ -62,7 +62,7 @@ const editingUnit = ref(null); // { plan, unit, start, end }
 const editingRange = ref(null); // { plan, start, end }
 const archiving = ref(null);
 
-const courseLabel = (c) => [c.subject_name || c.subject, c.teacher_name].filter(Boolean).join('・') || `課程 ${c.id}`;
+const courseLabel = (c) => [c.subject_name || (c.subject === 'Math' ? '科目待確認' : c.subject), c.teacher_name].filter(Boolean).join('・') || `課程 ${c.id}`;
 const sections = computed(() => {
   const list = courses.value.map((c) => ({ key: c.id, course: c, label: courseLabel(c), plan: plans.value.find((p) => Number(p.student_class_id) === Number(c.id)) || null }));
   const known = new Set(courses.value.map((c) => Number(c.id)));
@@ -220,10 +220,15 @@ function useCreatedTemplate(template) {
 let templateSeq = 0;
 async function openApply(course) {
   const my = ++templateSeq;
-  const subject = SUBJECTS.some((s) => s.value === course.subject) ? course.subject : '';
+  // StudentClassController supplies a Math compatibility key for missing or
+  // custom subjects. Only a recognised course name may preselect a shared subject.
+  const name = typeof course.subject_name === 'string' ? course.subject_name.trim() : '';
+  const label = name === '國語' ? '國文' : name === '地科' ? '理化' : getSubjectLabel(name);
+  const subject = SUBJECTS.find(s => s.label === label)?.value || '';
+  const customSubject = !subject && name.length <= 40 ? name : '';
   const grade = GRADES.some((g) => g.value === props.studentGrade) ? props.studentGrade : '';
   actionError.value = '';
-  applying.value = { course, createFor: { subject, grade }, creating: false, canCreate: false, templates: [], templateId: '', start: today.value, end: '', loading: true, note: '' };
+  applying.value = { course, createFor: { subject, grade, customSubject }, creating: false, canCreate: false, templates: [], templateId: '', start: today.value, end: '', loading: true, note: '' };
   const fetchTemplates = (filters) => api(`/curriculum-templates?${new URLSearchParams({ campus_id: String(props.branchId), status: 'active', ...filters })}`);
   try {
     let canCreate = props.canManageTemplates;
