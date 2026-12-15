@@ -320,6 +320,13 @@ class LeaveTeacherStageTest extends TestCase
         $this->assertSame('open', ExceptionWorkflow::find($id)->status);
     }
 
+    public function test_xindian_pilot_campus_9_is_enabled_in_default_config(): void
+    {
+        $cfg = require base_path('config/leave_teacher.php');
+        $this->assertContains(9, $cfg['campus_ids']);
+        $this->assertNotContains(1, $cfg['campus_ids']);
+    }
+
     public function test_substitute_counts_as_the_lessons_teacher(): void
     {
         [$regular] = $this->makeTeacher();

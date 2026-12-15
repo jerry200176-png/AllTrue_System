@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-15-xindian-leave-pilot-on
+    published_at: "2026-12-15"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 新店分校啟用請假補課老師接手試點
+    summary: 新店分校現已啟用家長請假由老師直接提供補課時段、家長自助選擇預約流程。
+    items:
+      - category: improved
+        text: 新店分校家長於線上送出請假後，授課老師會在教學工作台收到確認並提供 1–5 個補課時段。
+      - category: improved
+        text: 其他分校維持原主任審核流程不變，待新店試點順暢後再評估擴大。
+    source_refs:
+      - "changelog:2026-12-15:xindian-leave-pilot-on"
