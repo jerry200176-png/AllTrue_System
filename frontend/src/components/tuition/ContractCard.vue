@@ -7,7 +7,7 @@
           <span aria-hidden="true">{{ open ? '▾' : '▸' }}</span>{{ title }}
         </button>
       </h5>
-      <span v-if="!open && !isMonthly && state === 'ready'" class="tw:whitespace-nowrap tw:text-tpl-caption tw:text-tpl-secondary" data-testid="contract-left-line">剩 {{ upcomingCount }} 堂</span>
+      <span v-if="!open && !isMonthly && state === 'ready'" class="tw:whitespace-nowrap tw:text-tpl-body tw:text-tpl-secondary" data-testid="contract-left-line">剩 {{ upcomingCount }} 堂</span>
       <StatusBadge v-if="packageCloseNoticeId && pill?.text !== '共用方案'" class="tw:whitespace-normal" data-testid="contract-shared-close-marker">共用方案</StatusBadge>
       <StatusBadge v-if="pill" :tone="pill.tone" :class="pill.tone === 'success' && QUIET" data-testid="contract-pill">{{ pill.text }}</StatusBadge>
       <Button type="button" v-if="primary === 'confirm'" :class="control.row" :disabled="busy" data-testid="contract-confirm" @click="openConfirm">確認入帳</Button>
@@ -35,7 +35,7 @@
     <div v-if="open" :id="bodyId" class="tw:grid tw:gap-3" data-testid="contract-body">
     <header class="tw:flex tw:flex-wrap tw:items-baseline tw:gap-x-3 tw:gap-y-1">
       <span v-if="courseRef" :class="[mutedClass, 'tw:tabular-nums']" data-testid="contract-ref">{{ courseRef }}</span>
-      <span v-if="focused" class="tw:text-tpl-caption tw:font-semibold tw:text-foreground" data-testid="contract-focused">你點開的這門課</span>
+      <span v-if="focused" class="tw:text-tpl-body tw:font-semibold tw:text-foreground" data-testid="contract-focused">你點開的這門課</span>
       <span :class="mutedClass">{{ modeLine }}</span>
     </header>
 
@@ -70,7 +70,7 @@
     </div>
 
     <!-- #4115 / Founder Q2 = A + D3: display only. A different amount alone is no reason to void, so no void action here. -->
-    <div v-if="rateNote" class="tw:grid tw:gap-1 tw:rounded-2xl tw:bg-muted tw:px-4 tw:py-3 tw:text-tpl-caption" data-testid="contract-rate-note">
+    <div v-if="rateNote" class="tw:grid tw:gap-1 tw:rounded-2xl tw:bg-muted tw:px-4 tw:py-3 tw:text-tpl-body" data-testid="contract-rate-note">
       <p class="tw:m-0">開單時金額 {{ money(rateNote.issued) }} ／ 目前課程金額 {{ money(rateNote.current) }}</p>
       <p :class="mutedClass">帳單金額不會隨課程金額變動。</p>
     </div>
@@ -93,7 +93,7 @@
     <p v-if="state === 'loading'" :class="mutedClass">上課日載入中…</p>
     <p v-else-if="state === 'error'" :class="mutedClass">
       上課日載入失敗，金額不受影響。
-      <Button type="button" variant="link" class="tw:h-auto tw:min-h-11 tw:px-2 tw:text-tpl-caption tw:font-semibold" @click="load">重試</Button>
+      <Button type="button" variant="link" class="tw:h-auto tw:min-h-11 tw:px-2 tw:text-tpl-body tw:font-semibold" @click="load">重試</Button>
     </p>
     <template v-else>
       <p class="tw:m-0 tw:text-tpl-body tw:font-semibold tw:text-pretty" data-testid="contract-summary">
@@ -101,10 +101,10 @@
         共 {{ heldCount + upcomingCount }} 堂・已上 {{ heldCount }}・還沒上 {{ upcomingCount }}<template v-if="notCountedCount">・請假／取消 {{ notCountedCount }} 次（不算堂數）</template>
       </p>
       <section v-for="m in months" :key="m.key">
-        <h6 class="tw:m-0 tw:mb-1 tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">{{ m.label }}<span v-if="m.summary" data-testid="contract-month-summary">　{{ m.summary }}</span></h6>
+        <h6 class="tw:m-0 tw:mb-1 tw:text-tpl-body tw:font-semibold tw:text-tpl-secondary">{{ m.label }}<span v-if="m.summary" data-testid="contract-month-summary">　{{ m.summary }}</span></h6>
         <p v-if="isMonthly && monthLineText(m.key)" :class="[mutedClass, 'tw:mb-1']" data-testid="contract-month-pay">{{ monthLineText(m.key) }}</p>
         <ol class="tw:m-0 tw:grid tw:list-none tw:p-0">
-          <li v-for="s in m.sessions" :key="s.class_session_id" class="tw:flex tw:min-h-11 tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-1 tw:border-b tw:border-border tw:py-1.5 tw:text-tpl-caption" data-testid="contract-session">
+          <li v-for="s in m.sessions" :key="s.class_session_id" class="tw:flex tw:min-h-11 tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-1 tw:border-b tw:border-border tw:py-1.5 tw:text-tpl-body" data-testid="contract-session">
             <span class="tw:min-w-28 tw:tabular-nums">{{ formatSessionDate(s.date) }}</span>
             <span class="tw:min-w-12 tw:tabular-nums tw:text-tpl-secondary">{{ s.start_time || '' }}</span>
             <span v-if="s.numberText" class="tw:font-semibold tw:tabular-nums" data-testid="contract-session-no">{{ s.numberText }}</span>
@@ -210,9 +210,9 @@ const PAY_TONES = { paid: 'success', partial: 'warning', unpaid: 'danger' };
 const SESSION_TONES = { done: 'success', warn: 'warning' };
 // 已收 stays quiet (text + dot, no wash): StatusBadge has no quiet variant, so the wash and padding are dropped here.
 const QUIET = 'tw:bg-transparent tw:px-0';
-const mutedClass = 'tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary tw:text-pretty';
-const warnClass = 'tw:m-0 tw:text-tpl-caption tw:font-semibold tw:text-pretty tw:text-[var(--ds-warning-text)]';
-const errorClass = 'tw:m-0 tw:text-tpl-caption tw:text-pretty tw:text-[var(--ds-danger-text)]';
+const mutedClass = 'tw:m-0 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty';
+const warnClass = 'tw:m-0 tw:text-tpl-body tw:font-semibold tw:text-pretty tw:text-[var(--ds-warning-text)]';
+const errorClass = 'tw:m-0 tw:text-tpl-body tw:text-pretty tw:text-[var(--ds-danger-text)]';
 const HELD = ['attended', 'completed', 'late', 'absent'];
 const UPCOMING = ['scheduled', 'rescheduled', 'expected'];
 // A leave / cancelled lesson is not billable, so it never reads 還沒開帳單.
