@@ -54,6 +54,8 @@ describe('readOnlyAppGuard', () => {
       '/api/v1/bugs?status=logged&branch_id=1', '/api/v1/bugs/', '/api/v1/admin/bug-reports?branch_id=1',
       '/api/v1/bugs/17%252Fnote', '/api/v1/%62ugs/17%252fnote',
       '/api/v1/bugs/17%5Cnote', '/api/v1/bugs/17%5cnote/', '/api/v1/%62ugs/17%255cnote',
+      '/index.php/api/v1/bugs', '/index.php/api/v1/admin/bug-reports', '/index.php/api/v1/bugs/17',
+      '/index.php/api/v1/bugs/17%5Cnote', '/index.php//api/v1/bugs/17/',
       '/api/v1/bugs/17', '/api/v1/bugs/17/', '/api/v1/bugs/17extra', '/api/v1/%62ugs/%31%37',
       '/api//v1/bugs//17', '/api/v1/skip%2f..%2fbugs', '/api%2Fv1%2Fadmin%2Fbug-reports',
     ];
@@ -61,6 +63,7 @@ describe('readOnlyAppGuard', () => {
       for (const path of paths) expect(classifyAppRequest(APP, method, APP + path), path).toBe('block');
     }
     for (const path of ['/api/v1/bugs/unread-badge?branch_id=1', '/api/v1/bugs/open-on-page?page_key=students',
+      '/index.php/api/v1/bugs/unread-badge', '/index.php/api/v1/bugs/open-on-page',
       '/api/v1/triage/bug-reports/17', '/api/v1/bugs-other', '/api/v1/admin/bug-reports-other']) {
       expect(classifyAppRequest(APP, 'GET', APP + path), path).toBe('allow');
     }

@@ -160,6 +160,8 @@ function matchesStatefulPath(path) {
 }
 
 function isStatefulRoute(path) {
+  // The front controller can be part of the request URL but is stripped from Laravel's path info.
+  if (path.startsWith('/index.php/')) path = path.slice('/index.php'.length);
   path = path.replace(/\/+$/, '');
   // The two literal routes precede bugs/{id}. show() casts id to int and marks the reporter's
   // detail read, so a digits-only test would miss route values the controller accepts.
