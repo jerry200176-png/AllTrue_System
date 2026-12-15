@@ -215,6 +215,97 @@ class TeachingCampusPartnerTest extends TestCase
         $this->assertSame($before, StudentClass::count(), 'nothing created, nothing silently reset');
     }
 
+    public function test_renewal_teacher_and_slots_are_bound_to_preview_and_only_apply_to_the_new_contract(): void
+    {
+        $source = $this->renewableCourse();
+        $teacher = $this->partnerTeacherId;
+        $base = "/api/v1/student-classes/{$source->ID}";
+        $date = now()->addDays(14);
+        $payload = ['sessions' => 2, 'start_date' => $date->toDateString(), 'teacher_id' => $teacher,
+            'day_time_slots' => [['day' => $date->dayOfWeekIso, 'start_time' => '14:30', 'duration_minutes' => 90]]];
+        $this->withToken($this->directorToken);
+        $preview = $this->postJson("$base/renewal-preview", ['mode' => 'purchase_batch'] + $payload)->assertOk()
+            ->assertJsonPath('source_course.teacher_id', $this->dualTeacherId)
+            ->assertJsonPath('proposed_course.teacher_id', $teacher);
+        $confirmation = ['preview_id' => $preview->json('preview_id'), 'state_hash' => $preview->json('state_hash'),
+            'mode' => 'purchase_batch'];
+        $changed = ['teacher_id' => $this->teacherAt([self::PARTNER])] + $payload;
+        $this->postJson("$base/renewal-confirm", $confirmation + ['payload' => $changed])->assertConflict();
+        $this->assertSame(1, StudentClass::count());
+        $receipt = $this->postJson("$base/renewal-confirm", $confirmation + ['payload' => $payload])->assertCreated()
+            ->assertJsonPath('new_course.teacher_id', $teacher)->assertJsonPath('new_course.paid', 0);
+        $new = StudentClass::findOrFail($receipt->json('new_course.id'));
+        $this->assertSame($teacher, (int) $new->TeacherID);
+        $this->assertSame(self::PARTNER, $new->teachingCampusId());
+        $this->assertEquals($preview->json('proposed_course.charge'), $new->Charge);
+        $this->assertSame(2, DB::table('ClassSession')->where('StudentClassID', $new->ID)
+            ->where('StartTime', '14:30:00')->where('EndTime', '16:00:00')->count());
+        $this->assertSame($this->dualTeacherId, (int) $source->fresh()->TeacherID);
+        $this->assertSame('20:00', substr((string) $source->fresh()->time, 0, 5));
+        $this->postJson("$base/purchase-batch", $changed)->assertConflict();
+        $this->assertSame(2, StudentClass::count());
+    }
+
+    public function test_renewal_teacher_must_be_active_at_the_teaching_campus_even_after_preview(): void
+    {
+        $source = $this->renewableCourse();
+        $base = "/api/v1/student-classes/{$source->ID}";
+        $this->withToken($this->directorToken);
+        $fields = ['sessions' => 2, 'start_date' => now()->addDays(14)->toDateString()];
+        $valid = $fields + ['teacher_id' => $this->partnerTeacherId];
+        $preview = $this->postJson("$base/renewal-preview", ['mode' => 'purchase_batch'] + $valid)->assertOk();
+        $director = $this->mkUser('A');
+        $this->teacherBind($director, self::PARTNER);
+        DB::table('User')->where('id', $this->partnerTeacherId)->update(['status' => 'inactive']);
+        foreach ([$this->homeTeacherId, $director, $this->partnerTeacherId, 0] as $id) {
+            $body = $fields + ['teacher_id' => $id];
+            $this->postJson("$base/renewal-preview", ['mode' => 'purchase_batch'] + $body)->assertUnprocessable();
+            $this->postJson("$base/purchase-batch", $body)->assertUnprocessable();
+        }
+        $this->postJson("$base/renewal-confirm", ['mode' => 'purchase_batch', 'preview_id' => $preview->json('preview_id'),
+            'state_hash' => $preview->json('state_hash'), 'payload' => $valid])->assertUnprocessable();
+        $this->assertSame(1, StudentClass::count());
+        $this->assertSame(0, DB::table('ClassSession')->count());
+    }
+
+    public function test_renewal_teacher_at_billing_campus_cannot_borrow_a_partner_or_a_foreign_course(): void
+    {
+        $source = $this->renewableCourse();
+        DB::table('StudentClass')->where('ID', $source->ID)->update(['teaching_campus_id' => null]);
+        $base = "/api/v1/student-classes/{$source->ID}";
+        $fields = ['sessions' => 2, 'start_date' => now()->addDays(14)->toDateString()];
+        $this->withToken($this->directorToken);
+        $this->postJson("$base/purchase-batch", $fields + ['teacher_id' => $this->partnerTeacherId])->assertUnprocessable();
+        $this->postJson("$base/renewal-preview", ['mode' => 'renew_monthly', 'teacher_id' => $this->homeTeacherId])
+            ->assertUnprocessable()->assertJsonValidationErrors('teacher_id');
+        DB::table('Student')->where('id', $source->StudentID)->update(['CampusID' => self::OTHER]);
+        $this->postJson("$base/purchase-batch", $fields + ['teacher_id' => $this->homeTeacherId])->assertForbidden();
+        $this->postJson("$base/renewal-preview", ['mode' => 'purchase_batch', 'teacher_id' => $this->homeTeacherId] + $fields)
+            ->assertForbidden();
+        $this->assertSame(1, StudentClass::count());
+        DB::table('Student')->where('id', $source->StudentID)->update(['CampusID' => self::BILLING]);
+        $this->postJson("$base/purchase-batch", $fields + ['teacher_id' => $this->homeTeacherId])
+            ->assertCreated()->assertJsonPath('new_course.teacher_id', $this->homeTeacherId);
+    }
+
+    public function test_renewal_teacher_alone_rechecks_occupied_slots_and_does_not_fall_back_to_the_original_teacher(): void
+    {
+        $source = $this->renewableCourse();
+        $date = now()->addDays(14)->toDateString();
+        $other = $this->renewableCourse();
+        DB::table('StudentClass')->where('ID', $other->ID)->update(['TeacherID' => $this->partnerTeacherId]);
+        DB::table('ClassSession')->insert(['StudentClassID' => $other->ID, 'SessionDate' => $date, 'StartTime' => '20:00:00',
+            'EndTime' => '22:00:00', 'Status' => 'scheduled', 'created_at' => now(), 'updated_at' => now()]);
+        $fields = ['sessions' => 2, 'start_date' => $date, 'teacher_id' => $this->partnerTeacherId];
+        $base = "/api/v1/student-classes/{$source->ID}";
+        $this->withToken($this->directorToken);
+        $this->postJson("$base/renewal-preview", ['mode' => 'purchase_batch'] + $fields)
+            ->assertUnprocessable()->assertJsonFragment(['code' => 'renewal_slot_conflict']);
+        $this->postJson("$base/purchase-batch", $fields)->assertConflict()->assertJsonPath('code', 'renewal_slot_conflict');
+        $this->assertSame(2, StudentClass::count());
+        $this->assertSame(1, DB::table('ClassSession')->count());
+    }
+
     public function test_create_with_the_students_own_campus_stores_null(): void
     {
         $this->create(['teacher_id' => $this->homeTeacherId, 'teaching_campus_id' => self::BILLING])->assertCreated();

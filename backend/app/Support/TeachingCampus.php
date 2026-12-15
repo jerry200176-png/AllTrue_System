@@ -25,9 +25,10 @@ final class TeachingCampus
     private const WRITER_ROLES = ['director', 'super_admin'];
 
     /** @return array<int, array{0:int,1:int}> sorted, de-duplicated pairs; no setting row = DEFAULT_PAIRS */
-    public static function pairs(): array
+    public static function pairs(bool $lock = false): array
     {
-        $raw = SystemSetting::get(self::SETTING_KEY);
+        $raw = $lock ? SystemSetting::query()->whereKey(self::SETTING_KEY)->sharedLock()->value('value')
+            : SystemSetting::get(self::SETTING_KEY);
         $decoded = $raw === null ? self::DEFAULT_PAIRS : json_decode((string) $raw, true);
 
         return self::normalizePairs(is_array($decoded) ? $decoded : []) ?? [];
@@ -120,9 +121,9 @@ final class TeachingCampus
         return $pairs;
     }
 
-    public static function arePartners(int $a, int $b): bool
+    public static function arePartners(int $a, int $b, bool $lock = false): bool
     {
-        return $a > 0 && $b > 0 && $a !== $b && in_array([min($a, $b), max($a, $b)], self::pairs(), true);
+        return $a > 0 && $b > 0 && $a !== $b && in_array([min($a, $b), max($a, $b)], self::pairs($lock), true);
     }
 
     /** @return list<int> distinct partner campus IDs for $campusId */
@@ -187,22 +188,24 @@ final class TeachingCampus
         return [$id, null];
     }
 
-    public static function partnerTeacherRefusal(int $teacherId, int $billingCampusId, int $teachingCampusId): ?string
+    public static function partnerTeacherRefusal(int $teacherId, int $billingCampusId, int $teachingCampusId, bool $lock = false): ?string
     {
-        return self::arePartners($billingCampusId, $teachingCampusId)
-            ? self::teacherRefusal($teacherId, $teachingCampusId)
+        return self::arePartners($billingCampusId, $teachingCampusId, $lock)
+            ? self::teacherRefusal($teacherId, $teachingCampusId, $lock)
             : '這個上課分校已不是合作分校，請重新選擇上課分校。';
     }
 
     /** An active teacher (type T) bound to the teaching campus, else a refusal. */
-    public static function teacherRefusal(int $teacherId, int $teachingCampusId): ?string
+    public static function teacherRefusal(int $teacherId, int $teachingCampusId, bool $lock = false): ?string
     {
         $active = $teacherId > 0 && DB::table('User')->where('id', $teacherId)->where('type', 'T')
-            ->where(fn ($q) => $q->whereNull('status')->orWhere('status', 'active'))->exists();
+            ->where(fn ($q) => $q->whereNull('status')->orWhere('status', 'active'))
+            ->when($lock, fn ($q) => $q->sharedLock())->exists();
         if (!$active) {
             return '請選擇在職老師。沒有變更任何資料。';
         }
-        $bound = DB::table('UserCampus')->where('UserID', $teacherId)->where('CampusID', $teachingCampusId)->exists();
+        $bound = DB::table('UserCampus')->where('UserID', $teacherId)->where('CampusID', $teachingCampusId)
+            ->when($lock, fn ($q) => $q->sharedLock())->exists();
 
         return $bound ? null : '所選老師沒有綁定上課分校。沒有變更任何資料。';
     }
