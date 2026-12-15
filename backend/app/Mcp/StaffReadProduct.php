@@ -3,12 +3,15 @@
 namespace App\Mcp;
 
 use App\Mcp\Tools\AuditedTool;
+use App\Services\StaffReads\BillingStatusLookup;
 use App\Services\StaffReads\DirectorBriefing;
 use App\Services\StaffReads\DirectorDay;
 use App\Services\StaffReads\FindAvailableSlots;
+use App\Services\StaffReads\LeaveAndMakeupList;
 use App\Services\StaffReads\MyCampuses;
 use App\Services\StaffReads\MyReports;
 use App\Services\StaffReads\SearchHelp;
+use App\Services\StaffReads\StudentSnapshot;
 
 /** The stable operation ID is also the tool name. New routes cannot opt themselves in. */
 final class StaffReadProduct
@@ -21,6 +24,9 @@ final class StaffReadProduct
         ['director_day', DirectorDay::class, '今日點名摘要', '查台北今天授課分校的點名與預排，先用 whoami 確認單一分校。待點名含尚未開課及已結束待補登，不能相加。已處理含請假和缺席。', ['director', 'super_admin']],
         ['director_briefing', DirectorBriefing::class, '分校班務總覽', '查單一分校今日點名、未來 7 天排課覆蓋、未入帳課程數與優先待處理事項（含 AllTrue 直達連結，無學生個資）。先用 whoami 確認分校編號。', ['director', 'super_admin']],
         ['find_available_slots', FindAvailableSlots::class, '老師排課空檔', '查單一分校某日老師的可排課空檔與跨校忙碌容量，可指定老師姓名、時段與班型（無學生個資）。先用 whoami 確認分校編號。', ['director', 'super_admin']],
+        ['student_snapshot', StudentSnapshot::class, '學生現況快覽', '查單一分校指定學生（姓名關鍵字或編號）的在學課程、剩餘堂數、近期排課、近期請假與帳務摘要。學生姓名固定遮罩，不含聯絡或銀行個資。', ['director', 'super_admin']],
+        ['leave_and_makeup_list', LeaveAndMakeupList::class, '請假與待補課名單', '查單一分校指定期間的請假申請、待老師回覆與待補課名單（學生姓名固定遮罩，附直達連結）。先用 whoami 確認分校編號。', ['director', 'super_admin']],
+        ['billing_status_lookup', BillingStatusLookup::class, '分校帳務繳費狀態', '查單一分校指定月份帳單的已確認入帳、已回報待對帳與未繳狀態（不含預估與作廢帳單，學生姓名固定遮罩，已回報待對帳不得視為已繳）。', ['director', 'super_admin']],
     ];
 
     /** @return list<AuditedTool> */
