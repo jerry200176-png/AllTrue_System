@@ -419,16 +419,17 @@ final class PopOperationService
             ->where('catalog_version', $this->catalog->version());
         // Retired answer keys cannot authorize a review. Keep their receipts for audit and
         // count collisions only after excluding them, even across multiple key rotations.
+        $retired = static fn ($row) => $row->operation_id === InappReportMarkAnsweredStrategy::OPERATION
+            && InappReportMarkAnsweredStrategy::retiredRequester((string) $row->actor);
         $requests = (clone $cycle)->where('status', 'awaiting_approval')->lazyById(50)
-            ->reject(fn ($row) => $row->operation_id === InappReportMarkAnsweredStrategy::OPERATION
-                && InappReportMarkAnsweredStrategy::retiredRequester((string) $row->actor))
-            ->take(2)->collect();
+            ->reject($retired)->take(2)->collect();
         if ($requests->isEmpty()) return null;
         $deployed = $this->localDeploymentSha();
         if ($cycle->where('status', 'approved')->whereExists(fn ($q) => $q->selectRaw('1')->from('pop_approval_events')
             ->whereColumn('operation_id', 'pop_operation_requests.id')->where('event_type', 'approved')
             ->where('phase', 'execute')->where('commit_sha', $deployed)
-            ->where('token_hash', '<>', '')->where('expires_at', '>', now()))->exists()) return null;
+            ->where('token_hash', '<>', '')->where('expires_at', '>', now()))
+            ->lazyById(50)->reject($retired)->isNotEmpty()) return null;
         if ($requests->count() !== 1) throw new RuntimeException('Ambiguous logged review.');
         $request = $requests->first();
         if ($declinesOnly && $request->operation_id !== InappReportDeclineLoggedStrategy::OPERATION) return null;

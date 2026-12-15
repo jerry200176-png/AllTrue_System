@@ -572,6 +572,34 @@ class PopInappDeclineLoggedTest extends TestCase
         self::assertSame(0, DB::table('pop_approval_events')->count());
     }
 
+    public static function retiredKeys(): array
+    {
+        return [['revoked'], ['expired']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('retiredKeys')]
+    public function test_only_a_live_approved_answer_blocks_another_review_after_key_rotation(string $state): void
+    {
+        $p = $this->answer();
+        $first = $this->draftAnswer($p, 'initial-answer');
+        $this->service->approveLoggedReview(384, $this->answerConfirmation($first), $this->admin, 'super_admin', []);
+        $old = InappAgentClients::forActor($this->actor);
+        $next = InappAgentClients::issue(User::findOrFail($this->admin), 'new-answer-key', [$this->campus]);
+        $this->actor = InappAgentClients::actor((int) $next['record']['id']);
+        $second = $this->draftAnswer($p, 'replacement-answer');
+        self::assertNull($this->service->pendingLoggedReview(384, $this->admin, 'super_admin', []));
+        if ($state === 'revoked') InappAgentClients::revoke((int) $old->id);
+        else $old->forceFill(['ExpiresAt' => now()])->save();
+
+        $this->service->approveLoggedReview(384, $this->answerConfirmation($second), $this->admin, 'super_admin', []);
+        self::assertSame(2, DB::table('pop_approval_events')->where('event_type', 'approved')->count());
+        self::assertSame('failed', $this->service->runApprovedLocally($first)['status']);
+        self::assertContains(384, BugReportService::loggedNotDoneIds());
+        self::assertSame('succeeded', $this->service->runApprovedLocally($second)['status']);
+        self::assertSame(2, BugReportStatusLog::where('bug_report_id', 384)->count());
+        self::assertSame(1, BugReportComment::where('bug_report_id', 384)->count());
+    }
+
     public function test_answer_approval_locks_requester_after_report_and_refuses_expiry_during_wait(): void
     {
         $id = $this->draftAnswer($this->answer());
