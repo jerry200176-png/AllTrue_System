@@ -25,6 +25,7 @@ class PopInappApiClientController extends Controller
             'data' => InappAgentClients::list(),
             'scopes' => InappAgentClients::SCOPES,
             'operations' => array_keys(InappStandingPolicy::OPERATIONS),
+            'human_approval_operations' => InappAgentClients::HUMAN_APPROVED_OPERATIONS,
             'ttl_days' => (int) config('pop_inapp.agent_client_ttl_days'),
         ]);
     }

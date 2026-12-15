@@ -228,6 +228,7 @@ POST api/v1/pending-swipes/{pendingSwipe}/match
 POST api/v1/pop/machine/operations/requests/{requestId}/dry-run
 POST api/v1/pop/machine/operations/{operationId}/draft
 POST api/v1/pop/operations/inapp-decline-reviews/{bugId}/approvals => none: approval is an audit record. Unused authority expires. A delivered reply cannot be recalled.
+POST api/v1/pop/operations/inapp-logged-reviews/{bugId}/approvals => none: audit approval expires unused. A reporter reply can reopen the case. Sent messages cannot be recalled.
 POST api/v1/pop/operations/requests/{requestId}/approvals
 POST api/v1/pop/operations/requests/{requestId}/dry-run
 POST api/v1/pop/operations/reviewed-paid-invoice-charge-alignment/preview

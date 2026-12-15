@@ -289,7 +289,8 @@ class BugReportService
             'created_at' => $c->created_at->toIso8601String(),
         ])->all();
 
-        $statusLogModels = $bug->statusLogs()->with('changedByUser')->orderBy('created_at')->get();
+        // A review can append a second close in the same second. Match latestLoggedClose's ID tie-break.
+        $statusLogModels = $bug->statusLogs()->with('changedByUser')->orderBy('created_at')->orderBy('id')->get();
         $statusLogs = $statusLogModels->map(fn ($l) => [
             'from_status' => $l->from_status,
             'to_status' => $l->to_status,
@@ -388,19 +389,30 @@ class BugReportService
 
     public static function updateCommentVisibility(int $bugId, int $commentId, bool $isInternal): ?BugReportComment
     {
-        $comment = BugReportComment::query()
-            ->where('id', $commentId)
-            ->where('bug_report_id', $bugId)
-            ->first();
+        return DB::transaction(function () use ($bugId, $commentId, $isInternal) {
+            // Same parent-first order as status changes and reviewed closes. Only the supporting
+            // answer is protected. Other comments can still be hidden independently.
+            $bug = BugReport::whereKey($bugId)->lockForUpdate()->first();
+            if (!$bug) return null;
+            $comment = BugReportComment::whereKey($commentId)->where('bug_report_id', $bugId)->lockForUpdate()->first();
+            if (!$comment) return null;
+            if ($isInternal && !$comment->is_internal_note) {
+                if ($bug->status === 'resolved' && (int) BugReportComment::where('bug_report_id', $bugId)
+                    ->where('is_internal_note', false)->latest('id')->lockForUpdate()->value('id') === $commentId) {
+                    throw new \DomainException('cannot_hide_reply_while_resolved');
+                }
+                if ($bug->status === 'closed') {
+                    $close = self::loggedCloseDisposition($bugId);
+                    if (($close['kind'] ?? null) === 'answered' && ($close['answer_comment_id'] ?? null) === $commentId) {
+                        throw new \DomainException('cannot_hide_recorded_answer');
+                    }
+                }
+            }
+            $comment->is_internal_note = $isInternal;
+            $comment->save();
 
-        if (!$comment) {
-            return null;
-        }
-
-        $comment->is_internal_note = $isInternal;
-        $comment->save();
-
-        return $comment;
+            return $comment;
+        });
     }
 
     /**
@@ -885,7 +897,7 @@ class BugReportService
 
     /**
      * Founder 2026-12-04: a suggestion that was only written down (closed as logged, nothing shipped for that close) is
-     * "已記錄，還沒做", not finished. Ids of such reports; not_planned and duplicate closes are decisions, not a to-do.
+     * "已記錄，還沒做". Completed answers, declines and duplicates have no pending implementation.
      * ponytail: reads every latest close log (hundreds of rows); move to a stored flag if reports reach tens of thousands.
      *
      * @param  array<int, int>|null  $onlyIds
@@ -893,14 +905,32 @@ class BugReportService
      */
     public static function loggedNotDoneIds(?array $onlyIds = null): array
     {
+        return self::loggedStates($onlyIds)['pending'];
+    }
+
+    /** Read the current close once per page for both the list badge and the pending filter.
+     * @return array{pending:list<int>, answered:array<int,true>}
+     */
+    private static function loggedStates(?array $onlyIds): array
+    {
         $latest = DB::table('bug_report_status_logs')->where('to_status', 'closed')
             ->when($onlyIds !== null, fn ($q) => $q->whereIn('bug_report_id', $onlyIds))
             ->groupBy('bug_report_id')->selectRaw('MAX(id) as id')->pluck('id');
-        $logged = DB::table('bug_report_status_logs as l')->join('bug_reports as b', 'b.id', '=', 'l.bug_report_id')
+        $rows = DB::table('bug_report_status_logs as l')->join('bug_reports as b', 'b.id', '=', 'l.bug_report_id')
             ->whereIn('l.id', $latest)->where('b.status', 'closed')
             ->where('l.note', 'like', '%' . self::CLOSED_AS_LOGGED_NOTE . '%')
-            ->where('l.note', 'not like', '%"kind":"not_planned"%')->where('l.note', 'not like', '%"kind":"duplicate"%')
-            ->pluck('l.id', 'l.bug_report_id');
+            ->get(['l.id', 'l.bug_report_id', 'l.from_status', 'l.note']);
+        $logged = collect();
+        $answered = [];
+        foreach ($rows as $row) {
+            if (!str_contains((string) $row->note, self::CLOSED_AS_LOGGED_NOTE)) continue;
+            $kind = self::parseMarkerPayload((string) $row->note, self::DISPOSITION_MARKER)['kind'] ?? null;
+            if ($kind === 'answered' && $row->from_status === 'closed') {
+                $answered[(int) $row->bug_report_id] = true;
+            } elseif (!in_array($kind, ['not_planned', 'duplicate'], true)) {
+                $logged[(int) $row->bug_report_id] = (int) $row->id;
+            }
+        }
         foreach (DB::table('bug_report_evidence')->whereIn('bug_report_id', $logged->keys())
             ->where('source_ref', 'like', 'logged_ship:%')->get(['bug_report_id', 'source_ref']) as $e) {
             if (isset($logged[$e->bug_report_id]) && str_starts_with((string) $e->source_ref, 'logged_ship:' . $logged[$e->bug_report_id] . ':')) {
@@ -908,7 +938,7 @@ class BugReportService
             }
         }
 
-        return array_map('intval', $logged->keys()->all());
+        return ['pending' => $logged->keys()->all(), 'answered' => $answered];
     }
 
     private static function applyFilters($query, array $filters): void
@@ -1025,9 +1055,11 @@ class BugReportService
     private static function formatPaginated($rows): array
     {
         $payload = $rows->toArray();
-        $logged = array_flip(self::loggedNotDoneIds(array_column($payload['data'], 'id')));
+        $states = self::loggedStates(array_column($payload['data'], 'id'));
+        $logged = array_flip($states['pending']);
         $payload['data'] = collect($payload['data'])->map(fn ($r) => [
             'logged_not_done' => isset($logged[(int) $r['id']]),
+            'answered' => isset($states['answered'][(int) $r['id']]),
             'id' => $r['id'],
             'campus_id' => $r['CampusID'],
             'reporter_user_id' => $r['reporter_user_id'],
@@ -1203,9 +1235,8 @@ class BugReportService
                 $close = BugReportStatusLog::query()->where('bug_report_id', $bugId)->where('to_status', 'closed')->latest('id')->lockForUpdate()->first();
                 $note = (string) ($close->note ?? '');
                 $kind = self::parseMarkerPayload($note, self::DISPOSITION_MARKER)['kind'] ?? null;
-                // Only a later decline (closed → closed) inherits the suggestion's reopen path.
-                $declined = $kind === 'not_planned' && $close?->from_status === 'closed';
-                if (str_contains($note, self::CLOSED_AS_LOGGED_NOTE) && ($declined || in_array($kind, ['suggestion', 'ux_friction'], true))) {
+                $reviewed = in_array($kind, ['not_planned', 'answered'], true) && $close?->from_status === 'closed';
+                if (str_contains($note, self::CLOSED_AS_LOGGED_NOTE) && ($reviewed || in_array($kind, ['suggestion', 'ux_friction'], true))) {
                     return self::addReporterCommentAndReopen($bugId, $actorId, $body);
                 }
             }
@@ -1914,6 +1945,7 @@ class BugReportService
             }
         }
 
+        $states = self::loggedStates([(int) $bug->getKey()]);
         return [
             'feedback_id' => (int) $bug->getKey(),
             'status' => $status,
@@ -1931,7 +1963,8 @@ class BugReportService
             'shipped' => $loggedShipped
                 || ($status === 'resolved' && is_string($productionRevision) && $productionRevision !== ''),
             'closed' => $status === 'closed',
-            'logged_not_done' => in_array((int) $bug->getKey(), self::loggedNotDoneIds([(int) $bug->getKey()]), true),
+            'logged_not_done' => $states['pending'] !== [],
+            'answered' => isset($states['answered'][(int) $bug->getKey()]),
             'evidence_count' => count($evidenceRows),
         ];
     }

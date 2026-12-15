@@ -19,7 +19,7 @@ final class InappAgentClients
     /** Distinct from `pop_machine_` (control plane) and `sk_live_` (attendance devices). */
     public const KEY_PREFIX = 'alltrue_pop_inapp_';
     /** @var list<string> Operations drafted/dry-run by this client outside InappStandingPolicy. */
-    public const HUMAN_APPROVED_OPERATIONS = [];
+    public const HUMAN_APPROVED_OPERATIONS = [\App\Operations\Strategies\InappReportMarkAnsweredStrategy::OPERATION];
 
     /** POP request actor recorded by PopMachineAuth for this client. */
     public static function actor(int $clientId): string
@@ -97,7 +97,7 @@ final class InappAgentClients
             $operation = (string) $row->operation_id;
         }
 
-        return isset(InappStandingPolicy::OPERATIONS[$operation]);
+        return isset(InappStandingPolicy::OPERATIONS[$operation]) || in_array($operation, self::HUMAN_APPROVED_OPERATIONS, true);
     }
 
     /**
