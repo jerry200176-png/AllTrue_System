@@ -749,6 +749,7 @@ import { ref, computed, watch, nextTick, onActivated, onUnmounted } from 'vue';
 import { registerPageDiagnostics } from '@/lib/pageDiagnostics';
 import { isDirectorRole } from '../lib/roleCapabilities.js';
 import { summarizeBatchResults } from '../lib/batchResultSummary.js';
+import { usePageLifetime } from '../composables/usePageLifetime';
 import { useToast } from '../composables/useToast';
 import { authedFetch } from '../lib/authedFetch.js';
 import WaiveCourseDialog from '../components/tuition/WaiveCourseDialog.vue';
@@ -807,6 +808,7 @@ const props = defineProps({
 
 const emit = defineEmits(['navigate', 'clear-initial-tab', 'clear-initial-context']);
 
+const pageLifetime = usePageLifetime();
 const loading = ref(false);
 const error = ref('');
 
@@ -1265,6 +1267,7 @@ async function submitBatchReport() {
     }, token);
     responseStatus = resp.status;
     const json = await resp.json().catch(() => ({}));
+    if (!pageLifetime.active) return;
     if (resp.status < 500) batchRecordKey = ''; // the server answered: the next press is a new record (a 5xx may still have recorded)
     if (!resp.ok && resp.status !== 207) {
       throw new Error(humanizeApiErrorMessage(json.message || `送出失敗（${resp.status}）`));
@@ -1278,6 +1281,7 @@ async function submitBatchReport() {
     finishBillingWorkflow(workflowStep, 'completed', { result: resp.status === 207 ? 'partial' : 'ok' });
     void trackWorkflowEvent('billing', 'returned', props.branchId, { step: workflowStep, target: 'queue' });
   } catch (e) {
+    if (!pageLifetime.active) return;
     showToast(e.message || '批次回報失敗', 'error');
     billingWorkflowError(workflowStep, responseStatus || e);
   } finally {
@@ -1311,6 +1315,7 @@ async function submitBatchConfirm() {
     }, token);
     responseStatus = resp.status;
     const json = await resp.json().catch(() => ({}));
+    if (!pageLifetime.active) return;
     if (!resp.ok && resp.status !== 207) {
       throw new Error(humanizeApiErrorMessage(json.message || `確認失敗（${resp.status}）`));
     }
@@ -1322,6 +1327,7 @@ async function submitBatchConfirm() {
     finishBillingWorkflow(workflowStep, 'completed', { result: resp.status === 207 ? 'partial' : 'ok' });
     void trackWorkflowEvent('billing', 'returned', props.branchId, { step: workflowStep, target: 'queue' });
   } catch (e) {
+    if (!pageLifetime.active) return;
     showToast(e.message || '批次確認失敗', 'error');
     billingWorkflowError(workflowStep, responseStatus || e);
   } finally {
@@ -1373,6 +1379,7 @@ function openReceiptByReport(reportId) {
 
 const roster = ref(null);
 function refreshActiveTab() {
+  if (!pageLifetime.active) return;
   if (activeAccountingTab.value === 'roster') {
     roster.value?.reload();
   } else if (activeAccountingTab.value === 'monthly') {
@@ -1438,6 +1445,7 @@ const ledgerInitialAction = ref(null);
 const pendingPrintTimers = new Set();
 
 onUnmounted(() => {
+  campusStudentsSeq++;
   for (const timerId of pendingPrintTimers) {
     clearTimeout(timerId);
   }
@@ -1499,6 +1507,7 @@ async function exportBills(payload) {
 }
 
 async function loadAlerts({ quiet = false } = {}) {
+  if (!pageLifetime.active) return;
   loading.value = !quiet;
   error.value = '';
   try {
@@ -1535,6 +1544,7 @@ async function loadAlerts({ quiet = false } = {}) {
 }
 
 async function loadAccountingPayments() {
+  if (!pageLifetime.active) return;
   accountingLoading.value = true;
   accountingError.value = '';
   receiptSelection.clear();
@@ -1571,6 +1581,7 @@ async function loadAccountingPayments() {
 }
 
 async function loadSettledCourses() {
+  if (!pageLifetime.active) return;
   settledLoading.value = true;
   settledError.value = '';
   try {
@@ -1759,6 +1770,7 @@ const _toast = useToast();
 
 // issue 708：繳費錯誤等場景沿用全站統一的通知。
 function showToast(msg, type = 'success') {
+  if (!pageLifetime.active) return;
   ({ error: _toast.error, warning: _toast.warning, success: _toast.success }[type] || _toast.success)(msg);
 }
 

@@ -1514,6 +1514,7 @@ import { clearRowCachesForWinningRequest, createListLoadOutcome, fallbackListRow
 import { studentSchoolGradeLabel } from '../lib/studentSchoolGrade.js';
 import { buildContractChronology, contractStartDate } from '../lib/contractChronology.js';
 import { supabase } from '../supabase';
+import { usePageLifetime } from '../composables/usePageLifetime';
 import { registerPageDiagnostics } from '../lib/pageDiagnostics';
 import { buildCourseListSnapshot } from '../lib/courseListSnapshot';
 import { authedFetch, getAccessToken } from '../lib/authedFetch';
@@ -1771,6 +1772,7 @@ const courseNavigationError = ref('');
 const handoffNarrowedList = ref(false);
 const convertTrialStudentId = ref(null);
 const coursesLoading = ref(true); // 首次載入完成前顯示骨架，避免「0 位學生」假空狀態
+const pageLifetime = usePageLifetime();
 let courseLoadRequestId = 0;
 const allStudents = ref([]);
 const teachers = ref([]);
@@ -1963,9 +1965,9 @@ async function retryLoadCourseSessions(course) {
   if (sessionDataLoadFailed.value) {
     try {
       const token = await getAccessToken();
-      if (!token) return;
+      if (!pageLifetime.active || !token) return;
       const ok = await loadClassSessionsForCourses(courses.value, token);
-      if (ok !== false) {
+      if (pageLifetime.active && ok !== false) {
         const effectiveSessionsOk = await loadEffectiveSessionDates(courses.value, token);
         if (effectiveSessionsOk !== false) sessionDataLoadFailed.value = false;
       }
@@ -4891,6 +4893,7 @@ function onCourseWaived() {
 const loadCourses = async (page = 1) => {
   const requestId = ++courseLoadRequestId;
   closedCourseNotice.value = null;
+  if (!pageLifetime.active) return;
   courseNavigationError.value = '';
   const quiet = quietRefreshNext;
   quietRefreshNext = false;
@@ -4911,6 +4914,7 @@ const loadCourses = async (page = 1) => {
   const listKey = JSON.stringify([props.branchId, page, filters.value, selectedTrustStudentId, pendingConvertTrialId.value, pendingManualSessionId.value, pendingLessonsCourseId.value, convertTrialStudentId.value]);
   try {
     const { data: { session: sess } } = await supabase.auth.getSession();
+    if (!isCurrentListRequest(requestId, courseLoadRequestId)) return;
     let token = sess?.access_token;
     if (!token) {
       try {
@@ -4987,6 +4991,7 @@ const loadCourses = async (page = 1) => {
       }
     }
   } catch (_) {}
+  if (!isCurrentListRequest(requestId, courseLoadRequestId)) return;
   let query = supabase
     .from('student-classes')
     .select('*, student:students(name, remaining_lessons), teacher:profiles(username)')
@@ -5049,6 +5054,7 @@ const loadCourses = async (page = 1) => {
   const isCurrent = () => isCurrentListRequest(requestId, courseLoadRequestId);
   try {
     const token = await getAccessToken();
+    if (!isCurrent()) return;
     sessionDataLoadFailed.value = false;
     const sessionsOk = await loadClassSessionsForCourses(result, token || '', isCurrent);
     if (!isCurrent()) return;
@@ -5312,7 +5318,7 @@ const loadStudents = async () => {
       // Every page: the 新增課程 scheduler searches only these options, so a campus over 500 students needs them all.
       const { data: arr } = await fetchAllPages(`/api/v1/students?branch_id=${encodeURIComponent(branchId)}`, token, {
         perPage: 500,
-        fetcher: (url, init) => authedFetch(url, { ...init, credentials: 'include' }, token),
+        fetcher: pageLifetime.guardFetch((url, init) => authedFetch(url, { ...init, credentials: 'include' }, token)),
       });
       allStudents.value = arr.map((s) => ({
         id: Number(s?.id ?? 0),
@@ -5324,6 +5330,7 @@ const loadStudents = async () => {
     // fallback below
   }
 
+  if (!pageLifetime.active) return;
   // Legacy fallback for older local data sources.
   const { data } = await supabase.from('students').select('id, name').eq('branch_id', props.branchId).order('name');
   allStudents.value = data || [];
@@ -5337,6 +5344,7 @@ const loadTeachers = async () => {
   }
   try {
     const token = await getAccessToken();
+    if (!pageLifetime.active) return;
     if (!token) { teachers.value = []; return; }
     const params = new URLSearchParams({
       per_page: 'all',
@@ -6280,6 +6288,8 @@ onActivated(() => {
   if (!coursesLoading.value) { quietRefreshNext = true; void loadCourses(pagination.value.page); } // stale-while-revalidate, rows stay on screen
 });
 onUnmounted(() => {
+  courseLoadRequestId++;
+  clearTimeout(_debouncedTimer);
   unregisterDiagnostics();
   monthlySummary.dispose();
   document.removeEventListener('click', closeActionMenu);

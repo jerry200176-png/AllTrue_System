@@ -1080,6 +1080,7 @@ import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost
 import LinePairingDialog from '../components/LinePairingDialog.vue';
 import { askConfirm, useScopedConfirm } from '../composables/useConfirmDialog';
 import { ref, onMounted, onActivated, onDeactivated, onUnmounted, watch, computed, nextTick } from 'vue';
+import { usePageLifetime } from '../composables/usePageLifetime';
 import { registerPageDiagnostics } from '../lib/pageDiagnostics';
 import { supabase } from '../supabase';
 import { authedFetch, getAccessToken } from '../lib/authedFetch';
@@ -1243,6 +1244,7 @@ const runStudentMenu = (id, student) => {
 };
 const studentsLoaded = ref(false);
 const studentsLoadError = ref('');
+const pageLifetime = usePageLifetime();
 let studentsRequestSequence = 0;
 const branchStudentTotal = ref(0);
 const studentCourses = ref({}); // { studentId: [courses] }
@@ -1974,6 +1976,7 @@ const loadBranchStudentTotal = async () => {
 
   try {
     const token = await getAccessToken();
+    if (!pageLifetime.active) return;
     if (token) {
       const res = await authedFetch(`/api/v1/students?branch_id=${branchId}&per_page=1`, {
         headers: {}
@@ -1989,6 +1992,7 @@ const loadBranchStudentTotal = async () => {
     }
   } catch (_) {}
 
+  if (!pageLifetime.active) return;
   try {
     const { data } = await supabase.from('students').select('*').eq('branch_id', branchId);
     if (Number(props.branchId) === branchId) {
@@ -2008,6 +2012,7 @@ const normalizeStudentRow = (student) => ({
 });
 
 const loadStudents = async ({ quiet = false } = {}) => {
+  if (!pageLifetime.active) return;
   const requestSequence = ++studentsRequestSequence;
   if (!quiet) studentsLoading.value = true;
   studentsLoadError.value = '';
@@ -2023,6 +2028,7 @@ const loadStudents = async ({ quiet = false } = {}) => {
     let studentResponseReceived = false;
     try {
       const token = await getAccessToken();
+      if (!pageLifetime.active || requestSequence !== studentsRequestSequence) return;
       if (token) {
         const params = new URLSearchParams({
           branch_id: String(props.branchId)
@@ -2032,11 +2038,11 @@ const loadStudents = async ({ quiet = false } = {}) => {
         if (filters.value.grade && GRADE_TO_CLASS_ID[filters.value.grade]) params.set('class_id', GRADE_TO_CLASS_ID[filters.value.grade]);
         const { data: arr } = await fetchAllPages(`/api/v1/students?${params}`, token, {
           perPage: 500,
-          fetcher: async (url, init) => {
+          fetcher: pageLifetime.guardFetch(async (url, init) => {
             const res = await authedFetch(url, init, token);
             if (res.ok) studentResponseReceived = true;
             return res;
-          }
+          }),
         });
         if (requestSequence !== studentsRequestSequence) return;
         students.value = arr.map(normalizeStudentRow);
@@ -2050,6 +2056,7 @@ const loadStudents = async ({ quiet = false } = {}) => {
       if (studentResponseReceived) throw error;
     }
 
+    if (!pageLifetime.active || requestSequence !== studentsRequestSequence) return;
     // The compatibility client reads the same /v1/students rows, including IDs and cards.
     let query = supabase.from('students').select('*').eq('branch_id', props.branchId).eq('per_page', 500);
     if (filters.value.search?.trim()) query = query.eq('search', filters.value.search);
@@ -2078,6 +2085,7 @@ const loadStudents = async ({ quiet = false } = {}) => {
 const loadTeachers = async () => {
   try {
     const token = await getAccessToken();
+    if (!pageLifetime.active) return;
     if (!token) { teachers.value = []; return; }
     const branch = Number(props.branchId || 0);
     const params = new URLSearchParams({ per_page: 'all' });
@@ -2137,6 +2145,7 @@ const loadStudentCourseSessions = async (studentId, courses = getStudentAllCours
   studentCourseSessionsError.value = { ...studentCourseSessionsError.value, [studentKey]: '' };
   try {
     const token = await getAccessToken();
+    if (!pageLifetime.active) return;
     if (!token) throw new Error('登入狀態已過期，請重新登入');
 
     // One batched canonical read for the expanded student's contracts. The
@@ -2175,10 +2184,11 @@ const loadStudentCourses = async (studentId) => {
   const laravelId = student?._laravelId ?? studentId;
   try {
     const token = await getAccessToken();
+    if (!pageLifetime.active) return;
     if (token) {
       const { data: arr } = await fetchAllPages(`/api/v1/student-classes?student_id=${laravelId}`, token, {
         perPage: 100,
-        fetcher: (url, options) => authedFetch(url, { ...options, credentials: 'include' }, token),
+        fetcher: pageLifetime.guardFetch((url, options) => authedFetch(url, { ...options, credentials: 'include' }, token)),
       });
       const courses = arr.map(c => ({
         id: c.id,
@@ -2249,6 +2259,7 @@ const loadStudentCourses = async (studentId) => {
       return;
     }
   } catch (_) {}
+  if (!pageLifetime.active) return;
   const { data } = await supabase
     .from('student-classes')
     .select('*, teacher:profiles(username)')
@@ -2272,9 +2283,10 @@ const loadAllStudentCourses = async () => {
   }
   try {
     const token = await getAccessToken();
+    if (!pageLifetime.active) return;
     if (token) {
       const apiUrl = `/api/v1/student-classes?branch_id=${props.branchId}`;
-      const { data: allData } = await fetchAllPages(apiUrl, token, { perPage: 200 });
+      const { data: allData } = await fetchAllPages(apiUrl, token, { perPage: 200, fetcher: pageLifetime.guardFetch() });
       if (allData.length > 0) {
         const arr = allData;
         const map = {};
@@ -2356,6 +2368,7 @@ const loadAllStudentCourses = async () => {
     }
   } catch (_) {}
 
+  if (!pageLifetime.active) return;
   const { data } = await supabase
     .from('student-classes')
     .select('*, teacher:profiles(username)')
@@ -2370,7 +2383,15 @@ const loadAllStudentCourses = async () => {
   studentCourses.value = map;
 };
 
-const debouncedLoad = () => setTimeout(loadStudents, 300);
+let searchTimer;
+const debouncedLoad = () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(loadStudents, 300);
+};
+onUnmounted(() => {
+  studentsRequestSequence++;
+  clearTimeout(searchTimer);
+});
 
 // --- Expand ---
 const toggleExpand = async (student, event) => {

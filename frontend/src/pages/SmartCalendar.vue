@@ -632,6 +632,7 @@ import { isDirectorRole } from '../lib/roleCapabilities.js';
 import { toCalendarEvalRecords } from '../lib/calendarEvalRecords.js';
 import { ConfirmDialog } from '@/components/app-overlay';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
+import { usePageLifetime } from '../composables/usePageLifetime';
 import { askConfirm } from '../composables/useConfirmDialog';
 import { useToast } from '../composables/useToast';
 import TrialHoldDialog from '../components/calendar/TrialHoldDialog.vue';
@@ -837,6 +838,7 @@ const editingActionDate = ref('');
 const editingException = ref(null); // When editing a rescheduled/extra schedule, holds the exception object
 const deletingException = ref(false);
 const exceptionDeleteError = ref('');
+const pageLifetime = usePageLifetime();
 const calendarToast = useToast();
 const conflictWarning = ref('');
 const courseEvalRecords = ref([]);
@@ -1646,6 +1648,7 @@ const loadTrialHolds = async () => {
   // ponytail: a failed read only hides the cards; the server still refuses a clash with an existing hold.
   try {
     holdToken.value = (await getToken()) || '';
+    if (!pageLifetime.active) return;
     trialHolds.value = await getTrialHolds(holdToken.value, ymdOfDow(1), ymdOfDow(7));
   } catch { trialHolds.value = []; }
 };
@@ -2025,7 +2028,11 @@ const teacherGroups = computed(() => {
 });
 
 // --- Room Loading & CRUD ---
+let roomRequest = 0;
 const loadRooms = async () => {
+  if (!pageLifetime.active) return;
+  const request = ++roomRequest;
+  const isCurrent = () => pageLifetime.active && request === roomRequest;
   const session = JSON.parse(localStorage.getItem('alltrue_session') || '{}');
   const token = session?.access_token || '';
   if (!token || (!isTeacher.value && !props.branchId)) return;
@@ -2037,8 +2044,10 @@ const loadRooms = async () => {
     });
     if (res.ok) {
       const json = await res.json();
+      if (!isCurrent()) return;
       roomList.value = Array.isArray(json) ? json : (json?.data || []);
     }
+    if (!isCurrent()) return;
     // #5874: never keep the previous campus's shared rooms; until (or unless) the new list arrives the picker uses roomList.
     pickerRoomList.value = [];
     if (props.branchId) {
@@ -2047,6 +2056,7 @@ const loadRooms = async () => {
       });
       if (shared.ok) {
         const json = await shared.json();
+        if (!isCurrent()) return;
         pickerRoomList.value = Array.isArray(json) ? json : [];
       }
     }
@@ -2544,7 +2554,7 @@ const deleteException = async () => {
   }
   const label = exc.subject ? `${exc.student_name} ${getSubjectLabel(exc.subject)}` : '';
   const accepted = await askConfirm({ title: '刪除這筆調課？', message: label, confirmLabel: '刪除調課', danger: true });
-  if (!accepted || !showModal.value || editingException.value !== exc || deletingException.value) return;
+  if (!pageLifetime.active || !accepted || !showModal.value || editingException.value !== exc || deletingException.value) return;
 
   let pairedId = exc.original_schedule_id;
   if (!pairedId && exc.student_course_id) {
@@ -2577,6 +2587,7 @@ const deleteException = async () => {
     deletingException.value = false;
   }
 
+  if (!pageLifetime.active) return;
   if (!destinationDeleted) {
     if (showModal.value && editingException.value === exc) exceptionDeleteError.value = deleteError;
     else calendarToast.error(deleteError);
@@ -2587,6 +2598,7 @@ const deleteException = async () => {
     showModal.value = false;
   }
   await loadCourses();
+  if (!pageLifetime.active) return;
   if (deleteError || !pairedId) {
     calendarToast.warning(`調課已刪除，原排課紀錄未能確認。${deleteError || '請核對原時段。'}`);
   } else {

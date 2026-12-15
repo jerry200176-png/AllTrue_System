@@ -953,6 +953,7 @@ import { recordTeacherVisitToday } from './lib/teacherLoginStreak';
 import { fetchTeacherTodayAttendance } from './lib/teacherTodayAttendance';
 import { clearAllDraftsByTeacher } from './lib/learningRecordDrafts';
 import { clearUiBreadcrumbs } from './lib/recentApiFailures';
+import { settleConfirm } from './composables/useConfirmDialog';
 import { isReleaseTokenSeen, addSeenReleaseToken } from './lib/staffReleasePolicy';
 import { latestStaffReleaseVersions } from './lib/staffReleaseTokens.generated';
 import {
@@ -2899,6 +2900,7 @@ const onPasswordChangeComplete = async () => {
 // F15: a new report, visible details and queued navigation must all belong to the same scope.
 watch([() => getSessionUserId(session.value), role, () => inboxScopeKey(currentBranch.value)], () => {
   pageCacheRevision.value += 1;
+  settleConfirm(false); // A shared dialog may still refer to the previous page.
   clearUiBreadcrumbs();
   toast.clear();
   pageScroll.clear();

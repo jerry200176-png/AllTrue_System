@@ -12,6 +12,8 @@ updates:
       - category: fixed
         text: 換校後再開意見表單，不會附上原分校的收款或課堂明細編號。
       - category: fixed
+        text: 剛送出批次收款就換校時，原校的結果不會跳到新校。請回原分校核對，避免重複送出。
+      - category: fixed
         text: 在同一分校以同一身分切換頁面，仍會保留原本的操作狀態。
     source_refs:
       - "changelog:2026-12-15:campus-page-context"
