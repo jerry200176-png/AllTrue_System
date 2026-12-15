@@ -3,7 +3,9 @@
 namespace Tests\Feature;
 
 use App\Models\AuthToken;
+use App\Models\ClassSession;
 use App\Models\LearningRecord;
+use App\Models\PackageSessionLedger;
 use App\Models\SessionDeductionLedger;
 use App\Models\User;
 use App\Models\UserCampus;
@@ -325,14 +327,20 @@ class LeaveSuccessorShiftTest extends TestCase
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('ordinaryTails')]
-    public function test_undo_matches_only_its_own_unused_tail(string $suffix, bool $remove, ?string $used = null): void
+    public function test_undo_matches_only_its_own_unused_tail(string $suffix, bool $remove, ?string $used = null, bool $edited = false): void
     {
         $leave = $this->sessions['2026-11-10'];
         $other = $this->sessions['2026-11-17'];
-        $tail = $this->sessions['2026-11-24'];
         DB::table('ClassSession')->whereIn('id', [$leave, $other])->update(['Status' => 'leave']);
         $note = 'auto-extended-after-leave' . strtr($suffix, ['{id}' => (string) $leave, '{other}' => (string) $other]);
-        DB::table('ClassSession')->where('id', $tail)->update(['Note' => $note]);
+        // A real tail gets a creation snapshot. A later edit to an ordinary lesson is not such a receipt.
+        $row = ClassSession::create(['StudentClassID' => $this->old, 'SessionDate' => '2026-11-30',
+            'StartTime' => '19:00:00', 'EndTime' => '21:00:00', 'Status' => 'scheduled', 'Note' => $edited ? '' : $note]);
+        $tail = (int) $row->id;
+        DB::table('StudentClass')->where('ID', $this->old)->update(['EndDate' => '2026-11-30']);
+        if ($edited) {
+            $row->update(['Note' => $note]);
+        }
         $body = ['class_session_id' => $leave];
         $this->withToken($this->token);
         $preview = '/api/v1/schedules/leave-cascade-preview';
@@ -359,8 +367,17 @@ class LeaveSuccessorShiftTest extends TestCase
         $this->assertDatabaseHas('ClassSession', ['id' => $leave, 'Status' => 'scheduled']);
         $this->assertDatabaseHas('ClassSession', ['id' => $other, 'Status' => 'leave']);
         $this->assertSame(!$remove, DB::table('ClassSession')->where('id', $tail)->where('Note', $note)->exists());
-        $this->assertSame($remove ? '2026-11-17' : '2026-11-24',
+        $this->assertSame($remove ? '2026-11-24' : '2026-11-30',
             substr(DB::table('StudentClass')->where('ID', $this->old)->value('EndDate'), 0, 10));
+    }
+
+    public function test_a_manual_lesson_cannot_be_created_with_a_reserved_tail_marker(): void
+    {
+        $this->withToken($this->token)->postJson("/api/v1/student-classes/{$this->old}/add-session", [
+            'session_date' => '2026-11-30', 'start_time' => '16:00',
+            'note' => 'auto-extended-after-leave:ld=2026-11-10:ls=' . $this->sessions['2026-11-10'],
+        ])->assertUnprocessable()->assertJsonValidationErrors('note');
+        $this->assertDatabaseMissing('ClassSession', ['StudentClassID' => $this->old, 'SessionDate' => '2026-11-30']);
     }
 
     public static function ordinaryTails(): array
@@ -371,6 +388,9 @@ class LeaveSuccessorShiftTest extends TestCase
             'no unique owner' => ['', false],
             'date only' => [':ld=2026-11-10', true],
             'exact id' => [':ld=2026-11-10:ls={id}', true],
+            'edited note on ordinary lesson' => [':ld=2026-11-10:ls={id}', false, null, true],
+            'only a package ledger' => [':ld=2026-11-10:ls={id}', false, 'package'],
+            'historical attendance' => [':ld=2026-11-10:ls={id}', false, 'voided'],
             'linked record' => [':ld=2026-11-10:ls={id}', false, 'record'],
             'linked attendance' => [':ld=2026-11-10:ls={id}', false, 'present'],
             'linked deduction' => [':ld=2026-11-10:ls={id}', false, 'ledger'],
@@ -1147,6 +1167,8 @@ class LeaveSuccessorShiftTest extends TestCase
     private function seedLeaveEvidence(int $sessionId, string $kind): void
     {
         match ($kind) {
+            'package' => PackageSessionLedger::create(['package_id' => 92, 'student_class_id' => $this->old,
+                'class_session_id' => $sessionId, 'delta' => -1, 'reason' => 'attended']),
             'ledger' => SessionDeductionLedger::create(['student_class_id' => $this->old, 'class_session_id' => $sessionId,
                 'event_type' => 'deduct', 'source' => 'attendance', 'minutes' => 120]),
             'settled' => DB::table('StudentClass')->where('ID', $this->old)->update(['settlement_locked_at' => now()]),
@@ -1171,7 +1193,7 @@ class LeaveSuccessorShiftTest extends TestCase
     private function undoSnapshot(): string
     {
         return (string) json_encode(array_map(fn ($table) => DB::table($table)->get()->all(), [
-            'ClassSession', 'StudentClass', 'StudentSingIn', 'LearningRecord', (new SessionDeductionLedger)->getTable(), 'schedules',
+            'ClassSession', 'StudentClass', 'StudentSingIn', 'LearningRecord', (new SessionDeductionLedger)->getTable(), 'package_session_ledger', 'schedules',
         ]));
     }
 

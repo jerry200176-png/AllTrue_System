@@ -7,9 +7,10 @@ use App\Exceptions\SlotOccupiedException;
 use App\Models\ClassSession;
 use App\Models\LearningRecord;
 use App\Models\Schedule;
-use App\Models\SessionDeductionLedger;
+use App\Models\ScheduleAuditLog;
 use App\Models\StudentClass;
 use App\Models\StudentSignIn;
+use App\Services\Scheduling\ClassSessionDeleteGuard;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -1102,9 +1103,16 @@ class CourseLeaveCascadeService
         $tail = $shiftTail ?? ($needsTail
             ? self::findAppendedSessionForLeave($sessions, $normalizedLeaveDate, (int) $leaveSession->id) : null);
         if ($tail && (($shiftTail && !Carbon::parse(Carbon::parse($tail->SessionDate)->toDateString() . ' ' . $tail->StartTime)->isFuture())
-            || !self::isSafeToRemoveAutoAppend($tail)
-            || SessionDeductionLedger::query()->where('class_session_id', (int) $tail->id)->exists())) {
+            || strtolower((string) $tail->Status) !== 'scheduled'
+            || ClassSessionDeleteGuard::referencedSessionIds([(int) $tail->id], true)
+            || ClassSessionDeleteGuard::datedScheduleSessionIds([$tail], true))) {
             throw new \InvalidArgumentException('順延尾堂已經過期或已有使用紀錄，無法自動撤銷請假');
+        }
+        if ($tail && !self::hasTailCreationReceipt($tail)) {
+            if ($shiftTail) {
+                throw new \InvalidArgumentException('無法確認續約順延尾堂的來源，請先核對順延紀錄。');
+            }
+            $tail = null;
         }
 
         return [
@@ -1143,10 +1151,8 @@ class CourseLeaveCascadeService
 
         // KEEP undo: do not reverse-shift future dates. Legacy SHIFT rows keep
         // leave-policy-shift note and still need reverse-shift (handled below).
-        $leaveNote = strtolower((string) ($leaveSession->Note ?? ''));
-        $appendNote = strtolower((string) ($appendedSession->Note ?? ''));
-        $isLegacyShift = !$shifted && (str_contains($leaveNote, self::NOTE_POLICY_SHIFT)
-            || str_contains($appendNote, self::NOTE_POLICY_SHIFT));
+        // Only the verified creation marker determines the policy, never the editable leave note.
+        $isLegacyShift = !$shifted && str_contains((string) $appendedSession->Note, self::NOTE_POLICY_SHIFT);
 
         if ($isLegacyShift) {
             $weekdays = self::resolveCourseWeekdays(
@@ -1491,6 +1497,21 @@ class CourseLeaveCascadeService
             return count($matches) === 1 ? $matches[0] : null;
         }
         return null;
+    }
+
+    /** A note is editable. Only a matching original creation snapshot can identify a removable tail. */
+    private static function hasTailCreationReceipt(ClassSession $tail): bool
+    {
+        $created = ScheduleAuditLog::query()->where('session_id', (int) $tail->id)
+            ->where('action_type', 'create')->lockForUpdate()->first()?->new_data;
+        return is_array($created) && !isset($created['source'])
+            && (int) ($created['StudentClassID'] ?? 0) === (int) $tail->StudentClassID
+            && ($created['Status'] ?? '') === 'scheduled'
+            && ($created['Note'] ?? '') === (string) $tail->Note
+            && str_starts_with((string) $tail->Note, self::NOTE_AUTO_EXTENDED)
+            && substr((string) ($created['SessionDate'] ?? ''), 0, 10) === substr((string) $tail->SessionDate, 0, 10)
+            && substr((string) ($created['StartTime'] ?? ''), 0, 5) === substr((string) $tail->StartTime, 0, 5)
+            && substr((string) ($created['EndTime'] ?? ''), 0, 5) === substr((string) $tail->EndTime, 0, 5);
     }
 
     public static function isSafeToRemoveAutoAppend(ClassSession $session): bool
