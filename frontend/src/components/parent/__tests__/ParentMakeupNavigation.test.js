@@ -32,6 +32,7 @@ const load = async (initial = dashboard()) => {
   view = mount(ParentPortal, { global: { stubs: { ParentHome: true, SlidingIndicator: { template: '<div><slot /></div>' } } } });
   await flushPromises();
   await view.get('#parent-tab-schedule').trigger('click');
+  await vi.waitFor(() => expect(view.find('#parent-panel-schedule').exists()).toBe(true), { timeout: 3000 });
   await flushPromises();
 };
 const picker = () => view.find('[data-testid="parent-makeup-picker-7"]');
