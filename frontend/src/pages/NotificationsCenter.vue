@@ -294,6 +294,7 @@ import {
   resolveDefaultLane,
   shouldShowCachedCases,
 } from '../lib/actionInboxContract.js';
+import { byPriority, formatDateTime, payloadOf, severityLabel, severityRank } from '../lib/notificationPresentation.js';
 import AtPageHeader from '../components/design-system/AtPageHeader.vue';
 import AtSection from '../components/design-system/AtSection.vue';
 import AtFilterBar from '../components/design-system/AtFilterBar.vue';
@@ -354,7 +355,6 @@ const soundEnabled = ref(localStorage.getItem('notifications_sound_enabled') !==
 const quietMinor = ref(localStorage.getItem('notifications_quiet_minor') === '1');
 const focusMode = ref(localStorage.getItem('notifications_focus_mode') || 'all');
 const clearingResolved = ref(false);
-const severityRank = { high: 3, medium: 2, low: 1, info: 0 };
 const hasUrgentWatchInitialized = ref(false);
 const lastUrgentDigest = ref('');
 
@@ -435,28 +435,6 @@ const onTypeTabKeydown = (event, currentValue) => {
 
 const retryLoad = () => loadNotifications(currentPage.value || 1);
 
-const severityLabel = (severity) => {
-  const map = {
-    high: '高',
-    medium: '中',
-    low: '低',
-    info: '資訊',
-  };
-  return map[severity] || '資訊';
-};
-
-const formatDateTime = (value) => {
-  if (!value) return '-';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return String(value);
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  const hh = String(date.getHours()).padStart(2, '0');
-  const mm = String(date.getMinutes()).padStart(2, '0');
-  return `${y}-${m}-${d} ${hh}:${mm}`;
-};
-
 const targetPage = (type) => {
   if (type === 'pending_swipe') return 'attendance';
   if (type === 'learning_review') return 'learning';
@@ -490,19 +468,6 @@ const goToLeaveCase = (item) => {
     section: 'exception-workflows',
     workflowId: workflowId > 0 ? workflowId : null,
   });
-};
-
-const payloadOf = (item) => {
-  if (!item) return {};
-  if (item.Payload && typeof item.Payload === 'object') return item.Payload;
-  if (typeof item.Payload === 'string') {
-    try {
-      return JSON.parse(item.Payload);
-    } catch {
-      return {};
-    }
-  }
-  return {};
 };
 
 const parseMoney = (value) => {
@@ -592,27 +557,6 @@ const copyTuitionMessage = async (item) => {
     if (!current()) return;
     errorMessage.value = err.message || '無法取得繳費通知';
   }
-};
-
-const byPriority = (a, b) => {
-  const aRead = a.read_at ? 1 : 0;
-  const bRead = b.read_at ? 1 : 0;
-  if (aRead !== bRead) return aRead - bRead;
-
-  const aSla = String(payloadOf(a).overdue_tier || '');
-  const bSla = String(payloadOf(b).overdue_tier || '');
-  const slaRank = { '急件': 3, '高': 2, '中': 1 };
-  const as = slaRank[aSla] ?? 0;
-  const bs = slaRank[bSla] ?? 0;
-  if (as !== bs) return bs - as;
-
-  const aSeverity = severityRank[a.Severity] ?? 0;
-  const bSeverity = severityRank[b.Severity] ?? 0;
-  if (aSeverity !== bSeverity) return bSeverity - aSeverity;
-
-  const aOccurred = new Date(a.OccurredAt || a.created_at || 0).getTime();
-  const bOccurred = new Date(b.OccurredAt || b.created_at || 0).getTime();
-  return bOccurred - aOccurred;
 };
 
 const displayNotifications = computed(() => {
