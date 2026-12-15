@@ -1,0 +1,184 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { flushPromises, mount, shallowMount } from '@vue/test-utils';
+import fc from 'fast-check';
+import { supabase } from '../../supabase.js';
+import SmartCalendar from '../../pages/SmartCalendar.vue';
+import CourseBlockContent from '../calendar/CourseBlockContent.vue';
+import CalendarCoursePreview from '../calendar/CalendarCoursePreview.vue';
+import { mapCalendarCourse } from '../../lib/calendarCourseLoad.js';
+import { mergeWeekCalendarOccurrences } from '../../lib/calendarOccurrenceMerge.js';
+import { getStudentCourseSubjectDisplayLabel as display } from '../../lib/studentCourseSubjectDisplay.js';
+import { projectPrintRows } from '../../lib/calendarPrint.js';
+
+const date = '2026-12-14';
+const sample = (id, name, subject = 'Science') => mapCalendarCourse({
+  id, student_id: 33, student_name: '合成學生', teacher_id: 45, subject, subject_name: name,
+  day_of_week: 1, start_time: '15:00', end_time: '17:00', status: 'active', class_type: 'one_on_one',
+});
+let app;
+async function openCalendar(list) {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json([])));
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  app = shallowMount(SmartCalendar, { props: { userRole: 'director', userId: 1, branchId: 9 } });
+  await flushPromises();
+  const calendar = app.vm.$.setupState;
+  calendar.courses = list;
+  return calendar;
+}
+afterEach(() => {
+  app?.unmount();
+  app = null;
+  localStorage.removeItem('alltrue_session');
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it.each([
+  ['自然', 'Science', '自然'], [' 理化 ', 'Science', '理化'], ['地科', 'Science', '地科'],
+  ['國語', 'Chinese', '國語'], ['創意寫作', 'Math', '創意寫作'], ['Math', 'Math', '數學'],
+  ['   ', 'Science', '理化'], [null, 'Science', '理化'],
+])('shows the course name %s for %s without changing the key', (name, code, expected) => {
+  const course = sample(10, name, code);
+  const card = mount(CourseBlockContent, { props: { course } });
+  const preview = shallowMount(CalendarCoursePreview, { props: { course, date } });
+  expect(course.subject).toBe(code);
+  expect(display(course)).toBe(expected);
+  expect(card.get('.cb-detail').text()).toBe(expected);
+  expect(preview.vm.$.setupState.courseDetails.split(' · ')[0]).toBe(expected);
+  card.unmount();
+  preview.unmount();
+});
+
+it('keeps each course name on printouts, even for the same student and teacher', () => {
+  fc.assert(fc.property(fc.shuffledSubarray(['自然', '地科', '理化'], { minLength: 3 }), names => {
+    const courses = names.map((name, i) => sample(i + 1, name));
+    const sessions = courses.map((c, i) => ({
+      id: i + 88, student_class_id: String(c.id), session_date: date, student_id: c.student_id,
+      teacher_id: c.teacher_id, start_time: (i + 12) + ':00', end_time: (i + 13) + ':00', status: 'scheduled',
+    }));
+    const rows = projectPrintRows({ courses: courses.reverse(), sessions, range: { start: date, end: date } });
+    expect(rows.map(row => row.subjectName)).toEqual(names);
+    expect(courses.map(c => c.subject)).toEqual(['Science', 'Science', 'Science']);
+  }), { seed: 6385, numRuns: 18 });
+});
+
+it('keeps the session name when there is no matching course to print', () => {
+  const sessions = [{ id: 81, student_class_id: 10, session_date: date, subjectName: '自然', start_time: '14:00' }];
+  const [row] = projectPrintRows({ courses: [sample(11, '理化')], sessions, range: { start: date, end: date } });
+  expect(row.subjectName).toBe('自然');
+});
+
+it.each([
+  [sample(10, null), { studentId: 33, subjectName: '自然' }, '自然'],
+  [sample(10, '地科'), { studentId: 33, subjectName: '理化' }, '地科'],
+  [sample(10, '地科'), { studentId: 34, subject_name: '國語' }, '國語'],
+  [sample(null, '地科'), { studentId: 33, subjectName: '自然' }, '自然'],
+])('prints only the available name for the same course and student', (course, detail, expected) => {
+  const sessions = [{ id: 81, studentClassId: course.id, date, startTime: '14:00', ...detail }];
+  const [row] = projectPrintRows({ courses: [course], sessions, range: { start: date, end: date } });
+  expect(row.subjectName).toBe(expected);
+});
+
+it('keeps the configured subject on a scheduled exception without adding a second lesson', () => {
+  const rows = mergeWeekCalendarOccurrences({
+    courses: [sample(10, '理化'), sample(11, '自然')], weekDatesByDow: { 1: date },
+    resolveAllCourseGridTimesForDate: () => [],
+    exceptions: [{ id: 44, student_course_id: '11', teacher_id: 45, student_id: 33, status: 'scheduled',
+      schedule_date: date, start_time: '18:00', end_time: '19:00', subject: 'Science' }],
+  });
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ original_id: 44, source: 'schedule_exception', subject: 'Science' });
+  expect(display(rows[0])).toBe('自然');
+});
+
+it('uses the same label on focus, speech, detail, and read-only options without changing the picker', async () => {
+  const list = [sample(10, '自然'), sample(11, '理化')];
+  const s = await openCalendar(list);
+  await app.setProps({ initialCourseId: 10, initialStudentId: 33 });
+  await flushPromises();
+  expect(s.calendarFocusMessage).toContain('自然');
+  for (const course of list) {
+    const expected = course.id === 10 ? '自然' : '理化';
+    s.onCourseClick(course, date);
+    await flushPromises();
+    expect(s.getCourseAriaLabel(course, date, false)).toContain(expected);
+    expect(s.sessionEditSession.subjectLabel).toBe(expected);
+    expect(s.sessionEditOptions.subjectOptions.find(o => o.value === 'Science')?.label).toBe(expected);
+    expect(s.modalForm.subject).toBe('Science');
+    expect(s.subjectOptions.find(o => o.value === 'Science')?.label).toBe('理化');
+  }
+});
+
+it.each(['leave', 'reschedule', 'substitute'])('labels the exact %s target without borrowing a name', async kind => {
+  const s = await openCalendar([sample(10, '理化'), sample(11, '自然')]);
+  const form = s[kind + 'Form'];
+  Object.assign(form, { course_id: '11', student_id: 33, subject: 'Science' });
+  const label = () => s[kind + 'Display'].subjectLabel;
+  expect(label()).toBe('自然');
+  expect(form.subject).toBe('Science');
+  form.course_id = 10;
+  expect(label()).toBe('理化');
+  form.course_id = 11;
+  form.student_id = 34;
+  expect(label()).toBe('理化');
+  form.student_id = 33;
+  s.courses = [];
+  expect(label()).toBe('理化');
+});
+
+async function openLesson() {
+  const session = { access_token: 'fixture', user: { id: 1, role: 'director' } };
+  vi.spyOn(supabase.auth, 'getSession').mockResolvedValue({ data: { session }, error: null });
+  localStorage.setItem('alltrue_session', JSON.stringify(session));
+  vi.stubGlobal('alert', vi.fn());
+  const s = await openCalendar([sample(10, '理化'), sample(11, '自然')]);
+  const row = { id: 155, student_class_id: 11, session_date: date, start_time: '15:00', end_time: '17:00', status: 'scheduled' };
+  fetch.mockImplementation(async url => {
+    if (url.includes('class-sessions?')) return Response.json({ data: [row] });
+    if (url.endsWith('/leave-successor-shift/preview')) return Response.json({ applicable: false });
+    if (url.endsWith('/leave-cascade-preview')) return Response.json({
+      policy: 'KEEP_FUTURE_DATES_APPEND_TAIL', leave_session_date: date, future_dates_unchanged: true,
+      moves: [], vacated: [], append: null, extended_end_date: null, next_billable_session: null,
+    });
+    if (url.endsWith('/reschedule-session')) return Response.json({ committed: true });
+    return Response.json([]);
+  });
+  s.sessionDatesByCourseId = { 11: [row] };
+  s.onCourseClick(s.courses[1], date);
+  await flushPromises();
+  return s;
+}
+
+function posted(path) {
+  const calls = fetch.mock.calls.filter(([url, opts]) => url === path && opts.method === 'POST');
+  expect(calls).toHaveLength(1);
+  return JSON.parse(calls[0][1].body);
+}
+
+it('shows the original name on the leave impact preview but posts the course key', async () => {
+  const s = await openLesson();
+  s.openLeaveModal();
+  await flushPromises();
+  expect(s.leavePreviewError).toBe('');
+  expect(s.leaveImpactPreview.summary).toContain('自然');
+  await s.submitLeave();
+  expect(posted('/api/v1/schedules')).toMatchObject({ student_course_id: 11, subject: 'Science' });
+});
+
+it('shows the reviewed name after rescheduling even if the refreshed course list is empty', async () => {
+  const s = await openLesson();
+  s.openRescheduleModal();
+  s.rescheduleForm.new_date = '2026-12-18';
+  await s.submitReschedule();
+  expect(s.rescheduleError).toBe('');
+  expect(posted('/api/v1/learning-records/reschedule-session')).toMatchObject({ student_class_id: 11, subject: 'Science' });
+  expect(alert).toHaveBeenCalledWith(expect.stringContaining('自然'));
+});
+
+it('shows the name for the substitute but submits only the teacher and reason to the right session', async () => {
+  const s = await openLesson();
+  s.openSubstituteV2Modal();
+  expect(s.substituteV2Context.subject_label).toBe('自然');
+  await s.onSubstituteV2Submit({ substitute_teacher_id: 88, reason: '合成測試' });
+  expect(posted('/api/v1/class-sessions/155/substitute')).toEqual({ substitute_teacher_id: 88, reason: '合成測試' });
+});

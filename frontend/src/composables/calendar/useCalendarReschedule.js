@@ -119,6 +119,8 @@ export function useCalendarReschedule({
     rescheduleSubmitting.value = true;
 
     try {
+      // Refreshing can remove this course from the visible date range.
+      const subject = rescheduleDisplay.value.subjectLabel;
       const token = await getToken();
       await commitReschedule({
         token,
@@ -137,7 +139,7 @@ export function useCalendarReschedule({
       await loadCourses();
       alert(formatRescheduleSuccessMessage({
         studentName: getStudentName(rescheduleForm.value.student_id),
-        subject: getSubjectLabel(rescheduleForm.value.subject),
+        subject,
         originalDate: rescheduleForm.value.original_date,
         originalStart: rescheduleForm.value.original_start,
         originalEnd: rescheduleForm.value.original_end,
@@ -154,7 +156,7 @@ export function useCalendarReschedule({
 
   const rescheduleDisplay = computed(() => ({
     studentName: getStudentName(rescheduleForm.value.student_id),
-    subjectLabel: getSubjectLabel(rescheduleForm.value.subject),
+    subjectLabel: getSubjectLabel(rescheduleForm.value.subject, rescheduleForm.value),
     originalSlot: `${dayLabel(rescheduleForm.value.original_day)} ${rescheduleForm.value.original_start}~${rescheduleForm.value.original_end}`,
   }));
 

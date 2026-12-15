@@ -411,7 +411,7 @@
                   <span :class="dataTable.stackLabel">學生</span>{{ c.student_name }}
                 </td>
                 <td :class="[dataTable.cell, dataTable.stackCell]">
-                  <span :class="dataTable.stackLabel">科目</span>{{ getSubjectLabel(c.subject) }}
+                  <span :class="dataTable.stackLabel">科目</span>{{ courseSubject(c) }}
                   <span v-if="getWeekLabel(c.weeks)" :class="dataTable.sub">{{ getWeekLabel(c.weeks) }}</span>
                 </td>
                 <td :class="[dataTable.cell, dataTable.stackCell]">
@@ -578,7 +578,7 @@
       :show="showExtraModal"
       :form="extraForm"
       :student-options="studentSelectOptions"
-      :subject-options="subjectOptions"
+      :subject-options="lessonSubjectOptions"
       :teachers="teachers || []"
       :new-end-time="computedExtraEndTime"
       :is-monthly="extraParentPaymentType === 'monthly'"
@@ -654,6 +654,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Skeleton } from '@/components/ui/skeleton';
 import { supabase } from '../supabase';
 import { SUBJECTS, getSubjectLabel as getSubjectText } from '../lib/constants';
+import { getStudentCourseSubjectDisplayLabel as courseSubject } from '../lib/studentCourseSubjectDisplay.js';
 import { fetchSubjectOptions } from '../lib/subjectsApi';
 import { dedupeCalendarRowsByStudentSlot, mergeWeekCalendarOccurrences } from '../lib/calendarOccurrenceMerge';
 import { hasLeaveExceptionForCourseDate } from '../lib/calendarExceptionMerge.js';
@@ -904,7 +905,8 @@ function applyCalendarFocus() {
   focusedCalendarCourseId.value = courseIdOf(course);
   studentSearch.value = course.student_name || '';
   if (props.initialDate) jumpToDateWeek(props.initialDate);
-  calendarFocusMessage.value = `已定位：${course.student_name || '指定學生'}${course.subject ? `／${course.subject}` : ''}`;
+  const subject = courseSubject(course);
+  calendarFocusMessage.value = `已定位：${course.student_name || '指定學生'}${subject ? `／${subject}` : ''}`;
   emit('clear-initial-context');
 }
 // 日檢視：是否隱藏「當日無課」的老師欄（純覽模式；開啟後無法點空格快速排課）
@@ -1048,7 +1050,14 @@ function syncRatePer2hBeforeSubmitModal() {
 // ../lib/teacherColor.js（含 Cache Hit/Miss 單元測試 teacherColor.test.js）。
 
 // --- Helpers ---
-const getSubjectLabel = (val) => getSubjectText(val);
+// Follow-up dialogs still submit the compatibility key. Resolve their label
+// only from the same student's course, including drag and context-menu actions.
+function getSubjectLabel(subject, form, courseId = form?.course_id) {
+  if (courseId == null || form?.student_id == null) return getSubjectText(subject);
+  const course = courses.value.find(c => String(c.id) === String(courseId)
+    && String(c.student_id) === String(form.student_id) && c.subject === subject);
+  return course ? courseSubject(course) : getSubjectText(subject);
+}
 // #740 Step 2：classTypeLabel / dayLabel / dayOfWeekFromDate / getWeekLabel /
 // parseHour / TIME_STEP_MINUTES / normalizeTimeTo30 / computeEndTime
 // 已剝離至 ../lib/calendarFormat.js（純函式 + 單元測試 calendarFormat.test.js）。
@@ -1258,7 +1267,7 @@ const isDateToday = (dayOfWeek) => {
 const getCourseAriaLabel = (course, dateStr, compact, showTeacher = false) => {
   if (!course) return '課程';
   const name = course.student_name || '學生';
-  const sub = getSubjectLabel(course.subject) || course.subject || '課程';
+  const sub = courseSubject(course) || '課程';
   const time = course.start_time ? `${course.start_time}` : '';
   const date = dateStr ? `${dateStr} ` : '';
   const visibleLabels = [
@@ -2574,7 +2583,7 @@ const deleteException = async () => {
     exceptionDeleteError.value = '找不到這筆調課紀錄，請重新整理課表後再試。';
     return;
   }
-  const label = exc.subject ? `${exc.student_name} ${getSubjectLabel(exc.subject)}` : '';
+  const label = exc.subject ? `${exc.student_name} ${courseSubject(exc)}` : '';
   const accepted = await askConfirm({ title: '刪除這筆調課？', message: label, confirmLabel: '刪除調課', danger: true });
   if (!accepted || !showModal.value || editingException.value !== exc || deletingException.value) return;
 
@@ -2638,7 +2647,7 @@ const editingExceptionIsExtra = computed(() => {
 const cancelMakeupClass = async () => {
   const exc = editingException.value;
   if (!exc?.original_id) return;
-  const label = [exc.student_name, getSubjectLabel(exc.subject || '')].filter(Boolean).join(' ');
+  const label = [exc.student_name, courseSubject(exc)].filter(Boolean).join(' ');
   if (!confirm(`確定取消此補課排程？${label ? `（${label}）` : ''}\n取消後仍可在歷史記錄查閱，堂數不退還。`)) return;
 
   const session = JSON.parse(localStorage.getItem('alltrue_session') || '{}');
@@ -2699,7 +2708,7 @@ const sessionEditSession = computed(() => {
   return {
     actionDate: editingActionDate.value,
     studentName: c?.student_name || '',
-    subjectLabel: getSubjectLabel(modalForm.value.subject),
+    subjectLabel: getSubjectLabel(modalForm.value.subject, modalForm.value, editingCourseId.value),
     dayName: dayNames[(modalForm.value.day_of_week || 1) - 1] || '',
     endTime: computedMainEndTime.value,
     chargeDisplay: currentSessionChargeDisplay.value,
@@ -2724,9 +2733,17 @@ const sessionEditSession = computed(() => {
     rollCallStatus: currentRollCall.value,
   };
 });
+// These two sheets show a read-only subject. A school's current picker may
+// omit a historic label, or offer several subjects with the same key.
+const lessonSubjectOptions = computed(() => {
+  const value = modalForm.value.subject;
+  const label = sessionEditSession.value.subjectLabel;
+  return value && label ? [{ value, label }] : subjectOptions.value;
+});
+
 const sessionEditOptions = computed(() => ({
   studentSelectOptions: studentSelectOptions.value,
-  subjectOptions: subjectOptions.value,
+  subjectOptions: lessonSubjectOptions.value,
   teachers: teachers.value || [],
   settlementDayOptions,
 }));
