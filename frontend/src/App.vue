@@ -985,6 +985,7 @@ import {
   readActingAs,
   resolveRouteContext,
   writeActingAs,
+  writeStoredActingAs,
   canSwitchStaffMode,
   installActingAsFetchBridge,
 } from './lib/staffActingContext';
@@ -2678,7 +2679,15 @@ function ownerCurrent(owner, stored = storedPageOwner()) {
   if (retiredTab.value) return false;
   if (!changedPageOwner(owner, stored)) return true;
   if (isStandaloneParent.value || isStandaloneAdmission.value || isTrueFitEntryRequested.value) return false;
+  retireTab();
+  return false;
+}
+
+function retireTab() {
   retiredTab.value = true;
+  // A reload keeps sessionStorage. Drop just this tab's role so reopening
+  // uses the latest choice without reverting another tab's login.
+  writeStoredActingAs(null, window.sessionStorage);
   beginAuthRevision();
   directorBranchAuthorization.reset();
   badgeRefreshAgain = false;
@@ -2686,7 +2695,6 @@ function ownerCurrent(owner, stored = storedPageOwner()) {
   settleConfirm(false);
   clearUiBreadcrumbs();
   toast.clear();
-  return false;
 }
 
 function canSendFromTab() {
@@ -2803,11 +2811,17 @@ onMounted(async () => {
     scheduleBrandIdleOverlay();
 });
 
-const fetchProfile = async (_uid, revision = authRevision) => {
+const fetchProfile = async (_uid, revision = authRevision, retry = true) => {
     const token = session.value?.access_token;
-    if (!token) {
-        return;
-    }
+    if (!token) return;
+    // A same-user credential rotation keeps edits, but the discarded /me may
+    // have been the only source of the user's role, capabilities and campuses.
+    const reloadIfRotated = () => {
+        if (!isCurrentAuth(revision) || !sessionCurrent() || getSessionUserId(session.value) !== _uid) return;
+        if (!session.value?.access_token || session.value.access_token === token) return;
+        if (!retry) return retireTab();
+        return fetchProfile(_uid, revision, false);
+    };
 
     try {
         const res = await fetch('/api/v1/me', {
@@ -2819,7 +2833,8 @@ const fetchProfile = async (_uid, revision = authRevision) => {
         });
 
         // Another tab's storage update can become visible before its event.
-        if (!isCurrentAuth(revision) || !sessionCurrent() || readStoredSession()?.access_token !== token) return;
+        if (!isCurrentAuth(revision) || !sessionCurrent()) return;
+        if (readStoredSession()?.access_token !== token) return reloadIfRotated();
         if (shouldClearLocalIdentity({ responseStatus: res.status, session: session.value })) {
             await clearLocalIdentity(revision, { clearAuthStorage: true });
             return;
@@ -2831,7 +2846,8 @@ const fetchProfile = async (_uid, revision = authRevision) => {
 
         const me = await res.json();
         if (!isCurrentAuth(revision) || getSessionUserId(session.value) !== _uid) return;
-        if (!sessionCurrent() || readStoredSession()?.access_token !== token) return;
+        if (!sessionCurrent()) return;
+        if (readStoredSession()?.access_token !== token) return reloadIfRotated();
         const mustChangePassword = Boolean(me?.must_change_password);
         const caps = Array.isArray(me?.capabilities) ? me.capabilities : [];
         staffCapabilities.value = caps;
@@ -2883,7 +2899,7 @@ const fetchProfile = async (_uid, revision = authRevision) => {
         } else {
             resetTrueFitBackendFlag();
         }
-    } catch { /* Preserve the current authenticated identity on transport failure. */ }
+    } catch { return reloadIfRotated(); }
 };
 
 const handleLoginSuccess = async ({ user, profile }) => {

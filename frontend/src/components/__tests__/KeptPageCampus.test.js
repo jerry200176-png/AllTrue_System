@@ -4,6 +4,8 @@ import { settleConfirm } from '../../composables/useConfirmDialog';
 import { installScheduleWarnings } from '../../lib/scheduleWarnings';
 import { useToast } from '../../composables/useToast';
 import { readActingAs, writeActingAs } from '../../lib/staffActingContext';
+import { branches } from '../../lib/useBranches';
+import NotificationsCenter from '../../pages/NotificationsCenter.vue';
 import App from '../../App.vue';
 import { supabase } from '../../supabase';
 import { getRecentMessages } from '../../lib/recentApiFailures';
@@ -53,7 +55,7 @@ const state = () => app.vm.$.setupState;
 async function openPage(page, component) {
   history.replaceState({}, '', '/?app_page=' + page);
   app = shallowMount(App, {
-    global: { stubs: { KeepAlive: false, SmartCalendar: false, StudentsList: false, CourseManagement: false }, renderStubDefaultSlot: true },
+    global: { stubs: { KeepAlive: false, NotificationsCenter: false, SmartCalendar: false, StudentsList: false, CourseManagement: false }, renderStubDefaultSlot: true },
   });
   await vi.waitFor(() => expect(app.findComponent(component).exists()).toBe(true), { timeout: 5000 });
   await flushPromises();
@@ -323,4 +325,86 @@ it('never recovers a refused read in a different visit to the same campus', asyn
   expect((await pending).status).toBe(403);
   expect(laterCalls('/api/v1/students/99').filter(([url]) => String(url).endsWith('/99'))).toHaveLength(1);
   expect(readActingAs()).toBe('director');
+});
+
+it.each(['role', 'account'])('reopening the retired tab uses the current role after a different %s', async kind => {
+  writeActingAs('director');
+  await openPage('students', StudentsList);
+  const next = { ...user, role: 'teacher', id: kind === 'account' ? 411 : user.id, campuses: [15] };
+  const login = { user: next, access_token: kind === 'account' ? 'offline-next' : 'offline-fixture' };
+  localStorage.setItem('alltrue_acting_as', 'teacher');
+  localStorage.setItem('alltrue_session', JSON.stringify(login));
+  localStorage.setItem('app_branch', '15');
+  window.dispatchEvent(new StorageEvent('storage', { key: 'alltrue_session', newValue: JSON.stringify(login) }));
+  await flushPromises();
+  const href = app.get('a[href="/"]').attributes('href');
+  app.unmount();
+  history.replaceState({}, '', href);
+  expect(localStorage.getItem('alltrue_acting_as')).toBe('teacher');
+  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('__alltrueActingAsFetchBridge', false);
+  supabase.auth.getSession.mockResolvedValue({ data: { session: login }, error: null });
+  const original = fetchMock.getMockImplementation();
+  fetchMock.mockClear().mockImplementation((url, init) => {
+    if (!String(url).endsWith('/me')) return original(url, init);
+    const mode = new Headers(init.headers).get('X-Acting-As');
+    return Promise.resolve(Response.json({ ...next, role: mode, acting_as: mode, capabilities: ['director', 'teacher'] }));
+  });
+  branches.value = campuses;
+  app = shallowMount(App);
+  await vi.waitFor(() => expect(state().loading).toBe(false));
+  expect([readActingAs(), state().role, state().active, state().currentBranch]).toEqual(['teacher', 'teacher', 'teacher-home', 15]);
+  expect(JSON.parse(localStorage.getItem('alltrue_session')).user.role).toBe('teacher');
+});
+
+it.each([200, 401, 503, 'body', 'offline'])('loads a teacher profile under the refreshed credential at startup (%s)', async status => {
+  user.role = 'teacher';
+  user.campuses = [15];
+  branches.value = campuses;
+  localStorage.setItem('alltrue_session', JSON.stringify({ user, access_token: 'offline-fixture' }));
+  const original = fetchMock.getMockImplementation();
+  const rotate = () => {
+    const next = JSON.stringify({ user, access_token: 'offline-next' });
+    localStorage.setItem('alltrue_session', next);
+    window.dispatchEvent(new StorageEvent('storage', { key: 'alltrue_session', newValue: next }));
+  };
+  const reads = [];
+  fetchMock.mockImplementation(async (url, init) => {
+    if (String(url).endsWith('/me')) {
+      reads.push(new Headers(init.headers).get('Authorization'));
+      if (reads.length === 1) {
+        if (status === 'body') return { ok: true, status: 200, json: async () => { rotate(); return user; } };
+        rotate();
+        if (status === 'offline') throw new TypeError('offline');
+        return Response.json(user, { status });
+      }
+    }
+    return original(url, init);
+  });
+  app = shallowMount(App);
+  await vi.waitFor(() => expect(state().loading).toBe(false));
+  expect(reads).toEqual(['Bearer offline-fixture', 'Bearer offline-next']);
+  expect(state().userProfile?.id).toBe(user.id);
+  expect([state().active, state().currentBranch, state().retiredTab]).toEqual(['teacher-home', 15, false]);
+});
+
+it.each(['count', 'list', 'copy'])('ignores late notifications after switching campuses (%s)', async kind => {
+  branches.value = campuses;
+  vi.stubGlobal('alert', vi.fn());
+  vi.stubGlobal('prompt', vi.fn());
+  await openPage('notifications', NotificationsCenter);
+  await flushPromises();
+  const page = app.getComponent(NotificationsCenter).vm.$.setupState;
+  const reply = delayWrite(url => url.includes({
+    count: 'action-inbox/count?branch_id=9', list: '/notifications?', copy: '/payment-message/81',
+  }[kind]));
+  const pending = kind === 'count' ? page.refreshInboxCounts() : kind === 'list' ? page.loadNotifications()
+    : page.copyTuitionMessage({ Payload: { student_id: 81 }, payload: { student_id: 81 } });
+  await reply({ notifications_unread: 73, badge_total: 73, message: '合成繳費通知', data: [{ id: 81, Title: '合成通知' }] }, 200);
+  await pending;
+  await flushPromises();
+  expect([state().currentBranch, state().unreadNotificationCount, state().inboxNeedsAttentionCount, page.unreadCount]).toEqual([15, 0, 0, 0]);
+  expect(page.notifications).toEqual([]);
+  expect(window.prompt).not.toHaveBeenCalled();
+  expect(window.alert).not.toHaveBeenCalled();
 });
