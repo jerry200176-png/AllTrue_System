@@ -259,7 +259,7 @@ describe('ContractCard payment steps (PRD v2 D2/D9/D20)', () => {
     // nothing is booked until the dialog is accepted; 取消 holds the focus
     expect(authedFetch).toHaveBeenCalledTimes(1);
     expect(document.activeElement?.getAttribute('data-testid')).toBe('confirm-dialog-cancel');
-    expect(document.body.querySelector('[data-testid="contract-confirm-text"]').textContent).toContain('NT$ 1,000');
+    expect(document.body.querySelector('[data-testid="confirm-dialog-message"]').textContent).toContain('NT$ 1,000');
     document.body.querySelector('[data-testid="confirm-dialog-cancel"]').click();
     await flushPromises();
     expect(authedFetch).toHaveBeenCalledTimes(1);

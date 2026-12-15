@@ -10,9 +10,9 @@
       <span v-if="!open && !isMonthly && state === 'ready'" class="tw:whitespace-nowrap tw:text-tpl-caption tw:text-tpl-secondary" data-testid="contract-left-line">剩 {{ upcomingCount }} 堂</span>
       <StatusBadge v-if="packageCloseNoticeId && pill?.text !== '共用方案'" class="tw:whitespace-normal" data-testid="contract-shared-close-marker">共用方案</StatusBadge>
       <StatusBadge v-if="pill" :tone="pill.tone" :class="pill.tone === 'success' && QUIET" data-testid="contract-pill">{{ pill.text }}</StatusBadge>
-      <Button v-if="primary === 'confirm'" :class="control.row" :disabled="busy" data-testid="contract-confirm" @click="openConfirm">確認入帳</Button>
-      <Button v-else-if="primary === 'record'" variant="outline" :class="control.row" data-testid="contract-record" @click="$emit('record', course)">登記這筆</Button>
-      <Button v-else-if="primary === 'issue'" variant="outline" :class="control.row" data-testid="contract-issue" @click="emit('issue', billDraft)">開帳單 {{ money(billDraft.amount) }}</Button>
+      <Button type="button" v-if="primary === 'confirm'" :class="control.row" :disabled="busy" data-testid="contract-confirm" @click="openConfirm">確認入帳</Button>
+      <Button type="button" v-else-if="primary === 'record'" variant="outline" :class="control.row" data-testid="contract-record" @click="$emit('record', course)">登記這筆</Button>
+      <Button type="button" v-else-if="primary === 'issue'" variant="outline" :class="control.row" data-testid="contract-issue" @click="emit('issue', billDraft)">開帳單 {{ money(billDraft.amount) }}</Button>
       <ActionMenu v-if="menuGroups.length" :groups="menuGroups" :label="`${course.subject || '課程'} 的更多操作`" trigger-class="contract__more" @select="onMenu" />
     </div>
     <div v-if="rowActions?.settleBlockedReason && (!packageCloseNoticeId || rowActions.packageCloseReview)" class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
@@ -83,8 +83,8 @@
       <template v-else>
         <Textarea v-model="draft" :rows="3" aria-label="合約備註" class="tw:bg-background tw:text-tpl-body tw:md:text-tpl-body" data-testid="contract-memo-input" />
         <div class="tw:flex tw:flex-wrap tw:gap-2">
-          <Button :class="control.row" :disabled="saving" :aria-busy="saving || undefined" data-testid="contract-memo-save" @click="saveMemo">{{ saving ? '儲存中…' : '儲存' }}</Button>
-          <Button variant="outline" :class="control.row" :disabled="saving" @click="editing = false">取消</Button>
+          <Button type="button" :class="control.row" :disabled="saving" :aria-busy="saving || undefined" data-testid="contract-memo-save" @click="saveMemo">{{ saving ? '儲存中…' : '儲存' }}</Button>
+          <Button type="button" variant="outline" :class="control.row" :disabled="saving" @click="editing = false">取消</Button>
         </div>
       </template>
       <p v-if="memoError" :class="errorClass">{{ memoError }}</p>
@@ -93,7 +93,7 @@
     <p v-if="state === 'loading'" :class="mutedClass">上課日載入中…</p>
     <p v-else-if="state === 'error'" :class="mutedClass">
       上課日載入失敗，金額不受影響。
-      <Button variant="link" class="tw:h-auto tw:min-h-11 tw:px-2 tw:text-tpl-caption tw:font-semibold" type="button" @click="load">重試</Button>
+      <Button type="button" variant="link" class="tw:h-auto tw:min-h-11 tw:px-2 tw:text-tpl-caption tw:font-semibold" @click="load">重試</Button>
     </p>
     <template v-else>
       <p class="tw:m-0 tw:text-tpl-body tw:font-semibold tw:text-pretty" data-testid="contract-summary">
@@ -120,14 +120,11 @@
     <ConfirmDialog
       :open="confirmOpen"
       title="確認入帳？"
+      :description="`確認收到 ${money(pendingReport?.amount)}？確認後算「已收」。金額不對請取消，改按「退回」。`"
       confirm-label="確認入帳"
       @update:open="(v) => { if (!v) confirmOpen = false; }"
       @confirm="submitConfirm"
-    >
-      <p class="tw:m-0 tw:text-tpl-body tw:text-pretty" data-testid="contract-confirm-text">
-        確認收到 {{ money(pendingReport?.amount) }}？確認後算「已收」。金額不對請取消，改按「退回」。
-      </p>
-    </ConfirmDialog>
+    />
     <FormDialog
       :open="rejectOpen"
       title="退回這筆繳費回報"
@@ -136,7 +133,6 @@
       size="sm"
       submit-testid="contract-reject-submit"
       :submit-disabled="!rejectReason.trim()"
-      :dirty="!!rejectReason.trim()"
       data-testid="contract-reject-dialog"
       @update:open="(v) => { if (!v) rejectOpen = false; }"
       @submit="submitReject"
