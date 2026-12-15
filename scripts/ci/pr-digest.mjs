@@ -32,7 +32,7 @@ const SHA40 = /^[0-9a-f]{40}$/;
 export function toRollup(checkRuns, statuses) {
   return [
     ...(checkRuns || []).map((r) => ({ name: r.name, conclusion: String(r.conclusion || '').toUpperCase() || null,
-      status: r.status, startedAt: r.started_at || r.created_at })),
+      status: typeof r.status === 'string' ? r.status.toUpperCase() : null, startedAt: r.started_at || r.created_at })),
     ...(statuses || []).map((s) => ({ context: s.context, state: String(s.state || '').toUpperCase(), createdAt: s.created_at })),
   ];
 }
