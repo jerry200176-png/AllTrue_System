@@ -1068,11 +1068,11 @@ class ParentPortalController extends Controller
                 $session->StartTime = $this->trimToHM($session->StartTime);
                 $session->EndTime   = $this->trimToHM($session->EndTime);
                 $workflow = $leaveWorkflows->get($session->id);
+                $session->LeaveWorkflowId = $workflow ? (int) $workflow->id : null;
                 $session->LeaveWorkflowStatus = $workflow?->status;
                 $session->LeaveWorkflowReason = is_array($workflow?->payload)
                     ? ($workflow->payload['rejection_reason'] ?? null)
                     : null;
-
                 $rawSessionDate = $session->getAttribute('SessionDate');
                 $dateStr = is_string($rawSessionDate)
                     ? substr($rawSessionDate, 0, 10)

@@ -9,6 +9,7 @@ import { StatusBadge, toneText } from '@/components/ui/page';
 import { isMonthlyPaymentType, remainingTone } from '../../lib/courseMoneyState';
 import { courseTypeLabel, lessonStatusLabel } from '../../lib/parentLabels';
 import { isLateLeave, isSessionStartedOrPast } from '../../lib/parentLeavePolicy';
+import ParentMakeupSlotPicker from './ParentMakeupSlotPicker.vue';
 
 const props = defineProps({
   remainingBySubject: { type: Object, default: () => ({}) },
@@ -22,6 +23,7 @@ const props = defineProps({
   leaveSubmitting: { type: Boolean, default: false },
   leaveError: { type: String, default: '' },
   leaveSuccess: { type: String, default: '' },
+  token: { type: String, default: '' },
 });
 
 const emit = defineEmits([
@@ -31,6 +33,7 @@ const emit = defineEmits([
   'update:leaveReason',
   'expand-lessons',
   'open-attendance',
+  'makeup-picked',
 ]);
 
 const formatDay = (dateStr) => {
@@ -154,6 +157,9 @@ const sessionStatusTone = (status) => {
                   <p v-if="s.LeaveWorkflowStatus === 'rejected'" class="tw:m-0 tw:mt-1 tw:text-tpl-caption tw:text-[var(--ds-danger-text)]">
                     上次請假已退回{{ s.LeaveWorkflowReason ? `：${s.LeaveWorkflowReason}` : '' }}
                   </p>
+                  <p v-else-if="s.LeaveWorkflowStatus === 'teacher_pending'" class="tw:m-0 tw:mt-1 tw:text-tpl-body tw:text-tpl-secondary">
+                    請假已送出，待老師確認並提供補課時段
+                  </p>
                   <p
                     v-if="!canRequestLeave(s) && isSessionStartedOrPast(s) && ['scheduled', 'rescheduled'].includes(String(s?.Status || '').toLowerCase())"
                     class="tw:m-0 tw:mt-1 tw:text-tpl-caption tw:text-tpl-secondary"
@@ -179,6 +185,14 @@ const sessionStatusTone = (status) => {
                 </StatusBadge>
               </div>
             </div>
+
+            <!-- 老師已提供補課時段：家長直接選擇預約 (#6224) -->
+            <ParentMakeupSlotPicker
+              v-if="s.LeaveWorkflowStatus === 'parent_choosing' && s.LeaveWorkflowId && token"
+              :leave-case-id="s.LeaveWorkflowId"
+              :token="token"
+              @picked="emit('makeup-picked', $event)"
+            />
 
             <!-- 內嵌請假表單 -->
             <div v-if="leaveSessionId === s.id" class="tw:flex tw:flex-col tw:gap-3 tw:rounded-2xl tw:bg-muted/80 tw:p-4">

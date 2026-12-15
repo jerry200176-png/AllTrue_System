@@ -33,6 +33,7 @@ use App\Services\ClassSessionMaterializationService;
  * @property int|string|null $TeacherID Optional projection/aggregate attribute; no schema change.
  * @property int|null $campus_id Optional projection/aggregate attribute; no schema change.
  * @property string|null $campus_name Optional projection/aggregate attribute; no schema change.
+ * @property int|null $LeaveWorkflowId Optional projection/aggregate attribute; no schema change.
  * @property string|null $LeaveWorkflowStatus Optional projection/aggregate attribute; no schema change.
  * @property string|null $LeaveWorkflowReason Optional projection/aggregate attribute; no schema change.
  * @property bool|null $is_past_or_started Optional projection/aggregate attribute; no schema change.
