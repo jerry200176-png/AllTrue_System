@@ -102,6 +102,19 @@ class StudentLearningPlanApiTest extends TestCase
         return array_map(fn ($u) => $u['title'] . ' ' . $u['planned_start'] . '..' . $u['planned_end'], $units);
     }
 
+    public function test_course_picker_identifies_the_student_campus_before_the_first_plan(): void
+    {
+        $campus = (int) CampusFactory::new()->create()->id;
+        $dir = $this->staff('A', $campus);
+        $student = $this->student($campus);
+        $course = $this->course($student, $this->staff('T', $campus)['id']);
+        $this->as($dir)->getJson("/api/v1/students/{$student->id}/learning-plans")->assertOk()->assertJsonCount(0, 'data');
+        $this->as($dir)->getJson("/api/v1/student-classes?student_id={$student->id}&status=active&per_page=100")
+            ->assertOk()->assertJsonPath('data.0.id', (int) $course->getKey())
+            ->assertJsonPath('data.0.student.id', (int) $student->id)
+            ->assertJsonPath('data.0.student.CampusID', $campus);
+    }
+
     #[\PHPUnit\Framework\Attributes\TestWith(['數學', '數學'])]
     #[\PHPUnit\Framework\Attributes\TestWith(['自然', '理化'])]
     #[\PHPUnit\Framework\Attributes\TestWith([' Science ', '理化'])]

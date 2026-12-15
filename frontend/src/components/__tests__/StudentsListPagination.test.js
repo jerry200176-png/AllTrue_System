@@ -231,6 +231,42 @@ describe('StudentsList complete paginated loading (#4490)', () => {
     }
   });
 
+  it('drops old student actions while the new campus is pending, after a failed load and on a late selection', async () => {
+    let finish;
+    vi.stubGlobal('fetch', vi.fn(async input => {
+      const url = new URL(String(input), 'https://fixture.invalid');
+      if (url.pathname !== '/api/v1/students') return response({ data: [] });
+      if (url.searchParams.get('per_page') === '1') return response({ total: 1 });
+      if (url.searchParams.get('branch_id') === '12') return new Promise(resolve => { finish = resolve; });
+      return response({ data: [{ ...students(1)[0], branch_id: 11 }], total: 1, last_page: 1 });
+    }));
+    wrapper = mountStudents(); await flushPromises();
+    const vm = wrapper.vm;
+    const previous = vm.students[0];
+    vm.runStudentMenu('timeline', { ...previous });
+    expect(vm.timelineStudent).toBeNull();
+    previous.branch_id = 12;
+    vm.runStudentMenu('timeline', previous);
+    expect(vm.timelineStudent).toBeNull();
+    previous.branch_id = 11;
+    vm.runStudentMenu('timeline', previous);
+    expect(vm.timelineStudent.id).toBe(previous.id);
+    vm.selectedStudentIds = [previous.id];
+    vm.expandedId = previous.id;
+    await wrapper.setProps({ branchId: 12 }); await flushPromises();
+    expect(finish).toBeTypeOf('function');
+    expect(wrapper.findAll('[data-testid="student-row"]')).toHaveLength(0);
+    expect(vm.selectedStudentIds).toEqual([]);
+    expect(vm.expandedId).toBeNull();
+    expect(vm.timelineStudent).toBeNull();
+    vm.runStudentMenu('timeline', previous);
+    expect(vm.timelineStudent).toBeNull();
+    finish(response({ data: null })); await flushPromises();
+    expect(vm.studentsLoadError).toBeTruthy();
+    expect(vm.students).toEqual([]);
+    expect(wrapper.findAll('[data-testid="student-row"]')).toHaveLength(0);
+  });
+
   it('keeps the new branch list when an old branch later finishes its remaining page', async () => {
     let finishOldPage;
     vi.stubGlobal('fetch', vi.fn(async (input) => {

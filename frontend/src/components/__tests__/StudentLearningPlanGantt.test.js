@@ -19,7 +19,7 @@ const PLAN = {
     unit(4, '方程式', '2026-11-21', '2026-12-10'),
   ],
 };
-const COURSE = { id: 7, subject: 'Math', subject_name: '數學', teacher_name: '王老師' };
+const COURSE = { id: 7, student: { id: 1, CampusID: 3 }, subject: 'Math', subject_name: '數學', teacher_name: '王老師' };
 let plans, routes, calls;
 const wrappers = [];
 const mountGantt = (props = {}, stubDialogs = true) => {
@@ -80,6 +80,33 @@ describe('student learning plan Gantt (#4970 step 4b)', () => {
     await button(w, '套用教材範本').trigger('click'); await flushPromises();
     return w;
   }
+
+  it.each([null, {}, { id: 1, CampusID: 4 }, { id: 2, CampusID: 3 }, { id: true, CampusID: 3 }])(
+    'cannot publish from an empty plan with unverified student ownership (%j)', async student => {
+      routes['GET /api/v1/student-classes'] = () => json({ data: [{ ...COURSE, student, branch_id: 3 }] });
+      const w = await openEmptyLibrary();
+      if (student) {
+        expect(w.text()).toContain('無法核對學生所屬分校');
+        expect(calls.some(c => c.url.includes('/curriculum-templates'))).toBe(false);
+      }
+      expect(button(w, '建立教材範本')).toBeUndefined();
+      expect(button(w, '套用')).toBeUndefined();
+      expect(calls.every(c => c.method === 'GET')).toBe(true);
+    },
+  );
+
+  it('publishes at the student campus even when the course uses a shared room elsewhere', async () => {
+    routes['GET /api/v1/student-classes'] = () => json({ data: [{ ...COURSE, student_id: 1, branch_id: 4 }] });
+    routes['POST /api/v1/curriculum-templates/outline'] = (_, init) => json({ data: { ...JSON.parse(init.body), id: 49 } });
+    const w = await openEmptyLibrary({ canManageTemplates: true, branchId: '3' });
+    await prepareFirstBook(w);
+    await button(w, '儲存並啟用範本').trigger('click'); await flushPromises();
+    const writes = calls.filter(c => c.method !== 'GET');
+    expect(writes).toHaveLength(1);
+    expect(writes[0].body.campus_id).toBe(3);
+    expect(writes[0].body).not.toHaveProperty('student');
+    expect(writes[0].body).not.toHaveProperty('student_id');
+  });
 
   async function prepareFirstBook(w) {
     await button(w, '建立教材範本').trigger('click'); await flushPromises();

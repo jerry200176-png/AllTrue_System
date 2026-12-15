@@ -5,7 +5,7 @@ const unit = (id, title, s, e, extra = {}) => ({
 const done = { completed_at: '2026-11-01 10:00:00' };
 
 export const TODAY = new Date('2026-11-13T04:00:00+08:00');
-export const COURSE = { id: 7, subject: 'Math', subject_name: '數學', teacher_name: '王老師', status: 'active' };
+export const COURSE = { id: 7, student: { id: 1, CampusID: 1 }, subject: 'Math', subject_name: '數學', teacher_name: '王老師', status: 'active' };
 export const PLAN = {
   id: 5, student_id: 1, campus_id: 1, student_class_id: 7, title: '七年級上學期數學', status: 'active', plan_start: '2026-09-07', plan_end: '2027-01-09',
   percent_done: 33, units_behind: 2,

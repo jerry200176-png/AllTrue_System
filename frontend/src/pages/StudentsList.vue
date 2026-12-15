@@ -1235,6 +1235,8 @@ const chipBase = 'tw:inline-flex tw:items-center tw:gap-1 tw:rounded-full tw:px-
 // 刪除學生 is last and danger (error prevention); the menu only picks, the existing handlers run.
 const studentMenuGroups = [{ id: 'student', label: '', items: [{ id: 'edit', label: '編輯' }, { id: 'timeline', label: '學習檔案' }, { id: 'delete', label: '刪除學生', danger: true }] }];
 const runStudentMenu = (id, student) => {
+  // A portalled menu may finish selecting after the campus or roster changed.
+  if (!students.value.includes(student) || (student.branch_id != null && Number(student.branch_id) !== Number(props.branchId))) return;
   if (id === 'edit') editStudent(student);
   else if (id === 'timeline') timelineStudent.value = student;
   else if (id === 'delete') deleteStudent(student);
@@ -3893,6 +3895,12 @@ const importStudents = async (event) => {
 
 watch(() => props.branchId, (branch, previous) => {
   if (Number(branch) !== Number(previous)) {
+    // A same-campus refresh can keep its rows. A new campus never inherits them, even on failure.
+    students.value = [];
+    studentsLoaded.value = false;
+    branchStudentTotal.value = 0;
+    expandedId.value = null;
+    selectedStudentIds.value = [];
     timelineStudent.value = null;
     teachers.value = [];
     showSessionsModal.value = false;

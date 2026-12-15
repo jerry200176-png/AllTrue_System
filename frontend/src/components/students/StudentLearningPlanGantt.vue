@@ -231,7 +231,13 @@ async function openApply(course) {
   applying.value = { course, createFor: { subject, grade, customSubject }, creating: false, canCreate: false, templates: [], templateId: '', start: today.value, end: '', loading: true, note: '' };
   const fetchTemplates = (filters) => api(`/curriculum-templates?${new URLSearchParams({ campus_id: String(props.branchId), status: 'active', ...filters })}`);
   try {
-    let canCreate = props.canManageTemplates;
+    // The plan list may be empty. Use the student's campus, not the room's branch_id.
+    const matches = (value, expected) => ['number', 'string'].includes(typeof value) && Number.isSafeInteger(Number(value))
+      && Number(value) > 0 && String(value) === String(expected);
+    const owner = course.student;
+    const sameStudent = matches(owner?.id, props.studentId) && matches(owner?.CampusID, props.branchId);
+    if (owner && !sameStudent) throw new Error('無法核對學生所屬分校，請重新載入學生名單。');
+    let canCreate = props.canManageTemplates && sameStudent;
     const read = async filters => {
       const body = await fetchTemplates(filters);
       if (!Array.isArray(body?.data) || body.data.some(t => !Number.isSafeInteger(t?.id) || t.id <= 0
