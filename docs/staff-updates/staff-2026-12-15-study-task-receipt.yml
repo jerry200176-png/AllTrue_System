@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-15-study-task-receipt
+    published_at: "2026-12-15"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 讀書任務會核對儲存結果
+    summary: 新增任務後會顯示所選日期的那一週。若網路中斷，系統會先查清單，避免重複新增。
+    items:
+      - category: fixed
+        text: 看見「重新核對」時，按下只會查詢。若清單仍找不到相同內容，可按「回到編輯」接續草稿。
+      - category: fixed
+        text: 新增或修改讀書任務時，備註只填「0」也會保留。
+    source_refs:
+      - "changelog:2026-12-15:study-task-receipt"

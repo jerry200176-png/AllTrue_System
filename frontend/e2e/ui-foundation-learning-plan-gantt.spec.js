@@ -3,6 +3,12 @@
 import { test, expect } from '@playwright/test';
 import { mockLearningPlanApi, PLAN, TODAY } from './fixtures/ui-foundation/learning-plan-gantt-data.js';
 
+const fitsLine = el => {
+  const style = getComputedStyle(el);
+  const space = el.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+  return space >= Math.ceil(parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.3);
+};
+
 async function open(page, { mode = 'plan', size = 'standard' } = {}) {
   await page.clock.setFixedTime(TODAY);
   await mockLearningPlanApi(page, mode);
@@ -37,6 +43,9 @@ for (const viewport of [{ width: 375, height: 800 }, { width: 1536, height: 784 
       await expect(title).toBeFocused();
       await expect(page.getByTestId('f-unit')).toHaveValue('5');
       await expect(page.getByTestId('f-kind')).toHaveValue('review');
+      for (const id of ['f-kind', 'f-unit']) {
+        expect.soft(await page.getByTestId(id).evaluate(fitsLine), id + ' shows the complete selected line').toBe(true);
+      }
       await expect(page.getByTestId('f-date')).toHaveValue('2026-11-13');
       const dialog = page.getByRole('dialog').filter({ has: title }).last();
       await expect(dialog).toHaveAccessibleName('安排複習');
@@ -312,11 +321,6 @@ for (const width of [375, 1280]) {
     const editor = page.getByRole('dialog', { name: '建立教材範本', exact: true });
     await expect(editor.getByText(/本分校老師/)).toBeVisible();
     const list = editor.getByLabel('從出版社目錄帶入');
-    const fitsLine = el => {
-      const style = getComputedStyle(el);
-      const space = el.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
-      return space >= Math.ceil(parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.3);
-    };
     await list.selectOption({ label: '翰林 · 上學期' });
     await editor.getByRole('button', { name: '帶入', exact: true }).click();
     const field = editor.getByLabel('單元 1 名稱', { exact: true });
@@ -353,3 +357,48 @@ for (const width of [375, 1280]) {
     expect(writes).toEqual([['POST', '/api/v1/curriculum-templates/outline'], ['POST', '/api/v1/students/1/learning-plans']]);
   });
 }
+
+test('teacher checks an uncertain task in the chosen week without a second write @375', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await open(page, { size: 'large' });
+  let saved;
+  let rechecks = 0;
+  const writes = [];
+  await page.route('**/api/v1/students/1/study-tasks**', route => {
+    const req = route.request();
+    if (req.method() !== 'GET') {
+      writes.push(req.method());
+      saved = { ...req.postDataJSON(), id: 74, student_id: 1, campus_id: 1, done_at: null };
+      return route.fulfill({ status: 201, json: {} });
+    }
+    if (!saved) return route.fulfill({ json: { data: [] } });
+    expect(new URL(req.url()).searchParams.get('from')).toBe('2026-11-16');
+    rechecks++;
+    if (rechecks === 1) return route.fulfill({ status: 503, json: {} });
+    return route.fulfill({ json: { data: [saved] } });
+  });
+  await page.getByRole('tab', { name: '讀書計畫' }).click();
+  await page.getByTestId('empty-add').click();
+  const title = page.getByTestId('f-title');
+  await title.fill('下週補做分數習題');
+  await page.getByTestId('f-date').fill('2026-11-20');
+  await page.getByTestId('f-save').click();
+  await expect(page.getByTestId('form-error')).toContainText('無法核對');
+  await expect(title).toHaveValue('下週補做分數習題');
+  await expect(page.getByTestId('f-save')).toHaveCount(0);
+  const check = page.getByRole('button', { name: '重新核對' });
+  await expect(check).toBeEnabled();
+  await expect(check).toBeFocused({ timeout: 3000 });
+  await expect(check).toBeInViewport();
+  for (const id of ['f-kind', 'f-unit']) expect.soft(await page.getByTestId(id).evaluate(fitsLine), id).toBe(true);
+  const dialog = page.getByRole('dialog').filter({ has: title }).last();
+  expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await expect(dialog.getByRole('button', { name: '取消' })).toBeInViewport({ ratio: 0.99, timeout: 3000 });
+  await page.screenshot({ path: testInfo.outputPath('verify-week.png'), animations: 'disabled' });
+  await check.click();
+  await expect(title).toBeHidden();
+  await expect(page.getByTestId('day-2026-11-20')).toContainText('下週補做分數習題');
+  await expect(page.getByTestId('notice')).toContainText('清單已有相同內容');
+  expect(writes).toEqual(['POST']);
+  expect(rechecks).toBe(2);
+});

@@ -84,10 +84,15 @@ class StudentStudyTaskApiTest extends TestCase
             'planned_start' => '2026-11-09', 'planned_end' => '2026-11-15']);
     }
 
+    private function campusId(): int
+    {
+        return (int) CampusFactory::new()->createOne()->getKey();
+    }
+
     /** @return array{0: int, 1: array, 2: array, 3: Student} campus, director, own teacher, student of that teacher */
     private function world(): array
     {
-        $campus = (int) CampusFactory::new()->create()->id;
+        $campus = $this->campusId();
         $teacher = $this->staff('T', $campus);
         $student = $this->student($campus);
         $this->course($student, $teacher['id']);
@@ -118,6 +123,21 @@ class StudentStudyTaskApiTest extends TestCase
 
         $this->as($teacher)->deleteJson("/api/v1/study-tasks/{$id}")->assertOk();
         $this->assertSame(0, StudentStudyTask::query()->count());
+    }
+
+    public function test_zero_is_a_note_on_create_and_edit_and_empty_still_clears_it(): void
+    {
+        [, , $teacher, $student] = $this->world();
+        $created = $this->as($teacher)->postJson("/api/v1/students/{$student->id}/study-tasks", [
+            'title' => '訂正錯題', 'due_date' => '2026-11-18', 'note' => ' 0 ',
+        ])->assertCreated()->assertJsonPath('data.note', '0');
+        $id = $created->json('data.id');
+        $this->as($teacher)->patchJson("/api/v1/study-tasks/{$id}", ['note' => ' '])
+            ->assertOk()->assertJsonPath('data.note', null);
+        $this->as($teacher)->patchJson("/api/v1/study-tasks/{$id}", ['note' => '0'])
+            ->assertOk()->assertJsonPath('data.note', '0');
+        $this->as($teacher)->getJson("/api/v1/students/{$student->id}/study-tasks?from=2026-11-16&to=2026-11-22")
+            ->assertOk()->assertJsonPath('data.0.note', '0');
     }
 
     public function test_ticking_twice_keeps_the_first_done_time(): void
@@ -180,7 +200,7 @@ class StudentStudyTaskApiTest extends TestCase
     {
         [, , , $student] = $this->world();
         $task = $this->task($student);
-        $otherCampus = (int) CampusFactory::new()->create()->id;
+        $otherCampus = $this->campusId();
         $outsider = $this->staff('T', $otherCampus);
 
         $this->as($outsider)->getJson("/api/v1/students/{$student->id}/study-tasks")->assertForbidden();
@@ -194,7 +214,7 @@ class StudentStudyTaskApiTest extends TestCase
     {
         [, , , $student] = $this->world();
         $task = $this->task($student);
-        $outsider = $this->staff('A', (int) CampusFactory::new()->create()->id);
+        $outsider = $this->staff('A', $this->campusId());
 
         $this->as($outsider)->getJson("/api/v1/students/{$student->id}/study-tasks")->assertForbidden();
         $this->as($outsider)->postJson("/api/v1/students/{$student->id}/study-tasks", ['title' => 'x', 'due_date' => '2026-11-20'])->assertForbidden();
@@ -355,7 +375,7 @@ class StudentStudyTaskApiTest extends TestCase
     public function test_plan_unit_in_another_campus_is_refused_and_nothing_is_written(): void
     {
         [$campus, $director, , $student] = $this->world();
-        $otherCampus = (int) CampusFactory::new()->create()->id;
+        $otherCampus = $this->campusId();
         $foreign = $this->student($otherCampus);
         $theirs = $this->unit($foreign, $otherCampus, $this->course($foreign, $this->staff('T', $otherCampus)['id'])->ID);
         // Same student id but a plan stored under another campus must not count either.
@@ -375,7 +395,7 @@ class StudentStudyTaskApiTest extends TestCase
     public function test_client_sent_ownership_and_done_fields_are_ignored(): void
     {
         [$campus, $director, , $student] = $this->world();
-        $other = $this->student((int) CampusFactory::new()->create()->id);
+        $other = $this->student($this->campusId());
 
         $id = $this->as($director)->postJson("/api/v1/students/{$student->id}/study-tasks", [
             'title' => 'x', 'due_date' => '2026-11-20', 'campus_id' => $other->CampusID, 'student_id' => $other->id,
@@ -424,7 +444,7 @@ class StudentStudyTaskApiTest extends TestCase
     public function test_super_admin_can_read_and_write(): void
     {
         [, , , $student] = $this->world();
-        $admin = $this->staff('S', (int) CampusFactory::new()->create()->id);
+        $admin = $this->staff('S', $this->campusId());
 
         $id = $this->as($admin)->postJson("/api/v1/students/{$student->id}/study-tasks", ['title' => 'x', 'due_date' => '2026-11-20'])
             ->assertCreated()->assertJsonPath('data.created_by', $admin['id'])->json('data.id');
