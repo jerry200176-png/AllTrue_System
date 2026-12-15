@@ -3724,6 +3724,7 @@ class StudentClassController extends Controller
                     'sessions'   => $payload['sessions'] ?? null,
                     'start_date' => $payload['start_date'] ?? null,
                     'mode'       => 'new_purchase',
+                    'class_type' => $lockedStudentClass->ClassType ?: 'one_on_one',
                     'day_time_slots' => $payload['day_time_slots'] ?? null,
                     'teacher_id' => $payload['teacher_id'] ?? null,
                     'price_per_session' => $payload['price_per_session'] ?? null,

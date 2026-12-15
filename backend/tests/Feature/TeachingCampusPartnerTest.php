@@ -313,6 +313,49 @@ class TeachingCampusPartnerTest extends TestCase
         $this->assertSame(1, StudentClass::count());
     }
 
+    public static function unsafeInheritedSlots(): array
+    {
+        return [
+            'zero minutes' => [['SessionDuration' => 0]],
+            'overnight' => [['SessionDuration' => 120, 'time' => '23:00:00']],
+            'overlap' => [['week1' => 1, 'week' => 1, 'time1' => '20:30:00', 'duration1' => 60]],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('unsafeInheritedSlots')]
+    public function test_switching_hourly_teacher_requires_safe_slots_before_creating_a_contract(array $fields): void
+    {
+        $source = $this->renewableCourse();
+        $source->forceFill($fields + ['rate_unit' => 'hour', 'Rate' => 1000])->save();
+        $this->withToken($this->directorToken);
+        $base = "/api/v1/student-classes/{$source->ID}";
+        $start = now()->addDays(14);
+        $payload = ['sessions' => 2, 'start_date' => $start->toDateString(), 'teacher_id' => $this->partnerTeacherId];
+        $this->postJson("$base/renewal-preview", ['mode' => 'purchase_batch'] + $payload)->assertUnprocessable()
+            ->assertJsonValidationErrors('day_time_slots');
+        $this->postJson("$base/purchase-batch", $payload)->assertUnprocessable();
+        $this->assertSame(1, StudentClass::count());
+        $payload['day_time_slots'] = [['day' => $start->dayOfWeekIso, 'start_time' => '16:00', 'duration_minutes' => 60]];
+        $preview = $this->postJson("$base/renewal-preview", ['mode' => 'purchase_batch'] + $payload)
+            ->assertOk()->assertJsonPath('billing.amount_due', 2000);
+        $this->postJson("$base/renewal-confirm", ['mode' => 'purchase_batch', 'preview_id' => $preview->json('preview_id'),
+            'state_hash' => $preview->json('state_hash'), 'payload' => $payload])->assertCreated()->assertJsonPath('new_course.charge', 2000);
+    }
+
+    public function test_teacher_only_changes_align_to_the_inherited_weekday_and_pin_the_class_type(): void
+    {
+        $source = $this->renewableCourse();
+        $this->withToken($this->directorToken);
+        $base = "/api/v1/student-classes/{$source->ID}";
+        $payload = ['sessions' => 2, 'start_date' => now()->addDays(13)->toDateString(), 'teacher_id' => $this->partnerTeacherId];
+        $preview = $this->postJson("$base/renewal-preview", ['mode' => 'purchase_batch'] + $payload)->assertOk()
+            ->assertJsonPath('schedule.first_session_date', now()->addDays(14)->toDateString());
+        $receipt = $this->postJson("$base/renewal-confirm?class_type=one_on_three", ['mode' => 'purchase_batch',
+            'preview_id' => $preview->json('preview_id'), 'state_hash' => $preview->json('state_hash'), 'payload' => $payload])
+            ->assertCreated();
+        $this->assertSame('one_on_one', StudentClass::findOrFail($receipt->json('new_course.id'))->ClassType);
+    }
+
     public function test_renewal_teacher_must_be_active_at_the_teaching_campus_even_after_preview(): void
     {
         $source = $this->renewableCourse();
