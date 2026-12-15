@@ -11,8 +11,8 @@
       <StatusBadge v-if="packageCloseNoticeId && pill?.text !== '共用方案'" class="tw:whitespace-normal" data-testid="contract-shared-close-marker">共用方案</StatusBadge>
       <StatusBadge v-if="pill" :tone="pill.tone" :class="pill.tone === 'success' && QUIET" data-testid="contract-pill">{{ pill.text }}</StatusBadge>
       <Button type="button" v-if="primary === 'confirm'" :class="control.row" :disabled="busy" data-testid="contract-confirm" @click="openConfirm">確認入帳</Button>
-      <Button type="button" v-else-if="primary === 'record'" variant="outline" :class="control.row" data-testid="contract-record" @click="$emit('record', course)">登記這筆</Button>
-      <Button type="button" v-else-if="primary === 'issue'" variant="outline" :class="control.row" data-testid="contract-issue" @click="emit('issue', billDraft)">開帳單 {{ money(billDraft.amount) }}</Button>
+      <Button type="button" v-else-if="primary === 'record'" variant="outline" :class="[control.row, 'tw:text-foreground']" data-testid="contract-record" @click="$emit('record', course)">登記這筆</Button>
+      <Button type="button" v-else-if="primary === 'issue'" variant="outline" :class="[control.row, 'tw:text-foreground']" data-testid="contract-issue" @click="emit('issue', billDraft)">開帳單 {{ money(billDraft.amount) }}</Button>
       <ActionMenu v-if="menuGroups.length" :groups="menuGroups" :label="`${course.subject || '課程'} 的更多操作`" trigger-class="contract__more" @select="onMenu" />
     </div>
     <div v-if="rowActions?.settleBlockedReason && (!packageCloseNoticeId || rowActions.packageCloseReview)" class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
@@ -21,7 +21,7 @@
         v-if="rowActions.packageCloseReview"
         type="button"
         variant="outline"
-        :class="control.row"
+        :class="[control.row, 'tw:text-foreground']"
         :aria-describedby="packageCloseNoticeId || `contract-package-close-${course.id}`"
         data-testid="contract-package-close-review"
         @click="emit('row-action', 'packageCloseReview')"
@@ -84,7 +84,7 @@
         <Textarea v-model="draft" :rows="3" aria-label="合約備註" class="tw:bg-background tw:text-tpl-body tw:md:text-tpl-body" data-testid="contract-memo-input" />
         <div class="tw:flex tw:flex-wrap tw:gap-2">
           <Button type="button" :class="control.row" :disabled="saving" :aria-busy="saving || undefined" data-testid="contract-memo-save" @click="saveMemo">{{ saving ? '儲存中…' : '儲存' }}</Button>
-          <Button type="button" variant="outline" :class="control.row" :disabled="saving" @click="editing = false">取消</Button>
+          <Button type="button" variant="outline" :class="[control.row, 'tw:text-foreground']" :disabled="saving" @click="editing = false">取消</Button>
         </div>
       </template>
       <p v-if="memoError" :class="errorClass">{{ memoError }}</p>
