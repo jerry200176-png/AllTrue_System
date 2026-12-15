@@ -17,10 +17,20 @@ class ExceptionWorkflowCandidateGenerator
     }
 
     /**
+     * Compute conflict-free makeup candidates without modifying the database.
+     *
+     * @param  (callable(array<string, mixed>): bool)|null  $accept
      * @return array<int, array<string, mixed>>
      */
-    public function generate(ExceptionWorkflow $workflow, string $startDate, string $endDate, int $limit = 10): array
-    {
+    public function preview(
+        ExceptionWorkflow $workflow,
+        string $startDate,
+        string $endDate,
+        int $limit = 10,
+        ?int $teacherOverrideId = null,
+        ?string $preferredStartTime = null,
+        ?callable $accept = null,
+    ): array {
         $workflow->loadMissing(['studentClass', 'classSession']);
         $course = $workflow->studentClass;
         $sourceSession = $workflow->classSession;
@@ -42,7 +52,9 @@ class ExceptionWorkflowCandidateGenerator
 
         $durationMinutes = $this->durationMinutes($sourceSession, $course);
         $durationSlots = max(1, (int) ceil($durationMinutes / 30));
-        $teacherId = (int) ($course->TeacherID ?? 0);
+        $teacherId = ($teacherOverrideId !== null && $teacherOverrideId > 0)
+            ? $teacherOverrideId
+            : (int) ($course->TeacherID ?? 0);
         $teachingCampusId = (int) ($course->teaching_campus_id ?? 0) ?: (int) $workflow->campus_id;
         $guard = app(ScheduleGuardService::class);
         $occupancy = $this->buildOccupancy($workflow, $teacherId, $teachingCampusId, $start, $end, $guard);
@@ -115,6 +127,22 @@ class ExceptionWorkflowCandidateGenerator
             }
         }
 
+        if ($preferredStartTime !== null && preg_match('/^\d{2}:\d{2}/', $preferredStartTime) === 1) {
+            $preferredMinutes = $this->minutesOfDay(substr($preferredStartTime, 0, 5));
+            foreach ($candidateBuckets as &$dayCandidates) {
+                usort($dayCandidates, function (array $a, array $b) use ($preferredMinutes): int {
+                    $diffA = abs($this->minutesOfDay((string) $a['start_time']) - $preferredMinutes);
+                    $diffB = abs($this->minutesOfDay((string) $b['start_time']) - $preferredMinutes);
+                    if ($diffA !== $diffB) {
+                        return $diffA <=> $diffB;
+                    }
+
+                    return $this->minutesOfDay((string) $a['start_time']) <=> $this->minutesOfDay((string) $b['start_time']);
+                });
+            }
+            unset($dayCandidates);
+        }
+
         // Round-robin by date: show at least one option per available day,
         // then fill each day with additional times until the requested limit.
         $candidates = [];
@@ -138,6 +166,9 @@ class ExceptionWorkflowCandidateGenerator
                             }
                         }
                     }
+                    if ($accept !== null && !$accept($candidate)) {
+                        continue;
+                    }
                     $candidate['rank'] = count($candidates) + 1;
                     $candidates[] = $candidate;
                     $added = true;
@@ -146,6 +177,16 @@ class ExceptionWorkflowCandidateGenerator
             }
             unset($dayCandidates);
         }
+
+        return $candidates;
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function generate(ExceptionWorkflow $workflow, string $startDate, string $endDate, int $limit = 10): array
+    {
+        $candidates = $this->preview($workflow, $startDate, $endDate, $limit);
 
         DB::transaction(function () use ($workflow, $candidates) {
             // A stale screen must not reopen a closed case or wipe the slots a parent is choosing from.

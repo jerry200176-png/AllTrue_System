@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-15-xindian-leave-pilot-on
+    published_at: "2026-12-15"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 四校啟用請假補課系統篩選時段功能
+    summary: 興隆、木柵、新店、大安四校現已啟用老師接手請假確認，系統自動篩選無衝堂補課時段供勾選。
+    items:
+      - category: improved
+        text: 四校家長線上請假後，系統會先比對老師與學生課表，列出不撞堂、不衝堂的可補課時段讓老師直接勾選。
+      - category: improved
+        text: 不強制老師手動填寫時段，也可一鍵「僅確認請假（交分校安排）」，送出後再由家長自助選時間完成排課。
+    source_refs:
+      - "changelog:2026-12-15:xindian-leave-pilot-on"

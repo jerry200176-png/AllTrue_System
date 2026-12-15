@@ -982,6 +982,7 @@ Route::prefix('v1')->group(function () {
     // #6224 v1: teacher stage of the parent leave case (own lessons; director/super_admin by campus).
     Route::middleware(['role:teacher,director,super_admin', 'require_campus', 'require_password_change'])->group(function () {
         Route::get('leave-cases/pending', [\App\Http\Controllers\LeaveTeacherStageController::class, 'teacherIndex']);
+        Route::get('leave-cases/{id}/suggested-slots', [\App\Http\Controllers\LeaveTeacherStageController::class, 'teacherSuggestedSlots'])->whereNumber('id');
         Route::post('leave-cases/{id}/teacher-confirm', [\App\Http\Controllers\LeaveTeacherStageController::class, 'teacherConfirm'])->whereNumber('id');
     });
 

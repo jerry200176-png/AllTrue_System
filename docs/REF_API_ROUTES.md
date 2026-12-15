@@ -557,6 +557,7 @@
 | Method | URI | Action | Auth |
 |--------|-----|--------|------|
 | GET | `api/v1/leave-cases/pending` | `LeaveTeacherStageController@teacherIndex` | role+campus |
+| GET | `api/v1/leave-cases/{id}/suggested-slots` | `LeaveTeacherStageController@teacherSuggestedSlots` | role+campus |
 | POST | `api/v1/leave-cases/{id}/teacher-confirm` | `LeaveTeacherStageController@teacherConfirm` | role+campus |
 
 ## /api/v1/line

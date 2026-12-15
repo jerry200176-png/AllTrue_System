@@ -320,6 +320,116 @@ class LeaveTeacherStageTest extends TestCase
         $this->assertSame('open', ExceptionWorkflow::find($id)->status);
     }
 
+    public function test_four_pilot_campuses_are_enabled_in_default_config(): void
+    {
+        $cfg = require base_path('config/leave_teacher.php');
+        foreach ([9, 15, 16, 17] as $pilotCampusId) {
+            $this->assertContains($pilotCampusId, $cfg['campus_ids']);
+        }
+        $this->assertNotContains(1, $cfg['campus_ids']);
+    }
+
+    public function test_suggested_slots_endpoint_returns_conflict_free_slots_read_only_and_enforces_ownership(): void
+    {
+        [$teacher, $teacherToken] = $this->makeTeacher();
+        [, $otherTeacherToken] = $this->makeTeacher();
+        [$student, $course, $session, $phone] = $this->makeCase($teacher->id);
+        $parent = $this->parentLogin($student->name, $phone);
+        $id = (int) $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", [], $this->bearer($parent))
+            ->assertOk()->json('workflow.id');
+
+        // Pending list stays lightweight (no eager suggested_slots payload).
+        $pending = $this->getJson('/api/v1/leave-cases/pending', $this->bearer($teacherToken))->assertOk();
+        $this->assertArrayNotHasKey('suggested_slots', $pending->json('data.0'));
+
+        // Another teacher is refused on the on-demand suggested-slots endpoint.
+        $this->getJson("/api/v1/leave-cases/{$id}/suggested-slots", $this->bearer($otherTeacherToken))->assertStatus(403);
+
+        // Revoking the teacher's access to the case's campus (moving them to campus 2) must refuse suggestions too.
+        UserCampus::where('UserID', $teacher->id)->update(['CampusID' => 2]);
+        $this->getJson("/api/v1/leave-cases/{$id}/suggested-slots", $this->bearer($teacherToken))->assertStatus(403);
+        UserCampus::where('UserID', $teacher->id)->update(['CampusID' => 1]);
+
+        // Block teacher on 2026-05-07 18:30-20:30 and student on 2026-05-08 18:30-20:30.
+        $this->occupyTeacher($teacher->id, '2026-05-07');
+        ClassSession::create([
+            'StudentClassID' => $course->ID, 'SessionDate' => '2026-05-08',
+            'StartTime' => '18:30', 'EndTime' => '20:30', 'Status' => 'scheduled',
+        ]);
+
+        $suggested = $this->getJson("/api/v1/leave-cases/{$id}/suggested-slots", $this->bearer($teacherToken))
+            ->assertOk()->json('data.suggested_slots');
+        $this->assertIsArray($suggested);
+        $this->assertNotEmpty($suggested);
+        $this->assertLessThanOrEqual(5, count($suggested));
+        // Strictly read-only: fetching suggestions must not create candidate rows or advance status.
+        $this->assertSame(0, DB::table('exception_workflow_candidates')->where('workflow_id', $id)->count());
+        $this->assertSame('teacher_pending', ExceptionWorkflow::find($id)->status);
+
+        foreach ($suggested as $slot) {
+            $this->assertNotSame('2026-05-07|18:30|20:30', "{$slot['date']}|{$slot['start_time']}|{$slot['end_time']}");
+            $this->assertNotSame('2026-05-08|18:30|20:30', "{$slot['date']}|{$slot['start_time']}|{$slot['end_time']}");
+        }
+
+        // Teacher confirms directly with two of the system-suggested slots without typing anything.
+        $chosen = array_map(
+            fn (array $s) => ['date' => $s['date'], 'start_time' => $s['start_time'], 'end_time' => $s['end_time']],
+            array_slice($suggested, 0, 2),
+        );
+        $this->postJson("/api/v1/leave-cases/{$id}/teacher-confirm", [
+            'request_key' => 'auto-sugg-1',
+            'slots' => $chosen,
+        ], $this->bearer($teacherToken))->assertOk()->assertJsonPath('data.status', 'parent_choosing');
+
+        $parentSlots = $this->getJson("/api/v1/parent/leave-cases/{$id}/slots", $this->bearer($parent))
+            ->assertOk()->assertJsonCount(count($chosen), 'data.slots')->json('data.slots');
+        $this->postJson("/api/v1/parent/leave-cases/{$id}/pick", [
+            'request_key' => 'auto-pick-1',
+            'slot_id' => $parentSlots[0]['id'],
+        ], $this->bearer($parent))->assertOk()->assertJsonPath('data.case.status', 'confirmed');
+    }
+
+    public function test_suggested_slots_preserve_non_30min_lesson_duration_and_skip_room_conflicts_before_limit(): void
+    {
+        [$teacher, $teacherToken] = $this->makeTeacher();
+        [$otherTeacher] = $this->makeTeacher();
+        [$student, $course, $session, $phone] = $this->makeCase($teacher->id);
+        // 45-minute lesson (not a multiple of 30 minutes) in a shared room.
+        $roomId = DB::table('rooms')->insertGetId([
+            'campus_id' => 1, 'name' => 'A教室', 'capacity' => 2, 'is_active' => 1,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $course->update(['room_id' => $roomId, 'SessionDuration' => 45]);
+        $session->update(['StartTime' => '18:30', 'EndTime' => '19:15']);
+
+        // Occupy that room every evening (17:00-21:00) across the entire 14-day window with another teacher.
+        [$otherStudent, $otherCourse] = $this->makeCase($otherTeacher->id);
+        $otherCourse->update(['room_id' => $roomId]);
+        for ($d = 0; $d < 14; $d += 1) {
+            $date = Carbon::parse('2026-05-07')->addDays($d)->toDateString();
+            Schedule::create([
+                'student_id' => $otherStudent->id, 'teacher_id' => $otherTeacher->id,
+                'room_id' => $roomId, 'day_of_week' => Carbon::parse($date)->dayOfWeekIso,
+                'branch_id' => 1, 'schedule_date' => $date, 'start_time' => '17:00', 'end_time' => '21:00',
+                'student_course_id' => $otherCourse->ID, 'status' => 'scheduled', 'type' => 'regular',
+            ]);
+        }
+
+        $parent = $this->parentLogin($student->name, $phone);
+        $id = (int) $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", [], $this->bearer($parent))
+            ->assertOk()->json('workflow.id');
+
+        $suggested = $this->getJson("/api/v1/leave-cases/{$id}/suggested-slots", $this->bearer($teacherToken))
+            ->assertOk()->json('data.suggested_slots');
+
+        $this->assertCount(5, $suggested);
+        foreach ($suggested as $slot) {
+            $dur = (int) Carbon::parse($slot['start_time'])->diffInMinutes(Carbon::parse($slot['end_time']));
+            $this->assertSame(45, $dur, 'Suggested slot must preserve exact 45-minute lesson duration');
+            $this->assertLessThanOrEqual('17:00', $slot['end_time'], 'Suggested slot must avoid room-occupied evening hours');
+        }
+    }
+
     public function test_substitute_counts_as_the_lessons_teacher(): void
     {
         [$regular] = $this->makeTeacher();

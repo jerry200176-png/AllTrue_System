@@ -27,6 +27,18 @@ class LeaveTeacherStageController extends Controller
         return response()->json(['data' => $items]);
     }
 
+    public function teacherSuggestedSlots(Request $request, int $id): JsonResponse
+    {
+        return $this->run(fn () => [
+            'suggested_slots' => $this->stage->suggestSlotsFor(
+                $id,
+                (string) $request->attributes->get('auth_role'),
+                (int) $request->attributes->get('auth_user')->id,
+                array_map('intval', $request->attributes->get('auth_campus_ids', [])),
+            ),
+        ]);
+    }
+
     public function teacherConfirm(Request $request, int $id): JsonResponse
     {
         $data = $request->validate([
