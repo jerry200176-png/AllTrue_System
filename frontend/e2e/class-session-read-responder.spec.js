@@ -48,6 +48,17 @@ test.describe('local class-session read answers self-test', () => {
 
   const apiRequests = () => app.received.filter((entry) => entry.includes('/api/'));
 
+  test('report reads still reach the guard instead of a fake class-session response', async ({ page, context }) => {
+    const blocked = await installReadOnlyAppGuard(context, app.base);
+    const reads = await installLocalClassSessionReads(context, app.base);
+    await page.goto(`${app.base}/`);
+    const outcome = await page.evaluate(() => fetch('/api/v1/bugs/17').then(res => res.status, () => 'blocked'));
+    expect(outcome).toBe('blocked');
+    expect(apiRequests()).toEqual([]);
+    expect(reads.answered).toEqual([]);
+    expect(blocked).toEqual([{ method: 'GET', origin: app.base, path: '/api/v1/bugs/17' }]);
+  });
+
   test('class-session reads are answered in the browser and never reach the app', async ({ page, context }) => {
     let attempts = 0;
     context.on('request', (request) => {
