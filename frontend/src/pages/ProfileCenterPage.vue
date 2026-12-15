@@ -13,7 +13,6 @@
 
     <div class="profile-tabs card" data-guide="profile-tabs" role="tablist" aria-label="個人資料工作區">
       <button id="profile-tab-profile" type="button" role="tab" aria-controls="profile-panel-profile" :aria-selected="activeTab === 'profile'" :class="['tab-btn', { active: activeTab === 'profile' }]" :disabled="forcePasswordChange" @click="setActiveTab('profile')">基本資料</button>
-      <button v-if="securitySummary.mcp?.eligible" id="profile-tab-ai" type="button" role="tab" aria-controls="profile-panel-ai" :aria-selected="activeTab === 'ai'" :class="['tab-btn', { active: activeTab === 'ai' }]" :disabled="forcePasswordChange" @click="setActiveTab('ai')">我的 AI 助理</button>
       <button id="profile-tab-security" type="button" role="tab" aria-controls="profile-panel-security" :aria-selected="activeTab === 'security'" :class="['tab-btn', { active: activeTab === 'security' }]" @click="setActiveTab('security')">安全性</button>
       <button id="profile-tab-notifications" type="button" role="tab" aria-controls="profile-panel-notifications" :aria-selected="activeTab === 'notifications'" :class="['tab-btn', { active: activeTab === 'notifications' }]" :disabled="forcePasswordChange" @click="setActiveTab('notifications')">通知偏好</button>
     </div>
@@ -185,17 +184,6 @@
         </div>
       </section>
 
-      <section v-if="activeTab === 'ai' && securitySummary.mcp?.eligible" id="profile-panel-ai" class="card" data-guide="profile-active-panel" role="tabpanel" aria-labelledby="profile-tab-ai" tabindex="0">
-        <McpConnectorPanel
-          :mcp="securitySummary.mcp"
-          :sessions="securitySummary.active_sessions"
-          :revoking-id="revokingSessionId"
-          :token="token"
-          :branch-id="primaryBranchId"
-          @revoke="handleRevokeSession"
-        />
-      </section>
-
       <section v-if="activeTab === 'security'" id="profile-panel-security" class="card" data-guide="profile-active-panel" role="tabpanel" aria-labelledby="profile-tab-security" tabindex="0">
         <h3>安全性</h3>
         <div class="muted">修改密碼與查看最近登入記錄。</div>
@@ -283,6 +271,14 @@
           </table>
           <div v-else class="empty-text">目前沒有可用的登入裝置資訊。</div>
         </div>
+
+        <McpConnectorPanel
+          v-if="securitySummary.mcp?.eligible"
+          :mcp="securitySummary.mcp"
+          :sessions="securitySummary.active_sessions"
+          :revoking-id="revokingSessionId"
+          @revoke="handleRevokeSession"
+        />
 
         <TriageTokenPanel v-if="isSuperAdmin" v-model:secret="triageSecret" v-model:pending="triagePending" :token="token" />
         <PopInappAgentKeyPanel v-if="isSuperAdmin" :token="token" @update:pending="popKeyPending = $event" />
@@ -410,7 +406,6 @@ const activeTab = ref(props.forcePasswordChange ? 'security' : props.initialTab 
 const forcePasswordChange = computed(() => props.forcePasswordChange);
 const isTeacher = ref(false);
 const isSuperAdmin = ref(false);
-const primaryBranchId = ref(null);
 // Owned here so the one-time triage token survives a tab switch (TriageTokenPanel unmounts with the tab).
 const triageSecret = ref('');
 const triagePending = ref(false);
@@ -541,7 +536,6 @@ async function loadData() {
     const me = await getMe(props.token);
     isTeacher.value = (me?.role === 'teacher');
     isSuperAdmin.value = (me?.role === 'super_admin');
-    primaryBranchId.value = Number(me?.campus_id || me?.branch_id || me?.campuses?.[0]?.id || 0) || null;
     uiSfxEnabled.value = isUiSfxEnabled();
     teacherStreakDisplayEnabled.value = isTeacher.value && isTeacherStreakDisplayEnabled();
     profileForm.value = {

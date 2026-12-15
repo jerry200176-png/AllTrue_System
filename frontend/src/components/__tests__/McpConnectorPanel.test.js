@@ -1,33 +1,23 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import McpConnectorPanel from '../McpConnectorPanel.vue';
-
-vi.mock('../../lib/loadingBar', () => ({
-  trackedFetch: vi.fn(),
-}));
-
-import { trackedFetch } from '../../lib/loadingBar';
 
 describe('McpConnectorPanel', () => {
   const sampleMcp = {
     eligible: true,
     endpoint: 'https://daan.lifenet.com.tw/mcp',
     tools: [
-      { id: 'whoami', title: '身分與分校', description: '查自己的角色與可見分校。' },
-      { id: 'director_briefing', title: '分校班務總覽', description: '查單一分校今日點名與優先待處理事項。' },
+      { id: 'whoami', title: '身分', description: '查自己的角色與可見分校。' },
+      { id: 'director_day', title: '今日點名摘要', description: '查台北今天授課分校的點名與預排。' },
     ],
   };
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
 
   it('hides itself when the current user is not eligible', () => {
     const w = mount(McpConnectorPanel, { props: { mcp: { eligible: false, endpoint: null, tools: [] }, sessions: [] } });
     expect(w.find('[data-testid="mcp-connector-panel"]').exists()).toBe(false);
   });
 
-  it('renders plain-language guide, switches ChatGPT/Claude, copies URL & prompts, and emits revoke', async () => {
+  it('renders endpoint, tools, active AI sessions, copies URL, and emits revoke', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
 
@@ -41,63 +31,20 @@ describe('McpConnectorPanel', () => {
       },
     });
 
-    expect(w.get('[data-testid="ai-connection-status"]').text()).toContain('已連線 1 台');
     expect(w.get('[data-testid="mcp-endpoint-input"]').element.value).toBe('https://daan.lifenet.com.tw/mcp');
     expect(w.findAll('[data-testid="mcp-tool-item"]')).toHaveLength(2);
+    // Only scope === 'mcp' sessions appear in the AI connections table.
     expect(w.findAll('[data-testid="mcp-session-row"]')).toHaveLength(1);
-    // Avoid technical jargon in director-facing setup steps.
-    expect(w.get('[data-testid="ai-setup-steps"]').text()).not.toContain('OAuth');
-    expect(w.get('[data-testid="mcp-tools-list"]').text()).not.toContain('director_briefing');
-
-    // Switch between ChatGPT and Claude guides.
-    expect(w.get('[data-testid="ai-open-settings-link"]').attributes('href')).toContain('chatgpt.com');
-    await w.get('[data-testid="ai-client-claude"]').trigger('click');
-    expect(w.get('[data-testid="ai-open-settings-link"]').attributes('href')).toContain('claude.ai');
 
     await w.get('[data-testid="mcp-copy-btn"]').trigger('click');
     expect(writeText).toHaveBeenCalledWith('https://daan.lifenet.com.tw/mcp');
-
-    const chips = w.findAll('[data-testid="ai-prompt-chip"]');
-    expect(chips.length).toBeGreaterThanOrEqual(4);
-    await chips[0].trigger('click');
-    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining('點名進度'));
 
     await w.get('[data-testid="mcp-revoke-btn"]').trigger('click');
     expect(w.emitted('revoke')).toEqual([[22]]);
   });
 
-  it('copies a zero-PII today briefing summary without requiring MCP setup', async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-    trackedFetch.mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({
-        date: '2026-12-15',
-        data: [
-          { id: 1, status: 'scheduled', ended_unmarked: true, student_name: '不應出現的學生姓名' },
-          { id: 2, status: 'leave_requested', ended_unmarked: false, student_name: '不應出現的學生乙' },
-        ],
-      }),
-    });
-
-    const w = mount(McpConnectorPanel, {
-      props: { mcp: sampleMcp, sessions: [], token: 'tok', branchId: 15 },
-    });
-
-    await w.get('[data-testid="ai-copy-briefing-btn"]').trigger('click');
-    await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
-
-    const copiedText = writeText.mock.calls[0][0];
-    expect(copiedText).toContain('今日課堂總數：2 堂');
-    expect(copiedText).toContain('已下課待補登：1 堂');
-    expect(copiedText).toContain('請假申請中：1 堂');
-    expect(copiedText).not.toContain('不應出現的學生姓名');
-    expect(copiedText).not.toContain('不應出現的學生乙');
-  });
-
   it('shows empty state when there are no active AI connections', () => {
     const w = mount(McpConnectorPanel, { props: { mcp: sampleMcp, sessions: [] } });
-    expect(w.get('[data-testid="ai-connection-status"]').text()).toContain('尚未連線');
     expect(w.find('[data-testid="mcp-sessions-empty"]').exists()).toBe(true);
   });
 });
