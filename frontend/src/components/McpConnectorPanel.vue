@@ -374,7 +374,7 @@ function formatDateTime(value) {
 .ai-pill.active {
   background: var(--ds-surface);
   color: var(--ds-text-primary);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  box-shadow: var(--ds-shadow-sm);
 }
 
 .ai-endpoint-row {
@@ -449,7 +449,7 @@ function formatDateTime(value) {
 }
 
 .ai-prompt-tag {
-  font-size: 0.78rem;
+  font-size: var(--ds-font-size-xs);
   font-weight: 600;
   color: var(--ds-primary);
 }
@@ -463,6 +463,6 @@ function formatDateTime(value) {
 .ai-error {
   margin: 0;
   font-size: var(--ds-font-size-sm);
-  color: var(--ds-danger, #c62828);
+  color: var(--ds-danger);
 }
 </style>
