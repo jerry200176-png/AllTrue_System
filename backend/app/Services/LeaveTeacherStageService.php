@@ -94,8 +94,9 @@ class LeaveTeacherStageService
 
     /**
      * Read-only conflict-free makeup slot suggestions for the teacher to choose from.
-     * Every returned slot passes both ExceptionWorkflowCandidateGenerator and the same
-     * ScheduleGuardService teacher/room/student overlap checks used at booking time.
+     * Every returned slot preserves the original lesson's exact duration and passes both
+     * ExceptionWorkflowCandidateGenerator and the same ScheduleGuardService teacher/room/student
+     * overlap checks used at booking time (filtering before applying the result limit).
      *
      * @return array<int, array{date: string, start_time: string, end_time: string, note: string}>
      */
@@ -112,33 +113,22 @@ class LeaveTeacherStageService
         $start = $now->copy()->startOfDay()->addDay()->max($sourceDate->copy()->addDay());
         $end = $start->copy()->addDays(self::SUGGEST_WINDOW_DAYS - 1);
         $preferredStart = substr((string) $w->classSession->StartTime, 0, 5);
-
-        try {
-            $rawCandidates = $this->candidateGenerator->preview(
-                $w,
-                $start->toDateString(),
-                $end->toDateString(),
-                max($limit * 3, 15),
-                (int) $w->teacher_user_id > 0 ? (int) $w->teacher_user_id : null,
-                $preferredStart !== '' ? $preferredStart : null,
-            );
-        } catch (\Throwable) {
-            return [];
-        }
+        $exactDurationMinutes = $this->sourceDurationMinutes($w->classSession, $w->studentClass);
 
         $verified = [];
         $seen = [];
-        foreach ($rawCandidates as $raw) {
-            $date = Carbon::parse((string) $raw['candidate_date'])->toDateString();
+        $accept = function (array $raw) use ($w, $tz, $now, $exactDurationMinutes, &$verified, &$seen): bool {
+            $date = Carbon::parse((string) $raw['candidate_date'], $tz)->toDateString();
             $startTime = substr((string) $raw['start_time'], 0, 5);
-            $endTime = substr((string) $raw['end_time'], 0, 5);
-            $dedupKey = "{$date}|{$startTime}|{$endTime}";
-            if (isset($seen[$dedupKey]) || $endTime <= $startTime) {
-                continue;
-            }
             $startAt = Carbon::parse("{$date} {$startTime}", $tz);
-            if ($startAt->lte($now)) {
-                continue;
+            $endAt = $startAt->copy()->addMinutes($exactDurationMinutes);
+            if ($endAt->toDateString() !== $date) {
+                return false;
+            }
+            $endTime = $endAt->format('H:i');
+            $dedupKey = "{$date}|{$startTime}|{$endTime}";
+            if (isset($seen[$dedupKey]) || $endTime <= $startTime || $startAt->lte($now)) {
+                return false;
             }
             $candidate = new ExceptionWorkflowCandidate([
                 'workflow_id' => $w->id,
@@ -148,7 +138,7 @@ class LeaveTeacherStageService
                 'teacher_id' => $w->teacher_user_id ?: null,
             ]);
             if (!$this->slotFree($w, $candidate, false)) {
-                continue;
+                return false;
             }
             $seen[$dedupKey] = true;
             $verified[] = [
@@ -157,12 +147,40 @@ class LeaveTeacherStageService
                 'end_time' => $endTime,
                 'note' => (string) (($raw['reasons'][0] ?? null) ?: '老師與學生皆無衝堂'),
             ];
-            if (count($verified) >= $limit) {
-                break;
-            }
+
+            return true;
+        };
+
+        try {
+            $this->candidateGenerator->preview(
+                $w,
+                $start->toDateString(),
+                $end->toDateString(),
+                $limit,
+                (int) $w->teacher_user_id > 0 ? (int) $w->teacher_user_id : null,
+                $preferredStart !== '' ? $preferredStart : null,
+                $accept,
+            );
+        } catch (\Throwable) {
+            return [];
         }
 
         return $verified;
+    }
+
+    private function sourceDurationMinutes(ClassSession $session, StudentClass $course): int
+    {
+        $startStr = substr((string) ($session->StartTime ?? ''), 0, 5);
+        $endStr = substr((string) ($session->EndTime ?? ''), 0, 5);
+        if ($startStr !== '' && $endStr !== '') {
+            $start = Carbon::parse($startStr);
+            $end = Carbon::parse($endStr);
+            if ($end->gt($start)) {
+                return max(1, (int) $start->diffInMinutes($end));
+            }
+        }
+
+        return max(30, (int) ($course->SessionDuration ?? 120));
     }
 
     /**

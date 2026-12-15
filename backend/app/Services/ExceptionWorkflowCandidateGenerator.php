@@ -19,6 +19,7 @@ class ExceptionWorkflowCandidateGenerator
     /**
      * Compute conflict-free makeup candidates without modifying the database.
      *
+     * @param  (callable(array<string, mixed>): bool)|null  $accept
      * @return array<int, array<string, mixed>>
      */
     public function preview(
@@ -28,6 +29,7 @@ class ExceptionWorkflowCandidateGenerator
         int $limit = 10,
         ?int $teacherOverrideId = null,
         ?string $preferredStartTime = null,
+        ?callable $accept = null,
     ): array {
         $workflow->loadMissing(['studentClass', 'classSession']);
         $course = $workflow->studentClass;
@@ -163,6 +165,9 @@ class ExceptionWorkflowCandidateGenerator
                                 continue 2;
                             }
                         }
+                    }
+                    if ($accept !== null && !$accept($candidate)) {
+                        continue;
                     }
                     $candidate['rank'] = count($candidates) + 1;
                     $candidates[] = $candidate;

@@ -376,6 +376,46 @@ class LeaveTeacherStageTest extends TestCase
         ], $this->bearer($parent))->assertOk()->assertJsonPath('data.case.status', 'confirmed');
     }
 
+    public function test_suggested_slots_preserve_non_30min_lesson_duration_and_skip_room_conflicts_before_limit(): void
+    {
+        [$teacher, $teacherToken] = $this->makeTeacher();
+        [$otherTeacher] = $this->makeTeacher();
+        [$student, $course, $session, $phone] = $this->makeCase($teacher->id);
+        // 45-minute lesson (not a multiple of 30 minutes) in a shared room.
+        $roomId = DB::table('rooms')->insertGetId([
+            'campus_id' => 1, 'name' => 'A教室', 'capacity' => 2, 'is_active' => 1,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $course->update(['room_id' => $roomId, 'SessionDuration' => 45]);
+        $session->update(['StartTime' => '18:30', 'EndTime' => '19:15']);
+
+        // Occupy that room every evening (17:00-21:00) across the entire 14-day window with another teacher.
+        [$otherStudent, $otherCourse] = $this->makeCase($otherTeacher->id);
+        $otherCourse->update(['room_id' => $roomId]);
+        for ($d = 0; $d < 14; $d += 1) {
+            $date = Carbon::parse('2026-05-07')->addDays($d)->toDateString();
+            Schedule::create([
+                'student_id' => $otherStudent->id, 'teacher_id' => $otherTeacher->id,
+                'room_id' => $roomId, 'day_of_week' => Carbon::parse($date)->dayOfWeekIso,
+                'branch_id' => 1, 'schedule_date' => $date, 'start_time' => '17:00', 'end_time' => '21:00',
+                'student_course_id' => $otherCourse->ID, 'status' => 'scheduled', 'type' => 'regular',
+            ]);
+        }
+
+        $parent = $this->parentLogin($student->name, $phone);
+        $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", [], $this->bearer($parent))->assertOk();
+
+        $suggested = $this->getJson('/api/v1/leave-cases/pending', $this->bearer($teacherToken))
+            ->assertOk()->json('data.0.suggested_slots');
+
+        $this->assertCount(5, $suggested);
+        foreach ($suggested as $slot) {
+            $dur = (int) Carbon::parse($slot['start_time'])->diffInMinutes(Carbon::parse($slot['end_time']));
+            $this->assertSame(45, $dur, 'Suggested slot must preserve exact 45-minute lesson duration');
+            $this->assertLessThanOrEqual('17:00', $slot['end_time'], 'Suggested slot must avoid room-occupied evening hours');
+        }
+    }
+
     public function test_substitute_counts_as_the_lessons_teacher(): void
     {
         [$regular] = $this->makeTeacher();
