@@ -3,7 +3,7 @@
 
 Inputs: the redacted bug-sla-weekly snapshot (production, IDs only) and
 `gh issue list --state all --json number,title,body,comments,state,labels,createdAt,author`
-(only used to map in-app IDs to their `area:*` family label).
+(used to map reports to families and compare issue state and backlog labels).
 The repository is public, so only integers and label names ever reach the output.
 
 Usage: inapp-weekly-onepager.py --snapshot S.json --issues I.json --out-dir DIR [--now ISO]
@@ -64,6 +64,8 @@ def parse_snapshot(snapshot):
     if not isinstance(pairs, list) or any(
             not isinstance(p, list) or len(p) != 2 or any(type(x) is not int or x < 0 for x in p) or p[0] == 0 for p in pairs):
         raise SystemExit("snapshot field logged_not_done must be a list of [id, issue] integer pairs")
+    if len({bug for bug, _ in pairs}) != len(pairs):
+        raise SystemExit("duplicate logged report")
     out["logged_not_done"] = sorted(map(tuple, pairs))
     return out
 
@@ -74,16 +76,18 @@ def logged_stale(pairs, issues):
     return [bug for bug, issue in pairs if issue and issue in closed]
 
 
-def audit_pairs(snapshot, now):
+def fresh_inventory(snapshot, now):
     if (snapshot.get("schema_version") != "bug-sla-weekly-v1" or snapshot.get("read_only") is not True
-            or snapshot.get("pii_redacted") is not True):
-        raise SystemExit("expected a redacted, read-only SLA snapshot")
-    pairs = parse_snapshot(snapshot)["logged_not_done"]
-    if "logged_not_done" not in snapshot["weekly"] or len({b for b, _ in pairs}) != len(pairs):
-        raise SystemExit("missing logged inventory or duplicate report")
+            or snapshot.get("pii_redacted") is not True or "logged_not_done" not in snapshot["weekly"]):
+        return False
     generated = datetime.fromisoformat(snapshot["generated_at"].replace("Z", "+00:00"))
-    if not timedelta(0) <= now - generated <= timedelta(hours=1):
-        raise SystemExit("expected a fresh snapshot from this run")
+    return timedelta(0) <= now - generated <= timedelta(hours=1)
+
+
+def audit_pairs(snapshot, now):
+    pairs = parse_snapshot(snapshot)["logged_not_done"]
+    if not fresh_inventory(snapshot, now):
+        raise SystemExit("expected a fresh redacted, read-only snapshot with a logged inventory")
     return pairs
 
 
@@ -200,7 +204,43 @@ def render_family_table(table):
 
 
 def fmt(ids):
-    return "、".join(f"#{i}" for i in ids) if ids else "無"
+    # A bare #N on GitHub links to an unrelated issue when N is an in-app ID.
+    return "、".join(f"`#{i}`" for i in ids) if ids else "無"
+
+
+def label_review(pairs, issues, owner):
+    """Review only. A direct link or any pending co-owner protects a shared issue."""
+    recon = _load_reconcile()
+    pending = {bug for bug, _ in pairs}
+    linked = {number for _, number in pairs}
+    candidates = set()
+    for issue in trusted_issues(issues, owner):
+        number = issue.get("number")
+        if type(number) is not int or number <= 0 or number in linked or issue.get("state") != "CLOSED":
+            continue
+        if not any(label.get("name") == recon.LOGGED_LABEL for label in issue.get("labels", [])):
+            continue
+        ids = recon.inapp_ids(issue)
+        if ids and pending.isdisjoint(ids):
+            candidates.add(number)
+    return sorted(candidates)
+
+
+def logged_summary(snapshot, pairs, issues, now, owner, truncated):
+    if "logged_not_done" not in snapshot["weekly"]:
+        return ["- 缺少已記錄清單，未比對工單及待辦標籤。"]
+    if truncated:
+        return [f"- 已記錄、還沒做共 {len(pairs)} 筆，工單清單已達上限，未比對待辦標籤與結案狀態。"]
+    stale = logged_stale(pairs, issues)
+    lines = [f"- 已記錄、還沒做共 {len(pairs)} 筆，工單已關、站內仍待核對 {len(stale)} 筆（{fmt(stale)}）"]
+    if not fresh_inventory(snapshot, now):
+        lines.append("- 清單不完整或時效未確認，未比對待辦標籤。")
+    else:
+        review = label_review(pairs, issues, owner)
+        if review:
+            lines.append(f"- 有待辦標籤但未對上站內清單，待複查的已關工單 {len(review)} 張（{fmt(review)}）。"
+                         "請先核對原回報與同單其他案件。")
+    return lines
 
 
 def iso_week(now):
@@ -217,9 +257,9 @@ def render(snapshot, issues, now, owner, cap=None):
     top = counts.most_common(3)
     age = data["open_by_age"]
     open_total = sum(len(v) for v in age.values())
-    stale = logged_stale(data["logged_not_done"], issues)
+    truncated = cap and len(issues) >= cap
     lines = [
-        f"本週重點（自動產生，只列編號，不含人名；編號對應 in-app 回報 ID）。",
+        "本週重點（只列編號，除標明工單外均為站內回報編號）。",
         "",
         f"- 本週新進：{len(data['new'])} 筆（{fmt(data['new'])}）",
         f"- 本週已修好（等回報者確認）：{len(data['resolved'])} 筆（{fmt(data['resolved'])}）",
@@ -231,10 +271,10 @@ def render(snapshot, issues, now, owner, cap=None):
         f"- 超過處理時限、還沒人接手：{len(data['sla_overdue'])} 筆（{fmt(data['sla_overdue'])}）",
         "- 本週最常出現的三類問題：" + ("；".join(f"{FAMILY_ZH.get(k, k)} {n} 筆" for k, n in top) if top else "無"),
         f"- 之前修過、又被回報的（重開）：{len(data['reopened'])} 筆（{fmt(data['reopened'])}）",
-        f"- 已記錄、還沒做：{len(data['logged_not_done'])} 筆；其中 issue 已關、回報者還沒收到結果：{len(stale)} 筆（{fmt(stale)}）",
+        *logged_summary(snapshot, data["logged_not_done"], issues, now, owner, truncated),
         "",
         *render_family_table(family_table(issues, now, owner)),
-        *([f"注意：issue 清單已達上限 {cap} 筆（truncated at {cap}），上表的過去月份可能不完整。"] if cap and len(issues) >= cap else []),
+        *([f"注意：issue 清單已達上限 {cap} 筆（truncated at {cap}），上表的過去月份可能不完整。"] if truncated else []),
         "",
         f"資料產生時間：{snapshot.get('generated_at', '未知')}。來源：bug-sla-weekly-report 工作流程。",
     ]
