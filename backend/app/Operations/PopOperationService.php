@@ -449,7 +449,10 @@ final class PopOperationService
                 ->where('is_internal_note', false)->value('body');
             if (!is_string($body) || hash('sha256', $body) !== ($review['answer_sha256'] ?? null)) return null;
 
-            InappReportMarkAnsweredStrategy::requireRequester($request->actor, 'pop_machine', $parameters);
+            $locking = $checkAnswerProof !== null;
+            $expiry = InappReportMarkAnsweredStrategy::requireRequester($request->actor, 'pop_machine', $parameters, lock: $locking);
+            if ($locking && (!InappReportMarkAnsweredStrategy::allowsReviewer($bug, $actorId, lock: true)
+                || now()->timestamp >= $expiry)) throw new RuntimeException('Answer review authority changed.');
             $proof = InappReportMarkAnsweredStrategy::reviewProof($actorId, $request->id, $deployed, $review['digest'], $checkAnswerProof);
             return ['request_id' => $request->id, 'commit_sha' => $deployed, 'existing_answer' => $body, 'answer_review_proof' => $proof];
         }

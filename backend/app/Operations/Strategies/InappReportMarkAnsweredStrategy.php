@@ -25,13 +25,15 @@ final class InappReportMarkAnsweredStrategy
     public function __construct(private readonly InappReportResolveEvidence $evidence) {}
 
     /** Limit draft and dry-run (including cached receipts) to this request's active in-app client. */
-    public static function requireRequester(string $actor, ?string $role, array $parameters, ?string $owner = null): void
+    public static function requireRequester(string $actor, ?string $role, array $parameters, ?string $owner = null, bool $lock = false): int
     {
-        $client = $role === 'pop_machine' ? InappAgentClients::forActor($actor) : null;
-        if (($owner !== null && $actor !== $owner) || !$client || InappAgentClients::denial($client) !== null
+        $client = $role === 'pop_machine' ? InappAgentClients::forActor($actor, $lock) : null;
+        if (($owner !== null && $actor !== $owner) || !$client || InappAgentClients::denial($client, $lock) !== null
             || !in_array($parameters['campus_id'] ?? null, InappAgentClients::campusIds($client), true)) {
             throw new RuntimeException('POP answer request outside the actor scope.');
         }
+
+        return $client->ExpiresAt->timestamp ?? 0;
     }
 
     /** Ignore only a known retired key. Unknown actors and temporary restrictions still fail closed. */
@@ -70,11 +72,12 @@ final class InappReportMarkAnsweredStrategy
         throw new RuntimeException('Answer review requires a fresh preview.');
     }
 
-    public static function allowsReviewer(BugReport $bug, int $actor): bool
+    public static function allowsReviewer(BugReport $bug, int $actor, bool $lock = false): bool
     {
         return ((int) $bug->reporter_user_id !== $actor || (int) $bug->id === 458)
             && \App\Models\User::whereKey($actor)->where('type', 'S')
-                ->where(fn ($q) => $q->whereNull('status')->orWhereNotIn('status', ['inactive', 'suspended']))->exists();
+                ->where(fn ($q) => $q->whereNull('status')->orWhereNotIn('status', ['inactive', 'suspended']))
+                ->when($lock, fn ($q) => $q->sharedLock())->first(['id']) !== null;
     }
 
     public function plan(array $p, array $context = []): array
@@ -142,18 +145,26 @@ final class InappReportMarkAnsweredStrategy
             ->where('operation_id', self::OPERATION)->where('strategy_id', self::class)->first();
         if (!$request || ($plan['ok'] ?? false) !== true) throw new RuntimeException('inapp_answer_not_ready');
         $p = json_decode($request->parameters, true, 512, JSON_THROW_ON_ERROR);
-        self::requireRequester($request->actor, 'pop_machine', $p);
         $actor = InappStandingPolicy::attributionUserId($request);
         $receipt = DB::table('pop_execution_records')->where('operation_id', $request->id)
             ->where('phase', 'dry-run')->orderByDesc('attempt_no')->first();
         $review = $receipt?->result === 'succeeded' ? (json_decode($receipt->payload, true)['plan'] ?? []) : [];
 
-        return DB::transaction(function () use ($actor, $p, $review, $plan): array {
+        return DB::transaction(function () use ($actor, $p, $review, $plan, $request): array {
             $bug = BugReport::whereKey($p['bug_id'])->lockForUpdate()->first();
-            if (!$bug || !self::allowsReviewer($bug, $actor) || ($review['digest'] ?? null) !== ($plan['digest'] ?? null)
+            // Same lock order as approval. A concurrent revoke must win before our check or wait until commit.
+            $expiry = self::requireRequester($request->actor, 'pop_machine', $p, lock: true);
+            if (!$bug || !self::allowsReviewer($bug, $actor, lock: true) || ($review['digest'] ?? null) !== ($plan['digest'] ?? null)
                 || !$this->matchesReview($bug, $p, $review)) {
                 return ['ok' => false, 'errors' => ['inapp_answer_changed']];
             }
+            // The runner validated the signature before GitHub I/O. Exactly one human grant can authorize this request.
+            $grant = DB::table('pop_approval_events')->where('operation_id', $request->id)
+                ->where('approver_id', $actor)->where('approver_role', 'super_admin')->where('event_type', 'approved')
+                ->where('phase', 'execute')->where('token_hash', '<>', '')->lockForUpdate()->sole(['expires_at']);
+            $expiry = min($expiry, \Carbon\Carbon::parse($grant->expires_at)->timestamp);
+            if (now()->timestamp >= $expiry) throw new RuntimeException('inapp_answer_authorization_expired');
+
             $marker = ['kind' => 'answered', 'engineering_required' => false, 'github_issue_url' => $p['github_issue_url'],
                 'github_pr_url' => null, 'self_filed' => (int) $bug->reporter_user_id === $actor,
                 'answer_comment_id' => $p['answer_comment_id'], 'recorded_at' => now()->toIso8601String()];
@@ -161,6 +172,9 @@ final class InappReportMarkAnsweredStrategy
                 'from_status' => 'closed', 'to_status' => 'closed', 'created_at' => now(),
                 'note' => BugReportService::DISPOSITION_MARKER.json_encode($marker, JSON_THROW_ON_ERROR)
                     ."\n".BugReportService::CLOSED_AS_LOGGED_NOTE."\n已回答"]);
+
+            // An insert can itself wait. Abort the transaction instead of leaving an unauthorized marker.
+            if (now()->timestamp >= $expiry) throw new RuntimeException('inapp_answer_authorization_expired');
 
             return [...$plan, 'answer_log_id' => (int) $log->id, 'reviewer_id' => $actor];
         });

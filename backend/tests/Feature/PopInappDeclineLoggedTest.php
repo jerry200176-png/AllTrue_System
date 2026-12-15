@@ -572,6 +572,53 @@ class PopInappDeclineLoggedTest extends TestCase
         self::assertSame(0, DB::table('pop_approval_events')->count());
     }
 
+    public function test_answer_approval_locks_requester_after_report_and_refuses_expiry_during_wait(): void
+    {
+        $id = $this->draftAnswer($this->answer());
+        $input = $this->answerConfirmation($id);
+        InappAgentClients::forActor($this->actor)->forceFill(['ExpiresAt' => now()->addMinute()])->save();
+        $reportLocked = $expired = false;
+        DB::connection()->beforeExecuting(static function (string $sql) use (&$reportLocked, &$expired): void {
+            if (!str_contains(strtolower($sql), 'for update')) return;
+            if (str_contains($sql, 'bug_reports')) $reportLocked = true;
+            if (!$expired && $reportLocked && str_contains($sql, 'ApiClient')) {
+                $expired = true;
+                Carbon::setTestNow(now()->addMinute());
+            }
+        });
+        $this->postJson('/api/v1/pop/operations/inapp-logged-reviews/384/approvals', $input, $this->human())->assertConflict();
+        self::assertTrue($expired);
+        self::assertSame(0, DB::table('pop_approval_events')->count());
+    }
+
+    public static function authorizationWaits(): array
+    {
+        return [['key-revoked'], ['key-expired'], ['approval-expired'], ['approval-expired-at-insert']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('authorizationWaits')]
+    public function test_answer_cannot_commit_after_authority_lost_during_wait(string $case): void
+    {
+        $id = $this->draftAnswer($this->answer());
+        $this->service->approveLoggedReview(384, $this->answerConfirmation($id), $this->admin, 'super_admin', []);
+        $client = InappAgentClients::forActor($this->actor);
+        if ($case === 'key-expired') $client->forceFill(['ExpiresAt' => now()->addMinutes(2)])->save();
+        $injected = false;
+        DB::connection()->beforeExecuting(static function (string $sql) use ($client, $case, &$injected): void {
+            $writing = str_starts_with(strtolower($sql), 'insert') && str_contains($sql, 'bug_report_status_logs');
+            $locking = str_contains(strtolower($sql), 'for update') && str_contains($sql, 'bug_reports');
+            if ($injected || !($case === 'approval-expired-at-insert' ? $writing : $locking)) return;
+            $injected = true;
+            if ($case === 'key-revoked') $client->forceFill(['Active' => false])->save();
+            else Carbon::setTestNow(now()->addMinutes($case === 'key-expired' ? 2 : 15));
+        });
+        self::assertSame('failed', $this->service->runApprovedLocally($id)['status']);
+        self::assertTrue($injected);
+        self::assertSame(1, BugReportStatusLog::where('bug_report_id', 384)->count());
+        self::assertContains(384, BugReportService::loggedNotDoneIds());
+        self::assertSame('failed', DB::table('pop_execution_records')->where('operation_id', $id)->where('phase', 'execute')->value('result'));
+    }
+
     private function answerConfirmation(string $id): array
     {
         $path = '/api/v1/pop/operations/inapp-logged-reviews/'.$this->bug->id;

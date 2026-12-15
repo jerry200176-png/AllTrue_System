@@ -50,20 +50,21 @@ final class InappAgentClients
     }
 
     /** The pop_inapp_agent client behind a POP request actor, or null (any other actor or purpose). */
-    public static function forActor(string $actor): ?ApiClient
+    public static function forActor(string $actor, bool $lock = false): ?ApiClient
     {
         $client = preg_match('/^machine:api-client:([1-9][0-9]{0,17})$/', $actor, $m) === 1
-            ? ApiClient::query()->whereKey((int) $m[1])->where('Purpose', self::PURPOSE)->first() : null;
+            ? ApiClient::query()->whereKey((int) $m[1])->where('Purpose', self::PURPOSE)
+                ->when($lock, fn ($q) => $q->lockForUpdate())->first() : null;
 
         return $client instanceof ApiClient ? $client : null;
     }
 
     /** Why the client may not act now; null = usable. Every unknown state denies. */
-    public static function denial(?ApiClient $client): ?string
+    public static function denial(?ApiClient $client, bool $lockIssuer = false): ?string
     {
         if (!$client || $client->Purpose !== self::PURPOSE || $client->Active !== true) return 'client_revoked';
         if ($client->ExpiresAt === null || !$client->ExpiresAt->isFuture()) return 'client_expired';
-        if (self::issuer($client) === null) return 'issuer_not_active_super_admin';
+        if (self::issuer($client, $lockIssuer) === null) return 'issuer_not_active_super_admin';
         if (array_diff(self::SCOPES, array_map('strval', (array) $client->Scopes)) !== []) return 'scope_denied';
 
         return self::campusIds($client) === [] ? 'campus_scope_empty' : null;
@@ -79,9 +80,9 @@ final class InappAgentClients
     }
 
     /** The issuing super admin while still an active super admin (same rule as the triage token owner). */
-    public static function issuer(ApiClient $client): ?User
+    public static function issuer(ApiClient $client, bool $lock = false): ?User
     {
-        $user = $client->IssuedByUserID ? User::query()->find($client->IssuedByUserID) : null;
+        $user = $client->IssuedByUserID ? User::query()->when($lock, fn ($q) => $q->sharedLock())->find($client->IssuedByUserID) : null;
 
         return $user instanceof User && $user->type === 'S' && !in_array($user->status, ['inactive', 'suspended'], true) ? $user : null;
     }
