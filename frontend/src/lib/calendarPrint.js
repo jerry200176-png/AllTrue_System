@@ -1,4 +1,4 @@
-import { roomKey, roomNames, unknownRoomName } from './calendarRoomLabels.js';
+import { calendarRoomOptions, roomKey, roomNames } from './calendarRoomLabels.js';
 import { classTypeLabel } from './calendarFormat.js';
 import { getStudentCourseSubjectDisplayLabel } from './studentCourseSubjectDisplay.js';
 
@@ -102,7 +102,6 @@ function scheduleKey(schedule) {
 export function projectPrintRows({ courses = [], sessions = [], schedules = [], teachers = [], rooms = [], range }) {
   const courseMap = new Map(courses.map((course) => [courseKey(course), course]));
   const teacherMap = new Map(teachers.map((teacher) => [String(first(teacher?.id, teacher?.teacher_id)), first(teacher?.name, teacher?.username, teacher?.Name, '未指派')]));
-  const roomMap = roomNames(rooms);
   const scheduleMap = new Map();
   schedules.forEach((schedule) => {
     const key = scheduleKey(schedule);
@@ -139,7 +138,8 @@ export function projectPrintRows({ courses = [], sessions = [], schedules = [], 
       subjectName: getStudentCourseSubjectDisplayLabel(course?.subject || course?.subject_name ? course : { subject: first(session?.subjectName, session?.subject, '') }) || '—',
       classTypeLabel: classTypeLabel(first(course?.class_type_label, course?.class_type, '—')),
       effectiveTeacherName: first(session?.teacherName, session?.teacher_name, teacherMap.get(String(teacherId)), '未指派'),
-      roomLabel: roomMap.get(roomId) || first(course?.room_name, session?.room_name, roomId ? unknownRoomName : '未設定教室'),
+      room_id: roomId,
+      room_name: first(course?.room_name, session?.room_name),
       statusCode: first(session?.status, session?.Status, 'scheduled'),
       statusLabel: labelStatus(first(session?.status, session?.Status)),
       markers,
@@ -149,8 +149,12 @@ export function projectPrintRows({ courses = [], sessions = [], schedules = [], 
 
   // A schedule row alone is never enough to create a printable occurrence.
   // It may decorate a materialized/projected session, but cannot leak an orphan destination.
-  return output
-    .filter((row) => !row.isProjected || !materialized.has(row.occurrenceKey))
+  const visible = output.filter(row => !row.isProjected || !materialized.has(row.occurrenceKey));
+  // #513 groups columns by label. Resolve duplicate names before grouping,
+  // then discard the private room keys and keep shared-campus labels off paper (#385).
+  const labels = roomNames(calendarRoomOptions(visible, rooms, []));
+  return visible
+    .map(({ room_id, room_name, ...row }) => ({ ...row, roomLabel: labels.get(room_id) || room_name || '未設定教室' }))
     .sort((a, b) => [a.date, a.startTime, a.roomLabel, a.effectiveTeacherName, a.studentName, a.occurrenceKey]
       .map(String).join('\u0000').localeCompare([b.date, b.startTime, b.roomLabel, b.effectiveTeacherName, b.studentName, b.occurrenceKey].map(String).join('\u0000')));
 }

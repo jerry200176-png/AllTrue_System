@@ -1765,12 +1765,11 @@ const filterTeacherOptions = computed(() => {
   });
 });
 
-const allRoomOptions = computed(() => {
-  const assigned = isTeacher.value
-    ? courses.value.filter(c => String(c.teacher_id) === currentTeacherId.value)
-    : courses.value;
-  return calendarRoomOptions(assigned, roomList.value, pickerRoomList.value);
-});
+// A same-name teacher alias must never expand a teacher's own room list.
+const roomCourses = computed(() => isTeacher.value
+  ? courses.value.filter(c => String(c.teacher_id) === currentTeacherId.value)
+  : courses.value);
+const allRoomOptions = computed(() => calendarRoomOptions(roomCourses.value, roomList.value, pickerRoomList.value));
 const roomLabels = computed(() => roomNames(allRoomOptions.value));
 function teacherRooms(assigned) {
   const roomIds = [...new Set(assigned.map(courseRoomKey).filter(Boolean))];
@@ -1780,7 +1779,7 @@ function teacherRooms(assigned) {
 const visibleTeachers = computed(() => {
   const teacherList = filterTeacherOptions.value.map(t => {
     const aliasSet = new Set((t.alias_ids || [t.id]).map((id) => Number(id)));
-    const teacherCourses = courses.value.filter(c => aliasSet.has(Number(c.teacher_id || 0)));
+    const teacherCourses = roomCourses.value.filter(c => aliasSet.has(Number(c.teacher_id || 0)));
     return { ...t, ...teacherRooms(teacherCourses) };
   });
   let filtered = teacherList;
@@ -1820,7 +1819,7 @@ const visibleTeachers = computed(() => {
         filtered = [{
           id: mine.teacher_id,
           username: mine.teacher_name || '我的課表',
-          ...teacherRooms(courses.value.filter(c => String(c.teacher_id) === currentTeacherId.value)),
+          ...teacherRooms(roomCourses.value),
         }];
       }
     }

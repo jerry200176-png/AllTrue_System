@@ -3,7 +3,9 @@ import { flushPromises, shallowMount } from '@vue/test-utils';
 import SmartCalendar from '../../pages/SmartCalendar.vue';
 import TeacherColumnHeader from '../calendar/TeacherColumnHeader.vue';
 import { mapCalendarCourse } from '../../lib/calendarCourseLoad.js';
-import { projectPrintRows } from '../../lib/calendarPrint.js';
+import fc from 'fast-check';
+import { calendarRoomOptions } from '../../lib/calendarRoomLabels.js';
+import { buildDayGrid, filterPrintRows, projectPrintRows } from '../../lib/calendarPrint.js';
 
 const course = (id, room, teacher = id) => mapCalendarCourse({
   id, room_id: room, teacher_id: teacher, teacher_name: '老師' + teacher, subject: 'Math',
@@ -149,3 +151,38 @@ it.each([[{ room_id: 64 }, '教室名稱待確認'], [{}, '未設定教室'], [{
     expect(row.roomLabel).toBe(expected);
   },
 );
+
+it('keeps identically named classrooms separate on the one-day print grid without printing ids or campuses', () => {
+  const courses = [course(1, 717), course(2, '722'), course(3, 728), course(4, 734)];
+  const rooms = [{ id: '717', name: '藍天' }, { id: 722, name: '藍天' }];
+  const sessions = courses.map(c => ({ id: c.id, student_class_id: c.id, session_date: '2026-12-15',
+    start_time: '15:00', end_time: '17:00' }));
+  const rows = projectPrintRows({ courses, rooms, sessions, range: { start: '2026-12-15', end: '2026-12-15' } });
+  const screen = calendarRoomOptions(courses, rooms, []).map(r => r.name);
+  const gridFor = room => buildDayGrid(filterPrintRows(rows, { room }), { room });
+  expect(gridFor('藍天').columns).toHaveLength(2);
+  expect(gridFor('教室名稱待確認').columns).toHaveLength(2);
+  expect(rows.map(r => r.roomLabel).sort()).toEqual(screen.sort());
+  expect(rows.some(r => 'room_id' in r || 'room_name' in r)).toBe(false);
+  expect(rows.map(r => r.roomLabel).join()).not.toMatch(/717|722|728|734/);
+});
+
+it('uses only the current teacher’s own rooms even if another teacher has the same display name', async () => {
+  const s = await open('teacher', 1);
+  s.roomList = [{ id: '60', name: '月亮' }, { id: '70', name: '藍天' }];
+  s.courses = [course(1, 60), { ...course(2, 70), teacher_name: '老師1' }];
+  expect(s.visibleTeachers.map(t => t.roomIds)).toEqual([['60']]);
+  expect(s.visibleTeachers[0].roomLabel).toBe('教室 月亮');
+});
+
+it('gives each assigned room one stable label through sorting, duplicate rows and numeric/string ids', () => {
+  const labels = fc.array(fc.constantFrom('藍天', '藍天（同名 1）', '晨光', '302', ''), { minLength: 2, maxLength: 15 });
+  fc.assert(fc.property(labels, names => {
+    const rooms = names.map((name, i) => ({ name, id: i + 1 }));
+    const courses = rooms.flatMap(({ id }) => [{ room_id: id }, { room_id: String(id) }]);
+    const rows = calendarRoomOptions(courses, rooms, []);
+    expect(new Set(rows.map(r => r.id))).toEqual(new Set(rooms.map(r => String(r.id))));
+    expect(new Set(rows.map(r => r.name)).size).toBe(names.length);
+    expect(calendarRoomOptions([...courses].reverse(), [...rooms].reverse(), [])).toEqual(rows);
+  }), { seed: 20261216, numRuns: 100 });
+});

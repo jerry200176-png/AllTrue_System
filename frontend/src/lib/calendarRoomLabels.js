@@ -36,13 +36,18 @@ export function calendarRoomOptions(courses, rooms, shared) {
     return { id, name };
   });
   options.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant', { numeric: true }) || a.id.localeCompare(b.id));
+  // A real room may itself be named e.g. 藍天（同名 1）. Reserve those names too.
+  const reserved = new Set(counts.keys());
   const seen = new Map();
   for (const option of options) {
     const name = option.name;
     if (counts.get(name) < 2) continue;
-    const n = (seen.get(name) || 0) + 1;
+    let n = seen.get(name) || 0;
+    do {
+      n += 1;
+      option.name = name + '（同名 ' + n + '）';
+    } while (reserved.has(option.name));
     seen.set(name, n);
-    option.name = name + '（同名 ' + n + '）';
   }
   return options;
 }
