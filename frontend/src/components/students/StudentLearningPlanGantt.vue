@@ -6,7 +6,7 @@ import { studentProfileApi as api } from '../../lib/studentProfileApi';
 import { GRADES, SUBJECTS } from '../../lib/constants';
 import { ymdInTaipei } from '../../lib/sessionDates';
 import {
-  STATE_LABELS, activeCourses, barSpan, buildTimeline, currentPlans, dateRangeText, examMarkers, lessonDoneText, markerPercent, summaryText, unitAriaText, unitState,
+  STATE_LABELS, activeCourses, barSpan, buildTimeline, currentPlans, dateRangeText, examMarkers, latestExamScoreText, lessonDoneText, markerPercent, summaryText, unitAriaText, unitState,
 } from '../../lib/learningPlanGantt';
 import ConfirmDialog from '../app-overlay/ConfirmDialog.vue';
 import { Badge } from '../ui/badge';
@@ -308,6 +308,7 @@ onBeforeUnmount(() => { scope += 1; loadSeq += 1; templateSeq += 1; });
               </Button>
               <Badge v-else variant="outline">{{ c.agrees ? summaryText(s.plan).behind : '落後進度待核對' }}</Badge>
               <Badge variant="outline">{{ summaryText(s.plan).exam }}</Badge>
+              <Badge v-if="latestExamScoreText(s.plan.latest_exam_score)" variant="outline" data-testid="latest-exam-score">{{ latestExamScoreText(s.plan.latest_exam_score) }}</Badge>
               <span class="tw:text-sm tw:text-muted-foreground">計畫期間 {{ s.plan.plan_start }} 至 {{ s.plan.plan_end }}</span>
             </div>
             <div v-if="!readOnly" class="tw:flex tw:flex-wrap tw:gap-2">

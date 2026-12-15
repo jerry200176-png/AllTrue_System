@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-15-exam-score-in-learning-plan
+    published_at: "2026-12-15"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 學習計畫同步顯示最近段考成績
+    summary: 學生學習計畫甘特圖上方現會自動帶出該科最近一次段考成績、進步幅度與待核對標記。
+    items:
+      - category: improved
+        text: 老師與主任查看個人學習計畫時，可直接對照該科最近段考分數與較上次增減。
+      - category: improved
+        text: 若家長自填成績與老師紀錄不一致，會同步標示「待核對」提醒確認。
+    source_refs:
+      - "changelog:2026-12-15:exam-score-in-learning-plan"
