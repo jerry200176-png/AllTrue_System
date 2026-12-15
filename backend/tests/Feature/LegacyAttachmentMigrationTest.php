@@ -3,6 +3,9 @@
 namespace Tests\Feature;
 
 use App\Services\BugReportService;
+use App\Services\LegacyAttachmentMigration;
+use Eris\Generators;
+use Eris\TestTrait;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
 use League\Flysystem\UnableToDeleteFile;
@@ -13,6 +16,40 @@ use Tests\TestCase;
 final class LegacyAttachmentMigrationTest extends TestCase
 {
     use RefreshDatabase;
+    use TestTrait;
+
+    public function test_binary_transfers_preserve_every_distinct_copy_and_retries_converge(): void
+    {
+        $this->seed = (int) (getenv('ERIS_SEED') ?: 6387);
+        $this->limitTo(32)->forAll(Generators::choose(0, 8193), Generators::choose(0, 255))
+            ->then(function (int $length, int $octet): void {
+                $public = Storage::fake('public');
+                $local = Storage::fake('local');
+                $migrate = new LegacyAttachmentMigration($public, $local);
+                $bytes = substr(str_repeat(chr($octet)."\0\xff", 2731), 0, $length);
+                $other = $bytes === '' ? "\0" : chr($octet ^ 1).substr($bytes, 1);
+                $ready = 'bug-reports/10/合成.png';
+                $retry = 'chat-attachments/20/同名.png';
+                $conflict = 'bug-reports/30/同名.png';
+                foreach ([$ready, $retry, $conflict] as $path) {
+                    $this->assertTrue($public->put($path, $bytes));
+                }
+                $this->assertTrue($local->put($retry, $bytes));
+                $this->assertTrue($local->put($conflict, $other));
+
+                foreach ([$ready, $retry] as $path) {
+                    $this->assertNull($migrate->transfer($path));
+                    $this->assertSame($bytes, $local->get($path));
+                    $public->assertMissing($path);
+                }
+                for ($attempt = 1; $attempt <= 2; $attempt++) {
+                    $this->assertSame('destination_mismatch', $migrate->transfer($conflict));
+                    $this->assertSame($bytes, $public->get($conflict));
+                    $this->assertSame($other, $local->get($conflict));
+                }
+                $this->assertEqualsCanonicalizing([$ready, $retry, $conflict], $local->allFiles());
+            });
+    }
 
     public function test_one_uncreatable_directory_preserves_the_source_and_other_work_and_retries_next_run(): void
     {
