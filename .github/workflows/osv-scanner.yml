@@ -34,6 +34,8 @@ jobs:
       scan-args: |-
         --lockfile=./backend/composer.lock
         --lockfile=./frontend/package-lock.json
+        --lockfile=./frontend/e2e/visual-fonts/package-lock.json
+        --lockfile=./package-lock.json
       upload-sarif: false
       # advisory（不擋）：阻擋型 gate 是 ci.yml 的 composer/npm audit（HIGH/CRITICAL）。
       # 此深掃列出全部嚴重度供月度 review，避免 Laravel-8／dev-only Medium 造成長紅噪音。
