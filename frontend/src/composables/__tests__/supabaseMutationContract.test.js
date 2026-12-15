@@ -57,6 +57,21 @@ describe('API compatibility query builder', () => {
     expect(localStorage.getItem('alltrue_session')).toBe(next);
   });
 
+  it.each([401, 419])('does not log out the replacement role after an old %s with the same token', async status => {
+    const session = { user: { id: 17, role: 'director' }, access_token: 'offline-same' };
+    const next = JSON.stringify({ ...session, user: { id: 17, role: 'teacher' } });
+    localStorage.setItem('alltrue_session', JSON.stringify(session));
+    const notify = vi.spyOn(supabase.auth, '_notify');
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      localStorage.setItem('alltrue_session', next);
+      return new Response('{}', { status });
+    });
+    const { error } = await supabase.from('schedules').select('id');
+    expect(error?.message).toBeTruthy();
+    expect(notify).not.toHaveBeenCalled();
+    expect(localStorage.getItem('alltrue_session')).toBe(next);
+  });
+
   it.each([401, 419])('still signs out the current session on %s', async status => {
     const session = { user: { id: 17 }, access_token: 'offline-current' };
     localStorage.setItem('alltrue_session', JSON.stringify(session));

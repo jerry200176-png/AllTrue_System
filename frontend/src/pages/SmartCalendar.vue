@@ -632,7 +632,6 @@ import { isDirectorRole } from '../lib/roleCapabilities.js';
 import { toCalendarEvalRecords } from '../lib/calendarEvalRecords.js';
 import { ConfirmDialog } from '@/components/app-overlay';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
-import { usePageLifetime } from '../composables/usePageLifetime';
 import { askConfirm } from '../composables/useConfirmDialog';
 import { useToast } from '../composables/useToast';
 import TrialHoldDialog from '../components/calendar/TrialHoldDialog.vue';
@@ -720,7 +719,7 @@ import { useCalendarReschedule } from '../composables/calendar/useCalendarResche
 import { useSessionRecovery } from '../composables/useSessionRecovery.js';
 import { usePartnerCampuses } from '../composables/usePartnerCampuses';
 import { courseIdOf, resolveCalendarFocusCourse } from '../lib/workflowNavigationContext.js';
-import { trackedFetch as trackedFetchForPage } from '../lib/loadingBar';
+import { trackedFetch } from '../lib/loadingBar';
 
 const props = defineProps({
   branchId: [String, Number],
@@ -767,22 +766,15 @@ const getToken = async () => {
 // Founder 2026-12-04: teacher colours a director picked. A failed load or save keeps what is on screen.
 const teacherColorRequest = async (path = '', init = {}) => {
   try {
-    const token = await getToken();
-    if (!pageLifetime.active) return;
     const res = await trackedFetch(`/api/v1/calendar/teacher-colors${path}`, {
-      ...init, headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'Content-Type': 'application/json' },
+      ...init, headers: { Authorization: `Bearer ${await getToken()}`, Accept: 'application/json', 'Content-Type': 'application/json' },
     });
-    if (!res.ok) return;
-    const { colors } = await res.json();
-    if (pageLifetime.active) setTeacherColorChoices(colors);
+    if (res.ok) setTeacherColorChoices((await res.json()).colors);
   } catch { /* keep the colours on screen */ }
 };
 // One person can have several accounts merged into one column: the choice is saved for each of them.
 const saveTeacherColor = async (teacherIds, color) => {
-  for (const id of teacherIds) {
-    if (!pageLifetime.active) return;
-    await teacherColorRequest(`/${id}`, { method: 'PUT', body: JSON.stringify({ color }) });
-  }
+  for (const id of teacherIds) await teacherColorRequest(`/${id}`, { method: 'PUT', body: JSON.stringify({ color }) });
 };
 onMounted(() => teacherColorRequest());
 
@@ -845,9 +837,6 @@ const editingActionDate = ref('');
 const editingException = ref(null); // When editing a rescheduled/extra schedule, holds the exception object
 const deletingException = ref(false);
 const exceptionDeleteError = ref('');
-const pageLifetime = usePageLifetime();
-const { alert, confirm } = pageLifetime;
-const trackedFetch = pageLifetime.guardFetch(trackedFetchForPage);
 const calendarToast = useToast();
 const conflictWarning = ref('');
 const courseEvalRecords = ref([]);
@@ -1657,7 +1646,6 @@ const loadTrialHolds = async () => {
   // ponytail: a failed read only hides the cards; the server still refuses a clash with an existing hold.
   try {
     holdToken.value = (await getToken()) || '';
-    if (!pageLifetime.active) return;
     trialHolds.value = await getTrialHolds(holdToken.value, ymdOfDow(1), ymdOfDow(7));
   } catch { trialHolds.value = []; }
 };
@@ -2037,11 +2025,7 @@ const teacherGroups = computed(() => {
 });
 
 // --- Room Loading & CRUD ---
-let roomRequest = 0;
 const loadRooms = async () => {
-  if (!pageLifetime.active) return;
-  const request = ++roomRequest;
-  const isCurrent = () => pageLifetime.active && request === roomRequest;
   const session = JSON.parse(localStorage.getItem('alltrue_session') || '{}');
   const token = session?.access_token || '';
   if (!token || (!isTeacher.value && !props.branchId)) return;
@@ -2053,10 +2037,8 @@ const loadRooms = async () => {
     });
     if (res.ok) {
       const json = await res.json();
-      if (!isCurrent()) return;
       roomList.value = Array.isArray(json) ? json : (json?.data || []);
     }
-    if (!isCurrent()) return;
     // #5874: never keep the previous campus's shared rooms; until (or unless) the new list arrives the picker uses roomList.
     pickerRoomList.value = [];
     if (props.branchId) {
@@ -2065,7 +2047,6 @@ const loadRooms = async () => {
       });
       if (shared.ok) {
         const json = await shared.json();
-        if (!isCurrent()) return;
         pickerRoomList.value = Array.isArray(json) ? json : [];
       }
     }
@@ -2521,7 +2502,6 @@ const submitModal = async () => {
           .map((c) => c.id)
       : [editingCourseId.value];
     for (const id of siblingIds) {
-      if (!pageLifetime.active) return;
       const res = await supabase.from('student-classes').update(payload).eq('id', id);
       if (res.error) {
         alert(res.error.message || '儲存失敗，請稍後再試');
@@ -2547,7 +2527,6 @@ const submitModal = async () => {
     }
   }
 
-  if (!pageLifetime.active) return;
   editingActionDate.value = '';
   showModal.value = false;
   await loadCourses();
@@ -2565,7 +2544,7 @@ const deleteException = async () => {
   }
   const label = exc.subject ? `${exc.student_name} ${getSubjectLabel(exc.subject)}` : '';
   const accepted = await askConfirm({ title: '刪除這筆調課？', message: label, confirmLabel: '刪除調課', danger: true });
-  if (!pageLifetime.active || !accepted || !showModal.value || editingException.value !== exc || deletingException.value) return;
+  if (!accepted || !showModal.value || editingException.value !== exc || deletingException.value) return;
 
   let pairedId = exc.original_schedule_id;
   if (!pairedId && exc.student_course_id) {
@@ -2588,8 +2567,6 @@ const deleteException = async () => {
   deletingException.value = true;
   try {
     for (const id of ids) {
-      // A paired deletion needs the original page for both requests.
-      if (!pageLifetime.active) return;
       const { error } = await supabase.from('schedules').delete().eq('id', id);
       if (error) throw new Error(error.message || '刪除失敗，請稍後再試。');
       destinationDeleted = true;
@@ -2600,7 +2577,6 @@ const deleteException = async () => {
     deletingException.value = false;
   }
 
-  if (!pageLifetime.active) return;
   if (!destinationDeleted) {
     if (showModal.value && editingException.value === exc) exceptionDeleteError.value = deleteError;
     else calendarToast.error(deleteError);
@@ -2611,7 +2587,6 @@ const deleteException = async () => {
     showModal.value = false;
   }
   await loadCourses();
-  if (!pageLifetime.active) return;
   if (deleteError || !pairedId) {
     calendarToast.warning(`調課已刪除，原排課紀錄未能確認。${deleteError || '請核對原時段。'}`);
   } else {
@@ -2816,7 +2791,6 @@ const submitMoveContract = async () => {
   mc.submitting = true;
   try {
     const preview = await moveContractRequest(row.id, { ...body, dry_run: true });
-    if (!pageLifetime.active || moveContract.value !== mc || !mc.open || cancelTargetSession.value?.id !== row.id) return;
     const line = (k, label) => label + ' #' + preview.before[k].id + '：已用 ' + preview.before[k].used_sessions
       + ' → ' + preview.after[k].used_sessions + '，剩餘 ' + preview.before[k].remaining_sessions
       + ' → ' + preview.after[k].remaining_sessions;
@@ -2827,7 +2801,6 @@ const submitMoveContract = async () => {
       return;
     }
     const data = await moveContractRequest(row.id, body);
-    if (!pageLifetime.active || moveContract.value !== mc) return;
     showModal.value = false;
     await loadCourses();
     alert((data.message || '已改派') + (data.warnings?.length ? '\n注意：' + data.warnings.join('；') : ''));

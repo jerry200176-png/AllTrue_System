@@ -2,9 +2,10 @@
 // /api/ calls so a bug report can say which request broke. Never reads request bodies
 // or auth headers; query strings are dropped (may carry PII). From a 4xx JSON answer it keeps only
 // the machine `code` and the masked `message` the screen showed, so triage does not have to ask the reporter.
+import { captureRequestScope, invalidateRequestScope } from './requestScope.js';
+
 const MAX = 5;
 const failures = [];
-let captureRevision = 0;
 let installed = false;
 
 function record(input, init, status, headers) {
@@ -46,13 +47,13 @@ export function installFetchRecorder() {
   const orig = window.fetch.bind(window);
   window.fetch = async (input, init) => {
     // A request may fail after sign-out or a campus switch, even after switching back.
-    const revision = captureRevision;
+    const current = captureRequestScope();
     try {
       const res = await orig(input, init);
-      if (revision === captureRevision && !res.ok) attachReason(record(input, init, res.status, res.headers), res);
+      if (!res.ok && current()) attachReason(record(input, init, res.status, res.headers), res);
       return res;
     } catch (err) {
-      if (revision === captureRevision) record(input, init, 0, null);
+      if (current()) record(input, init, 0, null);
       throw err;
     }
   };
@@ -104,7 +105,7 @@ export function getRecentMessages() {
 
 /** Forget breadcrumbs at identity/campus boundaries so the next user's report never carries them. */
 export function clearUiBreadcrumbs() {
-  captureRevision += 1;
+  invalidateRequestScope();
   clicks.length = 0;
   messages.length = 0;
   failures.length = 0; // failures now carry the server's message: never let them cross a sign-out or campus switch

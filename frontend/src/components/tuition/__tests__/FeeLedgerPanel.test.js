@@ -185,20 +185,3 @@ it('blocks a charge for more than 200 students with a clear message', async () =
   expect(text()).toContain('一次最多 200 位');
   expect(dlgBtn('建立代收款').disabled).toBe(true);
 });
-
-it('keeps an old payment result and the refresh out of the next campus', async () => {
-  wrapper = mountIt();
-  await flushPromises();
-  await click(btn('收款'));
-  let finish;
-  mockFetch.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-  await click(dlgBtn('登記收款'));
-  expect(posts()).toHaveLength(1);
-  wrapper.unmount();
-  wrapper = null;
-  mockFetch.mockClear();
-  finish(res({}));
-  await flushPromises();
-  expect(toast.success).not.toHaveBeenCalled();
-  expect(mockFetch).not.toHaveBeenCalled();
-});

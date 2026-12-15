@@ -1,21 +1,17 @@
 import { ref, computed, watch, onUnmounted } from 'vue';
-import { usePageLifetime } from './usePageLifetime';
 import { authedFetch, getAccessToken } from '../lib/authedFetch';
 import { buildEditTeacherOptions } from '../lib/courseTeacherOptions.js';
 
 export const CAMPUS_PARTNERS_UPDATED_EVENT = 'campus-partners-updated';
 
-function usePartnerFetch() {
-  const page = usePageLifetime();
-  return async (url, init = {}) => {
-    const token = await getAccessToken();
-    if (!page.active || !token) return null;
-    const res = await authedFetch(url, init, token);
-    if (!page.active || res?.status !== 401) return res;
-    const refreshed = await getAccessToken();
-    if (!page.active || !refreshed) return res;
-    return authedFetch(url, init, refreshed);
-  };
+async function defaultFetchWithRetry(url, init = {}) {
+  const token = await getAccessToken();
+  if (!token) return null;
+  const res = await authedFetch(url, init, token);
+  if (res?.status !== 401) return res;
+  const refreshed = await getAccessToken();
+  if (!refreshed) return res;
+  return authedFetch(url, init, refreshed);
 }
 
 export function notifyCampusPartnersUpdated() {
@@ -29,7 +25,7 @@ export function notifyCampusPartnersUpdated() {
  * Clears immediately when branchId changes to prevent cross-branch leakage, but
  * preserves current options during same-branch background refreshes (no flicker).
  */
-export function usePartnerCampuses(getBranchId, { fetchFn = usePartnerFetch(), enabled = null } = {}) {
+export function usePartnerCampuses(getBranchId, { fetchFn = defaultFetchWithRetry, enabled = null } = {}) {
   const partnerCampuses = ref([]);
   const currentBranchName = ref('');
   let reqSeq = 0;
@@ -112,7 +108,7 @@ export function useTeachingCampusEditPickers({
   currentBranchName,
   baseTeachers,
   baseRooms,
-  fetchFn = usePartnerFetch(),
+  fetchFn = defaultFetchWithRetry,
 }) {
   const partnerEditTeachers = ref([]);
   const partnerEditRooms = ref([]);

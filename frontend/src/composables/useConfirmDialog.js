@@ -1,4 +1,3 @@
-import { usePageLifetime } from './usePageLifetime';
 import { onBeforeUnmount, onDeactivated, ref, watch } from 'vue';
 
 // Promise-based replacement for window.confirm(): `await askConfirm({...})` resolves true/false.
@@ -28,7 +27,6 @@ export function settleConfirm(answer) {
 
 // Capture before the first await. A late response cannot open a prompt in a different page scope.
 export function useScopedConfirm(scope) {
-  const page = usePageLifetime();
   let version = 0;
   let owner = null;
   const cancel = () => {
@@ -41,7 +39,7 @@ export function useScopedConfirm(scope) {
   onBeforeUnmount(cancel);
   return () => {
     const current = version;
-    const owns = () => page.active && current === version;
+    const owns = () => current === version;
     async function ask(options) {
       if (!owns()) return false;
       const answer = askConfirm(options);

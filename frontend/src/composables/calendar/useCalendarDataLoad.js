@@ -1,5 +1,4 @@
 import { ref } from 'vue';
-import { usePageLifetime } from '../usePageLifetime';
 import { supabase } from '../../supabase';
 import { fetchClassSessionsProjection, mapSessionViewModelsForCalendar, mergeSessionsByCourse } from '../../lib/classSessionsApi';
 import { fetchAllPages } from '../../lib/pagedFetchAll';
@@ -39,8 +38,6 @@ export function useCalendarDataLoad({
   // `teachers` / `teachersLoaded`, so a slow response for an old campus can
   // neither mark readiness nor overwrite the newer campus's options.
   let teachersRequestSeq = 0;
-  let studentsRequestSeq = 0;
-  const pageLifetime = usePageLifetime();
   // #5183: only the latest window/campus load owns course state and progress.
   let coursesRequestSeq = 0;
   const lastCalendarFetch = ref(null);
@@ -60,9 +57,8 @@ export function useCalendarDataLoad({
 
   // quiet: background refetch for a kept-alive page, no loading flag/overlay; rows stay until the new ones arrive.
   const loadCourses = async (opts) => {
-    if (!pageLifetime.active) return;
     const requestSeq = ++coursesRequestSeq;
-    const isCurrent = () => pageLifetime.active && requestSeq === coursesRequestSeq;
+    const isCurrent = () => requestSeq === coursesRequestSeq;
     const quiet = opts?.quiet === true;
     const session = JSON.parse(localStorage.getItem('alltrue_session') || '{}');
     const token = session?.access_token || '';
@@ -119,9 +115,7 @@ export function useCalendarDataLoad({
           userId: uid,
           schedStart,
           schedEnd,
-          fetchAllPages: (url, auth, options) => fetchAllPages(url, auth, {
-            ...options, fetcher: pageLifetime.guardFetch(),
-          }),
+          fetchAllPages,
           onProgress: (loaded, total) => {
             if (!isCurrent()) return;
             if (!quiet) calendarLoadProgress.value = `載入課程與排程中… ${loaded}/${total}`;
@@ -274,10 +268,7 @@ export function useCalendarDataLoad({
   };
 
   const loadStudents = async () => {
-    const seq = ++studentsRequestSeq;
-    const isLatest = () => pageLifetime.active && seq === studentsRequestSeq;
     const { data: { session: sess } } = await supabase.auth.getSession();
-    if (!isLatest()) return;
     const token = sess?.access_token;
     if (!token) return;
     const teacherMode = typeof isTeacher === 'function' ? isTeacher() : !!isTeacher?.value;
@@ -289,21 +280,18 @@ export function useCalendarDataLoad({
         headers: { Authorization: `Bearer ${token}` },
       });
       const json = await res.json();
-      if (!isLatest()) return;
       allStudents.value = Array.isArray(json) ? json : (json?.data || []);
     } catch (e) {
-      if (!isLatest()) return;
       let query = supabase.from('students').select('id, name');
       if (!teacherMode && bid) query = query.eq('branch_id', bid);
       const { data } = await query;
-      if (!isLatest()) return;
       allStudents.value = Array.isArray(data) ? data : (data?.data || []);
     }
   };
 
   const loadTeachers = async () => {
     const seq = ++teachersRequestSeq;
-    const isLatest = () => pageLifetime.active && seq === teachersRequestSeq;
+    const isLatest = () => seq === teachersRequestSeq;
     teachersLoaded.value = false;
     const { data: { session: sess } } = await supabase.auth.getSession();
     if (!isLatest()) return;

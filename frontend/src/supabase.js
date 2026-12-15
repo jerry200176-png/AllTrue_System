@@ -9,6 +9,7 @@
  */
 import { actingAsHeaders } from './lib/staffActingContext.js';
 import { readStoredSession } from './lib/authSessionIdentity.js';
+import { changedPageOwner, pageOwner } from './lib/requestScope.js';
 import { humanizeApiErrorMessage } from './lib/humanizeApiErrorMessage.js';
 
 const API_BASE = (import.meta.env.VITE_API_BASE || '/api') + '/v1';
@@ -246,7 +247,7 @@ class QueryBuilder {
         let url, options;
 
         // Read session token from localStorage and include in all requests
-        const session = JSON.parse(localStorage.getItem('alltrue_session') || 'null');
+        const session = readStoredSession();
         const token = session?.access_token;
         const actingHeaders = actingAsHeaders();
         const authHeaders = token
@@ -341,7 +342,8 @@ class QueryBuilder {
         if ((resp.status === 401 || resp.status === 419) && token) {
             // The response belongs to the original request. A sign-in or token
             // refresh in any tab must not be cleared by a previous session's 401.
-            if (readStoredSession()?.access_token !== token) {
+            const latest = readStoredSession();
+            if (latest?.access_token !== token || changedPageOwner(pageOwner(session), pageOwner(latest))) {
                 return { data: null, error: { message: '登入狀態已變更，請先核對結果。' } };
             }
             return forceSignOut(json?.error?.message || '登入已過期，請重新登入');
@@ -379,7 +381,7 @@ class QueryBuilder {
 
 // Auth module
 const auth = {
-    _session: JSON.parse(localStorage.getItem('alltrue_session') || 'null'),
+    _session: readStoredSession(),
     _listeners: [],
 
     async getSession() {

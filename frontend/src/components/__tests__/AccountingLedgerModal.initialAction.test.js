@@ -31,18 +31,6 @@ function mountLedger({ courses, invoices = [], receipts = [], props = {}, role =
 
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); document.body.innerHTML = ''; });
 
-it('does not request monthly drafts or reload an old ledger after a campus change', async () => {
-  const w = mountLedger({ courses: [course(11)] });
-  const reload = w.vm.reload;
-  expect(fetch).toHaveBeenCalledTimes(1);
-  expect(fetch.mock.calls[0][0]).toContain('/accounting/ledger?');
-  w.unmount(); // The response for this campus is still pending.
-  await flushPromises();
-  expect(fetch).toHaveBeenCalledTimes(1);
-  await reload(); // A previously submitted entry can also finish after unmount.
-  expect(fetch).toHaveBeenCalledTimes(1);
-});
-
 describe('學生帳務 · 右側收款面板 (sheetEntry, #4659 step 3)', () => {
   it('offers the next confirmation while the optional renewal draft read is still pending', async () => {
     let releaseDrafts;

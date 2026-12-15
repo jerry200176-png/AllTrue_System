@@ -749,9 +749,8 @@ import { ref, computed, watch, nextTick, onActivated, onUnmounted } from 'vue';
 import { registerPageDiagnostics } from '@/lib/pageDiagnostics';
 import { isDirectorRole } from '../lib/roleCapabilities.js';
 import { summarizeBatchResults } from '../lib/batchResultSummary.js';
-import { usePageLifetime } from '../composables/usePageLifetime';
 import { useToast } from '../composables/useToast';
-import { authedFetch as authedFetchForPage } from '../lib/authedFetch.js';
+import { authedFetch } from '../lib/authedFetch.js';
 import WaiveCourseDialog from '../components/tuition/WaiveCourseDialog.vue';
 import { exportBillsXlsx } from '../lib/billExport.js';
 import * as paymentActions from '../lib/paymentActions.js';
@@ -808,8 +807,6 @@ const props = defineProps({
 
 const emit = defineEmits(['navigate', 'clear-initial-tab', 'clear-initial-context']);
 
-const pageLifetime = usePageLifetime();
-const authedFetch = pageLifetime.guardFetch(authedFetchForPage);
 const loading = ref(false);
 const error = ref('');
 
@@ -1268,7 +1265,6 @@ async function submitBatchReport() {
     }, token);
     responseStatus = resp.status;
     const json = await resp.json().catch(() => ({}));
-    if (!pageLifetime.active) return;
     if (resp.status < 500) batchRecordKey = ''; // the server answered: the next press is a new record (a 5xx may still have recorded)
     if (!resp.ok && resp.status !== 207) {
       throw new Error(humanizeApiErrorMessage(json.message || `送出失敗（${resp.status}）`));
@@ -1282,7 +1278,6 @@ async function submitBatchReport() {
     finishBillingWorkflow(workflowStep, 'completed', { result: resp.status === 207 ? 'partial' : 'ok' });
     void trackWorkflowEvent('billing', 'returned', props.branchId, { step: workflowStep, target: 'queue' });
   } catch (e) {
-    if (!pageLifetime.active) return;
     showToast(e.message || '批次回報失敗', 'error');
     billingWorkflowError(workflowStep, responseStatus || e);
   } finally {
@@ -1316,7 +1311,6 @@ async function submitBatchConfirm() {
     }, token);
     responseStatus = resp.status;
     const json = await resp.json().catch(() => ({}));
-    if (!pageLifetime.active) return;
     if (!resp.ok && resp.status !== 207) {
       throw new Error(humanizeApiErrorMessage(json.message || `確認失敗（${resp.status}）`));
     }
@@ -1328,7 +1322,6 @@ async function submitBatchConfirm() {
     finishBillingWorkflow(workflowStep, 'completed', { result: resp.status === 207 ? 'partial' : 'ok' });
     void trackWorkflowEvent('billing', 'returned', props.branchId, { step: workflowStep, target: 'queue' });
   } catch (e) {
-    if (!pageLifetime.active) return;
     showToast(e.message || '批次確認失敗', 'error');
     billingWorkflowError(workflowStep, responseStatus || e);
   } finally {
@@ -1380,7 +1373,6 @@ function openReceiptByReport(reportId) {
 
 const roster = ref(null);
 function refreshActiveTab() {
-  if (!pageLifetime.active) return;
   if (activeAccountingTab.value === 'roster') {
     roster.value?.reload();
   } else if (activeAccountingTab.value === 'monthly') {
@@ -1446,7 +1438,6 @@ const ledgerInitialAction = ref(null);
 const pendingPrintTimers = new Set();
 
 onUnmounted(() => {
-  campusStudentsSeq++;
   for (const timerId of pendingPrintTimers) {
     clearTimeout(timerId);
   }
@@ -1498,7 +1489,7 @@ async function exportBills(payload) {
   if (!payload.items.length || csvExporting.value) return;
   csvExporting.value = true;
   try {
-    await exportBillsXlsx({ branchId: props.branchId, ...payload }, () => pageLifetime.active);
+    await exportBillsXlsx({ branchId: props.branchId, ...payload });
     showToast(`已匯出 ${payload.items.length} 筆`);
   } catch (e) {
     showToast(humanizeApiErrorMessage(e.message, '匯出失敗'), 'error');
@@ -1508,7 +1499,6 @@ async function exportBills(payload) {
 }
 
 async function loadAlerts({ quiet = false } = {}) {
-  if (!pageLifetime.active) return;
   loading.value = !quiet;
   error.value = '';
   try {
@@ -1545,7 +1535,6 @@ async function loadAlerts({ quiet = false } = {}) {
 }
 
 async function loadAccountingPayments() {
-  if (!pageLifetime.active) return;
   accountingLoading.value = true;
   accountingError.value = '';
   receiptSelection.clear();
@@ -1582,7 +1571,6 @@ async function loadAccountingPayments() {
 }
 
 async function loadSettledCourses() {
-  if (!pageLifetime.active) return;
   settledLoading.value = true;
   settledError.value = '';
   try {
@@ -1640,7 +1628,6 @@ async function exportAccountingCSV() {
   accountingExporting.value = true;
   try {
     const payload = await fetchAccountingExportRows();
-    if (!pageLifetime.active) return;
     const data = payload.data || [];
     if (!data.length) {
       showToast('目前篩選條件沒有可匯出的收據流水紀錄', 'warning');
@@ -1669,7 +1656,6 @@ async function exportAccountingPDF() {
 
   try {
     const payload = await fetchAccountingExportRows();
-    if (!pageLifetime.active) { printWindow.close(); return; }
     const data = payload.data || [];
     if (!data.length) {
       printWindow.close();
@@ -1773,7 +1759,6 @@ const _toast = useToast();
 
 // issue 708：繳費錯誤等場景沿用全站統一的通知。
 function showToast(msg, type = 'success') {
-  if (!pageLifetime.active) return;
   ({ error: _toast.error, warning: _toast.warning, success: _toast.success }[type] || _toast.success)(msg);
 }
 
@@ -1849,23 +1834,19 @@ function openVoidDialog(row) {
 }
 
 async function confirmVoid() {
-  if (!pageLifetime.active || voidLoading.value || !voidTarget.value || !voidReason.value.trim()) return;
-  const target = voidTarget.value;
-  const reason = voidReason.value.trim();
+  if (!voidTarget.value || !voidReason.value.trim()) return;
 
   voidLoading.value = true;
   try {
     // Issue 4011: a package row's receipt can sit on a non-anchor member; reverse the report the row shows, not the anchor's.
     const pkgReceipt = voidTarget.value.package_id != null ? Number(voidTarget.value.receipt_report_id || 0) : 0;
     const reportId = Number(voidTarget.value.report_id || 0) || pkgReceipt || await findConfirmedReportForClass(voidTarget.value);
-    if (!pageLifetime.active || !voidDialogOpen.value || voidTarget.value !== target) return;
     if (!reportId) {
       showToast('找不到此課程的已確認核帳紀錄', 'error');
       return;
     }
 
-    const res = await paymentActions.voidReport(reportId, reason);
-    if (!pageLifetime.active || voidTarget.value !== target) return;
+    const res = await paymentActions.voidReport(reportId, voidReason.value.trim());
     if (!res.ok) throw new Error(res.message);
     voidDialogOpen.value = false;
     showToast('已撤銷收款，狀態已重置', 'warning');

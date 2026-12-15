@@ -6,14 +6,14 @@ updates:
       - teacher
       - super_admin
     importance: digest
-    title: 切換分校後會關閉原校的明細
-    summary: 換校前請先儲存。其他分頁登出或換身分時，舊畫面也會關閉，請按「重新開啟教務系統」。
+    title: 其他分頁換帳號時會關閉舊畫面
+    summary: 看到「登入狀態已變更」時，請按「重新開啟教務系統」，確認帳號和分校再繼續。
     items:
       - category: fixed
-        text: 換校後再開意見表單，不會附上原分校的收款或課堂明細編號。
+        text: 在其他分頁換帳號、切換身分或登出後，原分頁不再顯示上一個人的資料。
       - category: fixed
-        text: 收款、調課或補登進行中請等結果再切換。若已切換，可能只完成一部分，請回原校核對，避免重複送出。
+        text: 換校前的排課提醒、未讀數或錯誤訊息不會因回應延遲出現在新校。
       - category: fixed
-        text: 編輯學生時只儲存一次，修改備註不會重新綁卡。若看到未確認的提示，請先核對結果。
+        text: 操作送出後請等結果再切換。若已切換，請先回原分校核對，避免重複送出。
     source_refs:
       - "changelog:2026-12-15:campus-page-context"

@@ -429,7 +429,6 @@
 </template>
 
 <script setup>
-import { usePageLifetime } from '../composables/usePageLifetime';
 import { ymdInTaipei } from '@/lib/sessionDates.js';
 import { computed, nextTick, onBeforeUnmount, reactive, ref, useId, watch } from 'vue';
 import { formatDate as fmtDate } from '../lib/billingDocumentView.js';
@@ -464,7 +463,7 @@ import AtHelpDisclosure from './design-system/AtHelpDisclosure.vue';
 import { useMonthlyRenewal } from '../composables/course-management/useMonthlyRenewal';
 import PaymentEntryModal from './PaymentEntryModal.vue';
 import PaymentAllocation from './tuition/PaymentAllocation.vue';
-import { trackedFetch as trackedFetchForPage } from '../lib/loadingBar';
+import { trackedFetch } from '../lib/loadingBar';
 import {
   canShowReceiptCoverage,
   coverageFromReceipt,
@@ -707,15 +706,12 @@ async function loadCoverage(kind, id) {
   if (payload.value === ledgerAtStart) coverage.value = { ...coverage.value, [key]: next };
 }
 
-const ledgerLifetime = usePageLifetime();
-const trackedFetch = ledgerLifetime.guardFetch(trackedFetchForPage);
 let ledgerRequestVersion = 0;
 let userMovedInLedger = false;
 function keepLedgerPosition() {
   userMovedInLedger = true;
 }
 async function loadLedger() {
-  if (!ledgerLifetime.active) return;
   closeReason(false); // the reload unmounts the reason field; cancel it rather than leave it hidden
   const requestVersion = ++ledgerRequestVersion;
   userMovedInLedger = false;
@@ -759,7 +755,7 @@ async function loadLedger() {
     if (documentsView.value) fold.rcpt = true;
     const armed = pendingInitialAction != null;
     draftsReady = loadDrafts(requestVersion);
-    runInitialAction(draftsReady, requestVersion);
+    runInitialAction(draftsReady);
     if (armed && !entryOpen.value) ledgerFellBack.value = true; // only the first load decides the fallback
   } catch (e) {
     if (requestVersion !== ledgerRequestVersion) return;
@@ -1390,15 +1386,12 @@ watch(sheetWaiting, (waiting) => {
   clearTimeout(waitTimer);
   if (waiting) waitTimer = setTimeout(() => { ledgerFellBack.value = true; }, 10000); // ledger never answered: show it with its own error/retry
 }, { immediate: true });
-onBeforeUnmount(() => {
-  ledgerRequestVersion++;
-  clearTimeout(waitTimer);
-});
+onBeforeUnmount(() => clearTimeout(waitTimer));
 // F-2: 'confirm' (list row 確認入帳) asks the card's own confirm question straight away.
 const autoConfirmId = ref(null);
 const autoReject = ref(false); // 'reject' reuses the same lead-card lookup, then asks for the reason
 watch(() => props.show, () => { autoConfirmId.value = null; autoReject.value = false; showDoneContracts.value = false; });
-async function runInitialAction(draftsReady, requestVersion) {
+async function runInitialAction(draftsReady) {
   const action = pendingInitialAction;
   pendingInitialAction = null;
   const id = Number(props.studentClassId || 0);
@@ -1413,7 +1406,6 @@ async function runInitialAction(draftsReady, requestVersion) {
   if (action === 'issue') {
     // Spec T3: 開帳單 on the list row asks the same 開立這期帳單？ question as the card button.
     await draftsReady;
-    if (requestVersion !== ledgerRequestVersion) return;
     // The drawer may have moved to another student (↑/↓) or closed while the drafts loaded.
     if (!props.show || Number(props.studentClassId || 0) !== id) return;
     const draft = draftFor(id);

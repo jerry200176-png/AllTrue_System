@@ -1514,10 +1514,9 @@ import { clearRowCachesForWinningRequest, createListLoadOutcome, fallbackListRow
 import { studentSchoolGradeLabel } from '../lib/studentSchoolGrade.js';
 import { buildContractChronology, contractStartDate } from '../lib/contractChronology.js';
 import { supabase } from '../supabase';
-import { usePageLifetime } from '../composables/usePageLifetime';
 import { registerPageDiagnostics } from '../lib/pageDiagnostics';
 import { buildCourseListSnapshot } from '../lib/courseListSnapshot';
-import { authedFetch as authedFetchForPage, getAccessToken } from '../lib/authedFetch';
+import { authedFetch, getAccessToken } from '../lib/authedFetch';
 import { isDirectorRole } from '../lib/roleCapabilities.js';
 import { useTransferSessions } from '../composables/course-management/useTransferSessions';
 import { useContractAmendment } from '../composables/course-management/useContractAmendment';
@@ -1631,7 +1630,7 @@ import {
 import { fetchTeacherAvailability, undoSubstitute } from '../lib/substituteApi.js';
 import { trialTargetPayload } from '../lib/trialTarget.js';
 import { listExceptionWorkflows } from '../api';
-import { trackedFetch as trackedFetchForPage } from '../lib/loadingBar';
+import { trackedFetch } from '../lib/loadingBar';
 import {
   buildCourseLeaveDeepLink,
   pendingLeaveSessionLabel,
@@ -1772,10 +1771,6 @@ const courseNavigationError = ref('');
 const handoffNarrowedList = ref(false);
 const convertTrialStudentId = ref(null);
 const coursesLoading = ref(true); // 首次載入完成前顯示骨架，避免「0 位學生」假空狀態
-const pageLifetime = usePageLifetime();
-const { alert } = pageLifetime;
-const trackedFetch = pageLifetime.guardFetch(trackedFetchForPage);
-const authedFetch = pageLifetime.guardFetch(authedFetchForPage);
 let courseLoadRequestId = 0;
 const allStudents = ref([]);
 const teachers = ref([]);
@@ -1968,9 +1963,9 @@ async function retryLoadCourseSessions(course) {
   if (sessionDataLoadFailed.value) {
     try {
       const token = await getAccessToken();
-      if (!pageLifetime.active || !token) return;
+      if (!token) return;
       const ok = await loadClassSessionsForCourses(courses.value, token);
-      if (pageLifetime.active && ok !== false) {
+      if (ok !== false) {
         const effectiveSessionsOk = await loadEffectiveSessionDates(courses.value, token);
         if (effectiveSessionsOk !== false) sessionDataLoadFailed.value = false;
       }
@@ -2239,7 +2234,6 @@ async function importBackfillCoursesFromCsv(event) {
 
     const toImport = parsedEntries.slice(0, 500);
     for (const row of toImport) {
-      if (!pageLifetime.active) return;
       if (!row.subject) {
         skipped.push(`科目無法辨識：${row.student_name}`);
         continue;
@@ -4374,19 +4368,14 @@ async function submitLeave() {
 }
 
 // A bulk-leave row skipped because its make-up lesson lands on the renewal: the same preview, confirm, apply as a single leave.
-const beginShiftReview = useScopedConfirm(() => [props.branchId, props.userRole, showBulkLeaveModal.value, bulkLeaveResult.value]);
 async function shiftSkippedBulkLeave(skip) {
-  if (!pageLifetime.active || skip.shiftPending) return;
-  const review = beginShiftReview();
+  if (skip.shiftPending) return;
   skip.shiftPending = true;
   skip.shiftNote = '';
   try {
-    const token = await getAccessToken();
-    if (!review.owns()) return;
     const outcome = await leaveWithRenewalShift({
-      role: props.userRole, sessionId: skip.class_session_id, token,
-      owns: review.owns,
-      ask: (message) => review.ask({ title: '改用續約順延？', message, confirmLabel: '確認順延' }),
+      role: props.userRole, sessionId: skip.class_session_id, token: await getAccessToken(),
+      ask: (message) => askConfirm({ title: '改用續約順延？', message, confirmLabel: '確認順延' }),
       onBlocked: (plan) => { skip.shiftNote = '這堂不能續約順延，沒有變更：' + plan.blockers.map((b) => b.message).join('；'); },
     });
     if (outcome === 'ordinary') skip.shiftNote = '這堂不適用續約順延，沒有變更。請改用單堂請假或調課。';
@@ -4902,7 +4891,6 @@ function onCourseWaived() {
 const loadCourses = async (page = 1) => {
   const requestId = ++courseLoadRequestId;
   closedCourseNotice.value = null;
-  if (!pageLifetime.active) return;
   courseNavigationError.value = '';
   const quiet = quietRefreshNext;
   quietRefreshNext = false;
@@ -4923,7 +4911,6 @@ const loadCourses = async (page = 1) => {
   const listKey = JSON.stringify([props.branchId, page, filters.value, selectedTrustStudentId, pendingConvertTrialId.value, pendingManualSessionId.value, pendingLessonsCourseId.value, convertTrialStudentId.value]);
   try {
     const { data: { session: sess } } = await supabase.auth.getSession();
-    if (!isCurrentListRequest(requestId, courseLoadRequestId)) return;
     let token = sess?.access_token;
     if (!token) {
       try {
@@ -5000,7 +4987,6 @@ const loadCourses = async (page = 1) => {
       }
     }
   } catch (_) {}
-  if (!isCurrentListRequest(requestId, courseLoadRequestId)) return;
   let query = supabase
     .from('student-classes')
     .select('*, student:students(name, remaining_lessons), teacher:profiles(username)')
@@ -5063,7 +5049,6 @@ const loadCourses = async (page = 1) => {
   const isCurrent = () => isCurrentListRequest(requestId, courseLoadRequestId);
   try {
     const token = await getAccessToken();
-    if (!isCurrent()) return;
     sessionDataLoadFailed.value = false;
     const sessionsOk = await loadClassSessionsForCourses(result, token || '', isCurrent);
     if (!isCurrent()) return;
@@ -5327,7 +5312,7 @@ const loadStudents = async () => {
       // Every page: the 新增課程 scheduler searches only these options, so a campus over 500 students needs them all.
       const { data: arr } = await fetchAllPages(`/api/v1/students?branch_id=${encodeURIComponent(branchId)}`, token, {
         perPage: 500,
-        fetcher: pageLifetime.guardFetch((url, init) => authedFetch(url, { ...init, credentials: 'include' }, token)),
+        fetcher: (url, init) => authedFetch(url, { ...init, credentials: 'include' }, token),
       });
       allStudents.value = arr.map((s) => ({
         id: Number(s?.id ?? 0),
@@ -5339,7 +5324,6 @@ const loadStudents = async () => {
     // fallback below
   }
 
-  if (!pageLifetime.active) return;
   // Legacy fallback for older local data sources.
   const { data } = await supabase.from('students').select('id, name').eq('branch_id', props.branchId).order('name');
   allStudents.value = data || [];
@@ -5353,7 +5337,6 @@ const loadTeachers = async () => {
   }
   try {
     const token = await getAccessToken();
-    if (!pageLifetime.active) return;
     if (!token) { teachers.value = []; return; }
     const params = new URLSearchParams({
       per_page: 'all',
@@ -5527,7 +5510,7 @@ const persistEdit = async () => {
   const form = JSON.parse(JSON.stringify(submittedForm));
   const submittedCourse = editingCourseRaw.value;
   const branchId = props.branchId;
-  const current = () => pageLifetime.active && editForm.value === submittedForm && props.branchId === branchId;
+  const current = () => editForm.value === submittedForm && props.branchId === branchId;
   const baseline = editScheduleBaseline.value;
   const scheduleOnly = editScheduleOnly.value;
   const originalSnapshot = editFormSnapshot.value;
@@ -5931,7 +5914,6 @@ const executeDeleteCourse = async () => {
     }
   }
   try {
-    if (!pageLifetime.active) return;
     await supabase.from('student-classes').delete().eq('id', c.id);
     confirmDeleteTarget.value = null;
     courses.value = courses.value.filter(x => x.id !== c.id);
@@ -6024,7 +6006,6 @@ const submitBackfill = async () => {
     return;
   }
 
-  if (!pageLifetime.active) return;
   if (!created) {
     const insertPayload = {
       student_id: form.student_id,
@@ -6073,7 +6054,6 @@ const submitBackfill = async () => {
       alert('課程已建立，但無法取得操作者身分，請重新登入後再補登上課日期。');
       return;
     }
-    if (!pageLifetime.active) return;
     const bulkRes = await authedFetch('/api/v1/learning-records/bulk-backdoor-approve', {
       method: 'POST',
       credentials: 'include',
@@ -6091,7 +6071,6 @@ const submitBackfill = async () => {
     }
 
     // 以使用者勾選日期為最終依據，確保剩餘堂數與補登堂數一致。
-    if (!pageLifetime.active) return;
     const syncRemainingRes = await authedFetch(`/api/v1/student-classes/${createdCourseId}`, {
       method: 'PUT',
       credentials: 'include',
@@ -6104,7 +6083,6 @@ const submitBackfill = async () => {
     }
   }
 
-  if (!pageLifetime.active) return;
   // 3. Update student remaining lessons
   await supabase.from('students')
     .update({ remaining_lessons: remaining })
@@ -6302,8 +6280,6 @@ onActivated(() => {
   if (!coursesLoading.value) { quietRefreshNext = true; void loadCourses(pagination.value.page); } // stale-while-revalidate, rows stay on screen
 });
 onUnmounted(() => {
-  courseLoadRequestId++;
-  clearTimeout(_debouncedTimer);
   unregisterDiagnostics();
   monthlySummary.dispose();
   document.removeEventListener('click', closeActionMenu);

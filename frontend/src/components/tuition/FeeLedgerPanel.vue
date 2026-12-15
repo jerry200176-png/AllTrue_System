@@ -11,7 +11,6 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { SectionCard, StatusBadge, control, dataTable as t } from '@/components/ui/page';
 import { authedFetch, getAccessToken } from '../../lib/authedFetch';
-import { usePageLifetime } from '../../composables/usePageLifetime';
 import { useToast } from '../../composables/useToast';
 
 // In-app #439: 代收代付 — book / material / sundry fees collected for others, and what was paid out.
@@ -20,7 +19,6 @@ const props = defineProps({
   branchId: { type: [Number, String], default: null },
   students: { type: Array, default: () => [] },
 });
-const pageLifetime = usePageLifetime();
 const toast = useToast();
 
 const money = (v) => 'NT$ ' + Number(v || 0).toLocaleString('zh-TW');
@@ -49,21 +47,17 @@ let loadSeq = 0; // only the newest request may write; a slow reply for an old c
 let loadedCampus = null;
 
 async function api(path, body, requestUuid) {
-  const campus = campusId.value;
   const token = await getAccessToken();
-  if (!pageLifetime.active || campus !== campusId.value) return null;
   if (!token) throw new Error('請重新登入');
   const init = body ? { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { headers: { Accept: 'application/json' } };
   if (requestUuid) init.headers['Idempotency-Key'] = requestUuid;
   const res = await authedFetch(`/api/v1/${path}`, init, token);
   const json = await res.json().catch(() => ({}));
-  if (!pageLifetime.active || campus !== campusId.value) return null;
   if (!res.ok) throw new Error(json?.message || `操作失敗（${res.status}）`);
   return json;
 }
 
 async function load() {
-  if (!pageLifetime.active) return;
   const seq = ++loadSeq;
   const campus = campusId.value;
   if (campus !== loadedCampus) { ledger.value = emptyLedger(); loadedCampus = campus; } // never show campus A's rows under B
@@ -74,7 +68,7 @@ async function load() {
     const q = new URLSearchParams({ campus_id: String(campus) });
     if (unpaidOnly.value) q.set('scope', 'unpaid'); else q.set('month', month.value);
     const data = await api(`fee-ledger?${q}`);
-    if (pageLifetime.active && seq === loadSeq && data) ledger.value = data;
+    if (seq === loadSeq) ledger.value = data;
   } catch (e) {
     if (seq === loadSeq) error.value = e.message || '載入失敗';
   } finally {
@@ -139,7 +133,6 @@ async function save() {
   if (saving.value || !canSave.value) return;
   const current = dialog.value;
   const { kind, row } = current;
-  const owns = () => pageLifetime.active && current === dialog.value && current.campusId === campusId.value;
   const f = form.value;
   saving.value = true;
   saveError.value = '';
@@ -147,25 +140,21 @@ async function save() {
     if (kind === 'charge' || kind === 'payout') current.requestUuid ??= globalThis.crypto.randomUUID();
     if (kind === 'charge') {
       const out = await api('fee-charges', { campus_id: current.campusId, student_ids: picked.value, category: f.category, title: f.title, amount: Number(f.amount), charged_on: f.date }, current.requestUuid);
-      if (!owns()) return;
       toast.success(`已建立 ${out.charges.length} 筆代收款`);
     } else if (kind === 'payout') {
       await api('fee-payouts', { campus_id: current.campusId, category: f.category, title: f.title, amount: Number(f.amount), paid_on: f.date }, current.requestUuid);
-      if (!owns()) return;
       toast.success('已記下這筆代付');
     } else if (kind === 'pay') {
       await api(`fee-charges/${row.id}/pay`, { paid_on: f.date, method: f.method });
-      if (!owns()) return;
       toast.success(`已收 ${row.student_name} ${money(row.amount)}`);
     } else {
       await api(`${kind === 'void-charge' ? 'fee-charges' : 'fee-payouts'}/${row.id}/void`, { reason: f.reason });
-      if (!owns()) return;
       toast.success('已作廢');
     }
     dialog.value = null;
     await load();
   } catch (e) {
-    if (owns()) saveError.value = e.message || '操作失敗，請稍後再試';
+    saveError.value = e.message || '操作失敗，請稍後再試';
   } finally {
     saving.value = false;
   }
