@@ -74,3 +74,39 @@
 ```
 
 </details>
+
+## 學生現況快覽 · student_snapshot
+
+查單一分校指定學生（姓名關鍵字或編號）的在學課程、剩餘堂數、近期排課、近期請假與帳務摘要。學生姓名固定遮罩，不含聯絡或銀行個資。
+
+<details><summary>輸入與結果格式</summary>
+
+```json
+{"inputSchema":{"properties":{"branch_id":{"description":"從 whoami 核對的單一分校編號","minimum":1,"type":"integer"},"student_name":{"description":"學生姓名關鍵字（與 student_id 至少擇一）","minLength":1,"maxLength":40,"type":"string"},"student_id":{"description":"學生編號（與 student_name 至少擇一）","minimum":1,"type":"integer"}},"type":"object","required":["branch_id"],"additionalProperties":false},"outputSchema":{"properties":{"branch_id":{"minimum":1,"type":"integer"},"truncated":{"type":"boolean"},"students":{"items":{"additionalProperties":false,"properties":{"student_id":{"type":"integer"},"masked_name":{"type":"string"},"active_courses":{"items":{"additionalProperties":false,"properties":{"course_id":{"type":"integer"},"subject_name":{"type":"string"},"teacher_name":{"type":"string"},"class_type":{"type":"string"},"schedule_mode":{"type":"string"},"remaining_sessions":{"minimum":0,"type":"integer"},"paid_confirmed":{"type":"boolean"},"has_pending_payment_report":{"type":"boolean"}},"type":"object","required":["course_id","subject_name","teacher_name","class_type","schedule_mode","remaining_sessions","paid_confirmed","has_pending_payment_report"]},"type":"array"},"upcoming_sessions":{"items":{"additionalProperties":false,"properties":{"date":{"type":"string"},"start_time":{"type":"string"},"end_time":{"type":"string"},"status":{"type":"string"},"teacher_name":{"type":"string"}},"type":"object","required":["date","start_time","end_time","status","teacher_name"]},"type":"array"},"recent_leaves":{"items":{"additionalProperties":false,"properties":{"date":{"type":"string"},"start_time":{"type":"string"},"end_time":{"type":"string"},"status":{"type":"string"}},"type":"object","required":["date","start_time","end_time","status"]},"type":"array"},"billing_summary":{"additionalProperties":false,"properties":{"paid_invoices":{"minimum":0,"type":"integer"},"unpaid_invoices":{"minimum":0,"type":"integer"},"partial_invoices":{"minimum":0,"type":"integer"},"pending_payment_reports":{"minimum":0,"type":"integer"},"unpaid_amount":{"minimum":0,"type":"integer"}},"type":"object","required":["paid_invoices","unpaid_invoices","partial_invoices","pending_payment_reports","unpaid_amount"]}},"type":"object","required":["student_id","masked_name","active_courses","upcoming_sessions","recent_leaves","billing_summary"]},"type":"array"},"links":{"additionalProperties":false,"properties":{"students":{"type":"string"},"courses":{"type":"string"},"billing":{"type":"string"}},"type":"object","required":["students","courses","billing"]}},"type":"object","required":["branch_id","truncated","students","links"]}}
+```
+
+</details>
+
+## 請假與待補課名單 · leave_and_makeup_list
+
+查單一分校指定期間的請假申請、待老師回覆與待補課名單（學生姓名固定遮罩，附直達連結）。先用 whoami 確認分校編號。
+
+<details><summary>輸入與結果格式</summary>
+
+```json
+{"inputSchema":{"properties":{"branch_id":{"description":"從 whoami 核對的單一分校編號","minimum":1,"type":"integer"},"from_date":{"description":"選填，起日 YYYY-MM-DD（預設前 7 天）","type":"string"},"to_date":{"description":"選填，迄日 YYYY-MM-DD（預設後 14 天）","type":"string"},"status":{"description":"篩選：all、leave_requested、teacher_pending 或 needs_makeup","default":"all","enum":["all","leave_requested","teacher_pending","needs_makeup"],"type":"string"}},"type":"object","required":["branch_id"],"additionalProperties":false},"outputSchema":{"properties":{"branch_id":{"minimum":1,"type":"integer"},"from_date":{"type":"string"},"to_date":{"type":"string"},"counts":{"additionalProperties":false,"properties":{"leave_requested":{"minimum":0,"type":"integer"},"teacher_pending":{"minimum":0,"type":"integer"},"needs_makeup":{"minimum":0,"type":"integer"}},"type":"object","required":["leave_requested","teacher_pending","needs_makeup"]},"truncated":{"type":"boolean"},"items":{"items":{"additionalProperties":false,"properties":{"student_id":{"type":"integer"},"masked_name":{"type":"string"},"date":{"type":"string"},"start_time":{"type":"string"},"end_time":{"type":"string"},"teacher_name":{"type":"string"},"status":{"type":"string"},"workflow_status":{"type":["string","null"]},"category":{"type":"string"},"link":{"type":"string"}},"type":"object","required":["student_id","masked_name","date","start_time","end_time","teacher_name","status","workflow_status","category","link"]},"type":"array"},"links":{"additionalProperties":false,"properties":{"attendance":{"type":"string"},"calendar":{"type":"string"}},"type":"object","required":["attendance","calendar"]}},"type":"object","required":["branch_id","from_date","to_date","counts","truncated","items","links"]}}
+```
+
+</details>
+
+## 分校帳務繳費狀態 · billing_status_lookup
+
+查單一分校指定月份帳單的已確認入帳、已回報待對帳與未繳狀態（不含預估與作廢帳單，學生姓名固定遮罩，已回報待對帳不得視為已繳）。
+
+<details><summary>輸入與結果格式</summary>
+
+```json
+{"inputSchema":{"properties":{"branch_id":{"description":"從 whoami 核對的單一分校編號","minimum":1,"type":"integer"},"billing_period":{"description":"選填，帳期月份 YYYY-MM（預設本月）","type":"string"},"status":{"description":"篩選：all、paid（已確認入帳）、pending_reconciliation（已回報待對帳）或 unpaid（未繳）","default":"all","enum":["all","paid","pending_reconciliation","unpaid"],"type":"string"}},"type":"object","required":["branch_id"],"additionalProperties":false},"outputSchema":{"properties":{"branch_id":{"minimum":1,"type":"integer"},"billing_period":{"type":"string"},"counts":{"additionalProperties":false,"properties":{"paid":{"minimum":0,"type":"integer"},"pending_reconciliation":{"minimum":0,"type":"integer"},"unpaid":{"minimum":0,"type":"integer"}},"type":"object","required":["paid","pending_reconciliation","unpaid"]},"totals":{"additionalProperties":false,"properties":{"total_amount":{"minimum":0,"type":"integer"},"paid_amount":{"minimum":0,"type":"integer"},"unpaid_amount":{"minimum":0,"type":"integer"}},"type":"object","required":["total_amount","paid_amount","unpaid_amount"]},"truncated":{"type":"boolean"},"items":{"items":{"additionalProperties":false,"properties":{"invoice_id":{"type":"integer"},"student_id":{"type":"integer"},"masked_name":{"type":"string"},"status":{"type":"string"},"total_amount":{"minimum":0,"type":"integer"},"paid_amount":{"minimum":0,"type":"integer"},"due_date":{"type":["string","null"]},"link":{"type":"string"}},"type":"object","required":["invoice_id","student_id","masked_name","status","total_amount","paid_amount","due_date","link"]},"type":"array"},"billing_link":{"type":"string"}},"type":"object","required":["branch_id","billing_period","counts","totals","truncated","items","billing_link"]}}
+```
+
+</details>

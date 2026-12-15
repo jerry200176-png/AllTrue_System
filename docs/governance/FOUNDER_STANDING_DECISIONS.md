@@ -3,6 +3,16 @@
 > 本 repo 對 Founder 常設決定的**唯一**定義。`AGENTS.md`、`CLAUDE.md` 只放指向本檔的連結，不得另寫摘要或複本。
 > 艦隊層權威表：portfolio-ops `governance/AUTONOMY_POLICY.md`（portfolio-ops#134）。兩者不一致時開 PR 修正本檔；**較嚴格的規則優先**：艦隊層只能放寬本檔未另加限制之處，不得削弱本 repo 較嚴格的本地規則或安全規則（例如聚焦回歸測試、權威紀錄核對、產品 P0／紅線）。
 
+<a id="mcp-masked-student-reads"></a>
+## 2026-12-15（二）（主任 AI 唯讀工具開放遮罩後學生／請假／帳務查詢；FSD-2026-12-15-MCP-MASKED-STUDENT）
+
+Founder 在對話中回答「好 都照你推薦 123」。情境：四校試點主任（新店、大安、木柵、興隆）透過外部 AI 助理（ChatGPT／Claude）管理日常班務時，最常查詢特定學生帳務與排課、請假與待補課名單、以及當月誰已繳／待對帳／未繳。
+
+1. 核准主任（`director`）與總部管理員（`super_admin`）之唯讀 MCP 工具新增 `student_snapshot`、`leave_and_makeup_list`、`billing_status_lookup`，老師帳號不可見亦不可呼叫。
+2. 隱私邊界：外部 AI 工具回傳之學生姓名一律採遮罩格式（例：`王○明（#1042）`），**嚴禁**回傳電話、地址、家長姓名、匯款帳號後五碼、回報人姓名、備註等聯絡或金流個資，且嚴格受現行單一分校授權與稽核日誌約束。
+3. 帳務口徑嚴守 `#5187`（`paid-means-confirmed`）：`billing_status_lookup` 與 `student_snapshot` 必須區分「已確認入帳（`paid`）」與「已回報待對帳（`pending_reconciliation`）」，不得將待對帳回報當成已繳，並排除預估帳單（`estimate`）與作廢帳單（`void`）。
+4. 維持純唯讀，不開放外部 AI 寫入帳務、排課或調帳；具體操作以工具回傳的 AllTrue 直達連結回到系統內執行。
+
 <a id="inapp-decline-standing"></a>
 ## 2026-12-14（一）（已於 GitHub 標記不做之已記錄回報納入常駐核准並支援管理員自提單靜默移出；FSD-2026-12-14-DECLINE）
 
