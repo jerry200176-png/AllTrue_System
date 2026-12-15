@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-15-campus-page-context
+    published_at: "2026-12-15"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 切換分校後會關閉原校的明細
+    summary: 換分校或身分前請先儲存。切換後會重新載入，避免在新分校看到先前開啟的收款或課堂明細。
+    items:
+      - category: fixed
+        text: 換校後再開意見表單，不會附上原分校的收款或課堂明細編號。
+      - category: fixed
+        text: 在同一分校以同一身分切換頁面，仍會保留原本的操作狀態。
+    source_refs:
+      - "changelog:2026-12-15:campus-page-context"

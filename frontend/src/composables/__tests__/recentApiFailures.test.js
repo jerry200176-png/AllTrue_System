@@ -48,6 +48,22 @@ describe('recentApiFailures', () => {
     expect(getRecentApiFailures()).toEqual([]);
   });
 
+  it.each(['response', 'network'])('does not record an old %s after a campus round trip', async kind => {
+    let finish;
+    fake.mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finish = () => kind === 'network' ? reject(new Error('offline')) : resolve(res(422, 'previous'));
+    }));
+    const old = window.fetch('/api/v1/lessons/4242');
+    clearUiBreadcrumbs();
+    clearUiBreadcrumbs();
+    fake.mockResolvedValueOnce(res(409, 'current'));
+    await window.fetch('/api/v1/lessons/5151');
+    finish();
+    if (kind === 'network') await expect(old).rejects.toThrow('offline');
+    else expect((await old).status).toBe(422);
+    expect(getRecentApiFailures().map(item => item.path)).toEqual(['/api/v1/lessons/5151']);
+  });
+
   it('records network errors and rethrows', async () => {
     fake.mockRejectedValueOnce(new Error('offline'));
     await expect(window.fetch('/api/v1/x')).rejects.toThrow('offline');
