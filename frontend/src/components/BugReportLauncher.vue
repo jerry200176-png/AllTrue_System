@@ -168,14 +168,14 @@
           </div>
         </div>
         <DialogFooter class="tw:min-w-0 tw:flex-col tw:border-t tw:bg-background tw:px-4 tw:py-3 tw:sm:flex-col tw:sm:px-6">
-          <p v-if="submitError" class="error-msg" role="alert" :class="{ 'receipt-hint': pendingReceipt }">{{ submitError }}</p>
+          <p v-if="draftMessage" class="error-msg" role="alert" :class="{ 'receipt-hint': pendingReceipt }">{{ draftMessage }}</p>
           <div class="tw:flex tw:flex-wrap tw:justify-end tw:gap-2">
             <template v-if="receipt">
               <Button type="button" class="btn-cancel" variant="outline" @click="closeForm">關閉</Button>
             </template>
             <template v-else>
               <Button type="button" class="btn-cancel" variant="outline" :disabled="submitting" @click="requestCloseForm()">取消</Button>
-              <Button type="button" class="btn-submit tw:disabled:pointer-events-auto tw:disabled:cursor-not-allowed" :variant="canCheckReceipt ? 'outline' : 'default'" :disabled="!canSubmit || submitting || checkingReceipt" :aria-busy="submitting || undefined" @click="doSubmit">
+              <Button v-if="!roleDenied" type="button" class="btn-submit tw:disabled:pointer-events-auto tw:disabled:cursor-not-allowed" :variant="canCheckReceipt ? 'outline' : 'default'" :disabled="!canSubmit || submitting || checkingReceipt" :aria-busy="submitting || undefined" @click="doSubmit">
                 {{ submitting ? '提交中…' : pendingReceipt ? '重新送出' : '送出意見' }}
               </Button>
               <Button v-if="canCheckReceipt" type="button" class="btn-submit receipt-check" :disabled="checkingReceipt" @click="loadOpenOnPage(true)">
@@ -242,6 +242,7 @@ const severity = ref('medium');
 const submitting = ref(false);
 const receipt = ref(null);
 const submitError = ref('');
+const roleDenied = ref(false);
 const attachmentError = ref('');
 const attachmentFiles = ref([]);
 const feedbackType = ref('bug');
@@ -326,7 +327,7 @@ function onSessionChange(event) {
 
 watch(() => props.reporterId, () => closeForm(), { flush: 'sync' });
 
-const canSubmit = computed(() => Boolean(description.value.trim() && draft.value?.branchId));
+const canSubmit = computed(() => Boolean(!roleDenied.value && description.value.trim() && draft.value?.branchId));
 
 const isDirty = computed(() => Boolean(
   title.value.trim() || description.value.trim() || occurrenceAt.value || relatedReference.value.trim()
@@ -531,13 +532,30 @@ const openOnPage = ref([]);
 const recentReports = ref(null);
 const pendingReceipt = ref(null);
 const checkingReceipt = ref(false);
-const canCheckReceipt = computed(() => Boolean(pendingReceipt.value?.page && pendingReceipt.value.branchId));
+const canCheckReceipt = computed(() => Boolean(!roleDenied.value && pendingReceipt.value?.page && pendingReceipt.value.branchId));
+const draftMessage = computed(() => {
+  if (!roleDenied.value || receipt.value || submitting.value) return submitError.value;
+  // A denied lookup says nothing about whether an earlier write was accepted.
+  return pendingReceipt.value
+    ? '操作身分已失效，尚未確認是否收到。請先複製回報內容，重新登入後到「意見與建議」核對，先別重送。'
+    : '目前的操作身分已失效，這次沒有送出。請先複製回報內容，再重新登入。';
+});
+
 let openOnPageRequest = 0;
 
-function clearReceipt() {
+function clearOpenOnPage() {
   openOnPageRequest++;
   openOnPage.value = [];
   checkingReceipt.value = false;
+}
+
+function blockDeniedRole() {
+  roleDenied.value = true;
+  clearOpenOnPage();
+}
+
+function clearReceipt() {
+  clearOpenOnPage();
   pendingReceipt.value = null;
   receipt.value = null;
 }
@@ -570,8 +588,10 @@ async function loadOpenOnPage(check = false) {
       await nextTick();
       if (current() && rows.length) recentReports.value?.focus();
     }
-  } catch {
-    if (check && current()) submitError.value = '暫時無法核對。內容仍保留，沒有重送。';
+  } catch (error) {
+    if (!current()) return;
+    if (error?.code === 'acting_context_denied') blockDeniedRole();
+    else if (check) submitError.value = '暫時無法核對。內容仍保留，沒有重送。';
   } finally {
     if (requestId === openOnPageRequest) checkingReceipt.value = false;
   }
@@ -622,6 +642,7 @@ function clearAttachments() {
 
 function closeForm() {
   draft.value = null;
+  roleDenied.value = false;
   submitting.value = false;
   showForm.value = false;
   confirmDiscard.value = false;
@@ -751,7 +772,7 @@ async function doSubmit() {
       feedbackType: feedbackType.value,
       buildSha: await getBuildSha(),
     };
-    if (!currentDraft(context)) return;
+    if (!currentDraft(context) || roleDenied.value) return;
     // The server may redirect a report to another campus. Never carry the old campus's record there.
     const submitForBranch = branchId => {
       if (sourceBranch !== branchId && (context.prefilled || basePayload.files.length || clientInfo.relatedReference)) {
@@ -774,7 +795,7 @@ async function doSubmit() {
       result = await submitForBranch(pendingReceipt.value?.branchId || reportBranchId);
     } catch (err) {
       if (!currentDraft(context)) return;
-      if (err.code === 'campus_not_authorized' && Array.isArray(err.allowed_campus_ids) && err.allowed_campus_ids.length > 0) {
+      if (!roleDenied.value && err.code === 'campus_not_authorized' && Array.isArray(err.allowed_campus_ids) && err.allowed_campus_ids.length > 0) {
         result = await submitForBranch(Number(err.allowed_campus_ids[0]));
       } else {
         throw err;
@@ -803,9 +824,8 @@ async function doSubmit() {
   } catch (e) {
     if (!currentDraft(context)) return;
     if (e?.code === 'report_unconfirmed') unconfirmed(attempt);
-    else if (e?.code === 'acting_context_denied') {
-      submitError.value = '目前的操作身分已失效，這次沒有送出。請先複製回報內容，再重新登入。';
-    } else submitError.value = '提交失敗：' + (e?.message || '請稍後再試');
+    else if (e?.code === 'acting_context_denied') blockDeniedRole();
+    else submitError.value = '提交失敗：' + (e?.message || '請稍後再試');
   } finally {
     if (context === draft.value) submitting.value = false;
   }

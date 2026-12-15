@@ -611,12 +611,111 @@ describe('bug report attachments', () => {
     }
   });
 
+  it('blocks submission on a rejected opening lookup and resets with a fresh draft', async () => {
+    fetchOpenReportsOnPage.mockRejectedValueOnce(roleDenial());
+    const wrapper = await openLauncher();
+    try {
+      await flushPromises();
+      expect(bodyElement('.error-msg').textContent).toContain('身分已失效');
+      expect(bodyCount('.btn-submit')).toBe(0);
+      expect(submitBugReport).not.toHaveBeenCalled();
+      bodyElement('.btn-cancel').click();
+      await flushPromises();
+      await wrapper.find('.fab').trigger('click');
+      await flushPromises();
+      expect(bodyCount('.error-msg')).toBe(0);
+      expect(bodyCount('.btn-submit')).toBe(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('keeps a missing receipt uncertain when the lookup is refused, without another check or send', async () => {
+    submitBugReport.mockResolvedValueOnce(null);
+    const wrapper = await sendDraft();
+    try {
+      const check = bodyElement('.receipt-check');
+      const send = bodyElement('.btn-submit');
+      fetchOpenReportsOnPage.mockRejectedValueOnce(roleDenial());
+      check.click();
+      await flushPromises();
+      expect(bodyElement('.error-msg').textContent).toContain('尚未確認');
+      expect(bodyElement('.error-msg').textContent).toContain('身分已失效');
+      expect(bodyElement('.error-msg').textContent).not.toContain('這次沒有送出');
+      expect(bodyCount('.btn-submit')).toBe(0);
+      expect(bodyCount('.att-preview')).toBe(1);
+      expect(bodyElement('#bug-report-description').value).not.toBe('');
+      check.click();
+      send.click();
+      await flushPromises();
+      expect(fetchOpenReportsOnPage).toHaveBeenCalledTimes(2);
+      expect(submitBugReport).toHaveBeenCalledTimes(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('honours an opening lookup denial that arrives while preparing a submit', async () => {
+    let reject;
+    let finish;
+    fetchOpenReportsOnPage.mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
+    vi.spyOn(diagnostics, 'getBuildSha').mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const wrapper = await sendDraft();
+    try {
+      reject(roleDenial());
+      await flushPromises();
+      finish('test-build');
+      await flushPromises();
+      expect(submitBugReport).not.toHaveBeenCalled();
+      expect(bodyElement('.error-msg').textContent).toContain('身分已失效');
+      expect(bodyCount('.btn-submit')).toBe(0);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each(['unknown', 'confirmed', 'campus'])('honours an in-flight %s result after a late role denial', async outcome => {
+    let deny;
+    let finish;
+    fetchOpenReportsOnPage.mockReturnValueOnce(new Promise((_, fail) => { deny = fail; }));
+    submitBugReport.mockReturnValueOnce(new Promise((resolve, reject) => {
+      finish = () => {
+        if (outcome === 'confirmed') return resolve({ id: 98 });
+        if (outcome === 'campus') return reject(Object.assign(new Error(), { code: 'campus_not_authorized', allowed_campus_ids: [15] }));
+        reject(Object.assign(new Error(), { code: 'report_unconfirmed' }));
+      };
+    }));
+    const wrapper = await sendDraft([]);
+    try {
+      deny(roleDenial());
+      await flushPromises();
+      expect(bodyCount('.error-msg')).toBe(0);
+      finish();
+      await flushPromises();
+      expect(submitBugReport).toHaveBeenCalledTimes(1);
+      if (outcome === 'confirmed') {
+        expect(bodyElement('.submission-success').textContent).toContain('#98');
+        expect(bodyCount('.error-msg')).toBe(0);
+      } else {
+        expect(bodyElement('.error-msg').textContent).toContain(outcome === 'unknown' ? '尚未確認' : '沒有送出');
+        expect(bodyCount('.btn-submit')).toBe(0);
+      }
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  function roleDenial() {
+    return Object.assign(new Error('Forbidden'), { code: 'acting_context_denied' });
+  }
+
   it('keeps the draft and explains how to recover when the acting role is refused', async () => {
-    submitBugReport.mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { code: 'acting_context_denied' }));
+    submitBugReport.mockRejectedValueOnce(roleDenial());
     const wrapper = await sendDraft();
     try {
       expect(bodyElement('.error-msg').textContent).toContain('這次沒有送出');
       expect(bodyElement('.error-msg').textContent).toContain('先複製回報內容');
+      expect(bodyCount('.btn-submit')).toBe(0);
       expect(bodyElement('#bug-report-description').value).not.toBe('');
       expect(bodyCount('.att-preview')).toBe(1);
       expect(submitBugReport).toHaveBeenCalledTimes(1);
