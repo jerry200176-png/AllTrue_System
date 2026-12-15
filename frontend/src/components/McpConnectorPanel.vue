@@ -9,7 +9,7 @@
         <span class="status-tag">僅唯讀查詢</span>
       </div>
       <p class="muted">
-        把你平常在用的 ChatGPT 或 Claude 連上 AllTrue，就能直接用講話的方式查分校點名、待處理事項與老師排課空檔；不會修改任何課表或帳務。
+        把你平常在用的 ChatGPT 或 Claude 連上 AllTrue，就能直接用講話的方式查分校點名、老師排課空檔、學生現況、請假待補課與本月帳務狀態；不會修改任何課表或帳務。
       </p>
     </div>
 
@@ -202,12 +202,24 @@ const CLIENT_GUIDES = {
   },
 };
 
-const quickPrompts = [
-  { tag: '今日班務', text: '幫我整理今天分校的點名進度與最需要優先處理的事項' },
-  { tag: '找排課空檔', text: '幫我查這週下午 14:00 到 16:00 哪些老師有空可以排一對一？' },
-  { tag: '看所有功能', text: '目前你可以幫我查哪些 AllTrue 資料？怎麼問你最準？' },
-  { tag: '查回報進度', text: '我最近在 AllTrue 回報的意見與建議處理得如何了？' },
+const PROMPT_CATALOG = [
+  { tag: '今日班務', tool: 'director_briefing', text: '幫我整理今天分校的點名進度與最需要優先處理的事項' },
+  { tag: '查學生現況', tool: 'student_snapshot', text: '幫我查學生王小明的在學課程、剩餘堂數、近期請假與帳務摘要' },
+  { tag: '請假與待補課', tool: 'leave_and_makeup_list', text: '這週有哪些學生請假還沒排補課？有哪些還在等老師回覆？' },
+  { tag: '當月帳務對帳', tool: 'billing_status_lookup', text: '幫我列出這個月分校已確認入帳、已回報待對帳與未繳的帳單' },
+  { tag: '找排課空檔', tool: 'find_available_slots', text: '幫我查這週下午 14:00 到 16:00 哪些老師有空可以排一對一？' },
+  { tag: '看所有功能', tool: null, text: '目前你可以幫我查哪些 AllTrue 資料？怎麼問你最準？' },
+  { tag: '查回報進度', tool: 'my_reports', text: '我最近在 AllTrue 回報的意見與建議處理得如何了？' },
 ];
+
+const quickPrompts = computed(() => {
+  const tools = Array.isArray(props.mcp?.tools) ? props.mcp.tools : [];
+  if (tools.length === 0) {
+    return PROMPT_CATALOG;
+  }
+  const available = new Set(tools.map((t) => t?.id).filter(Boolean));
+  return PROMPT_CATALOG.filter((item) => item.tool === null || available.has(item.tool));
+});
 
 const selectedClient = ref('chatgpt');
 const copied = ref(false);

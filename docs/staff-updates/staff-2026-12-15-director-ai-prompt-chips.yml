@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-15-director-ai-prompt-chips
+    published_at: "2026-12-15"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: AI 助理補齊學生請假帳務問句
+    summary: 我的 AI 助理常用問句新增學生現況、請假待補課與本月帳務對帳，並依權限動態顯示。
+    items:
+      - category: improved
+        text: 新增「查學生現況」「請假與待補課」「當月帳務對帳」一鍵複製範例問句。
+      - category: improved
+        text: 常用問句依帳號實際開放的工具清單動態顯示，避免出現無權限問法。
+    source_refs:
+      - "changelog:2026-12-15:director-ai-prompt-chips"
