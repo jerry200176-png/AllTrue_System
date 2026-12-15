@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { installActingAsFetchBridge } from '../../lib/staffActingContext.js';
 import { submitBugReport, addBugComment, fetchOpenReportsOnPage, BUG_RATE_LIMIT_MESSAGE } from '../../lib/bugReportsApi.js';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -44,6 +45,46 @@ describe('active reporter at the request boundary', () => {
     expect(getItem).toHaveBeenCalledTimes(2);
     expect(JSON.parse(send.mock.calls[0][1].body)).toEqual({ title: 'example' });
     expect(send.mock.calls[1][0]).toBe('/api/v1/bugs/open-on-page?branch_id=9&page_key=attendance');
+  });
+});
+
+describe('feedback with the application’s acting context enabled', () => {
+  afterEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it.each(['POST', 'GET'])('does not replay a %s or clear someone else’s role after a delayed role denial', async method => {
+    const select = id => {
+      if (id) localStorage.setItem('alltrue_session', JSON.stringify({ user: { id, campuses: [9] } }));
+      else localStorage.removeItem('alltrue_session');
+    };
+    const denied = () => Response.json({ code: 'acting_context_denied' }, { status: 403 });
+    select(1);
+    sessionStorage.setItem('alltrue_acting_as', 'director');
+    let finish;
+    const send = vi.fn(async () => denied());
+    send.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const target = { fetch: send, location: window.location, localStorage, sessionStorage };
+    installActingAsFetchBridge(target);
+    vi.stubGlobal('fetch', target.fetch);
+
+    const operation = method === 'POST'
+      ? submitBugReport({ branch_id: 9, files: [new File(['fixture'], 'test.png', { type: 'image/png' })] }, '1')
+      : fetchOpenReportsOnPage(9, 'students', '1');
+    const init = send.mock.calls[0][1];
+    expect(init.headers.get('X-Acting-As')).toBe('director');
+    if (method === 'POST') expect(init.body.has('attachments[]')).toBe(true);
+    select(null);
+    select(2);
+    if (method === 'POST') select(1);
+    sessionStorage.setItem('alltrue_acting_as', 'teacher');
+    localStorage.setItem('alltrue_acting_as', 'teacher');
+    finish(denied());
+    await expect(operation).rejects.toMatchObject({ code: 'acting_context_denied' });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem('alltrue_acting_as')).toBe('teacher');
+    expect(localStorage.getItem('alltrue_acting_as')).toBe('teacher');
   });
 });
 

@@ -803,7 +803,9 @@ async function doSubmit() {
   } catch (e) {
     if (!currentDraft(context)) return;
     if (e?.code === 'report_unconfirmed') unconfirmed(attempt);
-    else submitError.value = '提交失敗：' + (e?.message || '請稍後再試');
+    else if (e?.code === 'acting_context_denied') {
+      submitError.value = '目前的操作身分已失效，這次沒有送出。請先複製回報內容，再重新登入。';
+    } else submitError.value = '提交失敗：' + (e?.message || '請稍後再試');
   } finally {
     if (context === draft.value) submitting.value = false;
   }

@@ -611,6 +611,20 @@ describe('bug report attachments', () => {
     }
   });
 
+  it('keeps the draft and explains how to recover when the acting role is refused', async () => {
+    submitBugReport.mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { code: 'acting_context_denied' }));
+    const wrapper = await sendDraft();
+    try {
+      expect(bodyElement('.error-msg').textContent).toContain('這次沒有送出');
+      expect(bodyElement('.error-msg').textContent).toContain('先複製回報內容');
+      expect(bodyElement('#bug-report-description').value).not.toBe('');
+      expect(bodyCount('.att-preview')).toBe(1);
+      expect(submitBugReport).toHaveBeenCalledTimes(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it('does not retry a rejected campus or expose a late receipt under a new reporter', async () => {
     setReporter(1);
     let reject;

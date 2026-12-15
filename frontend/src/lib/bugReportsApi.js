@@ -81,7 +81,7 @@ export async function submitBugReport(data, expectedReporter) {
   return awaitReportRequest(90_000, async signal => {
     let res;
     try {
-      res = await fetch(`${API}/bugs`, { method: 'POST', headers: h, body, signal });
+      res = await fetch(`${API}/bugs`, { method: 'POST', headers: h, body, signal, retryActingAs: false });
       if (res.ok) return await res.json();
       if (res.status !== 408 && res.status < 500) return json(res);
     } catch {
@@ -110,7 +110,9 @@ export async function fetchBugReports(branchId, filters = {}, perPage = 20, page
 export async function fetchOpenReportsOnPage(branchId, pageKey, expectedReporter) {
   const params = new URLSearchParams({ branch_id: branchId, page_key: pageKey });
   return awaitReportRequest(12_000, async signal => {
-    const res = await globalThis.fetch(`${API}/bugs/open-on-page?${params}`, { headers: headers(expectedReporter), signal });
+    const res = await globalThis.fetch(`${API}/bugs/open-on-page?${params}`, {
+      headers: headers(expectedReporter), signal, retryActingAs: false,
+    });
     const rows = (await json(res))?.data;
     if (!Array.isArray(rows) || rows.some(row => !Number.isSafeInteger(row?.id) || row.id <= 0)) {
       throw new Error('無法核對本頁回報');
