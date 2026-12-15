@@ -960,6 +960,23 @@ class ScheduleLeaveCascadeTest extends TestCase
             'session_date'      => $futureDates[0],
         ])->assertOk();
 
+        // The supplementary leave also has a leave sign-in, but its reversed debit and
+        // appended lesson cannot be undone by the ordinary sign-in-only repair.
+        $this->assertTrue(StudentSignIn::where('ClassSessionID', $session->id)->active()->where('Status', 'leave')->exists());
+        $snapshot = fn () => [
+            ClassSession::where('StudentClassID', $courseId)->orderBy('id')->get()->toArray(),
+            StudentSignIn::where('ClassSessionID', $session->id)->get()->toArray(),
+            SessionDeductionLedger::where('student_class_id', $courseId)->orderBy('id')->get()->toArray(),
+        ];
+        $before = $snapshot();
+        $this->postJson('/api/v1/schedules/leave-cascade-preview', [
+            'action' => 'undo_leave', 'class_session_id' => $session->id,
+        ])->assertStatus(422);
+        $this->postJson('/api/v1/schedules/undo-leave-by-session', [
+            'class_session_id' => $session->id,
+        ])->assertStatus(422);
+        $this->assertSame($before, $snapshot());
+
         // Second retro-leave on same session — should get 422 since it's already leave_adjusted
         $this->withHeaders([
             'Authorization' => "Bearer {$token}",
@@ -1100,6 +1117,13 @@ class ScheduleLeaveCascadeTest extends TestCase
         ])->assertCreated();
         $scheduleId = (int) $leaveRes->json('schedule.id');
 
+        $sessionId = (int) ClassSession::where('StudentClassID', $courseId)
+            ->whereDate('SessionDate', $leaveDate)->value('id');
+        $previewUrl = '/api/v1/schedules/leave-cascade-preview';
+        $request = ['action' => 'undo_leave', 'class_session_id' => $sessionId];
+        $this->withToken($token)->postJson($previewUrl, $request)->assertOk()
+            ->assertJsonPath('action', 'undo_leave')->assertJsonPath('available', true);
+
         // Mark a session after the leave date as attended.
         $downstream = ClassSession::where('StudentClassID', $courseId)
             ->whereDate('SessionDate', '>', $leaveDate)
@@ -1118,6 +1142,28 @@ class ScheduleLeaveCascadeTest extends TestCase
         ])->postJson("/api/v1/schedules/{$scheduleId}/undo-leave")
             ->assertStatus(422);
         $this->assertStringContainsString('後續堂次', (string) $res->json('message'));
+
+        // #6359: a result from before the attendance change is never permission to write.
+        $write = $this->postJson('/api/v1/schedules/undo-leave-by-session', ['class_session_id' => $sessionId])
+            ->assertStatus(422)->assertJsonPath('code', 'undo_leave_blocked');
+        $this->assertStringContainsString($futureDates[3], $write->json('message'));
+        $this->assertStringContainsString('16:00', $write->json('message'));
+        $this->assertStringContainsString('點名', $write->json('message'));
+        $this->postJson($previewUrl, $request)->assertStatus(422)
+            ->assertExactJson($write->json());
+
+        $downstream->update(['Status' => 'leave_adjusted']);
+        $blocked = $this->postJson($previewUrl, $request)->assertStatus(422);
+        $this->assertStringContainsString('補請假', $blocked->json('message'));
+        $this->assertSame('leave', ClassSession::findOrFail($sessionId)->Status);
+        $this->assertSame('leave_adjusted', $downstream->fresh()->Status);
+        $this->assertDatabaseHas('schedules', ['id' => $scheduleId, 'status' => 'leave']);
+
+        $other = $this->createDirectorToken([2], 'director-other-campus-undo@example.com');
+        $this->withToken($other)->postJson($previewUrl, $request)
+            ->assertForbidden()->assertJsonMissingPath('affected_lessons');
+        $teacher = $this->createTeacherToken($teacherId, 1);
+        $this->withToken($teacher)->postJson($previewUrl, $request)->assertForbidden();
     }
 
     public function test_undo_leave_forbidden_for_teacher(): void
@@ -1220,6 +1266,15 @@ class ScheduleLeaveCascadeTest extends TestCase
             'status' => 'leave',
         ]);
 
+        $leaveSignIn = StudentSignIn::where('ClassSessionID', $leaveSession->id)->active()
+            ->where('Status', 'leave')->sole();
+        $before = ClassSession::where('StudentClassID', $courseId)->orderBy('id')->get()->toArray();
+        $this->withToken($token)->postJson('/api/v1/schedules/leave-cascade-preview', [
+            'action' => 'undo_leave', 'class_session_id' => (int) $leaveSession->id,
+        ])->assertOk()->assertJsonPath('available', true);
+        $this->assertSame($before, ClassSession::where('StudentClassID', $courseId)->orderBy('id')->get()->toArray());
+        $this->assertDatabaseHas('schedules', ['student_course_id' => $courseId, 'status' => 'leave']);
+
         $this->withHeaders([
             'Authorization' => "Bearer {$token}",
             'Accept' => 'application/json',
@@ -1228,6 +1283,11 @@ class ScheduleLeaveCascadeTest extends TestCase
         ])->assertOk();
 
         $leaveSession->refresh();
+        $this->assertNotNull($leaveSignIn->fresh()->VoidedAt, 'A cancelled leave must not be live on the attendance page');
+        $this->assertNotNull($leaveSignIn->fresh()->VoidedByUserID);
+        $this->withToken($token)->postJson('/api/v1/schedules/leave-cascade-preview', [
+            'action' => 'undo_leave', 'class_session_id' => (int) $leaveSession->id,
+        ])->assertStatus(422);
         $this->assertSame('scheduled', strtolower((string) $leaveSession->Status));
         $this->assertSame(8, ClassSession::where('StudentClassID', $courseId)->count());
         $this->assertDatabaseMissing('schedules', [
@@ -1317,6 +1377,11 @@ class ScheduleLeaveCascadeTest extends TestCase
             'PersonType' => 'student',
             'SessionDeducted' => false,
         ]);
+
+        $this->withToken($token)->postJson('/api/v1/schedules/leave-cascade-preview', [
+            'action' => 'undo_leave', 'class_session_id' => (int) $session->id,
+        ])->assertOk()->assertJsonPath('available', true);
+        $this->assertTrue(StudentSignIn::where('ClassSessionID', $session->id)->whereNull('VoidedAt')->exists());
 
         $this->withHeaders([
             'Authorization' => "Bearer {$token}",

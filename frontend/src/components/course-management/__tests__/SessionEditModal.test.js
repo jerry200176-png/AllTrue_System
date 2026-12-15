@@ -33,6 +33,27 @@ describe('SessionEditModal menu actions', () => {
     });
   }
 
+  it('names the undo action and offers a review draft without a student name or an automatic post', async () => {
+    const form = { current_status: 'leave', student_class_id: 12, session_id: 17 };
+    const menu = mountMenu(form);
+    const action = menu.get('.se-btn-scheduled');
+    expect(action.text()).toBe('取消請假');
+    expect(menu.text()).not.toContain('標記已上');
+    await action.trigger('click');
+    expect(menu.emitted('status-change')).toEqual([['scheduled']]);
+    const message = '後續堂次 2026-08-15 13:00 已有點名紀錄';
+    const blocked = mountMenu({ ...form, leaveUndoIssue: { message, canRequestReview: true } });
+    expect(blocked.get('[role="alert"]').text()).toContain(message);
+    const requests = [];
+    window.addEventListener('alltrue-open-bug-report', e => requests.push(e.detail), { once: true });
+    await blocked.findAll('button').find(button => button.text() === '填寫核對需求').trigger('click');
+    expect(requests).toHaveLength(1);
+    expect(requests[0].relatedReference).toContain('堂次ID 17');
+    expect(requests[0].description).toContain(message);
+    expect(JSON.stringify(requests)).not.toContain('測試學生');
+    expect(blocked.emitted('status-change')).toBeUndefined();
+  });
+
   it('labels the reschedule (change-date) action distinctly from the same-day time/note action', () => {
     const wrapper = mountMenu();
     const rescheduleBtn = wrapper.find('.se-btn-reschedule');

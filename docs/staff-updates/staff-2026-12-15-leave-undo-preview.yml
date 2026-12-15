@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-15-leave-undo-preview
+    published_at: "2026-12-15"
+    audiences:
+      - director
+    importance: digest
+    title: 取消請假前先核對堂次
+    summary: 在單堂檢視或出缺勤紀錄按「取消請假」，就能看到是哪一堂已點名或補請假。
+    items:
+      - category: improved
+        text: 若無法取消，請保留原紀錄，按「填寫核對需求」請總部協助。確認表單內容後再送出。
+    source_refs:
+      - "changelog:2026-12-15:leave-undo-preview"

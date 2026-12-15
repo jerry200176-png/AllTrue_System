@@ -15,3 +15,14 @@ export const SESSION_STATUS_LABELS = {
 };
 
 export const isLeaveStatus = (status) => LEAVE_STATUSES.has(String(status || '').toLowerCase());
+
+export const SESSION_STATUS_TRANSITIONS = {
+  scheduled:      ['attended', 'late', 'absent', 'leave', 'cancelled'],
+  attended:       ['leave', 'leave_adjusted', 'scheduled', 'absent', 'late', 'cancelled'],
+  completed:      ['leave', 'leave_adjusted', 'scheduled', 'absent', 'late', 'cancelled'],
+  late:           ['leave', 'leave_adjusted', 'scheduled', 'attended', 'absent', 'cancelled'],
+  absent:         ['leave', 'leave_adjusted', 'scheduled', 'attended', 'late', 'cancelled'],
+  leave:          ['scheduled', 'cancelled'],
+  leave_adjusted: ['cancelled'],
+  cancelled:      ['scheduled'],
+};

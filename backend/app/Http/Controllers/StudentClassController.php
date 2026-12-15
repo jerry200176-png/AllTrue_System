@@ -56,6 +56,7 @@ use App\Services\SharedPackagePlanningService;
 use App\Services\SessionProjectionReadService;
 use App\Services\TeacherScopeService;
 use App\Services\CourseEditabilityService;
+use App\Services\CourseLeaveCascadeService;
 use App\Services\TransactionDiscountCalculator;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -4105,7 +4106,8 @@ class StudentClassController extends Controller
             'duration_minutes' => 'nullable|integer|min:30|max:480',
             'end_time' => 'nullable|date_format:H:i',
             'teacher_id' => 'nullable|integer',
-            'note' => 'nullable|string|max:255',
+            // Manual lessons must never mint an automatic leave-tail creation receipt.
+            'note' => ['nullable', 'string', 'max:255', 'not_regex:/' . CourseLeaveCascadeService::NOTE_AUTO_EXTENDED . '/i'],
             'auto_approve' => 'nullable|boolean',
         ]);
 

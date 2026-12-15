@@ -97,6 +97,16 @@ class ManualOccurrenceLeaveUndoVoidRestoreTest extends TestCase
         $this->assertNotNull($signInRow->VoidedAt, 'Leave must void the sign-in row');
         $this->assertSame('一般請假', $signInRow->VoidReason);
 
+        // Manual lessons do not shift a tail, even if a later occurrence has attendance.
+        $later = ClassSession::create([
+            'StudentClassID' => $course->ID, 'SessionDate' => Carbon::today()->addDays(4)->toDateString(),
+            'StartTime' => '15:00:00', 'EndTime' => '17:00:00', 'Status' => 'attended',
+        ]);
+        DB::transaction(fn () => CourseLeaveCascadeService::checkLeaveUndo($course->ID, $sessionDate, $session->id));
+        $this->assertNotNull($record->fresh()->VoidedAt);
+        $this->assertNotNull(DB::table('StudentSingIn')->where('id', $signIn)->value('VoidedAt'));
+        $this->assertSame('leave', $session->fresh()->Status);
+
         DB::transaction(function () use ($course, $sessionDate) {
             CourseLeaveCascadeService::undoLeaveCascade($course->ID, $sessionDate);
         });
@@ -104,6 +114,7 @@ class ManualOccurrenceLeaveUndoVoidRestoreTest extends TestCase
         $record->refresh();
         $this->assertNull($record->VoidedAt, 'Undo must restore the learning record');
         $this->assertNull($record->VoidReason);
+        $this->assertSame('attended', $later->fresh()->Status);
 
         $signInRow = DB::table('StudentSingIn')->where('id', $signIn)->first();
         $this->assertNull($signInRow->VoidedAt, 'Undo must restore the sign-in row');

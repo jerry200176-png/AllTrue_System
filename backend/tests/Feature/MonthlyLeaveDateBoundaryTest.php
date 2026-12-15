@@ -76,8 +76,17 @@ class MonthlyLeaveDateBoundaryTest extends TestCase
         DB::transaction(fn () => CourseLeaveCascadeService::applyLeaveCascade((int) $course->ID, '2026-09-15'));
         $this->assertSame('leave', strtolower((string) $sessions[2]->fresh()->Status));
 
+        // The nightly sweep may have already voided the leave marker. It must not
+        // return as an active attendance row when the monthly occurrence is restored.
+        $signIn = DB::table('StudentSingIn')->insertGetId([
+            'StudentClassID' => $course->ID, 'StudentID' => $course->StudentID,
+            'ClassSessionID' => $sessions[2]->id, 'Status' => 'leave', 'TeacherID' => 1,
+            'SignInDT' => now(), 'MDT' => now(), 'VoidedAt' => now(),
+            'VoidReason' => CourseLeaveCascadeService::VOID_REASON_LEAVE,
+        ]);
         $result = DB::transaction(fn () => CourseLeaveCascadeService::undoLeaveCascade((int) $course->ID, '2026-09-15'));
 
+        $this->assertNotNull(DB::table('StudentSingIn')->where('id', $signIn)->value('VoidedAt'));
         $course->refresh();
         $this->assertSame('scheduled', strtolower((string) $sessions[2]->fresh()->Status));
         $this->assertSame('2026-09-30', substr((string) $course->EndDate, 0, 10));

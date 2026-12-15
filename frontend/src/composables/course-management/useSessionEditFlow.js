@@ -1,4 +1,4 @@
-import { ref, computed } from 'vue';
+import { ref, computed, watch, onScopeDispose } from 'vue';
 import { getPerSessionFee, getRateUnit } from '../../lib/coursePricing';
 import { trackAdoptionEvent } from '../../lib/adoptionTelemetry';
 import { sessionViewModelFromEnsureProjected, sessionViewModelPatchFromApi } from '../../lib/classSessionsApi';
@@ -11,21 +11,11 @@ import {
 import { getSubjectLabel } from '../../lib/constants';
 import { commitReschedule } from '../../lib/rescheduleApi';
 import { canMaterializeProjectedSession, canCancelPausedProjectedSession } from '../../lib/sessionPlanningStatus';
-import { SESSION_STATUS_LABELS } from '../../lib/sessionStatus';
+import { SESSION_STATUS_LABELS, SESSION_STATUS_TRANSITIONS } from '../../lib/sessionStatus';
+import { undoLeaveWithPreview } from '../../lib/leaveUndo';
 import { askConfirm } from '../useConfirmDialog';
 import { trackedFetch } from '../../lib/loadingBar';
 import { durationHoursBetween, lessonRescheduleSlot } from '../../lib/calendarFormat';
-
-const SESSION_STATUS_TRANSITIONS = {
-  scheduled:      ['attended', 'late', 'absent', 'leave', 'cancelled'],
-  attended:       ['leave', 'leave_adjusted', 'scheduled', 'absent', 'late', 'cancelled'],
-  completed:      ['leave', 'leave_adjusted', 'scheduled', 'absent', 'late', 'cancelled'],
-  late:           ['leave', 'leave_adjusted', 'scheduled', 'attended', 'absent', 'cancelled'],
-  absent:         ['leave', 'leave_adjusted', 'scheduled', 'attended', 'late', 'cancelled'],
-  leave:          ['scheduled', 'attended', 'late', 'absent', 'cancelled'],
-  leave_adjusted: ['cancelled'],
-  cancelled:      ['scheduled'],
-};
 
 
 export function useSessionEditFlow({
@@ -44,6 +34,7 @@ export function useSessionEditFlow({
   rescheduleForm,
   fetchMakeupSlots,
   loadCourses,
+  notify,
   openQuickAddSessionModal,
 }) {
   const showSessionEditModal = ref(false);
@@ -65,11 +56,7 @@ export function useSessionEditFlow({
     const current = sessionEditForm.value.current_status || '';
     const allowed = SESSION_STATUS_TRANSITIONS[current] || [];
     const hiddenPrimary = new Set(['scheduled', 'leave', 'leave_adjusted']);
-    const leaveRequiresUndo = new Set(['attended', 'late', 'absent']);
-    return allowed.filter((s) => (
-      !hiddenPrimary.has(s)
-      && !(current === 'leave' && leaveRequiresUndo.has(s))
-    ));
+    return allowed.filter((s) => !hiddenPrimary.has(s));
   });
 
   // Unified actionable dialog (replaces native alert dead-ends).
@@ -375,26 +362,64 @@ export function useSessionEditFlow({
   }
 
 
+  let undoOwner = 0;
+  let disposed = false;
+  onScopeDispose(() => { disposed = true; undoOwner++; }, true);
+  const currentBranch = () => Number(typeof branchId === 'object' ? branchId.value : branchId) || 0;
+  watch([currentBranch, showSessionEditModal, sessionEditForm, sessionEditMode], () => {
+    undoOwner++;
+    sessionEditForm.value.leaveUndoIssue = null;
+  }, { flush: 'sync' });
+
+  async function undoSessionLeave(form) {
+    const owner = undoOwner;
+    const branch = currentBranch();
+    const id = form.session_id;
+    const owns = () => owner === undoOwner && branch === currentBranch() && showSessionEditModal.value
+      && form === sessionEditForm.value && form.session_id === id && form.current_status === 'leave';
+    form.leaveUndoIssue = null;
+    sessionEditSubmitting.value = true;
+    try {
+      const result = await undoLeaveWithPreview({
+        sessionId: id, owns, ask: askConfirm,
+        getToken: async () => (await supabase.auth.getSession()).data.session?.access_token,
+        label: [form.student_name, form.session_date, form.start_time].filter(Boolean).join(' · '),
+      });
+      if (!result || disposed || currentBranch() !== branch) return;
+      trackAdoptionEvent('flow_undone', branch, { flow: 'session_status', from: 'leave', to: 'scheduled' });
+      if (owns()) {
+        closeSessionEdit();
+        const needsReview = result.warning === 'tail_missing';
+        notify({
+          title: '已取消請假',
+          description: needsReview
+            ? '找不到原順延尾堂，其他堂次未變更。請到合約／堂次調整確認剩餘堂數。'
+            : result.message,
+          variant: needsReview ? 'info' : 'success',
+          durationMs: needsReview ? 10000 : 5000,
+        });
+      }
+      // A committed undo invalidates the course even after closing or picking a different lesson.
+      await loadCourses();
+    } catch (error) {
+      if (owns()) form.leaveUndoIssue = { message: error.message, canRequestReview: !!error.canRequestReview };
+    } finally {
+      if (form === sessionEditForm.value) sessionEditSubmitting.value = false;
+    }
+  }
+
   async function doStatusChange(newStatus) {
     const form = sessionEditForm.value;
-    if (!form.session_id) return;
+    if (!form.session_id || sessionEditSubmitting.value || !canTransitionTo(newStatus)) return;
+    // A leave must reverse its own cascade and cannot be undone via PATCH.
+    if (form.current_status === 'leave' && newStatus === 'scheduled') return undoSessionLeave(form);
 
-    // #142§1/#596：請假 → 未上（取消請假）必須走 cascade-correct 的 undo 路徑，
-    // 否則請假時自動順延的尾堂與 EndDate 不會回復，會多出一堂。一般狀態轉換維持原 PATCH。
-    const isUndoLeave = form.current_status === 'leave' && newStatus === 'scheduled';
-
-    const preview = isUndoLeave
-      ? [
-          '取消這次請假，並回復被順延的後續課程與結束日。',
-          '（若後續堂次已有上課/補請假記錄，系統會擋下並提示。）',
-        ].join('\n')
-      : [
-          `目前狀態：${sessionStatusLabel(form.current_status)}`,
-          `變更後：${sessionStatusLabel(newStatus)}`,
-          '本次操作會寫入堂次紀錄，可於單堂編輯改回。',
-        ].join('\n');
-    const confirmTitle = isUndoLeave ? '取消請假預覽' : '狀態變更預覽';
-    if (!await askConfirm({ title: confirmTitle, message: preview, confirmLabel: '確認送出' })) return;
+    const preview = [
+      `目前狀態：${sessionStatusLabel(form.current_status)}`,
+      `變更後：${sessionStatusLabel(newStatus)}`,
+      '本次操作會寫入堂次紀錄，可於單堂編輯改回。',
+    ].join('\n');
+    if (!await askConfirm({ title: '狀態變更預覽', message: preview, confirmLabel: '確認送出' })) return;
 
     sessionEditSubmitting.value = true;
     try {
@@ -402,23 +427,17 @@ export function useSessionEditFlow({
       const token = sess?.access_token;
       if (!token) { alert('請重新登入'); return; }
 
-      const res = isUndoLeave
-        ? await trackedFetch('/api/v1/schedules/undo-leave-by-session', {
-            method: 'POST', credentials: 'include',
-            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'Authorization': `Bearer ${token}` },
-            body: JSON.stringify({ class_session_id: form.session_id }),
-          })
-        : await trackedFetch(`/api/v1/class-sessions/${form.session_id}`, {
-            method: 'PATCH', credentials: 'include',
-            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'Authorization': `Bearer ${token}` },
-            body: JSON.stringify({ status: newStatus, reason: form.reason || '' }),
-          });
+      const res = await trackedFetch(`/api/v1/class-sessions/${form.session_id}`, {
+        method: 'PATCH', credentials: 'include',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify({ status: newStatus, reason: form.reason || '' }),
+      });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        alert((isUndoLeave ? '取消請假失敗：' : '狀態更新失敗：') + (json.message || res.statusText));
+        alert('狀態更新失敗：' + (json.message || res.statusText));
         return;
       }
-      if (!isUndoLeave && json.session) {
+      if (json.session) {
         const vm = sessionViewModelFromEnsureProjected(json.session);
         if (vm) updateLocalSessionRow(form.student_class_id || form.course?.id, vm);
       }
@@ -426,10 +445,7 @@ export function useSessionEditFlow({
       const event = (form.current_status !== 'scheduled' && newStatus === 'scheduled') ? 'flow_undone' : 'flow_submitted';
       trackAdoptionEvent(event, bid, { flow: 'session_status', from: form.current_status, to: newStatus });
       closeSessionEdit();
-      const successMessage = json.message || (isUndoLeave ? '已取消請假' : '狀態已更新');
-      alert(json.warning === 'tail_missing'
-        ? `${successMessage}\n\n請到合約／堂次調整確認剩餘堂數。`
-        : successMessage);
+      alert(json.message || '狀態已更新');
       await loadCourses();
     } catch (e) {
       alert('操作失敗：' + (e?.message || '請稍後再試'));
