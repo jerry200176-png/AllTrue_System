@@ -23,7 +23,7 @@ import { CalendarDays, Plus } from '@lucide/vue';
 import { authedFetch } from '../../lib/authedFetch';
 import { ymdInTaipei } from '../../lib/sessionDates';
 import { addDays, currentPlans, dateRangeText, summaryText } from '../../lib/learningPlanGantt';
-import { KIND_LABELS, KIND_OPTIONS, dayLabel, groupByDay, isStudentTask, studentWeekList, unitsInWeek, weekDays, weekRangeText, weekStartOf } from '../../lib/studyWeek';
+import { KIND_LABELS, KIND_OPTIONS, appliedToClassmates, copiedWeek, dayLabel, groupByDay, isStudentTask, studentWeekList, unitsInWeek, weekDays, weekRangeText, weekStartOf } from '../../lib/studyWeek';
 import StudyProgressStrip from './StudyProgressStrip.vue';
 import ConfirmDialog from '../app-overlay/ConfirmDialog.vue';
 import { SectionCard, StatusBadge, control } from '../ui/page';
@@ -69,6 +69,7 @@ const saving = ref(false);
 const deleting = ref(null);
 const copying = ref(false);
 // Picker for 套用到同班: null = closed. { task, students, max, selected: [ids], loading, error, submitting }
+const applyProblem = ref(null);
 const picker = ref(null);
 const lastPicker = ref(null); // what the closing dialog keeps showing while it fades out, so it never flashes empty
 const view = computed(() => picker.value || lastPicker.value);
@@ -76,6 +77,7 @@ const view = computed(() => picker.value || lastPicker.value);
 class ApiError extends Error {
   constructor(message, status) { super(message); this.status = status; }
 }
+const uncertain = e => !e.status || e.status === 408 || e.status >= 500;
 async function api(path, options = {}) {
   const res = await authedFetch(`/api/v1${path}`, { ...options, headers: { Accept: 'application/json', 'Content-Type': 'application/json' } });
   const body = await res.json().catch(() => ({}));
@@ -199,7 +201,7 @@ async function toggle(task) {
     patchLocal(task.id, { done_at: before });
     markReadOnly(e);
     if (e.status === 404) await handleGone();
-    else if (!e.status || e.status >= 500) {
+    else if (uncertain(e)) {
       // A lost response can follow a successful save. Re-read, never re-send the mutation.
       setPending(task.id, 'recheck');
       const refreshed = await load({ keep: true });
@@ -331,7 +333,7 @@ async function submit() {
     if (version !== studentVersion) return;
     saving.value = false;
     if (f.id) setPending(f.id, false);
-    if (!e.status || e.status === 408 || e.status >= 500) {
+    if (uncertain(e)) {
       f.check = { body, reason: e.status ? e.message + ' ' : '', complete: false };
       await checkDraft();
       return;
@@ -365,40 +367,75 @@ async function submit() {
 // The Action button closes the dialog and fires confirm in one click: clear after the click so confirmDelete still sees it.
 const closeConfirm = (open) => { if (!open) queueMicrotask(() => { deleting.value = null; }); };
 const askDelete = () => { const f = form.value; if (f?.id) deleting.value = tasks.value.find((t) => t.id === f.id) || { id: f.id, title: f.title }; };
+// A student may be closed and opened again under the same ID before the first request returns.
+function weekAction() {
+  const version = studentVersion;
+  const start = weekStart.value;
+  const sameStudent = () => version === studentVersion;
+  const current = () => sameStudent() && start === weekStart.value;
+  async function refresh(confirmed) {
+    const request = load({ keep: true });
+    const seq = loadSeq;
+    const loaded = await request;
+    if (!current() || seq !== loadSeq) return false;
+    if (!loaded && confirmed && loadError.value && loadError.value !== READ_ONLY_LINE) {
+      loadError.value = `已收到${confirmed}回覆，清單尚未更新。按「再試一次」只會重新讀取清單。`;
+    }
+    return loaded;
+  }
+  return { sameStudent, current, refresh };
+}
+
 async function confirmDelete() {
   const task = deleting.value;
-  if (!task) return; // already closed
+  if (!task || readOnly.value || pending.value[task.id]) return;
+  const scope = weekAction();
   deleting.value = null; form.value = null;
   setPending(task.id, true); actionError.value = ''; notice.value = '';
   try {
-    await api(`/study-tasks/${task.id}`, { method: 'DELETE' });
+    const body = await api(`/study-tasks/${task.id}`, { method: 'DELETE' });
+    if (!scope.current()) return;
+    if (body?.message !== 'ok') throw new Error('Unconfirmed deletion');
     markConfirmed(task.id, true);
-    notice.value = '已刪除';
-    await load({ keep: true });
+    setPending(task.id, 'recheck');
+    if (!await scope.refresh('刪除')) return;
+    if (tasks.value.some(t => t.id === task.id)) actionError.value = '這個任務仍在清單，請重新整理後再確認。';
+    else notice.value = '已刪除';
   } catch (e) {
+    if (!scope.current()) return;
     markReadOnly(e);
     if (e.status === 404) await handleGone();
-    else actionError.value = e.status === 403 ? e.message : `「${task.title}」沒有刪除成功。${e.message}`;
-  } finally { setPending(task.id, false); }
+    else if (uncertain(e)) {
+      actionError.value = '無法確認刪除結果，請先核對這週的任務。';
+      setPending(task.id, 'recheck');
+      await scope.refresh();
+    } else actionError.value = e.status === 403 ? e.message : `「${task.title}」沒有刪除成功。${e.message}`;
+  } finally { if (scope.sameStudent()) setPending(task.id, false); }
 }
 
 async function copyLastWeek() {
-  if (copying.value || readOnly.value) return;
+  if (copying.value || readOnly.value || loading.value || loadError.value) return;
+  const scope = weekAction();
   const start = weekStart.value;
   const id = props.studentId;
+  const priorIds = new Set(tasks.value.map(t => t.id));
   copying.value = true; actionError.value = ''; notice.value = '';
   try {
     const body = await api(`/students/${id}/study-tasks/copy-week`, { method: 'POST', body: JSON.stringify({ week_start: start }) });
-    if (id !== props.studentId || start !== weekStart.value) return; // the user moved on; the new view loads itself
-    const made = Array.isArray(body.data) ? body.data.length : 0;
-    const skipped = Number(body.skipped) || 0;
-    notice.value = made ? `已複製上週的 ${made} 個任務${skipped ? `，另有 ${skipped} 個這週已經有了` : ''}`
-      : skipped ? '上週的任務這週都已經有了，沒有新增' : '上週沒有任務可以複製';
-    await load({ keep: true });
+    if (!scope.current()) return;
+    const { rows, message } = copiedWeek(body, id, days.value, priorIds);
+    if (!await scope.refresh('複製')) return;
+    if (rows.every(r => tasks.value.some(t => t.id === r.id && t.due_date === r.due_date && t.title === r.title && t.kind === r.kind))) {
+      notice.value = message;
+    } else actionError.value = '清單還沒顯示全部複製的任務，請先重新整理，不用再複製。';
   } catch (e) {
+    if (!scope.current()) return;
     markReadOnly(e);
-    if (id === props.studentId && start === weekStart.value) actionError.value = e.status === 403 ? e.message : `沒有複製成功。${e.message}`;
-  } finally { copying.value = false; }
+    if (uncertain(e)) {
+      actionError.value = '無法確認複製結果，請先核對這週的任務。';
+      await scope.refresh();
+    } else actionError.value = e.status === 403 ? e.message : `沒有複製成功。${e.message}`;
+  } finally { if (scope.sameStudent()) copying.value = false; }
 }
 
 async function openPicker(task) {
@@ -432,19 +469,22 @@ const toggleAll = () => {
 async function applyPicked() {
   const p = picker.value;
   if (!p || p.submitting || !p.selected.length || readOnly.value) return;
-  p.submitting = true; p.error = '';
+  const version = studentVersion;
+  const current = () => version === studentVersion && picker.value === p;
+  p.submitting = true; p.error = ''; notice.value = ''; actionError.value = '';
   try {
     const body = await api(`/study-tasks/${p.task.id}/apply-to-students`, { method: 'POST', body: JSON.stringify({ student_ids: p.selected }) });
-    const r = body.data || {};
-    const parts = [`已套用到 ${r.created ?? 0} 位`];
-    if (r.skipped) parts.push(`${r.skipped} 位本來就有這個任務`);
-    if (r.refused) parts.push(`${r.refused} 位無法套用`);
-    notice.value = parts.join('，');
-    if (picker.value === p) picker.value = null;
+    if (!current()) return;
+    notice.value = appliedToClassmates(body?.data, p.selected);
+    picker.value = null;
   } catch (e) {
+    if (!current()) return;
     markReadOnly(e);
     p.submitting = false;
-    p.error = e.status === 404 ? '這個任務已不存在' : e.status === 403 ? e.message : `沒有套用成功，已選的學生還在，可以再按一次。${e.message}`;
+    if (uncertain(e)) p.error = '無法確認套用結果。已保留勾選，請先核對同學的任務。';
+    else p.error = e.status === 404 ? '這個任務已不存在' : e.status === 403 ? e.message : `沒有套用成功。${e.message}`;
+    await nextTick();
+    if (current()) applyProblem.value?.$el?.focus();
   }
 }
 
@@ -472,7 +512,7 @@ watch(() => props.studentId, () => {
         <span class="tw:min-w-24 tw:text-center tw:font-semibold tw:tabular-nums tw:max-md:order-first tw:max-md:basis-full tw:max-md:text-left" data-testid="week-label" role="status">{{ weekRangeText(weekStart) }}</span>
         <Button variant="outline" :class="control.row" aria-label="下一週" data-testid="week-next" @click="nextWeek">下一週</Button>
         <Button variant="outline" :class="control.row" :disabled="isThisWeek" data-testid="week-today" @click="thisWeek">本週</Button>
-        <Button v-if="!readOnly" variant="outline" :class="control.row" :disabled="copying || loading" :aria-busy="copying || undefined" data-testid="copy-week" @click="copyLastWeek">{{ copying ? '複製中…' : '複製上週' }}</Button>
+        <Button v-if="!readOnly" variant="outline" :class="control.row" :disabled="copying || loading || !!loadError" :aria-busy="copying || undefined" data-testid="copy-week" @click="copyLastWeek">{{ copying ? '複製中…' : '複製上週' }}</Button>
       </template>
 
       <div v-if="activePlans.length" class="tw:space-y-2 tw:border-t tw:border-border tw:px-5 tw:py-3" data-testid="week-plans">
@@ -601,7 +641,7 @@ watch(() => props.studentId, () => {
             <p v-if="view.students.length > view.max" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary">一次最多 {{ view.max }} 位。</p>
           </template>
         </div>
-        <Alert v-if="view?.error" tone="danger" data-testid="apply-error">{{ view.error }}</Alert>
+        <Alert v-if="view?.error" ref="applyProblem" tabindex="-1" tone="danger" data-testid="apply-error">{{ view.error }}</Alert>
         <DialogFooter>
           <Button variant="outline" :class="control.page" :disabled="view?.submitting" @click="closePicker">取消</Button>
           <Button :class="control.page" :disabled="!view || view.submitting || !view.selected.length || readOnly" :aria-busy="view?.submitting || undefined" data-testid="apply-go" @click="applyPicked">{{ view?.submitting ? '套用中…' : `套用到 ${view?.selected.length || 0} 位` }}</Button>

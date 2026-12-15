@@ -47,6 +47,34 @@ export function studentWeekList(body, studentId, days) {
   return { rows, partial: body.has_more ?? rows.length >= 500 };
 }
 
+/** StudentStudyTaskBulkController returns newly created, unfinished tasks and a count of duplicates. */
+export function copiedWeek(body, studentId, days, priorIds) {
+  const { rows, partial } = studentWeekList(body, studentId, days);
+  const skipped = body.skipped;
+  if (partial || !Number.isSafeInteger(skipped) || skipped < 0 || rows.length + skipped > 100
+    || rows.some(t => t.done_at !== null || priorIds.has(t.id))) throw new Error('Invalid copied week');
+  const message = rows.length ? `已複製上週的 ${rows.length} 個任務${skipped ? `，另有 ${skipped} 個這週已經有了` : ''}`
+    : skipped ? '上週的任務這週都已經有了，沒有新增' : '上週沒有任務可以複製';
+  return { rows, message };
+}
+
+/** A correct total alone cannot tell the teacher whether the selected students were covered. */
+export function appliedToClassmates(result, selected) {
+  const remaining = new Set(selected);
+  const counts = { created: 0, skipped: 0, refused: 0 };
+  if (!remaining.size || remaining.size !== selected.length || !Array.isArray(result?.results)) throw new Error('Missing classmate results');
+  for (const row of result.results) {
+    if (!Number.isSafeInteger(row?.student_id) || !remaining.delete(row.student_id)
+      || typeof row.status !== 'string' || !Object.hasOwn(counts, row.status)) throw new Error('Invalid classmate result');
+    counts[row.status]++;
+  }
+  if (remaining.size || Object.keys(counts).some(k => counts[k] !== result[k])) throw new Error('Invalid classmate totals');
+  const parts = [`已套用到 ${counts.created} 位`];
+  if (counts.skipped) parts.push(`${counts.skipped} 位本來就有這個任務`);
+  if (counts.refused) parts.push(`${counts.refused} 位無法套用`);
+  return parts.join('，');
+}
+
 /** Units of active plans whose date range touches the week, each tagged with its plan title. */
 export function unitsInWeek(plans, start) {
   const end = addDays(start, 6);
