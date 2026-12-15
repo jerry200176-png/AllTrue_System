@@ -636,6 +636,26 @@ describe('student learning plan Gantt (#4970 step 4b)', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it('shows latest subject exam score, delta, and needs_check badge when present and hides it when absent (#6225)', async () => {
+    plans = [{
+      ...PLAN,
+      latest_exam_score: { round_title: '第二次段考', exam_date: '2026-11-10', score: 68, max_score: 100, is_absent: false, needs_check: true, delta: -12 },
+    }];
+    const w = mountGantt(); await flushPromises();
+    expect(w.get('[data-testid="latest-exam-score"]').text()).toBe('最近段考：第二次段考 68 分（較上次 -12）・待核對');
+
+    plans = [{
+      ...PLAN,
+      latest_exam_score: { round_title: '第三次段考', exam_date: '2026-11-12', score: null, max_score: 100, is_absent: true, needs_check: false, delta: null },
+    }];
+    await w.setProps({ studentId: 2 }); await flushPromises();
+    expect(w.get('[data-testid="latest-exam-score"]').text()).toBe('最近段考：第三次段考 缺考');
+
+    plans = [{ ...PLAN, latest_exam_score: null }];
+    await w.setProps({ studentId: 3 }); await flushPromises();
+    expect(w.find('[data-testid="latest-exam-score"]').exists()).toBe(false);
+  });
+
   it('has no axe violations (colour contrast is checked in the browser)', async () => {
     const w = mountGantt(); await flushPromises();
     document.body.appendChild(w.element);

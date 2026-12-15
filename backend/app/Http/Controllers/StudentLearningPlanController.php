@@ -61,11 +61,16 @@ class StudentLearningPlanController extends Controller
             ->whereColumn('course.ID', 'student_learning_plans.student_class_id')
             ->select('subject.Subject_Name')]);
 
-        $plans = $q->with('units')->orderByDesc('id')->get()->map(function (StudentLearningPlan $plan) use ($student) {
+        $scoresBySubject = $this->latestExamScoresBySubject($student);
+
+        $plans = $q->with('units')->orderByDesc('id')->get()->map(function (StudentLearningPlan $plan) use ($student, $scoresBySubject) {
             $data = $this->present($plan, $student);
+            $normalizedSubject = null;
             if ($data['course_subject'] ?? null) {
-                $data['course_subject'] = TeacherScopeService::normalizeSubjectName($data['course_subject']);
+                $normalizedSubject = TeacherScopeService::normalizeSubjectName((string) $data['course_subject']);
+                $data['course_subject'] = $normalizedSubject;
             }
+            $data['latest_exam_score'] = $normalizedSubject !== null ? ($scoresBySubject[$normalizedSubject] ?? null) : null;
 
             return $data;
         });
@@ -298,5 +303,73 @@ class StudentLearningPlanController extends Controller
     private function hasOpenPlan(int $courseId): bool
     {
         return StudentLearningPlan::query()->where('student_class_id', $courseId)->where('status', '!=', 'archived')->exists();
+    }
+
+    /**
+     * #6225: Latest recorded exam score (and delta vs prior non-absent exam) per normalized subject for this student.
+     * Single batched campus-scoped query; excludes archived rounds and ungraded rows.
+     *
+     * @return array<string, array{round_title:string,exam_date:?string,score:?float,max_score:float,is_absent:bool,needs_check:bool,source:string,delta:?float}>
+     */
+    private function latestExamScoresBySubject(Student $student): array
+    {
+        $rows = DB::table('exam_scores as es')
+            ->join('exam_round_subjects as ers', 'ers.id', '=', 'es.exam_round_subject_id')
+            ->join('exam_rounds as er', 'er.id', '=', 'es.exam_round_id')
+            ->where('es.student_id', $student->id)
+            ->where('er.campus_id', $student->CampusID)
+            ->where('er.status', '!=', 'archived')
+            ->where(static fn ($q) => $q->whereNotNull('es.score')->orWhere('es.is_absent', true))
+            ->orderByRaw('COALESCE(er.exam_date, DATE(es.recorded_at), DATE(es.updated_at)) DESC')
+            ->orderByDesc('es.id')
+            ->get([
+                'er.title as round_title',
+                'er.exam_date',
+                'ers.name as subject_name',
+                'ers.max_score',
+                'es.score',
+                'es.is_absent',
+                'es.needs_check',
+                'es.source',
+            ]);
+
+        $grouped = [];
+        foreach ($rows as $row) {
+            $key = TeacherScopeService::normalizeSubjectName((string) ($row->subject_name ?? ''));
+            if ($key === '') {
+                continue;
+            }
+            $grouped[$key][] = $row;
+        }
+
+        $result = [];
+        foreach ($grouped as $subject => $subjectRows) {
+            $latest = $subjectRows[0];
+            $latestAbsent = (bool) $latest->is_absent;
+            $latestScore = (!$latestAbsent && $latest->score !== null) ? round((float) $latest->score, 2) : null;
+
+            $delta = null;
+            if ($latestScore !== null) {
+                foreach (array_slice($subjectRows, 1) as $prev) {
+                    if (!(bool) $prev->is_absent && $prev->score !== null) {
+                        $delta = round($latestScore - (float) $prev->score, 2);
+                        break;
+                    }
+                }
+            }
+
+            $result[$subject] = [
+                'round_title' => (string) $latest->round_title,
+                'exam_date' => $latest->exam_date ? substr((string) $latest->exam_date, 0, 10) : null,
+                'score' => $latestScore,
+                'max_score' => $latest->max_score !== null ? round((float) $latest->max_score, 2) : 100.0,
+                'is_absent' => $latestAbsent,
+                'needs_check' => (bool) $latest->needs_check,
+                'source' => (string) ($latest->source ?? 'teacher'),
+                'delta' => $delta,
+            ];
+        }
+
+        return $result;
     }
 }

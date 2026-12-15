@@ -5,6 +5,9 @@ namespace Tests\Feature;
 use App\Models\AuthToken;
 use App\Models\CurriculumTemplate;
 use App\Models\CurriculumTemplateUnit;
+use App\Models\ExamRound;
+use App\Models\ExamRoundSubject;
+use App\Models\ExamScore;
 use App\Models\SchoolExamPeriod;
 use App\Models\Student;
 use App\Models\StudentClass;
@@ -513,5 +516,51 @@ class StudentLearningPlanApiTest extends TestCase
         $this->as($sub)->getJson("/api/v1/students/{$student->id}/learning-plans")->assertOk()->assertJsonCount(1, 'data');
         $this->as($sub)->patchJson("/api/v1/learning-plans/{$plan['id']}", ['title' => 'x'])->assertForbidden();
         $this->as($sub)->patchJson("/api/v1/learning-plans/{$plan['id']}/units/{$plan['units'][0]['id']}", ['completed' => true])->assertForbidden();
+    }
+
+    public function test_index_attaches_latest_exam_score_and_delta_for_matching_subject_only(): void
+    {
+        $campus = (int) CampusFactory::new()->create()->id;
+        $otherCampus = (int) CampusFactory::new()->create()->id;
+        $dir = $this->staff('A', $campus);
+        $teacher = $this->staff('T', $campus);
+        $student = $this->student($campus);
+
+        $mathSubjectId = DB::table('Subject')->insertGetId([
+            'Subject_Name' => '數學', 'School_id' => 1, 'Grade_no' => 1, 'CampusID' => $campus,
+        ]);
+        $course = StudentClass::create([
+            'StudentID' => $student->id, 'TeacherID' => $teacher['id'], 'GradeID' => 1, 'SubjectID' => $mathSubjectId, 'by1' => 1,
+            'StartDate' => '2026-08-01', 'TotalHours' => 20, 'Charge' => 1000, 'Pay' => 0, 'Paid' => 0, 'Rate' => 1000,
+            'MDate' => now(), 'Stop' => 0, 'ScheduleMode' => 'count', 'SessionCount' => 10, 'RemainingSessions' => 10,
+            'UsedSessions' => 0, 'SessionDuration' => 60, 'ClassType' => 'one_on_one',
+        ]);
+        $this->create($dir, $student, $course, $this->template($campus))->assertCreated();
+
+        // Older round: 80
+        $r1 = ExamRound::create(['campus_id' => $campus, 'title' => '第一次段考', 'status' => 'published', 'exam_date' => '2026-10-15', 'grade_ids' => [1]]);
+        $s1 = ExamRoundSubject::create(['exam_round_id' => $r1->id, 'name' => 'Math', 'sort_order' => 1, 'max_score' => 100]);
+        ExamScore::create(['exam_round_id' => $r1->id, 'exam_round_subject_id' => $s1->id, 'student_id' => $student->id, 'score' => 80, 'is_absent' => false, 'source' => 'teacher']);
+
+        // Latest round: 68 (needs_check) -> delta = -12
+        $r2 = ExamRound::create(['campus_id' => $campus, 'title' => '第二次段考', 'status' => 'published', 'exam_date' => '2026-11-10', 'grade_ids' => [1]]);
+        $s2 = ExamRoundSubject::create(['exam_round_id' => $r2->id, 'name' => '數學', 'sort_order' => 1, 'max_score' => 100]);
+        ExamScore::create(['exam_round_id' => $r2->id, 'exam_round_subject_id' => $s2->id, 'student_id' => $student->id, 'score' => 68, 'is_absent' => false, 'needs_check' => true, 'source' => 'parent']);
+
+        // Archived round & other campus round must be ignored even if newer.
+        $rArchived = ExamRound::create(['campus_id' => $campus, 'title' => '封存段考', 'status' => 'archived', 'exam_date' => '2026-11-12', 'grade_ids' => [1]]);
+        $sArchived = ExamRoundSubject::create(['exam_round_id' => $rArchived->id, 'name' => '數學', 'sort_order' => 1, 'max_score' => 100]);
+        ExamScore::create(['exam_round_id' => $rArchived->id, 'exam_round_subject_id' => $sArchived->id, 'student_id' => $student->id, 'score' => 99, 'is_absent' => false]);
+
+        $rOther = ExamRound::create(['campus_id' => $otherCampus, 'title' => '他校段考', 'status' => 'published', 'exam_date' => '2026-11-12', 'grade_ids' => [1]]);
+        $sOther = ExamRoundSubject::create(['exam_round_id' => $rOther->id, 'name' => '數學', 'sort_order' => 1, 'max_score' => 100]);
+        ExamScore::create(['exam_round_id' => $rOther->id, 'exam_round_subject_id' => $sOther->id, 'student_id' => $student->id, 'score' => 100, 'is_absent' => false]);
+
+        $res = $this->as($dir)->getJson("/api/v1/students/{$student->id}/learning-plans")->assertOk();
+        $res->assertJsonPath('data.0.latest_exam_score.round_title', '第二次段考');
+        $res->assertJsonPath('data.0.latest_exam_score.score', 68);
+        $res->assertJsonPath('data.0.latest_exam_score.delta', -12);
+        $res->assertJsonPath('data.0.latest_exam_score.needs_check', true);
+        $res->assertJsonPath('data.0.latest_exam_score.is_absent', false);
     }
 }
