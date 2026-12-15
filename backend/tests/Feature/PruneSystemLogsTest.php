@@ -61,6 +61,8 @@ final class PruneSystemLogsTest extends TestCase
         $stuckDisk = \Mockery::mock(\Illuminate\Contracts\Filesystem\Filesystem::class);
         $stuckDisk->shouldReceive('delete')->andReturnFalse();
         $stuckDisk->shouldReceive('exists')->andReturnTrue();
+        $stuckDisk->shouldReceive('allFiles')->andReturn([]);
+        $stuckDisk->shouldReceive('directories')->andReturn([]);
         Storage::shouldReceive('disk')->with('local')->andReturn($emptyDisk);
         Storage::shouldReceive('disk')->with('public')->andReturn($stuckDisk);
         $thread = DB::table('chat_threads')->insertGetId(['CampusID' => 1, 'created_by' => 1]);

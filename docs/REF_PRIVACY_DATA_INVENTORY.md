@@ -26,7 +26,7 @@
 
 | 功能 | 欄位 | 儲存方式 | 公開/受保護 |
 |---|---|---|---|
-| `User.AvatarUrl` | 路徑字串 | `Storage::disk('public')`（經 `PublicAvatarUrl::forBrowser()` 避免直接暴露原始儲存路徑） | ⚠️ **頭像仍使用公開 disk（無簽章 URL）**；僅含使用者頭像，不含學生帳務或截圖附件 |
+| `User.AvatarUrl` | 路徑字串 | `Storage::disk('public')`（經 `PublicAvatarUrl::forBrowser()` 避免直接暴露原始儲存路徑）；替換或清除頭像即時刪除原檔，`privacy:prune-logs` 每日清除未被引用的孤兒頭像檔（`#6278`） | ✅ **已訂保存與刪除規則**：僅含使用者頭像，替換／清除即刪，離職或孤兒檔由每日排程清除 |
 | `bug_report_attachments` | `stored_path`、`original_name`、`mime_type`、`size` | ✅ `#5746`（`a8b0d7215`）起新上傳改存私有 `local` disk（`storage/app/bug-reports`）並納入 `scripts/gdrive-backup-sync.sh` 異地備份 | ✅ **受保護**：新附件僅透過 30 分鐘相對簽章 URL 存取（`Cache-Control: private, max-age=300`、`nosniff`、非圖片強制下載）；2026-11-28 前既有 `public` disk 舊檔保留讀取／刪除 fallback，待後續遷移 |
 | `chat_messages.media_url` | 路徑字串 | ✅ `#5747`（`34ae00283`）起新上傳改存私有 `local` disk（`storage/app/chat-attachments`）並納入 `scripts/gdrive-backup-sync.sh` 異地備份 | ✅ **受保護**：新附件僅透過 30 分鐘相對簽章 URL＋權限驗證續簽（`/attachment-url`）存取，軟刪除訊息立即回傳 `404`；2026-11-28 前既有 `public` disk 舊檔保留讀取／清除 fallback，待後續遷移 |
 | `LearningRecord.AttachmentUrl` | 路徑字串 | ✅ 已驗證（2026-11-28）：`LearningRecordController.php` 僅存驗證過的 `https?://` 或站內相對 URL 字串，未透過 `Storage::disk('public')` 上傳本機檔案 | 非檔案上傳（URL 驗證已覆蓋，見 #3824） |
@@ -73,6 +73,8 @@
 | 密碼重設 `password_reset_requests` | 30 天 | 刪除 | 同上 |
 | 家長綁定嘗試 `parent_binding_attempts` | 90 天（`parent-binding:report` 最多查 90 天） | 刪除 | 同上 |
 | 已刪除的聊天訊息 `chat_messages` | 刪除後 30 天 | 清掉文字與附件檔，留「已刪除」那一列 | 同上 |
+| 舊公開磁碟附件（`bug-reports/*`、`chat-attachments/*`） | 遷移至私有 `local` disk | SHA-256 核對後刪除 `public` 副本（跳過既有 `/storage/` 絕對路徑） | `privacy:prune-logs` 每天 03:05（`#6278`） |
+| 孤兒頭像檔（`public/avatars/*`） | 不再被任何 `User.AvatarUrl` 引用即清除 | 清除或替換時即時刪原檔；孤兒檔每日清除 | `AuthController`＋`privacy:prune-logs`（`#6278`） |
 | RFID 待處理刷卡 `PendingSwipe` | 30 天 | 刪除 | `rfid:prune-pending`（既有） |
 
 ## 缺口總結（2026-11-29 狀態與優先處理順序）

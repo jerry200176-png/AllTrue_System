@@ -5,22 +5,27 @@ namespace App\Console\Commands;
 use App\Models\ChatMessage;
 use App\Models\ParentBindingAttempt;
 use App\Models\PasswordResetRequest;
+use App\Models\User;
 use App\Models\UserLoginActivity;
+use App\Support\PublicAvatarUrl;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 
 /**
- * 資料保存期限 (Founder 2026-11-17, #889 option A): system logs are kept only while they are useful.
+ * 資料保存期限 (Founder 2026-11-17, #889 option A; extended #6278): system logs are kept only while useful.
  * Money, students and lessons are never touched here. Windows: login history 1 year; password-reset
- * requests 30 days; parent binding attempts 90 days (parent-binding:report reads up to 90); a chat message
- * deleted over 30 days ago loses its text and attachment, and its 「已刪除」 placeholder stays so the thread reads.
+ * requests 30 days; parent binding attempts 90 days (parent-binding:report reads up to 90); deleted chat
+ * messages >30 days lose text and attachments while keeping their 「已刪除」 placeholder; legacy public-disk
+ * bug/chat attachments migrate to private local disk with SHA-256 verification before removing the public copy;
+ * unreferenced orphan avatar files under public/avatars/ are swept nightly.
  */
 class PruneSystemLogs extends Command
 {
     protected $signature = 'privacy:prune-logs';
 
-    protected $description = 'Delete system logs past their retention window (#889)';
+    protected $description = 'Delete expired logs, migrate legacy public attachments, and prune orphan avatars (#889, #6278)';
 
     public function handle(): int
     {
@@ -29,13 +34,26 @@ class PruneSystemLogs extends Command
             'reset' => PasswordResetRequest::query()->where('created_at', '<', now()->subDays(30))->delete(),
             'binding' => ParentBindingAttempt::query()->where('occurred_at', '<', now()->subDays(90))->delete(),
         ];
-        [$counts['chat'], $stuck] = $this->scrubDeletedChat();
+        [$counts['chat'], $stuckChat] = $this->scrubDeletedChat();
+        [$migratedAttachments, $stuckMigrate] = $this->migrateLegacyPublicAttachments();
+        [$orphanAvatars, $stuckAvatars] = $this->pruneOrphanAvatars();
 
-        Log::info('Pruned system logs', $counts + ['chat_files_not_deleted' => $stuck]);
+        Log::info('Pruned system logs', $counts + [
+            'chat_files_not_deleted' => $stuckChat,
+            'legacy_attachments_migrated' => $migratedAttachments,
+            'legacy_attachments_stuck' => $stuckMigrate,
+            'orphan_avatars_pruned' => $orphanAvatars,
+            'orphan_avatars_stuck' => $stuckAvatars,
+        ]);
         $this->info('Pruned ' . array_sum($counts) . ' rows (' . http_build_query($counts, '', ', ') . ').');
-        if ($stuck > 0) {
-            // The row keeps its path, so the next run retries; the failure shows in the scheduler evidence.
-            $this->error("Could not delete {$stuck} chat attachment(s); kept for the next run.");
+        if ($migratedAttachments > 0 || $orphanAvatars > 0) {
+            $this->info("Storage privacy cleanup: migrated_attachments={$migratedAttachments}, orphan_avatars={$orphanAvatars}.");
+        }
+
+        $totalStuck = $stuckChat + $stuckMigrate + $stuckAvatars;
+        if ($totalStuck > 0) {
+            // Rows / files keep their state so the next scheduled run retries and reports clearly.
+            $this->error("Could not complete {$totalStuck} file operation(s) (chat={$stuckChat}, migrate={$stuckMigrate}, avatars={$stuckAvatars}); kept for the next run.");
 
             return self::FAILURE;
         }
@@ -72,5 +90,127 @@ class PruneSystemLogs extends Command
             });
 
         return [$scrubbed, $stuck];
+    }
+
+    /**
+     * #6278: Move legacy pre-2026-11-28 bug/chat attachments from public disk to private local disk.
+     * Copy -> SHA-256 verify -> delete public copy; skips legacy leading-'/storage/' chat links so nothing breaks.
+     *
+     * @return array{0: int, 1: int} migrated file count, stuck file count
+     */
+    private function migrateLegacyPublicAttachments(): array
+    {
+        $public = Storage::disk('public');
+        $local = Storage::disk('local');
+        [$migrated, $stuck] = [0, 0];
+
+        $absolutePublicChatPaths = [];
+        ChatMessage::query()
+            ->where('media_url', 'like', '/storage/%')
+            ->pluck('media_url')
+            ->each(function ($url) use (&$absolutePublicChatPaths): void {
+                $rel = PublicAvatarUrl::storedPath((string) $url);
+                if ($rel !== null) {
+                    $absolutePublicChatPaths[$rel] = true;
+                }
+            });
+
+        foreach (['bug-reports', 'chat-attachments'] as $prefix) {
+            foreach ($public->allFiles($prefix) as $path) {
+                if (str_contains($path, '..') || isset($absolutePublicChatPaths[$path])) {
+                    continue;
+                }
+                $bytes = $public->get($path);
+                if ($bytes === null) {
+                    $stuck++;
+                    continue;
+                }
+                $srcHash = hash('sha256', $bytes);
+
+                if ($local->exists($path)) {
+                    $dstBytes = $local->get($path);
+                    if ($dstBytes === null || hash('sha256', $dstBytes) !== $srcHash) {
+                        Log::warning('[Privacy] Refused to overwrite differing local attachment during migration', ['path' => $path]);
+                        $stuck++;
+                        continue;
+                    }
+                } else {
+                    if (!$local->put($path, $bytes)) {
+                        $stuck++;
+                        continue;
+                    }
+                    $written = $local->get($path);
+                    if ($written === null || hash('sha256', $written) !== $srcHash) {
+                        $stuck++;
+                        continue;
+                    }
+                }
+
+                if (!$public->delete($path) && $public->exists($path)) {
+                    $stuck++;
+                    continue;
+                }
+                $migrated++;
+            }
+
+            $this->pruneEmptySubdirectories($public, $prefix);
+        }
+
+        return [$migrated, $stuck];
+    }
+
+    /**
+     * #6278: Remove unreferenced files under public/avatars/ (e.g. cleared avatars, deleted users, old extensions).
+     *
+     * @return array{0: int, 1: int} pruned file count, stuck file count
+     */
+    private function pruneOrphanAvatars(): array
+    {
+        if (!Schema::hasColumn('User', 'AvatarUrl')) {
+            return [0, 0];
+        }
+
+        $public = Storage::disk('public');
+        $files = $public->allFiles('avatars');
+        if ($files === []) {
+            return [0, 0];
+        }
+
+        $active = [];
+        User::query()
+            ->whereNotNull('AvatarUrl')
+            ->where('AvatarUrl', '!=', '')
+            ->pluck('AvatarUrl')
+            ->each(function ($raw) use (&$active): void {
+                $path = PublicAvatarUrl::storedPath((string) $raw);
+                if ($path !== null) {
+                    $active[$path] = true;
+                }
+            });
+
+        [$pruned, $stuck] = [0, 0];
+        foreach ($files as $path) {
+            if (!str_starts_with($path, 'avatars/') || str_contains($path, '..') || isset($active[$path])) {
+                continue;
+            }
+            if (!$public->delete($path) && $public->exists($path)) {
+                $stuck++;
+                continue;
+            }
+            $pruned++;
+        }
+
+        $this->pruneEmptySubdirectories($public, 'avatars');
+
+        return [$pruned, $stuck];
+    }
+
+    private function pruneEmptySubdirectories(\Illuminate\Contracts\Filesystem\Filesystem $disk, string $root): void
+    {
+        foreach ($disk->directories($root) as $dir) {
+            if ($disk->allFiles($dir) === []) {
+                $disk->deleteDirectory($dir);
+            }
+        }
     }
 }

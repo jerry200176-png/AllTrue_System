@@ -478,8 +478,12 @@ class AuthController extends Controller
         if ($hasPhoneInput && Schema::hasColumn('User', 'phone')) {
             $user->phone = $normalizedPhone;
         }
+        $oldAvatar = null;
+        $avatarUpdated = false;
         if (array_key_exists('avatar_url', $data) && Schema::hasColumn('User', 'AvatarUrl')) {
+            $oldAvatar = $user->AvatarUrl ?? null;
             $user->AvatarUrl = $data['avatar_url'] ?: null;
+            $avatarUpdated = true;
         }
         $passwordChanged = false;
         if (!empty($data['password'])) {
@@ -502,6 +506,9 @@ class AuthController extends Controller
             $passwordChanged = true;
         }
         $user->save();
+        if ($avatarUpdated) {
+            PublicAvatarUrl::deleteOwnedFile($oldAvatar, (int) $user->id, PublicAvatarUrl::storedPath($user->AvatarUrl));
+        }
 
         if ($user->type === 'T') {
             if (array_key_exists('branch_id', $data) || array_key_exists('multi_branches', $data)) {
@@ -688,21 +695,11 @@ class AuthController extends Controller
         }
 
         $oldAvatar = $user->AvatarUrl ?? null;
-        $oldPath = self::avatarStoredPathForDisk($oldAvatar);
-        if ($oldPath && $oldPath !== $path && Storage::disk('public')->exists($oldPath)) {
-            try {
-                Storage::disk('public')->delete($oldPath);
-            } catch (\Throwable $e) {
-                \Illuminate\Support\Facades\Log::warning('[Avatar] Delete old file failed: '.$e->getMessage(), [
-                    'user_id' => $user->id,
-                    'old_path' => $oldPath,
-                ]);
-            }
-        }
 
         // Store disk-relative path only — never APP_URL-prefixed URLs (breaks LAN / alternate host).
         $user->AvatarUrl = $path;
         $user->save();
+        PublicAvatarUrl::deleteOwnedFile($oldAvatar, (int) $user->id, $path);
 
         return response()->json([
             'message' => '頭像上傳成功',
@@ -950,7 +947,7 @@ class AuthController extends Controller
             return null;
         }
         // Same path after re-upload (e.g. avatars/1/avatar.jpg) must change in the browser; append file mtime.
-        $diskPath = self::avatarStoredPathForDisk($avatar);
+        $diskPath = PublicAvatarUrl::storedPath($avatar);
         try {
             if ($diskPath !== null && $diskPath !== '' && Storage::disk('public')->exists($diskPath)) {
                 $v = Storage::disk('public')->lastModified($diskPath);
@@ -967,36 +964,6 @@ class AuthController extends Controller
         }
 
         return $url;
-    }
-
-    /**
-     * Path under storage/app/public for delete/compare (avatars/1/avatar.jpg).
-     */
-    private static function avatarStoredPathForDisk(?string $stored): ?string
-    {
-        if ($stored === null || $stored === '') {
-            return null;
-        }
-        $s = trim($stored);
-        if (str_starts_with($s, '/storage/')) {
-            return substr($s, strlen('/storage/')) ?: null;
-        }
-        if (str_starts_with($s, 'http://') || str_starts_with($s, 'https://')) {
-            // Delimiter must NOT be '#': '#' also appears inside the character
-            // class [^?\s#], so PHP closes the pattern early and treats the
-            // trailing "]+)#" as modifiers → "preg_match(): Unknown modifier ']'"
-            // (500 on /auth/me + login for any user with an absolute avatar URL).
-            if (preg_match('~/storage/([^?\s#]+)~', $s, $m)) {
-                return urldecode($m[1]) ?: null;
-            }
-
-            return null;
-        }
-        if (str_contains($s, '://')) {
-            return null;
-        }
-
-        return ltrim($s, '/') ?: null;
     }
 
     private function normalizePhone($raw): ?string
