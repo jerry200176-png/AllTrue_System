@@ -14,7 +14,12 @@ describe('McpConnectorPanel', () => {
     endpoint: 'https://daan.lifenet.com.tw/mcp',
     tools: [
       { id: 'whoami', title: '身分與分校', description: '查自己的角色與可見分校。' },
+      { id: 'my_reports', title: '我的回報進度', description: '查本人近期回報進度。' },
       { id: 'director_briefing', title: '分校班務總覽', description: '查單一分校今日點名與優先待處理事項。' },
+      { id: 'find_available_slots', title: '老師排課空檔', description: '查單一分校老師可排課空檔。' },
+      { id: 'student_snapshot', title: '學生現況快覽', description: '查單一學生在學課程、請假與帳務摘要。' },
+      { id: 'leave_and_makeup_list', title: '請假與待補課名單', description: '查請假申請、待老師回覆與待補課名單。' },
+      { id: 'billing_status_lookup', title: '分校帳務繳費狀態', description: '查本月已入帳、待對帳與未繳帳單。' },
     ],
   };
 
@@ -43,7 +48,7 @@ describe('McpConnectorPanel', () => {
 
     expect(w.get('[data-testid="ai-connection-status"]').text()).toContain('已連線 1 台');
     expect(w.get('[data-testid="mcp-endpoint-input"]').element.value).toBe('https://daan.lifenet.com.tw/mcp');
-    expect(w.findAll('[data-testid="mcp-tool-item"]')).toHaveLength(2);
+    expect(w.findAll('[data-testid="mcp-tool-item"]')).toHaveLength(7);
     expect(w.findAll('[data-testid="mcp-session-row"]')).toHaveLength(1);
     // Avoid technical jargon in director-facing setup steps.
     expect(w.get('[data-testid="ai-setup-steps"]').text()).not.toContain('OAuth');
@@ -58,12 +63,36 @@ describe('McpConnectorPanel', () => {
     expect(writeText).toHaveBeenCalledWith('https://daan.lifenet.com.tw/mcp');
 
     const chips = w.findAll('[data-testid="ai-prompt-chip"]');
-    expect(chips.length).toBeGreaterThanOrEqual(4);
+    expect(chips).toHaveLength(7);
+    expect(chips.map((c) => c.text()).join(' ')).toContain('查學生現況');
+    expect(chips.map((c) => c.text()).join(' ')).toContain('請假與待補課');
+    expect(chips.map((c) => c.text()).join(' ')).toContain('當月帳務對帳');
     await chips[0].trigger('click');
     expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining('點名進度'));
 
     await w.get('[data-testid="mcp-revoke-btn"]').trigger('click');
     expect(w.emitted('revoke')).toEqual([[22]]);
+  });
+
+  it('filters quick prompt chips to only tools enabled for the current user role', () => {
+    const w = mount(McpConnectorPanel, {
+      props: {
+        mcp: {
+          eligible: true,
+          endpoint: 'https://daan.lifenet.com.tw/mcp',
+          tools: [
+            { id: 'whoami', title: '身分與分校', description: '查分校。' },
+            { id: 'my_reports', title: '我的回報進度', description: '查回報。' },
+          ],
+        },
+        sessions: [],
+      },
+    });
+    const text = w.findAll('[data-testid="ai-prompt-chip"]').map((c) => c.text()).join(' ');
+    expect(text).toContain('看所有功能');
+    expect(text).toContain('查回報進度');
+    expect(text).not.toContain('當月帳務對帳');
+    expect(text).not.toContain('查學生現況');
   });
 
   it('copies a zero-PII today briefing summary without requiring MCP setup', async () => {
