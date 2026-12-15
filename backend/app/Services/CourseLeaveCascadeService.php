@@ -342,16 +342,6 @@ class CourseLeaveCascadeService
         return [$rows, $extendedEndDate, $leaveSessionDate, (int) $leaveSession->id];
     }
 
-    /** The scheduled auto-extended tail whose provenance names exactly this leave lesson. */
-    private static function ownTail(\Illuminate\Support\Collection $sessions, int $leaveSessionId): ?ClassSession
-    {
-        $tail = $sessions->first(fn ($s) => strtolower((string) ($s->Status ?? '')) === 'scheduled'
-            && str_contains((string) ($s->Note ?? ''), self::NOTE_AUTO_EXTENDED)
-            && self::noteHasLeaveSession((string) ($s->Note ?? ''), $leaveSessionId));
-
-        return $tail instanceof ClassSession ? $tail : null;
-    }
-
     /** Non-cancelled lessons of the course on one date. */
     private static function lessonsOnDate(\Illuminate\Support\Collection $sessions, string $date): int
     {
@@ -1046,14 +1036,15 @@ class CourseLeaveCascadeService
     }
 
     /** Run in a transaction. Only the write path may consume the locked models. */
-    public static function checkLeaveUndo(int $courseId, string $leaveDate, ?int $sessionId): void
+    public static function checkLeaveUndo(int $courseId, string $leaveDate, ?int $sessionId): ?string
     {
-        self::prepareLeaveUndo($courseId, $leaveDate, $sessionId);
+        return self::prepareLeaveUndo($courseId, $leaveDate, $sessionId)['warning'];
     }
 
     /**
      * #6359: same eligibility check for preview and commit. Never change a row here.
-     * @return array{StudentClass, \Illuminate\Database\Eloquent\Collection<int, ClassSession>, ClassSession, ?ClassSession, string, bool}
+     * @return array{course:StudentClass, sessions:\Illuminate\Database\Eloquent\Collection<int, ClassSession>, leaveSession:ClassSession,
+     *     tail:?ClassSession, shifted:bool, date:string, manual:bool, warning:?string}
      */
     private static function prepareLeaveUndo(int $courseId, string $leaveDate, ?int $sessionId): array
     {
@@ -1093,12 +1084,6 @@ class CourseLeaveCascadeService
 
         $shiftTail = CourseLeaveCascadeSuccessorShiftService::shiftTail($courseId, (int) $leaveSession->id);
         CourseLeaveCascadeSuccessorShiftService::assertUndoAllowed($course, (int) $leaveSession->id);
-        if ($shiftTail && (!Carbon::parse(Carbon::parse($shiftTail->SessionDate)->toDateString() . ' ' . $shiftTail->StartTime)->isFuture()
-            || !self::isSafeToRemoveAutoAppend($shiftTail)
-            || SessionDeductionLedger::query()->where('class_session_id', (int) $shiftTail->id)->exists())) {
-            throw new \InvalidArgumentException('順延尾堂已經過期或已有使用紀錄，無法自動撤銷請假');
-        }
-
         $manual = !$shiftTail && (string) ($course->scheduling_policy ?? 'auto_recurrence') === 'manual_occurrence';
         if (!$manual) {
             foreach ($sessions as $later) {
@@ -1113,7 +1098,20 @@ class CourseLeaveCascadeService
             }
         }
 
-        return [$course, $sessions, $leaveSession, $shiftTail, $normalizedLeaveDate, $manual];
+        $needsTail = $shiftTail !== null || !self::leaveCascadeDoesNotRequireTail($course);
+        $tail = $shiftTail ?? ($needsTail
+            ? self::findAppendedSessionForLeave($sessions, $normalizedLeaveDate, (int) $leaveSession->id) : null);
+        if ($tail && (($shiftTail && !Carbon::parse(Carbon::parse($tail->SessionDate)->toDateString() . ' ' . $tail->StartTime)->isFuture())
+            || !self::isSafeToRemoveAutoAppend($tail)
+            || SessionDeductionLedger::query()->where('class_session_id', (int) $tail->id)->exists())) {
+            throw new \InvalidArgumentException('順延尾堂已經過期或已有使用紀錄，無法自動撤銷請假');
+        }
+
+        return [
+            'course' => $course, 'sessions' => $sessions, 'leaveSession' => $leaveSession, 'tail' => $tail,
+            'shifted' => $shiftTail !== null, 'date' => $normalizedLeaveDate, 'manual' => $manual,
+            'warning' => $needsTail && !$tail ? 'tail_missing' : null,
+        ];
     }
 
     /**
@@ -1130,53 +1128,24 @@ class CourseLeaveCascadeService
      */
     public static function undoLeaveCascade(int $courseId, string $leaveDate, ?int $sessionId = null, ?int $actorId = null): array
     {
-        [$course, $sessions, $leaveSession, $shiftTail, $normalizedLeaveDate, $manual] =
-            self::prepareLeaveUndo($courseId, $leaveDate, $sessionId);
+        [
+            'course' => $course, 'sessions' => $sessions, 'leaveSession' => $leaveSession, 'tail' => $appendedSession,
+            'shifted' => $shifted, 'date' => $normalizedLeaveDate, 'manual' => $manual, 'warning' => $warning,
+        ] = self::prepareLeaveUndo($courseId, $leaveDate, $sessionId);
 
-        if ($manual) {
-            self::restoreLeaveSession($leaveSession, $actorId);
-            $end = ClassSession::where('StudentClassID', $courseId)->max('SessionDate');
-            return [self::fetchCourseSessionRows($courseId), $end ? Carbon::parse($end)->toDateString() : null, $normalizedLeaveDate, null];
-        }
-
-        // A leave does not always create a tail for paused or date-based
-        // courses without a purchased-session commitment.
-        if (!$shiftTail && self::leaveCascadeDoesNotRequireTail($course)) {
-            self::restoreLeaveSession($leaveSession, $actorId);
-            $end = $course->EndDate ? Carbon::parse($course->EndDate)->toDateString() : null;
-            return [self::fetchCourseSessionRows($courseId), $end, $normalizedLeaveDate, null];
-        }
-
-        // #3914: this lesson's own tail first; another same-date lesson's tail is never taken for it.
-        $appendedSession = $shiftTail ?? self::ownTail($sessions, (int) $leaveSession->id)
-            ?? (self::lessonsOnDate($sessions, $normalizedLeaveDate) > 1 ? null : $sessions
-            ->filter(function ($session) use ($normalizedLeaveDate) {
-                $sessionDate = Carbon::parse($session->SessionDate)->toDateString();
-                $status = strtolower((string) ($session->Status ?? ''));
-                $note = strtolower((string) ($session->Note ?? ''));
-                return $sessionDate >= $normalizedLeaveDate
-                    && $status === 'scheduled'
-                    && str_contains($note, self::NOTE_AUTO_EXTENDED);
-            })
-            ->sortByDesc('SessionDate')
-            ->first());
+        // Manual, paused and monthly courses may have no tail. For a missing or
+        // ambiguous mandatory tail, restore only this occurrence and flag it.
         if (!$appendedSession) {
-            // A legacy/manual repair may leave the leave row without its
-            // auto-tail. Undoing the leave is still safe: restore only the
-            // selected occurrence and its own leave artifacts, never shift or
-            // delete another occurrence. The caller receives the warning so
-            // the course can be reconciled separately instead of trapping the
-            // director in the old "attended -> scheduled" workaround.
             self::restoreLeaveSession($leaveSession, $actorId);
-            $end = $course->EndDate ? Carbon::parse($course->EndDate)->toDateString() : null;
-            return [self::fetchCourseSessionRows($courseId), $end, $normalizedLeaveDate, 'tail_missing'];
+            $end = $manual ? ClassSession::where('StudentClassID', $courseId)->max('SessionDate') : $course->EndDate;
+            return [self::fetchCourseSessionRows($courseId), $end ? Carbon::parse($end)->toDateString() : null, $normalizedLeaveDate, $warning];
         }
 
         // KEEP undo: do not reverse-shift future dates. Legacy SHIFT rows keep
         // leave-policy-shift note and still need reverse-shift (handled below).
         $leaveNote = strtolower((string) ($leaveSession->Note ?? ''));
         $appendNote = strtolower((string) ($appendedSession->Note ?? ''));
-        $isLegacyShift = !$shiftTail && (str_contains($leaveNote, self::NOTE_POLICY_SHIFT)
+        $isLegacyShift = !$shifted && (str_contains($leaveNote, self::NOTE_POLICY_SHIFT)
             || str_contains($appendNote, self::NOTE_POLICY_SHIFT));
 
         if ($isLegacyShift) {
@@ -1222,7 +1191,7 @@ class CourseLeaveCascadeService
             }
         }
 
-        self::restoreLeaveSession($leaveSession, $actorId, $shiftTail ? '撤銷續約順延請假' : '撤銷請假');
+        self::restoreLeaveSession($leaveSession, $actorId, $shifted ? '撤銷續約順延請假' : '撤銷請假');
         $appendedSession->delete();
 
         $extendedEndDate = ClassSession::where('StudentClassID', $courseId)
@@ -1491,21 +1460,37 @@ class CourseLeaveCascadeService
     public static function findAppendedSessionForLeave($sessions, string $leaveDate, int $leaveSessionId): ?ClassSession
     {
         $normalizedLeaveDate = Carbon::parse($leaveDate)->toDateString();
-        $own = self::ownTail($sessions, $leaveSessionId);
-        if ($own || self::lessonsOnDate($sessions, $normalizedLeaveDate) > 1) {
-            return $own; // #3914: with two lessons on the date, another lesson's tail is never this one's
-        }
-        $match = $sessions->first(function ($s) use ($normalizedLeaveDate, $leaveSessionId) {
-            $note = (string) ($s->getAttribute('Note') ?? '');
-            $st = strtolower((string) ($s->getAttribute('Status') ?? ''));
-            if ($st !== 'scheduled' || !str_contains($note, self::NOTE_AUTO_EXTENDED)) {
-                return false;
+        // Never use another lesson's id (even an id prefix) or borrow its date.
+        // Each older marker format needs a unique candidate and a unique owner.
+        $oneOnDate = self::lessonsOnDate($sessions, $normalizedLeaveDate) === 1;
+        $candidates = [[], [], []];
+        foreach ($sessions as $session) {
+            $note = trim((string) $session->Note);
+            if (strtolower((string) $session->Status) !== 'scheduled'
+                || substr_count($note, self::NOTE_AUTO_EXTENDED) !== 1
+                || Carbon::parse($session->SessionDate)->toDateString() < $normalizedLeaveDate) {
+                continue;
             }
-            return str_contains($note, ':ld=' . $normalizedLeaveDate)
-                || str_contains($note, ':ls=' . $leaveSessionId)
-                || trim($note) === self::NOTE_AUTO_EXTENDED;
-        });
-        return $match instanceof ClassSession ? $match : null;
+            if (preg_match('/(?:^|;\s*)' . self::NOTE_AUTO_EXTENDED . '(?::ld=\d{4}-\d{2}-\d{2})?:ls=' . $leaveSessionId . '(?=;|$)/', $note)) {
+                $candidates[0][] = $session;
+            } elseif ($oneOnDate && !str_contains($note, ':ls=')
+                && preg_match('/(?:^|;\s*)' . self::NOTE_AUTO_EXTENDED . ':ld=' . $normalizedLeaveDate . '(?=;|$)/', $note)) {
+                $candidates[1][] = $session;
+            } elseif ($oneOnDate && $note === self::NOTE_AUTO_EXTENDED) {
+                $candidates[2][] = $session;
+            }
+        }
+        foreach ($candidates as $rank => $matches) {
+            if (!$matches) {
+                continue;
+            }
+            if ($rank === 2 && $sessions->contains(fn ($s) => (int) $s->id !== $leaveSessionId
+                && in_array(strtolower((string) $s->Status), ['leave', 'leave_adjusted'], true))) {
+                return null;
+            }
+            return count($matches) === 1 ? $matches[0] : null;
+        }
+        return null;
     }
 
     public static function isSafeToRemoveAutoAppend(ClassSession $session): bool

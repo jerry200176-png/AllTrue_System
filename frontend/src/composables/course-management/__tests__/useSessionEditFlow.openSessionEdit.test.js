@@ -403,11 +403,12 @@ describe('cancel leave from a session (#6359)', () => {
     expect(loadCourses).toHaveBeenCalledOnce();
   });
 
-  it('keeps the missing-tail reconciliation instruction on a verified undo', async () => {
-    send.mockResolvedValueOnce(response(available)).mockResolvedValueOnce(response({
+  it('explains the missing tail before confirmation and keeps the instruction on a verified undo', async () => {
+    send.mockResolvedValueOnce(response({ ...available, warning: 'tail_missing' })).mockResolvedValueOnce(response({
       class_sessions: [{ id: 555, Status: 'scheduled' }], warning: 'tail_missing',
     }));
     await flow.doStatusChange('scheduled');
+    expect(askConfirm).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('只恢復這堂課') }));
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ variant: 'info', description: expect.stringContaining('剩餘堂數') }));
   });
 

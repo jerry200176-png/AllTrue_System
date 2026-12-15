@@ -838,10 +838,8 @@ class ScheduleController extends Controller
                     CourseLeaveCascadeSuccessorShiftService::assertUndoAllowed($course, $sessionId);
                 }
                 if ($preview) {
-                    if ($cascade) {
-                        CourseLeaveCascadeService::checkLeaveUndo($courseId, $sessionDate, $sessionId);
-                    }
-                    return response()->json(['action' => 'undo_leave', 'available' => true]);
+                    $warning = $cascade ? CourseLeaveCascadeService::checkLeaveUndo($courseId, $sessionDate, $sessionId) : null;
+                    return response()->json(['action' => 'undo_leave', 'available' => true, 'warning' => $warning]);
                 }
 
                 $actorId = $request->attributes->get('auth_user')?->id;

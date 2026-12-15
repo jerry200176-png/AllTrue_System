@@ -324,6 +324,59 @@ class LeaveSuccessorShiftTest extends TestCase
         ];
     }
 
+    #[\PHPUnit\Framework\Attributes\DataProvider('ordinaryTails')]
+    public function test_undo_matches_only_its_own_unused_tail(string $suffix, bool $remove, ?string $used = null): void
+    {
+        $leave = $this->sessions['2026-11-10'];
+        $other = $this->sessions['2026-11-17'];
+        $tail = $this->sessions['2026-11-24'];
+        DB::table('ClassSession')->whereIn('id', [$leave, $other])->update(['Status' => 'leave']);
+        $note = 'auto-extended-after-leave' . strtr($suffix, ['{id}' => (string) $leave, '{other}' => (string) $other]);
+        DB::table('ClassSession')->where('id', $tail)->update(['Note' => $note]);
+        $body = ['class_session_id' => $leave];
+        $this->withToken($this->token);
+        $preview = '/api/v1/schedules/leave-cascade-preview';
+        $write = '/api/v1/schedules/undo-leave-by-session';
+        if ($used) {
+            if ($used === 'record') {
+                LearningRecord::create(['StudentClassID' => $this->old, 'ClassSessionID' => $tail, 'TeacherID' => self::TEACHER,
+                    'Subject' => 'Math', 'Content' => 'ok', 'SessionDate' => '2026-11-24', 'StartTime' => '19:00:00',
+                    'EndTime' => '21:00:00', 'Status' => 'approved']);
+            } else {
+                $this->seedLeaveEvidence($tail, $used);
+            }
+            $before = $this->undoSnapshot();
+            $this->postJson($preview, $body + ['action' => 'undo_leave'])->assertStatus(422);
+            $this->postJson($write, $body)->assertStatus(422);
+            $this->assertSame($before, $this->undoSnapshot());
+            return;
+        }
+        $before = $this->undoSnapshot();
+        $this->postJson($preview, $body + ['action' => 'undo_leave'])->assertOk()
+            ->assertJsonPath('warning', $remove ? null : 'tail_missing');
+        $this->assertSame($before, $this->undoSnapshot());
+        $this->postJson($write, $body)->assertOk()->assertJsonPath('warning', $remove ? null : 'tail_missing');
+        $this->assertDatabaseHas('ClassSession', ['id' => $leave, 'Status' => 'scheduled']);
+        $this->assertDatabaseHas('ClassSession', ['id' => $other, 'Status' => 'leave']);
+        $this->assertSame(!$remove, DB::table('ClassSession')->where('id', $tail)->where('Note', $note)->exists());
+        $this->assertSame($remove ? '2026-11-17' : '2026-11-24',
+            substr(DB::table('StudentClass')->where('ID', $this->old)->value('EndDate'), 0, 10));
+    }
+
+    public static function ordinaryTails(): array
+    {
+        return [
+            'another leave' => [':ld=2026-11-17:ls={other}', false],
+            'misleading date and id prefix' => [':ld=2026-11-10:ls={id}0', false],
+            'no unique owner' => ['', false],
+            'date only' => [':ld=2026-11-10', true],
+            'exact id' => [':ld=2026-11-10:ls={id}', true],
+            'linked record' => [':ld=2026-11-10:ls={id}', false, 'record'],
+            'linked attendance' => [':ld=2026-11-10:ls={id}', false, 'present'],
+            'linked deduction' => [':ld=2026-11-10:ls={id}', false, 'ledger'],
+        ];
+    }
+
     /** #4210: an unrelated leave's provenance must not trap ordinary undo. */
     public function test_undo_without_its_own_active_shift_still_works(): void
     {

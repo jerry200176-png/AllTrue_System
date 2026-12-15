@@ -37,11 +37,14 @@ export async function undoLeaveWithPreview({ sessionId, getToken, owns, ask, lab
   const token = await getToken();
   if (!owns()) return;
   if (!token) throw new Error('工作階段已失效，請重新登入後再試。');
-  await requestUndo(sessionId, token, true);
+  const preview = await requestUndo(sessionId, token, true);
   if (!owns()) return;
+  const effect = preview.warning === 'tail_missing'
+    ? '找不到對應的順延尾堂。取消後只恢復這堂課，請再核對剩餘堂數。'
+    : '這堂課將恢復為未上。若曾因請假加排尾堂，系統會一併回復。';
   const confirmed = await ask({
     title: '取消這堂課的請假？',
-    message: [label, '這堂課將恢復為未上。若曾因請假加排尾堂，系統會一併回復。'].filter(Boolean).join('\n'),
+    message: [label, effect].filter(Boolean).join('\n'),
     confirmLabel: '確認取消請假',
   });
   if (!confirmed || !owns()) return;
