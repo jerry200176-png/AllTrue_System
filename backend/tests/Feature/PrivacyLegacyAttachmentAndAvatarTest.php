@@ -348,6 +348,99 @@ final class PrivacyLegacyAttachmentAndAvatarTest extends TestCase
         $public->assertExists("avatars/{$user->id}/avatar.png");
     }
 
+    public function test_delayed_profile_cannot_restore_the_old_photo_or_clear_a_newer_one(): void
+    {
+        $public = Storage::fake('public');
+        foreach (['echo', 'clear'] as $operation) {
+            [$headers, $user] = $this->makeUser("delay-{$operation}@example.com");
+            $old = "avatars/{$user->id}/avatar.jpg";
+            $new = "avatars/{$user->id}/avatar.png";
+            $user->update(['AvatarUrl' => $old]);
+            $public->put($old, 'old jpg');
+
+            // A replacement commits after the authenticated user was loaded, before the profile acquires the lock.
+            $replaced = false;
+            User::retrieved(function (User $read) use ($user, $old, $new, $public, &$replaced): void {
+                if ($replaced || $read->getKey() !== $user->getKey()) {
+                    return;
+                }
+                $replaced = true;
+                $public->put($new, 'new png');
+                DB::table('User')->where('id', $user->id)->update(['AvatarUrl' => $new]);
+                $public->delete($old);
+            });
+            $response = $this->withHeaders($headers)->putJson('/api/v1/me', [
+                'avatar_url' => $operation === 'clear' ? null : $old,
+                'name' => '這筆不應覆寫',
+            ]);
+
+            $this->assertTrue($replaced);
+            $this->assertSame($new, $user->refresh()->AvatarUrl);
+            $this->assertSame('new png', $public->get($new));
+            $this->assertSame('隱私測試', $user->Name);
+            $response->assertStatus(409);
+        }
+    }
+
+    public function test_old_local_url_in_a_later_request_cannot_displace_current_bytes(): void
+    {
+        $public = Storage::fake('public');
+        [$headers, $user] = $this->makeUser('previous-path@example.com');
+        $current = "avatars/{$user->id}/avatar.png";
+        $missing = "avatars/{$user->id}/avatar.jpg";
+        $user->update(['AvatarUrl' => $current]);
+        $public->put($current, 'new png');
+
+        $response = $this->withHeaders($headers)->putJson('/api/v1/me', [
+            'avatar_url' => "/storage/{$missing}?v=1",
+        ]);
+        $this->assertSame($current, $user->refresh()->AvatarUrl);
+        $this->assertSame('new png', $public->get($current));
+        $response->assertStatus(409);
+        $this->withHeaders($headers)->putJson('/api/v1/me', ['avatar_url' => "/storage/{$current}?v=2"])->assertOk();
+        $this->assertSame('new png', $public->get($current));
+    }
+
+    public function test_foreign_reference_does_not_trigger_a_file_lookup_or_remove_the_current_photo(): void
+    {
+        $public = Storage::fake('public');
+        [$headers, $user] = $this->makeUser('retain-avatar@example.com');
+        [, $other] = $this->makeUser('unrelated-avatar@example.com');
+        $current = "avatars/{$user->id}/avatar.png";
+        $foreign = "avatars/{$other->id}/avatar.jpg";
+        $user->update(['AvatarUrl' => $current]);
+        $public->put($current, 'mine');
+        $public->put($foreign, 'theirs');
+        $proxy = \Mockery::mock($public);
+        $proxy->shouldNotReceive('fileExists');
+        Storage::set('public', $proxy);
+        $this->withHeaders($headers)->putJson('/api/v1/me', ['avatar_url' => $foreign])->assertStatus(409);
+        $this->assertSame($current, $user->refresh()->AvatarUrl);
+        $this->assertSame('mine', $public->get($current));
+        $this->assertSame('theirs', $public->get($foreign));
+    }
+
+    public function test_valid_existing_local_and_external_avatar_references_still_work(): void
+    {
+        $public = Storage::fake('public');
+        [$headers, $user] = $this->makeUser('valid-avatar@example.com');
+        $first = "avatars/{$user->id}/avatar.png";
+        $other = "avatars/{$user->id}/avatar.jpg";
+        $user->update(['AvatarUrl' => $first]);
+        $public->put($first, 'png');
+        $public->put($other, 'jpg');
+
+        $this->withHeaders($headers)->putJson('/api/v1/me', ['avatar_url' => $other])->assertOk();
+        $this->assertSame($other, $user->refresh()->AvatarUrl);
+        $this->assertSame('jpg', $public->get($other));
+        $public->assertMissing($first);
+
+        $external = 'https://cdn.example.test/picture.png';
+        $this->withHeaders($headers)->putJson('/api/v1/me', ['avatar_url' => $external])->assertOk();
+        $this->assertSame($external, $user->refresh()->AvatarUrl);
+        $public->assertMissing($other);
+    }
+
     /** @return array{0: array<string, string>, 1: User} */
     private function makeUser(string $email): array
     {

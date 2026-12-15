@@ -705,9 +705,12 @@ class AuthController extends Controller
             return response()->json(['message' => '頭像正在更新，請稍後再試。'], 409);
         }
         try {
-            // The authenticated model can predate another upload. Refresh only the avatar's original
-            // value, preserving other validated profile changes which are still waiting to be saved.
+            // The authenticated model may predate a completed replacement. Never overwrite it on a stale request.
             $oldAvatar = User::query()->findOrFail($user->id, ['id', 'AvatarUrl'])->AvatarUrl;
+            if ($oldAvatar !== $user->getRawOriginal('AvatarUrl')) {
+                return response()->json(['message' => '頭像已變更，請重新整理後再試。'], 409);
+            }
+
             $path = $avatar;
             if ($avatar instanceof UploadedFile) {
                 $folder = "avatars/{$user->id}";
@@ -720,9 +723,15 @@ class AuthController extends Controller
                 if ($path === false || $path === '') {
                     return response()->json(['message' => '無法寫入儲存空間，請確認伺服器 storage 權限或聯絡管理員。'], 500);
                 }
+            } elseif ($avatar !== null) {
+                // A later profile request can echo a cached URL after the old file has been retired.
+                $candidate = PublicAvatarUrl::storedPath($avatar);
+                if ($candidate !== null && str_starts_with($candidate, 'avatars/')
+                    && $candidate !== PublicAvatarUrl::storedPath($oldAvatar)
+                    && (!str_starts_with($candidate, "avatars/{$user->id}/") || !Storage::disk('public')->fileExists($candidate))) {
+                    return response()->json(['message' => '無法確認這張頭像，請重新整理後再試。'], 409);
+                }
             }
-            $user->AvatarUrl = $oldAvatar;
-            $user->syncOriginalAttribute('AvatarUrl');
             $user->AvatarUrl = $path;
             if (!$user->save()) {
                 return response()->json(['message' => '頭像資料未儲存，請稍後再試。'], 500);
