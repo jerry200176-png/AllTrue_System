@@ -53,6 +53,7 @@ describe('readOnlyAppGuard', () => {
     const paths = [
       '/api/v1/bugs?status=logged&branch_id=1', '/api/v1/bugs/', '/api/v1/admin/bug-reports?branch_id=1',
       '/api/v1/bugs/17%252Fnote', '/api/v1/%62ugs/17%252fnote',
+      '/api/v1/bugs/17%5Cnote', '/api/v1/bugs/17%5cnote/', '/api/v1/%62ugs/17%255cnote',
       '/api/v1/bugs/17', '/api/v1/bugs/17/', '/api/v1/bugs/17extra', '/api/v1/%62ugs/%31%37',
       '/api//v1/bugs//17', '/api/v1/skip%2f..%2fbugs', '/api%2Fv1%2Fadmin%2Fbug-reports',
     ];

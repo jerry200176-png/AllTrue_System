@@ -115,7 +115,10 @@ test.describe('read-only acceptance guard self-test', () => {
     test(`report inbox and detail ${method} cannot mark anything read; badge and current-page reads still work`, async ({ page, context }) => {
       const blocked = await installReadOnlyAppGuard(context, app.base);
       await page.goto(`${app.base}/`);
-      const denied = ['/api/v1/bugs?status=logged', '/api/v1/admin/bug-reports', '/api/v1/bugs/17', '/api/v1/%62ugs/17/'];
+      const denied = [
+        '/api/v1/bugs?status=logged', '/api/v1/admin/bug-reports', '/api/v1/bugs/17',
+        '/api/v1/%62ugs/17/', '/api/v1/bugs/17%5Cnote',
+      ];
       const allowed = ['/api/v1/bugs/unread-badge', '/api/v1/bugs/open-on-page?page_key=students'];
       const results = await page.evaluate(async ({ method, paths }) => {
         return Promise.all(paths.map(async path => {

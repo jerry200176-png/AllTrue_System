@@ -152,9 +152,15 @@ export function isKnownStatefulRead(appOrigin, method, url) {
 }
 
 function matchesStatefulPath(path) {
-  // Routing may normalize separators/dot segments and trim trailing slashes.
-  // This URL is parsed locally only; it is never requested.
-  path = new URL('https://guard.invalid' + path.replace(/\\/g, '/').replace(/\/+/g, '/')).pathname.replace(/\/+$/, '');
+  // A proxy may normalize separators, but Laravel can keep a backslash inside
+  // a single parameter. Test the decoded path before URL normalization too.
+  if (isStatefulRoute(path)) return true;
+  const normalized = new URL('https://guard.invalid' + path.replace(/\\/g, '/').replace(/\/+/g, '/')).pathname;
+  return normalized !== path && isStatefulRoute(normalized);
+}
+
+function isStatefulRoute(path) {
+  path = path.replace(/\/+$/, '');
   // The two literal routes precede bugs/{id}. show() casts id to int and marks the reporter's
   // detail read, so a digits-only test would miss route values the controller accepts.
   if (path === '/api/v1/bugs/unread-badge' || path === '/api/v1/bugs/open-on-page') return false;
