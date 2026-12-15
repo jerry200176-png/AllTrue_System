@@ -212,6 +212,24 @@ async function toggle(task) {
   } finally { if (version === studentVersion) setPending(task.id, false); }
 }
 
+function scheduledReview(unitId) {
+  const existing = tasks.value.find(t => t.kind === 'review' && Number(t.plan_unit_id) === Number(unitId));
+  return existing ? `這個單元已安排在 ${dayLabel(existing.due_date)} 複習，可直接修改該任務。` : '';
+}
+const reviewConflict = computed(() => {
+  const f = form.value;
+  return f?.fromPlan && f.kind === 'review' && f.plan_unit_id && days.value.includes(f.due_date)
+    ? scheduledReview(f.plan_unit_id) : '';
+});
+// A generated title follows the selection until the teacher types a title of their own.
+watch([() => form.value?.plan_unit_id, () => form.value?.kind], () => {
+  const f = form.value;
+  if (!f?.suggestTitle) return;
+  const title = unitTitle.value[f.plan_unit_id];
+  const name = typeof title === 'string' ? title.trim() : '';
+  f.title = name ? Array.from(KIND_LABELS[f.kind] + name).slice(0, 120).join('') : '';
+});
+
 async function startWeek(target) {
   const version = studentVersion;
   const [allowed, ready] = await Promise.all([loadPlans(target), load()]);
@@ -223,15 +241,10 @@ async function startWeek(target) {
     actionError.value = '無法核對這個單元和本週任務，請重新開啟學習計畫。';
     return;
   }
-  const existing = tasks.value.find(t => t.kind === 'review' && Number(t.plan_unit_id) === target.unitId);
-  if (existing) {
-    notice.value = `這個單元已安排在 ${dayLabel(existing.due_date)} 複習，可直接修改該任務。`;
-    return;
-  }
+  const existing = scheduledReview(target.unitId);
+  if (existing) { notice.value = existing; return; }
   openAdd(today.value);
-  Object.assign(form.value, {
-    fromPlan: true, kind: 'review', plan_unit_id: target.unitId, title: Array.from('複習' + unit.title.trim()).slice(0, 120).join(''),
-  });
+  Object.assign(form.value, { fromPlan: true, suggestTitle: true, kind: 'review', plan_unit_id: target.unitId });
 }
 
 function openAdd(date) {
@@ -250,7 +263,7 @@ const closeForm = () => { if (saving.value) return; form.value = null; formError
 
 async function submit() {
   const f = form.value;
-  if (!f || saving.value || readOnly.value) return;
+  if (!f || saving.value || readOnly.value || reviewConflict.value) return;
   const version = studentVersion;
   const minutes = String(f.minutes ?? '').trim();
   if (!f.title.trim()) { formError.value = '請填任務名稱'; return; }
@@ -485,7 +498,7 @@ watch(() => props.studentId, () => {
           <DialogDescription class="tw:text-tpl-caption tw:break-words">{{ reviewContext || (form?.id ? '改日期就是把任務移到另一天。' : '學生這天要完成的一件事。') }}</DialogDescription>
         </DialogHeader>
         <fieldset v-if="form" :disabled="saving" class="tw:m-0 tw:min-w-0 tw:space-y-3 tw:border-0 tw:p-0">
-          <label class="tw:flex tw:flex-col tw:gap-1">任務名稱<input v-model="form.title" type="text" maxlength="120" autocomplete="off" :class="FIELD" data-testid="f-title" /></label>
+          <label class="tw:flex tw:flex-col tw:gap-1">任務名稱<input v-model="form.title" @input="form.suggestTitle = false" type="text" maxlength="120" autocomplete="off" :class="FIELD" data-testid="f-title" /></label>
           <div class="tw:grid tw:gap-3 tw:sm:grid-cols-2">
             <label class="tw:flex tw:flex-col tw:gap-1">種類
               <select v-model="form.kind" :class="FIELD" data-testid="f-kind"><option v-for="k in KIND_OPTIONS" :key="k.value" :value="k.value">{{ k.label }}</option></select>
@@ -502,12 +515,13 @@ watch(() => props.studentId, () => {
           <label class="tw:flex tw:flex-col tw:gap-1">備註（選填）<textarea v-model="form.note" maxlength="255" rows="2" :class="[FIELD, 'tw:h-auto tw:py-2']" data-testid="f-note"></textarea></label>
         </fieldset>
         <p v-if="formDirty" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary" role="status" data-testid="apply-hint">要套用到同班，請先按「儲存」；套用的是已儲存的內容。</p>
+        <p v-if="reviewConflict" role="status" class="tw:m-0 tw:text-tpl-caption">{{ reviewConflict }}</p>
         <Alert v-if="formError" tone="danger" data-testid="form-error">{{ formError }}</Alert>
         <DialogFooter>
           <Button v-if="form?.id" variant="outline" :class="[control.page, 'tw:text-destructive tw:sm:mr-auto']" :disabled="saving || readOnly" data-testid="f-delete" @click="askDelete">刪除</Button>
           <Button v-if="form?.id" variant="outline" :class="control.page" :disabled="saving || readOnly || formDirty" data-testid="f-apply" @click="openPicker(tasks.find((t) => t.id === form.id))">套用到同班其他學生</Button>
           <Button variant="outline" :class="control.page" :disabled="saving" @click="closeForm">取消</Button>
-          <Button :class="control.page" :disabled="!form || saving || readOnly" data-testid="f-save" @click="submit">儲存</Button>
+          <Button :class="control.page" :disabled="!form || saving || readOnly || !!reviewConflict" data-testid="f-save" @click="submit">儲存</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

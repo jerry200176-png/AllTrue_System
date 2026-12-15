@@ -70,6 +70,55 @@ describe('review from a specific plan unit', () => {
     expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0);
   });
 
+  const useDistinctTitles = () => {
+    const units = PLAN.units.map(u => ({ ...u, plan_id: 5, completed_at: null }));
+    routes[planUrl] = () => json({ can_assign_study_task: true, data: [{ ...current, units }] });
+  };
+
+  it('saves the selected unit with its own generated title after switching', async () => {
+    useDistinctTitles();
+    const w = await mountIt({ reviewTarget });
+    await byId(w, 'f-unit').setValue('11');
+    expect(byId(w, 'f-title').element.value).toBe('複習整數');
+    routes['POST /api/v1/students/1/study-tasks'] = (_, init) => {
+      const saved = task(8, '2026-11-13', JSON.parse(init.body));
+      tasks = [...tasks, saved];
+      return json({ data: saved }, 201);
+    };
+    await byId(w, 'f-save').trigger('click'); await flushPromises();
+    expect(calls.find(c => c.method === 'POST').body).toMatchObject({ title: '複習整數', plan_unit_id: 11 });
+    expect(byId(w, 'day-2026-11-13').text()).toContain('複習整數');
+  });
+
+  it('drops stale suggestions on detach but keeps teacher wording on reselection', async () => {
+    useDistinctTitles();
+    const w = await mountIt({ reviewTarget });
+    await byId(w, 'f-unit').setValue('');
+    expect(byId(w, 'f-title').element.value).toBe('');
+    await byId(w, 'f-unit').setValue('11');
+    expect(byId(w, 'f-title').element.value).toBe('複習整數');
+    await byId(w, 'f-title').setValue('重做錯題');
+    await byId(w, 'f-unit').setValue('12');
+    expect(byId(w, 'f-title').element.value).toBe('重做錯題');
+  });
+
+  it('rechecks the selected review in the loaded week, without blocking another week or homework', async () => {
+    useDistinctTitles();
+    tasks = [...TASKS, task(9, '2026-11-14', { kind: 'review', plan_unit_id: 11 })];
+    const w = await mountIt({ reviewTarget });
+    await byId(w, 'f-unit').setValue('11');
+    expect(w.text()).toMatch(/已安排.*11\/14/);
+    expect(byId(w, 'f-save').element.disabled).toBe(true);
+    await byId(w, 'f-save').trigger('click'); await flushPromises();
+    expect(calls.every(c => c.method === 'GET')).toBe(true);
+    await byId(w, 'f-kind').setValue('homework');
+    expect(byId(w, 'f-save').element.disabled).toBe(false);
+    await byId(w, 'f-kind').setValue('review');
+    expect(byId(w, 'f-save').element.disabled).toBe(true);
+    await byId(w, 'f-date').setValue('2026-11-20');
+    expect(byId(w, 'f-save').element.disabled).toBe(false);
+  });
+
   it('opens a review for the exact unit, lets the teacher edit it and checks the saved task', async () => {
     const w = await mountIt({ reviewTarget });
     expect(byId(w, 'f-kind').element.value).toBe('review');
