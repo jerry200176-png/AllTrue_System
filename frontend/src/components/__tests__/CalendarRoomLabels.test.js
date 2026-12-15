@@ -25,6 +25,13 @@ async function open(role = 'director', userId = 1) {
   s.teachers = [];
   return s;
 }
+async function openSignedIn() {
+  // Mount with the same user who owns the subsequent request.
+  localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'fixture', user: { id: 1, role: 'director' } }));
+  const state = await open();
+  fetch.mockClear(); // Ignore the initial load when checking the next request.
+  return state;
+}
 afterEach(() => {
   wrapper?.unmount();
   vi.unstubAllGlobals();
@@ -91,8 +98,7 @@ it('keeps the original teacher-only scope and never displays an unidentified roo
 });
 
 it('drops a late campus list and the original room selection even when the next list fails', async () => {
-  const s = await open();
-  localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'fixture', user: { id: 1, role: 'director' } }));
+  const s = await openSignedIn();
   s.roomList = [{ id: 60, name: '舊教室' }];
   s.pickerRoomList = [{ id: 61, name: '舊教室（共用校）' }];
   s.roomFilter = '60';
@@ -117,8 +123,7 @@ it('drops a late campus list and the original room selection even when the next 
 });
 
 it('accepts wrapped lists and keeps the shared display label out of the local room editor', async () => {
-  const s = await open();
-  localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'fixture', user: { id: 1, role: 'director' } }));
+  const s = await openSignedIn();
   s.courses = [course(1, 65), course(2, '65')];
   fetch.mockImplementation(async url => Response.json({ data: String(url).includes('shared=1')
     ? [{ id: '65', name: '晨光（共用校）' }] : [{ id: 22, name: '本校' }] }));
