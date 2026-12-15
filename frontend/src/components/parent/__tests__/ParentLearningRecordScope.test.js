@@ -28,6 +28,14 @@ const page = (student = first, number = 1, campus = null) => ({
   })),
   learning_records_meta: { page: number, per_page: 10, total: 11, has_more: number === 1 },
 });
+// A multi-campus parent can pick a slot only when the dashboard supplies the offer.
+const withMakeup = () => ({
+  ...page(),
+  pending_makeups: [{
+    id: 98, session_id: 71, subject: '數學', campus_id: 9, campus_name: '新店',
+    session_date: '2026-05-01', start_time: '12:00', end_time: '14:00',
+  }],
+});
 let view;
 const tab = async t => {
   await view.get('#parent-tab-' + t).trigger('click');
@@ -118,7 +126,7 @@ describe('Parent learning pages belong to the visible child and campus (#4986)',
   });
 
   it('keeps earlier pages and an unsent draft across a same-child schedule update', async () => {
-    await start();
+    await start(withMakeup());
     await load(page(first, 2));
     await view.get('.pp-lr-engage-jump').trigger('click');
     await flushPromises();
@@ -215,7 +223,7 @@ describe('Parent learning pages belong to the visible child and campus (#4986)',
   });
 
   it('clears a draft and all previous pages when an enrollment disappears during a refresh', async () => {
-    await start();
+    await start(withMakeup());
     await load(page(first, 2));
     await view.get('.pp-lr-engage-jump').trigger('click');
     await flushPromises();
