@@ -70,7 +70,10 @@ class StudentLearningPlanController extends Controller
             return $data;
         });
 
-        return response()->json(['data' => $plans->all()]);
+        return response()->json([
+            'data' => $plans->all(),
+            'can_assign_study_task' => $this->studentWritable($request, $student),
+        ]);
     }
 
     public function store(Request $request, Student $student): JsonResponse

@@ -49,6 +49,172 @@ beforeEach(() => {
 });
 afterEach(() => { wrappers.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = ''; });
 
+describe('review from a specific plan unit', () => {
+  const reviewTarget = { studentId: 1, campusId: 3, planId: 5, unitId: 12 };
+  const current = {
+    ...PLAN, student_id: 1, student_class_id: 7, campus_id: 3, plan_start: '2026-09-01', plan_end: '2026-12-30',
+    units: PLAN.units.map(u => ({ ...u, title: '分數', plan_id: 5, completed_at: null })),
+  };
+  const planUrl = 'GET /api/v1/students/1/learning-plans';
+  const taskUrl = 'GET /api/v1/students/1/study-tasks';
+  beforeEach(() => { routes[planUrl] = () => json({ can_assign_study_task: true, data: [current] }); });
+
+  it('identifies the student and the selected unit even when the plan repeats a title', async () => {
+    const w = await mountIt({ reviewTarget, studentName: '林小明' });
+    expect(w.text()).toContain('林小明 · 七年級數學 · 第 2 單元 分數');
+    await byId(w, 'f-unit').setValue('11');
+    expect(w.text()).toContain('林小明 · 七年級數學 · 第 1 單元 分數');
+    expect(w.text()).not.toContain('第 2 單元 分數');
+    await byId(w, 'f-unit').setValue('');
+    expect(w.text()).not.toContain('林小明 · 七年級數學');
+    expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0);
+  });
+
+  const useDistinctTitles = () => {
+    const units = PLAN.units.map(u => ({ ...u, plan_id: 5, completed_at: null }));
+    routes[planUrl] = () => json({ can_assign_study_task: true, data: [{ ...current, units }] });
+  };
+
+  it('saves the selected unit with its own generated title after switching', async () => {
+    useDistinctTitles();
+    const w = await mountIt({ reviewTarget });
+    await byId(w, 'f-unit').setValue('11');
+    expect(byId(w, 'f-title').element.value).toBe('複習整數');
+    routes['POST /api/v1/students/1/study-tasks'] = (_, init) => {
+      const saved = task(8, '2026-11-13', JSON.parse(init.body));
+      tasks = [...tasks, saved];
+      return json({ data: saved }, 201);
+    };
+    await byId(w, 'f-save').trigger('click'); await flushPromises();
+    expect(calls.find(c => c.method === 'POST').body).toMatchObject({ title: '複習整數', plan_unit_id: 11 });
+    expect(byId(w, 'day-2026-11-13').text()).toContain('複習整數');
+  });
+
+  it('drops stale suggestions on detach but keeps teacher wording on reselection', async () => {
+    useDistinctTitles();
+    const w = await mountIt({ reviewTarget });
+    await byId(w, 'f-unit').setValue('');
+    expect(byId(w, 'f-title').element.value).toBe('');
+    await byId(w, 'f-unit').setValue('11');
+    expect(byId(w, 'f-title').element.value).toBe('複習整數');
+    await byId(w, 'f-title').setValue('重做錯題');
+    await byId(w, 'f-unit').setValue('12');
+    expect(byId(w, 'f-title').element.value).toBe('重做錯題');
+  });
+
+  it('rechecks the selected review in the loaded week, without blocking another week or homework', async () => {
+    useDistinctTitles();
+    tasks = [...TASKS, task(9, '2026-11-14', { kind: 'review', plan_unit_id: 11 })];
+    const w = await mountIt({ reviewTarget });
+    await byId(w, 'f-unit').setValue('11');
+    expect(byId(w, 'review-conflict').attributes('role')).toBe('status');
+    expect(byId(w, 'review-conflict').text()).toMatch(/已安排.*11\/14/);
+    expect(byId(w, 'f-save').element.disabled).toBe(true);
+    await byId(w, 'f-save').trigger('click'); await flushPromises();
+    expect(calls.every(c => c.method === 'GET')).toBe(true);
+    await byId(w, 'f-kind').setValue('homework');
+    expect(byId(w, 'f-save').element.disabled).toBe(false);
+    await byId(w, 'f-kind').setValue('review');
+    expect(byId(w, 'f-save').element.disabled).toBe(true);
+    await byId(w, 'f-date').setValue('2026-11-20');
+    expect(byId(w, 'f-save').element.disabled).toBe(false);
+  });
+
+  it('opens a review for the exact unit, lets the teacher edit it and checks the saved task', async () => {
+    const w = await mountIt({ reviewTarget });
+    expect(byId(w, 'f-kind').element.value).toBe('review');
+    expect(byId(w, 'f-title').element.value).toBe('複習分數');
+    expect(byId(w, 'f-date').element.value).toBe('2026-11-13');
+    expect(byId(w, 'f-unit').element.value).toBe('12');
+    expect(byId(w, 'f-unit').element.selectedOptions[0].textContent).toMatch(/第 2 單元.*分數/);
+    expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0);
+    await byId(w, 'f-title').setValue('複習分數題組');
+    routes['POST /api/v1/students/1/study-tasks'] = (_, init) => {
+      const saved = task(4, '2026-11-13', JSON.parse(init.body));
+      tasks = [...tasks, saved];
+      return json({ data: saved }, 201);
+    };
+    await byId(w, 'f-save').trigger('click'); await flushPromises();
+    expect(calls.filter(c => c.method === 'POST')).toHaveLength(1);
+    expect(calls.find(c => c.method === 'POST').body).toMatchObject({ kind: 'review', plan_unit_id: 12 });
+    expect(byId(w, 'f-title').exists()).toBe(false);
+    expect(byId(w, 'day-2026-11-13').text()).toContain('複習分數題組');
+  });
+
+  it.each(['archived', 'campus', 'student', 'permission', 'missing', 'incomplete', 'earlier'])('does not create a duplicate or cross-scope review on %s', async cause => {
+    const plan = { ...current };
+    if (cause === 'archived') plan.status = 'archived';
+    if (cause === 'campus') plan.campus_id = 8;
+    if (cause === 'student') plan.student_id = 2;
+    if (cause === 'missing') plan.units = plan.units.slice(0, 1);
+    if (cause === 'incomplete') routes[taskUrl] = () => json({ has_more: true, data: TASKS });
+    if (cause === 'earlier') tasks = [...TASKS, task(9, '2026-11-14', { kind: 'review', plan_unit_id: 12 })];
+    routes[planUrl] = () => json({ can_assign_study_task: cause !== 'permission', data: [plan] });
+    const w = await mountIt({ reviewTarget });
+    expect(byId(w, 'f-title').exists()).toBe(false);
+    expect(w.text()).toMatch(cause === 'earlier' ? /已安排.*11\/14/ : /只能查看|無法核對|請重新|不完整/);
+    expect(calls.every(c => c.method === 'GET')).toBe(true);
+  });
+
+  it('drops late plan reads after switching students', async () => {
+    let answer;
+    routes[planUrl] = () => new Promise(resolve => { answer = resolve; });
+    const w = await mountIt({ reviewTarget });
+    await w.setProps({ studentId: 2, reviewTarget: null });
+    answer(json({ can_assign_study_task: true, data: [current] }));
+    await flushPromises();
+    expect(byId(w, 'f-title').exists()).toBe(false);
+    expect(calls.every(c => c.method === 'GET')).toBe(true);
+  });
+
+  it('separates a saved receipt from a delayed task list', async () => {
+    routes['POST /api/v1/students/1/study-tasks'] = (_, init) => json({ data: task(40, '2026-11-13', JSON.parse(init.body)) }, 201);
+    const w = await mountIt({ reviewTarget });
+    await byId(w, 'f-save').trigger('click'); await flushPromises();
+    expect(w.text()).toContain('已儲存');
+    expect(w.text()).toContain('清單還沒顯示');
+    expect(calls.filter(c => c.method === 'POST')).toHaveLength(1);
+  });
+
+  it('shows the chosen week for a review moved into next week', async () => {
+    const w = await mountIt({ reviewTarget });
+    await byId(w, 'f-date').setValue('2026-11-19');
+    routes['POST /api/v1/students/1/study-tasks'] = (_, init) => {
+      tasks = [task(40, '2026-11-19', JSON.parse(init.body))];
+      return json({ data: tasks[0] }, 201);
+    };
+    await byId(w, 'f-save').trigger('click'); await flushPromises();
+    expect(byId(w, 'day-2026-11-19').text()).toContain('複習分數');
+    expect(calls.at(-1).url).toContain('from=2026-11-16');
+    expect(w.text()).not.toContain('清單還沒顯示');
+  });
+
+  it('never follows a late submission into the next student', async () => {
+    let answer;
+    const w = await mountIt({ reviewTarget });
+    routes['POST /api/v1/students/1/study-tasks'] = () => new Promise(resolve => { answer = resolve; });
+    await byId(w, 'f-save').trigger('click'); await flushPromises();
+    tasks = [task(42, '2026-11-14', { student_id: 2, title: '另一位學生' })];
+    await w.setProps({ studentId: 2, reviewTarget: null }); await flushPromises();
+    const count = calls.length;
+    answer(json({ data: task(43, '2026-11-13', { kind: 'review', plan_unit_id: 12, title: '複習分數' }) }, 201));
+    await flushPromises();
+    expect(calls).toHaveLength(count);
+    expect(w.text()).toContain('另一位學生');
+    expect(w.text()).not.toContain('已新增');
+  });
+
+  it('does not claim success or allow an immediate second write after a mismatched receipt', async () => {
+    routes['POST /api/v1/students/1/study-tasks'] = () => json({ data: task(12, '2026-11-13', { student_id: 2 }) }, 201);
+    const w = await mountIt({ reviewTarget });
+    await byId(w, 'f-save').trigger('click'); await flushPromises();
+    expect(w.text()).toContain('無法核對');
+    expect(w.text()).not.toContain('已新增');
+    expect(byId(w, 'f-save').exists() && !byId(w, 'f-save').element.disabled).toBe(false);
+    expect(calls.filter(c => c.method === 'POST')).toHaveLength(1);
+  });
+});
+
 describe('StudentStudyWeek (issue 5269 step 2)', () => {
   it('shows a loading state, then asks for Monday to Sunday and puts each task on its day', async () => {
     let release;

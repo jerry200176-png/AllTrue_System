@@ -11,6 +11,59 @@ async function open(page, { mode = 'plan', size = 'standard' } = {}) {
 }
 
 for (const viewport of [{ width: 375, height: 800 }, { width: 1536, height: 784 }]) {
+  for (const size of ['standard', 'large']) {
+    test(`teacher reviews one unit from the plan at ${size} @${viewport.width}`, async ({ page }, testInfo) => {
+      await page.setViewportSize(viewport);
+      const writes = [];
+      const tasks = [];
+      page.on('request', req => {
+        if (req.url().includes('/api/v1/') && req.method() !== 'GET') writes.push([req.method(), new URL(req.url()).pathname]);
+      });
+      await open(page, { size });
+      await page.route('**/api/v1/students/1/study-tasks**', route => {
+        if (route.request().method() === 'GET') return route.fulfill({ json: { data: tasks, has_more: false } });
+        const task = { ...route.request().postDataJSON(), id: 123, student_id: 1, campus_id: 1, done_at: null };
+        tasks.push(task);
+        return route.fulfill({ status: 201, json: { data: task } });
+      });
+      const button = page.getByRole('button', { name: '安排第 5 單元 一元一次方程式的解法與應用 的複習' });
+      const plan = page.getByRole('tab', { name: '學習計畫' });
+      const study = page.getByRole('tab', { name: '讀書計畫' });
+      await button.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: testInfo.outputPath('review-source.png'), animations: 'disabled' });
+      await button.click();
+      const title = page.getByTestId('f-title');
+      await expect(title).toHaveValue('複習一元一次方程式的解法與應用');
+      await expect(title).toBeFocused();
+      await expect(page.getByTestId('f-unit')).toHaveValue('5');
+      await expect(page.getByTestId('f-kind')).toHaveValue('review');
+      await expect(page.getByTestId('f-date')).toHaveValue('2026-11-13');
+      const dialog = page.getByRole('dialog').filter({ has: title }).last();
+      await expect(dialog).toHaveAccessibleName('安排複習');
+      await expect(dialog).toHaveAccessibleDescription(/林小明.*七年級上學期數學.*第 5 單元 一元一次方程式的解法與應用/);
+      expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      await page.screenshot({ path: testInfo.outputPath('review-draft.png'), animations: 'disabled' });
+      await dialog.getByRole('button', { name: '取消' }).click();
+      await plan.click();
+      await study.click();
+      await expect(page.getByTestId('empty-add')).toBeVisible();
+      await expect(title).toBeHidden();
+      await plan.click();
+      await button.click();
+      await title.fill('複習一元一次方程式第 3 題');
+      await page.getByTestId('f-date').fill('2026-11-14');
+      expect(writes).toEqual([]);
+      await page.getByTestId('f-save').click();
+      await expect(page.getByTestId('day-2026-11-14')).toContainText('複習一元一次方程式第 3 題');
+      expect(tasks).toMatchObject([{ kind: 'review', plan_unit_id: 5, due_date: '2026-11-14' }]);
+      await plan.click();
+      await button.click();
+      await expect(page.getByTestId('notice')).toContainText('11/14');
+      await expect(title).toBeHidden();
+      expect(writes).toEqual([['POST', '/api/v1/students/1/study-tasks']]);
+    });
+  }
+
   test(`jump from progress to the first late unit without changing it @${viewport.width}`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await page.clock.setFixedTime(TODAY);

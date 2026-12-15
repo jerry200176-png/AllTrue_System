@@ -48,6 +48,21 @@ beforeEach(() => {
 afterEach(() => { wrappers.splice(0).forEach((w) => w.unmount()); });
 
 describe('student learning plan Gantt (#4970 step 4b)', () => {
+  it('passes only the selected unit and scope to the review editor without writing progress', async () => {
+    routes['GET /api/v1/students/1/learning-plans'] = () => json({ data: [{ ...PLAN, student_id: 1, campus_id: 3 }], can_assign_study_task: true });
+    const w = mountGantt(); await flushPromises();
+    await w.get('[aria-label="安排第 2 單元 分數 的複習"]').trigger('click');
+    expect(w.emitted('review')).toEqual([[{ studentId: 1, campusId: 3, planId: 5, unitId: 2 }]]);
+    expect(calls.every(c => c.method === 'GET')).toBe(true);
+  });
+
+  it.each([[false, 'active'], [undefined, 'active'], [true, 'draft']])('does not offer review for permission %s on %s', async (allowed, status) => {
+    routes['GET /api/v1/students/1/learning-plans'] = () => json({ data: [{ ...PLAN, student_id: 1, campus_id: 3, status }], can_assign_study_task: allowed });
+    const w = mountGantt(); await flushPromises();
+    expect(w.text()).toContain('分數');
+    expect(w.text()).not.toContain('安排複習');
+  });
+
   it('asks for nothing when the parent clears the student on close (in-app #665: no /students/null request)', async () => {
     const w = mountGantt();
     await flushPromises();
