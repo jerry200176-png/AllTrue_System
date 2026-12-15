@@ -137,3 +137,19 @@ export function examMarkers(timeline, plan) {
   const percent = exam ? markerPercent(timeline, exam.start_date) : null;
   return percent === null ? [] : [{ label: exam.label, date: exam.start_date, percent }];
 }
+
+const formatScoreNum = (n) => String(Math.round(Number(n) * 100) / 100);
+
+/** #6225: Compact latest subject exam score summary for the learning-plan header badge. */
+export function latestExamScoreText(latest) {
+  if (!latest || !latest.round_title) return '';
+  const suffix = latest.needs_check ? '・待核對' : '';
+  if (latest.is_absent) return `最近段考：${latest.round_title} 缺考${suffix}`;
+  if (latest.score == null || Number.isNaN(Number(latest.score))) return '';
+  let deltaText = '';
+  if (typeof latest.delta === 'number' && !Number.isNaN(latest.delta)) {
+    const rounded = Math.round(latest.delta * 100) / 100;
+    deltaText = rounded === 0 ? '（與上次持平）' : `（較上次 ${rounded > 0 ? `+${rounded}` : rounded}）`;
+  }
+  return `最近段考：${latest.round_title} ${formatScoreNum(latest.score)} 分${deltaText}${suffix}`;
+}
