@@ -737,11 +737,12 @@ class ScheduleController extends Controller
         // 撤銷安全性由 CourseLeaveCascadeService::undoLeaveCascade 的「下游已上課堂次」護欄把關，
         // 與請假建立時間無關，主任因此可隨時取消尚未產生後續上課記錄的請假。
         try {
-            return DB::transaction(function () use ($schedule, $courseId, $scheduleDate, $courseMeta) {
+            $actorId = $request->attributes->get('auth_user')?->id;
+            return DB::transaction(function () use ($schedule, $courseId, $scheduleDate, $courseMeta, $actorId) {
                 $schedule = self::lockUnchangedSchedule($schedule);
                 self::checkScheduleCourse($courseMeta);
                 $lessonId = CourseLeaveCascadeService::sessionIdAt($courseId, $scheduleDate, $schedule->start_time ?? null);
-                [$rows, $extendedEndDate, $leaveSessionDate, $recoveryWarning] = CourseLeaveCascadeService::undoLeaveCascade($courseId, $scheduleDate, $lessonId);
+                [$rows, $extendedEndDate, $leaveSessionDate, $recoveryWarning] = CourseLeaveCascadeService::undoLeaveCascade($courseId, $scheduleDate, $lessonId, $actorId);
                 $schedule->delete();
                 // Legacy leave markers can lack a start time when the day has a single active lesson.
                 $restored = ClassSession::where('StudentClassID', $courseId)->where('SessionDate', $leaveSessionDate)
@@ -819,10 +820,14 @@ class ScheduleController extends Controller
                 // （in-app #169：課表寫請假、點開非請假、收不回）。因此一併認列「該堂有未作廢請假簽到」。
                 $hasLeaveSignIn = StudentSignIn::where('ClassSessionID', $sessionId)
                     ->whereNull('VoidedAt')
-                    ->whereIn('Status', ['leave', 'excused', 'leave_requested'])
+                    ->whereIn('Status', CourseLeaveCascadeService::LEAVE_SIGN_IN_STATUSES)
                     ->exists();
 
-                if ($csStatus !== 'leave' && !$hasLeaveSignIn) {
+                // A supplementary leave has its own debit reversal and tail, even with a live leave sign-in.
+                if ($csStatus === 'leave_adjusted') {
+                    return response()->json(['message' => '這堂課已補請假，不能直接取消。請保留原紀錄，交由總部核對。', 'code' => 'undo_leave_blocked'], 422);
+                }
+                if ($csStatus !== 'leave' && !($csStatus === 'scheduled' && $hasLeaveSignIn)) {
                     return response()->json(['message' => '僅能撤銷請假狀態的堂次'], 422);
                 }
 
@@ -839,23 +844,13 @@ class ScheduleController extends Controller
                     return response()->json(['action' => 'undo_leave', 'available' => true]);
                 }
 
+                $actorId = $request->attributes->get('auth_user')?->id;
                 if ($cascade) {
                     // 正常請假：走 cascade 反轉（含下游已上課護欄、回復順延尾堂）。
-                    [$rows, $extendedEndDate, $leaveSessionDate, $recoveryWarning] = CourseLeaveCascadeService::undoLeaveCascade($courseId, $sessionDate, (int) $session->id);
+                    [$rows, $extendedEndDate, $leaveSessionDate, $recoveryWarning] = CourseLeaveCascadeService::undoLeaveCascade($courseId, $sessionDate, $sessionId, $actorId);
                 } else {
-                    // Desync：請假只記在簽到、ClassSession 仍非 leave、未產生順延。
-                    // 作廢請假簽到並確保堂次回到 scheduled 即完成撤銷（無 cascade 需反轉）。
-                    StudentSignIn::where('ClassSessionID', $sessionId)
-                        ->whereNull('VoidedAt')
-                        ->whereIn('Status', ['leave', 'excused', 'leave_requested'])
-                        ->update([
-                            'VoidedAt' => now(),
-                            'VoidReason' => '撤銷請假（簽到/堂次狀態不一致修正）',
-                        ]);
-                    if ($csStatus !== 'scheduled') {
-                        $session->Status = 'scheduled';
-                        $session->save();
-                    }
+                    // The occurrence is still scheduled. Only the orphaned leave sign-in needs voiding.
+                    CourseLeaveCascadeService::voidLeaveSignIns($sessionId, $actorId, '撤銷請假（簽到/堂次狀態不一致修正）');
                     $rows = CourseLeaveCascadeService::fetchCourseSessionRows($courseId);
                     $extendedEndDate = null;
                     $leaveSessionDate = $sessionDate;

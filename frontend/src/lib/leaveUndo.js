@@ -25,18 +25,21 @@ async function requestUndo(sessionId, token, preview) {
   }
   // An older server's ordinary leave preview must never authorize an undo.
   if (preview && (result?.action !== 'undo_leave' || result.available !== true)) throw new Error(failure);
-  if (!preview && (!result || typeof result !== 'object' || Array.isArray(result))) throw new Error(failure);
+  if (!preview && (!Array.isArray(result?.class_sessions)
+    || !result.class_sessions.some(row => row?.id === Number(sessionId) && row.Status === 'scheduled'))) {
+    throw new Error(failure);
+  }
   return result;
 }
 
 // Only query the clicked occurrence. Recheck the owner at every async boundary before writing.
-export async function undoLeaveWithPreview({ sessionId, getToken, owns, confirm, label }) {
+export async function undoLeaveWithPreview({ sessionId, getToken, owns, ask, label }) {
   const token = await getToken();
   if (!owns()) return;
   if (!token) throw new Error('工作階段已失效，請重新登入後再試。');
   await requestUndo(sessionId, token, true);
   if (!owns()) return;
-  const confirmed = await confirm({
+  const confirmed = await ask({
     title: '取消這堂課的請假？',
     message: [label, '這堂課將恢復為未上。若曾因請假加排尾堂，系統會一併回復。'].filter(Boolean).join('\n'),
     confirmLabel: '確認取消請假',

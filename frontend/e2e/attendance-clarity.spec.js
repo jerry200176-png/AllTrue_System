@@ -1132,7 +1132,7 @@ test.describe('Attendance clarity — real Director workflow', () => {
         writes.push(route.request().postDataJSON());
         if (writes.length === 1) return route.fulfill({ status: 422, json: { message: '後續堂次已有上課紀錄' } });
         active = false;
-        return route.fulfill({ json: { message: '已取消請假，請核對堂數。', warning: 'tail_missing' } });
+        return route.fulfill({ json: { message: '已取消請假，請核對堂數。', warning: 'tail_missing', class_sessions: [{ id: 71, Status: 'scheduled' }] } });
       });
       await page.goto('/pilot-mount.html?page=attendance&role=director');
       const section = page.getByRole('region', { name: '出缺勤紀錄' });
@@ -1218,7 +1218,7 @@ test.describe('Attendance clarity — real Director workflow', () => {
       if (failureFirst) await rejectSecond();
       removed = true;
       const refreshed = page.waitForResponse(response => response.url().includes('/api/v1/attendance?'));
-      await pending.get(71).fulfill({ json: { message: '第一筆已取消' } });
+      await pending.get(71).fulfill({ json: { message: '第一筆已取消', class_sessions: [{ id: 71, Status: 'scheduled' }] } });
       await (await refreshed).finished();
       await expect(failed).toContainText('乙生（更新）');
       await expect(table.getByRole('row').filter({ hasText: '甲生' })).toHaveCount(0);
@@ -1324,7 +1324,7 @@ test.describe('Attendance clarity — real Director workflow', () => {
       writes++;
       await postGate;
       removed = true;
-      await route.fulfill({ json: {} });
+      await route.fulfill({ json: { class_sessions: [{ id: 71, Status: 'scheduled' }] } });
     });
     await page.route('**/api/v1/attendance/ended-sessions?**', async route => {
       const branch = campus(route);

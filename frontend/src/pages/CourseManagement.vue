@@ -5144,6 +5144,7 @@ const {
   rescheduleCourse,
   rescheduleForm,
   fetchMakeupSlots,
+  notify: (options) => toastRef.value?.show(options),
   loadCourses,
   openQuickAddSessionModal,
 });

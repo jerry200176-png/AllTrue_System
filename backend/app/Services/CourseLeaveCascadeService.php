@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\Schema;
 class CourseLeaveCascadeService
 {
     public const NOTE_LEAVE = 'leave';
+    public const LEAVE_SIGN_IN_STATUSES = ['leave', 'excused', 'leave_requested'];
     public const NOTE_AUTO_EXTENDED = 'auto-extended-after-leave';
     public const NOTE_REVERT_TO_SCHEDULED = 'revert-to-scheduled';
     public const NOTE_POLICY_SHIFT = 'leave-policy-shift';
@@ -1081,7 +1082,7 @@ class CourseLeaveCascadeService
         });
         if (!$leaveSession && $shiftTail
             && StudentSignIn::query()->where('ClassSessionID', $sessionId)->whereNull('VoidedAt')
-                ->whereIn('Status', ['leave', 'excused', 'leave_requested'])->exists()) {
+                ->whereIn('Status', self::LEAVE_SIGN_IN_STATUSES)->exists()) {
             $leaveSession = $sessions->first(fn ($row) => (int) $row->id === $sessionId
                 && Carbon::parse($row->SessionDate)->toDateString() === $normalizedLeaveDate
                 && strtolower((string) $row->Status) === 'scheduled');
@@ -1127,13 +1128,13 @@ class CourseLeaveCascadeService
      *
      * @return array{0:array,1:?string,2:string,3:?string}
      */
-    public static function undoLeaveCascade(int $courseId, string $leaveDate, ?int $sessionId = null): array
+    public static function undoLeaveCascade(int $courseId, string $leaveDate, ?int $sessionId = null, ?int $actorId = null): array
     {
         [$course, $sessions, $leaveSession, $shiftTail, $normalizedLeaveDate, $manual] =
             self::prepareLeaveUndo($courseId, $leaveDate, $sessionId);
 
         if ($manual) {
-            self::restoreLeaveSession($leaveSession);
+            self::restoreLeaveSession($leaveSession, $actorId);
             $end = ClassSession::where('StudentClassID', $courseId)->max('SessionDate');
             return [self::fetchCourseSessionRows($courseId), $end ? Carbon::parse($end)->toDateString() : null, $normalizedLeaveDate, null];
         }
@@ -1141,7 +1142,7 @@ class CourseLeaveCascadeService
         // A leave does not always create a tail for paused or date-based
         // courses without a purchased-session commitment.
         if (!$shiftTail && self::leaveCascadeDoesNotRequireTail($course)) {
-            self::restoreLeaveSession($leaveSession);
+            self::restoreLeaveSession($leaveSession, $actorId);
             $end = $course->EndDate ? Carbon::parse($course->EndDate)->toDateString() : null;
             return [self::fetchCourseSessionRows($courseId), $end, $normalizedLeaveDate, null];
         }
@@ -1166,7 +1167,7 @@ class CourseLeaveCascadeService
             // delete another occurrence. The caller receives the warning so
             // the course can be reconciled separately instead of trapping the
             // director in the old "attended -> scheduled" workaround.
-            self::restoreLeaveSession($leaveSession);
+            self::restoreLeaveSession($leaveSession, $actorId);
             $end = $course->EndDate ? Carbon::parse($course->EndDate)->toDateString() : null;
             return [self::fetchCourseSessionRows($courseId), $end, $normalizedLeaveDate, 'tail_missing'];
         }
@@ -1221,12 +1222,7 @@ class CourseLeaveCascadeService
             }
         }
 
-        self::restoreLeaveSession($leaveSession);
-        if ($shiftTail) {
-            StudentSignIn::query()->where('ClassSessionID', (int) $leaveSession->id)->whereNull('VoidedAt')
-                ->whereIn('Status', ['leave', 'excused', 'leave_requested'])
-                ->update(['VoidedAt' => now(), 'VoidReason' => '撤銷續約順延請假']);
-        }
+        self::restoreLeaveSession($leaveSession, $actorId, $shiftTail ? '撤銷續約順延請假' : '撤銷請假');
         $appendedSession->delete();
 
         $extendedEndDate = ClassSession::where('StudentClassID', $courseId)
@@ -1243,12 +1239,20 @@ class CourseLeaveCascadeService
 
     // ── helpers ──────────────────────────────────────────────────────
 
+    /** The leave sign-in is evidence of the cancelled leave, never an attendance to resurrect. */
+    public static function voidLeaveSignIns(int $sessionId, ?int $actorId, string $reason): void
+    {
+        StudentSignIn::query()->where('ClassSessionID', $sessionId)->active()
+            ->whereIn('Status', self::LEAVE_SIGN_IN_STATUSES)
+            ->update(['VoidedAt' => now(), 'VoidedByUserID' => $actorId, 'VoidReason' => $reason]);
+    }
+
     /**
      * Restore the target session and only the leave-cascade artifacts owned by
      * this service. Keeping this operation centralized prevents one undo path
      * from resurrecting unrelated manually-voided attendance/evaluation rows.
      */
-    private static function restoreLeaveSession(ClassSession $leaveSession): void
+    private static function restoreLeaveSession(ClassSession $leaveSession, ?int $actorId, string $reason = '撤銷請假'): void
     {
         $leaveSession->setAttribute('Status', 'scheduled');
         $leaveSession->setAttribute(
@@ -1265,8 +1269,10 @@ class CourseLeaveCascadeService
                 'VoidedByUserID' => null,
                 'VoidReason' => null,
             ]);
+        self::voidLeaveSignIns((int) $leaveSession->id, $actorId, $reason);
         StudentSignIn::where('ClassSessionID', (int) $leaveSession->id)
             ->where('VoidReason', self::VOID_REASON_LEAVE)
+            ->whereNotIn('Status', self::LEAVE_SIGN_IN_STATUSES)
             ->update([
                 'VoidedAt' => null,
                 'VoidedByUserID' => null,

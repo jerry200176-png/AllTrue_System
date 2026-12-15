@@ -34,6 +34,7 @@ export function useSessionEditFlow({
   rescheduleForm,
   fetchMakeupSlots,
   loadCourses,
+  notify,
   openQuickAddSessionModal,
 }) {
   const showSessionEditModal = ref(false);
@@ -362,7 +363,8 @@ export function useSessionEditFlow({
 
 
   let undoOwner = 0;
-  onScopeDispose(() => { undoOwner++; }, true);
+  let disposed = false;
+  onScopeDispose(() => { disposed = true; undoOwner++; }, true);
   const currentBranch = () => Number(typeof branchId === 'object' ? branchId.value : branchId) || 0;
   watch([currentBranch, showSessionEditModal, sessionEditForm, sessionEditMode], () => {
     undoOwner++;
@@ -379,17 +381,25 @@ export function useSessionEditFlow({
     sessionEditSubmitting.value = true;
     try {
       const result = await undoLeaveWithPreview({
-        sessionId: id, owns, confirm: askConfirm,
+        sessionId: id, owns, ask: askConfirm,
         getToken: async () => (await supabase.auth.getSession()).data.session?.access_token,
         label: [form.student_name, form.session_date, form.start_time].filter(Boolean).join(' · '),
       });
-      if (!result || !owns()) return;
+      if (!result || disposed || currentBranch() !== branch) return;
       trackAdoptionEvent('flow_undone', branch, { flow: 'session_status', from: 'leave', to: 'scheduled' });
-      closeSessionEdit();
-      const message = result.message || '已取消請假';
-      alert(result.warning === 'tail_missing'
-        ? message + '\n\n請到合約／堂次調整確認剩餘堂數。'
-        : message);
+      if (owns()) {
+        closeSessionEdit();
+        const needsReview = result.warning === 'tail_missing';
+        notify({
+          title: '已取消請假',
+          description: needsReview
+            ? '找不到原順延尾堂，其他堂次未變更。請到合約／堂次調整確認剩餘堂數。'
+            : result.message,
+          variant: needsReview ? 'info' : 'success',
+          durationMs: needsReview ? 10000 : 5000,
+        });
+      }
+      // A committed undo invalidates the course even after closing or picking a different lesson.
       await loadCourses();
     } catch (error) {
       if (owns()) form.leaveUndoIssue = { message: error.message, canRequestReview: !!error.canRequestReview };

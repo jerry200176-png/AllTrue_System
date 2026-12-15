@@ -960,6 +960,23 @@ class ScheduleLeaveCascadeTest extends TestCase
             'session_date'      => $futureDates[0],
         ])->assertOk();
 
+        // The supplementary leave also has a leave sign-in, but its reversed debit and
+        // appended lesson cannot be undone by the ordinary sign-in-only repair.
+        $this->assertTrue(StudentSignIn::where('ClassSessionID', $session->id)->active()->where('Status', 'leave')->exists());
+        $snapshot = fn () => [
+            ClassSession::where('StudentClassID', $courseId)->orderBy('id')->get()->toArray(),
+            StudentSignIn::where('ClassSessionID', $session->id)->get()->toArray(),
+            SessionDeductionLedger::where('student_class_id', $courseId)->orderBy('id')->get()->toArray(),
+        ];
+        $before = $snapshot();
+        $this->postJson('/api/v1/schedules/leave-cascade-preview', [
+            'action' => 'undo_leave', 'class_session_id' => $session->id,
+        ])->assertStatus(422);
+        $this->postJson('/api/v1/schedules/undo-leave-by-session', [
+            'class_session_id' => $session->id,
+        ])->assertStatus(422);
+        $this->assertSame($before, $snapshot());
+
         // Second retro-leave on same session — should get 422 since it's already leave_adjusted
         $this->withHeaders([
             'Authorization' => "Bearer {$token}",
@@ -1249,6 +1266,8 @@ class ScheduleLeaveCascadeTest extends TestCase
             'status' => 'leave',
         ]);
 
+        $leaveSignIn = StudentSignIn::where('ClassSessionID', $leaveSession->id)->active()
+            ->where('Status', 'leave')->sole();
         $before = ClassSession::where('StudentClassID', $courseId)->orderBy('id')->get()->toArray();
         $this->withToken($token)->postJson('/api/v1/schedules/leave-cascade-preview', [
             'action' => 'undo_leave', 'class_session_id' => (int) $leaveSession->id,
@@ -1264,6 +1283,11 @@ class ScheduleLeaveCascadeTest extends TestCase
         ])->assertOk();
 
         $leaveSession->refresh();
+        $this->assertNotNull($leaveSignIn->fresh()->VoidedAt, 'A cancelled leave must not be live on the attendance page');
+        $this->assertNotNull($leaveSignIn->fresh()->VoidedByUserID);
+        $this->withToken($token)->postJson('/api/v1/schedules/leave-cascade-preview', [
+            'action' => 'undo_leave', 'class_session_id' => (int) $leaveSession->id,
+        ])->assertStatus(422);
         $this->assertSame('scheduled', strtolower((string) $leaveSession->Status));
         $this->assertSame(8, ClassSession::where('StudentClassID', $courseId)->count());
         $this->assertDatabaseMissing('schedules', [

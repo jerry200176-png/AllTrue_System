@@ -326,14 +326,16 @@ describe('cancel leave from a session (#6359)', () => {
   const available = { action: 'undo_leave', available: true };
   const blocked = { code: 'undo_leave_blocked', message: '後續堂次 2026-12-22 16:00 已有點名紀錄' };
   const response = (body, ok = true) => ({ ok, status: ok ? 200 : 422, json: async () => body });
-  let flow, send, branchId;
+  let flow, send, branchId, loadCourses, notify;
 
   beforeEach(async () => {
     vi.spyOn(globalThis, 'alert').mockImplementation(() => {});
     askConfirm.mockClear();
     send = vi.spyOn(globalThis, 'fetch').mockReset();
     branchId = { value: 16 };
-    flow = buildFlow({ branchId, getSessionDisplayRow: (_, __, id) => makeRow({ id, status: 'leave' }) });
+    loadCourses = vi.fn();
+    notify = vi.fn();
+    flow = buildFlow({ branchId, loadCourses, notify, getSessionDisplayRow: (_, __, id) => makeRow({ id, status: 'leave' }) });
     await flow.openSessionEdit({ id: 42 }, '2026-12-15', 555);
   });
   afterEach(() => vi.restoreAllMocks());
@@ -378,6 +380,55 @@ describe('cancel leave from a session (#6359)', () => {
     expect(askConfirm).toHaveBeenCalledOnce();
     expect(flow.sessionEditForm.value.leaveUndoIssue).toBeFalsy();
     expect(send.mock.calls.map(([url]) => url)).toEqual([preview, preview, preview]);
+  });
+
+  it.each([
+    {}, available, { class_sessions: [{ id: 554, Status: 'scheduled' }] },
+    { class_sessions: [{ id: 555, Status: 'leave' }] },
+  ])('does not claim a successful write without a matching scheduled lesson %j', async (receipt) => {
+    send.mockResolvedValueOnce(response(available)).mockResolvedValueOnce(response(receipt));
+    await flow.doStatusChange('scheduled');
+    expect(send.mock.calls.map(([url]) => url)).toEqual([preview, submit]);
+    expect(flow.showSessionEditModal.value).toBe(true);
+    expect(flow.sessionEditForm.value.leaveUndoIssue.message).toContain('重新整理');
+  });
+
+  it('accepts the matching lesson in a course even when it is not the first row', async () => {
+    send.mockResolvedValueOnce(response(available)).mockResolvedValueOnce(response({
+      class_sessions: [{ id: 554, Status: 'leave' }, { id: 555, Status: 'scheduled' }], message: '已取消請假',
+    }));
+    await flow.doStatusChange('scheduled');
+    expect(flow.showSessionEditModal.value).toBe(false);
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ title: '已取消請假', variant: 'success' }));
+    expect(loadCourses).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the missing-tail reconciliation instruction on a verified undo', async () => {
+    send.mockResolvedValueOnce(response(available)).mockResolvedValueOnce(response({
+      class_sessions: [{ id: 555, Status: 'scheduled' }], warning: 'tail_missing',
+    }));
+    await flow.doStatusChange('scheduled');
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ variant: 'info', description: expect.stringContaining('剩餘堂數') }));
+  });
+
+  it.each(['close', 'switch', 'campus'])('refreshes committed data without taking over another modal after %s', async (change) => {
+    let finish;
+    send.mockResolvedValueOnce(response(available))
+      .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const pending = flow.doStatusChange('scheduled');
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    if (change === 'close') flow.closeSessionEdit();
+    if (change === 'switch') await flow.openSessionEdit({ id: 42 }, '2026-12-22', 556);
+    if (change === 'campus') branchId.value++;
+    finish(response({ class_sessions: [{ id: 555, Status: 'scheduled' }] }));
+    await pending;
+    expect(loadCourses).toHaveBeenCalledTimes(change === 'campus' ? 0 : 1);
+    expect(globalThis.alert).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+    if (change === 'switch') {
+      expect(flow.showSessionEditModal.value).toBe(true);
+      expect(flow.sessionEditForm.value.session_id).toBe(556);
+    }
   });
 
   it('coalesces double clicks and shows the latest blocker if attendance changed after confirmation', async () => {

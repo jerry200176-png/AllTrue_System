@@ -93,6 +93,11 @@ class LeaveCascadeSameDateLessonsTest extends TestCase
         $this->assertSame(['17:00'], $markers());
         $this->assertSame(['leave', 'scheduled'], $this->statuses($first, $second));
 
+        $activeLeave = fn (int $id) => DB::table('StudentSingIn')->where('ClassSessionID', $id)
+            ->whereNull('VoidedAt')->where('Status', 'leave')->exists();
+        $this->assertTrue($activeLeave($first));
+        $this->assertFalse($activeLeave($second));
+
         $row = Schedule::query()->where('student_course_id', $courseId)->where('status', 'leave')->firstOrFail();
         foreach (['leave', 'scheduled'] as $newStatus) { // moving it is refused whatever the new status
             $this->putJson("/api/v1/schedules/{$row->id}", ['status' => $newStatus, 'start_time' => '19:30', 'end_time' => '21:30'], $h)
@@ -102,6 +107,10 @@ class LeaveCascadeSameDateLessonsTest extends TestCase
         $this->postJson('/api/v1/schedules/retro-leave', ['student_course_id' => $courseId, 'session_date' => '2026-12-02'], $h)
             ->assertStatus(422)->assertJsonPath('code', 'lesson_required');
         $this->assertSame(['leave', 'scheduled'], $this->statuses($first, $second));
+
+        $this->postJson("/api/v1/schedules/{$row->id}/undo-leave", [], $h)->assertOk();
+        $this->assertFalse($activeLeave($first));
+        $this->assertSame(['scheduled', 'scheduled'], $this->statuses($first, $second));
     }
 
     public function test_billing_director_records_the_selected_leave_at_the_teaching_campus(): void

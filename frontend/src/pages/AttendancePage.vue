@@ -2631,7 +2631,7 @@ async function undoRecordLeave(record, trigger) {
   record._saving = true;
   try {
     const json = await undoLeaveWithPreview({
-      sessionId, getToken, owns, confirm: confirmOwnedLeave,
+      sessionId, getToken, owns, ask: confirmOwnedLeave,
       label: [record.person_name, record.subject_name, formatRecordDate(record.SignInDT), formatTime(record.SignInDT)].filter(Boolean).join(' · '),
     });
     // After a committed write, refresh the original campus even if the user switched away and back.
