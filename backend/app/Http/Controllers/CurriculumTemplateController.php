@@ -58,6 +58,16 @@ class CurriculumTemplateController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        return $this->createTemplate($request, false);
+    }
+
+    public function storeOutline(Request $request): JsonResponse
+    {
+        return $this->createTemplate($request, true);
+    }
+
+    private function createTemplate(Request $request, bool $outline): JsonResponse
+    {
         if (!$this->isDirector($request)) {
             return $this->forbidden();
         }
@@ -68,7 +78,9 @@ class CurriculumTemplateController extends Controller
         $data['created_by'] = (int) ($request->attributes->get('auth_user')->id ?? 0);
 
         // Older clients create metadata first. An inline creation must never publish a partial template.
-        if (!$request->exists('units')) {
+        if (!$outline) {
+            $request->validate(['units' => ['missing'], 'edit_revision' => ['missing']]);
+
             return response()->json(['data' => CurriculumTemplate::create($data)], 201);
         }
         $units = $this->validatedUnits($request, ($data['status'] ?? 'draft') === 'active');
@@ -84,11 +96,22 @@ class CurriculumTemplateController extends Controller
 
     public function update(Request $request, CurriculumTemplate $template): JsonResponse
     {
+        return $this->editTemplate($request, $template, false);
+    }
+
+    public function updateOutline(Request $request, CurriculumTemplate $template): JsonResponse
+    {
+        return $this->editTemplate($request, $template, true);
+    }
+
+    private function editTemplate(Request $request, CurriculumTemplate $template, bool $outline): JsonResponse
+    {
         if (!$this->isDirector($request) || !$this->campusAllowed($request, (int) $template->campus_id)) {
             return $this->forbidden();
         }
         $data = $this->validated($request, false);
-        if (!$request->exists('units') && !$request->exists('edit_revision')) {
+        if (!$outline) {
+            $request->validate(['units' => ['missing'], 'edit_revision' => ['missing']]);
             $template->update($data);
 
             return response()->json(['data' => $template->fresh()]);
@@ -97,7 +120,9 @@ class CurriculumTemplateController extends Controller
             'edit_revision' => ['required', 'string', 'regex:/^[a-f0-9]{64}$/D'],
             'status' => ['required', Rule::in(CurriculumTemplate::STATUSES)],
         ]);
-        $units = $this->validatedUnits($request, $edit['status'] === 'active');
+        // An archived rename retains its original units. Check that state again under lock.
+        $units = $edit['status'] === 'archived' && !$request->exists('units')
+            ? null : $this->validatedUnits($request, $edit['status'] === 'active');
 
         // A status transition and its outline are a single edit. The revision also
         // covers unit-only edits made by older clients in the same clock second.
@@ -110,11 +135,14 @@ class CurriculumTemplateController extends Controller
             if (!hash_equals($this->editRevision($current), $edit['edit_revision'])) {
                 return response()->json(['message' => '範本已變動，請重新載入後核對'], 409);
             }
-            if ($current->status === 'archived' && $edit['status'] === 'archived') {
-                return response()->json(['message' => '已封存的範本不能改單元，請先改回草稿或使用中'], 422);
+            $preserve = $current->status === 'archived' && $edit['status'] === 'archived';
+            if ($preserve !== ($units === null)) {
+                return response()->json(['message' => $preserve ? '已封存的範本不能改單元，請先改回草稿或使用中' : '請提供完整單元'], 422);
             }
             $current->update($data);
-            $this->replaceLockedUnits($current, $units);
+            if ($units !== null) {
+                $this->replaceLockedUnits($current, $units);
+            }
 
             return response()->json(['data' => $current->fresh()->load('units')]);
         });

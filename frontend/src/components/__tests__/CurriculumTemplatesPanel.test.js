@@ -458,6 +458,24 @@ describe('教材範本庫 panel', () => {
     },
   );
 
+  it.each(['active', 'archived'])('never sends metadata to a rolled-back server when editing an archived template to %s', async next => {
+    const item = { ...DETAIL, campus_id: 1, status: 'archived' };
+    const f = vi.fn(async (url, o = {}) => {
+      if (o.method) return { ok: false, status: 405, json: async () => ({}) };
+      return { ok: true, json: async () => /templates\/5$/.test(url) ? { data: item, edit_revision: 'c'.repeat(64) } : { data: [item] } };
+    });
+    vi.stubGlobal('fetch', f);
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await flushPromises(); await btn(w, '編輯').trigger('click'); await flushPromises();
+    await w.findAll('.ctp-editor select').find(s => s.element.value === 'archived').setValue(next);
+    await btn(w, '儲存').trigger('click'); await flushPromises();
+    expect(f.mock.calls.filter(([, o]) => o.method).map(([url]) => url)).toEqual(['/api/v1/curriculum-templates/5/outline']);
+    expect(bodyOf(f, 'PATCH').units?.length).toBe(next === 'active' ? 2 : undefined);
+    expect(w.text()).toContain('服務版本已變更');
+    expect(btn(w, '儲存')).toBeUndefined();
+    expect(btn(w, '重新載入範本')).toBeDefined();
+  });
+
   it('requires a fresh read if another director edited the same template', async () => {
     const f = vi.fn(async (url, o = {}) => {
       if (o.method) return { ok: false, status: 409, json: async () => ({ message: '範本已變動，請重新載入' }) };

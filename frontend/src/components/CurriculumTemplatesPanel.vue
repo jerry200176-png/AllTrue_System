@@ -360,7 +360,7 @@ async function save() {
     formError.value = '單元名稱不能空白';
     return;
   }
-  const editingTogether = !!e.revision && !(e.archivedAtOpen && e.status === 'archived');
+  const editingTogether = !!e.revision;
   saving.value = true;
   if (props.createFor) emit('saving', true);
   try {
@@ -380,13 +380,14 @@ async function save() {
       await patch();
     };
     if (editingTogether) {
-      const result = await api(`/curriculum-templates/${id}`, {
-        method: 'PATCH', body: JSON.stringify({ ...meta, edit_revision: e.revision, units }),
+      const preserveUnits = e.archivedAtOpen && e.status === 'archived';
+      const result = await api(`/curriculum-templates/${id}/outline`, {
+        method: 'PATCH', body: JSON.stringify({ ...meta, edit_revision: e.revision, units: preserveUnits ? undefined : units }),
       });
       if (!current()) return;
       const updated = result?.data;
       if (updated?.id !== id || Number(updated.campus_id) !== Number(props.branchId) || updated.status !== e.status
-        || updated.title !== e.title || !Array.isArray(updated.units) || updated.units.length !== units.length) {
+        || updated.title !== e.title || !Array.isArray(updated.units) || (!preserveUnits && updated.units.length !== units.length)) {
         throw new Error('範本儲存回覆不完整');
       }
     } else if (id && e.draftAtOpen && e.status === 'active') {
@@ -400,7 +401,8 @@ async function save() {
       await patch();
       await putUnits();
     } else {
-      const res = await api('/curriculum-templates', {
+      // The legacy endpoint would ignore units after a rollback and publish an empty template.
+      const res = await api(together ? '/curriculum-templates/outline' : '/curriculum-templates', {
         method: 'POST',
         body: JSON.stringify({ ...meta, campus_id: Number(props.branchId), subject: e.subject, grade: e.grade,
           ...(together ? { units } : { status: 'draft' }) }),
@@ -429,6 +431,11 @@ async function save() {
   } catch (err) {
     if (editor.value !== e) return;
     // A missing receipt does not imply rollback. Check the list before allowing another POST.
+    if ((together || editingTogether) && [404, 405].includes(err.status)) {
+      needsReload.value = true;
+      formError.value = '服務版本已變更或找不到範本，請重新載入範本後再確認。';
+      return;
+    }
     const changed = editingTogether && err.status === 409;
     const rejected = err.status >= 400 && err.status < 500 && err.status !== 408;
     needsReload.value = changed || ((!e.id || editingTogether) && !rejected);

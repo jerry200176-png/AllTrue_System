@@ -105,7 +105,7 @@ describe('student learning plan Gantt (#4970 step 4b)', () => {
     await button(w, '儲存並啟用範本').trigger('click'); await flushPromises();
     expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0);
     await select.setValue(name || 'Chinese');
-    routes['POST /api/v1/curriculum-templates'] = (url, init) => json({ data: { id: 58, ...JSON.parse(init.body) } });
+    routes['POST /api/v1/curriculum-templates/outline'] = (url, init) => json({ data: { id: 58, ...JSON.parse(init.body) } });
     await button(w, '儲存並啟用範本').trigger('click'); await flushPromises();
     expect(calls.filter(c => c.method === 'POST').map(c => c.body.subject)).toEqual([name || 'Chinese']);
   });
@@ -120,8 +120,21 @@ describe('student learning plan Gantt (#4970 step 4b)', () => {
     },
   );
 
+  it('never retries a combined create as metadata if the server rolls back after loading', async () => {
+    const w = await openEmptyLibrary();
+    await prepareFirstBook(w);
+    routes['POST /api/v1/curriculum-templates/outline'] = () => json({ message: 'Not Found' }, 404);
+    await button(w, '儲存並啟用範本').trigger('click'); await flushPromises();
+    expect(calls.filter(c => c.method !== 'GET').map(c => c.url)).toEqual(['/api/v1/curriculum-templates/outline']);
+    expect(button(w, '儲存並啟用範本')).toBeUndefined();
+    expect(button(w, '重新載入範本')).toBeDefined();
+    expect(w.text()).toContain('服務版本已變更');
+    await button(w, '重新載入範本').trigger('click'); await flushPromises();
+    expect(calls.filter(c => c.method !== 'GET')).toHaveLength(1);
+  });
+
   it('previews the publisher units, saves once for this campus and requires a separate student action', async () => {
-    routes['POST /api/v1/curriculum-templates'] = (url, init) => json({ data: { id: 55, ...JSON.parse(init.body) } });
+    routes['POST /api/v1/curriculum-templates/outline'] = (url, init) => json({ data: { id: 55, ...JSON.parse(init.body) } });
     const w = await openEmptyLibrary();
     expect(button(w, '套用')).toBeUndefined();
     await prepareFirstBook(w);
@@ -160,7 +173,7 @@ describe('student learning plan Gantt (#4970 step 4b)', () => {
 
   it('requires one unit, ignores repeated clicks and never attaches an old campus save to a new student', async () => {
     let release;
-    routes['POST /api/v1/curriculum-templates'] = (url, init) => new Promise(resolve => {
+    routes['POST /api/v1/curriculum-templates/outline'] = (url, init) => new Promise(resolve => {
       release = () => resolve(json({ data: { id: 72, ...JSON.parse(init.body) } }));
     });
     const w = await openEmptyLibrary();
@@ -186,7 +199,7 @@ describe('student learning plan Gantt (#4970 step 4b)', () => {
     await prepareFirstBook(w);
     let signal;
     const stuck = new Promise(() => {});
-    routes['POST /api/v1/curriculum-templates'] = (_, init) => {
+    routes['POST /api/v1/curriculum-templates/outline'] = (_, init) => {
       signal = init.signal;
       if (failure === '408') return json({ message: 'timeout' }, 408);
       if (failure === 'offline') throw new Error('offline');
@@ -214,7 +227,7 @@ describe('student learning plan Gantt (#4970 step 4b)', () => {
 
   it('requires a complete same-campus receipt and reloads the list before a retry after an ambiguous response', async () => {
     const w = await openEmptyLibrary();
-    routes['POST /api/v1/curriculum-templates'] = (url, init) => json({ data: { ...JSON.parse(init.body), id: 66, campus_id: 9 } });
+    routes['POST /api/v1/curriculum-templates/outline'] = (url, init) => json({ data: { ...JSON.parse(init.body), id: 66, campus_id: 9 } });
     await prepareFirstBook(w);
     await button(w, '儲存並啟用範本').trigger('click'); await flushPromises();
     expect(button(w, '套用')).toBeUndefined();
@@ -247,7 +260,7 @@ describe('student learning plan Gantt (#4970 step 4b)', () => {
     await w.get('.ctp-editor input').setValue('本校進度');
     await button(w, '加單元').trigger('click');
     await w.get('input[aria-label="單元 1 名稱"]').setValue('計算');
-    routes['POST /api/v1/curriculum-templates'] = () => json({ message: '請確認教材內容' }, 422);
+    routes['POST /api/v1/curriculum-templates/outline'] = () => json({ message: '請確認教材內容' }, 422);
     await button(w, '儲存並啟用範本').trigger('click'); await flushPromises();
     expect(w.text()).toContain('請確認教材內容');
     expect(w.get('input[aria-label="單元 1 名稱"]').element.value).toBe('計算');

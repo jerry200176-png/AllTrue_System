@@ -288,8 +288,10 @@ for (const width of [375, 1280]) {
       const path = new URL(request.url()).pathname;
       const read = request.method() === 'GET';
       if (!read) writes.push([request.method(), path]);
-      if (path === '/api/v1/curriculum-templates') {
-        if (read) return route.fulfill({ json: { data: [], can_create_with_units: true } });
+      if (path === '/api/v1/curriculum-templates' && read) {
+        return route.fulfill({ json: { data: [], can_create_with_units: true } });
+      }
+      if (path === '/api/v1/curriculum-templates/outline' && request.method() === 'POST') {
         template = { ...request.postDataJSON(), id: 33 };
         return route.fulfill({ status: 201, json: { data: template } });
       }
@@ -341,13 +343,13 @@ for (const width of [375, 1280]) {
     expect.soft(await list.evaluate(fitsLine)).toBe(true);
     await save.click();
     await expect(apply.getByRole('combobox', { name: '教材範本' })).toHaveValue('33');
-    expect(writes).toEqual([['POST', '/api/v1/curriculum-templates']]);
+    expect(writes).toEqual([['POST', '/api/v1/curriculum-templates/outline']]);
     expect(template).toMatchObject({ campus_id: 1, grade: 'J1', subject: 'Math', status: 'active' });
     expect(await apply.getByRole('combobox', { name: '教材範本' }).evaluate(fitsLine)).toBe(true);
     expect(template.units).toHaveLength(11);
     expect(template.units[0]).toMatchObject({ title: '複習正負數', exam_sequence: 2 });
     await apply.getByRole('button', { name: '套用', exact: true }).click();
     await expect(page.getByTestId('gantt-bar')).toHaveCount(11);
-    expect(writes).toEqual([['POST', '/api/v1/curriculum-templates'], ['POST', '/api/v1/students/1/learning-plans']]);
+    expect(writes).toEqual([['POST', '/api/v1/curriculum-templates/outline'], ['POST', '/api/v1/students/1/learning-plans']]);
   });
 }

@@ -39,6 +39,7 @@ PATCH api/v1/bugs/{id}/comments/{commentId}/visibility
 PATCH api/v1/chat/threads/{threadId}
 PATCH api/v1/class-sessions/{id}
 PATCH api/v1/curriculum-templates/{template}
+PATCH api/v1/curriculum-templates/{template}/outline => PATCH api/v1/curriculum-templates/{template}/outline (reapply the previous outline with a fresh revision)
 PATCH api/v1/exam-periods/{period}
 PATCH api/v1/exam-rounds/{examRound}
 PATCH api/v1/learning-plans/{plan}
@@ -122,6 +123,7 @@ POST api/v1/course-packages/{id}/manual-sessions/batch-check => none: previews c
 POST api/v1/course-packages/{id}/rebuild-ledger
 POST api/v1/course-packages/{id}/recompute
 POST api/v1/curriculum-templates
+POST api/v1/curriculum-templates/outline => POST api/v1/curriculum-templates/{template}/archive
 POST api/v1/curriculum-templates/{template}/archive
 POST api/v1/directors/register
 POST api/v1/directors/{id}/approve

@@ -52,9 +52,9 @@ class CurriculumTemplateApiTest extends TestCase
             ['title' => '  負數  ', 'note' => '  複習  ', 'exam_sequence' => 2],
             ['title' => '指數', 'sort_order' => 9, 'template_id' => 999],
         ]]);
-        $this->as($teacher)->postJson($url, $data)->assertForbidden();
-        $this->as($this->staff('A', $b))->postJson($url, $data)->assertForbidden();
-        $id = $this->as($dir)->postJson($url, $data)->assertCreated()
+        $this->as($teacher)->postJson("$url/outline", $data)->assertForbidden();
+        $this->as($this->staff('A', $b))->postJson("$url/outline", $data)->assertForbidden();
+        $id = $this->as($dir)->postJson("$url/outline", $data)->assertCreated()
             ->assertJsonPath('data.status', 'active')->assertJsonPath('data.campus_id', $a)
             ->assertJsonCount(2, 'data.units')->assertJsonPath('data.units.0.title', '負數')
             ->assertJsonPath('data.units.0.note', '複習')->assertJsonPath('data.units.0.exam_sequence', 2)
@@ -71,7 +71,7 @@ class CurriculumTemplateApiTest extends TestCase
         $admin = $this->staff('S', $campus);
         foreach ([[], null, [['title' => '正常'], ['title' => ' ']], [['title' => '單元', 'exam_sequence' => 4]],
                   array_fill(0, 81, ['title' => '單元'])] as $units) {
-            $this->as($admin)->postJson('/api/v1/curriculum-templates',
+            $this->as($admin)->postJson('/api/v1/curriculum-templates/outline',
                 $this->payload($campus, ['status' => 'active', 'units' => $units]))->assertUnprocessable();
         }
         $this->assertDatabaseCount('curriculum_templates', 0);
@@ -91,7 +91,7 @@ class CurriculumTemplateApiTest extends TestCase
             });
         $this->withoutExceptionHandling();
         try {
-            $this->as($director)->postJson('/api/v1/curriculum-templates', $this->payload($campus, [
+            $this->as($director)->postJson('/api/v1/curriculum-templates/outline', $this->payload($campus, [
                 'status' => 'active', 'units' => [['title' => '單元甲'], ['title' => '單元乙']],
             ]));
             self::fail('Expected the injected second unit failure.');
@@ -110,7 +110,7 @@ class CurriculumTemplateApiTest extends TestCase
         $teacher = $this->staff('T', $campus);
         $other = $this->staff('A', (int) CampusFactory::new()->create()->id);
         $url = '/api/v1/curriculum-templates';
-        $id = $this->as($dir)->postJson($url, $this->payload($campus, [
+        $id = $this->as($dir)->postJson("$url/outline", $this->payload($campus, [
             'status' => 'active', 'units' => [['title' => '第一章']],
         ]))->assertCreated()->json('data.id');
         $item = "$url/$id";
@@ -118,27 +118,27 @@ class CurriculumTemplateApiTest extends TestCase
         $revision = $this->as($dir)->getJson($item)->assertOk()->json('edit_revision');
         self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/D', (string) $revision);
         $archive = ['status' => 'archived', 'units' => [], 'edit_revision' => $revision];
-        $this->as($teacher)->patchJson($item, $archive)->assertForbidden();
-        $this->as($other)->patchJson($item, $archive)->assertForbidden();
-        $this->as($dir)->patchJson($item, ['status' => 'active'] + $archive)->assertUnprocessable();
-        $this->as($dir)->patchJson($item, ['units' => []])->assertUnprocessable();
-        $this->as($dir)->patchJson($item, ['edit_revision' => $revision, 'title' => '少了單元'])->assertUnprocessable();
-        $this->as($dir)->patchJson($item, ['campus_id' => $campus] + $archive)->assertUnprocessable();
+        $this->as($teacher)->patchJson("$item/outline", $archive)->assertForbidden();
+        $this->as($other)->patchJson("$item/outline", $archive)->assertForbidden();
+        $this->as($dir)->patchJson("$item/outline", ['status' => 'active'] + $archive)->assertUnprocessable();
+        $this->as($dir)->patchJson("$item/outline", ['units' => []])->assertUnprocessable();
+        $this->as($dir)->patchJson("$item/outline", ['edit_revision' => $revision, 'title' => '少了單元'])->assertUnprocessable();
+        $this->as($dir)->patchJson("$item/outline", ['campus_id' => $campus] + $archive)->assertUnprocessable();
         $this->as($dir)->getJson($item)->assertOk()->assertJsonPath('edit_revision', $revision);
-        $this->as($dir)->patchJson($item, $archive)->assertOk()
+        $this->as($dir)->patchJson("$item/outline", $archive)->assertOk()
             ->assertJsonPath('data.status', 'archived')->assertJsonCount(0, 'data.units');
-        $this->as($dir)->patchJson($item, $archive)->assertStatus(409);
+        $this->as($dir)->patchJson("$item/outline", $archive)->assertStatus(409);
         $rev2 = $this->as($dir)->getJson($item)->assertOk()->json('edit_revision');
         $restore = ['units' => [['title' => '新版', 'template_id' => 9999]], 'edit_revision' => $rev2];
-        $this->as($dir)->patchJson($item, ['status' => 'archived'] + $restore)->assertUnprocessable();
-        $this->as($dir)->patchJson($item, ['status' => 'active'] + $restore)->assertOk()
+        $this->as($dir)->patchJson("$item/outline", ['status' => 'archived'] + $restore)->assertUnprocessable();
+        $this->as($dir)->patchJson("$item/outline", ['status' => 'active'] + $restore)->assertOk()
             ->assertJsonPath('data.status', 'active')->assertJsonPath('data.units.0.title', '新版')
             ->assertJsonPath('data.units.0.template_id', $id);
         $rev3 = $this->as($dir)->getJson($item)->assertOk()->json('edit_revision');
         $colleague = $this->staff('A', $campus);
         $this->as($colleague)->getJson($item)->assertOk()->assertJsonPath('edit_revision', $rev3);
         $this->as($colleague)->putJson("$item/units", ['units' => [['title' => '主任剛剛更新']]])->assertOk();
-        $this->as($dir)->patchJson($item, ['edit_revision' => $rev3] + $archive)->assertStatus(409);
+        $this->as($dir)->patchJson("$item/outline", ['edit_revision' => $rev3] + $archive)->assertStatus(409);
         $this->as($dir)->getJson($item)->assertOk()->assertJsonPath('data.status', 'active')
             ->assertJsonPath('data.units.0.title', '主任剛剛更新');
     }
@@ -148,7 +148,7 @@ class CurriculumTemplateApiTest extends TestCase
         $campus = (int) CampusFactory::new()->create()->id;
         $dir = $this->staff('S', $campus);
         $url = '/api/v1/curriculum-templates';
-        $id = $this->as($dir)->postJson($url, $this->payload($campus, [
+        $id = $this->as($dir)->postJson("$url/outline", $this->payload($campus, [
             'status' => 'active', 'units' => [['title' => '原單元']],
         ]))->assertCreated()->json('data.id');
         $item = "$url/$id";
@@ -162,7 +162,7 @@ class CurriculumTemplateApiTest extends TestCase
             });
         $this->withoutExceptionHandling();
         try {
-            $this->as($dir)->patchJson($item, [
+            $this->as($dir)->patchJson("$item/outline", [
                 'title' => '未完成改名', 'status' => 'archived', 'edit_revision' => $revision,
                 'units' => [['title' => '單元甲'], ['title' => '單元乙']],
             ]);
@@ -174,6 +174,31 @@ class CurriculumTemplateApiTest extends TestCase
         $this->as($dir)->getJson($item)->assertOk()->assertJsonPath('edit_revision', $revision)
             ->assertJsonPath('data.status', 'active')->assertJsonPath('data.title', '七上數學範本')
             ->assertJsonCount(1, 'data.units')->assertJsonPath('data.units.0.title', '原單元');
+    }
+
+    public function test_outline_cannot_degrade_to_metadata_and_archived_renames_require_a_current_revision(): void
+    {
+        $campus = (int) CampusFactory::new()->create()->id;
+        $dir = $this->staff('S', $campus);
+        $url = '/api/v1/curriculum-templates';
+        $data = $this->payload($campus, ['status' => 'active']);
+        $this->as($dir)->postJson("$url/outline", $data)->assertUnprocessable();
+        $data['units'] = [['title' => '保留']];
+        $this->as($dir)->postJson($url, $data)->assertUnprocessable();
+        $this->assertDatabaseCount('curriculum_templates', 0);
+        $id = $this->as($dir)->postJson("$url/outline", $data)->assertCreated()->json('data.id');
+        $item = "$url/$id";
+        $read = fn () => $this->as($dir)->getJson($item)->assertOk();
+        $rename = ['status' => 'archived', 'title' => '已封存', 'edit_revision' => $read()->json('edit_revision')];
+        $this->as($dir)->patchJson($item, $rename)->assertUnprocessable();
+        $this->as($dir)->patchJson("$item/outline", $rename)->assertUnprocessable();
+        $read()->assertJsonPath('data.status', 'active');
+        $this->as($dir)->postJson("$item/archive")->assertOk();
+        $rename['edit_revision'] = $read()->json('edit_revision');
+        $this->as($dir)->patchJson("$item/outline", ['status' => 'active'] + $rename)->assertUnprocessable();
+        $this->as($dir)->patchJson("$item/outline", $rename)->assertOk()
+            ->assertJsonPath('data.title', '已封存')->assertJsonPath('data.units.0.title', '保留');
+        $this->as($dir)->patchJson("$item/outline", $rename)->assertStatus(409);
     }
 
     public function test_director_crud_teacher_read_only_and_campus_isolation(): void
