@@ -417,7 +417,12 @@ final class PopOperationService
                 ->whereColumn('operation_id', 'pop_operation_requests.id')->where('phase', 'dry-run')
                 ->where('result', 'succeeded')->where('payload->plan->close_id', (int) $closeId))
             ->where('catalog_version', $this->catalog->version());
-        $requests = (clone $cycle)->where('status', 'awaiting_approval')->limit(2)->get();
+        // Retired answer keys cannot authorize a review. Keep their receipts for audit and
+        // count collisions only after excluding them, even across multiple key rotations.
+        $requests = (clone $cycle)->where('status', 'awaiting_approval')->lazyById(50)
+            ->reject(fn ($row) => $row->operation_id === InappReportMarkAnsweredStrategy::OPERATION
+                && InappReportMarkAnsweredStrategy::retiredRequester((string) $row->actor))
+            ->take(2)->collect();
         if ($requests->isEmpty()) return null;
         $deployed = $this->localDeploymentSha();
         if ($cycle->where('status', 'approved')->whereExists(fn ($q) => $q->selectRaw('1')->from('pop_approval_events')

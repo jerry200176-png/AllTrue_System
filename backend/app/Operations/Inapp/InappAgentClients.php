@@ -103,7 +103,7 @@ final class InappAgentClients
     /**
      * ADR-POP-015 §4: deactivate the client and, in the same transaction, cancel each of its policy-approved,
      * unexecuted requests with a policy_revoked event (the PopOperationService::quorumRoles() shape).
-     * Human-approved requests stay executable. @return array{id: int, cancelled_request_ids: list<string>}|null
+     * Human approvals are preserved. Mark-answered separately requires a live key until execution. @return array{id: int, cancelled_request_ids: list<string>}|null
      */
     public static function revoke(int $id): ?array
     {

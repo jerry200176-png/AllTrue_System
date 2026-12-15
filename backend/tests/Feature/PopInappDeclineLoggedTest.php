@@ -534,6 +534,44 @@ class PopInappDeclineLoggedTest extends TestCase
         self::assertContains(384, BugReportService::loggedNotDoneIds());
     }
 
+    public function test_replacement_client_can_repropose_after_revocation_and_expiry_but_old_proof_stays_invalid(): void
+    {
+        $params = $this->answer();
+        $path = '/api/v1/pop/operations/inapp-logged-reviews/384';
+        $stale = [];
+        foreach (['revoked', 'expired'] as $condition) {
+            $id = $this->draftAnswer($params, 'before-'.$condition);
+            $stale[] = $this->answerConfirmation($id);
+            $client = InappAgentClients::forActor($this->actor);
+            if ($condition === 'revoked') InappAgentClients::revoke((int) $client->id);
+            else $client->forceFill(['ExpiresAt' => now()])->save();
+            $next = InappAgentClients::issue(User::findOrFail($this->admin), 'replacement-'.$condition, [$this->campus]);
+            $this->actor = InappAgentClients::actor((int) $next['record']['id']);
+        }
+
+        $id = $this->draftAnswer($params, 'current-answer');
+        $current = $this->answerConfirmation($id);
+        foreach ($stale as $old) {
+            $this->postJson($path.'/approvals', $old, $this->human())->assertConflict();
+            $this->postJson($path.'/approvals', [...$current, 'answer_review_proof' => $old['answer_review_proof']], $this->human())->assertConflict();
+            self::assertTrue($this->dryPlan($old['request_id'])['ok']);
+        }
+        self::assertSame(0, DB::table('pop_approval_events')->count());
+        $this->postJson($path.'/approvals', $current, $this->human())->assertOk();
+        self::assertSame(1, DB::table('pop_approval_events')->count());
+    }
+
+    public function test_two_live_answer_clients_still_require_manual_reconciliation(): void
+    {
+        $params = $this->answer();
+        $this->draftAnswer($params, 'one-answer');
+        $other = InappAgentClients::issue(User::findOrFail($this->admin), 'other-answer', [$this->campus]);
+        $this->actor = InappAgentClients::actor((int) $other['record']['id']);
+        $this->draftAnswer($params, 'another-answer');
+        $this->getJson('/api/v1/pop/operations/inapp-logged-reviews/384', $this->human())->assertConflict();
+        self::assertSame(0, DB::table('pop_approval_events')->count());
+    }
+
     private function answerConfirmation(string $id): array
     {
         $path = '/api/v1/pop/operations/inapp-logged-reviews/'.$this->bug->id;

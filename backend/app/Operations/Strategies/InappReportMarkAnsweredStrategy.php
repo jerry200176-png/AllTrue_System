@@ -34,6 +34,14 @@ final class InappReportMarkAnsweredStrategy
         }
     }
 
+    /** Ignore only a known retired key. Unknown actors and temporary restrictions still fail closed. */
+    public static function retiredRequester(string $actor): bool
+    {
+        $client = InappAgentClients::forActor($actor);
+
+        return $client !== null && ($client->Active === false || ($client->ExpiresAt !== null && !$client->ExpiresAt->isFuture()));
+    }
+
     /** Look up nothing about any other report, even when a caller substitutes a campus. */
     public static function isOriginalCase(array $p): bool
     {

@@ -70,7 +70,7 @@
 
     <AtDialog :open="!!revokeTarget" title="撤銷這把金鑰？" title-id="pop-key-revoke-title" size="sm" initial-focus="[data-initial-focus]" :close-on-backdrop="!revoking" @close="cancelRevoke">
       <p v-if="revokeTarget" data-testid="pop-key-revoke-text">
-        撤銷「{{ revokeTarget.name }}」後，AI 立刻不能再用它送出申請。它送出、已經由預先核准規則通過但還沒執行的申請會一起取消；超級管理員親自核准的申請不受影響。
+        撤銷「{{ revokeTarget.name }}」後，AI 立刻不能再用它送出申請。系統自動核准但還沒執行的申請會一起取消。「已回答」即使經人工核准，尚未執行也會失效，需用新金鑰重提並重新核對。其他人工核准的申請不受影響。
       </p>
       <template #actions>
         <AtButton shape="rect" size="sm" variant="secondary" data-initial-focus :disabled="revoking" @click="cancelRevoke">取消</AtButton>
@@ -235,7 +235,7 @@ async function confirmRevoke() {
     const cancelled = Array.isArray(res.cancelled_request_ids) ? res.cancelled_request_ids.length : 0;
     noticeMsg.value = cancelled > 0
       ? `已撤銷「${target.name}」，並取消 ${cancelled} 筆還沒執行的申請。`
-      : `已撤銷「${target.name}」，沒有需要取消的申請。`;
+      : `已撤銷「${target.name}」，沒有待取消的自動核准申請。`;
     await load();
   } catch (e) {
     errorMsg.value = e.message || '撤銷失敗';
