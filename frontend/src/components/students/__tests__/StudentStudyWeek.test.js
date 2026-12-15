@@ -410,6 +410,7 @@ describe('StudentStudyWeek (issue 5269 step 2)', () => {
   });
 
   it('deletes only after the confirm dialog, and not when it is cancelled', async () => {
+    routes['DELETE /api/v1/study-tasks/2'] = () => json({ message: 'ok' });
     const w = await mountIt();
     await byId(w, 'title-2').trigger('click');
     await byId(w, 'f-delete').trigger('click'); await flushPromises();
@@ -481,11 +482,17 @@ describe('StudentStudyWeek (issue 5269 step 2)', () => {
     const openPicker = async (w) => { await byId(w, 'title-1').trigger('click'); await byId(w, 'f-apply').trigger('click'); await flushPromises(); };
 
     it('copies last week for the shown week, says how many, and reloads the list', async () => {
-      routes['POST /api/v1/students/1/study-tasks/copy-week'] = () => json({ data: [task(9, '2026-11-09'), task(10, '2026-11-10')], skipped: 1 });
+      const copies = [task(9, '2026-11-09'), task(10, '2026-11-10')];
+      routes['POST /api/v1/students/1/study-tasks/copy-week'] = () => {
+        tasks = [...tasks, ...copies];
+        return json({ data: copies, skipped: 1 });
+      };
       const w = await mountIt();
       calls.length = 0;
       await byId(w, 'copy-week').trigger('click'); await flushPromises();
       expect(calls[0]).toMatchObject({ method: 'POST', url: '/api/v1/students/1/study-tasks/copy-week', body: { week_start: '2026-11-09' } });
+      expect(byId(w, 'title-9').text()).toContain('任務9');
+      expect(byId(w, 'title-10').text()).toContain('任務10');
       expect(byId(w, 'notice').text()).toBe('已複製上週的 2 個任務，另有 1 個這週已經有了');
       expect(calls.some((c) => c.method === 'GET' && c.url.includes('study-tasks'))).toBe(true);
       expect(byId(w, 'copy-week').attributes('disabled')).toBeUndefined();
@@ -495,6 +502,7 @@ describe('StudentStudyWeek (issue 5269 step 2)', () => {
       let release;
       routes['POST /api/v1/students/1/study-tasks/copy-week'] = () => new Promise((r) => { release = () => r(json({ data: [], skipped: 3 })); });
       const w = await mountIt();
+      tasks = TASKS.map(t => ({ ...t, due_date: '2026-11-16' }));
       await byId(w, 'week-next').trigger('click'); await flushPromises();
       calls.length = 0;
       await byId(w, 'copy-week').trigger('click');
@@ -510,7 +518,7 @@ describe('StudentStudyWeek (issue 5269 step 2)', () => {
       routes['POST /api/v1/students/1/study-tasks/copy-week'] = () => json({ message: '伺服器忙線' }, 500);
       const w = await mountIt();
       await byId(w, 'copy-week').trigger('click'); await flushPromises();
-      expect(byId(w, 'action-error').text()).toContain('沒有複製成功');
+      expect(byId(w, 'action-error').text()).toBe('無法確認複製結果，請先核對這週的任務。');
       expect(byId(w, 'day-2026-11-09').text()).toContain('預習第三章');
       routes['POST /api/v1/students/1/study-tasks/copy-week'] = () => json({}, 403);
       await byId(w, 'copy-week').trigger('click'); await flushPromises();
@@ -519,7 +527,7 @@ describe('StudentStudyWeek (issue 5269 step 2)', () => {
     });
 
     it('applies one task to the ticked classmates and reports created, skipped and refused counts', async () => {
-      routes['POST /api/v1/study-tasks/1/apply-to-students'] = () => json({ data: { results: [], created: 1, skipped: 1, refused: 0 } });
+      routes['POST /api/v1/study-tasks/1/apply-to-students'] = () => json({ data: { results: [{ student_id: 7, status: 'created' }, { student_id: 8, status: 'skipped' }], created: 1, skipped: 1, refused: 0 } });
       const w = await mountIt();
       await openPicker(w);
       expect(calls.some((c) => c.url === '/api/v1/students/1/study-classmates')).toBe(true);
@@ -539,10 +547,10 @@ describe('StudentStudyWeek (issue 5269 step 2)', () => {
       await openPicker(w);
       await byId(w, 'mate-8').setValue(true);
       await byId(w, 'apply-go').trigger('click'); await flushPromises();
-      expect(byId(w, 'apply-error').text()).toContain('沒有套用成功');
+      expect(byId(w, 'apply-error').text()).toBe('無法確認套用結果。已保留勾選，請先核對同學的任務。');
       expect(byId(w, 'mate-8').element.checked).toBe(true);
       expect(byId(w, 'mate-7').element.checked).toBe(false);
-      routes['POST /api/v1/study-tasks/1/apply-to-students'] = () => json({ data: { results: [], created: 1, skipped: 0, refused: 0 } });
+      routes['POST /api/v1/study-tasks/1/apply-to-students'] = () => json({ data: { results: [{ student_id: 8, status: 'created' }], created: 1, skipped: 0, refused: 0 } });
       await byId(w, 'apply-go').trigger('click'); await flushPromises();
       expect(byId(w, 'notice').text()).toBe('已套用到 1 位');
     });

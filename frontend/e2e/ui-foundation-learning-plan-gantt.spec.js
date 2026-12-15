@@ -1,6 +1,7 @@
 // @ts-check
 // #4970 step 4b: layout contract of the learning-plan Gantt in a real browser (synthetic data, fixed "today").
 import { test, expect } from '@playwright/test';
+import { TODAY as STUDY_TODAY, mockStudyWeekApi } from './fixtures/ui-foundation/study-week-data.js';
 import { mockLearningPlanApi, PLAN, TODAY } from './fixtures/ui-foundation/learning-plan-gantt-data.js';
 
 const fitsLine = el => {
@@ -402,3 +403,45 @@ test('teacher checks an uncertain task in the chosen week without a second write
   expect(writes).toEqual(['POST']);
   expect(rechecks).toBe(2);
 });
+
+for (const width of [375, 1536]) {
+  test(`student-study-week: verify the selected classmates with a missing result @${width}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 764 });
+    await page.clock.setFixedTime(STUDY_TODAY);
+    await mockStudyWeekApi(page);
+    const writes = [];
+    await page.route('**/study-tasks/8/apply-to-students', async (route) => {
+      writes.push(route.request().postDataJSON());
+      const results = [{ student_id: 21, status: 'created' }];
+      if (writes.length > 1) results.push({ student_id: 22, status: 'created' });
+      await route.fulfill({ json: { data: { results, created: 2, skipped: 0, refused: 0 } } });
+    });
+    const id = value => page.getByTestId(value);
+    await page.goto('/study-week-pilot-mount.html?size=large');
+    await page.getByRole('tab', { name: '讀書計畫' }).click();
+    await id('title-8').click();
+    await id('f-apply').click();
+    await id('mate-21').check();
+    await id('mate-22').check();
+    const send = id('apply-go');
+    await send.focus();
+    await page.keyboard.press('Enter');
+    await expect(id('apply-error')).toContainText('無法確認套用結果');
+    await expect(id('mate-21')).toBeChecked();
+    await expect(id('mate-22')).toBeChecked();
+    await expect(id('notice')).toHaveCount(0);
+    await expect(id('apply-error')).toBeInViewport({ ratio: 0.98 });
+    await expect(send).toBeInViewport({ ratio: 0.98 });
+    await page.screenshot({ path: testInfo.outputPath('confirm-classmates.png') });
+    await expect(id('apply-error')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await expect(send).toBeFocused();
+    expect(writes).toEqual([{ student_ids: [21, 22] }]);
+    await page.keyboard.press('Enter');
+    await expect(id('apply-dialog')).not.toBeVisible();
+    await expect(id('notice')).toHaveText('已套用到 2 位');
+    expect(writes).toHaveLength(2);
+  });
+}
