@@ -498,6 +498,10 @@ final class ContractRenewal
         if ($planStart && $sessions > 0 && !empty($slots)) {
             $sessionsPreview = ContractSessionSchedule::buildSessionsForCount((int) $studentClass->ID, $planStart, $sessions, $slots, $globalDur);
             if (!empty($data['day_time_slots']) || isset($data['teacher_id'])) {
+                $schedule['day_time_slots'] = array_map(static fn (array $slot) => [
+                    'day' => $slot['weekday'], 'start_time' => $slot['time'],
+                    'duration_minutes' => $slot['duration_minutes'] ?? $globalDur,
+                ], $slots);
                 foreach ($this->requestedSlotConflicts($assignment, $sessionsPreview, (string) $studentClass->ClassType, false) as $conflict) {
                     $blockers[] = ['code' => 'renewal_slot_conflict', 'message' => $conflict['message'], 'date' => $conflict['date']];
                 }
@@ -1119,6 +1123,7 @@ final class ContractRenewal
                 'new_course' => [
                     'id' => (int) $newCourse->ID,
                     'teacher_id' => (int) $newCourse->TeacherID,
+                    'charge' => (int) $newCourse->Charge,
                     'session_count' => (int) ($newCourse->SessionCount ?? 0),
                     'remaining_sessions' => (int) ($newCourse->RemainingSessions ?? 0),
                     'created_sessions' => $createdSessions,

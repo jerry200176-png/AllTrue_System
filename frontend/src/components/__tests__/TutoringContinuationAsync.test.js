@@ -1,6 +1,7 @@
 // Exercise the actual page handlers with deferred auth, without production APIs.
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { renewalAssignment, renewalTimeError, submitRenewalBatch } from '../../lib/renewalBatch';
 import { renewalSessionPrice } from '../../lib/coursePricing';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -11,6 +12,8 @@ function setup() {
   let resolveAuth;
   const auth = new Promise(resolve => { resolveAuth = resolve; });
   const context = {
+    newBatch: { value: {} }, studentsPageActive: { value: true }, showSessionsModal: { value: true },
+    renewalAssignment, renewalTimeError, submitRenewalBatch, askConfirm: vi.fn(),
     addSessionsSubmitting: { value: false }, selectedCourse: { value: { id: 7, class_type: 'tutoring' } },
     selectedStudent: { value: { id: 8 } }, props: { branchId: 16 },
     addSessionCount: { value: 4 }, addSessionStartDate: { value: '2026-10-01' }, tutoringEndDate: { value: '' },

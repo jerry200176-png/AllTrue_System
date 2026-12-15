@@ -8,7 +8,7 @@ import { dismissOverlays } from './fixtures/dismissOverlays.js';
 test.describe('billing renewal on iPhone', () => {
   test.use({ hasTouch: true, isMobile: true });
 
-  for (const [width, height, schedule] of [[390, 844, 'fixed'], [402, 874, 'fixed'], [390, 844, 'manual'], [402, 874, 'legacy']]) {
+  for (const [width, height, schedule] of [[390, 844, 'fixed'], [402, 874, 'fixed'], [390, 844, 'manual'], [402, 874, 'legacy'], [390, 844, 'change'], [1024, 900, 'partner']]) {
     test(`shows the existing teacher and ${schedule} lesson schedule @${width}`, async ({ page, baseURL }) => {
       const director = { id: 9001, name: '合成主任', role: 'director', campuses: [1], must_change_password: false };
       const student = { id: 99, name: '合成續課學生', status: 'active', enable: 1 };
@@ -19,12 +19,14 @@ test.describe('billing renewal on iPhone', () => {
         payment_status: 'renew_needed', payable_outstanding: 0, sessions_purchased: 8,
         sessions_used: 7, remaining_sessions: 1, rate_per_30min: 1000, rate_unit: 'session',
         status: 'active', branch_id: 1, teacher_id: 3000, teacher_name: teacher,
+        teaching_campus_id: schedule === 'partner' ? 3 : null,
         scheduling_policy: schedule === 'manual' ? 'manual_occurrence' : 'auto_recurrence',
         ...(schedule === 'legacy'
           ? { day_of_week: 3, start_time: '15:00', duration_hours: 1 }
           : { day_time_slots: [{ day: 2, start_time: '16:15', duration_hours: 0.8, duration_minutes: 50 }, { day: 4, start_time: '18:00', duration_hours: 1 }] }),
       };
       const renewals = [];
+      const previews = [];
       await page.setViewportSize({ width, height });
       await page.addInitScript((user) => {
         localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'local-e2e-only', user }));
@@ -47,9 +49,32 @@ test.describe('billing renewal on iPhone', () => {
         if (pathname.endsWith('/active-courses')) return route.fulfill({ json: { courses: [{
           id: course.id, subject_name: course.subject_name, teacher_id: course.teacher_id,
           class_type: course.class_type, payment_type: course.payment_type, scheduling_policy: course.scheduling_policy,
+          teaching_campus_id: course.teaching_campus_id,
         }] } });
         if (pathname === '/api/v1/student-classes') return route.fulfill({ json: { data: [course], total: 1 } });
         if (request.method() !== 'GET' && pathname.endsWith('/purchase-batch')) renewals.push(pathname);
+        if (pathname === '/api/v1/teachers') {
+          const partner = new URL(request.url()).searchParams.get('teaching_campus_id') === '3';
+          return route.fulfill({ json: partner ? [{ id: 51, name: '合作分校老師' }] : [
+            { id: 50, name: '新老師', username: '新老師', branch_ids: [1], status: 'active' },
+            { id: 52, name: '離職老師', branch_ids: [1], status: 'inactive' },
+          ] });
+        }
+        if (pathname.endsWith('/42/renewal-preview')) {
+          const payload = request.postDataJSON();
+          previews.push(payload);
+          return route.fulfill({ json: { preview_id: 'preview-42', state_hash: 'snapshot-42', mode: 'purchase_batch',
+            severity: 'ok', source_course: { id: 42 }, proposed_course: { teacher_id: payload.teacher_id, sessions: 8,
+              start_date: '2027-01-05', end_date: '2027-01-28', charge: 8000 }, billing: { amount_due: 8000 },
+            schedule: { day_time_slots: payload.day_time_slots, created_sessions: 8, first_session_date: '2027-01-05', last_session_date: '2027-01-28' } } });
+        }
+        if (pathname.endsWith('/42/renewal-confirm')) {
+          const body = request.postDataJSON();
+          renewals.push(body);
+          return route.fulfill({ status: 201, json: { preview_id: body.preview_id, mode: 'purchase_batch', receipt_id: 'receipt-62',
+            new_course: { id: 62, teacher_id: body.payload.teacher_id, charge: 8000, paid: 0, created_sessions: 8,
+              first_session_date: '2027-01-05', last_session_date: '2027-01-28' } } });
+        }
         return route.fulfill({ json: { data: [], total: 0 } });
       });
 
@@ -60,6 +85,8 @@ test.describe('billing renewal on iPhone', () => {
       await page.getByRole('button', { name: '去續課', exact: true }).tap();
       const renewal = page.getByRole('dialog', { name: '續課 — 數學', exact: true });
       await expect(renewal).toBeVisible();
+      // Read target dimensions after the dialog's opening scale animation settles.
+      await renewal.evaluate(el => Promise.allSettled(el.getAnimations().map(animation => animation.finished)));
       await expect(renewal.getByText('原課程老師', { exact: true })).toBeVisible();
       const teacherValue = renewal.getByText(teacher, { exact: true });
       const scheduleValue = renewal.getByText('原課程上課時段', { exact: true }).locator('..').locator('dd');
@@ -84,9 +111,50 @@ test.describe('billing renewal on iPhone', () => {
       const cancel = renewal.getByRole('button', { name: '取消', exact: true });
       expect((await confirm.boundingBox()).height).toBeGreaterThanOrEqual(44);
       expect((await cancel.boundingBox()).height).toBeGreaterThanOrEqual(44);
-      await cancel.tap();
-      await expect(renewal).toHaveCount(0);
-      expect(renewals).toEqual([]);
+      if (schedule === 'change' || schedule === 'partner') {
+        const picker = renewal.getByLabel('新批次老師', { exact: true });
+        const teacherId = schedule === 'partner' ? 51 : 50;
+        await expect(picker.locator('option')).toHaveCount(2);
+        await picker.selectOption(String(teacherId));
+        const start = renewal.getByLabel('開始時間', { exact: true }).first();
+        await expect(start).toHaveValue('16:15');
+        await start.fill('15:30');
+        await expect(renewal.getByLabel('課長（分鐘）').first()).toHaveValue('50');
+        await renewal.getByLabel('新批次開始日期', { exact: true }).fill('2027-01-05');
+        await renewal.getByLabel('新批次單堂費用', { exact: true }).fill('1000');
+        await expect(teacherValue).toHaveText(teacher);
+        const out = process.env.UI_FOUNDATION_SHOT_DIR;
+        if (out) await page.screenshot({ path: path.join(out, 'new-batch-' + width + '.png') });
+        await expect(scheduleValue).toContainText('16:15');
+        await expect(confirm).toBeEnabled();
+        await confirm.tap();
+        const review = page.getByRole('alertdialog', { name: '核對新批次' });
+        await expect(review).toContainText(schedule === 'partner' ? '合作分校老師' : '新老師');
+        await expect(review).toContainText('2027-01-05');
+        await expect(review).toContainText('週二 15:30~16:20 50 分鐘');
+        await expect(review).toContainText('8,000');
+        await review.evaluate(el => Promise.allSettled(el.getAnimations().map(animation => animation.finished)));
+        if (out) await page.screenshot({ path: path.join(out, 'new-batch-review-' + width + '.png'), animations: 'disabled' });
+        await review.getByTestId('confirm-dialog-cancel').tap();
+        await expect(review).toHaveCount(0);
+        expect(renewals).toEqual([]);
+        await expect(start).toHaveValue('15:30');
+        await confirm.tap();
+        await review.getByTestId('confirm-dialog-confirm').tap();
+        await expect(renewal).toHaveCount(0);
+        expect(previews).toHaveLength(2);
+        expect(renewals).toHaveLength(1);
+        const { mode, ...payload } = previews[1];
+        expect(mode).toBe('purchase_batch');
+        expect(payload.teacher_id).toBe(teacherId);
+        expect(payload.price_per_session).toBe(1000);
+        expect(payload.day_time_slots[0]).toEqual({ day: 2, start_time: '15:30', duration_minutes: 50 });
+        expect(renewals[0]).toEqual({ preview_id: 'preview-42', state_hash: 'snapshot-42', mode, payload });
+      } else {
+        await cancel.tap();
+        await expect(renewal).toHaveCount(0);
+        expect(renewals).toEqual([]);
+      }
     });
   }
 });

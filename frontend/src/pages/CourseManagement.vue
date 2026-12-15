@@ -1126,6 +1126,7 @@
     </Dialog>
 
     <PurchaseSessionsModal
+      :teachers="teachers"
       :show="showPurchaseModal"
       :placement="purchaseAsSheet ? 'right' : 'center'"
       :form="purchaseForm"
@@ -1537,7 +1538,6 @@ import { coursesWithSlotConflicts } from '../lib/slotOccupancy';
 import { courseRowWarningSummary, duplicatesUsageReviewButton, usageBalanceWarningTitle } from '../lib/courseRowWarnings';
 import {
   formatRenewSuccessMessage,
-  formatDuplicatePurchaseHint,
 } from '../lib/studentClassDisplay.js';
 import { createUniversalClassSchedule } from '../lib/universalSchedulerApi';
 import { convertSingleCourseToPackage, previewSingleCoursePackageConversion, updatePackage } from '../lib/coursePackagesApi';
@@ -1589,6 +1589,7 @@ import {
   buildBillingCorrectionBlockedState,
   formatBillingCorrectionSessionLabel,
 } from '../lib/billingCorrectionUx.js';
+import { renewalAssignment, renewalTimeError, submitRenewalBatch } from '../lib/renewalBatch';
 import PurchaseSessionsModal from '../components/course-management/PurchaseSessionsModal.vue';
 import RenewMonthlyModal from '../components/course-management/RenewMonthlyModal.vue';
 import TransferSessionsModal from '../components/course-management/TransferSessionsModal.vue';
@@ -3367,20 +3368,13 @@ function openPurchaseModal(course) {
     return;
   }
   purchaseCourse.value = course;
-  const days = course.days_of_week?.length ? course.days_of_week : [course.day_of_week].filter(Boolean);
-  const slots = course.day_time_slots?.length ? course.day_time_slots
-    : days.map(day => ({ day, start_time: course.start_time }));
   purchaseForm.value = {
     sessions: 8,
     start_date: localTodayYmd(),
     student_name: course?.student_name || '—',
     subject: course?.subject || 'Math',
     package_op: 'add',
-    original_slots: slots.map(slot => ({
-      day: Number(slot.day), start_time: String(slot.start_time || '').slice(0, 5),
-      duration_minutes: Number(slot.duration_minutes) || Math.round(60 * Number(slot.duration_hours || course.duration_hours || 0)) || Number(course.SessionDuration) || null,
-    })),
-    day_time_slots: null,
+    ...renewalAssignment(course),
     price_per_session: renewalSessionPrice(course),
   };
   if (course?.class_type === 'trial') {
@@ -3446,8 +3440,12 @@ async function submitPurchaseSessions() {
   const { start_date: startDate, package_op: packageOp, price_per_session: pricePerSession, day_time_slots: slots } = purchaseForm.value;
   const sessions = Number(purchaseForm.value.sessions);
   const times = slots?.map(slot => ({ ...slot }));
+  const form = purchaseForm.value;
+  const replacement = form.replacement;
+  const branch = props.branchId;
+  const owns = () => pageVisible && showPurchaseModal.value && form === purchaseForm.value && props.branchId === branch;
   const isPackage = isPackageMember(course);
-  if (!isPackage && (!Number.isFinite(sessions) || sessions <= 0)) {
+  if (!isPackage && (!Number.isInteger(sessions) || sessions <= 0)) {
     purchaseError.value = '請輸入正確堂數';
     return;
   }
@@ -3455,8 +3453,9 @@ async function submitPurchaseSessions() {
     purchaseError.value = '請選擇新批次開始日期';
     return;
   }
-  if (times?.some(slot => !slot.day || !slot.start_time || !Number.isInteger(slot.duration_minutes) || slot.duration_minutes < 30 || slot.duration_minutes > 480)) {
-    purchaseError.value = '請選擇每個時段的星期、開始時間及課長（30 到 480 分鐘）。';
+  const timeError = renewalTimeError(times);
+  if (timeError) {
+    purchaseError.value = timeError;
     return;
   }
   if (pricePerSession != null && (!Number.isFinite(pricePerSession) || pricePerSession < 0)) {
@@ -3548,37 +3547,25 @@ async function submitPurchaseSessions() {
       purchaseError.value = '請重新登入後再試';
       return;
     }
-    const res = await authedFetch(`/api/v1/student-classes/${course.id}/purchase-batch`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({
-        sessions,
-        start_date: startDate,
-        ...(times ? { day_time_slots: times } : {}),
-        mode: 'new_purchase',
+    const newCourse = await submitRenewalBatch({
+      course, token, replacement, owns, request: authedFetch, ask: askConfirm,
+      body: {
+        sessions, start_date: startDate, ...(times ? { day_time_slots: times } : {}),
         ...(pricePerSession == null ? {} : { price_per_session: pricePerSession }),
-      }),
-    }, token);
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const details = json?.errors ? Object.values(json.errors || {}).flat().join(' ') : '';
-      const duplicateHint = json?.duplicate_course?.id
-        ? formatDuplicatePurchaseHint({ subject: course?.subject_name || course?.subject || '' })
-        : '';
-      purchaseError.value = (details || json?.message || '續課失敗') + duplicateHint;
-      return;
-    }
-    showPurchaseModal.value = false;
+      },
+    });
+    if (!newCourse || branch !== props.branchId) return;
+    const current = owns();
+    if (current) showPurchaseModal.value = false;
     await reloadCoursesQuietly();
-    const newCourse = json?.new_course || {};
+    if (!current || !pageVisible || form !== purchaseForm.value || branch !== props.branchId) return;
     const groupKey = course?.student_id != null ? `sid:${course.student_id}` : null;
     if (groupKey) {
       expandedStudentGroups.value = new Set([...expandedStudentGroups.value, groupKey]);
       focusedStudentKey.value = groupKey;
+      await nextTick();
+      if (!pageVisible || branch !== props.branchId || form !== purchaseForm.value) return;
+      document.querySelector('[data-contract-id="' + newCourse.id + '"] .action-menu-trigger')?.focus();
     }
     toastRef.value?.show?.({
       title: '已建立續課批次',
@@ -3594,7 +3581,7 @@ async function submitPurchaseSessions() {
       durationMs: 7000,
     });
   } catch (e) {
-    purchaseError.value = '續課失敗：' + (e?.message || '請稍後再試');
+    if (owns()) purchaseError.value = e?.message || '續課失敗，請稍後再試。';
   } finally {
     purchaseSubmitting.value = false;
   }
@@ -5349,6 +5336,7 @@ const loadTeachers = async () => {
   }
   try {
     const token = await getAccessToken();
+    if (String(props.branchId) !== currentBranchId) return;
     if (!token) { teachers.value = []; return; }
     const params = new URLSearchParams({
       per_page: 'all',
@@ -5370,9 +5358,10 @@ const loadTeachers = async () => {
     });
     const dedupById = new Map();
     filteredRows.forEach((teacher) => dedupById.set(String(teacher.id), teacher));
+    if (String(props.branchId) !== currentBranchId) return;
     teachers.value = Array.from(dedupById.values()).map((t) => ({
       id: t.id,
-      username: t.username,
+      username: t.username || t.name || t.Name,
       branch_ids: Array.isArray(t.branch_ids) ? t.branch_ids : [],
     }));
 
@@ -5383,7 +5372,7 @@ const loadTeachers = async () => {
       editForm.value.teacher_id = '';
     }
   } catch (_) {
-    teachers.value = [];
+    if (String(props.branchId) === currentBranchId) teachers.value = [];
   }
 };
 
@@ -6116,6 +6105,8 @@ const submitBackfill = async () => {
 };
 
 watch(() => props.branchId, () => {
+  showPurchaseModal.value = false;
+  teachers.value = [];
   if (trustStudentId.value) applyExplicitNav({ ...filters.value, name: '' });
   courseListBranchId = null;
   loadCourses();
@@ -6273,6 +6264,7 @@ onMounted(() => {
 let wasHidden = false;
 onDeactivated(() => {
   wasHidden = true;
+  showPurchaseModal.value = false;
   document.removeEventListener('click', closeActionMenu);
   pageVisible = false;
   syncScrollLock();

@@ -908,19 +908,21 @@
           </p>
           <div v-if="!(isTutoringCourse(selectedCourse) && selectedCourse?.payment_type === 'monthly')" class="tw:grid tw:gap-1.5">
             <Label for="student-renew-count">{{ isTutoringCourse(selectedCourse) ? '下一期堂數' : `${RENEW_LESSONS_LABEL}堂數` }}</Label>
-            <Input id="student-renew-count" v-model.number="addSessionCount" type="number" inputmode="numeric" min="1" step="1" aria-label="續課堂數" placeholder="8" :class="STUDENT_EDITOR_INPUT" />
+            <Input :disabled="addSessionsSubmitting" id="student-renew-count" v-model.number="addSessionCount" type="number" inputmode="numeric" min="1" step="1" aria-label="續課堂數" placeholder="8" :class="STUDENT_EDITOR_INPUT" />
           </div>
           <div v-if="!isPackageMember(selectedCourse)" class="tw:grid tw:gap-1.5">
             <Label for="student-renew-start">{{ isTutoringCourse(selectedCourse) ? '下一期開始日期（須在原課程最後堂次之後）' : '新批次開始日期' }}</Label>
-            <Input id="student-renew-start" v-model="addSessionStartDate" type="date" :class="STUDENT_EDITOR_INPUT" />
+            <Input :disabled="addSessionsSubmitting" id="student-renew-start" v-model="addSessionStartDate" type="date" :class="STUDENT_EDITOR_INPUT" />
           </div>
           <div v-if="addSessionPrice != null" class="tw:grid tw:gap-1.5">
             <Label for="student-renewal-session-price">新批次單堂費用</Label>
-            <Input id="student-renewal-session-price" v-model.number="addSessionPrice" type="number" min="0" step="any" :class="STUDENT_EDITOR_INPUT" />
+            <Input :disabled="addSessionsSubmitting" id="student-renewal-session-price" v-model.number="addSessionPrice" type="number" min="0" step="any" :class="STUDENT_EDITOR_INPUT" />
           </div>
+          <RenewalTimeFields v-if="!isPackageMember(selectedCourse) && !isTutoringCourse(selectedCourse)"
+            :form="newBatch" :teachers="teachers" :disabled="addSessionsSubmitting" />
           <div v-if="isTutoringCourse(selectedCourse) && selectedCourse?.payment_type === 'monthly'" class="tw:grid tw:gap-1.5">
             <Label for="student-renew-end">下一期結束日期</Label>
-            <Input id="student-renew-end" v-model="tutoringEndDate" type="date" :min="addSessionStartDate" :class="STUDENT_EDITOR_INPUT" />
+            <Input :disabled="addSessionsSubmitting" id="student-renew-end" v-model="tutoringEndDate" type="date" :min="addSessionStartDate" :class="STUDENT_EDITOR_INPUT" />
           </div>
           <p v-if="addSessionCount > 0" :class="['tw:m-0', dataTable.sub]">
             <template v-if="isTutoringCourse(selectedCourse)">下一期費用：<strong>0 元，無須繳費</strong></template>
@@ -938,7 +940,7 @@
         <DialogFooter :class="STUDENT_TOOL_FOOTER">
           <Button type="button" variant="outline" :class="control.row" :disabled="addSessionsSubmitting" @click="showSessionsModal = false">取消</Button>
           <Button type="button" :class="control.row" :disabled="addSessionsSubmitting" @click="submitAddSessions">
-            {{ addSessionsSubmitting ? '建立中…' : isTutoringCourse(selectedCourse) ? '確認建立下一期輔導課' : '確認續課' }}
+            {{ addSessionsSubmitting ? '處理中…' : isTutoringCourse(selectedCourse) ? '確認建立下一期輔導課' : '確認續課' }}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -1083,7 +1085,7 @@ import { supabase } from '../supabase';
 import { authedFetch, getAccessToken } from '../lib/authedFetch';
 import { humanizeApiErrorMessage } from '../lib/humanizeApiErrorMessage.js';
 import { slotSaveErrorMessage } from '../lib/scheduleDisplay.js';
-import { addMinutesToTime } from '../lib/learningRecordDate.js';
+import { dayLabel } from '../lib/calendarFormat';
 import { isCourseSettled, isPaymentNoticeStatus } from '../lib/paymentStatus.js';
 import {
   closedReason as effectiveClosedReason, courseHistoryReason, courseProgress, isActiveCourse, isLowRemaining, isMonthlyPaymentType, isPackageMember, isSessionPaymentLow,
@@ -1100,7 +1102,9 @@ import {
   courseUnitPrice,
   renewalSessionPrice,
 } from '../lib/coursePricing';
-import { formatDuplicatePurchaseHint, formatRenewSuccessMessage } from '../lib/studentClassDisplay.js';
+import RenewalTimeFields from '../components/course-management/RenewalTimeFields.vue';
+import { renewalAssignment, renewalTimeError, scheduleDisplayLines, submitRenewalBatch } from '../lib/renewalBatch';
+import { formatRenewSuccessMessage } from '../lib/studentClassDisplay.js';
 import {
   actionableGradeOptions,
   buildGradePromotionConfirmPayload,
@@ -1417,6 +1421,7 @@ const showSchoolMerge = ref(false);
 
 // Sessions modal
 const showSessionsModal = ref(false);
+const newBatch = ref({});
 const tutoringEndDate = ref('');
 const addSessionsSubmitting = ref(false);
 const addSessionsError = ref('');
@@ -1507,37 +1512,11 @@ const formatPaymentSummary = (summary) => {
   if (summary.status === 'pending') parts.push(REPORT_STATUS_LABELS.pending);
   return parts.join(' · ') || '已有繳費回報';
 };
-const dayLabel = (d) => {
-  const days = ['', '週一', '週二', '週三', '週四', '週五', '週六', '週日'];
-  return days[d] || '';
-};
 const scheduleTimeRange = (course) => {
   const start = course?.start_time;
   if (!start) return '';
   const end = computeEndTime(start, Number(course?.duration_hours) || 2) || course?.end_time;
   return `${start}~${end}`;
-};
-
-/** 有 day_time_slots 時每段一行（與課程管理「時段」一致） */
-const scheduleDisplayLines = (course) => {
-  const slots = Array.isArray(course?.day_time_slots) ? course.day_time_slots : [];
-  const globalMinutes = Math.round((Number(course?.duration_hours) || 2) * 60);
-  if (!slots.length) return [];
-  const normalized = slots
-    .map((slot) => ({
-      day: Number(slot?.day || 0),
-      start: String(slot?.start_time || '').slice(0, 5),
-      minutes: Number(slot?.duration_minutes) || Math.round(Number(slot?.duration_hours || 0) * 60) || globalMinutes,
-    }))
-    .filter((slot) => slot.day >= 1 && slot.day <= 7 && slot.start)
-    .sort((a, b) => a.day - b.day || a.start.localeCompare(b.start));
-  if (!normalized.length) return [];
-  const allSameDur = new Set(normalized.map((slot) => slot.minutes)).size <= 1;
-  return normalized.map((slot) => {
-    const end = addMinutesToTime(slot.start, slot.minutes) || course?.end_time || '';
-    const durSuffix = allSameDur ? '' : ` ${slot.minutes} 分鐘`;
-    return `${dayLabel(slot.day)} ${slot.start}~${end}${durSuffix}`;
-  });
 };
 
 const scheduleDisplay = (course) => {
@@ -2094,10 +2073,11 @@ const loadStudents = async ({ quiet = false } = {}) => {
 };
 
 const loadTeachers = async () => {
+  const branch = Number(props.branchId || 0);
   try {
     const token = await getAccessToken();
+    if (Number(props.branchId || 0) !== branch) return;
     if (!token) { teachers.value = []; return; }
-    const branch = Number(props.branchId || 0);
     const params = new URLSearchParams({ per_page: 'all' });
     if (branch > 0) params.set('branch_id', String(branch));
     const res = await authedFetch(`/api/v1/teachers?${params.toString()}`, {
@@ -2133,11 +2113,12 @@ const loadTeachers = async () => {
         };
       })
       .filter(Boolean);
+    if (Number(props.branchId || 0) !== branch) return;
     teachers.value = branch > 0
       ? normalized.filter((t) => (t.branch_ids || []).includes(branch) || Number(t.branch_id || 0) === branch)
       : normalized;
   } catch (_) {
-    teachers.value = [];
+    if (Number(props.branchId || 0) === branch) teachers.value = [];
   }
 };
 
@@ -2497,7 +2478,7 @@ onUnmounted(registerPageDiagnostics('students', () => {
 }));
 
 // The editor is portalled. Hide it during KeepAlive deactivation, preserving the draft.
-onDeactivated(() => { studentsPageActive.value = false; });
+onDeactivated(() => { studentsPageActive.value = false; showSessionsModal.value = false; });
 let studentsActivatedOnce = false;
 onActivated(() => {
   studentsPageActive.value = true;
@@ -3643,6 +3624,7 @@ const openAddSessionsForCourse = (course) => {
   addSessionsError.value = '';
   addSessionCount.value = 8;
   addSessionPrice.value = renewalSessionPrice(course);
+  newBatch.value = renewalAssignment(course);
   addSessionStartDate.value = ymdInTaipei();
   tutoringEndDate.value = '';
   if (isTutoringCourse(course)) {
@@ -3673,6 +3655,11 @@ const submitAddSessions = async () => {
   const submittedBranch = props.branchId;
   const submittedCount = Number(addSessionCount.value);
   const submittedPrice = addSessionPrice.value;
+  const form = newBatch.value;
+  const replacement = form.replacement;
+  const times = form.day_time_slots?.map(slot => ({ ...slot }));
+  const owns = () => studentsPageActive.value && showSessionsModal.value && props.branchId === submittedBranch
+    && selectedCourse.value?.id === course.id && newBatch.value === form;
   const submittedStart = addSessionStartDate.value;
   const submittedEnd = tutoringEndDate.value;
   const tutoring = isTutoringCourse(course);
@@ -3680,12 +3667,17 @@ const submitAddSessions = async () => {
     alert('共用方案輔導課不支援此延續流程；未變更方案堂數。');
     return;
   }
-  if (submittedCount <= 0) {
-    alert('請輸入正確堂數');
+  if (!Number.isInteger(submittedCount) || submittedCount <= 0) {
+    addSessionsError.value = '請輸入正確堂數';
     return;
   }
   if (!isPackageMember(course) && !submittedStart) {
-    alert('請選擇新批次開始日期');
+    addSessionsError.value = '請選擇新批次開始日期';
+    return;
+  }
+  const timeError = renewalTimeError(times);
+  if (timeError) {
+    addSessionsError.value = timeError;
     return;
   }
   if (submittedPrice != null && (!Number.isFinite(submittedPrice) || submittedPrice < 0)) {
@@ -3724,47 +3716,22 @@ const submitAddSessions = async () => {
       return;
     }
 
-    if (props.branchId !== submittedBranch || selectedCourse.value?.id !== course.id) return;
-    const endpoint = tutoring
-      ? `/api/v1/student-classes/${course.id}/continue-tutoring`
-      : `/api/v1/student-classes/${course.id}/purchase-batch`;
-    const res = await authedFetch(endpoint, {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json'
-      },
-      body: JSON.stringify({
-        sessions: Number(submittedCount),
-        start_date: submittedStart,
-        ...(tutoring
-          ? (course.payment_type === 'monthly' ? { end_date: submittedEnd } : {})
-          : {
-            mode: 'new_purchase',
-            ...(submittedPrice == null ? {} : { price_per_session: submittedPrice }),
-          })
-      })
-    }, token);
-
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const details = json?.errors ? Object.values(json.errors || {}).flat().join(' ') : '';
-      const duplicateHint = json?.duplicate_course?.id
-        ? formatDuplicatePurchaseHint({ subject: getSubjectLabel(course?.subject || course?.subject_name || '') })
-        : '';
-      addSessionsError.value = (details || json?.message || '操作失敗') + duplicateHint;
-      return;
-    }
-
-    if (props.branchId !== submittedBranch || selectedCourse.value?.id !== course.id) return;
-    showSessionsModal.value = false;
-    await loadAllStudentCourses();
-    if (submittedStudent?.id) {
-      await loadStudentCourses(submittedStudent.id);
-    }
-    const newCourse = json?.new_course || {};
+    if (!owns()) return;
     if (tutoring) {
+      const res = await authedFetch('/api/v1/student-classes/' + course.id + '/continue-tutoring', {
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          sessions: submittedCount, start_date: submittedStart,
+          ...(course.payment_type === 'monthly' ? { end_date: submittedEnd } : {}),
+        }),
+      }, token);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(Object.values(json?.errors || {}).flat().join(' ') || json?.message || '操作失敗');
+      const newCourse = json?.new_course || {};
+      if (props.branchId !== submittedBranch || selectedCourse.value?.id !== course.id) return;
+      showSessionsModal.value = false;
+      await loadAllStudentCourses();
+      if (submittedStudent?.id) await loadStudentCourses(submittedStudent.id);
       const period = newCourse.end_date
         ? `${newCourse.start_date} ～ ${newCourse.end_date}`
         : `${newCourse.start_date} 起`;
@@ -3775,16 +3742,32 @@ const submitAddSessions = async () => {
       return;
     }
     const studentName = submittedStudent?.name || '';
-    alert(formatRenewSuccessMessage({
-      kind: 'purchase',
-      studentName,
-      subject: course?.subject_name || course?.subject || '',
-      sessions: newCourse.created_sessions,
-      firstDate: newCourse.first_session_date || '',
-      lastDate: newCourse.last_session_date || '',
-    }));
+    const newCourse = await submitRenewalBatch({
+      course: { ...course, student_name: studentName, subject_name: getSubjectLabel(course.subject || course.subject_name || '') },
+      body: {
+        sessions: submittedCount, start_date: submittedStart,
+        ...(times ? { day_time_slots: times } : {}),
+        ...(submittedPrice == null ? {} : { price_per_session: submittedPrice }),
+      },
+      token, replacement, owns, request: authedFetch, ask: askConfirm,
+    });
+    if (!newCourse || props.branchId !== submittedBranch) return;
+    const current = owns();
+    if (current) showSessionsModal.value = false;
+    await loadAllStudentCourses();
+    if (props.branchId !== submittedBranch || !current || newBatch.value !== form) return;
+    if (submittedStudent?.id) await loadStudentCourses(submittedStudent.id);
+    if (props.branchId !== submittedBranch || !studentsPageActive.value || newBatch.value !== form) return;
+    if (submittedStudent?.id) selectStudentCourse(submittedStudent.id, newCourse.id);
+    toastRef.value?.show?.({
+      title: '已建立續課批次', variant: 'success',
+      description: formatRenewSuccessMessage({
+        kind: 'purchase', studentName, subject: course?.subject_name || course?.subject || '',
+        sessions: newCourse.created_sessions, firstDate: newCourse.first_session_date, lastDate: newCourse.last_session_date,
+      }),
+    });
   } catch (e) {
-    addSessionsError.value = '操作失敗：' + (e?.message || '請稍後再試');
+    if (props.branchId === submittedBranch && newBatch.value === form) addSessionsError.value = e?.message || '操作失敗，請稍後再試。';
   } finally {
     addSessionsSubmitting.value = false;
   }
@@ -3907,7 +3890,11 @@ const importStudents = async (event) => {
 };
 
 watch(() => props.branchId, (branch, previous) => {
-  if (Number(branch) !== Number(previous)) timelineStudent.value = null;
+  if (Number(branch) !== Number(previous)) {
+    timelineStudent.value = null;
+    teachers.value = [];
+    showSessionsModal.value = false;
+  }
   loadStudents(); loadTeachers(); loadAllStudentCourses(); void loadPartnerCampuses();
 });
 watch(() => [props.initialStudentId, props.initialCourseId, props.initialStudentIntent], async () => {

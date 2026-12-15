@@ -48,7 +48,7 @@ describe('sheet submit', () => {
   it('success closes the sheet, posts purchase-batch, and the list reloads quietly with no navigate', async () => {
     authed.authedFetch.mockImplementation(async (url) => ({
       ok: true, status: 200,
-      json: async () => (String(url).includes('purchase-batch') ? { new_course: { created_sessions: 8 } } : {}),
+      json: async () => (String(url).includes('purchase-batch') ? { new_course: { id: 810002, created_sessions: 8, paid: 0 } } : {}),
     }));
     const s = await open();
     s.openCommercialPurchaseEntry(session);

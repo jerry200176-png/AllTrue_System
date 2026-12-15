@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-15-teacher-and-time-at-renewal
+    published_at: "2026-12-15"
+    audiences:
+      - director
+    importance: digest
+    title: 續課可換老師和調整時段
+    summary: 單科堂數制續課可換老師、星期、時間和每堂時長。原課程維持原安排。
+    items:
+      - category: improved
+        text: 修改後按「確認續課」，核對新批次的老師、時段、首末日期及應收。按「建立新批次」才會送出。
+    source_refs:
+      - "changelog:2026-12-15:teacher-and-time-at-renewal"

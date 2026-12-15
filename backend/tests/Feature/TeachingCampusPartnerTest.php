@@ -226,14 +226,16 @@ class TeachingCampusPartnerTest extends TestCase
         $this->withToken($this->directorToken);
         $preview = $this->postJson("$base/renewal-preview", ['mode' => 'purchase_batch'] + $payload)->assertOk()
             ->assertJsonPath('source_course.teacher_id', $this->dualTeacherId)
-            ->assertJsonPath('proposed_course.teacher_id', $teacher);
+            ->assertJsonPath('proposed_course.teacher_id', $teacher)
+            ->assertJsonPath('schedule.day_time_slots', $payload['day_time_slots']);
         $confirmation = ['preview_id' => $preview->json('preview_id'), 'state_hash' => $preview->json('state_hash'),
             'mode' => 'purchase_batch'];
         $changed = ['teacher_id' => $this->teacherAt([self::PARTNER])] + $payload;
         $this->postJson("$base/renewal-confirm", $confirmation + ['payload' => $changed])->assertConflict();
         $this->assertSame(1, StudentClass::count());
         $receipt = $this->postJson("$base/renewal-confirm", $confirmation + ['payload' => $payload])->assertCreated()
-            ->assertJsonPath('new_course.teacher_id', $teacher)->assertJsonPath('new_course.paid', 0);
+            ->assertJsonPath('new_course.teacher_id', $teacher)->assertJsonPath('new_course.paid', 0)
+            ->assertJsonPath('new_course.charge', $preview->json('billing.amount_due'));
         $new = StudentClass::findOrFail($receipt->json('new_course.id'));
         $this->assertSame($teacher, (int) $new->TeacherID);
         $this->assertSame(self::PARTNER, $new->teachingCampusId());
@@ -254,6 +256,7 @@ class TeachingCampusPartnerTest extends TestCase
         $fields = ['sessions' => 2, 'start_date' => now()->addDays(14)->toDateString()];
         $valid = $fields + ['teacher_id' => $this->partnerTeacherId];
         $preview = $this->postJson("$base/renewal-preview", ['mode' => 'purchase_batch'] + $valid)->assertOk();
+        $this->assertNotEmpty($preview->json('schedule.day_time_slots.0.start_time'), 'show the inherited slot too');
         $director = $this->mkUser('A');
         $this->teacherBind($director, self::PARTNER);
         DB::table('User')->where('id', $this->partnerTeacherId)->update(['status' => 'inactive']);
