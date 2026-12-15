@@ -100,10 +100,36 @@ class ScheduleGuardService
             $remapMoves = $plan['remap'] ? $plan['moves'] : null;
         }
 
+        $today = Carbon::today()->toDateString();
+        $horizonStart = ($startDate && $startDate > $today) ? $startDate : $today;
+        $concreteCache = ['windows' => [], 'own' => [], 'makeups' => [], 'holds' => []];
+        if (!$endDate || $endDate >= $horizonStart) {
+            $otherCampuses = $this->otherCampusesOf($teacherId, $branchId);
+            $this->preloadConcreteRecurringWindows(
+                [$teacherId],
+                array_merge([$branchId], $otherCampuses),
+                $horizonStart,
+                $endDate,
+                null,
+                $concreteCache
+            );
+            $otherRoomTeachers = $roomId ? array_values(array_diff($roomTeachers, [$teacherId])) : [];
+            if ($roomId && $otherRoomTeachers !== []) {
+                $this->preloadConcreteRecurringWindows(
+                    $otherRoomTeachers,
+                    [$branchId],
+                    $horizonStart,
+                    $endDate,
+                    $roomId,
+                    $concreteCache
+                );
+            }
+        }
+
         foreach ($slots as $slot) {
             $substitutedDates = array_filter($substitutedDatesByStart[$slot['start_time']] ?? [],
                 fn ($date) => Carbon::parse($date)->dayOfWeekIso === (int) $slot['day_of_week'], ARRAY_FILTER_USE_KEY);
-            if ($cross = $this->crossCampusRecurringConflict($elsewhere, $slot, $teacherId, $branchId, $startDate, $endDate, $excludeStudentId, $substitutedDates)) {
+            if ($cross = $this->crossCampusRecurringConflict($elsewhere, $slot, $teacherId, $branchId, $startDate, $endDate, $excludeStudentId, $substitutedDates, $concreteCache)) {
                 $conflicts[] = $cross;
             }
             $recurringOverlaps = $this->collectRecurringOverlaps($teacherCourses, $slot);
@@ -122,7 +148,9 @@ class ScheduleGuardService
                 array_values(array_filter($slots, fn ($s) => (int) ($s['day_of_week'] ?? 0) === (int) ($slot['day_of_week'] ?? 0))),
                 $lockedOwn,
                 $selfOverlaps,
-                $remapMoves
+                $remapMoves,
+                null,
+                $concreteCache
             );
             // Occupancy is per concrete date, not pooled across dates (in-app #347).
             $byDate = [];
@@ -158,7 +186,7 @@ class ScheduleGuardService
                     : $this->withConflictDates($teacherConflict, [], $slot, $from, $teacherDates);
             }
             foreach (array_diff($roomTeachers, [$teacherId]) as $roomTeacher) {
-                foreach ($this->collectConcreteRecurringOverlaps($roomTeacher, $branchId, $slot, null, $startDate, $endDate, $excludeStudentId, onlyRoom: $roomId) as $entry) {
+                foreach ($this->collectConcreteRecurringOverlaps($roomTeacher, $branchId, $slot, null, $startDate, $endDate, $excludeStudentId, onlyRoom: $roomId, concreteCache: $concreteCache) as $entry) {
                     if (!isset($substitutedDates[$entry['schedule_date']]) && $entry['room_id'] === $roomId && (!$excludeStudentClassId || ($entry['course_id'] ?? $entry['source_id']) !== $excludeStudentClassId)) {
                         $byDate[$entry['schedule_date']][] = $entry;
                     }
@@ -435,7 +463,7 @@ class ScheduleGuardService
      * A weekly slot that overlaps the teacher at another campus: a weekly course still running in the edited window,
      * or a concrete future booking there (substitute, makeup, extra lesson, trial hold).
      */
-    private function crossCampusRecurringConflict(array $elsewhere, array $slot, int $teacherId, int $branchId, ?string $startDate, ?string $endDate, ?int $excludeStudentId, array $substitutedDates = []): ?array
+    private function crossCampusRecurringConflict(array $elsewhere, array $slot, int $teacherId, int $branchId, ?string $startDate, ?string $endDate, ?int $excludeStudentId, array $substitutedDates = [], ?array &$concreteCache = null): ?array
     {
         $day = '每週' . mb_substr('一二三四五六日', (int) $slot['day_of_week'] - 1, 1);
         $campusOf = [];
@@ -453,7 +481,7 @@ class ScheduleGuardService
         }
         foreach ($this->otherCampusesOf($teacherId, $branchId) as $campusId) {
             $unused = [];
-            foreach ($this->collectConcreteRecurringOverlaps($teacherId, $campusId, $slot, null, $startDate, $endDate, $excludeStudentId, [], [], $unused) as $hit) {
+            foreach ($this->collectConcreteRecurringOverlaps($teacherId, $campusId, $slot, null, $startDate, $endDate, $excludeStudentId, [], [], $unused, null, null, $concreteCache) as $hit) {
                 if (!isset($substitutedDates[$hit['schedule_date']]) && ($hit['teacher_occupancy'] ?? true)) {
                     return $this->crossCampusPayload($campusId, (string) $hit['schedule_date'], (string) $hit['start_time'], (string) $hit['end_time'], (string) $hit['schedule_date']);
                 }
@@ -1156,6 +1184,153 @@ class ScheduleGuardService
     }
 
     /**
+     * Batch-load schedules and ClassSession rows for one validateRecurringCourse() call so
+     * multi-slot / multi-room-teacher / multi-campus checks do not trigger N+1 queries (#6350).
+     *
+     * @param  list<int>  $teacherIds
+     * @param  list<int>  $campusIds
+     * @param  array<string, array<string, mixed>>  $concreteCache
+     */
+    private function preloadConcreteRecurringWindows(
+        array $teacherIds,
+        array $campusIds,
+        string $horizonStart,
+        ?string $endDate,
+        ?int $onlyRoom,
+        array &$concreteCache
+    ): void {
+        $teacherIds = array_values(array_unique(array_filter(array_map('intval', $teacherIds), static fn (int $id) => $id > 0)));
+        if ($teacherIds === [] || $campusIds === []) {
+            return;
+        }
+
+        $siteGroups = [];
+        $allSiteIds = [];
+        foreach ($campusIds as $campusId) {
+            $siteIds = \App\Support\TeachingCampus::sameSiteIds((int) $campusId);
+            sort($siteIds);
+            $siteKey = implode(',', $siteIds);
+            if (!isset($siteGroups[$siteKey])) {
+                $siteGroups[$siteKey] = $siteIds;
+                foreach ($siteIds as $id) {
+                    $allSiteIds[$id] = $id;
+                }
+            }
+        }
+        $allSiteIds = array_values($allSiteIds);
+        if ($allSiteIds === []) {
+            return;
+        }
+
+        $roomKey = $onlyRoom ? (string) $onlyRoom : '';
+        $endKey = $endDate ?? '';
+        $missingTeachers = [];
+        $missingSites = [];
+        foreach ($teacherIds as $tId) {
+            foreach ($siteGroups as $siteKey => $siteIds) {
+                $winKey = "{$tId}|{$siteKey}|{$horizonStart}|{$endKey}|{$roomKey}";
+                if (!isset($concreteCache['windows'][$winKey])) {
+                    $missingTeachers[$tId] = $tId;
+                    $missingSites[$siteKey] = $siteIds;
+                }
+            }
+        }
+        if ($missingTeachers === []) {
+            return;
+        }
+
+        $queryTeacherIds = array_values($missingTeachers);
+        $querySiteIds = \App\Services\Scheduling\ScheduleGuardWindowLoader::flattenSiteIds($missingSites);
+        $scheduleRowsQuery = DB::table('schedules')->leftJoin('StudentClass as sc_tc', 'sc_tc.ID', '=', 'schedules.student_course_id')
+            ->whereIn(DB::raw('COALESCE(sc_tc.teaching_campus_id, schedules.branch_id)'), $querySiteIds)
+            ->whereIn('schedules.teacher_id', $queryTeacherIds)->whereDate('schedules.schedule_date', '>=', $horizonStart);
+        if ($onlyRoom) $scheduleRowsQuery->where('sc_tc.room_id', $onlyRoom);
+        if ($endDate) $scheduleRowsQuery->whereDate('schedules.schedule_date', '<=', $endDate);
+        SubstituteScheduleService::excludeLeaveAnchors($scheduleRowsQuery);
+        $allScheduleRows = $scheduleRowsQuery->select([
+            'schedules.id', 'schedules.teacher_id', 'schedules.student_id', 'schedules.schedule_date', 'schedules.status',
+            'schedules.start_time', 'schedules.end_time', 'schedules.class_type', 'schedules.student_course_id',
+            'schedules.original_schedule_id', 'schedules.type',
+            DB::raw('COALESCE(sc_tc.teaching_campus_id, schedules.branch_id) as resolved_campus_id'),
+        ])->get();
+        $schedulesByBucket = [];
+        foreach ($allScheduleRows as $row) {
+            foreach ($missingSites as $siteKey => $siteIds) {
+                if (in_array((int) $row->resolved_campus_id, $siteIds, true)) {
+                    $schedulesByBucket[(int) $row->teacher_id][$siteKey][] = $row;
+                }
+            }
+        }
+        $raw = \App\Services\Scheduling\ScheduleGuardWindowLoader::loadClassSessions(
+            $queryTeacherIds, $missingSites, $horizonStart, $endDate, $onlyRoom
+        );
+        $sessionsByBucket = $raw['sessions'];
+        $allSessionTeachers = $raw['sessionTeachers'];
+
+        $staleFilter = app(StaleScheduleExceptionFilter::class);
+        foreach ($queryTeacherIds as $tId) {
+            foreach ($missingSites as $siteKey => $_siteIds) {
+                $winKey = "{$tId}|{$siteKey}|{$horizonStart}|{$endKey}|{$roomKey}";
+                if (isset($concreteCache['windows'][$winKey])) {
+                    continue;
+                }
+
+                $bucketSchedules = $schedulesByBucket[$tId][$siteKey] ?? [];
+                $freed = $bucketSchedules !== [] ? SubstituteScheduleService::freedOccurrences(collect($bucketSchedules)) : [];
+                $scheduledByDate = [];
+                foreach ($bucketSchedules as $row) {
+                    $date = substr((string) $row->schedule_date, 0, 10);
+                    $key = SubstituteScheduleService::occurrenceKey((int) $row->student_course_id, $date, (string) $row->start_time);
+                    if ($date && $row->status === 'scheduled' && !isset($freed[$key])) {
+                        $scheduledByDate[$date][] = $row;
+                    }
+                }
+
+                $filteredScheduledRows = [];
+                foreach ($scheduledByDate as $d => $rowsOnDate) {
+                    foreach ($staleFilter->rejectStale($rowsOnDate, $d) as $r) {
+                        $filteredScheduledRows[] = $r;
+                    }
+                }
+
+                // Same H1/#4245 provenance filter as buildTeacherDateOccupancyEntries: teacher+slot
+                // edits reach this path via StudentClassController → validateRecurringCourse.
+                $recurringCourseMeta = $filteredScheduledRows !== [] ? $this->loadCourseTeacherMeta(array_map(
+                    static fn ($r) => (int) ($r->student_course_id ?? 0),
+                    $filteredScheduledRows
+                )) : [];
+                $filteredScheduledRows = $filteredScheduledRows !== []
+                    ? $this->withoutDeletedCourseSchedules($filteredScheduledRows, $recurringCourseMeta)
+                    : [];
+                $scheduleTeachers = $filteredScheduledRows !== []
+                    ? $this->scheduleTeachers($filteredScheduledRows, $recurringCourseMeta, $tId)
+                    : [];
+                $filteredScheduledRows = array_values(array_filter(
+                    $filteredScheduledRows,
+                    fn ($row) => $this->scheduleRowOccupiesQueriedTeacher(
+                        $row,
+                        $tId,
+                        $recurringCourseMeta[(int) ($row->student_course_id ?? 0)] ?? null,
+                        $scheduleTeachers[SubstituteScheduleService::occurrenceKey((int) $row->student_course_id, (string) $row->schedule_date, (string) $row->start_time)] ?? $tId,
+                        true
+                    )
+                ));
+
+                $bucketSessions = $sessionsByBucket[$tId][$siteKey] ?? [];
+
+                $concreteCache['windows'][$winKey] = [
+                    'freed' => $freed,
+                    'filteredScheduledRows' => $filteredScheduledRows,
+                    'recurringCourseMeta' => $recurringCourseMeta,
+                    'scheduleTeachers' => $scheduleTeachers,
+                    'classSessions' => $bucketSessions,
+                    'sessionTeachers' => $allSessionTeachers,
+                ];
+            }
+        }
+    }
+
+    /**
      * Collect concrete future session/schedule overlaps for a recurring slot.
      * Enforces bounded self-exclusion: a session belonging to $excludeStudentClassId
      * is excluded ONLY if its start_time and end_time match the recurring slot.
@@ -1163,6 +1338,7 @@ class ScheduleGuardService
      * are retained as true conflicts.
      *
      * @param  array<string, mixed>  $slot
+     * @param  array<string, array<string, mixed>>|null  $concreteCache
      * @return array<int, array<string, mixed>>
      */
     private function collectConcreteRecurringOverlaps(
@@ -1177,7 +1353,8 @@ class ScheduleGuardService
         array $locked = [],
         array &$selfOverlaps = [],
         ?array $remapMoves = null,
-        ?int $onlyRoom = null
+        ?int $onlyRoom = null,
+        ?array &$concreteCache = null
     ): array {
         $dow = (int) ($slot['day_of_week'] ?? 0);
         $slotStart = (string) ($slot['start_time'] ?? '');
@@ -1192,72 +1369,28 @@ class ScheduleGuardService
             return [];
         }
 
-        $scheduleRowsQuery = DB::table('schedules')->leftJoin('StudentClass as sc_tc', 'sc_tc.ID', '=', 'schedules.student_course_id')
-            ->whereIn(DB::raw('COALESCE(sc_tc.teaching_campus_id, schedules.branch_id)'), \App\Support\TeachingCampus::sameSiteIds($branchId))
-            ->where('schedules.teacher_id', $teacherId)->whereDate('schedules.schedule_date', '>=', $horizonStart);
-        if ($onlyRoom) {
-            $scheduleRowsQuery->where('sc_tc.room_id', $onlyRoom);
-        }
-        if ($endDate) {
-            $scheduleRowsQuery->whereDate('schedules.schedule_date', '<=', $endDate);
-        }
-        SubstituteScheduleService::excludeLeaveAnchors($scheduleRowsQuery);
-        $scheduleRows = $scheduleRowsQuery->select(['schedules.id', 'schedules.student_id', 'schedules.schedule_date', 'schedules.status', 'schedules.start_time', 'schedules.end_time', 'schedules.class_type', 'schedules.student_course_id', 'schedules.original_schedule_id', 'schedules.type'])->get();
-
-        $freed = SubstituteScheduleService::freedOccurrences($scheduleRows);
-        $scheduledByDate = [];
-        foreach ($scheduleRows as $row) {
-            $date = substr((string) $row->schedule_date, 0, 10);
-            $key = SubstituteScheduleService::occurrenceKey((int) $row->student_course_id, $date, (string) $row->start_time);
-            if ($date && $row->status === 'scheduled' && !isset($freed[$key])) {
-                $scheduledByDate[$date][] = $row;
-            }
+        $localCache = ['windows' => [], 'own' => [], 'makeups' => [], 'holds' => []];
+        if ($concreteCache === null) {
+            $cache = &$localCache;
+        } else {
+            $cache = &$concreteCache;
         }
 
-        $staleFilter = app(StaleScheduleExceptionFilter::class);
-        $filteredScheduledRows = [];
-        foreach ($scheduledByDate as $d => $rowsOnDate) {
-            foreach ($staleFilter->rejectStale($rowsOnDate, $d) as $r) {
-                $filteredScheduledRows[] = $r;
-            }
+        $siteIds = \App\Support\TeachingCampus::sameSiteIds($branchId);
+        sort($siteIds);
+        $siteKey = implode(',', $siteIds);
+        $winKey = "{$teacherId}|{$siteKey}|{$horizonStart}|" . ($endDate ?? '') . '|' . ($onlyRoom ? (string) $onlyRoom : '');
+        if (!isset($cache['windows'][$winKey])) {
+            $this->preloadConcreteRecurringWindows([$teacherId], [$branchId], $horizonStart, $endDate, $onlyRoom, $cache);
         }
+        $window = $cache['windows'][$winKey];
+        $freed = $window['freed'];
+        $filteredScheduledRows = $window['filteredScheduledRows'];
+        $recurringCourseMeta = $window['recurringCourseMeta'];
+        $scheduleTeachers = $window['scheduleTeachers'];
+        $classSessions = $window['classSessions'];
+        $sessionTeachers = $window['sessionTeachers'];
 
-        // Same H1/#4245 provenance filter as buildTeacherDateOccupancyEntries: teacher+slot
-        // edits reach this path via StudentClassController → validateRecurringCourse.
-        $recurringCourseMeta = $this->loadCourseTeacherMeta(array_map(
-            static fn ($r) => (int) ($r->student_course_id ?? 0),
-            $filteredScheduledRows
-        ));
-        $filteredScheduledRows = $this->withoutDeletedCourseSchedules($filteredScheduledRows, $recurringCourseMeta);
-        $scheduleTeachers = $this->scheduleTeachers($filteredScheduledRows, $recurringCourseMeta, $teacherId);
-        $filteredScheduledRows = array_values(array_filter(
-            $filteredScheduledRows,
-            fn ($row) => $this->scheduleRowOccupiesQueriedTeacher(
-                $row,
-                $teacherId,
-                $recurringCourseMeta[(int) ($row->student_course_id ?? 0)] ?? null,
-                $scheduleTeachers[SubstituteScheduleService::occurrenceKey((int) $row->student_course_id, (string) $row->schedule_date, (string) $row->start_time)] ?? $teacherId,
-                true
-            )
-        ));
-
-        $classSessionsQuery = DB::table('ClassSession as cs')
-            ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
-            ->join('Student as st', 'st.id', '=', 'sc.StudentID')
-            ->when($onlyRoom, fn ($q) => $q->where('sc.room_id', $onlyRoom))
-            ->where('sc.TeacherID', $teacherId)->where(fn ($q) => $q->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
-            ->whereIn(DB::raw(StudentClass::teachingCampusSql()), \App\Support\TeachingCampus::sameSiteIds($branchId))
-            ->whereDate('cs.SessionDate', '>=', $horizonStart)
-            ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses());
-        if ($endDate) {
-            $classSessionsQuery->whereDate('cs.SessionDate', '<=', $endDate);
-        }
-        $classSessions = $classSessionsQuery->select(['cs.id as class_session_id', 'cs.StudentClassID', 'cs.IsContractException', 'cs.SessionDate', 'cs.StartTime', 'cs.EndTime', 'cs.Status', 'sc.StudentID', 'sc.ClassType', 'sc.room_id'])->get();
-
-        $sessionTeachers = SubstituteScheduleService::teachersForOccurrences(array_map(fn ($row) => [
-            'course_id' => (int) $row->StudentClassID, 'date' => substr((string) $row->SessionDate, 0, 10),
-            'start_time' => (string) $row->StartTime, 'contract_teacher_id' => $teacherId,
-        ], $classSessions->all()));
         $overlaps = [];
         $seenKeys = [];
         // Own rows the edit moves to a new slot (same plan as ContractSessionSchedule::syncFutureScheduledSessionTimes()) never block it;
@@ -1269,14 +1402,15 @@ class ScheduleGuardService
             $ownLiveByDate = [];
             // The edited course's own rows, independent of the teacher filter: an edit that also changes the
             // teacher still moves the course's existing sessions.
-            $ownQuery = DB::table('ClassSession as cs')
-                ->where('cs.StudentClassID', $excludeStudentClassId)
-                ->whereDate('cs.SessionDate', '>=', $horizonStart)
-                ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses());
-            if ($endDate) {
-                $ownQuery->whereDate('cs.SessionDate', '<=', $endDate);
+            $ownKey = "{$excludeStudentClassId}|{$horizonStart}|" . ($endDate ?? '');
+            if (!isset($cache['own'][$ownKey])) {
+                $cache['own'][$ownKey] = \App\Services\Scheduling\ScheduleGuardWindowLoader::loadOwnSessions(
+                    $excludeStudentClassId,
+                    $horizonStart,
+                    $endDate
+                );
             }
-            foreach ($ownQuery->get(['cs.id as class_session_id', 'cs.IsContractException', 'cs.SessionDate', 'cs.StartTime', 'cs.EndTime', 'cs.Status']) as $row) {
+            foreach ($cache['own'][$ownKey] as $row) {
                 $d = substr((string) $row->SessionDate, 0, 10);
                 $r = [
                     'id' => (int) $row->class_session_id,
@@ -1390,8 +1524,15 @@ class ScheduleGuardService
         // Makeup substitutes can be recorded only on LearningRecord. Their rows use
         // the same overlap, self-exclusion and deduplication rules as other bookings.
         // #5855: read per campus of the site (the rollout flag in loadMakeupOccurrences is per campus), then pool.
-        $makeups = array_merge(...array_map(fn (int $campus) => SubstituteScheduleService::makeupOccurrencesInWindow($teacherId, $campus, $horizonStart, $endDate, $excludeStudentClassId ? null : $excludeStudentId),
-            \App\Support\TeachingCampus::sameSiteIds($branchId)));
+        $makeupExcludeStudent = $excludeStudentClassId ? null : $excludeStudentId;
+        $makeupKey = "{$teacherId}|{$siteKey}|{$horizonStart}|" . ($endDate ?? '') . '|' . ($makeupExcludeStudent ?? '');
+        if (!isset($cache['makeups'][$makeupKey])) {
+            $cache['makeups'][$makeupKey] = array_merge(...array_map(
+                fn (int $campus) => SubstituteScheduleService::makeupOccurrencesInWindow($teacherId, $campus, $horizonStart, $endDate, $makeupExcludeStudent),
+                $siteIds
+            ));
+        }
+        $makeups = $cache['makeups'][$makeupKey];
         foreach (array_merge($filteredScheduledRows, $makeups) as $row) {
             $scheduleDate = substr((string) ($row->schedule_date ?? ''), 0, 10);
             if (!$scheduleDate) {
@@ -1454,7 +1595,11 @@ class ScheduleGuardService
             ];
         }
 
-        foreach (self::heldTrialHolds($teacherId, \App\Support\TeachingCampus::sameSiteIds($branchId), $horizonStart, $endDate) as $hold) {
+        $holdsKey = "{$teacherId}|{$siteKey}|{$horizonStart}|" . ($endDate ?? '');
+        if (!isset($cache['holds'][$holdsKey])) {
+            $cache['holds'][$holdsKey] = self::heldTrialHolds($teacherId, $siteIds, $horizonStart, $endDate)->all();
+        }
+        foreach ($cache['holds'][$holdsKey] as $hold) {
             $entry = self::trialHoldEntry($hold);
             if ((int) Carbon::parse($entry['schedule_date'])->dayOfWeekIso === $dow
                 && $this->timesOverlap($slotStart, $slotEnd, $entry['start_time'], $entry['end_time'])) {
