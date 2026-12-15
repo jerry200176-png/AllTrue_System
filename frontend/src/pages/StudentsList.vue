@@ -1078,7 +1078,7 @@
 import { ymdInTaipei } from '@/lib/sessionDates.js';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
 import LinePairingDialog from '../components/LinePairingDialog.vue';
-import { askConfirm } from '../composables/useConfirmDialog';
+import { askConfirm, useScopedConfirm } from '../composables/useConfirmDialog';
 import { ref, onMounted, onActivated, onDeactivated, onUnmounted, watch, computed, nextTick } from 'vue';
 import { registerPageDiagnostics } from '../lib/pageDiagnostics';
 import { supabase } from '../supabase';
@@ -1428,6 +1428,7 @@ const addSessionsError = ref('');
 const addSessionCount = ref(8);
 const addSessionPrice = ref(null);
 const selectedCourse = ref(null);
+const beginRenewalReview = useScopedConfirm(() => [props.branchId, props.userRole, showSessionsModal.value, selectedCourse.value?.id, newBatch.value]);
 const addSessionStartDate = ref(ymdInTaipei());
 const showRenewMonthlyModal = ref(false);
 const renewMonthlyTargetCourse = ref(null);
@@ -3658,7 +3659,8 @@ const submitAddSessions = async () => {
   const form = newBatch.value;
   const replacement = form.replacement;
   const times = form.day_time_slots?.map(slot => ({ ...slot }));
-  const owns = () => studentsPageActive.value && showSessionsModal.value && props.branchId === submittedBranch
+  const review = beginRenewalReview();
+  const owns = () => review.owns() && studentsPageActive.value && showSessionsModal.value && props.branchId === submittedBranch
     && selectedCourse.value?.id === course.id && newBatch.value === form;
   const submittedStart = addSessionStartDate.value;
   const submittedEnd = tutoringEndDate.value;
@@ -3749,7 +3751,7 @@ const submitAddSessions = async () => {
         ...(times ? { day_time_slots: times } : {}),
         ...(submittedPrice == null ? {} : { price_per_session: submittedPrice }),
       },
-      token, replacement, owns, request: authedFetch, ask: askConfirm,
+      token, replacement, owns, request: authedFetch, ask: review.ask,
     });
     if (!newCourse || props.branchId !== submittedBranch) return;
     const current = owns();

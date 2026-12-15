@@ -1,6 +1,8 @@
 // uiux #4659 step 7: 續課 on a course row opens the renewal form in the right-side sheet, no page jump.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { shallowMount, mount, flushPromises } from '@vue/test-utils';
+import { askConfirm, settleConfirm } from '../../composables/useConfirmDialog';
+import ConfirmDialogHost from '../course-management/ConfirmDialogHost.vue';
 import CourseManagement from '../../pages/CourseManagement.vue';
 import PurchaseSessionsModal from '../course-management/PurchaseSessionsModal.vue';
 
@@ -41,6 +43,54 @@ describe('row 續課 opens in the side sheet', () => {
     s.showPurchaseModal = false;
     s.openPurchaseModal(session);
     expect(s.purchaseAsSheet).toBe(false);
+  });
+});
+
+describe('renewal confirmation belongs to its current page', () => {
+  let host;
+  afterEach(() => { settleConfirm(false); host?.unmount(); });
+  async function preview() {
+    const s = await open();
+    host = mount(ConfirmDialogHost, { attachTo: document.body });
+    s.openCommercialPurchaseEntry({ ...session, student_name: '測試甲', teacher_id: 3 });
+    const slots = [{ day: 2, start_time: '14:30', duration_minutes: 45 }];
+    Object.assign(s.purchaseForm, { sessions: 2, start_date: '2027-01-05', day_time_slots: slots });
+    authed.authedFetch.mockClear();
+    authed.authedFetch.mockResolvedValueOnce({ ok: true, json: async () => ({
+      preview_id: 'preview', state_hash: 'state', mode: 'purchase_batch', severity: 'ok',
+      source_course: { id: session.id }, proposed_course: { teacher_id: 3, sessions: 2, charge: 2400 },
+      schedule: { created_sessions: 2, first_session_date: '2027-01-05', last_session_date: '2027-01-12', day_time_slots: slots },
+      billing: { amount_due: 2400 },
+    }) });
+    const pending = s.submitPurchaseSessions();
+    await flushPromises();
+    expect(document.body.textContent).toContain('測試甲');
+    expect(document.body.textContent).toContain('2,400');
+    return { pending };
+  }
+  it.each(['logout', 'campus', 'role', 'close'])('clears the old preview on %s, including in a new host', async change => {
+    const { pending } = await preview();
+    if (change === 'logout') { wrapper.unmount(); wrapper = null; }
+    if (change === 'campus') await wrapper.setProps({ branchId: 8 });
+    if (change === 'role') await wrapper.setProps({ userRole: 'teacher' });
+    if (change === 'close') wrapper.vm.$.setupState.showPurchaseModal = false;
+    host.unmount();
+    host = mount(ConfirmDialogHost, { attachTo: document.body });
+    await flushPromises();
+    expect(document.body.textContent).not.toContain('測試甲');
+    expect(document.body.querySelector('[role="alertdialog"]')).toBeNull();
+    await pending;
+    expect(authed.authedFetch.mock.calls.some(([url]) => url.endsWith('renewal-confirm'))).toBe(false);
+  });
+  it('leaves another page’s later confirmation alone', async () => {
+    const { pending } = await preview();
+    const other = askConfirm('另一頁的確認');
+    wrapper.unmount(); wrapper = null;
+    await flushPromises();
+    expect(document.body.textContent).toContain('另一頁的確認');
+    settleConfirm(true);
+    expect(await other).toBe(true);
+    await pending;
   });
 });
 

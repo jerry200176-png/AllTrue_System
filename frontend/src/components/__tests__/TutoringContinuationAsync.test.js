@@ -13,7 +13,7 @@ function setup() {
   const auth = new Promise(resolve => { resolveAuth = resolve; });
   const context = {
     newBatch: { value: {} }, studentsPageActive: { value: true }, showSessionsModal: { value: true },
-    renewalAssignment, renewalTimeError, submitRenewalBatch, askConfirm: vi.fn(),
+    renewalAssignment, renewalTimeError, submitRenewalBatch, beginRenewalReview: () => ({ owns: () => true, ask: vi.fn() }),
     addSessionsSubmitting: { value: false }, selectedCourse: { value: { id: 7, class_type: 'tutoring' } },
     selectedStudent: { value: { id: 8 } }, props: { branchId: 16 },
     addSessionCount: { value: 4 }, addSessionStartDate: { value: '2026-10-01' }, tutoringEndDate: { value: '' },

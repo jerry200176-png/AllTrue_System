@@ -1563,7 +1563,7 @@ import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost
 import SharedPoolRebalanceButton from '../components/course-management/SharedPoolRebalanceButton.vue';
 import RestoreCancelledSessionDialog from '../components/course-management/RestoreCancelledSessionDialog.vue';
 import { isVisibleCancelledSession } from '../lib/sessionOccurrenceFilter.js';
-import { askConfirm } from '../composables/useConfirmDialog';
+import { askConfirm, useScopedConfirm } from '../composables/useConfirmDialog';
 import { ignoreComposingEscape, useEditDialogCloseGuard } from '../composables/course-management/useEditDialogCloseGuard';
 import { focusFirstDialogField } from '../composables/course-management/dialogFocus';
 import LessonPickerSelect from '../components/course-management/LessonPickerSelect.vue';
@@ -2893,6 +2893,7 @@ const purchaseForm = ref({
   subject: 'Math',
 });
 watch(purchaseForm, () => { purchaseError.value = ''; }, { deep: true });
+const beginRenewalReview = useScopedConfirm(() => [props.branchId, props.userRole, showPurchaseModal.value, purchaseCourse.value?.id, purchaseForm.value]);
 const showQuickAddSessionModal = ref(false);
 const quickAddBillingNotice = ref(null);
 const quickAddSessionModal = ref(null);
@@ -3442,7 +3443,8 @@ async function submitPurchaseSessions() {
   const form = purchaseForm.value;
   const replacement = form.replacement;
   const branch = props.branchId;
-  const owns = () => pageVisible && showPurchaseModal.value && form === purchaseForm.value && props.branchId === branch;
+  const review = beginRenewalReview();
+  const owns = () => review.owns() && pageVisible && showPurchaseModal.value && form === purchaseForm.value && props.branchId === branch;
   const isPackage = isPackageMember(course);
   if (!isPackage && (!Number.isInteger(sessions) || sessions <= 0)) {
     purchaseError.value = '請輸入正確堂數';
@@ -3547,7 +3549,7 @@ async function submitPurchaseSessions() {
       return;
     }
     const newCourse = await submitRenewalBatch({
-      course, token, replacement, owns, request: authedFetch, ask: askConfirm,
+      course, token, replacement, owns, request: authedFetch, ask: review.ask,
       body: {
         sessions, start_date: startDate, ...(times ? { day_time_slots: times } : {}),
         ...(pricePerSession == null ? {} : { price_per_session: pricePerSession }),
