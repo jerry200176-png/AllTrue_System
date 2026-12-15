@@ -1,0 +1,185 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Services\BugReportService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
+use League\Flysystem\UnableToDeleteFile;
+use League\Flysystem\UnableToListContents;
+use League\Flysystem\UnableToReadFile;
+use Tests\TestCase;
+
+final class LegacyAttachmentMigrationTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_one_uncreatable_directory_preserves_the_source_and_other_work_and_retries_next_run(): void
+    {
+        $public = Storage::fake('public');
+        $local = Storage::fake('local');
+        // Exercise real Flysystem, including when the test runner can write read-only directories.
+        $blocked = 'bug-reports/10/example.png';
+        $other = 'bug-reports/20/other.png';
+        $chat = 'chat-attachments/30/old.png';
+        $avatar = 'avatars/800001/avatar.webp';
+        $local->put('bug-reports/10', 'not-a-directory');
+        $public->put($blocked, 'original');
+        $public->put($other, 'other');
+        $public->put($chat, 'chat');
+        $public->put($avatar, 'orphan');
+
+        $this->artisan('privacy:prune-logs')
+            ->expectsOutput('Legacy attachment failures: directory_conflict=1')
+            ->assertFailed();
+
+        $this->assertSame('original', $public->get($blocked));
+        $this->assertSame('not-a-directory', $local->get('bug-reports/10'));
+        $this->assertSame('other', $local->get($other));
+        $this->assertSame('chat', $local->get($chat));
+        $public->assertMissing([$other, $chat, $avatar]);
+
+        $local->delete('bug-reports/10');
+        $this->artisan('privacy:prune-logs')
+            ->expectsOutput('Storage privacy cleanup: migrated_attachments=1, orphan_avatars=0.')
+            ->assertSuccessful();
+        $public->assertMissing($blocked);
+        $this->assertSame('original', $local->get($blocked));
+        $this->artisan('privacy:prune-logs')->assertSuccessful();
+        $this->assertSame('original', file_get_contents($local->path($blocked)));
+    }
+
+    public function test_unavailable_prefix_and_bad_reads_do_not_cancel_the_other_work_or_hide_the_failure(): void
+    {
+        $public = Storage::fake('public');
+        $local = Storage::fake('local');
+        $blocked = 'bug-reports/10/synthetic.png';
+        $denied = 'chat-attachments/20/blocked.png';
+        $healthy = 'chat-attachments/30/valid.png';
+        foreach ([$blocked, $denied, $healthy] as $path) {
+            $public->put($path, 'example-data');
+        }
+
+        $proxy = \Mockery::mock($public);
+        $proxy->shouldReceive('allFiles')->andReturnUsing(function (string $dir) use ($public): array {
+            if ($dir === 'bug-reports') {
+                throw UnableToListContents::atLocation($dir, true, new \RuntimeException('synthetic-unlisted'));
+            }
+
+            return $public->allFiles($dir);
+        });
+        $proxy->shouldReceive('get')->andReturnUsing(function (string $path) use ($public, $denied): ?string {
+            if ($path === $denied) {
+                throw UnableToReadFile::fromLocation($path, 'synthetic-unreadable');
+            }
+
+            return $public->get($path);
+        });
+        Storage::set('public', $proxy);
+
+        $this->artisan('privacy:prune-logs')->assertFailed();
+
+        $public->assertExists([$blocked, $denied]);
+        $local->assertMissing([$blocked, $denied]);
+        $public->assertMissing($healthy);
+        $this->assertSame('example-data', $local->get($healthy));
+        Storage::set('public', $public);
+        $this->artisan('privacy:prune-logs')->assertSuccessful();
+        $public->assertMissing([$blocked, $denied]);
+        $local->assertExists([$blocked, $denied]);
+    }
+
+    public function test_a_partial_write_never_masks_the_working_attachment_and_can_be_retried(): void
+    {
+        $public = Storage::fake('public');
+        $local = Storage::fake('local');
+        $failed = 'bug-reports/10/example.png';
+        $public->put($failed, 'intact');
+        $proxy = \Mockery::mock($local);
+        $proxy->shouldReceive('put')->andReturnUsing(function (string $path) use ($local): bool {
+            $local->put($path, 'truncated');
+
+            return false;
+        });
+        Storage::set('local', $proxy);
+
+        $this->artisan('privacy:prune-logs')->assertFailed();
+
+        $this->assertSame([], $local->allFiles('bug-reports'));
+        $this->assertSame('intact', $public->get($failed));
+        $this->assertSame($public, BugReportService::resolveAttachmentDisk($failed));
+        Storage::set('local', $local);
+        $this->artisan('privacy:prune-logs')->assertSuccessful();
+        $this->assertSame('intact', $local->get($failed));
+        $public->assertMissing($failed);
+    }
+
+    public function test_a_different_destination_that_arrives_during_copy_is_never_replaced(): void
+    {
+        $public = Storage::fake('public');
+        $local = Storage::fake('local');
+        $target = 'bug-reports/15/example.png';
+        $public->put($target, 'first');
+        $proxy = \Mockery::mock($local);
+        $proxy->shouldReceive('put')->andReturnUsing(function (string $path, string $bytes) use ($local, $target): bool {
+            $local->put($target, 'already-there');
+
+            return $local->put($path, $bytes);
+        });
+        Storage::set('local', $proxy);
+
+        $this->artisan('privacy:prune-logs')->assertFailed();
+
+        $this->assertSame('first', $public->get($target));
+        $this->assertSame('already-there', $local->get($target));
+        $this->assertSame([$target], $local->allFiles('bug-reports'));
+    }
+
+    public function test_a_changed_source_is_kept_even_after_copy_verification(): void
+    {
+        $public = Storage::fake('public');
+        $local = Storage::fake('local');
+        $target = 'chat-attachments/30/example.png';
+        $public->put($target, 'old');
+        $proxy = \Mockery::mock($public);
+        $changed = false;
+        $proxy->shouldReceive('get')->andReturnUsing(function (string $path) use ($public, &$changed): ?string {
+            $bytes = $public->get($path);
+            if (!$changed) {
+                $public->put($path, 'current');
+                $changed = true;
+            }
+
+            return $bytes;
+        });
+        Storage::set('public', $proxy);
+
+        $this->artisan('privacy:prune-logs')->assertFailed();
+
+        $this->assertSame('current', $public->get($target));
+        $local->assertMissing($target);
+    }
+
+    public function test_failed_source_removal_retries_without_overwriting_the_verified_target(): void
+    {
+        $public = Storage::fake('public');
+        $local = Storage::fake('local');
+        $target = 'chat-attachments/32/example.png';
+        $public->put($target, 'keep');
+        $proxy = \Mockery::mock($public);
+        $proxy->shouldReceive('delete')->with($target)->andThrow(UnableToDeleteFile::atLocation($target));
+        Storage::set('public', $proxy);
+
+        $this->artisan('privacy:prune-logs')->assertFailed();
+
+        $this->assertSame('keep', $public->get($target));
+        $this->assertSame('keep', $local->get($target));
+        $writes = \Mockery::mock($local);
+        $writes->shouldNotReceive('put');
+        Storage::set('local', $writes);
+        Storage::set('public', $public);
+        $this->artisan('privacy:prune-logs')->assertSuccessful();
+        $public->assertMissing($target);
+        $this->assertSame('keep', file_get_contents($local->path($target)));
+    }
+}

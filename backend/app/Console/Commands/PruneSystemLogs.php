@@ -7,11 +7,13 @@ use App\Models\ParentBindingAttempt;
 use App\Models\PasswordResetRequest;
 use App\Models\User;
 use App\Models\UserLoginActivity;
+use App\Services\LegacyAttachmentMigration;
 use App\Support\PublicAvatarUrl;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use League\Flysystem\FilesystemException;
 
 /**
  * 資料保存期限 (Founder 2026-11-17, #889 option A; extended #6278): system logs are kept only while useful.
@@ -115,45 +117,34 @@ class PruneSystemLogs extends Command
                 }
             });
 
+        $migration = new LegacyAttachmentMigration($public, $local);
+        $failures = [];
         foreach (['bug-reports', 'chat-attachments'] as $prefix) {
-            foreach ($public->allFiles($prefix) as $path) {
-                if (str_contains($path, '..') || isset($absolutePublicChatPaths[$path])) {
-                    continue;
-                }
-                $bytes = $public->get($path);
-                if ($bytes === null) {
-                    $stuck++;
-                    continue;
-                }
-                $srcHash = hash('sha256', $bytes);
+            try {
+                foreach ($public->allFiles($prefix) as $path) {
+                    if (str_contains($path, '..') || isset($absolutePublicChatPaths[$path])) {
+                        continue;
+                    }
 
-                if ($local->exists($path)) {
-                    $dstBytes = $local->get($path);
-                    if ($dstBytes === null || hash('sha256', $dstBytes) !== $srcHash) {
-                        Log::warning('[Privacy] Refused to overwrite differing local attachment during migration', ['path' => $path]);
+                    $reason = $migration->transfer($path);
+                    if ($reason !== null) {
+                        $failures[$reason] = ($failures[$reason] ?? 0) + 1;
                         $stuck++;
                         continue;
                     }
-                } else {
-                    if (!$local->put($path, $bytes)) {
-                        $stuck++;
-                        continue;
-                    }
-                    $written = $local->get($path);
-                    if ($written === null || hash('sha256', $written) !== $srcHash) {
-                        $stuck++;
-                        continue;
-                    }
+                    $migrated++;
                 }
 
-                if (!$public->delete($path) && $public->exists($path)) {
-                    $stuck++;
-                    continue;
-                }
-                $migrated++;
+                $this->pruneEmptySubdirectories($public, $prefix);
+            } catch (FilesystemException) {
+                // Failure to list one prefix must not suppress the other prefix or the avatar sweep.
+                $failures['list'] = ($failures['list'] ?? 0) + 1;
+                $stuck++;
             }
-
-            $this->pruneEmptySubdirectories($public, $prefix);
+        }
+        if ($failures !== []) {
+            Log::warning('[Privacy] Legacy attachment migration incomplete', $failures);
+            $this->warn('Legacy attachment failures: '.http_build_query($failures, '', ', '));
         }
 
         return [$migrated, $stuck];
