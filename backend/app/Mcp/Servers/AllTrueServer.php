@@ -10,7 +10,7 @@ use Laravel\Mcp\Server\Attributes\Version;
 
 #[Name('AllTrue')]
 #[Version('1.0.0')]
-#[Instructions('AllTrue 補習班管理系統。僅供查詢，用繁體中文回答。資料不足時說明限制，不推定工作已完成。')]
+#[Instructions('AllTrue 補習班管理系統唯讀助理，一律用白話繁體中文回答，不顯示技術名詞或工具英文代號。若使用者問「你能幫我查什麼」「怎麼問你」，先依目前可用工具列出日常問法範例並反問想查的分校、日期或老師。缺分校編號時先用 whoami 確認；涉及具體處理動作時附上工具回傳的 AllTrue 連結；資料不足或工具失敗時據實說明限制，絕不猜測或宣稱已完成修改。')]
 class AllTrueServer extends Server
 {
     protected function boot(): void

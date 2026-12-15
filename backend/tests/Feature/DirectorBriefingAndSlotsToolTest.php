@@ -1,0 +1,245 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AuthToken;
+use App\Models\Campus;
+use App\Models\ClassSession;
+use App\Models\Student;
+use App\Models\StudentClass;
+use App\Models\User;
+use App\Models\UserCampus;
+use App\Services\Mcp\McpOAuth;
+use Carbon\Carbon;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+/** #6223 director AI upgrade: director_briefing and find_available_slots (zero student PII, strict campus scope). */
+final class DirectorBriefingAndSlotsToolTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_director_briefing_returns_campus_summary_and_links_without_student_pii(): void
+    {
+        $campusId = 15;
+        $otherCampusId = 16;
+        $this->ensureCampus($campusId, '大安分校');
+        $this->ensureCampus($otherCampusId, '木柵分校');
+
+        $director = $this->createUser('D', 'briefing_daan', $campusId, admin: 1);
+        $teacher = $this->createUser('T', 'briefing_teacher', $campusId, name: '林老師');
+        $student = $this->createStudent($campusId, '敏感學生全名測試');
+        $course = $this->createCourse($teacher->id, $student->id, paid: 0);
+
+        $today = Carbon::today('Asia/Taipei')->toDateString();
+        ClassSession::create([
+            'StudentClassID' => $course->ID,
+            'SessionDate' => $today,
+            'StartTime' => '18:00:00',
+            'EndTime' => '20:00:00',
+            'Status' => 'scheduled',
+        ]);
+
+        $token = $this->mcpToken($director);
+        $res = $this->callMcpTool($token, 'director_briefing', ['branch_id' => $campusId]);
+
+        $this->assertFalse($res['isError']);
+        $data = $res['structuredContent'];
+        $this->assertSame($campusId, $data['branch_id']);
+        $this->assertSame($today, $data['date']);
+        $this->assertSame(1, $data['today_roll_call']['roll_call_total']);
+        $this->assertSame(1, $data['today_roll_call']['pending']);
+        $this->assertGreaterThanOrEqual(1, $data['sessions_next_7d']);
+        $this->assertGreaterThanOrEqual(1, $data['unpaid_active_courses']);
+        $this->assertStringContainsString('/attendance', $data['links']['attendance']);
+        $this->assertStringContainsString('/calendar', $data['links']['calendar']);
+
+        // Zero student PII leaks anywhere in the briefing payload.
+        $serialized = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        $this->assertStringNotContainsString('敏感學生全名測試', $serialized);
+
+        // Cross-campus briefing is denied (fail closed).
+        $denied = $this->callMcpTool($token, 'director_briefing', ['branch_id' => $otherCampusId]);
+        $this->assertTrue($denied['isError']);
+    }
+
+    public function test_find_available_slots_computes_free_windows_respects_cross_campus_busy_and_hides_pii(): void
+    {
+        $campusA = 15;
+        $campusB = 16;
+        $this->ensureCampus($campusA, '大安分校');
+        $this->ensureCampus($campusB, '木柵分校');
+
+        $director = $this->createUser('D', 'slots_daan', $campusA, admin: 1);
+        $teacherBusy = $this->createUser('T', 'slots_t1', $campusA, name: '張老師');
+        UserCampus::create(['UserID' => $teacherBusy->id, 'CampusID' => $campusB, 'Admin' => 0, 'Approved' => 1]);
+        $teacherFree = $this->createUser('T', 'slots_t2', $campusA, name: '王老師');
+
+        $targetDate = Carbon::today('Asia/Taipei')->addDays(3)->toDateString();
+
+        // 張老師 teaches at campusA 14:00-16:00 AND at campusB 18:00-20:00 (cross-campus physical busy).
+        $studentA = $this->createStudent($campusA, '機密學生甲');
+        $courseA = $this->createCourse($teacherBusy->id, $studentA->id, paid: 1);
+        ClassSession::create([
+            'StudentClassID' => $courseA->ID,
+            'SessionDate' => $targetDate,
+            'StartTime' => '14:00:00',
+            'EndTime' => '16:00:00',
+            'Status' => 'scheduled',
+        ]);
+
+        $studentB = $this->createStudent($campusB, '機密跨校生乙');
+        $courseB = $this->createCourse($teacherBusy->id, $studentB->id, paid: 1);
+        ClassSession::create([
+            'StudentClassID' => $courseB->ID,
+            'SessionDate' => $targetDate,
+            'StartTime' => '18:00:00',
+            'EndTime' => '20:00:00',
+            'Status' => 'scheduled',
+        ]);
+
+        $token = $this->mcpToken($director);
+
+        // Query specific teacher across requested 14:00-16:00 window -> window_available = false; free windows exclude 14-16 & 18-20.
+        $res = $this->callMcpTool($token, 'find_available_slots', [
+            'branch_id' => $campusA,
+            'date' => $targetDate,
+            'teacher_name' => '張老師',
+            'start_time' => '14:00',
+            'end_time' => '16:00',
+        ]);
+        $this->assertFalse($res['isError']);
+        $data = $res['structuredContent'];
+        $this->assertSame('14:00-16:00', $data['requested_window']);
+        $this->assertCount(1, $data['teachers']);
+        $zhang = $data['teachers'][0];
+        $this->assertSame('張老師', $zhang['teacher_name']);
+        $this->assertFalse($zhang['window_available']);
+        $this->assertSame([
+            ['start_time' => '09:00', 'end_time' => '14:00'],
+            ['start_time' => '16:00', 'end_time' => '18:00'],
+            ['start_time' => '20:00', 'end_time' => '21:30'],
+        ], $zhang['free_windows']);
+
+        // Cross-campus slot is flagged same_campus=false with remaining_capacity=0 and no student/campus leak.
+        $serialized = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        $this->assertStringNotContainsString('機密學生甲', $serialized);
+        $this->assertStringNotContainsString('機密跨校生乙', $serialized);
+        $crossSlot = collect($zhang['busy_slots'])->firstWhere('start_time', '18:00');
+        $this->assertNotNull($crossSlot);
+        $this->assertFalse($crossSlot['same_campus']);
+        $this->assertSame(0, $crossSlot['remaining_capacity']);
+
+        // Query all teachers for 14:00-16:00 -> 王老師 (available) sorts before 張老師 (busy).
+        $all = $this->callMcpTool($token, 'find_available_slots', [
+            'branch_id' => $campusA,
+            'date' => $targetDate,
+            'start_time' => '14:00',
+            'end_time' => '16:00',
+        ]);
+        $this->assertFalse($all['isError']);
+        $byName = collect($all['structuredContent']['teachers'])->keyBy('teacher_name');
+        $this->assertTrue($byName['王老師']['window_available']);
+        $this->assertFalse($byName['張老師']['window_available']);
+        $this->assertSame($teacherFree->id, $all['structuredContent']['teachers'][0]['teacher_id']);
+
+        // Cross-campus query & invalid half-window fail closed.
+        $this->assertTrue($this->callMcpTool($token, 'find_available_slots', [
+            'branch_id' => $campusB,
+            'date' => $targetDate,
+        ])['isError']);
+        $this->assertTrue($this->callMcpTool($token, 'find_available_slots', [
+            'branch_id' => $campusA,
+            'date' => $targetDate,
+            'start_time' => '14:00',
+        ])['isError']);
+    }
+
+    private function ensureCampus(int $id, string $name): void
+    {
+        if (!Campus::query()->whereKey($id)->exists()) {
+            DB::table('Campus')->insert(['id' => $id, 'name' => $name]);
+        }
+    }
+
+    private function createUser(string $type, string $login, int $campusId, int $admin = 0, ?string $name = null): User
+    {
+        $user = User::create([
+            'LoginName' => $login . '@example.com',
+            'Name' => $name ?? $login,
+            'PSW' => password_hash('pw-secret', PASSWORD_BCRYPT),
+            'type' => $type,
+            'phone' => '0900000000',
+            'MustChangePassword' => false,
+        ]);
+        UserCampus::create(['UserID' => $user->id, 'CampusID' => $campusId, 'Admin' => $admin, 'Approved' => 1]);
+
+        return $user;
+    }
+
+    private function createStudent(int $campusId, string $name): Student
+    {
+        return Student::create([
+            'CampusID' => $campusId,
+            'name' => $name,
+            'ClassID' => 1,
+            'enable' => 1,
+            'MDT' => now(),
+            'Notify_Token' => '',
+        ]);
+    }
+
+    private function createCourse(int $teacherId, int $studentId, int $paid): StudentClass
+    {
+        return StudentClass::create([
+            'StudentID' => $studentId,
+            'TeacherID' => $teacherId,
+            'ClassType' => 'one_on_one',
+            'GradeID' => 1,
+            'SubjectID' => 1,
+            'by1' => 1,
+            'Period' => 4,
+            'StartDate' => Carbon::today('Asia/Taipei')->toDateString(),
+            'TotalHours' => 16,
+            'SessionCount' => 8,
+            'SessionDuration' => 120,
+            'RemainingSessions' => 8,
+            'UsedSessions' => 0,
+            'Charge' => 500,
+            'Pay' => $paid ? 4000 : 0,
+            'Paid' => $paid,
+            'Rate' => 500,
+            'Stop' => 0,
+            'MDate' => now(),
+            'ScheduleMode' => 'count',
+        ]);
+    }
+
+    private function mcpToken(User $user): string
+    {
+        $token = 'mcp-' . Str::random(32);
+        AuthToken::create([
+            'user_id' => $user->id,
+            'token' => $token,
+            'scope' => McpOAuth::SCOPE,
+            'expires_at' => now()->addHour(),
+        ]);
+
+        return $token;
+    }
+
+    /** @param array<string, mixed> $arguments @return array<string, mixed> */
+    private function callMcpTool(string $token, string $name, array $arguments): array
+    {
+        return $this->postJson('/mcp', [
+            'jsonrpc' => '2.0',
+            'id' => 1,
+            'method' => 'tools/call',
+            'params' => ['name' => $name, 'arguments' => $arguments],
+        ], ['Authorization' => 'Bearer ' . $token])
+            ->assertOk()
+            ->json('result');
+    }
+}
