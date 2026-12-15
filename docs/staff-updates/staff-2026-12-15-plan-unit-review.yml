@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-15-plan-unit-review
+    published_at: "2026-12-15"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 從學習計畫安排單元複習
+    summary: 在學生的學習計畫選「安排複習」，確認內容和日期後儲存到讀書計畫。
+    items:
+      - category: improved
+        text: 本週已安排同一個單元的複習時，會顯示日期，方便修改原任務。
+      - category: improved
+        text: 複習任務和上課進度分開記錄，安排複習不會把單元勾成已完成。
+    source_refs:
+      - "changelog:2026-12-15:plan-unit-review"

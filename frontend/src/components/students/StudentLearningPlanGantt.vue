@@ -21,7 +21,7 @@ const props = defineProps({
   studentGrade: { type: String, default: '' },
   targetPlanId: { type: [Number, String], default: null },
 });
-const emit = defineEmits(['changed', 'saving', 'snapshot']);
+const emit = defineEmits(['changed', 'saving', 'snapshot', 'review']);
 
 const FIELD = 'tw:h-11 tw:w-full tw:min-w-0 tw:rounded-md tw:border tw:bg-background tw:px-2 tw:text-sm';
 const TITLE_W = 'var(--gantt-title-w)';
@@ -43,6 +43,16 @@ const unitNotice = ref(null);
 const pendingUnit = ref(null);
 const targetChanged = ref(false);
 const readOnly = ref(false);
+const canAssign = ref(false);
+function canReview(plan, unit) {
+  return canAssign.value && plan.status === 'active' && Number(plan.student_id) === Number(props.studentId)
+    && Number(plan.campus_id) > 0 && (!props.branchId || Number(plan.campus_id) === Number(props.branchId))
+    && Number(unit.plan_id) === Number(plan.id);
+}
+function review(plan, unit) {
+  if (readOnly.value || saving.value || !canReview(plan, unit)) return;
+  emit('review', { studentId: Number(props.studentId), campusId: Number(plan.campus_id), planId: Number(plan.id), unitId: Number(unit.id) });
+}
 const saving = ref(false);
 const today = ref(ymdInTaipei());
 const applying = ref(null); // { course, templates, templateId, start, end, loading, note }
@@ -100,7 +110,12 @@ async function load({ refresh = false } = {}) {
   unitNotice.value = null;
   if (!refresh) actionError.value = '';
   try {
-    const current = api(`/students/${id}/learning-plans`).then(body => currentPlans(body, id, props.branchId));
+    canAssign.value = false;
+    const current = api(`/students/${id}/learning-plans`).then(body => {
+      const rows = currentPlans(body, id, props.branchId);
+      if (my === loadSeq) canAssign.value = body.can_assign_study_task === true;
+      return rows;
+    });
     if (refresh) emit('changed', current);
     else emit('snapshot', current);
     const [active, rows] = await Promise.all([
@@ -366,6 +381,8 @@ onBeforeUnmount(() => { scope += 1; loadSeq += 1; templateSeq += 1; });
                       <template v-else>已完成</template>
                     </label>
                     <Button variant="outline" class="tw:min-h-11" @click="openUnit(s.plan, u)">調整日期</Button>
+                    <Button v-if="canReview(s.plan, u)" variant="outline" class="tw:min-h-11"
+                      :aria-label="`安排第 ${i + 1} 單元 ${u.title} 的複習`" @click="review(s.plan, u)">安排複習</Button>
                   </fieldset>
                 </li>
               </ul>

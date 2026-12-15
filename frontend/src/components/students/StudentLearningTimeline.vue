@@ -34,7 +34,17 @@ function openLateUnit() {
   targetPlanId.value = subjectPlans.value.find(p => p.status === 'active' && p.units_behind > 0)?.id;
   tab.value = 'plan';
 }
-watch(tab, value => { if (value !== 'plan') targetPlanId.value = null; });
+const reviewTarget = ref(null);
+function openReview(target) {
+  if (!props.show || target.studentId !== Number(props.studentId)
+    || (props.branchId && target.campusId !== Number(props.branchId))) return;
+  reviewTarget.value = target;
+  tab.value = 'study';
+}
+watch(tab, value => {
+  if (value !== 'plan') targetPlanId.value = null;
+  if (value !== 'study') reviewTarget.value = null;
+});
 const subjects = computed(() => [...new Set([...items.value.map(i => i.subject), ...plans.value.map(p => p.course_subject)].filter(Boolean))]);
 const subjectPlans = computed(() => plansForSubject(plans.value, items.value, subject.value));
 const progress = computed(() => !planSaving.value && plansState.value === 'ready' ? planProgress(subjectPlans.value) : null);
@@ -130,6 +140,7 @@ async function load() {
   finally { if (mine === seq) { loading.value = false; schoolLoading.value = false; } }
 }
 watch(() => [props.show, props.studentId, props.branchId], () => {
+  reviewTarget.value = null;
   if (props.show && props.studentId) { opener = document.activeElement; load(); }
   else { seq += 1; plansSeq += 1; }
 }, { immediate: true });
@@ -202,9 +213,9 @@ watch(() => [props.show, props.studentId, props.branchId], () => {
           <!-- Keep an in-flight edit alive across tab changes until its single read-back reaches both views. -->
           <TabsContent v-show="tab === 'plan'" value="plan" :force-mount="planSaving">
             <StudentLearningPlanGantt :student-id="studentId" :branch-id="branchId" :student-grade="studentGrade"
-              :target-plan-id="targetPlanId" @saving="planSaving = $event" @snapshot="loadPlans($event, true)" @changed="loadPlans" />
+              :target-plan-id="targetPlanId" @review="openReview" @saving="planSaving = $event" @snapshot="loadPlans($event, true)" @changed="loadPlans" />
           </TabsContent>
-          <TabsContent value="study"><StudentStudyWeek :student-id="studentId" :timeline-items="items" :capped-sources="coverage.capped_sources || []" :teacher-scope="userRole === 'teacher'" /></TabsContent>
+          <TabsContent value="study"><StudentStudyWeek :student-id="studentId" :review-target="reviewTarget" :timeline-items="items" :capped-sources="coverage.capped_sources || []" :teacher-scope="userRole === 'teacher'" /></TabsContent>
           <TabsContent value="history">
             <p v-if="!history.length">尚無符合篩選的上課紀錄。</p>
             <ul v-else class="tw:space-y-3 tw:list-none tw:p-0">

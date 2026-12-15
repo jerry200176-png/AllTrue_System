@@ -7,7 +7,7 @@ const done = { completed_at: '2026-11-01 10:00:00' };
 export const TODAY = new Date('2026-11-13T04:00:00+08:00');
 export const COURSE = { id: 7, subject: 'Math', subject_name: '數學', teacher_name: '王老師', status: 'active' };
 export const PLAN = {
-  id: 5, student_class_id: 7, title: '七年級上學期數學', status: 'active', plan_start: '2026-09-07', plan_end: '2027-01-09',
+  id: 5, student_id: 1, campus_id: 1, student_class_id: 7, title: '七年級上學期數學', status: 'active', plan_start: '2026-09-07', plan_end: '2027-01-09',
   percent_done: 33, units_behind: 2,
   next_exam: { sequence: 2, label: '第二次段考', start_date: '2026-11-26', days_left: 13, academic_year: 115, semester: 1 },
   units: [
@@ -38,7 +38,7 @@ export async function mockLearningPlanApi(page, mode = 'plan') {
     if (url.pathname.endsWith('/curriculum-templates')) {
       return json(route, { data: [{ id: 9, title: '七年級上學期數學（南一版）', units_count: 12 }, { id: 10, title: '七年級上學期數學（康軒版）', units_count: 14 }] });
     }
-    if (url.pathname.endsWith('/learning-plans') && method === 'GET') return json(route, { data: mode === 'empty' || url.searchParams.get('status') === 'archived' ? [] : [PLAN] });
+    if (url.pathname.endsWith('/learning-plans') && method === 'GET') return json(route, { can_assign_study_task: mode === 'plan', data: mode === 'empty' || url.searchParams.get('status') === 'archived' ? [] : [PLAN] });
     if (method !== 'GET' && mode === 'readonly') return json(route, { message: 'Forbidden' }, 403);
     return json(route, { data: PLAN });
   });
