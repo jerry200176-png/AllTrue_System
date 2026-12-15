@@ -20,17 +20,19 @@
       <div v-if="mode === 'menu'" class="session-edit-actions">
         <h4 class="se-section-title">單堂操作</h4>
         <div class="se-action-grid se-action-grid-compact">
-          <button v-if="canTransition('scheduled')" class="se-action-btn se-btn-scheduled" @click="$emit('status-change', 'scheduled')">改為未上</button>
+          <button v-if="canTransition('scheduled')" class="se-action-btn se-btn-scheduled" :disabled="submitting" @click="$emit('status-change', 'scheduled')">
+            {{ undoLabel }}
+          </button>
           <button v-if="canTransition('attended')" class="se-action-btn se-btn-attended" @click="$emit('status-change', 'attended')">標記已上</button>
           <button v-if="canTransition('leave') || canTransition('leave_adjusted')" class="se-action-btn se-btn-leave" @click="canTransition('leave_adjusted') ? $emit('start-retro-leave') : $emit('status-change', 'leave')">標記請假</button>
           <button v-if="canTransition('absent')" class="se-action-btn se-btn-absent" @click="$emit('status-change', 'absent')">缺席</button>
           <button v-if="canTransition('late')" class="se-action-btn se-btn-late" @click="$emit('status-change', 'late')">遲到</button>
-          <button v-if="canTransition('cancelled')" class="se-action-btn se-btn-cancelled" @click="$emit('status-change', 'cancelled')">取消</button>
+          <button v-if="canTransition('cancelled')" class="se-action-btn se-btn-cancelled" @click="$emit('status-change', 'cancelled')">取消堂次</button>
           <button
             class="se-action-btn se-btn-reschedule"
             title="搬到不同日期／時段上課（例如星期六改星期四），原堂次紀錄會保留"
             @click="$emit('start-reschedule')"
-          >🔄 調課（換日期）</button>
+          >調課（換日期）</button>
           <button
             class="se-action-btn se-btn-substitute"
             @click="featureSubstituteV2 ? $emit('open-substitute-v2') : $emit('start-substitute')"
@@ -41,8 +43,12 @@
             @click="$emit('start-edit-note-time')"
           >備註 / 當天時段</button>
         </div>
-        <p v-if="form.current_status === 'leave'" class="se-action-hint">請假堂次要恢復時，請按「改為未上」取消請假；系統會同步回復順延堂次。請勿先改成「已上」再改回「未上」。</p>
-        <p v-else class="se-action-hint">要換到別天上課請按「調課」；只是同一天時間微調或加備註請按「備註 / 當天時段」。</p>
+        <div v-if="form.leaveUndoIssue" class="tw:mt-3 tw:space-y-2">
+          <p role="alert" class="tw:tabular-nums tw:text-[var(--ds-danger-text)]">{{ form.leaveUndoIssue.message }}</p>
+          <Button v-if="form.leaveUndoIssue.canRequestReview" type="button" variant="outline"
+            @click="requestLeaveReview(form.session_id, form.leaveUndoIssue.message)">填寫核對需求</Button>
+        </div>
+        <p v-else-if="form.current_status !== 'leave'" class="se-action-hint">要換到別天上課請按「調課」；只是同一天時間微調或加備註請按「備註 / 當天時段」。</p>
       </div>
 
       <div v-if="mode === 'retro-leave'" class="session-edit-retro">
@@ -189,18 +195,8 @@ import { askConfirm } from '../../composables/useConfirmDialog';
 import { getSubjectLabel } from '../../lib/constants';
 import { lessonRescheduleSlot } from '../../lib/calendarFormat';
 import { MAKEUP_SLOT_QUERY_LABEL, scheduleBlockerLabel } from '../../lib/scheduleDisplay';
-import { SESSION_STATUS_LABELS } from '../../lib/sessionStatus';
-
-const SESSION_STATUS_TRANSITIONS = {
-  scheduled:      ['attended', 'late', 'absent', 'leave', 'cancelled'],
-  attended:       ['leave', 'leave_adjusted', 'scheduled', 'absent', 'late', 'cancelled'],
-  completed:      ['leave', 'leave_adjusted', 'scheduled', 'absent', 'late', 'cancelled'],
-  late:           ['leave', 'leave_adjusted', 'scheduled', 'attended', 'absent', 'cancelled'],
-  absent:         ['leave', 'leave_adjusted', 'scheduled', 'attended', 'late', 'cancelled'],
-  leave:          ['scheduled', 'attended', 'late', 'absent', 'cancelled'],
-  leave_adjusted: ['cancelled'],
-  cancelled:      ['scheduled'],
-};
+import { SESSION_STATUS_LABELS, SESSION_STATUS_TRANSITIONS } from '../../lib/sessionStatus';
+import { requestLeaveReview } from '../../lib/leaveUndo';
 
 const props = defineProps({
   show: Boolean,
@@ -223,13 +219,15 @@ const emit = defineEmits([
 ]);
 
 const makeupQueryLabel = MAKEUP_SLOT_QUERY_LABEL;
+const undoLabel = computed(() => {
+  if (props.form?.current_status !== 'leave') return '改為未上';
+  if (props.submitting) return '核對中…';
+  return props.form.leaveUndoIssue ? '重新核對' : '取消請假';
+});
 const subjectLabel = computed(() => getSubjectLabel(props.form?.subject));
 const statusLabel = (s) => SESSION_STATUS_LABELS[s] || s || '—';
 const canTransition = (target) => {
   const allowed = SESSION_STATUS_TRANSITIONS[props.form?.current_status] || [];
-  if (props.form?.current_status === 'leave' && ['attended', 'late', 'absent'].includes(target)) {
-    return false;
-  }
   return allowed.includes(target);
 };
 const rescheduleSlot = computed(() => lessonRescheduleSlot(props.form?.new_start, props.form?.duration_hours));
@@ -356,7 +354,8 @@ async function onSaveClick() {
 .se-action-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
 .se-action-grid-compact { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .se-action-btn {
-  padding: 8px 12px; border-radius: 8px; border: 1px solid var(--ds-hairline); background: var(--ds-canvas);
+  min-height: 44px;
+  padding: 8px; border-radius: 8px; border: 1px solid var(--ds-hairline); background: var(--ds-canvas);
   font-size: 0.88em; font-weight: 500; cursor: pointer; text-align: center; transition: all 0.15s ease;
 }
 .se-action-btn:hover { transform: translateY(-1px); box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
@@ -443,6 +442,7 @@ async function onSaveClick() {
 .se-charge-neutral { background: var(--ds-canvas-soft); border-color: var(--ds-canvas-soft); }
 
 @media (max-width: 520px) {
+  .se-action-grid-compact { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .se-time-grid { grid-template-columns: 1fr; }
 }
 </style>

@@ -65,6 +65,9 @@ async function installAttendanceMocks(page, mode) {
     const pathname = url.pathname;
     const method = route.request().method();
 
+    if (pathname.endsWith('/schedules/leave-cascade-preview') && route.request().postDataJSON()?.action === 'undo_leave') {
+      return route.fulfill({ json: { action: 'undo_leave', available: true } });
+    }
     if (method !== 'GET') {
       mutations.push({ path: pathname, method, body: route.request().postDataJSON() });
       if (pathname.endsWith('/attendance')) {
@@ -1156,6 +1159,34 @@ test.describe('Attendance clarity — real Director workflow', () => {
       await expect(undo).toHaveCount(0);
       await expect(section.getByLabel('依出缺勤狀態篩選')).toBeFocused();
       expect(writes).toEqual([{ class_session_id: 71 }, { class_session_id: 71 }]);
+      await expectNoOverflow(page);
+    });
+  }
+
+  for (const width of [390, 1280]) {
+    test(`leave undo reports the blocking lesson before confirmation @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      const { mutations } = await installAttendanceMocks(page, 'empty');
+      const record = { id: 42, ClassSessionID: 71, person_name: '測試學生', Status: 'leave', status_label: '請假' };
+      const previews = [];
+      await page.route('**/api/v1/attendance?**', route => route.fulfill({ json: { data: [record] } }));
+      await page.route('**/api/v1/schedules/leave-cascade-preview', route => {
+        previews.push(route.request().postDataJSON());
+        return route.fulfill({ status: 422, json: {
+          code: 'undo_leave_blocked', message: '後續堂次 2026-12-22 16:00 已有點名紀錄，無法自動取消請假。請保留原紀錄，交由總部核對。',
+        } });
+      });
+      await page.goto('/pilot-mount.html?page=attendance&role=director');
+      const row = page.getByRole('row').filter({ hasText: record.person_name });
+      const undo = row.getByRole('button', { name: '取消請假' });
+      await expect(undo).toBeVisible();
+      expect(previews).toEqual([]);
+      await undo.click();
+      await expect(row.getByRole('alert')).toContainText('2026-12-22 16:00');
+      await expect(page.getByRole('alertdialog')).toHaveCount(0);
+      await expect(row.getByRole('button', { name: '填寫核對需求' })).toBeVisible();
+      expect(previews).toEqual([{ action: 'undo_leave', class_session_id: 71 }]);
+      expect(mutations).toEqual([]);
       await expectNoOverflow(page);
     });
   }

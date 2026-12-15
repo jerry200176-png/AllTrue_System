@@ -201,6 +201,85 @@ test.describe('billing correction on iPhone', () => {
   }
 });
 
+test.describe('cancel course leave before an attended lesson', () => {
+  for (const width of [390, 1280]) {
+    const device = width === 390 ? 'student lesson actions on iPhone' : 'desktop';
+    test(device + ' identifies the blocker and opens a draft at ' + width + 'px', async ({ page, baseURL }) => {
+      const director = { id: 9001, name: '合成主任', role: 'director', campuses: [1], must_change_password: false };
+      const course = {
+        id: 610, student_id: 99, student_name: '合成請假學生', first_class_date: '2026-12-01', is_active_course: true, subject: 'Math', subject_name: '數學',
+        teacher_id: 7, teacher_name: '合成老師', branch_id: 1, class_type: 'one_on_one', status: 'active',
+        payment_type: 'session', payment_status: 'unpaid', ScheduleMode: 'count', sessions_purchased: 2,
+        sessions_used: 1, remaining_sessions: 1, rate_per_30min: 500, start_time: '16:00',
+        days_of_week: [2], duration_hours: 1,
+      };
+      const lessons = ['leave', 'attended'].map((status, index) => ({
+        id: 680 + index, student_class_id: 610, session_date: index ? '2026-12-08' : '2026-12-01',
+        start_time: '16:00', end_time: '17:00', status, branch_id: 1,
+      }));
+      const previews = [], writes = [];
+      await page.setViewportSize({ width, height: 844 });
+      await page.clock.setFixedTime(new Date('2026-12-09T03:00:00Z'));
+      await page.addInitScript(user => {
+        localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'local-e2e-only', user }));
+        localStorage.setItem('alltrue_text_size', 'large');
+        localStorage.setItem('app_branch', '1');
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'local-e2e-only');
+      }, director);
+      await page.route('**/*', route => new URL(route.request().url()).origin === new URL(baseURL).origin
+        ? route.fallback() : route.abort('blockedbyclient'));
+      await page.route('**/api/v1/**', route => {
+        const req = route.request();
+        const { pathname } = new URL(req.url());
+        if (pathname === '/api/v1/schedules/leave-cascade-preview') {
+          previews.push(req.postDataJSON());
+          return route.fulfill({ status: 422, json: { code: 'undo_leave_blocked',
+            message: '後續堂次 2026-12-08 16:00 已有點名紀錄，無法自動取消請假。請保留原紀錄，交由總部核對。',
+          } });
+        }
+        if (pathname === '/api/v1/student-classes/session-dates') {
+          return route.fulfill({ json: { 610: { materialized: lessons, projected: [] } } });
+        }
+        if (req.method() !== 'GET' && req.method() !== 'HEAD') writes.push(pathname);
+        if (pathname === '/api/v1/me') return route.fulfill({ json: director });
+        if (pathname === '/api/v1/branches' || pathname === '/api/v1/campuses') {
+          return route.fulfill({ json: [{ id: 1, name: '合成分校' }] });
+        }
+        if (pathname.endsWith('/pin/status')) return route.fulfill({ json: { verified: true, pin_set: true } });
+        if (pathname === '/api/v1/student-classes') return route.fulfill({ json: { data: [course], total: 1, current_page: 1, last_page: 1 } });
+        if (pathname === '/api/v1/class-sessions') return route.fulfill({ json: { data: lessons } });
+        return route.fulfill({ json: { data: [], total: 0 } });
+      });
+      await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1');
+      await dismissOverlays(page);
+      const row = page.locator('[data-contract-id="610"]');
+      if (process.env.VITE_COURSE_MANAGER_V1 === 'true') {
+        await row.getByRole('button', { name: /查看上課日期/ }).click();
+        await page.getByTestId('course-manager-session-list').getByRole('button', { name: /請假/ }).click();
+      } else {
+        await row.locator('.action-menu-trigger').click();
+        await page.getByRole('menuitem', { name: '詳情', exact: true }).click();
+        await page.locator('.dates-chip-grid .date-chip').filter({ hasText: '請假' }).click();
+      }
+      const modal = page.locator('.session-edit-modal');
+      expect(previews).toEqual([]);
+      await modal.getByRole('button', { name: '取消請假', exact: true }).click();
+      await expect(modal.getByRole('alert')).toContainText('2026-12-08 16:00');
+      await expect(page.getByRole('alertdialog')).toHaveCount(0);
+      expect(await modal.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      expect(previews).toEqual([{ action: 'undo_leave', class_session_id: 680 }]);
+      await page.screenshot({ animations: 'disabled', path: path.join(outDir, 'leave-undo-' + width + '.png') });
+      await modal.getByRole('button', { name: '填寫核對需求' }).click();
+      await expect(page.locator('#bug-related-reference')).toBeVisible();
+      await expect(page.locator('#bug-report-description')).toBeEditable();
+      await expect(page.locator('#bug-related-reference')).toHaveValue('堂次ID 680');
+      await expect(page.locator('#bug-report-description')).toHaveValue(/2026-12-08 16:00/);
+      await page.screenshot({ animations: 'disabled', path: path.join(outDir, 'leave-review-' + width + '.png') });
+      expect(writes).toEqual([]);
+    });
+  }
+});
+
 test.describe('student lesson actions on iPhone', () => {
   test.use({ isMobile: true, hasTouch: true });
 

@@ -779,6 +779,11 @@ class ScheduleController extends Controller
      */
     public function undoLeaveBySession(Request $request)
     {
+        return $this->handleLeaveUndo($request, false);
+    }
+
+    private function handleLeaveUndo(Request $request, bool $preview)
+    {
         $data = $request->validate([
             'class_session_id' => 'required|integer',
         ]);
@@ -790,10 +795,22 @@ class ScheduleController extends Controller
         }
 
         try {
-            return DB::transaction(function () use ($sessionId, $request, $role) {
+            return DB::transaction(function () use ($sessionId, $request, $role, $preview) {
                 $session = ClassSession::where('id', $sessionId)->lockForUpdate()->first();
                 if (!$session) {
                     return response()->json(['message' => '找不到堂次'], 404);
+                }
+
+                $courseId = (int) $session->StudentClassID;
+                $course = StudentClass::where('ID', $courseId)->lockForUpdate()->first();
+                if (!$course) {
+                    return response()->json(['message' => '找不到課程'], 404);
+                }
+
+                $campusIds = $role === 'super_admin' ? [] : $request->attributes->get('auth_campus_ids', []);
+                $studentCampusId = (int) (Student::where('id', (int) $course->StudentID)->value('CampusID') ?? 0);
+                if ($role !== 'super_admin' && !in_array($studentCampusId, $campusIds, true)) {
+                    return response()->json(['message' => 'Forbidden'], 403);
                 }
 
                 $csStatus = strtolower((string) ($session->Status ?? ''));
@@ -809,25 +826,23 @@ class ScheduleController extends Controller
                     return response()->json(['message' => '僅能撤銷請假狀態的堂次'], 422);
                 }
 
-                $courseId = (int) $session->StudentClassID;
-                $course = StudentClass::where('ID', $courseId)->lockForUpdate()->first();
-                if (!$course) {
-                    return response()->json(['message' => '找不到課程'], 404);
-                }
-
-                $campusIds = $role === 'super_admin' ? [] : $request->attributes->get('auth_campus_ids', []);
-                $studentCampusId = (int) (Student::where('id', (int) $course->StudentID)->value('CampusID') ?? 0);
-                if ($role !== 'super_admin' && !in_array($studentCampusId, $campusIds, true)) {
-                    return response()->json(['message' => 'Forbidden'], 403);
-                }
-
                 $sessionDate = Carbon::parse($session->SessionDate)->toDateString();
 
-                if ($csStatus === 'leave' || CourseLeaveCascadeSuccessorShiftService::shiftTail($courseId, $sessionId)) {
+                $cascade = $csStatus === 'leave' || CourseLeaveCascadeSuccessorShiftService::shiftTail($courseId, $sessionId);
+                if (!$cascade) {
+                    CourseLeaveCascadeSuccessorShiftService::assertUndoAllowed($course, $sessionId);
+                }
+                if ($preview) {
+                    if ($cascade) {
+                        CourseLeaveCascadeService::checkLeaveUndo($courseId, $sessionDate, $sessionId);
+                    }
+                    return response()->json(['action' => 'undo_leave', 'available' => true]);
+                }
+
+                if ($cascade) {
                     // 正常請假：走 cascade 反轉（含下游已上課護欄、回復順延尾堂）。
                     [$rows, $extendedEndDate, $leaveSessionDate, $recoveryWarning] = CourseLeaveCascadeService::undoLeaveCascade($courseId, $sessionDate, (int) $session->id);
                 } else {
-                    CourseLeaveCascadeSuccessorShiftService::assertUndoAllowed($course, $sessionId);
                     // Desync：請假只記在簽到、ClassSession 仍非 leave、未產生順延。
                     // 作廢請假簽到並確保堂次回到 scheduled 即完成撤銷（無 cascade 需反轉）。
                     StudentSignIn::where('ClassSessionID', $sessionId)
@@ -1027,6 +1042,10 @@ class ScheduleController extends Controller
      */
     public function leaveCascadePreview(Request $request)
     {
+        if ($request->input('action') === 'undo_leave') {
+            return $this->handleLeaveUndo($request, true);
+        }
+
         $data = $request->validate([
             'student_course_id' => 'required|integer',
             'schedule_date' => 'required|date',

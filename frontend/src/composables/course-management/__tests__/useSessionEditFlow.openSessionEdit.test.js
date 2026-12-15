@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { askConfirm } from '../../useConfirmDialog';
 import { useSessionEditFlow } from '../useSessionEditFlow';
 
@@ -317,5 +317,76 @@ describe('openSessionEdit projected capability (F4)', () => {
       title: '無法建立可編輯堂次',
     });
     expect(flow.chipActionDialog.value?.message).toContain('指定日期不符合此課程固定時段');
+  });
+});
+
+describe('cancel leave from a session (#6359)', () => {
+  const preview = '/api/v1/schedules/leave-cascade-preview';
+  const submit = '/api/v1/schedules/undo-leave-by-session';
+  const available = { action: 'undo_leave', available: true };
+  const blocked = { code: 'undo_leave_blocked', message: '後續堂次 2026-12-22 16:00 已有點名紀錄' };
+  const response = (body, ok = true) => ({ ok, status: ok ? 200 : 422, json: async () => body });
+  let flow, send, branchId;
+
+  beforeEach(async () => {
+    vi.spyOn(globalThis, 'alert').mockImplementation(() => {});
+    askConfirm.mockClear();
+    send = vi.spyOn(globalThis, 'fetch').mockReset();
+    branchId = { value: 16 };
+    flow = buildFlow({ branchId, getSessionDisplayRow: (_, __, id) => makeRow({ id, status: 'leave' }) });
+    await flow.openSessionEdit({ id: 42 }, '2026-12-15', 555);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('checks on demand and explains a locked lesson without confirming or mutating it', async () => {
+    expect(send).not.toHaveBeenCalled();
+    send.mockResolvedValueOnce(response(blocked, false));
+    await flow.doStatusChange('scheduled');
+    expect(send.mock.calls.map(([url]) => url)).toEqual([preview]);
+    expect(JSON.parse(send.mock.calls[0][1].body)).toEqual({ action: 'undo_leave', class_session_id: 555 });
+    expect(askConfirm).not.toHaveBeenCalled();
+    expect(flow.sessionEditForm.value.leaveUndoIssue).toMatchObject({ message: blocked.message, canRequestReview: true });
+    expect(flow.canTransitionTo('attended')).toBe(false);
+    expect(flow.sessionEditSubmitting.value).toBe(false);
+  });
+
+  it.each(['closed', 'another lesson', 'campus'])('discards a stale preview after %s', async (change) => {
+    let finish;
+    send.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const pending = flow.doStatusChange('scheduled');
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    if (change === 'closed') flow.closeSessionEdit();
+    if (change === 'another lesson') await flow.openSessionEdit({ id: 42 }, '2026-12-22', 556);
+    if (change === 'campus') branchId.value++;
+    finish(response(available));
+    await pending;
+    expect(askConfirm).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledOnce();
+    expect(flow.sessionEditForm.value.leaveUndoIssue).toBeFalsy();
+  });
+
+  it('fails closed on a mismatched or failed preview and can retry', async () => {
+    send.mockResolvedValueOnce(response({ available: true })).mockRejectedValueOnce(new Error('offline'));
+    await flow.doStatusChange('scheduled');
+    await flow.doStatusChange('scheduled');
+    expect(askConfirm).not.toHaveBeenCalled();
+    expect(flow.sessionEditForm.value.leaveUndoIssue.message).toContain('再試');
+    expect(flow.sessionEditForm.value.leaveUndoIssue.canRequestReview).toBeFalsy();
+    askConfirm.mockResolvedValueOnce(false);
+    send.mockResolvedValueOnce(response(available));
+    await flow.doStatusChange('scheduled');
+    expect(askConfirm).toHaveBeenCalledOnce();
+    expect(flow.sessionEditForm.value.leaveUndoIssue).toBeFalsy();
+    expect(send.mock.calls.map(([url]) => url)).toEqual([preview, preview, preview]);
+  });
+
+  it('coalesces double clicks and shows the latest blocker if attendance changed after confirmation', async () => {
+    send.mockResolvedValueOnce(response(available)).mockResolvedValueOnce(response(blocked, false));
+    await Promise.all([flow.doStatusChange('scheduled'), flow.doStatusChange('scheduled')]);
+    expect(askConfirm).toHaveBeenCalledOnce();
+    expect(send.mock.calls.map(([url]) => url)).toEqual([preview, submit]);
+    expect(JSON.parse(send.mock.calls[1][1].body)).toEqual({ class_session_id: 555 });
+    expect(flow.sessionEditForm.value.leaveUndoIssue.message).toBe(blocked.message);
+    expect(flow.showSessionEditModal.value).toBe(true);
   });
 });

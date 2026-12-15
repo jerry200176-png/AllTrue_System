@@ -772,7 +772,11 @@
                   <Button v-if="!record.ClassSessionID && isDirectorOrAdmin" variant="outline" :class="control.row"
                     type="button" aria-label="刪除此記錄" title="刪除此記錄"
                     @click="openDeleteDialog(record, $event.currentTarget)"><Trash2 aria-hidden="true" /></Button>
-                  <span v-if="undoErrorsBySession.has(record.ClassSessionID)" role="alert" class="tw:basis-full tw:text-start tw:text-[var(--ds-danger-text)]">{{ undoErrorsBySession.get(record.ClassSessionID) }}</span>
+                  <template v-if="undoErrorsBySession.has(record.ClassSessionID)">
+                    <span role="alert" class="tw:tabular-nums tw:basis-full tw:text-start tw:text-[var(--ds-danger-text)]">{{ undoErrorsBySession.get(record.ClassSessionID).message }}</span>
+                    <Button v-if="undoErrorsBySession.get(record.ClassSessionID).canRequestReview" type="button" variant="outline" :class="control.row"
+                      @click="requestLeaveReview(record.ClassSessionID, undoErrorsBySession.get(record.ClassSessionID).message)">填寫核對需求</Button>
+                  </template>
                 </template>
                 <!-- 一般記錄，未進入編輯 -->
                 <template v-else-if="!record._editing">
@@ -1084,6 +1088,7 @@ import { classifyAttendanceSessionRows, matchesAttendanceReceipt } from '../lib/
 import { makeupPageSize, nextMakeupPage, readMakeupPage, recordPageComplete, reviewPageMatches } from '../lib/attendancePages';
 import { attendanceMarkConfirmHint } from '../lib/attendanceMarkConfirmHint';
 import { httpFailureMessage } from '../lib/humanizeApiErrorMessage';
+import { undoLeaveWithPreview, requestLeaveReview } from '../lib/leaveUndo';
 import { trackAdoptionEvent } from '../lib/adoptionTelemetry';
 import { previewSuccessorLeave, applySuccessorLeave, successorImpactItems, leaveWithRenewalShift } from '../lib/leaveSuccessorShift.js';
 import SuccessorLeaveBlockers from '../components/course-management/SuccessorLeaveBlockers.vue';
@@ -2625,30 +2630,18 @@ async function undoRecordLeave(record, trigger) {
   viewErrors.delete(sessionId);
   record._saving = true;
   try {
-    const confirmed = await confirmOwnedLeave({
-      title: '取消這堂課的請假？',
-      message: [record.person_name, record.subject_name, formatRecordDate(record.SignInDT), formatTime(record.SignInDT)].filter(Boolean).join(' · ')
-        + '\n堂次將恢復為未上。若請假曾順延排課，系統會一併回復；後續堂次若已上課，會提示無法取消。',
-      confirmLabel: '確認取消請假',
+    const json = await undoLeaveWithPreview({
+      sessionId, getToken, owns, confirm: confirmOwnedLeave,
+      label: [record.person_name, record.subject_name, formatRecordDate(record.SignInDT), formatTime(record.SignInDT)].filter(Boolean).join(' · '),
     });
-    if (!confirmed || !owns()) return;
-    const token = await getToken();
-    if (!owns()) return;
-    if (!token) throw new Error('工作階段已失效，請重新登入後再試。');
-    const res = await fetch('/api/v1/schedules/undo-leave-by-session', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, Accept: 'application/json' },
-      body: JSON.stringify({ class_session_id: record.ClassSessionID }),
-    });
-    const json = await res.json().catch(() => ({}));
-    if (props.branchId !== branch || props.userRole !== role) return;
-    if (!res.ok) throw new Error(httpFailureMessage(res.status, json));
+    // After a committed write, refresh the original campus even if the user switched away and back.
+    if (!json || props.branchId !== branch || props.userRole !== role) return;
     const sameView = owns();
     records.value = records.value.filter(row => row.id !== record.id);
     if (sameView) undoLeaveMessage.value = json.message || '已取消請假，堂次恢復為未上。';
     await Promise.all([fetchRecords(), fetchPendingSessions(), fetchMakeupSessions()]);
   } catch (error) {
-    if (owns()) viewErrors.set(sessionId, '取消請假失敗：' + (error?.message || '連線失敗'));
+    if (owns()) viewErrors.set(sessionId, { message: error?.message || '連線失敗，請稍後再試。', canRequestReview: !!error?.canRequestReview });
   } finally {
     pendingLeaveUndos.value.delete(sessionId);
     record._saving = false;

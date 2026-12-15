@@ -298,6 +298,11 @@ class LeaveSuccessorShiftTest extends TestCase
             DB::table('ClassSession')->where('id', $leaveId)->update(['Status' => 'scheduled']);
         }
         $before = $this->undoSnapshot();
+        $this->withToken($this->token)->postJson('/api/v1/schedules/leave-cascade-preview', [
+            'action' => 'undo_leave', 'class_session_id' => $leaveId,
+        ])->assertStatus(422)->assertJsonPath('code', 'undo_leave_successor_shift_active')
+            ->assertJsonPath('affected_lessons.0.course_id', $this->renewal);
+        $this->assertSame($before, $this->undoSnapshot());
         $response = $this->withHeaders(['Authorization' => "Bearer {$this->token}"])
             ->postJson($entry === 'schedule' ? '/api/v1/schedules/' . $marker->id . '/undo-leave' : '/api/v1/schedules/undo-leave-by-session', ['class_session_id' => $leaveId]);
         $response->assertStatus(422)->assertJsonPath('code', 'undo_leave_successor_shift_active')
