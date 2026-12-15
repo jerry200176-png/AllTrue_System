@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-15-avatar-cleanup
+    published_at: "2026-12-15"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 夜間整理會保留更新中的頭像
+    summary: 若兩個畫面同時更換同一個帳號的頭像，請等第一個畫面完成後再試。
+    items:
+      - category: fixed
+        text: 夜間整理時會再次核對頭像是否仍在使用，避免上傳成功後圖片消失。
+    source_refs:
+      - "changelog:2026-12-15:avatar-cleanup"

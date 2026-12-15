@@ -193,11 +193,25 @@ class PruneSystemLogs extends Command
             if (!str_starts_with($path, 'avatars/') || str_contains($path, '..') || isset($active[$path])) {
                 continue;
             }
-            if (!$public->delete($path) && $public->exists($path)) {
-                $stuck++;
+            // A first upload can be on disk before the profile is saved. Skip only the busy owner.
+            $owner = preg_match('~^avatars/([1-9][0-9]*)/~', $path, $match) ? (int) $match[1] : null;
+            $lock = $owner === null ? null : PublicAvatarUrl::ownerLock($owner);
+            if ($lock !== null && !$lock->get()) {
                 continue;
             }
-            $pruned++;
+            try {
+                // An upload can also have finished since the initial lookup. Only re-read possible orphans.
+                if ($owner !== null && PublicAvatarUrl::storedPath(User::query()->whereKey($owner)->value('AvatarUrl')) === $path) {
+                    continue;
+                }
+                if (!$public->delete($path) && $public->exists($path)) {
+                    $stuck++;
+                    continue;
+                }
+                $pruned++;
+            } finally {
+                $lock?->release();
+            }
         }
 
         $this->pruneEmptySubdirectories($public, 'avatars');
@@ -209,7 +223,9 @@ class PruneSystemLogs extends Command
     {
         foreach ($disk->directories($root) as $dir) {
             if ($disk->allFiles($dir) === []) {
-                $disk->deleteDirectory($dir);
+                // The public disk is local. rmdir can only remove an empty directory, even if a file
+                // arrived after the listing. A busy or already removed directory needs no cleanup.
+                @rmdir($disk->path($dir));
             }
         }
     }

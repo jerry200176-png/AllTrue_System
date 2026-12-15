@@ -2,6 +2,9 @@
 
 namespace App\Support;
 
+use Illuminate\Contracts\Cache\Lock;
+use Illuminate\Contracts\Cache\LockProvider;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 
@@ -12,6 +15,17 @@ use Illuminate\Support\Facades\Storage;
  */
 class PublicAvatarUrl
 {
+    /** Coordinate the web and scheduler processes on the same local storage, one owner at a time. */
+    public static function ownerLock(int $userId): Lock
+    {
+        $store = Cache::store('file')->getStore();
+        if (!$store instanceof LockProvider) {
+            throw new \LogicException('Avatar storage requires shared locks.');
+        }
+
+        return $store->lock("avatar-owner:{$userId}", 120);
+    }
+
     public static function forBrowser(?string $stored): ?string
     {
         if ($stored === null || $stored === '') {

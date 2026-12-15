@@ -14,7 +14,9 @@ use App\Services\Mcp\McpOAuth;
 use App\Support\PublicAvatarUrl;
 use App\Services\TeacherScopeService;
 use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
@@ -478,13 +480,6 @@ class AuthController extends Controller
         if ($hasPhoneInput && Schema::hasColumn('User', 'phone')) {
             $user->phone = $normalizedPhone;
         }
-        $oldAvatar = null;
-        $avatarUpdated = false;
-        if (array_key_exists('avatar_url', $data) && Schema::hasColumn('User', 'AvatarUrl')) {
-            $oldAvatar = $user->AvatarUrl ?? null;
-            $user->AvatarUrl = $data['avatar_url'] ?: null;
-            $avatarUpdated = true;
-        }
         $passwordChanged = false;
         if (!empty($data['password'])) {
             if (empty($data['current_password'])) {
@@ -505,9 +500,13 @@ class AuthController extends Controller
             }
             $passwordChanged = true;
         }
-        $user->save();
-        if ($avatarUpdated) {
-            PublicAvatarUrl::deleteOwnedFile($oldAvatar, (int) $user->id, PublicAvatarUrl::storedPath($user->AvatarUrl));
+        if (array_key_exists('avatar_url', $data) && Schema::hasColumn('User', 'AvatarUrl')) {
+            $error = $this->saveWithAvatar($user, $data['avatar_url'] ?: null);
+            if ($error !== null) {
+                return $error;
+            }
+        } else {
+            $user->save();
         }
 
         if ($user->type === 'T') {
@@ -673,8 +672,19 @@ class AuthController extends Controller
             ]
         );
 
-        $file = $data['avatar'];
-        $folder = "avatars/{$user->id}";
+        $error = $this->saveWithAvatar($user, $data['avatar']);
+        if ($error !== null) {
+            return $error;
+        }
+
+        return response()->json([
+            'message' => '頭像上傳成功',
+            'avatar_url' => $this->toAvatarUrl($user->AvatarUrl),
+        ]);
+    }
+
+    private function avatarFileName(UploadedFile $file): string
+    {
         $ext = strtolower($file->getClientOriginalExtension() ?: '');
         if (!in_array($ext, ['jpg', 'jpeg', 'png', 'webp'], true)) {
             $ext = match ($file->getMimeType()) {
@@ -683,28 +693,46 @@ class AuthController extends Controller
                 default => 'jpg',
             };
         }
-        $fileName = 'avatar.' . $ext;
+
+        return 'avatar.' . $ext;
+    }
+
+    /** Save the profile and its avatar together while the orphan sweep is excluded for this user. */
+    private function saveWithAvatar(User $user, UploadedFile|string|null $avatar): ?JsonResponse
+    {
+        $lock = PublicAvatarUrl::ownerLock((int) $user->id);
+        if (!$lock->get()) {
+            return response()->json(['message' => '頭像正在更新，請稍後再試。'], 409);
+        }
         try {
-            $path = Storage::disk('public')->putFileAs($folder, $file, $fileName);
-        } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::error('[Avatar] Storage failed: ' . $e->getMessage(), ['user_id' => $user->id]);
-            return response()->json(['message' => '頭像儲存失敗，請稍後再試或聯絡管理員。'], 500);
+            // The authenticated model can predate another upload. Refresh only the avatar's original
+            // value, preserving other validated profile changes which are still waiting to be saved.
+            $oldAvatar = User::query()->findOrFail($user->id, ['id', 'AvatarUrl'])->AvatarUrl;
+            $path = $avatar;
+            if ($avatar instanceof UploadedFile) {
+                $folder = "avatars/{$user->id}";
+                try {
+                    $path = Storage::disk('public')->putFileAs($folder, $avatar, $this->avatarFileName($avatar));
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::error('[Avatar] Storage failed', ['exception_type' => $e::class]);
+                    return response()->json(['message' => '頭像儲存失敗，請稍後再試或聯絡管理員。'], 500);
+                }
+                if ($path === false || $path === '') {
+                    return response()->json(['message' => '無法寫入儲存空間，請確認伺服器 storage 權限或聯絡管理員。'], 500);
+                }
+            }
+            $user->AvatarUrl = $oldAvatar;
+            $user->syncOriginalAttribute('AvatarUrl');
+            $user->AvatarUrl = $path;
+            if (!$user->save()) {
+                return response()->json(['message' => '頭像資料未儲存，請稍後再試。'], 500);
+            }
+            PublicAvatarUrl::deleteOwnedFile($oldAvatar, (int) $user->id, PublicAvatarUrl::storedPath($path));
+
+            return null;
+        } finally {
+            $lock->release();
         }
-        if ($path === false || $path === '') {
-            return response()->json(['message' => '無法寫入儲存空間，請確認伺服器 storage 權限或聯絡管理員。'], 500);
-        }
-
-        $oldAvatar = $user->AvatarUrl ?? null;
-
-        // Store disk-relative path only — never APP_URL-prefixed URLs (breaks LAN / alternate host).
-        $user->AvatarUrl = $path;
-        $user->save();
-        PublicAvatarUrl::deleteOwnedFile($oldAvatar, (int) $user->id, $path);
-
-        return response()->json([
-            'message' => '頭像上傳成功',
-            'avatar_url' => $this->toAvatarUrl($user->AvatarUrl),
-        ]);
     }
 
     public function notificationPreferences(Request $request)
