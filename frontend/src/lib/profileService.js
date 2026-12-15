@@ -16,7 +16,7 @@ async function parseResponse(res) {
     try {
       json = JSON.parse(text);
     } catch {
-      throw new Error('伺服器回應格式錯誤');
+      throw Object.assign(new Error('伺服器回應格式錯誤'), { status: res.status });
     }
   }
   if (!res.ok) {
@@ -26,7 +26,7 @@ async function parseResponse(res) {
       const first = Object.values(errs).flat().find(Boolean);
       if (first) detail = first;
     }
-    throw new Error(detail);
+    throw Object.assign(new Error(detail), { status: res.status });
   }
   return json;
 }

@@ -145,6 +145,48 @@ test.describe('Profile controls real Vue page', () => {
     });
   }
 
+  test('avatar conflict stays visible and the next confirmed upload can succeed on mobile', async ({ page }, testInfo) => {
+    await installProfileMocks(page);
+    await page.setViewportSize({ width: 375, height: 812 });
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+    const file = { name: 'avatar.png', mimeType: 'image/png', buffer: png };
+    let writes = 0;
+    let refreshes = 0;
+    await page.route('**/storage/avatars/*/*.jpg', route => route.fulfill({ contentType: 'image/png', body: png }));
+    await page.route('**/api/v1/me', route => {
+      if (!writes) return route.fallback();
+      refreshes += 1;
+      return route.fulfill({ json: { avatar_url: '/storage/avatars/9001/other.jpg' } });
+    });
+    await page.route('**/api/v1/me/avatar', route => {
+      expect(route.request().method()).toBe('POST');
+      writes += 1;
+      if (writes === 1) return route.fulfill({ status: 409, json: { message: '頭像已變更，請重新整理後再試。' } });
+      return route.fulfill({ json: { avatar_url: '/storage/avatars/9001/retry.jpg' } });
+    });
+    await page.goto('/pilot-mount.html?page=profile');
+    const input = page.getByLabel('上傳個人頭像');
+    const confirm = page.getByRole('button', { name: '確認並上傳' });
+    await input.setInputFiles(file);
+    await confirm.click();
+    const result = page.locator('.profile-center-page .section-msg');
+    await expect(result).toHaveText('頭像已變更，請重新整理後再試。');
+    await expect(result).toHaveClass(/error/);
+    await expect(input).toBeEnabled();
+    expect(refreshes).toBe(0);
+    await expect(page.getByAltText('個人頭像')).toHaveCount(0);
+    await expect(page.getByText('頭像更新成功。')).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    await page.screenshot({ path: testInfo.outputPath('avatar-conflict.png'), fullPage: true });
+    await input.setInputFiles(file);
+    await confirm.click();
+    await expect(result).toHaveText('頭像更新成功。');
+    await expect(page.getByAltText('個人頭像')).toHaveAttribute('src', '/storage/avatars/9001/retry.jpg');
+    await page.screenshot({ path: testInfo.outputPath('avatar-retry.png'), fullPage: true });
+    expect(writes).toBe(2);
+    expect(refreshes).toBe(0);
+  });
+
   test('#4488 save result stays readable while the pointer rests on the button', async ({ page }) => {
     await installProfileMocks(page);
     await page.setViewportSize({ width: 1280, height: 900 });

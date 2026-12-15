@@ -107,7 +107,9 @@ class ProfileCenterApiTest extends TestCase
 
         $teacher->refresh();
         $this->assertNotNull($teacher->AvatarUrl);
-        Storage::disk('public')->assertExists("avatars/{$teacher->id}/avatar.jpg");
+        $this->assertStringStartsWith("avatars/{$teacher->id}/", $teacher->AvatarUrl);
+        $this->assertStringEndsWith('.jpg', $teacher->AvatarUrl);
+        Storage::disk('public')->assertExists($teacher->AvatarUrl);
 
         $this->withHeaders([
             'Authorization' => "Bearer {$token}",
@@ -139,14 +141,17 @@ class ProfileCenterApiTest extends TestCase
             'avatar' => UploadedFile::fake()->image('avatar.jpg', 80, 80),
         ])->assertOk();
 
+        $first = $teacher->refresh()->AvatarUrl;
         $this->withHeaders($headers)->post('/api/v1/me/avatar', [
             'avatar' => UploadedFile::fake()->image('avatar.jpg', 90, 90),
         ])->assertOk()
             ->assertJsonStructure(['avatar_url']);
 
         $teacher->refresh();
-        $this->assertSame('avatars/'.$teacher->id.'/avatar.jpg', $teacher->AvatarUrl);
-        Storage::disk('public')->assertExists("avatars/{$teacher->id}/avatar.jpg");
+        $this->assertNotSame($first, $teacher->AvatarUrl);
+        $this->assertStringEndsWith('.jpg', $teacher->AvatarUrl);
+        $this->assertSame([$teacher->AvatarUrl], Storage::disk('public')->allFiles("avatars/{$teacher->id}"));
+        Storage::disk('public')->assertMissing($first);
     }
 
     public function test_notification_preferences_can_be_read_and_updated(): void
