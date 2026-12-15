@@ -82,11 +82,15 @@ describe('ProfileCenterPage save feedback', () => {
 
   it('keeps an explicit upload conflict visible even if a different device changed the photo', async () => {
     const w = await mountPage();
+    const status = w.get('.form-panel [role="status"]').element;
+    expect(status.textContent).toBe('');
     const before = getMe.mock.calls.length;
     getMe.mockResolvedValue({ avatar_url: '/storage/avatars/7/other.jpg' });
     uploadAvatar.mockRejectedValueOnce(Object.assign(new Error('頭像已變更，請重新整理後再試。'), { status: 409 }));
     w.getComponent(AvatarCropModal).vm.$emit('confirm', new File(['jpg'], 'avatar.jpg'));
     await flushPromises();
+    expect(w.get('.form-panel [role="status"]').element).toBe(status);
+    expect(status.textContent).toContain('頭像已變更');
     expect(w.get('.section-msg.error').text()).toContain('頭像已變更');
     expect(w.find('.section-msg.success').exists()).toBe(false);
     expect(getMe).toHaveBeenCalledTimes(before);
@@ -97,6 +101,7 @@ describe('ProfileCenterPage save feedback', () => {
     const w = await mountPage();
     const file = new File(['jpg'], 'avatar.jpg');
     const crop = w.getComponent(AvatarCropModal);
+    const status = w.get('.form-panel [role="status"]').element;
     getMe.mockResolvedValue({ avatar_url: '/storage/avatars/7/unknown.jpg' });
     uploadAvatar.mockRejectedValueOnce(new TypeError('network error'));
     crop.vm.$emit('confirm', file);
@@ -108,6 +113,8 @@ describe('ProfileCenterPage save feedback', () => {
     uploadAvatar.mockResolvedValueOnce({ avatar_url: '/storage/avatars/7/mine.jpg' });
     crop.vm.$emit('confirm', file);
     await flushPromises();
+    expect(w.get('.form-panel [role="status"]').element).toBe(status);
+    expect(status.textContent).toContain('頭像更新成功。');
     expect(w.get('.section-msg.success').text()).toBe('頭像更新成功。');
     expect(w.get('.avatar-box img').attributes('src')).toBe('/storage/avatars/7/mine.jpg');
   });

@@ -53,7 +53,9 @@
           </div>
 
           <div class="form-panel">
-            <div v-if="profileMsg" role="status" :class="['section-msg', profileMsg.type]">{{ profileMsg.text }}</div>
+            <div role="status" aria-atomic="true">
+              <div v-if="profileMsg" :class="['section-msg', profileMsg.type]">{{ profileMsg.text }}</div>
+            </div>
             <div class="form-group">
               <label for="pf-name">姓名</label>
               <input id="pf-name" v-model.trim="profileForm.name" type="text" placeholder="請輸入姓名" />
