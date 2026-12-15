@@ -515,7 +515,7 @@ watch(() => props.studentId, () => {
           <label class="tw:flex tw:flex-col tw:gap-1">備註（選填）<textarea v-model="form.note" maxlength="255" rows="2" :class="[FIELD, 'tw:h-auto tw:py-2']" data-testid="f-note"></textarea></label>
         </fieldset>
         <p v-if="formDirty" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary" role="status" data-testid="apply-hint">要套用到同班，請先按「儲存」；套用的是已儲存的內容。</p>
-        <p v-if="reviewConflict" role="status" class="tw:m-0 tw:text-tpl-caption">{{ reviewConflict }}</p>
+        <Alert v-if="reviewConflict" tone="info" data-testid="review-conflict">{{ reviewConflict }}</Alert>
         <Alert v-if="formError" tone="danger" data-testid="form-error">{{ formError }}</Alert>
         <DialogFooter>
           <Button v-if="form?.id" variant="outline" :class="[control.page, 'tw:text-destructive tw:sm:mr-auto']" :disabled="saving || readOnly" data-testid="f-delete" @click="askDelete">刪除</Button>

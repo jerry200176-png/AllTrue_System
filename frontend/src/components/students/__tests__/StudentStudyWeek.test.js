@@ -107,7 +107,8 @@ describe('review from a specific plan unit', () => {
     tasks = [...TASKS, task(9, '2026-11-14', { kind: 'review', plan_unit_id: 11 })];
     const w = await mountIt({ reviewTarget });
     await byId(w, 'f-unit').setValue('11');
-    expect(w.text()).toMatch(/已安排.*11\/14/);
+    expect(byId(w, 'review-conflict').attributes('role')).toBe('status');
+    expect(byId(w, 'review-conflict').text()).toMatch(/已安排.*11\/14/);
     expect(byId(w, 'f-save').element.disabled).toBe(true);
     await byId(w, 'f-save').trigger('click'); await flushPromises();
     expect(calls.every(c => c.method === 'GET')).toBe(true);
