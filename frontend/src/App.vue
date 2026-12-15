@@ -274,6 +274,7 @@
     <!-- Bug Report Launcher (floating button, all staff pages) -->
     <BugReportLauncher
       v-if="session && !isStandaloneParent && (isDirector || isTeacher)"
+      :reporter-id="getSessionUserId(session)"
       :branch-id="currentBranch"
       :current-page-key="active"
       @open-bugs="openSubmittedBug"

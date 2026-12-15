@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-15-report-draft
+    published_at: "2026-12-15"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 意見回報會保留原本的畫面
+    summary: 填寫意見時，即使背景畫面切換，回報仍會帶入開啟表單時的資料。
+    items:
+      - category: fixed
+        text: 送出後若需要核對，會查詢實際收件的分校。切換登入帳號後，舊草稿會關閉。
+    source_refs:
+      - "changelog:2026-12-15:report-draft"

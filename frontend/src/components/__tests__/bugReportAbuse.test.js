@@ -23,6 +23,30 @@ describe('429 message', () => {
   });
 });
 
+describe('active reporter at the request boundary', () => {
+  it.each(['other', 'missing', 'malformed'])('does not issue a request when the stored reporter is %s', async state => {
+    const send = vi.fn(async () => ({ ok: true, json: async () => ({ id: 1, data: [] }) }));
+    vi.stubGlobal('fetch', send);
+    const saved = state === 'other' ? JSON.stringify({ user: { id: 2 } }) : state === 'missing' ? null : '{';
+    vi.stubGlobal('localStorage', { getItem: () => saved });
+    await expect(submitBugReport({ title: 'example' }, '1')).rejects.toMatchObject({ code: 'report_session_changed' });
+    await expect(fetchOpenReportsOnPage(9, 'attendance', '1')).rejects.toMatchObject({ code: 'report_session_changed' });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('reads the account once per request and keeps the local identity out of the payload', async () => {
+    const send = vi.fn(async () => ({ ok: true, json: async () => ({ id: 1, data: [] }) }));
+    vi.stubGlobal('fetch', send);
+    const getItem = vi.fn(() => JSON.stringify({ user: { id: 91 } }));
+    vi.stubGlobal('localStorage', { getItem });
+    await submitBugReport({ title: 'example' }, '91');
+    await fetchOpenReportsOnPage(9, 'attendance', '91');
+    expect(getItem).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(send.mock.calls[0][1].body)).toEqual({ title: 'example' });
+    expect(send.mock.calls[1][0]).toBe('/api/v1/bugs/open-on-page?branch_id=9&page_key=attendance');
+  });
+});
+
 describe('uncertain submission acknowledgements', () => {
   const draft = { branch_id: 1, title: 't', description: 'd' };
   it.each([408, 500, 502, 503, 504])('does not interpret HTTP %i as proof that nothing was stored', async status => {

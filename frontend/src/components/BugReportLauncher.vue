@@ -200,7 +200,7 @@
 </template>
 
 <script setup>
-import { ref, computed, nextTick, watch, onMounted, onBeforeUnmount } from 'vue';
+import { ref, shallowRef, computed, nextTick, watch, onMounted, onBeforeUnmount } from 'vue';
 import { CircleCheck, Info, X } from '@lucide/vue';
 import ConfirmDialog from '@/components/app-overlay/ConfirmDialog.vue';
 import { Button } from '@/components/ui/button';
@@ -213,10 +213,13 @@ import {
   namePastedImage,
   validateBugAttachments,
 } from '../lib/bugReportAttachments';
+import { getSessionUserId, readStoredSession } from '../lib/authSessionIdentity';
+import { useToast } from '../composables/useToast';
 import { getPageSnapshot } from '../lib/pageDiagnostics';
 import { fitClientInfo, getBuildSha, getRecentApiFailures, getRecentClicks, getRecentMessages } from '../lib/recentApiFailures';
 
 const props = defineProps({
+  reporterId: { type: String, default: null },
   branchId: { type: [Number, String], default: null },
   currentPageKey: { type: String, default: '' },
 });
@@ -266,34 +269,57 @@ const descriptionPlaceholder = computed(() => ({
   feature: '例如：希望可以依月份查看每位老師的授課統計。',
 }[feedbackType.value]));
 
-function getAuthorizedCampuses() {
-  try {
-    const raw = localStorage.getItem('alltrue_session');
-    if (!raw) return [];
-    const s = JSON.parse(raw);
-    const user = s?.user;
-    const campuses = user?.campuses || user?.campus_ids || user?.branch_ids || [];
-    return Array.isArray(campuses) ? campuses.map(Number).filter(Boolean) : [];
-  } catch {
-    return [];
-  }
+// The launcher stays mounted during navigation. A report belongs to the screen that opened it.
+const draft = shallowRef(null);
+const toast = useToast();
+
+function reportBranch(user, source) {
+  const campuses = user?.campuses || user?.campus_ids || user?.branch_ids || [];
+  const authorized = Array.isArray(campuses) ? campuses.map(Number).filter(Boolean) : [];
+  if (authorized.length && !authorized.includes(source)) return authorized[0];
+  return source || Number(localStorage.getItem('app_branch')) || 1;
 }
 
-const effectiveBranchId = computed(() => {
-  const propId = Number(props.branchId);
-  const authorized = getAuthorizedCampuses();
-  if (authorized.length > 0) {
-    if (propId && authorized.includes(propId)) {
-      return propId;
-    }
-    return authorized[0];
+function beginDraft() {
+  const session = readStoredSession();
+  const reporter = getSessionUserId(session);
+  if (props.reporterId && reporter !== props.reporterId) {
+    toast.warning('登入帳號已變更，請重新整理後再回報。');
+    return false;
   }
-  if (propId) return propId;
-  const saved = Number(localStorage.getItem('app_branch'));
-  return saved || 1;
-});
+  const sourceBranch = Number(props.branchId);
+  const page = props.currentPageKey;
+  draft.value = {
+    reporter, sourceBranch, page,
+    branchId: reportBranch(session?.user, sourceBranch),
+    pageUrl: new URL(window.location.href),
+    campusContext: {
+      pageSnapshot: getPageSnapshot(page),
+      recentApiFailures: getRecentApiFailures(),
+      recentClicks: getRecentClicks(),
+      recentMessages: getRecentMessages(),
+    },
+  };
+  return true;
+}
 
-const canSubmit = computed(() => Boolean(description.value.trim() && effectiveBranchId.value));
+// Check both sides of every wait, including the automatic campus retry. Never retain the credential.
+function currentDraft(context) {
+  if (!context || context !== draft.value) return false;
+  if (context.reporter === getSessionUserId(readStoredSession())
+    && (!props.reporterId || context.reporter === props.reporterId)) return true;
+  closeForm();
+  toast.warning('登入帳號已變更，請重新整理後再回報。');
+  return false;
+}
+
+function onSessionChange(event) {
+  if (event.key === 'alltrue_session' || event.key === null) currentDraft(draft.value);
+}
+
+watch(() => props.reporterId, () => closeForm(), { flush: 'sync' });
+
+const canSubmit = computed(() => Boolean(description.value.trim() && draft.value?.branchId));
 
 const isDirty = computed(() => Boolean(
   title.value.trim() || description.value.trim() || occurrenceAt.value || relatedReference.value.trim()
@@ -312,6 +338,7 @@ function requestCloseForm(reportId = null) {
 }
 
 function finishClosingForm(reportId) {
+  if (reportId != null && !currentDraft(draft.value)) return;
   closeForm();
   if (reportId != null) emit('open-bugs', reportId);
 }
@@ -483,8 +510,8 @@ function removeAttachment(index) {
 }
 
 function openForm(trigger = document.activeElement) {
-  if (submitting.value) return;
-  if (!showForm.value) composerTrigger = trigger === document.body ? fabButton.value : trigger;
+  if (submitting.value || showForm.value || !beginDraft()) return;
+  composerTrigger = trigger === document.body ? fabButton.value : trigger;
   showForm.value = true;
   submitError.value = '';
   clearReceipt();
@@ -497,10 +524,7 @@ const openOnPage = ref([]);
 const recentReports = ref(null);
 const pendingReceipt = ref(null);
 const checkingReceipt = ref(false);
-const canCheckReceipt = computed(() => Boolean(
-  pendingReceipt.value?.page && pendingReceipt.value.page === props.currentPageKey
-  && pendingReceipt.value.branchId === Number(effectiveBranchId.value)
-));
+const canCheckReceipt = computed(() => Boolean(pendingReceipt.value?.page && pendingReceipt.value.branchId));
 let openOnPageRequest = 0;
 
 function clearReceipt() {
@@ -519,16 +543,17 @@ function unconfirmed(attempt) {
 
 async function loadOpenOnPage(check = false) {
   if (check && (!canCheckReceipt.value || checkingReceipt.value || submitting.value)) return;
+  const context = draft.value;
+  if (!currentDraft(context)) return;
   const requestId = ++openOnPageRequest;
-  const branchId = Number(effectiveBranchId.value);
-  const page = props.currentPageKey;
+  const { branchId, page } = check ? pendingReceipt.value : context;
   openOnPage.value = [];
   if (!branchId || !page) return;
   const current = () => requestId === openOnPageRequest && showForm.value && !receipt.value
-    && page === props.currentPageKey && branchId === Number(effectiveBranchId.value);
+    && currentDraft(context);
   checkingReceipt.value = check;
   try {
-    const rows = await fetchOpenReportsOnPage(branchId, page);
+    const rows = await fetchOpenReportsOnPage(branchId, page, context.reporter);
     if (!current()) return;
     openOnPage.value = rows;
     if (check) {
@@ -544,13 +569,6 @@ async function loadOpenOnPage(check = false) {
     if (requestId === openOnPageRequest) checkingReceipt.value = false;
   }
 }
-
-watch([effectiveBranchId, () => props.currentPageKey], () => {
-  openOnPageRequest++;
-  openOnPage.value = [];
-  checkingReceipt.value = false;
-  if (showForm.value && !submitting.value && !receipt.value && !pendingReceipt.value) loadOpenOnPage();
-});
 
 function openExistingReport(bugId) {
   requestCloseForm(bugId);
@@ -596,6 +614,8 @@ function clearAttachments() {
 }
 
 function closeForm() {
+  draft.value = null;
+  submitting.value = false;
   showForm.value = false;
   confirmDiscard.value = false;
   pendingReportId = null;
@@ -614,6 +634,7 @@ function closeForm() {
 }
 
 function openSubmittedReport() {
+  if (!currentDraft(draft.value)) return;
   const bugId = receipt.value.id;
   closeForm();
   emit('open-bugs', bugId);
@@ -665,6 +686,7 @@ function onOpenRequest(event) {
   if (showForm.value) return;
   const d = event?.detail || {};
   openForm();
+  if (!draft.value) return;
   description.value = String(d.description || '').slice(0, 2000);
   relatedReference.value = String(d.relatedReference || '').slice(0, 300);
   feedbackType.value = 'bug';
@@ -672,11 +694,14 @@ function onOpenRequest(event) {
 
 onMounted(() => {
   fabPos.value = loadFabPos();
+  window.addEventListener('storage', onSessionChange);
   window.addEventListener('resize', onWindowResize);
   window.addEventListener('alltrue-open-bug-report', onOpenRequest);
 });
 
 onBeforeUnmount(() => {
+  draft.value = null;
+  window.removeEventListener('storage', onSessionChange);
   window.removeEventListener('resize', onWindowResize);
   window.removeEventListener('alltrue-open-bug-report', onOpenRequest);
   clearAttachments();
@@ -694,21 +719,14 @@ function screenshotNotice(result, count) {
 
 async function doSubmit() {
   if (!canSubmit.value || submitting.value || checkingReceipt.value || receipt.value) return;
+  const context = draft.value;
+  if (!currentDraft(context)) return;
   submitting.value = true;
   let attempt = null;
   submitError.value = '';
 
   try {
-    const sourceBranch = Number(props.branchId);
-    const reportBranch = Number(effectiveBranchId.value);
-    const page = props.currentPageKey;
-    const pageUrl = new URL(window.location.href);
-    const campusContext = {
-      pageSnapshot: getPageSnapshot(page),
-      recentApiFailures: getRecentApiFailures(),
-      recentClicks: getRecentClicks(),
-      recentMessages: getRecentMessages(),
-    };
+    const { sourceBranch, branchId: reportBranchId, page, pageUrl, campusContext } = context;
     const basePayload = {
       title: title.value.trim() || defaultTitle(),
       description: description.value.trim(),
@@ -726,6 +744,7 @@ async function doSubmit() {
       feedbackType: feedbackType.value,
       buildSha: await getBuildSha(),
     };
+    if (!currentDraft(context)) return;
     // The server may redirect a report to another campus. Never carry the old campus's record there.
     const submitForBranch = branchId => {
       attempt = { branchId, page };
@@ -738,12 +757,13 @@ async function doSubmit() {
           ...(sourceBranch === branchId ? campusContext : { pageSnapshot: null }),
           route: { page: page || null, branchId: branchId || null },
         }),
-      });
+      }, context.reporter);
     };
     let result;
     try {
-      result = await submitForBranch(reportBranch);
+      result = await submitForBranch(pendingReceipt.value?.branchId || reportBranchId);
     } catch (err) {
+      if (!currentDraft(context)) return;
       if (err.code === 'campus_not_authorized' && Array.isArray(err.allowed_campus_ids) && err.allowed_campus_ids.length > 0) {
         result = await submitForBranch(Number(err.allowed_campus_ids[0]));
       } else {
@@ -751,6 +771,7 @@ async function doSubmit() {
       }
     }
 
+    if (!currentDraft(context)) return;
     if (!Number.isSafeInteger(result?.id) || result.id <= 0) {
       unconfirmed(attempt);
       return;
@@ -770,10 +791,11 @@ async function doSubmit() {
     window.dispatchEvent(new CustomEvent('alltrue-refresh-badges'));
     nextTick(() => trackReportButton.value?.$el?.focus({ preventScroll: true }));
   } catch (e) {
+    if (!currentDraft(context)) return;
     if (e?.code === 'report_unconfirmed') unconfirmed(attempt);
     else submitError.value = '提交失敗：' + (e?.message || '請稍後再試');
   } finally {
-    submitting.value = false;
+    if (context === draft.value) submitting.value = false;
   }
 }
 </script>

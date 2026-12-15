@@ -1,21 +1,21 @@
 import { trackedFetch as fetch } from './loadingBar.js';
+import { getSessionUserId, readStoredSession } from './authSessionIdentity.js';
 import { MAX_BUG_ATTACHMENTS } from './bugReportAttachments';
 
 const API = '/api/v1';
 export const BUG_RATE_LIMIT_MESSAGE = '回報有點多，請稍後再送；急事請直接找主任。';
 
-export function getToken() {
-  try {
-    const raw = localStorage.getItem('alltrue_session');
-    if (!raw) return null;
-    const s = JSON.parse(raw);
-    return s?.access_token ?? null;
-  } catch { return null; }
+export function getToken(expectedReporter) {
+  const session = readStoredSession();
+  if (expectedReporter !== undefined && expectedReporter !== getSessionUserId(session)) {
+    throw Object.assign(new Error('登入帳號已變更，請重新整理後再回報。'), { code: 'report_session_changed' });
+  }
+  return session?.access_token ?? null;
 }
 
-function headers() {
+function headers(expectedReporter) {
   const h = { 'Accept': 'application/json', 'Content-Type': 'application/json' };
-  const t = getToken();
+  const t = getToken(expectedReporter);
   if (t) h['Authorization'] = `Bearer ${t}`;
   return h;
 }
@@ -53,9 +53,9 @@ async function awaitReportRequest(ms, read) {
  * @param {object} data — branch_id, title, description, severity?, page_key?, url?, client_info?
  * @param {File[]} [data.files] — 截圖（jpeg/png/gif/webp），最多 5 張、每張 ≤5MB
  */
-export async function submitBugReport(data) {
+export async function submitBugReport(data, expectedReporter) {
   const { files = [], ...fields } = data;
-  const t = getToken();
+  const t = getToken(expectedReporter);
   const h = { Accept: 'application/json' };
   if (t) h.Authorization = `Bearer ${t}`;
 
@@ -107,10 +107,10 @@ export async function fetchBugReports(branchId, filters = {}, perPage = 20, page
 }
 
 /** F13: the reporter's own unfinished reports on this page (read-only; does not mark the inbox seen). */
-export async function fetchOpenReportsOnPage(branchId, pageKey) {
+export async function fetchOpenReportsOnPage(branchId, pageKey, expectedReporter) {
   const params = new URLSearchParams({ branch_id: branchId, page_key: pageKey });
   return awaitReportRequest(12_000, async signal => {
-    const res = await globalThis.fetch(`${API}/bugs/open-on-page?${params}`, { headers: headers(), signal });
+    const res = await globalThis.fetch(`${API}/bugs/open-on-page?${params}`, { headers: headers(expectedReporter), signal });
     const rows = (await json(res))?.data;
     if (!Array.isArray(rows) || rows.some(row => !Number.isSafeInteger(row?.id) || row.id <= 0)) {
       throw new Error('無法核對本頁回報');
