@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-15-parent-makeup-slot-picker
+    published_at: "2026-12-15"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 家長入口開放直接挑選補課時段
+    summary: 老師確認請假並提供可補課時段後，家長可直接於家長入口課表點選時段完成補課預約。
+    items:
+      - category: improved
+        text: 家長入口課表頁會顯示待選補課時段按鈕，點選即自動檢查衝堂並完成預約。
+      - category: improved
+        text: 若所選時段已滿或衝堂，畫面即時提示並重新整理剩餘可選時段。
+    source_refs:
+      - "changelog:2026-12-15:parent-makeup-slot-picker"

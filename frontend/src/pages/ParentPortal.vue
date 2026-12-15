@@ -204,11 +204,13 @@
         :leave-submitting="leaveSubmitting"
         :leave-error="leaveError"
         :leave-success="leaveSuccess"
+        :token="token"
         @open-leave="openLeaveBox"
         @close-leave="closeLeaveBox"
         @submit-leave="submitLeaveRequest"
         @expand-lessons="expandLessons"
         @open-attendance="openAttendanceTimeline"
+        @makeup-picked="onMakeupPicked"
       />
       <!-- ／課表 Tab -->
 
@@ -728,6 +730,11 @@ const submitLeaveRequest = async (session) => {
   } finally {
     leaveSubmitting.value = false;
   }
+};
+
+const onMakeupPicked = async () => {
+  leaveSuccess.value = '已完成補課時段預約。';
+  await loadDashboard({ resetRecords: false });
 };
 
 const toggleRecord = (id) => {
