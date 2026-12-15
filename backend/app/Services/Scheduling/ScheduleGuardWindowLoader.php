@@ -8,22 +8,19 @@ use App\Support\SessionStatus;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Batched concrete-occupancy queries for one ScheduleGuardService::validateRecurringCourse() call (#6350).
- * Keeps schedules, ClassSession, and substitute-teacher lookups constant per validation call instead of
- * N+1 across slots x room teachers x campuses.
+ * Batched ClassSession and substitute-teacher lookups for ScheduleGuardService::validateRecurringCourse() (#6350).
  */
-final class RecurringConcreteWindowLoader
+final class ScheduleGuardWindowLoader
 {
     /**
      * @param  list<int>  $teacherIds
      * @param  array<string, list<int>>  $siteGroups  siteKey => sorted campus IDs sharing a physical site
      * @return array{
-     *   schedules: array<int, array<string, list<object>>>,
      *   sessions: array<int, array<string, list<object>>>,
      *   sessionTeachers: array<string, int>
      * }
      */
-    public static function loadRawBuckets(
+    public static function loadClassSessions(
         array $teacherIds,
         array $siteGroups,
         string $horizonStart,
@@ -31,46 +28,10 @@ final class RecurringConcreteWindowLoader
         ?int $onlyRoom
     ): array {
         if ($teacherIds === [] || $siteGroups === []) {
-            return ['schedules' => [], 'sessions' => [], 'sessionTeachers' => []];
+            return ['sessions' => [], 'sessionTeachers' => []];
         }
 
-        $querySiteIds = [];
-        foreach ($siteGroups as $siteIds) {
-            foreach ($siteIds as $id) {
-                $querySiteIds[$id] = $id;
-            }
-        }
-        $querySiteIds = array_values($querySiteIds);
-
-        $scheduleRowsQuery = DB::table('schedules')
-            ->leftJoin('StudentClass as sc_tc', 'sc_tc.ID', '=', 'schedules.student_course_id')
-            ->whereIn(DB::raw('COALESCE(sc_tc.teaching_campus_id, schedules.branch_id)'), $querySiteIds)
-            ->whereIn('schedules.teacher_id', $teacherIds)
-            ->whereDate('schedules.schedule_date', '>=', $horizonStart);
-        if ($onlyRoom) {
-            $scheduleRowsQuery->where('sc_tc.room_id', $onlyRoom);
-        }
-        if ($endDate) {
-            $scheduleRowsQuery->whereDate('schedules.schedule_date', '<=', $endDate);
-        }
-        SubstituteScheduleService::excludeLeaveAnchors($scheduleRowsQuery);
-        $allScheduleRows = $scheduleRowsQuery->select([
-            'schedules.id', 'schedules.teacher_id', 'schedules.student_id', 'schedules.schedule_date',
-            'schedules.status', 'schedules.start_time', 'schedules.end_time', 'schedules.class_type',
-            'schedules.student_course_id', 'schedules.original_schedule_id', 'schedules.type',
-            DB::raw('COALESCE(sc_tc.teaching_campus_id, schedules.branch_id) as resolved_campus_id'),
-        ])->get();
-
-        $schedulesByBucket = [];
-        foreach ($allScheduleRows as $row) {
-            $tId = (int) $row->teacher_id;
-            $cId = (int) $row->resolved_campus_id;
-            foreach ($siteGroups as $siteKey => $siteIds) {
-                if (in_array($cId, $siteIds, true)) {
-                    $schedulesByBucket[$tId][$siteKey][] = $row;
-                }
-            }
-        }
+        $querySiteIds = self::flattenSiteIds($siteGroups);
 
         $classSessionsQuery = DB::table('ClassSession as cs')
             ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
@@ -112,10 +73,25 @@ final class RecurringConcreteWindowLoader
             : [];
 
         return [
-            'schedules' => $schedulesByBucket,
             'sessions' => $sessionsByBucket,
             'sessionTeachers' => $allSessionTeachers,
         ];
+    }
+
+    /**
+     * @param  array<string, list<int>>  $siteGroups
+     * @return list<int>
+     */
+    public static function flattenSiteIds(array $siteGroups): array
+    {
+        $ids = [];
+        foreach ($siteGroups as $siteIds) {
+            foreach ($siteIds as $id) {
+                $ids[$id] = $id;
+            }
+        }
+
+        return array_values($ids);
     }
 
     /**

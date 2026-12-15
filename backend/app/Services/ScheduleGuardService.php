@@ -1240,14 +1240,30 @@ class ScheduleGuardService
         }
 
         $queryTeacherIds = array_values($missingTeachers);
-        $raw = \App\Services\Scheduling\RecurringConcreteWindowLoader::loadRawBuckets(
-            $queryTeacherIds,
-            $missingSites,
-            $horizonStart,
-            $endDate,
-            $onlyRoom
+        $querySiteIds = \App\Services\Scheduling\ScheduleGuardWindowLoader::flattenSiteIds($missingSites);
+        $scheduleRowsQuery = DB::table('schedules')->leftJoin('StudentClass as sc_tc', 'sc_tc.ID', '=', 'schedules.student_course_id')
+            ->whereIn(DB::raw('COALESCE(sc_tc.teaching_campus_id, schedules.branch_id)'), $querySiteIds)
+            ->whereIn('schedules.teacher_id', $queryTeacherIds)->whereDate('schedules.schedule_date', '>=', $horizonStart);
+        if ($onlyRoom) $scheduleRowsQuery->where('sc_tc.room_id', $onlyRoom);
+        if ($endDate) $scheduleRowsQuery->whereDate('schedules.schedule_date', '<=', $endDate);
+        SubstituteScheduleService::excludeLeaveAnchors($scheduleRowsQuery);
+        $allScheduleRows = $scheduleRowsQuery->select([
+            'schedules.id', 'schedules.teacher_id', 'schedules.student_id', 'schedules.schedule_date', 'schedules.status',
+            'schedules.start_time', 'schedules.end_time', 'schedules.class_type', 'schedules.student_course_id',
+            'schedules.original_schedule_id', 'schedules.type',
+            DB::raw('COALESCE(sc_tc.teaching_campus_id, schedules.branch_id) as resolved_campus_id'),
+        ])->get();
+        $schedulesByBucket = [];
+        foreach ($allScheduleRows as $row) {
+            foreach ($missingSites as $siteKey => $siteIds) {
+                if (in_array((int) $row->resolved_campus_id, $siteIds, true)) {
+                    $schedulesByBucket[(int) $row->teacher_id][$siteKey][] = $row;
+                }
+            }
+        }
+        $raw = \App\Services\Scheduling\ScheduleGuardWindowLoader::loadClassSessions(
+            $queryTeacherIds, $missingSites, $horizonStart, $endDate, $onlyRoom
         );
-        $schedulesByBucket = $raw['schedules'];
         $sessionsByBucket = $raw['sessions'];
         $allSessionTeachers = $raw['sessionTeachers'];
 
@@ -1388,7 +1404,7 @@ class ScheduleGuardService
             // teacher still moves the course's existing sessions.
             $ownKey = "{$excludeStudentClassId}|{$horizonStart}|" . ($endDate ?? '');
             if (!isset($cache['own'][$ownKey])) {
-                $cache['own'][$ownKey] = \App\Services\Scheduling\RecurringConcreteWindowLoader::loadOwnSessions(
+                $cache['own'][$ownKey] = \App\Services\Scheduling\ScheduleGuardWindowLoader::loadOwnSessions(
                     $excludeStudentClassId,
                     $horizonStart,
                     $endDate
