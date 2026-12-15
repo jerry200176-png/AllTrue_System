@@ -12,7 +12,7 @@
           <Badge v-if="cases.length > 0" variant="secondary" data-testid="teacher-leave-count">{{ cases.length }} 筆待處理</Badge>
         </div>
         <p class="tw:m-0 tw:text-sm tw:text-muted-foreground">
-          系統已先篩選不撞堂、不衝堂的可補課時段；勾選要提供給家長的時段即可送出，也可留空僅確認請假由分校安排。
+          點開請假案件後，系統會自動篩選不撞堂、不衝堂的可補課時段供勾選；也可留空僅確認請假由分校安排。
         </p>
       </CardHeader>
 
@@ -31,13 +31,6 @@
               <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
                 <strong class="tw:text-sm">{{ item.student_name || '學生' }}</strong>
                 <Badge v-if="item.is_late" variant="outline">遲請假</Badge>
-                <Badge
-                  v-if="suggestedList(item).length > 0"
-                  variant="secondary"
-                  :data-testid="`teacher-leave-suggested-badge-${item.id}`"
-                >
-                  系統已篩選 {{ suggestedList(item).length }} 個無衝堂時段
-                </Badge>
               </div>
               <p v-if="item.lesson" class="tw:m-0 tw:mt-0.5 tw:text-sm tw:tabular-nums tw:text-muted-foreground">
                 原課堂：{{ item.lesson.date }} {{ item.lesson.start_time }}–{{ item.lesson.end_time }}
@@ -51,12 +44,20 @@
               :data-testid="`teacher-leave-open-${item.id}`"
               @click="openCase(item)"
             >
-              {{ suggestedList(item).length > 0 ? '勾選補課時段並確認' : '確認請假或新增時段' }}
+              勾選補課時段並確認
             </Button>
           </div>
 
           <div v-if="activeCaseId === item.id" class="tw:space-y-3 tw:border-t tw:border-border tw:pt-3" :data-testid="`teacher-leave-editor-${item.id}`">
-            <div v-if="suggestedSelections.length > 0" class="tw:space-y-2" data-testid="teacher-leave-suggested-list">
+            <p
+              v-if="loadingSuggestions"
+              class="tw:m-0 tw:text-sm tw:text-muted-foreground"
+              data-testid="teacher-leave-loading-suggestions"
+            >
+              正在篩選不撞堂、不衝堂的可補課時段…
+            </p>
+
+            <div v-else-if="suggestedSelections.length > 0" class="tw:space-y-2" data-testid="teacher-leave-suggested-list">
               <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2">
                 <span class="tw:text-sm tw:font-medium">系統篩選的無衝堂時段（可直接勾選，最多 {{ MAX_SLOTS }} 個）</span>
                 <span class="tw:text-sm tw:text-muted-foreground">已選 {{ totalSelectedCount }}/{{ MAX_SLOTS }}</span>
@@ -96,7 +97,7 @@
                 variant="outline"
                 size="sm"
                 class="tw:min-h-11"
-                :disabled="selectedSuggestedCount + draftSlots.length >= MAX_SLOTS || submitting"
+                :disabled="selectedSuggestedCount + draftSlots.length >= MAX_SLOTS || submitting || loadingSuggestions"
                 data-testid="teacher-leave-add-slot"
                 @click="addSlot(item)"
               >
@@ -157,14 +158,14 @@
               <Button
                 type="button"
                 class="tw:min-h-11"
-                :disabled="submitting"
+                :disabled="submitting || loadingSuggestions"
                 :data-testid="`teacher-leave-submit-${item.id}`"
                 @click="submitConfirm(item, false)"
               >
                 {{ submitting ? '送出中…' : (totalSelectedCount > 0 ? `送出確認並提供 ${totalSelectedCount} 個補課時段` : '僅確認請假（交分校安排補課）') }}
               </Button>
               <Button
-                v-if="totalSelectedCount > 0"
+                v-if="totalSelectedCount > 0 || loadingSuggestions"
                 type="button"
                 variant="outline"
                 class="tw:min-h-11"
@@ -203,16 +204,14 @@ const MAX_SLOTS = 5;
 
 const cases = ref([]);
 const activeCaseId = ref(null);
+const loadingSuggestions = ref(false);
 const suggestedSelections = ref([]);
 const draftSlots = ref([]);
 const submitting = ref(false);
 const submitError = ref('');
 const successNotice = ref('');
 const requestKeys = new Map();
-
-function suggestedList(item) {
-  return Array.isArray(item?.suggested_slots) ? item.suggested_slots.slice(0, MAX_SLOTS) : [];
-}
+const suggestedCache = new Map();
 
 const selectedSuggestedCount = computed(
   () => suggestedSelections.value.filter((s) => s.selected).length,
@@ -244,16 +243,14 @@ async function loadPending() {
     if (!res.ok) return;
     const body = await res.json();
     cases.value = Array.isArray(body?.data) ? body.data : [];
+    suggestedCache.clear();
   } catch {
     // Non-blocking secondary queue on TeacherHomePage; keep main work queue undisturbed.
   }
 }
 
-function openCase(item) {
-  activeCaseId.value = item.id;
-  submitError.value = '';
-  successNotice.value = '';
-  const suggestions = suggestedList(item);
+function applySuggestions(item, list) {
+  const suggestions = Array.isArray(list) ? list.slice(0, MAX_SLOTS) : [];
   suggestedSelections.value = suggestions.map((s) => ({
     date: s.date,
     start_time: String(s.start_time || '').slice(0, 5),
@@ -272,6 +269,39 @@ function openCase(item) {
       ];
 }
 
+async function openCase(item) {
+  activeCaseId.value = item.id;
+  submitError.value = '';
+  successNotice.value = '';
+  suggestedSelections.value = [];
+  draftSlots.value = [];
+
+  if (suggestedCache.has(item.id)) {
+    loadingSuggestions.value = false;
+    applySuggestions(item, suggestedCache.get(item.id));
+    return;
+  }
+
+  loadingSuggestions.value = true;
+  try {
+    const res = await authedFetchRetry401(`/api/v1/leave-cases/${item.id}/suggested-slots`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (activeCaseId.value !== item.id) return;
+    const body = res?.ok ? await res.json().catch(() => ({})) : {};
+    const list = Array.isArray(body?.data?.suggested_slots) ? body.data.suggested_slots : [];
+    suggestedCache.set(item.id, list);
+    applySuggestions(item, list);
+  } catch {
+    if (activeCaseId.value !== item.id) return;
+    applySuggestions(item, []);
+  } finally {
+    if (activeCaseId.value === item.id) {
+      loadingSuggestions.value = false;
+    }
+  }
+}
+
 function addSlot(item) {
   if (selectedSuggestedCount.value + draftSlots.value.length >= MAX_SLOTS) return;
   draftSlots.value.push({
@@ -287,6 +317,7 @@ function removeSlot(idx) {
 
 function cancelEdit() {
   activeCaseId.value = null;
+  loadingSuggestions.value = false;
   suggestedSelections.value = [];
   draftSlots.value = [];
   submitError.value = '';
@@ -351,8 +382,10 @@ async function submitConfirm(item, confirmOnly = false) {
       return;
     }
     requestKeys.delete(item.id);
+    suggestedCache.delete(item.id);
     cases.value = cases.value.filter((c) => c.id !== item.id);
     activeCaseId.value = null;
+    loadingSuggestions.value = false;
     suggestedSelections.value = [];
     draftSlots.value = [];
     const who = item.student_name || '學生';

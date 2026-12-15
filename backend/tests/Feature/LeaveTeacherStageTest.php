@@ -329,13 +329,21 @@ class LeaveTeacherStageTest extends TestCase
         $this->assertNotContains(1, $cfg['campus_ids']);
     }
 
-    public function test_pending_suggests_conflict_free_slots_read_only_and_teacher_can_submit_them(): void
+    public function test_suggested_slots_endpoint_returns_conflict_free_slots_read_only_and_enforces_ownership(): void
     {
         [$teacher, $teacherToken] = $this->makeTeacher();
+        [, $otherTeacherToken] = $this->makeTeacher();
         [$student, $course, $session, $phone] = $this->makeCase($teacher->id);
         $parent = $this->parentLogin($student->name, $phone);
         $id = (int) $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", [], $this->bearer($parent))
             ->assertOk()->json('workflow.id');
+
+        // Pending list stays lightweight (no eager suggested_slots payload).
+        $pending = $this->getJson('/api/v1/leave-cases/pending', $this->bearer($teacherToken))->assertOk();
+        $this->assertArrayNotHasKey('suggested_slots', $pending->json('data.0'));
+
+        // Another teacher is refused on the on-demand suggested-slots endpoint.
+        $this->getJson("/api/v1/leave-cases/{$id}/suggested-slots", $this->bearer($otherTeacherToken))->assertStatus(403);
 
         // Block teacher on 2026-05-07 18:30-20:30 and student on 2026-05-08 18:30-20:30.
         $this->occupyTeacher($teacher->id, '2026-05-07');
@@ -344,12 +352,12 @@ class LeaveTeacherStageTest extends TestCase
             'StartTime' => '18:30', 'EndTime' => '20:30', 'Status' => 'scheduled',
         ]);
 
-        $pending = $this->getJson('/api/v1/leave-cases/pending', $this->bearer($teacherToken))->assertOk();
-        $suggested = $pending->json('data.0.suggested_slots');
+        $suggested = $this->getJson("/api/v1/leave-cases/{$id}/suggested-slots", $this->bearer($teacherToken))
+            ->assertOk()->json('data.suggested_slots');
         $this->assertIsArray($suggested);
         $this->assertNotEmpty($suggested);
         $this->assertLessThanOrEqual(5, count($suggested));
-        // Strictly read-only: listing pending cases must not create candidate rows or advance status.
+        // Strictly read-only: fetching suggestions must not create candidate rows or advance status.
         $this->assertSame(0, DB::table('exception_workflow_candidates')->where('workflow_id', $id)->count());
         $this->assertSame('teacher_pending', ExceptionWorkflow::find($id)->status);
 
@@ -403,10 +411,11 @@ class LeaveTeacherStageTest extends TestCase
         }
 
         $parent = $this->parentLogin($student->name, $phone);
-        $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", [], $this->bearer($parent))->assertOk();
+        $id = (int) $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", [], $this->bearer($parent))
+            ->assertOk()->json('workflow.id');
 
-        $suggested = $this->getJson('/api/v1/leave-cases/pending', $this->bearer($teacherToken))
-            ->assertOk()->json('data.0.suggested_slots');
+        $suggested = $this->getJson("/api/v1/leave-cases/{$id}/suggested-slots", $this->bearer($teacherToken))
+            ->assertOk()->json('data.suggested_slots');
 
         $this->assertCount(5, $suggested);
         foreach ($suggested as $slot) {

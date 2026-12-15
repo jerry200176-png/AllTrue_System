@@ -81,7 +81,7 @@ class LeaveTeacherStageService
     /** @return \Illuminate\Database\Eloquent\Collection<int, ExceptionWorkflow> */
     public function pendingFor(string $role, int $userId, array $campusIds)
     {
-        $q = ExceptionWorkflow::query()->with(['student', 'classSession', 'studentClass'])
+        $q = ExceptionWorkflow::query()->with(['student', 'classSession'])
             ->where('type', 'student_leave')->where('status', ExceptionWorkflow::TEACHER_PENDING);
         if ($role === 'teacher') {
             $q->where('teacher_user_id', $userId);
@@ -90,6 +90,32 @@ class LeaveTeacherStageService
         }
 
         return $q->orderBy('due_at')->limit(100)->get();
+    }
+
+    /**
+     * Authorize and compute on-demand conflict-free makeup slot suggestions for a single pending case.
+     *
+     * @return array<int, array{date: string, start_time: string, end_time: string, note: string}>
+     * @throws ExceptionWorkflowStageException
+     */
+    public function suggestSlotsFor(int $workflowId, string $role, int $userId, array $campusIds, int $limit = self::MAX_SLOTS): array
+    {
+        $w = ExceptionWorkflow::query()->with(['studentClass', 'classSession'])->whereKey($workflowId)->first();
+        if (!$w || $w->type !== 'student_leave') {
+            throw new ExceptionWorkflowStageException('找不到這筆請假', 404, 'not_found');
+        }
+        $own = $role === 'teacher'
+            ? (int) $w->teacher_user_id === $userId
+            : ($role === 'super_admin' || in_array((int) $w->campus_id, $campusIds, true));
+        if (!$own) {
+            throw new ExceptionWorkflowStageException('這筆請假不是你的課', 403, 'forbidden');
+        }
+        $this->assertTeacherStageAllowed($w);
+        if ($w->status !== ExceptionWorkflow::TEACHER_PENDING) {
+            throw new ExceptionWorkflowStageException('這筆請假已經處理過了', 409, 'not_pending');
+        }
+
+        return $this->suggestSlots($w, $limit);
     }
 
     /**
