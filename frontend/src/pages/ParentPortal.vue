@@ -90,7 +90,7 @@
                 class="pp-chip tw:inline-flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:rounded-full tw:border-0 tw:px-4 tw:text-tpl-caption tw:font-semibold tw:transition-colors tw:disabled:opacity-60"
                 :class="s.id === dashboard.student?.id ? 'active tw:bg-primary tw:text-primary-foreground' : 'tw:bg-secondary tw:text-foreground tw:hover:bg-muted'"
                 :aria-pressed="s.id === dashboard.student?.id"
-                :disabled="switchingStudent"
+                :disabled="switchingScope"
                 @click="switchStudent(s.id)"
               >
                 {{ s.name }}
@@ -100,13 +100,13 @@
           </div>
 
           <!-- Cross-campus scope selector -->
-          <div v-if="(dashboard.enrollments || []).length > 1" class="tw:border-t tw:border-border tw:pt-3" role="group" aria-labelledby="parent-campus-switcher-label">
+          <div v-if="showCampusScope" class="tw:border-t tw:border-border tw:pt-3" role="group" aria-labelledby="parent-campus-switcher-label">
             <label id="parent-campus-switcher-label" class="tw:mb-1.5 tw:block tw:text-tpl-caption tw:text-tpl-secondary" for="parent-campus-scope">分校範圍</label>
             <select
               id="parent-campus-scope"
               v-model="campusScope"
               class="pp-campus-select tw:min-h-11 tw:w-full tw:rounded-xl tw:border tw:border-border tw:bg-card tw:px-3 tw:text-tpl-body tw:text-foreground"
-              :disabled="switchingCampus"
+              :disabled="switchingScope"
               @change="switchCampusScope"
             >
               <option value="all">全部分校</option>
@@ -199,12 +199,15 @@
         :lesson-views="lessonViews"
         :current-month-label="dashboard.current_month_label || '本月'"
         :can-request-leave="canRequestLeave"
-        :leave-session-id="leaveSessionId"
+        :leave-session-id="switchingScope ? null : leaveSessionId"
         v-model:leave-reason="leaveReason"
         :leave-submitting="leaveSubmitting"
         :leave-error="leaveError"
-        :leave-success="leaveSuccess"
-        :token="token"
+        :leave-success="switchingScope ? '' : leaveSuccess"
+        :pending-makeups="dashboard.pending_makeups"
+        :refreshing-makeups="refreshingMakeups"
+        :token="makeupToken"
+        @refresh-makeups="refreshMakeups"
         @open-leave="openLeaveBox"
         @close-leave="closeLeaveBox"
         @submit-leave="submitLeaveRequest"
@@ -385,7 +388,7 @@ const parentHome = computed(() => {
   const d = dashboard.value || {};
   const today = new Date().toLocaleDateString('sv', { timeZone: 'Asia/Taipei' });
   return {
-    nextLesson: pickNextLesson(d.upcoming_sessions, today, { actionsEnabled: crossCampusActionsEnabled.value }),
+    nextLesson: pickNextLesson(d.upcoming_sessions, today, { actionsEnabled: !switchingScope.value && !leaveSubmitting.value && crossCampusActionsEnabled.value }),
     due: pickAmountDueForDashboard(d),
     noPaymentRequired: d.amount_due_status === 'not_due',
     feedback: pickLatestFeedback(allLearningRecords.value),
@@ -479,6 +482,10 @@ const campusScope = ref('all');
 const appliedCampusScope = ref('all');
 const switchingCampus = ref(false);
 const switchingStudent = ref(false);
+const switchingScope = computed(() => switchingStudent.value || switchingCampus.value);
+// A campus response only lists that campus. Keep the way back to the full group.
+const showCampusScope = computed(() => (dashboard.value?.enrollments?.length || 0) > 1
+  || (appliedCampusScope.value !== 'all' && !!dashboard.value?.identity_group_id));
 
 const setStudents = (list) => {
   const next = Array.isArray(list) && list.length > 1 ? list : null;
@@ -686,9 +693,10 @@ const crossCampusActionsEnabled = computed(() => {
   return !dashboard.value?.identity_group_id || mode === 'actions';
 });
 
-const canRequestLeave = (session) => canRequestParentLeave(session, crossCampusActionsEnabled.value);
+const canRequestLeave = (session) => !switchingScope.value && canRequestParentLeave(session, crossCampusActionsEnabled.value);
 
 const openLeaveBox = (session) => {
+  if (switchingScope.value || leaveSubmitting.value) return;
   leaveSessionId.value = session?.id ?? null;
   leaveReason.value = '';
   leaveError.value = '';
@@ -701,8 +709,10 @@ const closeLeaveBox = () => {
   leaveError.value = '';
 };
 
+let leaveScope = 0;
 const submitLeaveRequest = async (session) => {
-  if (!session?.id || leaveSubmitting.value) return;
+  if (!session?.id || leaveSessionId.value !== session.id || leaveSubmitting.value || switchingScope.value) return;
+  const scope = leaveScope;
   if (isSessionStartedOrPast(session)) {
     leaveError.value = '這堂課已經開始了，請直接和分校聯絡，由分校幫您處理。';
     return;
@@ -713,6 +723,7 @@ const submitLeaveRequest = async (session) => {
   try {
     const isLate = isLateLeave(session);
     const result = await parentRequestLeave(token.value, session.id, { reason: leaveReason.value });
+    if (scope !== leaveScope) return;
     session.Status = result?.session?.status || 'leave_requested';
     session.LeaveWorkflowStatus = 'open';
     session.LeaveWorkflowReason = null;
@@ -726,14 +737,48 @@ const submitLeaveRequest = async (session) => {
     });
     closeLeaveBox();
   } catch (e) {
+    if (scope !== leaveScope) return;
     leaveError.value = e?.message || '請假還沒送出，請再試一次，或直接和分校聯絡';
   } finally {
-    leaveSubmitting.value = false;
+    if (scope === leaveScope) leaveSubmitting.value = false;
   }
 };
 
-const onMakeupPicked = async () => {
-  leaveSuccess.value = '已完成補課時段預約。';
+const makeupToken = computed(() => {
+  if (switchingScope.value || !crossCampusActionsEnabled.value) return '';
+  if (dashboard.value?.identity_group_id && dashboard.value.pending_makeups === undefined) return '';
+  return token.value;
+});
+
+watch([token, appliedCampusScope, () => dashboard.value?.student?.id], () => {
+  // The server may still finish the old request. Its outcome belongs to the previous view.
+  leaveScope++;
+  leaveSubmitting.value = false;
+  closeLeaveBox();
+  leaveSuccess.value = '';
+}, { flush: 'sync' });
+
+const refreshingMakeups = ref(false);
+const refreshMakeups = async () => {
+  if (refreshingMakeups.value) return;
+  refreshingMakeups.value = true;
+  try {
+    await loadDashboard({ resetRecords: false });
+  } finally {
+    refreshingMakeups.value = false;
+  }
+};
+
+const onMakeupPicked = async ({ leaveCaseId, slot }) => {
+  const current = dashboard.value;
+  if (!makeupToken.value || !current) return;
+  // Keep a confirmed booking out of the picker even if the next dashboard read fails.
+  if (Array.isArray(current.pending_makeups)) {
+    current.pending_makeups = current.pending_makeups.filter(row => row.id !== leaveCaseId);
+  }
+  const lesson = current.upcoming_sessions?.find(row => row.LeaveWorkflowId === leaveCaseId);
+  if (lesson) lesson.LeaveWorkflowStatus = 'confirmed';
+  leaveSuccess.value = `已完成補課時段預約。${slot.date} ${slot.start_time}–${slot.end_time}`;
   await loadDashboard({ resetRecords: false });
 };
 
@@ -957,12 +1002,13 @@ const loginWithLine = async () => {
 const switchError = ref('');
 
 const switchStudent = async (studentId) => {
-  if (switchingStudent.value) return;
+  if (switchingScope.value) return;
   if (studentId === dashboard.value?.student?.id) return;
   switchingStudent.value = true;
   switchError.value = '';
   try {
     const result = await parentSwitchStudent(token.value, studentId);
+    dashboard.value = null;
     token.value = result.token;
     localStorage.setItem(tokenKey, result.token);
     allLearningRecords.value = [];
@@ -981,7 +1027,7 @@ const switchStudent = async (studentId) => {
 };
 
 const switchCampusScope = async () => {
-  if (!token.value) return;
+  if (!token.value || switchingScope.value) return;
   const requestedScope = String(campusScope.value || 'all');
   const requestId = ++dashboardRequestSequence.value;
   switchingCampus.value = true;
@@ -995,7 +1041,7 @@ const switchCampusScope = async () => {
   } catch (e) {
     console.warn('Switch campus scope failed:', e);
   } finally {
-    if (requestId === dashboardRequestSequence.value) switchingCampus.value = false;
+    switchingCampus.value = false;
   }
 };
 
