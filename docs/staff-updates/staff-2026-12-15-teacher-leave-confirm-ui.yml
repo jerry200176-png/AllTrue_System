@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-15-teacher-leave-confirm-ui
+    published_at: "2026-12-15"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 老師工作台新增請假與補課時段確認
+    summary: 試點分校老師可在教學工作台直接確認學生請假並提供 1–5 個補課時段給家長挑選。
+    items:
+      - category: improved
+        text: 教學工作台新增「待確認學生請假與補課時段」卡片，無待辦時自動隱藏不干擾畫面。
+      - category: improved
+        text: 老師送出可補課時段後自動通知家長選擇，減少主任人工居中轉達。
+    source_refs:
+      - "changelog:2026-12-15:teacher-leave-confirm-ui"

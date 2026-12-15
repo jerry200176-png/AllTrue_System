@@ -41,6 +41,7 @@
 @source "./components/AttendanceDisclosureSummary.vue";
 @source "./components/TeacherAdjustModal.vue";
 @source "./components/ReportDiscrepancyModal.vue";
+@source "./components/TeacherLeaveConfirmCard.vue";
 @source "./components/TeacherMonthlyAttendance.vue";
 @source "./components/SchoolNameInput.vue";
 @source "./components/CourseEditForm.vue";
