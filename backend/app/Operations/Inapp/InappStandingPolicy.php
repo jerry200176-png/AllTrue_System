@@ -93,6 +93,8 @@ final class InappStandingPolicy
     {
         $entry = $this->catalog->operation((string) $request->operation_id);
         if (!$this->active() || !self::governs($entry)) return ['policy_inactive_or_operation_not_governed'];
+        if ((string) ($entry['lifecycle'] ?? '') !== 'active') return ['operation_not_active'];
+        if ((int) ($request->catalog_version ?? 0) !== $this->catalog->version()) return ['catalog_version_stale'];
         $reasons = app(InappRequesterGuard::class)->allows($request) ? [] : ['requester_client_unverified'];
         $params = json_decode((string) $request->parameters, true, 512, JSON_THROW_ON_ERROR);
         $dryRun = DB::table('pop_execution_records')->where('operation_id', $request->id)->where('phase', 'dry-run')
