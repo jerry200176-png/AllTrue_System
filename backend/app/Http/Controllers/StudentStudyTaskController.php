@@ -156,6 +156,8 @@ class StudentStudyTaskController extends Controller
 
     private function cleanNote(?string $note): ?string
     {
-        return trim((string) $note) ?: null;
+        $value = trim((string) $note);
+
+        return $value === '' ? null : $value;
     }
 }

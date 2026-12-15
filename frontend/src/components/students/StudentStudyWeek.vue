@@ -18,7 +18,7 @@
 //  - The progress strip (step 3) derives from the same state: the shown week's `tasks` (so an optimistic tick moves it at once and a rollback
 //    moves it back), the loaded `plans`, and the timeline the parent loaded. It owns no state and fetches nothing.
 //  - A 403 on any write means this user may read but not write for this student: the write controls go away and one line says why.
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { CalendarDays, Plus } from '@lucide/vue';
 import { authedFetch } from '../../lib/authedFetch';
 import { ymdInTaipei } from '../../lib/sessionDates';
@@ -60,6 +60,8 @@ const readOnly = ref(false);
 const pending = ref({}); // task id -> true during the write, 'recheck' while verifying a lost reply
 const form = ref(null); // { id|null, title, kind, due_date, minutes, note, plan_unit_id }; null = dialog closed
 const formError = ref('');
+const titleInput = ref(null);
+const checkAction = ref(null);
 const formKey = (f) => JSON.stringify([f.title, f.kind, f.due_date, String(f.minutes ?? ''), f.note, String(f.plan_unit_id ?? '')]);
 const formOrig = ref(''); // formKey of the task as opened; the picker applies the SAVED task, so unsaved edits block it
 const formDirty = computed(() => !!form.value?.id && formKey(form.value) !== formOrig.value);
@@ -77,7 +79,7 @@ class ApiError extends Error {
 async function api(path, options = {}) {
   const res = await authedFetch(`/api/v1${path}`, { ...options, headers: { Accept: 'application/json', 'Content-Type': 'application/json' } });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status === 403 ? READ_ONLY_LINE : body.message || `HTTP ${res.status}`, res.status);
+  if (!res.ok) throw new ApiError(res.status === 403 ? READ_ONLY_LINE : body?.message || `HTTP ${res.status}`, res.status);
   return body;
 }
 
@@ -261,52 +263,99 @@ function openEdit(task) {
 // the form it was submitted from, so a slow save never discards a form the user opened afterwards.
 const closeForm = () => { if (saving.value) return; form.value = null; formError.value = ''; };
 
+// A successful HTTP status alone does not identify the task that was written.
+function matchesDraft(task, body, id) {
+  return isStudentTask(task, props.studentId, [body.due_date])
+    && (id ? task.id === id : task.done_at === null)
+    && task.title === body.title && task.kind === body.kind && task.plan_unit_id === body.plan_unit_id
+    && task.minutes === body.minutes && task.note === body.note;
+}
+
+// A dropped response can follow a committed POST. Keep the draft and only read until the teacher
+// sees a matching entry or explicitly resumes editing after a complete read of the chosen week.
+async function checkDraft() {
+  const f = form.value;
+  if (!f?.check || saving.value) return;
+  const version = studentVersion;
+  const { body, reason } = f.check;
+  saving.value = true;
+  formError.value = '';
+  weekStart.value = weekStartOf(body.due_date);
+  const refreshed = await load();
+  if (version !== studentVersion || form.value !== f) return;
+  saving.value = false;
+  if (refreshed && tasks.value.some(t => matchesDraft(t, body, f.id))) {
+    form.value = null;
+    notice.value = '清單已有相同內容的任務，請核對，不用再送一次。';
+    return;
+  }
+  f.check.complete = !!refreshed && !partial.value;
+  formError.value = reason + (f.check.complete
+    ? '無法核對儲存結果。這週還沒看到相同內容，請先確認再儲存。'
+    : '清單尚未完整載入，無法核對儲存結果。請重新核對。');
+  await nextTick();
+  if (form.value === f) checkAction.value?.$el?.focus();
+}
+
+function resumeDraft() {
+  if (saving.value || !form.value?.check?.complete) return;
+  form.value.check = null;
+  formError.value = '';
+  nextTick(() => titleInput.value?.focus());
+}
+
 async function submit() {
   const f = form.value;
-  if (!f || saving.value || readOnly.value || reviewConflict.value) return;
+  if (!f || f.check || saving.value || readOnly.value || reviewConflict.value) return;
   const version = studentVersion;
   const minutes = String(f.minutes ?? '').trim();
   if (!f.title.trim()) { formError.value = '請填任務名稱'; return; }
   if (!f.due_date) { formError.value = '請選日期'; return; }
   if (minutes && !(/^\d+$/.test(minutes) && +minutes >= 1 && +minutes <= 1440)) { formError.value = '預計分鐘請填 1 到 1440 的整數，或留空'; return; }
   const body = { title: f.title.trim(), kind: f.kind, due_date: f.due_date, minutes: minutes ? Number(minutes) : null, note: f.note.trim() || null, plan_unit_id: f.plan_unit_id ? Number(f.plan_unit_id) : null };
-  saving.value = true; formError.value = ''; actionError.value = '';
+  saving.value = true; formError.value = ''; actionError.value = ''; notice.value = '';
   if (f.id) setPending(f.id, true);
-  let savedReviewId;
+  let saved;
   try {
     const res = await api(f.id ? `/study-tasks/${f.id}` : `/students/${props.studentId}/study-tasks`, { method: f.id ? 'PATCH' : 'POST', body: JSON.stringify(body) });
     if (version !== studentVersion) return;
-    if (f.fromPlan && (!isStudentTask(res.data, props.studentId, [body.due_date]) || res.data.done_at !== null
-      || res.data.title !== body.title || res.data.kind !== body.kind || res.data.plan_unit_id !== body.plan_unit_id
-      || res.data.minutes !== body.minutes || res.data.note !== body.note)) throw new Error('Invalid review receipt');
-    if (f.fromPlan) savedReviewId = res.data.id;
-    if (f.id) { if (res.data) patchLocal(f.id, res.data); markConfirmed(f.id); }
+    saved = res?.data;
+    if (!matchesDraft(saved, body, f.id) || (!f.id && tasks.value.some(t => t.id === saved.id))) {
+      throw new Error('Unconfirmed task');
+    }
+    if (f.id) {
+      markConfirmed(f.id);
+      setPending(f.id, 'recheck'); // compare the actual list, never substitute our own receipt
+    }
   } catch (e) {
     if (version !== studentVersion) return;
-    if (f.fromPlan && (!e.status || e.status >= 500)) {
-      form.value = null;
-      actionError.value = '無法核對是否已儲存，請先查看任務再決定是否新增。';
-      weekStart.value = weekStartOf(body.due_date);
-      load();
-      saving.value = false;
+    saving.value = false;
+    if (f.id) setPending(f.id, false);
+    if (!e.status || e.status === 408 || e.status >= 500) {
+      f.check = { body, reason: e.status ? e.message + ' ' : '', complete: false };
+      await checkDraft();
       return;
     }
     markReadOnly(e);
-    saving.value = false;
-    if (f.id) setPending(f.id, false);
     if (e.status === 404 && f.id) { if (form.value === f) form.value = null; await handleGone(); return; }
-    formError.value = e.message; // the dialog stays open with everything the user typed
+    formError.value = e.message;
     return;
   }
-  if (f.fromPlan) weekStart.value = weekStartOf(body.due_date);
-  const moved = f.id && !days.value.includes(body.due_date);
+  const outside = !days.value.includes(body.due_date);
+  const moved = f.id && outside;
+  if (!f.id) weekStart.value = weekStartOf(body.due_date);
   if (form.value === f) form.value = null;
-  notice.value = moved ? `已移到 ${dayLabel(body.due_date)}，不在這一週` : f.id ? '已儲存' : '已新增';
+  const start = weekStart.value;
   try {
-    await load({ keep: !f.fromPlan });
-    if (savedReviewId && version === studentVersion && days.value.includes(body.due_date)
-      && !tasks.value.some(t => t.id === savedReviewId && t.due_date === body.due_date && t.plan_unit_id === body.plan_unit_id)) {
-      notice.value = '已儲存，清單還沒顯示這筆任務。請重新整理核對，不用再新增。';
+    const refresh = load({ keep: !outside && !f.fromPlan });
+    const request = loadSeq;
+    const refreshed = await refresh;
+    if (version !== studentVersion || request !== loadSeq || weekStart.value !== start) return;
+    const listed = tasks.value.find(t => t.id === saved.id);
+    if (!refreshed || (moved ? !!listed : !matchesDraft(listed, body, f.id))) {
+      notice.value = '已儲存，清單還沒顯示這次變更。請重新整理核對，不用再送一次。';
+    } else {
+      notice.value = moved ? `已移到 ${dayLabel(body.due_date)}，不在這一週` : f.id ? '已儲存' : '已新增';
     }
   } finally {
     if (version === studentVersion) { saving.value = false; if (f.id) setPending(f.id, false); }
@@ -492,36 +541,38 @@ watch(() => props.studentId, () => {
     </SectionCard>
 
     <Dialog :open="!!form" @update:open="(o) => { if (!o) closeForm(); }">
-      <DialogContent class="tw:max-h-[calc(100dvh-1rem)] tw:overflow-y-auto tw:text-tpl-body">
+      <DialogContent class="tw:max-h-[calc(100dvh-1rem)] tw:overflow-y-auto tw:text-tpl-body tw:max-sm:gap-3 tw:max-sm:px-4 tw:max-sm:py-3">
         <DialogHeader>
           <DialogTitle class="tw:text-tpl-list">{{ form?.id ? '修改任務' : form?.fromPlan && form.kind === 'review' ? '安排複習' : '新增任務' }}</DialogTitle>
           <DialogDescription class="tw:text-tpl-caption tw:break-words">{{ reviewContext || (form?.id ? '改日期就是把任務移到另一天。' : '學生這天要完成的一件事。') }}</DialogDescription>
         </DialogHeader>
-        <fieldset v-if="form" :disabled="saving" class="tw:m-0 tw:min-w-0 tw:space-y-3 tw:border-0 tw:p-0">
-          <label class="tw:flex tw:flex-col tw:gap-1">任務名稱<input v-model="form.title" @input="form.suggestTitle = false" type="text" maxlength="120" autocomplete="off" :class="FIELD" data-testid="f-title" /></label>
-          <div class="tw:grid tw:gap-3 tw:sm:grid-cols-2">
+        <fieldset v-if="form" :disabled="saving || !!form.check" class="tw:m-0 tw:min-w-0 tw:space-y-3 tw:border-0 tw:p-0 tw:max-sm:space-y-2">
+          <label class="tw:flex tw:flex-col tw:gap-1">任務名稱<input ref="titleInput" v-model="form.title" @input="form.suggestTitle = false" type="text" maxlength="120" autocomplete="off" :class="FIELD" data-testid="f-title" /></label>
+          <div class="tw:grid tw:gap-3 tw:sm:grid-cols-2 tw:max-sm:gap-2">
             <label class="tw:flex tw:flex-col tw:gap-1">種類
-              <select v-model="form.kind" :class="FIELD" data-testid="f-kind"><option v-for="k in KIND_OPTIONS" :key="k.value" :value="k.value">{{ k.label }}</option></select>
+              <select v-model="form.kind" class="tw:py-0" :class="FIELD" data-testid="f-kind"><option v-for="k in KIND_OPTIONS" :key="k.value" :value="k.value">{{ k.label }}</option></select>
             </label>
             <label class="tw:flex tw:flex-col tw:gap-1">日期<input v-model="form.due_date" type="date" :class="FIELD" data-testid="f-date" /></label>
           </div>
           <label class="tw:flex tw:flex-col tw:gap-1">預計分鐘（選填）<input v-model="form.minutes" type="text" inputmode="numeric" autocomplete="off" :class="FIELD" data-testid="f-minutes" /></label>
           <label v-if="unitOptions.length" class="tw:flex tw:flex-col tw:gap-1">對應的單元（選填）
-            <select v-model="form.plan_unit_id" :class="FIELD" data-testid="f-unit">
+            <select v-model="form.plan_unit_id" class="tw:py-0" :class="FIELD" data-testid="f-unit">
               <option value="">不對應單元</option>
               <optgroup v-for="g in unitOptions" :key="g.plan.id" :label="g.plan.title"><option v-for="(u, i) in g.units" :key="u.id" :value="u.id">{{ form.fromPlan ? '第 ' + (i + 1) + ' 單元 · ' : '' }}{{ u.title }}</option></optgroup>
             </select>
           </label>
           <label class="tw:flex tw:flex-col tw:gap-1">備註（選填）<textarea v-model="form.note" maxlength="255" rows="2" :class="[FIELD, 'tw:h-auto tw:py-2']" data-testid="f-note"></textarea></label>
         </fieldset>
-        <p v-if="formDirty" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary" role="status" data-testid="apply-hint">要套用到同班，請先按「儲存」；套用的是已儲存的內容。</p>
-        <Alert v-if="reviewConflict" tone="info" data-testid="review-conflict">{{ reviewConflict }}</Alert>
+        <p v-if="formDirty && !form?.check" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary" role="status" data-testid="apply-hint">要套用到同班，請先按「儲存」；套用的是已儲存的內容。</p>
+        <Alert v-if="reviewConflict && !form?.check" tone="info" data-testid="review-conflict">{{ reviewConflict }}</Alert>
         <Alert v-if="formError" tone="danger" data-testid="form-error">{{ formError }}</Alert>
         <DialogFooter>
-          <Button v-if="form?.id" variant="outline" :class="[control.page, 'tw:text-destructive tw:sm:mr-auto']" :disabled="saving || readOnly" data-testid="f-delete" @click="askDelete">刪除</Button>
-          <Button v-if="form?.id" variant="outline" :class="control.page" :disabled="saving || readOnly || formDirty" data-testid="f-apply" @click="openPicker(tasks.find((t) => t.id === form.id))">套用到同班其他學生</Button>
+          <Button v-if="form?.id && !form.check" variant="outline" :class="[control.page, 'tw:text-destructive tw:sm:mr-auto']" :disabled="saving || readOnly" data-testid="f-delete" @click="askDelete">刪除</Button>
+          <Button v-if="form?.id && !form.check" variant="outline" :class="control.page" :disabled="saving || readOnly || formDirty" data-testid="f-apply" @click="openPicker(tasks.find((t) => t.id === form.id))">套用到同班其他學生</Button>
           <Button variant="outline" :class="control.page" :disabled="saving" @click="closeForm">取消</Button>
-          <Button :class="control.page" :disabled="!form || saving || readOnly || !!reviewConflict" data-testid="f-save" @click="submit">儲存</Button>
+          <Button v-if="form?.check?.complete" ref="checkAction" :class="control.page" :disabled="saving" data-testid="f-resume" @click="resumeDraft">回到編輯</Button>
+          <Button v-else-if="form?.check" ref="checkAction" :class="control.page" :disabled="saving" data-testid="f-recheck" @click="checkDraft">{{ saving ? '核對中…' : '重新核對' }}</Button>
+          <Button v-else :class="control.page" :disabled="!form || saving || readOnly || !!reviewConflict" data-testid="f-save" @click="submit">儲存</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

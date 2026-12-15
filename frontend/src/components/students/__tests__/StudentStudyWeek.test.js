@@ -1,53 +1,16 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { flushPromises, mount } from '@vue/test-utils';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { flushPromises } from '@vue/test-utils';
 import axe from 'axe-core';
-
-vi.mock('../../../lib/authedFetch', () => ({ authedFetch: vi.fn() }));
-vi.mock('../../../lib/sessionDates', () => ({ ymdInTaipei: () => '2026-11-13' }));
-import { authedFetch } from '../../../lib/authedFetch';
-import StudentStudyWeek from '../StudentStudyWeek.vue';
 import { Dialog } from '../../ui/dialog';
-
-const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
-const task = (id, due_date, extra = {}) => ({ id, student_id: 1, plan_unit_id: null, title: `任務${id}`, kind: 'homework', due_date, minutes: null, note: null, done_at: null, ...extra });
-const PLAN = {
-  id: 5, title: '七年級數學', status: 'active', percent_done: 25, units_behind: 1,
-  next_exam: { sequence: 2, label: '第二次段考', start_date: '2026-12-01', days_left: 18 },
-  units: [
-    { id: 11, sort_order: 1, title: '整數', planned_start: '2026-11-02', planned_end: '2026-11-08' },
-    { id: 12, sort_order: 2, title: '分數', planned_start: '2026-11-09', planned_end: '2026-11-20' },
-  ],
-};
-const TASKS = [task(1, '2026-11-09', { title: '預習第三章', kind: 'preview', minutes: 30 }), task(2, '2026-11-11', { title: '寫習作', plan_unit_id: 12 }), task(3, '2026-11-13', { title: '訂正小考', kind: 'correction', done_at: '2026-11-12 18:00:00' })];
+import { button, PLAN, byId, json, mockStudyWeek, mountIt, task, TASKS } from './studyWeekFixture';
 
 let calls;
 let routes;
 let tasks;
-const wrappers = [];
-const stubs = { DialogContent: { template: '<section><slot /></section>' } };
-const mountIt = async (props = {}) => {
-  const w = mount(StudentStudyWeek, { props: { studentId: 1, ...props }, global: { stubs }, attachTo: document.body });
-  wrappers.push(w);
-  await flushPromises();
-  return w;
-};
-const byId = (w, id) => w.find(`[data-testid="${id}"]`);
-const button = (w, text) => w.findAll('button').find((b) => b.text() === text);
-
 beforeEach(() => {
-  calls = []; routes = {}; tasks = TASKS;
-  authedFetch.mockReset();
-  authedFetch.mockImplementation(async (url, init = {}) => {
-    const method = init.method || 'GET';
-    calls.push({ method, url, body: init.body ? JSON.parse(init.body) : null });
-    const custom = Object.entries(routes).find(([k]) => `${method} ${url}`.includes(k));
-    if (custom) return custom[1](url, init);
-    if (url.includes('/learning-plans')) return json({ data: [PLAN] });
-    if (method === 'GET') return json({ data: tasks });
-    return json({ data: tasks[0] });
-  });
+  tasks = TASKS;
+  ({ calls, routes } = mockStudyWeek(() => tasks));
 });
-afterEach(() => { wrappers.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = ''; });
 
 describe('review from a specific plan unit', () => {
   const reviewTarget = { studentId: 1, campusId: 3, planId: 5, unitId: 12 };
@@ -306,7 +269,11 @@ describe('StudentStudyWeek (issue 5269 step 2)', () => {
     await byId(w, 'f-minutes').setValue('25');
     await byId(w, 'f-note').setValue('第一到三課');
     await byId(w, 'f-unit').setValue('12');
-    tasks = [...TASKS, task(7, '2026-11-12', { title: '背單字' })];
+    routes['POST /api/v1/students/1/study-tasks'] = (_, init) => {
+      const saved = task(7, '2026-11-12', JSON.parse(init.body));
+      tasks = [...TASKS, saved];
+      return json({ data: saved }, 201);
+    };
     await byId(w, 'f-save').trigger('click'); await flushPromises();
     const post = calls.find((c) => c.method === 'POST');
     expect(post.url).toBe('/api/v1/students/1/study-tasks');
@@ -349,7 +316,11 @@ describe('StudentStudyWeek (issue 5269 step 2)', () => {
     expect(byId(w, 'form-error').text()).toContain('伺服器忙碌');
     expect(byId(w, 'f-title').element.value).toBe('背單字');
     expect(byId(w, 'f-note').element.value).toBe('備註內容');
+    expect(byId(w, 'f-save').exists()).toBe(false);
+    await byId(w, 'f-resume').trigger('click');
     expect(byId(w, 'f-save').element.disabled).toBe(false);
+    expect(byId(w, 'f-note').element.value).toBe('備註內容');
+    expect(calls.filter(c => c.method === 'POST')).toHaveLength(1);
   });
 
   it('403 on write: says so clearly and removes the write controls', async () => {
@@ -374,16 +345,24 @@ describe('StudentStudyWeek (issue 5269 step 2)', () => {
     expect(byId(w, 'f-title').element.value).toBe('寫習作');
     expect(byId(w, 'f-unit').element.value).toBe('12');
     await byId(w, 'f-date').setValue('2026-11-14');
+    routes['PATCH /api/v1/study-tasks/2'] = (_, init) => {
+      const edited = { ...TASKS[1], ...JSON.parse(init.body) };
+      tasks = TASKS.map(t => t.id === 2 ? edited : t);
+      return json({ data: edited });
+    };
     await byId(w, 'f-save').trigger('click'); await flushPromises();
     const patch = calls.find((c) => c.method === 'PATCH');
     expect(patch.url).toBe('/api/v1/study-tasks/2');
     expect(patch.body).toMatchObject({ title: '寫習作', due_date: '2026-11-14', plan_unit_id: 12 });
+    expect(byId(w, 'notice').text()).toBe('已儲存');
+    expect(byId(w, 'day-2026-11-14').text()).toContain('寫習作');
   });
 
   it('says when a task was moved out of the shown week', async () => {
     const w = await mountIt();
     await byId(w, 'title-2').trigger('click');
     await byId(w, 'f-date').setValue('2026-11-20');
+    routes['PATCH /api/v1/study-tasks/2'] = () => json({ data: { ...TASKS[1], due_date: '2026-11-20' } });
     tasks = TASKS.filter((t) => t.id !== 2);
     await byId(w, 'f-save').trigger('click'); await flushPromises();
     expect(byId(w, 'notice').text()).toContain('已移到 週五 11/20');
