@@ -270,20 +270,29 @@ class ContractRenewalTest extends TestCase
         $data = ['preview_id' => $p['preview_id'], 'state_hash' => $p['state_hash'], 'mode' => 'purchase_batch', 'payload' => $payload];
         $never = function () { $this->fail('execute must not run'); };
 
-        $stale = $svc->confirm($c, ['state_hash' => 'x'] + $data, 1, 'director', true, $never);
+        foreach ([[], [2]] as $campuses) {
+            try {
+                $svc->confirm($c, $data, 1, 'director', true, $never, $campuses);
+                $this->fail('a missing or foreign billing scope must not authorize a renewal');
+            } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
+                $this->assertSame(403, $e->getResponse()->getStatusCode());
+            }
+        }
+
+        $stale = $svc->confirm($c, ['state_hash' => 'x'] + $data, 1, 'director', true, $never, [1]);
         $this->assertSame(409, $stale->getStatusCode());
 
         $bad = ['sessions' => 0, 'start_date' => '2032-04-06'];
         $pb = $svc->preview($c, $bad + ['mode' => 'purchase_batch'], 1, 'director');
-        $blocked = $svc->confirm($c, ['preview_id' => $pb['preview_id'], 'state_hash' => $pb['state_hash'], 'mode' => 'purchase_batch', 'payload' => $bad], 1, 'director', true, $never);
+        $blocked = $svc->confirm($c, ['preview_id' => $pb['preview_id'], 'state_hash' => $pb['state_hash'], 'mode' => 'purchase_batch', 'payload' => $bad], 1, 'director', true, $never, [1]);
         $this->assertSame(422, $blocked->getStatusCode());
 
-        $ok = $svc->confirm($c, $data, 1, 'director', true, fn ($mode, $pl, $pv, $locked) => response()->json(['new_course' => ['id' => 9]], 201));
+        $ok = $svc->confirm($c, $data, 1, 'director', true, fn ($mode, $pl, $pv, $locked) => response()->json(['new_course' => ['id' => 9]], 201), [1]);
         $this->assertSame(201, $ok->getStatusCode());
         $this->assertSame('purchase_batch', $ok->getData(true)['mode']);
         $this->assertSame(['view_new_course', 'record_payment'], $ok->getData(true)['next_actions']);
 
-        $fail = $svc->confirm($c, $data, 1, 'director', true, fn () => response()->json(['message' => 'boom'], 409));
+        $fail = $svc->confirm($c, $data, 1, 'director', true, fn () => response()->json(['message' => 'boom'], 409), [1]);
         $this->assertSame('boom', $fail->getData(true)['message']);
     }
 }

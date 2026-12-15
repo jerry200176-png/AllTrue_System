@@ -8,17 +8,17 @@ function flow() {
   const schedule = { first_session_date: '2027-01-05', last_session_date: '2027-01-12', created_sessions: 2 };
   const preview = {
     preview_id: 'preview', state_hash: 'hash', mode, severity: 'ok', schedule: { ...schedule, day_time_slots: [{ day: 2, start_time: '14:00', duration_minutes: 75 }] }, source_course: { id: 10 },
-    proposed_course: { charge: 2450, teacher_id: 5 }, billing: { amount_due: 2450 },
+    proposed_course: { sessions: 2, charge: 2450, teacher_id: 5 }, billing: { amount_due: 2450 },
   };
   const receipt = {
     mode, receipt_id: 'receipt', preview_id: preview.preview_id,
-    new_course: { ...schedule, id: 11, teacher_id: 5, paid: 0, charge: 2450 },
+    new_course: { ...schedule, id: 11, teacher_id: 5, paid: 0, charge: 2450, session_count: 2 },
   };
   const ask = vi.fn(async () => true);
   const owns = vi.fn(() => true);
   const request = vi.fn(async url => ({ ok: true, json: async () => url.endsWith('preview') ? preview : receipt }));
   const submit = () => submitRenewalBatch({ course, body, replacement: { id: 5, name: '新老師' }, token: 'test', request, owns, ask });
-  return { ask, owns, receipt, request, preview, submit };
+  return { ask, owns, receipt, request, preview, submit, body, course };
 }
 
 describe('standalone count renewal', () => {
@@ -42,6 +42,16 @@ describe('standalone count renewal', () => {
     expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ mode, preview_id: 'preview', state_hash: 'hash', payload });
   });
 
+  it('checks purchased and scheduled lessons separately even past the two-year horizon', async () => {
+    const { body, ask, course, request, preview, receipt, submit, owns } = flow();
+    body.sessions = preview.proposed_course.sessions = receipt.new_course.session_count = 120;
+    preview.schedule.created_sessions = receipt.new_course.created_sessions = 105;
+    expect(await submit()).toMatchObject({ session_count: 120, created_sessions: 105 });
+    expect(ask.mock.calls[0][0].message).toMatch(/120 堂.*已排 105 堂.*待排 15 堂/s);
+    expect(await submitRenewalBatch({ body, ask, course, request, owns })).toMatchObject({ session_count: 120, created_sessions: 105 });
+    expect(ask).toHaveBeenCalledOnce();
+  });
+
   it.each(['dismiss', 'preview', 'confirm'])('never writes after losing ownership at %s', async phase => {
     const { ask, owns, request, submit } = flow();
     if (phase === 'dismiss') ask.mockResolvedValueOnce(false);
@@ -58,7 +68,7 @@ describe('standalone count renewal', () => {
     if (field === 'course') preview.source_course.id = 99;
     if (field === 'hash') preview.state_hash = '';
     if (field === 'charge') preview.billing.amount_due = 0;
-    if (field === 'count') preview.schedule.created_sessions = 1;
+    if (field === 'count') preview.proposed_course.sessions = 1;
     if (field === 'slots') preview.schedule.day_time_slots = [];
     if (field === 'status') preview.severity = 'blocked';
     await expect(submit()).rejects.toThrow('無法核對新批次');
@@ -66,7 +76,7 @@ describe('standalone count renewal', () => {
     expect(request).toHaveBeenCalledOnce();
   });
 
-  it.each(['teacher', 'same', 'preview', 'paid', 'charge', 'date', 'count', 'missing'])('does not report a bad %s receipt as success or retry a write', async field => {
+  it.each(['teacher', 'same', 'preview', 'paid', 'charge', 'date', 'count', 'purchased', 'missing'])('does not report a bad %s receipt as success or retry a write', async field => {
     const { request, receipt, submit } = flow();
     if (field === 'teacher') receipt.new_course.teacher_id = 3;
     if (field === 'same') receipt.new_course.id = 10;
@@ -74,7 +84,8 @@ describe('standalone count renewal', () => {
     if (field === 'paid') receipt.new_course.paid = 1;
     if (field === 'charge') receipt.new_course.charge = 0;
     if (field === 'date') receipt.new_course.first_session_date = '2027-01-01';
-    if (field === 'count') receipt.new_course.created_sessions = 0;
+    if (field === 'count') receipt.new_course.created_sessions = 1;
+    if (field === 'purchased') receipt.new_course.session_count = 1;
     if (field === 'missing') receipt.new_course = null;
     await expect(submit()).rejects.toThrow('未能核對新批次');
     expect(request).toHaveBeenCalledTimes(2);

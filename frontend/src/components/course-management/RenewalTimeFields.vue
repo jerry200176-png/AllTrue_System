@@ -8,21 +8,20 @@ import { Input } from '../ui/input';
 const props = defineProps({
   form: { type: Object, required: true },
   disabled: Boolean,
-  teachers: { type: Array, default: () => [] },
 });
-const partnerTeachers = ref([]);
+const campusTeachers = ref([]);
 const loading = ref(false);
 const unavailable = ref(false);
 const retry = ref(0);
 const choices = computed(() => buildCreateTeacherOptions(
-  props.form.teaching_campus_id ? partnerTeachers.value : props.teachers,
+  campusTeachers.value,
 ).filter(row => row.id !== props.form.original_teacher_id));
 
 watch(() => [props.form, retry.value], async ([form], _, onCleanup) => {
-  partnerTeachers.value = [];
+  campusTeachers.value = [];
   unavailable.value = false;
   loading.value = false;
-  if (!form.teaching_campus_id) return;
+  if (!form.teaching_campus_id || !form.student_id) return;
   const controller = new AbortController();
   onCleanup(() => controller.abort());
   loading.value = true;
@@ -33,7 +32,7 @@ watch(() => [props.form, retry.value], async ([form], _, onCleanup) => {
     });
     const rows = res.ok ? await res.json() : null;
     if (!Array.isArray(rows)) throw new Error();
-    if (!controller.signal.aborted) partnerTeachers.value = rows;
+    if (!controller.signal.aborted) campusTeachers.value = rows;
   } catch {
     if (!controller.signal.aborted) unavailable.value = true;
   } finally {

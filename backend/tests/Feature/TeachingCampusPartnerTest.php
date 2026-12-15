@@ -248,6 +248,46 @@ class TeachingCampusPartnerTest extends TestCase
         $this->assertSame(2, StudentClass::count());
     }
 
+    public function test_renewal_teacher_pickers_and_writes_require_an_approved_or_legacy_binding(): void
+    {
+        $source = $this->renewableCourse();
+        $base = "/api/v1/student-classes/{$source->ID}";
+        $this->withToken($this->directorToken);
+        $payload = ['sessions' => 2, 'start_date' => now()->addDays(14)->toDateString(), 'teacher_id' => $this->partnerTeacherId];
+        $preview = $this->postJson("$base/renewal-preview", ['mode' => 'purchase_batch'] + $payload)->assertOk();
+        foreach ([self::BILLING => $this->homeTeacherId, self::PARTNER => $this->partnerTeacherId] as $campus => $id) {
+            $link = DB::table('UserCampus')->where('UserID', $id)->where('CampusID', $campus);
+            $url = "/api/v1/teachers?teaching_campus_id=$campus&student_id={$source->StudentID}";
+            $this->assertContains($id, array_column($this->getJson($url)->assertOk()->json(), 'id'));
+            $link->update(['Approved' => 0]);
+            $this->assertNotContains($id, array_column($this->getJson($url)->assertOk()->json(), 'id'));
+            $this->assertNotNull(TeachingCampus::teacherRefusal($id, $campus));
+        }
+        $this->postJson("$base/renewal-confirm", ['mode' => 'purchase_batch', 'preview_id' => $preview->json('preview_id'),
+            'state_hash' => $preview->json('state_hash'), 'payload' => $payload])->assertUnprocessable();
+        $this->postJson("$base/purchase-batch", $payload)->assertUnprocessable();
+        $this->assertSame(1, StudentClass::count());
+    }
+
+    public function test_time_only_renewal_cannot_silently_move_to_another_room_or_campus(): void
+    {
+        $source = $this->renewableCourse();
+        $date = now()->addDays(14);
+        $base = "/api/v1/student-classes/{$source->ID}";
+        $this->withToken($this->directorToken);
+        $payload = ['sessions' => 2, 'start_date' => $date->toDateString(),
+            'day_time_slots' => [['day' => $date->dayOfWeekIso, 'start_time' => '16:00', 'duration_minutes' => 60]]];
+        $preview = $this->postJson("$base/renewal-preview", ['mode' => 'purchase_batch'] + $payload)->assertOk();
+        foreach ([['room_id' => $this->room(self::PARTNER)], ['room_id' => null, 'teaching_campus_id' => null]] as $change) {
+            DB::table('StudentClass')->where('ID', $source->ID)->update($change);
+            $this->postJson("$base/renewal-confirm", ['mode' => 'purchase_batch', 'preview_id' => $preview->json('preview_id'),
+                'state_hash' => $preview->json('state_hash'), 'payload' => $payload])->assertConflict();
+        }
+        $this->postJson("$base/purchase-batch", $payload + ['class_type' => 'tutoring', 'teacher_id' => $this->homeTeacherId])
+            ->assertUnprocessable();
+        $this->assertSame(1, StudentClass::count());
+    }
+
     public function test_renewal_teacher_must_be_active_at_the_teaching_campus_even_after_preview(): void
     {
         $source = $this->renewableCourse();

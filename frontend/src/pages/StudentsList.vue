@@ -919,7 +919,7 @@
             <Input :disabled="addSessionsSubmitting" id="student-renewal-session-price" v-model.number="addSessionPrice" type="number" min="0" step="any" :class="STUDENT_EDITOR_INPUT" />
           </div>
           <RenewalTimeFields v-if="!isPackageMember(selectedCourse) && !isTutoringCourse(selectedCourse)"
-            :form="newBatch" :teachers="teachers" :disabled="addSessionsSubmitting" />
+            :form="newBatch" :disabled="addSessionsSubmitting" />
           <div v-if="isTutoringCourse(selectedCourse) && selectedCourse?.payment_type === 'monthly'" class="tw:grid tw:gap-1.5">
             <Label for="student-renew-end">下一期結束日期</Label>
             <Input :disabled="addSessionsSubmitting" id="student-renew-end" v-model="tutoringEndDate" type="date" :min="addSessionStartDate" :class="STUDENT_EDITOR_INPUT" />
@@ -2073,11 +2073,10 @@ const loadStudents = async ({ quiet = false } = {}) => {
 };
 
 const loadTeachers = async () => {
-  const branch = Number(props.branchId || 0);
   try {
     const token = await getAccessToken();
-    if (Number(props.branchId || 0) !== branch) return;
     if (!token) { teachers.value = []; return; }
+    const branch = Number(props.branchId || 0);
     const params = new URLSearchParams({ per_page: 'all' });
     if (branch > 0) params.set('branch_id', String(branch));
     const res = await authedFetch(`/api/v1/teachers?${params.toString()}`, {
@@ -2113,12 +2112,11 @@ const loadTeachers = async () => {
         };
       })
       .filter(Boolean);
-    if (Number(props.branchId || 0) !== branch) return;
     teachers.value = branch > 0
       ? normalized.filter((t) => (t.branch_ids || []).includes(branch) || Number(t.branch_id || 0) === branch)
       : normalized;
   } catch (_) {
-    if (Number(props.branchId || 0) === branch) teachers.value = [];
+    teachers.value = [];
   }
 };
 
@@ -3624,7 +3622,7 @@ const openAddSessionsForCourse = (course) => {
   addSessionsError.value = '';
   addSessionCount.value = 8;
   addSessionPrice.value = renewalSessionPrice(course);
-  newBatch.value = renewalAssignment(course);
+  newBatch.value = renewalAssignment(course, props.branchId);
   addSessionStartDate.value = ymdInTaipei();
   tutoringEndDate.value = '';
   if (isTutoringCourse(course)) {
@@ -3763,7 +3761,7 @@ const submitAddSessions = async () => {
       title: '已建立續課批次', variant: 'success',
       description: formatRenewSuccessMessage({
         kind: 'purchase', studentName, subject: course?.subject_name || course?.subject || '',
-        sessions: newCourse.created_sessions, firstDate: newCourse.first_session_date, lastDate: newCourse.last_session_date,
+        sessions: newCourse.session_count, scheduled: newCourse.created_sessions, firstDate: newCourse.first_session_date, lastDate: newCourse.last_session_date,
       }),
     });
   } catch (e) {

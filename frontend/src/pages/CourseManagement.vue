@@ -1126,7 +1126,6 @@
     </Dialog>
 
     <PurchaseSessionsModal
-      :teachers="teachers"
       :show="showPurchaseModal"
       :placement="purchaseAsSheet ? 'right' : 'center'"
       :form="purchaseForm"
@@ -3374,7 +3373,7 @@ function openPurchaseModal(course) {
     student_name: course?.student_name || '—',
     subject: course?.subject || 'Math',
     package_op: 'add',
-    ...renewalAssignment(course),
+    ...renewalAssignment(course, props.branchId),
     price_per_session: renewalSessionPrice(course),
   };
   if (course?.class_type === 'trial') {
@@ -3573,7 +3572,7 @@ async function submitPurchaseSessions() {
         kind: 'purchase',
         studentName: course?.student_name || '',
         subject: course?.subject_name || course?.subject || '',
-        sessions: newCourse.created_sessions,
+        sessions: newCourse.session_count, scheduled: newCourse.created_sessions,
         firstDate: newCourse.first_session_date || '',
         lastDate: newCourse.last_session_date || '',
       }),
@@ -5336,7 +5335,6 @@ const loadTeachers = async () => {
   }
   try {
     const token = await getAccessToken();
-    if (String(props.branchId) !== currentBranchId) return;
     if (!token) { teachers.value = []; return; }
     const params = new URLSearchParams({
       per_page: 'all',
@@ -5358,10 +5356,9 @@ const loadTeachers = async () => {
     });
     const dedupById = new Map();
     filteredRows.forEach((teacher) => dedupById.set(String(teacher.id), teacher));
-    if (String(props.branchId) !== currentBranchId) return;
     teachers.value = Array.from(dedupById.values()).map((t) => ({
       id: t.id,
-      username: t.username || t.name || t.Name,
+      username: t.username,
       branch_ids: Array.isArray(t.branch_ids) ? t.branch_ids : [],
     }));
 
@@ -5372,7 +5369,7 @@ const loadTeachers = async () => {
       editForm.value.teacher_id = '';
     }
   } catch (_) {
-    if (String(props.branchId) === currentBranchId) teachers.value = [];
+    teachers.value = [];
   }
 };
 

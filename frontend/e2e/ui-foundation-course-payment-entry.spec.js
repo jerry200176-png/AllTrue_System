@@ -25,7 +25,7 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
       await page.route('**/student-classes/7101/renewal-preview', route => route.fulfill({ json: {
         mode: 'purchase_batch', severity: 'ok', preview_id: 'p-7101', state_hash: 's-7101', source_course: { id: 7101 },
         schedule: { ...period, day_time_slots: route.request().postDataJSON().day_time_slots },
-        proposed_course: { teacher_id, charge: 8000 }, billing: { amount_due: 8000 },
+        proposed_course: { sessions: 8, teacher_id, charge: 8000 }, billing: { amount_due: 8000 },
       } }));
       await page.route('**/student-classes/7101/renewal-confirm', async route => {
         const { payload, preview_id, state_hash } = route.request().postDataJSON();
@@ -36,7 +36,7 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
           return route.fulfill({ status: 409, json: { message: '老師在這個時段已有其他課程' } });
         }
         return route.fulfill({ status: 201, json: { preview_id, mode: 'purchase_batch', receipt_id: 'receipt',
-          new_course: { ...period, id: 7102, charge: 8000, paid: 0, teacher_id } } });
+          new_course: { ...period, id: 7102, session_count: 8, charge: 8000, paid: 0, teacher_id } } });
       });
       await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1');
       await expect(page.locator('html')).toHaveAttribute('data-text-size', size);

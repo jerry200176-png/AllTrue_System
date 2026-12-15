@@ -54,11 +54,11 @@ test.describe('billing renewal on iPhone', () => {
         if (pathname === '/api/v1/student-classes') return route.fulfill({ json: { data: [course], total: 1 } });
         if (request.method() !== 'GET' && pathname.endsWith('/purchase-batch')) renewals.push(pathname);
         if (pathname === '/api/v1/teachers') {
-          const partner = new URL(request.url()).searchParams.get('teaching_campus_id') === '3';
-          return route.fulfill({ json: partner ? [{ id: 51, name: '合作分校老師' }] : [
-            { id: 50, name: '新老師', username: '新老師', branch_ids: [1], status: 'active' },
-            { id: 52, name: '離職老師', branch_ids: [1], status: 'inactive' },
-          ] });
+          const params = new URL(request.url()).searchParams;
+          if (!params.has('teaching_campus_id')) return route.fulfill({ json: [{ id: 52, name: '待審老師', branch_ids: [1] }] });
+          expect(params.get('student_id')).toBe('99');
+          const partner = params.get('teaching_campus_id') === '3';
+          return route.fulfill({ json: partner ? [{ id: 51, name: '合作分校老師' }] : [{ id: 50, name: '新老師' }] });
         }
         if (pathname.endsWith('/42/renewal-preview')) {
           const payload = request.postDataJSON();
@@ -72,7 +72,7 @@ test.describe('billing renewal on iPhone', () => {
           const body = request.postDataJSON();
           renewals.push(body);
           return route.fulfill({ status: 201, json: { preview_id: body.preview_id, mode: 'purchase_batch', receipt_id: 'receipt-62',
-            new_course: { id: 62, teacher_id: body.payload.teacher_id, charge: 8000, paid: 0, created_sessions: 8,
+            new_course: { id: 62, session_count: 8, teacher_id: body.payload.teacher_id, charge: 8000, paid: 0, created_sessions: 8,
               first_session_date: '2027-01-05', last_session_date: '2027-01-28' } } });
         }
         return route.fulfill({ json: { data: [], total: 0 } });
@@ -116,6 +116,7 @@ test.describe('billing renewal on iPhone', () => {
         const teacherId = schedule === 'partner' ? 51 : 50;
         await expect(picker.locator('option')).toHaveCount(2);
         await picker.selectOption(String(teacherId));
+        await expect(picker.getByText('待審老師')).toHaveCount(0);
         const start = renewal.getByLabel('開始時間', { exact: true }).first();
         await expect(start).toHaveValue('16:15');
         await start.fill('15:30');

@@ -195,6 +195,13 @@ final class TeachingCampus
             : '這個上課分校已不是合作分校，請重新選擇上課分校。';
     }
 
+    /** Same approval rule as UserCampus::isApproved, including legacy NULL links. */
+    private static function approvedBindings(int $campusId): \Illuminate\Database\Query\Builder
+    {
+        return DB::table('UserCampus')->where('CampusID', $campusId)
+            ->where(fn ($q) => $q->where('Approved', true)->orWhereNull('Approved'));
+    }
+
     /** An active teacher (type T) bound to the teaching campus, else a refusal. */
     public static function teacherRefusal(int $teacherId, int $teachingCampusId, bool $lock = false): ?string
     {
@@ -204,7 +211,7 @@ final class TeachingCampus
         if (!$active) {
             return '請選擇在職老師。沒有變更任何資料。';
         }
-        $bound = DB::table('UserCampus')->where('UserID', $teacherId)->where('CampusID', $teachingCampusId)
+        $bound = self::approvedBindings($teachingCampusId)->where('UserID', $teacherId)
             ->when($lock, fn ($q) => $q->sharedLock())->exists();
 
         return $bound ? null : '所選老師沒有綁定上課分校。沒有變更任何資料。';
@@ -292,7 +299,7 @@ final class TeachingCampus
     {
         return DB::table('User')->where('type', 'T')
             ->where(fn ($q) => $q->whereNull('status')->orWhere('status', 'active'))
-            ->whereIn('id', DB::table('UserCampus')->select('UserID')->where('CampusID', $campusId))
+            ->whereIn('id', self::approvedBindings($campusId)->select('UserID'))
             ->orderBy('Name')->get(['id', 'Name'])
             ->map(fn ($t) => ['id' => (int) $t->id, 'name' => (string) $t->Name])->all();
     }

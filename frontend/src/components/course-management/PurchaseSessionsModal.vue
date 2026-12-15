@@ -12,7 +12,7 @@
       <label for="purchase-sheet-start">新批次開始日期</label>
       <input :disabled="submitting" class="tw:text-tpl-body" id="purchase-sheet-start" v-model="form.start_date" type="date" />
     </div>
-    <RenewalTimeFields :teachers="teachers" v-if="!isPackageMode && !isTrialMode" :form="form" :disabled="submitting" />
+    <RenewalTimeFields v-if="!isPackageMode && !isTrialMode" :form="form" :disabled="submitting" />
     <div v-if="form.price_per_session != null" class="form-group">
       <label for="purchase-sheet-session-price">新批次單堂費用</label>
       <input :disabled="submitting" class="tw:text-tpl-body" id="purchase-sheet-session-price" v-model.number="form.price_per_session" type="number" min="0" step="any" />
@@ -65,7 +65,7 @@
         <label for="purchase-modal-start">新批次開始日期</label>
         <input :disabled="submitting" class="tw:text-tpl-body" id="purchase-modal-start" v-model="form.start_date" type="date" />
       </div>
-      <RenewalTimeFields :teachers="teachers" v-if="!isPackageMode && !isTrialMode" :form="form" :disabled="submitting" />
+      <RenewalTimeFields v-if="!isPackageMode && !isTrialMode" :form="form" :disabled="submitting" />
       <div v-if="form.price_per_session != null" class="form-group">
         <label for="purchase-modal-session-price">新批次單堂費用</label>
         <input :disabled="submitting" class="tw:text-tpl-body" id="purchase-modal-session-price" v-model.number="form.price_per_session" type="number" min="0" step="any" />
@@ -92,7 +92,6 @@ import { Alert } from '../ui/alert';
 import { getSubjectLabel } from '../../lib/constants';
 
 const props = defineProps({
-  teachers: { type: Array, default: () => [] },
   show: Boolean,
   errorMessage: { type: String, default: '' },
   placement: { type: String, default: 'center' },

@@ -25,7 +25,7 @@ export const scheduleDisplayLines = (course) => {
 };
 
 // The original lesson slots belong to the old contract. Only explicit edits are submitted.
-export function renewalAssignment(course) {
+export function renewalAssignment(course, branchId) {
   const days = course.days_of_week?.length ? course.days_of_week : [course.day_of_week].filter(Boolean);
   const slots = course.day_time_slots?.length ? course.day_time_slots : days.map(day => ({ day, start_time: course.start_time }));
   return {
@@ -37,7 +37,7 @@ export function renewalAssignment(course) {
     replacement: null,
     original_teacher_id: Number(course.teacher_id ?? course.TeacherID),
     original_teacher: course.teacher_name || '',
-    teaching_campus_id: Number(course.teaching_campus_id) || null,
+    teaching_campus_id: Number(course.teaching_campus_id || course.campus_id || course.branch_id || branchId) || null,
     student_id: Number(course.student_id ?? course.StudentID),
   };
 }
@@ -88,7 +88,8 @@ export async function submitRenewalBatch({ course, body, token, replacement, req
     if (!slotLines.length || slotLines.length !== schedule.day_time_slots.length
       || !preview_id || !state_hash || preview.mode !== mode || !['ok', 'warning'].includes(preview.severity)
       || Number(preview.source_course?.id) !== Number(course.id) || proposed?.teacher_id !== teacherId
-      || schedule?.created_sessions !== body.sessions || !schedule?.first_session_date || !schedule.last_session_date
+      || proposed.sessions !== body.sessions || !Number.isInteger(schedule.created_sessions)
+      || schedule.created_sessions <= 0 || schedule.created_sessions > body.sessions || !schedule.first_session_date || !schedule.last_session_date
       || !Number.isFinite(billing?.amount_due) || billing.amount_due !== proposed.charge) throw new Error(invalidPreview);
     const accepted = await ask({
       title: '核對新批次',
@@ -96,6 +97,8 @@ export async function submitRenewalBatch({ course, body, token, replacement, req
         [course.student_name, course.subject_name || course.subject, replacement?.name || course.teacher_name || '沿用原老師'].filter(Boolean).join(' · '),
         schedule.first_session_date + ' ～ ' + schedule.last_session_date,
         ...slotLines,
+        ...(schedule.created_sessions < body.sessions
+          ? ['購買 ' + body.sessions + ' 堂，已排 ' + schedule.created_sessions + ' 堂，待排 ' + (body.sessions - schedule.created_sessions) + ' 堂'] : []),
         body.sessions + ' 堂，應收 ' + billing.amount_due.toLocaleString('zh-TW') + ' 元',
         ...((preview.warnings || []).map(w => w.message)),
       ].join('\n'),
@@ -105,12 +108,13 @@ export async function submitRenewalBatch({ course, body, token, replacement, req
     result = await post('renewal-confirm', { mode, preview_id, state_hash, payload }, invalidReceipt);
     const next = result?.new_course;
     if (!result?.receipt_id || result.preview_id !== preview_id || result.mode !== mode || next?.teacher_id !== teacherId
-      || next?.charge !== billing.amount_due || next?.first_session_date !== schedule.first_session_date || next?.last_session_date !== schedule.last_session_date) {
+      || next?.created_sessions !== schedule.created_sessions || next?.charge !== billing.amount_due || next?.first_session_date !== schedule.first_session_date || next?.last_session_date !== schedule.last_session_date) {
       throw new Error(invalidReceipt);
     }
   }
   const next = result?.new_course;
   if (!Number.isInteger(next?.id) || next.id <= 0 || next.id === Number(course.id)
-    || next.paid !== 0 || next.created_sessions !== body.sessions) throw new Error(invalidReceipt);
+    || next.paid !== 0 || next.session_count !== body.sessions || !Number.isInteger(next.created_sessions)
+    || next.created_sessions < 0 || next.created_sessions > next.session_count) throw new Error(invalidReceipt);
   return next;
 }

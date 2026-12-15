@@ -3751,7 +3751,8 @@ class StudentClassController extends Controller
 
         return app(ContractRenewal::class)->confirm(
             $studentClass, $data, $this->currentActorId(), (string) $request->attributes->get('auth_role'),
-            $this->canApplyTransactionDiscount($request), $execute
+            $this->canApplyTransactionDiscount($request), $execute,
+            array_map('intval', (array) $request->attributes->get('auth_campus_ids', []))
         );
     }
 
