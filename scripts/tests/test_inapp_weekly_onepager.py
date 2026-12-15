@@ -30,8 +30,10 @@ class OnePagerTest(unittest.TestCase):
         snap = {**SNAP, "weekly": {**WEEKLY, "logged_not_done": [[405, 7], [416, 8], [421, 0], [430, 9]]}}
         issues = ISSUES + [{"number": 7, "state": "CLOSED"}, {"number": 8, "state": "OPEN"}]  # 9 is not in the list: unknown, not stale
         _, body = op.render(snap, issues, MONDAY, OWNER)
-        self.assertIn("- 已記錄、還沒做：4 筆；其中 issue 已關、回報者還沒收到結果：1 筆（#405）", body)
-        self.assertIn("已記錄、還沒做：0 筆；其中 issue 已關、回報者還沒收到結果：0 筆（無）", op.render(SNAP, ISSUES, MONDAY, OWNER)[1])
+        self.assertIn("已記錄、還沒做共 4 筆，工單已關、站內仍待核對 1 筆（`#405`）", body)
+        self.assertNotIn("還沒收到", body)
+        self.assertIn("缺少已記錄清單", op.render(SNAP, ISSUES, MONDAY, OWNER)[1])
+        self.assertNotIn("已記錄、還沒做共 0 筆", op.render(SNAP, ISSUES, MONDAY, OWNER)[1])
         for bad in ([[405]], [[0, 7]], [["405", 7]], [[405, -1]], "x"):
             with self.assertRaises(SystemExit):
                 op.render({**SNAP, "weekly": {**WEEKLY, "logged_not_done": bad}}, ISSUES, MONDAY, OWNER)
@@ -89,7 +91,7 @@ class OnePagerTest(unittest.TestCase):
 
     def test_body_has_every_section_with_ids_only(self):
         _, body = op.render(SNAP, ISSUES, MONDAY, OWNER)
-        for needle in ("#401、#402、#403", "#390", "#380、#381", "超過 30 天：1 筆（#300）", "#402", "重開）：1 筆（#350）"):
+        for needle in ("`#401`、`#402`、`#403`", "`#390`", "`#380`、`#381`", "超過 30 天：1 筆（`#300`）", "`#402`", "重開）：1 筆（`#350`）"):
             self.assertIn(needle, body)
         self.assertIn("帳務／繳費 2 筆", body)
         self.assertLess(body.index("帳務／繳費"), body.index("畫面操作"))
@@ -124,6 +126,60 @@ class OnePagerTest(unittest.TestCase):
 def _issue(num, created, labels=(), inapp=None, author="owner"):
     return {"number": num, "title": f"[in-app #{inapp or num + 1000}] t", "body": "", "author": {"login": author},
             "createdAt": created, "labels": [{"name": n} for n in labels], "comments": []}
+
+
+class LoggedReviewTest(unittest.TestCase):
+    def setUp(self):
+        self.snap = {**SNAP, "schema_version": "bug-sla-weekly-v1", "read_only": True, "pii_redacted": True,
+                     "weekly": {**WEEKLY, "logged_not_done": []}}
+        self.closed = {**_issue(701, SNAP["generated_at"], ["in-app:logged"], inapp=405), "state": "CLOSED"}
+
+    def body(self, issues, pairs=(), cap=None):
+        snap = {**self.snap, "weekly": {**WEEKLY, "logged_not_done": list(pairs)}}
+        return op.render(snap, issues, MONDAY, OWNER, cap)[1]
+
+    def test_answered_but_still_listed_and_shared_issues_remain_pending(self):
+        shared = {**self.closed, "comments": [{"author": {"login": OWNER}, "body": "SourceRef: alltrue:bug_report:416"}]}
+        for pairs in ([[405, 701], [416, 701]], [[416, 701]], [[462, 701]], [[416, 0]]):
+            with self.subTest(pairs=pairs):
+                report = self.body([shared], pairs)
+                self.assertNotIn("還沒收到", report)
+                self.assertNotIn("`#701`", report)
+        done = self.body([shared])
+        self.assertIn("已記錄、還沒做共 0 筆", done)
+        self.assertIn("待複查的已關工單 1 張（`#701`）", done)
+
+    def test_review_only_trusted_closed_tagged_issues_with_owned_reports(self):
+        good = {**self.closed, "number": 702, "title": "",
+                "comments": [{"author": {"login": "app/github-actions"}, "body": "SourceRef: alltrue:bug_report:409"}]}
+        rows = [good, self.closed, {**good, "number": 703, "state": "OPEN"},
+                {**good, "number": 704, "author": {"login": "mallory"}}, {**good, "number": 705, "labels": []},
+                {**good, "number": 706, "comments": [{"author": {"login": "mallory"}, "body": "SourceRef: alltrue:bug_report:407"}]},
+                {**good, "number": 707, "comments": [], "body": "Related SourceRef: alltrue:bug_report:408"},
+                {**good, "number": 708, "state": None}]
+        report = self.body(rows)
+        self.assertIn("待複查的已關工單 2 張（`#701`、`#702`）", report)
+        self.assertNotIn("mallory", report)
+        self.assertNotIn("SourceRef", report)
+
+    def test_no_label_inference_on_old_partial_or_untrusted_inventory(self):
+        for patch_ in ({"generated_at": "2026-10-11T01:00:00Z"}, {"schema_version": "old"},
+                       {"read_only": False}, {"pii_redacted": False}):
+            report = op.render({**self.snap, **patch_}, [self.closed], MONDAY, OWNER)[1]
+            self.assertNotIn("`#701`", report)
+            self.assertIn("未比對待辦標籤", report)
+        clipped = self.body([self.closed], [[416, 702]], cap=1)
+        self.assertIn("未比對待辦標籤", clipped)
+        self.assertNotIn("站內仍待核對 0 筆", clipped)
+        with self.assertRaises(SystemExit):
+            self.body([self.closed], [[405, 0], [405, 701]])
+
+    def test_fresh_labels_from_a_different_ticket_cannot_reveal_free_text(self):
+        other = {**self.closed, "number": 703, "title": "[in-app #416] @staff"}
+        body = self.body([other, self.closed], [[405, 702]])
+        self.assertIn("待複查的已關工單 1 張（`#703`）", body)
+        self.assertNotIn("`#701`", body)
+        self.assertNotIn("@staff", body)
 
 
 FAM_ISSUES = [
