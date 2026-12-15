@@ -13,6 +13,7 @@ use App\Models\StudentClass;
 use App\Models\User;
 use App\Models\UserCampus;
 use App\Services\Mcp\McpOAuth;
+use App\Services\StaffReads\PersonNameMasker;
 use App\Services\StaffReads\StudentNameMasker;
 use App\Support\SessionStatus;
 use Carbon\Carbon;
@@ -38,6 +39,19 @@ final class DirectorMaskedStudentToolsTest extends TestCase
         $this->assertSame('○（#104）', StudentNameMasker::mask('王', 104));
         $this->assertSame('A***（#105）', StudentNameMasker::mask('Amy Lin', 105));
         $this->assertSame('學生（#106）', StudentNameMasker::mask('   ', 106));
+    }
+
+    public function test_teacher_labels_require_a_joined_teacher_and_do_not_invent_an_id(): void
+    {
+        $this->assertSame('A***（#105）', PersonNameMasker::teacher('Amy Lin', 105));
+        $this->assertSame('王○（#102）', PersonNameMasker::teacher('王明', 102));
+        $this->assertSame('歐○○德（#103）', PersonNameMasker::teacher('歐陽修德', 103));
+        $this->assertSame('○（#104）', PersonNameMasker::teacher('王', 104));
+        $this->assertSame('老師（#106）', PersonNameMasker::teacher('   ', 106));
+        $this->assertSame('老師（#107）', PersonNameMasker::teacher(null, 107));
+        $this->assertSame('未指定老師', PersonNameMasker::teacher(null, null, '未指定老師'));
+        $this->assertSame('', PersonNameMasker::teacher('測試原名', null));
+        $this->assertSame('', PersonNameMasker::teacher('測試原名', 0));
     }
 
     public function test_student_snapshot_masks_name_and_never_leaks_contact_or_bank_pii(): void
@@ -113,6 +127,12 @@ final class DirectorMaskedStudentToolsTest extends TestCase
         $this->assertTrue($st['active_courses'][0]['has_pending_payment_report']);
         $this->assertSame(6, $st['active_courses'][0]['remaining_sessions']);
         $this->assertCount(1, $st['upcoming_sessions']);
+        $teacherLabel = "陳○師（#{$teacher->id}）";
+        $this->assertSame([$teacherLabel, $teacherLabel], [
+            $st['active_courses'][0]['teacher_name'], $st['upcoming_sessions'][0]['teacher_name'],
+        ]);
+        $this->assertSame($data, json_decode($res['content'][0]['text'], true, flags: JSON_THROW_ON_ERROR));
+        $this->assertStringNotContainsString('陳老師', $res['content'][0]['text']);
         $this->assertCount(1, $st['recent_leaves']);
         $this->assertSame(1, $st['billing_summary']['unpaid_invoices']);
         $this->assertSame(1, $st['billing_summary']['pending_payment_reports']);
@@ -183,6 +203,9 @@ final class DirectorMaskedStudentToolsTest extends TestCase
         $data = $res['structuredContent'];
         $this->assertSame(['leave_requested' => 1, 'teacher_pending' => 1, 'needs_makeup' => 1], $data['counts']);
         $this->assertCount(3, $data['items']);
+        $this->assertSame(array_fill(0, 3, "林○師（#{$teacher->id}）"), array_column($data['items'], 'teacher_name'));
+        $this->assertSame($data, json_decode($res['content'][0]['text'], true, flags: JSON_THROW_ON_ERROR));
+        $this->assertStringNotContainsString('林老師', $res['content'][0]['text']);
         $this->assertSame("李○玲（#{$student->id}）", $data['items'][0]['masked_name']);
         $this->assertStringNotContainsString('李美玲', json_encode($data, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
 
