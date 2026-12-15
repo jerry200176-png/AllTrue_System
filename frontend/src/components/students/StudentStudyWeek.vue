@@ -35,6 +35,7 @@ import { Skeleton } from '../ui/skeleton';
 // `timelineItems` / `cappedSources`: the learning timeline the profile dialog already loaded (the attendance figure reads it; nothing is fetched here).
 const props = defineProps({
   studentId: { type: [Number, String], required: true },
+  studentName: { type: String, default: '' },
   reviewTarget: { type: Object, default: null },
   timelineItems: { type: Array, default: null },
   cappedSources: { type: Array, default: () => [] },
@@ -91,6 +92,14 @@ const activePlans = computed(() => plans.value.filter((p) => p.status === 'activ
 const weekUnits = computed(() => unitsInWeek(plans.value, weekStart.value));
 const unitTitle = computed(() => Object.fromEntries(plans.value.flatMap((p) => (p.units || []).map((u) => [u.id, u.title]))));
 const unitOptions = computed(() => activePlans.value.map((p) => ({ plan: p, units: [...(p.units || [])].sort((a, b) => a.sort_order - b.sort_order) })).filter((g) => g.units.length));
+const reviewContext = computed(() => {
+  if (!form.value?.fromPlan || !form.value.plan_unit_id) return '';
+  for (const { plan, units } of unitOptions.value) {
+    const i = units.findIndex(u => Number(u.id) === Number(form.value.plan_unit_id));
+    if (i >= 0) return [props.studentName, plan.title, '第 ' + (i + 1) + ' 單元 ' + units[i].title].filter(Boolean).join(' · ');
+  }
+  return '';
+});
 
 let loadSeq = 0;
 let clock = 0; // one counter for list requests and mutation confirmations
@@ -472,8 +481,8 @@ watch(() => props.studentId, () => {
     <Dialog :open="!!form" @update:open="(o) => { if (!o) closeForm(); }">
       <DialogContent class="tw:max-h-[calc(100dvh-1rem)] tw:overflow-y-auto tw:text-tpl-body">
         <DialogHeader>
-          <DialogTitle class="tw:text-tpl-list">{{ form?.id ? '修改任務' : '新增任務' }}</DialogTitle>
-          <DialogDescription class="tw:text-tpl-caption">{{ form?.id ? '改日期就是把任務移到另一天。' : '學生這天要完成的一件事。' }}</DialogDescription>
+          <DialogTitle class="tw:text-tpl-list">{{ form?.id ? '修改任務' : form?.fromPlan && form.kind === 'review' ? '安排複習' : '新增任務' }}</DialogTitle>
+          <DialogDescription class="tw:text-tpl-caption tw:break-words">{{ reviewContext || (form?.id ? '改日期就是把任務移到另一天。' : '學生這天要完成的一件事。') }}</DialogDescription>
         </DialogHeader>
         <fieldset v-if="form" :disabled="saving" class="tw:m-0 tw:min-w-0 tw:space-y-3 tw:border-0 tw:p-0">
           <label class="tw:flex tw:flex-col tw:gap-1">任務名稱<input v-model="form.title" type="text" maxlength="120" autocomplete="off" :class="FIELD" data-testid="f-title" /></label>

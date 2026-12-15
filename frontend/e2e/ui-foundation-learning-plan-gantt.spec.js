@@ -39,6 +39,8 @@ for (const viewport of [{ width: 375, height: 800 }, { width: 1536, height: 784 
       await expect(page.getByTestId('f-kind')).toHaveValue('review');
       await expect(page.getByTestId('f-date')).toHaveValue('2026-11-13');
       const dialog = page.getByRole('dialog').filter({ has: title }).last();
+      await expect(dialog).toHaveAccessibleName('安排複習');
+      await expect(dialog).toHaveAccessibleDescription(/林小明.*七年級上學期數學.*第 5 單元 一元一次方程式的解法與應用/);
       expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
       await page.screenshot({ path: testInfo.outputPath('review-draft.png'), animations: 'disabled' });
       await dialog.getByRole('button', { name: '取消' }).click();

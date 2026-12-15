@@ -215,7 +215,7 @@ watch(() => [props.show, props.studentId, props.branchId], () => {
             <StudentLearningPlanGantt :student-id="studentId" :branch-id="branchId" :student-grade="studentGrade"
               :target-plan-id="targetPlanId" @review="openReview" @saving="planSaving = $event" @snapshot="loadPlans($event, true)" @changed="loadPlans" />
           </TabsContent>
-          <TabsContent value="study"><StudentStudyWeek :student-id="studentId" :review-target="reviewTarget" :timeline-items="items" :capped-sources="coverage.capped_sources || []" :teacher-scope="userRole === 'teacher'" /></TabsContent>
+          <TabsContent value="study"><StudentStudyWeek :student-id="studentId" :student-name="studentName" :review-target="reviewTarget" :timeline-items="items" :capped-sources="coverage.capped_sources || []" :teacher-scope="userRole === 'teacher'" /></TabsContent>
           <TabsContent value="history">
             <p v-if="!history.length">尚無符合篩選的上課紀錄。</p>
             <ul v-else class="tw:space-y-3 tw:list-none tw:p-0">

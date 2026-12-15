@@ -59,6 +59,17 @@ describe('review from a specific plan unit', () => {
   const taskUrl = 'GET /api/v1/students/1/study-tasks';
   beforeEach(() => { routes[planUrl] = () => json({ can_assign_study_task: true, data: [current] }); });
 
+  it('identifies the student and the selected unit even when the plan repeats a title', async () => {
+    const w = await mountIt({ reviewTarget, studentName: '林小明' });
+    expect(w.text()).toContain('林小明 · 七年級數學 · 第 2 單元 分數');
+    await byId(w, 'f-unit').setValue('11');
+    expect(w.text()).toContain('林小明 · 七年級數學 · 第 1 單元 分數');
+    expect(w.text()).not.toContain('第 2 單元 分數');
+    await byId(w, 'f-unit').setValue('');
+    expect(w.text()).not.toContain('林小明 · 七年級數學');
+    expect(calls.filter(c => c.method !== 'GET')).toHaveLength(0);
+  });
+
   it('opens a review for the exact unit, lets the teacher edit it and checks the saved task', async () => {
     const w = await mountIt({ reviewTarget });
     expect(byId(w, 'f-kind').element.value).toBe('review');
