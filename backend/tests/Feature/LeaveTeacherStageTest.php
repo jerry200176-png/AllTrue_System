@@ -345,6 +345,11 @@ class LeaveTeacherStageTest extends TestCase
         // Another teacher is refused on the on-demand suggested-slots endpoint.
         $this->getJson("/api/v1/leave-cases/{$id}/suggested-slots", $this->bearer($otherTeacherToken))->assertStatus(403);
 
+        // Revoking the teacher's access to the case's campus (moving them to campus 2) must refuse suggestions too.
+        UserCampus::where('UserID', $teacher->id)->update(['CampusID' => 2]);
+        $this->getJson("/api/v1/leave-cases/{$id}/suggested-slots", $this->bearer($teacherToken))->assertStatus(403);
+        UserCampus::where('UserID', $teacher->id)->update(['CampusID' => 1]);
+
         // Block teacher on 2026-05-07 18:30-20:30 and student on 2026-05-08 18:30-20:30.
         $this->occupyTeacher($teacher->id, '2026-05-07');
         ClassSession::create([

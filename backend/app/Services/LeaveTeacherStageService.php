@@ -105,7 +105,7 @@ class LeaveTeacherStageService
             throw new ExceptionWorkflowStageException('找不到這筆請假', 404, 'not_found');
         }
         $own = $role === 'teacher'
-            ? (int) $w->teacher_user_id === $userId
+            ? ((int) $w->teacher_user_id === $userId && in_array((int) $w->campus_id, $campusIds, true))
             : ($role === 'super_admin' || in_array((int) $w->campus_id, $campusIds, true));
         if (!$own) {
             throw new ExceptionWorkflowStageException('這筆請假不是你的課', 403, 'forbidden');
