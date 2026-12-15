@@ -3,7 +3,9 @@
 namespace App\Mcp;
 
 use App\Mcp\Tools\AuditedTool;
+use App\Services\StaffReads\DirectorBriefing;
 use App\Services\StaffReads\DirectorDay;
+use App\Services\StaffReads\FindAvailableSlots;
 use App\Services\StaffReads\MyCampuses;
 use App\Services\StaffReads\MyReports;
 use App\Services\StaffReads\SearchHelp;
@@ -13,10 +15,12 @@ final class StaffReadProduct
 {
     /** @var list<array{0:string,1:class-string,2:string,3:string,4:list<string>|null}> */
     private const READS = [
-        ['whoami', MyCampuses::class, '身分', '查自己的角色與可見分校，含分校編號和名稱。', null],
-        ['search_help', SearchHelp::class, '教職員更新', '查操作說明，依身分回傳更新標題、日期和摘要。無法查即時狀態或代操作。無相符說明請澄清。', null],
-        ['my_reports', MyReports::class, '意見與建議', '查本人近期回報與最後回覆時間，保留未讀。has_more 表示只列部分。logged_not_done 表示已記錄還沒做，resolved 待驗收，closed 結案未必修好。', null],
+        ['whoami', MyCampuses::class, '身分與分校', '查自己的角色與可見分校，含分校編號和名稱。', null],
+        ['search_help', SearchHelp::class, '操作說明查詢', '查操作說明，依身分回傳更新標題、日期和摘要。無法查即時狀態或代操作。無相符說明請澄清。', null],
+        ['my_reports', MyReports::class, '我的回報進度', '查本人近期回報與最後回覆時間，保留未讀。has_more 表示只列部分。logged_not_done 表示已記錄還沒做，resolved 待驗收，closed 結案未必修好。', null],
         ['director_day', DirectorDay::class, '今日點名摘要', '查台北今天授課分校的點名與預排，先用 whoami 確認單一分校。待點名含尚未開課及已結束待補登，不能相加。已處理含請假和缺席。', ['director', 'super_admin']],
+        ['director_briefing', DirectorBriefing::class, '分校班務總覽', '查單一分校今日點名、未來 7 天排課覆蓋、未入帳課程數與優先待處理事項（含 AllTrue 直達連結，無學生個資）。先用 whoami 確認分校編號。', ['director', 'super_admin']],
+        ['find_available_slots', FindAvailableSlots::class, '老師排課空檔', '查單一分校某日老師的可排課空檔與跨校忙碌容量，可指定老師姓名、時段與班型（無學生個資）。先用 whoami 確認分校編號。', ['director', 'super_admin']],
     ];
 
     /** @return list<AuditedTool> */
