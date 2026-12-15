@@ -194,7 +194,8 @@
           :sessions="securitySummary.active_sessions"
           :revoking-id="revokingSessionId"
           :token="token"
-          :branch-id="primaryBranchId"
+          :branch-id="branchId"
+          :branch-name="branchName"
           @revoke="handleRevokeSession"
         />
       </section>
@@ -396,6 +397,8 @@ const props = defineProps({
     type: String,
     default: '',
   },
+  branchId: { type: Number, default: null },
+  branchName: { type: String, default: '' },
   forcePasswordChange: {
     type: Boolean,
     default: false,
@@ -413,7 +416,6 @@ const activeTab = ref(props.forcePasswordChange ? 'security' : props.initialTab 
 const forcePasswordChange = computed(() => props.forcePasswordChange);
 const isTeacher = ref(false);
 const isSuperAdmin = ref(false);
-const primaryBranchId = ref(null);
 // Owned here so the one-time triage token survives a tab switch (TriageTokenPanel unmounts with the tab).
 const triageSecret = ref('');
 const triagePending = ref(false);
@@ -544,7 +546,6 @@ async function loadData() {
     const me = await getMe(props.token);
     isTeacher.value = (me?.role === 'teacher');
     isSuperAdmin.value = (me?.role === 'super_admin');
-    primaryBranchId.value = Number(me?.campus_id || me?.branch_id || me?.campuses?.[0]?.id || 0) || null;
     uiSfxEnabled.value = isUiSfxEnabled();
     teacherStreakDisplayEnabled.value = isTeacher.value && isTeacherStreakDisplayEnabled();
     profileForm.value = {

@@ -606,6 +606,8 @@
       <ProfileCenterPage
         v-if="(isTeacher || isDirector) && active === 'profile'"
         :token="session?.access_token ?? ''"
+        :branch-id="isDirector && directorBranchReady ? currentBranch : null"
+        :branch-name="currentBranchName"
         :force-password-change="isPasswordChangeLocked"
         :initial-tab="isPasswordChangeLocked ? 'security' : (profileFocusTab || 'profile')"
         @profile-updated="onProfileUpdated"

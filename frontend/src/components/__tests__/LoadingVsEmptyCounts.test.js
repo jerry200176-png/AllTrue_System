@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import fc from 'fast-check';
+import { directorDayTotals } from '../../lib/directorDashboardTasks';
 import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,8 +40,21 @@ describe('one source per count on the director dashboard', () => {
     expect(s).toContain("read('action-inbox/count?branch_id=' + branch)");
   });
   it('only real lessons can be marked, including when there are previews', () => {
-    expect(s).toContain('todaySchedules.value.length - previewCount.value');
-    expect(s).toContain('rollCallTotal.value - pendingAttendanceCount.value');
+    expect(s).toContain('directorDayTotals(todaySchedules.value)');
+    const lesson = fc.constantFrom(
+      { status: 'scheduled' }, { status: 'scheduled', ended_unmarked: true },
+      { status: 'completed', ended_unmarked: true }, { status: 'completed' }, { status: 'leave' },
+      { status: 'projected' }, { status: 'leave_requested' }, { status: 'rescheduled' }, { status: 'suspended' },
+    );
+    fc.assert(fc.property(fc.array(lesson), rows => {
+      const counts = directorDayTotals(rows);
+      const official = rows.filter(row => ['scheduled', 'completed', 'leave'].includes(row.status));
+      expect(counts.rollCallTotal).toBe(official.length);
+      expect(counts.settled).toBe(official.filter(row => row.status !== 'scheduled' && !row.ended_unmarked).length);
+      expect(counts.pending + counts.settled).toBe(official.length);
+      expect(counts.endedUnmarked).toBeLessThanOrEqual(counts.pending);
+      expect(counts.preview + counts.requested + counts.moved + counts.suspended).toBe(rows.length - official.length);
+    }), { seed: 20261216, numRuns: 100 });
     expect(s).toContain("read('director/today-sessions?branch_id=' + branch)");
     expect(s).not.toContain('/v1/class-sessions');
     expect(s).not.toContain(".from('schedules')");

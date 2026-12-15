@@ -9,8 +9,38 @@
         <span class="status-tag">僅唯讀查詢</span>
       </div>
       <p class="muted">
-        把你平常在用的 ChatGPT 或 Claude 連上 AllTrue，就能直接用講話的方式查分校點名、老師排課空檔、學生現況、請假待補課與本月帳務狀態；不會修改任何課表或帳務。
+        連接 ChatGPT 或 Claude 後，就能用平常說話的方式查詢下方列出的資料。AI 不會更改課表或帳務。
       </p>
+    </div>
+
+    <div v-if="canCopyBriefing" class="ai-card">
+      <div class="ai-card-head">
+        <strong>{{ branchName }}・今日分校重點</strong>
+        <Button
+          type="button"
+          variant="outline"
+          class="tw:min-h-11"
+          :disabled="loadingBriefing"
+          data-testid="ai-copy-briefing-btn"
+          @click="copyTodayBriefing"
+        >
+          <span role="status">{{ briefingBtnLabel }}</span>
+        </Button>
+      </div>
+      <p class="muted">無須先連接 AI。只複製日期和堂數，您可以自行貼到 AI 對話。</p>
+      <p v-if="briefingError" role="alert" class="ai-error" data-testid="ai-briefing-error">{{ briefingError }}</p>
+      <template v-if="manualSummary">
+        <p role="status">瀏覽器無法自動複製，請選取下方文字手動複製。</p>
+        <Textarea
+          class="tw:field-sizing-fixed tw:min-w-0 tw:scroll-mb-40 tw:tabular-nums"
+          rows="8"
+          readonly
+          data-testid="ai-briefing-manual"
+          aria-label="可手動複製的今日分校重點"
+          :model-value="manualSummary"
+          @focus="$event.target.select()"
+        />
+      </template>
     </div>
 
     <div class="ai-card">
@@ -56,7 +86,7 @@
             type="button"
             size="sm"
             data-testid="mcp-copy-btn"
-            @click="copyEndpoint"
+            @click="copyText(mcp.endpoint)"
           >
             {{ copied ? '已複製網址' : '複製連線網址' }}
           </Button>
@@ -80,17 +110,6 @@
     <div class="ai-card">
       <div class="ai-card-head">
         <strong>2. 接好後可以這樣問（點一下就複製）</strong>
-        <Button
-          v-if="canCopyBriefing"
-          type="button"
-          variant="outline"
-          size="sm"
-          :disabled="loadingBriefing"
-          data-testid="ai-copy-briefing-btn"
-          @click="copyTodayBriefing"
-        >
-          {{ briefingBtnLabel }}
-        </Button>
       </div>
       <div class="ai-prompt-grid">
         <button
@@ -99,13 +118,12 @@
           type="button"
           class="ai-prompt-chip"
           data-testid="ai-prompt-chip"
-          @click="copyPrompt(idx, item.text)"
+          @click="copyText(item.text, idx)"
         >
           <span class="ai-prompt-tag">{{ copiedPromptIdx === idx ? '已複製' : item.tag }}</span>
           <span class="ai-prompt-text">{{ item.text }}</span>
         </button>
       </div>
-      <p v-if="briefingError" class="ai-error" data-testid="ai-briefing-error">{{ briefingError }}</p>
     </div>
 
     <div v-if="Array.isArray(mcp.tools) && mcp.tools.length > 0" class="ai-card" data-testid="mcp-tools-list">
@@ -154,9 +172,12 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { directorDayRows, directorDayTotals } from '../lib/directorDashboardTasks';
+import { ymdInTaipei } from '../lib/sessionDates';
 import { trackedFetch as fetch } from '../lib/loadingBar';
 import { Button } from './ui/button';
+import { Textarea } from './ui/textarea';
 
 const props = defineProps({
   mcp: {
@@ -175,6 +196,7 @@ const props = defineProps({
     type: String,
     default: '',
   },
+  branchName: { type: String, default: '' },
   branchId: {
     type: Number,
     default: null,
@@ -212,14 +234,13 @@ const PROMPT_CATALOG = [
   { tag: '查回報進度', tool: 'my_reports', text: '我最近在 AllTrue 回報的意見與建議處理得如何了？' },
 ];
 
-const quickPrompts = computed(() => {
+const availableTools = computed(() => {
   const tools = Array.isArray(props.mcp?.tools) ? props.mcp.tools : [];
-  if (tools.length === 0) {
-    return PROMPT_CATALOG;
-  }
-  const available = new Set(tools.map((t) => t?.id).filter(Boolean));
-  return PROMPT_CATALOG.filter((item) => item.tool === null || available.has(item.tool));
+  return new Set(tools.map(tool => tool?.id));
 });
+const quickPrompts = computed(() =>
+  PROMPT_CATALOG.filter(item => item.tool === null || availableTools.value.has(item.tool))
+);
 
 const selectedClient = ref('chatgpt');
 const copied = ref(false);
@@ -227,9 +248,9 @@ const copiedPromptIdx = ref(-1);
 const loadingBriefing = ref(false);
 const copiedBriefing = ref(false);
 const briefingError = ref('');
+const manualSummary = ref('');
+let activeCopy = null;
 let copyTimer = null;
-let promptTimer = null;
-let briefingTimer = null;
 
 const clientGuide = computed(() => CLIENT_GUIDES[selectedClient.value] || CLIENT_GUIDES.chatgpt);
 
@@ -237,83 +258,109 @@ const aiSessions = computed(() =>
   (Array.isArray(props.sessions) ? props.sessions : []).filter((s) => s?.scope === 'mcp')
 );
 
-const canCopyBriefing = computed(() => Boolean(props.token && props.branchId));
+const canCopyBriefing = computed(() => Boolean(
+  props.mcp?.eligible && props.token && props.branchName.trim()
+  && Number.isSafeInteger(props.branchId) && props.branchId > 0
+  && (availableTools.value.has('director_day') || availableTools.value.has('director_briefing'))
+));
 
 const briefingBtnLabel = computed(() => {
-  if (loadingBriefing.value) return '整理今日重點中...';
-  if (copiedBriefing.value) return '已複製今日重點（無個資）';
-  return '免設定：複製今日分校重點';
+  if (loadingBriefing.value) return '整理今日重點中…';
+  if (copiedBriefing.value) return '已複製今日重點';
+  return '複製今日分校重點';
 });
 
+// All three actions write to one clipboard. A later choice supersedes a pending read.
+function clearCopy() {
+  activeCopy?.abort();
+  clearTimeout(copyTimer);
+  copied.value = false;
+  copiedPromptIdx.value = -1;
+  copiedBriefing.value = false;
+  loadingBriefing.value = false;
+  manualSummary.value = '';
+  briefingError.value = '';
+}
+
+function beginCopy() {
+  clearCopy();
+  activeCopy = new AbortController();
+  return activeCopy.signal;
+}
+
+watch([() => props.branchId, () => props.branchName, () => props.token, canCopyBriefing], clearCopy, { flush: 'sync' });
+onBeforeUnmount(clearCopy);
+
 async function writeClipboard(text) {
-  await navigator.clipboard?.writeText(text);
+  if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
+  await navigator.clipboard.writeText(text);
 }
 
-async function copyEndpoint() {
-  const value = props.mcp?.endpoint || '';
-  if (!value) return;
-  try {
-    await writeClipboard(value);
-    copied.value = true;
-    clearTimeout(copyTimer);
-    copyTimer = setTimeout(() => {
-      copied.value = false;
-    }, 2000);
-  } catch {
-    copied.value = false;
-  }
-}
-
-async function copyPrompt(idx, text) {
+async function copyText(text, index = null) {
+  if (!text) return;
+  const signal = beginCopy();
   try {
     await writeClipboard(text);
-    copiedPromptIdx.value = idx;
-    clearTimeout(promptTimer);
-    promptTimer = setTimeout(() => {
-      copiedPromptIdx.value = -1;
-    }, 2000);
+    if (signal.aborted) return;
+    if (index === null) copied.value = true;
+    else copiedPromptIdx.value = index;
+    copyTimer = setTimeout(clearCopy, 2000);
   } catch {
-    copiedPromptIdx.value = -1;
+    // The original link and example questions remain visible for manual selection.
   }
+}
+
+function briefingText(payload, branch, date) {
+  const rows = directorDayRows(payload, branch, date);
+  if (rows.some(row => row.status !== 'projected' && typeof row.ended_unmarked !== 'boolean')) {
+    throw new Error('Incomplete sign-in data');
+  }
+  const totals = directorDayTotals(rows);
+  // Only the verified date and counters can leave the app. Never interpolate a raw row or branch name.
+  return [
+    `AllTrue 分校今日重點（${date}，不含學生個資）：`,
+    `- 今日課堂總數：${rows.length} 堂（含預排、請假申請中、改期與停課）`,
+    `- 正式點名：${totals.rollCallTotal} 堂，已處理：${totals.settled} 堂（含已核准請假和缺席）`,
+    `- 待點名：${totals.pending} 堂（其中已下課待補登：${totals.endedUnmarked} 堂）`,
+    `- 請假申請中：${totals.requested} 堂，預排待核對：${totals.preview} 堂`,
+    `- 已改期：${totals.moved} 堂，停課：${totals.suspended} 堂`,
+    '請依這些統計列出今天要處理的班務與優先順序，待補登已包含在待點名內。',
+  ].join('\n');
 }
 
 async function copyTodayBriefing() {
   if (!canCopyBriefing.value || loadingBriefing.value) return;
+  const signal = beginCopy();
+  const branch = props.branchId;
+  const date = ymdInTaipei();
   loadingBriefing.value = true;
-  briefingError.value = '';
+  copyTimer = setTimeout(() => {
+    clearCopy();
+    briefingError.value = '讀取今日課表逾時，請確認網路後再試。';
+  }, 25000);
+  let summary;
   try {
-    const res = await fetch(`/api/v1/director/today-sessions?branch_id=${encodeURIComponent(props.branchId)}`, {
+    const res = await fetch(`/api/v1/director/today-sessions?branch_id=${branch}`, {
+      signal,
       headers: { Authorization: `Bearer ${props.token}`, Accept: 'application/json' },
     });
-    if (!res.ok) throw new Error('暫時無法讀取今日分校資料');
-    const json = await res.json();
-    const rows = Array.isArray(json?.data) ? json.data : [];
-    let pending = 0;
-    let unmarked = 0;
-    let leaveRequested = 0;
-    for (const r of rows) {
-      if (r?.ended_unmarked) unmarked += 1;
-      if (r?.status === 'scheduled' || r?.ended_unmarked) pending += 1;
-      if (r?.status === 'leave_requested') leaveRequested += 1;
-    }
-    // Zero student PII: aggregate counts only, safe to paste into any free AI.
-    const summary = [
-      `AllTrue 分校今日重點（${json?.date || '今日'}，不含學生個資）：`,
-      `- 今日課堂總數：${rows.length} 堂`,
-      `- 待點名：${pending} 堂（其中已下課待補登：${unmarked} 堂）`,
-      `- 請假申請中：${leaveRequested} 堂`,
-      '請幫我排一下今天處理這些班務的優先順序與提醒清單。',
-    ].join('\n');
+    if (!res.ok) throw new Error('Director day unavailable');
+    const payload = await res.json();
+    if (signal.aborted) return;
+    if (date !== ymdInTaipei()) throw new Error('Day changed');
+    clearTimeout(copyTimer);
+    summary = briefingText(payload, branch, date);
     await writeClipboard(summary);
+    if (signal.aborted) return;
     copiedBriefing.value = true;
-    clearTimeout(briefingTimer);
-    briefingTimer = setTimeout(() => {
-      copiedBriefing.value = false;
-    }, 2500);
+    copyTimer = setTimeout(clearCopy, 2500);
   } catch {
-    briefingError.value = '暫時無法整理今日重點，請稍後再試。';
+    if (signal.aborted) return;
+    clearTimeout(copyTimer);
+    if (summary && date === ymdInTaipei()) manualSummary.value = summary;
+    else briefingError.value = '無法確認今日課表，請稍後再試。';
   } finally {
-    loadingBriefing.value = false;
+    if (!signal.aborted) loadingBriefing.value = false;
   }
 }
 
