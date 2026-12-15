@@ -82,6 +82,12 @@ final class PopOperationService
             throw new RuntimeException('Past scheduled cancel decision_reference must equal its operation id.');
         }
         $this->assertCampusScope($normalized, $actorRole, $actorCampusIds);
+        if ($operationId === InappReportMarkAnsweredStrategy::OPERATION) {
+            InappReportMarkAnsweredStrategy::requireRequester($actor, $actorRole, $normalized);
+            if (!InappReportMarkAnsweredStrategy::isOriginalCase($normalized)) {
+                throw new RuntimeException('POP answer case outside the actor scope.');
+            }
+        }
         $hash = hash('sha256', json_encode($normalized, JSON_THROW_ON_ERROR));
         $contextHash = $this->contextHash($context);
         if ($this->isReviewedFinancialCase($entry)) {
@@ -100,7 +106,7 @@ final class PopOperationService
                 ->lockForUpdate()
                 ->first();
             if ($existing) {
-                $this->assertIdempotencyMatch($existing, $operationId, $hash, $contextHash);
+                $this->assertIdempotencyMatch($existing, $operationId, $hash, $contextHash, $actor);
 
                 return (array) $existing;
             }
@@ -126,7 +132,7 @@ final class PopOperationService
             if (!$request) {
                 throw new RuntimeException('POP draft was not persisted; fail closed.');
             }
-            $this->assertIdempotencyMatch($request, $operationId, $hash, $contextHash);
+            $this->assertIdempotencyMatch($request, $operationId, $hash, $contextHash, $actor);
             if (!$inserted) {
                 return (array) $request;
             }
@@ -180,7 +186,7 @@ final class PopOperationService
 
     /** @param array<int,int> $approverCampusIds */
     private function recordApproval(string $requestId, string $approvalReference, string $approver, string $approverRole,
-        string $commitSha, ?int $approverId, array $approverCampusIds, int $ttlMinutes, bool $byStandingPolicy): array
+        string $commitSha, ?int $approverId, array $approverCampusIds, int $ttlMinutes, bool $byStandingPolicy, ?string $answerProof = null): array
     {
         $request = $this->request($requestId);
         $entry = $this->catalog->operation((string) $request->operation_id);
@@ -257,12 +263,15 @@ final class PopOperationService
 
         // Recheck the live decision for both approval endpoints before acquiring either database lock.
         if (!$byStandingPolicy && in_array($request->operation_id, self::LOGGED_REVIEW_OPERATIONS, true)) {
+            if ($request->operation_id === InappReportMarkAnsweredStrategy::OPERATION && !$answerProof) {
+                throw new RuntimeException('Answer review requires a fresh preview.');
+            }
             $operation = $request->operation_id === InappReportDeclineLoggedStrategy::OPERATION ? 'Decline' : 'Answer';
             if (!preg_match('/^founder-go-[A-Za-z0-9_.:#\/-]+$/D', $approvalReference)) throw new RuntimeException("{$operation} review requires a case reference.");
             if (!($this->safePlan($entry, $parameters, $requestId)['ok'] ?? false)) throw new RuntimeException("{$operation} review no longer eligible.");
         }
 
-        return DB::transaction(function () use ($requestId, $entry, $approvalReference, $approver, $approverRole, $commitSha, $approverId, $approverCampusIds, $ttlMinutes, $parameters, $requiredRoles, $byStandingPolicy, $reviewedCaseContinuation): array {
+        return DB::transaction(function () use ($requestId, $entry, $approvalReference, $approver, $approverRole, $commitSha, $approverId, $approverCampusIds, $ttlMinutes, $parameters, $requiredRoles, $byStandingPolicy, $reviewedCaseContinuation, $answerProof): array {
             $locked = DB::table('pop_operation_requests')->where('id', $requestId)->lockForUpdate()->first();
             if (!$locked || ($byStandingPolicy && (string) $locked->status !== 'awaiting_approval')) {
                 throw new RuntimeException('POP request not found; fail closed.');
@@ -275,7 +284,7 @@ final class PopOperationService
                 // Serialize every human approval path for this report before the first snapshot read.
                 $bugId = (int) $lockedParameters['bug_id'];
                 BugReport::whereKey($bugId)->lockForUpdate()->first();
-                $current = $this->pendingLoggedReview($bugId, (int) $approverId, $approverRole, $approverCampusIds);
+                $current = $this->pendingLoggedReview($bugId, (int) $approverId, $approverRole, $approverCampusIds, checkAnswerProof: $answerProof ?? '');
                 if (!$current || $current['request_id'] !== $requestId || $current['commit_sha'] !== $commitSha
                     || $approver !== 'user:'.$approverId) {
                     throw new RuntimeException($locked->operation_id === InappReportDeclineLoggedStrategy::OPERATION
@@ -395,7 +404,7 @@ final class PopOperationService
     }
 
     /** One current proposal per close across both actions. Old clients can only see a decline. */
-    public function pendingLoggedReview(int $bugId, int $actorId, string $role, array $campusIds, bool $declinesOnly = false): ?array
+    public function pendingLoggedReview(int $bugId, int $actorId, string $role, array $campusIds, bool $declinesOnly = false, ?string $checkAnswerProof = null): ?array
     {
         if ($role !== 'super_admin' || $actorId <= 0) throw new RuntimeException('Human reviewer required.');
         $bug = BugReport::find($bugId);
@@ -435,7 +444,9 @@ final class PopOperationService
                 ->where('is_internal_note', false)->value('body');
             if (!is_string($body) || hash('sha256', $body) !== ($review['answer_sha256'] ?? null)) return null;
 
-            return ['request_id' => $request->id, 'commit_sha' => $deployed, 'existing_answer' => $body];
+            InappReportMarkAnsweredStrategy::requireRequester($request->actor, 'pop_machine', $parameters);
+            $proof = InappReportMarkAnsweredStrategy::reviewProof($actorId, $request->id, $deployed, $review['digest'], $checkAnswerProof);
+            return ['request_id' => $request->id, 'commit_sha' => $deployed, 'existing_answer' => $body, 'answer_review_proof' => $proof];
         }
         if (!app(InappReportDeclineLoggedStrategy::class)->matchesReview($bug, $parameters, $review)) return null;
 
@@ -448,7 +459,8 @@ final class PopOperationService
         if (!$preview || $preview['request_id'] !== $input['request_id'] || $preview['commit_sha'] !== $input['commit_sha']) {
             throw new RuntimeException('Logged review changed.');
         }
-        $approval = $this->approve($preview['request_id'], $input['approval_reference'], 'user:'.$actorId, $role, $preview['commit_sha'], $actorId, $campusIds);
+        $approval = $this->recordApproval($preview['request_id'], $input['approval_reference'], 'user:'.$actorId, $role,
+            $preview['commit_sha'], $actorId, $campusIds, 15, false, $input['answer_review_proof'] ?? null);
         if (!$approval['ready']) throw new RuntimeException('Logged approval incomplete.');
 
         return ['request_id' => $preview['request_id'], 'status' => $approval['status']];
@@ -459,6 +471,9 @@ final class PopOperationService
     {
         $request = $this->request($requestId);
         $p = json_decode($request->parameters, true, 512, JSON_THROW_ON_ERROR);
+        if ($request->operation_id === InappReportMarkAnsweredStrategy::OPERATION && $role !== 'super_admin') {
+            throw new RuntimeException('POP answer status outside the actor scope.');
+        }
         $this->assertCampusScope($p, $role, $campusIds);
         $query = DB::table('pop_execution_records')->where('operation_id', $requestId)
             ->whereIn('phase', ['dry-run', 'execute', 'verify', 'rollback'])->select(['phase', 'result', 'execution_id', 'commit_sha']);
@@ -959,8 +974,11 @@ final class PopOperationService
         }
     }
 
-    private function assertIdempotencyMatch(object $existing, string $operationId, string $hash, ?string $contextHash = null): void
+    private function assertIdempotencyMatch(object $existing, string $operationId, string $hash, ?string $contextHash, string $actor): void
     {
+        if ($operationId === InappReportMarkAnsweredStrategy::OPERATION && $existing->actor !== $actor) {
+            throw new RuntimeException('POP answer request outside the actor scope.');
+        }
         if ((string) $existing->parameters_hash !== $hash || (string) $existing->operation_id !== $operationId) {
             throw new RuntimeException('POP idempotency key is already bound to different parameters.');
         }
@@ -2061,6 +2079,9 @@ final class PopOperationService
         float $startedAt
     ): array {
         $this->assertActor($actor);
+        if ($request->operation_id === InappReportMarkAnsweredStrategy::OPERATION) {
+            InappReportMarkAnsweredStrategy::requireRequester($actor, $actorRole, $parameters, (string) $request->actor);
+        }
         $entry = $this->catalog->operation((string) $request->operation_id);
         if ((int) $request->catalog_version !== $this->catalog->version()) {
             throw new RuntimeException('POP request catalog version is stale; fail closed.');

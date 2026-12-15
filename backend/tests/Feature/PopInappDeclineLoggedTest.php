@@ -445,6 +445,104 @@ class PopInappDeclineLoggedTest extends TestCase
     }
 
     /** Synthetic data with the two permitted historical reference tuples. No production text or user IDs. */
+    public function test_answer_draft_and_cached_receipt_need_the_same_scoped_inapp_client(): void
+    {
+        $p = $this->answer();
+        $id = $this->draftAnswer($p);
+        $user = User::create(['LoginName' => 'ordinary-director', 'Name' => 'Fixture', 'PSW' => 'test-only',
+            'type' => 'D', 'status' => 'active', 'phone' => '0900000018']);
+        \App\Models\UserCampus::create(['UserID' => $user->id, 'CampusID' => $this->campus,
+            'Admin' => 1, 'Approved' => 1]);
+        $director = ['X-User-Id' => (string) $user->id];
+        $root = '/api/v1/pop/operations';
+        foreach ([$director, $this->human()] as $viewer) {
+            $this->postJson("$root/inapp-report-mark-answered/draft",
+                ['idempotency_key' => 'second-answer', 'parameters' => $p], $viewer)->assertForbidden();
+            $this->postJson("$root/requests/$id/dry-run", [], $viewer)->assertForbidden();
+        }
+        $this->getJson("$root/requests/$id/status", $director)->assertForbidden();
+        $other = InappAgentClients::issue(User::findOrFail($this->admin), 'other-scope', [$this->campus]);
+        $this->postJson("/api/v1/pop/machine/operations/requests/$id/dry-run", [],
+            ['X-POP-MACHINE-KEY' => $other['key']])->assertForbidden();
+        $this->postJson('/api/v1/pop/machine/operations/inapp-report-mark-answered/draft',
+            ['idempotency_key' => 'answered-once', 'parameters' => $p], ['X-POP-MACHINE-KEY' => $other['key']])->assertForbidden();
+        self::assertSame(1, DB::table('pop_operation_requests')->count());
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('outside the actor scope');
+        $this->service->runDryRun($id, InappAgentClients::actor($other['record']['id']), null, 'pop_machine', [$this->campus]);
+    }
+
+    public function test_answer_receipt_cannot_be_read_after_revoking_the_requester(): void
+    {
+        $id = $this->draftAnswer($this->answer());
+        $client = InappAgentClients::forActor($this->actor);
+        InappAgentClients::revoke((int) $client->id);
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('outside the actor scope');
+        $this->service->runDryRun($id, $this->actor, null, 'pop_machine', [$this->campus]);
+    }
+
+    public function test_answer_plan_rejects_non_cases_before_querying_any_report_or_github(): void
+    {
+        $p = $this->answer();
+        $strategy = app(\App\Operations\Strategies\InappReportMarkAnsweredStrategy::class);
+        DB::enableQueryLog();
+        try {
+            foreach (['bug_id' => 999999, 'campus_id' => 1, 'github_issue_url' => $this->url.'0', 'answer_comment_id' => 7] as $k => $v) {
+                self::assertSame(['historical_case_mismatch'], $strategy->plan([...$p, $k => $v])['errors']);
+            }
+            self::assertSame([], DB::getQueryLog());
+            Http::assertNothingSent();
+        } finally {
+            DB::disableQueryLog();
+        }
+    }
+
+    public function test_neither_approval_path_can_skip_the_review_or_reuse_another_reviewers_proof(): void
+    {
+        $id = $this->draftAnswer($this->answer());
+        $path = '/api/v1/pop/operations/inapp-logged-reviews/384';
+        $generic = '/api/v1/pop/operations/requests/'.$id.'/approvals';
+        $this->postJson($generic, $this->confirm($id), $this->human())->assertConflict();
+        $this->postJson($path.'/approvals', $this->confirm($id), $this->human())->assertConflict();
+        $signed = $this->answerConfirmation($id);
+        $this->postJson($generic, $signed, $this->human())->assertConflict();
+        $this->postJson($path.'/approvals', [...$signed, 'answer_review_proof' => 'invalid'], $this->human())->assertConflict();
+        $other = User::create(['LoginName' => 'second-reviewer', 'Name' => 'Fixture', 'PSW' => 'test-only',
+            'type' => 'S', 'status' => 'active', 'phone' => '0900000017']);
+        $this->postJson($path.'/approvals', $signed, ['X-User-Id' => (string) $other->id])->assertConflict();
+        Carbon::setTestNow(now()->addMinutes(16));
+        $this->postJson($path.'/approvals', $signed, $this->human())->assertConflict();
+        self::assertSame(0, DB::table('pop_approval_events')->count());
+        $this->postJson($path.'/approvals', $this->answerConfirmation($id), $this->human())->assertOk();
+        self::assertSame(1, DB::table('pop_approval_events')->count());
+    }
+
+    public function test_revoked_requester_cannot_be_approved_or_executed(): void
+    {
+        $id = $this->draftAnswer($this->answer());
+        $signed = $this->answerConfirmation($id);
+        $client = InappAgentClients::forActor($this->actor);
+        $client->forceFill(['Active' => false])->save();
+        $path = '/api/v1/pop/operations/inapp-logged-reviews/384/approvals';
+        $this->postJson($path, $signed, $this->human())->assertConflict();
+        self::assertSame(0, DB::table('pop_approval_events')->count());
+        $client->forceFill(['Active' => true])->save();
+        $this->postJson($path, $this->answerConfirmation($id), $this->human())->assertOk();
+        InappAgentClients::revoke((int) $client->id);
+        self::assertNotSame('succeeded', $this->service->runApprovedLocally($id)['status']);
+        self::assertContains(384, BugReportService::loggedNotDoneIds());
+    }
+
+    private function answerConfirmation(string $id): array
+    {
+        $path = '/api/v1/pop/operations/inapp-logged-reviews/'.$this->bug->id;
+        $review = $this->getJson($path, $this->human())->assertOk()->assertJsonPath('data.request_id', $id);
+        $proof = $review->json('data.answer_review_proof');
+        self::assertIsString($proof);
+        return [...$this->confirm($id), 'answer_review_proof' => $proof];
+    }
+
     private function answer(int $bugId = 384): array
     {
         // Replace the default synthetic decline (including its comment and log). A shared
@@ -488,7 +586,7 @@ class PopInappDeclineLoggedTest extends TestCase
         $this->getJson($this->reviewPath(), $this->human())->assertOk()->assertExactJson(['data' => null]);
         $this->getJson($path, $this->human())->assertOk()->assertJsonPath('data.request_id', $id)
             ->assertJsonPath('data.existing_answer', BugReportComment::findOrFail(1268)->body);
-        $this->postJson($path.'/approvals', $this->confirm($id), $this->human())->assertOk();
+        $this->postJson($path.'/approvals', $this->answerConfirmation($id), $this->human())->assertOk();
         self::assertContains(458, BugReportService::loggedNotDoneIds());
         self::assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
         self::assertTrue(BugReportService::loggedCloseDisposition(458)['self_filed']);
@@ -540,9 +638,11 @@ class PopInappDeclineLoggedTest extends TestCase
         $this->remoteIssue['body'] = "SourceRef: alltrue:bug_report:$bugId";
         $comment = BugReportComment::where('bug_report_id', $bugId)->sole();
         $comment->update(['body' => '已協助說明。追蹤單 '.$this->url]);
-        $id = $this->draftAnswer(['bug_id' => $bugId, 'campus_id' => $this->campus,
-            'github_issue_url' => $this->url, 'answer_comment_id' => (int) $comment->id, 'request_id' => 'different-case']);
-        self::assertContains('historical_case_mismatch', $this->dryPlan($id)['errors']);
+        $p = ['bug_id' => $bugId, 'campus_id' => $this->campus,
+            'github_issue_url' => $this->url, 'answer_comment_id' => (int) $comment->id, 'request_id' => 'different-case'];
+        $this->postJson('/api/v1/pop/machine/operations/inapp-report-mark-answered/draft',
+            ['idempotency_key' => 'other-case', 'parameters' => $p], ['X-POP-MACHINE-KEY' => $this->key])->assertForbidden();
+        self::assertSame(0, DB::table('pop_operation_requests')->count());
         self::assertContains($bugId, BugReportService::loggedNotDoneIds());
     }
 
@@ -568,10 +668,11 @@ class PopInappDeclineLoggedTest extends TestCase
         $path = '/api/v1/pop/operations/inapp-logged-reviews/'.$bugId;
         $this->getJson($this->reviewPath(), $this->human())->assertOk()->assertExactJson(['data' => null]);
         $this->postJson($this->reviewPath().'/approvals', $this->confirm($id), $this->human())->assertConflict();
-        $this->getJson($path, $this->human())->assertOk()->assertExactJson(['data' => [
-            'request_id' => $id, 'commit_sha' => $this->deployed, 'existing_answer' => $comment->body,
-        ]]);
-        $this->postJson($path.'/approvals', $this->confirm($id), $this->human())->assertOk()->assertJsonPath('data.status', 'approved');
+        $this->getJson($path, $this->human())->assertOk()
+            ->assertJsonPath('data.request_id', $id)->assertJsonPath('data.commit_sha', $this->deployed)
+            ->assertJsonPath('data.existing_answer', $comment->body)
+            ->assertJsonCount(4, 'data')->assertJsonStructure(['data' => ['answer_review_proof']]);
+        $this->postJson($path.'/approvals', $this->answerConfirmation($id), $this->human())->assertOk()->assertJsonPath('data.status', 'approved');
         self::assertContains($bugId, BugReportService::loggedNotDoneIds());
         $this->postJson($path.'/approvals', $this->confirm($id), $this->human())->assertConflict();
         self::assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
@@ -628,6 +729,12 @@ class PopInappDeclineLoggedTest extends TestCase
                 'production_revision' => $this->deployed, 'deploy_run_id' => '42', 'verified_by' => $this->admin, 'verified_at' => now(), 'created_at' => now(),
                 'source_ref' => 'logged_ship:'.BugReportStatusLog::where('bug_report_id', $p['bug_id'])->max('id').':'.$this->deployed]),
         };
+        if (in_array($case, ['wrong-comment', 'wrong-issue'], true)) {
+            $this->postJson('/api/v1/pop/machine/operations/inapp-report-mark-answered/draft',
+                ['idempotency_key' => 'wrong-answer', 'parameters' => $p], ['X-POP-MACHINE-KEY' => $this->key])->assertForbidden();
+            self::assertSame(0, DB::table('pop_operation_requests')->count());
+            return;
+        }
         $plan = $this->dryPlan($this->draftAnswer($p));
         self::assertFalse($plan['ok'], $case);
         self::assertNotContains('strategy_plan_failed', $plan['errors']);
@@ -638,16 +745,17 @@ class PopInappDeclineLoggedTest extends TestCase
     {
         $p = $this->answer();
         $id = $this->draftAnswer($p);
+        $signed = $this->answerConfirmation($id);
         BugReportComment::findOrFail($p['answer_comment_id'])->update(['body' => '新的答覆 '.$this->url]);
-        $this->expectException(RuntimeException::class);
-        $this->approve($id);
+        $this->postJson('/api/v1/pop/operations/inapp-logged-reviews/384/approvals', $signed, $this->human())->assertConflict();
+        self::assertSame(0, DB::table('pop_approval_events')->count());
     }
 
     public function test_answer_move_to_new_cycle_is_refused_after_approval(): void
     {
         $p = $this->answer();
         $id = $this->draftAnswer($p);
-        $this->approve($id);
+        $this->service->approveLoggedReview((int) $this->bug->id, $this->answerConfirmation($id), $this->admin, 'super_admin', []);
         self::assertTrue(BugReportService::reopenIfClosedByTimeout($p['bug_id'], $this->reporter)['ok']);
         self::assertTrue(BugReportService::closeAsLogged($p['bug_id'], $this->admin, 'ux_friction', $this->url, '新的答覆 '.$this->url)['ok']);
         self::assertNotSame('succeeded', $this->service->runApprovedLocally($id)['status']);
@@ -661,11 +769,12 @@ class PopInappDeclineLoggedTest extends TestCase
         $path = '/api/v1/pop/operations/inapp-logged-reviews/'.$params['bug_id'].'/approvals';
         $this->postJson($path, $this->confirm($id), ['X-User-Id' => (string) $this->reporter])->assertForbidden();
         $this->postJson($path, [...$this->confirm($id), 'approval_reference' => ''], $this->human())->assertUnprocessable();
+        $signed = $this->answerConfirmation($id);
         $this->remoteIssue['state'] = 'open';
-        $this->postJson($path, $this->confirm($id), $this->human())->assertConflict();
+        $this->postJson($path, $signed, $this->human())->assertConflict();
         self::assertSame(0, DB::table('pop_approval_events')->count());
         $this->remoteIssue['state'] = 'closed';
-        $this->approve($id);
+        $this->service->approveLoggedReview((int) $this->bug->id, $this->answerConfirmation($id), $this->admin, 'super_admin', []);
         $this->remoteIssue['state_reason'] = 'not_planned';
         self::assertNotSame('succeeded', $this->service->runApprovedLocally($id)['status']);
         self::assertContains($params['bug_id'], BugReportService::loggedNotDoneIds());
@@ -682,7 +791,7 @@ class PopInappDeclineLoggedTest extends TestCase
         $this->getJson('/api/v1/pop/operations/inapp-logged-reviews/'.$this->bug->id, $this->human())->assertConflict();
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('Ambiguous logged review.');
-        $this->approve($id);
+        $this->service->approveLoggedReview($params['bug_id'], $this->confirm($id), $this->admin, 'super_admin', []);
     }
 
     public function test_machine_may_request_only_a_preview_of_the_answer_within_scope(): void
@@ -707,14 +816,15 @@ class PopInappDeclineLoggedTest extends TestCase
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('changedDecision')]
-    public function test_general_approval_rechecks_current_issue_and_reference(string $change): void
+    public function test_reviewed_approval_rechecks_current_issue_and_reference(string $change): void
     {
         $id = $this->draftAnswer($this->answer());
+        $input = $this->answerConfirmation($id);
         if ($change === 'open') $this->remoteIssue['state'] = 'open';
         if ($change === 'lost-source') $this->remoteIssue['body'] = '';
         $reference = $change === 'no-reference' ? 'founder-go-' : 'founder-go-reviewed';
         try {
-            $this->service->approve($id, $reference, 'user:'.$this->admin, 'super_admin', $this->deployed, $this->admin);
+            $this->service->approveLoggedReview(384, [...$input, 'approval_reference' => $reference], $this->admin, 'super_admin', []);
             $this->fail('Expected refusal before recording an approval.');
         } catch (RuntimeException) {
             self::assertSame(0, DB::table('pop_approval_events')->count());
@@ -725,7 +835,7 @@ class PopInappDeclineLoggedTest extends TestCase
     {
         $p = $this->answer();
         $id = $this->draftAnswer($p);
-        $this->approve($id);
+        $this->service->approveLoggedReview((int) $this->bug->id, $this->answerConfirmation($id), $this->admin, 'super_admin', []);
         self::assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
         $new = BugReportService::addComment($p['bug_id'], $this->admin, '補充說明');
         $path = '/api/v1/bugs/'.$p['bug_id'].'/comments/';
@@ -741,7 +851,7 @@ class PopInappDeclineLoggedTest extends TestCase
     public function test_answer_receipt_timeout_keeps_original_status_and_comment(): void
     {
         $id = $this->draftAnswer($this->answer());
-        $this->approve($id);
+        $this->service->approveLoggedReview((int) $this->bug->id, $this->answerConfirmation($id), $this->admin, 'super_admin', []);
         $injected = false;
         DB::connection()->beforeExecuting(function (string $sql, array $bindings) use (&$injected): void {
             if ($injected || !str_starts_with(strtolower($sql), 'insert') || !str_contains($sql, 'pop_execution_records')

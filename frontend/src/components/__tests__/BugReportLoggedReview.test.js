@@ -28,7 +28,7 @@ afterEach(() => {
 describe('pending in-app review', () => {
   it('shows the original answer and only requests a change of disposition', async () => {
     const { public_reply, ...ids } = draft;
-    const w = await open({ ...ids, existing_answer: '從日誌選學生，再按下載。' });
+    const w = await open({ ...ids, existing_answer: '從日誌選學生，再按下載。', answer_review_proof: 'reviewed-answer' });
     expect(main().attributes('aria-label')).toBe('核准標記為已回答');
     expect(w.text()).toContain('從日誌選學生');
     expect(w.text()).not.toContain(public_reply);
@@ -37,8 +37,15 @@ describe('pending in-app review', () => {
     expect(document.body.textContent).toContain('不會再傳送訊息');
     dialog('confirm').click();
     await flushPromises();
-    expect(approveLoggedReview).toHaveBeenCalledExactlyOnceWith(12, { ...ids, approval_reference: 'founder-go-test-6159' });
+    expect(approveLoggedReview).toHaveBeenCalledExactlyOnceWith(12, { ...ids, answer_review_proof: 'reviewed-answer', approval_reference: 'founder-go-test-6159' });
     expect(w.text()).toBe('已核准，等待系統標記為已回答。');
+  });
+
+  it('requires a new preview when the answer lacks its signed review proof', async () => {
+    const w = await open({ request_id: 'r1', commit_sha: draft.commit_sha, existing_answer: '原答覆' });
+    expect(w.find('form').exists()).toBe(false);
+    expect(w.text()).toContain('重新核對');
+    expect(approveLoggedReview).not.toHaveBeenCalled();
   });
 
   it('never displays a decline for the reporter reviewing their own question', async () => {

@@ -3,8 +3,10 @@
 namespace App\Operations\Strategies;
 
 use App\Models\{BugReport, BugReportComment, BugReportStatusLog};
-use App\Operations\Inapp\{InappReportReplyGuard, InappReportResolveEvidence, InappSafetyHold, InappStandingPolicy};
+use App\Operations\Inapp\{InappAgentClients, InappReportReplyGuard, InappReportResolveEvidence, InappSafetyHold, InappStandingPolicy};
 use App\Services\BugReportService;
+use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
@@ -22,6 +24,44 @@ final class InappReportMarkAnsweredStrategy
 
     public function __construct(private readonly InappReportResolveEvidence $evidence) {}
 
+    /** Limit draft and dry-run (including cached receipts) to this request's active in-app client. */
+    public static function requireRequester(string $actor, ?string $role, array $parameters, ?string $owner = null): void
+    {
+        $client = $role === 'pop_machine' ? InappAgentClients::forActor($actor) : null;
+        if (($owner !== null && $actor !== $owner) || !$client || InappAgentClients::denial($client) !== null
+            || !in_array($parameters['campus_id'] ?? null, InappAgentClients::campusIds($client), true)) {
+            throw new RuntimeException('POP answer request outside the actor scope.');
+        }
+    }
+
+    /** Look up nothing about any other report, even when a caller substitutes a campus. */
+    public static function isOriginalCase(array $p): bool
+    {
+        $case = is_int($p['bug_id'] ?? null) ? self::CASES[$p['bug_id']] ?? null : null;
+
+        return $case !== null && ($p['campus_id'] ?? null) === $case[0]
+            && ($p['github_issue_url'] ?? null) === 'https://github.com/'.config('pop_inapp.github_repo').'/issues/'.$case[1]
+            && ($p['answer_comment_id'] ?? null) === $case[3];
+    }
+
+    /** The authenticated detail response carries the proof. A generic approval has no such proof. */
+    public static function reviewProof(int $reviewer, string $requestId, string $sha, string $digest, ?string $presented): string
+    {
+        $claims = [self::OPERATION, $reviewer, $requestId, $sha, $digest];
+        if ($presented === null) {
+            return Crypt::encryptString(json_encode([$claims, now()->addMinutes(15)->timestamp], JSON_THROW_ON_ERROR));
+        }
+        try {
+            $review = json_decode(Crypt::decryptString($presented), true);
+            if (($review[0] ?? null) === $claims && is_int($review[1] ?? null) && $review[1] > now()->timestamp) {
+                return $presented;
+            }
+        } catch (DecryptException) {
+            // Deliberately indistinguishable from an expired or superseded review.
+        }
+        throw new RuntimeException('Answer review requires a fresh preview.');
+    }
+
     public static function allowsReviewer(BugReport $bug, int $actor): bool
     {
         return ((int) $bug->reporter_user_id !== $actor || (int) $bug->id === 458)
@@ -31,7 +71,8 @@ final class InappReportMarkAnsweredStrategy
 
     public function plan(array $p, array $context = []): array
     {
-        $bug = is_int($p['bug_id'] ?? null) ? BugReport::find($p['bug_id']) : null;
+        if (!self::isOriginalCase($p)) return ['ok' => false, 'errors' => ['historical_case_mismatch']];
+        $bug = BugReport::find($p['bug_id']);
         $plan = $this->localPlan($bug, $p);
         if ($plan['ok'] && !$this->evidence->issueOwnsReport((int) basename($p['github_issue_url']), $p['bug_id'], completed: true)) {
             $plan['ok'] = false;
@@ -50,11 +91,10 @@ final class InappReportMarkAnsweredStrategy
         if ((int) $bug->getAttribute('CampusID') !== ($p['campus_id'] ?? null)) return $refuse('report_outside_campus');
         $id = (int) $bug->id;
         $url = $p['github_issue_url'] ?? null;
-        $repo = preg_quote((string) config('pop_inapp.github_repo'), '~');
-        if (!is_string($url) || !preg_match("~^https://github\.com/$repo/issues/[1-9][0-9]{0,9}$~D", $url)) return $refuse('issue_mismatch');
+        if (!self::isOriginalCase($p)) return $refuse('historical_case_mismatch');
         $close = BugReportService::shippableLoggedClose($id, $url);
         if (!$close || $bug->getRawOriginal('status') !== 'closed' || !BugReportService::loggedNotDoneIds([$id])) return $refuse('not_pending');
-        if ((self::CASES[$id] ?? null) !== [$p['campus_id'], (int) basename($url), $close['id'], $p['answer_comment_id'] ?? null]) {
+        if (self::CASES[$id][2] !== $close['id']) {
             return $refuse('historical_case_mismatch');
         }
         if (InappSafetyHold::held($bug)) return $refuse('safety_review_required');
@@ -94,6 +134,7 @@ final class InappReportMarkAnsweredStrategy
             ->where('operation_id', self::OPERATION)->where('strategy_id', self::class)->first();
         if (!$request || ($plan['ok'] ?? false) !== true) throw new RuntimeException('inapp_answer_not_ready');
         $p = json_decode($request->parameters, true, 512, JSON_THROW_ON_ERROR);
+        self::requireRequester($request->actor, 'pop_machine', $p);
         $actor = InappStandingPolicy::attributionUserId($request);
         $receipt = DB::table('pop_execution_records')->where('operation_id', $request->id)
             ->where('phase', 'dry-run')->orderByDesc('attempt_no')->first();

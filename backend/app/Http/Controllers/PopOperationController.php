@@ -52,6 +52,7 @@ final class PopOperationController extends Controller
     {
         $input = $request->validate([
             'request_id' => ['required', 'uuid'],
+            'answer_review_proof' => ['sometimes', 'string', 'max:2048'],
             'commit_sha' => ['required', 'string', 'regex:/^[0-9a-f]{40}$/D'],
             'approval_reference' => ['required', 'string', 'max:128', 'regex:/^founder-go-[A-Za-z0-9_.:#\/-]+$/D'],
         ]);

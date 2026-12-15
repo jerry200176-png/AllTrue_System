@@ -26,7 +26,9 @@ async function load() {
     if (sequence !== current || !review) return;
     const hasAnswer = typeof review.existing_answer === 'string' && !!review.existing_answer.trim();
     const hasReply = typeof review.public_reply === 'string' && !!review.public_reply.trim();
-    if (hasAnswer === hasReply || ('existing_answer' in review && 'public_reply' in review) || !review.request_id || !review.commit_sha) {
+    const hasProof = typeof review.answer_review_proof === 'string' && !!review.answer_review_proof.trim();
+    if (hasAnswer !== hasProof || hasAnswer === hasReply || ('existing_answer' in review && 'public_reply' in review)
+      || !review.request_id || !review.commit_sha) {
       phase.value = 'failed';
       return;
     }
@@ -51,7 +53,10 @@ async function approve() {
   phase.value = 'saving';
   confirming.value = false;
   try {
-    const result = await approveLoggedReview(props.bugId, { request_id, commit_sha, approval_reference: reference.value });
+    const result = await approveLoggedReview(props.bugId, {
+      request_id, commit_sha, approval_reference: reference.value,
+      ...(answered.value ? { answer_review_proof: draft.value.answer_review_proof } : {}),
+    });
     if (sequence !== current) return;
     phase.value = result?.status === 'approved' && result.request_id === request_id ? 'approved' : 'failed';
   } catch {

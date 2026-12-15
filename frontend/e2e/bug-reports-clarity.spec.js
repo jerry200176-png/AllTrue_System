@@ -336,7 +336,7 @@ test.describe('Bug reports clarity browser verification', () => {
         status: 'closed', product_loop: { logged_not_done: true } };
       await installMock(page, report);
       const draft = { request_id: '9250938d-a39f-42ba-b202-cdb0b1bb179c', commit_sha: 'a'.repeat(40),
-        existing_answer: '從日誌選學生，再按下載。https://example.test/' + 'A'.repeat(70) };
+        answer_review_proof: 'reviewed-' + String(report.id), existing_answer: '從日誌選學生，再按下載。https://example.test/' + 'A'.repeat(70) };
       const posts = [];
       await page.route('**/api/v1/pop/operations/inapp-logged-reviews/' + report.id + '**', route => {
         if (route.request().method() === 'GET') return route.fulfill({ json: { data: draft } });
@@ -356,7 +356,7 @@ test.describe('Bug reports clarity browser verification', () => {
       await expect(page.getByText(/不會再傳送訊息/)).toBeVisible();
       await page.getByRole('button', { name: '確認核准' }).click();
       await expect(page.getByText('已核准，等待系統標記為已回答。')).toBeVisible();
-      expect(posts).toEqual([{ request_id: draft.request_id, commit_sha: draft.commit_sha, approval_reference: 'founder-go-answered' }]);
+      expect(posts).toEqual([{ request_id: draft.request_id, commit_sha: draft.commit_sha, answer_review_proof: draft.answer_review_proof, approval_reference: 'founder-go-answered' }]);
       report.product_loop = { logged_not_done: false, disposition: 'answered', answered: true, shipped: false };
       await page.reload();
       await expect(row).toContainText('已回答');
