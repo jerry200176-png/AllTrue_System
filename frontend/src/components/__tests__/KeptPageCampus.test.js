@@ -558,14 +558,15 @@ it.each(['same', 'new', 'refused'])('uses the card endpoint only for explicit re
   if (kind === 'refused') expect(page.studentSaveError).toContain('卡片');
 });
 
-it('does not put a late card on a different open student', async () => {
+it.each([200, 422])('does not put a late card or its error on a different open student (%i)', async status => {
+  vi.stubGlobal('alert', vi.fn());
   await openPage('students', StudentsList);
   const page = app.getComponent(StudentsList).vm.$.setupState;
   page.editStudent({ id: 99, name: '甲同學' });
   const original = fetchMock.getMockImplementation();
   let release;
   fetchMock.mockImplementation((url, init) => String(url).includes('/temp-rfid')
-    ? new Promise(resolve => { release = () => resolve(new Response(JSON.stringify({ data: { rfid: 'fixture-original' } }))); })
+    ? new Promise(resolve => { release = () => resolve(new Response(JSON.stringify({ data: { rfid: 'fixture-original' } }), { status })); })
     : original(url, init));
   const pending = page.bindRfidFromTemp();
   await vi.waitFor(() => expect(release).toBeTypeOf('function'));
@@ -574,6 +575,7 @@ it('does not put a late card on a different open student', async () => {
   release();
   await pending;
   expect(page.studentForm.rfid).toBe('');
+  expect(alert).not.toHaveBeenCalled();
   expect(laterCalls('/bind-card', 'POST')).toEqual([]);
 });
 
@@ -599,13 +601,17 @@ it.each(['same', 'refreshed', 'changed'])('applies badge expiry to the issuing s
   if (kind !== 'same') expect(JSON.parse(localStorage.getItem('alltrue_session')).access_token).toBe('offline-next');
 });
 
-it.each([200, 401])('does not replace a login in storage when the old profile answers %i before the storage event', async status => {
+it.each([[200, 'headers'], [401, 'headers'], [200, 'body']])('does not replace a login in storage when the old profile answers %i before the storage event (%s)', async (status, phase) => {
   await openPage('students', StudentsList);
   const original = fetchMock.getMockImplementation();
   const signOut = vi.spyOn(supabase.auth, 'signOut').mockResolvedValue({});
   const next = JSON.stringify({ user: { ...user, id: 411 }, access_token: 'offline-other' });
   fetchMock.mockImplementation((url, init) => {
     if (!String(url).endsWith('/me')) return original(url, init);
+    if (phase === 'body') return Promise.resolve({ ok: true, status, json: async () => {
+      localStorage.setItem('alltrue_session', next);
+      return user;
+    } });
     localStorage.setItem('alltrue_session', next);
     return Promise.resolve(new Response(JSON.stringify(user), { status }));
   });
@@ -645,4 +651,34 @@ it('never tries to change courses on a refused student status edit', async () =>
   expect(laterCalls('/student-classes', 'PUT')).toEqual([]);
   expect(page.showStudentModal).toBe(true);
   expect(page.studentForm.status).toBe('paused');
+});
+
+it('stops a backfill before the compatibility write when another account appears during token lookup', async () => {
+  await openPage('course-mgmt', CourseManagement);
+  const page = app.getComponent(CourseManagement).vm.$.setupState;
+  Object.assign(page.backfillForm, { student_id: 99, teacher_id: 101, sessions_purchased: 6 });
+  page.backfillSelectedDates = ['2026-12-14'];
+  supabase.auth.getSession.mockImplementationOnce(async () => {
+    localStorage.setItem('alltrue_session', JSON.stringify({ user: { id: 411 }, access_token: 'offline-other' }));
+    return { data: { session: null } };
+  });
+  await page.submitBackfill();
+  expect(laterCalls('/student-classes', 'POST').filter(([url]) => String(url).endsWith('/student-classes'))).toEqual([]);
+  expect(laterCalls('/students/', 'PUT')).toEqual([]);
+});
+
+it.each([true, false])('applies exactly the confirmed package when it is still current (%s)', async same => {
+  fetchMock.mockImplementation(async () => new Response(JSON.stringify({ subjects: [], remaining_sessions: 5 })));
+  const button = shallowMount(SharedPoolRebalanceButton, { props: { packageId: 17 } });
+  try {
+    await button.get('button').trigger('click');
+    await flushPromises();
+    expect(confirmState.value?.message).toContain('5 堂');
+    if (!same) await button.setProps({ packageId: 18 });
+    settleConfirm(true);
+    await flushPromises();
+    const writes = laterCalls('/rebalance', 'POST').map(([url, init]) => [String(url).split('/').at(-2), JSON.parse(init.body).dry_run]);
+    expect(writes).toEqual(same ? [['17', true], ['17', false]] : [['17', true]]);
+    expect(button.emitted('done')?.length ?? 0).toBe(same ? 1 : 0);
+  } finally { button.unmount(); }
 });

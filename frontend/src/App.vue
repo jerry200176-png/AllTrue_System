@@ -3157,7 +3157,7 @@ function refreshUnreadNotifications() {
       do {
         badgeRefreshAgain = false;
         await runBadgeRefresh();
-      } while (badgeRefreshAgain);
+      } while (badgeRefreshAgain && !retiredTab.value);
     } finally {
       badgeRefreshInFlight = null;
     }
@@ -3166,7 +3166,6 @@ function refreshUnreadNotifications() {
 }
 
 async function runBadgeRefresh() {
-  if (retiredTab.value) return;
   if (!session.value?.access_token || !currentBranch.value || (isDirector.value && !directorBranchReady.value)) {
     unreadNotificationCount.value = 0;
     urgentNotificationCount.value = 0;
