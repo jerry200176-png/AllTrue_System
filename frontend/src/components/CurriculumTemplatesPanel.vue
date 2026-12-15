@@ -15,9 +15,10 @@
         <option value="active">使用中</option>
         <option value="archived">已封存</option>
       </select>
-      <Button v-if="isDirector" :class="[control.page, 'tw:max-md:w-full', 'tw:md:ml-auto']" :disabled="saving" @click="startCreate">新增範本</Button>
+      <Button v-if="isDirector" :class="[control.page, 'tw:max-md:w-full', 'tw:md:ml-auto']" :disabled="saving || !creationMode || needsReload" @click="startCreate">新增範本</Button>
     </div>
     <Alert v-if="error" tone="danger">{{ error }}</Alert>
+    <Button v-if="error && !createFor && !loading" variant="outline" :class="control.page" @click="load">重新載入範本</Button>
 
     <SectionCard v-if="editor" class="ctp-editor" :class="{ 'tw:overflow-visible': !!createFor }" :title="editorTitle">
       <fieldset :disabled="saving" class="tw:m-0 tw:flex tw:min-w-0 tw:flex-col tw:gap-4 tw:border-0 tw:px-4 tw:pb-4 tw:md:px-5">
@@ -94,8 +95,8 @@
           <Alert v-if="formError" tone="danger">{{ formError }}</Alert>
           <div class="tw:flex tw:justify-end tw:gap-2" :class="createFor ? 'tw:flex-wrap' : 'tw:max-md:flex-col'">
             <Button variant="ghost" :class="[control.page, createFor && 'tw:max-md:px-2']" :disabled="saving" @click="closeEditor">{{ isDirector ? '取消' : '關閉' }}</Button>
-            <Button v-if="needsReload" :class="[control.page, createFor && 'tw:max-md:px-2']" @click="refreshAfterSave">重新載入範本</Button>
-            <Button v-else-if="isDirector" :class="[control.page, createFor && 'tw:max-md:px-2']" :disabled="saving" @click="save">{{ createFor ? '儲存並啟用範本' : '儲存' }}</Button>
+            <Button v-if="needsReload" :class="[control.page, createFor && 'tw:max-md:px-2']" @click="closeEditor">重新載入範本</Button>
+            <Button v-else-if="isDirector" :class="[control.page, createFor && 'tw:max-md:px-2']" :disabled="saving || (!editor.id && !createFor && !creationMode)" @click="save">{{ createFor ? '儲存並啟用範本' : '儲存' }}</Button>
           </div>
         </div>
       </fieldset>
@@ -108,7 +109,7 @@
       <div v-else-if="!error && !templates.length" class="tw:flex tw:flex-col tw:items-center tw:gap-2 tw:px-5 tw:py-10 tw:text-center">
         <BookOpen :size="32" :stroke-width="1.5" class="tw:text-tpl-secondary" aria-hidden="true" />
         <p class="tw:m-0 tw:font-semibold">還沒有教材範本。</p>
-        <p v-if="isDirector" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary">按「新增範本」建立第一份。</p>
+        <p v-if="isDirector && creationMode" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary">按「新增範本」建立第一份。</p>
       </div>
       <ul v-else class="tw:m-0 tw:list-none tw:p-0">
         <li v-for="t in templates" :key="t.id" class="ctp-card tw:flex tw:min-h-18 tw:flex-wrap tw:items-center tw:gap-x-4 tw:gap-y-2 tw:border-t tw:border-border tw:px-4 tw:py-3 tw:md:px-5">
@@ -120,8 +121,8 @@
           </div>
           <StatusBadge :tone="STATUS_TONES[t.status] || 'neutral'">{{ STATUS_LABELS[t.status] }}</StatusBadge>
           <div class="tw:flex tw:items-center tw:gap-2 tw:max-md:w-full">
-            <button type="button" :class="[rowAction.secondary, 'tw:max-md:flex-1', 'tw:disabled:opacity-50']" :disabled="saving" @click="openEditor(t)">{{ isDirector ? '編輯' : '查看' }}</button>
-            <button v-if="isDirector && t.status !== 'archived'" type="button" :class="[rowAction.secondary, 'tw:max-md:flex-1', 'tw:disabled:opacity-50']" :disabled="saving" @click="confirm = { kind: 'archive', template: t, name: t.title }">封存</button>
+            <button type="button" :class="[rowAction.secondary, 'tw:max-md:flex-1', 'tw:disabled:opacity-50']" :disabled="saving || needsReload" @click="openEditor(t)">{{ isDirector ? '編輯' : '查看' }}</button>
+            <button v-if="isDirector && t.status !== 'archived'" type="button" :class="[rowAction.secondary, 'tw:max-md:flex-1', 'tw:disabled:opacity-50']" :disabled="saving || needsReload" @click="confirm = { kind: 'archive', template: t, name: t.title }">封存</button>
           </div>
         </li>
       </ul>
@@ -140,7 +141,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { BookOpen } from 'lucide-vue-next';
 import { Alert } from './ui/alert';
 import { Button } from './ui/button';
@@ -150,7 +151,7 @@ import { GRADES, SUBJECTS } from '../lib/constants';
 import { catalogFor, catalogUnits } from '../lib/curriculumCatalog';
 import ConfirmDialog from './app-overlay/ConfirmDialog.vue';
 import { Skeleton } from './ui/skeleton';
-import { authedFetch } from '../lib/authedFetch';
+import { studentProfileApi } from '../lib/studentProfileApi';
 
 const props = defineProps({
   branchId: { type: [Number, String], required: true },
@@ -158,7 +159,9 @@ const props = defineProps({
   createFor: { type: Object, default: null },
 });
 const emit = defineEmits(['created', 'cancel', 'reload', 'saving']);
-const canCreateWithUnits = ref(false);
+// Inline creation has already checked the capability in the plan dialog.
+// Only a successful library read without the capability field identifies a legacy server.
+const creationMode = ref(null);
 const needsReload = ref(false);
 
 // Same control shapes as 各校段考日期 (SchoolExamPeriodsPanel): 48px pill selects, 44px fields.
@@ -208,22 +211,18 @@ const unitsReadOnly = computed(() => !props.isDirector || (!!editor.value?.archi
 let uid = 0;
 const newUnit = (u = {}) => ({ uid: ++uid, title: u.title || '', exam_sequence: u.exam_sequence ?? null, note: u.note || '' });
 
-async function api(path, options = {}) {
-  const res = await authedFetch(`/api/v1${path}`, {
-    ...options,
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const message = res.status === 403 ? '你沒有這間分校範本庫的權限' : body.message || '請稍後再試';
-    throw Object.assign(new Error(message), { status: res.status });
+async function api(path, options) {
+  try { return await studentProfileApi(path, options); }
+  catch (err) {
+    if (err.status === 403) err.message = '你沒有這間分校範本庫的權限';
+    throw err;
   }
-  return body;
 }
 
 let loadSeq = 0;
 async function load() {
   const my = ++loadSeq;
+  creationMode.value = null;
   loading.value = true;
   error.value = '';
   const qs = new URLSearchParams({ campus_id: String(props.branchId) });
@@ -231,8 +230,12 @@ async function load() {
   try {
     const res = await api(`/curriculum-templates?${qs}`);
     if (my === loadSeq) {
-      templates.value = res.data || [];
-      canCreateWithUnits.value = res.can_create_with_units === true;
+      if (!Array.isArray(res?.data) || ('can_create_with_units' in res && typeof res.can_create_with_units !== 'boolean')) {
+        throw new Error('範本資料不完整，請重新載入');
+      }
+      templates.value = res.data;
+      if (!('can_create_with_units' in res)) creationMode.value = 'legacy';
+      else if (res.can_create_with_units) creationMode.value = 'together';
     }
   } catch (e) {
     if (my === loadSeq) {
@@ -245,19 +248,19 @@ async function load() {
 }
 
 function closeEditor() {
+  const checkList = needsReload.value;
   needsReload.value = false;
   openSeq += 1; // a pending detail load must not reopen the editor
   editor.value = null;
-  if (props.createFor) emit('cancel');
-}
-
-function refreshAfterSave() {
-  if (props.createFor) emit('reload');
-  else { closeEditor(); load(); }
+  if (props.createFor) emit(checkList ? 'reload' : 'cancel');
+  else if (checkList) {
+    Object.assign(filters, { subject: '', grade: '', status: '' });
+    load();
+  }
 }
 
 function startCreate() {
-  if (!props.isDirector) return;
+  if (!props.isDirector || saving.value || needsReload.value || (!props.createFor && !creationMode.value)) return;
   needsReload.value = false;
   openSeq += 1;
   formError.value = '';
@@ -305,7 +308,8 @@ async function openEditor(t) {
     if (my !== openSeq) return;
     editor.value = {
       id: data.id, title: data.title, publisher: data.publisher || '', status: data.status,
-      subject: data.subject, grade: data.grade, archivedAtOpen: data.status === 'archived', units: (data.units || []).map(newUnit),
+      subject: data.subject, grade: data.grade, draftAtOpen: data.status === 'draft',
+      archivedAtOpen: data.status === 'archived', units: (data.units || []).map(newUnit),
     };
   } catch (e) {
     if (my === openSeq) error.value = e.message || '載入失敗';
@@ -331,7 +335,8 @@ async function save() {
   e.title = (e.title || '').trim();
   e.publisher = (e.publisher || '').trim();
   for (const u of e.units) { u.title = (u.title || '').trim(); u.note = (u.note || '').trim(); }
-  const together = !e.id && (!!props.createFor || canCreateWithUnits.value);
+  if (!e.id && !props.createFor && !creationMode.value) return;
+  const together = !e.id && (!!props.createFor || creationMode.value === 'together');
   if (!e.subject || !e.grade) {
     formError.value = '請選擇科目與年級';
     return;
@@ -340,7 +345,7 @@ async function save() {
     formError.value = '請填範本名稱';
     return;
   }
-  if (together && e.status === 'active' && !e.units.length) {
+  if (e.status === 'active' && !e.units.length) {
     formError.value = '請加入至少一個單元再啟用';
     return;
   }
@@ -352,44 +357,60 @@ async function save() {
   if (props.createFor) emit('saving', true);
   try {
     const meta = { title: e.title, publisher: e.publisher || null, status: e.status };
+    const current = () => editor.value === e && props.isDirector;
     let id = e.id;
     const units = e.units.map((u) => ({ title: u.title, note: u.note || null, exam_sequence: u.exam_sequence }));
     const putUnits = () => api(`/curriculum-templates/${id}/units`, { method: 'PUT', body: JSON.stringify({ units }) });
     const patch = () => api(`/curriculum-templates/${id}`, { method: 'PATCH', body: JSON.stringify(meta) });
-    if (id && e.status === 'archived') {
+    const finishDraft = async () => {
+      const { data } = await putUnits();
+      if (!current() || e.status !== 'active') return;
+      if (data?.id !== id || (data.campus_id != null && Number(data.campus_id) !== Number(props.branchId))
+        || !Array.isArray(data.units) || data.units.length !== units.length) {
+        throw new Error('未確認單元已儲存，請核對範本後再啟用');
+      }
+      await patch();
+    };
+    if (id && e.draftAtOpen && e.status === 'active') {
+      await finishDraft(); // retry the same draft without activating it before the units exist
+    } else if (id && e.status === 'archived') {
       // Archive last (units are refused once archived); an already-archived template only gets its meta saved.
       if (!e.archivedAtOpen) await putUnits();
-      await patch();
+      if (current()) await patch();
     } else if (id) {
       await patch();
-      await putUnits();
+      if (current()) await putUnits();
     } else {
       const res = await api('/curriculum-templates', {
         method: 'POST',
-        body: JSON.stringify({ ...meta, campus_id: Number(props.branchId), subject: e.subject, grade: e.grade, ...(together && { units }) }),
+        body: JSON.stringify({ ...meta, campus_id: Number(props.branchId), subject: e.subject, grade: e.grade,
+          ...(together ? { units } : { status: 'draft' }) }),
       });
-      if (editor.value !== e || !props.isDirector) return;
+      if (!current()) return;
+      const t = res?.data;
+      if (!Number.isSafeInteger(t?.id) || t.id <= 0 || (t.campus_id != null && Number(t.campus_id) !== Number(props.branchId))) {
+        throw new Error('範本儲存回覆不完整');
+      }
       if (together) {
-        const t = res.data;
-        if (!Number.isSafeInteger(t?.id) || t.id <= 0 || Number(t.campus_id) !== Number(props.branchId)
-          || t.status !== e.status || t.subject !== e.subject || t.grade !== e.grade || t.title !== e.title
+        if (Number(t.campus_id) !== Number(props.branchId) || t.status !== e.status || t.subject !== e.subject || t.grade !== e.grade || t.title !== e.title
           || !Array.isArray(t.units) || t.units.length !== units.length) throw new Error('範本儲存回覆不完整');
         if (props.createFor) {
           emit('created', { id: t.id, title: t.title, units_count: t.units.length });
           return;
         }
       } else {
-        id = res.data.id;
-        e.id = id; // legacy API retries update the same template
-        await putUnits();
+        id = e.id = t.id;
+        e.draftAtOpen = true;
+        await finishDraft();
       }
     }
-    if (editor.value === e) editor.value = null; // only close the editor that started this save
+    if (!current()) return;
+    editor.value = null;
     await load();
   } catch (err) {
     if (editor.value !== e) return;
     // A missing receipt does not imply rollback. Check the list before allowing another POST.
-    needsReload.value = together && !(err.status >= 400 && err.status < 500);
+    needsReload.value = !e.id && !(err.status >= 400 && err.status < 500 && err.status !== 408);
     formError.value = needsReload.value ? '無法確認是否已儲存，請重新載入範本，避免重複建立。' : err.message || '儲存失敗';
   } finally {
     saving.value = false;
@@ -431,11 +452,17 @@ onMounted(() => {
   startCreate();
   nextTick(() => catalogMenu.value?.focus());
 });
+onUnmounted(() => {
+  loadSeq += 1;
+  openSeq += 1;
+  editor.value = null; // stop multi-request legacy saves if the user left the library
+});
 watch(() => props.branchId, () => {
   confirm.value = null;
   openSeq += 1;
   editor.value = null;
-  canCreateWithUnits.value = needsReload.value = false;
+  creationMode.value = null;
+  needsReload.value = false;
   if (props.createFor) { emit('cancel'); return; }
   templates.value = []; // old-campus cards must never stay clickable; load() shows the skeleton
   load();

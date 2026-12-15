@@ -56,6 +56,138 @@ describe('教材範本庫 panel', () => {
     expect(w.find('.ctp-editor').exists()).toBe(false);
   });
 
+  it('requires a usable list before creating, including after a failed request and retry', async () => {
+    let release;
+    const f = vi.fn()
+      .mockImplementationOnce(() => new Promise(resolve => { release = resolve; }))
+      .mockResolvedValueOnce({ ok: true, json: async () => ({}) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: [], can_create_with_units: true }) });
+    vi.stubGlobal('fetch', f);
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await flushPromises();
+    expect(btn(w, '新增範本').element.disabled).toBe(true);
+    release({ ok: false, status: 503, json: async () => ({ message: '請稍後再試' }) });
+    await flushPromises();
+    expect(btn(w, '新增範本').element.disabled).toBe(true);
+    await btn(w, '重新載入範本').trigger('click'); await flushPromises();
+    expect(btn(w, '新增範本').element.disabled).toBe(true);
+    await btn(w, '重新載入範本').trigger('click'); await flushPromises();
+    expect(btn(w, '新增範本').element.disabled).toBe(false);
+    expect(f.mock.calls.every(([, init]) => !init.method)).toBe(true);
+  });
+
+  it('does not treat an explicit capability denial as a legacy API', async () => {
+    const f = vi.fn(async () => ({ ok: true, json: async () => ({ data: [], can_create_with_units: false }) }));
+    vi.stubGlobal('fetch', f);
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await flushPromises();
+    expect(btn(w, '新增範本').element.disabled).toBe(true);
+    expect(w.text()).not.toContain('按「新增範本」建立第一份');
+  });
+
+  async function createActiveOnLegacy(w) {
+    await flushPromises();
+    await btn(w, '新增範本').trigger('click');
+    await w.get('.ctp-editor input').setValue('單元試排');
+    await w.findAll('.ctp-editor select').find(s => s.element.value === 'draft').setValue('active');
+    await btn(w, '加單元').trigger('click');
+    await w.get('input[aria-label="單元 1 名稱"]').setValue('分數');
+    await btn(w, '儲存').trigger('click'); await flushPromises();
+  }
+
+  it('publishes an active legacy template only after its units have been stored', async () => {
+    const f = vi.fn(async (_, o = {}) => ({
+      ok: true, json: async () => ({ data: o.method ? { id: 9, ...JSON.parse(o.body) } : [] }),
+    }));
+    vi.stubGlobal('fetch', f);
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await createActiveOnLegacy(w);
+    expect(bodyOf(f, 'POST').status).toBe('draft');
+    expect(f.mock.calls.map(([, o]) => o.method).filter(Boolean)).toEqual(['POST', 'PUT', 'PATCH']);
+    expect(bodyOf(f, 'PATCH').status).toBe('active');
+  });
+
+  it.each(['POST', 'PUT'])('keeps a legacy template as a draft if the campus changes during %s', async step => {
+    let release;
+    const f = vi.fn(async (_, o = {}) => {
+      if (o.method === step) await new Promise(resolve => { release = resolve; });
+      return { ok: true, json: async () => ({ data: o.method ? { id: 41 } : [] }) };
+    });
+    vi.stubGlobal('fetch', f);
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await createActiveOnLegacy(w);
+    await w.setProps({ branchId: 2 }); await flushPromises();
+    release?.(); await flushPromises();
+    expect(bodyOf(f, 'POST')).toMatchObject({ status: 'draft', campus_id: 1 });
+    expect(f.mock.calls.map(([, o]) => o.method).filter(Boolean)).toEqual(step === 'POST' ? ['POST'] : ['POST', 'PUT']);
+    expect(w.find('.ctp-editor').exists()).toBe(false);
+  });
+
+  it('saves the units again before activation on a failed legacy PUT without a second POST', async () => {
+    let first = true;
+    const f = vi.fn(async (_, o = {}) => {
+      if (o.method === 'PUT' && first) {
+        first = false;
+        return { ok: false, status: 422, json: async () => ({ message: '請核對單元' }) };
+      }
+      return { ok: true, json: async () => ({ data: o.method ? { id: 9, ...JSON.parse(o.body) } : [] }) };
+    });
+    vi.stubGlobal('fetch', f);
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await createActiveOnLegacy(w);
+    expect(f.mock.calls.map(([, o]) => o.method).filter(Boolean)).toEqual(['POST', 'PUT']);
+    await btn(w, '儲存').trigger('click'); await flushPromises();
+    expect(f.mock.calls.map(([, o]) => o.method).filter(Boolean)).toEqual(['POST', 'PUT', 'PUT', 'PATCH']);
+    expect(bodyOf(f, 'PATCH').status).toBe('active');
+  });
+
+  it('never activates a reopened draft whose units could not be confirmed', async () => {
+    const draft = { ...DETAIL, status: 'draft' };
+    const f = vi.fn(async (url, o = {}) => {
+      const data = o.method === 'PUT' ? { ...draft, units: [] } : /templates\/5$/.test(url) ? draft : [draft];
+      return { ok: true, json: async () => ({ data }) };
+    });
+    vi.stubGlobal('fetch', f);
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await flushPromises();
+    await btn(w, '編輯').trigger('click'); await flushPromises();
+    await w.findAll('.ctp-editor select').find(s => s.element.value === 'draft').setValue('active');
+    await btn(w, '儲存').trigger('click'); await flushPromises();
+    expect(f.mock.calls.map(([, o]) => o.method).filter(Boolean)).toEqual(['PUT']);
+    expect(w.text()).toContain('未確認單元已儲存');
+  });
+
+  it('does not continue saving after the panel has unmounted', async () => {
+    let release;
+    const f = vi.fn(async (_, o = {}) => {
+      if (o.method === 'POST') await new Promise(resolve => { release = resolve; });
+      return { ok: true, json: async () => ({ data: o.method ? { id: 8, ...JSON.parse(o.body) } : [] }) };
+    });
+    vi.stubGlobal('fetch', f);
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await createActiveOnLegacy(w);
+    w.unmount(); release(); await flushPromises();
+    expect(f.mock.calls.map(([, o]) => o.method).filter(Boolean)).toEqual(['POST']);
+  });
+
+  it('refreshes the library even when cancelling after an uncertain POST', async () => {
+    let loads = 0;
+    const f = vi.fn(async (_, o = {}) => {
+      if (o.method === 'POST') return { ok: false, status: 408, json: async () => ({}) };
+      loads++;
+      return { ok: true, json: async () => ({ data: loads === 1 ? [] : [TEMPLATE] }) };
+    });
+    vi.stubGlobal('fetch', f);
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await createActiveOnLegacy(w);
+    expect(btn(w, '新增範本').element.disabled).toBe(true);
+    expect(btn(w, '儲存')).toBeUndefined();
+    await btn(w, '取消').trigger('click'); await flushPromises();
+    expect(w.text()).toContain(TEMPLATE.title);
+    expect(loads).toBe(2);
+    expect(f.mock.calls.map(([, o]) => o.method).filter(Boolean)).toEqual(['POST']);
+  });
+
   it('lists templates with unit count and filters by subject', async () => {
     const f = stub();
     const w = mount(Panel, { props: { branchId: 1, isDirector: true } });

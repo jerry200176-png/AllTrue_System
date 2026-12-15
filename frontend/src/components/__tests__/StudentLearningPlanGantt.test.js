@@ -150,6 +150,37 @@ describe('student learning plan Gantt (#4970 step 4b)', () => {
     expect(w.emitted('saving').at(-1)).toEqual([false]);
   });
 
+  it.each(['408', 'offline', 'body stalled', 'session stalled'])('rechecks the library even on cancel after a template receipt is uncertain (%s)', async (failure) => {
+    const w = await openEmptyLibrary();
+    await prepareFirstBook(w);
+    let signal;
+    const stuck = new Promise(() => {});
+    routes['POST /api/v1/curriculum-templates'] = (_, init) => {
+      signal = init.signal;
+      if (failure === '408') return json({ message: 'timeout' }, 408);
+      if (failure === 'offline') throw new Error('offline');
+      return failure === 'body stalled' ? { ok: true, status: 201, json: () => stuck } : stuck;
+    };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await button(w, '儲存並啟用範本').trigger('click'); await flushPromises();
+      if (failure.endsWith('stalled')) {
+        await vi.advanceTimersByTimeAsync(30_000); await flushPromises();
+        expect(signal?.aborted).toBe(true);
+      }
+      expect(w.emitted('saving').at(-1)).toEqual([false]);
+      expect(button(w, '儲存並啟用範本')).toBeUndefined();
+      expect(w.text()).toContain('重新載入範本');
+      routes['GET /api/v1/curriculum-templates'] = () => json({
+        can_create_with_units: true, data: [{ id: 58, title: '已存下的教材', units_count: 11 }],
+      });
+      await button(w, '取消').trigger('click'); await flushPromises();
+      expect(w.text()).toContain('已存下的教材');
+      expect(button(w, '建立教材範本')).toBeUndefined();
+      expect(calls.filter(c => c.method !== 'GET')).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('requires a complete same-campus receipt and reloads the list before a retry after an ambiguous response', async () => {
     const w = await openEmptyLibrary();
     routes['POST /api/v1/curriculum-templates'] = (url, init) => json({ data: { ...JSON.parse(init.body), id: 66, campus_id: 9 } });
