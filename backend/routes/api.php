@@ -929,7 +929,9 @@ Route::prefix('v1')->group(function () {
         Route::patch('exam-periods/{period}', [SchoolExamPeriodController::class, 'update'])->whereNumber('period');
         Route::delete('exam-periods/{period}', [SchoolExamPeriodController::class, 'destroy'])->whereNumber('period');
         Route::post('curriculum-templates', [CurriculumTemplateController::class, 'store']);
+        Route::post('curriculum-templates/outline', [CurriculumTemplateController::class, 'storeOutline']);
         Route::patch('curriculum-templates/{template}', [CurriculumTemplateController::class, 'update'])->whereNumber('template');
+        Route::patch('curriculum-templates/{template}/outline', [CurriculumTemplateController::class, 'updateOutline'])->whereNumber('template');
         Route::put('curriculum-templates/{template}/units', [CurriculumTemplateController::class, 'replaceUnits'])->whereNumber('template');
         Route::post('curriculum-templates/{template}/archive', [CurriculumTemplateController::class, 'archive'])->whereNumber('template');
         Route::post('exam-rounds/{examRound}/publish', [ExamRoundController::class, 'publish'])->whereNumber('examRound');

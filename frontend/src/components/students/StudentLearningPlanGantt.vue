@@ -3,11 +3,12 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { ArrowDown, Check, CircleDashed, Clock, TriangleAlert } from '@lucide/vue';
 import { studentProfileApi as api } from '../../lib/studentProfileApi';
-import { GRADES, SUBJECTS } from '../../lib/constants';
+import { getSubjectLabel, GRADES, SUBJECTS } from '../../lib/constants';
 import { ymdInTaipei } from '../../lib/sessionDates';
 import {
   STATE_LABELS, activeCourses, barSpan, buildTimeline, currentPlans, dateRangeText, examMarkers, latestExamScoreText, lessonDoneText, markerPercent, summaryText, unitAriaText, unitState,
 } from '../../lib/learningPlanGantt';
+import CurriculumTemplatesPanel from '../CurriculumTemplatesPanel.vue';
 import ConfirmDialog from '../app-overlay/ConfirmDialog.vue';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
@@ -18,6 +19,7 @@ import { Skeleton } from '../ui/skeleton';
 const props = defineProps({
   studentId: { type: [Number, String], required: true },
   branchId: { type: [Number, String], default: null },
+  canManageTemplates: { type: Boolean, default: false },
   studentGrade: { type: String, default: '' },
   targetPlanId: { type: [Number, String], default: null },
 });
@@ -60,7 +62,7 @@ const editingUnit = ref(null); // { plan, unit, start, end }
 const editingRange = ref(null); // { plan, start, end }
 const archiving = ref(null);
 
-const courseLabel = (c) => [c.subject_name || c.subject, c.teacher_name].filter(Boolean).join('・') || `課程 ${c.id}`;
+const courseLabel = (c) => [c.subject_name || (c.subject === 'Math' ? '科目待確認' : c.subject), c.teacher_name].filter(Boolean).join('・') || `課程 ${c.id}`;
 const sections = computed(() => {
   const list = courses.value.map((c) => ({ key: c.id, course: c, label: courseLabel(c), plan: plans.value.find((p) => Number(p.student_class_id) === Number(c.id)) || null }));
   const known = new Set(courses.value.map((c) => Number(c.id)));
@@ -202,19 +204,48 @@ async function toggle(plan, unit, event) {
   }
 }
 
+const templateSaving = ref(false);
+const templateList = ref(null);
+function savingTemplate(value) {
+  templateSaving.value = value;
+  emit('saving', value);
+}
+function useCreatedTemplate(template) {
+  const a = applying.value;
+  if (!props.canManageTemplates || !a?.creating) return;
+  a.templates.unshift(template);
+  nextTick(() => { if (applying.value === a) templateList.value?.focus(); });
+  Object.assign(a, { creating: false, canCreate: false, templateId: template.id, note: '範本已啟用。請確認日期，再按「套用」建立學生的學習計畫。' });
+}
 let templateSeq = 0;
 async function openApply(course) {
   const my = ++templateSeq;
-  const subject = SUBJECTS.some((s) => s.value === course.subject) ? course.subject : '';
+  // StudentClassController supplies a Math compatibility key for missing or
+  // custom subjects. Only a recognised course name may preselect a shared subject.
+  const name = typeof course.subject_name === 'string' ? course.subject_name.trim() : '';
+  const label = name === '國語' ? '國文' : name === '地科' ? '理化' : getSubjectLabel(name);
+  const subject = SUBJECTS.find(s => s.label === label)?.value || '';
+  const customSubject = !subject && name.length <= 40 ? name : '';
   const grade = GRADES.some((g) => g.value === props.studentGrade) ? props.studentGrade : '';
   actionError.value = '';
-  applying.value = { course, templates: [], templateId: '', start: today.value, end: '', loading: true, note: '' };
+  applying.value = { course, createFor: { subject, grade, customSubject }, creating: false, canCreate: false, templates: [], templateId: '', start: today.value, end: '', loading: true, note: '' };
   const fetchTemplates = (filters) => api(`/curriculum-templates?${new URLSearchParams({ campus_id: String(props.branchId), status: 'active', ...filters })}`);
   try {
+    // The plan list may be empty. Use the student's campus, not the room's branch_id.
+    const matches = (value, expected) => ['number', 'string'].includes(typeof value) && Number.isSafeInteger(Number(value))
+      && Number(value) > 0 && String(value) === String(expected);
+    const owner = course.student;
+    const sameStudent = matches(owner?.id, props.studentId) && matches(owner?.CampusID, props.branchId);
+    if (owner && !sameStudent) throw new Error('無法核對學生所屬分校，請重新載入學生名單。');
+    let canCreate = props.canManageTemplates && sameStudent;
     const read = async filters => {
       const body = await fetchTemplates(filters);
-      if (!Array.isArray(body?.data) || body.data.some(t => !t?.id)) throw new Error('範本資料不完整，請稍後再試');
-      return body.data;
+      if (!Array.isArray(body?.data) || body.data.some(t => !Number.isSafeInteger(t?.id) || t.id <= 0
+        || typeof t.title !== 'string' || !t.title.trim() || !Number.isSafeInteger(t.units_count) || t.units_count < 0
+        || (t.campus_id != null && Number(t.campus_id) !== Number(props.branchId))
+        || (t.status != null && t.status !== 'active'))) throw new Error('範本資料不完整，請稍後再試');
+      canCreate = canCreate && body.can_create_with_units === true;
+      return body.data.filter(t => t.units_count > 0);
     };
     let list = await read({ ...(subject && { subject }), ...(grade && { grade }) });
     if (my !== templateSeq) return;
@@ -222,18 +253,24 @@ async function openApply(course) {
     if (!list.length && (subject || grade)) list = await read({});
     if (my !== templateSeq || !applying.value) return;
     const note = !matched && list.length ? '科目與年級尚未完全符合，請確認後選擇範本。' : '';
-    Object.assign(applying.value, { templates: list, templateId: matched ? list[0].id : '', note, loading: false });
+    Object.assign(applying.value, { canCreate: !!canCreate && !matched, templates: list, templateId: matched ? list[0].id : '', note, loading: false });
   } catch (e) {
     if (my === templateSeq && applying.value) { applying.value.loading = false; actionError.value = e.message; }
   }
 }
 async function submitApply() {
   const a = applying.value;
-  if (!a || !a.templateId || !a.start) { actionError.value = '請選擇範本與開始日期'; return; }
+  if (!a || a.creating || !a.templates.some(t => t.id === a.templateId) || !a.start) { actionError.value = '請選擇範本與開始日期'; return; }
   const body = { student_class_id: a.course.id, template_id: Number(a.templateId), plan_start: a.start, ...(a.end && { plan_end: a.end }) };
   if (await write(`/students/${props.studentId}/learning-plans`, 'POST', body)) applying.value = null;
 }
-function closeApply() { templateSeq += 1; applying.value = null; actionError.value = ''; }
+function closeApply() {
+  templateSeq += 1;
+  if (templateSaving.value) savingTemplate(false);
+  applying.value = null;
+  actionError.value = '';
+}
+watch(() => props.canManageTemplates, closeApply);
 
 const openUnit = (plan, unit) => { actionError.value = ''; editingUnit.value = { plan, unit, start: unit.planned_start, end: unit.planned_end }; };
 async function submitUnit(body) {
@@ -393,29 +430,34 @@ onBeforeUnmount(() => { scope += 1; loadSeq += 1; templateSeq += 1; });
       </CardContent>
     </Card>
 
-    <Dialog :open="!!applying" @update:open="(o) => { if (!o) closeApply(); }">
-      <DialogContent class="tw:max-h-[calc(100dvh-1rem)] tw:overflow-y-auto">
+    <Dialog :open="!!applying" @update:open="(o) => { if (!o && !saving && !templateSaving) closeApply(); }">
+      <DialogContent :show-close-button="!saving && !templateSaving" class="tw:max-h-[calc(100dvh-1rem)] tw:min-w-0 tw:overflow-y-auto" :class="{ 'tw:sm:max-w-3xl tw:pb-0 tw:scroll-pb-32': applying?.creating }">
         <DialogHeader>
-          <DialogTitle>套用教材範本</DialogTitle>
-          <DialogDescription>範本的單元會複製到這門課，並依學校段考日期自動排好日期。</DialogDescription>
+          <DialogTitle>{{ applying?.creating ? '建立教材範本' : '套用教材範本' }}</DialogTitle>
+          <DialogDescription v-if="applying?.creating">可先帶入出版社目錄，也可以自己編排單元。</DialogDescription>
+          <DialogDescription v-else>套用後，單元會複製到這門課，並依學校段考日期安排進度。</DialogDescription>
         </DialogHeader>
-        <fieldset v-if="applying" :disabled="saving" class="tw:m-0 tw:min-w-0 tw:space-y-3 tw:border-0 tw:p-0">
+        <CurriculumTemplatesPanel v-if="applying?.creating && canManageTemplates" :branch-id="branchId"
+          :is-director="canManageTemplates" :create-for="applying.createFor" @saving="savingTemplate"
+          @cancel="applying.creating = false" @reload="openApply(applying.course)" @created="useCreatedTemplate" />
+        <fieldset v-else-if="applying" :disabled="saving" class="tw:m-0 tw:min-w-0 tw:space-y-3 tw:border-0 tw:p-0">
           <p v-if="applying.loading" role="status">範本載入中…</p>
-          <p v-else-if="!actionError && !applying.templates.length">目前沒有使用中的教材範本，請先請主任到段考成績頁的「教材範本庫」建立。</p>
+          <p v-else-if="!actionError && !applying.templates.length">目前沒有可套用的教材範本。<span v-if="!applying.canCreate">請由主任到「段考成績」的「教材範本庫」加入單元並啟用。</span></p>
           <p v-if="applying.note" role="status" class="tw:text-sm tw:text-muted-foreground">{{ applying.note }}</p>
           <label v-if="applying.templates.length" class="tw:flex tw:flex-col tw:gap-1 tw:text-sm">教材範本
-            <select v-model="applying.templateId" :class="FIELD">
+            <select ref="templateList" v-model="applying.templateId" class="tw:py-0" :class="FIELD">
               <option disabled value="">請選擇範本</option>
               <option v-for="t in applying.templates" :key="t.id" :value="t.id">{{ t.title }}（{{ t.units_count }} 個單元）</option>
             </select>
           </label>
-          <label class="tw:flex tw:flex-col tw:gap-1 tw:text-sm">計畫開始日<input v-model="applying.start" type="date" :class="FIELD" /></label>
-          <label class="tw:flex tw:flex-col tw:gap-1 tw:text-sm">計畫結束日（選填，不填則排 18 週）<input v-model="applying.end" type="date" :class="FIELD" /></label>
+          <Button v-if="applying.canCreate" :variant="applying.templates.length ? 'outline' : 'default'" class="tw:min-h-11" @click="applying.creating = true">建立教材範本</Button>
+          <label v-if="applying.templates.length" class="tw:flex tw:flex-col tw:gap-1 tw:text-sm">計畫開始日<input v-model="applying.start" type="date" :class="FIELD" /></label>
+          <label v-if="applying.templates.length" class="tw:flex tw:flex-col tw:gap-1 tw:text-sm">計畫結束日（選填，不填則排 18 週）<input v-model="applying.end" type="date" :class="FIELD" /></label>
           <p v-if="actionError" role="alert" class="tw:text-sm tw:text-destructive">{{ actionError }}</p>
         </fieldset>
-        <DialogFooter>
+        <DialogFooter v-if="applying && !applying.creating">
           <Button variant="outline" class="tw:min-h-11" :disabled="saving" @click="closeApply">取消</Button>
-          <Button class="tw:min-h-11" :disabled="saving || !applying?.templateId" @click="submitApply">套用</Button>
+          <Button v-if="applying.templates.length" class="tw:min-h-11" :disabled="saving || !applying.templateId" @click="submitApply">套用</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

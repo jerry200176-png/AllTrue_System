@@ -37,6 +37,157 @@ const btn = (w, text) => w.findAll('button').find((b) => b.text() === text);
 const bodyOf = (f, method) => JSON.parse(f.mock.calls.find(([, o]) => o?.method === method)[1].body);
 
 describe('教材範本庫 panel', () => {
+  it('creates units in one transaction on a capable campus and never follows with a destructive PUT', async () => {
+    const f = vi.fn(async (input, options = {}) => ({
+      ok: true, json: async () => options.method === 'POST'
+        ? { data: { ...JSON.parse(options.body), id: 46 } } : { data: [], can_create_with_units: true },
+    }));
+    vi.stubGlobal('fetch', f);
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await flushPromises();
+    await btn(w, '新增範本').trigger('click');
+    await w.get('.ctp-editor input').setValue('一本書');
+    await btn(w, '加單元').trigger('click');
+    await w.get('input[aria-label="單元 1 名稱"]').setValue('加法');
+    await btn(w, '儲存').trigger('click'); await flushPromises();
+    expect(f.mock.calls.filter(([, o]) => o?.method === 'POST')).toHaveLength(1);
+    expect(bodyOf(f, 'POST')).toMatchObject({ campus_id: 1, title: '一本書', units: [{ title: '加法' }] });
+    expect(f.mock.calls.some(([, o]) => o?.method === 'PUT')).toBe(false);
+    expect(w.find('.ctp-editor').exists()).toBe(false);
+  });
+
+  it('requires a usable list before creating, including after a failed request and retry', async () => {
+    let release;
+    const f = vi.fn()
+      .mockImplementationOnce(() => new Promise(resolve => { release = resolve; }))
+      .mockResolvedValueOnce({ ok: true, json: async () => ({}) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: [], can_create_with_units: true }) });
+    vi.stubGlobal('fetch', f);
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await flushPromises();
+    expect(btn(w, '新增範本').element.disabled).toBe(true);
+    release({ ok: false, status: 503, json: async () => ({ message: '請稍後再試' }) });
+    await flushPromises();
+    expect(btn(w, '新增範本').element.disabled).toBe(true);
+    await btn(w, '重新載入範本').trigger('click'); await flushPromises();
+    expect(btn(w, '新增範本').element.disabled).toBe(true);
+    await btn(w, '重新載入範本').trigger('click'); await flushPromises();
+    expect(btn(w, '新增範本').element.disabled).toBe(false);
+    expect(f.mock.calls.every(([, init]) => !init.method)).toBe(true);
+  });
+
+  it('does not treat an explicit capability denial as a legacy API', async () => {
+    const f = vi.fn(async () => ({ ok: true, json: async () => ({ data: [], can_create_with_units: false }) }));
+    vi.stubGlobal('fetch', f);
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await flushPromises();
+    expect(btn(w, '新增範本').element.disabled).toBe(true);
+    expect(w.text()).not.toContain('按「新增範本」建立第一份');
+  });
+
+  async function createActiveOnLegacy(w) {
+    await flushPromises();
+    await btn(w, '新增範本').trigger('click');
+    await w.get('.ctp-editor input').setValue('單元試排');
+    await w.findAll('.ctp-editor select').find(s => s.element.value === 'draft').setValue('active');
+    await btn(w, '加單元').trigger('click');
+    await w.get('input[aria-label="單元 1 名稱"]').setValue('分數');
+    await btn(w, '儲存').trigger('click'); await flushPromises();
+  }
+
+  it('publishes an active legacy template only after its units have been stored', async () => {
+    const f = vi.fn(async (_, o = {}) => ({
+      ok: true, json: async () => ({ data: o.method ? { id: 9, ...JSON.parse(o.body) } : [] }),
+    }));
+    vi.stubGlobal('fetch', f);
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await createActiveOnLegacy(w);
+    expect(bodyOf(f, 'POST').status).toBe('draft');
+    expect(f.mock.calls.map(([, o]) => o.method).filter(Boolean)).toEqual(['POST', 'PUT', 'PATCH']);
+    expect(bodyOf(f, 'PATCH').status).toBe('active');
+  });
+
+  it.each(['POST', 'PUT'])('keeps a legacy template as a draft if the campus changes during %s', async step => {
+    let release;
+    const f = vi.fn(async (_, o = {}) => {
+      if (o.method === step) await new Promise(resolve => { release = resolve; });
+      return { ok: true, json: async () => ({ data: o.method ? { id: 41 } : [] }) };
+    });
+    vi.stubGlobal('fetch', f);
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await createActiveOnLegacy(w);
+    await w.setProps({ branchId: 2 }); await flushPromises();
+    release?.(); await flushPromises();
+    expect(bodyOf(f, 'POST')).toMatchObject({ status: 'draft', campus_id: 1 });
+    expect(f.mock.calls.map(([, o]) => o.method).filter(Boolean)).toEqual(step === 'POST' ? ['POST'] : ['POST', 'PUT']);
+    expect(w.find('.ctp-editor').exists()).toBe(false);
+  });
+
+  it('saves the units again before activation on a failed legacy PUT without a second POST', async () => {
+    let first = true;
+    const f = vi.fn(async (_, o = {}) => {
+      if (o.method === 'PUT' && first) {
+        first = false;
+        return { ok: false, status: 422, json: async () => ({ message: '請核對單元' }) };
+      }
+      return { ok: true, json: async () => ({ data: o.method ? { id: 9, ...JSON.parse(o.body) } : [] }) };
+    });
+    vi.stubGlobal('fetch', f);
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await createActiveOnLegacy(w);
+    expect(f.mock.calls.map(([, o]) => o.method).filter(Boolean)).toEqual(['POST', 'PUT']);
+    await btn(w, '儲存').trigger('click'); await flushPromises();
+    expect(f.mock.calls.map(([, o]) => o.method).filter(Boolean)).toEqual(['POST', 'PUT', 'PUT', 'PATCH']);
+    expect(bodyOf(f, 'PATCH').status).toBe('active');
+  });
+
+  it('never activates a reopened draft whose units could not be confirmed', async () => {
+    const draft = { ...DETAIL, status: 'draft' };
+    const f = vi.fn(async (url, o = {}) => {
+      const data = o.method === 'PUT' ? { ...draft, units: [] } : /templates\/5$/.test(url) ? draft : [draft];
+      return { ok: true, json: async () => ({ data }) };
+    });
+    vi.stubGlobal('fetch', f);
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await flushPromises();
+    await btn(w, '編輯').trigger('click'); await flushPromises();
+    await w.findAll('.ctp-editor select').find(s => s.element.value === 'draft').setValue('active');
+    await btn(w, '儲存').trigger('click'); await flushPromises();
+    expect(f.mock.calls.map(([, o]) => o.method).filter(Boolean)).toEqual(['PUT']);
+    expect(w.text()).toContain('未確認單元已儲存');
+  });
+
+  it('does not continue saving after the panel has unmounted', async () => {
+    let release;
+    const f = vi.fn(async (_, o = {}) => {
+      if (o.method === 'POST') await new Promise(resolve => { release = resolve; });
+      return { ok: true, json: async () => ({ data: o.method ? { id: 8, ...JSON.parse(o.body) } : [] }) };
+    });
+    vi.stubGlobal('fetch', f);
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await createActiveOnLegacy(w);
+    w.unmount(); release(); await flushPromises();
+    expect(f.mock.calls.map(([, o]) => o.method).filter(Boolean)).toEqual(['POST']);
+  });
+
+  it('refreshes the library even when cancelling after an uncertain POST', async () => {
+    let loads = 0;
+    const f = vi.fn(async (_, o = {}) => {
+      if (o.method === 'POST') return { ok: false, status: 408, json: async () => ({}) };
+      loads++;
+      return { ok: true, json: async () => ({ data: loads === 1 ? [] : [TEMPLATE] }) };
+    });
+    vi.stubGlobal('fetch', f);
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await createActiveOnLegacy(w);
+    expect(btn(w, '新增範本').element.disabled).toBe(true);
+    expect(btn(w, '儲存')).toBeUndefined();
+    await btn(w, '取消').trigger('click'); await flushPromises();
+    expect(w.text()).toContain(TEMPLATE.title);
+    expect(loads).toBe(2);
+    expect(f.mock.calls.map(([, o]) => o.method).filter(Boolean)).toEqual(['POST']);
+  });
+
   it('lists templates with unit count and filters by subject', async () => {
     const f = stub();
     const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
@@ -277,6 +428,92 @@ describe('教材範本庫 panel', () => {
     expect(w.find('[role="alert"]').text()).toContain('沒有');
     expect(w.text()).not.toContain('Forbidden');
   });
+
+  it.each([['active', 'archived'], ['archived', 'active']])(
+    'keeps units and visibility in one request when leaving mid-edit from %s to %s', async (status, nextStatus) => {
+      const revision = 'b'.repeat(64);
+      let release;
+      const f = vi.fn(async (url, o = {}) => {
+        const item = { ...DETAIL, campus_id: 1, status };
+        if (o.method) {
+          await new Promise(resolve => { release = resolve; });
+          return { ok: true, json: async () => ({ data: { ...item, ...JSON.parse(o.body) } }) };
+        }
+        return { ok: true, json: async () => /templates\/5$/.test(url) ? { data: item, edit_revision: revision } : { data: [item] } };
+      });
+      vi.stubGlobal('fetch', f);
+      const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+      await flushPromises();
+      await btn(w, '編輯').trigger('click'); await flushPromises();
+      await w.findAll('.ctp-editor select').find(s => s.element.value === status).setValue(nextStatus);
+      await w.get('input[aria-label="單元 1 名稱"]').setValue('本次編輯');
+      await btn(w, '儲存').trigger('click'); await flushPromises();
+      await w.setProps({ branchId: 2 }); await flushPromises();
+      release(); await flushPromises();
+      expect(f.mock.calls.map(([, o]) => o.method).filter(Boolean)).toEqual(['PATCH']);
+      expect(bodyOf(f, 'PATCH')).toMatchObject({
+        status: nextStatus, edit_revision: revision, units: [{ title: '本次編輯' }, { title: '第二章' }],
+      });
+      expect(w.find('.ctp-editor').exists()).toBe(false);
+    },
+  );
+
+  it.each(['active', 'archived'])('never sends metadata to a rolled-back server when editing an archived template to %s', async next => {
+    const item = { ...DETAIL, campus_id: 1, status: 'archived' };
+    const f = vi.fn(async (url, o = {}) => {
+      if (o.method) return { ok: false, status: 405, json: async () => ({}) };
+      return { ok: true, json: async () => /templates\/5$/.test(url) ? { data: item, edit_revision: 'c'.repeat(64) } : { data: [item] } };
+    });
+    vi.stubGlobal('fetch', f);
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await flushPromises(); await btn(w, '編輯').trigger('click'); await flushPromises();
+    await w.findAll('.ctp-editor select').find(s => s.element.value === 'archived').setValue(next);
+    await btn(w, '儲存').trigger('click'); await flushPromises();
+    expect(f.mock.calls.filter(([, o]) => o.method).map(([url]) => url)).toEqual(['/api/v1/curriculum-templates/5/outline']);
+    expect(bodyOf(f, 'PATCH').units?.length).toBe(next === 'active' ? 2 : undefined);
+    expect(w.text()).toContain('服務版本已變更');
+    expect(btn(w, '儲存')).toBeUndefined();
+    expect(btn(w, '重新載入範本')).toBeDefined();
+  });
+
+  it('requires a fresh read if another director edited the same template', async () => {
+    const f = vi.fn(async (url, o = {}) => {
+      if (o.method) return { ok: false, status: 409, json: async () => ({ message: '範本已變動，請重新載入' }) };
+      return { ok: true, json: async () => /templates\/5$/.test(url) ? { data: DETAIL, edit_revision: 'd'.repeat(64) } : { data: [TEMPLATE] } };
+    });
+    vi.stubGlobal('fetch', f);
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await flushPromises(); await btn(w, '編輯').trigger('click'); await flushPromises();
+    await btn(w, '儲存').trigger('click'); await flushPromises();
+    expect(btn(w, '儲存')).toBeUndefined();
+    expect(w.text()).toContain('範本已變動');
+    expect(btn(w, '重新載入範本')).toBeDefined();
+    expect(f.mock.calls.map(([, o]) => o.method).filter(Boolean)).toEqual(['PATCH']);
+  });
+
+  it.each([['active', 'archived', 'PUT', 'PATCH'], ['archived', 'active', 'PATCH', 'PUT']])(
+    'completes the existing legacy edit on the same ID if leaving during %s to %s', async (status, nextStatus, first, second) => {
+      let release;
+      const f = vi.fn(async (url, o = {}) => {
+        const data = { ...DETAIL, campus_id: 1, status };
+        if (o.method === first) await new Promise(resolve => { release = resolve; });
+        return { ok: true, json: async () => ({ data: /templates\/5$/.test(url) || o.method ? data : [data] }) };
+      });
+      vi.stubGlobal('fetch', f);
+      const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+      await flushPromises(); await btn(w, '編輯').trigger('click'); await flushPromises();
+      await w.findAll('.ctp-editor select').find(s => s.element.value === status).setValue(nextStatus);
+      await btn(w, '儲存').trigger('click'); await flushPromises();
+      await w.setProps({ branchId: 2 }); await flushPromises();
+      release(); await flushPromises();
+      const writes = f.mock.calls.filter(([, o]) => o.method);
+      expect(writes.map(([, o]) => o.method)).toEqual([first, second]);
+      for (const [url, o] of writes) {
+        expect(url).toBe('/api/v1/curriculum-templates/5' + (o.method === 'PUT' ? '/units' : ''));
+      }
+      expect(w.find('.ctp-editor').exists()).toBe(false);
+    },
+  );
 
   it('archiving from the editor saves units first, then the status, without error', async () => {
     const f = stub();

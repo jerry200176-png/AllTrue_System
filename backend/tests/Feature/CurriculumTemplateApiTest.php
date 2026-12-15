@@ -39,6 +39,168 @@ class CurriculumTemplateApiTest extends TestCase
             'academic_year' => 115, 'semester' => 1, 'title' => '七上數學範本'];
     }
 
+    public function test_director_can_save_a_complete_template_without_creating_a_student_plan(): void
+    {
+        $a = (int) CampusFactory::new()->create()->id;
+        $b = (int) CampusFactory::new()->create()->id;
+        $teacher = $this->staff('T', $a);
+        $dir = $this->staff('A', $a);
+        $url = '/api/v1/curriculum-templates';
+        $this->as($teacher)->getJson("$url?campus_id=$a")->assertOk()->assertJsonPath('can_create_with_units', false);
+        $this->as($dir)->getJson("$url?campus_id=$a")->assertOk()->assertJsonPath('can_create_with_units', true);
+        $data = $this->payload($a, ['status' => 'active', 'units' => [
+            ['title' => '  負數  ', 'note' => '  複習  ', 'exam_sequence' => 2],
+            ['title' => '指數', 'sort_order' => 9, 'template_id' => 999],
+        ]]);
+        $this->as($teacher)->postJson("$url/outline", $data)->assertForbidden();
+        $this->as($this->staff('A', $b))->postJson("$url/outline", $data)->assertForbidden();
+        $id = $this->as($dir)->postJson("$url/outline", $data)->assertCreated()
+            ->assertJsonPath('data.status', 'active')->assertJsonPath('data.campus_id', $a)
+            ->assertJsonCount(2, 'data.units')->assertJsonPath('data.units.0.title', '負數')
+            ->assertJsonPath('data.units.0.note', '複習')->assertJsonPath('data.units.0.exam_sequence', 2)
+            ->assertJsonPath('data.units.1.sort_order', 2)->json('data.id');
+        $this->as($teacher)->getJson("$url?campus_id=$a&status=active")->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $id)->assertJsonPath('data.0.units_count', 2);
+        $this->assertDatabaseCount('student_learning_plans', 0);
+        $this->assertDatabaseCount('student_study_tasks', 0);
+    }
+
+    public function test_incomplete_units_cannot_leave_an_empty_active_template(): void
+    {
+        $campus = (int) CampusFactory::new()->create()->id;
+        $admin = $this->staff('S', $campus);
+        foreach ([[], null, [['title' => '正常'], ['title' => ' ']], [['title' => '單元', 'exam_sequence' => 4]],
+                  array_fill(0, 81, ['title' => '單元'])] as $units) {
+            $this->as($admin)->postJson('/api/v1/curriculum-templates/outline',
+                $this->payload($campus, ['status' => 'active', 'units' => $units]))->assertUnprocessable();
+        }
+        $this->assertDatabaseCount('curriculum_templates', 0);
+        $this->assertDatabaseCount('curriculum_template_units', 0);
+    }
+
+    public function test_a_failure_saving_the_second_unit_rolls_back_the_template_and_first_unit(): void
+    {
+        $campus = (int) CampusFactory::new()->create()->id;
+        $director = $this->staff('A', $campus);
+        $count = 0;
+        \Illuminate\Support\Facades\DB::connection()->beforeExecuting(
+            static function (string $sql) use (&$count): void {
+                if (str_starts_with($sql, 'insert into') && str_contains($sql, 'curriculum_template_units') && ++$count === 2) {
+                    throw new \RuntimeException('unit write failed');
+                }
+            });
+        $this->withoutExceptionHandling();
+        try {
+            $this->as($director)->postJson('/api/v1/curriculum-templates/outline', $this->payload($campus, [
+                'status' => 'active', 'units' => [['title' => '單元甲'], ['title' => '單元乙']],
+            ]));
+            self::fail('Expected the injected second unit failure.');
+        } catch (\RuntimeException $e) {
+            self::assertSame('unit write failed', $e->getMessage());
+        }
+        self::assertSame(2, $count);
+        $this->assertDatabaseCount('curriculum_templates', 0);
+        $this->assertDatabaseCount('curriculum_template_units', 0);
+    }
+
+    public function test_unit_edits_and_visibility_change_together_only_for_a_current_revision(): void
+    {
+        $campus = (int) CampusFactory::new()->create()->id;
+        $dir = $this->staff('A', $campus);
+        $teacher = $this->staff('T', $campus);
+        $other = $this->staff('A', (int) CampusFactory::new()->create()->id);
+        $url = '/api/v1/curriculum-templates';
+        $id = $this->as($dir)->postJson("$url/outline", $this->payload($campus, [
+            'status' => 'active', 'units' => [['title' => '第一章']],
+        ]))->assertCreated()->json('data.id');
+        $item = "$url/$id";
+        $this->as($teacher)->getJson($item)->assertOk()->assertJsonMissingPath('edit_revision');
+        $revision = $this->as($dir)->getJson($item)->assertOk()->json('edit_revision');
+        self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/D', (string) $revision);
+        $archive = ['status' => 'archived', 'units' => [], 'edit_revision' => $revision];
+        $this->as($teacher)->patchJson("$item/outline", $archive)->assertForbidden();
+        $this->as($other)->patchJson("$item/outline", $archive)->assertForbidden();
+        $this->as($dir)->patchJson("$item/outline", ['status' => 'active'] + $archive)->assertUnprocessable();
+        $this->as($dir)->patchJson("$item/outline", ['units' => []])->assertUnprocessable();
+        $this->as($dir)->patchJson("$item/outline", ['edit_revision' => $revision, 'title' => '少了單元'])->assertUnprocessable();
+        $this->as($dir)->patchJson("$item/outline", ['campus_id' => $campus] + $archive)->assertUnprocessable();
+        $this->as($dir)->getJson($item)->assertOk()->assertJsonPath('edit_revision', $revision);
+        $this->as($dir)->patchJson("$item/outline", $archive)->assertOk()
+            ->assertJsonPath('data.status', 'archived')->assertJsonCount(0, 'data.units');
+        $this->as($dir)->patchJson("$item/outline", $archive)->assertStatus(409);
+        $rev2 = $this->as($dir)->getJson($item)->assertOk()->json('edit_revision');
+        $restore = ['units' => [['title' => '新版', 'template_id' => 9999]], 'edit_revision' => $rev2];
+        $this->as($dir)->patchJson("$item/outline", ['status' => 'archived'] + $restore)->assertUnprocessable();
+        $this->as($dir)->patchJson("$item/outline", ['status' => 'active'] + $restore)->assertOk()
+            ->assertJsonPath('data.status', 'active')->assertJsonPath('data.units.0.title', '新版')
+            ->assertJsonPath('data.units.0.template_id', $id);
+        $rev3 = $this->as($dir)->getJson($item)->assertOk()->json('edit_revision');
+        $colleague = $this->staff('A', $campus);
+        $this->as($colleague)->getJson($item)->assertOk()->assertJsonPath('edit_revision', $rev3);
+        $this->as($colleague)->putJson("$item/units", ['units' => [['title' => '主任剛剛更新']]])->assertOk();
+        $this->as($dir)->patchJson("$item/outline", ['edit_revision' => $rev3] + $archive)->assertStatus(409);
+        $this->as($dir)->getJson($item)->assertOk()->assertJsonPath('data.status', 'active')
+            ->assertJsonPath('data.units.0.title', '主任剛剛更新');
+    }
+
+    public function test_unit_edit_failure_restores_both_the_previous_status_and_the_original_units(): void
+    {
+        $campus = (int) CampusFactory::new()->create()->id;
+        $dir = $this->staff('S', $campus);
+        $url = '/api/v1/curriculum-templates';
+        $id = $this->as($dir)->postJson("$url/outline", $this->payload($campus, [
+            'status' => 'active', 'units' => [['title' => '原單元']],
+        ]))->assertCreated()->json('data.id');
+        $item = "$url/$id";
+        $revision = $this->as($dir)->getJson($item)->assertOk()->json('edit_revision');
+        $count = 0;
+        \Illuminate\Support\Facades\DB::connection()->beforeExecuting(
+            static function (string $sql) use (&$count): void {
+                if (str_starts_with($sql, 'insert into') && str_contains($sql, 'curriculum_template_units') && ++$count === 2) {
+                    throw new \RuntimeException('failed unit edit');
+                }
+            });
+        $this->withoutExceptionHandling();
+        try {
+            $this->as($dir)->patchJson("$item/outline", [
+                'title' => '未完成改名', 'status' => 'archived', 'edit_revision' => $revision,
+                'units' => [['title' => '單元甲'], ['title' => '單元乙']],
+            ]);
+            self::fail('Expected a second unit failure.');
+        } catch (\RuntimeException $e) {
+            self::assertSame('failed unit edit', $e->getMessage());
+        }
+        self::assertSame(2, $count);
+        $this->as($dir)->getJson($item)->assertOk()->assertJsonPath('edit_revision', $revision)
+            ->assertJsonPath('data.status', 'active')->assertJsonPath('data.title', '七上數學範本')
+            ->assertJsonCount(1, 'data.units')->assertJsonPath('data.units.0.title', '原單元');
+    }
+
+    public function test_outline_cannot_degrade_to_metadata_and_archived_renames_require_a_current_revision(): void
+    {
+        $campus = (int) CampusFactory::new()->create()->id;
+        $dir = $this->staff('S', $campus);
+        $url = '/api/v1/curriculum-templates';
+        $data = $this->payload($campus, ['status' => 'active']);
+        $this->as($dir)->postJson("$url/outline", $data)->assertUnprocessable();
+        $data['units'] = [['title' => '保留']];
+        $this->as($dir)->postJson($url, $data)->assertUnprocessable();
+        $this->assertDatabaseCount('curriculum_templates', 0);
+        $id = $this->as($dir)->postJson("$url/outline", $data)->assertCreated()->json('data.id');
+        $item = "$url/$id";
+        $read = fn () => $this->as($dir)->getJson($item)->assertOk();
+        $rename = ['status' => 'archived', 'title' => '已封存', 'edit_revision' => $read()->json('edit_revision')];
+        $this->as($dir)->patchJson($item, $rename)->assertUnprocessable();
+        $this->as($dir)->patchJson("$item/outline", $rename)->assertUnprocessable();
+        $read()->assertJsonPath('data.status', 'active');
+        $this->as($dir)->postJson("$item/archive")->assertOk();
+        $rename['edit_revision'] = $read()->json('edit_revision');
+        $this->as($dir)->patchJson("$item/outline", ['status' => 'active'] + $rename)->assertUnprocessable();
+        $this->as($dir)->patchJson("$item/outline", $rename)->assertOk()
+            ->assertJsonPath('data.title', '已封存')->assertJsonPath('data.units.0.title', '保留');
+        $this->as($dir)->patchJson("$item/outline", $rename)->assertStatus(409);
+    }
+
     public function test_director_crud_teacher_read_only_and_campus_isolation(): void
     {
         $a = (int) CampusFactory::new()->create()->id;
