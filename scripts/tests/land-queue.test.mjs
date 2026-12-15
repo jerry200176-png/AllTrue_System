@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { toRollup } from '../ci/pr-digest.mjs';
 import { BATCH_BASE_MESSAGE, BATCH_MAX, batchSerial, guardedSquash, isBatchBase, TRUSTED_AUTHORS, contextRuns, fromPinned, readCheckPages, rollupFor, suiteRuns, memberOf, staleReason, batchVerdict, canRetryStartup, checkStates, decide, marker, memberMessage, neutral, orderQueue, parseMember, planBatch, queuedAtHead, retryStartup, serialDecision, unresolvedCount, waitingNotice } from '../../.github/scripts/land-queue.mjs';
 import { CODEX_LOGIN, REVIEW_CHECK, automaticMerge, carryChecks, carryRepo, sharedCarryRepo, trivialRebase, withCarryRepo, classifyScope, decodeEntities, gateMarker, onlyMainMerged, patchId, reviewGate, reviewMarker, sameDiff, samePatchFor, verdictText } from '../../.github/scripts/review-gate.mjs';
 import fs from 'node:fs';
@@ -10,6 +11,19 @@ import { execFileSync } from 'node:child_process';
 const req = ['A', 'B'];
 const ok = ['A', 'B'].map((name) => ({ name, status: 'COMPLETED', conclusion: 'SUCCESS' }));
 const pr = (o = {}) => ({ mergeStateStatus: 'CLEAN', rollup: ok, unresolvedThreads: 0, review: { ok: true, via: 'codex' }, ...o });
+
+test('PR digest REST check runs agree with queue GraphQL states, including a queued retry', () => {
+  const graph = [
+    ok[0], { ...ok[1], conclusion: 'FAILURE' },
+    { ...ok[0], name: 'retry', startedAt: '2026-11-10T01:00:00Z' },
+    { name: 'retry', status: 'QUEUED' }, { name: 'running', status: 'IN_PROGRESS', conclusion: 'SUCCESS' },
+    { name: 'unknown', status: 'FUTURE_STATE', conclusion: 'SUCCESS' }, { name: 'missing-status', conclusion: 'SUCCESS' },
+  ];
+  const rest = graph.map(c => ({ name: c.name, status: c.status?.toLowerCase(),
+    conclusion: c.conclusion?.toLowerCase(), started_at: c.startedAt }));
+  const names = [...req, 'retry', 'running', 'unknown', 'missing-status', 'absent'];
+  assert.deepEqual(checkStates(toRollup(rest, []), names), checkStates(graph, names));
+});
 
 test('orderQueue: oldest label first, skips drafts and non-main', () => {
   const q = orderQueue([
