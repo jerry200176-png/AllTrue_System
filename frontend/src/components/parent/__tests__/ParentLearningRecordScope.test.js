@@ -39,6 +39,9 @@ const withMakeup = () => ({
 let view;
 const tab = async t => {
   await view.get('#parent-tab-' + t).trigger('click');
+  if (t === 'learning') {
+    await vi.waitFor(() => expect(view.find('[data-guide="parent-learning-card"]').exists()).toBe(true), { timeout: 3000 });
+  }
   await flushPromises();
 };
 const start = async (data = page()) => {
