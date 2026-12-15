@@ -112,6 +112,29 @@ test.describe('read-only acceptance guard self-test', () => {
   });
 
   for (const method of ['GET', 'HEAD']) {
+    test(`report inbox and detail ${method} cannot mark anything read; badge and current-page reads still work`, async ({ page, context }) => {
+      const blocked = await installReadOnlyAppGuard(context, app.base);
+      await page.goto(`${app.base}/`);
+      const denied = [
+        '/api/v1/bugs?status=logged', '/api/v1/admin/bug-reports', '/api/v1/bugs/17',
+        '/api/v1/%62ugs/17/', '/api/v1/bugs/17%5Cnote',
+        '/index.php/api/v1/bugs', '/index.php/api/v1/bugs/17', '/index.php/api/v1/admin/bug-reports',
+      ];
+      const allowed = [
+        '/api/v1/bugs/unread-badge', '/api/v1/bugs/open-on-page?page_key=students',
+        '/index.php/api/v1/bugs/unread-badge', '/index.php/api/v1/bugs/open-on-page',
+      ];
+      const results = await page.evaluate(async ({ method, paths }) => {
+        return Promise.all(paths.map(async path => {
+          try { return (await fetch(path, { method })).status; }
+          catch { return 'blocked'; }
+        }));
+      }, { method, paths: [...denied, ...allowed] });
+      expect(results).toEqual([...denied.map(() => 'blocked'), ...allowed.map(() => 200)]);
+      expect(blocked.filter(request => isKnownBlockedStatefulRead(app.base, request))).toHaveLength(denied.length);
+      expect(app.received.filter(entry => entry.path.includes('/api/')).map(entry => entry.path).sort()).toEqual(allowed.sort());
+    });
+
     test(`known stateful ${method} never reaches the server while learning reads pass (#528)`, async ({ page, context }) => {
       const blocked = await installReadOnlyAppGuard(context, app.base);
       await page.goto(`${app.base}/`);

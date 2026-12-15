@@ -15,7 +15,11 @@
  */
 
 export const READ_ONLY_METHODS = Object.freeze(['GET', 'HEAD', 'OPTIONS']);
-const STATEFUL_READ_PATHS = Object.freeze(['/api/v1/class-sessions', '/api/v1/class-sessions/projection']);
+const STATEFUL_READ_PATHS = Object.freeze([
+  '/api/v1/class-sessions', '/api/v1/class-sessions/projection',
+  // BugReportController::index marks the current reporter's entire inbox seen, even on filtered lists.
+  '/api/v1/bugs', '/api/v1/admin/bug-reports',
+]);
 export const ADOPTION_TELEMETRY_PATH = '/api/v1/adoption/events';
 /**
  * Reads the app sends as POST, with the query in the body; the server writes
@@ -138,13 +142,31 @@ export function isKnownStatefulRead(appOrigin, method, url) {
   // failures hiding an ASCII route. Bound repeated escaping work to four passes.
   for (let round = 0; round < 4; round += 1) {
     const decoded = path.replace(/%([0-9a-f]{2})/gi, (_match, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
+    // A web server and the router may each decode once. A further decode can turn
+    // a detail ID into more than one segment, hiding a real read at an earlier step.
+    if (matchesStatefulPath(decoded)) return true;
     if (decoded === path) break;
     path = decoded;
   }
-  // Routing may normalize separators/dot segments and trim trailing slashes.
-  // This URL is parsed locally only; it is never requested.
-  path = new URL('https://guard.invalid' + path.replace(/\\/g, '/').replace(/\/+/g, '/')).pathname.replace(/\/+$/, '');
-  return STATEFUL_READ_PATHS.includes(path);
+  return false;
+}
+
+function matchesStatefulPath(path) {
+  // A proxy may normalize separators, but Laravel can keep a backslash inside
+  // a single parameter. Test the decoded path before URL normalization too.
+  if (isStatefulRoute(path)) return true;
+  const normalized = new URL('https://guard.invalid' + path.replace(/\\/g, '/').replace(/\/+/g, '/')).pathname;
+  return normalized !== path && isStatefulRoute(normalized);
+}
+
+function isStatefulRoute(path) {
+  // The front controller can be part of the request URL but is stripped from Laravel's path info.
+  if (path.startsWith('/index.php/')) path = path.slice('/index.php'.length);
+  path = path.replace(/\/+$/, '');
+  // The two literal routes precede bugs/{id}. show() casts id to int and marks the reporter's
+  // detail read, so a digits-only test would miss route values the controller accepts.
+  if (path === '/api/v1/bugs/unread-badge' || path === '/api/v1/bugs/open-on-page') return false;
+  return STATEFUL_READ_PATHS.includes(path) || /^\/api\/v1\/bugs\/[^/]+$/.test(path);
 }
 
 /**

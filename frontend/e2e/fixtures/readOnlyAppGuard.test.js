@@ -49,6 +49,32 @@ describe('readOnlyAppGuard', () => {
     expect(classifyAppRequest(APP, 'POST', 'https://app.example.test/api/v1/adoption/events')).toBe('stub-telemetry');
   });
 
+  it('blocks report reads that clear unread state, including the admin alias and a cast detail id', () => {
+    const paths = [
+      '/api/v1/bugs?status=logged&branch_id=1', '/api/v1/bugs/', '/api/v1/admin/bug-reports?branch_id=1',
+      '/api/v1/bugs/17%252Fnote', '/api/v1/%62ugs/17%252fnote',
+      '/api/v1/bugs/17%5Cnote', '/api/v1/bugs/17%5cnote/', '/api/v1/%62ugs/17%255cnote',
+      '/index.php/api/v1/bugs', '/index.php/api/v1/admin/bug-reports', '/index.php/api/v1/bugs/17',
+      '/index.php/api/v1/bugs/17%5Cnote', '/index.php//api/v1/bugs/17/',
+      '/api/v1/bugs/17', '/api/v1/bugs/17/', '/api/v1/bugs/17extra', '/api/v1/%62ugs/%31%37',
+      '/api//v1/bugs//17', '/api/v1/skip%2f..%2fbugs', '/api%2Fv1%2Fadmin%2Fbug-reports',
+    ];
+    for (const method of ['GET', 'HEAD', 'get']) {
+      for (const path of paths) expect(classifyAppRequest(APP, method, APP + path), path).toBe('block');
+    }
+    for (const path of ['/api/v1/bugs/unread-badge?branch_id=1', '/api/v1/bugs/open-on-page?page_key=students',
+      '/index.php/api/v1/bugs/unread-badge', '/index.php/api/v1/bugs/open-on-page',
+      '/api/v1/triage/bug-reports/17', '/api/v1/bugs-other', '/api/v1/admin/bug-reports-other']) {
+      expect(classifyAppRequest(APP, 'GET', APP + path), path).toBe('allow');
+    }
+    expect(classifyAppRequest(APP, 'OPTIONS', APP + '/api/v1/bugs')).toBe('allow');
+    expect(classifyAppRequest(APP, 'GET', 'https://other.example.test/api/v1/bugs')).toBe('allow');
+    const detail = { method: 'HEAD', origin: APP, path: '/api/v1/bugs/17' };
+    const write = { method: 'POST', origin: APP, path: '/api/v1/bugs/mark-inbox-seen' };
+    expect(isKnownBlockedStatefulRead(APP, detail)).toBe(true);
+    expect(unexpectedCreateEntryRequests(APP, [detail, write])).toEqual([write]);
+  });
+
   it('blocks known class-session materializers before allowing GET/HEAD, including routed path spellings (#528)', () => {
     const paths = [
       '/api/v1/class-sessions', '/api/v1/class-sessions?branch_id=1', '/api/v1/class-sessions///',
