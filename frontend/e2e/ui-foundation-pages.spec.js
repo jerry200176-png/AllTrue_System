@@ -7,6 +7,7 @@
  */
 import { test, expect } from '@playwright/test';
 import { isFontCdn } from './fixtures/fontCdn.js';
+import { installVisualFonts } from './visual-fonts/install.js';
 import AxeBuilder from '@axe-core/playwright';
 import { dismissOverlays } from './fixtures/dismissOverlays.js';
 import { installCoursePlanningRead } from './fixtures/coursePlanningDetails.js';
@@ -2175,6 +2176,8 @@ test('course page: 新增課程 opens the shared create-course form @create-cour
 // Visual regression (#4952). Tagged @visual: skipped by playwright.ui-foundation.config.js,
 // run only by playwright.visual.config.js inside the pinned Playwright Docker image (npm run test:visual).
 test.describe('Visual regression @visual', () => {
+  test.beforeEach(installVisualFonts);
+
   const directorHome = ['director-home', 'director', 'dashboard'];
   const teacherHome = ['teacher-home', 'teacher', 'normal'];
   const pages = [
@@ -2232,8 +2235,13 @@ test.describe('Visual regression @visual', () => {
         await page.clock.setFixedTime(new Date('2026-12-05T10:00:00+08:00'));
         await installFeedbackReportListLayoutMock(page);
         await page.goto(`/bug-reports-pilot-mount.html?mode=${mode}`);
-        await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+        const title = page.getByRole('heading', { name: heading, exact: true });
+        await expect(title).toBeVisible();
+        await expect(title).toHaveCSS('font-weight', '700'); // PageHeader uses font-bold at both widths.
         await expect(page.locator('.bug-item')).toHaveCount(2);
+        // A single status badge can change within the page-wide pixel tolerance.
+        const resolved = page.locator('.bug-item').filter({ hasText: '上課提醒需要補充' });
+        await expect(resolved.getByText(mode === 'admin' ? '待回報者確認' : '待我確認', { exact: true })).toBeVisible();
         await expect(page).toHaveScreenshot(`feedback-report-list-${mode}-${vp.width}.png`, { fullPage: true });
       });
       test(`feedback report detail ${mode} @${vp.width}`, async ({ page }) => {

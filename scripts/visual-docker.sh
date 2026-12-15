@@ -10,4 +10,5 @@ if [ -z "${VISUAL_NO_DOCKER:-}" ]; then
 fi
 cd frontend
 npm ci --no-audit --no-fund --loglevel=error
+npm ci --prefix e2e/visual-fonts --ignore-scripts --no-audit --no-fund --loglevel=error
 npx playwright test -c playwright.visual.config.js "$@"
