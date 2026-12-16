@@ -421,8 +421,18 @@ final class PopOperationService
         // count collisions only after excluding them, even across multiple key rotations.
         $retired = static fn ($row) => $row->operation_id === InappReportMarkAnsweredStrategy::OPERATION
             && InappReportMarkAnsweredStrategy::retiredRequester((string) $row->actor);
+        // One requester drafting the same proposal twice made one proposal. No one can withdraw a draft, so its repeat must not
+        // block the review. Two requesters still need reconciling.
+        $proposal = static function ($row): string {
+            if ($row->operation_id !== InappReportMarkAnsweredStrategy::OPERATION) return (string) $row->id; // a decline posts a reply: stays strict
+            $p = json_decode($row->parameters, true, 512, JSON_THROW_ON_ERROR);
+            unset($p['request_id']);
+            ksort($p);
+
+            return json_encode([$row->operation_id, $row->actor, $p], JSON_THROW_ON_ERROR);
+        };
         $requests = (clone $cycle)->where('status', 'awaiting_approval')->lazyById(50)
-            ->reject($retired)->take(2)->collect();
+            ->reject($retired)->unique($proposal)->take(2)->collect();
         if ($requests->isEmpty()) return null;
         $deployed = $this->localDeploymentSha();
         if ($cycle->where('status', 'approved')->whereExists(fn ($q) => $q->selectRaw('1')->from('pop_approval_events')
