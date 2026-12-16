@@ -282,6 +282,7 @@
 <script setup>
 import { trackedFetch } from '../lib/loadingBar';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { captureRequestScope } from '../lib/requestScope';
 import {
   casePriorityLabel,
   extractCaseItems,
@@ -293,6 +294,7 @@ import {
   resolveDefaultLane,
   shouldShowCachedCases,
 } from '../lib/actionInboxContract.js';
+import { byPriority, formatDateTime, payloadOf, severityLabel, severityRank } from '../lib/notificationPresentation.js';
 import AtPageHeader from '../components/design-system/AtPageHeader.vue';
 import AtSection from '../components/design-system/AtSection.vue';
 import AtFilterBar from '../components/design-system/AtFilterBar.vue';
@@ -309,6 +311,14 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['navigate', 'unread-change']);
+
+// Discard both the reply and any follow-up action after a campus switch or unmount.
+let disposed = false;
+function captureInbox() {
+  const branch = props.branchId;
+  const current = captureRequestScope();
+  return () => !disposed && branch === props.branchId && current();
+}
 
 const loading = ref(false);
 const syncing = ref(false);
@@ -345,7 +355,6 @@ const soundEnabled = ref(localStorage.getItem('notifications_sound_enabled') !==
 const quietMinor = ref(localStorage.getItem('notifications_quiet_minor') === '1');
 const focusMode = ref(localStorage.getItem('notifications_focus_mode') || 'all');
 const clearingResolved = ref(false);
-const severityRank = { high: 3, medium: 2, low: 1, info: 0 };
 const hasUrgentWatchInitialized = ref(false);
 const lastUrgentDigest = ref('');
 
@@ -426,28 +435,6 @@ const onTypeTabKeydown = (event, currentValue) => {
 
 const retryLoad = () => loadNotifications(currentPage.value || 1);
 
-const severityLabel = (severity) => {
-  const map = {
-    high: '高',
-    medium: '中',
-    low: '低',
-    info: '資訊',
-  };
-  return map[severity] || '資訊';
-};
-
-const formatDateTime = (value) => {
-  if (!value) return '-';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return String(value);
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  const hh = String(date.getHours()).padStart(2, '0');
-  const mm = String(date.getMinutes()).padStart(2, '0');
-  return `${y}-${m}-${d} ${hh}:${mm}`;
-};
-
 const targetPage = (type) => {
   if (type === 'pending_swipe') return 'attendance';
   if (type === 'learning_review') return 'learning';
@@ -481,19 +468,6 @@ const goToLeaveCase = (item) => {
     section: 'exception-workflows',
     workflowId: workflowId > 0 ? workflowId : null,
   });
-};
-
-const payloadOf = (item) => {
-  if (!item) return {};
-  if (item.Payload && typeof item.Payload === 'object') return item.Payload;
-  if (typeof item.Payload === 'string') {
-    try {
-      return JSON.parse(item.Payload);
-    } catch {
-      return {};
-    }
-  }
-  return {};
 };
 
 const parseMoney = (value) => {
@@ -548,13 +522,13 @@ const canGoToTuitionBilling = (item) => {
   return item.SourceType === 'StudentClass' || item.SourceType === 'Invoice';
 };
 
-const copyText = async (text) => {
+const copyText = async (text, current) => {
   if (!text) return;
   try {
     await navigator.clipboard.writeText(text);
-    alert('繳費通知已複製到剪貼簿！');
+    if (current()) alert('繳費通知已複製到剪貼簿！');
   } catch {
-    prompt('請手動複製以下訊息：', text);
+    if (current()) prompt('請手動複製以下訊息：', text);
   }
 };
 
@@ -566,6 +540,7 @@ const copyTuitionMessage = async (item) => {
     return;
   }
 
+  const current = captureInbox();
   try {
     const token = getToken();
     const baseUrl = getBaseUrl();
@@ -577,31 +552,11 @@ const copyTuitionMessage = async (item) => {
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(json?.message || '無法取得繳費通知');
-    await copyText(String(json?.message || ''));
+    if (current()) await copyText(String(json?.message || ''), current);
   } catch (err) {
+    if (!current()) return;
     errorMessage.value = err.message || '無法取得繳費通知';
   }
-};
-
-const byPriority = (a, b) => {
-  const aRead = a.read_at ? 1 : 0;
-  const bRead = b.read_at ? 1 : 0;
-  if (aRead !== bRead) return aRead - bRead;
-
-  const aSla = String(payloadOf(a).overdue_tier || '');
-  const bSla = String(payloadOf(b).overdue_tier || '');
-  const slaRank = { '急件': 3, '高': 2, '中': 1 };
-  const as = slaRank[aSla] ?? 0;
-  const bs = slaRank[bSla] ?? 0;
-  if (as !== bs) return bs - as;
-
-  const aSeverity = severityRank[a.Severity] ?? 0;
-  const bSeverity = severityRank[b.Severity] ?? 0;
-  if (aSeverity !== bSeverity) return bSeverity - aSeverity;
-
-  const aOccurred = new Date(a.OccurredAt || a.created_at || 0).getTime();
-  const bOccurred = new Date(b.OccurredAt || b.created_at || 0).getTime();
-  return bOccurred - aOccurred;
 };
 
 const displayNotifications = computed(() => {
@@ -728,6 +683,7 @@ const applyParsedCounts = (parsed, { stale = false, scope = '' } = {}) => {
 const refreshInboxCounts = async () => {
   if (!props.branchId) return false;
   const scope = inboxScopeKey(props.branchId);
+  const current = captureInbox();
   const prevScope = countsScopeKey.value;
   try {
     const token = getToken();
@@ -737,6 +693,7 @@ const refreshInboxCounts = async () => {
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error('count failed');
+    if (!current()) return false;
     const parsed = parseInboxCount(json);
     applyParsedCounts(parsed, { scope });
     if (!userPickedLane.value && !initialLaneResolved.value) {
@@ -747,6 +704,7 @@ const refreshInboxCounts = async () => {
     }
     return true;
   } catch {
+    if (!current()) return false;
     const prev = {
       notificationsUnread: unreadCount.value, casesUnresolved: casesOpenCount.value,
       casesOverdue: casesOverdueCount.value, casesDueSoon: casesDueSoonCount.value,
@@ -770,6 +728,7 @@ const loadCaseItems = async () => {
     caseItemsScopeKey.value = '';
     return;
   }
+  const current = captureInbox();
   const requestScope = inboxScopeKey(props.branchId);
   if (caseItemsScopeKey.value && caseItemsScopeKey.value !== requestScope) {
     caseItems.value = []; caseItemsScopeKey.value = ''; caseLaneError.value = false;
@@ -789,7 +748,7 @@ const loadCaseItems = async () => {
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(json?.message || '請假案件載入失敗');
-    if (inboxScopeKey(props.branchId) !== requestScope) return;
+    if (!current() || inboxScopeKey(props.branchId) !== requestScope) return;
     caseItems.value = extractCaseItems(json);
     caseItemsScopeKey.value = requestScope;
     const meta = extractCasePageMeta(json);
@@ -800,6 +759,7 @@ const loadCaseItems = async () => {
       casesCandidateReadyCount.value = Number(json.summary.cases_candidate_ready);
     }
   } catch {
+    if (!current()) return;
     caseLaneError.value = true;
     if (caseItemsScopeKey.value !== requestScope) { caseItems.value = []; caseItemsScopeKey.value = ''; }
     if (laneFilter.value === 'case') {
@@ -818,16 +778,19 @@ const loadNotifications = async (page = 1) => {
 
   loading.value = true;
   errorMessage.value = '';
+  const current = captureInbox();
   try {
     // Count decides the default lane only on first resolve; afterwards it is
     // independent of the list GETs, so run it in parallel instead of in series.
     const needLaneFromCount = !userPickedLane.value && !initialLaneResolved.value;
     const countP = refreshInboxCounts();
     if (needLaneFromCount) await countP;
+    if (!current()) return;
     const caseP = loadCaseItems();
 
     if (laneFilter.value === 'case') {
       await Promise.allSettled([caseP, countP]);
+      if (!current()) return;
       notifications.value = [];
       currentPage.value = 1;
       lastPage.value = 1;
@@ -848,6 +811,7 @@ const loadNotifications = async (page = 1) => {
     });
 
     const settled = await Promise.allSettled([caseP, notifP, countP]);
+    if (!current()) return;
     const notifResult = settled[1];
     if (notifResult.status === 'fulfilled') {
       const json = notifResult.value;
@@ -866,9 +830,10 @@ const loadNotifications = async (page = 1) => {
       urgentTotal: inboxUrgentTotal.value,
     });
   } catch (err) {
+    if (!current()) return;
     errorMessage.value = err.message || '收件匣載入失敗';
   } finally {
-    loading.value = false;
+    if (current()) loading.value = false;
   }
 };
 
@@ -876,6 +841,7 @@ const syncNotifications = async (showAlert = false) => {
   if (!props.branchId) return;
   syncing.value = true;
   errorMessage.value = '';
+  const current = captureInbox();
   try {
     const token = getToken();
     const baseUrl = getBaseUrl();
@@ -892,20 +858,23 @@ const syncNotifications = async (showAlert = false) => {
     const json = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(json?.message || '通知同步失敗');
 
+    if (!current()) return;
     await loadNotifications(1);
-    if (showAlert) {
+    if (current() && showAlert) {
       alert(json.skipped
         ? '剛剛已同步過，清單已更新。'
         : `同步完成：新增 ${json.created || 0}、更新 ${json.updated || 0}、解除 ${json.resolved || 0}`);
     }
   } catch (err) {
+    if (!current()) return;
     errorMessage.value = err.message || '通知同步失敗';
   } finally {
-    syncing.value = false;
+    if (current()) syncing.value = false;
   }
 };
 
 const markRead = async (notificationId) => {
+  const current = captureInbox();
   try {
     const token = getToken();
     const baseUrl = getBaseUrl();
@@ -918,8 +887,10 @@ const markRead = async (notificationId) => {
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(json?.message || '標記已讀失敗');
+    if (!current()) return;
     await loadNotifications(currentPage.value);
   } catch (err) {
+    if (!current()) return;
     errorMessage.value = err.message || '標記已讀失敗';
   }
 };
@@ -928,6 +899,7 @@ const markAllRead = async () => {
   if (!props.branchId) return;
   markingAllRead.value = true;
   errorMessage.value = '';
+  const current = captureInbox();
   try {
     const token = getToken();
     const baseUrl = getBaseUrl();
@@ -946,11 +918,13 @@ const markAllRead = async () => {
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(json?.message || '全部已讀失敗');
+    if (!current()) return;
     await loadNotifications(1);
   } catch (err) {
+    if (!current()) return;
     errorMessage.value = err.message || '全部已讀失敗';
   } finally {
-    markingAllRead.value = false;
+    if (current()) markingAllRead.value = false;
   }
 };
 
@@ -958,6 +932,7 @@ const clearResolved = async () => {
   if (!props.branchId || clearingResolved.value) return;
   clearingResolved.value = true;
   errorMessage.value = '';
+  const current = captureInbox();
   try {
     const token = getToken();
     const baseUrl = getBaseUrl();
@@ -972,11 +947,13 @@ const clearResolved = async () => {
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(json?.message || '清除失敗');
+    if (!current()) return;
     await loadNotifications(1);
   } catch (err) {
+    if (!current()) return;
     errorMessage.value = err.message || '清除已解除通知失敗';
   } finally {
-    clearingResolved.value = false;
+    if (current()) clearingResolved.value = false;
   }
 };
 
@@ -986,6 +963,9 @@ watch(() => props.branchId, (next, prev) => {
   unreadCount.value = 0; casesOpenCount.value = 0; casesOverdueCount.value = 0; casesDueSoonCount.value = 0;
   casesCandidateReadyCount.value = 0; needsAttentionCount.value = 0; inboxUrgentTotal.value = 0;
   initialLaneResolved.value = false; userPickedLane.value = false; casesPage.value = 1;
+  notifications.value = []; urgentUnreadCount.value = 0; currentPage.value = 1; lastPage.value = 1;
+  casesLastPage.value = 1; casesHasMore.value = false; countsStale.value = false;
+  syncing.value = false; markingAllRead.value = false; clearingResolved.value = false;
   loadNotifications(1);
 });
 
@@ -1026,14 +1006,17 @@ onMounted(async () => {
   // Paint the list first; the (slow, write-heavy) ops sync runs in the
   // background and reloads when done. It used to block first paint ~11s
   // (in-app #300 wants reconciled cards, which the post-sync reload still gives).
+  const current = captureInbox();
   await loadNotifications(1);
-  if (props.branchId) void syncNotifications(false);
+  if (disposed) return;
+  if (current() && props.branchId) void syncNotifications(false);
   refreshTimer = window.setInterval(() => {
     loadNotifications(laneFilter.value === 'case' ? casesPage.value : currentPage.value);
   }, 60000);
 });
 
 onUnmounted(() => {
+  disposed = true;
   if (refreshTimer) {
     clearInterval(refreshTimer);
     refreshTimer = null;

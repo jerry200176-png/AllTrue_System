@@ -1,0 +1,19 @@
+updates:
+  - id: staff-2026-12-15-campus-page-context
+    published_at: "2026-12-15"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 其他分頁換帳號時會關閉舊畫面
+    summary: 看到「登入狀態已變更」時，請按「重新開啟教務系統」，確認帳號和分校再繼續。
+    items:
+      - category: fixed
+        text: 在其他分頁換帳號、切換身分或登出後，原分頁不再顯示上一個人的資料。
+      - category: fixed
+        text: 換校前的排課提醒、未讀數或錯誤訊息不會因回應延遲出現在新校。
+      - category: fixed
+        text: 操作送出後請等結果再切換。若已切換，請先回原分校核對，避免重複送出。
+    source_refs:
+      - "changelog:2026-12-15:campus-page-context"

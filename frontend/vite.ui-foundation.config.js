@@ -3,7 +3,7 @@ import vue from '@vitejs/plugin-vue';
 import path from 'path';
 import tailwindcss from '@tailwindcss/vite';
 
-/** Dev server only — mounts real Vue pilot pages for Playwright. Not used by production build. */
+/** Playwright fixtures only. CI can also bundle these pages for a local preview. */
 export default defineConfig({
   root: path.resolve(__dirname, 'e2e/fixtures/ui-foundation'),
   base: '/',

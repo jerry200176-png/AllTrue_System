@@ -243,6 +243,8 @@ export function useCalendarDataLoad({
             id: cid,
             student_id: row.student_id ?? row.studentId,
             student_name: row.student_name ?? row.studentName ?? '—',
+            // A projection-only row supplies a label, not a writable subject key.
+            subject_name: row.subject_name ?? row.subjectName ?? row.subject ?? null,
             // #3780: the stub is the contract; the occurrence teacher comes from the session row.
             teacher_id: row.contractTeacherId ?? row.teacher_id ?? row.teacherId,
             teacher_name: row.teacher_name ?? row.teacherName ?? '未指派',
