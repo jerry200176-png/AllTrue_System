@@ -156,11 +156,13 @@ export function useCalendarReschedule({
       });
       const token = await getToken();
       if (!owns()) return;
-      await commitReschedule({ token, payload });
+      const result = await commitReschedule({ token, payload });
       if (!owns()) return;
       showRescheduleModal.value = false;
       await loadCourses();
-      if (current()) alert(receipt);
+      if (!current()) return;
+      alert(receipt);
+      return result.committed;
     } catch (error) {
       if (owns()) rescheduleError.value = formatRescheduleFailure(error);
     } finally {

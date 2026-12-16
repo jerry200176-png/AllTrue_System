@@ -1216,18 +1216,24 @@ const coursePreviewsBlocked = computed(() =>
 );
 
 async function submitReschedule() {
+  if (!showRescheduleModal.value || rescheduleSubmitting.value) return;
   const workflowStep = 'reschedule';
+  const submitted = rescheduleForm.value;
+  const active = () => submitted === rescheduleForm.value && calendarWorkflowStarts.has(workflowStep);
   if (!calendarWorkflowStarts.has(workflowStep)) startCalendarWorkflow(workflowStep);
   try {
-    await submitRescheduleCore();
+    const committed = await submitRescheduleCore();
+    if (!active()) return;
     if (rescheduleError.value) {
       calendarWorkflowError(workflowStep, 'validation');
-    } else if (!showRescheduleModal.value) {
+    } else if (committed === true) {
       finishCalendarWorkflow(workflowStep);
       void trackWorkflowEvent('calendar', 'returned', props.branchId, { step: workflowStep, target: 'calendar' });
+    } else {
+      calendarWorkflowStarts.delete(workflowStep);
     }
   } catch (error) {
-    calendarWorkflowError(workflowStep, error);
+    if (active()) calendarWorkflowError(workflowStep, error);
   }
 }
 
@@ -2968,6 +2974,7 @@ const getStudentName = (sid) => {
 const reloadCalendarData = () => reloadCalendarDataCore(loadRooms, loadSubjects);
 
 watch([() => props.branchId, () => props.userId, () => props.userRole], () => {
+  calendarWorkflowStarts.clear();
   showModal.value = false;
   showRescheduleModal.value = false;
   showLeaveModal.value = false;

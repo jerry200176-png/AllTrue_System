@@ -162,6 +162,30 @@ function posted(path) {
   return JSON.parse(calls[0][1].body);
 }
 
+function rescheduleEvents() {
+  return fetch.mock.calls.filter(([url]) => url === '/api/v1/adoption/events')
+    .map(([, init]) => JSON.parse(init.body)).filter(e => e.meta?.step === 'reschedule')
+    .map(e => [e.branch_id, e.meta.phase]);
+}
+
+it.each(['token', 'conflict', 'ack', 'same-conflict'])('attributes only confirmed outcomes when waiting for %s', async wait => {
+  const s = await openLesson();
+  s.openRescheduleModal();
+  let finish;
+  const delayed = new Promise(resolve => { finish = resolve; });
+  if (wait === 'token') supabase.auth.getSession.mockReturnValueOnce(delayed);
+  else fetch.mockImplementation(url => url.endsWith('/reschedule-session') ? delayed : Promise.resolve(Response.json([])));
+  const pending = s.submitReschedule();
+  await flushPromises();
+  if (wait !== 'same-conflict') await app.setProps({ branchId: 22 });
+  finish(wait === 'token' ? { data: { session: { access_token: 'fixture' } } }
+    : Response.json({ committed: wait === 'ack' }, { status: wait === 'ack' ? 200 : 409 }));
+  await pending;
+  expect(fetch.mock.calls.filter(([url]) => url.endsWith('/reschedule-session'))).toHaveLength(wait === 'token' ? 0 : 1);
+  expect(rescheduleEvents()).toEqual(wait === 'same-conflict' ? [[9, 'started'], [9, 'error']] : [[9, 'started']]);
+  expect(alert).not.toHaveBeenCalled();
+});
+
 it('shows the original name on the leave impact preview but posts the course key', async () => {
   const s = await openLesson();
   s.openLeaveModal();
@@ -180,6 +204,7 @@ it('shows the reviewed name after rescheduling even if the refreshed course list
   expect(s.rescheduleError).toBe('');
   expect(posted('/api/v1/learning-records/reschedule-session')).toMatchObject({ student_class_id: 11, subject: 'Science' });
   expect(alert).toHaveBeenCalledWith(expect.stringContaining('自然'));
+  expect(rescheduleEvents()).toEqual([[9, 'started'], [9, 'completed'], [9, 'returned']]);
 });
 
 it('shows the name for the substitute but submits only the teacher and reason to the right session', async () => {
