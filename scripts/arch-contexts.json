@@ -2,7 +2,7 @@
   "_comment": "DEP-1 / 'no undocumented context' enforcement. Every backend Controller and Service must match exactly one context rule (by filename regex). FIT-10 fails on any unmapped file. Contexts mirror OWNERSHIP_REGISTRY.md.",
   "_ruleOrder": "first match wins; order specific -> general. The abstract base Controller.php is excluded by FIT-10.",
   "rules": [
-    { "context": "platform",       "match": "DeploymentManifest" },
+    { "context": "platform",       "match": "DeploymentManifest|^LegacyAttachmentMigration$" },
     { "context": "support",        "match": "TriageBillingSnapshot|TriageContractLink|TriageDbRead|TriageSchoolNames|StudentClassLookup|AiActivity" },
     { "context": "billing",        "match": "SiblingContractTransfer|PaidContractCreditMovement|SubjectCredit|ExistingCourseCredit|ReceiptReassign|BillCorrection|PackagePaidMarks|PackageMonthBill|MonthlyBillFreeze|FirstBillAutoVoid|CollectionTarget|RecordGate|WaiveGate|MonthlyEstimateFinalizer" },
     { "context": "billing",        "match": "OrdinaryCloseEvidence|OrdinaryCloseCapture|OrdinaryCloseActivityCensus" },

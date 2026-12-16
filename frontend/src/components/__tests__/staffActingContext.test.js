@@ -116,6 +116,41 @@ describe('staffActingContext', () => {
   });
 });
 
+describe('delayed acting context refusals', () => {
+  it.each(['unchanged GET', 'unchanged PUT', 'role', 'other tab', 'account', 'refresh', 'explicit role'])(
+    'only recovers an unchanged read (%s)', async (kind) => {
+      const store = new Map([['alltrue_session', JSON.stringify({ user: { id: 1 }, access_token: 'fixture' })],
+        ['alltrue_acting_as', 'director']]);
+      const tab = new Map([['alltrue_acting_as', 'director']]);
+      const storage = m => ({ getItem: key => m.get(key), removeItem: key => m.delete(key) });
+      let calls = 0;
+      const target = {
+        Headers, location: { origin: 'https://app.test', href: 'https://app.test/' },
+        localStorage: storage(store), sessionStorage: storage(tab),
+        fetch: async () => {
+          if (++calls > 1) return new Response('{}');
+          if (kind === 'role') tab.set('alltrue_acting_as', 'teacher');
+          if (kind === 'other tab') store.set('alltrue_acting_as', 'teacher');
+          if (kind === 'account' || kind === 'refresh') {
+            store.set('alltrue_session', JSON.stringify({ user: { id: kind === 'refresh' ? 1 : 2 }, access_token: 'next' }));
+          }
+          return new Response('{"code":"acting_context_denied"}', { status: 403 });
+        },
+      };
+      installActingAsFetchBridge(target);
+      const res = await target.fetch('/api/v1/students', {
+        method: kind === 'unchanged PUT' ? 'PUT' : 'GET',
+        headers: kind === 'explicit role' ? { [ACTING_AS_HEADER]: 'teacher' } : {},
+      });
+      const retry = kind === 'unchanged GET';
+      const revoked = retry || kind === 'unchanged PUT';
+      expect(res.status).toBe(retry ? 200 : 403);
+      expect(calls).toBe(retry ? 2 : 1);
+      expect(tab.get('alltrue_acting_as')).toBe(revoked ? undefined : kind === 'role' ? 'teacher' : 'director');
+      expect(store.get('alltrue_acting_as')).toBe(revoked ? undefined : kind === 'other tab' ? 'teacher' : 'director');
+    });
+});
+
 describe('bridge with per-tab sessionStorage', () => {
   const mk = (local) => ({
     getItem: (k) => (k in local ? local[k] : null),

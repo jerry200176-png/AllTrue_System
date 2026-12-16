@@ -102,6 +102,8 @@ class AdminDuplicateSessionController extends Controller
                     'stop' => (int) $rows[0]->Stop,
                     'session_ids' => $sessionIds,
                     'has_live_lr' => $hasLiveLr,
+                    // #6399: the screen offers 保留 only where the save would accept it.
+                    'can_keep' => in_array((int) $scId, DuplicateSessionGroups::sidesWithTaughtLesson($bySc), true),
                     'statuses' => array_values(array_unique(array_map(
                         fn ($r) => strtolower((string) ($r->session_status ?? '')),
                         $rows
@@ -313,8 +315,12 @@ class AdminDuplicateSessionController extends Controller
                 }
             }
 
+            // #6399: a review never reopens a course. The recount resets Stop on a 0-count (monthly) course,
+            // so put back what it was (same as MonthlyContractCorrectionService::recount).
+            $stops = DB::table('StudentClass')->whereIn('ID', array_keys($affectedStudentClassIds))->pluck('Stop', 'ID');
             foreach (array_keys($affectedStudentClassIds) as $studentClassId) {
                 SessionDeductionService::recomputeCounters((int) $studentClassId);
+                DB::table('StudentClass')->where('ID', $studentClassId)->update(['Stop' => (int) $stops[$studentClassId]]);
             }
         });
 

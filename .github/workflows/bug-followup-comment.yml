@@ -195,34 +195,100 @@ jobs:
           APPLIED: ${{ needs.comment.outputs.applied }}
         run: |
           set -euo pipefail
+          # Capture jq status before any writes. Process substitution would hide a failed read.
+          rows="$(jq -nr --argjson a "$APPLIED" --argjson shipped "$SHIPPED" '
+            if ($a | type == "array" and all(.[]; type == "string" and test("^[0-9]+$")))
+              and ($shipped | type == "array" and all(.[]; type == "array" and length == 3 and all(.[]; type == "string")))
+            then $shipped[] | .[0] as $id | .[1] as $url | select($a | index($id))
+              | . + [any($shipped[]; .[1] == $url and .[0] != $id)] | @tsv
+            else error("invalid write results") end' 2>/dev/null)" \
+            || { echo "::error::invalid write results"; exit 1; }
+          [[ -n "$rows" ]] || exit 0
           # Each applied row is processed independently; one bad issue never strands the rest (failed=1 at the end).
           failed=0
-          while IFS=$'\t' read -r -u 3 BUG_ID GITHUB_ISSUE_URL PRODUCTION_REVISION; do
+          while IFS=$'\t' read -r -u 3 BUG_ID GITHUB_ISSUE_URL PRODUCTION_REVISION SHARED; do
             [[ "$BUG_ID" =~ ^[0-9]+$ ]] || { echo "invalid bug_id"; exit 1; }
             [[ "$GITHUB_ISSUE_URL" =~ ^https://github\.com/${GITHUB_REPOSITORY}/issues/[0-9]+$ ]] || { echo "github_issue_url must be an issue in this repository"; exit 1; }
             [[ "$PRODUCTION_REVISION" =~ ^[0-9a-f]{40}$ ]] || { echo "invalid production_revision"; exit 1; }
-            state="$(gh issue view "$GITHUB_ISSUE_URL" --json state,labels --jq '[.state] + [.labels[].name] | join(" ")')" \
-              || { echo "::error::cannot read the issue for in-app $BUG_ID"; failed=1; continue; }
-            # Same guards as Phase-C: never close epics, reviewed frozen work, or an issue that also maps other reports.
-            case " $state " in *" CLOSED "*|*" type:epic "*|*" lifecycle:frozen "*) echo "skip $BUG_ID: $state"; continue ;; esac
-            others="$(gh issue view "$GITHUB_ISSUE_URL" --json title,body,comments | BUG_ID="$BUG_ID" python3 -c '
-          import json, os, re, sys
-          d = json.load(sys.stdin)
-          ids = {int(x) for m in re.finditer(r"in-app\s*#\d+(?:\s*/\s*#\d+)*", d["title"], re.I) for x in re.findall(r"#(\d+)", m.group(0))}
-          for t in [d.get("body") or ""] + [c.get("body") or "" for c in d.get("comments") or []]:
-              ids |= {int(x) for x in re.findall(r"alltrue:bug_report:(\d+)", t)}
-          print(" ".join(str(i) for i in sorted(ids - {int(os.environ["BUG_ID"])})))')" \
-              || { echo "::error::cannot read the issue mappings for in-app $BUG_ID"; failed=1; continue; }
-            if [[ -n "$others" ]]; then
-              # Shared backlog: leave it open but drop the exemption so the queue-dump reconcile shows it to a human.
-              echo "skip: issue also maps in-app $others"
-              gh issue edit "$GITHUB_ISSUE_URL" --remove-label in-app:logged || true
+            # Even a partial write must keep a label shared with another previewed report.
+            if [[ "$SHARED" != false ]]; then
+              echo "skip $BUG_ID: shared issue in batch; keep its backlog label"
               continue
             fi
-            gh issue edit "$GITHUB_ISSUE_URL" --remove-label in-app:logged || true
+            # One issue snapshot. Never print untrusted titles, comments or labels to the runner.
+            number="${GITHUB_ISSUE_URL##*/}"
+            decision="$(gh api graphql -f owner="${GITHUB_REPOSITORY%/*}" -f name="${GITHUB_REPOSITORY#*/}" -F number="$number" -f query='
+              query($owner:String!, $name:String!, $number:Int!) {
+                repository(owner:$owner, name:$name) {
+                  issue(number:$number) {
+                    number state title body author { login }
+                    labels(first:100) { totalCount pageInfo { hasNextPage } nodes { name } }
+                    comments(first:100) { totalCount pageInfo { hasNextPage } nodes { body author { login } } }
+                  }
+                }
+              }' 2>/dev/null | python3 -c '
+          import json, os, re, sys
+          def stop(decision):
+              print(decision)
+              sys.exit(0)
+
+          def nodes(group):
+              values = group["nodes"]
+              if (not isinstance(values, list) or type(group["totalCount"]) is not int
+                      or group["pageInfo"]["hasNextPage"] is not False or group["totalCount"] != len(values)
+                      or not all(isinstance(item, dict) for item in values)):
+                  stop("incomplete")
+              return values
+
+          raw = json.load(sys.stdin)
+          if raw.get("errors"):
+              stop("incomplete")
+          issue = raw["data"]["repository"]["issue"]
+          if not issue or issue["number"] != int(sys.argv[1]):
+              stop("incomplete")
+          labels = {label["name"] for label in nodes(issue["labels"])}
+          if not all(isinstance(name, str) and name for name in labels):
+              stop("incomplete")
+          if issue.get("state") != "OPEN" or labels & {"type:epic", "lifecycle:frozen"}:
+              stop("protected")
+          trusted = {os.environ["GITHUB_REPOSITORY"].split("/")[0], "app/github-actions", "github-actions"}
+          def owned(item):
+              return (item.get("author") or {}).get("login") in trusted
+          if not owned(issue):
+              stop("unverified")
+
+          # Keep the original broad veto on any other source, even in a visitor comment.
+          # Only a trusted declaration or an in-app title can support closing this one.
+          target = int(sys.argv[2])
+          titles = re.findall(r"in-app\s*#\d+(?:\s*[/,、，+&]\s*#\d+)*", issue["title"], re.I)
+          ids = {int(x) for title in titles for x in re.findall(r"#(\d+)", title)}
+          confirmed = target in ids
+          for item in [issue] + nodes(issue["comments"]):
+              for line in item["body"].splitlines():
+                  refs = {int(x) for x in re.findall(r"alltrue:bug_report:(\d+)", line)}
+                  ids.update(refs)
+                  if owned(item) and target in refs and re.match(r"^[ \t>*_#.)0-9\x60-]*SourceRef\b", line):
+                      confirmed = True
+          if ids - {target}:
+              stop("shared")
+          if not confirmed:
+              stop("unverified")
+          print("tagged" if "in-app:logged" in labels else "single")' "$number" "$BUG_ID" 2>/dev/null)" \
+              || { echo "::error::cannot read the issue for in-app $BUG_ID"; failed=1; continue; }
+            case "$decision" in
+              shared) echo "skip $BUG_ID: issue also maps in-app reports; keep its backlog label"; continue ;;
+              protected|unverified) echo "skip $BUG_ID: $decision"; continue ;;
+              single|tagged) ;;
+              *) echo "::error::incomplete issue data for in-app $BUG_ID"; failed=1; continue ;;
+            esac
             gh issue close "$GITHUB_ISSUE_URL" --reason completed \
               || { echo "::error::cannot close the issue for in-app $BUG_ID"; failed=1; continue; }
+            # Only a successful close can retire this single-report backlog label.
+            if [[ "$decision" == tagged ]]; then
+              gh issue edit "$GITHUB_ISSUE_URL" --remove-label in-app:logged \
+                || { echo "::error::review backlog label for in-app $BUG_ID"; failed=1; }
+            fi
             gh issue comment "$GITHUB_ISSUE_URL" --body "已上線（production ${PRODUCTION_REVISION:0:9}），已在 in-app 通知原回報者。Closed automatically on ship (F14)." \
               || { echo "::error::cannot comment on the issue for in-app $BUG_ID"; failed=1; continue; }
-          done 3< <(jq -r --argjson a "$APPLIED" '.[] | select(.[0] as $id | $a | index($id)) | @tsv' <<< "$SHIPPED")
+          done 3<<< "$rows"
           exit "$failed"

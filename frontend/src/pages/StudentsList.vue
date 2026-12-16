@@ -186,9 +186,9 @@
                   :key="course.id"
                   data-testid="student-subject-chip"
                   :data-tone="isSessionPaymentLow(course) ? 'danger' : 'info'"
-                  :class="[chipBase, isSessionPaymentLow(course) ? toneBadge.danger : 'tw:bg-[var(--ds-info-wash)] tw:text-[var(--ds-info)]']"
+                  :class="[chipBase, 'tw:max-w-full', isSessionPaymentLow(course) ? toneBadge.danger : 'tw:bg-[var(--ds-info-wash)] tw:text-[var(--ds-info)]']"
                 >
-                  {{ getStudentCourseSubjectDisplayLabel(course).split('(')[0].trim() }}
+                  <span class="tw:min-w-0 tw:whitespace-normal tw:wrap-anywhere">{{ getStudentCourseSubjectDisplayLabel(course) }}</span>
                   <strong class="tw:font-bold tw:tabular-nums">{{ courseBadgeSessionLabel(course) }}</strong>
                   <span v-if="isSessionPaymentLow(course)" class="tw:sr-only">（即將用完）</span>
                 </span>

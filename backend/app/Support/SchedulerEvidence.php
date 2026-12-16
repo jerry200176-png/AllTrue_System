@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Services\CrossContractSubjects;
+use App\Services\LegacyAttachmentMigration;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use RuntimeException;
@@ -246,6 +247,11 @@ final class SchedulerEvidence
                     $executionHealthy = false;
                     if ($key === 'bugs-verify-reproductions') {
                         $result['observed_result'] = self::readFailedBugObservation($outputPath);
+                    } elseif ($key === 'privacy-prune-logs' && !is_link($outputPath) && is_file($outputPath)) {
+                        $output = @file_get_contents($outputPath, false, null, 0, 4097);
+                        if ($output !== false && strlen($output) <= 4096) {
+                            $result['observed_result'] = self::summarizePrivacy($output, true);
+                        }
                     }
                 } elseif ($ledgerStatus === 'partial') {
                     $result['status'] = 'partial';
@@ -342,6 +348,9 @@ final class SchedulerEvidence
     /** @param array<string,mixed> $parsed */
     private static function extractProcessedCount(string $job, array $parsed): ?int
     {
+        if ($job === 'privacy-prune-logs') {
+            return $parsed['affected_rows'] + ($parsed['migrated_attachments'] ?? 0) + ($parsed['orphan_avatars'] ?? 0);
+        }
         if (isset($parsed['affected_rows'])) {
             return (int) $parsed['affected_rows'];
         }
@@ -522,9 +531,66 @@ final class SchedulerEvidence
         return ['affected_rows' => $closed, 'checked' => (int) $parts['checked'], 'preview_by_payment' => $byPayment];
     }
 
+    /**
+     * #6387: release only complete, internally consistent counts. The ledger decides success.
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function summarizePrivacy(string $output, bool $failed): ?array
+    {
+        $n = '0|[1-9][0-9]{0,8}';
+        $warning = $failed ? '(?:Legacy attachment failures: (?<reasons>[a-z0-9_=, ]+)\r?\n)?' : '';
+        $rows = "Pruned (?<total>$n) rows \(login=(?<login>$n), reset=(?<reset>$n), binding=(?<binding>$n), chat=(?<chat>$n)\)\.\r?\n";
+        $storage = "(?:Storage privacy cleanup: migrated_attachments=(?<moved>$n), orphan_avatars=(?<pruned>$n)\.\r?\n)?";
+        $error = $failed ? "Could not complete (?<stuck>$n) file operation\(s\) "
+            . "\(chat=(?<chat_fail>$n), migrate=(?<move_fail>$n), avatars=(?<avatar_fail>$n)\); kept for the next run\.\r?\n" : '';
+        if (!preg_match("/\A$warning$rows$storage$error\z/", $output, $parts, PREG_UNMATCHED_AS_NULL)) {
+            return null;
+        }
+        $total = (int) $parts['total'];
+        if ($total !== (int) $parts['login'] + (int) $parts['reset'] + (int) $parts['binding'] + (int) $parts['chat']) {
+            return null;
+        }
+        $result = ['affected_rows' => $total];
+        if ($parts['moved'] !== null) {
+            if ((int) $parts['moved'] + (int) $parts['pruned'] === 0) {
+                return null; // The command omits the storage line in this case.
+            }
+            $result += ['migrated_attachments' => (int) $parts['moved'], 'orphan_avatars' => (int) $parts['pruned']];
+        }
+        if ($failed) {
+            $counts = [];
+            $reasons = $parts['reasons'] === null ? [] : explode(', ', $parts['reasons']);
+            foreach ($reasons as $entry) {
+                if (!preg_match('/\A([a-z_]+)=([1-9][0-9]{0,8})\z/', $entry, $pair)
+                    || !in_array($pair[1], LegacyAttachmentMigration::FAILURES, true) || isset($counts[$pair[1]])) {
+                    return null;
+                }
+                $counts[$pair[1]] = (int) $pair[2];
+            }
+            if ((int) $parts['stuck'] === 0 || (int) $parts['move_fail'] !== array_sum($counts)
+                || (int) $parts['stuck'] !== (int) $parts['chat_fail'] + (int) $parts['move_fail'] + (int) $parts['avatar_fail']) {
+                return null;
+            }
+            if ($counts !== []) {
+                $result['attachment_failures'] = $counts;
+            }
+            foreach (['chat_fail' => 'chat_failures', 'avatar_fail' => 'avatar_failures'] as $field => $key) {
+                if ((int) $parts[$field] > 0) {
+                    $result[$key] = (int) $parts[$field];
+                }
+            }
+        }
+
+        return $result;
+    }
+
     /** @return array<string,mixed>|null */
     private static function summarizeOutput(string $job, string $output): ?array
     {
+        if ($job === 'privacy-prune-logs') {
+            return self::summarizePrivacy($output, false);
+        }
         if ($job === 'sessions-generate-forward' && preg_match(
             '/courses_planned=(\d+) courses_skipped=(\d+) slots_planned=(\d+) sessions_created=(\d+)/',
             $output,
@@ -594,7 +660,6 @@ final class SchedulerEvidence
             'student-signin-close-orphans' => '/Closed\s+(\d+) orphan StudentSignIn record/',
             'teacher-signin-close-orphans' => '/Closed\s+(\d+) orphan TeacherSingIn record/',
             'rfid-prune-pending' => '/Deleted\s+(\d+) pending swipes/',
-            'privacy-prune-logs' => '/Pruned\s+(\d+) rows/',
             'learning-records-backfill-missing' => '/total created:\s*(\d+)/',
             'learning-records-void-stale-leave' => '/total voided:\s*(\d+)/',
             'bugs-reporter-timeout' => '/^done acted=(\d+) skipped=\d+\r?$/m',
