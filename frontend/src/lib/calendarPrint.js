@@ -1,9 +1,11 @@
+import { calendarRoomDirectory, roomKey, roomNames, roomText } from './calendarRoomLabels.js';
 import { classTypeLabel } from './calendarFormat.js';
 import { getStudentCourseSubjectDisplayLabel } from './studentCourseSubjectDisplay.js';
 
 const DAY_NAMES = ['週一', '週二', '週三', '週四', '週五', '週六', '週日'];
 const STATUS_FILTERS = ['請假', '補課', '代課', '調課', '已取消'];
-const FORBIDDEN = /phone|mobile|tel|address|email|line|amount|charge|fee|billing|note|memo|student.?id|class.?id|session.?id/i;
+const PRINT_TEXT = new Set(['date', 'weekday', 'startTime', 'endTime', 'studentName', 'subjectName',
+  'classTypeLabel', 'effectiveTeacherName', 'roomLabel', 'statusCode', 'statusLabel']);
 
 function dateValue(value) {
   const text = String(value || '').slice(0, 10);
@@ -47,7 +49,12 @@ function first(...values) {
 }
 
 function time(value) {
-  return String(value || '').slice(0, 5);
+  if (value === '') return '';
+  // The projection can already contain a string truncated upstream. Check its shape before preview.
+  if (typeof value !== 'string' || !/^(?:(?:[01]?\d|2[0-3]):[0-5]\d|24:00)(?::[0-5]\d(?:\.\d+)?)?$/.test(value)) {
+    throw new Error('課表時間格式異常，暫時無法列印。');
+  }
+  return value.split(':', 2).join(':').padStart(5, '0');
 }
 
 function dateInRange(date, range) {
@@ -98,10 +105,9 @@ function scheduleKey(schedule) {
   return `${first(schedule?.student_class_id, schedule?.StudentClassID, schedule?.course_id)}|${dateValue(first(schedule?.date, schedule?.schedule_date, schedule?.ScheduleDate))}|${time(first(schedule?.start_time, schedule?.startTime, schedule?.StartTime))}`;
 }
 
-export function projectPrintRows({ courses = [], sessions = [], schedules = [], teachers = [], rooms = [], range }) {
+export function projectPrintRows({ courses = [], sessions = [], schedules = [], teachers = [], rooms = [], pinnedRooms = [], range }) {
   const courseMap = new Map(courses.map((course) => [courseKey(course), course]));
   const teacherMap = new Map(teachers.map((teacher) => [String(first(teacher?.id, teacher?.teacher_id)), first(teacher?.name, teacher?.username, teacher?.Name, '未指派')]));
-  const roomMap = new Map(rooms.map((room) => [String(first(room?.id, room?.room_id)), first(room?.name, room?.label, room?.room_name, '')]));
   const scheduleMap = new Map();
   schedules.forEach((schedule) => {
     const key = scheduleKey(schedule);
@@ -120,8 +126,12 @@ export function projectPrintRows({ courses = [], sessions = [], schedules = [], 
     if (!session?.isProjected && session?.id) materialized.add(key);
     const course = courseMap.get(String(first(session?.studentClassId, session?.student_class_id, session?.StudentClassID))) || {};
     const scheduleEntries = scheduleMap.get(key) || [];
+    if ([course.subject, course.subject_name, session.subject, session.subjectName, course.class_type, course.class_type_label]
+      .some(value => value != null && !['string', 'number'].includes(typeof value))) {
+      throw new Error('課表內容格式異常，暫時無法列印。');
+    }
     const teacherId = first(session?.teacherId, session?.teacher_id, course?.teacher_id);
-    const roomId = first(course?.room_id, course?.RoomID, session?.room_id, session?.roomId);
+    const roomId = roomKey(first(course?.room_id, course?.RoomID, session?.room_id, session?.roomId));
     const markers = [...new Set([
       ...exceptionMarkers({}, session, first(course?.teacher_id, course?.TeacherID)),
       ...scheduleEntries.flatMap((schedule) => exceptionMarkers(schedule, session, first(course?.teacher_id, course?.TeacherID))),
@@ -138,7 +148,8 @@ export function projectPrintRows({ courses = [], sessions = [], schedules = [], 
       subjectName: getStudentCourseSubjectDisplayLabel(course?.subject || course?.subject_name ? course : { subject: first(session?.subjectName, session?.subject, '') }) || '—',
       classTypeLabel: classTypeLabel(first(course?.class_type_label, course?.class_type, '—')),
       effectiveTeacherName: first(session?.teacherName, session?.teacher_name, teacherMap.get(String(teacherId)), '未指派'),
-      roomLabel: roomMap.get(String(roomId)) || first(course?.room_name, session?.room_name, '未設定教室'),
+      room_id: roomId,
+      room_name: roomText(course?.room_name) || roomText(session?.room_name),
       statusCode: first(session?.status, session?.Status, 'scheduled'),
       statusLabel: labelStatus(first(session?.status, session?.Status)),
       markers,
@@ -148,20 +159,27 @@ export function projectPrintRows({ courses = [], sessions = [], schedules = [], 
 
   // A schedule row alone is never enough to create a printable occurrence.
   // It may decorate a materialized/projected session, but cannot leak an orphan destination.
-  return output
-    .filter((row) => !row.isProjected || !materialized.has(row.occurrenceKey))
+  const visible = output.filter(row => !row.isProjected || !materialized.has(row.occurrenceKey));
+  // #513 groups columns by label. Resolve duplicate names before grouping,
+  // then discard the private room keys and keep shared-campus labels off paper (#385).
+  const labels = roomNames(calendarRoomDirectory([...courses, ...visible], rooms, [], pinnedRooms).printable);
+  return visible
+    .map(({ room_id, room_name, ...row }) => ({ ...row, roomLabel: labels.get(room_id) || room_name || '未設定教室' }))
     .sort((a, b) => [a.date, a.startTime, a.roomLabel, a.effectiveTeacherName, a.studentName, a.occurrenceKey]
       .map(String).join('\u0000').localeCompare([b.date, b.startTime, b.roomLabel, b.effectiveTeacherName, b.studentName, b.occurrenceKey].map(String).join('\u0000')));
 }
 
 export function filterPrintRows(rows, filters = {}) {
   const teacher = String(filters.teacher || '').trim().toLowerCase();
-  const room = String(filters.room || '').trim().toLowerCase();
+  const room = String(filters.room || '').trim();
+  const roomQuery = room.toLowerCase();
+  // A full numbered name identifies one classroom. Partial searches still group related names.
+  const exactRoom = /（同名 \d+）$/.test(room);
   const student = String(filters.student || '').trim().toLowerCase();
   const statuses = Array.isArray(filters.statuses) ? filters.statuses : STATUS_FILTERS;
   return rows.filter((row) => (
     (!teacher || row.effectiveTeacherName.toLowerCase().includes(teacher))
-    && (!room || row.roomLabel.toLowerCase().includes(room))
+    && (!room || (exactRoom ? row.roomLabel === room : row.roomLabel.toLowerCase().includes(roomQuery)))
     && (!student || row.studentName.toLowerCase().includes(student))
     // in-app #385: ticks only gate exception rows; plain (e.g. 已點名) rows must never vanish.
     && (!row.markers.some((m) => STATUS_FILTERS.includes(m)) || statuses.some((status) => row.markers.includes(status)))
@@ -219,8 +237,15 @@ export function serializePrintableRows(rows) {
     delete copy.occurrenceKey;
     return copy;
   });
-  const text = JSON.stringify(safe);
-  if (FORBIDDEN.test(text)) throw new Error('print projection contains forbidden field');
+  // Validate the projection, not arbitrary characters in a display name such as "Online".
+  for (const row of safe) {
+    for (const [key, value] of Object.entries(row)) {
+      if (PRINT_TEXT.has(key) && typeof value === 'string') continue;
+      if (key === 'isProjected' && typeof value === 'boolean') continue;
+      if (key === 'markers' && Array.isArray(value) && value.every(item => typeof item === 'string')) continue;
+      throw new Error('課表資料欄位異常，暫時無法列印。');
+    }
+  }
   return safe;
 }
 

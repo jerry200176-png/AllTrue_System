@@ -27,6 +27,13 @@
               {{ tab.label }}
             </TabsTrigger>
           </TabsList>
+          <span class="calendar-feedback">
+            <Button type="button" variant="outline" size="icon" :class="control.pageIcon"
+              data-calendar-feedback data-private-clicks
+              aria-label="提供意見與建議" title="提供意見與建議" @click="openCalendarFeedback">
+              <MessageSquarePlus aria-hidden="true" />
+            </Button>
+          </span>
         </template>
       </PageHeader>
       <details v-if="!isTeacher" class="calendar-process-disclosure">
@@ -105,7 +112,7 @@
                 <div class="toolbar-filters">
                   <select v-model="roomFilter" class="toolbar-room-select tw:h-11 tw:max-w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-3 tw:text-tpl-caption tw:text-foreground" title="依教室篩選老師欄" aria-label="依教室篩選">
                     <option value="">全部教室</option>
-                    <option v-for="r in allRoomOptions" :key="r" :value="r">教室 {{ r }}</option>
+                    <option v-for="r in allRoomOptions" :key="r.id" :value="r.id">{{ r.name }}</option>
                   </select>
                   <Input v-model="teacherSearch" type="search" class="tw:h-11 tw:basis-36 tw:grow tw:text-tpl-caption" placeholder="搜尋老師…" aria-label="搜尋老師" autocomplete="off" />
                   <Input v-model="studentSearch" type="search" class="tw:h-11 tw:basis-36 tw:grow tw:text-tpl-caption" placeholder="搜尋學生…" aria-label="搜尋學生" autocomplete="off" />
@@ -613,6 +620,8 @@
     </div>
 
     <CalendarPrintDialog
+      :key="props.branchId"
+      :pinned-rooms="roomDirectory.printable"
       :open="showCalendarPrint"
       :branch-id="props.branchId"
       :branch-name="props.branchName"
@@ -637,7 +646,7 @@ import { useToast } from '../composables/useToast';
 import TrialHoldDialog from '../components/calendar/TrialHoldDialog.vue';
 import { cancelTrialHold, getTrialHolds } from '../api.js';
 import { holdBlockStyle, holdsInSlot, laneStyle } from '../lib/trialHolds.js';
-import { ChevronLeft, ChevronRight, Printer } from 'lucide-vue-next';
+import { ChevronLeft, ChevronRight, MessageSquarePlus, Printer } from 'lucide-vue-next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PageHeader, SectionCard, control, dataTable } from '@/components/ui/page';
@@ -708,6 +717,7 @@ import {
   normalizeTimeTo30,
   computeEndTime,
 } from '../lib/calendarFormat.js';
+import { calendarRoomDirectory, courseRoomKey, roomCaption, roomKey, roomNames, roomText, unknownRoomName } from '../lib/calendarRoomLabels.js';
 import { resolveCalendarDropAction } from '../lib/calendarDropRouting.js';
 // #740 Step 3：教師配色（有狀態 memo）
 import { getTeacherCardColors, getTeacherColor, getTeacherOnColor, setTeacherColorChoices } from '../lib/teacherColor.js';
@@ -985,7 +995,7 @@ const schedulerInitialTeacherId = computed(() => resolveCreateTeacherId(modalFor
 const schedulerRooms = computed(() => (
   (pickerRoomList.value.length ? pickerRoomList.value : roomList.value || []).map((r) => ({
     id: Number(r?.id ?? 0),
-    name: r?.name || `#${r?.id ?? ''}`,
+    name: roomText(r?.name) || unknownRoomName,
   })).filter((r) => Number.isFinite(r.id) && r.id > 0)
 ));
 
@@ -1764,16 +1774,36 @@ const filterTeacherOptions = computed(() => {
   });
 });
 
+// A same-name teacher alias must never expand a teacher's own room list.
+const roomCourses = computed(() => {
+  const inScope = c => !isTeacher.value || String(c.teacher_id) === currentTeacherId.value;
+  const assigned = courses.value.filter(inScope);
+  // A substitute has access to the merged occurrence, not all of the contract teacher's rooms.
+  const contracts = new Map(courses.value.map(c => [String(c.id), c]));
+  for (const occurrence of filteredCourses.value) {
+    if (!inScope(occurrence) || occurrence.student_course_id == null) continue;
+    const base = contracts.get(String(occurrence.student_course_id));
+    if (!base || String(base.teacher_id) === String(occurrence.teacher_id)) continue;
+    assigned.push({
+      teacher_id: occurrence.teacher_id, teacher_name: occurrence.teacher_name,
+      room_id: courseRoomKey(base), room_name: base.room_name,
+    });
+  }
+  return assigned;
+});
+const roomDirectory = computed(() => calendarRoomDirectory(roomCourses.value, roomList.value, pickerRoomList.value));
+const allRoomOptions = computed(() => roomDirectory.value.options);
+const roomLabels = computed(() => roomNames(allRoomOptions.value));
+function teacherRooms(assigned) {
+  const roomIds = [...new Set(assigned.map(courseRoomKey).filter(Boolean))];
+  return { roomIds, roomLabel: roomCaption(roomIds, roomLabels.value) };
+}
+
 const visibleTeachers = computed(() => {
   const teacherList = filterTeacherOptions.value.map(t => {
     const aliasSet = new Set((t.alias_ids || [t.id]).map((id) => Number(id)));
-    const teacherCourses = courses.value.filter(c => aliasSet.has(Number(c.teacher_id || 0)));
-    const rooms = [...new Set(teacherCourses.map(c => c.room_id || c.RoomID).filter(Boolean))];
-    return {
-      ...t,
-      roomLabel: rooms.length > 0 ? `教室 ${rooms.join(', ')}` : '',
-      roomIds: rooms
-    };
+    const teacherCourses = roomCourses.value.filter(c => aliasSet.has(Number(c.teacher_id || 0)));
+    return { ...t, ...teacherRooms(teacherCourses) };
   });
   let filtered = teacherList;
   if (roomFilter.value) {
@@ -1807,13 +1837,12 @@ const visibleTeachers = computed(() => {
     filtered = filtered.filter(t => String(t.id) === currentTeacherId.value);
     // Defensive fallback: if options are stale, still render from current courses.
     if (filtered.length === 0) {
-      const mine = courses.value.find(c => String(c.teacher_id) === currentTeacherId.value);
+      const mine = roomCourses.value.find(c => String(c.teacher_id) === currentTeacherId.value);
       if (mine) {
         filtered = [{
           id: mine.teacher_id,
           username: mine.teacher_name || '我的課表',
-          roomLabel: '',
-          roomIds: [],
+          ...teacherRooms(roomCourses.value),
         }];
       }
     }
@@ -1913,15 +1942,6 @@ const weekViewSelectedLabel = computed(() => {
     .filter(Boolean);
   if (names.length <= 3) return names.join('、');
   return names.slice(0, 2).join('、') + ` 等 ${names.length} 位`;
-});
-
-const allRoomOptions = computed(() => {
-  const roomSet = new Set();
-  courses.value.forEach(c => {
-    const rid = c.room_id || c.RoomID;
-    if (rid) roomSet.add(String(rid));
-  });
-  return Array.from(roomSet).sort();
 });
 
 const isTeacherGridCompact = computed(() => visibleTeachers.value.length >= 10);
@@ -2025,7 +2045,13 @@ const teacherGroups = computed(() => {
 });
 
 // --- Room Loading & CRUD ---
+const roomRows = json => Array.isArray(json) ? json : (Array.isArray(json?.data) ? json.data : []);
+let roomRequestSeq = 0;
+onUnmounted(() => { roomRequestSeq += 1; });
 const loadRooms = async () => {
+  const request = ++roomRequestSeq;
+  const branch = props.branchId;
+  const current = () => request === roomRequestSeq && branch === props.branchId;
   const session = JSON.parse(localStorage.getItem('alltrue_session') || '{}');
   const token = session?.access_token || '';
   if (!token || (!isTeacher.value && !props.branchId)) return;
@@ -2037,8 +2063,10 @@ const loadRooms = async () => {
     });
     if (res.ok) {
       const json = await res.json();
-      roomList.value = Array.isArray(json) ? json : (json?.data || []);
+      if (!current()) return;
+      roomList.value = roomRows(json);
     }
+    if (!current()) return;
     // #5874: never keep the previous campus's shared rooms; until (or unless) the new list arrives the picker uses roomList.
     pickerRoomList.value = [];
     if (props.branchId) {
@@ -2047,7 +2075,7 @@ const loadRooms = async () => {
       });
       if (shared.ok) {
         const json = await shared.json();
-        pickerRoomList.value = Array.isArray(json) ? json : [];
+        if (current()) pickerRoomList.value = roomRows(json);
       }
     }
   } catch (e) {
@@ -2269,6 +2297,10 @@ const currentSessionChargeDisplay = computed(() => {
 const TEACHER_MANUAL_HANDOFF_MESSAGE = '手動排課的第一堂需由主任在「課程查找」按「排課」排入，排好後就會出現在行事曆。';
 const openManualSessionInCourseMgmt = (studentId, courseId) => emit('navigate', buildManualSessionNav(studentId, courseId));
 // in-app #342: the calendar shows a week; the contract's full lesson list lives in course management (排課與堂次).
+function openCalendarFeedback(event) {
+  event.currentTarget.dispatchEvent(new CustomEvent('alltrue-open-bug-report', { bubbles: true }));
+}
+
 function openAllLessonsInCourseMgmt() {
   const c = courses.value.find((item) => item.id === editingCourseId.value);
   if (!c) return;
@@ -2660,8 +2692,8 @@ const currentRollCall = computed(() => {
 // #740 Modals：sessionEdit 分組 props（display 類見 getStudentName 之後）
 const sessionEditSession = computed(() => {
   const c = courses.value.find((item) => item.id === editingCourseId.value);
-  const roomId = c?.room_id || c?.RoomID || modalForm.value.room_id || '';
-  const roomName = roomId ? `教室 ${roomId}` : '';
+  const roomId = courseRoomKey(c) || roomKey(modalForm.value.room_id);
+  const roomName = roomId ? roomCaption([roomId], roomLabels.value) : '';
   const branchName = branchNameMap.value?.[String(props.branchId)] || '';
 
   return {
@@ -2905,7 +2937,21 @@ const getStudentName = (sid) => {
 
 const reloadCalendarData = () => reloadCalendarDataCore(loadRooms, loadSubjects);
 
-watch(() => props.branchId, () => { reloadCalendarData(); void loadPartnerCampuses(); });
+watch(() => props.branchId, () => {
+  // Do not expose the last campus's course fallback while the new requests are pending.
+  showCalendarPrint.value = false;
+  courses.value = [];
+  allCoursesUnfiltered.value = [];
+  exceptions.value = [];
+  sessionDatesByCourseId.value = {};
+  lastCalendarFetch.value = null;
+  teachers.value = [];
+  roomFilter.value = '';
+  roomList.value = [];
+  pickerRoomList.value = [];
+  reloadCalendarData();
+  void loadPartnerCampuses();
+});
 
 watch(
   [displayYear, displayMonth, displayWeek, weekOffset],
@@ -3055,6 +3101,13 @@ onUnmounted(registerPageDiagnostics('calendar', () => ({
 </script>
 
 <style scoped>
+/* Only replace the floating launcher while both controls are mounted. Keep its saved position. */
+.calendar-feedback { display: none; }
+@media (max-width: 768px) {
+  :global(body:has(.bug-launcher .fab) .calendar-feedback) { display: inline-flex; }
+  :global(body:has([data-calendar-feedback]) .bug-launcher .fab) { display: none; }
+}
+
 /* ----- 字體與排版基底 ----- */
 .week-view { position: relative; }
 .calendar-loading-overlay {
