@@ -113,7 +113,7 @@ class VerifyBugReproductions extends Command
                             HAVING COUNT(*) > 1) d",
             ],
             [
-                'key' => CrossContractSubjects::KEY,
+                'key' => 'cross_sc_duplicate_attended_slot',
                 'label' => 'Same student attended/completed twice in one slot across two contracts (cross-SC)',
                 'issue' => '#1130/#173', 'enforced' => false,
                 // Same slots as the original COUNT(*). A missing subject must not drop a lesson,
