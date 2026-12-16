@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-16-parent-makeup-confirm
+    published_at: "2026-12-16"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 家長可重查補課預約
+    summary: 家長選擇補課時段後，如果收不到確認，可以先在原處重查。
+    items:
+      - category: fixed
+        text: 家長按「重新載入時段」只會查詢結果，不會再送一次預約。
+      - category: fixed
+        text: 如果時段已被選走，課表會更新可選時段。更新失敗時，暫時收起舊選項。
+    source_refs:
+      - "changelog:2026-12-16:parent-makeup-confirm"
