@@ -138,3 +138,11 @@ const examCompleteIgnored = buildTeacherTasks({
   pendingExams: [{ exam_round_id: 8, title: '已登完', incomplete_students: 0 }],
 });
 assert.deepEqual(examCompleteIgnored, []);
+
+const leaveTasks = buildTeacherTasks({
+  ...base, pendingAttendance: [makeSession(9)], pendingLeaveCount: 2, awaitingReplies: [{ count: 3 }],
+});
+assert.deepEqual(leaveTasks.map(t => t.type), ['attendance', 'leave', 'feedback']);
+assert.equal(countTeacherTasks(leaveTasks), 6);
+assert.equal(leaveTasks[1].actionLabel, '查看請假');
+assert.deepEqual(buildTeacherTasks({ ...base, pendingLeaveCount: -1 }), []);

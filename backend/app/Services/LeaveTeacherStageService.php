@@ -11,6 +11,7 @@ use App\Models\StudentClass;
 use App\Support\DeadlockRetry;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 /**
  * #6224 v1: the teacher stage of a parent leave case.
@@ -188,7 +189,9 @@ class LeaveTeacherStageService
                 $accept,
             );
         } catch (\Throwable) {
-            return [];
+            // An outage must not tell the teacher that the student has no available times.
+            Log::warning('leave_teacher.suggestions_unavailable');
+            throw new ExceptionWorkflowStageException('補課時段載入失敗，請再試一次。', 503, 'suggestions_unavailable');
         }
 
         return $verified;

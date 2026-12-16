@@ -11,6 +11,7 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
 use App\Models\UserCampus;
+use App\Services\ExceptionWorkflowCandidateGenerator;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -327,6 +328,28 @@ class LeaveTeacherStageTest extends TestCase
             $this->assertContains($pilotCampusId, $cfg['campus_ids']);
         }
         $this->assertNotContains(1, $cfg['campus_ids']);
+    }
+
+    public function test_unavailable_suggestions_are_distinct_from_no_slots_and_retry_never_confirms_the_leave(): void
+    {
+        [$teacher, $teacherToken] = $this->makeTeacher();
+        [$student, , $session, $phone] = $this->makeCase($teacher->id);
+        $parent = $this->parentLogin($student->name, $phone);
+        $id = $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", [], $this->bearer($parent))
+            ->assertOk()->json('workflow.id');
+        $url = "/api/v1/leave-cases/{$id}/suggested-slots";
+        $deliveries = DB::table('notification_deliveries')->where('workflow_id', $id)->count();
+
+        $generator = $this->mock(ExceptionWorkflowCandidateGenerator::class);
+        $generator->shouldReceive('preview')->once()->andThrow(new \RuntimeException('synthetic private detail'));
+        $generator->shouldReceive('preview')->once()->andReturn([]);
+        $this->getJson($url, $this->bearer($teacherToken))
+            ->assertStatus(503)->assertJsonPath('code', 'suggestions_unavailable')
+            ->assertDontSee('synthetic private detail')->assertJsonMissingPath('data.suggested_slots');
+        $this->getJson($url, $this->bearer($teacherToken))->assertOk()->assertJsonPath('data.suggested_slots', []);
+        $this->assertSame('teacher_pending', ExceptionWorkflow::findOrFail($id)->status);
+        $this->assertSame(0, DB::table('exception_workflow_candidates')->where('workflow_id', $id)->count());
+        $this->assertSame($deliveries, DB::table('notification_deliveries')->where('workflow_id', $id)->count());
     }
 
     public function test_suggested_slots_endpoint_returns_conflict_free_slots_read_only_and_enforces_ownership(): void
