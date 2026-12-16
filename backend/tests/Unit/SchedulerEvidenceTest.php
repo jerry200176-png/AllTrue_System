@@ -102,6 +102,76 @@ class SchedulerEvidenceTest extends TestCase
         }
     }
 
+    public function test_attachment_cleanup_counts_verified_storage_work_and_keeps_old_results_readable(): void
+    {
+        $job = 'privacy-prune-logs';
+        $rows = "Pruned 0 rows (login=0, reset=0, binding=0, chat=0).\n";
+        SchedulerEvidence::recordCompletion($job, 'success', $this->date);
+        $read = function (string $output) use ($job) {
+            file_put_contents(SchedulerEvidence::outputPath($job, $this->date), $output);
+
+            return SchedulerEvidence::summarize($this->date->toDateString())['jobs'][$job];
+        };
+        $this->assertSame(['affected_rows' => 0], $read($rows)['observed_result']);
+        $result = $read($rows."Storage privacy cleanup: migrated_attachments=2, orphan_avatars=1.\n");
+        $this->assertSame('succeeded', $result['status']);
+        $this->assertSame(3, $result['processed_count']);
+        $this->assertSame(['affected_rows' => 0, 'migrated_attachments' => 2, 'orphan_avatars' => 1], $result['observed_result']);
+    }
+
+    public function test_failed_cleanup_only_discloses_consistent_aggregate_counts_and_remains_failed(): void
+    {
+        $job = 'privacy-prune-logs';
+        SchedulerEvidence::recordCompletion($job, 'failed', $this->date);
+        $read = function (string $output) use ($job) {
+            file_put_contents(SchedulerEvidence::outputPath($job, $this->date), $output);
+            $result = SchedulerEvidence::summarize($this->date->toDateString())['jobs'][$job];
+            $this->assertSame('failed', $result['status']);
+            $this->assertSame('failed', $result['run_status']);
+            $this->assertNull($result['processed_count']);
+
+            return $result['observed_result'];
+        };
+        $raw = "Legacy attachment failures: directory_unwritable=2, storage=1\n"
+            ."Pruned 4 rows (login=1, reset=2, binding=1, chat=0).\n"
+            ."Storage privacy cleanup: migrated_attachments=1, orphan_avatars=2.\n"
+            ."Could not complete 3 file operation(s) (chat=0, migrate=3, avatars=0); kept for the next run.\n";
+        $this->assertSame([
+            'affected_rows' => 4, 'migrated_attachments' => 1, 'orphan_avatars' => 2,
+            'attachment_failures' => ['directory_unwritable' => 2, 'storage' => 1],
+        ], $read($raw));
+        $this->assertSame([
+            'affected_rows' => 4, 'attachment_failures' => ['directory_unwritable' => 2, 'storage' => 1],
+        ], $read(str_replace("Storage privacy cleanup: migrated_attachments=1, orphan_avatars=2.\n", '', $raw)));
+        $chatOnly = "Pruned 0 rows (login=0, reset=0, binding=0, chat=0).\n"
+            ."Could not complete 1 file operation(s) (chat=1, migrate=0, avatars=0); kept for the next run.\n";
+        $this->assertSame(['affected_rows' => 0, 'chat_failures' => 1], $read($chatOnly));
+        $this->assertSame(['affected_rows' => 0, 'avatar_failures' => 1],
+            $read(str_replace('chat=1, migrate=0, avatars=0', 'chat=0, migrate=0, avatars=1', $chatOnly)));
+        $mixed = str_replace(['complete 3', 'chat=0, migrate=3, avatars=0'], ['complete 6', 'chat=1, migrate=3, avatars=2'], $raw);
+        $this->assertSame([
+            'affected_rows' => 4, 'migrated_attachments' => 1, 'orphan_avatars' => 2,
+            'attachment_failures' => ['directory_unwritable' => 2, 'storage' => 1], 'chat_failures' => 1, 'avatar_failures' => 2,
+        ], $read($mixed));
+        $this->assertNull($read(str_replace(['complete 1', 'chat=1, migrate=0'], ['complete 0', 'chat=0, migrate=0'], $chatOnly)));
+        $this->assertNull($read(str_replace('chat=1, migrate=0', 'chat=0, migrate=1', $chatOnly)));
+        foreach ([
+            '', rtrim($raw), $raw.$raw, 'synthetic-private-name'.$raw, $raw."extra\n",
+            str_replace('storage=1', 'directory_unwritable=1', $raw),
+            str_replace('storage=1', 'unknown=1', $raw),
+            str_replace('storage=1', 'storage=01', $raw),
+            str_replace('storage=1', 'storage=2', $raw),
+            str_replace('migrate=3', 'migrate=4', $raw),
+            str_replace('complete 3', 'complete 4', $raw),
+            str_replace('avatars=2', 'avatars=1', $mixed),
+            str_replace('login=1', 'login=0', $raw),
+            str_replace('migrated_attachments=1, orphan_avatars=2', 'migrated_attachments=0, orphan_avatars=0', $raw),
+            str_repeat('a', 5000).$raw,
+        ] as $invalid) {
+            $this->assertNull($read($invalid));
+        }
+    }
+
     public function test_summary_rejects_duplicate_or_failed_execution_evidence(): void
     {
         $job = 'rfid-prune-pending';

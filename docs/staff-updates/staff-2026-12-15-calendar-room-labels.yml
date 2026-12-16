@@ -1,0 +1,19 @@
+updates:
+  - id: staff-2026-12-15-calendar-room-labels
+    published_at: "2026-12-15"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 行事曆直接顯示教室名稱
+    summary: 教室篩選、老師欄和課程明細會顯示教室名稱。在老師欄點名稱區，可看完整教室名稱。
+    items:
+      - category: fixed
+        text: 同名教室的序號會沿用到列印課表。切換分校後會清除原分校的教室篩選。
+      - category: fixed
+        text: 手機課表上方可點對話框加號，開啟意見與建議。
+      - category: fixed
+        text: 已排教室但查不到名稱時會顯示「教室名稱待確認」，請先核對教室設定。
+    source_refs:
+      - "changelog:2026-12-15:calendar-room-labels"
