@@ -78,6 +78,7 @@ const emit = defineEmits(['update:name', 'update:phone', 'login', 'login-line'])
             type="button"
             variant="secondary"
             class="tw:h-12 tw:w-full tw:rounded-full tw:bg-[var(--ds-success)] tw:text-[length:var(--tpl-text-body)] tw:font-semibold tw:text-white tw:shadow-none tw:hover:opacity-90"
+            :disabled="loginLoading"
             @click="emit('login-line')"
           >
             LINE 登入

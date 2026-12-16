@@ -1,0 +1,8 @@
+updates:
+  - id: parent-2026-12-16-parent-session-view
+    published_at: "2026-12-16"
+    expires_at: "2027-01-15"
+    kind: resolved_issue
+    title: 載入中也能登出家長入口
+    summary: 切換孩子後會先收起原本的課表。網路中斷時可以重試或直接登出。
+    details: 如果在另一個分頁換人或登出，請點「重新開啟家長入口」，再確認孩子的名字。
