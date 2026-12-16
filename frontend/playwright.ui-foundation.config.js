@@ -3,6 +3,7 @@ import { defineConfig, devices } from '@playwright/test';
 
 const productionBoundary = process.env.TRUEFIT_PRODUCTION_BOUNDARY === '1';
 const trueFitFixture = process.env.TRUEFIT_FIXTURE === '1' || productionBoundary;
+const bundleFixtures = Boolean(process.env.CI) && !trueFitFixture;
 const uiFoundationTests = '(?:ui-foundation-pages|ui-foundation-layout-guard|ui-foundation-a11y-axe|ui-foundation-role-matrix|ui-foundation-sidebar-navigation|ui-foundation-overlay-gallery|ui-foundation-course-payment-entry|learning-records-polish|learning-records-preview|teacher-daily-workflow|teacher-calendar-ux|calendar-split-slot-317|calendar-reschedule-cache-528|product-clarity-browser|admissions-workflow-clarity|admissions-clarity|bug-reports-clarity|profile-controls-clarity|attendance-clarity|students-list-clarity|subject-units-clarity|subject-settings-clarity|director-dashboard-shell-clarity|classroom-clarity|chat-shell-clarity|line-integration-clarity|branch-management-clarity|binding-health-clarity|binding-management-clarity|binding-conflict-clarity|nightly-reconcile-clarity|director-accounts-clarity|parttime-payroll-clarity|teacher-eligibility-clarity|tuition-collection-clarity|release-notes-clarity|ui-foundation-learning-plan-gantt|subject-credit-transfer|course-planning-clarity)';
 
 /**
@@ -27,7 +28,10 @@ export default defineConfig({
   webServer: {
     command: 'npm run sync-release-notes && ' + (productionBoundary
       ? 'npx vite build --config vite.ui-foundation.config.js --mode production --outDir /tmp/truefit-fixture-prod-boundary --emptyOutDir && npx vite preview --config vite.ui-foundation.config.js --host 127.0.0.1 --port 5178 --strictPort --outDir /tmp/truefit-fixture-prod-boundary'
-      : 'npx vite --config vite.ui-foundation.config.js'),
+      : bundleFixtures
+        ? 'node e2e/fixtures/ui-foundation/ci-server.mjs'
+        : 'npx vite --config vite.ui-foundation.config.js'),
+    gracefulShutdown: bundleFixtures ? { signal: 'SIGTERM', timeout: 5_000 } : undefined,
     url: `http://127.0.0.1:${productionBoundary ? 5178 : 5177}/pilot-mount.html`,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
