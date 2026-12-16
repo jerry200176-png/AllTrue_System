@@ -3,6 +3,8 @@
  * class-sessions 仍依賴 course ids，維持第二棒串行。
  */
 
+import { roomText } from './calendarRoomLabels.js';
+
 /** Laravel student-classes → SmartCalendar course 形狀（純映射，無副作用）。 */
 export function mapCalendarCourse(c) {
   return {
@@ -10,6 +12,7 @@ export function mapCalendarCourse(c) {
     student_id: c.student_id,
     teacher_id: c.teacher_id,
     subject: c.subject,
+    subject_name: c.subject_name ?? null,
     class_type: c.class_type,
     trial_target_class_type: c.trial_target_class_type ?? null,
     rate_per_30min: c.rate_per_30min,
@@ -32,6 +35,7 @@ export function mapCalendarCourse(c) {
     sessions_purchased: c.sessions_purchased ?? c.SessionCount ?? 0,
     scheduling_policy: c.scheduling_policy || 'auto_recurrence',
     room_id: c.RoomID || c.room_id || '',
+    room_name: roomText(c.room_name),
   };
 }
 

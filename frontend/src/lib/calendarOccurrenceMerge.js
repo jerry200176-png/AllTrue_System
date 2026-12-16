@@ -349,6 +349,7 @@ export function mergeWeekCalendarOccurrences({
           : (ex.teacher?.username || resolveTeacherName(ex.teacher_id) || '未指派'),
         teacher_locked_to_author: authorLocked || undefined,
         subject: baseCourse?.subject || ex.subject,
+        subject_name: baseCourse && String(baseCourse.student_id) === String(ex.student_id) ? baseCourse.subject_name : null,
         class_type: baseCourse?.class_type || ex.class_type,
         day_of_week: dow,
         start_time: ex.start_time,
