@@ -258,6 +258,34 @@ test.describe('Teacher "我的課表" Desktop & Mobile UX Verification', () => {
     });
   }
 
+  test('keeps a single usable feedback entry across phone, desktop and leaving the calendar', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 850 });
+    await installCalendarMocks(page);
+    await page.addInitScript(() => sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token'));
+    await page.route('**/api/v1/me', route => route.fulfill({ json: { ...session.user, campuses: [1] } }));
+    await page.route('**/api/v1/me/pin/status', route => route.fulfill({ json: { verified: true, pin_set: true } }));
+    await page.route('**/api/v1/bugs**', route => route.fulfill({ json: { data: [] } }));
+    await page.goto('/pilot-mount.html?page=app&role=teacher&app_page=calendar');
+    const feedback = page.getByRole('button', { name: '提供意見與建議', exact: true });
+    const floating = page.locator('.bug-launcher .fab');
+    await expect(page.getByRole('heading', { name: '我的課表', exact: true })).toBeVisible();
+    await expect(floating).toBeHidden();
+    await expect(feedback).toHaveCount(1);
+    await feedback.click();
+    await expect(page.locator('#bug-report-description')).toHaveValue('');
+    await page.keyboard.press('Escape');
+    await expect(feedback).toBeFocused();
+
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await expect(floating).toBeVisible();
+    await expect(feedback).toHaveCount(1);
+    await page.setViewportSize({ width: 375, height: 850 });
+    await expect(floating).toBeHidden();
+    await page.locator('.mobile-bottom-nav .mob-tab:not(.active):not(.mob-tab-more)').first().click();
+    await expect(floating).toBeVisible();
+    await expect(feedback).toHaveCount(1);
+  });
+
   test('verifies long student and course names display without horizontal break', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await installCalendarMocks(page);

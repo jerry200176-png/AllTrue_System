@@ -17,6 +17,7 @@ const props = defineProps({
   branchId: [String, Number],
   branchName: { type: String, default: '' },
   rooms: { type: Array, default: () => [] },
+  pinnedRooms: { type: Array, default: () => [] },
   teachers: { type: Array, default: () => [] },
   initialDate: { type: String, default: '' },
 });
@@ -92,7 +93,8 @@ async function load() {
     if (!result.courses.apiSucceeded || !result.schedules.apiSucceeded) throw new Error('課表資料不完整，請重試。');
     if (result.schedules.list.length >= 5000) throw new Error('資料量過大，請縮小範圍或聯絡管理員。');
     const sessions = Object.values(projection.byClass || {}).flat();
-    allRows.value = projectPrintRows({ courses: result.courses.list, schedules: result.schedules.list, sessions, rooms: props.rooms, teachers: props.teachers, range: selectedRange });
+    allRows.value = projectPrintRows({ courses: result.courses.list, schedules: result.schedules.list, sessions,
+      rooms: props.rooms, pinnedRooms: props.pinnedRooms, teachers: props.teachers, range: selectedRange });
     trackPrintEvent('calendar_print_preview_opened', 'success', allRows.value.length);
   } catch (cause) {
     if (token === requestToken.value) {

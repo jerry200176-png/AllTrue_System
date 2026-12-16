@@ -18,38 +18,53 @@ export function roomNames(rooms) {
 
 export const courseRoomKey = course => roomKey(course?.room_id || course?.RoomID);
 
-// The shared picker can qualify a name with its campus. It is for the screen only (#385).
-export function calendarRoomOptions(courses, rooms, shared) {
-  const names = roomNames([...shared, ...rooms]);
-  const keys = new Set();
+// The screen may show a shared campus. Paper uses only the local or course name (#385).
+// Give both forms of each name the same suffix before projecting a date range (#676).
+export function calendarRoomDirectory(courses, rooms, shared = [], pinnedRooms = []) {
+  const local = roomNames(rooms);
+  const picker = roomNames(shared);
+  const pinned = roomNames(pinnedRooms);
+  const assigned = new Map();
   for (const course of courses) {
     const id = courseRoomKey(course);
     if (!id) continue;
-    keys.add(id);
-    const name = String(course.room_name ?? '').trim();
-    if (name && !names.has(id)) names.set(id, name);
+    if (!assigned.get(id)) assigned.set(id, String(course.room_name ?? '').trim());
   }
+
   const counts = new Map();
-  const options = [...keys].map(id => {
-    const name = names.get(id) || unknownRoomName;
-    counts.set(name, (counts.get(name) || 0) + 1);
-    return { id, name };
+  const records = [...assigned].map(([id, fallback]) => {
+    const paper = local.get(id) || fallback || unknownRoomName;
+    const screen = local.get(id) || picker.get(id) || paper;
+    for (const name of new Set([screen, paper])) counts.set(name, (counts.get(name) || 0) + 1);
+    return { id, screen, paper };
   });
-  options.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant', { numeric: true }) || a.id.localeCompare(b.id));
-  // A real room may itself be named e.g. 藍天（同名 1）. Reserve those names too.
-  const reserved = new Set(counts.keys());
-  const seen = new Map();
-  for (const option of options) {
-    const name = option.name;
-    if (counts.get(name) < 2) continue;
-    let n = seen.get(name) || 0;
-    do {
-      n += 1;
-      option.name = name + '（同名 ' + n + '）';
-    } while (reserved.has(option.name));
-    seen.set(name, n);
+  // Real names can include the suffix. Also reserve the select's reset option and the unassigned label.
+  const taken = new Set(['全部教室', '未設定教室', ...pinned.values()]);
+  const options = [];
+  const printable = [];
+  const nextNumber = new Map();
+  for (const { id, screen, paper } of records.sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true }))) {
+    const fixed = pinned.get(id);
+    let suffix = '';
+    if (!fixed && [screen, paper].some(name => counts.get(name) > 1 || taken.has(name))) {
+      let n = nextNumber.get(paper) || 0;
+      do {
+        n += 1;
+        suffix = '（同名 ' + n + '）';
+      } while ([screen, paper].some(name => counts.has(name + suffix) || taken.has(name + suffix)));
+      nextNumber.set(paper, n);
+    }
+    options.push({ id, name: fixed || screen + suffix });
+    printable.push({ id, name: fixed || paper + suffix });
+    taken.add(screen + suffix);
+    taken.add(paper + suffix);
   }
-  return options;
+  options.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant', { numeric: true }) || a.id.localeCompare(b.id));
+  return { options, printable };
+}
+
+export function calendarRoomOptions(courses, rooms, shared) {
+  return calendarRoomDirectory(courses, rooms, shared).options;
 }
 
 export function roomCaption(ids, labels) {

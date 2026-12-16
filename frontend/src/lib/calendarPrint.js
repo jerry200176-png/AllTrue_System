@@ -1,10 +1,11 @@
-import { calendarRoomOptions, roomKey, roomNames } from './calendarRoomLabels.js';
+import { calendarRoomDirectory, roomKey, roomNames } from './calendarRoomLabels.js';
 import { classTypeLabel } from './calendarFormat.js';
 import { getStudentCourseSubjectDisplayLabel } from './studentCourseSubjectDisplay.js';
 
 const DAY_NAMES = ['週一', '週二', '週三', '週四', '週五', '週六', '週日'];
 const STATUS_FILTERS = ['請假', '補課', '代課', '調課', '已取消'];
-const FORBIDDEN = /phone|mobile|tel|address|email|line|amount|charge|fee|billing|note|memo|student.?id|class.?id|session.?id/i;
+const PRINT_TEXT = new Set(['date', 'weekday', 'startTime', 'endTime', 'studentName', 'subjectName',
+  'classTypeLabel', 'effectiveTeacherName', 'roomLabel', 'statusCode', 'statusLabel']);
 
 function dateValue(value) {
   const text = String(value || '').slice(0, 10);
@@ -99,7 +100,7 @@ function scheduleKey(schedule) {
   return `${first(schedule?.student_class_id, schedule?.StudentClassID, schedule?.course_id)}|${dateValue(first(schedule?.date, schedule?.schedule_date, schedule?.ScheduleDate))}|${time(first(schedule?.start_time, schedule?.startTime, schedule?.StartTime))}`;
 }
 
-export function projectPrintRows({ courses = [], sessions = [], schedules = [], teachers = [], rooms = [], range }) {
+export function projectPrintRows({ courses = [], sessions = [], schedules = [], teachers = [], rooms = [], pinnedRooms = [], range }) {
   const courseMap = new Map(courses.map((course) => [courseKey(course), course]));
   const teacherMap = new Map(teachers.map((teacher) => [String(first(teacher?.id, teacher?.teacher_id)), first(teacher?.name, teacher?.username, teacher?.Name, '未指派')]));
   const scheduleMap = new Map();
@@ -152,7 +153,7 @@ export function projectPrintRows({ courses = [], sessions = [], schedules = [], 
   const visible = output.filter(row => !row.isProjected || !materialized.has(row.occurrenceKey));
   // #513 groups columns by label. Resolve duplicate names before grouping,
   // then discard the private room keys and keep shared-campus labels off paper (#385).
-  const labels = roomNames(calendarRoomOptions(visible, rooms, []));
+  const labels = roomNames(calendarRoomDirectory([...courses, ...visible], rooms, [], pinnedRooms).printable);
   return visible
     .map(({ room_id, room_name, ...row }) => ({ ...row, roomLabel: labels.get(room_id) || room_name || '未設定教室' }))
     .sort((a, b) => [a.date, a.startTime, a.roomLabel, a.effectiveTeacherName, a.studentName, a.occurrenceKey]
@@ -162,11 +163,13 @@ export function projectPrintRows({ courses = [], sessions = [], schedules = [], 
 export function filterPrintRows(rows, filters = {}) {
   const teacher = String(filters.teacher || '').trim().toLowerCase();
   const room = String(filters.room || '').trim().toLowerCase();
+  // A full numbered name identifies one classroom. Partial searches still group related names.
+  const exactRoom = /（同名 \d+）$/.test(room);
   const student = String(filters.student || '').trim().toLowerCase();
   const statuses = Array.isArray(filters.statuses) ? filters.statuses : STATUS_FILTERS;
   return rows.filter((row) => (
     (!teacher || row.effectiveTeacherName.toLowerCase().includes(teacher))
-    && (!room || row.roomLabel.toLowerCase().includes(room))
+    && (!room || (exactRoom ? row.roomLabel.toLowerCase() === room : row.roomLabel.toLowerCase().includes(room)))
     && (!student || row.studentName.toLowerCase().includes(student))
     // in-app #385: ticks only gate exception rows; plain (e.g. 已點名) rows must never vanish.
     && (!row.markers.some((m) => STATUS_FILTERS.includes(m)) || statuses.some((status) => row.markers.includes(status)))
@@ -224,8 +227,15 @@ export function serializePrintableRows(rows) {
     delete copy.occurrenceKey;
     return copy;
   });
-  const text = JSON.stringify(safe);
-  if (FORBIDDEN.test(text)) throw new Error('print projection contains forbidden field');
+  // Validate the projection, not arbitrary characters in a display name such as "Online".
+  for (const row of safe) {
+    for (const [key, value] of Object.entries(row)) {
+      if (PRINT_TEXT.has(key) && typeof value === 'string') continue;
+      if (key === 'isProjected' && typeof value === 'boolean') continue;
+      if (key === 'markers' && Array.isArray(value) && value.every(item => typeof item === 'string')) continue;
+      throw new Error('print projection contains forbidden field');
+    }
+  }
   return safe;
 }
 

@@ -104,9 +104,9 @@ const initial = computed(() => (props.name ? props.name.charAt(0) : ''));
   color: var(--ds-ink);
   background: var(--ds-surface);
   border: 1px solid var(--ds-border);
-  border-radius: 0.75rem;
+  border-radius: var(--ds-radius-lg);
   padding: 0.875rem;
-  font-size: var(--tpl-text-body);
+  font-size: var(--ds-font-size-lg);
   box-shadow: var(--ds-shadow-md);
 }
 .teacher-col-name, .teacher-col-room {

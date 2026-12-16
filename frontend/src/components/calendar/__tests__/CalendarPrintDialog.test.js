@@ -74,6 +74,23 @@ describe('CalendarPrintDialog acceptance contract', () => {
     wrapper.unmount();
   });
 
+  it('preserves the calendar room suffix when the print query returns only one of three rooms', async () => {
+    const rooms = [1, 2, 3].map(id => ({ id, name: '藍天' }));
+    const wrapper = mount(CalendarPrintDialog, { attachTo: document.body, props: {
+      open: false, branchId: 11, initialDate: '2026-09-15', rooms,
+      pinnedRooms: rooms.map(({ id }) => ({ id: String(id), name: '藍天（同名 ' + id + '）' })),
+    } });
+    try {
+      await wrapper.setProps({ open: true });
+      await flushPromises();
+      const sheet = document.body.querySelector('.calendar-print-sheet:last-child');
+      expect(sheet.textContent).toContain('藍天（同名 3）');
+      expect(sheet.textContent).not.toContain('同名 1');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it('prints one day as a teacher-by-hour grid (in-app #513)', async () => {
     const wrapper = mount(CalendarPrintDialog, { attachTo: document.body, props: { open: false, branchId: 11, initialDate: '2026-09-15', rooms: [{ id: 3, name: 'A101' }], teachers: [{ id: 9, username: '林老師' }] } });
     await wrapper.setProps({ open: true });

@@ -27,6 +27,13 @@
               {{ tab.label }}
             </TabsTrigger>
           </TabsList>
+          <span class="calendar-feedback">
+            <Button type="button" variant="outline" size="icon" :class="control.pageIcon"
+              data-calendar-feedback data-private-clicks
+              aria-label="提供意見與建議" title="提供意見與建議" @click="openCalendarFeedback">
+              <MessageSquarePlus aria-hidden="true" />
+            </Button>
+          </span>
         </template>
       </PageHeader>
       <details v-if="!isTeacher" class="calendar-process-disclosure">
@@ -613,6 +620,8 @@
     </div>
 
     <CalendarPrintDialog
+      :key="props.branchId"
+      :pinned-rooms="roomDirectory.printable"
       :open="showCalendarPrint"
       :branch-id="props.branchId"
       :branch-name="props.branchName"
@@ -637,7 +646,7 @@ import { useToast } from '../composables/useToast';
 import TrialHoldDialog from '../components/calendar/TrialHoldDialog.vue';
 import { cancelTrialHold, getTrialHolds } from '../api.js';
 import { holdBlockStyle, holdsInSlot, laneStyle } from '../lib/trialHolds.js';
-import { ChevronLeft, ChevronRight, Printer } from 'lucide-vue-next';
+import { ChevronLeft, ChevronRight, MessageSquarePlus, Printer } from 'lucide-vue-next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PageHeader, SectionCard, control, dataTable } from '@/components/ui/page';
@@ -708,7 +717,7 @@ import {
   normalizeTimeTo30,
   computeEndTime,
 } from '../lib/calendarFormat.js';
-import { calendarRoomOptions, courseRoomKey, roomCaption, roomKey, roomNames, unknownRoomName } from '../lib/calendarRoomLabels.js';
+import { calendarRoomDirectory, courseRoomKey, roomCaption, roomKey, roomNames, unknownRoomName } from '../lib/calendarRoomLabels.js';
 import { resolveCalendarDropAction } from '../lib/calendarDropRouting.js';
 // #740 Step 3：教師配色（有狀態 memo）
 import { getTeacherCardColors, getTeacherColor, getTeacherOnColor, setTeacherColorChoices } from '../lib/teacherColor.js';
@@ -1769,7 +1778,8 @@ const filterTeacherOptions = computed(() => {
 const roomCourses = computed(() => isTeacher.value
   ? courses.value.filter(c => String(c.teacher_id) === currentTeacherId.value)
   : courses.value);
-const allRoomOptions = computed(() => calendarRoomOptions(roomCourses.value, roomList.value, pickerRoomList.value));
+const roomDirectory = computed(() => calendarRoomDirectory(roomCourses.value, roomList.value, pickerRoomList.value));
+const allRoomOptions = computed(() => roomDirectory.value.options);
 const roomLabels = computed(() => roomNames(allRoomOptions.value));
 function teacherRooms(assigned) {
   const roomIds = [...new Set(assigned.map(courseRoomKey).filter(Boolean))];
@@ -2274,6 +2284,10 @@ const currentSessionChargeDisplay = computed(() => {
 const TEACHER_MANUAL_HANDOFF_MESSAGE = '手動排課的第一堂需由主任在「課程查找」按「排課」排入，排好後就會出現在行事曆。';
 const openManualSessionInCourseMgmt = (studentId, courseId) => emit('navigate', buildManualSessionNav(studentId, courseId));
 // in-app #342: the calendar shows a week; the contract's full lesson list lives in course management (排課與堂次).
+function openCalendarFeedback(event) {
+  event.currentTarget.dispatchEvent(new CustomEvent('alltrue-open-bug-report', { bubbles: true }));
+}
+
 function openAllLessonsInCourseMgmt() {
   const c = courses.value.find((item) => item.id === editingCourseId.value);
   if (!c) return;
@@ -2911,6 +2925,14 @@ const getStudentName = (sid) => {
 const reloadCalendarData = () => reloadCalendarDataCore(loadRooms, loadSubjects);
 
 watch(() => props.branchId, () => {
+  // Do not expose the last campus's course fallback while the new requests are pending.
+  showCalendarPrint.value = false;
+  courses.value = [];
+  allCoursesUnfiltered.value = [];
+  exceptions.value = [];
+  sessionDatesByCourseId.value = {};
+  lastCalendarFetch.value = null;
+  teachers.value = [];
   roomFilter.value = '';
   roomList.value = [];
   pickerRoomList.value = [];
@@ -3066,6 +3088,13 @@ onUnmounted(registerPageDiagnostics('calendar', () => ({
 </script>
 
 <style scoped>
+/* Only replace the floating launcher while both controls are mounted. Keep its saved position. */
+.calendar-feedback { display: none; }
+@media (max-width: 768px) {
+  :global(body:has(.bug-launcher .fab) .calendar-feedback) { display: inline-flex; }
+  :global(body:has([data-calendar-feedback]) .bug-launcher .fab) { display: none; }
+}
+
 /* ----- 字體與排版基底 ----- */
 .week-view { position: relative; }
 .calendar-loading-overlay {

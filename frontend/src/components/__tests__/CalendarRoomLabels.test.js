@@ -4,8 +4,8 @@ import SmartCalendar from '../../pages/SmartCalendar.vue';
 import TeacherColumnHeader from '../calendar/TeacherColumnHeader.vue';
 import { mapCalendarCourse } from '../../lib/calendarCourseLoad.js';
 import fc from 'fast-check';
-import { calendarRoomOptions } from '../../lib/calendarRoomLabels.js';
-import { buildDayGrid, filterPrintRows, projectPrintRows } from '../../lib/calendarPrint.js';
+import { calendarRoomDirectory, calendarRoomOptions } from '../../lib/calendarRoomLabels.js';
+import { buildDayGrid, filterPrintRows, projectPrintRows, serializePrintableRows } from '../../lib/calendarPrint.js';
 
 const course = (id, room, teacher = id) => mapCalendarCourse({
   id, room_id: room, teacher_id: teacher, teacher_name: '老師' + teacher, subject: 'Math',
@@ -190,4 +190,111 @@ it('gives each assigned room one stable label through sorting, duplicate rows an
     expect(new Set(rows.map(r => r.name)).size).toBe(names.length);
     expect(calendarRoomOptions([...courses].reverse(), [...rooms].reverse(), [])).toEqual(rows);
   }), { seed: 20261216, numRuns: 100 });
+});
+
+it('uses the same room number on a day with only the second and third rooms in use', () => {
+  const courses = [course(1, 61), course(2, 62), course(3, 63)];
+  const rooms = [61, 62, 63].map(id => ({ id, name: '藍天' }));
+  const range = { start: '2026-12-15', end: '2026-12-15' };
+  const sessions = courses.map(c => ({ id: c.id, student_class_id: c.id, student_name: '合成' + c.id,
+    session_date: c.id === 1 ? '2026-12-16' : range.start, start_time: '14:00', end_time: '16:00' }));
+  const pinnedRooms = calendarRoomOptions(courses, rooms, []);
+  for (const rows of [
+    projectPrintRows({ courses, sessions, rooms, range }),
+    projectPrintRows({ courses: courses.slice(1), sessions: sessions.slice(1), rooms, range, pinnedRooms }),
+  ]) {
+    expect(filterPrintRows(rows, { room: pinnedRooms[1].name }).map(r => r.studentName)).toEqual(['合成2']);
+    expect(filterPrintRows(rows, { room: pinnedRooms[0].name })).toEqual([]);
+    expect(filterPrintRows(rows, { room: '藍天' })).toHaveLength(2);
+    expect(rows.map(r => r.roomLabel)).toEqual(['藍天（同名 2）', '藍天（同名 3）']);
+  }
+});
+
+it('keeps real names distinct from controls and pre-existing room suffixes', () => {
+  const rooms = ['全部教室', '全部教室（同名 1）', '未設定教室'].map((name, i) => ({ id: i + 1, name }));
+  const names = calendarRoomOptions(rooms.map(r => course(r.id, r.id)), rooms, []).map(r => r.name);
+  expect(new Set(['全部教室', '未設定教室', ...names]).size).toBe(5);
+  expect(names).toContain('全部教室（同名 1）');
+});
+
+it('allows ordinary text in named print fields and prevents disclosure of other fields', () => {
+  const [row] = projectPrintRows({
+    courses: [{ id: 1, room_id: 71, room_name: 'Online' }], sessions: [{ id: 1, student_class_id: 1,
+      session_date: '2026-12-15', start_time: '13:00', end_time: '15:00' }],
+    range: { start: '2026-12-15', end: '2026-12-15' },
+  });
+  expect(serializePrintableRows([row])[0].roomLabel).toBe('Online');
+  for (const addition of [{ phone: 'hidden' }, { email: 'hidden' }, { student_id: 1 }, { room_id: 71 },
+    { unknown: 'hidden' }, { markers: [{ note: 'hidden' }] }, { studentName: { address: 'hidden' } }]) {
+    expect(() => serializePrintableRows([{ ...row, ...addition }])).toThrow(/forbidden field/);
+  }
+});
+
+it('immediately discards the previous course names while the new campus is loading', async () => {
+  const s = await openSignedIn();
+  const old = { ...course(1, 61), room_name: '前校臨時教室' };
+  s.courses = [old];
+  s.allCoursesUnfiltered = [old];
+  s.roomFilter = '61';
+  s.showCalendarPrint = true;
+  let release;
+  fetch.mockImplementation(async url => {
+    if (String(url).includes('/student-classes?')) {
+      return new Promise(resolve => { release = () => resolve(Response.json([])); });
+    }
+    return Response.json([]);
+  });
+  await wrapper.setProps({ branchId: 15 });
+  await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+  try {
+    expect(s.allRoomOptions).toEqual([]);
+    expect(s.roomFilter).toBe('');
+    expect(s.showCalendarPrint).toBe(false);
+    expect(s.allCoursesUnfiltered).toEqual([]);
+    expect(wrapper.text()).not.toContain('前校臨時教室');
+  } finally {
+    release();
+    await flushPromises();
+  }
+  expect(s.roomFilter).toBe('');
+});
+
+it('matches a numbered room exactly even when another numbered name ends with it', () => {
+  const rows = ['藍天（同名 2）', '小藍天（同名 2）', '藍天（同名 2）西'].map(roomLabel => ({ roomLabel, markers: [] }));
+  expect(filterPrintRows(rows, { room: rows[0].roomLabel })).toEqual([rows[0]]);
+  expect(filterPrintRows(rows, { room: '藍天' })).toEqual(rows);
+});
+
+it('preserves each paper name and number for any dated subset of local and shared classrooms', () => {
+  const input = fc.array(fc.record({
+    name: fc.constantFrom('藍天', '小藍天', '藍天（同名 1）', '全部教室', '未設定教室', 'Online', '105', ''),
+    shared: fc.boolean(), today: fc.boolean(),
+  }), { minLength: 1, maxLength: 14 });
+  fc.assert(fc.property(input, fixtures => {
+    const courses = fixtures.map(({ name }, i) => ({ ...course(i + 1, 401 + i), room_name: name }));
+    const local = [], shared = [];
+    fixtures.forEach(({ name, shared: external }, i) => {
+      if (external) shared.push({ id: 401 + i, label: name + '（共用校）' });
+      else local.push({ id: 401 + i, name });
+    });
+    const { printable, options } = calendarRoomDirectory(courses, local, shared);
+    for (const list of [options, printable]) {
+      expect(new Set(['全部教室', '未設定教室', ...list.map(r => r.name)]).size).toBe(fixtures.length + 2);
+    }
+    const range = { start: '2026-12-15', end: '2026-12-15' };
+    const subset = courses.filter((_, i) => fixtures[i].today).reverse();
+    const sessions = subset.map(c => ({ id: c.id, student_class_id: c.id, student_name: '合成' + c.id,
+      session_date: range.start, start_time: '14:00', end_time: '15:00' }));
+    const rows = projectPrintRows({ courses: subset, sessions, rooms: local, pinnedRooms: printable, range });
+    expect(rows).toHaveLength(subset.length);
+    expect(JSON.stringify(serializePrintableRows(rows))).not.toContain('共用校');
+    for (const c of subset) {
+      const name = printable.find(r => r.id === String(c.room_id)).name;
+      const student = '合成' + c.id;
+      expect(rows.find(r => r.studentName === student)?.roomLabel).toBe(name);
+      if (/（同名 \d+）$/.test(name)) {
+        expect(filterPrintRows(rows, { room: name }).map(r => r.studentName)).toEqual([student]);
+      }
+    }
+  }), { seed: 676, numRuns: 100 });
 });
