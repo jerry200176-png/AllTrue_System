@@ -1,0 +1,8 @@
+updates:
+  - id: parent-2026-12-16-record-scope
+    published_at: "2026-12-16"
+    expires_at: "2027-01-15"
+    kind: improvement
+    title: 切換孩子後再看學習評量
+    summary: 切換孩子或分校後，「學習」只顯示目前範圍的評量。如果下一頁載入失敗，按「重試載入」即可。
+    details: 同一位孩子在同樣的分校範圍選完補課時段，回到「學習」還能看到先前載入的評量。切換孩子或分校前，請先送出想保留的留言。

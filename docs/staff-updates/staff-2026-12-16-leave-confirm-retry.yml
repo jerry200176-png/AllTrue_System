@@ -1,0 +1,19 @@
+updates:
+  - id: staff-2026-12-16-leave-confirm-retry
+    published_at: "2026-12-16"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 請假待辦可以重新載入
+    summary: 教學工作台讀不到請假待辦或補課時段時，可直接重試，無須重送請假確認。
+    items:
+      - category: improved
+        text: 「今天要完成」會計入學生請假，按「查看請假」可直接前往處理。切換學生後，只顯示這位學生的補課時段。
+      - category: fixed
+        text: 補課時段載入失敗時，按「重新載入時段」會保留你手動填寫的日期和時間。
+      - category: fixed
+        text: 更正先前的說明。老師提供時段後，家長可到課表選擇補課時間。這一步目前不會發送 LINE 通知。
+    source_refs:
+      - "changelog:2026-12-16:leave-confirm-retry"

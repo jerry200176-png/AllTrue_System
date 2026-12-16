@@ -33,9 +33,10 @@
         <Skeleton v-for="i in 3" :key="i" class="tw:h-18 tw:motion-reduce:animate-none" aria-hidden="true" />
       </div>
       <Alert v-else-if="teacherTasksError" tone="danger" title="今天的工作清單尚未完整載入" class="tw:mt-3 tw:text-tpl-body">
-        <p class="tw:mt-1 tw:text-tpl-body">重新整理今日待辦，確認是否還有點名或評量。</p>
-        <Button type="button" variant="outline" :class="control.row" class="tw:mt-2" :disabled="refreshing" @click="retryTeacherWorkQueue">
-          {{ refreshing ? '整理中…' : '重新整理' }}
+        <p v-if="!onlyLeaveFailed" class="tw:mt-1 tw:text-tpl-body">重新整理今日待辦，確認是否還有點名或評量。</p>
+        <Button type="button" variant="outline" :class="control.row" class="tw:mt-2"
+          :disabled="refreshing || (onlyLeaveFailed && leaveCard?.loadingPending)" @click="retryTeacherWorkQueue">
+          {{ refreshing ? '整理中…' : (onlyLeaveFailed ? '重新載入請假待辦' : '重新整理') }}
         </Button>
       </Alert>
       <div v-else-if="teacherTasks.length === 0" class="tw:mt-3 tw:grid tw:justify-items-start tw:gap-2">
@@ -64,7 +65,7 @@
               <h4 id="teacher-next-action-title">{{ teacherTasks[0].title }}</h4>
             </div>
             <p class="th-next-action__summary">{{ teacherTasks[0].summary }}</p>
-            <small>期限：{{ teacherTasks[0].dueAt || '今天' }}</small>
+            <small v-if="teacherTasks[0].type !== 'leave'">期限：{{ teacherTasks[0].dueAt || '今天' }}</small>
           </div>
           <Button type="button" variant="default" :class="control.row" class="th-next-action__cta" @click="openTeacherTask(teacherTasks[0])">
             {{ teacherTasks[0].actionLabel }}
@@ -82,7 +83,7 @@
               </li>
               <li class="th-priority-rules__item">
                 <strong>再處理今天尚未完成</strong>
-                <span>包含點名與學習評量。</span>
+                <span>包含點名、學習評量和請假確認。</span>
               </li>
               <li class="th-priority-rules__item">
                 <strong>最後查看家長回覆</strong>
@@ -101,7 +102,7 @@
                 <strong>{{ task.title }}</strong>
               </div>
               <p>{{ task.summary }}</p>
-              <small>期限：{{ task.dueAt || '今天' }}</small>
+              <small v-if="task.type !== 'leave'">期限：{{ task.dueAt || '今天' }}</small>
             </div>
             <Button type="button" variant="ghost" :class="control.row" class="th-work-task__cta" @click="openTeacherTask(task)">
               {{ task.actionLabel }}
@@ -110,7 +111,7 @@
         </div>
       </div>
     </section>
-    <TeacherLeaveConfirmCard />
+    <TeacherLeaveConfirmCard ref="leaveCard" :key="`${props.userId}:${props.branchId}`" />
     <!-- Clock-in Status Card (sibling button below: never nest a button inside the card button) -->
     <div class="th-clockin-wrap">
     <button
@@ -874,7 +875,9 @@ const todayPendingEvents = computed(() => eventsOnDate(currentWeekState.value.se
   .filter(ev => ev.formStatus === 'missing' || ev.formStatus === 'changes_requested')
   .sort((a, b) => (a.startTime || '').localeCompare(b.startTime || '')));
 
+const leaveCard = ref(null);
 const teacherTasks = computed(() => buildTeacherTasks({
+  pendingLeaveCount: leaveCard.value?.count,
   pendingAttendance: pendingAttendance.value,
   projectedAttendanceCount: projectedAttendanceCount.value,
   pendingLearning: todayPendingEvents.value,
@@ -895,12 +898,13 @@ const teacherTasksCriticalError = computed(() => (
 const teacherTasksHasNonFeedbackWork = computed(() => teacherTasks.value.some((task) => task.type !== 'feedback'));
 const teacherTasksError = computed(() => (
   teacherTasksCriticalError.value
+  || (leaveCard.value?.pendingError && teacherTasks.value.length === 0)
   || (overdueLoadError.value && teacherTasks.value.length === 0)
   || (awaitingReplyLoadError.value && !teacherTasksHasNonFeedbackWork.value)
 ));
 const teacherTasksPhase = computed(() => teacherWorkQueuePhase({
   criticalLoading: loadingAttendance.value || (currentWeekState.value.loading && currentWeekState.value.sessions === null),
-  supplementalLoading: loadingOverdue.value || awaitingReplyLoading.value,
+  supplementalLoading: loadingOverdue.value || awaitingReplyLoading.value || leaveCard.value?.loadingPending,
   hasError: !!teacherTasksError.value,
   taskCount: teacherTasks.value.length,
 }));
@@ -910,6 +914,7 @@ const teacherTasksPartialError = computed(() => {
   if (teacherTasksCriticalError.value || teacherTasks.value.length === 0) return '';
 
   const messages = [];
+  if (leaveCard.value?.pendingError) messages.push('請在請假卡片重新載入待辦');
   if (overdueLoadError.value) messages.push(overdueLoadError.value);
   if (awaitingReplyLoadError.value && teacherTasksHasNonFeedbackWork.value) {
     messages.push(awaitingReplyLoadError.value);
@@ -919,7 +924,7 @@ const teacherTasksPartialError = computed(() => {
 });
 
 function teacherTaskTypeLabel(type) {
-  return ({ attendance: '出缺勤', learning: '學習評量', feedback: '家長回饋', exam: '段考成績' }[type] || '待辦');
+  return ({ attendance: '出缺勤', learning: '學習評量', feedback: '家長回饋', leave: '請假', exam: '段考成績' }[type] || '待辦');
 }
 
 const workQueueTitle = ref(null);
@@ -931,8 +936,13 @@ function focusTeacherWorkQueue(event) {
   target?.focus({ preventScroll: true });
 }
 
+const onlyLeaveFailed = computed(() => !!leaveCard.value?.pendingError
+  && !teacherTasksCriticalError.value && !overdueLoadError.value
+  && !awaitingReplyLoadError.value && !pendingExamsLoadError.value);
+
 function retryTeacherWorkQueue() {
   workQueueTitle.value?.focus();
+  if (onlyLeaveFailed.value) return leaveCard.value.refresh();
   return refreshAll();
 }
 
@@ -940,6 +950,10 @@ function openTeacherTask(task) {
   if (!task) return;
   if (task.type === 'attendance') {
     goAttendance();
+    return;
+  }
+  if (task.type === 'leave') {
+    leaveCard.value?.focusCases();
     return;
   }
   if (task.type === 'feedback') {
@@ -1031,6 +1045,7 @@ async function refreshAll() {
   todayStr.value = localTodayYmd();
   try {
     await Promise.all([
+      leaveCard.value?.refresh?.(),
       fetchPendingAttendance(),
       fetchAwaitingReplyCount(),
       fetchOverdueLearning(),

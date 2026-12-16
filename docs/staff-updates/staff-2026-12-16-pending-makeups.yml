@@ -1,0 +1,19 @@
+updates:
+  - id: staff-2026-12-16-pending-makeups
+    published_at: "2026-12-16"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 原課過了仍可選補課
+    summary: 家長在「課表」的「待選補課」就能找回老師提供的時段。
+    items:
+      - category: fixed
+        text: 即使原本的課已過，或沒列在「近期課程」，家長仍可查看進行中課程尚未截止的補課時段。
+      - category: improved
+        text: 有多筆請假時，先顯示第一筆的時段，其他筆可按「查看補課時段」。
+      - category: fixed
+        text: 切到單一分校後仍可選回「全部分校」，找回原本的待選補課。
+    source_refs:
+      - "changelog:2026-12-16:pending-makeups"

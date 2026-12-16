@@ -11,6 +11,7 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
 use App\Models\UserCampus;
+use App\Services\ExceptionWorkflowCandidateGenerator;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -68,6 +69,78 @@ class LeaveTeacherStageTest extends TestCase
 
         $this->artisan('leave:escalate')->assertSuccessful();
         $this->assertSame(0, Notification::where('Type', 'leave_escalation')->count());
+    }
+
+    public function test_parent_can_choose_after_midnight_until_the_offer_is_resolved(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-05-05 12:00:00'));
+        [$teacher, $teacherToken] = $this->makeTeacher();
+        [$student, $course, $session, $phone] = $this->makeCase($teacher->id);
+        $headers = $this->bearer($this->parentLogin($student->name, $phone));
+        $dashboard = fn () => $this->getJson('/api/v1/parent/dashboard', $headers)->assertOk();
+        $id = $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", [], $headers)
+            ->assertOk()->assertJsonPath('workflow.status', 'teacher_pending')->json('workflow.id');
+        $dashboard()->assertJsonPath('pending_makeups', []);
+
+        Carbon::setTestNow(Carbon::parse('2026-05-06 04:30:00'));
+        $this->postJson("/api/v1/leave-cases/{$id}/teacher-confirm", [
+            'request_key' => 'before-midnight', 'slots' => [$this->slot('2026-05-08')],
+        ], $this->bearer($teacherToken))->assertOk()->assertJsonPath('data.status', 'parent_choosing');
+        $before = $dashboard()->assertJsonCount(1, 'upcoming_sessions')
+            ->assertJsonPath('upcoming_sessions.0.LeaveWorkflowId', $id)
+            ->assertJsonCount(1, 'pending_makeups');
+        $expected = [
+            'id' => $id, 'session_id' => $session->id,
+            'campus_id' => 1, 'campus_name' => $before->json('classes.0.campus_name'),
+            'subject' => $before->json('classes.0.subject'),
+            'session_date' => '2026-05-06', 'start_time' => '18:30', 'end_time' => '20:30',
+        ];
+        $this->assertSame($expected, $before->json('pending_makeups.0'));
+        $deliveries = DB::table('notification_deliveries')->count();
+        foreach (['2026-05-07 00:01:00', '2026-05-08 04:29:00'] as $now) {
+            Carbon::setTestNow(Carbon::parse($now));
+            $this->artisan('leave:escalate')->assertSuccessful();
+            $after = $dashboard()->assertJsonPath('upcoming_sessions', []);
+            $this->assertSame([$expected], $after->json('pending_makeups'));
+            $this->assertSame($before->json('remaining_sessions_total'), $after->json('remaining_sessions_total'));
+        }
+        $this->assertSame($deliveries, DB::table('notification_deliveries')->count());
+        $this->assertSame(0, Schedule::where('student_course_id', $course->ID)->where('type', 'extra')->count());
+        $slot = $this->getJson("/api/v1/parent/leave-cases/{$id}/slots", $headers)->assertOk()->json('data.slots.0.id');
+        $this->postJson("/api/v1/parent/leave-cases/{$id}/pick", ['request_key' => 'after-midnight', 'slot_id' => $slot], $headers)
+            ->assertOk()->assertJsonPath('data.case.status', 'confirmed');
+        $dashboard()->assertJsonPath('pending_makeups', []);
+        $this->assertSame(1, Schedule::where('student_course_id', $course->ID)->where('type', 'extra')->count());
+    }
+
+    public function test_parent_choosing_is_not_cut_off_by_the_twenty_upcoming_rows_and_exits_on_escalation(): void
+    {
+        [$teacher, $teacherToken] = $this->makeTeacher();
+        [$student, $course, $session, $phone] = $this->makeCase($teacher->id);
+        $headers = $this->bearer($this->parentLogin($student->name, $phone));
+        $id = $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", [], $headers)
+            ->assertOk()->json('workflow.id');
+        $course->update(['SessionCount' => 24, 'RemainingSessions' => 24]);
+        for ($i = 0; $i < 20; ++$i) {
+            $time = Carbon::parse('2026-05-01 10:15')->addDays(intdiv($i, 4))->addHours(($i % 4) * 3);
+            ClassSession::create([
+                'StudentClassID' => $course->ID, 'SessionDate' => $time->toDateString(),
+                'StartTime' => $time->format('H:i'), 'EndTime' => $time->addHours(2)->format('H:i'), 'Status' => 'scheduled',
+            ]);
+        }
+        $dashboard = fn () => $this->getJson('/api/v1/parent/dashboard', $headers)->assertOk();
+        $original = $dashboard()->assertJsonCount(20, 'upcoming_sessions');
+        $this->postJson("/api/v1/leave-cases/{$id}/teacher-confirm", [
+            'request_key' => 'ahead', 'slots' => [$this->slot('2026-05-08')],
+        ], $this->bearer($teacherToken))->assertOk();
+        $after = $dashboard()->assertJsonCount(1, 'pending_makeups')->assertJsonPath('pending_makeups.0.id', $id);
+        $this->assertSame($original->json('upcoming_sessions'), $after->json('upcoming_sessions'));
+        $this->assertSame($original->json('remaining_sessions_total'), $after->json('remaining_sessions_total'));
+
+        Carbon::setTestNow(now()->addHours(48)->addMinute());
+        $this->artisan('leave:escalate')->assertSuccessful();
+        $this->assertSame('escalated', ExceptionWorkflow::findOrFail($id)->status);
+        $dashboard()->assertJsonPath('pending_makeups', []);
     }
 
     public function test_duplicate_submits_are_not_processed_twice(): void
@@ -327,6 +400,28 @@ class LeaveTeacherStageTest extends TestCase
             $this->assertContains($pilotCampusId, $cfg['campus_ids']);
         }
         $this->assertNotContains(1, $cfg['campus_ids']);
+    }
+
+    public function test_unavailable_suggestions_are_distinct_from_no_slots_and_retry_never_confirms_the_leave(): void
+    {
+        [$teacher, $teacherToken] = $this->makeTeacher();
+        [$student, , $session, $phone] = $this->makeCase($teacher->id);
+        $parent = $this->parentLogin($student->name, $phone);
+        $id = $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", [], $this->bearer($parent))
+            ->assertOk()->json('workflow.id');
+        $url = "/api/v1/leave-cases/{$id}/suggested-slots";
+        $deliveries = DB::table('notification_deliveries')->where('workflow_id', $id)->count();
+
+        $generator = $this->mock(ExceptionWorkflowCandidateGenerator::class);
+        $generator->shouldReceive('preview')->once()->andThrow(new \RuntimeException('synthetic private detail'));
+        $generator->shouldReceive('preview')->once()->andReturn([]);
+        $this->getJson($url, $this->bearer($teacherToken))
+            ->assertStatus(503)->assertJsonPath('code', 'suggestions_unavailable')
+            ->assertDontSee('synthetic private detail')->assertJsonMissingPath('data.suggested_slots');
+        $this->getJson($url, $this->bearer($teacherToken))->assertOk()->assertJsonPath('data.suggested_slots', []);
+        $this->assertSame('teacher_pending', ExceptionWorkflow::findOrFail($id)->status);
+        $this->assertSame(0, DB::table('exception_workflow_candidates')->where('workflow_id', $id)->count());
+        $this->assertSame($deliveries, DB::table('notification_deliveries')->where('workflow_id', $id)->count());
     }
 
     public function test_suggested_slots_endpoint_returns_conflict_free_slots_read_only_and_enforces_ownership(): void

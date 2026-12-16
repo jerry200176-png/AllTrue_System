@@ -24,6 +24,14 @@
 
 dashboard 的 `classes`、`learning_records`、`attendance_history`、`upcoming_sessions`、`invoices`、`announcements` 每筆都帶 `campus_id`／`campus_name`。帳務可以在總覽呈現，但 Invoice、Payment、收據與對帳仍然只以 legacy 分校資料為單位。
 
+### 家長待選補課（#6224）
+
+`pending_makeups` 依 `student_leave` 案件是否仍為 `parent_choosing` 決定。版面只帶案件與原課堂識別、科目、分校、原日期和起訖時間。候選和預約仍以 `parent/leave-cases/{id}/slots`、`parent/leave-cases/{id}/pick` 為準。升級或結案後不再列出。沒有把已過的原課塞回 `upcoming_sessions`，也不改動下堂課、餘堂和帳務。
+
+- 只列出目前範圍的可見課程。堂數制沿用進行中清單的條件，排除已用完堂數或已停課且繳清的課程。必須是這次登入的學生本人、對應分校與同一堂課。群組唯讀模式不提供操作。跨校可查看不代表能為其他學籍選補課。
+- 成功且沒有案件回 `[]`。讀取失敗回 `null` 並提供重查，其他課表資訊保留。只有舊版缺少此欄位才從近期課堂讀取單校案件。多筆時先載入第一筆的選項。單校回應只列該校學籍，畫面保留「全部分校」選項，切回時重新取得目前可見資料。
+- 上線依序交付家長預約結果核對及待選清單。若退回舊版，原有案件與可選期間不變，但已過日或 20 堂以外的案件不會顯示在舊課表。
+
 ## Migration compatibility / rollback
 
 這是 Expand 階段：只新增 bridge tables 與 nullable `ParentSession.identity_group_id`。不 rename、drop 或重寫 `StudentClass`、`ClassSession`、`StudentSignIn`、`LearningRecord`、`Invoice`、`Payment` 的既有外鍵。所有 backfill／候選盤點都必須是 read-only；正式 deploy 由 protected `main` 的 `deploy.yml` 執行。

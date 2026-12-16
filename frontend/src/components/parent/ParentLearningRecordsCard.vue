@@ -1,6 +1,7 @@
 <script setup>
 import { BookOpen, ChevronDown, Loader2, MessageSquare } from 'lucide-vue-next';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { onMounted } from 'vue';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { StatusBadge } from '@/components/ui/page';
@@ -24,6 +25,7 @@ defineProps({
 });
 
 const emit = defineEmits([
+  'panel-ready',
   'update:lrSubjectFilter',
   'jump-feedback',
   'toggle-record',
@@ -36,6 +38,8 @@ const emit = defineEmits([
   'load-more',
   'goto-schedule',
 ]);
+
+onMounted(() => emit('panel-ready'));
 
 const perfLabel = (v) => ({ good: '表現優良', average: '表現普通', bad: '需加強' }[v] || v || '');
 const hwLabel = (v) => ({ completed: '作業已完成', partial: '作業部分完成', incomplete: '作業未完成', missing: '作業還沒交' }[v] || '');
@@ -255,22 +259,24 @@ const recordQuickLine = (record) => [
         </section>
       </template>
 
+      <p v-if="lrError" id="parent-records-error" role="alert"
+        class="tw:m-0 tw:rounded-xl tw:bg-[var(--ds-danger-wash)] tw:px-4 tw:py-2.5 tw:text-tpl-caption tw:text-[var(--ds-danger-text)]">
+        {{ lrError }}
+      </p>
       <Button
-        v-if="lrHasMore"
+        v-if="lrHasMore || lrError"
         type="button"
         variant="secondary"
         class="tw:min-h-11 tw:w-full tw:rounded-full tw:text-[length:var(--tpl-text-caption)] tw:font-semibold tw:shadow-none"
+        :aria-describedby="lrError ? 'parent-records-error' : undefined"
         :disabled="lrLoading"
         @click="emit('load-more')"
       >
         <Loader2 v-if="lrLoading" class="tw:mr-1.5 tw:size-4 tw:animate-spin tw:motion-reduce:animate-none" aria-hidden="true" />
-        {{ lrLoading ? '載入中…' : `載入更多（已顯示 ${allLearningRecords.length} / ${lrTotal} 筆）` }}
+        <template v-if="lrLoading">載入中…</template>
+        <template v-else-if="lrError">重試載入</template>
+        <template v-else>載入更多（已顯示 {{ allLearningRecords.length }} / {{ lrTotal }} 筆）</template>
       </Button>
-
-      <p v-if="lrError" class="tw:m-0 tw:flex tw:items-center tw:justify-between tw:gap-2 tw:rounded-xl tw:bg-[var(--ds-danger-wash)] tw:px-4 tw:py-2.5 tw:text-tpl-caption tw:text-[var(--ds-danger-text)]" role="alert">
-        <span>{{ lrError }}</span>
-        <Button type="button" variant="outline" size="sm" @click="emit('load-more')">重試載入</Button>
-      </p>
 
       <div
         v-if="!lrError && !allLearningRecords.length"

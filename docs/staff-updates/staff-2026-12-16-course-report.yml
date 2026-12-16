@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-16-course-report
+    published_at: "2026-12-16"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 管理課程時可直接回報問題
+    summary: 在「課程查找」打開「管理課程」，按右上角「回報問題」，寫下遇到的狀況再送出。
+    items:
+      - category: improved
+        text: 「相關資料」已帶入課程連結時，不用再找編號。連結可自行刪除，無法確認課程時會留白。
+      - category: improved
+        text: 關閉回報視窗後可留在原來的課程分頁。總部處理人員可從回報中的「開啟課程」查看同一門課。
+    source_refs:
+      - "changelog:2026-12-16:course-report"

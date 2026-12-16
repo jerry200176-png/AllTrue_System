@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-16-parent-record-scope
+    published_at: "2026-12-16"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 家長端學習評量跟著孩子和分校切換
+    summary: 家長切換孩子或分校後，先前載入中的評量不會再接到目前的清單。
+    items:
+      - category: fixed
+        text: 需要重試載入時，家長可按「重試載入」再讀一次，無須重新留言。
+      - category: fixed
+        text: 家長在同一學籍與分校範圍預約補課，再回到「學習」時保留已載入的評量頁面。
+    source_refs:
+      - "changelog:2026-12-16:parent-record-scope"

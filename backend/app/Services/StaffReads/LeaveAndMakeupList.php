@@ -56,7 +56,7 @@ final class LeaveAndMakeupList implements ReadOperation
             ->orderBy('cs.StartTime')
             ->get([
                 'cs.id as session_id', 'st.id as student_id', 'st.name as student_name',
-                'cs.SessionDate', 'cs.StartTime', 'cs.EndTime', 'cs.Status', 'u.Name as teacher_name',
+                'cs.SessionDate', 'cs.StartTime', 'cs.EndTime', 'cs.Status', 'u.id as teacher_id', 'u.Name as teacher_name',
             ]);
 
         $counts = ['leave_requested' => 0, 'teacher_pending' => 0, 'needs_makeup' => 0];
@@ -86,7 +86,7 @@ final class LeaveAndMakeupList implements ReadOperation
                 'date' => substr((string) $row->SessionDate, 0, 10),
                 'start_time' => substr((string) $row->StartTime, 0, 5),
                 'end_time' => substr((string) $row->EndTime, 0, 5),
-                'teacher_name' => (string) ($row->teacher_name ?? ''),
+                'teacher_name' => PersonNameMasker::teacher($row->teacher_name, $row->teacher_id),
                 'status' => $sessionStatus,
                 'workflow_status' => $wfStatus,
                 'category' => $category,

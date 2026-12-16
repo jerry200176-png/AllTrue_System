@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount } from '@vue/test-utils';
+import { ymdInTaipei } from '../../lib/sessionDates';
 import McpConnectorPanel from '../McpConnectorPanel.vue';
 
 vi.mock('../../lib/loadingBar', () => ({
@@ -101,16 +102,16 @@ describe('McpConnectorPanel', () => {
     trackedFetch.mockResolvedValueOnce({
       ok: true,
       json: async () => ({
-        date: '2026-12-15',
+        api_kind: 'director_today', date: ymdInTaipei(), branch_id: 15, completeness: 'full',
         data: [
-          { id: 1, status: 'scheduled', ended_unmarked: true, student_name: '不應出現的學生姓名' },
-          { id: 2, status: 'leave_requested', ended_unmarked: false, student_name: '不應出現的學生乙' },
+          { id: 1, student_class_id: 981, start_time: '09:00', end_time: '10:00', status: 'scheduled', ended_unmarked: true, student_name: '不應出現的學生姓名' },
+          { id: 2, student_class_id: 982, start_time: '10:00', end_time: '11:00', status: 'leave_requested', ended_unmarked: false, student_name: '不應出現的學生乙' },
         ],
       }),
     });
 
     const w = mount(McpConnectorPanel, {
-      props: { mcp: sampleMcp, sessions: [], token: 'tok', branchId: 15 },
+      props: { mcp: sampleMcp, sessions: [], token: 'tok', branchId: 15, branchName: '合成大安' },
     });
 
     await w.get('[data-testid="ai-copy-briefing-btn"]').trigger('click');
@@ -118,6 +119,8 @@ describe('McpConnectorPanel', () => {
 
     const copiedText = writeText.mock.calls[0][0];
     expect(copiedText).toContain('今日課堂總數：2 堂');
+    expect(copiedText).toContain('正式點名：1 堂');
+    expect(copiedText).toContain('待點名：1 堂');
     expect(copiedText).toContain('已下課待補登：1 堂');
     expect(copiedText).toContain('請假申請中：1 堂');
     expect(copiedText).not.toContain('不應出現的學生姓名');

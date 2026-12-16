@@ -22,6 +22,50 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(resolve(__dirname, '../../pages/TeacherHomePage.vue'), 'utf8');
 
 describe('Teacher Home progressive work queue', () => {
+  it('counts teacher leave cases once and never announces an all-clear during read failure or recovery', async () => {
+    fetchClassSessions.mockResolvedValue({ items: [] });
+    fetchClassSessionsProjection.mockResolvedValue({ items: [] });
+    const read = vi.fn().mockResolvedValueOnce({ ok: false, status: 503 })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: [42, 43].map(id => ({ id, status: 'teacher_pending' })) }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: [] }) });
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url) => {
+      if (url.endsWith('/leave-cases/pending')) return read();
+      return { ok: true, json: async () => url.endsWith('/me/today-attendance')
+        ? { api_kind: 'teacher_today_attendance', date: ymdInTaipei(), projected_count: 0, data: [] }
+        : { status: 'no_record' } };
+    });
+    const wrapper = mount(TeacherHomePage, {
+      props: { userId: 7, branchId: 1, teacherBranchIds: [1], userRole: 'teacher' },
+      global: { stubs: { ReportDiscrepancyModal: true } },
+    });
+    try {
+      await flushPromises();
+      const queue = wrapper.get('#teacher-work-queue');
+      const companion = wrapper.get('#teacher-companion-title');
+      expect(queue.text()).not.toContain('今天沒有待完成工作');
+      expect(companion.text()).not.toContain('今天的課務完成了');
+      const calls = globalThis.fetch.mock.calls.length;
+      await queue.get('button').trigger('click');
+      await flushPromises();
+      expect(queue.text()).toContain('2 項');
+      expect(queue.text()).toContain('查看請假');
+      expect(queue.text()).not.toContain('期限：今天');
+      expect(globalThis.fetch).toHaveBeenCalledTimes(calls + 1);
+      expect(companion.text()).not.toContain('今天的課務完成了');
+      await queue.get('.th-next-action__cta').trigger('click');
+      expect(read).toHaveBeenCalledTimes(2);
+      await wrapper.get('button[aria-label="重新整理"]').trigger('click');
+      await flushPromises();
+      expect(read).toHaveBeenCalledTimes(3);
+      expect(queue.text()).toContain('今天沒有待完成工作');
+      expect(companion.text()).toContain('今天的課務完成了');
+    } finally {
+      wrapper.unmount();
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it('keeps critical sources and critical errors fail-closed', () => {
     expect(teacherWorkQueuePhase({ criticalLoading: true, supplementalLoading: true, taskCount: 1 })).toBe('loading');
     expect(teacherWorkQueuePhase({ criticalLoading: true, taskCount: 1, hasError: true })).toBe('error');

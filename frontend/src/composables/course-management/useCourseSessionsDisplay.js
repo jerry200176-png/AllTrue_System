@@ -47,15 +47,38 @@ export function useCourseSessionsDisplay({
   fetchSessionDatesFn = defaultFetchSessionDates,
   supabase,
   branchId,
+  courseListRevision = () => 0,
 }) {
   const expandedDates = ref(new Set());
+
+  // Individual date reads also run after an edit or a cache miss. A campus round trip
+  // can return to the same name while this is still the earlier list's response.
+  function captureListScope() {
+    const campus = branchId.value ?? branchId;
+    const revision = courseListRevision();
+    return () => (branchId.value ?? branchId) === campus && courseListRevision() === revision;
+  }
+
+  function rememberSessionDates(cid, rows) {
+    sessionsByCourse.value = mergeSessionsByCourse(sessionsByCourse.value, { [cid]: rows });
+
+    const dates = [...new Set(
+      materializedSessionsOnly(rows)
+        .filter((row) => ATTENDED_SESSION_STATUSES.has(String(row?.status || '').toLowerCase()))
+        .map((row) => row.date)
+        .filter(Boolean)
+    )].sort();
+    completedSessionDatesByCourse.value = { ...completedSessionDatesByCourse.value, [cid]: dates };
+  }
 
   async function ensureCompletedSessionDatesLoaded(course) {
     const cid = String(course?.id ?? '');
     if (!cid) return;
+    const isCurrent = captureListScope();
 
     try {
       const { data: { session: sess } } = await supabase.auth.getSession();
+      if (!isCurrent()) return;
       const token = sess?.access_token;
       if (!token) return;
 
@@ -66,16 +89,9 @@ export function useCourseSessionsDisplay({
         perPage: 2000,
         excludeHistoryFuture: true,
       });
+      if (!isCurrent()) return;
       const rows = Array.isArray(byClass?.[cid]) ? byClass[cid] : [];
-      sessionsByCourse.value = mergeSessionsByCourse(sessionsByCourse.value, { [cid]: rows });
-
-      const dates = [...new Set(
-        materializedSessionsOnly(rows)
-          .filter((row) => ATTENDED_SESSION_STATUSES.has(String(row?.status || '').toLowerCase()))
-          .map((row) => row.date)
-          .filter(Boolean)
-      )].sort();
-      completedSessionDatesByCourse.value = { ...completedSessionDatesByCourse.value, [cid]: dates };
+      rememberSessionDates(cid, rows);
     } catch (_) {}
   }
 
@@ -88,8 +104,10 @@ export function useCourseSessionsDisplay({
   async function reloadCourseSessions(course) {
     const cid = String(course?.id ?? course?.ID ?? '');
     if (!cid) return false;
+    const isCurrent = captureListScope();
     try {
       const { data: { session: sess } } = await supabase.auth.getSession();
+      if (!isCurrent()) return false;
       const token = sess?.access_token;
       if (!token) return false;
       const { byClass } = await fetchClassSessionsFn({
@@ -99,6 +117,7 @@ export function useCourseSessionsDisplay({
         perPage: 2000,
         excludeHistoryFuture: true,
       });
+      if (!isCurrent()) return false;
       const rows = Array.isArray(byClass?.[cid]) ? byClass[cid] : [];
       sessionsByCourse.value = mergeSessionsByCourse(sessionsByCourse.value, { [cid]: rows });
       return true;
@@ -199,13 +218,13 @@ export function useCourseSessionsDisplay({
     } catch (_) { return false; }
   }
 
-  const toggleDates = (c) => {
+  const toggleDates = (c, load = ensureCompletedSessionDatesLoaded) => {
     const s = new Set(expandedDates.value);
     let pending;
     if (s.has(c.id)) s.delete(c.id);
     else {
       s.add(c.id);
-      pending = ensureCompletedSessionDatesLoaded(c).catch(() => {});
+      pending = load(c).catch(() => {});
     }
     expandedDates.value = s;
     return pending;
@@ -641,6 +660,7 @@ export function useCourseSessionsDisplay({
   return {
     expandedDates,
     toggleDates,
+    rememberSessionDates,
     sessions,
     sessionUnits,
     primarySessionUnits,

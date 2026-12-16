@@ -150,6 +150,7 @@ export function buildTeacherTasks({
   overdueLearning = [],
   awaitingReplies = [],
   pendingExams = [],
+  pendingLeaveCount = 0,
 } = {}) {
   const tasks = [];
   const taskIndex = new Map();
@@ -186,6 +187,14 @@ export function buildTeacherTasks({
       count: projectedAttendanceCount, owner: '老師', actionLabel: '核對預排',
       target: { type: 'attendance' },
       _sortRank: 2, _sortTime: Number.MAX_SAFE_INTEGER, _stableKey: 'attendance-projected',
+    });
+  }
+  if (Number.isSafeInteger(pendingLeaveCount) && pendingLeaveCount > 0) {
+    addTask({
+      id: 'student-leave', type: 'leave', severity: 'normal', count: pendingLeaveCount,
+      title: '學生請假待確認', summary: `有 ${pendingLeaveCount} 筆請假，請確認是否提供補課時段。`,
+      owner: '老師', actionLabel: '查看請假', target: { type: 'leave' },
+      _sortRank: 2, _sortTime: Number.MAX_SAFE_INTEGER, _stableKey: 'student-leave',
     });
   }
   const feedbackRows = Array.isArray(awaitingReplies) ? awaitingReplies : [awaitingReplies];
@@ -226,7 +235,7 @@ export function buildTeacherTasks({
 
 /**
  * Return the number of actionable items represented by the task rows.
- * A feedback row can group several messages, so row count is not item count.
+ * A feedback or leave row can group several items, so row count is not item count.
  */
 export function countTeacherTasks(tasks = []) {
   if (!Array.isArray(tasks)) return 0;
