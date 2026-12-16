@@ -2190,7 +2190,7 @@ function measure({ names, rows, touch = [] }) {
 for (const entry of PAGES) {
   const layoutTest = entry.layoutTest ?? test;
   for (const size of TEXT_SIZES) {
-    for (const vp of entry.key.startsWith('course-mgmt') ? [...VIEWPORTS, ...TABLET_VIEWPORTS] : ['teacher-eligibility', 'tuition-monthly-summary'].includes(entry.key) ? [...VIEWPORTS, { name: 'laptop-1280', width: 1280, height: 900 }] : VIEWPORTS) {
+    for (const vp of entry.key.startsWith('course-mgmt') ? [...VIEWPORTS, ...TABLET_VIEWPORTS] : ['teacher-eligibility', 'tuition-monthly-summary', 'tuition-monthly-drafts'].includes(entry.key) ? [...VIEWPORTS, { name: 'laptop-1280', width: 1280, height: 900 }] : VIEWPORTS) {
       layoutTest(`layout guard: ${entry.key} @${vp.name} text-size ${size}`, async ({ page }) => {
         await page.setViewportSize({ width: vp.width, height: vp.height });
         await page.addInitScript((s) => {

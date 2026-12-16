@@ -106,8 +106,8 @@ defineExpose({ reload: load, loading });
       <p :class="[t.sub, 'mdp__hint tw:m-0 tw:text-pretty']">下一期帳單已備好，核對後開立。</p>
     </div>
 
-    <Alert v-if="error" tone="danger" title="載入失敗" class="tw:text-tpl-body">
-      <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
+    <Alert v-if="error" tone="danger" title="載入失敗">
+      <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-3 tw:text-tpl-body">
         <span class="tw:min-w-0 tw:flex-1">{{ error }}</span>
         <Button variant="outline" :class="control.row" @click="load">重新載入</Button>
       </div>
