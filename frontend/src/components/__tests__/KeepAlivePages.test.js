@@ -9,8 +9,13 @@ const read = (p) => readFileSync(resolve(dirname(fileURLToPath(import.meta.url))
 const app = read('../../App.vue');
 
 describe('App.vue keeps the 5 main pages alive', () => {
-  it.each(['DirectorDashboard', 'CourseManagement', 'StudentsList', 'TuitionCollectionPage', 'SmartCalendar'])('%s is wrapped in KeepAlive', (name) => {
-    expect(app).toMatch(new RegExp(`<KeepAlive><${name}\\s+v-if=[^\\n]*/></KeepAlive>`));
+  const keptPages = [
+    ['DirectorDashboard', ''], ['CourseManagement', ''], ['StudentsList', 'students'],
+    ['TuitionCollectionPage', ''], ['SmartCalendar', ''],
+  ];
+  it.each(keptPages)('%s is wrapped in its own KeepAlive', (name, page) => {
+    const key = page ? ` :key="'${page}:' \\+ pageCacheRevision"` : '';
+    expect(app).toMatch(new RegExp(`<KeepAlive${key}><${name}\\s+v-if=[^\\n]*/></KeepAlive>`));
   });
 
   it('remembers and restores scroll per kept page', () => {
