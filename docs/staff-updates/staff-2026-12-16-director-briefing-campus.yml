@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-16-director-briefing-campus
+    published_at: "2026-12-16"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 複製目前分校的今日重點
+    summary: 在「個人資料管理」的「我的 AI 助理」確認分校後，按「複製今日分校重點」。
+    items:
+      - category: fixed
+        text: 摘要會分開列出正式點名、預排、請假申請、改期和停課。已下課待補登的堂次已包含在待點名中。
+      - category: improved
+        text: 不用先連接 AI。摘要只有日期、堂數和說明文字，可自行貼到對話。瀏覽器無法自動複製時，可以手動選取文字。
+    source_refs:
+      - "changelog:2026-12-16:director-briefing-campus"

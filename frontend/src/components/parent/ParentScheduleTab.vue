@@ -1,19 +1,24 @@
 <script setup>
+import { computed } from 'vue';
 import { CalendarCheck2, ChevronDown } from 'lucide-vue-next';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { onMounted } from 'vue';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { Textarea } from '@/components/ui/textarea';
 import { Alert } from '@/components/ui/alert';
 import { StatusBadge, toneText } from '@/components/ui/page';
 import { isMonthlyPaymentType, remainingTone } from '../../lib/courseMoneyState';
+import { isMakeupTime } from '../../lib/makeupTime';
 import { courseTypeLabel, lessonStatusLabel } from '../../lib/parentLabels';
 import { isLateLeave, isSessionStartedOrPast } from '../../lib/parentLeavePolicy';
-import ParentMakeupSlotPicker from './ParentMakeupSlotPicker.vue';
+import ParentPendingMakeups from './ParentPendingMakeups.vue';
 
 const props = defineProps({
   remainingBySubject: { type: Object, default: () => ({}) },
   upcomingSessions: { type: Array, default: () => [] },
+  pendingMakeups: { type: Array, default: undefined },
+  refreshingMakeups: { type: Boolean, default: false },
   classes: { type: Array, default: () => [] },
   lessonViews: { type: Object, default: () => ({}) },
   currentMonthLabel: { type: String, default: '本月' },
@@ -27,6 +32,7 @@ const props = defineProps({
 });
 
 const emit = defineEmits([
+  'panel-ready',
   'open-leave',
   'close-leave',
   'submit-leave',
@@ -34,7 +40,10 @@ const emit = defineEmits([
   'expand-lessons',
   'open-attendance',
   'makeup-picked',
+  'refresh-makeups',
 ]);
+
+onMounted(() => emit('panel-ready'));
 
 const formatDay = (dateStr) => {
   if (!dateStr) return '';
@@ -51,6 +60,30 @@ const formatWeekday = (dateStr) => {
 };
 
 const formatHM = (t) => String(t || '').substring(0, 5);
+
+// During a staggered rollout only an absent field means the older dashboard.
+const offers = computed(() => {
+  if (!props.token) return [];
+  const rows = props.pendingMakeups !== undefined ? props.pendingMakeups : props.upcomingSessions
+    .filter(s => s.LeaveWorkflowStatus === 'parent_choosing' && s.LeaveWorkflowId)
+    .map(s => ({
+      id: Number(s.LeaveWorkflowId), subject: s.Subject, campus_name: s.campus_name,
+      session_date: s.SessionDate, start_time: formatHM(s.StartTime), end_time: formatHM(s.EndTime),
+    }));
+  if (!Array.isArray(rows) || !rows.every(row => Number.isSafeInteger(row?.id) && row.id > 0
+    && isMakeupTime({ date: row.session_date, start_time: row.start_time, end_time: row.end_time }))) return null;
+  return new Set(rows.map(row => row.id)).size === rows.length ? rows : null;
+});
+
+const offeredIds = computed(() => new Set((offers.value || []).map(row => row.id)));
+
+function scheduleLabel(session) {
+  if (session.Status === 'leave_requested') {
+    if (session.LeaveWorkflowStatus === 'confirmed') return '補課已預約';
+    if (offeredIds.value.has(session.LeaveWorkflowId)) return '待選補課';
+  }
+  return lessonStatusLabel(session.Status);
+}
 
 const formatMoney = (v) => {
   const n = Number(v || 0);
@@ -114,6 +147,10 @@ const sessionStatusTone = (status) => {
 
 <template>
   <div id="parent-panel-schedule" class="tw:flex tw:flex-col tw:gap-4" role="tabpanel" aria-labelledby="parent-tab-schedule">
+    <Alert v-if="leaveSuccess" tone="success" :title="leaveSuccess" />
+    <ParentPendingMakeups v-if="token" :offers="offers" :token="token" :refreshing="refreshingMakeups"
+      @picked="emit('makeup-picked', $event)" @refresh="emit('refresh-makeups')" />
+
     <!-- 剩餘堂數總覽：乾淨數字網格，無彩色框線 -->
     <Card v-if="remainingEntries().length" class="tw:gap-3 tw:py-5 tw:shadow-none">
       <CardHeader class="tw:px-5 tw:pb-0">
@@ -176,23 +213,16 @@ const sessionStatusTone = (status) => {
                   :variant="isLateLeave(s) ? 'outline' : 'secondary'"
                   class="tw:min-h-11 tw:rounded-full tw:px-4 tw:text-[length:var(--tpl-text-caption)] tw:font-semibold tw:shadow-none"
                   :class="isLateLeave(s) ? 'tw:border-[var(--ds-warning)] tw:bg-[var(--ds-warning-wash)] tw:text-[var(--ds-warning-text)]' : ''"
+                  :disabled="leaveSubmitting"
                   @click="emit('open-leave', s)"
                 >
                   {{ isLateLeave(s) ? '臨時請假' : '請假' }}
                 </Button>
                 <StatusBadge v-else :tone="sessionStatusTone(s.Status)">
-                  {{ lessonStatusLabel(s.Status) }}
+                  {{ scheduleLabel(s) }}
                 </StatusBadge>
               </div>
             </div>
-
-            <!-- 老師已提供補課時段：家長直接選擇預約 (#6224) -->
-            <ParentMakeupSlotPicker
-              v-if="s.LeaveWorkflowStatus === 'parent_choosing' && s.LeaveWorkflowId && token"
-              :leave-case-id="s.LeaveWorkflowId"
-              :token="token"
-              @picked="emit('makeup-picked', $event)"
-            />
 
             <!-- 內嵌請假表單 -->
             <div v-if="leaveSessionId === s.id" class="tw:flex tw:flex-col tw:gap-3 tw:rounded-2xl tw:bg-muted/80 tw:p-4">
@@ -234,9 +264,6 @@ const sessionStatusTone = (status) => {
             </div>
           </li>
         </ul>
-        <p v-if="leaveSuccess" class="tw:m-0 tw:mt-3 tw:rounded-2xl tw:bg-[var(--ds-success-wash)] tw:px-4 tw:py-2.5 tw:text-tpl-caption tw:font-medium tw:text-[var(--ds-success-text)]" role="status">
-          {{ leaveSuccess }}
-        </p>
       </CardContent>
     </Card>
 

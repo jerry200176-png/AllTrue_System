@@ -1,4 +1,5 @@
 <script setup>
+import { onMounted } from 'vue';
 import { CheckCircle2, ChevronDown, Star } from 'lucide-vue-next';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -25,12 +26,15 @@ defineProps({
 });
 
 const emit = defineEmits([
+  'panel-ready',
   'show-all-attendance',
   'update:fbCategory',
   'update:fbRating',
   'update:fbContent',
   'submit-voice',
 ]);
+
+onMounted(() => emit('panel-ready'));
 
 const attendanceTone = (status) => {
   const s = String(status || '').toLowerCase();

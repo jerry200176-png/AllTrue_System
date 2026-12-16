@@ -612,6 +612,8 @@
       <ProfileCenterPage
         v-if="(isTeacher || isDirector) && active === 'profile'"
         :token="session?.access_token ?? ''"
+        :branch-id="isDirector && directorBranchReady ? currentBranch : null"
+        :branch-name="currentBranchName"
         :force-password-change="isPasswordChangeLocked"
         :initial-tab="isPasswordChangeLocked ? 'security' : (profileFocusTab || 'profile')"
         @profile-updated="onProfileUpdated"
@@ -876,7 +878,7 @@ import { ArrowLeft, CalendarDays, ChevronDown, ClipboardCheck, ClipboardList, Gr
 import { computed, nextTick, ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { isDirectorRole } from './lib/roleCapabilities.js';
 import TextSizeToggle from './components/TextSizeToggle.vue';
-import { defineAsyncPage } from './components/defineAsyncPage.js';
+import { defineAsyncControl, defineAsyncPage } from './components/defineAsyncPage.js';
 import { supabase } from './supabase';
 import { useDirectorBranchAuthorization } from './lib/directorBranchAuthorization';
 import {
@@ -908,6 +910,8 @@ import directorMissionSceneUrl from './assets/onboarding/director-daily-control-
 import Login from './pages/Login.vue';
 
 const asyncPage = (loader) => defineAsyncPage(trackLoader(loader));
+const AmbientMusicPlayer = defineAsyncControl(() => import('./components/AmbientMusicPlayer.vue'));
+const RoleFeatureMapSection = defineAsyncControl(() => import('./components/RoleFeatureMapSection.vue'));
 const ParentPortal = asyncPage(() => import('./pages/ParentPortal.vue'));
 const AdmissionInquiriesPage = asyncPage(() => import('./pages/AdmissionInquiriesPage.vue'));
 const TrueFitApp = asyncPage(() => import('./pages/TrueFitApp.vue'));
@@ -943,8 +947,6 @@ const ReleaseNotesPage      = asyncPage(() => import('./pages/ReleaseNotesPage.v
 const NightlyReconcilePanel  = asyncPage(() => import('./pages/NightlyReconcilePanel.vue'));
 const BillCorrectionLogPage  = asyncPage(() => import('./pages/BillCorrectionLogPage.vue'));
 const DuplicateSessionReviewPage = asyncPage(() => import('./pages/DuplicateSessionReviewPage.vue'));
-import AmbientMusicPlayer from './components/AmbientMusicPlayer.vue';
-import RoleFeatureMapSection from './components/RoleFeatureMapSection.vue';
 import BugReportLauncher from './components/BugReportLauncher.vue';
 import PinLockModal from './components/PinLockModal.vue';
 import ToastStack from './components/app-overlay/ToastStack.vue';

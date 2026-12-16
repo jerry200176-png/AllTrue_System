@@ -39,6 +39,21 @@ export function directorDayRows(payload, branch, date) {
   });
 }
 
+// Match DirectorDay. Ended lessons missing a live sign-in are part of pending, not an extra bucket.
+export function directorDayTotals(rows) {
+  let pending = 0, endedUnmarked = 0, preview = 0, requested = 0, moved = 0, suspended = 0;
+  for (const row of rows) {
+    if (row.ended_unmarked) endedUnmarked++;
+    if (row.ended_unmarked || row.status === 'scheduled') pending++;
+    else if (row.status === 'projected') preview++;
+    else if (row.status === 'leave_requested') requested++;
+    else if (row.status === 'rescheduled') moved++;
+    else if (row.status === 'suspended') suspended++;
+  }
+  const rollCallTotal = rows.length - preview - requested - moved - suspended;
+  return { pending, endedUnmarked, preview, requested, moved, suspended, rollCallTotal, settled: rollCallTotal - pending };
+}
+
 export function directorTaskCount(value) {
   if (!Number.isSafeInteger(value) || value < 0) throw new Error('Missing dashboard count');
   return value;

@@ -67,7 +67,7 @@ final class StudentSnapshot implements ReadOperation
             ->get([
                 'sc.ID as course_id', 'sc.StudentID as student_id', 'sc.ClassType as class_type',
                 'sc.ScheduleMode as schedule_mode', 'sc.RemainingSessions as remaining_sessions',
-                'sc.Paid as paid', 'sub.Subject_Name as subject_name', 'u.Name as teacher_name',
+                'sc.Paid as paid', 'sub.Subject_Name as subject_name', 'u.id as teacher_id', 'u.Name as teacher_name',
             ])
             ->groupBy('student_id');
 
@@ -84,7 +84,7 @@ final class StudentSnapshot implements ReadOperation
             ->whereDate('cs.SessionDate', '>=', $today)
             ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses())
             ->orderBy('cs.SessionDate')->orderBy('cs.StartTime')
-            ->get(['sc.StudentID as student_id', 'cs.SessionDate', 'cs.StartTime', 'cs.EndTime', 'cs.Status', 'u.Name as teacher_name'])
+            ->get(['sc.StudentID as student_id', 'cs.SessionDate', 'cs.StartTime', 'cs.EndTime', 'cs.Status', 'u.id as teacher_id', 'u.Name as teacher_name'])
             ->groupBy('student_id');
 
         $leavesByStudent = DB::table('ClassSession as cs')
@@ -114,7 +114,7 @@ final class StudentSnapshot implements ReadOperation
                 $activeCourses[] = [
                     'course_id' => $cid,
                     'subject_name' => (string) ($c->subject_name ?? '未指定科目'),
-                    'teacher_name' => (string) ($c->teacher_name ?? '未指定老師'),
+                    'teacher_name' => PersonNameMasker::teacher($c->teacher_name, $c->teacher_id, '未指定老師'),
                     'class_type' => (string) ($c->class_type ?? 'one_on_one'),
                     'schedule_mode' => (string) ($c->schedule_mode ?? 'count'),
                     'remaining_sessions' => max(0, (int) ($c->remaining_sessions ?? 0)),
@@ -130,7 +130,7 @@ final class StudentSnapshot implements ReadOperation
                     'start_time' => substr((string) $s->StartTime, 0, 5),
                     'end_time' => substr((string) $s->EndTime, 0, 5),
                     'status' => (string) $s->Status,
-                    'teacher_name' => (string) ($s->teacher_name ?? ''),
+                    'teacher_name' => PersonNameMasker::teacher($s->teacher_name, $s->teacher_id),
                 ];
             }
 
