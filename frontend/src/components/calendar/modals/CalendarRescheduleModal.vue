@@ -15,19 +15,17 @@
     @submit="$emit('submit')"
   >
     <div class="tw:flex tw:flex-col tw:gap-4">
-      <dl class="tw:m-0 tw:grid tw:grid-cols-2 tw:gap-x-4 tw:gap-y-3">
-        <div class="tw:min-w-0">
-          <dt class="tw:text-tpl-caption tw:text-tpl-secondary">學生</dt>
-          <dd class="tw:m-0 tw:break-words tw:text-tpl-body tw:font-semibold">{{ studentName }}</dd>
-        </div>
-        <div class="tw:min-w-0">
-          <dt class="tw:text-tpl-caption tw:text-tpl-secondary">科目</dt>
-          <dd class="tw:m-0 tw:break-words tw:text-tpl-body">{{ subjectLabel }}</dd>
-        </div>
-        <div class="tw:col-span-2 tw:min-w-0">
-          <dt class="tw:text-tpl-caption tw:text-tpl-secondary">原時段</dt>
-          <dd class="tw:m-0 tw:break-words tw:text-tpl-body">{{ originalSlotLabel }}</dd>
-        </div>
+      <dl class="tw:m-0 tw:grid tw:grid-cols-[max-content_minmax(0,1fr)] tw:items-baseline tw:gap-x-4 tw:gap-y-2">
+        <dt class="tw:text-tpl-caption tw:text-tpl-secondary">學生</dt>
+        <dd
+          class="tw:m-0 tw:overflow-x-auto tw:whitespace-nowrap tw:text-tpl-body tw:font-semibold"
+          :title="studentName"
+          tabindex="0"
+        >{{ studentName }}</dd>
+        <dt class="tw:text-tpl-caption tw:text-tpl-secondary">科目</dt>
+        <dd class="tw:m-0 tw:break-words tw:text-tpl-body">{{ subjectLabel }}</dd>
+        <dt class="tw:text-tpl-caption tw:text-tpl-secondary">原時段</dt>
+        <dd class="tw:m-0 tw:break-words tw:text-tpl-body">{{ originalSlotLabel }}</dd>
       </dl>
       <div class="tw:grid tw:grid-cols-1 tw:gap-4 tw:border-t tw:pt-4 tw:sm:grid-cols-2">
         <div class="tw:flex tw:min-w-0 tw:flex-col tw:gap-2">

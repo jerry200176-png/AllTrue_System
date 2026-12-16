@@ -12,6 +12,7 @@ export function mapCalendarCourse(c) {
     student_id: c.student_id,
     teacher_id: c.teacher_id,
     subject: c.subject,
+    subject_name: c.subject_name ?? null,
     class_type: c.class_type,
     trial_target_class_type: c.trial_target_class_type ?? null,
     rate_per_30min: c.rate_per_30min,

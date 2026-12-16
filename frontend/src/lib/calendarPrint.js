@@ -97,6 +97,16 @@ function courseKey(course) {
   return String(first(course?.id, course?.student_class_id, course?.StudentClassID, ''));
 }
 
+function printSubject(course, session) {
+  const studentId = first(session?.studentId, session?.student_id, session?.StudentID);
+  const matches = courseKey(course) && (!studentId || !course.student_id || String(course.student_id) === String(studentId));
+  const name = matches && typeof course.subject_name === 'string' ? course.subject_name.trim() : '';
+  return getStudentCourseSubjectDisplayLabel({
+    subject: (matches && course.subject) || session?.subject,
+    subject_name: name || first(session?.subject_name, session?.subjectName),
+  });
+}
+
 function sessionKey(session) {
   return `${first(session?.studentClassId, session?.student_class_id, session?.StudentClassID)}|${dateValue(first(session?.date, session?.session_date, session?.SessionDate))}|${time(first(session?.startTime, session?.start_time, session?.StartTime))}`;
 }
@@ -145,7 +155,7 @@ export function projectPrintRows({ courses = [], sessions = [], schedules = [], 
       endTime: time(first(session?.endTime, session?.end_time, session?.EndTime, course?.end_time)),
       studentName: first(session?.studentName, session?.student_name, course?.student_name, '—'),
       // in-app #385: stored codes (e.g. math) print as the Chinese label.
-      subjectName: getStudentCourseSubjectDisplayLabel(course?.subject || course?.subject_name ? course : { subject: first(session?.subjectName, session?.subject, '') }) || '—',
+      subjectName: printSubject(course, session) || '—',
       classTypeLabel: classTypeLabel(first(course?.class_type_label, course?.class_type, '—')),
       effectiveTeacherName: first(session?.teacherName, session?.teacher_name, teacherMap.get(String(teacherId)), '未指派'),
       room_id: roomId,

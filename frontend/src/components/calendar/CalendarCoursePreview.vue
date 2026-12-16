@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { courseCardTypeLabel } from '@/lib/calendarFormat.js';
-import { getSubjectLabel } from '@/lib/constants';
+import { getStudentCourseSubjectDisplayLabel } from '@/lib/studentCourseSubjectDisplay.js';
 
 const props = defineProps({
   course: { type: Object, required: true },
@@ -18,7 +18,7 @@ watch(() => props.previewDisabled, (disabled) => {
 const timeRange = computed(() => [props.course.start_time, props.course.end_time]
   .filter(Boolean).map(time => String(time).slice(0, 5)).join('–'));
 const courseDetails = computed(() => [
-  getSubjectLabel(props.course.subject),
+  getStudentCourseSubjectDisplayLabel(props.course),
   courseCardTypeLabel(props.course.class_type, false),
   props.course.teacher_name,
 ].filter(Boolean).join(' · '));

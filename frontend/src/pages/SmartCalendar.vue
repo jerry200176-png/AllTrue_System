@@ -252,8 +252,9 @@
                   :preview-disabled="coursePreviewsBlocked"
                 >
                   <div
-                    :class="['course-block', { 'course-block--focused': focusedCalendarCourseId === Number(course.id), 'course-block--split': getCoursesForTeacherAt(teacher.id, h).length > 1 }]"
+                    :class="['course-block', { 'course-block--focused': focusedCalendarCourseId && focusedCalendarCourseId === courseIdOf(course), 'course-block--split': getCoursesForTeacherAt(teacher.id, h).length > 1 }]"
                     :style="getTeacherCourseBlockStyle(course, teacher.id, h, cIdx)"
+                    data-private-clicks
                     :draggable="!isTeacher"
                     role="button"
                     tabindex="0"
@@ -338,8 +339,9 @@
                   :preview-disabled="coursePreviewsBlocked"
                 >
                   <div
-                    :class="['course-block', { 'course-block--focused': focusedCalendarCourseId === Number(course.id), 'course-block--split': getCoursesForWeekCell(idx + 1, h).length > 1 }]"
+                    :class="['course-block', { 'course-block--focused': focusedCalendarCourseId && focusedCalendarCourseId === courseIdOf(course), 'course-block--split': getCoursesForWeekCell(idx + 1, h).length > 1 }]"
                     :style="getWeekCourseBlockStyle(course, idx + 1, h, cIdx)"
+                    data-private-clicks
                     :draggable="!isTeacher"
                     role="button"
                     tabindex="0"
@@ -411,7 +413,7 @@
                   <span :class="dataTable.stackLabel">學生</span>{{ c.student_name }}
                 </td>
                 <td :class="[dataTable.cell, dataTable.stackCell]">
-                  <span :class="dataTable.stackLabel">科目</span>{{ getSubjectLabel(c.subject) }}
+                  <span :class="dataTable.stackLabel">科目</span>{{ courseSubject(c) }}
                   <span v-if="getWeekLabel(c.weeks)" :class="dataTable.sub">{{ getWeekLabel(c.weeks) }}</span>
                 </td>
                 <td :class="[dataTable.cell, dataTable.stackCell]">
@@ -578,7 +580,7 @@
       :show="showExtraModal"
       :form="extraForm"
       :student-options="studentSelectOptions"
-      :subject-options="subjectOptions"
+      :subject-options="lessonSubjectOptions"
       :teachers="teachers || []"
       :new-end-time="computedExtraEndTime"
       :is-monthly="extraParentPaymentType === 'monthly'"
@@ -653,7 +655,8 @@ import { PageHeader, SectionCard, control, dataTable } from '@/components/ui/pag
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Skeleton } from '@/components/ui/skeleton';
 import { supabase } from '../supabase';
-import { SUBJECTS, getSubjectLabel as getSubjectText } from '../lib/constants';
+import { SUBJECTS } from '../lib/constants';
+import { getStudentCourseSubjectDisplayLabel as courseSubject } from '../lib/studentCourseSubjectDisplay.js';
 import { fetchSubjectOptions } from '../lib/subjectsApi';
 import { dedupeCalendarRowsByStudentSlot, mergeWeekCalendarOccurrences } from '../lib/calendarOccurrenceMerge';
 import { hasLeaveExceptionForCourseDate } from '../lib/calendarExceptionMerge.js';
@@ -728,7 +731,7 @@ import { useCalendarSubstitute } from '../composables/calendar/useCalendarSubsti
 import { useCalendarReschedule } from '../composables/calendar/useCalendarReschedule.js';
 import { useSessionRecovery } from '../composables/useSessionRecovery.js';
 import { usePartnerCampuses } from '../composables/usePartnerCampuses';
-import { courseIdOf, resolveCalendarFocusCourse } from '../lib/workflowNavigationContext.js';
+import { courseIdOf, normalizeNavigationId, resolveCalendarFocusCourse } from '../lib/workflowNavigationContext.js';
 import { trackedFetch } from '../lib/loadingBar';
 
 const props = defineProps({
@@ -889,22 +892,32 @@ function clearCalendarFocus() {
 
 function applyCalendarFocus() {
   const key = calendarFocusKey();
-  if (!key || key === '::' || key === consumedCalendarFocusKey.value || !courses.value.length) return;
+  if (key === '::' || key === consumedCalendarFocusKey.value || calendarLoading.value) return;
+  if (!courses.value.length && !lastCalendarFetch.value && !filteredCourses.value.length) return;
+  if (props.initialDate) {
+    jumpToDateWeek(props.initialDate);
+    // Let the normal week watcher fetch the new window. A result from the
+    // previous week cannot prove the requested course is missing.
+    if (lastCalendarFetch.value && !isRangeWithinFetchedBounds(getVisibleWeekRangeYmd(), lastCalendarFetch.value, props.branchId)) {
+      return;
+    }
+  }
   consumedCalendarFocusKey.value = key;
-  const course = resolveCalendarFocusCourse(courses.value, {
-    studentId: props.initialStudentId,
-    courseId: props.initialCourseId,
-  });
+  const target = { studentId: props.initialStudentId, courseId: props.initialCourseId };
+  // Missing contracts can still have an authorized occurrence on the grid.
+  const course = resolveCalendarFocusCourse(courses.value, target)
+    ?? resolveCalendarFocusCourse(filteredCourses.value, target);
   if (!course) {
     focusedCalendarCourseId.value = null;
+    studentSearch.value = '';
     calendarFocusMessage.value = '通知對象目前不在這份課表，請重新整理或確認分校。';
     emit('clear-initial-context');
     return;
   }
-  focusedCalendarCourseId.value = courseIdOf(course);
+  focusedCalendarCourseId.value = props.initialCourseId ? courseIdOf(course) : null;
   studentSearch.value = course.student_name || '';
-  if (props.initialDate) jumpToDateWeek(props.initialDate);
-  calendarFocusMessage.value = `已定位：${course.student_name || '指定學生'}${course.subject ? `／${course.subject}` : ''}`;
+  const subject = focusedCalendarCourseId.value ? courseSubject(course) : '';
+  calendarFocusMessage.value = `已定位：${course.student_name || '指定學生'}${subject ? `／${subject}` : ''}`;
   emit('clear-initial-context');
 }
 // 日檢視：是否隱藏「當日無課」的老師欄（純覽模式；開啟後無法點空格快速排課）
@@ -1048,7 +1061,24 @@ function syncRatePer2hBeforeSubmitModal() {
 // ../lib/teacherColor.js（含 Cache Hit/Miss 單元測試 teacherColor.test.js）。
 
 // --- Helpers ---
-const getSubjectLabel = (val) => getSubjectText(val);
+// Follow-up dialogs still submit the compatibility key. Resolve their label
+// only from the same student's course, including drag and context-menu actions.
+function lessonDisplay(subject, form, courseId) {
+  const id = normalizeNavigationId(courseId);
+  const studentId = normalizeNavigationId(form?.student_id);
+  // A projected lesson may have no contract or key. Its name is display-only.
+  const matches = c => normalizeNavigationId(c.id) === id
+    && normalizeNavigationId(c.student_id) === studentId
+    && (c.subject === subject || c.subject == null);
+  const course = id && studentId && (courses.value.find(matches) ?? allCoursesUnfiltered.value.find(matches));
+  return {
+    studentName: course?.student_name || '',
+    subjectLabel: courseSubject({ subject, subject_name: course?.subject_name }),
+  };
+}
+function getSubjectLabel(subject, form, courseId = form?.course_id) {
+  return lessonDisplay(subject, form, courseId).subjectLabel;
+}
 // #740 Step 2：classTypeLabel / dayLabel / dayOfWeekFromDate / getWeekLabel /
 // parseHour / TIME_STEP_MINUTES / normalizeTimeTo30 / computeEndTime
 // 已剝離至 ../lib/calendarFormat.js（純函式 + 單元測試 calendarFormat.test.js）。
@@ -1169,7 +1199,7 @@ const {
 const {
   showRescheduleModal, rescheduleForm, rescheduleDisplay, computedRescheduleNewEnd,
   reschedulePreview, rescheduleSubmitting, rescheduleError,
-  onRescheduleNewStartChange, openRescheduleModal, submitReschedule: submitRescheduleCore,
+  onRescheduleNewStartChange, beginReschedule, openRescheduleModal, submitReschedule: submitRescheduleCore,
 } = useCalendarReschedule({
   supabase,
   branchId: computed(() => props.branchId),
@@ -1183,6 +1213,7 @@ const {
   sessionDatesByCourseId,
   exceptions,
   getSubjectLabel,
+  lessonDisplay,
 });
 
 const coursePreviewsBlocked = computed(() =>
@@ -1192,18 +1223,24 @@ const coursePreviewsBlocked = computed(() =>
 );
 
 async function submitReschedule() {
+  if (!showRescheduleModal.value || rescheduleSubmitting.value) return;
   const workflowStep = 'reschedule';
+  const submitted = rescheduleForm.value;
+  const active = () => submitted === rescheduleForm.value && calendarWorkflowStarts.has(workflowStep);
   if (!calendarWorkflowStarts.has(workflowStep)) startCalendarWorkflow(workflowStep);
   try {
-    await submitRescheduleCore();
+    const committed = await submitRescheduleCore();
+    if (!active()) return;
     if (rescheduleError.value) {
       calendarWorkflowError(workflowStep, 'validation');
-    } else if (!showRescheduleModal.value) {
+    } else if (committed === true) {
       finishCalendarWorkflow(workflowStep);
       void trackWorkflowEvent('calendar', 'returned', props.branchId, { step: workflowStep, target: 'calendar' });
+    } else {
+      calendarWorkflowStarts.delete(workflowStep);
     }
   } catch (error) {
-    calendarWorkflowError(workflowStep, error);
+    if (active()) calendarWorkflowError(workflowStep, error);
   }
 }
 
@@ -1258,7 +1295,7 @@ const isDateToday = (dayOfWeek) => {
 const getCourseAriaLabel = (course, dateStr, compact, showTeacher = false) => {
   if (!course) return '課程';
   const name = course.student_name || '學生';
-  const sub = getSubjectLabel(course.subject) || course.subject || '課程';
+  const sub = courseSubject(course) || '課程';
   const time = course.start_time ? `${course.start_time}` : '';
   const date = dateStr ? `${dateStr} ` : '';
   const visibleLabels = [
@@ -2410,7 +2447,21 @@ const onSlotClick = (dayOfWeek, hour, fullDateStr, teacherId) => {
   showModal.value = true;
 };
 
+// Never let the contract silently replace the student on a conflicting occurrence.
+function canOpenLesson(course, date) {
+  const key = rollCallSessionKey(course);
+  const contract = courses.value.find(c => String(c.id) === key)
+    ?? allCoursesUnfiltered.value.find(c => String(c.id) === key);
+  const session = findSessionRowForCell(course, date);
+  const students = [course.student_id, contract?.student_id, session?.student_id ?? session?.studentId]
+    .map(normalizeNavigationId).filter(Boolean);
+  if (new Set(students).size <= 1) return true;
+  calendarToast.warning('這堂課與課程的學生資料不一致，請重新整理並核對課程。');
+  return false;
+}
+
 const onCourseClick = (course, fullDateStr) => {
+  if (!canOpenLesson(course, fullDateStr)) return;
   const baseId = course.is_exception ? course.student_course_id : course.id;
   editingCourseId.value = baseId;
   editingActionDate.value = fullDateStr || '';
@@ -2574,7 +2625,7 @@ const deleteException = async () => {
     exceptionDeleteError.value = '找不到這筆調課紀錄，請重新整理課表後再試。';
     return;
   }
-  const label = exc.subject ? `${exc.student_name} ${getSubjectLabel(exc.subject)}` : '';
+  const label = exc.subject ? `${exc.student_name} ${courseSubject(exc)}` : '';
   const accepted = await askConfirm({ title: '刪除這筆調課？', message: label, confirmLabel: '刪除調課', danger: true });
   if (!accepted || !showModal.value || editingException.value !== exc || deletingException.value) return;
 
@@ -2638,7 +2689,7 @@ const editingExceptionIsExtra = computed(() => {
 const cancelMakeupClass = async () => {
   const exc = editingException.value;
   if (!exc?.original_id) return;
-  const label = [exc.student_name, getSubjectLabel(exc.subject || '')].filter(Boolean).join(' ');
+  const label = [exc.student_name, courseSubject(exc)].filter(Boolean).join(' ');
   if (!confirm(`確定取消此補課排程？${label ? `（${label}）` : ''}\n取消後仍可在歷史記錄查閱，堂數不退還。`)) return;
 
   const session = JSON.parse(localStorage.getItem('alltrue_session') || '{}');
@@ -2698,8 +2749,7 @@ const sessionEditSession = computed(() => {
 
   return {
     actionDate: editingActionDate.value,
-    studentName: c?.student_name || '',
-    subjectLabel: getSubjectLabel(modalForm.value.subject),
+    ...lessonDisplay(modalForm.value.subject, modalForm.value, editingCourseId.value),
     dayName: dayNames[(modalForm.value.day_of_week || 1) - 1] || '',
     endTime: computedMainEndTime.value,
     chargeDisplay: currentSessionChargeDisplay.value,
@@ -2724,9 +2774,17 @@ const sessionEditSession = computed(() => {
     rollCallStatus: currentRollCall.value,
   };
 });
+// These two sheets show a read-only subject. A school's current picker may
+// omit a historic label, or offer several subjects with the same key.
+const lessonSubjectOptions = computed(() => {
+  const value = modalForm.value.subject;
+  const label = sessionEditSession.value.subjectLabel;
+  return label ? [{ value, label }] : subjectOptions.value;
+});
+
 const sessionEditOptions = computed(() => ({
   studentSelectOptions: studentSelectOptions.value,
-  subjectOptions: subjectOptions.value,
+  subjectOptions: lessonSubjectOptions.value,
   teachers: teachers.value || [],
   settlementDayOptions,
 }));
@@ -2866,6 +2924,10 @@ const restoreCancelledSession = async () => {
 const onCourseRightClick = (course, date, event) => {
   event.preventDefault();
   event.stopPropagation();
+  if (!canOpenLesson(course, date)) {
+    contextMenu.value.show = false;
+    return;
+  }
   const x = event.clientX;
   const y = event.clientY;
   contextMenu.value = { show: true, x, y, course, date };
@@ -2873,6 +2935,11 @@ const onCourseRightClick = (course, date, event) => {
 
 // ===== Drag-to-Reschedule =====
 const onCourseDragStart = (course, date, event) => {
+  if (!canOpenLesson(course, date)) {
+    event.preventDefault();
+    draggingCourse.value = null;
+    return;
+  }
   draggingCourse.value = { course, originalDate: date };
   event.dataTransfer.effectAllowed = 'move';
 };
@@ -2882,6 +2949,7 @@ const onSlotDrop = (dow, h, targetDate, teacherId) => {
   const { course, originalDate } = draggingCourse.value;
   draggingCourse.value = null;
   dragOverSlot.value = null;
+  if (!canOpenLesson(course, originalDate)) return;
   const action = resolveCalendarDropAction({
     originalDate,
     targetDate,
@@ -2910,7 +2978,7 @@ const onSlotDrop = (dow, h, targetDate, teacherId) => {
 
   const baseId = course.is_exception ? course.student_course_id : course.id;
   const baseCourse = courses.value.find(c => c.id === baseId) || course;
-  rescheduleForm.value = {
+  beginReschedule({
     student_id: course.student_id,
     subject: course.subject,
     course_id: baseId,
@@ -2924,9 +2992,8 @@ const onSlotDrop = (dow, h, targetDate, teacherId) => {
     new_end: computeEndTime(newStart, dur),
     teacher_id: teacherId || course.teacher_id || baseCourse.teacher_id || '',
     class_type: course.class_type || baseCourse.class_type || 'one_on_one',
-    duration_hours: dur
-  };
-  showRescheduleModal.value = true;
+    duration_hours: dur,
+  });
 };
 
 // ===== Helpers =====
@@ -2937,10 +3004,26 @@ const getStudentName = (sid) => {
 
 const reloadCalendarData = () => reloadCalendarDataCore(loadRooms, loadSubjects);
 
-watch(() => props.branchId, () => {
+watch([() => props.branchId, () => props.userId, () => props.userRole], () => {
+  calendarWorkflowStarts.clear();
+  showModal.value = false;
+  showRescheduleModal.value = false;
+  showLeaveModal.value = false;
+  showExtraModal.value = false;
+  showSubstituteModal.value = false;
+  showSubstituteV2Modal.value = false;
+  draggingCourse.value = null;
+  dragOverSlot.value = null;
+  contextMenu.value = { show: false, x: 0, y: 0, course: null, date: null };
   // Do not expose the last campus's course fallback while the new requests are pending.
+  // Clear local state without emitting a dismissal for the new campus notification.
+  focusedCalendarCourseId.value = null;
+  calendarFocusMessage.value = '';
+  consumedCalendarFocusKey.value = '';
+  studentSearch.value = '';
   showCalendarPrint.value = false;
   courses.value = [];
+  allStudents.value = [];
   allCoursesUnfiltered.value = [];
   exceptions.value = [];
   sessionDatesByCourseId.value = {};
@@ -2990,7 +3073,8 @@ watch(() => props.initialIntent, (intent) => {
   else if (intent === 'reschedule') selectCalendarFlowStep('reschedule');
   emit('clear-initial-intent');
 }, { immediate: true });
-watch(() => [props.initialStudentId, props.initialCourseId, props.initialDate, courses.value.length], () => {
+watch([() => props.initialStudentId, () => props.initialCourseId, () => props.initialDate,
+  courses, sessionDatesByCourseId, calendarLoading, lastCalendarFetch], () => {
   if (!props.initialStudentId && !props.initialCourseId && !props.initialDate) consumedCalendarFocusKey.value = '';
   applyCalendarFocus();
 }, { immediate: true });
