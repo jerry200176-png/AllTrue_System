@@ -1,4 +1,10 @@
 <template>
+  <main v-if="retiredTab" class="loading-screen tw:px-5 tw:text-center" role="alert">
+    <h1 class="tw:m-0 tw:text-tpl-list tw:font-semibold tw:text-foreground">登入狀態已變更</h1>
+    <p class="tw:m-0 tw:max-w-sm tw:text-tpl-body tw:text-foreground">另一個分頁已登出或切換身分。<br>若剛送出操作，請先回原分校核對結果。</p>
+    <a href="/" :class="buttonVariants({ class: 'tw:min-h-12 tw:text-tpl-body tw:no-underline' })">重新開啟教務系統</a>
+  </main>
+  <template v-else>
   <!-- Update available banner -->
   <Transition name="update-banner">
     <div v-if="updateAvailable && !updateDismissed" class="update-banner" role="alert">
@@ -863,6 +869,7 @@
       </div>
     </div>
   </Transition>
+  </template>
 </template>
 
 <script setup>
@@ -955,6 +962,9 @@ import { recordTeacherVisitToday } from './lib/teacherLoginStreak';
 import { fetchTeacherTodayAttendance } from './lib/teacherTodayAttendance';
 import { clearAllDraftsByTeacher } from './lib/learningRecordDrafts';
 import { clearUiBreadcrumbs } from './lib/recentApiFailures';
+import { settleConfirm } from './composables/useConfirmDialog';
+import { captureRequestScope, changedPageOwner, invalidateRequestScope, pageOwner, storedPageOwner } from './lib/requestScope';
+import { buttonVariants } from './components/ui/button';
 import { isReleaseTokenSeen, addSeenReleaseToken } from './lib/staffReleasePolicy';
 import { latestStaffReleaseVersions } from './lib/staffReleaseTokens.generated';
 import {
@@ -971,12 +981,13 @@ import { resolveActiveAfterProfileLoad } from './lib/resolveActiveAfterProfileLo
 import { createDashboardReturnContext } from './lib/dashboardReturnContext';
 import GlobalSearchResults from './components/GlobalSearchResults.vue';
 import { createLatestRequestGuard, fetchGlobalSearch, MIN_QUERY_LENGTH } from './lib/globalSearchApi';
-import { getSessionUserId, isCurrentAuthRevision, shouldClearLocalIdentity } from './lib/authSessionIdentity';
+import { getSessionUserId, isCurrentAuthRevision, readStoredSession, shouldClearLocalIdentity } from './lib/authSessionIdentity';
 import {
   actingAsHeaders,
   readActingAs,
   resolveRouteContext,
   writeActingAs,
+  writeStoredActingAs,
   canSwitchStaffMode,
   installActingAsFetchBridge,
 } from './lib/staffActingContext';
@@ -984,8 +995,6 @@ import { parseTrueFitRoute, buildTrueFitWorkspaceUrl, buildAdminReturnUrl } from
 import { isTrueFitHost } from './lib/truefitHost.js';
 import { unfilledTargetFromNav } from './lib/learningUnfilledTarget.js';
 import { isTrueFitCompileEnabled, isTrueFitFeatureEnabled, loadTrueFitBackendFlag, resetTrueFitBackendFlag } from './lib/truefitFlags.js';
-
-installActingAsFetchBridge();
 
 // Detect standalone parent portal access via URL hash, query param, or LIFF context
 const liffParentOverride = ref(false);
@@ -1061,6 +1070,8 @@ const publicAdmissionBranchId = computed(() => {
 })();
 
 const session = ref(null);
+const retiredTab = ref(false);
+const initialOwner = storedPageOwner();
 const userProfile = ref(null);
 const staffCapabilities = ref([]);
 const loading = ref(true);
@@ -1537,6 +1548,7 @@ let unreadPollingTimer = null;
 let _badgePollingPaused = false;
 
 function _startBadgePolling() {
+  if (retiredTab.value) return;
   _stopBadgePolling();
   _badgePollingPaused = false;
 
@@ -2186,7 +2198,7 @@ async function autoSwitchForPage(page, context) {
 }
 
 async function switchStaffMode(nextMode, { page = null } = {}) {
-  if (!canSwitchStaffMode(staffCapabilities.value)) return;
+  if (!canSwitchStaffMode(staffCapabilities.value) || !sessionCurrent()) return;
   const normalized = writeActingAs(nextMode);
   if (!normalized || normalized === role.value) return;
   const revision = beginAuthRevision();
@@ -2209,6 +2221,7 @@ async function switchStaffMode(nextMode, { page = null } = {}) {
     preserveCourseContext: page === 'course-mgmt' && Boolean(parseCourseFocusSearch(window.location.search)),
   });
   await fetchProfile(getSessionUserId(session.value), revision);
+  if (!isCurrentAuth(revision) || !sessionCurrent()) return;
   if (normalized === 'director') await ensureDirectorBranches();
 }
 
@@ -2627,13 +2640,15 @@ function ensureTeacherBranch() {
 // When director/super_admin: load branches from authenticated /api/v1/campuses and set currentBranch
 async function ensureDirectorBranches({ refresh = false } = {}) {
     const s = session.value;
-    if (!s?.user) return;
+    if (!s?.user || !sessionCurrent()) return;
     const r = s.user.role ?? userProfile.value?.role;
     if (!isDirectorRole(r)) return;
     const contextKey = `${s.user.id}:${r}`;
     await directorBranchAuthorization.load(contextKey, () => loadBranchesForDirector(s.access_token), (list) => {
+        if (!sessionCurrent()) return;
         branches.value = list;
-        const savedBranch = localStorage.getItem('app_branch');
+        const savedBranch = refresh && currentBranch.value != null
+            ? String(currentBranch.value) : localStorage.getItem('app_branch');
         const resolved = resolveSavedBranchChoice(savedBranch, list);
         if (resolved != null) {
             currentBranch.value = resolved;
@@ -2643,11 +2658,67 @@ async function ensureDirectorBranches({ refresh = false } = {}) {
         } else {
             currentBranch.value = list[0].id;
         }
-    }, { refresh });
+    }, { refresh, credential: () => sessionCurrent(s) ? s.access_token : null });
 }
 
 async function retryDirectorBranches() {
   await ensureDirectorBranches();
+}
+
+// Do not sign out the replacement account or reopen a deep link under it.
+// During startup the Vue session is still empty, even with a stored login.
+function sessionCurrent(candidate = session.value) {
+  const latest = readStoredSession();
+  if (!ownerCurrent(pageOwner(candidate), pageOwner(latest))) return false;
+  // Password changes rotate the token before the profile events. Preserve
+  // the new credential in memory and in any subsequent profile write.
+  if (candidate && latest?.access_token && getSessionUserId(candidate)) {
+    candidate.access_token = latest.access_token;
+  }
+  return true;
+}
+
+function ownerCurrent(owner, stored = storedPageOwner()) {
+  if (retiredTab.value) return false;
+  if (!changedPageOwner(owner, stored)) return true;
+  if (isStandaloneParent.value || isStandaloneAdmission.value || isTrueFitEntryRequested.value) return false;
+  retireTab();
+  return false;
+}
+
+function retireTab() {
+  retiredTab.value = true;
+  invalidateRequestScope();
+  showMoreMenu.value = false;
+  forceUnlockScroll();
+  // A reload keeps sessionStorage. Drop just this tab's role so reopening
+  // uses the latest choice without reverting another tab's login.
+  writeStoredActingAs(null, window.sessionStorage);
+  beginAuthRevision();
+  directorBranchAuthorization.reset();
+  badgeRefreshAgain = false;
+  _stopBadgePolling();
+  settleConfirm(false);
+  clearUiBreadcrumbs();
+  toast.clear();
+}
+
+function canSendFromTab() {
+  if (retiredTab.value) return false;
+  if (isStandaloneParent.value || isStandaloneAdmission.value || isTrueFitEntryRequested.value) return true;
+  if (!session.value) return ownerCurrent(loading.value ? initialOwner : pageOwner(null));
+  return sessionCurrent();
+}
+
+installActingAsFetchBridge(globalThis, canSendFromTab);
+
+function checkOtherTab(event) {
+  if (event.type === 'storage' && event.key !== null && event.key !== 'alltrue_session') return;
+  const previous = session.value?.access_token;
+  if (!canSendFromTab()) return;
+  if (!loading.value && previous && session.value?.access_token !== previous) {
+    void ensureDirectorBranches({ refresh: true });
+  }
 }
 
 // Auth Listener
@@ -2657,6 +2728,8 @@ onMounted(async () => {
     systemThemeMq?.addEventListener('change', onSystemThemeChange);
     removeUiSfxClickListener = installUiSfxClickListener();
     window.addEventListener('popstate', onPopStateDeepLink);
+    window.addEventListener('storage', checkOtherTab);
+    window.addEventListener('pageshow', checkOtherTab);
 
     // Branches and session are independent: start both so a slow public branch
     // request does not delay auth/profile initialization.
@@ -2665,6 +2738,7 @@ onMounted(async () => {
     const sessionPromise = supabase.auth.getSession();
     const { data, error } = await sessionPromise;
     await branchesPromise;
+    if (!isCurrentAuth(bootstrapRevision) || !sessionCurrent(data?.session)) return;
 
     // Restore saved branch or use first branch as default
     const savedBranch = localStorage.getItem('app_branch');
@@ -2686,12 +2760,15 @@ onMounted(async () => {
         session.value = data.session;
         userProfile.value = null;
         await fetchProfile(getSessionUserId(data.session), bootstrapRevision);
+        if (!sessionCurrent()) return;
         await ensureDirectorBranches();
+        if (!sessionCurrent()) return;
         triggerBrandIntroOncePerSessionToken();
     }
     loading.value = false;
 
     supabase.auth.onAuthStateChange(async (event, nextSession) => {
+        if (!sessionCurrent(nextSession)) return;
         const revision = beginAuthRevision();
         if (shouldClearLocalIdentity({ event, session: nextSession })) {
             await clearLocalIdentity(revision, { clearAuthStorage: event !== 'SIGNED_OUT' });
@@ -2708,7 +2785,9 @@ onMounted(async () => {
             session.value = nextSession;
             userProfile.value = null;
             await fetchProfile(getSessionUserId(nextSession), revision);
+            if (!isCurrentAuth(revision) || !sessionCurrent()) return;
             await ensureDirectorBranches({ refresh: sameContext && tokenChanged });
+            if (!isCurrentAuth(revision) || !sessionCurrent()) return;
             triggerBrandIntroOncePerSessionToken();
         } else {
             resetTrueFitBackendFlag();
@@ -2720,6 +2799,7 @@ onMounted(async () => {
     _startBadgePolling();
     document.addEventListener('visibilitychange', _onVisibilityChangeForPolling);
     await refreshUnreadNotifications();
+    if (!sessionCurrent()) return;
     if (session.value && (isDirector.value || isTeacher.value)) applyDeepLinkFromUrl();
 
     window.addEventListener('resize', onWindowResizeGuideFab);
@@ -2741,11 +2821,17 @@ onMounted(async () => {
     scheduleBrandIdleOverlay();
 });
 
-const fetchProfile = async (_uid, revision = authRevision) => {
+const fetchProfile = async (_uid, revision = authRevision, retry = true) => {
     const token = session.value?.access_token;
-    if (!token) {
-        return;
-    }
+    if (!token) return;
+    // A same-user credential rotation keeps edits, but the discarded /me may
+    // have been the only source of the user's role, capabilities and campuses.
+    const reloadIfRotated = () => {
+        if (!isCurrentAuth(revision) || !sessionCurrent() || getSessionUserId(session.value) !== _uid) return;
+        if (!session.value?.access_token || session.value.access_token === token) return;
+        if (!retry) return retireTab();
+        return fetchProfile(_uid, revision, false);
+    };
 
     try {
         const res = await fetch('/api/v1/me', {
@@ -2756,7 +2842,9 @@ const fetchProfile = async (_uid, revision = authRevision) => {
             },
         });
 
-        if (!isCurrentAuth(revision)) return;
+        // Another tab's storage update can become visible before its event.
+        if (!isCurrentAuth(revision) || !sessionCurrent()) return;
+        if (readStoredSession()?.access_token !== token) return reloadIfRotated();
         if (shouldClearLocalIdentity({ responseStatus: res.status, session: session.value })) {
             await clearLocalIdentity(revision, { clearAuthStorage: true });
             return;
@@ -2768,6 +2856,8 @@ const fetchProfile = async (_uid, revision = authRevision) => {
 
         const me = await res.json();
         if (!isCurrentAuth(revision) || getSessionUserId(session.value) !== _uid) return;
+        if (!sessionCurrent()) return;
+        if (readStoredSession()?.access_token !== token) return reloadIfRotated();
         const mustChangePassword = Boolean(me?.must_change_password);
         const caps = Array.isArray(me?.capabilities) ? me.capabilities : [];
         staffCapabilities.value = caps;
@@ -2811,7 +2901,7 @@ const fetchProfile = async (_uid, revision = authRevision) => {
         if (me.role === 'teacher') {
             ensureTeacherBranch();
             await loadTrueFitBackendFlag(token);
-            if (!isCurrentAuth(revision)) return;
+            if (!isCurrentAuth(revision) || !sessionCurrent()) return;
             applyDeepLinkFromUrl();
         } else if (isDirectorRole(me.role)) {
             resetTrueFitBackendFlag();
@@ -2819,12 +2909,13 @@ const fetchProfile = async (_uid, revision = authRevision) => {
         } else {
             resetTrueFitBackendFlag();
         }
-    } catch { /* Preserve the current authenticated identity on transport failure. */ }
+    } catch { return reloadIfRotated(); }
 };
 
 const handleLoginSuccess = async ({ user, profile }) => {
     // Session is already set by supabase.auth (signInWithPassword stores it)
     const { data } = await supabase.auth.getSession();
+    if (!sessionCurrent(data?.session)) return;
     const revision = beginAuthRevision();
     if (shouldClearLocalIdentity({ session: data?.session })) {
       await clearLocalIdentity(revision, { clearAuthStorage: true });
@@ -2857,11 +2948,13 @@ const handleLoginSuccess = async ({ user, profile }) => {
       active.value = 'director'; applyDeepLinkFromUrl();
     }
     await ensureDirectorBranches();
+    if (!sessionCurrent()) return;
     ensureTeacherBranch();
     triggerBrandIntroOncePerSessionToken();
 };
 
 const onProfileUpdated = async (updated) => {
+  if (!sessionCurrent()) return;
   const currentActive = active.value;
   if (session.value?.user) {
     if (updated?.name) session.value.user.name = updated.name;
@@ -2881,6 +2974,7 @@ const onProfileUpdated = async (updated) => {
 };
 
 const onPasswordChangeComplete = async () => {
+  if (!sessionCurrent()) return;
   if (session.value?.user) {
     session.value.user.must_change_password = false;
     localStorage.setItem('alltrue_session', JSON.stringify(session.value));
@@ -2892,13 +2986,15 @@ const onPasswordChangeComplete = async () => {
   }
 };
 
-// F15 privacy: breadcrumbs and visible messages belong to the current user and campus.
-watch(() => [session.value?.user?.id ?? null, currentBranch.value], () => {
+// F15: a new report and visible messages must all belong to the same scope.
+watch([() => getSessionUserId(session.value), role, () => inboxScopeKey(currentBranch.value)], () => {
+  settleConfirm(false); // A shared dialog may still refer to the previous page.
   clearUiBreadcrumbs();
   toast.clear();
-});
+}, { flush: 'sync' });
 
 const logout = async () => {
+    if (!sessionCurrent()) return;
     const uid = session.value?.user?.id;
     if (uid) clearAllDraftsByTeacher(uid);
     await supabase.auth.signOut();
@@ -2924,6 +3020,7 @@ watch(showSidebarMore, (open) => {
 });
 
 watch(currentBranch, (value, previous) => {
+  if (!sessionCurrent()) return;
   localStorage.setItem('app_branch', value);
   if (previous != null && value !== previous) {
     unreadNotificationCount.value = 0;
@@ -3038,6 +3135,8 @@ onBeforeUnmount(() => {
   systemThemeMq?.removeEventListener('change', onSystemThemeChange);
   removeUiSfxClickListener();
   window.removeEventListener('popstate', onPopStateDeepLink);
+  window.removeEventListener('storage', checkOtherTab);
+  window.removeEventListener('pageshow', checkOtherTab);
   guideTour.closeTour();
   clearOnboardingPrompt();
   dismissOnboardingCompletion();
@@ -3055,6 +3154,13 @@ onBeforeUnmount(() => {
   clearBrandTimers();
 });
 
+function captureBadgeScope() {
+  const current = captureRequestScope();
+  const token = session.value?.access_token;
+  return () => !retiredTab.value && current() && token === session.value?.access_token
+    && token === readStoredSession()?.access_token;
+}
+
 async function mergeBugUnreadBadge() {
   if (!session.value?.access_token || (!isDirector.value && !isTeacher.value) || !currentBranch.value || isPasswordChangeLocked.value || (isDirector.value && !directorBranchReady.value)) {
     const next = { ...badgeByType.value };
@@ -3062,6 +3168,7 @@ async function mergeBugUnreadBadge() {
     badgeByType.value = next;
     return;
   }
+  const current = captureBadgeScope();
   try {
     const baseUrl = import.meta.env.VITE_API_BASE || '/api';
     const params = new URLSearchParams({ branch_id: String(currentBranch.value) });
@@ -3073,11 +3180,13 @@ async function mergeBugUnreadBadge() {
     });
     if (!res.ok) throw new Error('bug unread-badge failed');
     const json = await res.json();
+    if (!current()) return;
     const n = Number(json.unread_count || 0);
     const next = { ...badgeByType.value };
     next.bugs = { total: n, urgent: n > 0 ? n : 0 };
     badgeByType.value = next;
   } catch {
+    if (!current()) return;
     const next = { ...badgeByType.value };
     delete next.bugs;
     badgeByType.value = next;
@@ -3096,6 +3205,7 @@ async function onFeedbackQueueChanged() {
 let badgeRefreshInFlight = null;
 let badgeRefreshAgain = false;
 function refreshUnreadNotifications() {
+  if (retiredTab.value) return;
   if (badgeRefreshInFlight) {
     badgeRefreshAgain = true;
     return badgeRefreshInFlight;
@@ -3127,6 +3237,7 @@ async function runBadgeRefresh() {
 
   if (isDirector.value) {
     const scope = inboxScopeKey(currentBranch.value);
+    const current = captureBadgeScope();
     try {
       const baseUrl = import.meta.env.VITE_API_BASE || '/api';
       const params = new URLSearchParams({ branch_id: String(currentBranch.value) });
@@ -3135,6 +3246,7 @@ async function runBadgeRefresh() {
         fetch(`${baseUrl}/v1/notifications/unread-count?${params}`, { headers: hdrs }),
         fetch(`${baseUrl}/v1/action-inbox/count?${params}`, { headers: hdrs }),
       ]);
+      if (!current()) return;
       if (notifRes.status === 401 || inboxRes.status === 401) {
         await supabase.auth.signOut();
         session.value = null;
@@ -3143,17 +3255,20 @@ async function runBadgeRefresh() {
       }
       if (!notifRes.ok) throw new Error('unread-count request failed');
       const json = await notifRes.json();
+      if (!current()) return;
       unreadNotificationCount.value = Number(json.unread_count || 0);
       urgentNotificationCount.value = Number(json.urgent_unread_count || 0);
       badgeByType.value = json.by_type || {};
 
       if (!inboxRes.ok) throw new Error('action-inbox count failed');
       const c = parseInboxCount(await inboxRes.json());
+      if (!current()) return;
       unreadNotificationCount.value = Number(c.notificationsUnread || 0);
       inboxNeedsAttentionCount.value = Number(c.badgeTotal || 0);
       inboxUrgentTotal.value = Number(c.urgentTotal || 0);
       inboxCountScopeKey.value = scope;
     } catch {
+      if (!current()) return;
       const prev = { notificationsUnread: unreadNotificationCount.value, casesUnresolved: 0, casesOverdue: 0, casesDueSoon: 0, casesCandidateReady: 0, urgentTotal: inboxUrgentTotal.value, badgeTotal: inboxNeedsAttentionCount.value };
       const merged = mergeInboxCountState(prev, null, { failed: true, scopeKey: scope, prevScopeKey: inboxCountScopeKey.value || null });
       unreadNotificationCount.value = merged.notificationsUnread;
@@ -3185,6 +3300,7 @@ async function mergeTeacherLearningPendingBadge() {
     badgeByType.value = next;
     return;
   }
+  const current = captureBadgeScope();
   try {
     const baseUrl = import.meta.env.VITE_API_BASE || '/api';
     const params = new URLSearchParams({ branch_id: String(currentBranch.value) });
@@ -3196,6 +3312,7 @@ async function mergeTeacherLearningPendingBadge() {
     });
     if (!res.ok) throw new Error('learning pending summary failed');
     const json = await res.json();
+    if (!current()) return;
     const total = Number(json.total || 0);
     const next = { ...badgeByType.value };
     if (total > 0) {
@@ -3205,6 +3322,7 @@ async function mergeTeacherLearningPendingBadge() {
     }
     badgeByType.value = next;
   } catch {
+    if (!current()) return;
     const next = { ...badgeByType.value };
     delete next.teacher_learning_pending;
     badgeByType.value = next;
@@ -3218,6 +3336,7 @@ async function mergeParentFeedbackBadge() {
     badgeByType.value = next;
     return;
   }
+  const current = captureBadgeScope();
   try {
     const baseUrl = import.meta.env.VITE_API_BASE || '/api';
     const params = new URLSearchParams();
@@ -3233,6 +3352,7 @@ async function mergeParentFeedbackBadge() {
     });
     if (!res.ok) throw new Error('parent feedback unread count failed');
     const json = await res.json();
+    if (!current()) return;
     const n = Number(json.count || 0);
     const next = { ...badgeByType.value };
     if (n > 0) {
@@ -3242,6 +3362,7 @@ async function mergeParentFeedbackBadge() {
     }
     badgeByType.value = next;
   } catch {
+    if (!current()) return;
     const next = { ...badgeByType.value };
     delete next.parent_feedback;
     badgeByType.value = next;
@@ -3255,6 +3376,7 @@ async function mergeScheduleDiscrepancyBadge() {
     badgeByType.value = next;
     return;
   }
+  const current = captureBadgeScope();
   try {
     const baseUrl = import.meta.env.VITE_API_BASE || '/api';
     const params = new URLSearchParams({ branch_id: String(currentBranch.value) });
@@ -3266,6 +3388,7 @@ async function mergeScheduleDiscrepancyBadge() {
     });
     if (!res.ok) throw new Error('schedule-discrepancy summary failed');
     const json = await res.json();
+    if (!current()) return;
     const n = Number(json.pending || 0);
     const next = { ...badgeByType.value };
     if (n > 0) {
@@ -3275,6 +3398,7 @@ async function mergeScheduleDiscrepancyBadge() {
     }
     badgeByType.value = next;
   } catch {
+    if (!current()) return;
     const next = { ...badgeByType.value };
     delete next.schedule_discrepancy;
     badgeByType.value = next;
@@ -3294,7 +3418,8 @@ async function mergeTeacherAttendanceBadge() {
     return;
   }
   const actingAs = readActingAs();
-  const current = () => sequence === teacherAttendanceSequence && token === session.value?.access_token
+  const sameScope = captureBadgeScope();
+  const current = () => sameScope() && sequence === teacherAttendanceSequence && token === session.value?.access_token
     && isTeacher.value && currentBranch.value && !isPasswordChangeLocked.value && actingAs === readActingAs();
   try {
     const { total } = await fetchTeacherTodayAttendance(token, actingAs);
@@ -3314,6 +3439,7 @@ async function mergeDirectorPendingBadge() {
     badgeByType.value = next;
     return;
   }
+  const current = captureBadgeScope();
   try {
     const baseUrl = import.meta.env.VITE_API_BASE || '/api';
     const res = await fetch(`${baseUrl}/v1/directors/pending`, {
@@ -3324,12 +3450,14 @@ async function mergeDirectorPendingBadge() {
     });
     if (!res.ok) throw new Error('directors pending failed');
     const data = await res.json();
+    if (!current()) return;
     const list = Array.isArray(data) ? data : [];
     const n = list.length;
     const next = { ...badgeByType.value };
     next.director_pending = { total: n, urgent: n > 0 ? n : 0 };
     badgeByType.value = next;
   } catch {
+    if (!current()) return;
     const next = { ...badgeByType.value };
     delete next.director_pending;
     badgeByType.value = next;
@@ -3343,13 +3471,16 @@ async function mergeChatUnreadBadge() {
     badgeByType.value = next;
     return;
   }
+  const current = captureBadgeScope();
   try {
     const data = await fetchChatUnreadCount(String(currentBranch.value));
+    if (!current()) return;
     const n = Number(data.unread_count || 0);
     const next = { ...badgeByType.value };
     next.chat = { total: n, urgent: n > 0 ? n : 0 };
     badgeByType.value = next;
   } catch {
+    if (!current()) return;
     const next = { ...badgeByType.value };
     delete next.chat;
     badgeByType.value = next;

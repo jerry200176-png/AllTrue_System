@@ -366,6 +366,8 @@ import AtSubmitButton from '../components/design-system/AtSubmitButton.vue';
 import AtPageHeader from '../components/design-system/AtPageHeader.vue';
 import AvatarCropModal from '../components/AvatarCropModal.vue';
 import McpConnectorPanel from '../components/McpConnectorPanel.vue';
+import { readStoredSession } from '../lib/authSessionIdentity';
+import { changedPageOwner, pageOwner } from '../lib/requestScope';
 import TriageTokenPanel from '../components/TriageTokenPanel.vue';
 import PopInappAgentKeyPanel from '../components/PopInappAgentKeyPanel.vue';
 import ContractLookupPanel from '../components/ContractLookupPanel.vue';
@@ -789,19 +791,29 @@ async function submitPassword() {
     return;
   }
 
+  const token = props.token;
+  const session = readStoredSession();
+  const owner = pageOwner(session);
+  if (!owner.id || !token || session?.access_token !== token) {
+    passwordMsg.value = { type: 'error', text: '登入狀態已變更，請重新登入後再變更密碼。' };
+    return;
+  }
   savingPassword.value = true;
   try {
-    const data = await updateMe(props.token, {
+    const data = await updateMe(token, {
       current_password: passwordForm.value.currentPassword,
       password: passwordForm.value.newPassword,
       password_confirmation: passwordForm.value.confirmPassword,
     });
-    // Backend revokes all old tokens and issues a fresh one; update localStorage
-    // so the current session stays valid (other devices are logged out).
+    // A late password change must never place one account's credential in another login.
+    const latest = readStoredSession();
+    if (latest?.access_token !== token || changedPageOwner(owner, pageOwner(latest))) {
+      passwordMsg.value = { type: 'error', text: '登入狀態已變更，請用新密碼重新登入原帳號。' };
+      return;
+    }
     if (data?.new_token) {
-      const session = JSON.parse(localStorage.getItem('alltrue_session') || '{}');
-      session.access_token = data.new_token;
-      localStorage.setItem('alltrue_session', JSON.stringify(session));
+      latest.access_token = data.new_token;
+      localStorage.setItem('alltrue_session', JSON.stringify(latest));
     }
     passwordMsg.value = { type: 'success', text: '密碼已更新，其他裝置已登出。' };
     passwordForm.value = { currentPassword: '', newPassword: '', confirmPassword: '' };

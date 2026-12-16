@@ -1494,6 +1494,59 @@ const PAGES = [
       },
     },
   },
+  ...[false, true].map((withDialog) => ({
+    // 帳務中心 sub-panel: 合約卡 (ContractCard). The card reads on one column at 375, every row control is 44px; the 退回 dialog (FormDialog) fits the screen with its footer on screen.
+    key: withDialog ? 'tuition-contract-card-reject-dialog' : 'tuition-contract-card',
+    url: '/contract-card-pilot-mount.html',
+    names: withDialog ? ['退回這筆繳費回報'] : ['確認入帳'],
+    rows: [],
+    touch: withDialog
+      ? ['[data-testid="contract-reject-dialog"] button:not([data-slot="dialog-close"])', '[data-testid="contract-reject-dialog"] textarea']
+      : ['[data-testid="contract-toggle"]', '[data-testid="contract-confirm"]'],
+    mock: async (page) => {
+      const sessions = ['2026-11-04', '2026-11-11', '2026-11-18', '2026-11-25', '2026-12-02', '2026-12-09'].map((date, i) => ({
+        class_session_id: 100 + i, date, start_time: '18:30', status: i < 4 ? 'attended' : 'scheduled', payment: i < 4 ? 'paid' : 'unpaid',
+      }));
+      await page.route('**/api/v1/accounting/contracts/9/sessions', (r) => json(r, { schedule_mode: 'date', memo: '家長希望每週三固定上課，月底一次繳清兩個月', unscheduled_count: 0, sessions }));
+    },
+    setup: async (page) => {
+      await expect(page.getByTestId('contract-summary')).toBeVisible();
+      if (withDialog) {
+        await page.getByRole('button', { name: '國中數學 的更多操作' }).click();
+        await page.locator('[data-action="reject"]').click();
+        await expect(page.getByTestId('contract-reject-reason')).toBeVisible();
+        await page.getByTestId('contract-reject-reason').fill('金額與家長回報的轉帳金額對不上，請家長重新確認後再回報');
+        await page.waitForTimeout(400); // open animation
+      }
+    },
+    extra: {
+      run: () => {
+        const root = document.querySelector('[data-testid="contract-card-9"]');
+        const dialog = document.querySelector('[data-testid="contract-reject-dialog"]');
+        const box = dialog?.getBoundingClientRect();
+        const buttons = dialog ? [...dialog.querySelectorAll('button')].map((b) => b.getBoundingClientRect()) : [];
+        return {
+          withDialog: !!dialog,
+          cardOverflowX: root.scrollWidth - root.clientWidth,
+          bodyOverflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          pillShown: !!root.querySelector('[data-testid="contract-pill"]'),
+          sessionRows: root.querySelectorAll('[data-testid="contract-session"]').length,
+          inView: !dialog || (box.left >= 0 && box.right <= window.innerWidth && box.top >= 0 && box.bottom <= window.innerHeight + 1),
+          footerOnScreen: buttons.every((r) => r.bottom <= window.innerHeight && r.top >= box.top),
+          labelled: !dialog || (!!dialog.getAttribute('aria-labelledby') && !!dialog.getAttribute('aria-describedby')),
+        };
+      },
+      assert: (r) => {
+        expect(r.cardOverflowX, 'the card does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.bodyOverflowX, 'the page does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.pillShown, 'the state pill stays visible').toBe(true);
+        expect(r.sessionRows, 'every lesson is listed').toBe(6);
+        expect(r.inView, 'the dialog sits inside the viewport').toBe(true);
+        expect(r.footerOnScreen, 'the buttons stay on screen').toBe(true);
+        expect(r.labelled, 'the dialog has a name and a description').toBe(true);
+      },
+    },
+  })),
   {
     // 帳務中心 sub-panel: 改成未繳 dialog (FormDialog) opened from the 需核對 card's two actions. Every control is 44px, the footer stays on screen.
     key: 'tuition-legacy-flag-dialog',

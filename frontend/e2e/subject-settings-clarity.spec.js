@@ -13,7 +13,9 @@ const VIEWPORTS = [
   { name: '1280', width: 1280, height: 900 },
   { name: '1440', width: 1440, height: 900 },
 ];
-const shotDir = process.env.UI_FOUNDATION_SHOT_DIR || '/tmp/alltrue-subject-settings-after-20260909';
+const shotDir = process.env.UI_FOUNDATION_SHOT_DIR
+  ? path.join(process.env.UI_FOUNDATION_SHOT_DIR, 'subject-settings')
+  : '/tmp/alltrue-subject-settings-after-20260909';
 
 const subjects = (mode) => mode === 'long'
   ? [
