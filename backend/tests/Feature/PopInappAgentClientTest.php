@@ -140,6 +140,30 @@ final class PopInappAgentClientTest extends TestCase
         $this->assertSame(0, BugReportComment::query()->count());
     }
 
+    public function test_key_withdraws_only_its_own_undecided_request_and_a_withdrawn_request_stays_withdrawn(): void
+    {
+        $this->client('k-mine');
+        $this->client('k-other');
+        $withdraw = fn (string $key, string $id) => $this->withHeader('X-POP-MACHINE-KEY', $key)
+            ->postJson('/api/v1/pop/machine/operations/requests/' . $id . '/withdraw');
+        $id = (string) $this->machineDraft('k-mine', $this->campus, [$this->bug('resolved')])->json('data.id');
+        $this->machineDryRun('k-mine', $id)->assertOk();
+
+        $withdraw('k-other', $id)->assertForbidden();
+        $withdraw('k-mine', (string) Str::uuid())->assertForbidden();
+        $this->assertSame('awaiting_approval', $this->storedStatus($id));
+
+        $withdraw('k-mine', $id)->assertOk()->assertJsonPath('data.status', 'cancelled');
+        $this->assertSame('cancelled', $this->storedStatus($id));
+        // Withdrawn is final: neither a second withdrawal nor a new preview brings it back.
+        $withdraw('k-mine', $id)->assertConflict();
+        $this->machineDryRun('k-mine', $id)->assertConflict();
+        $fresh = (string) $this->machineDraft('k-mine', $this->campus, [$this->bug('resolved')], 'req-never-previewed')->json('data.id');
+        $withdraw('k-mine', $fresh)->assertOk();
+        $this->machineDryRun('k-mine', $fresh)->assertConflict();
+        $this->assertSame(['cancelled', 'cancelled', 0], [$this->storedStatus($id), $this->storedStatus($fresh), DB::table('pop_approval_events')->count()]);
+    }
+
     public function test_key_is_refused_for_another_campus_another_operation_or_another_requesters_request(): void
     {
         $this->client('k-scope');
