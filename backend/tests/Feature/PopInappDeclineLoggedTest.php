@@ -907,6 +907,21 @@ class PopInappDeclineLoggedTest extends TestCase
         $this->service->approveLoggedReview($params['bug_id'], $this->confirm($id), $this->admin, 'super_admin', []);
     }
 
+    public function test_the_same_answer_proposal_drafted_twice_stays_reviewable(): void
+    {
+        $params = $this->answer();
+        $first = $this->draftAnswer($params);
+        $second = $this->draftAnswer([...$params, 'request_id' => 'mark-answered-again'], 'answered-twice');
+        $shown = $this->getJson('/api/v1/pop/operations/inapp-logged-reviews/'.$params['bug_id'], $this->human())
+            ->assertOk()->json('data.request_id');
+        self::assertContains($shown, [$first, $second]);
+        $this->service->approveLoggedReview($params['bug_id'], $this->answerConfirmation($shown), $this->admin, 'super_admin', []);
+        self::assertSame('succeeded', $this->service->runApprovedLocally($shown)['status']);
+        self::assertNotContains($params['bug_id'], BugReportService::loggedNotDoneIds());
+        // The repeat is spent with the case: nothing is left to review or run twice.
+        $this->getJson('/api/v1/pop/operations/inapp-logged-reviews/'.$params['bug_id'], $this->human())->assertOk()->assertJsonPath('data', null);
+    }
+
     public function test_machine_may_request_only_a_preview_of_the_answer_within_scope(): void
     {
         $params = $this->answer();

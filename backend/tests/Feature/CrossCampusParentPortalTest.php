@@ -3,17 +3,24 @@
 namespace Tests\Feature;
 
 use App\Models\ClassSession;
+use App\Models\ExceptionWorkflow;
 use App\Models\Invoice;
 use App\Models\Student;
 use App\Models\StudentClass;
+use App\Services\ParentPendingMakeups;
 use App\Services\StudentIdentityService;
+use Eris\Generators;
+use Eris\TestTrait;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Validation\ValidationException;
+use Tests\Concerns\AssertsQueryBudget;
 use Tests\TestCase;
 
 class CrossCampusParentPortalTest extends TestCase
 {
+    use AssertsQueryBudget;
     use RefreshDatabase;
+    use TestTrait;
 
     public function test_confirmed_group_can_aggregate_two_campus_dashboards(): void
     {
@@ -64,6 +71,94 @@ class CrossCampusParentPortalTest extends TestCase
                 ->assertJsonCount(1, 'invoices')->assertJsonPath('amount_due', $due)
                 ->assertJsonPath('invoices.0.campus_id', $campus)->assertJsonPath('invoices.0.amount_due', $due);
         }
+    }
+
+    public function test_pending_makeups_require_the_logged_in_child_and_selected_campus_even_in_actions_mode(): void
+    {
+        $first = $this->student(1, '跨校補課測試', '0900006224');
+        $second = $this->student(2, '跨校補課測試', '0900006224');
+        $caseIds = [];
+        foreach ([$first, $second] as $student) {
+            $course = $this->course($student->id, 6);
+            $lesson = ClassSession::create([
+                'StudentClassID' => $course->ID, 'SessionDate' => now()->subDay()->toDateString(),
+                'StartTime' => '16:00', 'EndTime' => '17:00', 'Status' => 'leave_requested',
+            ]);
+            $caseIds[$student->CampusID] = ExceptionWorkflow::create([
+                'source_key' => 'parent_leave:class_session:'.$lesson->id, 'student_id' => $student->id,
+                'student_class_id' => $course->ID, 'campus_id' => $student->CampusID,
+                'class_session_id' => $lesson->id, 'type' => 'student_leave', 'status' => 'parent_choosing',
+            ])->id;
+        }
+        $service = app(StudentIdentityService::class);
+        $group = $service->linkStudents($first->id, $second->id, null, 'super_admin', []);
+        $service->setMode($group->id, StudentIdentityService::MODE_READONLY, null);
+        $login = $this->postJson('/api/v1/parent/login', ['Name' => '跨校補課測試', 'Phone' => '0900006224'])->assertOk();
+        $headers = ['Authorization' => 'Bearer '.$login->json('token')];
+        $get = fn (string $scope) => $this->getJson('/api/v1/parent/dashboard?scope='.$scope, $headers)->assertOk();
+        $read = $get('all')->assertJsonCount(2, 'enrollments')->assertJsonPath('pending_makeups', []);
+        $campus = (int) $read->json('student.campus_id');
+        $service->setMode($group->id, StudentIdentityService::MODE_ACTIONS, null);
+        foreach (['all', 'campus&campus_id='.$campus] as $scope) {
+            $get($scope)->assertJsonCount(1, 'pending_makeups')
+                ->assertJsonPath('pending_makeups.0.id', $caseIds[$campus])
+                ->assertJsonPath('pending_makeups.0.campus_id', $campus);
+        }
+        $get('campus&campus_id='.(3 - $campus))->assertJsonPath('pending_makeups', []);
+        $service->setMode($group->id, StudentIdentityService::MODE_READONLY, null);
+        $get('all')->assertJsonPath('pending_makeups', []);
+    }
+
+    public function test_pending_offers_are_one_scoped_read_regardless_of_parent_schedule_order_or_day(): void
+    {
+        $student = $this->student(1, '待選補課測試', '0900006225');
+        $course = $this->course($student->id, 32);
+        $ids = [];
+        for ($i = 0; $i < 23; $i++) {
+            $lesson = ClassSession::create([
+                'StudentClassID' => $course->ID, 'SessionDate' => now()->subDays(11)->addDays($i)->toDateString(),
+                'StartTime' => '16:00', 'EndTime' => '17:00', 'Status' => 'leave_requested',
+            ]);
+            $ids[] = ExceptionWorkflow::create([
+                'source_key' => 'parent_leave:class_session:'.$lesson->id, 'student_id' => $student->id,
+                'student_class_id' => $course->ID, 'campus_id' => 1, 'class_session_id' => $lesson->id,
+                'type' => 'student_leave', 'status' => 'parent_choosing',
+            ])->id;
+        }
+        $courses = collect([[
+            'id' => $course->ID, 'student_id' => $student->id, 'schedule_mode' => 'count',
+            'campus_id' => 1, 'campus_name' => '測試學校', 'subject' => '數學',
+        ]]);
+        $reader = app(ParentPendingMakeups::class);
+        $this->assertQueryCountAtMost(0, fn () => $this->assertSame([], $reader->forDashboard($student->id + 1, $courses)));
+        $this->assertSame([], $reader->forDashboard($student->id, $courses->map(fn ($c) => array_merge($c, ['campus_id' => 2]))));
+        $this->seed = (int) (getenv('ERIS_SEED') ?: 622403);
+        $this->limitTo(24)->forAll(Generators::choose(0, 23), Generators::choose(0, 23))
+            ->then(function (int $closed, int $escalated) use ($reader, $student, $ids, $courses) {
+                ExceptionWorkflow::whereIn('id', $ids)->update(['closed_at' => null, 'status' => 'parent_choosing']);
+                ExceptionWorkflow::whereIn('id', array_slice($ids, 0, $closed))->update(['closed_at' => now()]);
+                ExceptionWorkflow::whereIn('id', array_slice(array_reverse($ids), 0, $escalated))->update(['status' => 'escalated']);
+                $expected = array_slice($ids, $closed, max(0, count($ids) - $closed - $escalated));
+                $this->assertQueryCountAtMost(1, function () use ($reader, $student, $courses, $expected) {
+                    $rows = $reader->forDashboard($student->id, $courses);
+                    $this->assertSame($expected, array_column($rows, 'id'));
+                });
+            });
+    }
+
+    public function test_pending_read_outage_keeps_the_rest_of_the_parent_dashboard_available(): void
+    {
+        $student = $this->student(1, '補課讀取測試', '0900006226');
+        $this->course($student->id, 3);
+        $login = $this->postJson('/api/v1/parent/login', ['Name' => '補課讀取測試', 'Phone' => '0900006226'])->assertOk();
+        $headers = ['Authorization' => 'Bearer '.$login->json('token')];
+        $this->mock(ParentPendingMakeups::class)->shouldReceive('forDashboard')->once()
+            ->andThrow(new \RuntimeException('internal synthetic failure'));
+        $response = $this->getJson('/api/v1/parent/dashboard', $headers)->assertOk()
+            ->assertJsonCount(1, 'classes')->assertJsonStructure(['pending_makeups'])->assertJsonPath('pending_makeups', null);
+        $this->assertStringNotContainsString('internal synthetic failure', $response->getContent());
+        $this->app->forgetInstance(ParentPendingMakeups::class);
+        $this->getJson('/api/v1/parent/dashboard', $headers)->assertOk()->assertJsonPath('pending_makeups', []);
     }
 
     public function test_same_name_and_phone_without_confirmation_remains_ambiguous(): void
