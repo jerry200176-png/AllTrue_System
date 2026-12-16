@@ -129,21 +129,42 @@ class DuplicateSessionGroups
         // #6216 (in-app #668): a ghost pair is not ambiguous when exactly one side's course starts after the
         // lesson date and that side is the counted one: it cannot own the lesson, so the page keeps the 0-count
         // (monthly) side. A monthly side is never the one cancelled (Codex P1 on the monthly + prepaid test).
+        // #6399 (in-app #678): only one contract still holds a taught lesson and it did not start after the lesson.
+        // Keeping it cancels nothing (every other side is already cancelled; only their leftovers are cleared),
+        // so there is no choice to get wrong and no monthly course to stop.
+        $live = self::sidesWithTaughtLesson($rowsBySc);
+        if (count($live) === 1 && !self::startsAfterLesson($rowsBySc[$live[0]])) {
+            return false;
+        }
         if (self::isGhostPair($rowsBySc)) {
             $late = self::sideStartingAfterLesson($rowsBySc);
             if ($late === null || (int) $rowsBySc[$late][0]->SessionCount === 0) {
                 return true;
             }
         }
-        foreach ($rowsBySc as $rows) {
+
+        return $live === [];
+    }
+
+    /**
+     * Contracts in the group that still hold an attended/completed lesson: the only sides a save may keep.
+     *
+     * @param  array<int, list<\stdClass>>  $rowsBySc  rows carrying session_status
+     * @return list<int>
+     */
+    public static function sidesWithTaughtLesson(array $rowsBySc): array
+    {
+        $live = [];
+        foreach ($rowsBySc as $scId => $rows) {
             foreach ($rows as $row) {
                 if (in_array(strtolower((string) $row->session_status), ['attended', 'completed'], true)) {
-                    return false;
+                    $live[] = (int) $scId;
+                    break;
                 }
             }
         }
 
-        return true;
+        return $live;
     }
 
     /**
@@ -154,16 +175,18 @@ class DuplicateSessionGroups
      */
     public static function sideStartingAfterLesson(array $rowsBySc): ?int
     {
-        $late = [];
-        foreach ($rowsBySc as $scId => $rows) {
-            $start = substr((string) ($rows[0]->StartDate ?? ''), 0, 10);
-            $lesson = substr((string) ($rows[0]->SessionDate ?? ''), 0, 10);
-            if ($start !== '' && $lesson !== '' && $start > $lesson) {
-                $late[] = (int) $scId;
-            }
-        }
+        $late = array_keys(array_filter($rowsBySc, fn (array $rows) => self::startsAfterLesson($rows)));
 
-        return count($late) === 1 ? $late[0] : null;
+        return count($late) === 1 ? (int) $late[0] : null;
+    }
+
+    /** @param list<\stdClass> $rows one contract's rows, carrying SessionDate and StartDate */
+    private static function startsAfterLesson(array $rows): bool
+    {
+        $start = substr((string) ($rows[0]->StartDate ?? ''), 0, 10);
+        $lesson = substr((string) ($rows[0]->SessionDate ?? ''), 0, 10);
+
+        return $start !== '' && $lesson !== '' && $start > $lesson;
     }
 
     /** @param list<int> $campusIds */

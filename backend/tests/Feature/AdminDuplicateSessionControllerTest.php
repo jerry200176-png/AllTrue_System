@@ -153,6 +153,79 @@ class AdminDuplicateSessionControllerTest extends TestCase
     }
 
     /**
+     * #6399 (in-app #678): the monthly side's lesson is already cancelled and only its deduction is left over.
+     * Nothing is left to choose, so the page offers the taught side and the save cancels and stops nothing.
+     */
+    public function test_ghost_pair_with_one_taught_side_and_a_cancelled_leftover_is_keepable_by_the_director(): void
+    {
+        $campus = Campus::factory()->create();
+        $token = $this->directorToken($campus->id);
+        $teacherId = $this->ensureTeacher();
+        $subjectId = $this->ensureSubject();
+        $taughtSc = $this->createCourse(91306, $campus->id, $teacherId, $subjectId, 8);
+        $monthlySc = $this->createCourse(91306, $campus->id, $teacherId, $subjectId, 0);
+        DB::table('StudentClass')->where('ID', $monthlySc)->update(['ScheduleMode' => 'date']);
+        DB::table('StudentClass')->where('ID', $taughtSc)->update(['StartDate' => '2026-06-10 00:00:00']);
+        $taughtCs = $this->createSession($taughtSc, 'attended');
+        $leftoverCs = $this->createSession($monthlySc, 'cancelled');
+        DB::table('session_deduction_ledger')->insert([
+            'student_class_id' => $monthlySc, 'class_session_id' => $leftoverCs, 'event_type' => 'deduct',
+            'source' => 'attendance', 'note' => 'leftover', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $groupId = rtrim(strtr(base64_encode('91306:2026-06-10:17:00'), '+/', '-_'), '=');
+
+        $group = $this->withToken($token)->getJson('/api/v1/admin/duplicate-sessions/p2-review')
+            ->assertOk()->json('data.groups.0');
+        $this->assertFalse($group['manual_review']);
+        $canKeep = collect($group['sides'])->pluck('can_keep', 'student_class_id')->all();
+        $this->assertSame([$taughtSc => true, $monthlySc => false], [$taughtSc => $canKeep[$taughtSc], $monthlySc => $canKeep[$monthlySc]]);
+
+        $this->withToken($token)->patchJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}", [
+            'keep_student_class_id' => $monthlySc,
+        ])->assertStatus(422);
+        $this->assertSame(0, DB::table('session_deduction_ledger')->where('event_type', 'reverse')->where('class_session_id', $leftoverCs)->count());
+
+        $this->withToken($token)->patchJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}", [
+            'keep_student_class_id' => $taughtSc,
+        ])->assertOk()
+            ->assertJsonPath('data.cancelled_count', 0)
+            ->assertJsonPath('data.already_cancelled_count', 1)
+            ->assertJsonPath('data.reversed_count', 1);
+        $this->assertSame('attended', DB::table('ClassSession')->where('id', $taughtCs)->value('Status'));
+        $this->assertSame(0, (int) DB::table('StudentClass')->where('ID', $monthlySc)->value('Stop'));
+        $this->assertSame(0, (int) DB::table('StudentClass')->where('ID', $taughtSc)->value('Stop'));
+        $this->assertSame([], $this->withToken($token)->getJson('/api/v1/admin/duplicate-sessions/p2-review')->json('data.groups'));
+    }
+
+    /** #6399 boundary: the only taught side starts after the lesson, so it cannot own it. Still read-only. */
+    public function test_ghost_pair_whose_only_taught_side_starts_after_the_lesson_stays_manual_review(): void
+    {
+        $campus = Campus::factory()->create();
+        $token = $this->directorToken($campus->id);
+        $teacherId = $this->ensureTeacher();
+        $subjectId = $this->ensureSubject();
+        $countedSc = $this->createCourse(91307, $campus->id, $teacherId, $subjectId, 8);
+        $lateMonthlySc = $this->createCourse(91307, $campus->id, $teacherId, $subjectId, 0);
+        DB::table('StudentClass')->where('ID', $lateMonthlySc)->update(['ScheduleMode' => 'date', 'StartDate' => '2026-07-04 00:00:00']);
+        DB::table('StudentClass')->where('ID', $countedSc)->update(['StartDate' => '2026-05-01 00:00:00']);
+        $leftoverCs = $this->createSession($countedSc, 'cancelled');
+        $lateCs = $this->createSession($lateMonthlySc, 'attended');
+        DB::table('session_deduction_ledger')->insert([
+            'student_class_id' => $countedSc, 'class_session_id' => $leftoverCs, 'event_type' => 'deduct',
+            'source' => 'attendance', 'note' => 'leftover', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $groupId = rtrim(strtr(base64_encode('91307:2026-06-10:17:00'), '+/', '-_'), '=');
+
+        $this->assertTrue($this->withToken($token)->getJson('/api/v1/admin/duplicate-sessions/p2-review')
+            ->assertOk()->json('data.groups.0.manual_review'));
+        $this->withToken($token)->patchJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}", [
+            'keep_student_class_id' => $lateMonthlySc,
+        ])->assertStatus(422);
+        $this->assertSame('attended', DB::table('ClassSession')->where('id', $lateCs)->value('Status'));
+        $this->assertSame(0, DB::table('session_deduction_ledger')->where('event_type', 'reverse')->count());
+    }
+
+    /**
      * Independent review @435100d8: two saves read A and B live, one keeps A and the other keeps B.
      * The save that reaches the transaction second re-derives the group under the lock and gets 409;
      * the first decision's kept side (session, sign-in, deduction) is untouched.

@@ -99,6 +99,8 @@ class AdminDuplicateSessionController extends Controller
                     'stop' => (int) $rows[0]->Stop,
                     'session_ids' => $sessionIds,
                     'has_live_lr' => count(array_intersect($sessionIds, $liveLr)) > 0,
+                    // #6399: the screen offers 保留 only where the save would accept it.
+                    'can_keep' => in_array((int) $scId, DuplicateSessionGroups::sidesWithTaughtLesson($bySc), true),
                     'statuses' => array_values(array_unique(array_map(
                         fn ($r) => strtolower((string) ($r->session_status ?? '')),
                         $rows
