@@ -9,6 +9,7 @@ import {
   formatRescheduleSuccessMessage,
   formatRescheduleFailure,
 } from '../../lib/scheduleDisplay.js';
+import { captureRequestScope } from '../../lib/requestScope.js';
 import { commitReschedule } from '../../lib/rescheduleApi.js';
 import { buildReschedulePreview } from '../../lib/reschedulePreview.js';
 
@@ -32,15 +33,11 @@ export function useCalendarReschedule({
   getToken,
   allStudents,
   getSubjectLabel,
+  lessonDisplay,
   courses,
   sessionDatesByCourseId,
   exceptions,
 }) {
-  const getStudentName = (sid) => {
-    const s = allStudents.value.find((x) => x.id === sid);
-    return s ? s.name : '—';
-  };
-
   const showRescheduleModal = ref(false);
   const rescheduleSubmitting = ref(false);
   const rescheduleError = ref('');
@@ -72,12 +69,23 @@ export function useCalendarReschedule({
     exceptions: exceptions?.value || [],
   }));
 
+  // A drag and a click both bind the dialog to the visit that created it.
+  // Retrying after changing campus must never grant a fresh scope to old data.
+  let currentVisit = () => false;
+  const beginReschedule = (form) => {
+    const current = captureRequestScope();
+    const campus = Number(branchId.value ?? branchId);
+    currentVisit = () => current() && Number(branchId.value ?? branchId) === campus;
+    rescheduleError.value = '';
+    rescheduleForm.value = form;
+    showRescheduleModal.value = true;
+  };
+
   const openRescheduleModal = () => {
     const exactDate = modalForm.value.action_date || ymdInTaipei();
     const newStart = normalizeTimeTo30(modalForm.value.start_time);
     const dur = modalForm.value.duration_hours || 2;
-    rescheduleError.value = '';
-    rescheduleForm.value = {
+    beginReschedule({
       student_id: modalForm.value.student_id,
       subject: modalForm.value.subject,
       course_id: editingCourseId.value,
@@ -92,14 +100,18 @@ export function useCalendarReschedule({
       teacher_id: modalForm.value.teacher_id,
       class_type: modalForm.value.class_type,
       duration_hours: dur,
-    };
+    });
     showModal.value = false;
-    showRescheduleModal.value = true;
   };
 
 
   const submitReschedule = async () => {
-    if (rescheduleSubmitting.value) return;
+    if (!showRescheduleModal.value || rescheduleSubmitting.value) return;
+    const current = currentVisit;
+    if (!current()) {
+      showRescheduleModal.value = false;
+      return;
+    }
     if (!rescheduleForm.value.new_date) {
       rescheduleError.value = '請選擇新日期';
       return;
@@ -114,49 +126,60 @@ export function useCalendarReschedule({
     // list/session projection or use a shape the preview cannot reconcile.
     // Keep it as a warning; the atomic API is the authority and will reject a
     // genuine conflict without changing data.
-    const newEnd = computeEndTime(rescheduleForm.value.new_start, rescheduleForm.value.duration_hours);
+    const submitted = rescheduleForm.value;
+    const owns = () => current() && showRescheduleModal.value && rescheduleForm.value === submitted;
+    const newEnd = computeEndTime(submitted.new_start, submitted.duration_hours);
     rescheduleError.value = '';
     rescheduleSubmitting.value = true;
 
     try {
-      const token = await getToken();
-      await commitReschedule({
-        token,
-        payload: {
-          student_class_id: rescheduleForm.value.course_id,
-          old_date: rescheduleForm.value.original_date,
-          old_start_time: rescheduleForm.value.original_start,
-          new_date: rescheduleForm.value.new_date,
-          start_time: normalizeTimeTo30(rescheduleForm.value.new_start),
-          end_time: newEnd,
-          subject: rescheduleForm.value.subject || null,
-        },
+      // The dialog may be reopened while waiting for a token or refreshing.
+      // Build both the receipt and the wire payload from the confirmed lesson.
+      const payload = {
+        student_class_id: submitted.course_id,
+        old_date: submitted.original_date,
+        old_start_time: submitted.original_start,
+        new_date: submitted.new_date,
+        start_time: normalizeTimeTo30(submitted.new_start),
+        end_time: newEnd,
+        subject: submitted.subject || null,
+      };
+      const receipt = formatRescheduleSuccessMessage({
+        studentName: rescheduleDisplay.value.studentName,
+        subject: rescheduleDisplay.value.subjectLabel,
+        originalDate: payload.old_date,
+        originalStart: payload.old_start_time,
+        originalEnd: submitted.original_end,
+        newDate: payload.new_date,
+        newStart: payload.start_time,
+        newEnd,
       });
-
+      const token = await getToken();
+      if (!owns()) return;
+      const result = await commitReschedule({ token, payload });
+      if (!owns()) return;
       showRescheduleModal.value = false;
       await loadCourses();
-      alert(formatRescheduleSuccessMessage({
-        studentName: getStudentName(rescheduleForm.value.student_id),
-        subject: getSubjectLabel(rescheduleForm.value.subject),
-        originalDate: rescheduleForm.value.original_date,
-        originalStart: rescheduleForm.value.original_start,
-        originalEnd: rescheduleForm.value.original_end,
-        newDate: rescheduleForm.value.new_date,
-        newStart: normalizeTimeTo30(rescheduleForm.value.new_start),
-        newEnd,
-      }));
+      if (!current()) return;
+      alert(receipt);
+      return result.committed;
     } catch (error) {
-      rescheduleError.value = formatRescheduleFailure(error);
+      if (owns()) rescheduleError.value = formatRescheduleFailure(error);
     } finally {
+      if (!current() && rescheduleForm.value === submitted) showRescheduleModal.value = false;
       rescheduleSubmitting.value = false;
     }
   };
 
-  const rescheduleDisplay = computed(() => ({
-    studentName: getStudentName(rescheduleForm.value.student_id),
-    subjectLabel: getSubjectLabel(rescheduleForm.value.subject),
-    originalSlot: `${dayLabel(rescheduleForm.value.original_day)} ${rescheduleForm.value.original_start}~${rescheduleForm.value.original_end}`,
-  }));
+  const rescheduleDisplay = computed(() => {
+    const form = rescheduleForm.value;
+    const lesson = lessonDisplay?.(form.subject, form, form.course_id);
+    return {
+      studentName: lesson?.studentName || allStudents.value.find(s => s.id === form.student_id)?.name || '—',
+      subjectLabel: lesson?.subjectLabel ?? getSubjectLabel(form.subject, form),
+      originalSlot: `${dayLabel(form.original_day)} ${form.original_start}~${form.original_end}`,
+    };
+  });
 
   return {
     showRescheduleModal,
@@ -167,6 +190,7 @@ export function useCalendarReschedule({
     rescheduleSubmitting,
     rescheduleError,
     onRescheduleNewStartChange,
+    beginReschedule,
     openRescheduleModal,
     submitReschedule,
   };

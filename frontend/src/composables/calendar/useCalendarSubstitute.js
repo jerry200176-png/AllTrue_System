@@ -90,7 +90,7 @@ export function useCalendarSubstitute({
         student_id: Number(course.student_id || 0) || null,
         student_name: getStudentName(course.student_id),
         subject_id: course.subject_id || null,
-        subject_label: getSubjectLabel(course.subject),
+        subject_label: getSubjectLabel(course.subject, course, baseId),
         class_type: course.class_type || '',
         session_date: dateStr,
         start_time: (course.start_time || '').toString().slice(0, 5),
@@ -186,7 +186,7 @@ export function useCalendarSubstitute({
       : '';
     return {
       studentName: getStudentName(substituteForm.value.student_id),
-      subjectLabel: getSubjectLabel(substituteForm.value.subject),
+      subjectLabel: getSubjectLabel(substituteForm.value.subject, substituteForm.value),
       sessionSlot: targetSlot ? `${originalSlot} → ${targetSlot}` : originalSlot,
     };
   });
@@ -226,7 +226,7 @@ export function useCalendarSubstitute({
       student_id: Number(modalForm.value.student_id || 0) || null,
       student_name: getStudentName(modalForm.value.student_id),
       subject_id: modalForm.value.subject_id || null,
-      subject_label: getSubjectLabel(modalForm.value.subject),
+      subject_label: getSubjectLabel(modalForm.value.subject, modalForm.value, courseId),
       class_type: modalForm.value.class_type || '',
       session_date: exactDate,
       start_time: (modalForm.value.start_time || '').toString().slice(0, 5),

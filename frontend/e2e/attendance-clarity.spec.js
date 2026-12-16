@@ -128,6 +128,13 @@ for (const [width, height] of [[390, 844], [402, 874], [1536, 784]]) {
     const section = page.getByRole('region', { name: '今日已標記狀態堂次' });
     const rows = section.getByRole('listitem');
     await expect(rows).toHaveCount(4);
+    // A shared fixture stylesheet once imported TrueFit's global A4 print
+    // margins into attendance. Compare page rules, not just screen pixels.
+    const pageRules = await page.evaluate(() => Array.from(document.styleSheets)
+      .filter(sheet => !sheet.href || new URL(sheet.href).origin === location.origin)
+      .flatMap(sheet => Array.from(sheet.cssRules, rule => rule.cssText))
+      .filter(css => css.startsWith('@page')));
+    expect(pageRules).toEqual([]);
     await expect(section.locator('[data-slot="status-badge"]')).toHaveText(['到班', '遲到', '請假(待審)', '缺席']);
     expect(await section.locator('[data-slot="status-badge"]').evaluateAll(nodes => nodes.map(node => node.dataset.tone))).toEqual(['success', 'warning', 'warning', 'danger']);
     await expect(rows.first()).not.toContainText(note);

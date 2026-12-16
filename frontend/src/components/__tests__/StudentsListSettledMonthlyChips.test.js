@@ -44,3 +44,27 @@ it('In-App #345: a settled monthly course with Stop=0 is labelled history, never
     wrapper.unmount();
   }
 });
+
+it('keeps parentheses that distinguish configured subject names on actual student rows', async () => {
+  const labels = ['(國中)寫作', '寫作(國中)', '寫作(高中)'];
+  const courses = labels.map((name, i) => ({ id: 8010 + i, subject: 'Math', subject_name: name,
+    payment_type: 'monthly', status: 'active', payment_status: 'paid' }));
+  vi.stubGlobal('fetch', vi.fn(async (input) => {
+    const url = String(input);
+    return Response.json(url.includes('/student-classes') ? { data: courses }
+      : url.includes('/students?') ? { data: [{ id: 2001, name: '合成學生', status: 'active' }], total: 1 }
+        : { data: [] });
+  }));
+  const wrapper = shallowMount(StudentsList, { props: { branchId: 1 } });
+  try {
+    await flushPromises();
+    const row = wrapper.get('[data-testid="student-row"]');
+    await row.trigger('click');
+    await flushPromises();
+    const chips = row.findAll('[data-testid="student-subject-chip"]').map(c => c.text());
+    expect(chips).toHaveLength(labels.length);
+    for (const label of labels) expect(chips.some(text => text.includes(label))).toBe(true);
+  } finally {
+    wrapper.unmount();
+  }
+});

@@ -16,7 +16,7 @@ export function useDirectorBranchAuthorization() {
     pending = null;
   }
 
-  function load(contextKey, fetchCampuses, applyCampuses, { timeoutMs = 25_000, refresh = false } = {}) {
+  function load(contextKey, fetchCampuses, applyCampuses, { timeoutMs = 25_000, refresh = false, credential = () => true } = {}) {
     if (status.value === 'loading' && identity.value === contextKey && pending) return pending;
     if (status.value === 'ready' && identity.value === contextKey && !refresh) return Promise.resolve(true);
     const preserveReady = refresh && status.value === 'ready' && identity.value === contextKey;
@@ -39,12 +39,22 @@ export function useDirectorBranchAuthorization() {
     pending = (async () => {
       let timer;
       try {
-        const campuses = await Promise.race([
-          Promise.resolve().then(fetchCampuses),
-          new Promise((_, reject) => {
-            timer = setTimeout(() => reject(new Error('campus authorization timed out')), timeoutMs);
-          }),
-        ]);
+        const deadline = new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('campus authorization timed out')), timeoutMs);
+        });
+        // A renewed session can have a different list even when the role is unchanged.
+        // Re-read once within the same timeout. Never publish the superseded list.
+        let campuses;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const issued = credential();
+          if (!issued || ownRequest !== requestId) break;
+          const list = await Promise.race([Promise.resolve().then(fetchCampuses), deadline]);
+          if (ownRequest !== requestId) return false;
+          if (credential() === issued) {
+            campuses = list;
+            break;
+          }
+        }
         if (ownRequest !== requestId) return false;
         const ids = Array.isArray(campuses) ? campuses.map((campus) => Number(campus?.id)) : [];
         if (!ids.length || ids.some((id) => !Number.isSafeInteger(id) || id <= 0)) {

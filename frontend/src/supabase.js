@@ -8,6 +8,8 @@
  * In production, /api resolves to the same origin (Nginx on port 80).
  */
 import { actingAsHeaders } from './lib/staffActingContext.js';
+import { readStoredSession } from './lib/authSessionIdentity.js';
+import { captureRequestScope, changedPageOwner, pageOwner } from './lib/requestScope.js';
 import { humanizeApiErrorMessage } from './lib/humanizeApiErrorMessage.js';
 
 const API_BASE = (import.meta.env.VITE_API_BASE || '/api') + '/v1';
@@ -245,7 +247,7 @@ class QueryBuilder {
         let url, options;
 
         // Read session token from localStorage and include in all requests
-        const session = JSON.parse(localStorage.getItem('alltrue_session') || 'null');
+        const session = readStoredSession();
         const token = session?.access_token;
         const actingHeaders = actingAsHeaders();
         const authHeaders = token
@@ -338,6 +340,12 @@ class QueryBuilder {
         }
 
         if ((resp.status === 401 || resp.status === 419) && token) {
+            // The response belongs to the original request. A sign-in or token
+            // refresh in any tab must not be cleared by a previous session's 401.
+            const latest = readStoredSession();
+            if (latest?.access_token !== token || changedPageOwner(pageOwner(session), pageOwner(latest))) {
+                return { data: null, error: { message: '登入狀態已變更，請先核對結果。' } };
+            }
             return forceSignOut(json?.error?.message || '登入已過期，請重新登入');
         }
 
@@ -371,9 +379,18 @@ class QueryBuilder {
     }
 }
 
+// Only publish the result while the original login screen still owns the session.
+// Both password and account-choice responses may outlive the page that sent them.
+const loginChanged = () => ({ data: null, error: { message: '登入狀態已變更，請重新開啟教務系統。' } });
+function captureLogin() {
+    const current = captureRequestScope();
+    const token = readStoredSession()?.access_token;
+    return () => current() && token === readStoredSession()?.access_token;
+}
+
 // Auth module
 const auth = {
-    _session: JSON.parse(localStorage.getItem('alltrue_session') || 'null'),
+    _session: readStoredSession(),
     _listeners: [],
 
     async getSession() {
@@ -395,6 +412,8 @@ const auth = {
     },
 
     async _postLogin(path, payload) {
+        if (readStoredSession()?.access_token) return loginChanged();
+        const current = captureLogin();
         const resp = await fetch(`${API_BASE}${path}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...JSON_ACCEPT_HEADER },
@@ -444,6 +463,7 @@ const auth = {
             }
         }
 
+        if (!current()) return loginChanged();
         if (result.data?.session) {
             this._session = result.data.session;
             localStorage.setItem('alltrue_session', JSON.stringify(this._session));
@@ -491,6 +511,7 @@ const auth = {
     },
 
     async signUp({ account, email, password, options }) {
+        const current = captureLogin();
         const name = options?.data?.name || options?.data?.username || '';
         const loginAccount = (account ?? email ?? '').trim();
         const role = options?.data?.role || 'teacher';
@@ -544,6 +565,7 @@ const auth = {
         } catch {
             result.error = { message: '伺服器回應異常' };
         }
+        if (!current()) return loginChanged();
         if (result.data?.session) {
             this._session = result.data.session;
             localStorage.setItem('alltrue_session', JSON.stringify(this._session));

@@ -2,6 +2,9 @@
  * Staff multi-role acting context (in-app #299 Phase B).
  * Client-stored acting_as is context only — server validates capability + campus scope.
  */
+import { captureRequestScope } from './requestScope.js';
+import { readStoredSession } from './authSessionIdentity.js';
+
 export const ACTING_AS_STORAGE_KEY = 'alltrue_acting_as';
 export const ACTING_AS_HEADER = 'X-Acting-As';
 const VALID = new Set(['director', 'teacher']);
@@ -86,7 +89,7 @@ export function formatContextChipLabel(context, campusIds, nameById = {}) {
  * screens call fetch() directly. Keeping the bridge here prevents those
  * screens from silently reverting to the account's legacy User.type.
  */
-export function installActingAsFetchBridge(target = globalThis) {
+export function installActingAsFetchBridge(target = globalThis, canSend = () => true) {
   if (!target?.fetch || target.__alltrueActingAsFetchBridge) return;
   const HeadersCtor = target.Headers || globalThis.Headers;
   if (typeof HeadersCtor !== 'function') return;
@@ -94,7 +97,7 @@ export function installActingAsFetchBridge(target = globalThis) {
   target.fetch = (input, init = {}) => {
     let url;
     try {
-      const rawUrl = typeof input === 'string' ? input : input?.url;
+      const rawUrl = typeof input === 'string' ? input : input?.url ?? input?.href;
       url = new URL(rawUrl || '', target.location?.href);
     } catch {
       return originalFetch(input, init);
@@ -103,22 +106,34 @@ export function installActingAsFetchBridge(target = globalThis) {
     const isApiRequest = origin && url.origin === origin
       && url.pathname.startsWith('/api/v1/')
       && !url.pathname.startsWith('/api/v1/auth/');
-    const hasSession = Boolean(target.localStorage?.getItem?.('alltrue_session'));
-    const actingAs = hasSession ? readActingAs(target.sessionStorage ?? null, target.localStorage) : null;
-    if (!isApiRequest || !actingAs) return originalFetch(input, init);
+    if (!isApiRequest) return originalFetch(input, init);
+    if (!canSend()) return Promise.reject(new DOMException('Page closed', 'AbortError'));
+    const session = () => readStoredSession(target.localStorage?.getItem?.('alltrue_session') ?? null);
+    const login = session();
+    const actingAs = login && readActingAs(target.sessionStorage ?? null, target.localStorage);
+    if (!actingAs) return originalFetch(input, init);
+    const token = login.access_token;
     const headers = new HeadersCtor(input?.headers || undefined);
     new HeadersCtor(init?.headers || undefined).forEach((value, key) => headers.set(key, value));
     if (!headers.has(ACTING_AS_HEADER)) headers.set(ACTING_AS_HEADER, actingAs);
+    const method = String(init?.method || input?.method || 'GET').toUpperCase();
+    const current = captureRequestScope();
+    const last = readStoredActingAs(target.localStorage);
     const pending = originalFetch(input, { ...init, headers });
     // Draft-scoped requests own their recovery. A late 403 must not clear a newer role or replay their body.
     if (init?.retryActingAs === false || typeof pending?.then !== 'function') return pending;
     // Stale context (e.g. capability revoked): backend answers 403 acting_context_denied.
-    // Drop the stored context and retry once without the header.
+    // Only the still-current role may be cleared. Only reads are safe to repeat.
     return pending.then(async (resp) => {
       if (resp?.status !== 403) return resp;
       const body = await resp.clone().text().catch(() => '');
-      if (!body.includes('acting_context_denied')) return resp;
+      if (!body.includes('acting_context_denied') || !current() || !canSend() || session()?.access_token !== token
+        || (headers.has('Authorization') && headers.get('Authorization') !== `Bearer ${token}`)
+        || headers.get(ACTING_AS_HEADER) !== actingAs
+        || readStoredActingAs(target.localStorage) !== last
+        || (target.sessionStorage && readStoredActingAs(target.sessionStorage) !== actingAs)) return resp;
       writeActingAs(null, target.sessionStorage ?? null, target.localStorage);
+      if (!['GET', 'HEAD'].includes(method)) return resp;
       // Only replay requests that can be re-sent: string/URL input and no stream body
       // (a Request object or ReadableStream body may already be consumed).
       const replayable = (typeof input === 'string' || (typeof URL === 'function' && input instanceof URL))
