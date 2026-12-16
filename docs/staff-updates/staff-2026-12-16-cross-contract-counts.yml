@@ -5,10 +5,10 @@ updates:
       - director
       - super_admin
     importance: digest
-    title: 科目不明的重疊課程不再顯示「多科共用」
-    summary: 只有同一方案且每份合約都查得到不同科目，才會看到「多科共用」。請依上課和評量紀錄判斷是否需要處理。
+    title: 科目不明時不標示「多科共用」
+    summary: 同時段的合約須屬於同一方案，而且每份合約都查得到不同科目，才會顯示「多科共用」。
     items:
       - category: fixed
-        text: 科目資料不足或有科目重複時，重疊課程仍會留在審核清單。系統不會自動取消課程或調整堂數。
+        text: 所有重疊都會保留。請依上課和評量紀錄判斷，系統不會自動取消或扣堂。
     source_refs:
       - "changelog:2026-12-16:cross-contract-counts"
