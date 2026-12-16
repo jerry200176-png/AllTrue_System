@@ -1,4 +1,5 @@
 import { mount, flushPromises } from '@vue/test-utils';
+import axe from 'axe-core';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import MonthlyDraftsPanel from '../MonthlyDraftsPanel.vue';
 
@@ -20,7 +21,7 @@ const data = [
 ];
 const res = (body, ok = true, status = 200) => ({ ok, status, json: async () => body });
 let wrapper;
-const mountIt = () => mount(MonthlyDraftsPanel, { global: { stubs: { teleport: true } } });
+const mountIt = () => mount(MonthlyDraftsPanel, { attachTo: document.body });
 const btn = (t) => wrapper.findAll('button').find((b) => b.text().includes(t));
 
 beforeEach(() => {
@@ -64,10 +65,12 @@ it('batch confirm renews each selected row with proposed_end_date; failure shows
   });
   wrapper = mountIt();
   await flushPromises();
-  await wrapper.find('thead input[type=checkbox]').setValue(true);
+  await wrapper.find('thead [role=checkbox]').trigger('click');
   expect(btn('確認開立 2 筆（共 NT$ 8,000）')).toBeTruthy();
   await btn('確認開立 2 筆').trigger('click');
-  await btn('確定開立').trigger('click');
+  await flushPromises();
+  await vi.waitFor(() => expect(document.body.querySelector('[data-testid="confirm-dialog-confirm"]')).toBeTruthy());
+  document.body.querySelector('[data-testid="confirm-dialog-confirm"]').click();
   await flushPromises();
   const renews = mockFetch.mock.calls.filter(([u]) => String(u).includes('renew-monthly'));
   expect(renews.map(([u]) => u)).toEqual([
@@ -81,21 +84,28 @@ it('disables confirm for a past proposed end date', async () => {
   wrapper = mountIt();
   await flushPromises();
   const past = wrapper.findAll('tbody tr')[2];
-  expect(past.find('input[type=checkbox]').attributes('disabled')).toBeDefined();
+  expect(past.find('[role=checkbox]').attributes('disabled')).toBeDefined();
   expect(past.text()).toContain('不能開立');
-  expect(past.findAll('button')).toHaveLength(0);
+  expect(past.findAll('button:not([role=checkbox])')).toHaveLength(0);
 });
 
 it('#4488 select-all covers only rows that can be opened and reads checked / mixed', async () => {
   wrapper = mountIt();
   await flushPromises();
-  const head = () => wrapper.find('thead input[type=checkbox]').element;
-  await wrapper.find('thead input[type=checkbox]').setValue(true);
+  const head = () => wrapper.find('thead [role=checkbox]').element;
+  await wrapper.find('thead [role=checkbox]').trigger('click');
   // Row 3's period already ended (disabled), so "all" means rows 1 and 2.
-  expect(head().checked).toBe(true);
-  expect(head().indeterminate).toBe(false);
-  await wrapper.find('input[aria-label="選取 學生1"]').setValue(false);
-  expect(head().checked).toBe(false);
-  expect(head().indeterminate).toBe(true);
+  expect(head().getAttribute('aria-checked')).toBe('true');
+  await wrapper.find('[aria-label="選取 學生1"]').trigger('click');
+  expect(head().getAttribute('aria-checked')).toBe('mixed');
   expect(btn('確認開立 1 筆')).toBeTruthy();
+});
+
+it('has no axe violations with all three sections and a selection bar', async () => {
+  wrapper = mountIt();
+  await flushPromises();
+  await wrapper.find('thead [role=checkbox]').trigger('click');
+  const r = await axe.run(wrapper.element, { rules: { 'color-contrast': { enabled: false } } });
+  expect(r.violations.map((v) => v.id)).toEqual([]);
+  expect(wrapper.find('[data-testid="mdp-bulk"]').exists()).toBe(true);
 });

@@ -73,6 +73,7 @@
 @source "./components/truefit/TrueFitStageForm.vue";
 @source "./components/tuition/FeeLedgerPanel.vue";
 @source "./components/tuition/LegacyPaidFlagActions.vue";
+@source "./components/tuition/MonthlyDraftsPanel.vue";
 @source "./components/tuition/MonthlyRosterPanel.vue";
 @source "./components/tuition/RefundDialog.vue";
 @source "./components/tuition/WaiveCourseDialog.vue";
