@@ -223,11 +223,10 @@ final class PopOperationController extends Controller
             return response()->json(['message' => 'Unauthorized'], 401);
         }
         try {
-            $result = $service->withdrawOwnRequest($requestId, (string) $request->attributes->get('auth_actor'));
+            $result = $service->withdrawOwnRequest($requestId, (string) $request->attributes->get('auth_actor'), (int) $request->attributes->get('api_client_id'));
         } catch (RuntimeException $e) {
             return response()->json(['message' => 'POP withdrawal rejected', 'reason_code' => $e->getMessage()], $this->errorStatus($e));
         }
-        Log::info('POP machine request withdrawn', ['api_client_id' => (int) $request->attributes->get('api_client_id'), 'request_id' => $requestId]);
 
         return response()->json(['data' => $result]);
     }

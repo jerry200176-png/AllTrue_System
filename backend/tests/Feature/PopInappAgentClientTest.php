@@ -155,9 +155,18 @@ final class PopInappAgentClientTest extends TestCase
 
         $withdraw('k-mine', $id)->assertOk()->assertJsonPath('data.status', 'cancelled');
         $this->assertSame('cancelled', $this->storedStatus($id));
+        $this->assertSame(1, DB::table('security_audit_events')->where('event_type', 'pop.operation.withdraw')->count());
         // Withdrawn is final: neither a second withdrawal nor a new preview brings it back.
         $withdraw('k-mine', $id)->assertConflict();
         $this->machineDryRun('k-mine', $id)->assertConflict();
+        // A human approval cannot revive it either.
+        try {
+            $this->service()->approve($id, 'founder-go-withdrawn', 'user:' . $this->admin->id, 'super_admin', str_repeat('a', 40), (int) $this->admin->id);
+            $this->fail('A withdrawn request was approved.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('already cancelled', $e->getMessage());
+        }
+        $this->assertNotSame('succeeded', $this->service()->runApprovedLocally($id)['status'] ?? null);
         $fresh = (string) $this->machineDraft('k-mine', $this->campus, [$this->bug('resolved')], 'req-never-previewed')->json('data.id');
         $withdraw('k-mine', $fresh)->assertOk();
         $this->machineDryRun('k-mine', $fresh)->assertConflict();
