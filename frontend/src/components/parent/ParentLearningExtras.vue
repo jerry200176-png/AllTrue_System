@@ -12,6 +12,8 @@ defineProps({
   attendanceHistory: { type: Array, default: () => [] },
   showAllAttendance: { type: Boolean, default: false },
   crossCampusActionsEnabled: { type: Boolean, default: true },
+  fbStudent: { type: Object, default: null },
+  fbSwitching: { type: Boolean, default: false },
   fbCategories: { type: Array, default: () => [] },
   fbCategory: { type: String, default: '' },
   fbRating: { type: Number, default: 0 },
@@ -114,13 +116,21 @@ const attendanceTone = (status) => {
             <ChevronDown class="tw:size-5 tw:shrink-0 tw:text-tpl-secondary tw:transition-transform tw:group-open:rotate-180" aria-hidden="true" />
           </summary>
 
-          <div class="tw:mt-4 tw:flex tw:flex-col tw:gap-3.5 tw:border-t tw:border-border tw:pt-4">
-            <div v-if="fbSuccess" class="tw:flex tw:items-center tw:gap-2 tw:rounded-2xl tw:bg-[var(--ds-success-wash)] tw:px-4 tw:py-3 tw:text-tpl-caption tw:font-medium tw:text-[var(--ds-success-text)]">
+          <fieldset
+            class="tw:m-0 tw:mt-4 tw:flex tw:min-w-0 tw:flex-col tw:gap-3.5 tw:border-0 tw:border-t tw:border-border tw:p-0 tw:pt-4"
+            aria-label="填寫建議"
+            :disabled="fbSubmitting || fbSwitching"
+          >
+            <div v-if="fbSuccess" role="status" class="tw:flex tw:items-center tw:gap-2 tw:rounded-2xl tw:bg-[var(--ds-success-wash)] tw:px-4 tw:py-3 tw:text-tpl-caption tw:font-medium tw:text-[var(--ds-success-text)]">
               <CheckCircle2 class="tw:size-5 tw:shrink-0" aria-hidden="true" />
               <span>感謝您的寶貴建議！全真團隊將認真參考。</span>
             </div>
 
             <template v-else>
+              <p id="parent-suggestion-recipient" role="status" class="tw:m-0 tw:[overflow-wrap:anywhere] tw:text-tpl-body tw:font-semibold tw:text-foreground">
+                <template v-if="fbSwitching">正在切換學生或分校，請稍候。</template>
+                <template v-else>{{ fbStudent?.name || '目前學生' }} · 收件分校 {{ fbStudent?.campus_name || '學生所屬分校' }}</template>
+              </p>
               <div>
                 <p class="tw:m-0 tw:mb-2 tw:text-tpl-caption tw:font-semibold tw:text-foreground">選擇類型</p>
                 <div class="tw:flex tw:flex-wrap tw:gap-2">
@@ -131,6 +141,7 @@ const attendanceTone = (status) => {
                     class="tw:inline-flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:rounded-full tw:border-0 tw:px-4 tw:text-tpl-caption tw:font-semibold tw:transition-colors"
                     :class="fbCategory === c.key ? 'tw:bg-primary tw:text-primary-foreground' : 'tw:bg-secondary tw:text-foreground'"
                     :disabled="!crossCampusActionsEnabled"
+                    :aria-pressed="fbCategory === c.key"
                     @click="emit('update:fbCategory', c.key)"
                   >{{ c.label }}</button>
                 </div>
@@ -181,6 +192,7 @@ const attendanceTone = (status) => {
                 type="button"
                 class="tw:h-12 tw:w-full tw:rounded-full tw:text-[length:var(--tpl-text-body)] tw:font-semibold tw:shadow-none"
                 :disabled="!fbCanSubmit || !crossCampusActionsEnabled"
+                aria-describedby="parent-suggestion-recipient"
                 @click="emit('submit-voice')"
               >
                 {{ fbSubmitting ? '送出中…' : '送出建議' }}
@@ -189,7 +201,7 @@ const attendanceTone = (status) => {
                 目前為跨分校唯讀狀態，意見送出功能暫未開放。
               </p>
             </template>
-          </div>
+          </fieldset>
         </details>
       </CardContent>
     </Card>

@@ -62,7 +62,7 @@
           <div class="tw:flex tw:items-center tw:justify-between tw:gap-3">
             <div class="tw:min-w-0 tw:flex-1">
               <h2 class="tw:m-0 tw:truncate tw:text-tpl-page tw:font-bold tw:tracking-tight tw:text-foreground">{{ dashboard.student?.name || '學生' }}</h2>
-              <p v-if="dashboard.student?.grade || dashboard.student?.campus_name" class="tw:m-0 tw:mt-0.5 tw:text-tpl-caption tw:text-tpl-secondary">
+              <p v-if="dashboard.student?.grade || dashboard.student?.campus_name" class="tw:m-0 tw:mt-0.5 tw:[overflow-wrap:anywhere] tw:text-tpl-caption tw:text-tpl-secondary">
                 {{ [dashboard.student?.grade, dashboard.student?.campus_name].filter(Boolean).join('・') }}
               </p>
             </div>
@@ -87,7 +87,7 @@
                 v-for="s in students"
                 :key="s.id"
                 type="button"
-                class="pp-chip tw:inline-flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:rounded-full tw:border-0 tw:px-4 tw:text-tpl-caption tw:font-semibold tw:transition-colors tw:disabled:opacity-60"
+                class="pp-chip tw:inline-flex tw:min-h-11 tw:max-w-full tw:[overflow-wrap:anywhere] tw:cursor-pointer tw:items-center tw:rounded-full tw:border-0 tw:px-4 tw:text-tpl-caption tw:font-semibold tw:transition-colors tw:disabled:opacity-60"
                 :class="s.id === dashboard.student?.id ? 'active tw:bg-primary tw:text-primary-foreground' : 'tw:bg-secondary tw:text-foreground tw:hover:bg-muted'"
                 :aria-pressed="s.id === dashboard.student?.id"
                 :disabled="switchingScope"
@@ -177,12 +177,14 @@
           :show-all-attendance="showAllAttendance"
           :cross-campus-actions-enabled="crossCampusActionsEnabled"
           :fb-categories="fbCategories"
-          v-model:fb-category="fbCategory"
-          v-model:fb-rating="fbRating"
-          v-model:fb-content="fbContent"
-          :fb-submitting="fbSubmitting"
-          :fb-success="fbSuccess"
-          :fb-error="fbError"
+          :fb-student="dashboard.student"
+          :fb-switching="suggestionSwitching"
+          v-model:fb-category="suggestion.category"
+          v-model:fb-rating="suggestion.rating"
+          v-model:fb-content="suggestion.content"
+          :fb-submitting="suggestion.submitting"
+          :fb-success="suggestion.success"
+          :fb-error="suggestion.error"
           :fb-can-submit="fbCanSubmit"
           @panel-ready="revealPanel('attendance')"
           @show-all-attendance="showAllAttendance = true"
@@ -276,7 +278,7 @@
 import { BookOpen, CalendarDays, Home, Loader2, ReceiptText, Settings } from 'lucide-vue-next';
 import { onBeforeUnmount, onMounted, ref, computed, nextTick, watch } from 'vue';
 import { recordsPerPage, useParentLearningPages } from '../composables/useParentLearningPages';
-import { getParentDashboard, parentLogin, parentLoginLine, parentSwitchStudent, upsertParentLearningRecordFeedback, parentReplyLearningRecordFeedback, getParentLearningRecordFeedback, submitParentFeedback, parentRequestLeave, getParentNotificationPreferences, setParentNotificationPreferences } from '../api';
+import { getParentDashboard, parentLogin, parentLoginLine, parentSwitchStudent, upsertParentLearningRecordFeedback, parentReplyLearningRecordFeedback, getParentLearningRecordFeedback, parentRequestLeave, getParentNotificationPreferences, setParentNotificationPreferences } from '../api';
 import { trackParentPortalEvent } from '../lib/adoptionTelemetry';
 import { defineAsyncControl } from '../components/defineAsyncPage';
 import ParentHome from '../components/parent/ParentHome.vue';
@@ -287,6 +289,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SlidingIndicator } from '../components/motion';
+import { useParentSuggestion } from '../composables/useParentSuggestion';
 import { pickNextLesson, pickAmountDueForDashboard, pickLatestFeedback } from '../lib/parentHome';
 import { lessonStatusLabel } from '../lib/parentLabels';
 import { isSessionStartedOrPast, isLateLeave, canRequestParentLeave } from '../lib/parentLeavePolicy';
@@ -454,13 +457,6 @@ const billingBadgeCount = computed(() => {
 });
 
 // ─── 家長建議回饋 ────────────────────────────────────────────────────
-const fbCategory = ref('');
-const fbRating = ref(0);
-const fbContent = ref('');
-const fbSubmitting = ref(false);
-const fbError = ref('');
-const fbSuccess = ref(false);
-
 const fbCategories = [
   { key: 'teaching', label: '老師教學' },
   { key: 'schedule', label: '課程安排' },
@@ -468,29 +464,6 @@ const fbCategories = [
   { key: 'other',    label: '其他建議' },
 ];
 
-const fbCanSubmit = computed(() => fbCategory.value && fbContent.value.trim().length >= 10 && !fbSubmitting.value);
-
-async function submitFeedbackForm() {
-  if (!fbCanSubmit.value) return;
-  fbSubmitting.value = true;
-  fbError.value = '';
-  try {
-    await submitParentFeedback(token.value, {
-      category: fbCategory.value,
-      content:  fbContent.value.trim(),
-      rating:   fbRating.value || null,
-    });
-    fbSuccess.value = true;
-    fbCategory.value = '';
-    fbRating.value = 0;
-    fbContent.value = '';
-    setTimeout(() => { fbSuccess.value = false; }, 5000);
-  } catch (e) {
-    fbError.value = e.message || '剛剛沒有送出，請再試一次';
-  } finally {
-    fbSubmitting.value = false;
-  }
-}
 // PRD-B 追加修正（2026-04-18 晚間）：家長端仍會看到舊版「相同 Phone」帶出的兄弟姊妹名單，
 // 根因為 localStorage 的 parent_portal_students 舊快取未清。改用「伺服器回應為唯一來源」，
 // 登入/dashboard/切換成功後 setStudents() 一律以最新回應覆寫；不再從 localStorage 初始化。
@@ -727,6 +700,11 @@ const statusLabel = lessonStatusLabel;
 const crossCampusActionsEnabled = computed(() => {
   const mode = dashboard.value?.cross_campus_access;
   return !dashboard.value?.identity_group_id || mode === 'actions';
+});
+const {
+  draft: suggestion, switching: suggestionSwitching, canSubmit: fbCanSubmit, submit: submitFeedbackForm,
+} = useParentSuggestion({
+  token, dashboard, appliedCampusScope, switchingStudent, switchingCampus, crossCampusActionsEnabled,
 });
 
 const canRequestLeave = (session) => !switchingScope.value && canRequestParentLeave(session, crossCampusActionsEnabled.value);
@@ -1010,7 +988,9 @@ const switchStudent = async (studentId) => {
     campusScope.value = 'all';
     appliedCampusScope.value = 'all';
     activeTab.value = 'home';
+    // The token now belongs to the new student. Never keep the previous one on screen if the read fails.
     await loadDashboard();
+    if (dashboard.value?.student?.id !== studentId) dashboard.value = null;
   } catch (e) {
     console.error('Switch student failed:', e);
     switchError.value = e.message || '還沒切換成功，請再試一次';
