@@ -105,6 +105,27 @@ describe('bug report attachments', () => {
     document.body.innerHTML = '';
   });
 
+  it('opens a normal calendar draft from the compact header and restores the exact trigger', async () => {
+    const trigger = document.createElement('button');
+    trigger.dataset.calendarFeedback = '';
+    document.body.appendChild(trigger);
+    const wrapper = mount(BugReportLauncher, { props: { branchId: 9, currentPageKey: 'calendar' } });
+    try {
+      trigger.dispatchEvent(new CustomEvent('alltrue-open-bug-report', { bubbles: true }));
+      await flushPromises();
+      const s = wrapper.vm.$.setupState;
+      expect(s.draft).toMatchObject({ page: 'calendar', sourceBranch: 9, prefilled: false });
+      expect(bodyElement('#bug-report-description').value).toBe('');
+      expect(bodyElement('#bug-related-reference').value).toBe('');
+      s.requestCloseForm();
+      await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
+      expect(submitBugReport).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+      trigger.remove();
+    }
+  });
+
   it('extracts image files, names pasted blobs, and validates limits', () => {
     const image = makeFile('screen.png');
     const text = { kind: 'string', type: 'text/plain', getAsFile: () => null };

@@ -28,9 +28,10 @@ export function resolveCalendarFocusCourse(courses = [], { studentId, courseId }
   const sid = normalizeNavigationId(studentId);
   const cid = normalizeNavigationId(courseId);
   const list = Array.isArray(courses) ? courses : [];
-  if (cid) {
-    const exact = list.find((course) => courseIdOf(course) === cid && (!sid || normalizeNavigationId(course?.student_id) === sid));
-    if (exact) return exact;
+  if (studentId != null && studentId !== '' && !sid) return null;
+  if (courseId != null && courseId !== '') {
+    if (!cid) return null;
+    return list.find((course) => courseIdOf(course) === cid && (!sid || normalizeNavigationId(course?.student_id) === sid)) || null;
   }
   if (sid) return list.find((course) => normalizeNavigationId(course?.student_id) === sid) || null;
   return null;

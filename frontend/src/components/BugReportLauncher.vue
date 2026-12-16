@@ -716,6 +716,10 @@ function onWindowResize() {
 // in-app #446: other screens (e.g. the student ledger) open the form pre-filled with IDs for something staff cannot fix themselves.
 function onOpenRequest(event) {
   if (showForm.value) return;
+  if (props.currentPageKey === 'calendar' && event.target?.matches?.('[data-calendar-feedback]')) {
+    openForm(event.target);
+    return;
+  }
   const d = event?.detail || {};
   openForm(document.activeElement, true);
   if (!draft.value) return;

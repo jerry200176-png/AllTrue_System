@@ -69,7 +69,7 @@ export function useCalendarLeaveExtra({
     if (!plan || !leavePreviewSuccessKey.value) return null;
     if (plan.applicable === true) return {
       title: '請假與續約順延影響預覽',
-      summary: `${getStudentName(leaveForm.value.student_id)}｜${getSubjectLabel(leaveForm.value.subject)}｜${leaveForm.value.schedule_date}`,
+      summary: `${getStudentName(leaveForm.value.student_id)}｜${getSubjectLabel(leaveForm.value.subject, leaveForm.value)}｜${leaveForm.value.schedule_date}`,
       items: successorImpactItems(plan),
       blockers: plan.blockers,
       date: leaveForm.value.schedule_date,
@@ -90,7 +90,7 @@ export function useCalendarLeaveExtra({
     }
     return {
       title: '請假送出前影響預覽',
-      summary: `${getStudentName(leaveForm.value.student_id)}｜${getSubjectLabel(leaveForm.value.subject)}｜${leaveForm.value.schedule_date}`,
+      summary: `${getStudentName(leaveForm.value.student_id)}｜${getSubjectLabel(leaveForm.value.subject, leaveForm.value)}｜${leaveForm.value.schedule_date}`,
       items,
     };
   });
@@ -304,7 +304,7 @@ export function useCalendarLeaveExtra({
 
   const leaveDisplay = computed(() => ({
     studentName: getStudentName(leaveForm.value.student_id),
-    subjectLabel: getSubjectLabel(leaveForm.value.subject),
+    subjectLabel: getSubjectLabel(leaveForm.value.subject, leaveForm.value),
     originalSlot: `${dayLabel(leaveForm.value.day_of_week)} ${leaveForm.value.start_time}~${leaveForm.value.end_time}`,
   }));
 

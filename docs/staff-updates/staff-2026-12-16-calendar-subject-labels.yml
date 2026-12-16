@@ -1,0 +1,19 @@
+updates:
+  - id: staff-2026-12-16-calendar-subject-labels
+    published_at: "2026-12-16"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 行事曆與列印保留原科目名稱
+    summary: 原本設定為「自然」或「地科」的課程，在行事曆和紙本課表會顯示原名，方便排課時區分。
+    items:
+      - category: fixed
+        text: 學生列表保留完整科目名稱，例如「寫作(國中)」和「寫作(高中)」可以分開辨認。
+      - category: fixed
+        text: 請假和代課時可用原科目名稱核對課程。調課成功後，提示會顯示送出時的學生、科目和時段。
+      - category: fixed
+        text: 切換分校或身分後，請重新選取要調課的課程。原本的視窗會關閉。
+    source_refs:
+      - "changelog:2026-12-16:calendar-subject-labels"

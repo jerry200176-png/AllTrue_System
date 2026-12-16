@@ -1,5 +1,6 @@
 // Past lessons that clash with another campus are saved anyway (#5588); the server sends the reminder in the
 // X-Schedule-Warnings header (URL-encoded, one message per line) and every successful write shows it here.
+import { captureRequestScope } from './requestScope.js';
 import { useToast } from '../composables/useToast';
 
 export const SCHEDULE_WARNINGS_HEADER = 'X-Schedule-Warnings';
@@ -20,8 +21,10 @@ export function installScheduleWarnings(target = typeof window === 'undefined' ?
   installed = true;
   const orig = target.fetch.bind(target);
   target.fetch = async (input, init) => {
+    const current = captureRequestScope();
     const res = await orig(input, init);
-    scheduleWarningsFrom(res).forEach(show);
+    const warnings = scheduleWarningsFrom(res);
+    if (warnings.length && current()) warnings.forEach(show);
     return res;
   };
 }
