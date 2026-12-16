@@ -24,7 +24,6 @@
   "src/components/learning-records/LearningRecordExportModal.vue",
   "src/components/students/StudentLearningTimeline.vue",
   "src/components/tuition/BillQuickView.vue",
-  "src/components/tuition/MonthlyDraftsPanel.vue",
   "src/components/tuition/PaymentAllocation.vue",
   "src/pages/BranchManagementPage.vue",
   "src/pages/ChatPage.vue",
