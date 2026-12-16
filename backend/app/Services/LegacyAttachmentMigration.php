@@ -3,7 +3,9 @@
 namespace App\Services;
 
 use Illuminate\Contracts\Filesystem\Filesystem;
+use Illuminate\Filesystem\FilesystemAdapter;
 use League\Flysystem\FilesystemException;
+use League\Flysystem\Local\LocalFilesystemAdapter;
 use League\Flysystem\UnableToCreateDirectory;
 
 /** Move one legacy attachment between the two local disks. Never publish a partial copy. */
@@ -17,10 +19,16 @@ final class LegacyAttachmentMigration
     // Private work directory outside public uploads, chat/bug downloads and upload backups.
     private const STAGING = '.legacy-attachment-migration';
 
+    private readonly bool $localDisks;
+
     public function __construct(
         private readonly Filesystem $public,
         private readonly Filesystem $local,
-    ) {}
+    ) {
+        // Never interpret object-store keys or read-only adapters as host filesystem paths.
+        $this->localDisks = $public instanceof FilesystemAdapter && $public->getAdapter() instanceof LocalFilesystemAdapter
+            && $local instanceof FilesystemAdapter && $local->getAdapter() instanceof LocalFilesystemAdapter;
+    }
 
     /** A null result means verified. Failures are fixed, path-free categories for the daily summary. */
     public function transfer(string $path): ?string
@@ -35,8 +43,9 @@ final class LegacyAttachmentMigration
             if (!$this->safeLocation($this->local, $path)) {
                 return 'destination_mismatch';
             }
-            if (!$this->local->exists($path)) {
-                $failure = $this->publish($path, $bytes, $digest);
+            $existing = $this->local->exists($path);
+            if (!$existing) {
+                $failure = $this->publish($path, $bytes, $digest, $source);
                 if ($failure !== null) {
                     return $failure;
                 }
@@ -46,7 +55,8 @@ final class LegacyAttachmentMigration
             if ($copy === null || $copy === $source || !$this->matches($this->local, $path, $digest)) {
                 return 'destination_mismatch';
             }
-            if (!$this->matches($this->public, $path, $digest)) {
+            // A fresh publication already performed the application-level reread before linking.
+            if ($existing && !$this->matches($this->public, $path, $digest)) {
                 return 'source_changed';
             }
             // A same-length in-place edit leaves device, inode and size untouched.
@@ -75,6 +85,9 @@ final class LegacyAttachmentMigration
      */
     private function safeLocation(Filesystem $disk, string $path): bool
     {
+        if (!$this->localDisks) {
+            return false;
+        }
         clearstatcache(true);
         $root = realpath($disk->path(''));
         if ($root === false || str_contains($path, '\\')) {
@@ -131,22 +144,65 @@ final class LegacyAttachmentMigration
             ? $bytes : null;
     }
 
+    /**
+     * Flysystem can silently omit files in a directory that allows listing but not searching.
+     * Only a verifiably absent or empty directory means there is no work.
+     *
+     * @return list<string>|null
+     */
+    private function entries(Filesystem $disk, string $directory): ?array
+    {
+        if (!$this->safeLocation($disk, $directory)) {
+            return null;
+        }
+        $native = $disk->path($directory);
+        if (!file_exists($native)) {
+            return is_executable(dirname($native)) ? [] : null;
+        }
+        if (!is_dir($native) || !is_executable($native)) {
+            return null;
+        }
+        $names = @scandir($native, SCANDIR_SORT_NONE);
+
+        return $names === false ? null : array_values(array_diff($names, ['.', '..']));
+    }
+
+    /** @return \Generator<int,string|null> A null entry reports only the affected directory. */
+    public function sources(string $prefix): \Generator
+    {
+        $pending = [$prefix];
+        while ($pending !== []) {
+            $directory = array_pop($pending);
+            $names = $this->entries($this->public, $directory);
+            if ($names === null) {
+                yield null;
+                continue;
+            }
+            foreach ($names as $name) {
+                $path = $directory.'/'.$name;
+                if (is_dir($this->public->path($path))) {
+                    $pending[] = $path;
+                } else {
+                    yield $path;
+                }
+            }
+        }
+    }
+
     /** Reap only our own work files, including a failed unlink or a previous interrupted run. */
     public function retryCleanup(): int
     {
         $failed = 0;
         try {
-            if (!$this->local->exists(self::STAGING)) {
-                return 0;
-            }
-            if (!$this->safeLocation($this->local, self::STAGING)) {
+            $entries = $this->entries($this->local, self::STAGING);
+            if ($entries === null) {
                 return 1;
             }
-            foreach ($this->local->files(self::STAGING) as $part) {
-                if (dirname($part) !== self::STAGING || !preg_match('/\Av1-[a-f0-9]{32}\.part\z/', basename($part))) {
+            foreach ($entries as $name) {
+                if (!preg_match('/\Av1-[a-f0-9]{32}\.part\z/', $name)) {
                     continue;
                 }
-                if (!$this->removeTemporary($part)) {
+                if (!$this->removeTemporary(self::STAGING.'/'.$name)) {
                     ++$failed;
                 }
             }
@@ -163,8 +219,11 @@ final class LegacyAttachmentMigration
             if (!$this->safeLocation($this->local, $part)) {
                 return false;
             }
-            if (!$this->local->exists($part)) {
-                return true;
+            $native = $this->local->path($part);
+            if (!file_exists($native)) {
+                // A failed put may not have created the work directory at all.
+                $parent = dirname($native);
+                return is_executable($parent) || (!file_exists($parent) && is_executable(dirname($parent)));
             }
             return $this->identity($this->local, $part) !== null && $this->deleteAndConfirm($this->local, $part);
         } catch (FilesystemException) {
@@ -174,9 +233,13 @@ final class LegacyAttachmentMigration
 
     private function deleteAndConfirm(Filesystem $disk, string $path): bool
     {
-        $disk->delete($path);
+        if (!$disk->delete($path)) {
+            return false;
+        }
+        clearstatcache(true);
+        $native = $disk->path($path);
 
-        return !$disk->exists($path);
+        return is_executable(dirname($native)) && !is_link($native) && !file_exists($native);
     }
 
     private function matches(Filesystem $disk, string $path, string $digest): bool
@@ -186,7 +249,8 @@ final class LegacyAttachmentMigration
         return $bytes !== null && hash('sha256', $bytes) === $digest;
     }
 
-    private function publish(string $path, string $bytes, string $digest): ?string
+    /** @param array{int,int,int} $source */
+    private function publish(string $path, string $bytes, string $digest, array $source): ?string
     {
         // Signed downloads try local first. A direct put can mask the original on a short write.
         // Flysystem may chmod an existing directory on makeDirectory(). Preserve the host's access rules.
@@ -200,11 +264,17 @@ final class LegacyAttachmentMigration
         }
         $failure = null;
         try {
-            if (!$this->local->put($temporary, $bytes) || !$this->matches($this->local, $temporary, $digest)) {
+            if (!$this->local->put($temporary, $bytes)
+                || ($candidate = $this->identity($this->local, $temporary)) === null
+                || !$this->matches($this->local, $temporary, $digest)) {
                 $failure = 'write_copy';
             } elseif (!$this->matches($this->public, $path, $digest)) {
                 $failure = 'source_changed';
-            } elseif (!$this->safeLocation($this->local, $path) || !$this->safeLocation($this->local, $temporary)) {
+            } elseif (!$this->unchanged($this->local, $temporary, $candidate, $digest)) {
+                $failure = 'write_copy';
+            } elseif (!$this->unchanged($this->public, $path, $source, $digest)) {
+                $failure = 'source_changed';
+            } elseif (!$this->safeLocation($this->local, $path)) {
                 $failure = 'destination_mismatch';
             } elseif (!function_exists('link') || !@link($this->local->path($temporary), $this->local->path($path))) {
                 // Same-volume hard link publishes atomically and cannot overwrite a concurrent writer.

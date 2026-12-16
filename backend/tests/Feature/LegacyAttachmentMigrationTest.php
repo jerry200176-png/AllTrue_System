@@ -119,6 +119,83 @@ final class LegacyAttachmentMigrationTest extends TestCase
         }
     }
 
+    public function test_6387_the_first_publication_never_masks_an_edit_during_verification(): void
+    {
+        foreach (['source_changed', 'write_copy'] as $reason) {
+            $public = Storage::fake('public');
+            $local = Storage::fake('local');
+            $path = 'bug-reports/1/item.png';
+            $public->put($path, 'old');
+            $proxy = \Mockery::mock($public);
+            $reads = 0;
+            $proxy->shouldReceive('get')->andReturnUsing(function ($path) use ($public, $local, $reason, &$reads) {
+                $bytes = $public->get($path);
+                if (++$reads === 2) {
+                    $edit = $reason === 'source_changed' ? $public->path($path) : $local->path($local->allFiles()[0]);
+                    file_put_contents($edit, 'new');
+                }
+                return $bytes;
+            });
+            $expected = $reason === 'source_changed' ? 'new' : 'old';
+            $this->assertSame($reason, (new LegacyAttachmentMigration($proxy, $local))->transfer($path));
+            $this->assertSame([], $local->allFiles());
+            $this->assertSame($public, BugReportService::resolveAttachmentDisk($path));
+            $this->assertSame($expected, $public->get($path));
+            $this->assertNull((new LegacyAttachmentMigration($public, $local))->transfer($path));
+            $this->assertSame($expected, $local->get($path));
+            $public->assertMissing($path);
+        }
+    }
+
+    public function test_6387_an_unsearchable_work_directory_is_not_empty(): void
+    {
+        $public = Storage::fake('public');
+        $local = Storage::fake('local');
+        $part = '.legacy-attachment-migration/v1-'.str_repeat('b', 32).'.part';
+        $local->put($part, 'leftover');
+        $dir = dirname($local->path($part));
+        $this->assertTrue(chmod($dir, 0400));
+        try {
+            clearstatcache(true);
+            if (!is_executable($dir)) {
+                $this->artisan('privacy:prune-logs')->expectsOutput('Legacy attachment failures: remove_temporary=1')->assertFailed();
+            }
+        } finally {
+            chmod($dir, 0700);
+        }
+        $this->assertSame('leftover', $local->get($part));
+        $this->artisan('privacy:prune-logs')->assertSuccessful();
+        $local->assertMissing($part);
+    }
+
+    public function test_6387_an_unsearchable_public_subdirectory_must_not_report_success(): void
+    {
+        $public = Storage::fake('public');
+        $local = Storage::fake('local');
+        $path = 'bug-reports/1/nested/item.png';
+        $other = 'chat-attachments/2/a.jpg';
+        $sibling = 'bug-reports/2/b.png';
+        $public->put($sibling, 'sibling');
+        $public->put($path, 'unreadable');
+        $public->put($other, 'independent');
+        $dir = dirname($public->path($path));
+        $this->assertTrue(chmod($dir, 0400));
+        try {
+            clearstatcache(true);
+            if (!is_executable($dir)) {
+                $this->artisan('privacy:prune-logs')->expectsOutput('Legacy attachment failures: list=1')->assertFailed();
+                $this->assertSame('independent', $local->get($other));
+                $this->assertSame('sibling', $local->get($sibling));
+            }
+        } finally {
+            chmod($dir, 0700);
+        }
+        $this->assertSame('unreadable', $public->get($path));
+        $this->artisan('privacy:prune-logs')->assertSuccessful();
+        $this->assertSame('unreadable', $local->get($path));
+        $public->assertMissing($path);
+    }
+
     public function test_6387_public_can_be_a_subdirectory_of_the_local_disk_but_not_the_reverse(): void
     {
         $local = Storage::fake('local');
@@ -312,12 +389,12 @@ final class LegacyAttachmentMigrationTest extends TestCase
         }
 
         $proxy = \Mockery::mock($public);
-        $proxy->shouldReceive('allFiles')->andReturnUsing(function (string $dir) use ($public): array {
+        $proxy->shouldReceive('path')->andReturnUsing(function (string $dir) use ($public): string {
             if ($dir === 'bug-reports') {
                 throw UnableToListContents::atLocation($dir, true, new \RuntimeException('synthetic-unlisted'));
             }
 
-            return $public->allFiles($dir);
+            return $public->path($dir);
         });
         $proxy->shouldReceive('get')->andReturnUsing(function (string $path) use ($public, $denied): ?string {
             if ($path === $denied) {

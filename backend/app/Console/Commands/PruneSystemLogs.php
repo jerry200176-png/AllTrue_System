@@ -121,12 +121,15 @@ class PruneSystemLogs extends Command
         $failures = $stale ? ['remove_temporary' => $stale] : [];
         foreach (['bug-reports', 'chat-attachments'] as $prefix) {
             try {
-                foreach ($public->allFiles($prefix) as $path) {
-                    if (str_contains($path, '..') || isset($absolutePublicChatPaths[$path])) {
+                $complete = true;
+                foreach ($migration->sources($prefix) as $path) {
+                    if ($path === null) {
+                        $complete = false;
+                    } elseif (str_contains($path, '..') || isset($absolutePublicChatPaths[$path])) {
                         continue;
                     }
 
-                    $reason = $migration->transfer($path);
+                    $reason = $path === null ? 'list' : $migration->transfer($path);
                     if ($reason !== null) {
                         $failures[$reason] = ($failures[$reason] ?? 0) + 1;
                         $stuck++;
@@ -135,7 +138,9 @@ class PruneSystemLogs extends Command
                     $migrated++;
                 }
 
-                $this->pruneEmptySubdirectories($public, $prefix);
+                if ($complete) {
+                    $this->pruneEmptySubdirectories($public, $prefix);
+                }
             } catch (FilesystemException) {
                 // Failure to list one prefix must not suppress the other prefix or the avatar sweep.
                 $failures['list'] = ($failures['list'] ?? 0) + 1;

@@ -162,6 +162,8 @@ class SchedulerEvidenceTest extends TestCase
             str_replace('storage=1', 'storage=01', $raw),
             str_replace('storage=1', 'storage=2', $raw),
             str_replace('migrate=3', 'migrate=4', $raw),
+            str_replace('complete 3', 'complete 4', $raw),
+            str_replace('avatars=2', 'avatars=1', $mixed),
             str_replace('login=1', 'login=0', $raw),
             str_replace('migrated_attachments=1, orphan_avatars=2', 'migrated_attachments=0, orphan_avatars=0', $raw),
             str_repeat('a', 5000).$raw,
