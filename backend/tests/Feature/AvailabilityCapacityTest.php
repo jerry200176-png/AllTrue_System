@@ -9,6 +9,8 @@ use App\Models\StudentClass;
 use App\Models\User;
 use App\Models\UserCampus;
 use App\Services\SubstituteService;
+use Eris\Generators;
+use Eris\TestTrait;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -25,6 +27,7 @@ use Mockery;
 class AvailabilityCapacityTest extends TestCase
 {
     use RefreshDatabase;
+    use TestTrait;
 
     private string $dirToken;
     private int $campusId = 1;
@@ -523,6 +526,53 @@ class AvailabilityCapacityTest extends TestCase
         $this->assertSame([1, 2], $slots->pluck('occupant')->unique()->sort()->values()->all());
         $this->assertArrayNotHasKey('student_count', $trialSlot);
         $this->assertSame(1, $trialSlot['remaining_capacity']);
+    }
+
+    public function test_busy_slots_are_independent_of_teacher_order_duplicates_and_other_class_sizes(): void
+    {
+        $date = '2026-05-20';
+        $service = app(SubstituteService::class);
+        $mixed = $this->createTeacher('mixed-set@example.com')->id;
+        $held = $this->createTeacher('held-set@example.com')->id;
+        $empty = $this->createTeacher('free-set@example.com')->id;
+        foreach (['one_on_three', 'trial'] as $type) {
+            $course = $this->createStudentClass($this->createStudent($type)->id, $mixed, $type);
+            if ($type === 'trial') {
+                DB::table('StudentClass')->where('ID', $course->ID)->update(['trial_target_class_type' => 'one_on_three']);
+            }
+            ClassSession::create([
+                'StudentClassID' => $course->ID, 'SessionDate' => $date,
+                'StartTime' => '14:00:00', 'EndTime' => '15:00:00', 'Status' => 'scheduled',
+            ]);
+        }
+        foreach ([[$held, 'held'], [$empty, 'cancelled'], [$empty, 'converted']] as [$teacher, $status]) {
+            DB::table('trial_holds')->insert([
+                'teacher_id' => $teacher, 'campus_id' => 2, 'hold_date' => $date,
+                'start_time' => '14:00', 'end_time' => '15:00', 'status' => $status,
+            ]);
+        }
+
+        $single = [];
+        foreach ([$mixed, $held, $empty] as $id) {
+            $single[$id] = $service->collectTeacherBusySlotsWithCapacity($id, $date);
+        }
+        $this->assertSame([1, 1], array_column($single[$mixed], 'remaining_capacity'));
+        $this->assertSame([['trial_hold']], array_column($single[$held], 'source_types'));
+        $this->assertSame([2], array_column($single[$held], 'campus_id'));
+        $this->assertSame([], $single[$empty]);
+        $this->assertSame([], $service->busySlotsWithCapacityByTeacher([], $date));
+
+        $this->seed = (int) (getenv('ERIS_SEED') ?: 6223);
+        $this->limitTo(24)->forAll(Generators::vector(7, Generators::elements([$mixed, $held, $empty, 0, -1])))
+            ->then(function (array $ids) use ($single, $service, $date): void {
+                $expected = [];
+                foreach ($ids as $id) {
+                    if ($id > 0) {
+                        $expected[$id] = $single[$id];
+                    }
+                }
+                $this->assertSame($expected, $service->busySlotsWithCapacityByTeacher($ids, $date));
+            });
     }
 
     private function createTeacher(string $loginName): User

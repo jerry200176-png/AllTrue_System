@@ -77,6 +77,37 @@ describe('useCourseSessionsDisplay', () => {
     expect(display.primarySessionUnits({ id: 1 })).toEqual([]);
   });
 
+  it.each(['ensureCompletedSessionDatesLoaded', 'reloadCourseSessions'])(
+    'drops %s if the course list or campus changes while either read is pending', async (method) => {
+      const branchId = ref(7);
+      const sessionsByCourse = ref({});
+      const completedSessionDatesByCourse = ref({});
+      let revision = 0;
+      const row = sessionViewModelFromClassSessionsRow({ id: 7, student_class_id: 11, session_date: '2026-09-01', status: 'attended' });
+      const fetchClassSessionsFn = vi.fn(async () => ({ byClass: { 11: [row] } }));
+      const display = useCourseSessionsDisplay({
+        sessionsByCourse, completedSessionDatesByCourse, fetchClassSessionsFn, branchId,
+        courseListRevision: () => revision,
+        supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 'test' } } }) } },
+      });
+      const before = display[method]({ id: 11 });
+      branchId.value = 8;
+      await before;
+      expect(fetchClassSessionsFn).not.toHaveBeenCalled();
+
+      branchId.value = 7;
+      const during = display[method]({ id: 11 });
+      await Promise.resolve();
+      expect(fetchClassSessionsFn).toHaveBeenCalledTimes(1);
+      revision++;
+      await during;
+      expect(sessionsByCourse.value).toEqual({});
+      expect(completedSessionDatesByCourse.value).toEqual({});
+      await display[method]({ id: 11 });
+      expect(sessionsByCourse.value['11'].map(r => r.id)).toEqual([7]);
+    },
+  );
+
   it('requests the backend history filter when loading completed dates', async () => {
     const fetchClassSessionsFn = vi.fn().mockResolvedValue({ byClass: { '1': [] } });
     const supabase = { auth: { getSession: vi.fn().mockResolvedValue({ data: { session: { access_token: 'token' } } }) } };

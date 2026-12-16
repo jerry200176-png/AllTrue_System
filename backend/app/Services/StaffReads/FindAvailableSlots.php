@@ -88,11 +88,13 @@ final class FindAvailableSlots implements ReadOperation
 
         $rows = $teacherQuery->limit(self::MAX_TEACHERS + 1)->get();
         $truncated = $rows->count() > self::MAX_TEACHERS;
+        $visible = $rows->take(self::MAX_TEACHERS);
+        $busyByTeacher = $this->substitutes->busySlotsWithCapacityByTeacher($visible->pluck('id')->all(), $dateRaw);
         $teachers = [];
 
-        foreach ($rows->take(self::MAX_TEACHERS) as $teacher) {
+        foreach ($visible as $teacher) {
             $teacherId = (int) $teacher->id;
-            $busyRaw = $this->substitutes->collectTeacherBusySlotsWithCapacity($teacherId, $dateRaw);
+            $busyRaw = $busyByTeacher[$teacherId];
 
             $blockingIntervals = [];
             $busyOut = [];

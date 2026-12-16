@@ -48,7 +48,10 @@ export function useDuplicateReview() {
       const gk = groupKey(g);
       // In-app 657: a read-only (manual_review) group never carries a draft keeper, even one picked
       // before a refresh turned it read-only.
-      const d = g.manual_review ? null : decisions[gk];
+      // #6399: nor on a side the server no longer lets anyone keep.
+      const d0 = decisions[gk];
+      const stale = g.manual_review || g.sides?.find((s) => s.student_class_id === d0?.keepScId)?.can_keep === false;
+      const d = stale ? null : d0;
       return {
         ...g,
         _key: gk,

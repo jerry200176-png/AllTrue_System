@@ -1,19 +1,20 @@
 import { trackedFetch as fetch } from './loadingBar.js';
 import { fetchAllPages } from './pagedFetchAll.js';
-import { sessionViewModelFromClassSessionsRow } from './classSessionsApi.js';
+import { normalizeClassSessionsPayload, sessionViewModelFromClassSessionsRow } from './classSessionsApi.js';
 import { filterEffectiveSessions, filterVisibleCancelledSessions } from './sessionOccurrenceFilter.js';
 
 const ATTENDED = new Set(['completed', 'attended', 'late']);
 const KNOWN_STATUSES = new Set([...ATTENDED, 'absent', 'scheduled', 'rescheduled', 'leave', 'leave_adjusted', 'leave_requested', 'excused', 'cancelled']);
 
 /** Read the materialized rows for one monthly course, refusing partial results. */
-export async function fetchMonthlyAttendanceSummary({ branchId, courseId, token, signal } = {}) {
+export async function fetchMonthlyAttendanceSummary({ branchId, courseId, token, signal, includeSessions = false } = {}) {
   const branch = Number(branchId);
   const course = Number(courseId);
   if (!Number.isSafeInteger(branch) || branch < 1 || !Number.isSafeInteger(course) || course < 1 || !token) {
     throw new Error('Missing course attendance scope');
   }
   const params = new URLSearchParams({ branch_id: String(branch), student_class_id: String(course), exclude_history_future: '1' });
+  let projected;
   let expectedLast;
   let expectedTotal;
   const seen = new Set();
@@ -36,6 +37,7 @@ export async function fetchMonthlyAttendanceSummary({ branchId, courseId, token,
       throw new Error('Invalid attendance pagination data');
     }
     if (expectedLast == null) { expectedLast = last; expectedTotal = total; }
+    if (includeSessions && current === 1) projected = json.projected;
     if (last !== expectedLast || total !== expectedTotal) throw new Error('Attendance pages changed during loading');
     for (const raw of block.data) {
       const id = Number(raw?.id);
@@ -51,5 +53,10 @@ export async function fetchMonthlyAttendanceSummary({ branchId, courseId, token,
   const { data } = await fetchAllPages(`/api/v1/class-sessions?${params}`, token, { perPage: 2000, maxPages: 50, concurrency: 4, fetcher });
   const rows = data.map((raw) => sessionViewModelFromClassSessionsRow({ ...raw, status: String(raw.status ?? raw.Status).trim().toLowerCase() }));
   const count = filterEffectiveSessions(rows).filter((row) => ATTENDED.has(String(row.status || '').toLowerCase())).length;
-  return { count, cancelled: filterVisibleCancelledSessions(rows).length };
+  const result = { count, cancelled: filterVisibleCancelledSessions(rows).length };
+  if (includeSessions) {
+    // Keep projected dates for the calendar only. They are not attendance evidence.
+    result.sessions = normalizeClassSessionsPayload({ data, projected }).byClass[String(course)] || [];
+  }
+  return result;
 }

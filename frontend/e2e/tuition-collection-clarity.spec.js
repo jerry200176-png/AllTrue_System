@@ -1180,6 +1180,8 @@ for (const width of [375, 1280]) {
     await page.keyboard.press('Escape');
     await card.getByTestId('contract-toggle').click();
     await expect(reason).toBeVisible();
+    // The 44px touch rows make the card taller, so the button can sit just below the fold at 375: reach it, then it must be fully visible.
+    await support.scrollIntoViewIfNeeded();
     await expect(support).toBeInViewport({ ratio: 1 });
     const shot = info.outputPath(`package-close-${width}.png`);
     await reason.screenshot({ path: shot }); await info.attach('package-close-explanation', { path: shot, contentType: 'image/png' });

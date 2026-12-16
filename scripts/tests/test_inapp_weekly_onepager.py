@@ -149,6 +149,40 @@ class LoggedReviewTest(unittest.TestCase):
         self.assertIn("已記錄、還沒做共 0 筆", done)
         self.assertIn("待複查的已關工單 1 張（`#701`）", done)
 
+    def test_open_shared_backlog_is_review_only_after_every_owner_leaves_the_inventory(self):
+        shared = {**self.closed, "state": "OPEN", "comments": [
+            {"author": {"login": OWNER}, "body": "SourceRef: alltrue:bug_report:416"}]}
+        observed = self.body([shared])
+        self.assertIn("待複查的未結共用工單 1 張（`#701`）", observed)
+        self.assertNotIn("待複查的已關工單", observed)
+        self.assertNotIn("SourceRef", observed)
+        for pairs in ([[416, 701]], [[405, 0]], [[416, 700]], [[777, 701]]):
+            with self.subTest(pairs=pairs):
+                self.assertNotIn("`#701`", self.body([shared], pairs))
+        for change in ({"comments": []}, {"author": {"login": "other"}}, {"labels": []},
+                       {"comments": [{"author": {"login": "other"}, "body": "SourceRef: alltrue:bug_report:416"}]},
+                       {"comments": [{"author": {"login": OWNER}, "body": "Related SourceRef: alltrue:bug_report:416"}]},
+                       {"labels": [*shared["labels"], {"name": "lifecycle:frozen"}]},
+                       {"labels": [*shared["labels"], {"name": "type:epic"}]}):
+            with self.subTest(change=change):
+                self.assertNotIn("`#701`", self.body([{**shared, **change}]))
+        self.assertNotIn("`#701`", self.body([shared], cap=1))
+        self.assertNotIn("`#701`", op.render({**self.snap, "read_only": False}, [shared], MONDAY, OWNER)[1])
+
+    def test_ambiguous_or_capped_issues_cannot_become_review_candidates(self):
+        owner_note = {"author": {"login": OWNER}, "body": "SourceRef: alltrue:bug_report:416"}
+        other_note = {"author": {"login": "other"}, "body": "SourceRef: alltrue:bug_report:417"}
+        shared = {**self.closed, "state": "OPEN", "comments": [owner_note, other_note]}
+        self.assertNotIn("`#701`", self.body([shared], [[417, 0]]))
+        self.assertIn("`#701`", self.body([shared]))
+        for change in ({"comments": [owner_note] + [other_note] * 99},
+                       {"labels": shared["labels"] + [{"name": "x"}] * 99}):
+            with self.subTest(change=change):
+                partial = self.body([{**shared, **change}])
+                self.assertNotIn("`#701`", partial)
+                self.assertIn("有 1 張工單的留言或標籤可能不完整", partial)
+        self.assertIn("`#701`", self.body([{**shared, "comments": [owner_note] + [other_note] * 98}]))
+
     def test_review_only_trusted_closed_tagged_issues_with_owned_reports(self):
         good = {**self.closed, "number": 702, "title": "",
                 "comments": [{"author": {"login": "app/github-actions"}, "body": "SourceRef: alltrue:bug_report:409"}]}

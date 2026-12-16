@@ -433,7 +433,7 @@ import {
 import { parseInboxCount } from '../lib/actionInboxContract.js';
 import { formatDirectorPersonName } from '../lib/studentClassDisplay.js';
 import { formatCourseRef } from '../lib/studentBillingRows.js';
-import { buildDirectorDashboardTasks, DAY_STATUS_LABELS, directorDayRows, directorEvaluations, directorDecisionCenter, directorTaskCount } from '../lib/directorDashboardTasks.js';
+import { buildDirectorDashboardTasks, DAY_STATUS_LABELS, directorDayRows, directorDayTotals, directorEvaluations, directorDecisionCenter, directorTaskCount } from '../lib/directorDashboardTasks.js';
 import { runDashboardLoaders } from '../lib/dashboardLoadPlan.js';
 import { trackedFetch } from '../lib/loadingBar';
 
@@ -669,20 +669,16 @@ const todayDisplay = computed(() => {
   return `${dashboardDay.value.replaceAll('-', '/')} (${'日一二三四五六'[weekday]})`;
 });
 
-const pendingAttendanceCount = computed(() =>
-  todaySchedules.value.filter(s => s.status === 'scheduled' || s.ended_unmarked).length
-);
-
-// The older multi-day queue has a different scope. Count today's missing sign-ins only once.
-const endedUnmarkedCount = computed(() => todaySchedules.value.filter(s => s.ended_unmarked).length);
+const dayTotals = computed(() => directorDayTotals(todaySchedules.value));
+const pendingAttendanceCount = computed(() => dayTotals.value.pending);
+const endedUnmarkedCount = computed(() => dayTotals.value.endedUnmarked);
 const needsSignInCheck = computed(() => todaySchedules.value.some(s => s.needsSignInCheck));
-const previewCount = computed(() => todaySchedules.value.filter(s => s.status === 'projected').length);
-const requestedCount = computed(() => todaySchedules.value.filter(s => s.status === 'leave_requested').length);
-const movedCount = computed(() => todaySchedules.value.filter(s => s.status === 'rescheduled').length);
-const suspendedCount = computed(() => todaySchedules.value.filter(s => s.status === 'suspended').length);
-const rollCallTotal = computed(() => todaySchedules.value.length - previewCount.value
-  - requestedCount.value - movedCount.value - suspendedCount.value);
-const settledCount = computed(() => rollCallTotal.value - pendingAttendanceCount.value);
+const previewCount = computed(() => dayTotals.value.preview);
+const requestedCount = computed(() => dayTotals.value.requested);
+const movedCount = computed(() => dayTotals.value.moved);
+const suspendedCount = computed(() => dayTotals.value.suspended);
+const rollCallTotal = computed(() => dayTotals.value.rollCallTotal);
+const settledCount = computed(() => dayTotals.value.settled);
 const showRollCall = computed(() => !heroLoading.value && !scheduleError.value && rollCallTotal.value > 0);
 const scheduleSummary = computed(() => {
   if (heroLoading.value) return '載入中…';
