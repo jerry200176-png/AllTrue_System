@@ -130,7 +130,7 @@ final class FindAvailableSlots implements ReadOperation
 
             $teachers[] = [
                 'teacher_id' => $teacherId,
-                'teacher_name' => (string) ($teacher->Name ?? ''),
+                'teacher_name' => PersonNameMasker::teacher($teacher->Name, $teacherId),
                 'window_available' => $windowAvailable,
                 'free_windows' => $freeWindows,
                 'busy_slots' => $busyOut,

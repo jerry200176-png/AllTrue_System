@@ -174,7 +174,9 @@ final class DirectorBriefingAndSlotsToolTest extends TestCase
         $this->assertSame('14:00-16:00', $data['requested_window']);
         $this->assertCount(1, $data['teachers']);
         $zhang = $data['teachers'][0];
-        $this->assertSame('張老師', $zhang['teacher_name']);
+        $this->assertSame("張○師（#{$teacherBusy->id}）", $zhang['teacher_name']);
+        $this->assertSame($data, json_decode($res['content'][0]['text'], true, flags: JSON_THROW_ON_ERROR));
+        $this->assertStringNotContainsString('張老師', $res['content'][0]['text']);
         $this->assertFalse($zhang['window_available']);
         $this->assertSame([
             ['start_time' => '09:00', 'end_time' => '14:00'],
@@ -199,9 +201,10 @@ final class DirectorBriefingAndSlotsToolTest extends TestCase
             'end_time' => '16:00',
         ]);
         $this->assertFalse($all['isError']);
-        $byName = collect($all['structuredContent']['teachers'])->keyBy('teacher_name');
-        $this->assertTrue($byName['王老師']['window_available']);
-        $this->assertFalse($byName['張老師']['window_available']);
+        $byId = collect($all['structuredContent']['teachers'])->keyBy('teacher_id');
+        $this->assertTrue($byId[$teacherFree->id]['window_available']);
+        $this->assertFalse($byId[$teacherBusy->id]['window_available']);
+        $this->assertSame("王○師（#{$teacherFree->id}）", $byId[$teacherFree->id]['teacher_name']);
         $this->assertSame($teacherFree->id, $all['structuredContent']['teachers'][0]['teacher_id']);
 
         // Cross-campus query & invalid half-window fail closed.
@@ -214,6 +217,27 @@ final class DirectorBriefingAndSlotsToolTest extends TestCase
             'date' => $targetDate,
             'start_time' => '14:00',
         ])['isError']);
+    }
+
+    public function test_slots_keep_two_teachers_with_the_same_masked_name_distinct(): void
+    {
+        $this->ensureCampus(15, '大安分校');
+        $director = $this->createUser('D', 'same_name_director', 15, admin: 1);
+        $first = $this->createUser('T', 'first_teacher', 15, name: '陳小文');
+        $second = $this->createUser('T', 'second_teacher', 15, name: '陳可文');
+
+        $res = $this->callMcpTool($this->mcpToken($director), 'find_available_slots', [
+            'branch_id' => 15,
+            'date' => Carbon::today('Asia/Taipei')->addDay()->toDateString(),
+            'teacher_name' => '陳',
+        ]);
+        $this->assertFalse($res['isError']);
+        $byId = array_column($res['structuredContent']['teachers'], 'teacher_name', 'teacher_id');
+        $this->assertSame("陳○文（#{$first->id}）", $byId[$first->id]);
+        $this->assertSame("陳○文（#{$second->id}）", $byId[$second->id]);
+        foreach (['陳小文', '陳可文'] as $name) {
+            $this->assertStringNotContainsString($name, $res['content'][0]['text']);
+        }
     }
 
     private function ensureCampus(int $id, string $name): void

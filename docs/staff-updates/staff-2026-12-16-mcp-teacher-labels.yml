@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-16-mcp-teacher-labels
+    published_at: "2026-12-16"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 在 AI 助理用編號區分老師
+    summary: 查排課空檔、學生現況或請假待補課時，老師姓名會隱去部分文字，並附上老師編號。
+    items:
+      - category: improved
+        text: 遇到兩位都顯示「陳○文」的老師，請看姓名旁的編號，再回系統核對課表。
+    source_refs:
+      - "changelog:2026-12-16:mcp-teacher-labels"
