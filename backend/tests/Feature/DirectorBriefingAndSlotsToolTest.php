@@ -65,6 +65,65 @@ final class DirectorBriefingAndSlotsToolTest extends TestCase
         $this->assertTrue($denied['isError']);
     }
 
+    public function test_finding_slots_does_not_repeat_queries_per_teacher_or_include_the_overflow_teacher(): void
+    {
+        $this->ensureCampus(15, '大安分校');
+        $director = $this->createUser('D', 'slot_batch', 15, admin: 1);
+        $token = $this->mcpToken($director);
+        $date = '2026-12-17';
+        $ids = [];
+        foreach (range(1, 26) as $number) {
+            $label = sprintf('範例%02d', $number);
+            $teacher = $this->createUser('T', 'slot_teacher_'.$number, 15, name: $label);
+            $ids[] = $teacher->id;
+            if ($number === 26 || $number % 5 === 0) {
+                continue;
+            }
+            $student = $this->createStudent(15, '範例學生'.$number);
+            $course = $this->createCourse($teacher->id, $student->id, paid: 1);
+            ClassSession::create([
+                'StudentClassID' => $course->ID, 'SessionDate' => $date,
+                'StartTime' => '14:00:00', 'EndTime' => '15:00:00', 'Status' => 'scheduled',
+            ]);
+        }
+
+        $lookup = function (string $name) use ($token, $date): array {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            try {
+                $response = $this->callMcpTool($token, 'find_available_slots', [
+                    'branch_id' => 15, 'date' => $date, 'teacher_name' => $name,
+                    'start_time' => '14:00', 'end_time' => '16:00',
+                ]);
+                $this->assertFalse($response['isError']);
+
+                return [$response['structuredContent'], count(DB::getQueryLog())];
+            } finally {
+                DB::disableQueryLog();
+                DB::flushQueryLog();
+            }
+        };
+
+        foreach ([false, true] as $v2) {
+            config(['feature_flags.values' => ['FEATURE_SCHEDULE_OCCURRENCE_V2_CAMPUS_15' => $v2]]);
+            [$one, $cost] = $lookup('範例01');
+            [$all, $total] = $lookup('範例');
+            $this->assertFalse($one['truncated']);
+            $this->assertTrue($all['truncated']);
+            $this->assertCount(25, $all['teachers']);
+            $byId = array_column($all['teachers'], null, 'teacher_id');
+            $this->assertSame($one['teachers'][0], $byId[$ids[0]]);
+            $this->assertArrayNotHasKey($ids[25], $byId);
+            $this->assertSame([$ids[4], $ids[9], $ids[14], $ids[19], $ids[24]], array_column(
+                array_filter($all['teachers'], static fn ($teacher) => $teacher['window_available']), 'teacher_id'
+            ));
+            $this->assertLessThanOrEqual($cost, $total, 'The same sources must be read once for the whole set');
+        }
+        [$absent] = $lookup('沒有符合的老師');
+        $this->assertSame([], $absent['teachers']);
+        $this->assertFalse($absent['truncated']);
+    }
+
     public function test_find_available_slots_computes_free_windows_respects_cross_campus_busy_and_hides_pii(): void
     {
         $campusA = 15;
