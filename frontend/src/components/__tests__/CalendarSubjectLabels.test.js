@@ -184,3 +184,27 @@ it('shows the name for the substitute but submits only the teacher and reason to
   await s.onSubstituteV2Submit({ substitute_teacher_id: 88, reason: '合成測試' });
   expect(posted('/api/v1/class-sessions/155/substitute')).toEqual({ substitute_teacher_id: 88, reason: '合成測試' });
 });
+
+it('uses the source contract of a materialized lesson taught by a substitute, without re-enabling it', async () => {
+  const base = { ...sample(11, '自然'), teacher_status: 'inactive' };
+  const visible = [sample(10, '地科')];
+  const s = await openCalendar(visible);
+  s.allCoursesUnfiltered = [...visible, base];
+  const rows = mergeWeekCalendarOccurrences({
+    courses: s.courses, allCourses: s.allCoursesUnfiltered, weekDatesByDow: { 1: date },
+    sessionDatesByCourseId: { 11: [{ id: 155, student_id: 33, teacher_id: 66,
+      session_date: date, start_time: '15:00', end_time: '17:00', status: 'scheduled' }] },
+    filterTeacherId: 66, resolveAllCourseGridTimesForDate: () => [],
+  });
+  expect(rows).toHaveLength(1);
+  expect(rows[0].teacher_id).toBe(66);
+  expect(display(rows[0])).toBe('自然');
+  s.onCourseClick(rows[0], date);
+  await flushPromises();
+  expect(s.sessionEditSession.subjectLabel).toBe('自然');
+  s.openRescheduleModal();
+  expect(s.rescheduleDisplay.subjectLabel).toBe('自然');
+  s.rescheduleForm.student_id = 34;
+  expect(s.rescheduleDisplay.subjectLabel).toBe('理化');
+  expect(s.courses.map(c => c.id)).toEqual([10]);
+});

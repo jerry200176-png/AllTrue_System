@@ -47,6 +47,32 @@ describe('useCalendarReschedule', () => {
     vi.unstubAllGlobals();
   });
 
+  it.each(['token', 'reload'])('keeps one lesson throughout the %s wait', async wait => {
+    const deps = makeDeps({ allStudents: ref([{ id: 10, name: '甲' }, { id: 11, name: '乙' }]) });
+    const flow = useCalendarReschedule(deps);
+    flow.openRescheduleModal();
+    flow.rescheduleForm.value.new_date = '2026-06-18';
+    const reopen = () => {
+      Object.assign(deps.modalForm.value, { student_id: 11, subject: 'Science', action_date: '2026-06-20' });
+      deps.editingCourseId.value = 100;
+      flow.openRescheduleModal();
+    };
+    if (wait === 'token') deps.getToken.mockImplementationOnce(async () => { reopen(); return 'tok'; });
+    else deps.loadCourses.mockImplementationOnce(async () => { reopen(); });
+    await flow.submitReschedule();
+    expect(flow.rescheduleForm.value.course_id).toBe(100);
+    expect(flow.showRescheduleModal.value).toBe(true);
+    if (wait === 'token') {
+      expect(commitReschedule).not.toHaveBeenCalled();
+      expect(alert).not.toHaveBeenCalled();
+      return;
+    }
+    expect(commitReschedule).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      payload: expect.objectContaining({ student_class_id: 99, subject: 'Math', new_date: '2026-06-18' }),
+    }));
+    expect(alert).toHaveBeenCalledExactlyOnceWith('甲的數學已從 2026-06-11 16:00~18:00 改到 2026-06-18 16:00~18:00。');
+  });
+
   it('renders the authoritative conflict message exactly once', async () => {
     const message = '老師此時段本分校已有 2 位學生，已達一對二上限（2 位）。此時段已有：S-B。';
     commitReschedule.mockRejectedValue(Object.assign(new Error(message), {

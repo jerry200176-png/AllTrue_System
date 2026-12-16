@@ -9,6 +9,7 @@ import {
   formatRescheduleSuccessMessage,
   formatRescheduleFailure,
 } from '../../lib/scheduleDisplay.js';
+import { captureRequestScope } from '../../lib/requestScope.js';
 import { commitReschedule } from '../../lib/rescheduleApi.js';
 import { buildReschedulePreview } from '../../lib/reschedulePreview.js';
 
@@ -114,41 +115,44 @@ export function useCalendarReschedule({
     // list/session projection or use a shape the preview cannot reconcile.
     // Keep it as a warning; the atomic API is the authority and will reject a
     // genuine conflict without changing data.
-    const newEnd = computeEndTime(rescheduleForm.value.new_start, rescheduleForm.value.duration_hours);
+    const submitted = rescheduleForm.value;
+    const current = captureRequestScope();
+    const owns = () => current() && rescheduleForm.value === submitted;
+    const newEnd = computeEndTime(submitted.new_start, submitted.duration_hours);
     rescheduleError.value = '';
     rescheduleSubmitting.value = true;
 
     try {
-      // Refreshing can remove this course from the visible date range.
-      const subject = rescheduleDisplay.value.subjectLabel;
-      const token = await getToken();
-      await commitReschedule({
-        token,
-        payload: {
-          student_class_id: rescheduleForm.value.course_id,
-          old_date: rescheduleForm.value.original_date,
-          old_start_time: rescheduleForm.value.original_start,
-          new_date: rescheduleForm.value.new_date,
-          start_time: normalizeTimeTo30(rescheduleForm.value.new_start),
-          end_time: newEnd,
-          subject: rescheduleForm.value.subject || null,
-        },
+      // The dialog may be reopened while waiting for a token or refreshing.
+      // Build both the receipt and the wire payload from the confirmed lesson.
+      const payload = {
+        student_class_id: submitted.course_id,
+        old_date: submitted.original_date,
+        old_start_time: submitted.original_start,
+        new_date: submitted.new_date,
+        start_time: normalizeTimeTo30(submitted.new_start),
+        end_time: newEnd,
+        subject: submitted.subject || null,
+      };
+      const receipt = formatRescheduleSuccessMessage({
+        studentName: rescheduleDisplay.value.studentName,
+        subject: rescheduleDisplay.value.subjectLabel,
+        originalDate: payload.old_date,
+        originalStart: payload.old_start_time,
+        originalEnd: submitted.original_end,
+        newDate: payload.new_date,
+        newStart: payload.start_time,
+        newEnd,
       });
-
+      const token = await getToken();
+      if (!owns()) return;
+      await commitReschedule({ token, payload });
+      if (!owns()) return;
       showRescheduleModal.value = false;
       await loadCourses();
-      alert(formatRescheduleSuccessMessage({
-        studentName: getStudentName(rescheduleForm.value.student_id),
-        subject,
-        originalDate: rescheduleForm.value.original_date,
-        originalStart: rescheduleForm.value.original_start,
-        originalEnd: rescheduleForm.value.original_end,
-        newDate: rescheduleForm.value.new_date,
-        newStart: normalizeTimeTo30(rescheduleForm.value.new_start),
-        newEnd,
-      }));
+      if (current()) alert(receipt);
     } catch (error) {
-      rescheduleError.value = formatRescheduleFailure(error);
+      if (owns()) rescheduleError.value = formatRescheduleFailure(error);
     } finally {
       rescheduleSubmitting.value = false;
     }

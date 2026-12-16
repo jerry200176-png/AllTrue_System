@@ -653,7 +653,7 @@ import { PageHeader, SectionCard, control, dataTable } from '@/components/ui/pag
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Skeleton } from '@/components/ui/skeleton';
 import { supabase } from '../supabase';
-import { SUBJECTS, getSubjectLabel as getSubjectText } from '../lib/constants';
+import { SUBJECTS } from '../lib/constants';
 import { getStudentCourseSubjectDisplayLabel as courseSubject } from '../lib/studentCourseSubjectDisplay.js';
 import { fetchSubjectOptions } from '../lib/subjectsApi';
 import { dedupeCalendarRowsByStudentSlot, mergeWeekCalendarOccurrences } from '../lib/calendarOccurrenceMerge';
@@ -1053,10 +1053,12 @@ function syncRatePer2hBeforeSubmitModal() {
 // Follow-up dialogs still submit the compatibility key. Resolve their label
 // only from the same student's course, including drag and context-menu actions.
 function getSubjectLabel(subject, form, courseId = form?.course_id) {
-  if (courseId == null || form?.student_id == null) return getSubjectText(subject);
-  const course = courses.value.find(c => String(c.id) === String(courseId)
-    && String(c.student_id) === String(form.student_id) && c.subject === subject);
-  return course ? courseSubject(course) : getSubjectText(subject);
+  if (courseId == null || form?.student_id == null) return courseSubject({ subject });
+  // A visible substitute lesson can have a filtered-out contract teacher.
+  // Search the same campus projection by exact identity, never by subject alone.
+  const matches = c => String(c.id) === String(courseId)
+    && String(c.student_id) === String(form.student_id) && c.subject === subject;
+  return courseSubject(courses.value.find(matches) ?? allCoursesUnfiltered.value.find(matches) ?? { subject });
 }
 // #740 Step 2：classTypeLabel / dayLabel / dayOfWeekFromDate / getWeekLabel /
 // parseHour / TIME_STEP_MINUTES / normalizeTimeTo30 / computeEndTime
