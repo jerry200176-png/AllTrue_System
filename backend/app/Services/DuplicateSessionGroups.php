@@ -138,7 +138,8 @@ class DuplicateSessionGroups
         }
         if (self::isGhostPair($rowsBySc)) {
             $late = self::sideStartingAfterLesson($rowsBySc);
-            if ($late === null || (int) $rowsBySc[$late][0]->SessionCount === 0) {
+            // The only taught side is the late one: it cannot own the lesson and nothing else is left to keep.
+            if ($late === null || (int) $rowsBySc[$late][0]->SessionCount === 0 || $live === [$late]) {
                 return true;
             }
         }

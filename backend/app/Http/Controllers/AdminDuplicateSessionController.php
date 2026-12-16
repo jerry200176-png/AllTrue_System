@@ -322,8 +322,12 @@ class AdminDuplicateSessionController extends Controller
                 }
             }
 
+            // #6399: a review never reopens a course. The recount resets Stop on a 0-count (monthly) course,
+            // so put back what it was (same as MonthlyContractCorrectionService::recount).
+            $stops = DB::table('StudentClass')->whereIn('ID', array_keys($affectedStudentClassIds))->pluck('Stop', 'ID');
             foreach (array_keys($affectedStudentClassIds) as $studentClassId) {
                 SessionDeductionService::recomputeCounters((int) $studentClassId);
+                DB::table('StudentClass')->where('ID', $studentClassId)->update(['Stop' => (int) $stops[$studentClassId]]);
             }
         });
 

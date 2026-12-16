@@ -164,7 +164,8 @@ class AdminDuplicateSessionControllerTest extends TestCase
         $subjectId = $this->ensureSubject();
         $taughtSc = $this->createCourse(91306, $campus->id, $teacherId, $subjectId, 8);
         $monthlySc = $this->createCourse(91306, $campus->id, $teacherId, $subjectId, 0);
-        DB::table('StudentClass')->where('ID', $monthlySc)->update(['ScheduleMode' => 'date']);
+        // Both courses started before the lesson; the monthly one is already stopped and must stay stopped.
+        DB::table('StudentClass')->where('ID', $monthlySc)->update(['ScheduleMode' => 'date', 'Stop' => 1, 'StartDate' => '2026-05-05 00:00:00']);
         DB::table('StudentClass')->where('ID', $taughtSc)->update(['StartDate' => '2026-06-10 00:00:00']);
         $taughtCs = $this->createSession($taughtSc, 'attended');
         $leftoverCs = $this->createSession($monthlySc, 'cancelled');
@@ -192,7 +193,7 @@ class AdminDuplicateSessionControllerTest extends TestCase
             ->assertJsonPath('data.already_cancelled_count', 1)
             ->assertJsonPath('data.reversed_count', 1);
         $this->assertSame('attended', DB::table('ClassSession')->where('id', $taughtCs)->value('Status'));
-        $this->assertSame(0, (int) DB::table('StudentClass')->where('ID', $monthlySc)->value('Stop'));
+        $this->assertSame(1, (int) DB::table('StudentClass')->where('ID', $monthlySc)->value('Stop'));
         $this->assertSame(0, (int) DB::table('StudentClass')->where('ID', $taughtSc)->value('Stop'));
         $this->assertSame([], $this->withToken($token)->getJson('/api/v1/admin/duplicate-sessions/p2-review')->json('data.groups'));
     }
@@ -222,6 +223,33 @@ class AdminDuplicateSessionControllerTest extends TestCase
             'keep_student_class_id' => $lateMonthlySc,
         ])->assertStatus(422);
         $this->assertSame('attended', DB::table('ClassSession')->where('id', $lateCs)->value('Status'));
+        $this->assertSame(0, DB::table('session_deduction_ledger')->where('event_type', 'reverse')->count());
+    }
+
+    /** #6399 boundary, other direction: the only taught side is the counted course and it starts after the lesson. */
+    public function test_ghost_pair_whose_only_taught_counted_side_starts_after_the_lesson_is_manual_review(): void
+    {
+        $campus = Campus::factory()->create();
+        $token = $this->directorToken($campus->id);
+        $teacherId = $this->ensureTeacher();
+        $subjectId = $this->ensureSubject();
+        $lateCountedSc = $this->createCourse(91308, $campus->id, $teacherId, $subjectId, 8);
+        $monthlySc = $this->createCourse(91308, $campus->id, $teacherId, $subjectId, 0);
+        DB::table('StudentClass')->where('ID', $lateCountedSc)->update(['StartDate' => '2026-08-17 00:00:00']);
+        DB::table('StudentClass')->where('ID', $monthlySc)->update(['ScheduleMode' => 'date', 'StartDate' => '2026-05-05 00:00:00']);
+        $this->createSession($lateCountedSc, 'attended');
+        $leftoverCs = $this->createSession($monthlySc, 'cancelled');
+        DB::table('session_deduction_ledger')->insert([
+            'student_class_id' => $monthlySc, 'class_session_id' => $leftoverCs, 'event_type' => 'deduct',
+            'source' => 'attendance', 'note' => 'leftover', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $groupId = rtrim(strtr(base64_encode('91308:2026-06-10:17:00'), '+/', '-_'), '=');
+
+        $this->assertTrue($this->withToken($token)->getJson('/api/v1/admin/duplicate-sessions/p2-review')
+            ->assertOk()->json('data.groups.0.manual_review'));
+        $this->withToken($token)->patchJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}", [
+            'keep_student_class_id' => $lateCountedSc,
+        ])->assertStatus(422)->assertJsonPath('message', '請聯絡系統管理員處理這組');
         $this->assertSame(0, DB::table('session_deduction_ledger')->where('event_type', 'reverse')->count());
     }
 
