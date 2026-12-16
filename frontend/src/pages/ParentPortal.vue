@@ -79,12 +79,6 @@
             </button>
           </div>
 
-          <p
-            v-if="showSuggestionWarning"
-            role="status"
-            class="tw:m-0 tw:text-tpl-body tw:text-foreground"
-          >切換學生或分校會清除未送出的建議。</p>
-
           <!-- Student Switcher (multi-child) -->
           <div v-if="students && students.length > 1" class="tw:border-t tw:border-border tw:pt-3" role="group" aria-labelledby="parent-student-switcher-label">
             <p id="parent-student-switcher-label" class="tw:m-0 tw:mb-2 tw:text-tpl-caption tw:text-tpl-secondary">切換學生</p>
@@ -670,10 +664,6 @@ const {
   token, dashboard, appliedCampusScope, switchingStudent, switchingCampus, crossCampusActionsEnabled,
 });
 
-const showSuggestionWarning = computed(() =>
-  !suggestion.value.submitting && !!(suggestion.value.content || suggestion.value.category || suggestion.value.rating)
-  && (students.value?.length > 1 || dashboard.value?.enrollments?.length > 1 || appliedCampusScope.value !== 'all'));
-
 const canRequestLeave = (session) => canRequestParentLeave(session, crossCampusActionsEnabled.value);
 
 const openLeaveBox = (session) => {
@@ -959,7 +949,9 @@ const switchStudent = async (studentId) => {
     appliedCampusScope.value = 'all';
     expandedRecords.clear();
     activeTab.value = 'home';
+    // The token now belongs to the new student. Never keep the previous one on screen if the read fails.
     await loadDashboard();
+    if (dashboard.value?.student?.id !== studentId) dashboard.value = null;
   } catch (e) {
     console.error('Switch student failed:', e);
     switchError.value = e.message || '還沒切換成功，請再試一次';

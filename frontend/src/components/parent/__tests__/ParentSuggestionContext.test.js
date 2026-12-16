@@ -84,12 +84,16 @@ describe('the suggestion belongs to the active student and enrollment (#4986)', 
     expect(JSON.stringify(localStorage) + JSON.stringify(sessionStorage)).not.toContain(content);
   });
 
-  it('explains what happens to a draft before changing students or campuses', async () => {
+  it('never shows the previous child after the token changed but the new page failed to load', async () => {
     await start();
-    await fill();
-    expect(view.text()).toContain('切換學生或分校會清除未送出的建議');
-    await change(second);
-    expect(view.text()).not.toContain('切換學生或分校會清除未送出的建議');
+    parentSwitchStudent.mockResolvedValueOnce({ token: 'two' });
+    getParentDashboard.mockRejectedValueOnce(new Error('offline'));
+    await button(second.name).trigger('click');
+    await flushPromises();
+    expect(localStorage.getItem('parent_portal_token')).toBe('two');
+    expect(view.text()).not.toContain(first.name);
+    expect(view.find('[aria-label="建議內容"]').exists()).toBe(false);
+    expect(submitParentFeedback).not.toHaveBeenCalled();
   });
 
   it('starts a fresh form on either side of a child round trip', async () => {
