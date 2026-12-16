@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { CalendarCheck2, ChevronDown } from 'lucide-vue-next';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { onMounted } from 'vue';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { Textarea } from '@/components/ui/textarea';
@@ -31,6 +32,7 @@ const props = defineProps({
 });
 
 const emit = defineEmits([
+  'panel-ready',
   'open-leave',
   'close-leave',
   'submit-leave',
@@ -40,6 +42,8 @@ const emit = defineEmits([
   'makeup-picked',
   'refresh-makeups',
 ]);
+
+onMounted(() => emit('panel-ready'));
 
 const formatDay = (dateStr) => {
   if (!dateStr) return '';

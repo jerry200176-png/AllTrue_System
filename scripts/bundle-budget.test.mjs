@@ -4,7 +4,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { gzipSync } from 'node:zlib';
 import { buildReport, summarizeAssets } from './bundle-budget.mjs';
+import { parentStartup, PARENT_APP_LIMIT, PARENT_STARTUP_LIMIT } from '../frontend/scripts/parent-startup-budget.mjs';
 
 const cssFixture = [
   { name: 'index-ABC123.css', size: 104537 },
@@ -87,4 +89,82 @@ test('buildReport throws when the JS entry chunk is missing (Vite naming change)
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// #6195 — budget the parent entry's actual static dependency graph, including
+// Vite's route preload, not every route the same user could eventually open.
+function parentBundle() {
+  const js = (code, imports, css = []) => ({
+    type: 'chunk', code, imports, viteMetadata: { importedCss: new Set(css) },
+  });
+  return {
+    'renamed.js': { ...js('start', ['shared.js'], ['common.css']), isEntry: true,
+      dynamicImports: ['unrelated.js', 'next.js'] },
+    'shared.js': js('shared', ['cycle.js'], ['common.css']),
+    'cycle.js': js('cycle', ['shared.js']),
+    'next.js': { ...js('portal', ['shared.js', 'input.js'], ['portal.css']),
+      facadeModuleId: '/checkout/src/pages/ParentPortal.vue', dynamicImports: ['transcript.js'] },
+    'input.js': js('form', [], ['common.css']),
+    'common.css': { type: 'asset', source: '.common{}' },
+    'portal.css': { type: 'asset', source: Buffer.from('.login{}') },
+    'unrelated.js': js('employee-only', []),
+    'transcript.js': js('later', []),
+  };
+}
+
+test('parent startup includes the entry, portal, transitive imports and style assets once', () => {
+  const expected = ['start', 'shared', 'cycle', 'portal', 'form', '.common{}', '.login{}']
+    .reduce((total, file) => total + gzipSync(file, { level: 6 }).length, 0);
+  const report = parentStartup(parentBundle());
+  assert.deepEqual(report, { files: 7, bytes: expected, appBytes: expected });
+  assert.equal(parentStartup(parentBundle(), expected).bytes, expected);
+  assert.throws(() => parentStartup(parentBundle(), expected - 1), /exceed/i);
+});
+
+test('a second static import from a shared chunk is charged even after a rename', () => {
+  const bundle = parentBundle();
+  const base = parentStartup(bundle);
+  bundle['cycle.js'].imports.push('transcript.js');
+  assert.equal(parentStartup(bundle).bytes, base.bytes + gzipSync('later').length);
+});
+
+test('parent budget never reports a deceptively small result for an incomplete graph', () => {
+  for (const change of [
+    b => { delete b['renamed.js']; },
+    b => { delete b['next.js']; },
+    b => { b['next.js'].facadeModuleId = '/other/ParentPortal.vue'; },
+    b => { delete b['input.js']; },
+    b => { delete b['common.css']; },
+    b => { delete b['cycle.js'].imports; },
+    b => { delete b['shared.js'].viteMetadata; },
+    b => { b['next.js'].viteMetadata.importedCss = null; },
+    b => { b['renamed.js'].code = ''; },
+    b => { b['portal.css'].source = Buffer.alloc(0); },
+    b => { b['renamed.js'].viteMetadata.importedCss.add('shared.js'); },
+  ]) {
+    const bundle = parentBundle();
+    change(bundle);
+    assert.throws(() => parentStartup(bundle), /parent startup/i);
+  }
+});
+
+test('an extracted shared chunk still contains the parent module when its facade is virtual', () => {
+  const bundle = parentBundle();
+  const expected = parentStartup(bundle);
+  const portal = bundle['next.js'];
+  portal.modules = { 'D:\\work\\src\\pages\\ParentPortal.vue': {} };
+  portal.facadeModuleId = null;
+  assert.deepEqual(parentStartup(bundle), expected);
+});
+
+test('a build without full telemetry cannot spend its savings on more application code', () => {
+  const bundle = parentBundle();
+  const total = parentStartup(bundle).bytes;
+  assert.equal(PARENT_STARTUP_LIMIT, 285_000);
+  assert.equal(PARENT_APP_LIMIT, 230_000);
+  assert.throws(() => parentStartup(bundle, total, total - 1), /application.*exceed/i);
+  bundle['input.js'].name = 'vendor-sentry';
+  const app = total - gzipSync('form', { level: 6 }).length;
+  assert.deepEqual(parentStartup(bundle, total, app), { files: 7, bytes: total, appBytes: app });
+  assert.throws(() => parentStartup(bundle, total - 1, app), /startup.*exceed/i);
 });

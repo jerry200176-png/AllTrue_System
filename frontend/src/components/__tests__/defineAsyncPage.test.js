@@ -1,7 +1,8 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { KeepAlive, defineComponent, h, onActivated, onMounted, ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defineAsyncPage } from '../defineAsyncPage.js';
+import { defineAsyncControl, defineAsyncPage } from '../defineAsyncPage.js';
+import { installPageAssetRecovery } from '../../lib/pageAssetRecovery';
 
 const skeleton = '[data-testid="at-skeleton"]';
 const content = '[data-testid="page"]';
@@ -155,5 +156,85 @@ describe('async page skeleton', () => {
     expect(box.text()).toContain('頁面載入失敗');
     expect(box.get('button').text()).toBe('重新整理');
     wrapper.unmount();
+  });
+});
+
+describe('optional controls in an active view (#6195)', () => {
+  afterEach(() => vi.useRealTimers());
+  it('does not mount the loader until shown and uses only the current props', async () => {
+    const pending = Promise.withResolvers();
+    const loader = vi.fn(() => pending.promise);
+    const mounted = vi.fn();
+    const View = defineAsyncControl(loader);
+    const visible = ref(false);
+    const child = ref('甲');
+    const wrapper = mount({ render: () => visible.value ? h(View, { child: child.value }) : null });
+    expect(loader).not.toHaveBeenCalled();
+    visible.value = true;
+    await flushPromises();
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(wrapper.find(skeleton).exists()).toBe(false);
+    visible.value = false;
+    await flushPromises();
+    pending.resolve({ default: defineComponent({
+      props: { child: String },
+      setup(props) {
+        onMounted(() => mounted(props.child));
+        return () => h('span', props.child);
+      },
+    }) });
+    await flushPromises();
+    expect(mounted).not.toHaveBeenCalled();
+    child.value = '乙';
+    visible.value = true;
+    await flushPromises();
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(mounted.mock.calls).toEqual([['乙']]);
+    expect(wrapper.text()).toBe('乙');
+    wrapper.unmount();
+  });
+
+  it.each([false, true])('a failed nested import preserves unsaved work (panel=%s)', async panel => {
+    vi.useFakeTimers();
+    const reload = vi.fn();
+    const browser = Object.assign(new EventTarget(), {
+      location: { reload },
+      sessionStorage: { getItem: () => null, setItem: vi.fn() },
+    });
+    installPageAssetRecovery(browser, 'parent-start');
+    const load = vi.fn(async () => {
+      const error = new Error('missing optional component');
+      browser.dispatchEvent(Object.assign(new Event('vite:preloadError'), { payload: error }));
+      throw error;
+    });
+    const errorHandler = vi.fn();
+    const view = mountPage(defineAsyncControl(load, { panel }), { global: { config: { errorHandler } } });
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(view.get('[role="alert"]').text()).toContain('重新整理');
+    expect(errorHandler).toHaveBeenCalledTimes(1);
+    expect(reload).not.toHaveBeenCalled();
+    view.unmount();
+    // The existing protection for an unrelated page failure still runs.
+    browser.dispatchEvent(Object.assign(new Event('vite:preloadError'), { payload: new Error('stale page') }));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers the existing recovery action on failure, retrying only on remount', async () => {
+    const loader = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(Page);
+    const errorHandler = vi.fn();
+    const View = defineAsyncControl(loader);
+    const wrapper = mountPage(View, { global: { config: { errorHandler } } });
+    await flushPromises();
+    expect(wrapper.get('[role="alert"]').text()).toContain('重新整理');
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(errorHandler).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+    const second = mountPage(View);
+    await flushPromises();
+    expect(second.find(content).exists()).toBe(true);
+    expect(loader).toHaveBeenCalledTimes(2);
+    second.unmount();
   });
 });

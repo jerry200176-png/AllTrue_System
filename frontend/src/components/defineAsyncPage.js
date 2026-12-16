@@ -1,5 +1,6 @@
 import { defineAsyncComponent, defineComponent, h, onScopeDispose, ref, watch } from 'vue';
 import { LOADING_DELAY_MS, useDelayedLoading } from '../composables/useDelayedLoading.js';
+import { markOptionalAssetFailure } from '../lib/pageAssetRecovery.js';
 import AtSkeleton from './design-system/AtSkeleton.vue';
 import { Button } from './ui/button';
 
@@ -8,6 +9,23 @@ const errorComponent = () => h('div', { role: 'alert', 'data-testid': 'page-load
   h('p', { class: 'tw:m-0 tw:text-tpl-body' }, '頁面載入失敗，請檢查網路後重新整理。'),
   h(Button, { size: 'lg', class: 'tw:min-h-11', onClick: () => window.location.reload() }, () => '重新整理'),
 ]);
+
+// Several optional controls can share a page. They should not each replace
+// their space with a full-page skeleton while the user is already working.
+export function defineAsyncControl(loader, { panel = false } = {}) {
+  const load = async () => {
+    try {
+      const module = await loader();
+      return module.default ?? module;
+    } catch (error) {
+      // Keep the current page and any drafts. Only a failed page navigation
+      // should automatically reload the application after a deploy.
+      markOptionalAssetFailure(error);
+      throw error;
+    }
+  };
+  return panel ? defineAsyncPage(load) : defineAsyncComponent({ loader: load, errorComponent });
+}
 
 export function defineAsyncPage(loader) {
   const visibleSkeletons = new Set();
