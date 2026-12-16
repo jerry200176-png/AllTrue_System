@@ -364,6 +364,23 @@ final class SettledReceiptCorrectionTest extends TestCase
             'truefit_mastery_evidence' => $lessonDate + ['mastery_json' => '{}'],
             'truefit_observations' => $lessonDate + ['observation_json' => '{}'],
             'truefit_remediations' => $lessonDate + ['remediation_json' => '{}'],
+            'contract_subject_credit_transfers' => ['operation_key' => 'fixture', 'request_fingerprint' => 'fixture', 'campus_id' => 1,
+                'student_id' => $p['student_id'], 'source_student_class_id' => $other->ID, 'template_student_class_id' => $course,
+                'target_student_class_id' => $other->ID, 'source_invoice_id' => $foreign->id, 'target_invoice_id' => $foreign->id,
+                'transfer_out_payment_id' => 999005, 'transfer_in_payment_id' => 999006, 'created_by' => 1, 'sessions' => 1,
+                'amount' => 200, 'unit_price' => '200', 'lesson_minutes' => 60, 'reason' => 'fixture',
+                'source_before' => '{}', 'source_after' => '{}', 'target_after' => '{}'],
+            'payment_report_reassignments' => ['from_report_id' => $p['report_id'], 'to_report_id' => 999001, 'to_invoice_id' => $foreign->id,
+                'from_student_id' => $p['student_id'], 'to_student_id' => $other->StudentID, 'campus_id' => 1, 'amount' => 200,
+                'reason' => 'fixture', 'idempotency_key' => (string) \Illuminate\Support\Str::uuid(), 'actor_user_id' => 1],
+            'session_corrections' => ['session_id' => $extra, 'replaced_by_session_id' => 999002, 'correction_reason' => 'fixture',
+                'decision_reference' => 'test', 'decided_at' => now(), 'previous_status' => 'scheduled', 'new_status' => 'cancelled'],
+            'student_plan_units' => ['plan_id' => 999003, 'title' => 'fixture', 'planned_start' => '2026-07-01',
+                'planned_end' => '2026-07-31', 'completed_session_id' => $extra],
+            'learning_record_teacher_changes' => ['learning_record_id' => $link['learning_record_id'], 'new_teacher_id' => 1, 'changed_by' => 1],
+            'learning_record_author_snapshots' => ['learning_record_id' => $link['learning_record_id'], 'new_teacher_id' => 1,
+                'status_at_snapshot' => 'draft', 'payload' => '{}'],
+            'feedback_push_log' => ['feedback_id' => 999004, 'direction' => 'out', 'learning_record_id' => $link['learning_record_id']],
         ];
         $insertions = [];
         foreach ($related as $table => $row) {
