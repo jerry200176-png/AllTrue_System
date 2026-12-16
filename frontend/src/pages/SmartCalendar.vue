@@ -729,7 +729,7 @@ import { useCalendarSubstitute } from '../composables/calendar/useCalendarSubsti
 import { useCalendarReschedule } from '../composables/calendar/useCalendarReschedule.js';
 import { useSessionRecovery } from '../composables/useSessionRecovery.js';
 import { usePartnerCampuses } from '../composables/usePartnerCampuses';
-import { courseIdOf, resolveCalendarFocusCourse } from '../lib/workflowNavigationContext.js';
+import { courseIdOf, normalizeNavigationId, resolveCalendarFocusCourse } from '../lib/workflowNavigationContext.js';
 import { trackedFetch } from '../lib/loadingBar';
 
 const props = defineProps({
@@ -898,14 +898,15 @@ function applyCalendarFocus() {
   });
   if (!course) {
     focusedCalendarCourseId.value = null;
+    studentSearch.value = '';
     calendarFocusMessage.value = '通知對象目前不在這份課表，請重新整理或確認分校。';
     emit('clear-initial-context');
     return;
   }
-  focusedCalendarCourseId.value = courseIdOf(course);
+  focusedCalendarCourseId.value = props.initialCourseId ? courseIdOf(course) : null;
   studentSearch.value = course.student_name || '';
   if (props.initialDate) jumpToDateWeek(props.initialDate);
-  const subject = courseSubject(course);
+  const subject = focusedCalendarCourseId.value ? courseSubject(course) : '';
   calendarFocusMessage.value = `已定位：${course.student_name || '指定學生'}${subject ? `／${subject}` : ''}`;
   emit('clear-initial-context');
 }
@@ -1052,13 +1053,21 @@ function syncRatePer2hBeforeSubmitModal() {
 // --- Helpers ---
 // Follow-up dialogs still submit the compatibility key. Resolve their label
 // only from the same student's course, including drag and context-menu actions.
+function lessonDisplay(subject, form, courseId) {
+  const id = normalizeNavigationId(courseId);
+  const studentId = normalizeNavigationId(form?.student_id);
+  // A projected lesson may have no contract or key. Its name is display-only.
+  const matches = c => normalizeNavigationId(c.id) === id
+    && normalizeNavigationId(c.student_id) === studentId
+    && (c.subject === subject || c.subject == null);
+  const course = id && studentId && (courses.value.find(matches) ?? allCoursesUnfiltered.value.find(matches));
+  return {
+    studentName: course?.student_name || '',
+    subjectLabel: courseSubject({ subject, subject_name: course?.subject_name }),
+  };
+}
 function getSubjectLabel(subject, form, courseId = form?.course_id) {
-  if (courseId == null || form?.student_id == null) return courseSubject({ subject });
-  // A visible substitute lesson can have a filtered-out contract teacher.
-  // Search the same campus projection by exact identity, never by subject alone.
-  const matches = c => String(c.id) === String(courseId)
-    && String(c.student_id) === String(form.student_id) && c.subject === subject;
-  return courseSubject(courses.value.find(matches) ?? allCoursesUnfiltered.value.find(matches) ?? { subject });
+  return lessonDisplay(subject, form, courseId).subjectLabel;
 }
 // #740 Step 2：classTypeLabel / dayLabel / dayOfWeekFromDate / getWeekLabel /
 // parseHour / TIME_STEP_MINUTES / normalizeTimeTo30 / computeEndTime
@@ -2709,8 +2718,7 @@ const sessionEditSession = computed(() => {
 
   return {
     actionDate: editingActionDate.value,
-    studentName: c?.student_name || '',
-    subjectLabel: getSubjectLabel(modalForm.value.subject, modalForm.value, editingCourseId.value),
+    ...lessonDisplay(modalForm.value.subject, modalForm.value, editingCourseId.value),
     dayName: dayNames[(modalForm.value.day_of_week || 1) - 1] || '',
     endTime: computedMainEndTime.value,
     chargeDisplay: currentSessionChargeDisplay.value,
@@ -2740,7 +2748,7 @@ const sessionEditSession = computed(() => {
 const lessonSubjectOptions = computed(() => {
   const value = modalForm.value.subject;
   const label = sessionEditSession.value.subjectLabel;
-  return value && label ? [{ value, label }] : subjectOptions.value;
+  return label ? [{ value, label }] : subjectOptions.value;
 });
 
 const sessionEditOptions = computed(() => ({
@@ -2958,6 +2966,11 @@ const reloadCalendarData = () => reloadCalendarDataCore(loadRooms, loadSubjects)
 
 watch(() => props.branchId, () => {
   // Do not expose the last campus's course fallback while the new requests are pending.
+  // Clear local state without emitting a dismissal for the new campus notification.
+  focusedCalendarCourseId.value = null;
+  calendarFocusMessage.value = '';
+  consumedCalendarFocusKey.value = '';
+  studentSearch.value = '';
   showCalendarPrint.value = false;
   courses.value = [];
   allCoursesUnfiltered.value = [];

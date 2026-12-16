@@ -5,6 +5,7 @@ import { supabase } from '../../supabase.js';
 import SmartCalendar from '../../pages/SmartCalendar.vue';
 import CourseBlockContent from '../calendar/CourseBlockContent.vue';
 import CalendarCoursePreview from '../calendar/CalendarCoursePreview.vue';
+import CalendarSessionEditModal from '../calendar/modals/CalendarSessionEditModal.vue';
 import { mapCalendarCourse } from '../../lib/calendarCourseLoad.js';
 import { mergeWeekCalendarOccurrences } from '../../lib/calendarOccurrenceMerge.js';
 import { getStudentCourseSubjectDisplayLabel as display } from '../../lib/studentCourseSubjectDisplay.js';
@@ -124,6 +125,9 @@ it.each(['leave', 'reschedule', 'substitute'])('labels the exact %s target witho
   form.student_id = 34;
   expect(label()).toBe('理化');
   form.student_id = 33;
+  form.subject = 'Math';
+  expect(label()).toBe('數學');
+  form.subject = 'Science';
   s.courses = [];
   expect(label()).toBe('理化');
 });
@@ -207,4 +211,64 @@ it('uses the source contract of a materialized lesson taught by a substitute, wi
   s.rescheduleForm.student_id = 34;
   expect(s.rescheduleDisplay.subjectLabel).toBe('理化');
   expect(s.courses.map(c => c.id)).toEqual([10]);
+});
+
+it.each([undefined, 'Science'])('renders a session-only name in the detail and follow-up with key %s', async subject => {
+  const s = await openCalendar([sample(10, '地科')]);
+  const stub = { id: 11, student_id: 33, student_name: '合成學生', teacher_id: 66,
+    status: 'inactive', stop: 1, subject_name: '自然' };
+  s.allCoursesUnfiltered = [...s.courses, stub];
+  const session = { id: 155, student_id: 33, teacher_id: 66, session_date: date,
+    start_time: '15:00', end_time: '17:00', status: 'scheduled' };
+  const [lesson] = mergeWeekCalendarOccurrences({
+    courses: s.courses, allCourses: s.allCoursesUnfiltered, weekDatesByDow: { 1: date },
+    sessionDatesByCourseId: { 11: [session] }, resolveAllCourseGridTimesForDate: () => [],
+    exceptions: subject ? [{ ...session, id: 44, schedule_date: date, student_course_id: 11, class_session_id: 155, subject }] : [],
+  });
+  expect(display(lesson)).toBe('自然');
+  expect(lesson.subject).toBe(subject);
+  s.onCourseClick(lesson, date);
+  await flushPromises();
+  const detail = mount(CalendarSessionEditModal, {
+    props: { show: true, form: s.modalForm, session: s.sessionEditSession, options: s.sessionEditOptions, ratePer2h: 0 },
+    global: { stubs: { SearchableSelect: true, DetailSheet: { template: '<div><slot /></div>' } } },
+  });
+  try {
+    expect(detail.get('.session-info-card').text()).toContain('合成學生自然');
+    expect(detail.get('#lesson-detail-subject').element.selectedOptions[0]?.textContent).toBe('自然');
+    expect(s.modalForm.subject).toBe(subject);
+    s.openRescheduleModal();
+    expect(s.rescheduleDisplay.subjectLabel).toBe('自然');
+    s.rescheduleForm.student_id = 34;
+    expect(s.rescheduleDisplay.subjectLabel).not.toBe('自然');
+  } finally { detail.unmount(); }
+});
+
+it('does not claim another subject when a notification misses a course or only identifies a student', async () => {
+  const s = await openCalendar([sample(10, '地科')]);
+  await app.setProps({ initialCourseId: 11, initialStudentId: 33 });
+  expect(s.calendarFocusMessage).toContain('不在這份課表');
+  expect(s.focusedCalendarCourseId).toBeNull();
+  await app.setProps({ initialCourseId: 'bad' });
+  expect(s.calendarFocusMessage).toContain('不在這份課表');
+  await app.setProps({ initialCourseId: 10, initialStudentId: 34 });
+  expect(s.calendarFocusMessage).toContain('不在這份課表');
+  await app.setProps({ initialCourseId: null, initialStudentId: 33 });
+  expect(s.calendarFocusMessage).toBe('已定位：合成學生');
+  expect(s.focusedCalendarCourseId).toBeNull();
+});
+
+it('drops campus A focus and preserves the next navigation while campus B loads', async () => {
+  const s = await openCalendar([sample(10, '地科')]);
+  await app.setProps({ initialCourseId: 10, initialStudentId: 33 });
+  expect(s.calendarFocusMessage).toContain('地科');
+  await app.setProps({ initialCourseId: null, initialStudentId: null });
+  await app.setProps({ branchId: 88, initialCourseId: 11, initialStudentId: 33 });
+  await flushPromises();
+  expect([s.calendarFocusMessage, s.studentSearch, s.focusedCalendarCourseId]).toEqual(['', '', null]);
+  expect(app.emitted('clear-initial-context')).toHaveLength(1);
+  s.courses = [sample(11, '自然')];
+  await flushPromises();
+  expect(s.calendarFocusMessage).toContain('自然');
+  expect(s.focusedCalendarCourseId).toBe(11);
 });
