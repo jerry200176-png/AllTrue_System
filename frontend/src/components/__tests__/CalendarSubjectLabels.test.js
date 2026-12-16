@@ -10,6 +10,7 @@ import { mapCalendarCourse } from '../../lib/calendarCourseLoad.js';
 import { mergeWeekCalendarOccurrences } from '../../lib/calendarOccurrenceMerge.js';
 import { getStudentCourseSubjectDisplayLabel as display } from '../../lib/studentCourseSubjectDisplay.js';
 import { projectPrintRows } from '../../lib/calendarPrint.js';
+import { clearUiBreadcrumbs, getRecentClicks, installUiRecorder } from '../../lib/recentApiFailures.js';
 
 const date = '2026-12-14';
 const sample = (id, name, subject = 'Science') => mapCalendarCourse({
@@ -17,10 +18,10 @@ const sample = (id, name, subject = 'Science') => mapCalendarCourse({
   day_of_week: 1, start_time: '15:00', end_time: '17:00', status: 'active', class_type: 'one_on_one',
 });
 let app;
-async function openCalendar(list) {
+async function openCalendar(list, options = {}) {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json([])));
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
-  app = shallowMount(SmartCalendar, { props: { userRole: 'director', userId: 1, branchId: 9 } });
+  app = shallowMount(SmartCalendar, { ...options, props: { userRole: 'director', userId: 1, branchId: 9 } });
   await flushPromises();
   const calendar = app.vm.$.setupState;
   calendar.courses = list;
@@ -238,6 +239,7 @@ it.each([undefined, 'Science'])('renders a session-only name in the detail and f
     expect(detail.get('#lesson-detail-subject').element.selectedOptions[0]?.textContent).toBe('自然');
     expect(s.modalForm.subject).toBe(subject);
     s.openRescheduleModal();
+    expect(s.rescheduleDisplay.studentName).toBe('合成學生');
     expect(s.rescheduleDisplay.subjectLabel).toBe('自然');
     s.rescheduleForm.student_id = 34;
     expect(s.rescheduleDisplay.subjectLabel).not.toBe('自然');
@@ -270,5 +272,42 @@ it('drops campus A focus and preserves the next navigation while campus B loads'
   s.courses = [sample(11, '自然')];
   await flushPromises();
   expect(s.calendarFocusMessage).toContain('自然');
+  expect(s.focusedCalendarCourseId).toBe(11);
+});
+
+it.each(['dialog', 'drag'])('retires a %s reschedule when changing campus or role', async source => {
+  const s = await openLesson();
+  if (source === 'dialog') s.openRescheduleModal();
+  else {
+    s.draggingCourse = { course: s.courses[1], originalDate: date };
+    s.onSlotDrop(1, 12, date, 45);
+  }
+  expect(s.showRescheduleModal).toBe(true);
+  expect(s.rescheduleDisplay.subjectLabel).toBe('自然');
+  await app.setProps(source === 'dialog' ? { branchId: 22 } : { userRole: 'teacher' });
+  await s.submitReschedule();
+  expect(fetch.mock.calls.some(([url]) => url.endsWith('/reschedule-session'))).toBe(false);
+  expect(s.showRescheduleModal).toBe(false);
+});
+
+it.each([false, true])('focuses a visible session with no active contract and keeps its label out of click history (week=%s)', async week => {
+  const s = await openCalendar([], { attachTo: document.body, global: { renderStubDefaultSlot: true } });
+  const day = s.getDisplayDateFull(1);
+  s.isWeekOverview = week;
+  s.selectedDayIdx = 0;
+  s.teachers = [{ id: 45, username: '合成老師' }];
+  s.allCoursesUnfiltered = [{ ...sample(11, '合成專屬課'), stop: 1, status: 'inactive' }];
+  s.sessionDatesByCourseId = { 11: [{ id: 155, student_id: 33, teacher_id: 45, session_date: day,
+    start_time: '15:00', end_time: '17:00', status: 'scheduled' }] };
+  await app.setProps({ initialCourseId: 11, initialStudentId: 33, initialDate: day });
+  await flushPromises();
+  const block = app.get('.course-block');
+  expect(block.classes()).toContain('course-block--focused');
+  expect(block.attributes('aria-label')).toContain('合成專屬課');
+  clearUiBreadcrumbs();
+  installUiRecorder();
+  await block.trigger('click');
+  expect(getRecentClicks()).toEqual([]);
+  expect(s.calendarFocusMessage).toContain('合成專屬課');
   expect(s.focusedCalendarCourseId).toBe(11);
 });
