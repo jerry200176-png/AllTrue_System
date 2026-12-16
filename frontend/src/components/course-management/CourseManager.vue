@@ -94,6 +94,8 @@ export default {
     // Dialog focus: land on the title, keep Tab inside, give focus back to whatever opened the drawer (管理課程).
     const panelRef = ref(null);
     const titleRef = ref(null);
+    const attendanceRef = ref(null);
+    const focusAttendance = () => attendanceRef.value?.focus();
     let opener = null;
     onMounted(() => {
       opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -206,7 +208,7 @@ export default {
     const badgeCls = { ok: 'tw:bg-[var(--ds-success-wash)] tw:text-foreground', warn: 'tw:bg-[var(--ds-warning-wash)] tw:text-foreground', neutral: 'tw:bg-secondary tw:text-tpl-secondary' };
     return {
       courseLink, copyLinkFailed, copyLinkSucceeded, copyLinkBusy, copyCourseLink,
-      cls, badgeCls, cat, CalendarClock, Wallet, Repeat, Hash, panelRef, titleRef, onKeydown, onTabKey, tabs: TABS, activeTab, act, billingType, statusTone,
+      cls, badgeCls, cat, CalendarClock, Wallet, Repeat, Hash, panelRef, titleRef, attendanceRef, focusAttendance, onKeydown, onTabKey, tabs: TABS, activeTab, act, billingType, statusTone,
       sessionsView, focusedSessionId, clearSessionFocus, visibleCancelledUnits,
       dangerOpen, listUnits, sessionNo, onSelectDay, onMoveSession, monthlySummary, gapMonths, selectedPeriod, effectivePaymentLabel, periodPaymentLabel,
     };
@@ -321,7 +323,11 @@ export default {
         >
           <BlurFade :class="cls.group" class="tw:p-5" aria-label="營運狀態">
             <p :class="cls.label">堂次</p>
-            <p class="tw:text-[length:var(--tpl-text-num-sm)] tw:font-bold tw:leading-none">{{ remainingLabel || '—' }}</p>
+            <p
+              ref="attendanceRef" aria-live="polite" tabindex="-1" class="tw:text-balance tw:font-bold tw:leading-tight tw:tabular-nums"
+              :class="$slots['attendance-retry'] ? 'tw:text-[length:var(--tpl-text-list)]' : 'tw:text-[length:var(--tpl-text-num-sm)]'"
+            >{{ remainingLabel || '—' }}</p>
+            <slot name="attendance-retry" :focus="focusAttendance" />
           </BlurFade>
           <BlurFade :delay="60" :class="cls.group" aria-label="課程摘要">
             <div v-for="row in [
@@ -460,9 +466,15 @@ export default {
         >
           <section class="cmw__card tw:p-5" :class="cls.group">
             <h3 class="tw:text-[length:var(--tpl-text-list)] tw:font-bold">帳務摘要</h3>
-            <dl class="tw:mt-3 tw:grid tw:grid-cols-2 tw:gap-4">
+            <dl class="tw:mt-3 tw:grid tw:gap-4" :class="$slots['attendance-retry'] ? 'tw:sm:grid-cols-2' : 'tw:grid-cols-2'">
               <div><dt :class="cls.label">計費</dt><dd class="tw:text-[length:var(--tpl-text-list)] tw:font-semibold">{{ billingType() }}</dd></div>
-              <div><dt :class="cls.label">堂次</dt><dd class="tw:text-[length:var(--tpl-text-list)] tw:font-semibold">{{ remainingLabel || '—' }}</dd></div>
+              <div class="tw:min-w-0">
+                <dt :class="cls.label">堂次</dt>
+                <dd class="tw:m-0 tw:text-[length:var(--tpl-text-list)] tw:font-semibold tw:tabular-nums">
+                  <span ref="attendanceRef" aria-live="polite" tabindex="-1">{{ remainingLabel || '—' }}</span>
+                  <slot name="attendance-retry" :focus="focusAttendance" />
+                </dd>
+              </div>
               <div><dt :class="cls.label">付款</dt><dd class="tw:text-[length:var(--tpl-text-list)] tw:font-semibold">{{ effectivePaymentLabel || '—' }}</dd></div>
               <div v-if="course.last_paid_at"><dt :class="cls.label">最近付款</dt><dd class="tw:text-[length:var(--tpl-text-list)] tw:font-semibold">{{ course.last_paid_at }}</dd></div>
             </dl>

@@ -364,7 +364,7 @@
                     </div>
                     <div data-col="remaining" :class="['cell-remaining', contractGrid.fact, { 'low': isSessionMode(c) && isLowRemaining(Number(displayRemainingSessions(c) ?? 0)) }]">
                       <span class="contract-field-label tw:mb-1 tw:block tw:text-tpl-caption tw:font-medium tw:text-tpl-secondary tw:lg:sr-only">堂數</span>
-                      <span :class="['remaining-value tw:text-tpl-body tw:font-semibold tw:tabular-nums', remainingValueTone(c)]">{{ courseLessonCountLabel({ isSession: isSessionMode(c), remaining: displayRemainingSessions(c), completed: getCompletedSessionCount(c) }) }}</span><span v-if="isSessionMode(c) && isPackageMember(c)" class="tag-package-hint tw:ml-1 tw:text-tpl-caption tw:font-normal tw:whitespace-nowrap tw:text-tpl-secondary">（方案共用）</span>
+                      <span :class="['remaining-value tw:text-tpl-body tw:font-semibold tw:tabular-nums', remainingValueTone(c)]">{{ listLessonLabel(c) }}</span><span v-if="isSessionMode(c) && isPackageMember(c)" class="tag-package-hint tw:ml-1 tw:text-tpl-caption tw:font-normal tw:whitespace-nowrap tw:text-tpl-secondary">（方案共用）</span>
                       <small v-if="isSessionMode(c)" :class="['contract-count-source', factRow.sub, 'tw:tabular-nums']"><template v-if="isPackageMember(c)">方案共用 {{ getPackageTotalSessions(c) }} 堂</template><template v-else>購買 {{ getPurchasedSessions(c) }} 堂</template></small>
                     </div>
                     <div data-col="payment" :class="contractGrid.factWide">
@@ -613,7 +613,7 @@
                     <div><dt :class="factRow.label">開課</dt><dd :class="[factRow.value, 'tw:m-0 tw:tabular-nums']">{{ contractStartDate(hc) || '未填' }}</dd></div>
                     <div><dt :class="factRow.label">老師</dt><dd :class="[factRow.value, 'tw:m-0']">{{ hc.teacher_name || '—' }}</dd></div>
                     <div class="tw:col-span-2 tw:md:col-span-1"><dt :class="factRow.label">費用</dt><dd :class="[factRow.value, 'tw:m-0 tw:tabular-nums']">${{ totalPrice(hc) }}（{{ getRateUnitDisplayLabel(hc) }} ${{ sessionPrice(hc) }}）</dd></div>
-                    <div class="tw:col-span-2 tw:md:col-span-1"><dt :class="factRow.label">堂數</dt><dd :class="[factRow.value, 'tw:m-0 tw:tabular-nums']"><template v-if="isPackageMember(hc)"><span class="tw:block">已上 {{ getCompletedSessionCount(hc) }} 堂</span><span class="tw:block">方案共用 {{ getPackageTotalSessions(hc) }} 堂</span></template><template v-else>已上 {{ getCompletedSessionCount(hc) }}<template v-if="isSessionMode(hc)"> / 購買 {{ getPurchasedSessions(hc) }}</template> 堂</template></dd></div>
+                    <div class="tw:col-span-2 tw:md:col-span-1"><dt :class="factRow.label">堂數</dt><dd :class="[factRow.value, 'tw:m-0 tw:tabular-nums']"><template v-if="isPackageMember(hc)"><span class="tw:block">已上 {{ getCompletedSessionCount(hc) }} 堂</span><span class="tw:block">方案共用 {{ getPackageTotalSessions(hc) }} 堂</span></template><template v-else-if="isMonthlySummaryCourse(hc)">{{ monthlyLessonLabel(hc) }}</template><template v-else>已上 {{ getCompletedSessionCount(hc) }}<template v-if="isSessionMode(hc)"> / 購買 {{ getPurchasedSessions(hc) }}</template> 堂</template></dd></div>
                     <div v-if="hc.last_paid_at"><dt :class="factRow.label">繳費</dt><dd :class="[factRow.value, 'tw:m-0 tw:tabular-nums']">{{ hc.last_paid_at }}</dd></div>
                   </dl>
                   <div class="history-course-card__actions tw:mt-3 tw:flex tw:flex-wrap tw:items-center tw:gap-2">
@@ -896,6 +896,12 @@
       @create-day="(payload) => openCourseSessionCalendarCreate(courseManagerCourse, payload)"
       @toggle-cancelled="toggleCancelledSessions(courseManagerCourse.id)" @toggle-notes="toggleSessionNotes"
     >
+      <template v-if="monthlySummaryState(courseManagerCourse)?.status === 'error'" #attendance-retry="{ focus }">
+        <Button
+          type="button" variant="secondary" class="tw:mt-2 tw:flex tw:h-auto tw:min-h-12 tw:w-full tw:whitespace-normal tw:rounded-full tw:py-2 tw:text-tpl-body"
+          @click="focus(); refreshMonthlySummary(courseManagerCourse)"
+        >重新載入出席</Button>
+      </template>
       <template #settings>
         <Alert v-if="editabilityLoading" tone="info" title="正在檢查課程狀態" style="margin: 0 0 14px;"><p>正在確認付款、扣堂與對帳狀態；一般欄位仍可編輯。</p></Alert>
         <Alert v-if="editabilityError" tone="warning" title="無法完成預檢" style="margin: 0 0 14px;"><p>{{ editabilityError }} 儲存時仍會由後端再次檢查。</p></Alert>
@@ -1560,7 +1566,7 @@ import { useRescheduleAndMakeup } from '../composables/course-management/useResc
 import { useSessionEditFlow } from '../composables/course-management/useSessionEditFlow';
 import { lessonPickerKey, useCourseRowActions } from '../composables/course-management/useCourseRowActions';
 import ActionMenu from '../components/ActionMenu.vue';
-import { courseLessonCountLabel } from '../lib/courseLessonCountLabel.js';
+import { courseLessonCountLabel, monthlyReviewCount } from '../lib/courseLessonCountLabel.js';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
 import SharedPoolRebalanceButton from '../components/course-management/SharedPoolRebalanceButton.vue';
 import RestoreCancelledSessionDialog from '../components/course-management/RestoreCancelledSessionDialog.vue';
@@ -1878,7 +1884,7 @@ const visibleGroups = computed(() =>
 );
 
 const {
-  expandedDates, toggleDates, sessions, sessionUnits, primarySessionUnits, filteredSessionUnits, upcomingSessionPreview, allSessionUnits, cancelledSessionCount, movedOrCancelledUnits, sessionRowKey, getSessionNumber, getSessionNumberMap, countNonLeaveSessions, effectiveSessionCount, leaveSessionCount,
+  expandedDates, toggleDates: toggleSessionDates, rememberSessionDates, sessions, sessionUnits, primarySessionUnits, filteredSessionUnits, upcomingSessionPreview, allSessionUnits, cancelledSessionCount, movedOrCancelledUnits, sessionRowKey, getSessionNumber, getSessionNumberMap, countNonLeaveSessions, effectiveSessionCount, leaveSessionCount,
   getSessionPlanningStatus, canMaterializeProjectedSession,
   getCourseSessionRows, getSessionRowsForDate, getSessionRowById, getSessionDisplayRow,
   getSessionState, getSessionStateLabel, getSessionStateClass, getSessionTooltip,
@@ -1891,6 +1897,7 @@ const {
   sessionsByCourse: classSessionsByCourse, completedSessionDatesByCourse,
   fetchClassSessionsFn: fetchClassSessions, supabase,
   branchId: computed(() => props.branchId),
+  courseListRevision: () => courseLoadRequestId,
 });
 
 // Keep the expanded summary aligned with the table's backend entitlement
@@ -1907,18 +1914,46 @@ const isMonthlySummaryCourse = (course) => !isPackageMember(course) && !isSessio
 const monthlySummaryState = (course) => isMonthlySummaryCourse(course)
   ? monthlySummary.states.value[monthlySummary.keyFor(props.branchId, course?.id)]
   : null;
-const refreshMonthlySummary = (course) => monthlySummary.refresh(props.branchId, course?.id);
-const courseSessionSummaryText = (course) => {
-  if (!isMonthlySummaryCourse(course)) {
-    return packageMemberSessionSummary(course, { completed: sessionSummaryCount(course), cancelled: cancelledSessionCount(course) }).text;
-  }
+const monthlyLessonLabel = (course, detail = false) => {
   const state = monthlySummaryState(course);
-  if (!state || state.status === 'loading') return state?.count == null ? '出席載入中' : `更新中（上次已上 ${state.count} 堂）`;
-  if (state.status === 'error') return state.count == null ? '出席資料無法載入' : `更新失敗（上次已上 ${state.count} 堂）`;
-  return packageMemberSessionSummary(course, { completed: state.count, cancelled: state.cancelled }).text;
+  if (state?.status === 'ready') {
+    return detail ? packageMemberSessionSummary(course, { completed: state.count, cancelled: state.cancelled }).text
+      : courseLessonCountLabel({ completed: state.count });
+  }
+  const count = state?.count ?? monthlyReviewCount(course.monthly_payment?.session_review);
+  if (!state && !detail) return courseLessonCountLabel({ completed: count });
+  if (state?.status === 'error') {
+    if (!detail) return '出席待確認';
+    return count == null ? '出席資料無法載入' : `更新失敗（上次已上 ${count} 堂）`;
+  }
+  return !detail || count == null ? '出席載入中' : `更新中（上次已上 ${count} 堂）`;
 };
-let watchedMonthly = new Map();
+const listLessonLabel = (course) => isMonthlySummaryCourse(course)
+  ? monthlyLessonLabel(course)
+  : courseLessonCountLabel({ isSession: isSessionMode(course), remaining: displayRemainingSessions(course), completed: getCompletedSessionCount(course) });
+const courseSessionSummaryText = (course) => isMonthlySummaryCourse(course)
+  ? monthlyLessonLabel(course, true)
+  : packageMemberSessionSummary(course, { completed: sessionSummaryCount(course), cancelled: cancelledSessionCount(course) }).text;
+const watchedMonthly = new Map();
 let watchedMonthlyBranch = props.branchId;
+// On open or retry, feed both views from the same complete read. Changes to the
+// resulting date cache must not trigger a second request for the same snapshot.
+function refreshMonthlySummary(course, withDates = true) {
+  const branch = props.branchId;
+  const id = course.id;
+  const key = monthlySummary.keyFor(branch, id);
+  const readRows = () => sessionsByCourse.value?.[String(id)];
+  const snapshot = { course, rows: readRows() };
+  watchedMonthly.set(key, snapshot);
+  return monthlySummary.refresh(branch, id, withDates ? (rows) => {
+    if (branch !== props.branchId || !expandedDates.value.has(id)
+      || watchedMonthly.get(key) !== snapshot || readRows() !== snapshot.rows) return;
+    rememberSessionDates(String(id), rows);
+    snapshot.rows = readRows();
+  } : undefined);
+}
+const toggleDates = (course) => toggleSessionDates(course, isMonthlySummaryCourse(course) ? refreshMonthlySummary : undefined);
+
 watch([expandedDates, sessionsByCourse, courses, () => props.branchId, coursesLoading], ([openIds, rowsByCourse, courseRows, branch, loading]) => {
   if (branch !== watchedMonthlyBranch || loading) {
     monthlySummary.clear();
@@ -1926,17 +1961,20 @@ watch([expandedDates, sessionsByCourse, courses, () => props.branchId, coursesLo
     watchedMonthlyBranch = branch;
     if (loading) return;
   }
-  const current = new Map();
+  const current = new Set();
   for (const course of courseRows) {
     if (!openIds.has(course.id) || !isMonthlySummaryCourse(course)) continue;
     const key = monthlySummary.keyFor(branch, course.id);
     const rows = rowsByCourse?.[String(course.id)];
-    current.set(key, { rows, course });
+    current.add(key);
     const previous = watchedMonthly.get(key);
-    if (!previous || previous.rows !== rows || previous.course !== course) refreshMonthlySummary(course);
+    if (!previous || previous.rows !== rows || previous.course !== course) refreshMonthlySummary(course, false);
   }
-  for (const key of watchedMonthly.keys()) if (!current.has(key)) monthlySummary.cancel(key);
-  watchedMonthly = current;
+  for (const key of watchedMonthly.keys()) {
+    if (current.has(key)) continue;
+    monthlySummary.cancel(key);
+    watchedMonthly.delete(key);
+  }
 });
 
 function planningStatusFor(course) {
@@ -2991,6 +3029,7 @@ function courseManagerScheduleSummary(c) {
   return '';
 }
 function courseManagerRemainingLabel(c) {
+  if (isMonthlySummaryCourse(c)) return monthlyLessonLabel(c, true);
   if (!isSessionMode(c)) return `已上 ${getCompletedSessionCount(c)} 堂`;
   const rem = displayRemainingSessions(c);
   const purchased = c.sessions_purchased ?? c.SessionsPurchased;
