@@ -717,7 +717,7 @@ import {
   normalizeTimeTo30,
   computeEndTime,
 } from '../lib/calendarFormat.js';
-import { calendarRoomDirectory, courseRoomKey, roomCaption, roomKey, roomNames, unknownRoomName } from '../lib/calendarRoomLabels.js';
+import { calendarRoomDirectory, courseRoomKey, roomCaption, roomKey, roomNames, roomText, unknownRoomName } from '../lib/calendarRoomLabels.js';
 import { resolveCalendarDropAction } from '../lib/calendarDropRouting.js';
 // #740 Step 3：教師配色（有狀態 memo）
 import { getTeacherCardColors, getTeacherColor, getTeacherOnColor, setTeacherColorChoices } from '../lib/teacherColor.js';
@@ -995,7 +995,7 @@ const schedulerInitialTeacherId = computed(() => resolveCreateTeacherId(modalFor
 const schedulerRooms = computed(() => (
   (pickerRoomList.value.length ? pickerRoomList.value : roomList.value || []).map((r) => ({
     id: Number(r?.id ?? 0),
-    name: r?.name || unknownRoomName,
+    name: roomText(r?.name) || unknownRoomName,
   })).filter((r) => Number.isFinite(r.id) && r.id > 0)
 ));
 
@@ -1775,9 +1775,22 @@ const filterTeacherOptions = computed(() => {
 });
 
 // A same-name teacher alias must never expand a teacher's own room list.
-const roomCourses = computed(() => isTeacher.value
-  ? courses.value.filter(c => String(c.teacher_id) === currentTeacherId.value)
-  : courses.value);
+const roomCourses = computed(() => {
+  const inScope = c => !isTeacher.value || String(c.teacher_id) === currentTeacherId.value;
+  const assigned = courses.value.filter(inScope);
+  // A substitute has access to the merged occurrence, not all of the contract teacher's rooms.
+  const contracts = new Map(courses.value.map(c => [String(c.id), c]));
+  for (const occurrence of filteredCourses.value) {
+    if (!inScope(occurrence) || occurrence.student_course_id == null) continue;
+    const base = contracts.get(String(occurrence.student_course_id));
+    if (!base || String(base.teacher_id) === String(occurrence.teacher_id)) continue;
+    assigned.push({
+      teacher_id: occurrence.teacher_id, teacher_name: occurrence.teacher_name,
+      room_id: courseRoomKey(base), room_name: base.room_name,
+    });
+  }
+  return assigned;
+});
 const roomDirectory = computed(() => calendarRoomDirectory(roomCourses.value, roomList.value, pickerRoomList.value));
 const allRoomOptions = computed(() => roomDirectory.value.options);
 const roomLabels = computed(() => roomNames(allRoomOptions.value));
@@ -1824,7 +1837,7 @@ const visibleTeachers = computed(() => {
     filtered = filtered.filter(t => String(t.id) === currentTeacherId.value);
     // Defensive fallback: if options are stale, still render from current courses.
     if (filtered.length === 0) {
-      const mine = courses.value.find(c => String(c.teacher_id) === currentTeacherId.value);
+      const mine = roomCourses.value.find(c => String(c.teacher_id) === currentTeacherId.value);
       if (mine) {
         filtered = [{
           id: mine.teacher_id,

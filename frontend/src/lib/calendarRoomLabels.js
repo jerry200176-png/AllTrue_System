@@ -1,8 +1,14 @@
 // Keep a stable string key for the <select> and a separately verified name (#676).
 export const unknownRoomName = '教室名稱待確認';
 
+// Preserve real numeric room names without stringifying arrays or objects from a malformed response.
+export function roomText(value) {
+  if (typeof value === 'string') return value.trim();
+  return Number.isFinite(value) ? String(value) : '';
+}
+
 export function roomKey(value) {
-  const key = String(value ?? '').trim();
+  const key = roomText(value);
   return key === '0' ? '' : key;
 }
 
@@ -10,7 +16,7 @@ export function roomNames(rooms) {
   const labels = new Map();
   for (const room of rooms) {
     const id = roomKey(room?.id ?? room?.room_id);
-    const name = [room?.name, room?.label, room?.room_name].map(v => String(v ?? '').trim()).find(Boolean);
+    const name = [room?.name, room?.label, room?.room_name].map(roomText).find(Boolean);
     if (id && name) labels.set(id, name);
   }
   return labels;
@@ -28,7 +34,7 @@ export function calendarRoomDirectory(courses, rooms, shared = [], pinnedRooms =
   for (const course of courses) {
     const id = courseRoomKey(course);
     if (!id) continue;
-    if (!assigned.get(id)) assigned.set(id, String(course.room_name ?? '').trim());
+    if (!assigned.get(id)) assigned.set(id, roomText(course.room_name));
   }
 
   const counts = new Map();

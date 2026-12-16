@@ -267,7 +267,7 @@ it('matches a numbered room exactly even when another numbered name ends with it
 
 it('preserves each paper name and number for any dated subset of local and shared classrooms', () => {
   const input = fc.array(fc.record({
-    name: fc.constantFrom('藍天', '小藍天', '藍天（同名 1）', '全部教室', '未設定教室', 'Online', '105', ''),
+    name: fc.constantFrom('藍天', '小藍天', '藍天（同名 1）', '全部教室', '未設定教室', 'Online', 'online', '105', ''),
     shared: fc.boolean(), today: fc.boolean(),
   }), { minLength: 1, maxLength: 14 });
   fc.assert(fc.property(input, fixtures => {
@@ -297,4 +297,55 @@ it('preserves each paper name and number for any dated subset of local and share
       }
     }
   }), { seed: 676, numRuns: 100 });
+});
+
+it('matches the original case of a numbered room, but lets an unnumbered keyword match both', () => {
+  const rooms = ['Online', 'Online', 'online', 'online'].map((name, i) => ({ id: i + 1, name }));
+  const courses = rooms.map(({ id }) => course(id, id));
+  const range = { start: '2026-12-15', end: '2026-12-15' };
+  const sessions = [1, 3].map(id => ({ id, student_class_id: id, student_name: '合成' + id,
+    session_date: range.start, start_time: '14:00', end_time: '16:00' }));
+  const rows = projectPrintRows({ courses, sessions, rooms, range });
+  expect(filterPrintRows(rows, { room: ' Online（同名 1） ' }).map(r => r.studentName)).toEqual(['合成1']);
+  expect(filterPrintRows(rows, { room: 'online（同名 1）' }).map(r => r.studentName)).toEqual(['合成3']);
+  expect(filterPrintRows(rows, { room: 'ONL' })).toHaveLength(2);
+});
+
+it('never turns nested keys or names into a room assignment or a printable value', () => {
+  const range = { start: '2026-12-15', end: '2026-12-15' };
+  const sessions = [{ id: 1, student_class_id: 1, session_date: range.start, start_time: '14:00', end_time: '16:00' }];
+  for (const invalid of [['內部文字'], { note: '內部文字' }, true]) {
+    const c = { id: 1, room_id: 61, room_name: invalid };
+    expect(mapCalendarCourse(c).room_name).toBe('');
+    expect(calendarRoomOptions([{ room_id: [61] }], [{ id: 61, name: '內部文字' }])).toEqual([]);
+    for (const rooms of [[], [{ id: 61, name: invalid }], [{ id: [61], name: '內部文字' }]]) {
+      const rows = projectPrintRows({ courses: [c], sessions, rooms, range });
+      expect(serializePrintableRows(rows)[0].roomLabel).toBe('教室名稱待確認');
+    }
+    const rows = projectPrintRows({ courses: [], sessions: [{ ...sessions[0], room_name: invalid }], range });
+    expect(serializePrintableRows(rows)[0].roomLabel).toBe('未設定教室');
+  }
+  expect(mapCalendarCourse({ room_name: 105 }).room_name).toBe('105');
+});
+
+it('shows only the substitute’s own visible occurrence, even when the contract teacher has more rooms', async () => {
+  const s = await open('teacher', 99);
+  const date = s.getDisplayDateFull(2);
+  const assigned = { ...course(503, 61, 41), room_name: '藍天' };
+  const other = { ...course(504, 62, 41), room_name: '另一間' };
+  s.courses = [assigned, other];
+  s.allCoursesUnfiltered = s.courses;
+  s.teachers = [{ id: 99, username: '代課老師' }];
+  s.sessionDatesByCourseId = { 503: [{ id: 8201, session_date: date, start_time: '15:00', end_time: '17:00',
+    status: 'scheduled', teacher_id: 99, teacher_name: '代課老師', substitute_teacher_id: 99 }] };
+  s.exceptions = [{ id: 9101, status: 'scheduled', schedule_date: date, student_course_id: 503, student_id: 503,
+    start_time: '15:00', end_time: '17:00', teacher_id: 99, original_schedule_id: 9100 }];
+  expect(s.filteredCourses.map(c => [c.student_course_id, c.teacher_id])).toEqual([[503, 99]]);
+  s.editingCourseId = 503;
+  expect(s.sessionEditSession.roomName).toBe('教室 藍天');
+  expect(s.visibleTeachers.map(t => t.roomIds)).toEqual([['61']]);
+  expect(s.allRoomOptions).toEqual([{ id: '61', name: '藍天' }]);
+  s.sessionDatesByCourseId = {};
+  s.exceptions = [];
+  expect(s.allRoomOptions).toEqual([]);
 });

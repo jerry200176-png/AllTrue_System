@@ -1,4 +1,4 @@
-import { calendarRoomDirectory, roomKey, roomNames } from './calendarRoomLabels.js';
+import { calendarRoomDirectory, roomKey, roomNames, roomText } from './calendarRoomLabels.js';
 import { classTypeLabel } from './calendarFormat.js';
 import { getStudentCourseSubjectDisplayLabel } from './studentCourseSubjectDisplay.js';
 
@@ -140,7 +140,7 @@ export function projectPrintRows({ courses = [], sessions = [], schedules = [], 
       classTypeLabel: classTypeLabel(first(course?.class_type_label, course?.class_type, '—')),
       effectiveTeacherName: first(session?.teacherName, session?.teacher_name, teacherMap.get(String(teacherId)), '未指派'),
       room_id: roomId,
-      room_name: first(course?.room_name, session?.room_name),
+      room_name: roomText(course?.room_name) || roomText(session?.room_name),
       statusCode: first(session?.status, session?.Status, 'scheduled'),
       statusLabel: labelStatus(first(session?.status, session?.Status)),
       markers,
@@ -162,14 +162,15 @@ export function projectPrintRows({ courses = [], sessions = [], schedules = [], 
 
 export function filterPrintRows(rows, filters = {}) {
   const teacher = String(filters.teacher || '').trim().toLowerCase();
-  const room = String(filters.room || '').trim().toLowerCase();
+  const room = String(filters.room || '').trim();
+  const roomQuery = room.toLowerCase();
   // A full numbered name identifies one classroom. Partial searches still group related names.
   const exactRoom = /（同名 \d+）$/.test(room);
   const student = String(filters.student || '').trim().toLowerCase();
   const statuses = Array.isArray(filters.statuses) ? filters.statuses : STATUS_FILTERS;
   return rows.filter((row) => (
     (!teacher || row.effectiveTeacherName.toLowerCase().includes(teacher))
-    && (!room || (exactRoom ? row.roomLabel.toLowerCase() === room : row.roomLabel.toLowerCase().includes(room)))
+    && (!room || (exactRoom ? row.roomLabel === room : row.roomLabel.toLowerCase().includes(roomQuery)))
     && (!student || row.studentName.toLowerCase().includes(student))
     // in-app #385: ticks only gate exception rows; plain (e.g. 已點名) rows must never vanish.
     && (!row.markers.some((m) => STATUS_FILTERS.includes(m)) || statuses.some((status) => row.markers.includes(status)))
