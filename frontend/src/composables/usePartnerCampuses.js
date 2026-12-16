@@ -1,16 +1,18 @@
 import { ref, computed, watch, onUnmounted } from 'vue';
+import { captureRequestScope } from '../lib/requestScope';
 import { authedFetch, getAccessToken } from '../lib/authedFetch';
 import { buildEditTeacherOptions } from '../lib/courseTeacherOptions.js';
 
 export const CAMPUS_PARTNERS_UPDATED_EVENT = 'campus-partners-updated';
 
 async function defaultFetchWithRetry(url, init = {}) {
+  const current = captureRequestScope();
   const token = await getAccessToken();
-  if (!token) return null;
+  if (!current() || !token) return null;
   const res = await authedFetch(url, init, token);
-  if (res?.status !== 401) return res;
+  if (res?.status !== 401 || !current()) return res;
   const refreshed = await getAccessToken();
-  if (!refreshed) return res;
+  if (!current() || !refreshed) return res;
   return authedFetch(url, init, refreshed);
 }
 

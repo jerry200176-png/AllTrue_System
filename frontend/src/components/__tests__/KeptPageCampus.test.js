@@ -452,3 +452,431 @@ it.each([true, false, 'repeated'])('rechecks a delayed campus list with the curr
     expect(branches.value.map(b => b.id)).toEqual([15]);
   }
 });
+
+it.each([200, 422, 'offline'])('submits a student edit once and preserves unconfirmed edits (%s)', async status => {
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  page.showStudentModal = true;
+  page.editingStudentId = 99;
+  page.studentForm.name = '合成學生';
+  page.studentForm.notes = '';
+  const original = fetchMock.getMockImplementation();
+  fetchMock.mockImplementation((url, init) => {
+    if (init?.method !== 'PUT') return original(url, init);
+    if (status === 'offline') return Promise.reject(new TypeError('offline'));
+    return Promise.resolve(new Response('{}', { status }));
+  });
+  await Promise.all([page.submitStudent(), page.submitStudent()]);
+  await flushPromises();
+  const writes = laterCalls('/students/99', 'PUT');
+  expect(writes).toHaveLength(1);
+  expect(JSON.parse(writes[0][1].body).notes).toBe('');
+  expect(page.showStudentModal).toBe(status !== 200);
+  if (status !== 200) {
+    expect(page.studentForm.name).toBe('合成學生');
+    expect(page.studentSaveError).toBeTruthy();
+  }
+});
+
+it.each(['same', 'new', 'refused'])('uses the card endpoint only for explicit re-binding (%s)', async kind => {
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  const student = page.students.find(s => s.id === 99);
+  page.editStudent({ ...student, rfid: 'fixture-original' });
+  const original = fetchMock.getMockImplementation();
+  fetchMock.mockImplementation((url, init) => {
+    if (String(url).includes('/temp-rfid')) return new Response(JSON.stringify({ data: { rfid: 'fixture-change' } }));
+    if (String(url).endsWith('/bind-card')) return new Response('{}', { status: kind === 'refused' ? 422 : 200 });
+    return original(url, init);
+  });
+  if (kind !== 'same') await page.bindRfidFromTemp();
+  await page.submitStudent();
+  await flushPromises();
+  const writes = laterCalls('/students/99', 'PUT');
+  expect(writes).toHaveLength(1);
+  expect(JSON.parse(writes[0][1].body)).not.toHaveProperty('rfid');
+  const binds = laterCalls('/bind-card', 'POST');
+  expect(binds).toHaveLength(kind === 'same' ? 0 : 1);
+  if (kind !== 'same') expect(JSON.parse(binds[0][1].body)).toEqual({ rfid: 'fixture-change' });
+  expect(page.showStudentModal).toBe(kind === 'refused');
+  if (kind === 'refused') expect(page.studentSaveError).toContain('卡片');
+});
+
+it.each([200, 422])('does not put a late card or its error on a different open student (%i)', async status => {
+  vi.stubGlobal('alert', vi.fn());
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  page.editStudent({ id: 99, name: '甲同學' });
+  const original = fetchMock.getMockImplementation();
+  let release;
+  fetchMock.mockImplementation((url, init) => String(url).includes('/temp-rfid')
+    ? new Promise(resolve => { release = () => resolve(new Response(JSON.stringify({ data: { rfid: 'fixture-original' } }), { status })); })
+    : original(url, init));
+  const pending = page.bindRfidFromTemp();
+  await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+  page.closeStudentModal();
+  page.editStudent({ id: 98, name: '乙同學' });
+  release();
+  await pending;
+  expect(page.studentForm.rfid).toBe('');
+  expect(alert).not.toHaveBeenCalled();
+  expect(laterCalls('/bind-card', 'POST')).toEqual([]);
+});
+
+it('creates a student with a scanned card once even on double submit', async () => {
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  page.openAddStudent();
+  page.studentForm.name = '合成新增';
+  const original = fetchMock.getMockImplementation();
+  fetchMock.mockImplementation((url, init) => String(url).includes('/temp-rfid')
+    ? new Response(JSON.stringify({ data: { rfid: 'fixture-new' } }))
+    : original(url, init));
+  await page.bindRfidFromTemp();
+  await Promise.all([page.submitStudent(), page.submitStudent()]);
+  const posts = laterCalls('/students', 'POST');
+  expect(posts).toHaveLength(1);
+  expect(JSON.parse(posts[0][1].body)).toMatchObject({ name: '合成新增', branch_id: 9, rfid: 'fixture-new' });
+  expect(laterCalls('/bind-card')).toEqual([]);
+  expect(page.showStudentModal).toBe(false);
+});
+
+it('never tries to change courses on a refused student status edit', async () => {
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  page.editStudent({ id: 99, name: '合成學生', status: 'active' });
+  page.studentForm.status = 'paused';
+  const original = fetchMock.getMockImplementation();
+  fetchMock.mockImplementation((url, init) => init?.method === 'PUT'
+    ? new Response('{}', { status: 422 }) : original(url, init));
+  await page.submitStudent();
+  expect(laterCalls('/students/99', 'PUT')).toHaveLength(1);
+  expect(laterCalls('/student-classes', 'PUT')).toEqual([]);
+  expect(page.showStudentModal).toBe(true);
+  expect(page.studentForm.status).toBe('paused');
+});
+
+it('does not replay a student PUT or clear the role on a refusal after a campus switch', async () => {
+  writeActingAs('director');
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  page.showStudentModal = true;
+  page.editingStudentId = 99;
+  page.studentForm.name = '合成學生';
+  const reply = delayWrite((url, init) => url.endsWith('/students/99') && init?.method === 'PUT');
+  const pending = page.submitStudent();
+  await reply({ code: 'acting_context_denied', message: 'Forbidden' }, 403);
+  await pending;
+  expect(laterCalls('/students/99', 'PUT')).toHaveLength(0);
+  expect(readActingAs()).toBe('director');
+});
+
+// The same student id may be opened again with a different draft.
+function pauseOnce(matches) {
+  let release;
+  const normal = fetchMock.getMockImplementation();
+  fetchMock.mockImplementation((url, init) => {
+    if (release || !matches(String(url), init?.method || 'GET')) return normal(url, init);
+    return new Promise(resolve => { release = resolve; });
+  });
+  return async (data = {}, status = 200) => {
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    release(new Response(JSON.stringify(data), { status }));
+    await flushPromises();
+  };
+}
+
+it.each([true, false])('keeps a draft only during the same continuous visit (cached %s)', async cached => {
+  await openPage('students', StudentsList);
+  const old = app.getComponent(StudentsList).vm.$.setupState;
+  old.editStudent({ id: 99, name: '合成學生' });
+  old.studentForm.notes = '未儲存的內容';
+  await flushPromises();
+  if (cached) {
+    state().setActivePage('director');
+    await flushPromises();
+    state().setActivePage('students');
+    await flushPromises();
+    expect(app.getComponent(StudentsList).vm.$.setupState.studentForm.notes).toBe('未儲存的內容');
+    state().setActivePage('director');
+    await flushPromises();
+  }
+  await app.get('#sidebar-branch-select').setValue('15');
+  await flushPromises();
+  await app.get('#sidebar-branch-select').setValue('9');
+  await flushPromises();
+  state().setActivePage('students');
+  await flushPromises();
+  const fresh = app.getComponent(StudentsList).vm.$.setupState;
+  expect(fresh.showStudentModal).toBe(false);
+  expect(fresh.studentForm.notes).toBe('');
+  expect(getPageSnapshot('students')?.studentId).toBeFalsy();
+  await old.submitStudent();
+  expect(laterCalls('/students/', 'PUT')).toHaveLength(0);
+});
+
+it('ignores late guardian and LINE loads after reopening the same student', async () => {
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  const release = pauseOnce(url => url.endsWith('/guardians'));
+  const bindings = pauseOnce(url => url.endsWith('/line-bindings'));
+  page.editStudent({ id: 99, name: '合成學生' });
+  await flushPromises();
+  page.closeStudentModal();
+  page.editStudent({ id: 99, name: '合成學生' });
+  await flushPromises();
+  await release({ guardians: [{ id: 7, display_name: '舊資料' }] });
+  await bindings({ bindings: [{ id: 7 }], can_issue_pairing_code: true });
+  expect(page.guardians).toEqual([]);
+  expect(page.lineBindings).toEqual([]);
+  expect(page.canIssuePairingCode).toBe(false);
+  expect(page.guardiansLoading).toBe(false);
+});
+
+it('does not carry the unsaved guardian draft to a different student', async () => {
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  page.editStudent({ id: 99, name: '合成學生' });
+  await flushPromises();
+  page.guardianForm.display_name = '前一筆';
+  page.closeStudentModal();
+  page.editStudent({ id: 98, name: '另一位學生' });
+  await flushPromises();
+  expect(page.guardianForm.display_name).toBe('');
+});
+
+it.each(['POST', 'DELETE'])('does not reload the previous guardian for a later editor after %s', async method => {
+  vi.stubGlobal('confirm', () => true);
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  page.editStudent(page.students.find(s => s.id === 99));
+  await flushPromises();
+  const complete = pauseOnce((url, verb) => url.includes('/guardians') && verb === method);
+  const pending = method === 'DELETE' ? page.removeGuardian(43) : page.addGuardian();
+  await flushPromises();
+  page.closeStudentModal();
+  page.editStudent({ id: 98, name: '另一位學生' });
+  page.guardianForm.display_name = '目前草稿';
+  await flushPromises();
+  fetchMock.mockClear();
+  await complete();
+  await pending;
+  expect(laterCalls('/students/99/guardians')).toEqual([]);
+  expect(page.guardianForm.display_name).toBe('目前草稿');
+});
+
+it('leaves the new editor alone after an earlier save succeeds', async () => {
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  page.editStudent(page.students.find(s => s.id === 99));
+  await flushPromises();
+  const complete = pauseOnce((url, verb) => url.endsWith('/students/99') && verb === 'PUT');
+  const pending = page.submitStudent();
+  await flushPromises();
+  page.closeStudentModal();
+  page.editStudent({ id: 98, name: '另一位學生' });
+  page.studentForm.notes = '新草稿';
+  await complete();
+  await pending;
+  await flushPromises();
+  expect(laterCalls('/students/98', 'PUT')).toEqual([]);
+  expect(page.showStudentModal).toBe(true);
+  expect(page.studentForm.notes).toBe('新草稿');
+});
+
+async function switchCampus(id) {
+  await app.get('#sidebar-branch-select').setValue(String(id));
+  await flushPromises();
+}
+
+for (const [page, component, field, path, key] of [
+  ['students', StudentsList, '#students-name-filter', '/students', 'search'],
+]) {
+  const isSearch = input => {
+    const u = new URL(String(input), 'https://fixture.invalid');
+    return u.pathname.endsWith(path) && u.searchParams.get(key) === 'SEARCH_PENDING';
+  };
+  it(`does not start a pending ${page} search on the next campus`, async () => {
+    await openPage(page, component);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await app.get(field).setValue('SEARCH_PENDING');
+    await switchCampus(15);
+    await vi.advanceTimersByTimeAsync(350);
+    expect(fetchMock.mock.calls.filter(([input]) => isSearch(input))).toEqual([]);
+    expect(app.get(field).element.value).toBe('');
+  });
+  it.each(['refused', 'more'])('stops the ' + page + ' search before a %s follow-up on the old campus', async result => {
+    await openPage(page, component);
+    const original = fetchMock.getMockImplementation();
+    let finish;
+    fetchMock.mockImplementation(input => isSearch(input)
+      ? new Promise(resolve => { finish = () => resolve(new Response(JSON.stringify({
+        data: [{ id: 4242, student_id: 99 }], total: 2, current_page: 1, last_page: 2,
+      }), { status: result === 'more' ? 200 : 422 })); }) : original(input));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await app.get(field).setValue('SEARCH_PENDING');
+    await vi.advanceTimersByTimeAsync(350);
+    expect(finish).toBeTypeOf('function');
+    await switchCampus(15);
+    fetchMock.mockClear();
+    finish();
+    await flushPromises();
+    expect(fetchMock.mock.calls.map(([url]) => String(url)).filter(url =>
+      url.includes('branch_id=9') || url.includes('SEARCH_PENDING') || url.includes('4242'))).toEqual([]);
+  });
+}
+
+it('does not retry the old partner campus list as the new account', async () => {
+  await openPage('students', StudentsList);
+  const original = fetchMock.getMockImplementation();
+  let finish;
+  fetchMock.mockImplementation(input => String(input).endsWith('/campuses') && !finish
+    ? new Promise(resolve => { finish = () => resolve(new Response('{}', { status: 401 })); }) : original(input));
+  const pending = app.getComponent(StudentsList).vm.$.setupState.loadPartnerCampuses();
+  await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+  user = { ...user, id: 411 };
+  await authChanged('SIGNED_IN', { access_token: 'other-fixture', user });
+  await flushPromises();
+  fetchMock.mockClear();
+  finish();
+  await pending;
+  await flushPromises();
+  expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/campuses'))).toEqual([]);
+});
+
+it.each([422, 'offline'])('never treats a failed card change as confirmed or resends it on a normal save (%s)', async result => {
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  page.editStudent({ ...page.students.find(s => s.id === 99), rfid: 'fixed-original' });
+  await flushPromises();
+  const normal = fetchMock.getMockImplementation();
+  fetchMock.mockImplementation((url, init) => {
+    if (String(url).includes('/temp-rfid')) return new Response(JSON.stringify({ data: { rfid: 'pending-read' } }));
+    if (String(url).endsWith('/bind-card')) return result === 422
+      ? new Response(JSON.stringify({ error: 'rfid_already_bound', message: 'raw-detail' }), { status: 422 })
+      : Promise.reject(new TypeError('offline'));
+    return normal(url, init);
+  });
+  await page.bindRfidFromTemp();
+  await page.submitStudent();
+  expect(page.showStudentModal).toBe(true);
+  expect(page.studentSaveError).toContain('學生資料已儲存');
+  expect(page.studentSaveError).not.toContain('raw-detail');
+  expect(page.studentForm.rfid).not.toBe('pending-read');
+  expect(page.studentForm.pendingCard).toBeFalsy();
+  if (result === 422) {
+    expect(page.studentForm.rfid).toBe('fixed-original');
+    expect(page.studentSaveError).toContain('已綁定');
+  } else expect(page.studentForm.cardUnknown).toBe(true);
+  await page.submitStudent();
+  expect(laterCalls('/bind-card', 'POST')).toHaveLength(1);
+});
+
+it('never releases the current physical card for an unsaved replacement', async () => {
+  vi.stubGlobal('confirm', () => true);
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  page.editStudent({ ...page.students.find(s => s.id === 99), rfid: 'fixed-original' });
+  await flushPromises();
+  const original = fetchMock.getMockImplementation();
+  fetchMock.mockImplementation((url, init) => String(url).includes('/temp-rfid')
+    ? new Response(JSON.stringify({ data: { rfid: 'new-card' } })) : original(url, init));
+  await page.bindRfidFromTemp();
+  expect(page.studentForm.pendingCard).toBe('new-card');
+  await page.unbindStudentRfid();
+  expect(laterCalls('/bind-card', 'DELETE')).toEqual([]);
+  expect(page.studentForm.rfid).toBe('fixed-original');
+});
+
+it('uses one confirmed card removal and never sends that card on save', async () => {
+  vi.stubGlobal('confirm', () => true);
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  page.editStudent({ ...page.students.find(s => s.id === 99), rfid: 'fixed-original' });
+  await flushPromises();
+  await Promise.all([page.unbindStudentRfid(), page.unbindStudentRfid()]);
+  await flushPromises();
+  expect(laterCalls('/students/99/bind-card', 'DELETE')).toHaveLength(1);
+  expect(page.studentForm.rfid).toBe('');
+  await page.submitStudent();
+  expect(laterCalls('/bind-card', 'POST')).toEqual([]);
+  expect(JSON.parse(laterCalls('/students/99', 'PUT')[0][1].body)).not.toHaveProperty('rfid');
+});
+
+it.each(['legacy', 'multi'])('submits the active parent fields and grade under %s mode', async mode => {
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  const respond = pauseOnce(url => url.endsWith('/guardians'));
+  page.editStudent({ ...page.students.find(s => s.id === 99), parent_name: '合成家長', parent_phone: '合成聯絡' });
+  await respond({ guardians: [] }, mode === 'legacy' ? 404 : 200);
+  page.studentForm.grade = 'J3';
+  await page.submitStudent();
+  await flushPromises();
+  const body = JSON.parse(laterCalls('/students/99', 'PUT')[0][1].body);
+  expect(body.grade).toBe('J3');
+  expect(Object.hasOwn(body, 'parent_phone')).toBe(mode === 'legacy');
+  expect(Object.hasOwn(body, 'parent_name')).toBe(mode === 'legacy');
+});
+
+it('does not send legacy guardian data before the guardian setting resolves', async () => {
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  const done = pauseOnce(url => url.endsWith('/guardians'));
+  page.editStudent({ ...page.students.find(s => s.id === 99), parent_name: '合成家長' });
+  await flushPromises();
+  await page.submitStudent();
+  await flushPromises();
+  const puts = laterCalls('/students/99', 'PUT');
+  await done({ guardians: [] });
+  expect(puts.some(([, init]) => Object.hasOwn(JSON.parse(init.body), 'parent_name'))).toBe(false);
+});
+
+
+it('does not retry a prior partner-campus request from the next campus on a late 401', async () => {
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  const reply = delayWrite(url => url.endsWith('/campuses'));
+  const pending = page.loadPartnerCampuses();
+  await reply({}, 401);
+  await pending;
+  await flushPromises();
+  expect(laterCalls('/campuses')).toEqual([]);
+});
+
+it('does not prevent a valid retry in the original campus', async () => {
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  await flushPromises();
+  const complete = pauseOnce(url => url.endsWith('/campuses'));
+  fetchMock.mockClear();
+  const pending = page.loadPartnerCampuses();
+  await complete({}, 401);
+  await pending;
+  expect(laterCalls('/campuses')).toHaveLength(2);
+  expect(page.currentBranchName).toBe('合成甲校');
+});
+
+it('cannot send stale legacy contacts when the guardian lookup fails', async () => {
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  const done = pauseOnce(url => url.endsWith('/guardians'));
+  page.editStudent({ ...page.students.find(s => s.id === 99), parent_phone: '合成聯絡' });
+  await done({}, 503);
+  await page.submitStudent();
+  await flushPromises();
+  expect(laterCalls('/students/99', 'PUT')).toHaveLength(1);
+  expect(JSON.parse(laterCalls('/students/99', 'PUT')[0][1].body)).not.toHaveProperty('parent_phone');
+});
+
+it('accepts the empty course list without a second noncanonical read after saving', async () => {
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  page.editStudent(page.students.find(s => s.id === 99));
+  await flushPromises();
+  fetchMock.mockClear();
+  await page.submitStudent();
+  await flushPromises();
+  expect(laterCalls('/student-classes?branch_id=9')).toHaveLength(1);
+  expect(page.campusCourseMap).toEqual({});
+  expect(page.studentCourses).toEqual({});
+});
