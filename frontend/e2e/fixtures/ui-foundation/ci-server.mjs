@@ -25,14 +25,24 @@ const common = {
 };
 await build({
   ...common,
+  // Every fixture uses the base stylesheet. Load it up front so an offline
+  // font @import cannot reject Vite's dynamic CSS preload and abort the page.
+  plugins: [{
+    name: 'fixture-base-style',
+    transformIndexHtml: {
+      order: 'pre',
+      handler: (html) => html.replace('</head>', '<link rel="stylesheet" href="@/styles.css"></head>'),
+    },
+  }],
   build: {
     outDir,
     emptyOutDir: false,
     minify: false,
     cssMinify: false,
     reportCompressedSize: false,
-    // All fixture styles must be ready before a test interacts with the page.
-    cssCodeSplit: false,
+    // Keep lazy page styles (especially TrueFit's global @page) off other fixtures.
+    // Vite preloads the associated CSS before evaluating a dynamic import.
+    cssCodeSplit: true,
     rollupOptions: {
       input,
       output: {
