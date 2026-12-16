@@ -17,6 +17,6 @@ describe('student course subject display', () => {
   it('passes the API source name through and uses the display helper on the student course row', () => {
     const studentsList = readFileSync(resolve(process.cwd(), 'src/pages/StudentsList.vue'), 'utf8');
     expect(studentsList).toMatch(/subject_name: c\.subject_name \?\? null/);
-    expect(studentsList).toMatch(/getStudentCourseSubjectDisplayLabel\(course\)\.split\('\('\)\[0\]\.trim\(\)/);
+    expect(studentsList).toMatch(/data-testid="student-subject-chip"[^{}]*\{\{\s*getStudentCourseSubjectDisplayLabel\(course\)\s*\}\}/);
   });
 });

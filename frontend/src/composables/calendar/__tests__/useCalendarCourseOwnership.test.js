@@ -141,3 +141,16 @@ describe('calendar load request ownership (#5183)', () => {
     expect(api.lastCalendarFetch.value).toBeNull();
   });
 });
+
+it('retains the session-only name as display text without inventing a submission key', async () => {
+  const { api, answer } = setup();
+  mocks.projection.mockResolvedValue({ byClass: { 11: [{ id: 155, studentClassId: 11,
+    studentId: 33, date: '2026-11-02', startTime: '15:00', subjectName: '自然', teacherId: 66 }] } });
+  const pending = api.loadCourses();
+  await answer(0, 10);
+  await pending;
+  const stub = api.allCoursesUnfiltered.value.find(c => c.id === 11);
+  expect(stub).toMatchObject({ student_id: 33, status: 'inactive', subject_name: '自然' });
+  expect(stub.subject).toBeUndefined();
+  expect(api.courses.value.map(c => c.id)).toEqual([10]);
+});
