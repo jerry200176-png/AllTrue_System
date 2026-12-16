@@ -7,11 +7,13 @@ use App\Models\ParentBindingAttempt;
 use App\Models\PasswordResetRequest;
 use App\Models\User;
 use App\Models\UserLoginActivity;
+use App\Services\LegacyAttachmentMigration;
 use App\Support\PublicAvatarUrl;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use League\Flysystem\FilesystemException;
 
 /**
  * 資料保存期限 (Founder 2026-11-17, #889 option A; extended #6278): system logs are kept only while useful.
@@ -34,8 +36,10 @@ class PruneSystemLogs extends Command
             'reset' => PasswordResetRequest::query()->where('created_at', '<', now()->subDays(30))->delete(),
             'binding' => ParentBindingAttempt::query()->where('occurred_at', '<', now()->subDays(90))->delete(),
         ];
+        $migration = new LegacyAttachmentMigration(Storage::disk('public'), Storage::disk('local'));
+        $stale = $migration->retryCleanup();
         [$counts['chat'], $stuckChat] = $this->scrubDeletedChat();
-        [$migratedAttachments, $stuckMigrate] = $this->migrateLegacyPublicAttachments();
+        [$migratedAttachments, $stuckMigrate] = $this->migrateLegacyPublicAttachments($migration, $stale);
         [$orphanAvatars, $stuckAvatars] = $this->pruneOrphanAvatars();
 
         Log::info('Pruned system logs', $counts + [
@@ -98,11 +102,10 @@ class PruneSystemLogs extends Command
      *
      * @return array{0: int, 1: int} migrated file count, stuck file count
      */
-    private function migrateLegacyPublicAttachments(): array
+    private function migrateLegacyPublicAttachments(LegacyAttachmentMigration $migration, int $stale): array
     {
         $public = Storage::disk('public');
-        $local = Storage::disk('local');
-        [$migrated, $stuck] = [0, 0];
+        [$migrated, $stuck] = [0, $stale];
 
         $absolutePublicChatPaths = [];
         ChatMessage::query()
@@ -115,45 +118,38 @@ class PruneSystemLogs extends Command
                 }
             });
 
+        $failures = $stale ? ['remove_temporary' => $stale] : [];
         foreach (['bug-reports', 'chat-attachments'] as $prefix) {
-            foreach ($public->allFiles($prefix) as $path) {
-                if (str_contains($path, '..') || isset($absolutePublicChatPaths[$path])) {
-                    continue;
-                }
-                $bytes = $public->get($path);
-                if ($bytes === null) {
-                    $stuck++;
-                    continue;
-                }
-                $srcHash = hash('sha256', $bytes);
+            try {
+                $complete = true;
+                foreach ($migration->sources($prefix) as $path) {
+                    if ($path === null) {
+                        $complete = false;
+                    } elseif (str_contains($path, '..') || isset($absolutePublicChatPaths[$path])) {
+                        continue;
+                    }
 
-                if ($local->exists($path)) {
-                    $dstBytes = $local->get($path);
-                    if ($dstBytes === null || hash('sha256', $dstBytes) !== $srcHash) {
-                        Log::warning('[Privacy] Refused to overwrite differing local attachment during migration', ['path' => $path]);
+                    $reason = $path === null ? 'list' : $migration->transfer($path);
+                    if ($reason !== null) {
+                        $failures[$reason] = ($failures[$reason] ?? 0) + 1;
                         $stuck++;
                         continue;
                     }
-                } else {
-                    if (!$local->put($path, $bytes)) {
-                        $stuck++;
-                        continue;
-                    }
-                    $written = $local->get($path);
-                    if ($written === null || hash('sha256', $written) !== $srcHash) {
-                        $stuck++;
-                        continue;
-                    }
+                    $migrated++;
                 }
 
-                if (!$public->delete($path) && $public->exists($path)) {
-                    $stuck++;
-                    continue;
+                if ($complete) {
+                    $this->pruneEmptySubdirectories($public, $prefix);
                 }
-                $migrated++;
+            } catch (FilesystemException) {
+                // Failure to list one prefix must not suppress the other prefix or the avatar sweep.
+                $failures['list'] = ($failures['list'] ?? 0) + 1;
+                $stuck++;
             }
-
-            $this->pruneEmptySubdirectories($public, $prefix);
+        }
+        if ($failures !== []) {
+            Log::warning('[Privacy] Legacy attachment migration incomplete', $failures);
+            $this->warn('Legacy attachment failures: '.http_build_query($failures, '', ', '));
         }
 
         return [$migrated, $stuck];

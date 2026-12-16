@@ -35,7 +35,7 @@
 
 <script setup>
 import { computed } from 'vue';
-import { getSubjectLabel } from '../../lib/constants';
+import { getStudentCourseSubjectDisplayLabel } from '../../lib/studentCourseSubjectDisplay.js';
 import { courseCardTypeLabel } from '../../lib/calendarFormat.js';
 
 const props = defineProps({
@@ -48,7 +48,7 @@ const props = defineProps({
 
 const MULTI_STUDENT_TYPES = new Set(['one_on_two', 'one_on_three']);
 
-const subjectLabel = computed(() => getSubjectLabel(props.course.subject));
+const subjectLabel = computed(() => getStudentCourseSubjectDisplayLabel(props.course));
 const horizontalMeta = computed(() => (
   !!props.layout.splitSlot && MULTI_STUDENT_TYPES.has(String(props.course.class_type || ''))
 ));

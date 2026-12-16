@@ -23,9 +23,10 @@ async function installCalendarMocks(page, { mode = 'normal' } = {}) {
   }, session);
 
   const mondayStr = getMondayOfCurrentWeek();
+  // GET /student-classes supplies a numeric key and a separate display name (#6383).
   const courses = mode === 'empty' ? [] : [
-    { id: 101, student_id: 1, student_name: '王小明', teacher_id: 9001, teacher_name: 'E2E Teacher', subject: 'math', class_type: 'one_on_one', day_of_week: 1, start_time: '14:00', end_time: '16:00', duration_hours: 2, status: 'active', room_id: 'A101', weeks: [1, 2, 3, 4, 5] },
-    { id: 102, student_id: 2, student_name: '測試長姓名學生用來驗證課表卡片排版折行與彈窗資訊是否正常顯示不爆版', teacher_id: 9001, teacher_name: 'E2E Teacher', subject: '國中會考英文總複習衝刺高分保證班', class_type: 'one_on_two', day_of_week: 1, start_time: '16:30', end_time: '18:30', duration_hours: 2, status: 'active', room_id: 'B202', weeks: [1, 2, 3, 4, 5] },
+    { id: 101, student_id: 1, student_name: '王小明', teacher_id: 9001, teacher_name: 'E2E Teacher', subject: 'math', class_type: 'one_on_one', day_of_week: 1, start_time: '14:00', end_time: '16:00', duration_hours: 2, status: 'active', room_id: 82731, room_name: 'A101', weeks: [1, 2, 3, 4, 5] },
+    { id: 102, student_id: 2, student_name: '測試長姓名學生用來驗證課表卡片排版折行與彈窗資訊是否正常顯示不爆版', teacher_id: 9001, teacher_name: 'E2E Teacher', subject: '國中會考英文總複習衝刺高分保證班', class_type: 'one_on_two', day_of_week: 1, start_time: '16:30', end_time: '18:30', duration_hours: 2, status: 'active', room_id: 82732, room_name: 'B202', weeks: [1, 2, 3, 4, 5] },
   ];
   const sessions = mode === 'empty' ? [] : [
     { id: 201, class_session_id: 201, student_id: 1, student_class_id: 101, branch_id: 1, session_date: mondayStr, start_time: '14:00', end_time: '16:00', student_name: '王小明', subject_name: '數學', status: 'attended', roll_call_status: 'done' },
@@ -208,6 +209,7 @@ test.describe('Teacher "我的課表" Desktop & Mobile UX Verification', () => {
       await expect(courseBlocks.first()).toContainText('王小明');
       await expect(modal.locator('.ss-input')).toHaveAttribute('placeholder', '王小明');
       await expect(modal).toContainText('分校#1 · 教室 A101');
+      await expect(modal).not.toContainText('82731');
       await expect(modal).toContainText('點名狀態');
       await expect(modal.locator('text=本堂費用')).toHaveCount(0);
       await expect(modal.locator('text=一堂課費用')).toHaveCount(0);
@@ -256,6 +258,34 @@ test.describe('Teacher "我的課表" Desktop & Mobile UX Verification', () => {
     });
   }
 
+  test('keeps a single usable feedback entry across phone, desktop and leaving the calendar', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 850 });
+    await installCalendarMocks(page);
+    await page.addInitScript(() => sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token'));
+    await page.route('**/api/v1/me', route => route.fulfill({ json: { ...session.user, campuses: [1] } }));
+    await page.route('**/api/v1/me/pin/status', route => route.fulfill({ json: { verified: true, pin_set: true } }));
+    await page.route('**/api/v1/bugs**', route => route.fulfill({ json: { data: [] } }));
+    await page.goto('/pilot-mount.html?page=app&role=teacher&app_page=calendar');
+    const feedback = page.getByRole('button', { name: '提供意見與建議', exact: true });
+    const floating = page.locator('.bug-launcher .fab');
+    await expect(page.getByRole('heading', { name: '我的課表', exact: true })).toBeVisible();
+    await expect(floating).toBeHidden();
+    await expect(feedback).toHaveCount(1);
+    await feedback.click();
+    await expect(page.locator('#bug-report-description')).toHaveValue('');
+    await page.keyboard.press('Escape');
+    await expect(feedback).toBeFocused();
+
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await expect(floating).toBeVisible();
+    await expect(feedback).toHaveCount(1);
+    await page.setViewportSize({ width: 375, height: 850 });
+    await expect(floating).toBeHidden();
+    await page.locator('.mobile-bottom-nav .mob-tab:not(.active):not(.mob-tab-more)').first().click();
+    await expect(floating).toBeVisible();
+    await expect(feedback).toHaveCount(1);
+  });
+
   test('verifies long student and course names display without horizontal break', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await installCalendarMocks(page);
@@ -270,6 +300,7 @@ test.describe('Teacher "我的課表" Desktop & Mobile UX Verification', () => {
     await expect(modal).toBeVisible();
     await expect(modal.locator('.ss-input')).toHaveAttribute('placeholder', '測試長姓名學生用來驗證課表卡片排版折行與彈窗資訊是否正常顯示不爆版');
     await expect(modal).toContainText('分校#1 · 教室 B202');
+    await expect(modal).not.toContainText('82732');
     const modalBox = await modal.boundingBox();
     if (modalBox) expect(modalBox.width).toBeLessThanOrEqual(392);
     await modal.locator('button.ghost', { hasText: '關閉' }).click();
