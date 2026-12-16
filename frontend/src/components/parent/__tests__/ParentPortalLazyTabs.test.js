@@ -139,6 +139,11 @@ it('cancels the requested scroll as soon as a family starts switching children',
   expect(parentSwitchStudent).toHaveBeenCalledWith('family-test', 11);
   await finishLoading();
   const whileSwitching = scrolled.slice();
+  // The new token reads the second child. A page that still returned the first child would be discarded.
+  getParentDashboard.mockResolvedValue({
+    student: { id: 11, campus_id: 9 }, upcoming_sessions: [],
+    students: [{ id: 10, name: '同學甲' }, { id: 11, name: '同學乙' }],
+  });
   switching.resolve({ token: 'family-second' });
   await flushPromises();
   expect(whileSwitching).toEqual([]);
