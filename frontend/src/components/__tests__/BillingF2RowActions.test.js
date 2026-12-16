@@ -54,7 +54,7 @@ describe('drawer opens on the step', () => {
   it("initialAction='confirm' asks the card's own confirm question, and sends nothing until the director agrees", async () => {
     const { w, fetchMock } = mountLedger({ receipts: pending, props: { initialAction: 'confirm' } });
     await flushPromises();
-    expect(body('contract-confirm-text').textContent).toContain('NT$ 4,400');
+    expect(body('confirm-dialog-message').textContent).toContain('NT$ 4,400');
     expect(confirmCalls(fetchMock)).toHaveLength(0);
     w.unmount();
   });
@@ -63,7 +63,7 @@ describe('drawer opens on the step', () => {
     const { w, fetchMock } = mountLedger({ receipts: pending, props: { initialAction: 'reject' } });
     await flushPromises();
     expect(body('contract-reject-reason')).not.toBeNull();
-    expect(body('contract-confirm-text')).toBeNull();
+    expect(body('confirm-dialog-message')).toBeNull();
     expect(fetchMock.mock.calls.filter(([, o]) => o?.method === 'POST')).toHaveLength(0);
     w.unmount();
   });
@@ -71,7 +71,7 @@ describe('drawer opens on the step', () => {
   it("initialAction='confirm' on a contract with no pending report just shows the ledger", async () => {
     const { w } = mountLedger({ props: { initialAction: 'confirm' } });
     await flushPromises();
-    expect(body('contract-confirm-text')).toBeNull();
+    expect(body('confirm-dialog-message')).toBeNull();
     w.unmount();
   });
 });
@@ -85,7 +85,7 @@ describe('shared package', () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => payload })));
     const w = mount(AccountingLedgerModal, { attachTo: document.body, props: { show: true, studentClassId: 11, branchId: 1, initialAction: 'confirm' }, global: { stubs: { Transition: false, PaymentEntryModal: EntryStub, ReceiptModal: ReceiptStub } } });
     await flushPromises();
-    expect(body('contract-confirm-text').textContent).toContain('NT$ 4,400');
+    expect(body('confirm-dialog-message').textContent).toContain('NT$ 4,400');
     w.unmount();
   });
 });
