@@ -61,6 +61,35 @@ class SchedulerFailedBugObservationTest extends TestCase
         $this->assertSame($raw, file_get_contents($path));
     }
 
+    public function test_1130_only_a_complete_integer_partition_of_the_right_condition_can_be_published(): void
+    {
+        $idx = array_search('cross_sc_duplicate_attended_slot', self::CODES, true);
+        $this->assertIsInt($idx);
+        $good = ['repeated_subject' => 1, 'shared_multi_subject' => 2, 'other_multi_subject' => 0, 'unknown_subject' => 1];
+        $bad = [
+            null, [], array_slice($good, 0, 3, true), $good + ['name' => self::PRIVATE_TEXT],
+            ['other_multi_subject' => false] + $good, ['repeated_subject' => '1'] + $good,
+            ['repeated_subject' => 0] + $good, ['repeated_subject' => 2, 'other_multi_subject' => -1] + $good,
+            ['other_multi_subject' => ['id' => self::PRIVATE_TEXT]] + $good,
+            ['unknown_subject' => 0.5, 'repeated_subject' => 1.5] + $good,
+            ['wrong_key' => 1] + array_slice($good, 0, 3, true),
+        ];
+        foreach ([$good, ...$bad] as $counts) {
+            $this->cleanArtifacts(); // one ledger record per run
+            $payload = self::payload();
+            $payload['conditions'][$idx] = [
+                'key' => self::CODES[$idx], 'state' => 'OPEN', 'count' => 4, 'overlap_counts' => $counts,
+            ];
+            $payload['conditions'][0]['overlap_counts'] = ['shared_multi_subject' => 0] + $good;
+            $job = $this->observe(json_encode($payload, JSON_THROW_ON_ERROR));
+            $this->assertSame('failed', $job['status']);
+            $rows = $job['observed_result']['conditions'];
+            $this->assertSame(4, $rows[$idx]['count']);
+            $this->assertSame($counts === $good ? [$good] : [], array_column($rows, 'overlap_counts'));
+            $this->assertStringNotContainsString(self::PRIVATE_TEXT, json_encode($job));
+        }
+    }
+
     public function test_zero_regressions_in_failed_output_do_not_turn_a_failed_run_green(): void
     {
         $payload = self::payload();

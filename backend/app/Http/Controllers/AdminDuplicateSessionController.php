@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\ClassSession;
 use App\Models\LearningRecord;
 use App\Models\StudentSignIn;
+use App\Services\CrossContractSubjects;
 use App\Services\DuplicateSessionGroups;
 use App\Services\SessionDeductionService;
 use Illuminate\Http\Request;
@@ -73,6 +74,7 @@ class AdminDuplicateSessionController extends Controller
         // group this page hides. Ghost pairs (one side SessionCount=0; may be a real monthly contract)
         // and groups with no lesson left to keep are listed read-only as manual_review.
         $groups = app(DuplicateSessionGroups::class)->groups($this->effectiveCampusIds($request));
+        $liveLr = $this->liveRecordLookup($groups);
         $p2Groups = [];
 
         foreach ($groups as $g) {
@@ -81,13 +83,14 @@ class AdminDuplicateSessionController extends Controller
                 $bySc[(int) $row->StudentClassID][] = $row;
             }
 
-            $liveLr = $this->liveLearningRecordSessionIds(
-                array_map(fn ($r) => (int) $r->id, $g['rows'])
-            );
-
             $sides = [];
             foreach ($bySc as $scId => $rows) {
-                $sessionIds = array_map(fn ($r) => (int) $r->id, $rows);
+                $sessionIds = [];
+                $hasLiveLr = false;
+                foreach ($rows as $row) {
+                    $sessionIds[] = (int) $row->id;
+                    $hasLiveLr = $hasLiveLr || isset($liveLr[(int) $row->id]);
+                }
                 $sides[] = [
                     'student_class_id' => $scId,
                     'teacher_name' => (string) ($rows[0]->teacher_name ?? ''),
@@ -98,23 +101,13 @@ class AdminDuplicateSessionController extends Controller
                     'start_date' => (string) ($rows[0]->StartDate ?? ''),
                     'stop' => (int) $rows[0]->Stop,
                     'session_ids' => $sessionIds,
-                    'has_live_lr' => count(array_intersect($sessionIds, $liveLr)) > 0,
+                    'has_live_lr' => $hasLiveLr,
                     'statuses' => array_values(array_unique(array_map(
                         fn ($r) => strtolower((string) ($r->session_status ?? '')),
                         $rows
                     ))),
                 ];
             }
-
-            // In-app #316 (read-only label, never filters): the overlapping courses sit in the same
-            // shared package AND are different subjects — possibly an intended multi-subject plan.
-            // Same-subject pairs in one package stay unlabelled, since those are real duplicates.
-            $sideRows = array_map(fn ($rows) => $rows[0], array_values($bySc));
-            $packageIds = array_unique(array_map(fn ($r) => (int) ($r->PackageID ?? 0), $sideRows));
-            $subjectIds = array_unique(array_map(fn ($r) => (int) ($r->SubjectID ?? 0), $sideRows));
-            $isSharedMultiSubject = count($sideRows) > 1
-                && count($packageIds) === 1 && reset($packageIds) > 0
-                && count($subjectIds) === count($sideRows);
 
             $p2Groups[] = [
                 'id' => $this->encodeGroupId($g['student_id'], $g['date'], $g['hm']),
@@ -123,7 +116,7 @@ class AdminDuplicateSessionController extends Controller
                 'session_date' => $g['date'],
                 'start_time' => $g['hm'],
                 'sides' => $sides,
-                'is_shared_package' => $isSharedMultiSubject,
+                'is_shared_package' => CrossContractSubjects::isSharedMultiSubject($bySc),
                 'manual_review' => DuplicateSessionGroups::needsManualReview($bySc),
                 'resolved_keeper_sc_id' => null,
             ];
@@ -373,16 +366,26 @@ class AdminDuplicateSessionController extends Controller
 
     // ── Helpers ──
 
-    private function liveLearningRecordSessionIds(array $sessionIds): array
+    /** @return array<int,true> Session ids from the already campus-scoped review groups. */
+    private function liveRecordLookup(array $groups): array
     {
-        if ($sessionIds === []) {
-            return [];
+        $sessionIds = [];
+        foreach ($groups as $group) {
+            foreach ($group['rows'] as $row) {
+                $sessionIds[] = (int) $row->id;
+            }
         }
-        return DB::table('LearningRecord')
-            ->whereIn('ClassSessionID', $sessionIds)
-            ->whereNull('VoidedAt')
-            ->pluck('ClassSessionID')
-            ->map(fn ($v) => (int) $v)
-            ->all();
+        $ids = [];
+        foreach (array_chunk($sessionIds, 1000) as $batch) {
+            $live = DB::table('LearningRecord')
+                ->whereIn('ClassSessionID', $batch)
+                ->whereNull('VoidedAt')
+                ->distinct()
+                ->pluck('ClassSessionID');
+            foreach ($live as $id) {
+                $ids[(int) $id] = true;
+            }
+        }
+        return $ids;
     }
 }
