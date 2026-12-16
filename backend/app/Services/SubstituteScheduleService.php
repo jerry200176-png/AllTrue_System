@@ -501,6 +501,46 @@ class SubstituteScheduleService
         return self::loadMakeupOccurrences($teacherId, $ymd, $ymd, $excludeScheduleIds, $excludeStudentId, $branchId, $lock);
     }
 
+    /**
+     * Same day, read only. Keep each candidate's own LearningRecord until the occurrence resolver confirms it.
+     * @param  list<int>  $teacherIds
+     * @return array<int, list<object>>
+     */
+    public static function makeupOccurrencesByTeacher(array $teacherIds, string $ymd, array $excludeScheduleIds = [], ?int $excludeStudentId = null): array
+    {
+        if ($teacherIds === [] || !self::anyCampusOn()) {
+            return [];
+        }
+        if (count($teacherIds) === 1) {
+            return [$teacherIds[0] => self::makeupOccurrencesTaughtBy($teacherIds[0], $ymd, $excludeScheduleIds, $excludeStudentId)];
+        }
+
+        // Match the single-teacher EXISTS on course and day. Different instructors may teach different starts.
+        $q = self::makeupCandidates($ymd, $ymd)
+            ->join('ClassSession as cs', function ($join) {
+                $join->on('cs.StudentClassID', '=', 'm.student_course_id')
+                    ->on('cs.SessionDate', '=', 'm.schedule_date');
+            })
+            ->join('LearningRecord as lr', 'lr.ClassSessionID', '=', 'cs.id')
+            ->whereNull('lr.VoidedAt')->whereIn('lr.TeacherID', $teacherIds)
+            ->where(fn ($t) => $t->whereNull('m.teacher_id')->orWhereColumn('m.teacher_id', '<>', 'lr.TeacherID'))
+            ->distinct()
+            ->orderBy('student_id')->orderBy('m.student_course_id')->orderBy('m.start_time')->orderBy('m.id');
+
+        $rows = self::resolveMakeups($q, null, $ymd, $excludeScheduleIds, $excludeStudentId, null, false);
+
+        return collect($rows)->groupBy('candidate_teacher_id')->map->all()->all();
+    }
+
+    private static function makeupCandidates(string $ymd, ?string $endDate): Builder
+    {
+        return DB::table('schedules as m')
+            ->join('StudentClass as sc', 'sc.ID', '=', 'm.student_course_id')
+            ->join('Student as st', 'st.id', '=', 'sc.StudentID')
+            ->where('m.schedule_date', '>=', $ymd)
+            ->when($endDate !== null, fn ($q) => $q->where('m.schedule_date', '<=', $endDate));
+    }
+
     /** A recurring edit may have no end date. Query real bookings in its window without scanning one date at a time. */
     public static function makeupOccurrencesInWindow(int $teacherId, int $branchId, string $startDate, ?string $endDate, ?int $excludeStudentId): array
     {
@@ -550,18 +590,21 @@ class SubstituteScheduleService
                 ->where('current_cs.SessionDate', $ymd)
                 ->where('current_lr.TeacherID', $teacherId)->whereNull('current_lr.VoidedAt')
                 ->where('m.schedule_date', $ymd)->distinct()
-            : DB::table('schedules as m')
-                ->join('StudentClass as sc', 'sc.ID', '=', 'm.student_course_id')
-                ->join('Student as st', 'st.id', '=', 'sc.StudentID')
-                ->where('m.schedule_date', '>=', $ymd)
-                ->when($endDate !== null, fn ($q) => $q->where('m.schedule_date', '<=', $endDate))
+            : self::makeupCandidates($ymd, $endDate)
                 ->whereExists(fn ($e) => $e->select(DB::raw(1))->from('LearningRecord as lr')
                     ->join('ClassSession as cs', 'cs.id', '=', 'lr.ClassSessionID')
                     ->whereColumn('cs.StudentClassID', 'm.student_course_id')
                     ->whereColumn('cs.SessionDate', 'm.schedule_date')
                     ->whereNull('lr.VoidedAt')->where('lr.TeacherID', $teacherId));
+        $q->where(fn ($t) => $t->whereNull('m.teacher_id')->orWhere('m.teacher_id', '<>', $teacherId));
+
+        return self::resolveMakeups($q, $teacherId, $ymd, $excludeScheduleIds, $excludeStudentId, $branchId, $lock);
+    }
+
+    /** A null teacher means a read with a candidate on each row. Locked callers always supply one teacher. */
+    private static function resolveMakeups(Builder $q, ?int $teacherId, string $ymd, array $excludeScheduleIds, ?int $excludeStudentId, ?int $branchId, bool $lock): array
+    {
         $q->where('m.status', 'scheduled')->where('m.type', 'extra')
-            ->where(fn ($t) => $t->whereNull('m.teacher_id')->orWhere('m.teacher_id', '<>', $teacherId))
             ->whereRaw(self::campusOnSql('st.CampusID'));
         if ($excludeScheduleIds) {
             $q->whereNotIn('m.id', $excludeScheduleIds);
@@ -572,8 +615,16 @@ class SubstituteScheduleService
         if ($branchId) {
             $q->whereRaw(StudentClass::teachingCampusSql().' = ?', [$branchId]);
         }
-        $rows = $q->when($lock, fn ($q) => $q->lockForUpdate())->get([$lock ? DB::raw('STRAIGHT_JOIN m.id') : 'm.id', 'm.schedule_date', 'm.start_time', 'm.end_time', DB::raw('COALESCE(sc.teaching_campus_id, m.branch_id) as branch_id'), 'm.student_course_id', 'sc.room_id', 'sc.TeacherID as contract_teacher_id',
-            DB::raw('COALESCE(m.student_id, sc.StudentID) as student_id'), DB::raw("COALESCE(sc.ClassType, 'one_on_one') as class_type")]);
+        $columns = [
+            $lock ? DB::raw('STRAIGHT_JOIN m.id') : 'm.id', 'm.schedule_date', 'm.start_time', 'm.end_time',
+            DB::raw('COALESCE(sc.teaching_campus_id, m.branch_id) as branch_id'), 'm.student_course_id',
+            'sc.room_id', 'sc.TeacherID as contract_teacher_id',
+            DB::raw('COALESCE(m.student_id, sc.StudentID) as student_id'), DB::raw("COALESCE(sc.ClassType, 'one_on_one') as class_type"),
+        ];
+        if ($teacherId === null) {
+            $columns[] = 'lr.TeacherID as candidate_teacher_id';
+        }
+        $rows = $q->when($lock, fn ($q) => $q->lockForUpdate())->get($columns);
 
         // A surviving LearningRecord assigns an instructor, but only a live occurrence reserves their time.
         $rows = collect(app(StaleScheduleExceptionFilter::class)->rejectStaleBatch(
@@ -588,7 +639,11 @@ class SubstituteScheduleService
             'start_time' => (string) $r->start_time, 'contract_teacher_id' => (int) $r->contract_teacher_id,
         ]));
 
-        return $rows->filter(fn ($r) => $teachers[self::occurrenceKey((int) $r->student_course_id, (string) $r->schedule_date, (string) $r->start_time)] === $teacherId)->values()->all();
+        return $rows->filter(function ($r) use ($teachers, $teacherId) {
+            $key = self::occurrenceKey((int) $r->student_course_id, (string) $r->schedule_date, (string) $r->start_time);
+
+            return $teachers[$key] === ($teacherId ?? (int) $r->candidate_teacher_id);
+        })->values()->all();
     }
 
     private static function legacySubstituteUserId(int $studentClassId, $sessionDate, ?string $startTime, bool $lock = false): ?int

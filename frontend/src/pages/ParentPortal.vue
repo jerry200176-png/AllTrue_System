@@ -142,6 +142,7 @@
 
         <!-- Learning Records — Apple Card -->
         <ParentLearningRecordsCard
+          v-if="!switchingStudent && !switchingCampus"
           :all-learning-records="allLearningRecords"
           :learning-records-by-subject="learningRecordsBySubject"
           :visible-learning-record-groups="visibleLearningRecordGroups"
@@ -270,7 +271,8 @@
 
 <script setup>
 import { BookOpen, CalendarDays, Home, Loader2, ReceiptText, Settings } from 'lucide-vue-next';
-import { onMounted, ref, computed, reactive, nextTick, watch } from 'vue';
+import { onBeforeUnmount, onMounted, ref, computed, nextTick, watch } from 'vue';
+import { recordsPerPage, useParentLearningPages } from '../composables/useParentLearningPages';
 import { getParentDashboard, parentLogin, parentLoginLine, parentSwitchStudent, upsertParentLearningRecordFeedback, parentReplyLearningRecordFeedback, getParentLearningRecordFeedback, parentRequestLeave, getParentNotificationPreferences, setParentNotificationPreferences } from '../api';
 import { trackParentPortalEvent } from '../lib/adoptionTelemetry';
 import { listActiveParentUpdates } from '../lib/parentReleaseNotes';
@@ -358,7 +360,6 @@ const learningFeedbackPush = ref(true);
 const notificationPrefsLoading = ref(false);
 const notificationPrefsSaving = ref(false);
 const notificationPrefsError = ref('');
-const expandedRecords = reactive(new Set());
 const showAllAttendance = ref(false);
 // in-app #418: one lesson-date view per course card (computed once per render).
 const expandedLessonCourses = ref([]);
@@ -391,7 +392,7 @@ const parentHome = computed(() => {
     nextLesson: pickNextLesson(d.upcoming_sessions, today, { actionsEnabled: crossCampusActionsEnabled.value }),
     due: pickAmountDueForDashboard(d),
     noPaymentRequired: d.amount_due_status === 'not_due',
-    feedback: pickLatestFeedback(allLearningRecords.value),
+    feedback: switchingStudent.value || switchingCampus.value ? null : pickLatestFeedback(allLearningRecords.value),
   };
 });
 
@@ -459,14 +460,18 @@ const setStudents = (list) => {
   try { localStorage.removeItem(studentsKey); } catch (_) {}
 };
 
-const lrPage = ref(1);
-const lrPerPage = 10;
-const lrHasMore = ref(false);
-const lrTotal = ref(0);
-const lrLoading = ref(false);
-const lrError = ref('');
-const allLearningRecords = ref([]);
-const lrSubjectFilter = ref('');
+const {
+  allLearningRecords, expandedRecords, lrSubjectFilter, lrHasMore, lrTotal, lrLoading, lrError,
+  applyDashboard, loadMoreRecords, captureVisit,
+} = useParentLearningPages({ token, dashboard, appliedCampusScope, switchingCampus, switchingStudent });
+
+watch(token, () => {
+  dashboardRequestSequence.value++;
+  dashboard.value = null;
+  switchingCampus.value = false;
+  applyDashboard(null);
+}, { flush: 'sync' });
+onBeforeUnmount(() => { dashboardRequestSequence.value++; });
 
 const recordSubjectKey = (record) => {
   const raw = record?.Subject ?? record?.subject ?? record?.SubjectName ?? '';
@@ -622,19 +627,27 @@ const appendFeedbackStarter = (record, line) => {
   trackParentPortalEvent(token.value, 'parent.learning_feedback_starter', { line_len: line.length });
 };
 
-const openFeedbackForRecord = async (record, source = 'card_quick') => {
+const openFeedbackForRecord = async (record, source, isCurrent) => {
   const id = record.id ?? record.ID;
   if (id == null) return;
   expandedRecords.add(id);
   prepareFeedbackDraft(record);
   await nextTick();
   await new Promise((r) => setTimeout(r, 80));
+  if (!isCurrent()) return;
   document.getElementById(`pp-fb-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   document.getElementById(`pp-fb-ta-${id}`)?.focus();
   trackParentPortalEvent(token.value, 'parent.learning_feedback_opened', { record_id: id, source });
 };
 
+let feedbackJump = 0;
+watch(activeTab, () => { feedbackJump++; }, { flush: 'sync' });
+
 const jumpToFirstFeedbackSlot = async (source = 'engage_strip') => {
+  const visit = captureVisit();
+  const jump = ++feedbackJump;
+  const isCurrent = () => jump === feedbackJump && visit() && activeTab.value === 'learning';
+  if (!isCurrent() || lrLoading.value) return;
   let list = allLearningRecords.value || [];
   let target = list.find((r) => !r.parent_feedback);
   // The dashboard is paginated. A pending feedback count may refer to a
@@ -642,14 +655,14 @@ const jumpToFirstFeedbackSlot = async (source = 'engage_strip') => {
   // pagination path until an actionable record is present.
   while (!target && lrHasMore.value && !lrLoading.value) {
     const previousLength = list.length;
-    await loadMoreRecords();
+    if (!(await loadMoreRecords()) || !isCurrent()) return;
     list = allLearningRecords.value || [];
     target = list.find((r) => !r.parent_feedback);
     if (list.length === previousLength) break;
   }
   if (!target) target = list[0];
   if (!target) return;
-  await openFeedbackForRecord(target, source);
+  await openFeedbackForRecord(target, source, isCurrent);
 };
 
 const statusLabel = lessonStatusLabel;
@@ -768,19 +781,15 @@ const loadDashboard = async ({ resetRecords = true, campusScopeOverride = null, 
   const requestedScope = campusScopeOverride == null ? campusScope.value : String(campusScopeOverride);
   dashboardError.value = '';
   try {
-    if (resetRecords) {
-      lrPage.value = 1;
-      lrSubjectFilter.value = '';
-      lrError.value = '';
-    }
     const campusId = requestedScope !== 'all' ? requestedScope : null;
     const data = await getParentDashboard(token.value, {
-      lrPage: resetRecords ? 1 : lrPage.value,
-      lrPerPage,
+      lrPage: 1,
+      lrPerPage: recordsPerPage,
       scope: requestedScope === 'all' ? 'all' : 'campus',
       campusId,
     });
     if (activeRequestId !== dashboardRequestSequence.value) return false;
+    applyDashboard(data, requestedScope, resetRecords);
     dashboard.value = data;
     appliedCampusScope.value = requestedScope;
     trackParentPortalEvent(token.value, 'parent.dashboard_opened', {
@@ -790,10 +799,6 @@ const loadDashboard = async ({ resetRecords = true, campusScopeOverride = null, 
     // PRD-B hotfix：以後端為唯一真相，伺服器沒回 students 即表示本人無關聯學生；
     // 主動 null 覆寫以清除舊版本殘留的 localStorage 快取。
     setStudents(data.students || null);
-    allLearningRecords.value = [...(data.learning_records || [])];
-    const meta = data.learning_records_meta || {};
-    lrHasMore.value = !!meta.has_more;
-    lrTotal.value = meta.total || 0;
     await loadNotificationPreferences();
     return true;
   } catch (e) {
@@ -843,32 +848,6 @@ const onLearningFeedbackPushToggle = async (event) => {
     notificationPrefsError.value = e?.message || '通知設定還沒存好，請再試一次';
   } finally {
     notificationPrefsSaving.value = false;
-  }
-};
-
-const loadMoreRecords = async () => {
-  if (lrLoading.value || !lrHasMore.value) return;
-  lrLoading.value = true;
-  lrError.value = '';
-  try {
-    const nextPage = lrPage.value + 1;
-    const data = await getParentDashboard(token.value, {
-      lrPage: nextPage,
-      lrPerPage,
-      scope: campusScope.value === 'all' ? 'all' : 'campus',
-      campusId: campusScope.value !== 'all' ? campusScope.value : null,
-    });
-    const newRecords = data.learning_records || [];
-    allLearningRecords.value.push(...newRecords);
-    const meta = data.learning_records_meta || {};
-    lrHasMore.value = !!meta.has_more;
-    lrTotal.value = meta.total || 0;
-    lrPage.value = nextPage;
-  } catch (e) {
-    console.warn('Load more records failed:', e);
-    lrError.value = e?.message || '更多學習紀錄暫時無法載入';
-  } finally {
-    lrLoading.value = false;
   }
 };
 
@@ -943,11 +922,8 @@ const switchStudent = async (studentId) => {
     const result = await parentSwitchStudent(token.value, studentId);
     token.value = result.token;
     localStorage.setItem(tokenKey, result.token);
-    allLearningRecords.value = [];
-    lrPage.value = 1;
     campusScope.value = 'all';
     appliedCampusScope.value = 'all';
-    expandedRecords.clear();
     activeTab.value = 'home';
     // The token now belongs to the new student. Never keep the previous one on screen if the read fails.
     await loadDashboard();
@@ -965,8 +941,6 @@ const switchCampusScope = async () => {
   const requestedScope = String(campusScope.value || 'all');
   const requestId = ++dashboardRequestSequence.value;
   switchingCampus.value = true;
-  allLearningRecords.value = [];
-  expandedRecords.clear();
   try {
     const loaded = await loadDashboard({ resetRecords: true, campusScopeOverride: requestedScope, requestId });
     if (!loaded && token.value && requestId === dashboardRequestSequence.value) {

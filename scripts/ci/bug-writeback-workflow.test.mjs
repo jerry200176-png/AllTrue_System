@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -452,5 +452,118 @@ assert.ok(fs.readFileSync('scripts/inapp-issue-reconcile.py', 'utf8').includes('
   assert.ok(/type:epic/.test(shipJob) && /lifecycle:frozen/.test(shipJob) && /also maps in-app/.test(shipJob),
     'the logged ship path never closes an epic, a frozen issue or an issue that maps other reports');
   assert.match(fs.readFileSync('.github/scripts/inapp-writeback-rows.py', 'utf8'), /must be an issue in this repository/, 'issue URLs from other repositories are rejected before any write');
+}
+// Run the actual post-step without credentials, a checkout or network tools.
+// Only jq, Python and our GitHub test double are on PATH.
+{
+  const job = fs.readFileSync('.github/workflows/bug-followup-comment.yml', 'utf8').split('\n  close-shipped-issue:')[1];
+  const script = job.split('        run: |\n')[1].replace(/^          /gm, '');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'inapp-poststep-'));
+  try {
+    for (const bin of ['python3', 'jq']) {
+      const file = execFileSync('bash', ['-c', 'command -v ' + bin], { encoding: 'utf8' }).trim();
+      fs.symlinkSync(file, path.join(tmp, bin));
+    }
+    const fake = `#!/bin/bash
+set -eu
+if [[ "$1 $2" == "api graphql" ]]; then
+  [[ "$*" == *"pageInfo"* && "$*" == *"hasNextPage"* && "$*" == *"comments"* ]] || exit 90
+  [[ "$*" == *"number=71"* || "$*" == *"number=72"* ]] || exit 91
+  issue=71; if [[ "$*" == *"number=72"* ]]; then issue=72; fi
+  if [[ "$FAIL_AT" == "$issue-read" ]]; then exit 9; fi
+  jq -c --arg key "$issue" '.[$key]' <<<"$DETAIL"
+  exit 0
+fi
+[[ "$1" == issue ]] || exit 92
+id="\${3##*/}"
+case "$2" in
+  edit) [[ "$4 $5" == "--remove-label in-app:logged" ]] || exit 93 ;;
+  close) [[ "$4 $5" == "--reason completed" ]] || exit 94 ;;
+  comment) [[ "$4" == --body ]] || exit 95 ;;
+  *) exit 96 ;;
+esac
+printf '%s %s\\n' "$id" "$2" >> "$RESULT"
+if [[ "$FAIL_AT" == "$id-$2" ]];then exit 9; fi
+exit 0
+`;
+    fs.writeFileSync(path.join(tmp, 'gh'), fake, { mode: 0o700 });
+    const owner = { login: 'owner' };
+    const guest = { login: 'visitor' };
+    const connection = nodes => ({ nodes, totalCount: nodes.length, pageInfo: { hasNextPage: false } });
+    const tagged = name => connection([{ name }]);
+    const alone = {
+      number: 71, state: 'OPEN', author: owner, title: '[in-app #405] example',
+      body: 'SourceRef: alltrue:bug_report:405', comments: connection([]), labels: tagged('in-app:logged'),
+    };
+    const row = (bug, issue) => [String(bug), 'https://github.com/owner/example/issues/' + issue, 'a'.repeat(40)];
+    const detail = issue => ({ data: { repository: { issue } } });
+    function post(issue, { applied = ['405'], fail = '', result = detail(issue), shipped } = {}) {
+      const out = path.join(tmp, 'result');
+      fs.writeFileSync(out, '');
+      const env = {
+        PATH: tmp, HOME: tmp, RESULT: out, GITHUB_REPOSITORY: 'owner/example',
+        APPLIED: JSON.stringify(applied), SHIPPED: shipped ?? JSON.stringify([row(405, 71), row(416, 72)]),
+        DETAIL: JSON.stringify({ 71: result, 72: detail({ ...alone, number: 72, title: '[in-app #416]', body: '' }) }),
+        FAIL_AT: fail,
+      };
+      const run = spawnSync('/bin/bash', ['-c', script], { env, cwd: tmp, encoding: 'utf8' });
+      assert.ifError(run.error);
+      assert.doesNotMatch(run.stdout + run.stderr, /visitor|alltrue:bug_report|unrelated note|Traceback|not-a-row/);
+      return [run.status, fs.readFileSync(out, 'utf8').trim().split('\n').filter(Boolean)];
+    }
+    const success = ['71 close', '71 edit', '71 comment'];
+    assert.deepEqual(post(alone), [0, success]);
+    assert.deepEqual(post({ ...alone, labels: connection([]) }), [0, ['71 close', '71 comment']]);
+    assert.deepEqual(post({ ...alone, title: '', body: '', comments: connection([
+      { author: { login: 'github-actions' }, body: alone.body },
+    ]) }), [0, success]);
+    assert.deepEqual(post(alone, { applied: [] }), [0, []]);
+    const sharedBatch = JSON.stringify([row(405, 71), row(416, 71), row(417, 72)]);
+    // The second write can fail even when only the first source is visible on GitHub.
+    for (const applied of [['405'], ['405', '416'], ['416']])
+      assert.deepEqual(post(alone, { applied, shipped: sharedBatch }), [0, []]);
+    assert.deepEqual(post({ ...alone, body: '' }), [0, success]);
+    assert.deepEqual(post({ ...alone, title: '', body: '1. **SourceRef:** `alltrue:bug_report:405`' }), [0, success]);
+    assert.deepEqual(post({ ...alone, title: '', body: 'SourceRef: see previous' }), [0, []]);
+    for (const change of [
+      { state: 'CLOSED' }, { labels: tagged('type:epic') }, { labels: tagged('lifecycle:frozen') },
+      { title: '[in-app #405 / #416]' }, { title: '[in-app #405、#416]' },
+      { title: '[in-app #416] [in-app #405]' }, { body: 'SourceRef: alltrue:bug_report:416' },
+      { comments: connection([{ author: owner, body: 'SourceRef: alltrue:bug_report:416' }]) },
+      { comments: connection([{ author: guest, body: 'unrelated note alltrue:bug_report:416' }]) },
+      { author: guest }, { author: null }, { title: '', body: '' }, { title: '', body: 'Related ' + alone.body },
+      { title: '', body: '', comments: connection([{ author: guest, body: alone.body }]) },
+      { title: '', body: 'SourceRef: alltrue:bug_report:419' },
+    ]) assert.deepEqual(post({ ...alone, ...change }), [0, []], JSON.stringify(change));
+
+    for (const result of [
+      detail({ ...alone, comments: connection([null]) }),
+      detail({ ...alone, comments: { ...connection([]), nodes: {} } }),
+      detail({ ...alone, labels: { ...connection([]), nodes: {} } }),
+      detail({ ...alone, comments: { ...connection([]), pageInfo: { hasNextPage: 0 } } }),
+      detail({ ...alone, comments: { ...connection([]), pageInfo: { hasNextPage: null } } }),
+      detail({ ...alone, labels: connection([{ name: null }]) }),
+      detail({ ...alone, comments: { ...connection([]), totalCount: false } }),
+      detail({ ...alone, labels: connection([null]) }),
+      detail(null), detail({ ...alone, number: 8 }), detail({ ...alone, labels: null }),
+      { ...detail(alone), errors: [{ message: 'partial' }] },
+      detail({ ...alone, comments: { ...connection([]), totalCount: 1 } }),
+      detail({ ...alone, labels: { ...tagged('in-app:logged'), pageInfo: { hasNextPage: true } } }),
+      detail({ ...alone, comments: { ...connection([]), pageInfo: { hasNextPage: true } } }),
+    ]) assert.deepEqual(post(alone, { result }), [1, []]);
+    assert.deepEqual(post(alone, { applied: ['416'] }), [0, ['72 close', '72 edit', '72 comment']]);
+    for (const options of [{ applied: '405' }, { applied: [405] }, { shipped: '{' },
+      { shipped: JSON.stringify([row(405, 71), 'not-a-row']) }]) {
+      assert.deepEqual(post(alone, options), [1, []]);
+    }
+    assert.deepEqual(post(alone, { fail: '71-read', applied: ['405', '416'] }),
+      [1, ['72 close', '72 edit', '72 comment']]);
+    assert.deepEqual(post(alone, { fail: '71-close', applied: ['405', '416'] }),
+      [1, ['71 close', '72 close', '72 edit', '72 comment']]);
+    assert.deepEqual(post(alone, { fail: '71-edit' }), [1, success]);
+    assert.deepEqual(post(alone, { fail: '71-comment' }), [1, success]);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 }
 console.log('bug-writeback-workflow.test.mjs: ok');

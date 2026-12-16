@@ -25,6 +25,7 @@ export default {
     course: { type: Object, required: true },
     // { primary, groups } from courseActions(): the same model the course row uses (調課／代課／轉課 live in ⋯).
     actionModel: { type: Object, default: null },
+    canReport: { type: Boolean, default: false },
     canMoveLesson: { type: Function, default: () => false },
     // in-app #486: 預覽分期更正 is a headquarters (POP-only) tool; a director can open it but never finish it.
     canPreviewCorrection: { type: Boolean, default: false },
@@ -68,7 +69,7 @@ export default {
     // #4178: called with the course after close when the opener left the page (e.g. closed under 「進行中」).
     focusFallback: { type: Function, default: null },
   },
-  emits: ['close', 'update:tab', 'action', 'open-session', 'create-day', 'toggle-cancelled', 'restore-cancelled', 'toggle-notes', 'move-lesson'],
+  emits: ['close', 'report', 'update:tab', 'action', 'open-session', 'create-day', 'toggle-cancelled', 'restore-cancelled', 'toggle-notes', 'move-lesson'],
   setup(props, { emit }) {
     const copyLinkFailed = ref(false);
     const copyLinkSucceeded = ref(false);
@@ -93,6 +94,8 @@ export default {
     // Dialog focus: land on the title, keep Tab inside, give focus back to whatever opened the drawer (管理課程).
     const panelRef = ref(null);
     const titleRef = ref(null);
+    const attendanceRef = ref(null);
+    const focusAttendance = () => attendanceRef.value?.focus();
     let opener = null;
     onMounted(() => {
       opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -205,7 +208,7 @@ export default {
     const badgeCls = { ok: 'tw:bg-[var(--ds-success-wash)] tw:text-foreground', warn: 'tw:bg-[var(--ds-warning-wash)] tw:text-foreground', neutral: 'tw:bg-secondary tw:text-tpl-secondary' };
     return {
       courseLink, copyLinkFailed, copyLinkSucceeded, copyLinkBusy, copyCourseLink,
-      cls, badgeCls, cat, CalendarClock, Wallet, Repeat, Hash, panelRef, titleRef, onKeydown, onTabKey, tabs: TABS, activeTab, act, billingType, statusTone,
+      cls, badgeCls, cat, CalendarClock, Wallet, Repeat, Hash, panelRef, titleRef, attendanceRef, focusAttendance, onKeydown, onTabKey, tabs: TABS, activeTab, act, billingType, statusTone,
       sessionsView, focusedSessionId, clearSessionFocus, visibleCancelledUnits,
       dangerOpen, listUnits, sessionNo, onSelectDay, onMoveSession, monthlySummary, gapMonths, selectedPeriod, effectivePaymentLabel, periodPaymentLabel,
     };
@@ -218,11 +221,14 @@ export default {
     <div class="cmw__scrim" @click="$emit('close')" />
     <div ref="panelRef" class="cmw__panel">
       <header class="cmw__head">
-        <div class="tw:flex tw:items-center tw:justify-between tw:gap-2">
-          <button type="button" class="cmw__back tw:inline-flex tw:h-14 tw:items-center tw:gap-2 tw:whitespace-nowrap tw:rounded-full tw:pr-4 tw:text-[length:var(--tpl-text-body)] tw:font-semibold tw:text-tpl-secondary" data-testid="course-manager-close" @click="$emit('close')">
+        <div class="tw:flex tw:items-center tw:justify-between tw:gap-1 tw:sm:gap-2">
+          <button type="button" class="cmw__back tw:inline-flex tw:h-14 tw:items-center tw:gap-2 tw:whitespace-nowrap tw:rounded-full tw:pr-0 tw:sm:pr-4 tw:text-[length:var(--tpl-text-body)] tw:font-semibold tw:text-tpl-secondary" data-testid="course-manager-close" @click="$emit('close')">
             <ArrowLeft :size="24" :stroke-width="2.2" aria-hidden="true" />課程管理
           </button>
-          <button type="button" class="cmw__x tw:grid tw:size-14 tw:place-items-center tw:rounded-full" aria-label="關閉" @click="$emit('close')">
+          <Button v-if="canReport" type="button" variant="ghost" class="tw:ml-auto tw:h-11 tw:px-1 tw:sm:px-2" data-testid="course-manager-report" @click="$emit('report', $event.currentTarget)">
+            回報問題
+          </Button>
+          <button type="button" class="cmw__x tw:grid tw:size-14 tw:min-w-11 tw:place-items-center tw:rounded-full" aria-label="關閉" @click="$emit('close')">
             <X :size="26" :stroke-width="2.2" aria-hidden="true" />
           </button>
         </div>
@@ -317,7 +323,11 @@ export default {
         >
           <BlurFade :class="cls.group" class="tw:p-5" aria-label="營運狀態">
             <p :class="cls.label">堂次</p>
-            <p class="tw:text-[length:var(--tpl-text-num-sm)] tw:font-bold tw:leading-none">{{ remainingLabel || '—' }}</p>
+            <p
+              ref="attendanceRef" aria-live="polite" tabindex="-1" class="tw:text-balance tw:font-bold tw:leading-tight tw:tabular-nums"
+              :class="$slots['attendance-retry'] ? 'tw:text-[length:var(--tpl-text-list)]' : 'tw:text-[length:var(--tpl-text-num-sm)]'"
+            >{{ remainingLabel || '—' }}</p>
+            <slot name="attendance-retry" :focus="focusAttendance" />
           </BlurFade>
           <BlurFade :delay="60" :class="cls.group" aria-label="課程摘要">
             <div v-for="row in [
@@ -456,9 +466,15 @@ export default {
         >
           <section class="cmw__card tw:p-5" :class="cls.group">
             <h3 class="tw:text-[length:var(--tpl-text-list)] tw:font-bold">帳務摘要</h3>
-            <dl class="tw:mt-3 tw:grid tw:grid-cols-2 tw:gap-4">
+            <dl class="tw:mt-3 tw:grid tw:gap-4" :class="$slots['attendance-retry'] ? 'tw:sm:grid-cols-2' : 'tw:grid-cols-2'">
               <div><dt :class="cls.label">計費</dt><dd class="tw:text-[length:var(--tpl-text-list)] tw:font-semibold">{{ billingType() }}</dd></div>
-              <div><dt :class="cls.label">堂次</dt><dd class="tw:text-[length:var(--tpl-text-list)] tw:font-semibold">{{ remainingLabel || '—' }}</dd></div>
+              <div class="tw:min-w-0">
+                <dt :class="cls.label">堂次</dt>
+                <dd class="tw:m-0 tw:text-[length:var(--tpl-text-list)] tw:font-semibold tw:tabular-nums">
+                  <span ref="attendanceRef" aria-live="polite" tabindex="-1">{{ remainingLabel || '—' }}</span>
+                  <slot name="attendance-retry" :focus="focusAttendance" />
+                </dd>
+              </div>
               <div><dt :class="cls.label">付款</dt><dd class="tw:text-[length:var(--tpl-text-list)] tw:font-semibold">{{ effectivePaymentLabel || '—' }}</dd></div>
               <div v-if="course.last_paid_at"><dt :class="cls.label">最近付款</dt><dd class="tw:text-[length:var(--tpl-text-list)] tw:font-semibold">{{ course.last_paid_at }}</dd></div>
             </dl>

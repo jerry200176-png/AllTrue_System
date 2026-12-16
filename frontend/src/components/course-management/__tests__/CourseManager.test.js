@@ -112,6 +112,27 @@ function mountCm(extra = {}) {
   })
 }
 
+describe('#6189 course report entry', () => {
+  it.each(['overview', 'sessions', 'settings', 'billing'])('keeps %s open and supplies the actual trigger', async (tab) => {
+    const wrapper = mountCm({ canReport: true, tab })
+    try {
+      const button = wrapper.get('button[data-testid="course-manager-report"]')
+      expect(button.text()).toBe('回報問題')
+      expect(button.attributes('type')).toBe('button')
+      await button.trigger('click')
+      expect(wrapper.emitted('report')).toEqual([[button.element]])
+      expect(wrapper.emitted('close')).toBeUndefined()
+      expect(wrapper.emitted('action')).toBeUndefined()
+    } finally { wrapper.unmount() }
+  })
+
+  it('offers no action without an available reporter', () => {
+    const wrapper = mountCm()
+    try { expect(wrapper.find('[data-testid="course-manager-report"]').exists()).toBe(false) }
+    finally { wrapper.unmount() }
+  })
+})
+
 describe('CourseManager cancelled-lesson restore', () => {
   afterEach(() => { document.body.innerHTML = '' })
 

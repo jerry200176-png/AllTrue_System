@@ -135,7 +135,7 @@
                     ]"
                   >
                     <div class="dsr-side-head">
-                      <label class="dsr-radio-label" v-if="!g._submitted && !g.manual_review">
+                      <label class="dsr-radio-label" v-if="!g._submitted && !g.manual_review && side.can_keep !== false">
                         <input
                           type="radio"
                           :name="`keeper-${g._key}`"
@@ -346,7 +346,7 @@
               ]"
             >
               <div class="dsr-mcard-side-head">
-                <label class="dsr-radio-label" v-if="!g._submitted && !g.manual_review">
+                <label class="dsr-radio-label" v-if="!g._submitted && !g.manual_review && side.can_keep !== false">
                   <input
                     type="radio"
                     :name="`m-keeper-${g._key}`"

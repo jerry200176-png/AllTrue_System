@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-16-duplicate-one-taught-side
+    published_at: "2026-12-16"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 重疊課程可以自己收尾
+    summary: 只剩一門課有上課紀錄的重疊，不用再等總部，按保留就處理完。
+    items:
+      - category: fixed
+        text: 另一門課的那堂早就取消時，審核頁不再顯示需人工處理，直接保留有上課的那門。
+      - category: improved
+        text: 不能保留的那一側不再出現保留選項。
+    source_refs:
+      - "changelog:2026-12-16:duplicate-one-taught-side"
