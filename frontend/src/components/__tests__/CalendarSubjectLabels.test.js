@@ -10,6 +10,7 @@ import { mapCalendarCourse } from '../../lib/calendarCourseLoad.js';
 import { mergeWeekCalendarOccurrences } from '../../lib/calendarOccurrenceMerge.js';
 import { getStudentCourseSubjectDisplayLabel as display } from '../../lib/studentCourseSubjectDisplay.js';
 import { projectPrintRows } from '../../lib/calendarPrint.js';
+import { addCalendarDays } from '../../lib/calendarLoadPerformance.js';
 import { clearUiBreadcrumbs, getRecentClicks, installUiRecorder } from '../../lib/recentApiFailures.js';
 
 const date = '2026-12-14';
@@ -363,4 +364,36 @@ it('checks the current session again before completing a drag', async () => {
   s.onSlotDrop(1, 12, date, 45);
   expect(s.showRescheduleModal).toBe(false);
   expect(s.showSubstituteModal).toBe(false);
+});
+
+it.each(['found', 'missing', 'replaced'])('waits for the notification week after a campus change (%s)', async outcome => {
+  const s = await openCalendar([sample(11, '舊校')]);
+  const target = addCalendarDays(s.getDisplayDateFull(1), 77);
+  localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'fixture', user: { id: 1, role: 'director' } }));
+  const windows = [];
+  let answer;
+  fetch.mockImplementation(async url => {
+    const u = new URL(url, 'https://example.invalid');
+    if (!u.pathname.endsWith('/student-classes')) return Response.json([]);
+    const p = u.searchParams;
+    windows.push([p.get('branch_id'), p.get('start'), p.get('end')]);
+    if (p.get('branch_id') === '22' && p.get('start') <= target && target <= p.get('end')) {
+      await new Promise(resolve => { answer = resolve; });
+      return Response.json({ data: outcome === 'missing' ? [] : [sample(11, '新校自然')], last_page: 1 });
+    }
+    return Response.json({ data: p.get('branch_id') === '23' ? [sample(12, '另一校地科')] : [], last_page: 1 });
+  });
+  await app.setProps({ branchId: 22, initialCourseId: 11, initialStudentId: 33, initialDate: target });
+  await vi.waitFor(() => expect(answer).toBeTypeOf('function'));
+  expect(app.emitted('clear-initial-context')).toBeUndefined();
+  expect(s.calendarFocusMessage).toBe('');
+  if (outcome === 'replaced') await app.setProps({ branchId: 23, initialCourseId: 12 });
+  answer();
+  await vi.waitFor(() => expect(app.emitted('clear-initial-context')).toHaveLength(1));
+  await flushPromises();
+  const expected = outcome === 'found' ? 11 : outcome === 'replaced' ? 12 : null;
+  expect(s.focusedCalendarCourseId).toBe(expected);
+  expect(s.calendarFocusMessage).toContain(({ found: '新校自然', missing: '不在這份課表', replaced: '另一校地科' })[outcome]);
+  expect(windows.filter(([id, lo, hi]) => id === '22' && lo <= target && target <= hi)).toHaveLength(1);
+  expect(app.emitted('clear-initial-context')).toHaveLength(1);
 });

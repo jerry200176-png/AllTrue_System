@@ -894,8 +894,15 @@ function applyCalendarFocus() {
   const key = calendarFocusKey();
   if (key === '::' || key === consumedCalendarFocusKey.value || calendarLoading.value) return;
   if (!courses.value.length && !lastCalendarFetch.value && !filteredCourses.value.length) return;
+  if (props.initialDate) {
+    jumpToDateWeek(props.initialDate);
+    // Let the normal week watcher fetch the new window. A result from the
+    // previous week cannot prove the requested course is missing.
+    if (lastCalendarFetch.value && !isRangeWithinFetchedBounds(getVisibleWeekRangeYmd(), lastCalendarFetch.value, props.branchId)) {
+      return;
+    }
+  }
   consumedCalendarFocusKey.value = key;
-  if (props.initialDate) jumpToDateWeek(props.initialDate);
   const target = { studentId: props.initialStudentId, courseId: props.initialCourseId };
   // Missing contracts can still have an authorized occurrence on the grid.
   const course = resolveCalendarFocusCourse(courses.value, target)
