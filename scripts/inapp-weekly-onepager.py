@@ -209,21 +209,39 @@ def fmt(ids):
 
 
 def label_review(pairs, issues, owner):
-    """Review only. A direct link or any pending co-owner protects a shared issue."""
+    """IDs for human review only. Any pending link protects the entire issue."""
     recon = _load_reconcile()
     pending = {bug for bug, _ in pairs}
     linked = {number for _, number in pairs}
-    candidates = set()
-    for issue in trusted_issues(issues, owner):
-        number = issue.get("number")
-        if type(number) is not int or number <= 0 or number in linked or issue.get("state") != "CLOSED":
+    closed, shared = set(), set()
+    partial = 0
+    for original in issues:
+        trusted = trusted_issues([original], owner)
+        if not trusted:
             continue
-        if not any(label.get("name") == recon.LOGGED_LABEL for label in issue.get("labels", [])):
+        issue = trusted[0]
+        number = issue.get("number")
+        if type(number) is not int or number <= 0 or number in linked:
+            continue
+        labels = {label.get("name") for label in issue.get("labels", [])}
+        if recon.LOGGED_LABEL not in labels:
+            continue
+        # gh issue list returns at most 100 of each without page info. Count before
+        # filtering authors. https://github.com/cli/cli/blob/v2.91.0/api/query_builder.go
+        if any(not isinstance(original.get(key), list) or len(original[key]) >= 100
+               for key in ("comments", "labels")):
+            partial += 1
             continue
         ids = recon.inapp_ids(issue)
-        if ids and pending.isdisjoint(ids):
-            candidates.add(number)
-    return sorted(candidates)
+        # A visitor can raise doubt about a pending link, never establish ownership.
+        if not ids or not pending.isdisjoint(recon.inapp_ids(original)):
+            continue
+        if issue.get("state") == "CLOSED":
+            closed.add(number)
+        elif (issue.get("state") == "OPEN" and len(ids) > 1
+              and not labels.intersection({recon.FROZEN_LABEL, "type:epic"})):
+            shared.add(number)
+    return sorted(closed), sorted(shared), partial
 
 
 def logged_summary(snapshot, pairs, issues, now, owner, truncated):
@@ -236,10 +254,15 @@ def logged_summary(snapshot, pairs, issues, now, owner, truncated):
     if not fresh_inventory(snapshot, now):
         lines.append("- 清單不完整或時效未確認，未比對待辦標籤。")
     else:
-        review = label_review(pairs, issues, owner)
+        review, shared, partial = label_review(pairs, issues, owner)
+        if partial:
+            lines.append(f"- 有 {partial} 張工單的留言或標籤可能不完整，未判定是否仍待處理。")
         if review:
             lines.append(f"- 有待辦標籤但未對上站內清單，待複查的已關工單 {len(review)} 張（{fmt(review)}）。"
                          "請先核對原回報與同單其他案件。")
+        if shared:
+            lines.append(f"- 有待辦標籤但未對上站內清單，待複查的未結共用工單 {len(shared)} 張（{fmt(shared)}）。"
+                         "請逐筆核對同單回報，保留標籤直到確認。")
     return lines
 
 

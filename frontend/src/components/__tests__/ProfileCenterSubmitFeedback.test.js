@@ -28,8 +28,30 @@ const face = (b) => b.find('.at-submit__face.is-on').text();
 
 describe('ProfileCenterPage save feedback', () => {
   afterEach(() => {
+    localStorage.removeItem('alltrue_session');
     vi.unstubAllGlobals();
     vi.clearAllMocks();
+  });
+
+  it.each(['same', 'refresh', 'account', 'logout'])('only rotates the credential for the password change that started it (%s)', async kind => {
+    let release;
+    updateMe.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const original = { user: { id: 1, role: 'director' }, access_token: 'session' };
+    localStorage.setItem('alltrue_session', JSON.stringify(original));
+    const w = await mountPage();
+    const state = w.vm.$.setupState;
+    state.passwordForm = { currentPassword: 'synthetic', newPassword: 'synthetic-new', confirmPassword: 'synthetic-new' };
+    const pending = state.submitPassword();
+    const next = { user: { ...original.user, id: kind === 'account' ? 2 : 1 }, access_token: 'fixture-replacement' };
+    if (kind === 'logout') localStorage.removeItem('alltrue_session');
+    else if (kind !== 'same') localStorage.setItem('alltrue_session', JSON.stringify(next));
+    release({ new_token: 'fixture-renewed', must_change_password: false });
+    await pending;
+    const saved = JSON.parse(localStorage.getItem('alltrue_session'));
+    expect(saved).toEqual(kind === 'logout' ? null : kind === 'same' ? { ...original, access_token: 'fixture-renewed' } : next);
+    expect(Boolean(w.emitted('profile-updated'))).toBe(kind === 'same');
+    expect(Boolean(w.emitted('password-change-complete'))).toBe(kind === 'same');
+    w.unmount();
   });
 
   it('shows pending while saving and 已儲存 after the server confirms', async () => {

@@ -258,14 +258,14 @@ describe('ContractCard payment steps (PRD v2 D2/D9/D20)', () => {
     await flushPromises();
     // nothing is booked until the dialog is accepted; 取消 holds the focus
     expect(authedFetch).toHaveBeenCalledTimes(1);
-    expect(document.activeElement?.getAttribute('data-testid')).toBe('contract-confirm-cancel');
-    expect(document.body.querySelector('[data-testid="contract-confirm-text"]').textContent).toContain('NT$ 1,000');
-    document.body.querySelector('[data-testid="contract-confirm-cancel"]').click();
+    expect(document.activeElement?.getAttribute('data-testid')).toBe('confirm-dialog-cancel');
+    expect(document.body.querySelector('[data-testid="confirm-dialog-message"]').textContent).toContain('NT$ 1,000');
+    document.body.querySelector('[data-testid="confirm-dialog-cancel"]').click();
     await flushPromises();
     expect(authedFetch).toHaveBeenCalledTimes(1);
     await w.find('[data-testid="contract-confirm"]').trigger('click');
     await flushPromises();
-    document.body.querySelector('[data-testid="contract-confirm-submit"]').click();
+    document.body.querySelector('[data-testid="confirm-dialog-confirm"]').click();
     await flushPromises();
     const [url, init] = authedFetch.mock.calls[1];
     expect(url).toBe('/api/v1/payment-reports/77/confirm');
@@ -276,7 +276,7 @@ describe('ContractCard payment steps (PRD v2 D2/D9/D20)', () => {
     await w.get('[data-testid="contract-confirm"]').trigger('click');
     await flushPromises();
     expect(authedFetch).toHaveBeenCalledTimes(2);
-    document.body.querySelector('[data-testid="contract-confirm-submit"]').click();
+    document.body.querySelector('[data-testid="confirm-dialog-confirm"]').click();
     await flushPromises();
     expect(authedFetch).toHaveBeenCalledTimes(3);
     expect(authedFetch.mock.calls[2][0]).toBe(url);
@@ -324,7 +324,7 @@ describe('ContractCard payment steps (PRD v2 D2/D9/D20)', () => {
     const w = mount(ContractCard, { props: { focused: true, course: { id: 9 }, pendingReport: { report_id: 77, amount: 1000 } }, attachTo: document.body });
     await flushPromises();
     await pickMenu(w, 'reject');
-    document.body.querySelector('[data-testid="contract-reject-cancel"]').click();
+    [...document.body.querySelectorAll('[data-testid="contract-reject-dialog"] button')].find((b) => b.textContent.trim() === '取消').click();
     await flushPromises();
     expect(document.body.querySelector('[data-testid="contract-reject-reason"]')).toBeNull();
     expect(authedFetch).toHaveBeenCalledTimes(1);
@@ -763,7 +763,7 @@ describe('AccountingLedgerModal drawer (spec B-PR6)', () => {
     const w = await mountDrawer({});
     expect(w.find('[data-testid="ledger-sticky-pay"]').exists()).toBe(true);
     expect(w.find('[data-testid="contract-record"]').text()).toBe('登記這筆');
-    expect(w.find('[data-testid="contract-record"]').classes()).toContain('at-btn--secondary');
+    expect(w.find('[data-testid="contract-record"]').attributes('data-variant')).toBe('outline');
     w.unmount(); vi.unstubAllGlobals();
   });
 });
