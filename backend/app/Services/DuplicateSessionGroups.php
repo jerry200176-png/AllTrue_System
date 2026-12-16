@@ -77,7 +77,7 @@ class DuplicateSessionGroups
             ->selectRaw('
                 cs.id, cs.StudentClassID, cs.SessionDate, SUBSTRING(cs.StartTime,1,5) as hm,
                 sc.StudentID, sc.SessionCount, sc.Stop, sc.RemainingSessions, sc.ScheduleMode, sc.StartDate, sc.PackageID, sc.SubjectID,
-                s.name as student_name, u.Name as teacher_name, sub.Subject_Name as subject_name,
+                s.name as student_name, u.Name as teacher_name, sub.Subject_Name as subject_name, sub.id as resolved_subject_id,
                 cs.Status as session_status
             ')
             ->orderBy('sc.StudentID')->orderBy('cs.SessionDate')->orderBy('cs.id')
