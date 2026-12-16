@@ -684,6 +684,24 @@ it('leaves the new editor alone after an earlier save succeeds', async () => {
   expect(page.studentForm.notes).toBe('新草稿');
 });
 
+it('keeps the form open when the user cancels during a save, then shows the saved result', async () => {
+  await openPage('students', StudentsList);
+  const page = app.getComponent(StudentsList).vm.$.setupState;
+  page.editStudent(page.students.find(s => s.id === 99));
+  await flushPromises();
+  const complete = pauseOnce((url, verb) => url.endsWith('/students/99') && verb === 'PUT');
+  const pending = page.submitStudent();
+  await flushPromises();
+  page.dismissStudentModal();
+  expect(page.showStudentModal).toBe(true);
+  expect(page.editingStudentId).toBe(99);
+  await complete();
+  await pending;
+  await flushPromises();
+  expect(page.showStudentModal).toBe(false);
+  expect(page.studentSaving).toBe(false);
+});
+
 async function switchCampus(id) {
   await app.get('#sidebar-branch-select').setValue(String(id));
   await flushPromises();

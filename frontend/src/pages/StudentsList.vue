@@ -609,7 +609,7 @@
     </div>
 
     <!-- Add/Edit Student Modal -->
-    <Dialog :open="studentEditorOpen" @update:open="open => { if (!open) closeStudentModal(); }">
+    <Dialog :open="studentEditorOpen" @update:open="open => { if (!open) dismissStudentModal(); }">
       <!-- Unmount the form at logical close to keep the controls and edit state in sync. -->
       <DialogContent
         v-if="studentEditorOpen"
@@ -765,7 +765,7 @@
 
         <p v-if="studentSaveError" :class="['tw:m-0 tw:max-h-32 tw:shrink-0 tw:overflow-y-auto tw:px-4 tw:py-2 tw:text-tpl-body', toneText.danger]" role="alert">{{ studentSaveError }}</p>
         <DialogFooter class="tw:shrink-0 tw:flex-row tw:justify-end tw:border-t tw:border-border tw:px-4 tw:py-3 tw:sm:px-6">
-          <Button type="button" variant="outline" :class="control.row" @click="closeStudentModal">取消</Button>
+          <Button type="button" variant="outline" :class="control.row" :disabled="studentSaving" @click="dismissStudentModal">取消</Button>
           <Button type="button" :class="control.row" :disabled="studentSaving || studentForm.cardBusy" @click="submitStudent">{{ studentSaving ? '儲存中…' : '儲存' }}</Button>
         </DialogFooter>
       </DialogContent>
@@ -2501,6 +2501,12 @@ const editStudent = (student) => {
     fetchLineBindings(laravelId);
     fetchGuardians(laravelId);
   }
+};
+
+// A save already sent cannot be cancelled. Keep the form open until its result is shown,
+// otherwise a saved student is missing from the list and gets created twice.
+const dismissStudentModal = () => {
+  if (!studentSaving.value) closeStudentModal();
 };
 
 const closeStudentModal = () => {
