@@ -37,6 +37,8 @@ it.each([
   ['自然', 'Science', '自然'], [' 理化 ', 'Science', '理化'], ['地科', 'Science', '地科'],
   ['國語', 'Chinese', '國語'], ['創意寫作', 'Math', '創意寫作'], ['Math', 'Math', '數學'],
   ['   ', 'Science', '理化'], [null, 'Science', '理化'],
+  ['constructor', 'Math', 'constructor'], ['toString', 'Math', 'toString'], ['__proto__', 'Math', '__proto__'],
+  [null, 'constructor', 'constructor'],
 ])('shows the course name %s for %s without changing the key', (name, code, expected) => {
   const course = sample(10, name, code);
   const card = mount(CourseBlockContent, { props: { course } });
