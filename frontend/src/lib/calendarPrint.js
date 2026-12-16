@@ -49,7 +49,12 @@ function first(...values) {
 }
 
 function time(value) {
-  return String(value || '').slice(0, 5);
+  if (value === '') return '';
+  // The projection can already contain a string truncated upstream. Check its shape before preview.
+  if (typeof value !== 'string' || !/^(?:(?:[01]?\d|2[0-3]):[0-5]\d|24:00)(?::[0-5]\d(?:\.\d+)?)?$/.test(value)) {
+    throw new Error('課表時間格式異常，暫時無法列印。');
+  }
+  return value.split(':', 2).join(':').padStart(5, '0');
 }
 
 function dateInRange(date, range) {
@@ -121,6 +126,10 @@ export function projectPrintRows({ courses = [], sessions = [], schedules = [], 
     if (!session?.isProjected && session?.id) materialized.add(key);
     const course = courseMap.get(String(first(session?.studentClassId, session?.student_class_id, session?.StudentClassID))) || {};
     const scheduleEntries = scheduleMap.get(key) || [];
+    if ([course.subject, course.subject_name, session.subject, session.subjectName, course.class_type, course.class_type_label]
+      .some(value => value != null && !['string', 'number'].includes(typeof value))) {
+      throw new Error('課表內容格式異常，暫時無法列印。');
+    }
     const teacherId = first(session?.teacherId, session?.teacher_id, course?.teacher_id);
     const roomId = roomKey(first(course?.room_id, course?.RoomID, session?.room_id, session?.roomId));
     const markers = [...new Set([
@@ -234,7 +243,7 @@ export function serializePrintableRows(rows) {
       if (PRINT_TEXT.has(key) && typeof value === 'string') continue;
       if (key === 'isProjected' && typeof value === 'boolean') continue;
       if (key === 'markers' && Array.isArray(value) && value.every(item => typeof item === 'string')) continue;
-      throw new Error('print projection contains forbidden field');
+      throw new Error('課表資料欄位異常，暫時無法列印。');
     }
   }
   return safe;

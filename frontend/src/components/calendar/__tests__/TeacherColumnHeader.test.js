@@ -1,8 +1,22 @@
 import { describe, it, expect } from 'vitest';
 import { mount } from '@vue/test-utils';
+import { getRecentClicks, installUiRecorder } from '../../../lib/recentApiFailures.js';
 import TeacherColumnHeader from '../TeacherColumnHeader.vue';
 
 describe('TeacherColumnHeader', () => {
+  it('keeps the teacher and shared room out of report click history', async () => {
+    installUiRecorder();
+    const wrapper = mount(TeacherColumnHeader, { attachTo: document.body,
+      props: { name: '合成老師', room: '藍天（共用校）' } });
+    try {
+      const before = getRecentClicks();
+      await wrapper.get('.teacher-col-room').trigger('click');
+      expect(getRecentClicks()).toEqual(before);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   // 正常
   it('renders name, room, initial and applies color to avatar + border-top', () => {
     const wrapper = mount(TeacherColumnHeader, {

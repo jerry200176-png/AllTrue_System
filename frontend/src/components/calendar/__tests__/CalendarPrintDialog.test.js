@@ -229,6 +229,25 @@ describe('CalendarPrintDialog acceptance contract', () => {
     wrapper.unmount();
   });
 
+  it.each([{ start_time: 'phone' }, { start_time: ['14:00'] }, { student_name: ['內部文字'] }, { subject: ['內部文字'] }])(
+    'blocks malformed fields before rendering a preview (%j)', async fields => {
+      const wrapper = mount(CalendarPrintDialog, { attachTo: document.body, props: {
+        open: false, branchId: 11, initialDate: '2026-09-15',
+      } });
+      try {
+        api.projection = { byClass: { 1: [{ ...api.sessions[0], ...fields }] } };
+        await wrapper.setProps({ open: true });
+        await flushPromises();
+        expect(document.body.querySelector('.calendar-print-preview')).toBeNull();
+        expect(document.body.querySelector('[role="alert"]')?.textContent).toContain('無法列印');
+        expect(document.body.textContent).not.toMatch(/phone|內部文字/);
+        expect(print).not.toHaveBeenCalled();
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
+
   it('fails closed on an error and distinguishes an empty successful range', async () => {
     const previousSessions = api.sessions;
     api.sessions = [];

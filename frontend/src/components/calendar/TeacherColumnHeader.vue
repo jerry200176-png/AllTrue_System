@@ -1,5 +1,5 @@
 <template>
-  <div class="teacher-col-header" :class="{ 'tch-compact': compact }" :style="{ borderTopColor: color }">
+  <div data-private-clicks class="teacher-col-header" :class="{ 'tch-compact': compact }" :style="{ borderTopColor: color }">
     <DropdownMenu v-if="editable">
       <DropdownMenuTrigger as-child>
         <button type="button" class="teacher-col-avatar teacher-col-avatar-btn" :style="{ background: color, color: textColor }" :aria-label="`更改 ${name} 的顏色`" title="更改顏色">{{ initial }}</button>

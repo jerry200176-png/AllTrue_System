@@ -226,7 +226,7 @@ it('allows ordinary text in named print fields and prevents disclosure of other 
   expect(serializePrintableRows([row])[0].roomLabel).toBe('Online');
   for (const addition of [{ phone: 'hidden' }, { email: 'hidden' }, { student_id: 1 }, { room_id: 71 },
     { unknown: 'hidden' }, { markers: [{ note: 'hidden' }] }, { studentName: { address: 'hidden' } }]) {
-    expect(() => serializePrintableRows([{ ...row, ...addition }])).toThrow(/forbidden field/);
+    expect(() => serializePrintableRows([{ ...row, ...addition }])).toThrow(/資料欄位異常/);
   }
 });
 
