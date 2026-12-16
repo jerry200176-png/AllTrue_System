@@ -336,3 +336,31 @@ it.each([false, true])('focuses a visible session with no active contract and ke
   expect(s.calendarFocusMessage).toContain('合成專屬課');
   expect(s.focusedCalendarCourseId).toBe(11);
 });
+
+it.each([11, '11'])('refuses a scheduled exception paired with another student on course %s', async id => {
+  const s = await openCalendar([sample(11, '自然')]);
+  const [row] = mergeWeekCalendarOccurrences({
+    courses: s.courses, weekDatesByDow: { 1: date }, resolveAllCourseGridTimesForDate: () => [],
+    exceptions: [{ id: 44, student_course_id: id, student_id: 34, teacher_id: 45, status: 'scheduled',
+      schedule_date: date, start_time: '15:00', end_time: '17:00', subject: 'Science' }],
+  });
+  expect(display(row)).toBe('理化');
+  s.onCourseClick(row, date);
+  const event = { dataTransfer: {}, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+  s.onCourseRightClick(row, date, event);
+  s.onCourseDragStart(row, date, event);
+  expect([s.showModal, s.contextMenu.show, s.draggingCourse]).toEqual([false, false, null]);
+  expect(s.sessionEditSession.subjectLabel).not.toBe('自然');
+  expect(event.preventDefault).toHaveBeenCalledTimes(2);
+});
+
+it('checks the current session again before completing a drag', async () => {
+  const lesson = sample(11, '自然');
+  const s = await openCalendar([lesson]);
+  s.onCourseDragStart(lesson, date, { dataTransfer: {} });
+  expect(s.draggingCourse.course.id).toBe(11);
+  s.sessionDatesByCourseId = { 11: [{ id: 155, student_id: 34, session_date: date, start_time: lesson.start_time }] };
+  s.onSlotDrop(1, 12, date, 45);
+  expect(s.showRescheduleModal).toBe(false);
+  expect(s.showSubstituteModal).toBe(false);
+});

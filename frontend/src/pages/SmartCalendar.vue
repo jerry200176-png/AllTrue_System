@@ -2440,7 +2440,21 @@ const onSlotClick = (dayOfWeek, hour, fullDateStr, teacherId) => {
   showModal.value = true;
 };
 
+// Never let the contract silently replace the student on a conflicting occurrence.
+function canOpenLesson(course, date) {
+  const key = rollCallSessionKey(course);
+  const contract = courses.value.find(c => String(c.id) === key)
+    ?? allCoursesUnfiltered.value.find(c => String(c.id) === key);
+  const session = findSessionRowForCell(course, date);
+  const students = [course.student_id, contract?.student_id, session?.student_id ?? session?.studentId]
+    .map(normalizeNavigationId).filter(Boolean);
+  if (new Set(students).size <= 1) return true;
+  calendarToast.warning('這堂課與課程的學生資料不一致，請重新整理並核對課程。');
+  return false;
+}
+
 const onCourseClick = (course, fullDateStr) => {
+  if (!canOpenLesson(course, fullDateStr)) return;
   const baseId = course.is_exception ? course.student_course_id : course.id;
   editingCourseId.value = baseId;
   editingActionDate.value = fullDateStr || '';
@@ -2903,6 +2917,10 @@ const restoreCancelledSession = async () => {
 const onCourseRightClick = (course, date, event) => {
   event.preventDefault();
   event.stopPropagation();
+  if (!canOpenLesson(course, date)) {
+    contextMenu.value.show = false;
+    return;
+  }
   const x = event.clientX;
   const y = event.clientY;
   contextMenu.value = { show: true, x, y, course, date };
@@ -2910,6 +2928,11 @@ const onCourseRightClick = (course, date, event) => {
 
 // ===== Drag-to-Reschedule =====
 const onCourseDragStart = (course, date, event) => {
+  if (!canOpenLesson(course, date)) {
+    event.preventDefault();
+    draggingCourse.value = null;
+    return;
+  }
   draggingCourse.value = { course, originalDate: date };
   event.dataTransfer.effectAllowed = 'move';
 };
@@ -2919,6 +2942,7 @@ const onSlotDrop = (dow, h, targetDate, teacherId) => {
   const { course, originalDate } = draggingCourse.value;
   draggingCourse.value = null;
   dragOverSlot.value = null;
+  if (!canOpenLesson(course, originalDate)) return;
   const action = resolveCalendarDropAction({
     originalDate,
     targetDate,
