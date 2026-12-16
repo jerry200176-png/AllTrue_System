@@ -1249,7 +1249,8 @@ const runStudentMenu = (id, student) => {
 const studentsLoaded = ref(false);
 const studentsLoadError = ref('');
 const pageLifetime = usePageLifetime();
-const { alert, confirm } = pageLifetime;
+const alert = (message) => { if (pageLifetime.active) window.alert(message); };
+const confirm = (message) => pageLifetime.active && window.confirm(message);
 const trackedFetch = pageLifetime.guardFetch(trackedFetchForPage);
 const authedFetch = pageLifetime.guardFetch(authedFetchForPage);
 let studentsRequestSequence = 0;

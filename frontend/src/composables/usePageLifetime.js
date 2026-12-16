@@ -14,8 +14,6 @@ export function usePageLifetime() {
   }
   return {
     get active() { return active(); },
-    alert(message) { if (active()) window.alert(message); },
-    confirm(message) { return active() && window.confirm(message); },
     guardFetch(fetcher = fetch) {
       return (...args) => {
         if (!active()) return Promise.reject(new DOMException('Page closed', 'AbortError'));
