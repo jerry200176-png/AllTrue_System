@@ -143,6 +143,18 @@ class SchedulerEvidenceTest extends TestCase
         $this->assertSame([
             'affected_rows' => 4, 'attachment_failures' => ['directory_unwritable' => 2, 'storage' => 1],
         ], $read(str_replace("Storage privacy cleanup: migrated_attachments=1, orphan_avatars=2.\n", '', $raw)));
+        $chatOnly = "Pruned 0 rows (login=0, reset=0, binding=0, chat=0).\n"
+            ."Could not complete 1 file operation(s) (chat=1, migrate=0, avatars=0); kept for the next run.\n";
+        $this->assertSame(['affected_rows' => 0, 'chat_failures' => 1], $read($chatOnly));
+        $this->assertSame(['affected_rows' => 0, 'avatar_failures' => 1],
+            $read(str_replace('chat=1, migrate=0, avatars=0', 'chat=0, migrate=0, avatars=1', $chatOnly)));
+        $mixed = str_replace(['complete 3', 'chat=0, migrate=3, avatars=0'], ['complete 6', 'chat=1, migrate=3, avatars=2'], $raw);
+        $this->assertSame([
+            'affected_rows' => 4, 'migrated_attachments' => 1, 'orphan_avatars' => 2,
+            'attachment_failures' => ['directory_unwritable' => 2, 'storage' => 1], 'chat_failures' => 1, 'avatar_failures' => 2,
+        ], $read($mixed));
+        $this->assertNull($read(str_replace(['complete 1', 'chat=1, migrate=0'], ['complete 0', 'chat=0, migrate=0'], $chatOnly)));
+        $this->assertNull($read(str_replace('chat=1, migrate=0', 'chat=0, migrate=1', $chatOnly)));
         foreach ([
             '', rtrim($raw), $raw.$raw, 'synthetic-private-name'.$raw, $raw."extra\n",
             str_replace('storage=1', 'directory_unwritable=1', $raw),

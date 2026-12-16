@@ -520,7 +520,7 @@ final class SchedulerEvidence
     private static function summarizePrivacy(string $output, bool $failed): ?array
     {
         $n = '0|[1-9][0-9]{0,8}';
-        $warning = $failed ? 'Legacy attachment failures: (?<reasons>[a-z0-9_=, ]+)\r?\n' : '';
+        $warning = $failed ? '(?:Legacy attachment failures: (?<reasons>[a-z0-9_=, ]+)\r?\n)?' : '';
         $rows = "Pruned (?<total>$n) rows \(login=(?<login>$n), reset=(?<reset>$n), binding=(?<binding>$n), chat=(?<chat>$n)\)\.\r?\n";
         $storage = "(?:Storage privacy cleanup: migrated_attachments=(?<moved>$n), orphan_avatars=(?<pruned>$n)\.\r?\n)?";
         $error = $failed ? "Could not complete (?<stuck>$n) file operation\(s\) "
@@ -541,18 +541,26 @@ final class SchedulerEvidence
         }
         if ($failed) {
             $counts = [];
-            foreach (explode(', ', $parts['reasons']) as $entry) {
+            $reasons = $parts['reasons'] === null ? [] : explode(', ', $parts['reasons']);
+            foreach ($reasons as $entry) {
                 if (!preg_match('/\A([a-z_]+)=([1-9][0-9]{0,8})\z/', $entry, $pair)
                     || !in_array($pair[1], LegacyAttachmentMigration::FAILURES, true) || isset($counts[$pair[1]])) {
                     return null;
                 }
                 $counts[$pair[1]] = (int) $pair[2];
             }
-            if ((int) $parts['move_fail'] !== array_sum($counts)
+            if ((int) $parts['stuck'] === 0 || (int) $parts['move_fail'] !== array_sum($counts)
                 || (int) $parts['stuck'] !== (int) $parts['chat_fail'] + (int) $parts['move_fail'] + (int) $parts['avatar_fail']) {
                 return null;
             }
-            $result['attachment_failures'] = $counts;
+            if ($counts !== []) {
+                $result['attachment_failures'] = $counts;
+            }
+            foreach (['chat_fail' => 'chat_failures', 'avatar_fail' => 'avatar_failures'] as $field => $key) {
+                if ((int) $parts[$field] > 0) {
+                    $result[$key] = (int) $parts[$field];
+                }
+            }
         }
 
         return $result;

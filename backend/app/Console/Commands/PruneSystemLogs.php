@@ -36,8 +36,10 @@ class PruneSystemLogs extends Command
             'reset' => PasswordResetRequest::query()->where('created_at', '<', now()->subDays(30))->delete(),
             'binding' => ParentBindingAttempt::query()->where('occurred_at', '<', now()->subDays(90))->delete(),
         ];
+        $migration = new LegacyAttachmentMigration(Storage::disk('public'), Storage::disk('local'));
+        $stale = $migration->retryCleanup();
         [$counts['chat'], $stuckChat] = $this->scrubDeletedChat();
-        [$migratedAttachments, $stuckMigrate] = $this->migrateLegacyPublicAttachments();
+        [$migratedAttachments, $stuckMigrate] = $this->migrateLegacyPublicAttachments($migration, $stale);
         [$orphanAvatars, $stuckAvatars] = $this->pruneOrphanAvatars();
 
         Log::info('Pruned system logs', $counts + [
@@ -100,11 +102,10 @@ class PruneSystemLogs extends Command
      *
      * @return array{0: int, 1: int} migrated file count, stuck file count
      */
-    private function migrateLegacyPublicAttachments(): array
+    private function migrateLegacyPublicAttachments(LegacyAttachmentMigration $migration, int $stale): array
     {
         $public = Storage::disk('public');
-        $local = Storage::disk('local');
-        [$migrated, $stuck] = [0, 0];
+        [$migrated, $stuck] = [0, $stale];
 
         $absolutePublicChatPaths = [];
         ChatMessage::query()
@@ -117,8 +118,7 @@ class PruneSystemLogs extends Command
                 }
             });
 
-        $migration = new LegacyAttachmentMigration($public, $local);
-        $failures = [];
+        $failures = $stale ? ['remove_temporary' => $stale] : [];
         foreach (['bug-reports', 'chat-attachments'] as $prefix) {
             try {
                 foreach ($public->allFiles($prefix) as $path) {

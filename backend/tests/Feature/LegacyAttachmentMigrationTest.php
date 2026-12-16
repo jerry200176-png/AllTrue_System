@@ -7,6 +7,7 @@ use App\Services\LegacyAttachmentMigration;
 use Eris\Generators;
 use Eris\TestTrait;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use League\Flysystem\UnableToDeleteFile;
 use League\Flysystem\UnableToListContents;
@@ -49,6 +50,168 @@ final class LegacyAttachmentMigrationTest extends TestCase
                 }
                 $this->assertEqualsCanonicalizing([$ready, $retry, $conflict], $local->allFiles());
             });
+    }
+
+    public function test_6387_a_redirected_parent_cannot_hide_the_original_or_publish_another_copy(): void
+    {
+        $public = Storage::fake('public');
+        $local = Storage::fake('local');
+        $path = 'bug-reports/10/a.png';
+        $public->put($path, 'keep');
+        $public->makeDirectory('elsewhere');
+        $local->makeDirectory('bug-reports');
+        $alias = $local->path('bug-reports/10');
+        foreach (['bug-reports/10', 'elsewhere'] as $folder) {
+            $this->assertTrue(symlink($public->path($folder), $alias));
+            try {
+                $this->assertNotNull((new LegacyAttachmentMigration($public, $local))->transfer($path));
+                $this->assertSame('keep', $public->get($path));
+                $this->assertSame([], $public->allFiles('elsewhere'));
+            } finally {
+                unlink($alias);
+            }
+        }
+    }
+
+    public function test_6387_a_replacement_after_the_last_equal_length_read_is_preserved(): void
+    {
+        $public = Storage::fake('public');
+        $local = Storage::fake('local');
+        $path = 'chat-attachments/1/a.jpg';
+        $public->put($path, 'old');
+        $local->put($path, 'old');
+        $proxy = \Mockery::mock($public);
+        $reads = 0;
+        $proxy->shouldReceive('get')->andReturnUsing(function ($path) use ($public, &$reads) {
+            $bytes = $public->get($path);
+            if (++$reads === 2) {
+                $public->put('incoming', 'new');
+                rename($public->path('incoming'), $public->path($path));
+            }
+            return $bytes;
+        });
+        $this->assertSame('source_changed', (new LegacyAttachmentMigration($proxy, $local))->transfer($path));
+        $this->assertSame('new', $public->get($path));
+        $this->assertSame('old', $local->get($path));
+    }
+
+    public function test_6387_in_place_edits_after_the_last_equal_length_read_are_preserved(): void
+    {
+        foreach (['source_changed', 'destination_mismatch'] as $reason) {
+            $public = Storage::fake('public');
+            $local = Storage::fake('local');
+            $path = 'chat-attachments/1/a.jpg';
+            $public->put($path, 'old');
+            $local->put($path, 'old');
+            $changed = $reason === 'source_changed' ? $public : $local;
+            $proxy = \Mockery::mock($public);
+            $reads = 0;
+            $proxy->shouldReceive('get')->andReturnUsing(function ($path) use ($public, $changed, &$reads) {
+                $bytes = $public->get($path);
+                if (++$reads === 2) {
+                    file_put_contents($changed->path($path), 'new');
+                }
+                return $bytes;
+            });
+            $this->assertSame($reason, (new LegacyAttachmentMigration($proxy, $local))->transfer($path));
+            $this->assertSame($changed === $public ? 'new' : 'old', $public->get($path));
+            $this->assertSame($changed === $local ? 'new' : 'old', $local->get($path));
+        }
+    }
+
+    public function test_6387_public_can_be_a_subdirectory_of_the_local_disk_but_not_the_reverse(): void
+    {
+        $local = Storage::fake('local');
+        $local->makeDirectory('public/local');
+        $public = Storage::build(['driver' => 'local', 'root' => $local->path('public')]);
+        $invalid = Storage::build(['driver' => 'local', 'root' => $public->path('local')]);
+        $path = 'bug-reports/1/a.png';
+        $public->put($path, 'kept');
+        $this->assertSame('destination_mismatch', (new LegacyAttachmentMigration($public, $invalid))->transfer($path));
+        $this->assertSame([], $invalid->allFiles());
+        $this->assertSame('kept', $public->get($path));
+        $this->assertNull((new LegacyAttachmentMigration($public, $local))->transfer($path));
+        $this->assertSame('kept', $local->get($path));
+        $public->assertMissing($path);
+    }
+
+    public function test_6387_repeated_cleanup_failure_stays_visible_and_retains_unrelated_files(): void
+    {
+        $public = Storage::fake('public');
+        $local = Storage::fake('local');
+        $path = 'bug-reports/99/a.png';
+        $public->put($path, 'kept');
+        $proxy = \Mockery::mock($local);
+        $proxy->shouldReceive('delete')->andReturn(false);
+        Storage::set('local', $proxy);
+        $this->artisan('privacy:prune-logs')->assertFailed();
+        $parts = array_values(array_diff($local->allFiles(), [$path]));
+        $this->assertCount(1, $parts);
+        $unrelated = dirname($parts[0]).'/unrelated.part';
+        $local->put($unrelated, 'not our work');
+        $this->artisan('privacy:prune-logs')
+            ->expectsOutput('Legacy attachment failures: remove_temporary=1')
+            ->assertFailed();
+        $this->assertSame('kept', $local->get($parts[0]));
+        Storage::set('local', $local);
+        $this->artisan('privacy:prune-logs')->assertSuccessful();
+        $local->assertMissing($parts);
+        $this->assertSame('not our work', $local->get($unrelated));
+        $this->assertSame('kept', $local->get($path));
+    }
+
+    public function test_6387_existing_directories_keep_their_permissions(): void
+    {
+        $public = Storage::fake('public');
+        $local = Storage::fake('local');
+        $path = 'bug-reports/10/example.png';
+        $public->put($path, 'keep');
+        $local->makeDirectory(dirname($path));
+        $dir = $local->path(dirname($path));
+        $this->assertTrue(chmod($dir, 0750));
+        $this->assertNull((new LegacyAttachmentMigration($public, $local))->transfer($path));
+        clearstatcache(true, $dir);
+        $this->assertSame(0750, fileperms($dir) & 0777);
+    }
+
+    public function test_6387_original_and_destination_must_be_different_files(): void
+    {
+        $public = Storage::fake('public');
+        $local = Storage::fake('local');
+        $path = 'bug-reports/10/example.png';
+        $public->put($path, 'keep');
+        $local->makeDirectory(dirname($path));
+        $this->assertTrue(link($public->path($path), $local->path($path)));
+        $this->assertSame('destination_mismatch', (new LegacyAttachmentMigration($public, $local))->transfer($path));
+        $this->assertSame('keep', $public->get($path));
+    }
+
+    public function test_6387_retry_removes_its_temporary_file_even_after_the_chat_expires(): void
+    {
+        $public = Storage::fake('public');
+        $local = Storage::fake('local');
+        $path = 'chat-attachments/1/example.png';
+        $public->put($path, 'keep');
+        $proxy = \Mockery::mock($local);
+        $proxy->shouldReceive('delete')->andReturn(false);
+        Storage::set('local', $proxy);
+        $this->artisan('privacy:prune-logs')->assertFailed();
+        $this->assertSame('keep', $public->get($path));
+        $this->assertSame('keep', $local->get($path));
+        $this->assertCount(2, $local->allFiles());
+
+        $thread = DB::table('chat_threads')->insertGetId(['CampusID' => 1, 'created_by' => 1]);
+        DB::table('chat_messages')->insert([
+            'thread_id' => $thread, 'sender_user_id' => 1, 'sender_name_snapshot' => 'A',
+            'body' => 'test', 'created_at' => now()->subDays(40), 'deleted_at' => now()->subDays(31),
+            'media_url' => $path, 'media_name' => 'example.png',
+        ]);
+        $local->put('other/keep.part', 'unrelated');
+        Storage::set('local', $local);
+        $this->artisan('privacy:prune-logs')->assertSuccessful();
+        $this->assertSame(['other/keep.part'], $local->allFiles());
+        $this->assertSame([], $public->allFiles());
+        $this->assertNull(DB::table('chat_messages')->where('thread_id', $thread)->value('media_url'));
     }
 
     public function test_6387_a_directory_is_not_a_verified_copy_even_for_an_empty_attachment(): void
