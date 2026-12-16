@@ -104,6 +104,15 @@ describe('useDuplicateReview', () => {
     expect(store.groupsWithLocalDecisions.value[0]._localKeeper).toBeNull();
   });
 
+  it('先前選的那側不能再保留時，不留著草稿 (#6399)', () => {
+    const g = { id: 'group-k', student_name: '甲', session_date: '2026-06-10', start_time: '16:00', sides: [] };
+    store.setDecision(g, 1001);
+    store.groups.value = [{ ...g, sides: [{ student_class_id: 1001, can_keep: false }, { student_class_id: 1002, can_keep: true }] }];
+    expect(store.groupsWithLocalDecisions.value[0]._localKeeper).toBeNull();
+    store.groups.value = [{ ...g, sides: [{ student_class_id: 1001 }, { student_class_id: 1002 }] }];
+    expect(store.groupsWithLocalDecisions.value[0]._localKeeper).toBe(1001);
+  });
+
   it('groupsWithLocalDecisions 應合併後端 resolved 與本機決策', () => {
     store.groups.value = [
       {

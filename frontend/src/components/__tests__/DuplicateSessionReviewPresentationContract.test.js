@@ -43,7 +43,7 @@ describe('DuplicateSessionReviewPage presentation contract', () => {
     expect(page.match(/v-if="g\.manual_review"/g)).toHaveLength(4); // badge + note, desktop + mobile
     expect(page).toContain('label="需人工處理"');
     expect(page).toContain('請聯絡系統管理員處理這組');
-    expect(page.match(/class="dsr-radio-label" v-if="!g\._submitted && !g\.manual_review"/g)).toHaveLength(2);
+    expect(page.match(/class="dsr-radio-label" v-if="!g\._submitted && !g\.manual_review && side\.can_keep !== false"/g)).toHaveLength(2);
     expect(page.match(/@change="setDecision\(g, side\.student_class_id\)"/g)).toHaveLength(2);
   });
 });
