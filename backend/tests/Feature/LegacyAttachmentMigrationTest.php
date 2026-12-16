@@ -51,6 +51,57 @@ final class LegacyAttachmentMigrationTest extends TestCase
             });
     }
 
+    public function test_6387_a_directory_is_not_a_verified_copy_even_for_an_empty_attachment(): void
+    {
+        $public = Storage::fake('public');
+        $local = Storage::fake('local');
+        $path = 'bug-reports/10/empty.png';
+        $public->put($path, '');
+        $local->makeDirectory($path);
+        $migration = new LegacyAttachmentMigration($public, $local);
+
+        $this->assertSame('destination_mismatch', $migration->transfer($path));
+        $this->assertSame('', $public->get($path));
+        $this->assertDirectoryExists($local->path($path));
+        $this->assertTrue($local->deleteDirectory($path));
+        $this->assertNull($migration->transfer($path));
+        $this->assertFileExists($local->path($path));
+        $this->assertSame('', $local->get($path));
+        $public->assertMissing($path);
+    }
+
+    public function test_6387_a_reference_to_the_original_cannot_replace_an_independent_copy(): void
+    {
+        $public = Storage::fake('public');
+        $local = Storage::fake('local');
+        $path = 'bug-reports/10/existing.png';
+        $public->put($path, 'saved');
+        $local->makeDirectory(dirname($path));
+        $this->assertTrue(symlink($public->path($path), $local->path($path)));
+        try {
+            $migration = new LegacyAttachmentMigration($public, $local);
+            $this->assertSame('destination_mismatch', $migration->transfer($path));
+            $this->assertSame('saved', $public->get($path));
+        } finally {
+            if (is_link($local->path($path))) {
+                unlink($local->path($path));
+            }
+        }
+    }
+
+    public function test_6387_identically_short_reads_cannot_verify_a_truncated_copy(): void
+    {
+        $public = Storage::fake('public');
+        $local = Storage::fake('local');
+        $path = 'chat-attachments/12/example.png';
+        $public->put($path, 'complete');
+        $reader = \Mockery::mock($public);
+        $reader->shouldReceive('get')->with($path)->andReturn('com');
+        $this->assertSame('read_source', (new LegacyAttachmentMigration($reader, $local))->transfer($path));
+        $this->assertSame('complete', $public->get($path));
+        $local->assertMissing($path);
+    }
+
     public function test_one_uncreatable_directory_preserves_the_source_and_other_work_and_retries_next_run(): void
     {
         $public = Storage::fake('public');

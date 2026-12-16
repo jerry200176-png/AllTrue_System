@@ -24,7 +24,7 @@ final class LegacyAttachmentMigration
     public function transfer(string $path): ?string
     {
         try {
-            $bytes = $this->public->get($path);
+            $bytes = $this->readFile($this->public, $path);
             if ($bytes === null) {
                 return 'read_source';
             }
@@ -54,9 +54,24 @@ final class LegacyAttachmentMigration
         }
     }
 
+    /** A directory may read as '' on Linux. Identical short reads are not proof of a complete copy either. */
+    private function readFile(Filesystem $disk, string $path): ?string
+    {
+        $absolute = $disk->path($path);
+        clearstatcache(true, $absolute);
+        if (!is_file($absolute) || is_link($absolute)) {
+            return null;
+        }
+        $bytes = $disk->get($path);
+        clearstatcache(true, $absolute);
+
+        return $bytes !== null && is_file($absolute) && !is_link($absolute) && $disk->size($path) === strlen($bytes)
+            ? $bytes : null;
+    }
+
     private function matches(Filesystem $disk, string $path, string $digest): bool
     {
-        $bytes = $disk->get($path);
+        $bytes = $this->readFile($disk, $path);
 
         return $bytes !== null && hash('sha256', $bytes) === $digest;
     }
