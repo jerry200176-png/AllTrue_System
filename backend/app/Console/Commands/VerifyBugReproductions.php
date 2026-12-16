@@ -7,6 +7,7 @@ use App\Models\StudentClass;
 use App\Services\Billing\InvoiceAmountParityCensus;
 use App\Services\Billing\PackageMonthBillLineCensus;
 use App\Services\Billing\PaidFlagInvoiceMismatch;
+use App\Services\CrossContractSubjects;
 use App\Services\Scheduling\ContractScheduleCensus;
 use App\Services\Scheduling\ScheduleTeacherParityCensus;
 use App\Services\ScheduleGuardService;
@@ -115,12 +116,19 @@ class VerifyBugReproductions extends Command
                 'key' => 'cross_sc_duplicate_attended_slot',
                 'label' => 'Same student attended/completed twice in one slot across two contracts (cross-SC)',
                 'issue' => '#1130/#173', 'enforced' => false,
-                'sql' => "SELECT COUNT(*) AS c FROM (
-                            SELECT 1 FROM ClassSession cs
+                // Same slots as the original COUNT(*). A missing subject must not drop a lesson,
+                // and MIN ignores NULL unless we explicitly map an unresolved reference to zero.
+                'sql' => "SELECT COUNT(DISTINCT cs.StudentClassID) AS course_count,
+                                 COUNT(DISTINCT sub.id) AS subject_count,
+                                 MIN(COALESCE(sub.id, 0)) AS min_subject,
+                                 MIN(COALESCE(sc.PackageID, 0)) AS min_package,
+                                 MAX(COALESCE(sc.PackageID, 0)) AS max_package
+                            FROM ClassSession cs
                             JOIN StudentClass sc ON sc.ID = cs.StudentClassID
+                            LEFT JOIN Subject sub ON sub.id = sc.SubjectID
                             WHERE LOWER(cs.Status) IN ('attended','completed')
                             GROUP BY sc.StudentID, cs.SessionDate, SUBSTRING(cs.StartTime, 1, 5)
-                            HAVING COUNT(*) > 1 AND COUNT(DISTINCT cs.StudentClassID) > 1) d",
+                            HAVING COUNT(*) > 1 AND COUNT(DISTINCT cs.StudentClassID) > 1",
             ],
             [
                 'key' => 'remaining_sessions_diverges_from_derived',
@@ -428,7 +436,13 @@ class VerifyBugReproductions extends Command
 
         foreach ($conditions as $cond) {
             $detail = isset($cond['sql']) ? null : $this->census($cond['census']);
-            $count = $detail === null ? (int) (DB::selectOne(...AppClockSql::bind($cond['sql']))->c ?? 0) : $detail['mismatch_count'];
+            $overlap = null;
+            if ($cond['key'] === CrossContractSubjects::KEY) {
+                $overlap = CrossContractSubjects::counts(DB::cursor(...AppClockSql::bind($cond['sql'])));
+                $count = array_sum($overlap);
+            } else {
+                $count = $detail === null ? (int) (DB::selectOne(...AppClockSql::bind($cond['sql']))->c ?? 0) : $detail['mismatch_count'];
+            }
             // Known-baseline allowance (config/reproduction_baselines.php): an enforced condition fails only above it;
             // a listed null means the baseline is not measured yet (reported, never failing).
             $baseline = config('reproduction_baselines.' . $cond['key'], 0);
@@ -450,7 +464,7 @@ class VerifyBugReproductions extends Command
                     // A census cut short by a bound, or with a bill it could not evaluate, proves nothing about those bills.
                     : ($count > 0 ? 'OPEN' : (($detail['truncated'] ?? false) || ($detail['unevaluated'] ?? 0) > 0 || ($detail['census_error'] ?? 0) > 0 ? 'INCOMPLETE' : 'OPEN-CLEARED')),
                 'label' => $cond['label'],
-            ] + ($detail === null ? [] : [
+            ] + ($overlap === null ? [] : ['overlap_counts' => $overlap]) + ($detail === null ? [] : [
                 'unevaluated' => $detail['unevaluated'],
                 'census_error' => $detail['census_error'],
                 'detail' => $detail,
