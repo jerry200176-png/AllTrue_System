@@ -113,8 +113,12 @@ final class SettledReceiptCorrectionTest extends TestCase
             self::assertSame($actual, $summary['transfer_total']);
             self::assertSame((int)($actual > 0), $summary['total_count']);
             self::assertSame(0, $summary['duplicate_payment_course_count']);
+            $number = (int)substr($month, 5);
+            $roster = $this->getJson("/api/v1/accounting/monthly-roster?year=2026&month=$number&branch_id=1", $headers)->assertOk();
+            self::assertSame($actual, $roster->json('summary.paid_this_month'), $month);
         }
 
+        self::assertSame($report->getRawOriginal('confirmed_at'), $updated->getRawOriginal('confirmed_at'));
         $parent = \Illuminate\Support\Str::random(32);
         \App\Models\ParentSession::create(['StudentID' => $p['student_id'], 'TokenHash' => hash('sha256', $parent), 'ExpiresAt' => now()->addHour()]);
         $parentHeaders = ['Authorization' => 'Bearer '.$parent];

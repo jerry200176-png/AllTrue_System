@@ -67,6 +67,11 @@ final class SettledReceiptConcurrencyTest extends TestCase
 
     public function test_same_request_and_competing_request_cannot_apply_or_restore_twice(): void
     {
+        // Local migrations omit the generated slot flag that the production index uses.
+        if (!\Illuminate\Support\Facades\Schema::hasColumn('ClassSession', 'ActiveSlotFlag')) {
+            DB::statement("ALTER TABLE ClassSession ADD COLUMN ActiveSlotFlag TINYINT GENERATED ALWAYS AS (CASE WHEN Status = 'cancelled' THEN NULL ELSE 1 END) STORED");
+            $this->beforeApplicationDestroyed(static fn () => DB::statement('ALTER TABLE ClassSession DROP COLUMN ActiveSlotFlag'));
+        }
         ['service' => $service, 'context' => $ctx, 'p' => $p, 'plan' => $plan, 'evidence' => $evidence] = $this->settledExample();
         $this->cleanupRequest($ctx);
         $other = $this->requestFor($p);

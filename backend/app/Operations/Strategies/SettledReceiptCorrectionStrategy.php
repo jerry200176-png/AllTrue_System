@@ -124,16 +124,18 @@ final class SettledReceiptCorrectionStrategy
 
         // Follow the existing internal void convention. No refund, credit balance, transfer of funds or notification.
         $reason = '轉帳金額登錄更正，未退款';
+        // Monthly receipts use PaidAt. This correction neither moves cash today nor resets its age.
+        $paidAt = Payment::query()->findOrFail($p['payment_id'])->getRawOriginal('PaidAt');
         $void = Payment::create(['InvoiceID' => $p['invoice_id'], 'payment_report_id' => $p['report_id'],
-            'PaidAt' => today()->toDateString(), 'Method' => 'void', 'Amount' => -SettledReceiptEvidence::PREVIOUS, 'Note' => $reason]);
+            'PaidAt' => $paidAt, 'Method' => 'void', 'Amount' => -SettledReceiptEvidence::PREVIOUS, 'Note' => $reason]);
         $old->forceFill(['status' => 'voided', 'voided_at' => now(), 'void_reason' => $reason])->saveOrFail();
         $replacement = PaymentReport::create($old->only(['StudentID', 'StudentClassID', 'InvoiceID', 'billing_period',
             'reported_by_name', 'payment_date', 'payment_method', 'account_last5']) + [
-            'status' => 'confirmed', 'reported_amount' => $fee, 'confirmed_at' => now(), 'note' => $reason,
+            'status' => 'confirmed', 'reported_amount' => $fee, 'confirmed_at' => $old->getRawOriginal('confirmed_at'), 'note' => $reason,
             'report_token_hash' => hash('sha256', Str::random(64)), 'token_expires_at' => now(),
             'backfill_note' => 'Correction of report #'.$p['report_id'],
         ]);
-        $new = Payment::create(['InvoiceID' => $p['invoice_id'], 'PaidAt' => '2026-09-04', 'Method' => 'transfer',
+        $new = Payment::create(['InvoiceID' => $p['invoice_id'], 'PaidAt' => $paidAt, 'Method' => 'transfer',
             'Amount' => $fee, 'payment_report_id' => $replacement->getKey(), 'Note' => $reason]);
         $replacement->forceFill(['payment_id' => $new->getKey()])->saveOrFail();
         $course->forceFill(['Charge' => $fee])->saveOrFail();
@@ -151,6 +153,10 @@ final class SettledReceiptCorrectionStrategy
             if (in_array((int) $s['id'], $cancel, true)) {
                 $s['Status'] = 'cancelled';
                 $s['updated_at'] = $current['updated_at'];
+                if (array_key_exists('ActiveSlotFlag', $s)) {
+                    $this->need(in_array($s['ActiveSlotFlag'], [1, '1'], true));
+                    $s['ActiveSlotFlag'] = null;
+                }
             }
             $this->need($s === $current);
         }
@@ -173,17 +179,17 @@ final class SettledReceiptCorrectionStrategy
         $this->need(Arr::except($invoice, $allowedInvoice) === Arr::except($before['invoices'][0], $allowedInvoice)
             && Arr::except($old, $allowedReport) === Arr::except($before['reports'][0], $allowedReport)
             && $old['voided_at'] && $old['void_reason'] && Arr::only($old, $copied) === Arr::only($replacement, $copied)
-            && substr($after['payments'][2]['PaidAt'], 0, 10) === '2026-09-04');
+            && $replacement['confirmed_at'] === $old['confirmed_at']
+            && $after['payments'][1]['PaidAt'] === $after['payments'][0]['PaidAt']
+            && $after['payments'][2]['PaidAt'] === $after['payments'][0]['PaidAt']);
         $item = $after['items'][0];
         $this->need((int) $item['StudentClassID'] === $p['course_id'] && $item['PeriodStart'] === '2026-07-02'
             && $item['PeriodEnd'] === '2026-09-04' && (int) $item['InvoiceID'] === $p['invoice_id']);
         $snapshot = json_decode($invoice['billing_snapshot'], true, 512, JSON_THROW_ON_ERROR);
         $this->need($snapshot['billing_period'] === $invoice['billing_period'] && $snapshot['charge'] === $fee
             && $snapshot['period_sessions'] === 2 && array_column($snapshot['sessions'], 'date') === SettledReceiptEvidence::HELD
-            && array_column($snapshot['sessions'], 'class_session_id') === array_column(
-                array_filter($before['sessions'], fn ($s) => $s['Status'] === 'attended'),
-                'id'
-            ));
+            && array_column($snapshot['sessions'], 'class_session_id') === collect($before['sessions'])
+                ->whereStrict('Status', 'attended')->sortBy('SessionDate')->pluck('id')->all());
         foreach ([$invoice['TotalAmount'], $invoice['PaidAmount'], $item['Amount'], $replacement['reported_amount'], $after['payments'][2]['Amount']] as $amount) {
             $this->need(\Brick\Math\BigDecimal::of($amount)->isEqualTo($fee));
         }

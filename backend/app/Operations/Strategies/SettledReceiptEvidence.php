@@ -79,6 +79,8 @@ class SettledReceiptEvidence
             ->where(fn ($q) => $q->where('InvoiceID', $bill)->orWhereIn('payment_id', $payments)));
         $reject(DB::table('Payment')->whereIn('payment_report_id', $reports)->whereNotIn('id', $payments));
         $reject(DB::table('bank_transactions')->whereIn('matched_payment_id', $payments));
+        $reject(DB::table('payment_report_reassignments')->whereIn('from_report_id', $reports)->orWhereIn('to_report_id', $reports)
+            ->orWhere('from_invoice_id', $bill)->orWhere('to_invoice_id', $bill));
         $reject(DB::table('invoice_corrections')->where('student_class_id', $course)->orWhere('original_invoice_id', $bill)
             ->orWhere('replacement_invoice_id', $bill)->orWhereIn('payment_report_id', $reports));
         foreach (['contract_subject_credit_transfers', 'contract_sibling_transfers'] as $table) {
@@ -103,6 +105,12 @@ class SettledReceiptEvidence
             $reject(DB::table($table)->whereIn('class_session_id', $surplus)->orWhereIn('learning_record_id', $records));
         }
         $reject(DB::table('LearningRecord')->whereIn('CheckOfRecordID', $records));
+        $reject(DB::table('session_corrections')->whereIn('session_id', $sessions)->orWhereIn('replaced_by_session_id', $sessions)
+            ->orWhereIn('preserved_learning_record_id', $records)->orWhereIn('keeper_learning_record_id', $records));
+        $reject(DB::table('student_plan_units')->whereIn('completed_record_id', $records)->orWhereIn('completed_session_id', $surplus));
+        foreach (['learning_record_teacher_changes', 'learning_record_author_snapshots', 'feedback_push_log'] as $table) {
+            $reject(DB::table($table)->whereIn('learning_record_id', $records));
+        }
         foreach (['payroll_run_lines', 'schedule_discrepancies', 'session_charge_backfill_log'] as $table) {
             $reject(DB::table($table)->whereIn('class_session_id', $surplus));
         }
@@ -145,7 +153,7 @@ class SettledReceiptEvidence
             && (int) $r['id'] === $p['report_id'] && (int) $r['InvoiceID'] === $p['invoice_id']
             && (int) $r['payment_id'] === $p['payment_id'] && (int) $r['StudentID'] === $p['student_id']
             && $r['billing_period'] === '2026-09' && $r['status'] === 'confirmed' && $r['payment_method'] === 'transfer'
-            && $r['voided_at'] === null && !$r['voided_by'] && !$r['void_reason']
+            && $r['confirmed_at'] !== null && $r['voided_at'] === null && !$r['voided_by'] && !$r['void_reason']
             && substr($r['payment_date'], 0, 10) === '2026-09-04');
         $planned = $held = $old = [];
         foreach ($g['sessions'] as $s) {
@@ -153,6 +161,8 @@ class SettledReceiptEvidence
             $day = substr($s['SessionDate'], 0, 10);
             if ($s['Status'] === 'scheduled') {
                 $this->need($s['StartTime'] === '13:00:00' && $s['EndTime'] === '15:00:00'
+                    && ($s['OriginalSessionDate'] === null || $s['OriginalSessionDate'] === $day)
+                    && ($s['OriginalStartTimeHM'] === null || $s['OriginalStartTimeHM'] === '13:00')
                     && $s['session_charge'] === null && !$s['IsContractException']);
                 $planned[$id] = $day;
             } elseif ($s['Status'] === 'attended') {
