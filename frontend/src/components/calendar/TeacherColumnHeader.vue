@@ -1,5 +1,5 @@
 <template>
-  <div class="teacher-col-header" :class="{ 'tch-compact': compact }" :style="{ borderTopColor: color }">
+  <div data-private-clicks class="teacher-col-header" :class="{ 'tch-compact': compact }" :style="{ borderTopColor: color }">
     <DropdownMenu v-if="editable">
       <DropdownMenuTrigger as-child>
         <button type="button" class="teacher-col-avatar teacher-col-avatar-btn" :style="{ background: color, color: textColor }" :aria-label="`更改 ${name} 的顏色`" title="更改顏色">{{ initial }}</button>
@@ -13,15 +13,36 @@
       </DropdownMenuContent>
     </DropdownMenu>
     <div v-else aria-hidden="true" class="teacher-col-avatar" :style="{ background: color, color: textColor }">{{ initial }}</div>
-    <div class="teacher-col-info">
+    <PopoverRoot v-if="room" :key="room">
+      <PopoverTrigger as-child>
+        <button type="button" class="teacher-col-info teacher-room-trigger" :aria-label="`查看 ${name} 的完整教室名稱，${room}`">
+          <span class="teacher-col-name" :title="name">{{ name }}</span>
+          <span class="teacher-col-room" :title="room">{{ room }}</span>
+        </button>
+      </PopoverTrigger>
+      <PopoverPortal>
+        <PopoverContent side="top" align="start" :side-offset="8" :collision-padding="16"
+          class="tw:z-[var(--ds-z-overlay)]">
+          <div class="teacher-room-detail">
+            <strong>{{ name }}</strong>
+            <span>{{ room }}</span>
+            <PopoverClose as-child>
+              <Button type="button" size="sm" variant="outline" class="tw:min-h-11 tw:justify-self-end">關閉</Button>
+            </PopoverClose>
+          </div>
+        </PopoverContent>
+      </PopoverPortal>
+    </PopoverRoot>
+    <div v-else class="teacher-col-info">
       <div class="teacher-col-name" :title="name">{{ name }}</div>
-      <div v-if="room" class="teacher-col-room" :title="room">{{ room }}</div>
     </div>
   </div>
 </template>
 
 <script setup>
 import { computed } from 'vue';
+import { PopoverClose, PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui';
+import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { TEACHER_COLOR_CHOICES } from '../../lib/teacherColor.js';
 
@@ -63,7 +84,33 @@ const initial = computed(() => (props.name ? props.name.charAt(0) : ''));
   font-weight: 700;
 }
 .teacher-col-info { min-width: 0; flex: 1; }
+.teacher-room-trigger {
+  min-height: 44px;
+  text-align: start;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+}
+.teacher-room-trigger:focus-visible { outline: 2px solid var(--ds-cta); outline-offset: 2px; }
+.teacher-room-trigger .teacher-col-room { text-decoration: underline dotted; text-underline-offset: 2px; }
+.teacher-room-detail {
+  display: grid;
+  gap: 0.5rem;
+  max-width: min(20rem, calc(100vw - 2rem));
+  max-height: var(--reka-popover-content-available-height);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--ds-ink);
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-lg);
+  padding: 0.875rem;
+  font-size: var(--ds-font-size-lg);
+  box-shadow: var(--ds-shadow-md);
+}
 .teacher-col-name, .teacher-col-room {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

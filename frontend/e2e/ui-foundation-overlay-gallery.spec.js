@@ -43,7 +43,10 @@ for (const name of pages) {
         await btn.click({ timeout: 2000 }).catch(() => {});
         const open = page.locator(OPEN).first();
         if (await open.isVisible({ timeout: 600 }).catch(() => false)) {
-          await page.screenshot({ path: path.join(outDir, `${name}-${vp.w}-${String(i).padStart(2, '0')}.png`) });
+          await page.screenshot({
+            animations: 'disabled',
+            path: path.join(outDir, `${name}-${vp.w}-${String(i).padStart(2, '0')}.png`),
+          });
           await page.keyboard.press('Escape');
           if (await open.isVisible({ timeout: 300 }).catch(() => false)) {
             await page.goto(mount); // not Esc-closable: reload instead of failing the gallery
