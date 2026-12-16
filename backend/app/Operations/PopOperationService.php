@@ -276,6 +276,8 @@ final class PopOperationService
             if (!$locked || ($byStandingPolicy && (string) $locked->status !== 'awaiting_approval')) {
                 throw new RuntimeException('POP request not found; fail closed.');
             }
+            // Withdrawn by its requester or revoked: no approval path may bring it back.
+            if ((string) $locked->status === 'cancelled') throw new RuntimeException('POP request already cancelled; create a new draft.');
             if ($byStandingPolicy && !(new InappStandingPolicy($this->catalog))->capAvailable($locked)) {
                 throw new RuntimeException('POP standing-policy daily cap is exhausted; fail closed.');
             }
@@ -984,6 +986,26 @@ final class PopOperationService
         if (!preg_match(self::REFERENCE_PATTERN, $reference)) {
             throw new RuntimeException('POP approval reference is invalid; fail closed.');
         }
+    }
+
+    /**
+     * A requester withdraws its own proposal before anyone has approved it. The row and its receipts stay for audit.
+     * @return array{id: string, status: string}
+     */
+    public function withdrawOwnRequest(string $requestId, string $actor, ?int $actorId = null): array
+    {
+        return DB::transaction(function () use ($requestId, $actor, $actorId): array {
+            $request = DB::table('pop_operation_requests')->where('id', $requestId)->lockForUpdate()->first();
+            // A foreign or unknown id gets the same answer: never confirm that another requester's request exists.
+            if (!$request || (string) $request->actor !== $actor) throw new RuntimeException('POP request outside the actor scope.');
+            if (!in_array((string) $request->status, ['draft', 'awaiting_approval'], true)) {
+                throw new RuntimeException('POP request already decided; it cannot be withdrawn.');
+            }
+            DB::table('pop_operation_requests')->where('id', $requestId)->update(['status' => 'cancelled', 'updated_at' => now()]);
+            $this->audit($request, 'withdraw', 'success', json_decode((string) $request->parameters, true, 512, JSON_THROW_ON_ERROR), $actorId, 'pop_machine');
+
+            return ['id' => $requestId, 'status' => 'cancelled'];
+        });
     }
 
     private function assertCommitSha(string $commitSha): void
@@ -2101,6 +2123,8 @@ final class PopOperationService
         if ($request->operation_id === InappReportMarkAnsweredStrategy::OPERATION) {
             InappReportMarkAnsweredStrategy::requireRequester($actor, $actorRole, $parameters, (string) $request->actor);
         }
+        // A first preview moves a request to awaiting approval; a cancelled or withdrawn one must stay out.
+        if ((string) $request->status === 'cancelled') throw new RuntimeException('POP request already cancelled; create a new draft.');
         $entry = $this->catalog->operation((string) $request->operation_id);
         if ((int) $request->catalog_version !== $this->catalog->version()) {
             throw new RuntimeException('POP request catalog version is stale; fail closed.');
