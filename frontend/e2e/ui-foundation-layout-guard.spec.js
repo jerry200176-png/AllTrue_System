@@ -1548,6 +1548,52 @@ const PAGES = [
     },
   })),
   {
+    // 帳務中心 sub-panel: 登記收款 (PaymentAllocation). One amount box per contract on one column at 375, an 8-digit owed figure never wraps or clips, controls are 44px, the sticky footer stays on screen and shows the total.
+    key: 'tuition-payment-allocation',
+    url: '/payment-allocation-pilot-mount.html',
+    names: ['國中數學', '高一英文閱讀', '國小作文'],
+    allNames: true,
+    rows: [],
+    touch: ['[data-testid="alloc-back"]', '[data-testid="alloc-date"]', '[data-testid="alloc-total"]', '[data-testid="alloc-note"]', '[data-testid="alloc-submit"]', '[data-testid="alloc"] label:has(input[type="radio"])', '[data-testid="alloc"] [data-testid^="alloc-amount-"]'],
+    mock: async () => {},
+    setup: async (page) => {
+      await expect(page.getByTestId('alloc-row-2')).toBeVisible();
+      await page.getByTestId('alloc-amount-3').fill('99999999'); // above what is owed: the sentence shows under the row
+      await expect(page.getByTestId('alloc-error-3')).toBeVisible();
+    },
+    extra: {
+      run: () => {
+        const root = document.querySelector('[data-testid="alloc"]');
+        const footer = root.querySelector('footer');
+        const fbox = footer.getBoundingClientRect();
+        const owed = [...root.querySelectorAll('[data-testid^="alloc-row-"] > div:nth-child(2) > span:last-child')];
+        const rowBoxes = [...root.querySelectorAll('[data-testid^="alloc-row-"]')].map((r) => r.getBoundingClientRect());
+        return {
+          footerInside: fbox.left >= 0 && fbox.right <= window.innerWidth,
+          bodyOverflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          rows: rowBoxes.length,
+          rowsInside: rowBoxes.every((b) => b.left >= 0 && b.right <= window.innerWidth),
+          footerButtons: footer.querySelectorAll('button').length,
+          footerOnScreen: fbox.bottom <= window.innerHeight + 1 || getComputedStyle(footer).position === 'sticky',
+          sumShown: /NT\$\s*[\d,]+/.test(footer.querySelector('[data-testid="alloc-sum"]')?.textContent || ''),
+          owedOneLine: owed.filter((el) => /NT\$/.test(el.textContent)).every((el) => el.getBoundingClientRect().height < parseFloat(getComputedStyle(el).lineHeight) * 1.6),
+          errorShown: !!root.querySelector('[data-testid="alloc-error-3"]'),
+        };
+      },
+      assert: (r) => {
+        expect(r.footerInside, 'the footer stays inside the viewport').toBe(true);
+        expect(r.bodyOverflowX, 'the page does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.rows, 'every contract has its own row').toBe(3);
+        expect(r.rowsInside, 'rows stay inside the viewport').toBe(true);
+        expect(r.footerButtons, 'cancel and submit are both in the footer').toBe(2);
+        expect(r.footerOnScreen, 'the footer is reachable').toBe(true);
+        expect(r.sumShown, 'the footer shows the running total').toBe(true);
+        expect(r.owedOneLine, 'owed money figures stay on one line').toBe(true);
+        expect(r.errorShown, 'the over-amount sentence shows under its row').toBe(true);
+      },
+    },
+  },
+  {
     // 帳務中心 sub-panel: 改成未繳 dialog (FormDialog) opened from the 需核對 card's two actions. Every control is 44px, the footer stays on screen.
     key: 'tuition-legacy-flag-dialog',
     url: '/legacy-flag-pilot-mount.html',

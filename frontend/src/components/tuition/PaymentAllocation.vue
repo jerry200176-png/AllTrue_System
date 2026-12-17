@@ -1,77 +1,77 @@
 <template>
-  <section class="alloc" data-testid="alloc" aria-labelledby="alloc-title">
-    <header class="alloc__head">
-      <button type="button" class="alloc__back" data-testid="alloc-back" @click="$emit('close', accepted > 0)">← 回{{ studentName }}的帳務</button>
-      <h4 id="alloc-title">登記收款・{{ studentName }}</h4>
+  <section class="tw:grid tw:gap-4 tw:text-tpl-body tw:text-foreground" data-testid="alloc" aria-labelledby="alloc-title">
+    <header class="tw:grid tw:gap-1">
+      <Button type="button" variant="ghost" :class="[control.row, 'tw:justify-self-start tw:px-0 tw:text-foreground']" data-testid="alloc-back" @click="$emit('close', accepted > 0)">← 回{{ studentName }}的帳務</Button>
+      <h4 id="alloc-title" class="tw:m-0 tw:text-tpl-list tw:font-bold tw:text-balance">登記收款・{{ studentName }}</h4>
     </header>
 
     <!-- Step 1: fill in -->
-    <form v-if="view === 'form'" class="alloc__form" @submit.prevent="submit">
-      <div class="alloc__fields">
-        <label class="alloc__field">繳費日期
-          <input v-model="form.payment_date" type="date" :max="today" required data-testid="alloc-date" />
+    <form v-if="view === 'form'" class="tw:grid tw:gap-4" @submit.prevent="submit">
+      <div class="tw:flex tw:flex-wrap tw:gap-x-4 tw:gap-y-3">
+        <label :class="fieldLabel">繳費日期
+          <Input v-model="form.payment_date" type="date" :max="today" required :class="inputClass" data-testid="alloc-date" />
         </label>
-        <fieldset class="alloc__field alloc__method">
-          <legend>方式</legend>
-          <label><input v-model="form.payment_method" type="radio" value="transfer" /> 匯款</label>
-          <label><input v-model="form.payment_method" type="radio" value="cash" /> 現金</label>
+        <fieldset class="tw:m-0 tw:flex tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-x-4 tw:border-0 tw:p-0">
+          <legend class="tw:float-left tw:mr-2 tw:p-0 tw:text-tpl-body tw:text-tpl-secondary">方式</legend>
+          <label :class="radioLabel"><input v-model="form.payment_method" type="radio" value="transfer" class="tw:size-5 tw:accent-foreground" /> 匯款</label>
+          <label :class="radioLabel"><input v-model="form.payment_method" type="radio" value="cash" class="tw:size-5 tw:accent-foreground" /> 現金</label>
         </fieldset>
-        <label v-if="form.payment_method === 'transfer'" class="alloc__field">帳號後 5 碼（選填）
-          <input v-model="form.account_last5" inputmode="numeric" maxlength="5" pattern="[0-9]*" data-testid="alloc-last5" />
+        <label v-if="form.payment_method === 'transfer'" :class="fieldLabel">帳號後 5 碼（選填）
+          <Input v-model="form.account_last5" inputmode="numeric" maxlength="5" pattern="[0-9]*" :class="[inputClass, 'tw:tabular-nums']" data-testid="alloc-last5" />
         </label>
       </div>
 
-      <label v-if="payable.length > 1" class="alloc__field">實收總額（選填，從最舊的合約開始分配）
-        <input v-model="form.total" type="number" inputmode="numeric" min="0" step="1" data-testid="alloc-total" @input="applyTotal" />
+      <label v-if="payable.length > 1" :class="fieldLabel">實收總額（選填，從最舊的合約開始分配）
+        <Input :model-value="form.total" type="number" inputmode="numeric" min="0" step="1" :class="[inputClass, 'tw:tabular-nums']" data-testid="alloc-total" @update:model-value="onTotalInput" />
       </label>
 
-      <div class="alloc__rows" role="group" aria-label="每份合約這次收多少">
-        <div v-for="c in payable" :key="c.id" class="alloc__row" :data-testid="`alloc-row-${c.id}`">
-          <div class="alloc__what">
-            <strong>{{ c.subject || '課程' }}</strong>
-            <small>{{ period(c) }}</small>
+      <div class="tw:divide-y tw:divide-border tw:rounded-2xl tw:border tw:border-solid tw:border-border" role="group" aria-label="每份合約這次收多少">
+        <div v-for="c in payable" :key="c.id" class="tw:grid tw:grid-cols-1 tw:items-end tw:gap-x-3 tw:gap-y-2 tw:px-4 tw:py-3 tw:min-[769px]:grid-cols-[minmax(0,1fr)_9rem]" :data-testid="`alloc-row-${c.id}`">
+          <div class="tw:grid tw:min-w-0 tw:min-[769px]:col-span-2">
+            <strong class="tw:font-semibold tw:text-pretty">{{ c.subject || '課程' }}</strong>
+            <span class="tw:text-tpl-body tw:text-tpl-secondary tw:tabular-nums">{{ period(c) }}</span>
           </div>
-          <div class="alloc__owed">
-            <small>未繳</small>
-            <span>{{ c.owed > 0 ? money(c.owed) : '還沒開帳單' }}</span>
+          <div class="tw:grid tw:justify-items-start tw:tabular-nums">
+            <span class="tw:text-tpl-body tw:text-tpl-secondary">未繳</span>
+            <span :class="[c.owed > 0 ? 'tw:font-semibold' : 'tw:text-tpl-secondary', 'tw:whitespace-nowrap']">{{ c.owed > 0 ? money(c.owed) : '還沒開帳單' }}</span>
           </div>
-          <label class="alloc__amount">
-            <small>這次收</small>
-            <input v-model="amounts[c.id]" type="number" inputmode="numeric" min="0" step="1" :aria-label="`${c.subject || '課程'} 這次收多少`" :aria-invalid="!!errors[c.id]" :data-testid="`alloc-amount-${c.id}`" />
+          <label class="tw:grid tw:gap-1">
+            <span class="tw:text-tpl-body tw:text-tpl-secondary">這次收</span>
+            <Input v-model="amounts[c.id]" type="number" inputmode="numeric" min="0" step="1" :aria-label="`${c.subject || '課程'} 這次收多少`" :aria-invalid="!!errors[c.id]" :class="[inputClass, 'tw:text-right tw:tabular-nums']" :data-testid="`alloc-amount-${c.id}`" />
           </label>
-          <p v-if="errors[c.id]" class="alloc__err" role="alert" :data-testid="`alloc-error-${c.id}`">{{ errors[c.id] }}</p>
+          <p v-if="errors[c.id]" :class="[errorClass, 'tw:min-[769px]:col-span-2']" role="alert" :data-testid="`alloc-error-${c.id}`">{{ errors[c.id] }}</p>
         </div>
       </div>
 
-      <p v-if="totalError" class="alloc__err" role="alert" data-testid="alloc-total-error">{{ totalError }}</p>
+      <p v-if="totalError" :class="errorClass" role="alert" data-testid="alloc-total-error">{{ totalError }}</p>
 
-      <label class="alloc__field">備註（選填）
-        <input v-model="form.note" maxlength="500" data-testid="alloc-note" />
+      <label :class="fieldLabel">備註（選填）
+        <Input v-model="form.note" maxlength="500" :class="inputClass" data-testid="alloc-note" />
       </label>
 
-      <p class="alloc__hint">送出就算已收。</p>
-      <p v-if="submitError" class="alloc__err" role="alert" data-testid="alloc-submit-error">{{ submitError }}</p>
+      <p class="tw:m-0 tw:text-tpl-body tw:text-tpl-secondary">送出就算已收。</p>
+      <Alert v-if="submitError" tone="danger" class="tw:text-tpl-body" data-testid="alloc-submit-error">{{ submitError }}</Alert>
 
-      <footer class="alloc__foot">
-        <span class="alloc__sum" data-testid="alloc-sum">合計 <strong>{{ money(total) }}</strong></span>
-        <AtButton variant="secondary" shape="rect" @click="$emit('close')">取消</AtButton>
-        <AtSubmitButton type="submit" shape="rect" :pending="submitting" :disabled="!canSubmit && !submitting" pending-text="登記中…" data-testid="alloc-submit">登記收款</AtSubmitButton>
+      <footer :class="footerClass">
+        <span class="tw:mr-auto tw:text-tpl-body" data-testid="alloc-sum">合計 <strong class="tw:text-tpl-unit tw:tabular-nums">{{ money(total) }}</strong></span>
+        <Button type="button" variant="outline" :class="control.page" @click="$emit('close')">取消</Button>
+        <Button type="submit" :class="control.page" :disabled="!canSubmit" :aria-busy="submitting" data-testid="alloc-submit">{{ submitting ? '登記中…' : '登記收款' }}</Button>
       </footer>
     </form>
 
     <!-- Step 2: per-contract result (the batch is not all-or-nothing) -->
-    <div v-else class="alloc__result" data-testid="alloc-result">
-      <p class="alloc__verdict" role="status" data-testid="alloc-verdict">{{ verdict }}</p>
-      <ul class="alloc__list">
-        <li v-for="r in results" :key="r.id" :class="r.ok ? 'is-ok' : 'is-fail'" :data-testid="`alloc-result-${r.id}`">
+    <div v-else class="tw:grid tw:gap-4" data-testid="alloc-result">
+      <p class="tw:m-0 tw:font-bold" role="status" data-testid="alloc-verdict">{{ verdict }}</p>
+      <ul class="tw:m-0 tw:grid tw:list-none tw:divide-y tw:divide-border tw:rounded-2xl tw:border tw:border-solid tw:border-border tw:p-0">
+        <li v-for="r in results" :key="r.id" :class="['tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-1 tw:px-4 tw:py-3', r.ok ? toneText.success : toneText.danger]" :data-testid="`alloc-result-${r.id}`">
           <span v-if="r.ok">{{ r.subject }} 已收 {{ money(r.amount) }}</span>
           <span v-else>{{ r.subject }} 沒有登記：{{ r.message }}</span>
         </li>
       </ul>
-      <footer class="alloc__foot">
-        <AtSubmitButton v-if="failed.length && accepted" variant="secondary" shape="rect" :pending="submitting" pending-text="重新送出中…" data-testid="alloc-retry" @click="retryFailed">再試一次（只送沒登記的）</AtSubmitButton>
-        <AtButton v-if="failed.length && !accepted" variant="secondary" shape="rect" data-testid="alloc-edit" @click="view = 'form'">回去修改</AtButton>
-        <AtButton v-if="accepted" shape="rect" data-testid="alloc-done" @click="$emit('done')">完成</AtButton>
+      <footer :class="footerClass">
+        <Button v-if="failed.length && accepted" type="button" variant="outline" :class="control.page" :disabled="submitting" :aria-busy="submitting" data-testid="alloc-retry" @click="retryFailed">{{ submitting ? '重新送出中…' : '再試一次（只送沒登記的）' }}</Button>
+        <Button v-if="failed.length && !accepted" type="button" variant="outline" :class="control.page" data-testid="alloc-edit" @click="view = 'form'">回去修改</Button>
+        <Button v-if="accepted" type="button" :class="control.page" data-testid="alloc-done" @click="$emit('done')">完成</Button>
       </footer>
     </div>
   </section>
@@ -80,8 +80,10 @@
 <script setup>
 import { ymdInTaipei } from '@/lib/sessionDates.js';
 import { computed, reactive, ref } from 'vue';
-import AtButton from '../design-system/AtButton.vue';
-import AtSubmitButton from '../design-system/AtSubmitButton.vue';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Alert } from '@/components/ui/alert';
+import { control, toneText } from '@/components/ui/page';
 import { newKey, recordPaymentBatch } from '../../lib/paymentActions.js';
 import { humanizeApiErrorMessage } from '../../lib/humanizeApiErrorMessage.js';
 import { formatDate } from '../../lib/billingDocumentView.js';
@@ -96,6 +98,13 @@ const props = defineProps({
   onConfirmed: { type: Function, default: null },
 });
 defineEmits(['close', 'done']);
+
+// Shared class strings. The footer sticks to the bottom of the ledger drawer and cancels its padding (22px sides, 32px bottom; 16px on phones).
+const fieldLabel = 'tw:grid tw:gap-1 tw:text-tpl-body tw:text-tpl-secondary';
+const inputClass = 'tw:h-11 tw:bg-background tw:text-tpl-body tw:md:text-tpl-body';
+const radioLabel = 'tw:flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:gap-1.5 tw:whitespace-nowrap tw:text-tpl-body tw:text-foreground';
+const errorClass = 'tw:m-0 tw:text-tpl-body tw:text-[var(--ds-danger-text)]';
+const footerClass = 'tw:sticky tw:-bottom-4 tw:z-2 tw:-mx-4 tw:-mb-4 tw:flex tw:flex-wrap tw:items-center tw:justify-end tw:gap-2 tw:border-t tw:border-border tw:bg-[var(--surface,var(--ds-canvas))] tw:px-4 tw:pt-3 tw:pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] tw:min-[769px]:-bottom-8 tw:min-[769px]:-mx-[22px] tw:min-[769px]:-mb-8 tw:min-[769px]:px-[22px]';
 
 const today = ymdInTaipei();
 const money = (v) => 'NT$ ' + Number(v || 0).toLocaleString('zh-TW');
@@ -126,9 +135,13 @@ const total = computed(() => payable.value.reduce((t, c) => t + (errors.value[c.
 
 // 實收總額 redistributes oldest-first; anything above the combined balance is refused (D19).
 const totalError = ref('');
+function onTotalInput(v) {
+  form.total = v;
+  applyTotal();
+}
 function applyTotal() {
   totalError.value = '';
-  if (form.total === '') return;
+  if (form.total === '' || form.total == null) return;
   let left = num(form.total);
   for (const c of payable.value) {
     const take = c.owed > 0 ? Math.min(c.owed, left) : 0;
@@ -214,39 +227,3 @@ const verdict = computed(() => {
   return `只有部分成功：${accepted.value} 份已收、${failed.value.length} 份沒有登記。`;
 });
 </script>
-
-<style scoped>
-.alloc{display:grid;gap:14px}
-.alloc__head{display:grid;gap:6px}
-.alloc__head h4{margin:0;font-size:18px}
-.alloc__back{justify-self:start;min-height:44px;border:0;background:transparent;color:var(--ds-primary-text);font:inherit;font-weight:600;cursor:pointer;padding:0}
-.alloc__form,.alloc__result{display:grid;gap:14px}
-.alloc__fields{display:flex;flex-wrap:wrap;gap:10px 16px}
-.alloc__field{display:grid;gap:4px;font-size:13px;color:var(--ds-ink-mute);border:0;padding:0;margin:0}
-.alloc__field input:not([type=radio]){min-height:44px;font:inherit;padding:6px 10px;box-sizing:border-box}
-.alloc__method{display:flex;gap:12px;align-items:center}
-.alloc__method legend{float:left;margin-right:8px}
-.alloc__method label{white-space:nowrap;display:flex;gap:4px;align-items:center;min-height:44px;color:var(--ds-ink)}
-.alloc__rows{display:grid;gap:8px}
-.alloc__row{display:grid;grid-template-columns:1fr auto 9em;gap:4px 12px;align-items:center;padding:10px 12px;border:1px solid var(--ds-border);border-radius:var(--ds-radius-lg,8px)}
-.alloc__what{display:grid;min-width:0}
-.alloc__what small,.alloc__owed small,.alloc__amount small{font-size:12px;color:var(--ds-ink-mute)}
-.alloc__owed{display:grid;justify-items:end;font-variant-numeric:tabular-nums}
-.alloc__amount{display:grid;gap:2px}
-.alloc__amount input{min-height:44px;font:inherit;text-align:right;padding:6px 10px;box-sizing:border-box;width:100%;font-variant-numeric:tabular-nums}
-.alloc__err{grid-column:1/-1;margin:0;color:var(--ds-danger);font-size:13px}
-.alloc__hint{margin:0;font-size:13px;color:var(--ds-ink-mute)}
-.alloc__foot{position:sticky;bottom:-32px;display:flex;align-items:center;justify-content:flex-end;gap:8px;margin:0 -22px -32px;padding:10px 22px calc(10px + env(safe-area-inset-bottom,0px));background:var(--surface,var(--ds-canvas));border-top:1px solid var(--ds-border);z-index:2}
-.alloc__sum{margin-right:auto;font-size:14px}
-.alloc__sum strong{font-size:18px;font-variant-numeric:tabular-nums}
-.alloc__verdict{margin:0;font-weight:700}
-.alloc__list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
-.alloc__list li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:8px 12px;border:1px solid var(--ds-border);border-radius:var(--ds-radius-lg,8px)}
-.alloc__list li.is-ok{color:var(--ds-success)}
-.alloc__list li.is-fail{color:var(--ds-danger)}
-@media (max-width:768px){
-  .alloc__row{grid-template-columns:1fr 1fr}
-  .alloc__what{grid-column:1/-1}
-  .alloc__foot{bottom:-16px;margin:0 -16px -16px;padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px))}
-}
-</style>
