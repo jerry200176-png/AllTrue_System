@@ -63,9 +63,8 @@ class SessionDeductionLedgerInvariantsTest extends TestCase
                 $did = SessionDeductionService::deductForSession($course->ID, $id, 'attendance', null, null, $minutes);
                 $ops[] = "D$id" . ($minutes ? "/$minutes" : '');
                 $did === ($net[$id] === 0) || $fail("deduct on lesson $id returned " . var_export($did, true) . " with net {$net[$id]}");
-                if ($did) {
-                    $net[$id] = 1;
-                    $snap();
+                $net[$id] = 1;
+                if ($did && mt_rand(0, 1) === 0) { // half stay deducted, so later steps meet an already-deducted lesson
                     SessionDeductionService::reverseForSession($course->ID, $id, 'retro_leave');
                     $net[$id] = 0;
                     $ops[] = "R$id(undo)";
