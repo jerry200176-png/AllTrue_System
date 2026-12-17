@@ -1155,6 +1155,8 @@ Route::prefix('v1')->group(function () {
         Route::middleware('throttle:60,1,triage-db')->group(function () {
             Route::get('db', [\App\Http\Controllers\TriageDbReadController::class, 'tables'])->name('triage.db.tables');
             Route::get('db/{table}', [\App\Http\Controllers\TriageDbReadController::class, 'rows'])->where('table', '[A-Za-z0-9_]+')->name('triage.db.rows');
+            // Read-only: whether the one reviewed settled-receipt correction still matches its evidence (line numbers only).
+            Route::get('settled-receipt-check', [\App\Http\Controllers\TriageDbReadController::class, 'settledReceiptCheck'])->name('triage.settled-receipt-check');
         });
     });
     Route::middleware(['super_admin', 'require_password_change'])->group(function () {

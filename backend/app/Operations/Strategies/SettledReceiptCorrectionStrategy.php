@@ -41,6 +41,12 @@ final class SettledReceiptCorrectionStrategy
         });
     }
 
+    /** For a refused headquarters preview only: which evidence checks refuse. */
+    public function refusing(array $p, bool $reviewedCaseOnly = false): ?array
+    {
+        return DB::transaction(fn () => $this->evidence->refusing($p, $reviewedCaseOnly));
+    }
+
     public function plan(array $p, array $context = []): array
     {
         try {

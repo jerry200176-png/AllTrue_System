@@ -49,7 +49,9 @@ final class AuthenticateTriageToken
         // Founder (留下查詢紀錄): every billing query by a resolved token is logged, refusals and 500s included; others keep the cap.
         // #4004: a resolved token's server error (an attachment read that throws is rendered as a 500 before it
         // reaches this middleware) is always recorded, so another client's flood of refusals cannot drop it.
-        $alwaysAudited = $tokenId !== null && ($status >= 500 || ($isBilling && in_array($status, [404, 422], true)));
+        $alwaysAudited = $tokenId !== null && ($status >= 500
+            // Caller-chosen ids: every refused ask is recorded, never dropped by the shared refusal cap.
+            || (($isBilling || ($route instanceof Route && $route->getName() === 'triage.settled-receipt-check')) && in_array($status, [404, 422], true)));
         if (!$alwaysAudited && $status >= 400 && !TriageTokenService::mayAuditDenial($request->ip())) { return; } // every other refusal or failure shares the cross-route cap
         $bugId = $request->route('id');
         $attachmentId = $request->route('attachmentId');
@@ -62,6 +64,9 @@ final class AuthenticateTriageToken
             'subject_type' => 'bug_report',
             'subject_id' => is_numeric($bugId) ? (int) $bugId : null,
             ...$billingSubject,
+            // The evidence check takes caller-chosen ids: record which contract was asked about.
+            ...($route instanceof Route && $route->getName() === 'triage.settled-receipt-check' && is_numeric($request->query('course_id'))
+                ? ['subject_type' => 'student_class', 'subject_id' => (int) $request->query('course_id')] : []),
         ], [
             'attachment_ref' => SecurityAuditEvent::ref('bug_report_attachment', is_numeric($attachmentId) ? (int) $attachmentId : null),
             'bug_report_ref' => $isBilling && is_numeric($queryBugId) ? SecurityAuditEvent::ref('bug_report', (int) $queryBugId) : null,

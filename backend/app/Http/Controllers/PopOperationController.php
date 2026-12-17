@@ -38,7 +38,14 @@ final class PopOperationController extends Controller
             Log::warning('POP settled receipt preview refused', ['actor_user_id' => (int) $user->id, 'reason_code' => 'preview_precondition_failed']);
             $body = ['message' => 'POP preview rejected', 'reason_code' => 'preview_precondition_failed'];
             // Headquarters sees which evidence check refused (a source line, no data); a director does not.
-            if ($request->attributes->get('auth_role') === 'super_admin' && is_int($e->getCode()) && $e->getCode() > 0) $body['check'] = $e->getCode();
+            if ($request->attributes->get('auth_role') === 'super_admin' && is_int($e->getCode()) && $e->getCode() > 0) {
+                $body['check'] = $e->getCode();
+                try {
+                    $body['checks'] = $service->settledReceiptRefusingChecks($validated['parameters'], 'super_admin');
+                } catch (\Throwable) {
+                    // The single check above is already the answer; the full list is a convenience.
+                }
+            }
             return response()->json($body, $this->errorStatus($e));
         }
     }

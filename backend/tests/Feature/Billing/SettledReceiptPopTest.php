@@ -207,7 +207,44 @@ final class SettledReceiptPopTest extends TestCase
         $refused = $this->withHeaders($hq)->postJson($url, ['parameters' => array_replace($p, ['course_id' => $p['course_id'] + 1])])->assertStatus(422);
         self::assertIsInt($refused->json('check'));
         self::assertGreaterThan(0, $refused->json('check'));
+        // Two unrelated facts wrong at once: headquarters gets both lines in one answer; a director gets neither.
+        DB::beginTransaction();
+        try {
+            DB::table('Invoice')->where('id', $p['invoice_id'])->update(['billing_snapshot' => '{}']);
+            DB::table('payment_reports')->where('id', $p['report_id'])->update(['rejection_note' => 'x']);
+            $both = $this->withHeaders($hq)->postJson($url, ['parameters' => $p])->assertStatus(422);
+            self::assertCount(2, $both->json('checks'));
+            self::assertSame($both->json('check'), $both->json('checks.0'));
+            $this->withHeaders($headers)->postJson($url, ['parameters' => $p])->assertStatus(422)
+                ->assertJsonMissingPath('check')->assertJsonMissingPath('checks');
+        } finally {
+            DB::rollBack();
+        }
         $this->withHeaders($hq)->postJson($url, ['parameters' => $p])->assertOk()->assertJsonMissingPath('data.check');
+        // The read-only triage key can run the same check (GET, no draft, no approval): match or the refusing lines.
+        $requests = DB::table('pop_operation_requests')->count();
+        $admin = User::create(['LoginName' => 'triage-admin@test.com', 'Name' => 'Triage Admin', 'PSW' => 'secret', 'type' => 'S', 'phone' => '0910000903']);
+        $key = (string) $this->flushHeaders()->postJson('/api/v1/admin/triage-tokens', ['name' => 'ci'], ['X-User-Id' => (string) $admin->id, 'Accept' => 'application/json'])->assertSuccessful()->json('token');
+        $triage = ['Authorization' => "Bearer {$key}", 'Accept' => 'application/json'];
+        $check = '/api/v1/triage/settled-receipt-check?'.http_build_query(array_diff_key($p, ['decision_reference' => 0, 'expected_state_hash' => 0]));
+        $this->flushHeaders()->getJson($check, $triage)->assertOk()->assertJsonPath('eligible', true)->assertJsonPath('cancel_count', 4);
+        $this->flushHeaders()->getJson($check, ['Accept' => 'application/json'])->assertUnauthorized();
+        $this->flushHeaders()->postJson($check, [], $triage)->assertStatus(405);
+        DB::beginTransaction();
+        try {
+            DB::table('Invoice')->where('id', $p['invoice_id'])->update(['billing_snapshot' => '{}']);
+            $no = $this->flushHeaders()->getJson($check, $triage)->assertOk()->assertJsonPath('eligible', false);
+            self::assertCount(1, $no->json('checks'));
+            self::assertArrayNotHasKey('state_hash', $no->json());
+        } finally {
+            DB::rollBack();
+        }
+        // Other ids are not the reviewed case: no line numbers, same answer as a missing route, and the ask is on record.
+        $other = str_replace('course_id='.$p['course_id'], 'course_id='.($p['course_id'] + 1), $check);
+        $this->flushHeaders()->getJson($other, $triage)->assertNotFound()->assertJsonMissingPath('checks');
+        self::assertTrue(DB::table('security_audit_events')->where('event_type', 'triage_token.read')
+            ->where('subject_ref', \App\Models\SecurityAuditEvent::ref('student_class', $p['course_id'] + 1))->exists());
+        self::assertSame($requests, DB::table('pop_operation_requests')->count());
         $this->withHeaders(['Authorization' => '', 'Accept' => 'application/json'])->postJson($url, ['parameters' => $p])->assertUnauthorized();
         // A draft still needs the mounted tuple: the preview authorizes nothing.
         $this->withHeaders($headers)->postJson('/api/v1/pop/operations/'.Correction::OPERATION.'/draft', ['parameters' => $p, 'idempotency_key' => (string) Str::uuid()])->assertStatus(422);

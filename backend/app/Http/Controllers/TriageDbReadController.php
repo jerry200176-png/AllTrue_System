@@ -190,6 +190,29 @@ class TriageDbReadController extends Controller
             'count' => $rows->count(), 'rows' => $rows->all()]);
     }
 
+    /**
+     * Read-only dry check of the one reviewed settled-receipt correction: does the live record still match the evidence,
+     * and if not, which checks refuse (source lines, no data). Authorizes nothing: drafting and approval stay human.
+     */
+    public function settledReceiptCheck(Request $request, \App\Operations\Strategies\SettledReceiptCorrectionStrategy $strategy)
+    {
+        if (!(bool) config('triage_tokens.db_read_enabled')) {
+            return response()->json(['message' => 'Not found'], 404);
+        }
+        $ids = $request->validate(array_fill_keys(
+            ['student_id', 'campus_id', 'course_id', 'invoice_id', 'report_id', 'payment_id'], ['required', 'integer', 'min:1']));
+        $p = array_map('intval', $ids) + ['decision_reference' => 'settled-receipt-v1', 'expected_state_hash' => ''];
+        try {
+            return response()->json(['eligible' => true] + $strategy->preview($p));
+        } catch (\RuntimeException) {
+            // Only the one reviewed case gets line numbers. Any other ids look exactly like a route that is not there.
+            $checks = $strategy->refusing($p, true);
+
+            return $checks === null ? response()->json(['message' => 'Not found'], 404)
+                : response()->json(['eligible' => false, 'checks' => $checks]);
+        }
+    }
+
     /** @return list<string> tables of this application's own database only */
     private function tableNames(): array
     {
