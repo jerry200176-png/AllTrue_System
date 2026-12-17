@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-16-parent-session-view
+    published_at: "2026-12-16"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 家長入口載入中也能登出
+    summary: 家長切換孩子時會先收起原本的畫面。資料載入中或失敗時都可登出。
+    items:
+      - category: fixed
+        text: 家長若在另一分頁換人或登出，原分頁會提示重新開啟。請家長先核對學生姓名。
+    source_refs:
+      - "changelog:2026-12-16:parent-session-view"

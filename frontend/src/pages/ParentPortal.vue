@@ -1,7 +1,11 @@
 <template>
   <div class="pp" data-guide="parent-portal-root">
+    <Alert v-if="changedElsewhere" tone="info" title="這個分頁的登入已變更">
+      <p class="tw:m-0 tw:mb-3 tw:text-tpl-body">重開後請確認孩子姓名。</p>
+      <Button type="button" class="tw:min-h-11 tw:rounded-full tw:px-5 tw:shadow-none" @click="reopen">重新開啟家長入口</Button>
+    </Alert>
     <!-- LIFF auto-login loading -->
-    <Card v-if="liffLoading" class="tw:mx-auto tw:mt-10 tw:py-10 tw:shadow-none" role="status" aria-live="polite">
+    <Card v-else-if="liffLoading" class="tw:mx-auto tw:mt-10 tw:py-10 tw:shadow-none" role="status" aria-live="polite">
       <CardContent class="tw:flex tw:flex-col tw:items-center tw:gap-3 tw:px-5 tw:text-center">
         <Loader2 class="tw:size-8 tw:animate-spin tw:text-[var(--ds-success)] tw:motion-reduce:animate-none" aria-hidden="true" />
         <p class="tw:m-0 tw:text-tpl-body tw:font-medium tw:text-tpl-secondary">正在透過 LINE 驗證身分…</p>
@@ -46,11 +50,15 @@
           </CardContent>
         </Card>
       </div>
+      <Button type="button" variant="outline" class="tw:mt-4 tw:min-h-11 tw:rounded-full tw:px-5 tw:shadow-none" @click="logout">登出</Button>
     </template>
 
     <Alert v-if="token && dashboardError && !dashboard" tone="danger" title="資料暫時載入不了，請稍後再看">
       <p class="tw:m-0 tw:mb-3 tw:text-tpl-caption">{{ dashboardError }}</p>
-      <Button type="button" class="tw:min-h-11 tw:rounded-full tw:px-5 tw:shadow-none" @click="retryDashboard">重新載入</Button>
+      <div class="tw:flex tw:flex-wrap tw:gap-2">
+        <Button type="button" class="tw:min-h-11 tw:rounded-full tw:px-5 tw:shadow-none" @click="retryDashboard">重新載入</Button>
+        <Button type="button" variant="secondary" class="tw:min-h-11 tw:rounded-full tw:px-5 tw:shadow-none" @click="logout">登出</Button>
+      </div>
     </Alert>
 
     <!-- ═══ Dashboard (logged in) ═══ -->
@@ -280,6 +288,7 @@ import { onBeforeUnmount, onMounted, ref, computed, nextTick, watch } from 'vue'
 import { recordsPerPage, useParentLearningPages } from '../composables/useParentLearningPages';
 import { getParentDashboard, parentLogin, parentLoginLine, parentSwitchStudent, upsertParentLearningRecordFeedback, parentReplyLearningRecordFeedback, getParentLearningRecordFeedback, parentRequestLeave, getParentNotificationPreferences, setParentNotificationPreferences } from '../api';
 import { trackParentPortalEvent } from '../lib/adoptionTelemetry';
+import { useParentSession } from '../composables/useParentSession';
 import { defineAsyncControl } from '../components/defineAsyncPage';
 import ParentHome from '../components/parent/ParentHome.vue';
 import ParentLoginCard from '../components/parent/ParentLoginCard.vue';
@@ -346,8 +355,9 @@ const props = defineProps({
   standalone: { type: Boolean, default: false },
 });
 
-const tokenKey = 'parent_portal_token';
-const token = ref(localStorage.getItem(tokenKey) || '');
+const portal = useParentSession(resetParentView);
+const { token, changedElsewhere, leave: logout } = portal;
+const reopen = () => window.location.reload();
 // campus_id from the URL (injected by LINE webhook portal link via ?campus_id=X)
 const urlCampusId = new URLSearchParams(window.location.search).get('campus_id') || '';
 const loginForm = ref({ Name: '', Phone: '' });
@@ -837,8 +847,9 @@ watch(dashboard, (d) => {
   if (d && urlTabParam) applyTabFromUrl(urlTabParam);
 });
 
-const loadDashboard = async ({ resetRecords = true, campusScopeOverride = null, requestId = null } = {}) => {
-  if (!token.value) return;
+const loadDashboard = async ({ resetRecords = true, campusScopeOverride = null, requestId = null, onLoginRequired } = {}) => {
+  if (!token.value || !portal.current()) return false;
+  const current = portal.capture();
   const activeRequestId = requestId || ++dashboardRequestSequence.value;
   const requestedScope = campusScopeOverride == null ? campusScope.value : String(campusScopeOverride);
   dashboardError.value = '';
@@ -850,7 +861,13 @@ const loadDashboard = async ({ resetRecords = true, campusScopeOverride = null, 
       scope: requestedScope === 'all' ? 'all' : 'campus',
       campusId,
     });
-    if (activeRequestId !== dashboardRequestSequence.value) return false;
+    if (activeRequestId !== dashboardRequestSequence.value || !current()) return false;
+    // A link to another campus must not briefly render the cached view.
+    if (onLoginRequired && urlCampusId && String(data.student?.campus_id) !== String(urlCampusId)) {
+      logout();
+      onLoginRequired();
+      return false;
+    }
     applyDashboard(data, requestedScope, resetRecords);
     dashboard.value = data;
     appliedCampusScope.value = requestedScope;
@@ -862,17 +879,16 @@ const loadDashboard = async ({ resetRecords = true, campusScopeOverride = null, 
     // 主動 null 覆寫以清除舊版本殘留的 localStorage 快取。
     setStudents(data.students || null);
     await loadNotificationPreferences();
-    return true;
+    return activeRequestId === dashboardRequestSequence.value && current();
   } catch (e) {
-    if (activeRequestId !== dashboardRequestSequence.value) return false;
+    if (activeRequestId !== dashboardRequestSequence.value || !current()) return false;
     // An expired parent token is an expected path for a public entry URL;
     // clear it quietly and let the login screen render without a console error.
     const status = Number(e?.status || e?.response?.status || 0);
     const isUnauthorized = status === 401 || /unauthorized/i.test(String(e?.message || ''));
     if (isUnauthorized) {
-      token.value = '';
-      dashboard.value = null;
-      localStorage.removeItem(tokenKey);
+      logout();
+      onLoginRequired?.();
       return false;
     }
     console.warn('Dashboard load failed:', e);
@@ -883,21 +899,26 @@ const loadDashboard = async ({ resetRecords = true, campusScopeOverride = null, 
 
 const retryDashboard = () => loadDashboard({ resetRecords: true });
 
+let prefsRequest = 0;
 const loadNotificationPreferences = async () => {
-  if (!token.value) return;
+  if (!token.value || notificationPrefsSaving.value || !portal.current()) return;
+  const current = portal.capture();
+  const request = ++prefsRequest;
   notificationPrefsLoading.value = true;
   notificationPrefsError.value = '';
   try {
     const prefs = await getParentNotificationPreferences(token.value);
-    learningFeedbackPush.value = !!prefs.learning_feedback_push;
+    if (current() && request === prefsRequest) learningFeedbackPush.value = !!prefs.learning_feedback_push;
   } catch (e) {
-    notificationPrefsError.value = e?.message || '通知設定暫時載入不了，請稍後再試';
+    if (current() && request === prefsRequest) notificationPrefsError.value = e?.message || '通知設定暫時載入不了，請稍後再試';
   } finally {
-    notificationPrefsLoading.value = false;
+    if (current() && request === prefsRequest) notificationPrefsLoading.value = false;
   }
 };
 
 const onLearningFeedbackPushToggle = async (event) => {
+  if (!token.value || !lineLinked.value || notificationPrefsLoading.value || notificationPrefsSaving.value || !portal.current()) return;
+  const current = portal.capture();
   const next = !!event?.target?.checked;
   const prev = learningFeedbackPush.value;
   learningFeedbackPush.value = next;
@@ -906,37 +927,44 @@ const onLearningFeedbackPushToggle = async (event) => {
   try {
     await setParentNotificationPreferences(token.value, { learningFeedbackPush: next });
   } catch (e) {
+    if (!current()) return;
     learningFeedbackPush.value = prev;
     notificationPrefsError.value = e?.message || '通知設定還沒存好，請再試一次';
   } finally {
-    notificationPrefsSaving.value = false;
+    if (current()) notificationPrefsSaving.value = false;
   }
 };
 
+async function openStudent(result) {
+  if (!portal.enter(result.token)) return;
+  setStudents(result.students || null);
+  await loadDashboard();
+}
+
 const login = async () => {
+  if (loginLoading.value || token.value || !portal.current()) return;
+  const current = portal.capture();
   loginError.value = '';
   if (!loginForm.value.Name?.trim() || !loginForm.value.Phone?.trim()) {
     loginError.value = '請輸入學生姓名和手機號碼';
     return;
   }
-  if (loginLoading.value) return;
   loginLoading.value = true;
   try {
     const result = await parentLogin(loginForm.value);
-    token.value = result.token;
-    localStorage.setItem(tokenKey, result.token);
-    setStudents(result.students || null);
-    campusScope.value = 'all';
-    appliedCampusScope.value = 'all';
-    await loadDashboard();
+    if (current()) await openStudent(result);
   } catch (error) {
+    if (!current()) return;
     loginError.value = error.message || '還沒登入成功，請再看一次學生姓名和手機號碼';
   } finally {
-    loginLoading.value = false;
+    if (current()) loginLoading.value = false;
   }
 };
 
 const loginWithLine = async () => {
+  if (loginLoading.value || token.value || !portal.current()) return;
+  const current = portal.capture();
+  loginLoading.value = true;
   loginError.value = '';
   try {
     if (!window.liff) {
@@ -953,15 +981,9 @@ const loginWithLine = async () => {
       throw new Error('LINE 登入過期了，請再登入一次');
     }
     const result = await parentLoginLine(accessToken, urlCampusId || null);
-    token.value = result.token;
-    localStorage.setItem(tokenKey, result.token);
-    setStudents(result.students || null);
-    campusScope.value = 'all';
-    appliedCampusScope.value = 'all';
-    autoLineNotBound.value = false;
-    await loadDashboard();
+    if (current()) await openStudent(result);
   } catch (e) {
-    console.error('LINE auto-login error:', e);
+    if (!current()) return;
     const msg = e.message || 'LINE 還沒登入成功，請再試一次';
     // 查無綁定（後端 404）：不要顯示紅字錯誤，改走清楚的綁定/手動登入指引。
     if (/尚未綁定|未綁定/.test(msg)) {
@@ -970,37 +992,33 @@ const loginWithLine = async () => {
     } else {
       loginError.value = msg;
     }
+  } finally {
+    if (current()) loginLoading.value = false;
   }
 };
 
 const switchError = ref('');
 
 const switchStudent = async (studentId) => {
-  if (switchingScope.value) return;
+  if (switchingScope.value || !portal.current()) return;
   if (studentId === dashboard.value?.student?.id) return;
+  const current = portal.capture();
   switchingStudent.value = true;
   switchError.value = '';
   try {
     const result = await parentSwitchStudent(token.value, studentId);
-    dashboard.value = null;
-    token.value = result.token;
-    localStorage.setItem(tokenKey, result.token);
-    campusScope.value = 'all';
-    appliedCampusScope.value = 'all';
-    activeTab.value = 'home';
-    // The token now belongs to the new student. Never keep the previous one on screen if the read fails.
-    await loadDashboard();
-    if (dashboard.value?.student?.id !== studentId) dashboard.value = null;
+    // Entering the new token clears the previous child at once, so a failed read can never leave them on screen.
+    if (current()) await openStudent(result);
   } catch (e) {
-    console.error('Switch student failed:', e);
+    if (!current()) return;
     switchError.value = e.message || '還沒切換成功，請再試一次';
   } finally {
-    switchingStudent.value = false;
+    if (current()) switchingStudent.value = false;
   }
 };
 
 const switchCampusScope = async () => {
-  if (!token.value || switchingScope.value) return;
+  if (!token.value || switchingScope.value || !portal.current()) return;
   const requestedScope = String(campusScope.value || 'all');
   const requestId = ++dashboardRequestSequence.value;
   switchingCampus.value = true;
@@ -1016,14 +1034,30 @@ const switchCampusScope = async () => {
   }
 };
 
-const logout = () => {
-  token.value = '';
-  localStorage.removeItem(tokenKey);
+function resetParentView() {
+  dashboardRequestSequence.value++;
   dashboard.value = null;
+  dashboardError.value = '';
+  loginForm.value = { Name: '', Phone: '' };
+  loginError.value = '';
+  loginLoading.value = false;
+  liffLoading.value = false;
+  autoLineNotBound.value = false;
+  notificationPrefsLoading.value = false;
+  notificationPrefsSaving.value = false;
+  notificationPrefsError.value = '';
+  learningFeedbackPush.value = true;
+  switchingStudent.value = false;
+  switchingCampus.value = false;
+  switchError.value = '';
   campusScope.value = 'all';
   appliedCampusScope.value = 'all';
+  activeTab.value = 'home';
   setStudents(null);
-};
+  applyDashboard(null);
+  expandedLessonCourses.value = [];
+  showAllAttendance.value = false;
+}
 
 const loadLiffSdk = () => new Promise((resolve) => {
   if (window.liff) { resolve(); return; }
@@ -1036,25 +1070,11 @@ const loadLiffSdk = () => new Promise((resolve) => {
 });
 
 onMounted(async () => {
+  let current = portal.capture();
   if (token.value) {
-    try {
-      await loadDashboard();
-      if (dashboard.value) {
-        // If URL specifies a campus that doesn't match the cached token's student campus,
-        // the user likely opened a different branch's link — clear the stale token and
-        // fall through to LIFF auto-login so the correct binding is used.
-        if (urlCampusId && String(dashboard.value.student?.campus_id) !== String(urlCampusId)) {
-          token.value = '';
-          localStorage.removeItem(tokenKey);
-          dashboard.value = null;
-          setStudents(null);
-          allLearningRecords.value = [];
-          // Fall through to LIFF login below
-        } else {
-          return;
-        }
-      }
-    } catch { /* token expired, continue to LIFF login */ }
+    // Only expiry or an explicitly different campus may resume automatic login.
+    await loadDashboard({ onLoginRequired: () => { current = portal.capture(); } });
+    if (!current() || token.value) return;
   }
 
   const isLineInApp = /Line/i.test(navigator.userAgent);
@@ -1064,6 +1084,7 @@ onMounted(async () => {
   // 確保拿到「這位家長所屬分校」的 LINE Login channel，userId 才能對上綁定。
   if (urlCampusId) {
     const byCampus = await resolveParentLiffIdByCampus(urlCampusId);
+    if (!current()) return;
     if (byCampus) liffId = byCampus;
   }
 
@@ -1071,11 +1092,12 @@ onMounted(async () => {
     liffId = await resolveParentLiffIdAsync();
   }
 
+  if (!current()) return;
   const hasLiffId = !!String(liffId).trim();
 
   if (hasLiffId) await loadLiffSdk();
 
-  if (window.liff && hasLiffId) {
+  if (window.liff && hasLiffId && current() && !loginLoading.value) {
     liffLoading.value = true;
     try {
       try {
@@ -1087,6 +1109,7 @@ onMounted(async () => {
         }
       }
 
+      if (!current()) return;
       try {
         liffAvailable.value = typeof window.liff.isLoggedIn === 'function';
       } catch { liffAvailable.value = false; }
@@ -1101,11 +1124,11 @@ onMounted(async () => {
         }
       }
     } catch (e) {
-      console.warn('LIFF init failed:', e);
+      if (!current()) return;
       liffAvailable.value = false;
       autoLineMode.value = false;
     } finally {
-      liffLoading.value = false;
+      if (current()) liffLoading.value = false;
     }
   }
 });
