@@ -92,9 +92,7 @@ class SubstituteController extends Controller
      * Each id passes exactly the single route's campus check; an id the single route would refuse (403) is dropped.
      * Logs once per batch.
      *
-     * ponytail: one request, but still one availabilityDecision() (about 6-8 queries) per teacher. If the batch itself
-     * gets slow, make SubstituteService::collectTeacherBusySlotsWithCapacity take a teacher-id list (option b), keeping
-     * the write guard's shared busy-slot rule in one place.
+     * The busy slots of all scoped teachers come from one batched read (#6417), through the same rule the write guard uses.
      */
     public function availabilityBatch(Request $request)
     {
@@ -110,10 +108,13 @@ class SubstituteController extends Controller
         $requested = array_values(array_unique(array_map('intval', $data['teacher_ids'])));
         $allowed = $this->availabilityScopedTeacherIds($request, $requested);
 
+        // #6417 (Sentry PHP-LARAVEL-5J): read the day's sources once for every scoped teacher, not once per teacher.
+        $busyByTeacher = app(SubstituteService::class)->busySlotsWithCapacityByTeacher($allowed, $data['date'], [],
+            isset($data['exclude_student_id']) ? (int) $data['exclude_student_id'] : null);
         $teachers = [];
         $logs = [];
         foreach ($allowed as $teacherId) {
-            $decision = $this->availabilityDecision($teacherId, $data);
+            $decision = $this->availabilityDecision($teacherId, $data, $busyByTeacher[$teacherId] ?? []);
             $teachers[] = $decision['payload'];
             $logs[] = $decision['log'];
         }
@@ -170,7 +171,7 @@ class SubstituteController extends Controller
      *
      * @return array{payload: array<string, mixed>, log: array<string, mixed>}
      */
-    private function availabilityDecision(int $teacherId, array $data): array
+    private function availabilityDecision(int $teacherId, array $data, ?array $busy = null): array
     {
         $svc = app(SubstituteService::class);
 
@@ -178,7 +179,7 @@ class SubstituteController extends Controller
         // "teacher has room" vs "teacher is truly full" without holding its own capacity map.
         // in-app #203：代課挑選時排除「同一學生」既有佔用，避免續約雙軌／自撞假衝堂。
         $excludeStudentId = isset($data['exclude_student_id']) ? (int) $data['exclude_student_id'] : null;
-        $busy = $svc->collectTeacherBusySlotsWithCapacity(
+        $busy ??= $svc->collectTeacherBusySlotsWithCapacity(
             $teacherId,
             $data['date'],
             [],
