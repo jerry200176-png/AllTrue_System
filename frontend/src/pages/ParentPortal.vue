@@ -1010,7 +1010,7 @@ const switchStudent = async (studentId) => {
     if (current()) {
       await openStudent(result);
       // The token now belongs to the new student. Never keep the previous one on screen if the read fails.
-      if (current() && dashboard.value?.student?.id !== studentId) dashboard.value = null;
+      if (portal.current() && dashboard.value?.student?.id !== studentId) dashboard.value = null;
     }
   } catch (e) {
     if (!current()) return;
