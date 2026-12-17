@@ -26,9 +26,9 @@
       </label>
 
       <div class="tw:divide-y tw:divide-border tw:rounded-2xl tw:border tw:border-solid tw:border-border" role="group" aria-label="每份合約這次收多少">
-        <div v-for="c in payable" :key="c.id" class="tw:grid tw:grid-cols-1 tw:items-end tw:gap-x-3 tw:gap-y-2 tw:px-4 tw:py-3 tw:md:grid-cols-[minmax(0,1fr)_9rem]" :data-testid="`alloc-row-${c.id}`">
-          <div class="tw:grid tw:min-w-0 tw:md:col-span-2">
-            <strong class="tw:font-semibold tw:whitespace-nowrap">{{ c.subject || '課程' }}</strong>
+        <div v-for="c in payable" :key="c.id" class="tw:grid tw:grid-cols-1 tw:items-end tw:gap-x-3 tw:gap-y-2 tw:px-4 tw:py-3 tw:min-[769px]:grid-cols-[minmax(0,1fr)_9rem]" :data-testid="`alloc-row-${c.id}`">
+          <div class="tw:grid tw:min-w-0 tw:min-[769px]:col-span-2">
+            <strong class="tw:font-semibold tw:text-pretty">{{ c.subject || '課程' }}</strong>
             <span class="tw:text-tpl-body tw:text-tpl-secondary tw:tabular-nums">{{ period(c) }}</span>
           </div>
           <div class="tw:grid tw:justify-items-start tw:tabular-nums">
@@ -39,7 +39,7 @@
             <span class="tw:text-tpl-body tw:text-tpl-secondary">這次收</span>
             <Input v-model="amounts[c.id]" type="number" inputmode="numeric" min="0" step="1" :aria-label="`${c.subject || '課程'} 這次收多少`" :aria-invalid="!!errors[c.id]" :class="[inputClass, 'tw:text-right tw:tabular-nums']" :data-testid="`alloc-amount-${c.id}`" />
           </label>
-          <p v-if="errors[c.id]" :class="[errorClass, 'tw:md:col-span-2']" role="alert" :data-testid="`alloc-error-${c.id}`">{{ errors[c.id] }}</p>
+          <p v-if="errors[c.id]" :class="[errorClass, 'tw:min-[769px]:col-span-2']" role="alert" :data-testid="`alloc-error-${c.id}`">{{ errors[c.id] }}</p>
         </div>
       </div>
 
@@ -104,7 +104,7 @@ const fieldLabel = 'tw:grid tw:gap-1 tw:text-tpl-body tw:text-tpl-secondary';
 const inputClass = 'tw:h-11 tw:bg-background tw:text-tpl-body tw:md:text-tpl-body';
 const radioLabel = 'tw:flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:gap-1.5 tw:whitespace-nowrap tw:text-tpl-body tw:text-foreground';
 const errorClass = 'tw:m-0 tw:text-tpl-body tw:text-[var(--ds-danger-text)]';
-const footerClass = 'tw:sticky tw:-bottom-4 tw:z-2 tw:-mx-4 tw:-mb-4 tw:flex tw:flex-wrap tw:items-center tw:justify-end tw:gap-2 tw:border-t tw:border-border tw:bg-background tw:px-4 tw:pt-3 tw:pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] tw:md:-bottom-8 tw:md:-mx-[22px] tw:md:-mb-8 tw:md:px-[22px]';
+const footerClass = 'tw:sticky tw:-bottom-4 tw:z-2 tw:-mx-4 tw:-mb-4 tw:flex tw:flex-wrap tw:items-center tw:justify-end tw:gap-2 tw:border-t tw:border-border tw:bg-[var(--surface,var(--ds-canvas))] tw:px-4 tw:pt-3 tw:pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] tw:min-[769px]:-bottom-8 tw:min-[769px]:-mx-[22px] tw:min-[769px]:-mb-8 tw:min-[769px]:px-[22px]';
 
 const today = ymdInTaipei();
 const money = (v) => 'NT$ ' + Number(v || 0).toLocaleString('zh-TW');
