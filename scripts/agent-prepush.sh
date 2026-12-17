@@ -47,6 +47,8 @@ if touched '^backend/routes/' && ! touched '/write_route_inverses\.txt$'; then
     | sed -E "s/^([+-]).*(Route::|->)(post|put|patch|delete)/\1\3/" | sort -k1.2 | uniq -u -s1 >"$log"
   [ ! -s "$log" ] || bad 'write-routes (add or remove the line in backend/tests/Fixtures/write_route_inverses.txt)'
 fi
+# Hidden zero-width / bidi / tag characters in agent instruction files (presubmit CHECK 0f).
+python3 scripts/check-instruction-hidden-chars.py >"$log" 2>&1 || bad hidden-chars
 # Presubmit checks that read the PR body (0b, 0d, 0e, 4A, 4B), before the PR exists. CI reads the PR body; here
 # commit messages count too, so the first push can pass. Put the same lines in the PR body when you open it.
 # 2026-12-11 measure: these five were 81 of the 163 branches that failed CI at least once in two weeks.
