@@ -177,6 +177,13 @@ jobs:
           fi
           python3 scripts/check-test-weakening.py --base origin/main --head HEAD ${body:+--body-file "$body"}
 
+      # Hidden characters in agent instruction files: an agent reads them as instructions, a reviewer sees nothing.
+      - name: "[CHECK 0f] No hidden characters in agent instruction files"
+        run: |
+          set -euo pipefail
+          python3 scripts/tests/test_instruction_hidden_chars.py
+          python3 scripts/check-instruction-hidden-chars.py
+
       - name: "[CHECK 1] Branch naming convention"
         env:
           # workflow_dispatch has no head_ref (pull_request-only); fall back
