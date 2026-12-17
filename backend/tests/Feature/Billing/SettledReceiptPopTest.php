@@ -104,7 +104,7 @@ final class SettledReceiptPopTest extends TestCase
             $this->refused(fn () => $pop->approve($r['id'], $reference, $requesterActor, 'super_admin', $sha, $requester->id), 'Reviewed financial');
             // A director named as both still cannot approve: the role stays headquarters only.
             $tuple(['approver_sha256' => hash('sha256', $requesterActor)]);
-            $this->refused(fn () => $pop->approve($r['id'], $reference, $requesterActor, 'director', $sha, $requester->id), 'POP');
+            $this->refused(fn () => $pop->approve($r['id'], $reference, $requesterActor, 'director', $sha, $requester->id), 'approver role is not authorized');
             $tuple();
             // A director cannot approve, even one the tuple names.
             [$other, $otherActor] = $this->human('A');
