@@ -25,7 +25,7 @@ final class PopOperationController extends Controller
         }
     }
 
-    /** Headquarters only: the numbers of the one settled-receipt case and the state hash to authorize. Writes nothing. */
+    /** A director of the student's campus, or headquarters: the numbers of the one settled-receipt case and the state hash to authorize. Writes nothing. */
     public function previewSettledReceiptCorrection(Request $request, PopOperationService $service)
     {
         $validated = $request->validate(['parameters' => ['required', 'array']]);

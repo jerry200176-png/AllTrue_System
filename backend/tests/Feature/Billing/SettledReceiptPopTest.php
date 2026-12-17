@@ -104,6 +104,11 @@ final class SettledReceiptPopTest extends TestCase
             $tuple(['approver_sha256' => hash('sha256', $requesterActor)]);
             $this->refused(fn () => $pop->approve($r['id'], $reference, $requesterActor, 'super_admin', $sha, $requester->id), 'separation of duties');
             $tuple();
+            // A director cannot approve, even one the tuple names.
+            [$other, $otherActor] = $this->human('A');
+            $tuple(['approver_sha256' => hash('sha256', $otherActor)]);
+            $this->refused(fn () => $pop->approve($r['id'], $reference, $otherActor, 'director', $sha, $other->id), 'POP');
+            $tuple();
             // Headquarters approves only with the exact reference of this case.
             $this->refused(fn () => $pop->approve($r['id'], 'founder-go-something-else', $founderActor, 'super_admin', $sha, $founder->id), 'Reviewed financial');
             $approval = $pop->approve($r['id'], $reference, $founderActor, 'super_admin', $sha, $founder->id);
@@ -123,6 +128,11 @@ final class SettledReceiptPopTest extends TestCase
             self::assertSame($before, $evidence->capture($p, false));
             self::assertSame(0, DB::table('pop_execution_records')->where('operation_id', $r['id'])->where('phase', 'repair-proof')->count());
             self::assertSame('idle', $pop->runApprovedLocally()['status'], 'a failed repair must not retry automatically');
+            // Unmounting the tuple withdraws the approval: the explicit retry changes nothing either.
+            unlink($authorization);
+            $this->refused(fn () => $pop->run($r['id'], 'execute', $approval['token'], $sha, 'pop-runner'), 'exact active Founder authorization');
+            self::assertSame($before, $evidence->capture($p, false));
+            $tuple();
 
             self::assertTrue($pop->run($r['id'], 'execute', $approval['token'], $sha, 'pop-runner')['ok']);
             self::assertSame(4, DB::table('ClassSession')->where('StudentClassID', $p['course_id'])->whereIn('SessionDate', SettledReceiptEvidence::SURPLUS)->where('Status', 'cancelled')->count());
