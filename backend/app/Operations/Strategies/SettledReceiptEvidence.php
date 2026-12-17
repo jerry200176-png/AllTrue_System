@@ -275,7 +275,12 @@ class SettledReceiptEvidence
         sort($lines);
 
         // Line numbers about any other record would let a caller probe it. Say nothing unless this is the reviewed case.
-        return $reviewedCaseOnly && !$this->pinned ? null : $lines;
+        return $reviewedCaseOnly && !$this->pinHeld() ? null : $lines;
+    }
+
+    private function pinHeld(): bool
+    {
+        return $this->pinned;
     }
 
     private function need(bool $condition): void
