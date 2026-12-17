@@ -1,0 +1,33 @@
+name: Quarterly access review issue (#5070 gap 8)
+
+# Opens one issue each quarter that points at the existing checklist. It reads nothing and changes no access.
+on:
+  schedule:
+    - cron: "0 1 1 1,4,7,10 *"
+  workflow_dispatch:
+
+concurrency:
+  group: access-review-quarterly
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  open-issue:
+    permissions:
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Open the review issue unless this quarter's is already there
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          title="Access review $(date -u +%Y)-Q$(( ($(date -u +%-m) + 2) / 3 ))"
+          existing=$(gh api -X GET search/issues -f q="repo:$REPO is:issue in:title \"$title\"" --jq '.total_count')
+          if [ "$existing" != "0" ]; then echo "Already opened: $title"; exit 0; fi
+          gh api -X POST "repos/$REPO/issues" -f title="$title" -f 'labels[]=needs-founder' \
+            -f body="Quarterly access review. Follow \`docs/RUNBOOK_ACCESS_REVIEW_CHECKLIST.md\` and tick each section here: app high-privilege accounts, GitHub collaborators and secrets, Pi logins, third-party consoles. Removals are Founder-only. Record only counts and decisions, no personal data. Refs #5070" --jq '.html_url'
