@@ -27,6 +27,20 @@ class HiddenChars(unittest.TestCase):
         self.assertEqual(len(guard.scan("AGENTS.md", "ab\u200dcd")), 1)
         self.assertEqual(len(guard.scan("AGENTS.md", "\ufeffok\nx\ufeffy")), 1)
 
+    def test_variation_selector_payload_and_filler_fail(self):
+        self.assertEqual(len(guard.scan("AGENTS.md", "a\U000e0101\ufe01b\u3164")), 3)
+
+    def test_paths_any_depth_any_case_and_bad_encoding(self):
+        for path in ("sub/.claude/x.md", "agents.md", "docs/agents/GOTCHAS.md", "x/skill.md"):
+            self.assertTrue(guard.FILES.search(path), path)
+        import os, tempfile
+        with tempfile.NamedTemporaryFile(delete=False) as f:
+            f.write("ok".encode("utf-16"))
+        try:
+            self.assertEqual(guard.main([f.name]), 1)
+        finally:
+            os.unlink(f.name)
+
 
 if __name__ == "__main__":
     unittest.main()
