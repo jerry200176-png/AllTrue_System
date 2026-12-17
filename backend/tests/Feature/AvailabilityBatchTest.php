@@ -69,6 +69,7 @@ class AvailabilityBatchTest extends TestCase
             $this->assertCount(count($teacherIds), $this->getJson($url, $this->headers)->assertOk()->json('teachers'));
             return count(\Illuminate\Support\Facades\DB::getQueryLog());
         };
+        $count([$ids[0]]); // warm one-time lookups so both measurements start equal
         $two = $count(array_slice($ids, 0, 2));
         $this->assertSame($two, $count($ids), 'six teachers cost the same number of queries as two');
     }
