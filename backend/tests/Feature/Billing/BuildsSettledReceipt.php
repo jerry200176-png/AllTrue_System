@@ -40,6 +40,17 @@ trait BuildsSettledReceipt
         foreach (['2026-07-03','2026-07-10','2026-07-16','2026-07-22','2026-08-05','2026-07-29'] as $i => $d) {
             ClassSession::create(['StudentClassID' => $course->ID,'SessionDate' => $d,'StartTime' => '13:00','EndTime' => '15:00','Status' => $i < 2 ? 'cancelled' : 'scheduled']);
         }
+        // The real course keeps dated booking rows, some paired with a second teacher's row. The correction leaves them alone.
+        foreach ([['2026-07-02', 0], ['2026-07-03', 1], ['2026-07-09', 0], ['2026-07-10', 2], ['2026-07-23', 0],
+            ['2026-07-22', 1], ['2026-07-29', 1]] as [$day, $paired]) {
+            $slot = ['student_id' => $course->StudentID, 'teacher_id' => 1, 'day_of_week' => \Carbon\Carbon::parse($day)->dayOfWeekIso,
+                'branch_id' => 1, 'student_course_id' => $course->ID, 'schedule_date' => $day, 'start_time' => '13:00:00',
+                'end_time' => '15:00:00', 'type' => 'normal', 'deduction' => 0, 'created_at' => now(), 'updated_at' => now()];
+            $first = DB::table('schedules')->insertGetId($slot);
+            for ($n = 1; $n <= $paired; $n++) {
+                DB::table('schedules')->insert(['deduction' => 1, 'original_schedule_id' => $n === $paired ? $first : null] + $slot);
+            }
+        }
         $sessions = ClassSession::where('StudentClassID', $course->ID)->orderBy('id')->get();
         foreach ($sessions as $row) {
             if ($row->Status === 'cancelled') {

@@ -157,7 +157,7 @@ final class SettledReceiptCorrectionStrategy
 
     private function checkOutcome(array $p, array $before, array $after, array $cancel, array $created): void
     {
-        foreach (['student', 'mirrors'] as $part) {
+        foreach (['student', 'mirrors', 'schedules'] as $part) {
             $this->need($before[$part] === $after[$part]);
         }
         foreach ($before['sessions'] as $k => $s) {

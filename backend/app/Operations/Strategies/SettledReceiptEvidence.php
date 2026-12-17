@@ -17,6 +17,10 @@ class SettledReceiptEvidence
     public const SURPLUS = ['2026-07-16', '2026-07-22', '2026-07-29', '2026-08-05'];
     private const IDS = ['student_id', 'campus_id', 'course_id', 'invoice_id', 'report_id', 'payment_id'];
 
+    /** Dates of the course's twelve booking rows. One more or one fewer is a different case. */
+    private const BOOKED = ['2026-07-02', '2026-07-03', '2026-07-03', '2026-07-09', '2026-07-10', '2026-07-10', '2026-07-10',
+        '2026-07-22', '2026-07-22', '2026-07-23', '2026-07-29', '2026-07-29'];
+
     protected function expectedIdentity(): string
     {
         return '4d83ddf862c24500ffef17cd9d9881b52279b522561ff6d789e5cc451bf6b147';
@@ -40,9 +44,27 @@ class SettledReceiptEvidence
         $this->need(count($g['courses']) === 1 && count($g['student']) === 1 && count($g['invoices']) === 1
             && count($g['sessions']) === 8 && (int) $g['invoices'][0]['id'] === $p['invoice_id']
             && (int) $g['invoices'][0]['StudentID'] === $p['student_id'] && (int) $g['student'][0]['CampusID'] === $p['campus_id']);
-        foreach (['schedules', 'external_schedule_links', 'pricing_amendments', 'group_members', 'occurrence_exceptions'] as $key) {
+        foreach (['external_schedule_links', 'pricing_amendments', 'group_members', 'occurrence_exceptions'] as $key) {
             $this->need($g[$key] === []);
         }
+        // The real course keeps its dated booking rows. They stay untouched (checkOutcome) and must all be its own.
+        $own = array_column($g['schedules'], 'id');
+        $starts = [];
+        foreach ($g['sessions'] as $row) {
+            $starts[substr($row['SessionDate'], 0, 10)] = substr((string) $row['StartTime'], 0, 5);
+        }
+        $days = [];
+        foreach ($g['schedules'] as $row) {
+            $this->need((int) $row['student_course_id'] === $p['course_id'] && (int) $row['student_id'] === $p['student_id']
+                && (int) $row['branch_id'] === $p['campus_id'] && $row['schedule_date'] !== null
+                && ($row['original_schedule_id'] === null || in_array($row['original_schedule_id'], $own, false)));
+            $day = substr($row['schedule_date'], 0, 10);
+            // A booking at another time on a cancelled day would surface as a teacher lesson once the lesson stops hiding it.
+            $this->need(!in_array($day, self::SURPLUS, true) || substr((string) $row['start_time'], 0, 5) === ($starts[$day] ?? ''));
+            $days[] = $day;
+        }
+        sort($days);
+        $this->need($days === self::BOOKED);
 
         $held = $surplus = $prior = [];
         foreach ($g['sessions'] as $row) {
