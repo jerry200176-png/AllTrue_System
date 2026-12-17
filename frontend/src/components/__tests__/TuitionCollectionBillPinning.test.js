@@ -91,18 +91,25 @@ describe('帳單 rows open the clicked contract', () => {
 
   it('save-and-next walks the owing rows in list order and filter, and the last one closes the sheet with a toast', async () => {
     const rows = [
-      row({ id: 10, subject: '數學', payable_outstanding: 1000 }),
-      row({ id: 11, subject: '英文', payable_outstanding: 2000 }),
-      row({ id: 12, student_id: 2, student_name: '另一位', subject: '國文', payable_outstanding: 9000 }),
+      row({ id: 10, subject: '數學', remaining_sessions: 4 }),
+      row({ id: 11, subject: '英文', remaining_sessions: 1 }),
+      row({ id: 12, student_id: 2, student_name: '另一位', subject: '國文', remaining_sessions: 2 }),
+      row({ id: 13, subject: '自然', remaining_sessions: 3, payment_status: 'amount_review', amount_pending_confirmation: true }),
     ];
     const w = await pageWith(rows);
     const ledger = () => w.findComponent({ name: 'AccountingLedgerModal' });
-    await w.get('[data-testid="bill-search"]').setValue('測試'); // filter: only the first student's rows
-    await w.get('[data-testid="bill-action-c11"]').trigger('click'); // list order: 11 (2000) before 10 (1000)
+    const visibleRows = () => w.findAll('[data-testid^="bill-row-c"]').map((row) => row.attributes('data-testid'));
+    await w.get('[data-testid="bill-sort"]').setValue('remaining');
+    expect(visibleRows()).toEqual(['bill-row-c11', 'bill-row-c12', 'bill-row-c13', 'bill-row-c10']);
+    await w.get('[data-testid="bill-search"]').setValue('測試');
+    expect(visibleRows()).toEqual(['bill-row-c11', 'bill-row-c13', 'bill-row-c10']);
+    // The page rechecks owing status on save, so also verify the list's original queue.
+    expect(w.getComponent({ name: 'BillList' }).vm.owingQueue(null)).toEqual([11, 10]);
+    await w.get('[data-testid="bill-action-c11"]').trigger('click');
     expect(ledger().props('studentClassId')).toBe(11);
     ledger().vm.$emit('save-next');
     await flushPromises();
-    expect(ledger().props('studentClassId')).toBe(10); // 12 is filtered out, so it is never visited
+    expect(ledger().props('studentClassId')).toBe(10); // 12 is hidden by search and 13 is not owing
     ledger().vm.$emit('save-next');
     await flushPromises();
     expect(ledger().props('show')).toBe(false);
