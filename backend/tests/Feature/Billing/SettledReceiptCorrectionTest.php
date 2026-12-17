@@ -190,6 +190,7 @@ final class SettledReceiptCorrectionTest extends TestCase
         // Registered since the second PR: the only route is the read-only preview, and nothing executes over HTTP.
         $routes = collect(app('router')->getRoutes()->getRoutes())->filter(fn ($r) => str_contains($r->uri(), Correction::OPERATION));
         self::assertSame(['api/v1/pop/operations/'.Correction::OPERATION.'/preview'], $routes->map->uri()->values()->all());
+        self::assertSame(['POST'], $routes->flatMap->methods()->values()->all());
         self::assertSame(Correction::class, app(PopOperationCatalog::class)->operation(Correction::OPERATION)['strategy_class']);
     }
 
