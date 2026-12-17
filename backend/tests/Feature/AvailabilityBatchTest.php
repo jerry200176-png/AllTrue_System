@@ -58,6 +58,22 @@ class AvailabilityBatchTest extends TestCase
         ))->once();
     }
 
+    /** #6417 (Sentry PHP-LARAVEL-5J): more teachers in the batch must not mean more queries. */
+    public function test_batch_query_count_does_not_grow_with_the_number_of_teachers(): void
+    {
+        $ids = array_map(fn (int $i) => $this->teacherWithLesson("batch-n{$i}@example.com", 1, '14:00:00', '16:00:00', 'one_on_two')->id, range(1, 6));
+        $count = function (array $teacherIds): int {
+            $url = '/api/v1/teachers/availability?date=' . self::DATE . implode('', array_map(fn ($id) => "&teacher_ids[]={$id}", $teacherIds));
+            \Illuminate\Support\Facades\DB::flushQueryLog();
+            \Illuminate\Support\Facades\DB::enableQueryLog();
+            $this->assertCount(count($teacherIds), $this->getJson($url, $this->headers)->assertOk()->json('teachers'));
+            return count(\Illuminate\Support\Facades\DB::getQueryLog());
+        };
+        $count([$ids[0]]); // warm one-time lookups so both measurements start equal
+        $two = $count(array_slice($ids, 0, 2));
+        $this->assertSame($two, $count($ids), 'six teachers cost the same number of queries as two');
+    }
+
     public function test_batch_rejects_bad_or_oversized_teacher_ids(): void
     {
         $base = '/api/v1/teachers/availability?date=' . self::DATE;
