@@ -258,8 +258,8 @@ final class PopOperationService
             && !$this->isExactUnusedLessonsCloseout($entry)
             && !$this->isExactLessonReassign48562($entry)
             && !$this->isExactPackageReassign2219($entry)
-            // The settled-receipt case keeps requester and headquarters approver apart even with an exact tuple.
-            && (!$this->isReviewedFinancialCase($entry) || ($entry['id'] ?? null) === Strategies\SettledReceiptCorrectionStrategy::OPERATION)
+            // A reviewed financial case may be requested and approved by one person only when the mounted Founder tuple names them as both.
+            && !$this->isReviewedFinancialCase($entry)
             && $approverId !== null && (string) $request->actor === 'user:' . $approverId) {
             throw new RuntimeException('POP approval requires separation of duties.');
         }
