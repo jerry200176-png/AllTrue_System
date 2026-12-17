@@ -1007,11 +1007,8 @@ const switchStudent = async (studentId) => {
   switchError.value = '';
   try {
     const result = await parentSwitchStudent(token.value, studentId);
-    if (current()) {
-      await openStudent(result);
-      // The token now belongs to the new student. Never keep the previous one on screen if the read fails.
-      if (portal.current() && dashboard.value?.student?.id !== studentId) dashboard.value = null;
-    }
+    // Entering the new token clears the previous child at once, so a failed read can never leave them on screen.
+    if (current()) await openStudent(result);
   } catch (e) {
     if (!current()) return;
     switchError.value = e.message || '還沒切換成功，請再試一次';
