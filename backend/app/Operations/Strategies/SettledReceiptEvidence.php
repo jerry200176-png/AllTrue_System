@@ -67,8 +67,13 @@ class SettledReceiptEvidence
     /** Related rows outside snapshotGraph must not acquire a new receipt, teaching or payroll meaning. */
     private function excludeInboundLinks(array $p, array $g, array $surplus, bool $lock): void
     {
-        $reject = function ($query) use ($lock): void {
-            $this->need($query->when($lock, fn ($q) => $q->lockForUpdate())->first(['id']) === null);
+        $n = 0;
+        $reject = function ($query) use ($lock, &$n): void {
+            $n++;
+            // 1000 + the position of the inbound-link check, so a headquarters preview can tell them apart.
+            if ($query->when($lock, fn ($q) => $q->lockForUpdate())->first(['id']) !== null) {
+                throw new RuntimeException('settled_receipt_not_eligible', 1000 + $n);
+            }
         };
         $course = $p['course_id'];
         $bill = $p['invoice_id'];
