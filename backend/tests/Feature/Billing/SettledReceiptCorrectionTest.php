@@ -389,6 +389,13 @@ final class SettledReceiptCorrectionTest extends TestCase
         }
         foreach ([
             ...$insertions,
+            fn () => DB::table('schedules')->where('student_course_id', $p['course_id'])->orderBy('id')->limit(1)->update(['branch_id' => 2]),
+            fn () => DB::table('schedules')->where('student_course_id', $p['course_id'])->orderBy('id')->limit(1)->update(['original_schedule_id' => 999001]),
+            fn () => DB::table('schedules')->where('student_course_id', $p['course_id'])->where('schedule_date', '2026-07-22')
+                ->orderBy('id')->limit(1)->update(['start_time' => '16:00:00']),
+            fn () => DB::table('schedules')->insert(['student_id' => $p['student_id'], 'branch_id' => 1, 'student_course_id' => $other->ID,
+                'day_of_week' => 5, 'schedule_date' => '2026-07-03', 'start_time' => '13:00', 'end_time' => '15:00', 'type' => 'normal',
+                'deduction' => 1, 'original_schedule_id' => DB::table('schedules')->where('student_course_id', $p['course_id'])->min('id')]),
             fn () => DB::table('bank_transactions')->insert(['campus_id' => 1, 'amount' => 10500,
                 'transaction_date' => '2026-09-04', 'matched_payment_id' => $p['payment_id']]),
             fn () => DB::table('payroll_run_lines')->insert(['run_id' => 1, 'class_session_id' => $extra,

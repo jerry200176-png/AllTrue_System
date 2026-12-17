@@ -49,12 +49,19 @@ class SettledReceiptEvidence
         }
         // The real course keeps its dated booking rows. They stay untouched (checkOutcome) and must all be its own.
         $own = array_column($g['schedules'], 'id');
+        $starts = [];
+        foreach ($g['sessions'] as $row) {
+            $starts[substr($row['SessionDate'], 0, 10)] = substr((string) $row['StartTime'], 0, 5);
+        }
         $days = [];
         foreach ($g['schedules'] as $row) {
             $this->need((int) $row['student_course_id'] === $p['course_id'] && (int) $row['student_id'] === $p['student_id']
                 && (int) $row['branch_id'] === $p['campus_id'] && $row['schedule_date'] !== null
                 && ($row['original_schedule_id'] === null || in_array($row['original_schedule_id'], $own, false)));
-            $days[] = substr($row['schedule_date'], 0, 10);
+            $day = substr($row['schedule_date'], 0, 10);
+            // A booking at another time on a cancelled day would surface as a teacher lesson once the lesson stops hiding it.
+            $this->need(!in_array($day, self::SURPLUS, true) || substr((string) $row['start_time'], 0, 5) === ($starts[$day] ?? ''));
+            $days[] = $day;
         }
         sort($days);
         $this->need($days === self::BOOKED);
