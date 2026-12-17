@@ -200,8 +200,14 @@ final class SettledReceiptPopTest extends TestCase
         foreach ([array_replace($p, ['course_id' => $p['course_id'] + 1]), $p + ['amount' => 1], array_diff_key($p, ['payment_id' => 0]),
             array_replace($p, ['decision_reference' => []])] as $bad) {
             $this->withHeaders($headers)->postJson($url, ['parameters' => $bad])->assertStatus(422)
-                ->assertJsonPath('reason_code', 'preview_precondition_failed');
+                ->assertJsonPath('reason_code', 'preview_precondition_failed')->assertJsonMissingPath('check');
         }
+        // Headquarters is told which evidence check refused (a source line), so a real-case mismatch can be found without production logs.
+        [, , $hq] = $this->human('S');
+        $refused = $this->withHeaders($hq)->postJson($url, ['parameters' => array_replace($p, ['course_id' => $p['course_id'] + 1])])->assertStatus(422);
+        self::assertIsInt($refused->json('check'));
+        self::assertGreaterThan(0, $refused->json('check'));
+        $this->withHeaders($hq)->postJson($url, ['parameters' => $p])->assertOk()->assertJsonMissingPath('data.check');
         $this->withHeaders(['Authorization' => '', 'Accept' => 'application/json'])->postJson($url, ['parameters' => $p])->assertUnauthorized();
         // A draft still needs the mounted tuple: the preview authorizes nothing.
         $this->withHeaders($headers)->postJson('/api/v1/pop/operations/'.Correction::OPERATION.'/draft', ['parameters' => $p, 'idempotency_key' => (string) Str::uuid()])->assertStatus(422);

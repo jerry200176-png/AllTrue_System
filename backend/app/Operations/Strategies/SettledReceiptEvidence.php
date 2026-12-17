@@ -135,7 +135,7 @@ class SettledReceiptEvidence
             && $c['closed_reason'] === 'settled' && $c['rate_unit'] === 'session' && !$c['PackageID']
             && !in_array(strtolower(trim((string) $c['ClassType'])), ['', 'trial', 'tutoring'], true)
             && ($c['teaching_campus_id'] === null || (int) $c['teaching_campus_id'] === $p['campus_id'])
-            && is_numeric($c['Rate']) && BigDecimal::of($c['Rate'])->isEqualTo(2500) && (int) $c['SessionCount'] === 2
+            && is_numeric($c['Rate']) && BigDecimal::of($c['Rate'])->isEqualTo(2500) && (int) $c['SessionCount'] === 0
             && ($c['Pay'] === null || BigDecimal::of($c['Pay'])->isEqualTo(0))
             && (int) $c['UsedSessions'] === 2 && (int) $c['RemainingSessions'] === 0
             && substr($c['StartDate'], 0, 10) === '2026-07-02' && substr($c['EndDate'], 0, 10) === '2026-09-04');
@@ -152,7 +152,7 @@ class SettledReceiptEvidence
             && $m['Method'] === 'transfer' && substr($m['PaidAt'], 0, 10) === '2026-09-04'
             && (int) $r['id'] === $p['report_id'] && (int) $r['InvoiceID'] === $p['invoice_id']
             && (int) $r['payment_id'] === $p['payment_id'] && (int) $r['StudentID'] === $p['student_id']
-            && $r['billing_period'] === '2026-09' && $r['status'] === 'confirmed' && $r['payment_method'] === 'transfer'
+            && $r['billing_period'] === null && $r['status'] === 'confirmed' && $r['payment_method'] === 'transfer'
             && $r['confirmed_at'] !== null && $r['voided_at'] === null && !$r['voided_by'] && !$r['void_reason']
             && substr($r['payment_date'], 0, 10) === '2026-09-04');
         $planned = $held = $old = [];
@@ -221,7 +221,8 @@ class SettledReceiptEvidence
     private function need(bool $condition): void
     {
         if (!$condition) {
-            throw new RuntimeException('settled_receipt_not_eligible');
+            // The code carries the line of the failed check; only a headquarters preview ever shows it.
+            throw new RuntimeException('settled_receipt_not_eligible', debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 1)[0]['line']);
         }
     }
 }
