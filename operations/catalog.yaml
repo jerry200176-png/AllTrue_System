@@ -1,6 +1,6 @@
 # AllTrue Production Operations Catalog
 # Authority: ADR-POP-005 | Phase 2: approved catalog operations execute via Pi-local POP
-version: 24
+version: 25
 
 operations:
   reviewed-legacy-reversal-restatement:
@@ -899,6 +899,35 @@ operations:
     parameter_keys: [campus_id, student_id, course_id, invoice_id, report_id, expected_reported_amount, expected_charge, expected_invoice_total, decision_reference, reason, expected_state_hash]
     tags: [repair, billing, reviewed-case]
     notes: Active after catalog v15 deployment; every request requires a mounted, expiring Founder tuple binding operation, full parameters hash, idempotency key, requester and approver before Pi-local execution. Preserve reported amount; no cash receipt/refund.
+
+  reviewed-settled-receipt-correction:
+    lifecycle: active
+    domain: billing-entitlement
+    business_owner: director-data
+    technical_owner: platform-data
+    owner: platform-ops
+    approver_roles: [super_admin]
+    approval_policy: founder-exact-reviewed-financial
+    founder_approval_required: true
+    runbook: docs/plans/2026-12-16-settled-receipt-correction.md
+    alert_group: LINE:ops-data
+    escalation_policy: billing-entitlement-critical-escalation
+    capabilities: [repair, plan, dry_run, verify, rollback, snapshot, audit]
+    risk: critical
+    reversible: true
+    snapshot_required: true
+    transaction_required: true
+    rollback_supported: true
+    verification_required: true
+    approval_required: true
+    execution_authority: pop-pi-local
+    blast_radius: one_exact_settled_receipt_and_surplus_lessons
+    estimated_duration: 5m
+    invariant_packs: [billing-entitlement-pack@1.0.0]
+    strategy_class: App\Operations\Strategies\SettledReceiptCorrectionStrategy
+    parameter_keys: [student_id, campus_id, course_id, invoice_id, report_id, payment_id, decision_reference, expected_state_hash]
+    tags: [repair, billing, reviewed-case]
+    notes: One settled monthly contract whose identity is fixed in code. Cancels four surplus scheduled lessons, adds the bill line for the two taught lessons, and restates the mis-keyed receipt by an internal void plus the confirmed amount. No refund, credit, notice or export. Requester and headquarters approver must be different people; every request also needs a mounted, expiring exact tuple before Pi-local execution.
 
   reviewed-paid-invoice-charge-alignment:
     lifecycle: active

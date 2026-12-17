@@ -25,6 +25,21 @@ final class PopOperationController extends Controller
         }
     }
 
+    /** A director of the student's campus, or headquarters: the numbers of the one settled-receipt case and the state hash to authorize. Writes nothing. */
+    public function previewSettledReceiptCorrection(Request $request, PopOperationService $service)
+    {
+        $validated = $request->validate(['parameters' => ['required', 'array']]);
+        $user = $request->attributes->get('auth_user');
+        if (!$user) return response()->json(['message' => 'Unauthenticated'], 401);
+        try {
+            return response()->json(['data' => $service->previewSettledReceiptCorrection($validated['parameters'],
+                (string) $request->attributes->get('auth_role'), (array) $request->attributes->get('auth_campus_ids', []), (int) $user->id)]);
+        } catch (RuntimeException $e) {
+            Log::warning('POP settled receipt preview refused', ['actor_user_id' => (int) $user->id, 'reason_code' => 'preview_precondition_failed']);
+            return response()->json(['message' => 'POP preview rejected', 'reason_code' => 'preview_precondition_failed'], $this->errorStatus($e));
+        }
+    }
+
     public function previewSettledPackageRetirement(Request $request, \App\Operations\Strategies\SettledPackageRetirementStrategy $strategy)
     {
         if (!$request->attributes->get('auth_user') || $request->attributes->get('auth_role') !== 'super_admin') {

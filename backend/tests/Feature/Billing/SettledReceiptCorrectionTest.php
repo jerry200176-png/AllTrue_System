@@ -187,10 +187,11 @@ final class SettledReceiptCorrectionTest extends TestCase
         $this->rejected(fn () => $service->execute($plan, $unapproved));
         self::assertSame($before, $evidence->capture($p, false));
         self::assertSame(0, DB::table('pop_execution_records')->where('operation_id', $ctx['operation_id'])->count());
-        self::assertFalse(collect(app('router')->getRoutes()->getRoutes())->contains(fn ($r) => str_contains($r->uri(), Correction::OPERATION)));
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('is not cataloged');
-        app(PopOperationCatalog::class)->operation(Correction::OPERATION);
+        // Registered since the second PR: the only route is the read-only preview, and nothing executes over HTTP.
+        $routes = collect(app('router')->getRoutes()->getRoutes())->filter(fn ($r) => str_contains($r->uri(), Correction::OPERATION));
+        self::assertSame(['api/v1/pop/operations/'.Correction::OPERATION.'/preview'], $routes->map->uri()->values()->all());
+        self::assertSame(['POST'], $routes->flatMap->methods()->values()->all());
+        self::assertSame(Correction::class, app(PopOperationCatalog::class)->operation(Correction::OPERATION)['strategy_class']);
     }
 
     /** A fresh request hash for an ineligible ledger cannot give it permission to run. */
