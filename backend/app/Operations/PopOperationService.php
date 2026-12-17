@@ -55,6 +55,19 @@ final class PopOperationService
         return DB::transaction(fn () => app(Strategies\PaidInvoiceChargeAlignmentStrategy::class)->preview($parameters));
     }
 
+    /** Read-only human preview of the one settled-receipt case. No request, approval or mutation is created. */
+    public function previewSettledReceiptCorrection(array $parameters, string $role, array $campusIds, int $userId): array
+    {
+        if ($userId <= 0 || !in_array($role, ['director', 'super_admin'], true)) throw new RuntimeException('Settled receipt preview requires an authenticated human director.');
+        $entry = $this->catalog->operation(Strategies\SettledReceiptCorrectionStrategy::OPERATION);
+        if (!$this->isReviewedFinancialCase($entry)) throw new RuntimeException('Settled receipt catalog contract is unavailable.');
+        $this->assertParameterContract($entry, $parameters);
+        $this->assertCampusScope($parameters, $role, $campusIds);
+        // The first preview has no hash yet, and the HTTP layer turns an empty string into null.
+        if (array_key_exists('expected_state_hash', $parameters)) $parameters['expected_state_hash'] ??= '';
+        return app(Strategies\SettledReceiptCorrectionStrategy::class)->preview($parameters);
+    }
+
     /** @param array<string,mixed> $parameters @param array<int,int> $actorCampusIds */
     public function createDraft(
         string $operationId,
@@ -245,7 +258,8 @@ final class PopOperationService
             && !$this->isExactUnusedLessonsCloseout($entry)
             && !$this->isExactLessonReassign48562($entry)
             && !$this->isExactPackageReassign2219($entry)
-            && !$this->isReviewedFinancialCase($entry)
+            // The settled-receipt case keeps requester and headquarters approver apart even with an exact tuple.
+            && (!$this->isReviewedFinancialCase($entry) || ($entry['id'] ?? null) === Strategies\SettledReceiptCorrectionStrategy::OPERATION)
             && $approverId !== null && (string) $request->actor === 'user:' . $approverId) {
             throw new RuntimeException('POP approval requires separation of duties.');
         }
@@ -689,6 +703,7 @@ final class PopOperationService
             || in_array($entry['strategy_class'], self::SUPPORT_ACTIONS, true)
             || (string) $entry['strategy_class'] === Strategies\HistoricalOrphanInvoiceCloseoutStrategy::class
             || (string) $entry['strategy_class'] === Strategies\SettledPackageRetirementStrategy::class
+            || (string) $entry['strategy_class'] === Strategies\SettledReceiptCorrectionStrategy::class
             || $this->dbOnlyExactRepair((string) $entry['strategy_class'])
             || $this->isNativePastScheduledRecovery($request) ? $failed : null;
         try {
@@ -789,7 +804,7 @@ final class PopOperationService
 
     private function atomicFinancialRepair(object|string $strategy): bool
     {
-        return in_array(is_object($strategy) ? get_class($strategy) : $strategy, ['App\\Operations\\Strategies\\UnpaidInvoiceChargeAlignmentStrategy', Strategies\PaidInvoiceChargeAlignmentStrategy::class, Strategies\HistoricalOrphanInvoiceCloseoutStrategy::class, Strategies\SettledPackageRetirementStrategy::class, 'App\\Operations\\Strategies\\PaymentReversalRestatementStrategy', 'App\\Operations\\Strategies\\PaymentReportPendingReturnStrategy', 'App\\Operations\\Strategies\\InvoiceHeaderItemRepairStrategy', 'App\\Operations\\Strategies\\LegacyVoidLinkStrategy', 'App\\Operations\\Strategies\\BillingPeriodRekeyStrategy'], true);
+        return in_array(is_object($strategy) ? get_class($strategy) : $strategy, ['App\\Operations\\Strategies\\UnpaidInvoiceChargeAlignmentStrategy', Strategies\PaidInvoiceChargeAlignmentStrategy::class, Strategies\HistoricalOrphanInvoiceCloseoutStrategy::class, Strategies\SettledPackageRetirementStrategy::class, Strategies\SettledReceiptCorrectionStrategy::class, 'App\\Operations\\Strategies\\PaymentReversalRestatementStrategy', 'App\\Operations\\Strategies\\PaymentReportPendingReturnStrategy', 'App\\Operations\\Strategies\\InvoiceHeaderItemRepairStrategy', 'App\\Operations\\Strategies\\LegacyVoidLinkStrategy', 'App\\Operations\\Strategies\\BillingPeriodRekeyStrategy'], true);
     }
 
     /** New exact case only; the shared strategy must not enable legacy-case recovery. */
@@ -1742,6 +1757,8 @@ final class PopOperationService
                 Strategies\HistoricalOrphanInvoiceCloseoutStrategy::KEYS, 'one_exact_historical_orphan_invoice'],
             Strategies\SettledPackageRetirementStrategy::OPERATION => [Strategies\SettledPackageRetirementStrategy::class,
                 Strategies\SettledPackageRetirementStrategy::KEYS, 'one_exact_settled_package_stop_flag'],
+            Strategies\SettledReceiptCorrectionStrategy::OPERATION => [Strategies\SettledReceiptCorrectionStrategy::class,
+                Strategies\SettledReceiptCorrectionStrategy::KEYS, 'one_exact_settled_receipt_and_surplus_lessons'],
             'reviewed-paid-invoice-charge-alignment' => [Strategies\PaidInvoiceChargeAlignmentStrategy::class,
                 ['student_id', 'course_id', 'campus_id', 'invoice_id', 'expected_invoice_total', 'expected_charge', 'decision_reference', 'expected_state_hash'], 'one_exact_paid_invoice_and_settlement'],
             'reviewed-unpaid-invoice-charge-alignment' => ['App\\Operations\\Strategies\\UnpaidInvoiceChargeAlignmentStrategy',

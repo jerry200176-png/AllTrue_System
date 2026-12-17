@@ -22,6 +22,7 @@ use RuntimeException;
 final class SettledReceiptCorrectionStrategy
 {
     public const OPERATION = 'reviewed-settled-receipt-correction';
+    public const KEYS = ['student_id', 'campus_id', 'course_id', 'invoice_id', 'report_id', 'payment_id', 'decision_reference', 'expected_state_hash'];
     private const PROOF = 'repair-proof';
     private const UNDO = 'repair-proof-rollback';
 
@@ -71,7 +72,8 @@ final class SettledReceiptCorrectionStrategy
                 return ['ok' => true, 'already_applied' => true, 'updated' => 0, 'snapshot' => $this->reference($existing)];
             }
 
-            $this->need($request->status === 'approved' && hash_equals($this->hash($before), $p['expected_state_hash']));
+            $this->need(($request->status === 'approved' || $this->retriesFailedExecute($request))
+                && hash_equals($this->hash($before), $p['expected_state_hash']));
             $cancel = $this->evidence->eligible($p, $before);
             $created = $this->correct($p, $cancel);
             $after = $this->evidence->capture($p, true);
@@ -93,6 +95,16 @@ final class SettledReceiptCorrectionStrategy
             $this->persist($proof, $p, $context, self::PROOF);
             return ['ok' => true, 'updated' => 1, 'snapshot' => $this->reference($proof)];
         });
+    }
+
+    /** The engine's explicit Pi-local retry: the earlier attempt failed whole and left its failure receipt, nothing else. */
+    private function retriesFailedExecute(object $request): bool
+    {
+        $records = DB::table('pop_execution_records')->where('operation_id', $request->id);
+        return $request->status === 'failed'
+            && (clone $records)->where('phase', 'execute')->where('result', 'failed')->where('payload->failure_reason', 'execution_failed')->exists()
+            && !(clone $records)->where('phase', 'execute')->where('result', 'succeeded')->exists()
+            && !(clone $records)->where('phase', 'rollback')->exists();
     }
 
     private function correct(array $p, array $cancel): array

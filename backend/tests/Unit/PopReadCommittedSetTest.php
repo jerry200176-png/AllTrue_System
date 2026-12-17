@@ -18,6 +18,7 @@ class PopReadCommittedSetTest extends TestCase
         foreach ([
             Strategies\UnpaidInvoiceChargeAlignmentStrategy::class, Strategies\PaidInvoiceChargeAlignmentStrategy::class,
             Strategies\PaymentReversalRestatementStrategy::class, Strategies\PaymentReportPendingReturnStrategy::class,
+            Strategies\SettledReceiptCorrectionStrategy::class,
             Strategies\InvoiceHeaderItemRepairStrategy::class, Strategies\LegacyVoidLinkStrategy::class,
             Strategies\CourseContractChainRebalanceStrategy::class, Strategies\InappReportFollowupCommentStrategy::class,
             // and the DB-only exact repairs switched since #5735

@@ -695,6 +695,7 @@
 | POST | `api/v1/pop/operations/requests/{requestId}/dry-run` | `PopOperationController@dryRun` | role+campus |
 | GET | `api/v1/pop/operations/requests/{requestId}/status` | `PopOperationController@status` | role+campus |
 | POST | `api/v1/pop/operations/reviewed-paid-invoice-charge-alignment/preview` | `PopOperationController@previewPaidInvoiceAlignment` | role+campus |
+| POST | `api/v1/pop/operations/reviewed-settled-receipt-correction/preview` | `PopOperationController@previewSettledReceiptCorrection` | role+campus |
 | GET | `api/v1/pop/operations/reviewed-settled-package-retirement/preview` | `PopOperationController@previewSettledPackageRetirement` | role+campus |
 | POST | `api/v1/pop/operations/{operationId}/draft` | `PopOperationController@storeDraft` | role+campus |
 
