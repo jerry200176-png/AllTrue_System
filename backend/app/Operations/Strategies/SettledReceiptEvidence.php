@@ -24,6 +24,9 @@ class SettledReceiptEvidence
     /** Null except while refusing() lists failed checks instead of stopping at the first. */
     private ?array $collected = null;
 
+    /** True once the identity pin held: the ids are the one reviewed case, not a record someone is probing. */
+    private bool $pinned = false;
+
     protected function expectedIdentity(): string
     {
         return '4d83ddf862c24500ffef17cd9d9881b52279b522561ff6d789e5cc451bf6b147';
@@ -83,7 +86,11 @@ class SettledReceiptEvidence
         }
         // IDs need not follow calendar order. Bind each held and surplus ID to its own date.
         $key = [$p['campus_id'], $p['course_id'], $p['invoice_id'], $p['report_id'], $p['payment_id'], $held, $surplus, $prior];
-        $this->need(hash_equals($this->expectedIdentity(), hash('sha256', 'alltrue/settled-receipt/v1/'.json_encode($key, JSON_THROW_ON_ERROR))));
+        // Always stops here, even while listing checks: nothing below may run against a record that is not the reviewed case.
+        if (!hash_equals($this->expectedIdentity(), hash('sha256', 'alltrue/settled-receipt/v1/'.json_encode($key, JSON_THROW_ON_ERROR)))) {
+            throw new RuntimeException('settled_receipt_not_eligible', __LINE__);
+        }
+        $this->pinned = true;
         $this->excludeInboundLinks($p, $g, array_column($surplus, 0), $lock);
 
         return $g;
@@ -253,9 +260,10 @@ class SettledReceiptEvidence
     }
 
     /** Source lines of every check that refuses, for a headquarters preview. Line numbers only, never data. */
-    final public function refusing(array $p): array
+    final public function refusing(array $p, bool $reviewedCaseOnly = false): ?array
     {
         $this->collected = [];
+        $this->pinned = false;
         try {
             $this->eligible($p, $this->capture($p, false));
         } catch (\Throwable $e) {
@@ -266,7 +274,8 @@ class SettledReceiptEvidence
         $this->collected = null;
         sort($lines);
 
-        return $lines;
+        // Line numbers about any other record would let a caller probe it. Say nothing unless this is the reviewed case.
+        return $reviewedCaseOnly && !$this->pinned ? null : $lines;
     }
 
     private function need(bool $condition): void

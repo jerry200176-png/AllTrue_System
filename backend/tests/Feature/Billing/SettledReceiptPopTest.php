@@ -239,6 +239,11 @@ final class SettledReceiptPopTest extends TestCase
         } finally {
             DB::rollBack();
         }
+        // Other ids are not the reviewed case: no line numbers, same answer as a missing route, and the ask is on record.
+        $other = str_replace('course_id='.$p['course_id'], 'course_id='.($p['course_id'] + 1), $check);
+        $this->flushHeaders()->getJson($other, $triage)->assertNotFound()->assertJsonMissingPath('checks');
+        self::assertTrue(DB::table('security_audit_events')->where('event_type', 'triage_token.read')
+            ->where('subject_ref', \App\Models\SecurityAuditEvent::ref('student_class', $p['course_id'] + 1))->exists());
         self::assertSame($requests, DB::table('pop_operation_requests')->count());
         $this->withHeaders(['Authorization' => '', 'Accept' => 'application/json'])->postJson($url, ['parameters' => $p])->assertUnauthorized();
         // A draft still needs the mounted tuple: the preview authorizes nothing.

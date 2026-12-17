@@ -62,6 +62,9 @@ final class AuthenticateTriageToken
             'subject_type' => 'bug_report',
             'subject_id' => is_numeric($bugId) ? (int) $bugId : null,
             ...$billingSubject,
+            // The evidence check takes caller-chosen ids: record which contract was asked about.
+            ...($route instanceof Route && $route->getName() === 'triage.settled-receipt-check' && is_numeric($request->query('course_id'))
+                ? ['subject_type' => 'student_class', 'subject_id' => (int) $request->query('course_id')] : []),
         ], [
             'attachment_ref' => SecurityAuditEvent::ref('bug_report_attachment', is_numeric($attachmentId) ? (int) $attachmentId : null),
             'bug_report_ref' => $isBilling && is_numeric($queryBugId) ? SecurityAuditEvent::ref('bug_report', (int) $queryBugId) : null,
