@@ -23,7 +23,7 @@ trait BuildsSettledReceipt
         $course = $this->course([['2026-09', 10500, 'paid', 10500, [[10500, 'transfer']]]], [
            'ScheduleMode' => 'date', 'StartDate' => '2026-07-02', 'EndDate' => '2026-09-04', 'Stop' => 1,
            'closed_reason' => 'settled', 'Paid' => 1, 'Charge' => 10500, 'Rate' => 2500, 'rate_unit' => 'session',
-           'SessionCount' => 2, 'UsedSessions' => 2, 'RemainingSessions' => 0, 'TotalHours' => 10, 'settlement_day' => 1,
+           'SessionCount' => 0, 'UsedSessions' => 2, 'RemainingSessions' => 0, 'TotalHours' => 10, 'settlement_day' => 1,
         ], ['2026-07-03', '2026-07-10']);
         $bill = Invoice::query()->where('StudentClassID', $course->ID)->sole();
         $bill->forceFill(['IssueDate' => '2026-09-14'])->save();
@@ -32,7 +32,7 @@ trait BuildsSettledReceipt
             'InvoiceID' => $bill->id, 'StudentClassID' => $course->ID, 'StudentID' => $course->StudentID,
             'payment_date' => '2026-09-04','payment_method' => 'transfer','status' => 'confirmed',
             'reported_by_name' => 'Synthetic', 'reported_amount' => 10500,'payment_id' => $payment->id,
-            'billing_period' => '2026-09', 'report_token_hash' => hash('sha256', 'test only'),
+            'billing_period' => null, 'report_token_hash' => hash('sha256', 'test only'),
             'confirmed_at' => '2026-09-14 10:00:00','token_expires_at' => '2026-09-14 10:00:00',
         ]);
         $payment->forceFill(['PaidAt' => '2026-09-04','payment_report_id' => $report->id])->save();
