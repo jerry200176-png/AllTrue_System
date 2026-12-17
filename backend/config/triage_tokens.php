@@ -14,7 +14,7 @@ return [
         'triage.bug-reports.index', 'triage.bug-reports.show', 'triage.bug-reports.attachment',
         'triage.student-classes.billing-snapshot',
         'triage.fulltime-payroll.report', 'triage.fulltime-payroll.campus-hours',
-        'triage.db.tables', 'triage.db.rows',
+        'triage.db.tables', 'triage.db.rows', 'triage.settled-receipt-check',
         'triage.school-names',
     ],
     'list_max_limit' => 100,

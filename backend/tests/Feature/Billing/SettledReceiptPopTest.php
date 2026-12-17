@@ -221,6 +221,25 @@ final class SettledReceiptPopTest extends TestCase
             DB::rollBack();
         }
         $this->withHeaders($hq)->postJson($url, ['parameters' => $p])->assertOk()->assertJsonMissingPath('data.check');
+        // The read-only triage key can run the same check (GET, no draft, no approval): match or the refusing lines.
+        $requests = DB::table('pop_operation_requests')->count();
+        $admin = User::create(['LoginName' => 'triage-admin@test.com', 'Name' => 'Triage Admin', 'PSW' => 'secret', 'type' => 'S', 'phone' => '0910000903']);
+        $key = (string) $this->flushHeaders()->postJson('/api/v1/admin/triage-tokens', ['name' => 'ci'], ['X-User-Id' => (string) $admin->id, 'Accept' => 'application/json'])->assertSuccessful()->json('token');
+        $triage = ['Authorization' => "Bearer {$key}", 'Accept' => 'application/json'];
+        $check = '/api/v1/triage/settled-receipt-check?'.http_build_query(array_diff_key($p, ['decision_reference' => 0, 'expected_state_hash' => 0]));
+        $this->flushHeaders()->getJson($check, $triage)->assertOk()->assertJsonPath('eligible', true)->assertJsonPath('cancel_count', 4);
+        $this->flushHeaders()->getJson($check, ['Accept' => 'application/json'])->assertUnauthorized();
+        $this->flushHeaders()->postJson($check, [], $triage)->assertStatus(405);
+        DB::beginTransaction();
+        try {
+            DB::table('Invoice')->where('id', $p['invoice_id'])->update(['billing_snapshot' => '{}']);
+            $no = $this->flushHeaders()->getJson($check, $triage)->assertOk()->assertJsonPath('eligible', false);
+            self::assertCount(1, $no->json('checks'));
+            self::assertArrayNotHasKey('state_hash', $no->json());
+        } finally {
+            DB::rollBack();
+        }
+        self::assertSame($requests, DB::table('pop_operation_requests')->count());
         $this->withHeaders(['Authorization' => '', 'Accept' => 'application/json'])->postJson($url, ['parameters' => $p])->assertUnauthorized();
         // A draft still needs the mounted tuple: the preview authorizes nothing.
         $this->withHeaders($headers)->postJson('/api/v1/pop/operations/'.Correction::OPERATION.'/draft', ['parameters' => $p, 'idempotency_key' => (string) Str::uuid()])->assertStatus(422);

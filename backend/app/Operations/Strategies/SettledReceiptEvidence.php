@@ -205,7 +205,7 @@ class SettledReceiptEvidence
             } elseif ($s['Status'] === 'cancelled') {
                 $old[$id] = $day;
             } else {
-                throw new RuntimeException('unexpected_lesson_state');
+                throw new RuntimeException('unexpected_lesson_state', __LINE__);
             }
         }
         $dates = static function (array $rows): array {
