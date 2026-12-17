@@ -459,6 +459,7 @@ AllTrue 現在以 **AllTrue AI 公司** 方式治理。使用者是 CEO；AI Age
 | `htaccess-guard.yml` | 每次 PR | `public/.htaccess` 變更守門（事故 D 防再犯）|
 | `backup-restore-test.yml` | 每月 1 日 | 備份還原完整性驗證 |
 | `dora-metrics.yml` | 每週一 | DORA 指標計算（部署頻率/lead time/CFR；review SOP 見 §Y）|
+| `access-review-quarterly.yml` | 每季 1 日 | **Reminder only** — 開一張「Access review YYYY-Qn」issue，照 `docs/RUNBOOK_ACCESS_REVIEW_CHECKLIST.md` 盤點（#5070 gap 8）|
 | `mempalace-monthly.yml` | 每月 | **Reminder only** — comment on issue #519；ingest 須 WSL2 手動 `mempalace-maintain.sh` |
 | `branch-hygiene.yml` | 週一至五 | 已合併分支 dry-run 報告 |
 | `teacher-signin-diagnose.yml` / `teacher-signin-recovery.yml` | 手動 / 排程 | 老師刷卡資料診斷與回補 |

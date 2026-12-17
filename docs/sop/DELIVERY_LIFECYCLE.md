@@ -191,7 +191,7 @@ in-app 回報是外來輸入。分診時遇到下列任何一種，標 `safety:r
 |---|---|---|
 | 每週 | 各階段 SLA 超時、不穩定的測試、未結 P1 清單、Founder 待決清單（一次一則） | `bug-sla-weekly-report.yml`（in-app 週報 issue，含分診 SLA）與 `dora-metrics.yml`（Actions 摘要）已在跑；其餘是**目標（L7）** |
 | 每月 | DORA 四指標（lead time、部署頻率、變更失敗率、MTTR；#872）、依 `test-gap:` 層統計的漏網缺陷、重開率、in-app 回報者確認率；依復發家族統計 in-app bug，任一家族連兩個月 ≥ 3 件就開 issue 指定一個對標工具或設計（回到階段 1） | **目標（L7）** |
-| 每次事故 | 不究責的事後檢討（postmortem，範本 #873），行動項目開成 issue | 事故當下的決策與處理走 `INCIDENT_RUNTIME_LOOP.md` |
+| 每次事故 | 不究責的事後檢討（postmortem，範本 `docs/incidents/TEMPLATE.md`，源自 #873），行動項目開成 issue | 事故當下的決策與處理走 `INCIDENT_RUNTIME_LOOP.md` |
 | 每個 in-app bug | 修復 PR 一定附回歸測試 | R1 起本來就要求（`RISK_BASED_MERGE_POLICY.md`）；`missing-tests-warn.yml` 現在只提醒，對 `type:bug` R1+ 改成擋下是**目標（L6）** |
 
 每一項發現都開成 issue，回到階段 1。
