@@ -207,6 +207,19 @@ final class SettledReceiptPopTest extends TestCase
         $refused = $this->withHeaders($hq)->postJson($url, ['parameters' => array_replace($p, ['course_id' => $p['course_id'] + 1])])->assertStatus(422);
         self::assertIsInt($refused->json('check'));
         self::assertGreaterThan(0, $refused->json('check'));
+        // Two unrelated facts wrong at once: headquarters gets both lines in one answer; a director gets neither.
+        DB::beginTransaction();
+        try {
+            DB::table('Invoice')->where('id', $p['invoice_id'])->update(['billing_snapshot' => '{}']);
+            DB::table('payment_reports')->where('id', $p['report_id'])->update(['rejection_note' => 'x']);
+            $both = $this->withHeaders($hq)->postJson($url, ['parameters' => $p])->assertStatus(422);
+            self::assertCount(2, $both->json('checks'));
+            self::assertSame($both->json('check'), $both->json('checks.0'));
+            $this->withHeaders($headers)->postJson($url, ['parameters' => $p])->assertStatus(422)
+                ->assertJsonMissingPath('check')->assertJsonMissingPath('checks');
+        } finally {
+            DB::rollBack();
+        }
         $this->withHeaders($hq)->postJson($url, ['parameters' => $p])->assertOk()->assertJsonMissingPath('data.check');
         $this->withHeaders(['Authorization' => '', 'Accept' => 'application/json'])->postJson($url, ['parameters' => $p])->assertUnauthorized();
         // A draft still needs the mounted tuple: the preview authorizes nothing.

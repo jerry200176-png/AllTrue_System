@@ -68,6 +68,14 @@ final class PopOperationService
         return app(Strategies\SettledReceiptCorrectionStrategy::class)->preview($parameters);
     }
 
+    /** Headquarters only, after a refused preview: source lines of every refusing evidence check. No data. */
+    public function settledReceiptRefusingChecks(array $parameters, string $role): array
+    {
+        if ($role !== 'super_admin') return [];
+        if (array_key_exists('expected_state_hash', $parameters)) $parameters['expected_state_hash'] ??= '';
+        return app(Strategies\SettledReceiptCorrectionStrategy::class)->refusing($parameters);
+    }
+
     /** @param array<string,mixed> $parameters @param array<int,int> $actorCampusIds */
     public function createDraft(
         string $operationId,

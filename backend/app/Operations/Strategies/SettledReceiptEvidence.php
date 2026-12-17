@@ -21,6 +21,9 @@ class SettledReceiptEvidence
     private const BOOKED = ['2026-07-02', '2026-07-03', '2026-07-03', '2026-07-09', '2026-07-10', '2026-07-10', '2026-07-10',
         '2026-07-22', '2026-07-22', '2026-07-23', '2026-07-29', '2026-07-29'];
 
+    /** Null except while refusing() lists failed checks instead of stopping at the first. */
+    private ?array $collected = null;
+
     protected function expectedIdentity(): string
     {
         return '4d83ddf862c24500ffef17cd9d9881b52279b522561ff6d789e5cc451bf6b147';
@@ -169,19 +172,23 @@ class SettledReceiptEvidence
         foreach ([$c['Charge'], $i['TotalAmount'], $i['PaidAmount'], $m['Amount'], $r['reported_amount']] as $value) {
             $this->need(is_numeric($value) && BigDecimal::of($value)->isEqualTo(self::PREVIOUS));
         }
-        $this->need($i['Status'] === 'paid' && $i['billing_period'] === '2026-09'
-            && in_array($i['ScheduleModeAtIssue'], [null, 'date'], true) && !$i['zero_amount_reason']
-            && $i['billing_snapshot'] === null && substr($i['IssueDate'], 0, 10) === '2026-09-14'
-            && (!$i['reconciled_at'] || substr($i['reconciled_at'], 0, 10) === substr((string) $r['confirmed_at'], 0, 10))
-            && (!$i['reconciled_by'] || ($i['reconciled_at'] && (int) $i['reconciled_by'] === (int) $r['confirmed_by']))
-            && !$m['receipt_url'] && !$r['rejection_note']
-            && (int) $m['id'] === $p['payment_id'] && (int) $m['payment_report_id'] === $p['report_id']
-            && $m['Method'] === 'transfer' && substr($m['PaidAt'], 0, 10) === '2026-09-04'
-            && (int) $r['id'] === $p['report_id'] && (int) $r['InvoiceID'] === $p['invoice_id']
-            && (int) $r['payment_id'] === $p['payment_id'] && (int) $r['StudentID'] === $p['student_id']
-            && $r['billing_period'] === null && $r['status'] === 'confirmed' && $r['payment_method'] === 'transfer'
-            && $r['confirmed_at'] !== null && $r['voided_at'] === null && !$r['voided_by'] && !$r['void_reason']
-            && substr($r['payment_date'], 0, 10) === '2026-09-04');
+        // One fact per line: a refused headquarters preview names the line, so each line must mean one thing.
+        $this->need($i['Status'] === 'paid' && $i['billing_period'] === '2026-09');
+        $this->need(in_array($i['ScheduleModeAtIssue'], [null, 'date'], true) && !$i['zero_amount_reason']);
+        $this->need($i['billing_snapshot'] === null);
+        $this->need(substr($i['IssueDate'], 0, 10) === '2026-09-14');
+        $this->need(!$i['reconciled_at'] || substr($i['reconciled_at'], 0, 10) === substr((string) $r['confirmed_at'], 0, 10));
+        $this->need(!$i['reconciled_by'] || ($i['reconciled_at'] && (int) $i['reconciled_by'] === (int) $r['confirmed_by']));
+        $this->need(!$m['receipt_url']);
+        $this->need(!$r['rejection_note']);
+        $this->need((int) $m['id'] === $p['payment_id'] && (int) $m['payment_report_id'] === $p['report_id']);
+        $this->need($m['Method'] === 'transfer' && substr($m['PaidAt'], 0, 10) === '2026-09-04');
+        $this->need((int) $r['id'] === $p['report_id'] && (int) $r['InvoiceID'] === $p['invoice_id']);
+        $this->need((int) $r['payment_id'] === $p['payment_id'] && (int) $r['StudentID'] === $p['student_id']);
+        $this->need($r['billing_period'] === null && $r['status'] === 'confirmed');
+        $this->need($r['payment_method'] === 'transfer');
+        $this->need($r['confirmed_at'] !== null && $r['voided_at'] === null && !$r['voided_by'] && !$r['void_reason']);
+        $this->need(substr($r['payment_date'], 0, 10) === '2026-09-04');
         $planned = $held = $old = [];
         foreach ($g['sessions'] as $s) {
             $id = (int) $s['id'];
@@ -245,11 +252,35 @@ class SettledReceiptEvidence
         }
     }
 
+    /** Source lines of every check that refuses, for a headquarters preview. Line numbers only, never data. */
+    final public function refusing(array $p): array
+    {
+        $this->collected = [];
+        try {
+            $this->eligible($p, $this->capture($p, false));
+        } catch (\Throwable $e) {
+            // A later check may not be reachable once an earlier one fails. Report what was seen.
+            $this->collected[] = is_int($e->getCode()) && $e->getCode() > 0 ? $e->getCode() : 0;
+        }
+        $lines = array_values(array_unique($this->collected));
+        $this->collected = null;
+        sort($lines);
+
+        return $lines;
+    }
+
     private function need(bool $condition): void
     {
-        if (!$condition) {
-            // The code carries the line of the failed check; only a headquarters preview ever shows it.
-            throw new RuntimeException('settled_receipt_not_eligible', debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 1)[0]['line']);
+        if ($condition) {
+            return;
         }
+        $line = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 1)[0]['line'];
+        if ($this->collected !== null) {
+            $this->collected[] = $line;
+
+            return;
+        }
+        // The code carries the line of the failed check; only a headquarters preview ever shows it.
+        throw new RuntimeException('settled_receipt_not_eligible', $line);
     }
 }
