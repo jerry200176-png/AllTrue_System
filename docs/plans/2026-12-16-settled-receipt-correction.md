@@ -15,7 +15,7 @@ It never refunds, credits, re-bills, sends a notice, exports data, or touches at
 1. Require final-head review, native checks, the canonical release and the deployed backend identity. Catalog v25 invalidates earlier catalog-bound requests and approvals: check that no request is waiting before the release, and redraft rather than replay.
 2. A signed-in director of the student's campus (or headquarters) calls `POST /api/v1/pop/operations/reviewed-settled-receipt-correction/preview` with the six ids, `decision_reference: settled-receipt-v1` and an empty `expected_state_hash`. It returns the state hash, both amounts and the lesson counts. It writes nothing and authorizes nothing.
 3. Put that hash in the final parameters. Headquarters mounts one expiring exact tuple with `pop-mount-reviewed-financial-once.yml` (operation, parameters hash, idempotency key, requester, approver, reference, expiry).
-4. **Two different people.** The requester drafts and dry-runs; a headquarters `super_admin` who is not the requester approves with the exact reference. A requester who approves their own request is refused even when a tuple names them. No machine can draft, approve or execute this operation.
+4. **The tuple names who may act.** The requester drafts and dry-runs; a headquarters `super_admin` approves with the exact reference. One headquarters `super_admin` may do both only when the mounted tuple names that person as requester and approver (Founder decision 2026-12-17: the mount approval is the second gate). Anyone the tuple does not name, and any director as approver, is refused. No machine can draft, approve or execute this operation.
 5. Pi-local POP executes and verifies. Then read back the bill, its line, the three payment rows, both reports, the six lessons and what the parent and the counter see.
 
 ## Recovery
@@ -24,4 +24,4 @@ A failed execute leaves no partial write and is never retried by the scheduler; 
 
 ## Verification
 
-Synthetic fixtures only (`SettledReceiptCorrectionTest`, `SettledReceiptConcurrencyTest`, `SettledReceiptPopTest`): exact correction and rollback, every refusal, fault injection on each write and on the outer receipt, missing or wrong tuple, self-approval, wrong campus, machine keys, and the read-only preview.
+Synthetic fixtures only (`SettledReceiptCorrectionTest`, `SettledReceiptConcurrencyTest`, `SettledReceiptPopTest`): exact correction and rollback, every refusal, fault injection on each write and on the outer receipt, missing or wrong tuple, unnamed self-approval, the named single-person path, wrong campus, machine keys, and the read-only preview.

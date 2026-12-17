@@ -927,7 +927,7 @@ operations:
     strategy_class: App\Operations\Strategies\SettledReceiptCorrectionStrategy
     parameter_keys: [student_id, campus_id, course_id, invoice_id, report_id, payment_id, decision_reference, expected_state_hash]
     tags: [repair, billing, reviewed-case]
-    notes: One settled monthly contract whose identity is fixed in code. Cancels four surplus scheduled lessons, adds the bill line for the two taught lessons, and restates the mis-keyed receipt by an internal void plus the confirmed amount. No refund, credit, notice or export. Requester and headquarters approver must be different people; every request also needs a mounted, expiring exact tuple before Pi-local execution.
+    notes: One settled monthly contract whose identity is fixed in code. Cancels four surplus scheduled lessons, adds the bill line for the two taught lessons, and restates the mis-keyed receipt by an internal void plus the confirmed amount. No refund, credit, notice or export. Every request needs a mounted, expiring exact tuple naming the requester and the headquarters approver before Pi-local execution; one person may be both only when the tuple names them as both.
 
   reviewed-paid-invoice-charge-alignment:
     lifecycle: active

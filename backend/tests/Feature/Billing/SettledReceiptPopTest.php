@@ -57,7 +57,7 @@ final class SettledReceiptPopTest extends TestCase
         self::assertFileExists(base_path('../'.$entry['runbook']));
     }
 
-    public function test_native_approval_needs_the_exact_tuple_two_different_people_and_co_commits_the_receipt(): void
+    public function test_native_approval_needs_the_exact_tuple_a_named_approver_and_co_commits_the_receipt(): void
     {
         ['evidence' => $evidence, 'p' => $p] = $this->settledExample();
         $this->app->instance(SettledReceiptEvidence::class, $evidence);
@@ -100,9 +100,11 @@ final class SettledReceiptPopTest extends TestCase
             $r = $pop->createDraft(Correction::OPERATION, $p, $key, $requesterActor, 'director', [1], $requester->id);
             self::assertTrue($pop->runDryRun($r['id'], $requesterActor, $requester->id, 'director', [1])['ok']);
 
-            // The requester may not approve the request, even when a tuple names them as approver.
+            // The requester may not approve the request unless the mounted tuple names them as approver.
+            $this->refused(fn () => $pop->approve($r['id'], $reference, $requesterActor, 'super_admin', $sha, $requester->id), 'Reviewed financial');
+            // A director named as both still cannot approve: the role stays headquarters only.
             $tuple(['approver_sha256' => hash('sha256', $requesterActor)]);
-            $this->refused(fn () => $pop->approve($r['id'], $reference, $requesterActor, 'super_admin', $sha, $requester->id), 'separation of duties');
+            $this->refused(fn () => $pop->approve($r['id'], $reference, $requesterActor, 'director', $sha, $requester->id), 'approver role is not authorized');
             $tuple();
             // A director cannot approve, even one the tuple names.
             [$other, $otherActor] = $this->human('A');
@@ -142,6 +144,36 @@ final class SettledReceiptPopTest extends TestCase
             self::assertSame($before, $evidence->capture($p, false));
         } finally {
             @unlink($authorization);
+            unlink($dir.'/deployment.json');
+            rmdir($dir);
+        }
+    }
+
+    public function test_headquarters_named_as_requester_and_approver_in_the_tuple_can_do_both(): void
+    {
+        ['evidence' => $evidence, 'p' => $p] = $this->settledExample();
+        $this->app->instance(SettledReceiptEvidence::class, $evidence);
+        [$founder, $actor] = $this->human('S');
+        $key = (string) Str::uuid();
+        $dir = sys_get_temp_dir().'/settled-pop-'.Str::uuid();
+        mkdir($dir, 0700);
+        $sha = str_repeat('a', 40);
+        file_put_contents($dir.'/deployment.json', json_encode(['backend_sha' => $sha]));
+        $pop = new PopOperationService(app(PopOperationCatalog::class), null, $dir.'/deployment.json', $dir.'/case.json');
+        $hash = hash('sha256', json_encode(PopOperationService::canonicalParameters($p), JSON_THROW_ON_ERROR));
+        $reference = 'founder-go-'.Correction::OPERATION.'-'.substr($hash, 0, 16);
+        $before = $evidence->capture($p, false);
+        try {
+            file_put_contents($dir.'/case.json', json_encode(['version' => 1, 'eligible_cases' => [[
+                'operation_id' => Correction::OPERATION, 'parameters_sha256' => $hash, 'idempotency_sha256' => hash('sha256', $key),
+                'requester_sha256' => hash('sha256', $actor), 'approver_sha256' => hash('sha256', $actor),
+                'approval_reference' => $reference, 'valid_until' => now()->addHour()->utc()->format('Y-m-d\\TH:i:s\\Z')]]]));
+            $r = $pop->createDraft(Correction::OPERATION, $p, $key, $actor, 'super_admin', [], $founder->id);
+            self::assertTrue($pop->runDryRun($r['id'], $actor, $founder->id, 'super_admin', [])['ok']);
+            self::assertTrue($pop->approve($r['id'], $reference, $actor, 'super_admin', $sha, $founder->id)['ready']);
+            self::assertSame($before, $evidence->capture($p, false));
+        } finally {
+            @unlink($dir.'/case.json');
             unlink($dir.'/deployment.json');
             rmdir($dir);
         }
