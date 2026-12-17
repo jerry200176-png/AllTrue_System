@@ -235,6 +235,7 @@ POST api/v1/pop/operations/inapp-logged-reviews/{bugId}/approvals => none: audit
 POST api/v1/pop/operations/requests/{requestId}/approvals
 POST api/v1/pop/operations/requests/{requestId}/dry-run
 POST api/v1/pop/operations/reviewed-paid-invoice-charge-alignment/preview
+POST api/v1/pop/operations/reviewed-settled-receipt-correction/preview => none: read-only preview of one fixed case; writes no row
 POST api/v1/pop/operations/{operationId}/draft
 POST api/v1/profiles
 POST api/v1/profiles/bulk-teachers
