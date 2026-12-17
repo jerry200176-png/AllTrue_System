@@ -12,7 +12,7 @@
           <Input v-model="form.payment_date" type="date" :max="today" required :class="inputClass" data-testid="alloc-date" />
         </label>
         <fieldset class="tw:m-0 tw:flex tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-x-4 tw:border-0 tw:p-0">
-          <legend class="tw:float-left tw:mr-2 tw:p-0 tw:text-tpl-caption tw:text-tpl-secondary">方式</legend>
+          <legend class="tw:float-left tw:mr-2 tw:p-0 tw:text-tpl-body tw:text-tpl-secondary">方式</legend>
           <label :class="radioLabel"><input v-model="form.payment_method" type="radio" value="transfer" class="tw:size-5 tw:accent-foreground" /> 匯款</label>
           <label :class="radioLabel"><input v-model="form.payment_method" type="radio" value="cash" class="tw:size-5 tw:accent-foreground" /> 現金</label>
         </fieldset>
@@ -29,14 +29,14 @@
         <div v-for="c in payable" :key="c.id" class="tw:grid tw:grid-cols-1 tw:items-end tw:gap-x-3 tw:gap-y-2 tw:px-4 tw:py-3 tw:md:grid-cols-[minmax(0,1fr)_9rem]" :data-testid="`alloc-row-${c.id}`">
           <div class="tw:grid tw:min-w-0 tw:md:col-span-2">
             <strong class="tw:font-semibold tw:whitespace-nowrap">{{ c.subject || '課程' }}</strong>
-            <span class="tw:text-tpl-caption tw:text-tpl-secondary tw:tabular-nums">{{ period(c) }}</span>
+            <span class="tw:text-tpl-body tw:text-tpl-secondary tw:tabular-nums">{{ period(c) }}</span>
           </div>
           <div class="tw:grid tw:justify-items-start tw:tabular-nums">
-            <span class="tw:text-tpl-caption tw:text-tpl-secondary">未繳</span>
+            <span class="tw:text-tpl-body tw:text-tpl-secondary">未繳</span>
             <span :class="[c.owed > 0 ? 'tw:font-semibold' : 'tw:text-tpl-secondary', 'tw:whitespace-nowrap']">{{ c.owed > 0 ? money(c.owed) : '還沒開帳單' }}</span>
           </div>
           <label class="tw:grid tw:gap-1">
-            <span class="tw:text-tpl-caption tw:text-tpl-secondary">這次收</span>
+            <span class="tw:text-tpl-body tw:text-tpl-secondary">這次收</span>
             <Input v-model="amounts[c.id]" type="number" inputmode="numeric" min="0" step="1" :aria-label="`${c.subject || '課程'} 這次收多少`" :aria-invalid="!!errors[c.id]" :class="[inputClass, 'tw:text-right tw:tabular-nums']" :data-testid="`alloc-amount-${c.id}`" />
           </label>
           <p v-if="errors[c.id]" :class="[errorClass, 'tw:md:col-span-2']" role="alert" :data-testid="`alloc-error-${c.id}`">{{ errors[c.id] }}</p>
@@ -49,7 +49,7 @@
         <Input v-model="form.note" maxlength="500" :class="inputClass" data-testid="alloc-note" />
       </label>
 
-      <p class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary">送出就算已收。</p>
+      <p class="tw:m-0 tw:text-tpl-body tw:text-tpl-secondary">送出就算已收。</p>
       <Alert v-if="submitError" tone="danger" class="tw:text-tpl-body" data-testid="alloc-submit-error">{{ submitError }}</Alert>
 
       <footer :class="footerClass">
@@ -100,10 +100,10 @@ const props = defineProps({
 defineEmits(['close', 'done']);
 
 // Shared class strings. The footer sticks to the bottom of the ledger drawer and cancels its padding (22px sides, 32px bottom; 16px on phones).
-const fieldLabel = 'tw:grid tw:gap-1 tw:text-tpl-caption tw:text-tpl-secondary';
+const fieldLabel = 'tw:grid tw:gap-1 tw:text-tpl-body tw:text-tpl-secondary';
 const inputClass = 'tw:h-11 tw:bg-background tw:text-tpl-body tw:md:text-tpl-body';
 const radioLabel = 'tw:flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:gap-1.5 tw:whitespace-nowrap tw:text-tpl-body tw:text-foreground';
-const errorClass = 'tw:m-0 tw:text-tpl-caption tw:text-[var(--ds-danger-text)]';
+const errorClass = 'tw:m-0 tw:text-tpl-body tw:text-[var(--ds-danger-text)]';
 const footerClass = 'tw:sticky tw:-bottom-4 tw:z-2 tw:-mx-4 tw:-mb-4 tw:flex tw:flex-wrap tw:items-center tw:justify-end tw:gap-2 tw:border-t tw:border-border tw:bg-background tw:px-4 tw:pt-3 tw:pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] tw:md:-bottom-8 tw:md:-mx-[22px] tw:md:-mb-8 tw:md:px-[22px]';
 
 const today = ymdInTaipei();
