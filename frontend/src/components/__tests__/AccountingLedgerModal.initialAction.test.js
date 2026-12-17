@@ -14,13 +14,21 @@ const EntryStub = { name: 'PaymentEntryModal', props: ['show', 'row', 'mode', 'p
 const ReceiptStub = { name: 'ReceiptModal', props: ['show', 'reportId', 'laterLabel'], template: '<div v-if="show" data-testid="receipt-stub">{{ reportId }}|{{ laterLabel }}</div>' };
 const SlipStub = { name: 'PaymentSlipModal', props: ['show', 'invoiceId', 'studentClassId'], template: '<div v-if="show" data-testid="slip-stub">{{ invoiceId }}|{{ studentClassId }}</div>' };
 
-function mountLedger({ courses, invoices = [], receipts = [], props = {}, role = 'director', drafts = [], realEntry = false }) {
+function mountLedger({ courses, invoices = [], receipts = [], props = {}, role = 'director', drafts = [], realEntry = false, recordedPayment }) {
   localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 't', user: { role } }));
   const payload = { summary: {}, scope: { student_class_id: props.studentClassId ?? 11 }, anomalies: [], courses, invoices, receipts };
-  const fetchMock = vi.fn(async (url) => (String(url).startsWith('/api/v1/accounting/ledger')
-    ? { ok: true, status: 200, json: async () => payload }
-    : String(url).startsWith('/api/v1/accounting/monthly-drafts') ? { ok: true, status: 200, json: async () => ({ data: await drafts }) }
-    : { ok: false, status: 500, json: async () => ({}) }));
+  const fetchMock = vi.fn(async (url, options) => {
+    if (String(url).startsWith('/api/v1/accounting/ledger')) {
+      return { ok: true, status: 200, json: async () => payload };
+    }
+    if (String(url).startsWith('/api/v1/accounting/monthly-drafts')) {
+      return { ok: true, status: 200, json: async () => ({ data: await drafts }) };
+    }
+    if (recordedPayment && url === '/api/v1/payment-reports/director-record' && options?.method === 'POST') {
+      return { ok: true, status: 200, json: async () => recordedPayment };
+    }
+    return { ok: false, status: 500, json: async () => ({}) };
+  });
   vi.stubGlobal('fetch', fetchMock);
   return mount(AccountingLedgerModal, {
     attachTo: document.body,
@@ -32,6 +40,28 @@ function mountLedger({ courses, invoices = [], receipts = [], props = {}, role =
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); document.body.innerHTML = ''; });
 
 describe('學生帳務 · 右側收款面板 (sheetEntry, #4659 step 3)', () => {
+  it('forwards save-next after the real payment sheet saves the current bill', async () => {
+    const w = mountLedger({
+      courses: [course(11)], invoices: [inv(1, 11)],
+      props: { initialAction: 'record', sheetEntry: true, nextOffer: true },
+      realEntry: true,
+      recordedPayment: { report_id: 5, status: 'confirmed' },
+    });
+    try {
+      await flushPromises();
+      const saveNext = document.body.querySelector('[data-testid="pe-save-next"]');
+      expect(saveNext).toBeInstanceOf(HTMLButtonElement);
+      expect(saveNext.disabled).toBe(false);
+      saveNext.click();
+      await flushPromises();
+
+      expect(w.emitted('save-next')).toEqual([[]]);
+      expect(w.emitted('close')).toBeUndefined();
+    } finally {
+      w.unmount();
+    }
+  });
+
   it('offers the next confirmation while the optional renewal draft read is still pending', async () => {
     let releaseDrafts;
     const drafts = new Promise((resolve) => { releaseDrafts = resolve; });
