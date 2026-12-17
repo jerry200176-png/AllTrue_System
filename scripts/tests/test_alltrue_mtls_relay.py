@@ -164,7 +164,8 @@ class RelayTest(unittest.TestCase):
             ("/api/v1/triage/db", "Bearer synthetic-managed", None),
             ("/api/v1/triage/db/Invoice?eq%5Bid%5D=7352&limit=50", "Bearer synthetic-managed", None),
         ])
-        self.assertNotIn("7352", (base / "access.log").read_text())
+        # The log holds random hex fingerprints, so look for the request itself, not four bare digits.
+        self.assertNotRegex((base / "access.log").read_text(), r"Invoice|id|=7352")
 
 
 if __name__ == "__main__":
