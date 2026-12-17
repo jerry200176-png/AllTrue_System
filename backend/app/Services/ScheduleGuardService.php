@@ -2612,16 +2612,28 @@ class ScheduleGuardService
      */
     public static function heldTrialHolds(int $teacherId, int|array|null $campusId, string $from, ?string $to = null, ?int $excludeId = null, bool $lock = false): \Illuminate\Support\Collection
     {
-        return DB::table('trial_holds')
-            ->where('teacher_id', $teacherId)
-            ->where('status', \App\Models\TrialHold::HELD)
-            ->where('hold_date', '>=', $from)
-            ->when($to !== null, fn ($q) => $q->where('hold_date', '<=', $to))
+        return self::heldTrialWindow(DB::table('trial_holds')->where('teacher_id', $teacherId), $from, $to)
             ->when($campusId !== null, fn ($q) => $q->whereIn('campus_id', (array) $campusId))
             ->when($excludeId, fn ($q) => $q->where('id', '!=', $excludeId))
             ->when($lock, fn ($q) => $q->lockForUpdate())
             ->orderBy('id')
             ->get(['id', 'campus_id', 'hold_date', 'start_time', 'end_time']);
+    }
+
+    /** Read-only counterpart for a set of scoped teachers on the same day, including other campuses. */
+    public static function heldTrialsByTeacher(array $teacherIds, string $ymd): \Illuminate\Support\Collection
+    {
+        return self::heldTrialWindow(DB::table('trial_holds')->whereIn('teacher_id', $teacherIds), $ymd, $ymd)
+            ->orderBy('id')
+            ->get(['id', 'teacher_id', 'campus_id', 'hold_date', 'start_time', 'end_time'])
+            ->groupBy('teacher_id');
+    }
+
+    private static function heldTrialWindow(\Illuminate\Database\Query\Builder $query, string $from, ?string $to): \Illuminate\Database\Query\Builder
+    {
+        return $query->where('status', \App\Models\TrialHold::HELD)
+            ->where('hold_date', '>=', $from)
+            ->when($to !== null, fn ($q) => $q->where('hold_date', '<=', $to));
     }
 
     /**

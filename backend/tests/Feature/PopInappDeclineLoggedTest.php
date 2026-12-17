@@ -572,6 +572,24 @@ class PopInappDeclineLoggedTest extends TestCase
         self::assertSame(0, DB::table('pop_approval_events')->count());
     }
 
+    public function test_one_requester_withdrawing_its_answer_proposal_lets_the_other_be_reviewed(): void
+    {
+        $params = $this->answer();
+        $first = $this->draftAnswer($params, 'one-answer');
+        $firstActor = $this->actor;
+        $other = InappAgentClients::issue(User::findOrFail($this->admin), 'other-answer', [$this->campus]);
+        $this->actor = InappAgentClients::actor((int) $other['record']['id']);
+        $second = $this->draftAnswer($params, 'another-answer');
+        $this->getJson('/api/v1/pop/operations/inapp-logged-reviews/384', $this->human())->assertConflict();
+
+        $this->service->withdrawOwnRequest($first, $firstActor);
+        $this->getJson('/api/v1/pop/operations/inapp-logged-reviews/384', $this->human())
+            ->assertOk()->assertJsonPath('data.request_id', $second);
+        $this->service->approveLoggedReview(384, $this->answerConfirmation($second), $this->admin, 'super_admin', []);
+        self::assertSame('succeeded', $this->service->runApprovedLocally($second)['status']);
+        self::assertSame('cancelled', DB::table('pop_operation_requests')->where('id', $first)->value('status'));
+    }
+
     public static function retiredKeys(): array
     {
         return [['revoked'], ['expired']];
@@ -905,6 +923,21 @@ class PopInappDeclineLoggedTest extends TestCase
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('Ambiguous logged review.');
         $this->service->approveLoggedReview($params['bug_id'], $this->confirm($id), $this->admin, 'super_admin', []);
+    }
+
+    public function test_the_same_answer_proposal_drafted_twice_stays_reviewable(): void
+    {
+        $params = $this->answer();
+        $first = $this->draftAnswer($params);
+        $second = $this->draftAnswer([...$params, 'request_id' => 'mark-answered-again'], 'answered-twice');
+        $shown = $this->getJson('/api/v1/pop/operations/inapp-logged-reviews/'.$params['bug_id'], $this->human())
+            ->assertOk()->json('data.request_id');
+        self::assertContains($shown, [$first, $second]);
+        $this->service->approveLoggedReview($params['bug_id'], $this->answerConfirmation($shown), $this->admin, 'super_admin', []);
+        self::assertSame('succeeded', $this->service->runApprovedLocally($shown)['status']);
+        self::assertNotContains($params['bug_id'], BugReportService::loggedNotDoneIds());
+        // The repeat is spent with the case: nothing is left to review or run twice.
+        $this->getJson('/api/v1/pop/operations/inapp-logged-reviews/'.$params['bug_id'], $this->human())->assertOk()->assertJsonPath('data', null);
     }
 
     public function test_machine_may_request_only_a_preview_of_the_answer_within_scope(): void

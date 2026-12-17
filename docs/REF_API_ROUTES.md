@@ -685,6 +685,7 @@
 | Method | URI | Action | Auth |
 |--------|-----|--------|------|
 | POST | `api/v1/pop/machine/operations/requests/{requestId}/dry-run` | `PopOperationController@machineDryRun` | role |
+| POST | `api/v1/pop/machine/operations/requests/{requestId}/withdraw` | `PopOperationController@machineWithdraw` | role |
 | POST | `api/v1/pop/machine/operations/{operationId}/draft` | `PopOperationController@storeMachineDraft` | role |
 | GET | `api/v1/pop/operations/inapp-decline-reviews/{bugId}` | `PopOperationController@pendingLoggedReview` | role+campus |
 | POST | `api/v1/pop/operations/inapp-decline-reviews/{bugId}/approvals` | `PopOperationController@approveLoggedReview` | role+campus |

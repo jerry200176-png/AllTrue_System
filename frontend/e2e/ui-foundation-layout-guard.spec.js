@@ -1645,6 +1645,44 @@ const PAGES = [
     },
   })),
   {
+    // 帳務中心 sub-panel: 本月待開帳單. Names stay on one line, wide money and period facts never clip, row actions and checkboxes reach 44px, no sideways scroll.
+    key: 'tuition-monthly-drafts',
+    url: '/pilot-mount.html?page=tuition',
+    names: FEE_LEDGER_NAMES,
+    allNames: true,
+    rows: ['.mdp tbody tr > :nth-child(2)', '.mdp li > span:first-child'],
+    touch: ['.mdp tbody button:not([role="checkbox"])', '.mdp li button', '.mdp [data-slot="filter-chip"]'],
+    mock: async (page) => {
+      await PAGES.find((p) => p.key === 'tuition-monthly-summary').mock(page);
+      await page.clock.setFixedTime(new Date('2026-11-10T04:00:00Z'));
+      const row = (id, student_name, over = {}) => ({
+        student_class_id: id, student_id: id + 100, student_name, subject: '國中數學資優衝刺', current_end_date: '2026-11-30',
+        proposed_start_date: '2026-12-01', proposed_end_date: '2026-12-31', period_sessions: 8, amount: 1234567,
+        due_date: '2026-12-10', status: 'ready', blocker_code: null, blocker_message: null, ...over,
+      });
+      await page.route('**/api/v1/accounting/monthly-drafts**', (r) => json(r, { data: [
+        row(1, FEE_LEDGER_NAMES[0]), row(2, FEE_LEDGER_NAMES[1]),
+        row(3, FEE_LEDGER_NAMES[2], { proposed_end_date: '2026-10-31' }),
+        row(4, FEE_LEDGER_NAMES[3], { status: 'blocked', blocker_message: '有 3 堂已上課沒有帳單，需要總部補開上一期' }),
+        row(5, FEE_LEDGER_NAMES[0], { status: 'lapsed_no_lessons' }),
+      ] }));
+      await page.route('**/api/v1/student-classes?*', (r) => json(r, { data: [], total: 0, current_page: 1, last_page: 1 }));
+    },
+    setup: async (page) => {
+      await page.getByRole('tab', { name: '月結', exact: true }).click();
+      await expect(page.getByRole('table', { name: '可開立的下一期帳單' })).toBeVisible();
+      await page.getByRole('checkbox', { name: '全選可開立的帳單' }).click();
+      await expect(page.getByTestId('mdp-bulk')).toBeVisible();
+    },
+    extra: {
+      run: () => [...document.querySelectorAll('.mdp td, .mdp [data-testid="mdp-bulk"] strong')].filter((td) => /NT\$/.test(td.textContent) && td.getBoundingClientRect().width > 0).map((td) => ({ text: td.textContent.trim().slice(0, 40), clipped: td.scrollWidth > td.clientWidth + 1 })),
+      assert: (cells) => {
+        expect(cells.length, 'money cells are on screen').toBeGreaterThan(0);
+        for (const c of cells) expect(c.clipped, `${c.text} is clipped`).toBe(false);
+      },
+    },
+  },
+  {
     // 帳務中心 sub-panel: 月結待核對課程. Names stay on one line, estimate and contract facts never break inside, row actions are 44px, no sideways scroll.
     key: 'tuition-monthly-review',
     url: '/pilot-mount.html?page=tuition',
@@ -2152,7 +2190,7 @@ function measure({ names, rows, touch = [] }) {
 for (const entry of PAGES) {
   const layoutTest = entry.layoutTest ?? test;
   for (const size of TEXT_SIZES) {
-    for (const vp of entry.key.startsWith('course-mgmt') ? [...VIEWPORTS, ...TABLET_VIEWPORTS] : ['teacher-eligibility', 'tuition-monthly-summary'].includes(entry.key) ? [...VIEWPORTS, { name: 'laptop-1280', width: 1280, height: 900 }] : VIEWPORTS) {
+    for (const vp of entry.key.startsWith('course-mgmt') ? [...VIEWPORTS, ...TABLET_VIEWPORTS] : ['teacher-eligibility', 'tuition-monthly-summary', 'tuition-monthly-drafts'].includes(entry.key) ? [...VIEWPORTS, { name: 'laptop-1280', width: 1280, height: 900 }] : VIEWPORTS) {
       layoutTest(`layout guard: ${entry.key} @${vp.name} text-size ${size}`, async ({ page }) => {
         await page.setViewportSize({ width: vp.width, height: vp.height });
         await page.addInitScript((s) => {

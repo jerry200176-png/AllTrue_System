@@ -217,6 +217,20 @@ final class PopOperationController extends Controller
         return response()->json(['data' => $result], ($result['result'] ?? null) === 'succeeded' ? 200 : 422);
     }
 
+    public function machineWithdraw(Request $request, string $requestId, PopOperationService $service)
+    {
+        if ($request->attributes->get('auth_principal_type') !== 'machine') {
+            return response()->json(['message' => 'Unauthorized'], 401);
+        }
+        try {
+            $result = $service->withdrawOwnRequest($requestId, (string) $request->attributes->get('auth_actor'), (int) $request->attributes->get('api_client_id'));
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => 'POP withdrawal rejected', 'reason_code' => $e->getMessage()], $this->errorStatus($e));
+        }
+
+        return response()->json(['data' => $result]);
+    }
+
     private function errorStatus(RuntimeException $error): int
     {
         $reason = $error->getMessage();

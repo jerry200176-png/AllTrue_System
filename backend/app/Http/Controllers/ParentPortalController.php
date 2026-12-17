@@ -30,6 +30,7 @@ use App\Http\Controllers\LearningRecordController;
 use App\Services\Billing\ContractMoneyState;
 use App\Services\BillingPayableResolver;
 use App\Services\ParentBalanceSummary;
+use App\Services\ParentPendingMakeups;
 use App\Services\ExceptionWorkflowService;
 use App\Services\SessionDeductionService;
 use App\Services\StudentIdentityService;
@@ -1092,6 +1093,16 @@ class ParentPortalController extends Controller
             });
         }
 
+        $pendingMakeups = [];
+        if (!$crossCampusEnabled || $accessMode === StudentIdentityService::MODE_ACTIONS) {
+            try {
+                $pendingMakeups = app(ParentPendingMakeups::class)->forDashboard((int) $session->StudentID, $perCourse);
+            } catch (\Exception) {
+                Log::warning('parent.pending_makeups_unavailable');
+                $pendingMakeups = null; // Explicitly unavailable. An empty list means no work.
+            }
+        }
+
         // #5939: a used-up course that still owes is asked to pay (payment_alerts) but is not in the course list;
         // its bill must reach the parent too, or 繳費 names the course with no bill and no amount.
         $billClassIds = array_values(array_unique(array_merge($visibleClassIds,
@@ -1210,6 +1221,7 @@ class ParentPortalController extends Controller
             ],
             'attendance_history'       => $attendance,
             'upcoming_sessions'        => $upcomingSessions,
+            'pending_makeups'          => $pendingMakeups,
             ...$billing,
             'announcements'            => $announcements,
             'progress_summary'         => $progressSummary,

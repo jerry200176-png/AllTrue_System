@@ -7,7 +7,10 @@ use App\Models\Campus;
 use App\Models\CoursePackage;
 use App\Models\User;
 use App\Models\UserCampus;
+use App\Support\SchedulerEvidence;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
@@ -461,6 +464,138 @@ class AdminDuplicateSessionControllerTest extends TestCase
         $this->assertFalse($byStudent[91011]['is_shared_package']);
         $this->assertTrue($byStudent[91012]['is_shared_package']);
         $this->assertFalse($byStudent[91013]['is_shared_package']);
+    }
+
+    public function test_1130_unresolved_subject_never_signals_a_shared_multi_subject_plan(): void
+    {
+        $campus = Campus::factory()->create();
+        foreach ([0, 999999991] as $offset => $missing) {
+            [$student, $a, $b] = $this->seedDuplicatePair(91020 + $offset, $campus->id);
+            DB::table('StudentClass')->whereIn('ID', [$a, $b])->update(['PackageID' => $this->makePackage($student, $campus->id)]);
+            DB::table('StudentClass')->where('ID', $b)->update(['SubjectID' => $missing]);
+        }
+
+        $groups = $this->withToken($this->directorToken($campus->id))
+            ->getJson('/api/v1/admin/duplicate-sessions/p2-review')->assertOk()->json('data.groups');
+        $this->assertSame([false, false], array_column($groups, 'is_shared_package'));
+        $this->assertSame([false, false, false, false], array_column(array_merge(...array_column($groups, 'sides')), 'has_live_lr'));
+    }
+
+    public function test_1130_live_records_are_read_in_one_scoped_batch_and_never_bleed_between_sides(): void
+    {
+        $campus = Campus::factory()->create();
+        $other = Campus::factory()->create();
+        $token = $this->directorToken($campus->id);
+        $expected = [];
+        for ($i = 0; $i < 7; ++$i) {
+            [$student, $a, $b, $lessonA, $lessonB] = $this->seedDuplicatePair(91040 + $i, $i < 6 ? $campus->id : $other->id);
+            foreach ([[$a, $lessonA, $i % 2 === 0], [$b, $lessonB, $i % 2 !== 0]] as [$sc, $lesson, $live]) {
+                DB::table('LearningRecord')->insert([
+                    'StudentID' => $student, 'StudentClassID' => $sc, 'ClassSessionID' => $lesson, 'TeacherID' => $this->ensureTeacher(),
+                    'Content' => '測試', 'VoidedAt' => $live ? null : now(), 'created_at' => now(), 'updated_at' => now(),
+                ]);
+                if ($i < 6) {
+                    $expected[$lesson] = $live;
+                }
+            }
+        }
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        try {
+            $groups = $this->withToken($token)->getJson('/api/v1/admin/duplicate-sessions/p2-review')
+                ->assertOk()->json('data.groups');
+            $reads = collect(DB::getQueryLog())->filter(
+                fn ($q) => preg_match('/from `LearningRecord` where/i', $q['query'])
+            );
+        } finally {
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+        }
+        $actual = [];
+        foreach ($groups as $group) {
+            foreach ($group['sides'] as $side) {
+                $actual[$side['session_ids'][0]] = $side['has_live_lr'];
+            }
+        }
+        $this->assertSame($expected, $actual);
+        $this->assertCount(1, $reads);
+        $this->assertEqualsCanonicalizing(array_keys($expected), $reads->first()['bindings']);
+    }
+
+    public function test_1130_nightly_breakdown_preserves_the_original_population_and_ignores_cancelled_lessons(): void
+    {
+        $campus = Campus::factory()->create();
+        $this->ensureSubject();
+        $other = DB::table('Subject')->insertGetId(['School_id' => 1, 'Grade_no' => 1, 'Subject_Name' => '英文', 'CampusID' => null]);
+        foreach (['same', 'shared', 'other', 'unknown', 'missing', 'mixed', 'later', 'cancelled', 'third_lesson'] as $i => $kind) {
+            [$student, $a, $b, , $lessonB] = $this->seedDuplicatePair(91060 + $i, $campus->id);
+            $package = $this->makePackage($student, $campus->id);
+            DB::table('StudentClass')->whereIn('ID', [$a, $b])->update(['PackageID' => $package]);
+            if ($kind !== 'same') {
+                DB::table('StudentClass')->where('ID', $b)->update([
+                    'SubjectID' => match ($kind) { 'unknown' => 0, 'missing' => 999999991, default => $other },
+                    'PackageID' => $kind === 'other' ? null : $package,
+                ]);
+            }
+            if ($kind === 'mixed') {
+                $c = $this->createCourse($student, $campus->id, $this->ensureTeacher(), $other);
+                DB::table('StudentClass')->where('ID', $c)->update(['PackageID' => $package]);
+                $this->createSession($c, 'completed');
+            } elseif ($kind === 'third_lesson') {
+                $this->createSession($a, 'attended'); // one more lesson, not a third contract
+            } elseif ($kind === 'later') {
+                DB::table('ClassSession')->where('id', $lessonB)->update(['StartTime' => '17:01:00']);
+            } elseif ($kind === 'cancelled') {
+                DB::table('ClassSession')->where('id', $lessonB)->update(['Status' => 'cancelled']);
+                DB::table('LearningRecord')->insert([
+                    'StudentID' => $student, 'StudentClassID' => $b, 'ClassSessionID' => $lessonB, 'TeacherID' => $this->ensureTeacher(),
+                    'Content' => '待審', 'created_at' => now(), 'updated_at' => now(),
+                ]);
+            }
+        }
+        $old = DB::selectOne("SELECT COUNT(*) AS c FROM (
+            SELECT 1 FROM ClassSession cs JOIN StudentClass sc ON sc.ID = cs.StudentClassID
+            WHERE LOWER(cs.Status) IN ('attended','completed')
+            GROUP BY sc.StudentID, cs.SessionDate, SUBSTRING(cs.StartTime, 1, 5)
+            HAVING COUNT(*) > 1 AND COUNT(DISTINCT cs.StudentClassID) > 1) d");
+        Artisan::call('bugs:verify-reproductions', ['--json' => true]);
+        $raw = Artisan::output();
+        $conditions = json_decode($raw, true, 32, JSON_THROW_ON_ERROR)['conditions'];
+        $this->assertSame(SchedulerEvidence::BUG_CONDITION_CODES, array_column($conditions, 'key'));
+        $row = collect($conditions)->firstWhere('key', 'cross_sc_duplicate_attended_slot');
+        $this->assertSame(7, (int) $old->c);
+        $this->assertSame((int) $old->c, $row['count']);
+        $this->assertSame('OPEN', $row['state']);
+        $this->assertFalse($row['enforced']);
+        $this->assertSame([
+            'repeated_subject' => 2, 'shared_multi_subject' => 2, 'other_multi_subject' => 1, 'unknown_subject' => 2,
+        ], $row['overlap_counts']);
+        $this->assertCount(1, array_column($conditions, 'overlap_counts'));
+
+        // Run the real health projector too. Even a plausible shared plan stays in the amber total.
+        $date = CarbonImmutable::parse('2042-06-06 04:00:00', SchedulerEvidence::TIMEZONE);
+        $job = 'bugs-verify-reproductions';
+        $output = SchedulerEvidence::outputPath($job, $date);
+        $ledger = SchedulerEvidence::ledgerPath($date);
+        SchedulerEvidence::ensureDirectories();
+        @unlink($ledger);
+        try {
+            file_put_contents($output, $raw);
+            SchedulerEvidence::recordCompletion($job, 'success', $date);
+            Artisan::call('scheduler:evidence-summary', ['--date' => $date->toDateString()]);
+            $summary = json_decode(Artisan::output(), true, 32, JSON_THROW_ON_ERROR);
+            $this->assertSame(7, $summary['reconciliation_baseline']['cross_sc_duplicate_attended_slot']);
+            $this->assertSame('amber', $summary['reconciliation_baseline']['status']);
+            $seen = $summary['jobs'][$job]['observed_result']['conditions'];
+            $this->assertSame([$row['overlap_counts']], array_column($seen, 'overlap_counts'));
+        } finally {
+            @unlink($output);
+            @unlink($ledger);
+        }
+
+        $this->withToken($this->directorToken($campus->id))
+            ->getJson('/api/v1/admin/duplicate-sessions/p2-review')->assertOk()->assertJsonPath('data.total', 8);
     }
 
     private function makePackage(int $studentId, int $campusId): int

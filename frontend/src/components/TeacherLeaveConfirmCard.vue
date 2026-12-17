@@ -1,7 +1,9 @@
 <template>
   <section
-    v-if="cases.length > 0 || successNotice"
-    class="tw:mb-4"
+    v-if="visibleCases.length || successNotice || pendingError"
+    ref="section"
+    class="tw:mb-4 tw:scroll-mt-20"
+    tabindex="-1"
     aria-labelledby="teacher-leave-confirm-title"
     data-testid="teacher-leave-confirm-section"
   >
@@ -9,19 +11,25 @@
       <CardHeader class="tw:px-4">
         <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2">
           <CardTitle id="teacher-leave-confirm-title" class="tw:text-base">待確認學生請假與補課時段</CardTitle>
-          <Badge v-if="cases.length > 0" variant="secondary" data-testid="teacher-leave-count">{{ cases.length }} 筆待處理</Badge>
+          <Badge v-if="visibleCases.length > 0" variant="secondary" data-testid="teacher-leave-count">{{ visibleCases.length }} 筆待處理</Badge>
         </div>
-        <p class="tw:m-0 tw:text-sm tw:text-muted-foreground">
-          點開請假案件後，系統會自動篩選不撞堂、不衝堂的可補課時段供勾選；也可留空僅確認請假由分校安排。
+        <p v-if="visibleCases.length" class="tw:m-0 tw:text-sm tw:text-muted-foreground">
+          可提供補課時段給家長選，或只確認請假，交由分校安排。
         </p>
       </CardHeader>
 
       <CardContent class="tw:space-y-3 tw:px-4">
-        <Alert v-if="successNotice" tone="success" :title="successNotice" data-testid="teacher-leave-success" />
-        <Alert v-if="submitError" tone="danger" :title="submitError" data-testid="teacher-leave-error" />
+        <Alert v-if="pendingError" tone="warning" :title="pendingError" data-testid="teacher-leave-pending-error">
+          <Button type="button" variant="outline" size="sm" class="tw:mt-2 tw:min-h-11" :disabled="loadingPending"
+            data-testid="teacher-leave-retry-pending" @click="loadPending">
+            {{ loadingPending ? '載入中…' : '重新載入待辦' }}
+          </Button>
+        </Alert>
+        <Alert v-else-if="successNotice" tone="success" :title="successNotice" data-testid="teacher-leave-success" />
+        <Alert v-if="submitError && !pendingError" tone="danger" :title="submitError" data-testid="teacher-leave-error" />
 
         <div
-          v-for="item in cases"
+          v-for="item in visibleCases"
           :key="item.id"
           class="tw:rounded-md tw:border tw:border-border tw:p-3 tw:space-y-3"
           :data-testid="`teacher-leave-case-${item.id}`"
@@ -41,6 +49,7 @@
               type="button"
               size="sm"
               class="tw:min-h-11"
+              :disabled="submitting || loadingPending"
               :data-testid="`teacher-leave-open-${item.id}`"
               @click="openCase(item)"
             >
@@ -52,14 +61,22 @@
             <p
               v-if="loadingSuggestions"
               class="tw:m-0 tw:text-sm tw:text-muted-foreground"
+              role="status"
               data-testid="teacher-leave-loading-suggestions"
             >
-              正在篩選不撞堂、不衝堂的可補課時段…
+              正在查詢補課時段…
             </p>
+
+            <Alert v-else-if="suggestionError" tone="warning" title="補課時段載入失敗" data-testid="teacher-leave-suggestion-error">
+              <Button type="button" variant="outline" size="sm" class="tw:mt-2 tw:min-h-11" :disabled="submitting"
+                data-testid="teacher-leave-retry-suggestions" @click="readSlots(item)">
+                重新載入時段
+              </Button>
+            </Alert>
 
             <div v-else-if="suggestedSelections.length > 0" class="tw:space-y-2" data-testid="teacher-leave-suggested-list">
               <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2">
-                <span class="tw:text-sm tw:font-medium">系統篩選的無衝堂時段（可直接勾選，最多 {{ MAX_SLOTS }} 個）</span>
+                <span class="tw:text-sm tw:font-medium">可勾選的補課時段（最多 {{ MAX_SLOTS }} 個）</span>
                 <span class="tw:text-sm tw:text-muted-foreground">已選 {{ totalSelectedCount }}/{{ MAX_SLOTS }}</span>
               </div>
               <div class="tw:grid tw:grid-cols-1 tw:gap-2 tw:sm:grid-cols-2">
@@ -85,7 +102,7 @@
             </div>
 
             <p v-else class="tw:m-0 tw:text-sm tw:text-muted-foreground" data-testid="teacher-leave-no-suggestions">
-              系統暫未篩選出近 14 天內的空檔；您可自行填寫補課時段，或直接點「僅確認請假（交分校安排）」。
+              這次沒有找到合適的補課時段。
             </p>
 
             <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2">
@@ -158,7 +175,7 @@
               <Button
                 type="button"
                 class="tw:min-h-11"
-                :disabled="submitting || loadingSuggestions"
+                :disabled="submitting || loadingSuggestions || loadingPending"
                 :data-testid="`teacher-leave-submit-${item.id}`"
                 @click="submitConfirm(item, false)"
               >
@@ -169,7 +186,7 @@
                 type="button"
                 variant="outline"
                 class="tw:min-h-11"
-                :disabled="submitting"
+                :disabled="submitting || loadingPending"
                 :data-testid="`teacher-leave-confirm-only-${item.id}`"
                 @click="submitConfirm(item, true)"
               >
@@ -195,6 +212,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue';
 import { authedFetchRetry401 } from '../lib/authedFetch';
+import { useTeacherLeaveCases } from '../composables/useTeacherLeaveCases';
 import { Alert } from './ui/alert';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
@@ -202,16 +220,18 @@ import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
 
 const MAX_SLOTS = 5;
 
-const cases = ref([]);
+const {
+  visibleCases, cases, pendingError, suggestionError, loadingPending, loadingSuggestions,
+  requireRefresh, loadPending: readPending, loadSuggestions, cancelRead,
+} = useTeacherLeaveCases();
+const section = ref(null);
 const activeCaseId = ref(null);
-const loadingSuggestions = ref(false);
 const suggestedSelections = ref([]);
 const draftSlots = ref([]);
 const submitting = ref(false);
 const submitError = ref('');
 const successNotice = ref('');
 const requestKeys = new Map();
-const suggestedCache = new Map();
 
 const selectedSuggestedCount = computed(
   () => suggestedSelections.value.filter((s) => s.selected).length,
@@ -225,90 +245,60 @@ const totalSelectedCount = computed(
   () => selectedSuggestedCount.value + filledDraftCount.value,
 );
 
-function getRequestKey(caseId) {
-  if (!requestKeys.has(caseId)) {
+function getRequestKey(caseId, slots) {
+  const selection = JSON.stringify(slots);
+  if (requestKeys.get(caseId)?.selection !== selection) {
     const rand = typeof crypto !== 'undefined' && crypto.randomUUID
       ? crypto.randomUUID().slice(0, 16)
       : Math.random().toString(36).slice(2, 14);
-    requestKeys.set(caseId, `tc-${caseId}-${rand}`);
+    requestKeys.set(caseId, { selection, key: `tc-${caseId}-${rand}` });
   }
-  return requestKeys.get(caseId);
+  return requestKeys.get(caseId).key;
 }
 
 async function loadPending() {
-  try {
-    const res = await authedFetchRetry401('/api/v1/leave-cases/pending', {
-      headers: { Accept: 'application/json' },
-    });
-    if (!res.ok) return;
-    const body = await res.json();
-    cases.value = Array.isArray(body?.data) ? body.data : [];
-    suggestedCache.clear();
-  } catch {
-    // Non-blocking secondary queue on TeacherHomePage; keep main work queue undisturbed.
-  }
-}
-
-function applySuggestions(item, list) {
-  const suggestions = Array.isArray(list) ? list.slice(0, MAX_SLOTS) : [];
-  suggestedSelections.value = suggestions.map((s) => ({
-    date: s.date,
-    start_time: String(s.start_time || '').slice(0, 5),
-    end_time: String(s.end_time || '').slice(0, 5),
-    note: s.note || '',
-    selected: true,
-  }));
-  draftSlots.value = suggestions.length > 0
-    ? []
-    : [
-        {
-          date: '',
-          start_time: item.lesson?.start_time || '16:00',
-          end_time: item.lesson?.end_time || '18:00',
-        },
-      ];
-}
-
-async function openCase(item) {
-  activeCaseId.value = item.id;
-  submitError.value = '';
+  if (submitting.value || loadingPending.value) return;
+  await readPending();
+  if (pendingError.value) return;
   successNotice.value = '';
-  suggestedSelections.value = [];
-  draftSlots.value = [];
-
-  if (suggestedCache.has(item.id)) {
-    loadingSuggestions.value = false;
-    applySuggestions(item, suggestedCache.get(item.id));
-    return;
+  for (const id of requestKeys.keys()) {
+    if (!cases.value.some((item) => item.id === id)) requestKeys.delete(id);
   }
+  if (!cases.value.some((item) => item.id === activeCaseId.value)) cancelEdit();
+}
 
-  loadingSuggestions.value = true;
-  try {
-    const res = await authedFetchRetry401(`/api/v1/leave-cases/${item.id}/suggested-slots`, {
-      headers: { Accept: 'application/json' },
-    });
-    if (activeCaseId.value !== item.id) return;
-    const body = res?.ok ? await res.json().catch(() => ({})) : {};
-    const list = Array.isArray(body?.data?.suggested_slots) ? body.data.suggested_slots : [];
-    suggestedCache.set(item.id, list);
-    applySuggestions(item, list);
-  } catch {
-    if (activeCaseId.value !== item.id) return;
-    applySuggestions(item, []);
-  } finally {
-    if (activeCaseId.value === item.id) {
-      loadingSuggestions.value = false;
-    }
-  }
+function blankSlot(item) {
+  return {
+    date: '',
+    start_time: item.lesson?.start_time || '16:00',
+    end_time: item.lesson?.end_time || '18:00',
+  };
+}
+
+function readSlots(item) {
+  if (submitting.value || activeCaseId.value !== item.id) return;
+  loadSuggestions(item.id, (list) => {
+    if (!list) return cancelEdit();
+    // A successful retry must not replace an edited time or opt the teacher into extra slots.
+    const blank = blankSlot(item);
+    const edited = draftSlots.value.length > 1 || draftSlots.value.some((slot) =>
+      slot.date || slot.start_time !== blank.start_time || slot.end_time !== blank.end_time);
+    suggestedSelections.value = list.slice(0, MAX_SLOTS).map((slot) => ({ ...slot, selected: !edited }));
+    if (!edited) draftSlots.value = list.length ? [] : [blank];
+  });
+}
+
+function openCase(item) {
+  if (submitting.value || loadingPending.value) return;
+  cancelEdit();
+  activeCaseId.value = item.id;
+  successNotice.value = '';
+  readSlots(item);
 }
 
 function addSlot(item) {
   if (selectedSuggestedCount.value + draftSlots.value.length >= MAX_SLOTS) return;
-  draftSlots.value.push({
-    date: '',
-    start_time: item.lesson?.start_time || '16:00',
-    end_time: item.lesson?.end_time || '18:00',
-  });
+  draftSlots.value.push(blankSlot(item));
 }
 
 function removeSlot(idx) {
@@ -317,13 +307,15 @@ function removeSlot(idx) {
 
 function cancelEdit() {
   activeCaseId.value = null;
-  loadingSuggestions.value = false;
+  cancelRead();
   suggestedSelections.value = [];
   draftSlots.value = [];
   submitError.value = '';
 }
 
 async function submitConfirm(item, confirmOnly = false) {
+  if (submitting.value || pendingError.value || loadingPending.value || activeCaseId.value !== item.id) return;
+  if (loadingSuggestions.value && !confirmOnly) return;
   submitError.value = '';
   const cleaned = [];
   if (!confirmOnly) {
@@ -363,7 +355,9 @@ async function submitConfirm(item, confirmOnly = false) {
     }
   }
 
+  if (confirmOnly) cancelRead();
   submitting.value = true;
+  const uncertain = '尚未確認送出結果，請先更新待辦。';
   try {
     const res = await authedFetchRetry401(`/api/v1/leave-cases/${item.id}/teacher-confirm`, {
       method: 'POST',
@@ -372,33 +366,43 @@ async function submitConfirm(item, confirmOnly = false) {
         Accept: 'application/json',
       },
       body: JSON.stringify({
-        request_key: getRequestKey(item.id),
+        request_key: getRequestKey(item.id, cleaned),
         slots: cleaned,
       }),
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {
-      submitError.value = body?.message || '送出失敗，請稍後再試';
+      if (res.status === 422) submitError.value = body?.message || '請檢查補課日期與時段。';
+      else requireRefresh(uncertain);
+      return;
+    }
+    const expected = cleaned.length ? 'parent_choosing' : 'teacher_confirmed';
+    if (body?.data?.id !== item.id || body.data.status !== expected) {
+      requireRefresh(uncertain);
       return;
     }
     requestKeys.delete(item.id);
-    suggestedCache.delete(item.id);
     cases.value = cases.value.filter((c) => c.id !== item.id);
-    activeCaseId.value = null;
-    loadingSuggestions.value = false;
-    suggestedSelections.value = [];
-    draftSlots.value = [];
+    cancelEdit();
     const who = item.student_name || '學生';
     successNotice.value = cleaned.length > 0
       ? `已確認 ${who} 請假並提供 ${cleaned.length} 個補課時段，等待家長選擇。`
       : `已確認 ${who} 請假，後續將由分校協助安排補課。`;
   } catch {
-    submitError.value = '網路連線異常，請稍後再試（重送不會重複建立）';
+    requireRefresh(uncertain);
   } finally {
     submitting.value = false;
   }
 }
 
 onMounted(loadPending);
-defineExpose({ refresh: loadPending });
+function focusCases() {
+  section.value?.focus({ preventScroll: true });
+  section.value?.scrollIntoView?.({ block: 'start' });
+}
+
+defineExpose({
+  refresh: loadPending, focusCases, loadingPending, pendingError,
+  count: computed(() => visibleCases.value.length),
+});
 </script>

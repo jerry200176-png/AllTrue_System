@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Services\CrossContractSubjects;
 use App\Services\LegacyAttachmentMigration;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
@@ -32,7 +33,7 @@ final class SchedulerEvidence
     /** Single list of `bugs:verify-reproductions` condition keys: the command refuses to emit any other set. */
     public const BUG_CONDITION_CODES = [
         'attended_session_without_learning_record', 'leave_session_with_live_learning_record',
-        'stranded_prepaid_course', 'duplicate_session_same_slot', 'cross_sc_duplicate_attended_slot',
+        'stranded_prepaid_course', 'duplicate_session_same_slot', CrossContractSubjects::KEY,
         'remaining_sessions_diverges_from_derived', 'package_over_debit', 'session_debited_twice',
         'shared_pool_member_generation_stopped',
         'unpaid_charge_vs_rate_count', 'paid_flag_vs_invoice', 'screen_amount_vs_resolver', 'lesson_teacher_disagreement',
@@ -479,8 +480,26 @@ final class SchedulerEvidence
             return null;
         }
         // Validation precedes the existing projector; labels, errors, IDs and
-        // unknown fields are never included in its three-field condition rows.
+        // unknown fields are never included in its condition rows.
         return self::summarizeOutput('bugs-verify-reproductions', $output);
+    }
+
+    /** Ignore malformed optional details without losing the legacy total or changing run status. */
+    private static function overlapCounts(array $condition): array
+    {
+        $raw = $condition['overlap_counts'] ?? null;
+        if (($condition['key'] ?? null) !== CrossContractSubjects::KEY || !is_int($condition['count'] ?? null)
+            || !is_array($raw) || count($raw) !== count(CrossContractSubjects::BUCKETS)) {
+            return [];
+        }
+        $counts = [];
+        foreach (CrossContractSubjects::BUCKETS as $key) {
+            if (!is_int($raw[$key] ?? null) || $raw[$key] < 0) {
+                return [];
+            }
+            $counts[$key] = $raw[$key];
+        }
+        return array_sum($counts) === $condition['count'] ? ['overlap_counts' => $counts] : [];
     }
 
     /** Only aggregate results may leave the private scheduler output. */
@@ -689,8 +708,8 @@ final class SchedulerEvidence
                     'key' => $condition['key'] ?? 'unknown',
                     'count' => (int) ($condition['count'] ?? 0),
                     'state' => $condition['state'] ?? 'unknown',
-                    // Census conditions only (absent for COUNT(*) ones): bills not evaluated, and 1 when the census itself failed.
-                ] + (is_int($condition['unevaluated'] ?? null) ? ['unevaluated' => $condition['unevaluated']] : [])
+                ] + self::overlapCounts($condition)
+                    + (is_int($condition['unevaluated'] ?? null) ? ['unevaluated' => $condition['unevaluated']] : [])
                     + (is_int($condition['census_error'] ?? null) ? ['census_error' => $condition['census_error']] : [])
                     + (is_bool($condition['truncated'] ?? null) ? ['truncated' => $condition['truncated']] : []), $decoded['conditions']),
             ];

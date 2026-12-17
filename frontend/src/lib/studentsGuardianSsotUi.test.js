@@ -16,9 +16,11 @@ assert.ok(
   'parent name/phone editors must be gated by showLegacyParentFields'
 );
 assert.ok(
-  source.includes("showLegacyParentFields = computed(() => !editingStudentId.value || !multiGuardianEnabled.value)"),
+  source.includes("showLegacyParentFields = computed(() => !editingStudentId.value || multiGuardianEnabled.value === false)"),
   'legacy parent fields only for create or flag-off edit'
 );
+assert.ok(source.includes('const multiGuardianEnabled = ref(null)'),
+  'a pending guardian lookup must not allow saving legacy parent fields');
 assert.ok(
   source.includes('Guardians SSOT when multi-guardian edit UI is active'),
   'submit must omit parent_* when guardians SSOT is active'

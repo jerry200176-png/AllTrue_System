@@ -569,7 +569,7 @@
         @unread-change="onUnreadChange"
       />
       <KeepAlive><SmartCalendar v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && active === 'calendar'" :branch-id="currentBranch" :branch-name="currentBranchName" :user-role="role" :user-id="session.user.id" :initial-teacher-id="initialTeacherIdForNav" :initial-student-id="calendarInitialStudentId" :initial-course-id="calendarInitialCourseId" :initial-date="calendarInitialDate" :reset-week-token="calendarResetToken" :initial-intent="calendarInitialIntent" @clear-initial-teacher="initialTeacherIdForNav = null" @clear-initial-intent="calendarInitialIntent = ''" @clear-initial-context="clearCalendarNavigationContext" @navigate="onNavigateFromNotifications" /></KeepAlive>
-      <KeepAlive><StudentsList v-if="!isPasswordChangeLocked && directorBranchReady && active === 'students'" :branch-id="currentBranch" :initial-student-id="studentFocusIdForNav" :initial-course-id="studentFocusCourseIdForNav" :initial-student-intent="studentFocusIntentForNav" :user-role="role" :can-open-course-sessions="canOpenStudentCourseSessions" @clear-initial-student="clearStudentNavigationContext" @navigate="onNavigateFromNotifications" /></KeepAlive>
+      <KeepAlive :key="'students:' + pageCacheRevision"><StudentsList v-if="!isPasswordChangeLocked && directorBranchReady && active === 'students'" :branch-id="currentBranch" :initial-student-id="studentFocusIdForNav" :initial-course-id="studentFocusCourseIdForNav" :initial-student-intent="studentFocusIntentForNav" :user-role="role" :can-open-course-sessions="canOpenStudentCourseSessions" @clear-initial-student="clearStudentNavigationContext" @navigate="onNavigateFromNotifications" /></KeepAlive>
       <KeepAlive><TuitionCollectionPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'tuition-collect'" :branch-id="currentBranch" :initial-tab="tuitionInitialTab" :initial-student-id="tuitionInitialStudentId" :initial-course-id="tuitionInitialCourseId" @clear-initial-tab="tuitionInitialTab = ''" @clear-initial-context="clearTuitionNavigationContext" @navigate="onNavigateFromCourseManagement" /></KeepAlive>
       <ParttimePayrollPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'parttime-payroll' && !pinModalActive" :branch-id="currentBranch" :branch-name="currentBranchName" :user-role="role" />
       <TeacherEligibilityPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'teacher-eligibility' && !pinModalActive" :branch-id="currentBranch" :user-role="role" :user-id="session.user.id" />
@@ -612,6 +612,8 @@
       <ProfileCenterPage
         v-if="(isTeacher || isDirector) && active === 'profile'"
         :token="session?.access_token ?? ''"
+        :branch-id="isDirector && directorBranchReady ? currentBranch : null"
+        :branch-name="currentBranchName"
         :force-password-change="isPasswordChangeLocked"
         :initial-tab="isPasswordChangeLocked ? 'security' : (profileFocusTab || 'profile')"
         @profile-updated="onProfileUpdated"
@@ -876,7 +878,7 @@ import { ArrowLeft, CalendarDays, ChevronDown, ClipboardCheck, ClipboardList, Gr
 import { computed, nextTick, ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { isDirectorRole } from './lib/roleCapabilities.js';
 import TextSizeToggle from './components/TextSizeToggle.vue';
-import { defineAsyncPage } from './components/defineAsyncPage.js';
+import { defineAsyncControl, defineAsyncPage } from './components/defineAsyncPage.js';
 import { supabase } from './supabase';
 import { useDirectorBranchAuthorization } from './lib/directorBranchAuthorization';
 import {
@@ -908,6 +910,8 @@ import directorMissionSceneUrl from './assets/onboarding/director-daily-control-
 import Login from './pages/Login.vue';
 
 const asyncPage = (loader) => defineAsyncPage(trackLoader(loader));
+const AmbientMusicPlayer = defineAsyncControl(() => import('./components/AmbientMusicPlayer.vue'));
+const RoleFeatureMapSection = defineAsyncControl(() => import('./components/RoleFeatureMapSection.vue'));
 const ParentPortal = asyncPage(() => import('./pages/ParentPortal.vue'));
 const AdmissionInquiriesPage = asyncPage(() => import('./pages/AdmissionInquiriesPage.vue'));
 const TrueFitApp = asyncPage(() => import('./pages/TrueFitApp.vue'));
@@ -943,8 +947,6 @@ const ReleaseNotesPage      = asyncPage(() => import('./pages/ReleaseNotesPage.v
 const NightlyReconcilePanel  = asyncPage(() => import('./pages/NightlyReconcilePanel.vue'));
 const BillCorrectionLogPage  = asyncPage(() => import('./pages/BillCorrectionLogPage.vue'));
 const DuplicateSessionReviewPage = asyncPage(() => import('./pages/DuplicateSessionReviewPage.vue'));
-import AmbientMusicPlayer from './components/AmbientMusicPlayer.vue';
-import RoleFeatureMapSection from './components/RoleFeatureMapSection.vue';
 import BugReportLauncher from './components/BugReportLauncher.vue';
 import PinLockModal from './components/PinLockModal.vue';
 import ToastStack from './components/app-overlay/ToastStack.vue';
@@ -2056,6 +2058,8 @@ function clearExamNavigationContext() {
 // Pages wrapped in <KeepAlive> in the template: their state survives a switch away and back.
 const KEEP_ALIVE_PAGES = new Set(['director', 'course-mgmt', 'students', 'tuition-collect', 'calendar']);
 const pageScroll = new Map();
+// Remount the outer cache so a visit to A → B → A does not revive an old editor.
+const pageCacheRevision = ref(0);
 
 function setActivePage(page, { history = 'push', preserveInboxContext = false } = {}) {
   page = retiredPageTarget(page);
@@ -2986,6 +2990,9 @@ const onPasswordChangeComplete = async () => {
 
 // F15: a new report and visible messages must all belong to the same scope.
 watch([() => getSessionUserId(session.value), role, () => inboxScopeKey(currentBranch.value)], () => {
+  pageCacheRevision.value += 1;
+  clearStudentNavigationContext();
+  pageScroll.delete('students');
   settleConfirm(false); // A shared dialog may still refer to the previous page.
   clearUiBreadcrumbs();
   toast.clear();

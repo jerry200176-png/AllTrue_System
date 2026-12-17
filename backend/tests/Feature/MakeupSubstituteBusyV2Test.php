@@ -93,6 +93,49 @@ class MakeupSubstituteBusyV2Test extends TestCase
         $this->assertSame([], $this->guard());
     }
 
+    public function test_batch_credits_only_the_resolved_makeup_substitute_for_each_start(): void
+    {
+        $this->flag(true);
+        $third = (int) User::create([
+            'LoginName' => 'third@item9.example.com', 'Name' => '第三位', 'PSW' => 'x', 'type' => 'T',
+            'phone' => '0988123312', 'MustChangePassword' => false,
+        ])->id;
+        $course = DB::table('schedules')->where('id', 9)->value('student_course_id');
+        DB::table('StudentClass')->where('ID', $course)->update(['teaching_campus_id' => 2]);
+        $session = ClassSession::create([
+            'StudentClassID' => $course, 'SessionDate' => self::DATE,
+            'StartTime' => '12:00', 'EndTime' => '13:00', 'Status' => 'scheduled',
+        ]);
+        $schedule = (array) DB::table('schedules')->where('id', 9)->first();
+        unset($schedule['id']);
+        $secondId = DB::table('schedules')->insertGetId(array_replace($schedule, [
+            'start_time' => '12:00', 'end_time' => '13:00',
+        ]));
+        LearningRecord::create([
+            'StudentClassID' => $course, 'ClassSessionID' => $session->id, 'TeacherID' => $third,
+            'Status' => 'pending', 'Content' => '', 'SessionDate' => self::DATE, 'StartTime' => '12:00', 'EndTime' => '13:00',
+        ]);
+
+        $service = app(SubstituteService::class);
+        $ids = [$third, $this->aId, $this->bId];
+        $read = fn (array $except = [], ?int $student = null) => $service->busySlotsWithCapacityByTeacher($ids, self::DATE, $except, $student);
+        $slots = $read();
+        foreach ($ids as $id) {
+            $this->assertSame($service->collectTeacherBusySlotsWithCapacity($id, self::DATE), $slots[$id]);
+        }
+        $this->assertSame(['10:00'], array_column($slots[$this->bId], 'start_time'));
+        $this->assertSame(['12:00'], array_column($slots[$third], 'start_time'));
+        $this->assertSame([2], array_column($slots[$third], 'campus_id'));
+        $this->assertSame([], $read([$secondId])[$third]);
+        $this->assertSame([], $read([], $this->studentId)[$this->bId]);
+
+        DB::table('LearningRecord')->where('TeacherID', $third)->update(['VoidedAt' => now()]);
+        $this->assertSame([], $read()[$third]);
+        $this->assertSame($slots[$this->bId], $read()[$this->bId]);
+        $this->flag(false);
+        $this->assertSame([], $read()[$this->bId]);
+    }
+
     public function test_partner_makeup_reserves_the_teaching_campus_on_preview_and_locked_apply(): void
     {
         $this->flag(true); // Course ownership and its assignment rollout remain at the student's campus.

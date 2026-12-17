@@ -102,7 +102,9 @@ class SubstituteService
             ->get();
         $sessionRows = $this->keepContractTeacherSessions($sessionRows);
 
-        [$sessionRows, $scheduleRows] = $this->applyGuardLiveRowRules($teacherId, $ymd, $excludeScheduleIds, $sessionRows, $scheduleRows);
+        [$sessionRows, $scheduleRows] = $this->applyGuardLiveRowRules(
+            $ymd, $this->guardRows([$teacherId], $ymd, $excludeScheduleIds), $sessionRows, $scheduleRows
+        );
         // #3590 item 9 (flag on): a substitute on a makeup occurrence is busy too.
         $scheduleRows = $scheduleRows->concat(SubstituteScheduleService::makeupOccurrencesTaughtBy($teacherId, $ymd, $excludeScheduleIds, $excludeStudentId));
 
@@ -161,7 +163,21 @@ class SubstituteService
      */
     public function collectTeacherBusySlotsWithCapacity(int $teacherId, string $date, array $excludeScheduleIds = [], ?int $excludeStudentId = null): array
     {
-        if ($teacherId <= 0) {
+        return $this->busySlotsWithCapacityByTeacher([$teacherId], $date, $excludeScheduleIds, $excludeStudentId)[$teacherId] ?? [];
+    }
+
+    /**
+     * Read the same day's sources once for an already scoped list. Count occupants separately per teacher.
+     * A teacher with no lessons must keep their own empty list. Nothing is shared between requests.
+     *
+     * @param  int[]  $teacherIds
+     * @param  int[]  $excludeScheduleIds
+     * @return array<int, list<array<string, mixed>>>
+     */
+    public function busySlotsWithCapacityByTeacher(array $teacherIds, string $date, array $excludeScheduleIds = [], ?int $excludeStudentId = null): array
+    {
+        $teacherIds = array_values(array_unique(array_filter(array_map('intval', $teacherIds), static fn (int $id) => $id > 0)));
+        if ($teacherIds === []) {
             return [];
         }
         $ymd = Carbon::parse($date)->toDateString();
@@ -173,11 +189,11 @@ class SubstituteService
         $sessionQuery = DB::table('ClassSession as cs')
             ->join('StudentClass as sc', 'cs.StudentClassID', '=', 'sc.ID')
             ->leftJoin('Student as st', 'sc.StudentID', '=', 'st.id')
-            ->where('sc.TeacherID', $teacherId)
+            ->whereIn('sc.TeacherID', $teacherIds)
             ->whereDate('cs.SessionDate', $ymd)
             ->where(fn ($q) => $q->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
             ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses())
-            ->whereNotExists(function ($sub) use ($teacherId) {
+            ->whereNotExists(function ($sub) {
                 $sub->select(DB::raw(1))
                     ->from('schedules as sub_sched')
                     ->whereColumn('sub_sched.student_course_id', 'cs.StudentClassID')
@@ -185,12 +201,14 @@ class SubstituteService
                     ->whereRaw('SUBSTRING(sub_sched.start_time, 1, 5) = SUBSTRING(cs.StartTime, 1, 5)')
                     ->where('sub_sched.status', 'scheduled')
                     ->whereNotNull('sub_sched.original_schedule_id')
-                    ->where('sub_sched.teacher_id', '!=', $teacherId);
+                    ->whereColumn('sub_sched.teacher_id', '!=', 'sc.TeacherID');
             });
         if ($excludeStudentId) {
             $sessionQuery->where('sc.StudentID', '!=', $excludeStudentId);
         }
+        // A multi-teacher range may scan by student instead of by course, changing slot and occupant order.
         $sessionRows = $sessionQuery
+            ->when(count($teacherIds) > 1, fn ($q) => $q->orderBy('sc.ID')->orderBy('cs.id'))
             ->select(
                 'cs.StartTime as start_time',
                 'cs.EndTime as end_time',
@@ -210,12 +228,13 @@ class SubstituteService
         // 來源 2：schedules (status=scheduled)，透過 StudentClass 取得 ClassType
         // 使用 Query Builder（非 Eloquent），避免 join 後 student_id alias 被 Model 丟棄。
         $scheduleQuery = DB::table('schedules')
-            ->where('schedules.teacher_id', $teacherId)
+            ->whereIn('schedules.teacher_id', $teacherIds)
             ->whereDate('schedules.schedule_date', $ymd)
             ->where('schedules.status', 'scheduled')
             ->leftJoin('StudentClass as sc2', 'sc2.ID', '=', 'schedules.student_course_id')
             ->select(
                 'schedules.id',
+                'schedules.teacher_id',
                 'schedules.start_time',
                 'schedules.end_time',
                 DB::raw('COALESCE(sc2.teaching_campus_id, schedules.branch_id) as branch_id'),
@@ -234,13 +253,42 @@ class SubstituteService
         }
         // #1296：ClassSession 已全數取消的 scheduled 例外 row 不再佔用時段
         SubstituteScheduleService::excludeLeaveAnchors($scheduleQuery);
+        if (count($teacherIds) > 1) {
+            $scheduleQuery->orderBy('schedules.id');
+        }
         $scheduleRows = app(StaleScheduleExceptionFilter::class)
             ->rejectStale($scheduleQuery->get(), $ymd);
 
-        [$sessionRows, $scheduleRows] = $this->applyGuardLiveRowRules($teacherId, $ymd, $excludeScheduleIds, $sessionRows, $scheduleRows);
-        // #3590 item 9 (flag on): a substitute on a makeup occurrence is busy too.
-        $scheduleRows = $scheduleRows->concat(SubstituteScheduleService::makeupOccurrencesTaughtBy($teacherId, $ymd, $excludeScheduleIds, $excludeStudentId));
+        $sessions = $sessionRows->groupBy('teacher_id');
+        $schedules = collect($scheduleRows)->groupBy('teacher_id');
+        $guardRows = $this->guardRows($teacherIds, $ymd, $excludeScheduleIds)->groupBy('teacher_id');
+        $makeups = SubstituteScheduleService::makeupOccurrencesByTeacher($teacherIds, $ymd, $excludeScheduleIds, $excludeStudentId);
+        $holds = ScheduleGuardService::heldTrialsByTeacher($teacherIds, $ymd);
 
+        $entries = [];
+        foreach ($teacherIds as $id) {
+            [$live, $planned] = $this->applyGuardLiveRowRules(
+                $ymd, $guardRows->get($id, collect()), $sessions->get($id, []), $schedules->get($id, [])
+            );
+            // #3590: a substitute's makeup is added after the normal schedule precedence rules.
+            foreach ($this->capacityEntries($live, $planned->concat($makeups[$id] ?? []), $holds->get($id, [])) as $entry) {
+                $entries[] = ['teacher_id' => $id] + $entry;
+            }
+        }
+
+        // Fetch all trial targets once, then keep overlap checks within each teacher's timetable.
+        $guard = app(ScheduleGuardService::class);
+        $byTeacher = collect($guard->withTrialTargets($entries))->groupBy('teacher_id');
+        $result = [];
+        foreach ($teacherIds as $id) {
+            $result[$id] = $this->calculateCapacity($byTeacher->get($id)?->all() ?? [], $guard);
+        }
+
+        return $result;
+    }
+
+    private function capacityEntries(iterable $sessionRows, iterable $scheduleRows, iterable $holds): array
+    {
         // 彙整原始 slots（每個 slot = 1 位學生的 1 堂課）
         $rawSlots = [];
         foreach ($sessionRows as $row) {
@@ -283,7 +331,7 @@ class SubstituteService
         }
 
         // 試聽暫留 (in-app #575): one anonymous trial seat, the same entry the write guard counts.
-        foreach (ScheduleGuardService::heldTrialHolds($teacherId, null, $ymd, $ymd) as $hold) {
+        foreach ($holds as $hold) {
             $rawSlots[] = [
                 'start_time' => $this->hhmm($hold->start_time),
                 'end_time'   => $this->hhmm($hold->end_time),
@@ -298,16 +346,15 @@ class SubstituteService
             ];
         }
 
-        if (empty($rawSlots)) {
-            return [];
-        }
+        return $rawSlots;
+    }
 
+    private function calculateCapacity(array $rawSlots, ScheduleGuardService $guard): array
+    {
         // Unique students across overlapping rows, then remaining vs THIS row's
         // class type (#1889). Do not use another class type's remaining=0 to
         // mark a mixed 1-on-3 slot full. Do not mergeBusySlots (keep metadata).
         // #4368: classify trials with the write guard's own one-on-three rule (G-007), not capacity 1.
-        $guard = app(ScheduleGuardService::class);
-        $rawSlots = $guard->withTrialTargets($rawSlots);
         $result = [];
         foreach ($rawSlots as $slot) {
             $occupants = [];
@@ -367,28 +414,33 @@ class SubstituteService
         ]));
     }
 
-    /**
-     * 與 ScheduleGuardService::buildTeacherDateOccupancyEntries 相同的「活課」規則（F8：三個入口算法一致）：
-     * 同課程當日有 leave/rescheduled 的 schedules row → 該課程 ClassSession 視為空出；
-     * 課程當日已有 ClassSession → 忽略其 schedules(scheduled) 覆寫 row。
-     *
-     * @param  int[]  $excludeScheduleIds
-     * @param  iterable<object>  $sessionRows  需含 course_id
-     * @param  iterable<object>  $scheduleRows  需含 student_course_id
-     * @return array{0: \Illuminate\Support\Collection, 1: \Illuminate\Support\Collection}
-     */
-    private function applyGuardLiveRowRules(int $teacherId, string $ymd, array $excludeScheduleIds, iterable $sessionRows, iterable $scheduleRows): array
+    /** One query for planned rows and their course's Stop flag. */
+    private function guardRows(array $teacherIds, string $ymd, array $excludeScheduleIds): Collection
     {
-        // One query: schedules LEFT JOIN StudentClass also yields the Stop flag (no separate lookup).
         $rowsQuery = DB::table('schedules')
             ->leftJoin('StudentClass as sc_stop', 'sc_stop.ID', '=', 'schedules.student_course_id')
-            ->where('schedules.teacher_id', $teacherId)
+            ->whereIn('schedules.teacher_id', $teacherIds)
             ->whereDate('schedules.schedule_date', $ymd)
             ->where('schedules.student_course_id', '>', 0);
         if (!empty($excludeScheduleIds)) {
             $rowsQuery->whereNotIn('schedules.id', $excludeScheduleIds);
         }
-        $rows = $rowsQuery->get(['schedules.id', 'schedules.student_course_id', 'schedules.start_time', 'schedules.status', 'sc_stop.Stop']);
+
+        return $rowsQuery->get(['schedules.id', 'schedules.teacher_id', 'schedules.student_course_id', 'schedules.start_time', 'schedules.status', 'sc_stop.Stop']);
+    }
+
+    /**
+     * 與 ScheduleGuardService::buildTeacherDateOccupancyEntries 相同的「活課」規則（F8：三個入口算法一致）：
+     * 同課程當日有 leave/rescheduled 的 schedules row → 該課程 ClassSession 視為空出；
+     * 課程當日已有 ClassSession → 忽略其 schedules(scheduled) 覆寫 row。
+     *
+     * @param  Collection  $rows  Only rows for this teacher
+     * @param  iterable<object>  $sessionRows  需含 course_id
+     * @param  iterable<object>  $scheduleRows  需含 student_course_id
+     * @return array{0: \Illuminate\Support\Collection, 1: \Illuminate\Support\Collection}
+     */
+    private function applyGuardLiveRowRules(string $ymd, Collection $rows, iterable $sessionRows, iterable $scheduleRows): array
+    {
         $stopped = $rows->where('Stop', 1)->pluck('student_course_id')->flip()->all();
         $freed = SubstituteScheduleService::freedOccurrences($rows, $ymd);
 

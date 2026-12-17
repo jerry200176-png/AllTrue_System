@@ -1,0 +1,8 @@
+updates:
+  - id: parent-2026-12-16-pending-makeups
+    published_at: "2026-12-16"
+    expires_at: "2027-01-15"
+    kind: improvement
+    title: 到「課表」找待選補課
+    summary: 進行中的課程即使過了原上課日，仍可在「待選補課」找到老師提供的有效時段。
+    details: 如果畫面提示還無法確認預約結果，請按「重新載入時段」。這只會查詢結果，不會再送一次預約。

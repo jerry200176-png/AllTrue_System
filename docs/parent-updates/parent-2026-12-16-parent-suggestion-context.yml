@@ -1,0 +1,8 @@
+updates:
+  - id: parent-2026-12-16-parent-suggestion-context
+    published_at: "2026-12-16"
+    expires_at: "2027-01-15"
+    kind: resolved_issue
+    title: 送出建議前能看見收件分校
+    summary: 到「學習」的「給補習班的建議」，先確認孩子姓名和收件分校。
+    details: 在同一位孩子和分校下切換分頁，填到一半的內容會保留。如果送出失敗，可以直接修改再送。

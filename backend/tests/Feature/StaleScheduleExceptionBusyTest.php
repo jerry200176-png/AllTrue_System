@@ -10,6 +10,7 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
 use App\Models\UserCampus;
+use App\Services\SubstituteService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -137,6 +138,14 @@ class StaleScheduleExceptionBusyTest extends TestCase
             'Leftover scheduled at the intermediate 17:00 slot must not occupy after ClassSession moved to 19:00'
         );
         $this->assertContains('19:00', $starts, 'Live ClassSession at 19:00 must remain busy');
+
+        $service = app(SubstituteService::class);
+        $ids = [$s['regularId'], $s['subId']];
+        $batch = $service->busySlotsWithCapacityByTeacher($ids, self::DATE);
+        foreach ($ids as $id) {
+            $this->assertSame($service->collectTeacherBusySlotsWithCapacity($id, self::DATE), $batch[$id]);
+        }
+        $this->assertSame($starts, array_column($batch[$s['subId']], 'start_time'));
     }
 
     public function test_same_day_leave_plus_makeup_schedule_still_busy(): void

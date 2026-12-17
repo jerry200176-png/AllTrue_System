@@ -70,7 +70,7 @@
           <div class="tw:flex tw:items-center tw:justify-between tw:gap-3">
             <div class="tw:min-w-0 tw:flex-1">
               <h2 class="tw:m-0 tw:truncate tw:text-tpl-page tw:font-bold tw:tracking-tight tw:text-foreground">{{ dashboard.student?.name || '學生' }}</h2>
-              <p v-if="dashboard.student?.grade || dashboard.student?.campus_name" class="tw:m-0 tw:mt-0.5 tw:text-tpl-caption tw:text-tpl-secondary">
+              <p v-if="dashboard.student?.grade || dashboard.student?.campus_name" class="tw:m-0 tw:mt-0.5 tw:[overflow-wrap:anywhere] tw:text-tpl-caption tw:text-tpl-secondary">
                 {{ [dashboard.student?.grade, dashboard.student?.campus_name].filter(Boolean).join('・') }}
               </p>
             </div>
@@ -95,10 +95,10 @@
                 v-for="s in students"
                 :key="s.id"
                 type="button"
-                class="pp-chip tw:inline-flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:rounded-full tw:border-0 tw:px-4 tw:text-tpl-caption tw:font-semibold tw:transition-colors tw:disabled:opacity-60"
+                class="pp-chip tw:inline-flex tw:min-h-11 tw:max-w-full tw:[overflow-wrap:anywhere] tw:cursor-pointer tw:items-center tw:rounded-full tw:border-0 tw:px-4 tw:text-tpl-caption tw:font-semibold tw:transition-colors tw:disabled:opacity-60"
                 :class="s.id === dashboard.student?.id ? 'active tw:bg-primary tw:text-primary-foreground' : 'tw:bg-secondary tw:text-foreground tw:hover:bg-muted'"
                 :aria-pressed="s.id === dashboard.student?.id"
-                :disabled="switchingStudent || switchingCampus"
+                :disabled="switchingScope"
                 @click="switchStudent(s.id)"
               >
                 {{ s.name }}
@@ -108,13 +108,13 @@
           </div>
 
           <!-- Cross-campus scope selector -->
-          <div v-if="(dashboard.enrollments || []).length > 1" class="tw:border-t tw:border-border tw:pt-3" role="group" aria-labelledby="parent-campus-switcher-label">
+          <div v-if="showCampusScope" class="tw:border-t tw:border-border tw:pt-3" role="group" aria-labelledby="parent-campus-switcher-label">
             <label id="parent-campus-switcher-label" class="tw:mb-1.5 tw:block tw:text-tpl-caption tw:text-tpl-secondary" for="parent-campus-scope">分校範圍</label>
             <select
               id="parent-campus-scope"
               v-model="campusScope"
               class="pp-campus-select tw:min-h-11 tw:w-full tw:rounded-xl tw:border tw:border-border tw:bg-card tw:px-3 tw:text-tpl-body tw:text-foreground"
-              :disabled="switchingStudent || switchingCampus"
+              :disabled="switchingScope"
               @change="switchCampusScope"
             >
               <option value="all">全部分校</option>
@@ -142,7 +142,7 @@
       <template v-if="activeTab === 'learning'">
         <div id="parent-panel-learning" class="tw:flex tw:flex-col tw:gap-4" role="tabpanel" aria-labelledby="parent-tab-learning">
 
-        <ParentLearningExtras section="top" :announcements="dashboard.announcements || []" />
+        <ParentLearningExtras v-if="dashboard.announcements?.length" section="top" :announcements="dashboard.announcements" />
 
         <!-- 這週的讀書任務（唯讀，#5269）：換孩子會換 token，元件跟著重載 -->
         <ParentStudyWeek :key="token" :token="token" />
@@ -150,6 +150,7 @@
 
         <!-- Learning Records — Apple Card -->
         <ParentLearningRecordsCard
+          v-if="!switchingStudent && !switchingCampus"
           :all-learning-records="allLearningRecords"
           :learning-records-by-subject="learningRecordsBySubject"
           :visible-learning-record-groups="visibleLearningRecordGroups"
@@ -165,6 +166,7 @@
           :feedback-length="feedbackLength"
           :can-submit-feedback="canSubmitFeedback"
           :format-feedback-time="formatFeedbackTime"
+          @panel-ready="revealPanel('records')"
           @jump-feedback="jumpToFirstFeedbackSlot"
           @toggle-record="toggleRecord"
           @feedback-box-open="onFeedbackBoxOpen"
@@ -183,13 +185,16 @@
           :show-all-attendance="showAllAttendance"
           :cross-campus-actions-enabled="crossCampusActionsEnabled"
           :fb-categories="fbCategories"
-          v-model:fb-category="fbCategory"
-          v-model:fb-rating="fbRating"
-          v-model:fb-content="fbContent"
-          :fb-submitting="fbSubmitting"
-          :fb-success="fbSuccess"
-          :fb-error="fbError"
+          :fb-student="dashboard.student"
+          :fb-switching="suggestionSwitching"
+          v-model:fb-category="suggestion.category"
+          v-model:fb-rating="suggestion.rating"
+          v-model:fb-content="suggestion.content"
+          :fb-submitting="suggestion.submitting"
+          :fb-success="suggestion.success"
+          :fb-error="suggestion.error"
           :fb-can-submit="fbCanSubmit"
+          @panel-ready="revealPanel('attendance')"
           @show-all-attendance="showAllAttendance = true"
           @submit-voice="submitFeedbackForm"
         />
@@ -201,18 +206,22 @@
       <!-- ═══ Tab: 課表 ═══ -->
       <ParentScheduleTab
         v-if="activeTab === 'schedule'"
+        @panel-ready="revealPanel('schedule')"
         :remaining-by-subject="dashboard.remaining_by_subject || {}"
         :upcoming-sessions="dashboard.upcoming_sessions || []"
         :classes="dashboard.classes || []"
         :lesson-views="lessonViews"
         :current-month-label="dashboard.current_month_label || '本月'"
         :can-request-leave="canRequestLeave"
-        :leave-session-id="leaveSessionId"
+        :leave-session-id="switchingScope ? null : leaveSessionId"
         v-model:leave-reason="leaveReason"
         :leave-submitting="leaveSubmitting"
         :leave-error="leaveError"
-        :leave-success="leaveSuccess"
-        :token="token"
+        :leave-success="switchingScope ? '' : leaveSuccess"
+        :pending-makeups="dashboard.pending_makeups"
+        :refreshing-makeups="refreshingMakeups"
+        :token="makeupToken"
+        @refresh-makeups="refreshMakeups"
         @open-leave="openLeaveBox"
         @close-leave="closeLeaveBox"
         @submit-leave="submitLeaveRequest"
@@ -243,7 +252,6 @@
         :learning-feedback-push="learningFeedbackPush"
         :telegram-bind-available="Boolean(dashboard?.student?.telegram_bind_available)"
         :token="token"
-        :parent-release-notes="parentReleaseNotes"
         @toggle-feedback-push="onLearningFeedbackPushToggle"
         @logout="logout"
       />
@@ -276,29 +284,33 @@
 
 <script setup>
 import { BookOpen, CalendarDays, Home, Loader2, ReceiptText, Settings } from 'lucide-vue-next';
-import { onMounted, ref, computed, reactive, nextTick, watch } from 'vue';
-import { getParentDashboard, parentLogin, parentLoginLine, parentSwitchStudent, upsertParentLearningRecordFeedback, parentReplyLearningRecordFeedback, getParentLearningRecordFeedback, submitParentFeedback, parentRequestLeave, getParentNotificationPreferences, setParentNotificationPreferences } from '../api';
+import { onBeforeUnmount, onMounted, ref, computed, nextTick, watch } from 'vue';
+import { recordsPerPage, useParentLearningPages } from '../composables/useParentLearningPages';
+import { getParentDashboard, parentLogin, parentLoginLine, parentSwitchStudent, upsertParentLearningRecordFeedback, parentReplyLearningRecordFeedback, getParentLearningRecordFeedback, parentRequestLeave, getParentNotificationPreferences, setParentNotificationPreferences } from '../api';
 import { trackParentPortalEvent } from '../lib/adoptionTelemetry';
-import { listActiveParentUpdates } from '../lib/parentReleaseNotes';
 import { useParentSession } from '../composables/useParentSession';
+import { defineAsyncControl } from '../components/defineAsyncPage';
 import ParentHome from '../components/parent/ParentHome.vue';
-import ParentScheduleTab from '../components/parent/ParentScheduleTab.vue';
-import ParentBillingTab from '../components/parent/ParentBillingTab.vue';
-import ParentLearningRecordsCard from '../components/parent/ParentLearningRecordsCard.vue';
-import ParentLearningExtras from '../components/parent/ParentLearningExtras.vue';
 import ParentLoginCard from '../components/parent/ParentLoginCard.vue';
 import ParentSettingsTab from '../components/parent/ParentSettingsTab.vue';
-import ParentStudyWeek from '../components/parent/ParentStudyWeek.vue';
-import ParentExamResults from '../components/parent/ParentExamResults.vue';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SlidingIndicator } from '../components/motion';
+import { useParentSuggestion } from '../composables/useParentSuggestion';
 import { pickNextLesson, pickAmountDueForDashboard, pickLatestFeedback } from '../lib/parentHome';
 import { lessonStatusLabel } from '../lib/parentLabels';
 import { isSessionStartedOrPast, isLateLeave, canRequestParentLeave } from '../lib/parentLeavePolicy';
 import { courseLessonView } from '../lib/parentCourseLessons';
+
+// Keep login, home and settings (including logout) available without another download.
+const ParentScheduleTab = defineAsyncControl(() => import('../components/parent/ParentScheduleTab.vue'), { panel: true });
+const ParentBillingTab = defineAsyncControl(() => import('../components/parent/ParentBillingTab.vue'), { panel: true });
+const ParentLearningRecordsCard = defineAsyncControl(() => import('../components/parent/ParentLearningRecordsCard.vue'), { panel: true });
+const ParentLearningExtras = defineAsyncControl(() => import('../components/parent/ParentLearningExtras.vue'));
+const ParentStudyWeek = defineAsyncControl(() => import('../components/parent/ParentStudyWeek.vue'));
+const ParentExamResults = defineAsyncControl(() => import('../components/parent/ParentExamResults.vue'));
 
 function resolveParentLiffId() {
   const q = new URLSearchParams(window.location.search);
@@ -365,7 +377,6 @@ const learningFeedbackPush = ref(true);
 const notificationPrefsLoading = ref(false);
 const notificationPrefsSaving = ref(false);
 const notificationPrefsError = ref('');
-const expandedRecords = reactive(new Set());
 const showAllAttendance = ref(false);
 // in-app #418: one lesson-date view per course card (computed once per render).
 const expandedLessonCourses = ref([]);
@@ -375,13 +386,29 @@ const lessonViews = computed(() => Object.fromEntries(
 function expandLessons(courseId) {
   if (!expandedLessonCourses.value.includes(courseId)) expandedLessonCourses.value = [...expandedLessonCourses.value, courseId];
 }
-async function openAttendanceTimeline() {
-  activeTab.value = 'learning';
-  await nextTick();
-  document.getElementById('pp-attendance-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-}
 const activeTab = ref('home');
-const parentReleaseNotes = computed(() => listActiveParentUpdates());
+// nextTick alone can finish before a lazy tab is mounted. A later navigation
+// invalidates the request, even when the family returns to the same tab.
+let requestedPanel = null;
+function openAttendanceTimeline() {
+  activeTab.value = 'learning';
+  // Records appear above attendance. Either download may finish first.
+  requestedPanel = { tab: 'learning', waitingFor: new Set(['records', 'attendance']) };
+}
+
+async function revealPanel(part) {
+  const request = requestedPanel;
+  if (!request?.waitingFor.delete(part) || request.waitingFor.size) return;
+  await nextTick();
+  if (request !== requestedPanel || activeTab.value !== request.tab) return;
+  requestedPanel = null;
+  if (request.tab === 'learning') {
+    document.getElementById('pp-attendance-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } else {
+    document.getElementById('parent-panel-schedule')?.scrollIntoView({ block: 'start' });
+  }
+}
+
 const parentTabKeys = ['home', 'schedule', 'learning', 'billing'];
 const leaveSessionId = ref(null);
 const leaveReason = ref('');
@@ -395,18 +422,17 @@ const parentHome = computed(() => {
   const d = dashboard.value || {};
   const today = new Date().toLocaleDateString('sv', { timeZone: 'Asia/Taipei' });
   return {
-    nextLesson: pickNextLesson(d.upcoming_sessions, today, { actionsEnabled: crossCampusActionsEnabled.value }),
+    nextLesson: pickNextLesson(d.upcoming_sessions, today, { actionsEnabled: !switchingScope.value && !leaveSubmitting.value && crossCampusActionsEnabled.value }),
     due: pickAmountDueForDashboard(d),
     noPaymentRequired: d.amount_due_status === 'not_due',
-    feedback: pickLatestFeedback(allLearningRecords.value),
+    feedback: switchingStudent.value || switchingCampus.value ? null : pickLatestFeedback(allLearningRecords.value),
   };
 });
 
-async function startLeaveFromHome(session) {
+function startLeaveFromHome(session) {
   activeTab.value = 'schedule';
   openLeaveBox(session);
-  await nextTick();
-  document.getElementById('parent-panel-schedule')?.scrollIntoView({ block: 'start' });
+  requestedPanel = { tab: 'schedule', waitingFor: new Set(['schedule']) };
 }
 
 async function gotoParentTarget(target, source = 'hub_card') {
@@ -441,13 +467,6 @@ const billingBadgeCount = computed(() => {
 });
 
 // ─── 家長建議回饋 ────────────────────────────────────────────────────
-const fbCategory = ref('');
-const fbRating = ref(0);
-const fbContent = ref('');
-const fbSubmitting = ref(false);
-const fbError = ref('');
-const fbSuccess = ref(false);
-
 const fbCategories = [
   { key: 'teaching', label: '老師教學' },
   { key: 'schedule', label: '課程安排' },
@@ -455,29 +474,6 @@ const fbCategories = [
   { key: 'other',    label: '其他建議' },
 ];
 
-const fbCanSubmit = computed(() => fbCategory.value && fbContent.value.trim().length >= 10 && !fbSubmitting.value);
-
-async function submitFeedbackForm() {
-  if (!fbCanSubmit.value) return;
-  fbSubmitting.value = true;
-  fbError.value = '';
-  try {
-    await submitParentFeedback(token.value, {
-      category: fbCategory.value,
-      content:  fbContent.value.trim(),
-      rating:   fbRating.value || null,
-    });
-    fbSuccess.value = true;
-    fbCategory.value = '';
-    fbRating.value = 0;
-    fbContent.value = '';
-    setTimeout(() => { fbSuccess.value = false; }, 5000);
-  } catch (e) {
-    fbError.value = e.message || '剛剛沒有送出，請再試一次';
-  } finally {
-    fbSubmitting.value = false;
-  }
-}
 // PRD-B 追加修正（2026-04-18 晚間）：家長端仍會看到舊版「相同 Phone」帶出的兄弟姊妹名單，
 // 根因為 localStorage 的 parent_portal_students 舊快取未清。改用「伺服器回應為唯一來源」，
 // 登入/dashboard/切換成功後 setStudents() 一律以最新回應覆寫；不再從 localStorage 初始化。
@@ -489,6 +485,14 @@ const campusScope = ref('all');
 const appliedCampusScope = ref('all');
 const switchingCampus = ref(false);
 const switchingStudent = ref(false);
+const switchingScope = computed(() => switchingStudent.value || switchingCampus.value);
+// A campus response only lists that campus. Keep the way back to the full group.
+const showCampusScope = computed(() => (dashboard.value?.enrollments?.length || 0) > 1
+  || (appliedCampusScope.value !== 'all' && !!dashboard.value?.identity_group_id));
+
+watch([activeTab, token, switchingStudent, switchingCampus, appliedCampusScope, () => dashboard.value?.student?.id], () => {
+  requestedPanel = null;
+}, { flush: 'sync' });
 
 const setStudents = (list) => {
   const next = Array.isArray(list) && list.length > 1 ? list : null;
@@ -496,14 +500,18 @@ const setStudents = (list) => {
   try { localStorage.removeItem(studentsKey); } catch (_) {}
 };
 
-const lrPage = ref(1);
-const lrPerPage = 10;
-const lrHasMore = ref(false);
-const lrTotal = ref(0);
-const lrLoading = ref(false);
-const lrError = ref('');
-const allLearningRecords = ref([]);
-const lrSubjectFilter = ref('');
+const {
+  allLearningRecords, expandedRecords, lrSubjectFilter, lrHasMore, lrTotal, lrLoading, lrError,
+  applyDashboard, loadMoreRecords, captureVisit,
+} = useParentLearningPages({ token, dashboard, appliedCampusScope, switchingCampus, switchingStudent });
+
+watch(token, () => {
+  dashboardRequestSequence.value++;
+  dashboard.value = null;
+  switchingCampus.value = false;
+  applyDashboard(null);
+}, { flush: 'sync' });
+onBeforeUnmount(() => { dashboardRequestSequence.value++; });
 
 const recordSubjectKey = (record) => {
   const raw = record?.Subject ?? record?.subject ?? record?.SubjectName ?? '';
@@ -659,19 +667,27 @@ const appendFeedbackStarter = (record, line) => {
   trackParentPortalEvent(token.value, 'parent.learning_feedback_starter', { line_len: line.length });
 };
 
-const openFeedbackForRecord = async (record, source = 'card_quick') => {
+const openFeedbackForRecord = async (record, source, isCurrent) => {
   const id = record.id ?? record.ID;
   if (id == null) return;
   expandedRecords.add(id);
   prepareFeedbackDraft(record);
   await nextTick();
   await new Promise((r) => setTimeout(r, 80));
+  if (!isCurrent()) return;
   document.getElementById(`pp-fb-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   document.getElementById(`pp-fb-ta-${id}`)?.focus();
   trackParentPortalEvent(token.value, 'parent.learning_feedback_opened', { record_id: id, source });
 };
 
+let feedbackJump = 0;
+watch(activeTab, () => { feedbackJump++; }, { flush: 'sync' });
+
 const jumpToFirstFeedbackSlot = async (source = 'engage_strip') => {
+  const visit = captureVisit();
+  const jump = ++feedbackJump;
+  const isCurrent = () => jump === feedbackJump && visit() && activeTab.value === 'learning';
+  if (!isCurrent() || lrLoading.value) return;
   let list = allLearningRecords.value || [];
   let target = list.find((r) => !r.parent_feedback);
   // The dashboard is paginated. A pending feedback count may refer to a
@@ -679,14 +695,14 @@ const jumpToFirstFeedbackSlot = async (source = 'engage_strip') => {
   // pagination path until an actionable record is present.
   while (!target && lrHasMore.value && !lrLoading.value) {
     const previousLength = list.length;
-    await loadMoreRecords();
+    if (!(await loadMoreRecords()) || !isCurrent()) return;
     list = allLearningRecords.value || [];
     target = list.find((r) => !r.parent_feedback);
     if (list.length === previousLength) break;
   }
   if (!target) target = list[0];
   if (!target) return;
-  await openFeedbackForRecord(target, source);
+  await openFeedbackForRecord(target, source, isCurrent);
 };
 
 const statusLabel = lessonStatusLabel;
@@ -695,10 +711,16 @@ const crossCampusActionsEnabled = computed(() => {
   const mode = dashboard.value?.cross_campus_access;
   return !dashboard.value?.identity_group_id || mode === 'actions';
 });
+const {
+  draft: suggestion, switching: suggestionSwitching, canSubmit: fbCanSubmit, submit: submitFeedbackForm,
+} = useParentSuggestion({
+  token, dashboard, appliedCampusScope, switchingStudent, switchingCampus, crossCampusActionsEnabled,
+});
 
-const canRequestLeave = (session) => canRequestParentLeave(session, crossCampusActionsEnabled.value);
+const canRequestLeave = (session) => !switchingScope.value && canRequestParentLeave(session, crossCampusActionsEnabled.value);
 
 const openLeaveBox = (session) => {
+  if (switchingScope.value || leaveSubmitting.value) return;
   leaveSessionId.value = session?.id ?? null;
   leaveReason.value = '';
   leaveError.value = '';
@@ -711,8 +733,10 @@ const closeLeaveBox = () => {
   leaveError.value = '';
 };
 
+let leaveScope = 0;
 const submitLeaveRequest = async (session) => {
-  if (!session?.id || leaveSubmitting.value) return;
+  if (!session?.id || leaveSessionId.value !== session.id || leaveSubmitting.value || switchingScope.value) return;
+  const scope = leaveScope;
   if (isSessionStartedOrPast(session)) {
     leaveError.value = '這堂課已經開始了，請直接和分校聯絡，由分校幫您處理。';
     return;
@@ -723,6 +747,7 @@ const submitLeaveRequest = async (session) => {
   try {
     const isLate = isLateLeave(session);
     const result = await parentRequestLeave(token.value, session.id, { reason: leaveReason.value });
+    if (scope !== leaveScope) return;
     session.Status = result?.session?.status || 'leave_requested';
     session.LeaveWorkflowStatus = 'open';
     session.LeaveWorkflowReason = null;
@@ -736,14 +761,48 @@ const submitLeaveRequest = async (session) => {
     });
     closeLeaveBox();
   } catch (e) {
+    if (scope !== leaveScope) return;
     leaveError.value = e?.message || '請假還沒送出，請再試一次，或直接和分校聯絡';
   } finally {
-    leaveSubmitting.value = false;
+    if (scope === leaveScope) leaveSubmitting.value = false;
   }
 };
 
-const onMakeupPicked = async () => {
-  leaveSuccess.value = '已完成補課時段預約。';
+const makeupToken = computed(() => {
+  if (switchingScope.value || !crossCampusActionsEnabled.value) return '';
+  if (dashboard.value?.identity_group_id && dashboard.value.pending_makeups === undefined) return '';
+  return token.value;
+});
+
+watch([token, appliedCampusScope, () => dashboard.value?.student?.id], () => {
+  // The server may still finish the old request. Its outcome belongs to the previous view.
+  leaveScope++;
+  leaveSubmitting.value = false;
+  closeLeaveBox();
+  leaveSuccess.value = '';
+}, { flush: 'sync' });
+
+const refreshingMakeups = ref(false);
+const refreshMakeups = async () => {
+  if (refreshingMakeups.value) return;
+  refreshingMakeups.value = true;
+  try {
+    await loadDashboard({ resetRecords: false });
+  } finally {
+    refreshingMakeups.value = false;
+  }
+};
+
+const onMakeupPicked = async ({ leaveCaseId, slot }) => {
+  const current = dashboard.value;
+  if (!makeupToken.value || !current) return;
+  // Keep a confirmed booking out of the picker even if the next dashboard read fails.
+  if (Array.isArray(current.pending_makeups)) {
+    current.pending_makeups = current.pending_makeups.filter(row => row.id !== leaveCaseId);
+  }
+  const lesson = current.upcoming_sessions?.find(row => row.LeaveWorkflowId === leaveCaseId);
+  if (lesson) lesson.LeaveWorkflowStatus = 'confirmed';
+  leaveSuccess.value = `已完成補課時段預約。${slot.date} ${slot.start_time}–${slot.end_time}`;
   await loadDashboard({ resetRecords: false });
 };
 
@@ -777,13 +836,7 @@ const applyTabFromUrl = (tab) => {
 
   const validTabs = ['learning', 'schedule', 'billing'];
   if (tab === 'attendance') {
-    activeTab.value = 'learning';
-    nextTick(() => {
-      setTimeout(() => {
-        const el = document.getElementById('pp-attendance-section');
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 120);
-    });
+    openAttendanceTimeline();
   } else if (validTabs.includes(tab)) {
     activeTab.value = tab;
   }
@@ -801,15 +854,10 @@ const loadDashboard = async ({ resetRecords = true, campusScopeOverride = null, 
   const requestedScope = campusScopeOverride == null ? campusScope.value : String(campusScopeOverride);
   dashboardError.value = '';
   try {
-    if (resetRecords) {
-      lrPage.value = 1;
-      lrSubjectFilter.value = '';
-      lrError.value = '';
-    }
     const campusId = requestedScope !== 'all' ? requestedScope : null;
     const data = await getParentDashboard(token.value, {
-      lrPage: resetRecords ? 1 : lrPage.value,
-      lrPerPage,
+      lrPage: 1,
+      lrPerPage: recordsPerPage,
       scope: requestedScope === 'all' ? 'all' : 'campus',
       campusId,
     });
@@ -820,6 +868,7 @@ const loadDashboard = async ({ resetRecords = true, campusScopeOverride = null, 
       onLoginRequired();
       return false;
     }
+    applyDashboard(data, requestedScope, resetRecords);
     dashboard.value = data;
     appliedCampusScope.value = requestedScope;
     trackParentPortalEvent(token.value, 'parent.dashboard_opened', {
@@ -829,10 +878,6 @@ const loadDashboard = async ({ resetRecords = true, campusScopeOverride = null, 
     // PRD-B hotfix：以後端為唯一真相，伺服器沒回 students 即表示本人無關聯學生；
     // 主動 null 覆寫以清除舊版本殘留的 localStorage 快取。
     setStudents(data.students || null);
-    allLearningRecords.value = [...(data.learning_records || [])];
-    const meta = data.learning_records_meta || {};
-    lrHasMore.value = !!meta.has_more;
-    lrTotal.value = meta.total || 0;
     await loadNotificationPreferences();
     return activeRequestId === dashboardRequestSequence.value && current();
   } catch (e) {
@@ -887,32 +932,6 @@ const onLearningFeedbackPushToggle = async (event) => {
     notificationPrefsError.value = e?.message || '通知設定還沒存好，請再試一次';
   } finally {
     if (current()) notificationPrefsSaving.value = false;
-  }
-};
-
-const loadMoreRecords = async () => {
-  if (lrLoading.value || !lrHasMore.value) return;
-  lrLoading.value = true;
-  lrError.value = '';
-  try {
-    const nextPage = lrPage.value + 1;
-    const data = await getParentDashboard(token.value, {
-      lrPage: nextPage,
-      lrPerPage,
-      scope: campusScope.value === 'all' ? 'all' : 'campus',
-      campusId: campusScope.value !== 'all' ? campusScope.value : null,
-    });
-    const newRecords = data.learning_records || [];
-    allLearningRecords.value.push(...newRecords);
-    const meta = data.learning_records_meta || {};
-    lrHasMore.value = !!meta.has_more;
-    lrTotal.value = meta.total || 0;
-    lrPage.value = nextPage;
-  } catch (e) {
-    console.warn('Load more records failed:', e);
-    lrError.value = e?.message || '更多學習紀錄暫時無法載入';
-  } finally {
-    lrLoading.value = false;
   }
 };
 
@@ -981,14 +1000,18 @@ const loginWithLine = async () => {
 const switchError = ref('');
 
 const switchStudent = async (studentId) => {
-  if (!token.value || switchingStudent.value || switchingCampus.value || !portal.current()) return;
+  if (switchingScope.value || !portal.current()) return;
   if (studentId === dashboard.value?.student?.id) return;
   const current = portal.capture();
   switchingStudent.value = true;
   switchError.value = '';
   try {
     const result = await parentSwitchStudent(token.value, studentId);
-    if (current()) await openStudent(result);
+    if (current()) {
+      await openStudent(result);
+      // The token now belongs to the new student. Never keep the previous one on screen if the read fails.
+      if (current() && dashboard.value?.student?.id !== studentId) dashboard.value = null;
+    }
   } catch (e) {
     if (!current()) return;
     switchError.value = e.message || '還沒切換成功，請再試一次';
@@ -998,12 +1021,10 @@ const switchStudent = async (studentId) => {
 };
 
 const switchCampusScope = async () => {
-  if (!token.value || switchingStudent.value || switchingCampus.value || !portal.current()) return;
+  if (!token.value || switchingScope.value || !portal.current()) return;
   const requestedScope = String(campusScope.value || 'all');
   const requestId = ++dashboardRequestSequence.value;
   switchingCampus.value = true;
-  allLearningRecords.value = [];
-  expandedRecords.clear();
   try {
     const loaded = await loadDashboard({ resetRecords: true, campusScopeOverride: requestedScope, requestId });
     if (!loaded && token.value && requestId === dashboardRequestSequence.value) {
@@ -1012,7 +1033,7 @@ const switchCampusScope = async () => {
   } catch (e) {
     console.warn('Switch campus scope failed:', e);
   } finally {
-    if (requestId === dashboardRequestSequence.value) switchingCampus.value = false;
+    switchingCampus.value = false;
   }
 };
 
@@ -1036,8 +1057,7 @@ function resetParentView() {
   appliedCampusScope.value = 'all';
   activeTab.value = 'home';
   setStudents(null);
-  allLearningRecords.value = [];
-  expandedRecords.clear();
+  applyDashboard(null);
   expandedLessonCourses.value = [];
   showAllAttendance.value = false;
 }

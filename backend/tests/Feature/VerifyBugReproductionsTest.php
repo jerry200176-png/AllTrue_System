@@ -27,6 +27,29 @@ class VerifyBugReproductionsTest extends TestCase
         $this->artisan('bugs:verify-reproductions')->assertExitCode(0);
     }
 
+    public function test_1130_empty_breakdown_survives_the_success_summary_without_affecting_health(): void
+    {
+        $this->assertSame(0, Artisan::call('bugs:verify-reproductions', ['--json' => true]));
+        $date = CarbonImmutable::parse('2042-06-05 12:00:00', SchedulerEvidence::TIMEZONE);
+        $key = 'bugs-verify-reproductions';
+        $output = SchedulerEvidence::outputPath($key, $date);
+        $ledger = SchedulerEvidence::ledgerPath($date);
+        SchedulerEvidence::ensureDirectories();
+        @unlink($ledger);
+        try {
+            file_put_contents($output, Artisan::output());
+            SchedulerEvidence::recordCompletion($key, 'success', $date);
+            $job = SchedulerEvidence::summarize($date->toDateString(), $date)['jobs'][$key];
+            $this->assertSame('succeeded_with_zero_work', $job['status']);
+            $this->assertSame([[
+                'repeated_subject' => 0, 'shared_multi_subject' => 0, 'other_multi_subject' => 0, 'unknown_subject' => 0,
+            ]], array_column($job['observed_result']['conditions'], 'overlap_counts'));
+        } finally {
+            @unlink($output);
+            @unlink($ledger);
+        }
+    }
+
     public function test_canonical_json_fits_failed_evidence_contract_without_changing_failure(): void
     {
         $this->assertSame(0, Artisan::call('bugs:verify-reproductions', ['--json' => true]));

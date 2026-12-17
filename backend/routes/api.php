@@ -970,6 +970,8 @@ Route::prefix('v1')->group(function () {
     // plan a request within its campus; approvals remain human dual approval.
     Route::middleware(['pop_machine:pop:draft', 'role:pop_machine'])->group(function () {
         Route::post('pop/machine/operations/{operationId}/draft', [PopOperationController::class, 'storeMachineDraft'])->where('operationId', '[a-z0-9-]+');
+        // A requester takes back its own unapproved proposal; nothing else can change through this route.
+        Route::post('pop/machine/operations/requests/{requestId}/withdraw', [PopOperationController::class, 'machineWithdraw'])->whereUuid('requestId');
     });
     Route::middleware(['pop_machine:pop:dry-run', 'role:pop_machine'])->group(function () {
         Route::post('pop/machine/operations/requests/{requestId}/dry-run', [PopOperationController::class, 'machineDryRun'])->whereUuid('requestId');

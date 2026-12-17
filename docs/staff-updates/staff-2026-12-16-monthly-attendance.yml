@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-16-monthly-attendance
+    published_at: "2026-12-16"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 月結課程可重新核對已上堂數
+    summary: 在「課程查找」看到「出席待確認」，打開「管理課程」就能核對完整出席。
+    items:
+      - category: fixed
+        text: 讀取失敗時，總覽和帳務會提示「出席資料無法載入」或標示上次堂數。按「重新載入出席」就能再查一次。
+      - category: improved
+        text: 同一天上兩堂會分開計算。取消的課不計入已上堂數，收費和剩餘堂數維持原有計算方式。
+    source_refs:
+      - "changelog:2026-12-16:monthly-attendance"
