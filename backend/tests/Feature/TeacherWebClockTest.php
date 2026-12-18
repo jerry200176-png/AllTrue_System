@@ -156,4 +156,45 @@ class TeacherWebClockTest extends TestCase
         $this->clock($t, 17)->assertOk()->assertJsonPath('action', 'sign_in');
         $this->assertSame(1, TeacherSignIn::count());
     }
+
+    /** @test */
+    public function allow_list_parsing_handles_star_junk_zero_and_empty(): void
+    {
+        $cases = [
+            ['*', 5, true],
+            ['', 17, false],
+            ['  ', 17, false],
+            ['17', 17, true],
+            ['3, 17 ,9', 17, true],
+            ['3,9', 17, false],
+            ['abc,17x,-17', 17, false],
+            ['0', 0, false],
+            ['*', 0, false],
+        ];
+        foreach ($cases as [$raw, $campus, $expected]) {
+            config(['perfflags.teacher_web_clock_campus_ids' => $raw]);
+            $this->assertSame($expected, \App\Services\TeacherClock::webCampusAllowed($campus), "raw='{$raw}' campus={$campus}");
+        }
+    }
+
+    /** @test */
+    public function director_viewing_another_teacher_gets_no_web_clock_campuses_or_sign_in_campus(): void
+    {
+        $teacher = $this->teacher(17);
+        $this->clock($teacher, 17)->assertOk();
+
+        $director = User::create([
+            'LoginName' => 'wc-director@test.com', 'Name' => '主任', 'PSW' => 'secret',
+            'type' => 'D', 'phone' => '0911000002', 'MustChangePassword' => false,
+        ]);
+        UserCampus::create(['CampusID' => 17, 'UserID' => $director->id, 'Admin' => 1, 'Approved' => 1]);
+        $raw = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $director->id, 'token' => $raw, 'expires_at' => now()->addDay()]);
+
+        $this->withHeaders(['Authorization' => "Bearer {$raw}", 'Accept' => 'application/json'])
+            ->getJson('/api/v1/teacher-attendance/today?teacher_id=' . $teacher['user']->id)
+            ->assertOk()
+            ->assertJsonPath('web_clock_campus_ids', [])
+            ->assertJsonPath('sign_in_campus_id', null);
+    }
 }
