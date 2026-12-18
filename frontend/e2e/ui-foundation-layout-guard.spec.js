@@ -765,6 +765,54 @@ const PAGES = [
       expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     },
   },
+  {
+    // 學習評量 grouped list (director, desktop list view): each student is a SectionCard whose header is CollapsibleGroup. The name stays its
+    // own 44px button before the toggle; the toggle exposes aria-expanded / aria-controls; subject sub-headers use StatusBadge. Phones get flat cards.
+    key: 'learning-groups-director',
+    url: '/pilot-mount.html?page=learning&role=director',
+    names: ['歐陽子安', '林宥辰'],
+    allNames: false,
+    rows: [],
+    touch: ['[data-guide="learning-header"] button'],
+    mock: async page => {
+      await installApiMocks(page, 'normal', 'learning');
+      const record = (id, student_id, student_name, Subject, Status, SessionDate) => ({
+        id, student_id, student_name, student_class_label: 'J2', Subject, teacher_name: '張雅婷', SessionDate, StartTime: '16:00', Status, Progress: Status === 'approved' ? '完成閱讀理解練習。' : '',
+      });
+      await page.route('**/api/v1/learning-records?**', route => route.fulfill({
+        json: {
+          data: [
+            record(601, 11, '歐陽子安', '數學', 'pending', '2026-12-08'),
+            record(602, 11, '歐陽子安', '英文', 'approved', '2026-12-05'),
+            record(603, 11, '歐陽子安', '英文', 'changes_requested', '2026-12-02'),
+            record(604, 12, '林宥辰', '自然', 'pending', '2026-12-07'),
+          ],
+          total: 4, current_page: 1, last_page: 1,
+          status_counts: { pending: 2, changes_requested: 1, approved: 1, rejected: 0 },
+        },
+      }));
+    },
+    setup: async page => {
+      if (page.viewportSize().width < 760) return; // phones always get flat cards
+      await page.getByRole('button', { name: '列表', exact: true }).click();
+      await page.locator('#lr-review-tab-all').click();
+      const group = page.locator('.lr-group').filter({ hasText: '歐陽子安' });
+      const toggle = group.locator('[data-slot="collapsible-group-toggle"]');
+      const name = group.locator('.lr-group-student-btn');
+      await expect(name).toHaveText('歐陽子安');
+      const box = await name.boundingBox();
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      await expect(group.locator('.lr-subject-header').first()).toBeVisible();
+      await expect(group.locator('[data-slot="status-badge"]').first()).toBeVisible();
+      await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(group.locator('.lr-subject-header').first()).toBeHidden();
+      await toggle.click();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    },
+  },
   ...['director', 'teacher'].map(role => ({
     key: `learning-review-queue-${role}`,
     url: `/pilot-mount.html?page=learning&role=${role}`,
