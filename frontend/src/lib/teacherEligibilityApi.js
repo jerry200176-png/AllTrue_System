@@ -48,18 +48,6 @@ export async function fetchTeacherEligibilityInputs({ start, end, branchId } = {
   return request(`/finance/teacher-eligibility/inputs${suffix}`);
 }
 
-export function createTeacherEligibilityEvent(payload) {
-  return request('/finance/teacher-eligibility/events', { method: 'POST', body: JSON.stringify(payload) });
-}
-
-export function updateTeacherEligibilityEvent(id, payload) {
-  return request(`/finance/teacher-eligibility/events/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
-}
-
-export function withdrawTeacherEligibilityEvent(id) {
-  return request(`/finance/teacher-eligibility/events/${id}/withdraw`, { method: 'POST' });
-}
-
 export function createTeacherEligibilityAchievement(payload) {
   return request('/finance/teacher-eligibility/achievements', { method: 'POST', body: JSON.stringify(payload) });
 }
@@ -82,10 +70,6 @@ export function updateTeacherEligibilityDeduction(id, payload) {
 
 export function withdrawTeacherEligibilityDeduction(id) {
   return request(`/finance/teacher-eligibility/deductions/${id}/withdraw`, { method: 'POST' });
-}
-
-export function approveTeacherEligibilityEvent(id) {
-  return request(`/finance/teacher-eligibility/events/${id}/approve`, { method: 'POST' });
 }
 
 export function verifyTeacherEligibilityAchievement(id) {

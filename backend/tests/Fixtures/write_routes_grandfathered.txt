@@ -150,9 +150,6 @@ POST api/v1/finance/teacher-eligibility/deductions
 POST api/v1/finance/teacher-eligibility/deductions/{id}/approve
 POST api/v1/finance/teacher-eligibility/deductions/{id}/confirm
 POST api/v1/finance/teacher-eligibility/deductions/{id}/withdraw
-POST api/v1/finance/teacher-eligibility/events
-POST api/v1/finance/teacher-eligibility/events/{id}/approve
-POST api/v1/finance/teacher-eligibility/events/{id}/withdraw
 POST api/v1/finance/teacher-eligibility/lock
 POST api/v1/finance/teacher-eligibility/reopen
 POST api/v1/grade-promotions/confirm
@@ -311,7 +308,6 @@ PUT api/v1/finance/teacher-eligibility/achievements/{id}
 PUT api/v1/finance/teacher-eligibility/admin-allowances/{id}
 PUT api/v1/finance/teacher-eligibility/cash-adjustments/{id}
 PUT api/v1/finance/teacher-eligibility/deductions/{id}
-PUT api/v1/finance/teacher-eligibility/events/{id}
 PUT api/v1/learning-records/{learningRecord}
 PUT api/v1/learning-records/{learningRecord}/plan-units
 PUT api/v1/learning-records/{learningRecord}/teacher-comment

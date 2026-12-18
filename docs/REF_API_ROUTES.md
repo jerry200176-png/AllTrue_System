@@ -446,10 +446,6 @@
 | POST | `api/v1/finance/teacher-eligibility/deductions/{id}/approve` | `TeacherEligibilityInputController@approveDeduction` | role+campus+pin |
 | POST | `api/v1/finance/teacher-eligibility/deductions/{id}/confirm` | `TeacherEligibilityInputController@confirmDeduction` | role+campus+pin |
 | POST | `api/v1/finance/teacher-eligibility/deductions/{id}/withdraw` | `TeacherEligibilityInputController@withdrawDeduction` | role+campus+pin |
-| POST | `api/v1/finance/teacher-eligibility/events` | `TeacherEligibilityInputController@storeEvent` | role+campus+pin |
-| PUT | `api/v1/finance/teacher-eligibility/events/{id}` | `TeacherEligibilityInputController@updateEvent` | role+campus+pin |
-| POST | `api/v1/finance/teacher-eligibility/events/{id}/approve` | `TeacherEligibilityInputController@approveEvent` | role+campus+pin |
-| POST | `api/v1/finance/teacher-eligibility/events/{id}/withdraw` | `TeacherEligibilityInputController@withdrawEvent` | role+campus+pin |
 | GET | `api/v1/finance/teacher-eligibility/export` | `TeacherEligibilityController@export` | role+campus+pin |
 | GET | `api/v1/finance/teacher-eligibility/inputs` | `TeacherEligibilityInputController@index` | role+campus+pin |
 | POST | `api/v1/finance/teacher-eligibility/lock` | `TeacherEligibilityController@lock` | role+campus+pin |
