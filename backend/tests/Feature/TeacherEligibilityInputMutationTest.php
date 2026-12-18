@@ -6,86 +6,31 @@ use App\Models\AuthToken;
 use App\Models\User;
 use App\Models\UserCampus;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class TeacherEligibilityInputMutationTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_director_can_update_and_withdraw_pending_holiday_event(): void
+    public function test_legacy_holiday_leave_event_writes_are_gone_and_old_rows_stay_read_only(): void
     {
         $token = $this->createDirectorToken([1], 'elig-director@test.com');
         $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
-
-        $created = $this->withHeaders($headers)->postJson('/api/v1/finance/teacher-eligibility/events', [
-            'branch_id' => 1,
-            'event_date' => '2026-08-31',
-            'event_type' => 'holiday',
-            'evidence' => '國曆假日',
-        ]);
-        $created->assertCreated();
-        $id = (int) $created->json('id');
-
-        $this->withHeaders($headers)->putJson("/api/v1/finance/teacher-eligibility/events/{$id}", [
-            'branch_id' => 1,
-            'event_date' => '2026-08-31',
-            'event_type' => 'official_closure',
-            'evidence' => '改成統一公休',
-        ])->assertOk()->assertJsonPath('status', 'pending');
-
-        $this->assertDatabaseHas('teacher_payroll_events', [
-            'id' => $id,
-            'event_type' => 'official_closure',
-            'status' => 'pending',
+        $id = (int) DB::table('teacher_payroll_events')->insertGetId([
+            'branch_id' => 1, 'event_date' => '2026-06-30', 'event_type' => 'holiday', 'status' => 'pending',
+            'created_at' => now(), 'updated_at' => now(),
         ]);
 
-        $this->withHeaders($headers)->postJson("/api/v1/finance/teacher-eligibility/events/{$id}/withdraw")
-            ->assertOk()
-            ->assertJsonPath('status', 'withdrawn');
+        $body = ['branch_id' => 1, 'event_date' => '2026-08-31', 'event_type' => 'holiday'];
+        $this->withHeaders($headers)->postJson('/api/v1/finance/teacher-eligibility/events', $body)->assertStatus(404);
+        $this->withHeaders($headers)->putJson("/api/v1/finance/teacher-eligibility/events/{$id}", $body)->assertStatus(404);
+        $this->withHeaders($headers)->postJson("/api/v1/finance/teacher-eligibility/events/{$id}/approve")->assertStatus(404);
+        $this->withHeaders($headers)->postJson("/api/v1/finance/teacher-eligibility/events/{$id}/withdraw")->assertStatus(404);
 
-        $this->withHeaders($headers)->postJson("/api/v1/finance/teacher-eligibility/events/{$id}/approve")
-            ->assertStatus(422);
-    }
-
-    public function test_approved_event_cannot_be_edited(): void
-    {
-        $token = $this->createDirectorToken([1], 'elig-director-2@test.com');
-        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
-        $created = $this->withHeaders($headers)->postJson('/api/v1/finance/teacher-eligibility/events', [
-            'branch_id' => 1,
-            'event_date' => '2026-08-31',
-            'event_type' => 'holiday',
-        ])->assertCreated();
-        $id = (int) $created->json('id');
-        $this->withHeaders($headers)->postJson("/api/v1/finance/teacher-eligibility/events/{$id}/approve")->assertOk();
-
-        $this->withHeaders($headers)->putJson("/api/v1/finance/teacher-eligibility/events/{$id}", [
-            'branch_id' => 1,
-            'event_date' => '2026-08-30',
-            'event_type' => 'holiday',
-        ])->assertStatus(422);
-    }
-
-    public function test_approved_event_can_be_reverted(): void
-    {
-        $token = $this->createDirectorToken([1], 'elig-director-3@test.com');
-        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
-        $created = $this->withHeaders($headers)->postJson('/api/v1/finance/teacher-eligibility/events', [
-            'branch_id' => 1,
-            'event_date' => '2026-08-31',
-            'event_type' => 'holiday',
-        ])->assertCreated();
-        $id = (int) $created->json('id');
-        $this->withHeaders($headers)->postJson("/api/v1/finance/teacher-eligibility/events/{$id}/approve")->assertOk();
-
-        $this->withHeaders($headers)->postJson("/api/v1/finance/teacher-eligibility/events/{$id}/withdraw")
-            ->assertOk()
-            ->assertJsonPath('status', 'withdrawn');
-
-        $this->assertDatabaseHas('teacher_payroll_events', [
-            'id' => $id,
-            'status' => 'withdrawn',
-        ]);
+        $this->assertDatabaseHas('teacher_payroll_events', ['id' => $id, 'event_date' => '2026-06-30', 'status' => 'pending', 'approved_by' => null]);
+        $this->withHeaders($headers)->getJson('/api/v1/finance/teacher-eligibility/inputs?start=2026-06-01&end=2026-06-30')
+            ->assertOk()->assertJsonPath('events.0.id', $id);
     }
 
     /** @param  array<int>  $campusIds */

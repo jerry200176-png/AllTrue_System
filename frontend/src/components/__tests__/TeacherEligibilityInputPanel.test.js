@@ -44,8 +44,7 @@ beforeEach(() => {
   api.updateTeacherEligibilityCashAdjustment.mockResolvedValue({});
   api.confirmTeacherEligibilityCashAdjustment.mockResolvedValue({});
   api.approveTeacherEligibilityCashAdjustment.mockResolvedValue({});
-  api.updateTeacherEligibilityEvent.mockResolvedValue({});
-  for (const call of ['Achievement', 'AdminAllowance', 'CashAdjustment', 'Deduction', 'Event']) {
+  for (const call of ['Achievement', 'AdminAllowance', 'CashAdjustment', 'Deduction']) {
     api['createTeacherEligibility' + call].mockResolvedValue({});
   }
 });
@@ -67,7 +66,7 @@ describe('補登與待辦（#5313）', () => {
     expect(history.attributes('aria-expanded')).toBe('false');
     await history.trigger('click');
     expect(panel.text()).toContain('先前資料');
-    expect(button('退回').element.disabled).toBe(false);
+    expect(panel.findAll('button').some(b => b.text().includes('退回'))).toBe(false);
     expect(button('收起已處理 1 筆').attributes('aria-expanded')).toBe('true');
     await panel.setProps({ branchId: 5 });
     await flushPromises();
@@ -203,7 +202,6 @@ describe('補登與待辦（#5313）', () => {
     expect(api['createTeacherEligibility' + endpoint]).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       branch_id: 4, teacher_id: 78, starts_on: props.start, [kind === 'achievement' ? 'evidence' : 'reason']: '測試依據',
     }));
-    expect(api.createTeacherEligibilityEvent).not.toHaveBeenCalled();
     expect(reads).toHaveBeenCalledTimes(2);
     expect(panel.emitted('changed')).toHaveLength(1);
     expect(document.querySelector('[role="dialog"]')).toBeNull();
@@ -245,20 +243,19 @@ describe('補登與待辦（#5313）', () => {
     expect(api.updateTeacherEligibilityCashAdjustment).not.toHaveBeenCalled();
   });
 
-  it('retains the original ID when an existing leave entry is edited', async () => {
+  it('shows old holiday and leave rows as read-only history, never pending and with no actions', async () => {
     reads.mockResolvedValue(feed({
       cash_adjustments: [],
-      events: [{ id: 6, teacher_id: 78, event_date: props.start, event_type: 'leave', hours: 2, evidence: '原有請假' }],
+      events: [{ id: 6, teacher_id: 78, event_date: props.start, event_type: 'leave', hours: 2, status: 'pending', evidence: '原有請假' }],
     }));
     await start();
-    const entry = await open('修改');
-    expect(entry.text()).toContain('請假');
-    await entry.trigger('submit');
-    await flushPromises();
-    expect(api.updateTeacherEligibilityEvent).toHaveBeenCalledWith(6, expect.objectContaining({
-      teacher_id: 78, event_type: 'leave', hours: 2, evidence: '原有請假', branch_id: 4,
-    }));
-    expect(api.createTeacherEligibilityEvent).not.toHaveBeenCalled();
+    expect(panel.text()).toContain('待你處理 0 筆');
+    await button('查看已處理').trigger('click');
+    expect(panel.text()).toContain('舊制資料，不影響薪資');
+    expect(panel.text()).not.toContain('待主任核准');
+    const group = panel.find('[role="group"]');
+    expect(group.exists()).toBe(false);
+    expect(Object.keys(api).some(name => /TeacherEligibility.*Event$/.test(name))).toBe(false);
   });
 
   it('clears the old rows immediately and ignores a late response for the previous campus and month', async () => {

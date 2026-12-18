@@ -32,16 +32,12 @@
 以下路徑均受登入、分校權限、密碼變更鎖與 PIN 保護：
 
 - GET /api/v1/finance/teacher-eligibility/inputs
-- POST /api/v1/finance/teacher-eligibility/events
-- PUT /api/v1/finance/teacher-eligibility/events/{id}
-- POST /api/v1/finance/teacher-eligibility/events/{id}/withdraw
 - POST /api/v1/finance/teacher-eligibility/achievements
 - PUT /api/v1/finance/teacher-eligibility/achievements/{id}
 - POST /api/v1/finance/teacher-eligibility/achievements/{id}/withdraw
 - POST /api/v1/finance/teacher-eligibility/deductions
 - PUT /api/v1/finance/teacher-eligibility/deductions/{id}
 - POST /api/v1/finance/teacher-eligibility/deductions/{id}/withdraw
-- POST /api/v1/finance/teacher-eligibility/events/{id}/approve
 - POST /api/v1/finance/teacher-eligibility/achievements/{id}/verify
 - POST /api/v1/finance/teacher-eligibility/deductions/{id}/confirm
 - POST /api/v1/finance/teacher-eligibility/deductions/{id}/approve

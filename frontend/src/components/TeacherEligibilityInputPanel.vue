@@ -70,50 +70,7 @@
           </select>
         </label>
 
-        <template v-if="formType === 'event'">
-          <label>資料類型
-            <select v-model="eventForm.event_type">
-              <option value="leave">請假／補課抵扣</option>
-              <option value="holiday">假日曆補登（少用）</option>
-              <option value="official_closure">官方活動／統一公休（少用）</option>
-            </select>
-          </label>
-          <p class="field-hint">{{ eventHint }}</p>
-          <label v-if="eventForm.event_type === 'leave'">老師
-            <select v-model="eventForm.teacher_id" required>
-              <option value="">請選擇老師</option>
-              <option v-for="teacher in teachers" :key="teacher.teacher_id" :value="teacher.teacher_id">{{ teacher.teacher_name }}（{{ teacher.teacher_id }}）</option>
-            </select>
-          </label>
-          <div class="form-two-col">
-            <label>日期
-              <input v-model="eventForm.event_date" type="date" required />
-            </label>
-            <label v-if="eventForm.event_type === 'leave'">請假時數
-              <input v-model="eventForm.hours" type="number" min="0" step="0.5" required />
-            </label>
-          </div>
-          <label v-if="eventForm.event_type === 'leave'">假別
-            <input v-model.trim="eventForm.leave_type" placeholder="例：特休、假日假、事假" />
-          </label>
-          <div v-if="eventForm.event_type === 'leave'" class="form-two-col">
-            <label>假日假可抵時數
-              <input v-model="eventForm.holiday_leave_hours" type="number" min="0" step="0.5" placeholder="沒有則留白" />
-            </label>
-            <label>補課狀態
-              <select v-model="eventForm.makeup_completed">
-                <option value="">尚未確認</option>
-                <option value="true">已完成補課</option>
-                <option value="false">未完成補課</option>
-              </select>
-            </label>
-          </div>
-          <label>佐證／備註
-            <textarea v-model.trim="eventForm.evidence" rows="2" placeholder="可填公告編號、檔案名稱、補課紀錄或備註"></textarea>
-          </label>
-        </template>
-
-        <template v-else-if="formType === 'achievement'">
+        <template v-if="formType === 'achievement'">
           <label>老師
             <select v-model="achievementForm.teacher_id" required>
               <option value="">請選擇老師</option>
@@ -254,7 +211,6 @@ import {
   approveTeacherEligibilityAdminAllowance,
   approveTeacherEligibilityCashAdjustment,
   approveTeacherEligibilityDeduction,
-  approveTeacherEligibilityEvent,
   confirmTeacherEligibilityAdminAllowance,
   confirmTeacherEligibilityCashAdjustment,
   confirmTeacherEligibilityDeduction,
@@ -267,15 +223,13 @@ import {
   updateTeacherEligibilityAdminAllowance,
   updateTeacherEligibilityCashAdjustment,
   updateTeacherEligibilityDeduction,
-  updateTeacherEligibilityEvent,
   verifyTeacherEligibilityAchievement,
   withdrawTeacherEligibilityAchievement,
   withdrawTeacherEligibilityAdminAllowance,
   withdrawTeacherEligibilityCashAdjustment,
   withdrawTeacherEligibilityDeduction,
-  withdrawTeacherEligibilityEvent,
 } from '../lib/teacherEligibilityApi.js';
-import { eventKindHint, eventKindLabel, eventSubtitle } from '../lib/teacherEligibilityDisplay.js';
+import { eventKindLabel, eventSubtitle } from '../lib/teacherEligibilityDisplay.js';
 
 const props = defineProps({
   branchId: { type: [Number, String], default: null },
@@ -311,10 +265,6 @@ let scope = 0;
 let readVersion = 0;
 
 const today = ymdInTaipei();
-const eventForm = reactive({
-  event_type: 'leave', event_date: props.start || today, teacher_id: '', hours: '', leave_type: '',
-  holiday_leave_hours: '', makeup_completed: '', evidence: '',
-});
 const achievementForm = reactive({
   teacher_id: '', student_id: '', outcome_key: 'student_outcome', subject: '', award_year: '', evidence: '',
   starts_on: props.start || today, ends_on: props.end || today,
@@ -330,9 +280,8 @@ const cashForm = reactive({
 });
 
 const formTitle = computed(() => ({
-  event: '假日／公休／請假事件', achievement: '升學成果／年度績優', deduction: '扣除案件', allowance: '行政加給', cash: '現金加扣款',
+  achievement: '升學成果／年度績優', deduction: '扣除案件', allowance: '行政加給', cash: '現金加扣款',
 }[formType.value]));
-const eventHint = computed(() => eventKindHint(eventForm.event_type));
 // A rate adjustment replaces the system's 假日／平日下午 rate for its dates; the ranges are the announcement's.
 const replacesRate = key => ['holiday_16h', 'weekday_afternoon'].includes(key);
 const isRateAdjustment = computed(() => replacesRate(allowanceForm.role_key));
@@ -343,15 +292,15 @@ const queueItems = computed(() => {
   const teachersById = new Map(props.teachers.map((teacher) => [String(teacher.teacher_id), teacher.teacher_name]));
   const teacherName = (id) => teachersById.get(String(id)) || (validId(id) ? '老師編號 ' + id : '未指定老師');
   const items = [];
+  // Since 115.07 the schedule decides holidays and leave; these old rows are read-only history and never wait for review.
   for (const row of inputRecords.value.events) {
     if (row.status === 'withdrawn') continue;
-    const pending = row.status !== 'approved';
     items.push({
       key: `event-${row.id}`, kind: 'event', id: row.id, row,
       title: eventKindLabel(row.event_type), subtitle: eventSubtitle(row, teacherName(row.teacher_id)),
       description: row.evidence || row.leave_type || '',
-      statusLabel: pending ? '待主任核准' : '已核准', tone: pending ? 'pending' : 'done',
-      action: pending ? 'approve-event' : '', canEdit: pending, canWithdraw: true,
+      statusLabel: '舊制資料，不影響薪資', tone: 'done',
+      action: '', canEdit: false, canWithdraw: false,
     });
   }
   for (const row of inputRecords.value.achievements) {
@@ -470,8 +419,6 @@ function allowanceLabel(key) {
 
 function resetForm() {
   editTarget.value = null;
-  eventForm.event_type = 'leave'; eventForm.event_date = props.start || today; eventForm.teacher_id = ''; eventForm.hours = '';
-  eventForm.leave_type = ''; eventForm.holiday_leave_hours = ''; eventForm.makeup_completed = ''; eventForm.evidence = '';
   achievementForm.teacher_id = ''; achievementForm.student_id = ''; achievementForm.outcome_key = 'student_outcome'; achievementForm.subject = '';
   achievementForm.award_year = ''; achievementForm.evidence = ''; achievementForm.starts_on = props.start || today; achievementForm.ends_on = props.end || today;
   deductionForm.teacher_id = ''; deductionForm.deduction_key = 'harassment'; deductionForm.reason = ''; deductionForm.starts_on = props.start || today; deductionForm.ends_on = '';
@@ -480,7 +427,7 @@ function resetForm() {
 }
 
 function snapshot() {
-  return JSON.stringify([formType.value, eventForm, achievementForm, deductionForm, allowanceForm, cashForm]);
+  return JSON.stringify([formType.value, achievementForm, deductionForm, allowanceForm, cashForm]);
 }
 const dirty = computed(() => editorOpen.value && snapshot() !== initialValues.value);
 
@@ -542,16 +489,7 @@ function startEdit(item) {
   editTarget.value = item;
   formType.value = item.kind;
   const row = item.row || {};
-  if (item.kind === 'event') {
-    eventForm.event_type = row.event_type || 'leave';
-    eventForm.event_date = row.event_date || '';
-    eventForm.teacher_id = row.teacher_id ? String(row.teacher_id) : '';
-    eventForm.hours = row.hours ?? '';
-    eventForm.leave_type = row.leave_type || '';
-    eventForm.holiday_leave_hours = row.holiday_leave_hours ?? '';
-    eventForm.makeup_completed = row.makeup_completed === true || row.makeup_completed === 1 ? 'true' : (row.makeup_completed === false || row.makeup_completed === 0 ? 'false' : '');
-    eventForm.evidence = row.evidence || '';
-  } else if (item.kind === 'achievement') {
+  if (item.kind === 'achievement') {
     achievementForm.teacher_id = String(row.teacher_id || '');
     achievementForm.student_id = row.student_id || '';
     achievementForm.outcome_key = row.outcome_key || 'student_outcome';
@@ -584,7 +522,6 @@ function startEdit(item) {
 }
 
 const actions = {
-  'approve-event': { label: '主任核准', run: approveTeacherEligibilityEvent },
   'verify-achievement': { label: '確認成果', run: verifyTeacherEligibilityAchievement },
   'confirm-deduction': { label: '主任確認', run: confirmTeacherEligibilityDeduction },
   'confirm-allowance': { label: '主任確認', run: confirmTeacherEligibilityAdminAllowance },
@@ -594,7 +531,6 @@ const actions = {
   'approve-cash': { label: '總部核准', run: approveTeacherEligibilityCashAdjustment },
 };
 const withdraw = {
-  event: withdrawTeacherEligibilityEvent,
   achievement: withdrawTeacherEligibilityAchievement,
   deduction: withdrawTeacherEligibilityDeduction,
   allowance: withdrawTeacherEligibilityAdminAllowance,
@@ -623,17 +559,6 @@ async function act(item, withdrawing = false) {
 }
 
 function entryPayload(kind) {
-  if (kind === 'event') {
-    const leave = eventForm.event_type === 'leave';
-    return {
-      ...eventForm,
-      teacher_id: leave && eventForm.teacher_id ? Number(eventForm.teacher_id) : null,
-      hours: leave && eventForm.hours !== '' ? Number(eventForm.hours) : null,
-      leave_type: leave ? eventForm.leave_type : null,
-      holiday_leave_hours: leave && eventForm.holiday_leave_hours !== '' ? Number(eventForm.holiday_leave_hours) : null,
-      makeup_completed: leave && eventForm.makeup_completed !== '' ? eventForm.makeup_completed === 'true' : null,
-    };
-  }
   const form = writers[kind].form;
   const payload = { ...form, teacher_id: Number(form.teacher_id), starts_on: form.starts_on || null, ends_on: form.ends_on || null };
   if (kind === 'achievement') {
@@ -644,7 +569,6 @@ function entryPayload(kind) {
 }
 
 const writers = {
-  event: { update: updateTeacherEligibilityEvent },
   achievement: { form: achievementForm, create: createTeacherEligibilityAchievement, update: updateTeacherEligibilityAchievement },
   cash: { form: cashForm, create: createTeacherEligibilityCashAdjustment, update: updateTeacherEligibilityCashAdjustment },
   allowance: { form: allowanceForm, create: createTeacherEligibilityAdminAllowance, update: updateTeacherEligibilityAdminAllowance },
@@ -665,7 +589,7 @@ async function submitForm() {
   formError.value = '';
   try {
     const payload = entryPayload(kind);
-    if (kind !== 'event' && !payload.starts_on) {
+    if (!payload.starts_on) {
       formError.value = '請填寫生效日，才能核對適用月份。';
       return;
     }

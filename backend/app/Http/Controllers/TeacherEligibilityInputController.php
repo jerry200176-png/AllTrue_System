@@ -14,8 +14,6 @@ use Illuminate\Support\Facades\Schema;
  */
 class TeacherEligibilityInputController extends Controller
 {
-    private const EVENT_TYPES = ['holiday', 'official_closure', 'leave'];
-
     public function index(Request $request)
     {
         $this->ensureTables();
@@ -72,73 +70,6 @@ class TeacherEligibilityInputController extends Controller
                     ->orderByDesc('id')->limit(500)->get()
                 : [],
         ]);
-    }
-
-    public function storeEvent(Request $request)
-    {
-        $this->ensureTables();
-        $data = $request->validate([
-            'teacher_id' => ['nullable', 'integer', 'min:1'],
-            'branch_id' => ['nullable', 'integer', 'min:1'],
-            'event_date' => ['required', 'date'],
-            'event_type' => ['required', 'in:' . implode(',', self::EVENT_TYPES)],
-            'hours' => ['nullable', 'numeric', 'min:0'],
-            'leave_type' => ['nullable', 'string', 'max:32'],
-            'holiday_leave_hours' => ['nullable', 'numeric', 'min:0'],
-            'makeup_completed' => ['nullable', 'boolean'],
-            'evidence' => ['nullable', 'string', 'max:10000'],
-        ]);
-        $branchId = $this->resolveWriteBranch($request, $data['branch_id'] ?? null);
-        $this->assertTeacherScope($request, $data['teacher_id'] ?? null, $branchId);
-        $data['makeup_completed'] = array_key_exists('makeup_completed', $data)
-            ? ($data['makeup_completed'] === null ? null : (bool) $data['makeup_completed'])
-            : null;
-        if ($data['event_type'] === 'leave' && ($data['hours'] ?? null) === null) {
-            return response()->json(['message' => 'leave event requires hours'], 422);
-        }
-
-        $id = DB::table('teacher_payroll_events')->insertGetId([
-            ...$data,
-            'branch_id' => $branchId,
-            'status' => 'pending',
-            'approved_by' => null,
-            'approved_at' => null,
-            'created_by' => $this->actorId($request),
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
-
-        return response()->json(['id' => $id, 'status' => 'pending'], 201);
-    }
-
-    public function updateEvent(Request $request, int $id)
-    {
-        $this->ensureTables();
-        $record = $this->recordForScope($request, 'teacher_payroll_events', $id);
-        if (!$record) {
-            return response()->json(['message' => 'Not found'], 404);
-        }
-        $blocked = $this->rejectUnlessPending($record->status ?? '', '已核准或已撤回的假日資料不能修改。');
-        if ($blocked) {
-            return $blocked;
-        }
-        $data = $this->validatedEvent($request);
-        if ($data instanceof \Illuminate\Http\JsonResponse) {
-            return $data;
-        }
-        $branchId = $this->resolveWriteBranch($request, $data['branch_id'] ?? $record->branch_id);
-        $this->assertTeacherScope($request, $data['teacher_id'] ?? null, $branchId);
-        DB::table('teacher_payroll_events')->where('id', $id)->update([
-            ...$this->eventWriteColumns($data, $branchId),
-            'updated_at' => now(),
-        ]);
-
-        return response()->json(['id' => $id, 'status' => 'pending']);
-    }
-
-    public function withdrawEvent(Request $request, int $id)
-    {
-        return $this->withdrawRecord($request, 'teacher_payroll_events', $id, '已撤回的假日資料不能再撤回。');
     }
 
     public function storeAchievement(Request $request)
@@ -305,24 +236,6 @@ class TeacherEligibilityInputController extends Controller
     public function withdrawDeduction(Request $request, int $id)
     {
         return $this->withdrawRecord($request, 'teacher_payroll_deductions', $id, '已撤回的扣除案件不能再撤回。');
-    }
-
-    public function approveEvent(Request $request, int $id)
-    {
-        $this->ensureTables();
-        $record = $this->recordForScope($request, 'teacher_payroll_events', $id);
-        if (!$record) return response()->json(['message' => 'Not found'], 404);
-        if ($blocked = $this->rejectSelfApproval($request, $record->teacher_id ?? null)) {
-            return $blocked;
-        }
-        $blocked = $this->rejectUnlessPending($record->status ?? '', '已撤回的假日資料不能核准。');
-        if ($blocked) {
-            return $blocked;
-        }
-        DB::table('teacher_payroll_events')->where('id', $id)->update([
-            'status' => 'approved', 'approved_by' => $this->actorId($request), 'approved_at' => now(), 'updated_at' => now(),
-        ]);
-        return response()->json(['id' => $id, 'status' => 'approved']);
     }
 
     public function verifyAchievement(Request $request, int $id)
@@ -664,51 +577,6 @@ class TeacherEligibilityInputController extends Controller
             ->where('r.month', $month)->where('r.status', 'locked')->where('t.teacher_id', $teacherId)->exists()) {
             abort(422, '這位老師這個月已經在結算他的分校鎖定，不能再改。');
         }
-    }
-
-    private function validatedEvent(Request $request): array|\Illuminate\Http\JsonResponse
-    {
-        $data = $request->validate([
-            'teacher_id' => ['nullable', 'integer', 'min:1'],
-            'branch_id' => ['nullable', 'integer', 'min:1'],
-            'event_date' => ['required', 'date'],
-            'event_type' => ['required', 'in:' . implode(',', self::EVENT_TYPES)],
-            'hours' => ['nullable', 'numeric', 'min:0'],
-            'leave_type' => ['nullable', 'string', 'max:32'],
-            'holiday_leave_hours' => ['nullable', 'numeric', 'min:0'],
-            'makeup_completed' => ['nullable', 'boolean'],
-            'evidence' => ['nullable', 'string', 'max:10000'],
-        ]);
-        $data['makeup_completed'] = array_key_exists('makeup_completed', $data)
-            ? ($data['makeup_completed'] === null ? null : (bool) $data['makeup_completed'])
-            : null;
-        if ($data['event_type'] === 'leave' && ($data['hours'] ?? null) === null) {
-            return response()->json(['message' => '請假／補課必須填時數'], 422);
-        }
-        if ($data['event_type'] !== 'leave') {
-            $data['teacher_id'] = null;
-            $data['hours'] = null;
-            $data['leave_type'] = null;
-            $data['holiday_leave_hours'] = null;
-            $data['makeup_completed'] = null;
-        }
-
-        return $data;
-    }
-
-    private function eventWriteColumns(array $data, ?int $branchId): array
-    {
-        return [
-            'teacher_id' => $data['teacher_id'] ?? null,
-            'branch_id' => $branchId,
-            'event_date' => $data['event_date'],
-            'event_type' => $data['event_type'],
-            'hours' => $data['hours'] ?? null,
-            'leave_type' => $data['leave_type'] ?? null,
-            'holiday_leave_hours' => $data['holiday_leave_hours'] ?? null,
-            'makeup_completed' => $data['makeup_completed'] ?? null,
-            'evidence' => $data['evidence'] ?? null,
-        ];
     }
 
     private function rejectUnlessPending(string $status, string $message)
