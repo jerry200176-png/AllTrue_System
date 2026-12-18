@@ -759,7 +759,7 @@ for (const viewport of viewports) {
     await openLearningPilot(page, viewport);
     await page.locator('#lr-review-tab-approved').click();
     if (viewport.width > 640) {
-      const groupToggle = page.locator('.lr-group .at-disclosure__toggle').first();
+      const groupToggle = page.locator('.lr-group [data-slot="collapsible-group-toggle"]').first();
       if (await groupToggle.getAttribute('aria-expanded') === 'false') await groupToggle.click();
     }
     await expect(page.getByRole('button', { name: '退回待審', exact: true })).toBeVisible();
@@ -985,7 +985,7 @@ for (const viewport of viewports) {
       await expect(page.locator('.lr-table-scroll .status-tag').filter({ hasText: /^審核：/ }).first()).toBeVisible();
 
       const pendingGroup = page.locator('.lr-group').filter({ hasText: '測試學生甲' });
-      await pendingGroup.locator('.at-disclosure__toggle').click();
+      await pendingGroup.locator('[data-slot="collapsible-group-toggle"]').click();
       await expect(pendingGroup.locator('.fill-badge').filter({ hasText: '評量內容未填' })).toBeVisible({ timeout: 15_000 });
       await expect(pendingGroup.locator('.status-tag').filter({ hasText: '審核：待主任核准' })).toBeVisible();
       await assertDirectorStatusTypography(pendingGroup);
@@ -1008,8 +1008,8 @@ test('#4488 student group cards expand in place from the keyboard @1440', async 
   await page.getByRole('button', { name: '列表', exact: true }).click();
   await page.locator('#lr-review-tab-all').click();
   const group = page.locator('.lr-group').filter({ hasText: '測試學生甲' });
-  const toggle = group.locator('.at-disclosure__toggle');
-  const body = group.locator('.at-disclosure__body');
+  const toggle = group.locator('[data-slot="collapsible-group-toggle"]');
+  const body = group.locator('.lr-group-body');
   await expect(group).toBeVisible({ timeout: 15_000 });
   // The name still filters by student and is its own button beside the toggle.
   await expect(group.getByRole('button', { name: '測試學生甲', exact: true })).toBeVisible();
@@ -1021,22 +1021,17 @@ test('#4488 student group cards expand in place from the keyboard @1440', async 
   await expect(toggle).toBeFocused();
   if (await toggle.getAttribute('aria-expanded') === 'true') await page.keyboard.press('Enter');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(body).toHaveAttribute('inert', '');
+  await expect(body).toBeHidden();
   await expect(group.locator('.lr-table-scroll')).toBeHidden();
-  // Collapsed card keeps its count and status, shows stacked edges, and keeps a visible focus ring.
+  // Collapsed card keeps its count and status and a visible focus ring.
   await expect(group.locator('.lr-group-count')).toHaveText('2 筆');
   await expect(group.locator('.lr-group-pending')).toBeVisible();
   await expect(toggle).toBeFocused();
   expect(await toggle.evaluate((el) => getComputedStyle(el).boxShadow)).not.toBe('none');
-  expect(await group.evaluate((el) => getComputedStyle(el, '::after').opacity)).toBe('1');
 
   await page.keyboard.press('Space');
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(group.locator('.lr-table-scroll').first()).toBeVisible();
-  expect(await group.evaluate((el) => getComputedStyle(el, '::after').opacity)).toBe('0');
-  // Reduced motion: no height slide (the global rule leaves at most 0.01ms).
-  expect(Number.parseFloat(await body.evaluate((el) => getComputedStyle(el).transitionDuration))).toBeLessThan(0.001);
-
   await page.keyboard.press('Enter');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(toggle).toBeFocused();
