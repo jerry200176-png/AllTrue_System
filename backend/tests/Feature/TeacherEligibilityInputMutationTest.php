@@ -6,6 +6,7 @@ use App\Models\AuthToken;
 use App\Models\User;
 use App\Models\UserCampus;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class TeacherEligibilityInputMutationTest extends TestCase
@@ -16,7 +17,7 @@ class TeacherEligibilityInputMutationTest extends TestCase
     {
         $token = $this->createDirectorToken([1], 'elig-director@test.com');
         $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
-        $id = (int) \DB::table('teacher_payroll_events')->insertGetId([
+        $id = (int) DB::table('teacher_payroll_events')->insertGetId([
             'branch_id' => 1, 'event_date' => '2026-06-30', 'event_type' => 'holiday', 'status' => 'pending',
             'created_at' => now(), 'updated_at' => now(),
         ]);
