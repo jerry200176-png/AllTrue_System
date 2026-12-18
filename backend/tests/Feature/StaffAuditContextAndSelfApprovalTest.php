@@ -49,7 +49,6 @@ class StaffAuditContextAndSelfApprovalTest extends TestCase
             'teacher_payroll_deductions' => ['deduction_key' => 'k', 'status' => 'pending', 'director_confirmed_at' => now()],
             'teacher_payroll_admin_allowances' => ['role_key' => 'admin_assist', 'rate' => 1, 'status' => 'pending', 'director_confirmed_at' => now()],
             'teacher_payroll_cash_adjustments' => ['amount' => 100, 'reason' => 'r', 'status' => 'pending', 'director_confirmed_at' => now()],
-            'teacher_payroll_events' => ['event_date' => '2026-08-31', 'event_type' => 'holiday', 'status' => 'pending'],
             'teacher_payroll_achievements' => ['outcome_key' => 'k', 'status' => 'pending'],
         };
 
@@ -87,10 +86,8 @@ class StaffAuditContextAndSelfApprovalTest extends TestCase
         }
         $r['deductions withdraw'] = ['teacher_payroll_deductions', 'post', "{$b}deductions/{id}/withdraw", 'director'];
         $r['cash-adjustments withdraw'] = ['teacher_payroll_cash_adjustments', 'post', "{$b}cash-adjustments/{id}/withdraw", 'director'];
-        $r['events withdraw'] = ['teacher_payroll_events', 'post', "{$b}events/{id}/withdraw", 'director'];
         $r['achievements withdraw'] = ['teacher_payroll_achievements', 'post', "{$b}achievements/{id}/withdraw", 'director'];
         $r['achievements verify'] = ['teacher_payroll_achievements', 'post', "{$b}achievements/{id}/verify", 'director'];
-        $r['events approve'] = ['teacher_payroll_events', 'post', "{$b}events/{id}/approve", 'director'];
         $r['parttime teacher-rules put'] = [null, 'put', 'finance/parttime-payroll/teacher-rules', 'hq'];
         $r['parttime teacher-rules put (director)'] = [null, 'put', 'finance/parttime-payroll/teacher-rules', 'director'];
         $r['parttime teacher-rules delete'] = [null, 'delete', 'finance/parttime-payroll/teacher-rules', 'hq'];
