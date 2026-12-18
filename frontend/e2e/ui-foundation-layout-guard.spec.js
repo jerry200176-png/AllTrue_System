@@ -773,7 +773,7 @@ const PAGES = [
     names: ['歐陽子安', '林宥辰'],
     allNames: false,
     rows: [],
-    touch: ['[data-guide="learning-header"] button'],
+    touch: ['[data-guide="learning-header"] button', '.lr-group [data-slot="collapsible-group-toggle"]', '.lr-subject-show-all'],
     mock: async page => {
       await installApiMocks(page, 'normal', 'learning');
       const record = (id, student_id, student_name, Subject, Status, SessionDate) => ({

@@ -620,7 +620,7 @@
               :title="`只看 ${group.student_name} 的上課紀錄`"
               @click.stop.prevent="filterByStudent(group)"
             ><span class="lr-card-student-name">{{ group.student_name }}</span></Button>
-            <span class="lr-group-count">{{ group.records.length }} 筆</span>
+            <span class="lr-group-count tw:text-tpl-body tw:font-semibold tw:text-tpl-secondary tw:tabular-nums">{{ group.records.length }} 筆</span>
           </div>
           <div class="lr-card-grid">
             <article
@@ -739,6 +739,7 @@
               >{{ group.student_name }}</Button>
             </template>
             <template #title>
+              <span class="tw:sr-only">{{ group.student_name }}</span>
               <span class="lr-group-count tw:text-tpl-body tw:font-semibold tw:text-tpl-secondary tw:tabular-nums">{{ group.records.length }} 筆</span>
               <StatusBadge v-if="group.pending_count > 0" tone="warning" class="lr-group-pending">{{ group.pending_count }} 待處理</StatusBadge>
               <StatusBadge v-if="group.unfilled_body_count > 0" tone="warning" class="lr-group-unfilled">{{ group.unfilled_body_count }} 未填</StatusBadge>
@@ -763,10 +764,10 @@
                 <h3 class="lr-subject-name tw:m-0 tw:text-tpl-body tw:font-semibold tw:whitespace-nowrap" :class="sg.subject === '未分類' ? 'tw:text-[var(--ds-warning-text)]' : 'tw:text-foreground'">{{ sg.subject }}</h3>
                 <span class="lr-subject-count tw:text-tpl-body tw:text-tpl-secondary tw:tabular-nums" :title="`目前顯示 ${sg.count} 筆`">（{{ sg.count }}）</span>
                 <div v-if="sg.statusCounts" class="lr-status-chips tw:flex tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-2" aria-label="本科目狀態分佈">
-                  <StatusBadge v-if="sg.statusCounts.approved" tone="success" :class="{ 'tw:opacity-60': !isStatusInCurrentTab('approved') }">已核准 {{ sg.statusCounts.approved }}</StatusBadge>
-                  <StatusBadge v-if="sg.statusCounts.pending" tone="warning" :class="{ 'tw:opacity-60': !isStatusInCurrentTab('pending') }">待審 {{ sg.statusCounts.pending }}</StatusBadge>
-                  <StatusBadge v-if="sg.statusCounts.changes_requested" tone="warning" :class="{ 'tw:opacity-60': !isStatusInCurrentTab('changes_requested') }">需修改 {{ sg.statusCounts.changes_requested }}</StatusBadge>
-                  <StatusBadge v-if="sg.statusCounts.rejected" tone="danger" :class="{ 'tw:opacity-60': !isStatusInCurrentTab('rejected') }">退回 {{ sg.statusCounts.rejected }}</StatusBadge>
+                  <StatusBadge v-if="sg.statusCounts.approved" :tone="isStatusInCurrentTab('approved') ? 'success' : 'neutral'">已核准 {{ sg.statusCounts.approved }}</StatusBadge>
+                  <StatusBadge v-if="sg.statusCounts.pending" :tone="isStatusInCurrentTab('pending') ? 'warning' : 'neutral'">待審 {{ sg.statusCounts.pending }}</StatusBadge>
+                  <StatusBadge v-if="sg.statusCounts.changes_requested" :tone="isStatusInCurrentTab('changes_requested') ? 'warning' : 'neutral'">需修改 {{ sg.statusCounts.changes_requested }}</StatusBadge>
+                  <StatusBadge v-if="sg.statusCounts.rejected" :tone="isStatusInCurrentTab('rejected') ? 'danger' : 'neutral'">退回 {{ sg.statusCounts.rejected }}</StatusBadge>
                 </div>
                 <Button
                   v-if="sg.hiddenCount > 0"
@@ -6106,25 +6107,6 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   min-width: 200px;
 }
 
-
-
-
-
-
-.lr-group-count {
-  display: inline-flex;
-  align-items: center;
-  border-radius: 999px;
-  padding: 2px 8px;
-  font-size: 12px;
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink);
-}
-
-
-
-
-
 /* ── Subject Subgroup (FR-004) ── */
 
 /* ── Status distribution chips inside subject sub-header ── */
@@ -7270,12 +7252,6 @@ textarea.lr-editor-entry {
   .lr-page {
     padding: 0;
   }
-
-
-
-
-
-
 
   /* Modal: full screen bottom sheet on mobile */
   .modal-overlay {
