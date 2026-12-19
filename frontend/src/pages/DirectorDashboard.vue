@@ -380,6 +380,7 @@
 
       </Tabs>
     </template>
+    <ConfirmDialogHost />
   </div>
 </template>
 
@@ -436,6 +437,8 @@ import { formatCourseRef } from '../lib/studentBillingRows.js';
 import { buildDirectorDashboardTasks, DAY_STATUS_LABELS, directorDayRows, directorDayTotals, directorEvaluations, directorDecisionCenter, directorTaskCount } from '../lib/directorDashboardTasks.js';
 import { runDashboardLoaders } from '../lib/dashboardLoadPlan.js';
 import { trackedFetch } from '../lib/loadingBar';
+import { askConfirm } from '../composables/useConfirmDialog';
+import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
 
 const props = defineProps({
   branchId: [String, Number],
@@ -1525,7 +1528,7 @@ const sendPaymentMessageToParents = async (student) => {
   const studentId = student.student_id;
   if (!studentId || sendingPaymentId.value) return;
   const name = student.raw_name || String(student.name || '').split(' — ')[0];
-  if (!confirm(`要把繳費通知傳給 ${name} 的家長嗎？`)) return;
+  if (!await askConfirm({ title: '傳給家長？', message: `要把繳費通知傳給 ${name} 的家長嗎？`, confirmLabel: '傳送' })) return;
   sendingPaymentId.value = studentId;
   try {
     const res = await trackedFetch(`${getBaseUrl()}/v1/parent/payment-message/${studentId}/send`, {
