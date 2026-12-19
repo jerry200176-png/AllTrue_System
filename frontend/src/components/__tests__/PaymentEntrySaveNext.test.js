@@ -2,6 +2,8 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import PaymentEntryModal from '../PaymentEntryModal.vue';
 
 const ROW = { id: 7, student_name: '學生甲', subject: '數學', charge: 8800, payable_status: 'invoiced', payable_amount: 8800, payable_outstanding: 3000, payable_invoice_id: 5 };
@@ -52,5 +54,12 @@ describe('PaymentEntryModal save and next', () => {
     await flushPromises();
     expect(w.get('.pe-error').text()).toContain('超過帳單未收餘額');
     expect(w.emitted('confirmed')).toBeUndefined();
+  });
+});
+
+describe('PaymentEntryModal touch targets (#4923)', () => {
+  it('sheet buttons keep a 44px minimum height at phone width', () => {
+    const src = readFileSync(resolve(__dirname, '../PaymentEntryModal.vue'), 'utf8');
+    expect(src).toMatch(/\.pe-actions button \{[^}]*min-height: 44px/);
   });
 });
