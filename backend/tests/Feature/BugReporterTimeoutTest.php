@@ -128,7 +128,7 @@ class BugReporterTimeoutTest extends TestCase
             if ($field === 'producer') $m['producer'] = 'untrusted_producer';
             elseif ($field === 'window_days_type') $m['context']['window_days'] = '14';
             else $m['context'][$field] = match ($field) {
-                'queue' => 'resolved', 'window_days' => $rebind ? 2 : 3,
+                'queue' => 'resolved', 'window_days' => $rebind ? 6 : 7,
                 'status_log_id' => 999999, 'status_log_sha256' => str_repeat('0', 64),
             };
             $changes = ['metadata' => json_encode($m, JSON_THROW_ON_ERROR)];
@@ -157,7 +157,7 @@ class BugReporterTimeoutTest extends TestCase
         [$admin, $staff] = $this->seedUsers();
         $bug = $this->makeResolvedBug($staff->id, $admin->id, now()->subDays(90), !$legacy);
         $result = $legacy ? BugReportService::closeLegacyResolved($bug->id, $admin->id)
-            : BugReportService::closeByReporterTimeout($bug->id, $admin->id);
+            : BugReportService::closeByReporterTimeout($bug->id, $admin->id, false, \App\Console\Commands\CloseStaleResolvedBugsCommand::AUTO_DAYS);
         $this->assertSame('closed', $result['action']);
         $last = collect(BugReportService::getDetail($bug->id, true)['comments'])->last();
         $this->assertSame('support', $last['origin']);

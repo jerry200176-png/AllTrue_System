@@ -9,7 +9,7 @@ name: Bug reporter verification timeout
 #   Same confirmation + reviewed_ids gate as apply; a reporter reply reopens to in_progress.
 # - auto (manual fallback for the production Laravel schedule, Founder 2A 2026-10-08):
 #   `bugs:close-stale-resolved --auto` closes resolved
-#   reports with no reporter reply for 14 days, with the standard plain public reply. Resolved queue
+#   reports with no reporter reply for AUTO_DAYS (3) days, with the standard plain public reply. Resolved queue
 #   only, capped per run, re-checked under a row lock, idempotent. A reporter reply (or 問題仍存在)
 #   reopens the report. A deployed command without --auto fails the run instead of guessing.
 on:
@@ -159,7 +159,7 @@ jobs:
             exit 0
           fi
           if [[ "$MODE" == auto* ]]; then
-            # The command enforces the 14-day window, the resolved-only queue and the per-run cap itself,
+            # The command enforces the AUTO_DAYS window, the resolved-only queue and the per-run cap itself,
             # so only its presence matters here (main may be ahead of production by docs-only commits).
             command_help="$(php artisan bugs:close-stale-resolved --help)"
             [[ "$command_help" == *--auto* ]] || { echo "deployed command lacks --auto" >&2; exit 1; }

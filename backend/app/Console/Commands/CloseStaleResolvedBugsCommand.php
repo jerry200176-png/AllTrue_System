@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\Log;
  */
 class CloseStaleResolvedBugsCommand extends Command
 {
-    /** --auto closes only reports resolved this long ago (Founder 2A, 2026-10-08; 14 → 3 days, FSD-2026-12-19-BATCH item 10). */
+    /** --auto closes only reports resolved this long ago (Founder 2A, 2026-10-08; 14 → 3 days, FSD-2026-12-19-BATCH item 9). */
     public const AUTO_DAYS = 3;
 
     /** --auto closes at most this many per run, oldest resolve first; the rest wait for the next run (Founder 2026-11-17). */
