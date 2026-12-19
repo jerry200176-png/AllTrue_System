@@ -1,7 +1,8 @@
 // Founder GO 2026-10-21 (docs/DIRECTOR_PAYMENT_ALERT_RULES.md §只有舊「已收」標記): the 需核對 card offers
 // 已收過，補登收款 (the one payment form, PaymentEntryModal in legacy-backfill mode) and 其實沒收，改成未繳.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { mount, flushPromises } from '@vue/test-utils';
+import {  flushPromises } from '@vue/test-utils';
+import { portalMount } from './portalMount.js';
 import { nextTick } from 'vue';
 
 const authedFetch = vi.fn();
@@ -24,7 +25,7 @@ afterEach(() => { wrapper?.unmount(); wrapper = null; });
 describe('ContractCard legacy-flag actions', () => {
   const mountCard = async (course, props = {}) => {
     authedFetch.mockResolvedValueOnce(respond({ sessions: [], unscheduled_count: 0 }));
-    wrapper = mount(ContractCard, { attachTo: document.body, props: {
+    wrapper = portalMount(ContractCard, { attachTo: document.body, props: {
       focused: true,
       course: { id: 9, subject: '數學', schedule_mode: 'count', paid: true, charge: 8800, current_contract_charge: 8800, ...course },
       lastPayment: { legacyUnverified: true }, canResolveLegacy: true, ...props,
@@ -99,7 +100,7 @@ describe('ContractCard legacy-flag actions', () => {
 
 describe('LegacyPaidFlagActions 改成未繳', () => {
   const openClear = async () => {
-    wrapper = mount(LegacyPaidFlagActions, { attachTo: document.body, props: { courseId: 9 } });
+    wrapper = portalMount(LegacyPaidFlagActions, { attachTo: document.body, props: { courseId: 9 } });
     await wrapper.find('[data-testid="legacy-clear-open"]').trigger('click');
     await flushPromises();
     return wrapper;
@@ -135,7 +136,7 @@ describe('LegacyPaidFlagActions 改成未繳', () => {
 describe('PaymentEntryModal legacy-backfill mode (補登收款)', () => {
   const row = { id: 9, student_name: '王小明', subject: '數學', charge: 8800, payable_status: 'unbilled', payable_amount: null, payable_outstanding: null, invoice_id: null };
   const open = async () => {
-    wrapper = mount(PaymentEntryModal, { props: { show: false, row, mode: 'legacy-backfill' } });
+    wrapper = portalMount(PaymentEntryModal, { props: { show: false, row, mode: 'legacy-backfill' } });
     await wrapper.setProps({ show: true });
     await nextTick();
     return wrapper;
@@ -165,7 +166,7 @@ describe('PaymentEntryModal legacy-backfill mode (補登收款)', () => {
     expect(retry.idempotency_key).toBe(first.idempotency_key);
   });
   it('sends the invoice id of the bill shown, so the server cannot pick another (#4367)', async () => {
-    wrapper = mount(PaymentEntryModal, { props: { show: false, row: { ...row, invoice_id: 77, payable_status: 'invoiced', payable_amount: 3000, payable_outstanding: 3000 }, mode: 'legacy-backfill' } });
+    wrapper = portalMount(PaymentEntryModal, { props: { show: false, row: { ...row, invoice_id: 77, payable_status: 'invoiced', payable_amount: 3000, payable_outstanding: 3000 }, mode: 'legacy-backfill' } });
     await wrapper.setProps({ show: true });
     await nextTick();
     authedFetch.mockResolvedValueOnce(respond({ status: 'confirmed' }));

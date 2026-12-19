@@ -1595,6 +1595,56 @@ const PAGES = [
       },
     },
   })),
+  ...['center', 'right'].map((placement) => ({
+    // 帳務中心 sub-panel: 登記收款 form (PaymentEntryModal), centred dialog and right sheet. Facts and money stay on one line, every control is 44px,
+    // the footer stays on screen, the amount-mismatch notice and its check box sit inside the scrolling body.
+    key: `tuition-payment-entry-${placement}`,
+    url: `/payment-entry-pilot-mount.html?placement=${placement}`,
+    names: ['司徒雅婷'],
+    rows: [],
+    touch: ['[data-testid="payment-entry"] button', '[data-testid="payment-entry"] input:not([type="radio"]):not([type="checkbox"])', '[data-testid="payment-entry"] textarea', '[data-testid="payment-entry"] label:has(input[type="radio"])', '[data-testid="payment-entry"] label:has(input[type="checkbox"])'],
+    mock: async () => {},
+    setup: async (page) => {
+      await expect(page.getByLabel('繳費金額')).toBeVisible();
+      await page.getByLabel('繳費金額').fill('9000000'); // differs from what is owed: the notice and its check box show
+      await expect(page.getByTestId('pe-amount-mismatch')).toBeVisible();
+      await page.waitForTimeout(400); // open animation
+    },
+    extra: {
+      run: () => {
+        const panel = document.querySelector('[data-testid="payment-entry"]');
+        const box = panel.getBoundingClientRect();
+        const footer = panel.querySelector('.pe-actions');
+        const buttons = [...footer.querySelectorAll('button')].map((b) => b.getBoundingClientRect());
+        const facts = [...panel.querySelectorAll('.pe-info dd')].map((dd) => ({ text: dd.textContent.replace(/\s+/g, ' ').trim(), oneLine: dd.getBoundingClientRect().height < parseFloat(getComputedStyle(dd).lineHeight) * 1.6 + 2 }));
+        const scroller = [...panel.querySelectorAll('*')].find((el) => getComputedStyle(el).overflowY === 'auto');
+        const close = panel.querySelector('[data-slot="dialog-close"], [data-slot="sheet-content"] > button');
+        const closeBox = close?.getBoundingClientRect();
+        return {
+          facts, inView: box.left >= -1 && box.right <= window.innerWidth + 1 && box.top >= -1 && box.bottom <= window.innerHeight + 1,
+          bodyOverflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          scrollerOverflowX: scroller ? scroller.scrollWidth - scroller.clientWidth : 0,
+          panelOverflowX: panel.scrollWidth - panel.clientWidth,
+          footerOnScreen: buttons.length >= 2 && buttons.every((r) => r.bottom <= window.innerHeight + 1 && r.top >= box.top),
+          closeTarget: closeBox ? Math.min(closeBox.width, closeBox.height) : 0,
+          focusInside: panel.contains(document.activeElement),
+          labelled: !!panel.getAttribute('aria-labelledby') && !!panel.getAttribute('aria-describedby'),
+        };
+      },
+      assert: (r) => {
+        expect(r.facts.map((f) => f.text).join('|'), 'the owed figure comes straight from the row').toContain('NT$ 12,345,678');
+        for (const f of r.facts.filter((fact) => fact.text.includes('NT$'))) expect(f.oneLine, `${f.text} wraps`).toBe(true); // a period may break between its facts, money never
+        expect(r.inView, 'the form sits inside the viewport').toBe(true);
+        expect(r.bodyOverflowX, 'the page does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.scrollerOverflowX, 'the form body does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.panelOverflowX, 'the form does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.footerOnScreen, 'the buttons stay on screen').toBe(true);
+        expect(r.closeTarget, 'the close target is at least 44px').toBeGreaterThanOrEqual(43);
+        expect(r.focusInside, 'focus is inside the form').toBe(true);
+        expect(r.labelled, 'the form has a name and a description').toBe(true);
+      },
+    },
+  })),
   {
     // 帳務中心 sub-panel: 登記收款 (PaymentAllocation). One amount box per contract on one column at 375, an 8-digit owed figure never wraps or clips, controls are 44px, the sticky footer stays on screen and shows the total.
     key: 'tuition-payment-allocation',

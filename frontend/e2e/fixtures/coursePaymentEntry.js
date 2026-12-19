@@ -114,10 +114,10 @@ export async function expectCoursePaymentEntryOpensLedgerInPlace(page, { pageHea
   const ledger = page.getByRole('dialog').filter({ has: page.locator('#ledger-modal-title') });
   // #4659 step 3: 登記收款 / 補登收款 open the entry form in a right-side sheet over the list (no ledger, no page switch).
   const sheetAction = clickedLabel === UNPAID_ACTION || clickedLabel === LEGACY_ACTION;
-  const sheetDialog = page.locator('.at-dialog__panel--sheet');
+  const sheetDialog = page.locator('[data-testid="payment-entry"]');
   if (sheetAction) {
     await expect(sheetDialog, 'payment form opens in the side sheet').toBeVisible({ timeout: 15_000 });
-    await expect(sheetDialog.locator('.at-dialog__title')).toHaveText(clickedLabel);
+    await expect(sheetDialog.locator('[data-slot="dialog-title"]')).toHaveText(clickedLabel);
     await expect(ledger, 'the ledger is not opened first').toBeHidden();
   } else {
     await expect(ledger, 'student billing panel opens in place').toBeVisible({ timeout: 15_000 });
@@ -134,6 +134,7 @@ export async function expectCoursePaymentEntryOpensLedgerInPlace(page, { pageHea
   expect(studentName, 'ledger opened for a course of the clicked row\'s student').toBe(rowStudent);
   expect(clickedLabel, `action for course ${requestedId} matches its payment state`).toBe(expectedCoursePaymentActionLabel(course ?? {}));
   if (!sheetAction) await expect(ledger.locator('#ledger-modal-title')).toHaveText(`${studentName}的帳務`);
-  await expect(pageHeading, 'still on 課程查找 (billing opens in place)').toBeVisible();
+  // A modal sheet marks the page behind it aria-hidden, so the heading is only reachable by role while no sheet is open; the callers check the list behind the sheet by its own selector.
+  if (!sheetAction) await expect(pageHeading, 'still on 課程查找 (billing opens in place)').toBeVisible();
   return { ledger, studentClassId: requestedId, paymentCell, sheet: sheetAction ? sheetDialog : null };
 }

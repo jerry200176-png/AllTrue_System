@@ -646,7 +646,7 @@ for (const { paymentStatus, legacyFlagOnly = false, actionLabel, badge } of STAT
     expect(ledgerIds).toEqual([target.id]);
     if (['登記收款', '補登收款'].includes(actionLabel)) {
       // Side sheet: the form shows this student's course and the bill amount; the list is still on screen behind it.
-      const sheet = page.locator('.at-dialog__panel--sheet');
+      const sheet = page.locator('[data-testid="payment-entry"]');
       await expect(sheet).toContainText(target.student_name);
       if (!legacyFlagOnly) await expect(sheet).toContainText('4,000');
       await expect(page.locator(`.payment-status-and-action[data-course-id="${target.id}"]`)).toBeVisible();

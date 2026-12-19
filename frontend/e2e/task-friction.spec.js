@@ -119,7 +119,7 @@ test('director task friction baseline (read-only)', async ({ page }) => {
     const btn = page.locator('[data-testid="course-row-primary"][data-action="payment"]', { hasText: '登記收款' }).first();
     if (!(await visible(btn))) return { reached: false, note: 'no course with 登記收款 visible' };
     const ledgerLoaded = await clickAndWaitLedger(btn);
-    const reached = await shows(page.locator('.at-dialog__panel--sheet .at-dialog__title', { hasText: '登記收款' }));
+    const reached = await shows(page.locator('[data-testid="payment-entry"] [data-slot="dialog-title"]', { hasText: '登記收款' }));
     return { reached, note: reached ? '' : `entry form not visible${ledgerLoaded ? '' : ' (ledger did not load)'}` };
   });
 
@@ -131,7 +131,7 @@ test('director task friction baseline (read-only)', async ({ page }) => {
     if (!(await visible(row))) return { reached: false, note: 'skipped: no fixture' };
     const ledgerLoaded = await clickAndWaitLedger(row);
     // A legacy-paid row opens the back-fill form directly (initialAction 'legacy-backfill'): that modal counts as reached.
-    const modal = page.locator('.at-dialog__panel--sheet'); // #4659 step 3: the form opens in the right-side sheet
+    const modal = page.locator('[data-testid="payment-entry"]'); // #4659 step 3: the form opens in the right-side sheet
     if (await shows(modal, ledgerLoaded ? 3_000 : 1_000)) return { reached: true, note: 'back-fill form opened directly' };
     // #4659 step 5: 補登收款 lives in the contract card's ••• menu.
     const more = page.locator('[data-testid^="contract-card-"]', { has: page.locator('[data-testid="contract-legacy-unverified"]') }).locator('.am__trigger').first();

@@ -1,11 +1,12 @@
 // Billing redesign PRD v2 (D11b/D13/D15/D16/D17): one card per contract with the
 // full memo (editable), every lesson grouped by month with its payment state.
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mount, flushPromises } from '@vue/test-utils';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils';
 
 const authedFetch = vi.fn();
 vi.mock('../../lib/authedFetch.js', () => ({ authedFetch: (...a) => authedFetch(...a), getAccessToken: async () => 'tok' }));
 
+enableAutoUnmount(afterEach); // the payment form renders in a portal on the body: leave nothing open for the next test
 import ContractCard from '../tuition/ContractCard.vue';
 import { expandAll, pickMenu, unfold } from './cardMenu.js';
 

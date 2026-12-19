@@ -3,7 +3,8 @@
 // a course whose card would not offer 登記這筆 just shows the ledger (no new eligibility rule).
 // In-app #425: the ledger also offers 查看收據 on confirmed receipt rows and 繳費單 on contract cards.
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { mount, flushPromises } from '@vue/test-utils';
+import {  flushPromises } from '@vue/test-utils';
+import { portalMount } from './portalMount.js';
 import AccountingLedgerModal from '../AccountingLedgerModal.vue';
 import { menuIds, expandAll, openCardMenu, menuItem, pickMenu, unfold } from './cardMenu.js';
 
@@ -30,7 +31,7 @@ function mountLedger({ courses, invoices = [], receipts = [], props = {}, role =
     return { ok: false, status: 500, json: async () => ({}) };
   });
   vi.stubGlobal('fetch', fetchMock);
-  return mount(AccountingLedgerModal, {
+  return portalMount(AccountingLedgerModal, {
     attachTo: document.body,
     props: { show: true, studentClassId: 11, branchId: 1, ...props },
     global: { stubs: { Transition: false, PaymentEntryModal: realEntry ? false : EntryStub, ReceiptModal: ReceiptStub, PaymentSlipModal: SlipStub, ContractCard: false } },
@@ -211,7 +212,7 @@ describe('學生帳務 · 從課程查找直接登記 (in-app #398)', () => {
     try {
       await flushPromises();
       expect(w.find('[data-testid="entry-stub"]').exists()).toBe(false);
-      expect(document.body.querySelector('.pe-modal')).not.toBeNull();
+      expect(document.body.querySelector('[data-testid="payment-entry"]')).not.toBeNull();
       expect(!!document.body.querySelector('[data-testid="pe-legacy-zero-hint"]')).toBe(hint);
     } finally { w.unmount(); }
   });

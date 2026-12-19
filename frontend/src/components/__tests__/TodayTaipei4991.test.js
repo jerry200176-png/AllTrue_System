@@ -1,6 +1,6 @@
+import { portalMount } from './portalMount.js';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { ref, nextTick } from 'vue';
-import { mount } from '@vue/test-utils';
 import { ymdInTaipei, recentDaysRangeTaipei } from '../../lib/sessionDates.js';
 import { useCalendarLeaveExtra } from '../../composables/calendar/useCalendarLeaveExtra.js';
 import PaymentEntryModal from '../PaymentEntryModal.vue';
@@ -22,7 +22,7 @@ describe('"today" is the Taipei day, not the UTC day (#4991 P12)', () => {
   it('PaymentEntryModal defaults payment_date to the Taipei day', async () => {
     vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date(NOW));
     global.fetch = vi.fn();
-    const w = mount(PaymentEntryModal, { props: { show: false, row: { id: 5, student_name: 'A', subject: 'x', charge: 3000, payable_status: 'invoiced', payable_amount: 3000, payable_outstanding: 3000 } } });
+    const w = portalMount(PaymentEntryModal, { props: { show: false, row: { id: 5, student_name: 'A', subject: 'x', charge: 3000, payable_status: 'invoiced', payable_amount: 3000, payable_outstanding: 3000 } } });
     await w.setProps({ show: true }); await nextTick();
     expect(w.find('input[type="date"]').element.value).toBe('2026-11-07');
   });

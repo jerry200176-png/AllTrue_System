@@ -1,128 +1,119 @@
 <template>
-  <component :is="sheet ? AtDialog : PlainShell" :open="show" :placement="placement" :title="sheet ? formTitle : ''" panel-class="pe-sheet" @close="requestClose">
-      <div v-if="!sheet" class="pe-header">
-        <h3>登記收款</h3>
-        <button class="pe-close" @click="requestClose" title="關閉">
-          <span class="material-symbols-outlined">close</span>
-        </button>
-      </div>
+  <Dialog :open="show" @update:open="(isOpen) => { if (!isOpen) requestClose(); }">
+    <component
+      :is="sheet ? SheetContent : DialogContent"
+      v-bind="shellProps"
+      data-testid="payment-entry"
+      :class="sheet
+        ? 'tw:w-full tw:gap-0 tw:p-0 tw:sm:max-w-md'
+        : 'tw:max-h-[90dvh] tw:grid-rows-[auto_minmax(0,1fr)_auto] tw:gap-0 tw:overflow-hidden tw:p-0 tw:sm:max-w-md'"
+    >
+      <form class="tw:contents" @submit.prevent="submit">
+        <DialogHeader class="tw:p-6 tw:pr-14 tw:pb-4 tw:text-left">
+          <DialogTitle class="tw:text-tpl-list tw:font-bold tw:text-balance">{{ sheet ? formTitle : '登記收款' }}</DialogTitle>
+          <DialogDescription class="tw:text-tpl-body tw:text-tpl-secondary"><span class="tw:font-semibold tw:whitespace-nowrap tw:text-foreground">{{ row?.student_name }}</span>・<span class="tw:inline-block">{{ row?.subject }}</span></DialogDescription>
+        </DialogHeader>
 
-      <div class="pe-info">
-        <span class="pe-info-item"><strong>學生</strong>{{ row?.student_name }}</span>
-        <span class="pe-info-item"><strong>科目</strong>{{ row?.subject }}</span>
-        <template v-if="monthlyQuote">
-          <span class="pe-info-item"><strong>期別</strong>{{ monthlyQuote.period }}</span>
-          <span v-if="monthlyQuote.amount !== null" class="pe-info-item"><strong>送出時應收</strong>NT$ {{ monthlyQuote.amount.toLocaleString('zh-TW') }}</span>
-        </template>
-        <template v-else>
-          <span v-if="row?.billing_period" class="pe-info-item"><strong>期別</strong>{{ row.billing_period }}<small v-if="periodRange" class="pe-period-range">（{{ periodRange }}）</small></span>
-          <span v-if="row?.payable_status !== 'unbilled'" class="pe-info-item"><strong>{{ row?.payable_status === 'invoiced' ? '帳單應繳' : '應繳' }}</strong>NT$ {{ Number(row?.payable_amount ?? 0).toLocaleString('zh-TW') }}</span>
-          <span v-else class="pe-info-item pe-info-item--pending"><strong>應繳</strong>還沒開帳單</span>
-          <span v-if="row?.estimated_amount != null" class="pe-info-item pe-info-item--muted"><strong>估算</strong>NT$ {{ Number(row.estimated_amount).toLocaleString('zh-TW') }}</span>
-          <span v-if="row?.billing_period" class="pe-info-item"><strong>帳務期間</strong>{{ periodRange || row.billing_period }}</span>
-        </template>
-      </div>
+        <div class="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:gap-4 tw:overflow-y-auto tw:px-6 tw:pb-4 tw:text-tpl-body">
+          <dl class="pe-info tw:m-0 tw:divide-y tw:divide-border tw:rounded-2xl tw:border tw:border-solid tw:border-border">
+            <template v-if="monthlyQuote">
+              <div :class="factClass"><dt :class="factLabel">期別</dt><dd :class="factValue">{{ monthlyQuote.period }}</dd></div>
+              <div v-if="monthlyQuote.amount !== null" :class="factClass"><dt :class="factLabel">送出時應收</dt><dd :class="factValue">NT$ {{ monthlyQuote.amount.toLocaleString('zh-TW') }}</dd></div>
+            </template>
+            <template v-else>
+              <div v-if="row?.billing_period" :class="factClass"><dt :class="factLabel">期別</dt><dd :class="factValue">{{ row.billing_period }}<small v-if="periodRange" class="pe-period-range tw:ml-1 tw:inline-block tw:whitespace-nowrap tw:text-tpl-body tw:font-normal tw:text-tpl-secondary">（{{ periodRange }}）</small></dd></div>
+              <div v-if="row?.payable_status !== 'unbilled'" :class="factClass"><dt :class="factLabel">{{ row?.payable_status === 'invoiced' ? '帳單應繳' : '應繳' }}</dt><dd :class="factValue">NT$ {{ Number(row?.payable_amount ?? 0).toLocaleString('zh-TW') }}</dd></div>
+              <div v-else :class="factClass"><dt :class="factLabel">應繳</dt><dd :class="[factValue, 'tw:text-[var(--ds-warning-text)]']">還沒開帳單</dd></div>
+              <div v-if="row?.estimated_amount != null" :class="factClass"><dt :class="factLabel">估算</dt><dd :class="[factValue, 'tw:font-normal tw:text-tpl-secondary']">NT$ {{ Number(row.estimated_amount).toLocaleString('zh-TW') }}</dd></div>
+            </template>
+          </dl>
 
-      <form @submit.prevent="submit">
-        <div class="pe-field">
-          <label>繳費日期 <span class="required">*</span></label>
-          <input type="date" v-model="form.payment_date" required :max="today" />
-        </div>
-
-        <div class="pe-field">
-          <label>繳費方式 <span class="required">*</span></label>
-          <div class="pe-radio-group">
-            <label class="pe-radio" :class="{ active: form.payment_method === 'transfer' }">
-              <input type="radio" v-model="form.payment_method" value="transfer" />
-              <span class="material-symbols-outlined" style="font-size:18px">account_balance</span>
-              匯款
-            </label>
-            <label class="pe-radio" :class="{ active: form.payment_method === 'cash' }">
-              <input type="radio" v-model="form.payment_method" value="cash" />
-              <span class="material-symbols-outlined" style="font-size:18px">payments</span>
-              現金
-            </label>
+          <div :class="fieldClass">
+            <Label for="pe-date" :class="labelClass">繳費日期 <span class="tw:text-[var(--ds-danger-text)]" aria-hidden="true">*</span></Label>
+            <Input id="pe-date" v-model="form.payment_date" type="date" required :max="today" :class="inputClass" />
           </div>
-        </div>
 
-        <div class="pe-field" v-if="form.payment_method === 'transfer'">
-          <label>帳號後5碼（選填）</label>
-          <input
-            type="text"
-            v-model="form.account_last5"
-            maxlength="5"
-            inputmode="numeric"
-            pattern="[0-9]*"
-            placeholder="例如 45688"
-            autocomplete="off"
-          />
-        </div>
-
-        <div class="pe-field">
-          <label>繳費金額 <span class="required">*</span></label>
-          <div class="pe-amount-wrap">
-            <span class="pe-amount-prefix">NT$</span>
-            <input
-              type="number"
-              v-model.number="form.amount"
-              required
-              min="0"
-              max="999999"
-              step="1"
-            />
-          </div>
-          <div v-if="receiptMismatch" class="pe-workflow-hint" role="alert" data-testid="pe-amount-mismatch">
-            <span class="material-symbols-outlined" aria-hidden="true">warning</span>
-            <div>
-              <p>{{ receiptMismatch }}</p>
-              <label class="pe-check tw:min-h-11">
-                <input v-model="amountAcknowledged" type="checkbox" data-testid="pe-amount-ack" />
-                {{ monthlyQuote ? '我已核對這筆付款的月份' : '我已核對本次登記金額' }}
+          <fieldset :class="[fieldClass, 'tw:m-0 tw:min-w-0 tw:border-0 tw:p-0']">
+            <legend :class="[labelClass, 'tw:mb-2 tw:p-0']">繳費方式 <span class="tw:text-[var(--ds-danger-text)]" aria-hidden="true">*</span></legend>
+            <div class="tw:grid tw:grid-cols-2 tw:gap-2">
+              <label :class="[methodClass, form.payment_method === 'transfer' ? 'tw:border-foreground tw:bg-secondary tw:font-semibold' : 'tw:border-border']">
+                <input v-model="form.payment_method" type="radio" value="transfer" class="tw:sr-only" />
+                <Landmark aria-hidden="true" class="tw:size-5" />匯款
+              </label>
+              <label :class="[methodClass, form.payment_method === 'cash' ? 'tw:border-foreground tw:bg-secondary tw:font-semibold' : 'tw:border-border']">
+                <input v-model="form.payment_method" type="radio" value="cash" class="tw:sr-only" />
+                <Banknote aria-hidden="true" class="tw:size-5" />現金
               </label>
             </div>
+          </fieldset>
+
+          <div v-if="form.payment_method === 'transfer'" :class="fieldClass">
+            <Label for="pe-last5" :class="labelClass">帳號後5碼（選填）</Label>
+            <Input id="pe-last5" v-model="form.account_last5" type="text" maxlength="5" inputmode="numeric" pattern="[0-9]*" placeholder="例如 45688" autocomplete="off" :class="[inputClass, 'tw:tabular-nums']" />
           </div>
-          <label v-if="isZeroCharge && !legacyBackfill" class="pe-check">
-            <input type="checkbox" v-model="form.free_gift" data-testid="pe-free-gift" />
-            這期是「{{ FREE_GIFT_LABEL }}」：登錄一張 NT$ 0 帳單（不是收款）
-          </label>
-          <p v-if="legacyNoObligation" class="pe-hint" data-testid="pe-legacy-zero-hint">{{ LEGACY_ZERO_FEE_HELP }}</p>
-          <p v-if="isZeroCharge && !legacyBackfill" class="pe-hint">沒填費用不算免費。免費才勾，要收費請先到課程管理設定。</p>
+
+          <div :class="fieldClass">
+            <Label for="pe-amount" :class="labelClass">繳費金額 <span class="tw:text-[var(--ds-danger-text)]" aria-hidden="true">*</span></Label>
+            <div class="tw:relative">
+              <span class="tw:pointer-events-none tw:absolute tw:top-1/2 tw:left-3 tw:-translate-y-1/2 tw:text-tpl-body tw:font-semibold tw:text-tpl-secondary" aria-hidden="true">NT$</span>
+              <Input id="pe-amount" v-model.number="form.amount" type="number" required min="0" max="999999" step="1" :class="[inputClass, 'tw:pl-14 tw:tabular-nums']" />
+            </div>
+            <Alert v-if="receiptMismatch" tone="warning" class="tw:text-tpl-body" data-testid="pe-amount-mismatch">
+              <p class="tw:m-0 tw:text-pretty">{{ receiptMismatch }}</p>
+              <label :class="checkClass">
+                <input v-model="amountAcknowledged" type="checkbox" :class="checkboxClass" data-testid="pe-amount-ack" />
+                {{ monthlyQuote ? '我已核對這筆付款的月份' : '我已核對本次登記金額' }}
+              </label>
+            </Alert>
+            <label v-if="isZeroCharge && !legacyBackfill" :class="checkClass">
+              <input v-model="form.free_gift" type="checkbox" :class="checkboxClass" data-testid="pe-free-gift" />
+              <span class="tw:text-pretty">這期是「{{ FREE_GIFT_LABEL }}」：登錄一張 NT$ 0 帳單（不是收款）</span>
+            </label>
+            <p v-if="legacyNoObligation" :class="hintClass" data-testid="pe-legacy-zero-hint">{{ LEGACY_ZERO_FEE_HELP }}</p>
+            <p v-if="isZeroCharge && !legacyBackfill" :class="hintClass">沒填費用不算免費。免費才勾，要收費請先到課程管理設定。</p>
+          </div>
+
+          <Alert tone="info" class="tw:text-tpl-body" data-testid="pe-workflow-hint">
+            <span v-if="legacyBackfill" class="tw:text-pretty" data-testid="pe-legacy-hint">送出即入帳，不需要再確認：會建立已確認的收款紀錄（沒有帳單時一併開帳單）。收齊時維持已收；少於帳單未收額時，剩下的會列為未繳。</span>
+            <span v-else-if="form.free_gift" class="tw:text-pretty">送出後直接留下一張 NT$ 0「{{ FREE_GIFT_LABEL }}」帳單，不是收款，不需要確認入帳。</span>
+            <span v-else>送出就算已收。</span>
+          </Alert>
+
+          <div :class="fieldClass">
+            <Label for="pe-note" :class="labelClass">備註（選填）</Label>
+            <Textarea id="pe-note" v-model="form.note" :rows="2" placeholder="選填…" class="tw:bg-background tw:text-tpl-body tw:md:text-tpl-body" />
+          </div>
+
+          <Alert v-if="submitError" tone="danger" class="pe-error tw:text-tpl-body">{{ submitError }}</Alert>
+          <Button v-if="correctableInvoiceId" type="button" variant="outline" :class="[control.row, 'tw:self-start']" data-testid="pe-correct-bill" @click="correctOpen = true">更正帳單</Button>
         </div>
 
-        <div class="pe-workflow-hint" role="note" data-testid="pe-workflow-hint">
-          <span class="material-symbols-outlined" aria-hidden="true">info</span>
-          <span v-if="legacyBackfill" data-testid="pe-legacy-hint">送出即入帳，不需要再確認：會建立已確認的收款紀錄（沒有帳單時一併開帳單）。收齊時維持已收；少於帳單未收額時，剩下的會列為未繳。</span>
-          <span v-else-if="form.free_gift">送出後直接留下一張 NT$ 0「{{ FREE_GIFT_LABEL }}」帳單，不是收款，不需要確認入帳。</span>
-          <span v-else>送出就算已收。</span>
-        </div>
-
-        <div class="pe-field">
-          <label>備註</label>
-          <textarea v-model="form.note" rows="2" placeholder="選填…"></textarea>
-        </div>
-
-        <div v-if="submitError" class="pe-error" role="alert">{{ submitError }}</div>
-        <Button v-if="correctableInvoiceId" type="button" variant="outline" class="tw:min-h-11" data-testid="pe-correct-bill" @click="correctOpen = true">更正帳單</Button>
-        <BillCorrectionDialog :open="correctOpen" :invoice-id="correctableInvoiceId" @update:open="(o) => { correctOpen = o; }" @corrected="onBillCorrected" @changed="emit('conflict', {})" />
-
-        <div class="pe-actions">
-          <button type="button" class="ghost" :disabled="submitting" @click="requestClose">取消</button>
-          <button v-if="nextOffer && !legacyBackfill" type="button" class="ghost" :disabled="saveDisabled" data-testid="pe-save-next" @click="submit(true)">儲存並看下一筆未繳</button>
-          <button type="submit" class="primary" :disabled="saveDisabled">
-            <span v-if="submitting" class="material-symbols-outlined spin" style="font-size:16px">progress_activity</span>
+        <DialogFooter class="pe-actions tw:flex-row tw:flex-wrap tw:border-t tw:bg-background tw:p-4 tw:pb-[calc(1rem+env(safe-area-inset-bottom,0px))] tw:sm:px-6">
+          <Button type="button" variant="outline" :class="[control.page, 'tw:min-w-0 tw:flex-1 tw:sm:flex-none']" :disabled="submitting" @click="requestClose">取消</Button>
+          <Button v-if="nextOffer && !legacyBackfill" type="button" variant="outline" :class="[control.page, 'tw:min-w-0 tw:flex-2 tw:sm:flex-none']" :disabled="saveDisabled" data-testid="pe-save-next" @click="submit(true)">儲存並看下一筆未繳</Button>
+          <Button type="submit" :class="[control.page, 'tw:order-first tw:basis-full tw:sm:order-none tw:sm:basis-auto']" :disabled="saveDisabled" :aria-busy="submitting || undefined">
             {{ submitting ? '處理中…' : (form.free_gift ? `登錄${FREE_GIFT_LABEL}帳單` : '登記收款') }}
-          </button>
-        </div>
+          </Button>
+        </DialogFooter>
       </form>
-  </component>
+    </component>
+  </Dialog>
+  <BillCorrectionDialog :open="correctOpen" :invoice-id="correctableInvoiceId" @update:open="(o) => { correctOpen = o; }" @corrected="onBillCorrected" @changed="emit('conflict', {})" />
 </template>
 
 <script setup>
 import { ymdInTaipei } from '@/lib/sessionDates.js';
-import { ref, reactive, watch, computed, h } from 'vue';
-import AtDialog from './design-system/AtDialog.vue';
+import { ref, reactive, watch, computed } from 'vue';
+import { Banknote, Landmark } from '@lucide/vue';
 import BillCorrectionDialog from './BillCorrectionDialog.vue';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { SheetContent } from '@/components/ui/sheet';
+import { Textarea } from '@/components/ui/textarea';
+import { control } from '@/components/ui/page';
 import { backfillLegacyPayment, newKey, recordPayment } from '../lib/paymentActions.js';
 import { FREE_GIFT_LABEL, REPORT_STATUS_LABELS } from '../lib/courseMoneyState.js';
 
@@ -138,12 +129,18 @@ const props = defineProps({
   nextOffer: { type: Boolean, default: false },
 });
 const sheet = computed(() => props.placement === 'right');
-// The centered modal keeps its own overlay markup; the sheet reuses AtDialog (focus trap, Esc, scroll lock, teleport).
-const PlainShell = (p, { slots, emit }) => (p.open
-  ? h('div', { class: 'modal-overlay', onClick: (e) => { if (e.target === e.currentTarget) emit('close'); } }, h('div', { class: 'modal pe-modal' }, slots.default?.()))
-  : null);
-PlainShell.props = ['open', 'placement', 'title', 'panelClass'];
-PlainShell.emits = ['close'];
+// 'right' docks the form as a side sheet; the default is the centred dialog. Both share one body and the same focus trap, Esc and scroll lock.
+const shellProps = computed(() => (sheet.value ? { side: 'right', closeButtonAttrs: { class: 'tw:min-h-0 tw:border-0 tw:bg-transparent tw:p-3.5 tw:-m-3.5 tw:shadow-none' } } : {}));
+const factClass = 'tw:flex tw:flex-wrap tw:items-baseline tw:justify-between tw:gap-x-4 tw:gap-y-1 tw:px-4 tw:py-3';
+const factLabel = 'tw:text-tpl-body tw:text-tpl-secondary';
+const factValue = 'tw:m-0 tw:text-right tw:font-semibold tw:tabular-nums';
+const fieldClass = 'tw:grid tw:gap-2';
+const labelClass = 'tw:text-tpl-body tw:font-semibold tw:text-foreground';
+const inputClass = 'tw:h-11 tw:bg-background tw:text-tpl-body tw:md:text-tpl-body';
+const methodClass = 'tw:flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:justify-center tw:gap-2 tw:rounded-full tw:border tw:border-solid tw:px-4 tw:text-tpl-body tw:text-foreground tw:has-[:focus-visible]:ring-3 tw:has-[:focus-visible]:ring-ring/50';
+const checkClass = 'tw:mt-2 tw:flex tw:min-h-11 tw:cursor-pointer tw:items-start tw:gap-2 tw:text-tpl-body';
+const checkboxClass = 'tw:mt-0.5 tw:size-5 tw:shrink-0 tw:accent-foreground';
+const hintClass = 'tw:m-0 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty';
 const LEGACY_ZERO_FEE_HELP = '這門課費用是 0，無須繳費，不需要補登收款，也不需要改成未繳。若這門課其實要收費，請先到課程管理設定費用，再回來補登。';
 const BILLING_MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const periodRange = computed(() => (props.row?.billing_period_start && props.row?.billing_period_end ? `${props.row.billing_period_start.replaceAll("-", "/")}–${props.row.billing_period_end.replaceAll("-", "/")}` : ""));
@@ -371,184 +368,3 @@ async function submit(andNext = false) {
   }
 }
 </script>
-
-<style scoped>
-:global(.pe-modal) {
-  max-width: 440px;
-  padding: 24px;
-  animation: slideUp 0.2s ease;
-}
-@keyframes slideUp {
-  from { opacity: 0; transform: translateY(12px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-.pe-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-.pe-header h3 { margin: 0; font-size: 18px; }
-.pe-close {
-  background: none;
-  border: none;
-  cursor: pointer;
-  color: var(--text-light);
-  display: flex;
-  padding: 4px;
-  border-radius: 6px;
-  transition: background 0.15s;
-}
-.pe-close:hover { background: var(--bg); color: var(--text); }
-
-.pe-info {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 12px 14px;
-  background: var(--bg);
-  border-radius: 10px;
-  margin-bottom: 20px;
-  font-size: 14px;
-}
-.pe-info-item strong {
-  margin-right: 6px;
-  color: var(--text-light);
-  font-weight: 600;
-  font-size: 12px;
-}
-.pe-info-item--pending { color: var(--ds-warning); }
-.pe-info-item--muted { color: var(--text-light); }
-
-.pe-field {
-  margin-bottom: 14px;
-}
-.pe-workflow-hint {
-  display: flex;
-  align-items: flex-start;
-  gap: 7px;
-  margin: 2px 0 14px;
-  padding: 10px 12px;
-  border: 1px solid var(--ds-warning);
-  border-radius: 8px;
-  background: var(--ds-warning-wash);
-  color: var(--ds-ink);
-  font-size: 12px;
-  line-height: 1.5;
-}
-.pe-workflow-hint .material-symbols-outlined {
-  flex: 0 0 auto;
-  font-size: 17px;
-  color: var(--ds-warning);
-}
-.pe-field label {
-  display: block;
-  font-size: 13px;
-  font-weight: 600;
-  margin-bottom: 5px;
-  color: var(--text);
-}
-.required { color: var(--danger); }
-.pe-field input[type="date"],
-.pe-field input[type="text"],
-.pe-field input[type="number"],
-.pe-field textarea {
-  width: 100%;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  font-size: 14px;
-  font-family: inherit;
-  background: var(--card-bg);
-  color: var(--text);
-  transition: border-color 0.15s;
-  outline: none;
-  box-sizing: border-box;
-}
-.pe-field input:focus,
-.pe-field textarea:focus {
-  border-color: var(--primary-light);
-  box-shadow: 0 0 0 2px var(--primary-bg);
-}
-.pe-field textarea { resize: vertical; }
-
-.pe-radio-group {
-  display: flex;
-  gap: 8px;
-}
-.pe-radio {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 10px 12px;
-  border: 1.5px solid var(--border);
-  border-radius: 10px;
-  cursor: pointer;
-  font-size: 14px;
-  font-weight: 500;
-  transition: all 0.15s;
-  background: var(--card-bg);
-  color: var(--text);
-}
-.pe-radio input { display: none; }
-.pe-radio:hover { border-color: var(--primary-light); }
-.pe-radio.active {
-  border-color: var(--primary);
-  background: var(--primary-bg);
-  color: var(--ds-primary-text);
-  font-weight: 600;
-}
-
-.pe-amount-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-.pe-amount-prefix {
-  position: absolute;
-  left: 12px;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-light);
-  pointer-events: none;
-}
-.pe-amount-wrap input {
-  padding-left: 44px !important;
-  font-variant-numeric: tabular-nums;
-}
-.pe-check {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 8px;
-}
-.pe-hint {
-  margin: 6px 0 0;
-  font-size: 12px;
-  color: var(--text-light);
-}
-
-.pe-error {
-  color: var(--danger);
-  font-size: 13px;
-  margin-bottom: 12px;
-  padding: 8px 12px;
-  background: var(--danger-bg);
-  border-radius: 8px;
-}
-
-.pe-actions {
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
-  margin-top: 8px;
-}
-
-.pe-actions button { min-height: 44px; } /* touch target at 390px */
-
-.spin { animation: rotate 1s linear infinite; }
-@keyframes rotate { to { transform: rotate(360deg); } }
-</style>

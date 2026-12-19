@@ -1,5 +1,6 @@
+import { portalMount } from './portalMount.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mount, flushPromises } from '@vue/test-utils';
+import { flushPromises } from '@vue/test-utils';
 import { reactive, nextTick } from 'vue';
 import fc from 'fast-check';
 import PaymentEntryModal from '../PaymentEntryModal.vue';
@@ -11,7 +12,7 @@ const response = data => ({ ok: true, status: 200, json: async () => data });
 async function open(overrides = {}, props = {}) {
   localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'synthetic-token' }));
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({ report_id: 7, status: 'pending' })));
-  wrapper = mount(PaymentEntryModal, { props: { show: false, row: reactive({ ...row, ...overrides }), ...props } });
+  wrapper = portalMount(PaymentEntryModal, { props: { show: false, row: reactive({ ...row, ...overrides }), ...props } });
   await wrapper.setProps({ show: true });
 }
 async function submit() { await wrapper.get('form').trigger('submit'); await flushPromises(); }
@@ -24,7 +25,7 @@ describe('in-app #577: acknowledge a different receipt amount', () => {
     localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'synthetic-token' }));
     const fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ report_id: 7 }) });
     vi.stubGlobal('fetch', fetch);
-    wrapper = mount(PaymentEntryModal, { props: { show: false, row: {
+    wrapper = portalMount(PaymentEntryModal, { props: { show: false, row: {
       id: 5, student_name: '合成學生', subject: '英文', charge: 3000,
       payable_status: 'invoiced', payable_amount: 3000, payable_outstanding: 3000,
     } } });

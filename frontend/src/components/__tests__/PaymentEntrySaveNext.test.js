@@ -1,9 +1,8 @@
+import { portalMount } from './portalMount.js';
 // Billing v3 step 3: 儲存並看下一筆未繳 on the payment sheet; plain 登記收款 stays; D19 overpay is refused by the server answer.
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { flushPromises, mount } from '@vue/test-utils';
+import { flushPromises } from '@vue/test-utils';
 import { nextTick } from 'vue';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import PaymentEntryModal from '../PaymentEntryModal.vue';
 
 const ROW = { id: 7, student_name: '學生甲', subject: '數學', charge: 8800, payable_status: 'invoiced', payable_amount: 8800, payable_outstanding: 3000, payable_invoice_id: 5 };
@@ -13,7 +12,7 @@ const open = async (props = {}, answer = json(200, { report_id: 1, status: 'pend
   sent = [];
   localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 't' }));
   global.fetch = vi.fn((url, init = {}) => { sent.push(JSON.parse(init.body)); return Promise.resolve(answer); });
-  const w = mount(PaymentEntryModal, { props: { show: false, row: ROW, placement: 'right', ...props }, global: { stubs: { teleport: true } } });
+  const w = portalMount(PaymentEntryModal, { props: { show: false, row: ROW, placement: 'right', ...props } });
   await w.setProps({ show: true });
   await nextTick();
   return w;
@@ -58,8 +57,10 @@ describe('PaymentEntryModal save and next', () => {
 });
 
 describe('PaymentEntryModal touch targets (#4923)', () => {
-  it('sheet buttons keep a 44px minimum height at phone width', () => {
-    const src = readFileSync(resolve(__dirname, '../PaymentEntryModal.vue'), 'utf8');
-    expect(src).toMatch(/\.pe-actions button \{[^}]*min-height: 44px/);
+  it('sheet buttons keep a 44px minimum height at phone width', async () => {
+    await open({ nextOffer: true });
+    const buttons = [...document.querySelectorAll('[data-testid="payment-entry"] [data-slot="dialog-footer"] button')];
+    expect(buttons).toHaveLength(3);
+    buttons.forEach((b) => expect(b.className).toMatch(/\btw:h-12\b/));
   });
 });

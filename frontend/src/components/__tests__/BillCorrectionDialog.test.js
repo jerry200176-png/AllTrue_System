@@ -281,9 +281,9 @@ describe('更正帳單 buttons', () => {
       const w = mount(PaymentEntryModal, { props: { show: false, row }, attachTo: document.body });
       wrappers.push(w);
       await w.setProps({ show: true });
-      await w.find('form').trigger('submit');
+      document.querySelector('[data-testid="payment-entry"] form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); // the form renders in a portal
       await flushPromises();
-      expect(w.find('[data-testid="pe-correct-bill"]').exists()).toBe(shown);
+      expect(!!document.querySelector('[data-testid="pe-correct-bill"]')).toBe(shown);
       if (shown) { // after a correction the form (still on the voided bill) closes and the parent rereads the ledger
         w.findComponent(BillCorrectionDialog).vm.$emit('corrected', {});
         expect(w.emitted('conflict')).toHaveLength(2);
