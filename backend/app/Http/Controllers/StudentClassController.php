@@ -7564,7 +7564,7 @@ class StudentClassController extends Controller
                 $restored = $this->restorePauseCancelledSessions($sc);
                 // 2026-12-05 (course 5197): the close pulled EndDate back to its own day. A reopened count course ends on its
                 // last live lesson again (what creation stores), or the restored lessons would sit after the contract end.
-                if ((string) ($sc->ScheduleMode ?? 'count') === 'count' && !empty($sc->EndDate)) {
+                if ($closeToReopen && (string) ($sc->ScheduleMode ?? 'count') === 'count' && !empty($sc->EndDate)) {
                     $last = substr((string) ClassSession::where('StudentClassID', $sc->ID)->where('Status', '!=', 'cancelled')->max('SessionDate'), 0, 10);
                     if ($last > substr((string) $sc->EndDate, 0, 10)) {
                         $sc->EndDate = $last;
