@@ -182,7 +182,14 @@ class SettledReceiptEvidence
         // One fact per line: a refused headquarters preview names the line, so each line must mean one thing.
         $this->need($i['Status'] === 'paid' && $i['billing_period'] === '2026-09');
         $this->need(in_array($i['ScheduleModeAtIssue'], [null, 'date'], true) && !$i['zero_amount_reason']);
-        $this->need($i['billing_snapshot'] === null);
+        // The real bill carries the lesson evidence its payment confirm stored. Accept none, or exactly that kind for the same
+        // month and the same wrong amount; execute keeps the old value in its rollback proof and replaces it.
+        $old = $i['billing_snapshot'] === null ? null : json_decode((string) $i['billing_snapshot'], true);
+        $this->need($i['billing_snapshot'] === null || is_array($old));
+        $old = is_array($old) ? $old : null;
+        $this->need($old === null || ($old['source'] ?? null) === 'monthly_billable_sessions');
+        $this->need($old === null || ($old['billing_period'] ?? null) === '2026-09');
+        $this->need($old === null || (is_numeric($old['charge'] ?? null) && BigDecimal::of($old['charge'])->isEqualTo(self::PREVIOUS)));
         $this->need(substr($i['IssueDate'], 0, 10) === '2026-09-14');
         $this->need(!$i['reconciled_at'] || substr($i['reconciled_at'], 0, 10) === substr((string) $r['confirmed_at'], 0, 10));
         $this->need(!$i['reconciled_by'] || ($i['reconciled_at'] && (int) $i['reconciled_by'] === (int) $r['confirmed_by']));

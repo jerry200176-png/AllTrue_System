@@ -26,7 +26,11 @@ trait BuildsSettledReceipt
            'SessionCount' => 0, 'UsedSessions' => 2, 'RemainingSessions' => 0, 'TotalHours' => 10, 'settlement_day' => 1,
         ], ['2026-07-03', '2026-07-10']);
         $bill = Invoice::query()->where('StudentClassID', $course->ID)->sole();
-        $bill->forceFill(['IssueDate' => '2026-09-14'])->save();
+        // The real bill carries the lesson evidence its payment confirm stored (same month, the wrong amount).
+        $bill->forceFill(['IssueDate' => '2026-09-14', 'billing_snapshot' => [
+            'version' => 1, 'source' => 'monthly_billable_sessions', 'billing_period' => '2026-09',
+            'period_start' => '2026-09-01', 'period_end' => '2026-09-30', 'period_sessions' => 4, 'charge' => 10500, 'sessions' => [],
+        ]])->save();
         $payment = Payment::where('InvoiceID', $bill->id)->sole();
         $report = PaymentReport::create([
             'InvoiceID' => $bill->id, 'StudentClassID' => $course->ID, 'StudentID' => $course->StudentID,
