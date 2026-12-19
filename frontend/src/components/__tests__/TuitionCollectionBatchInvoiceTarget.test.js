@@ -1,3 +1,4 @@
+import { portalMount } from './portalMount.js';
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { nextTick } from 'vue';
@@ -28,7 +29,7 @@ const json = (status, body) => ({ ok: status < 300, status, json: () => Promise.
 async function captureModal({ row: r, typed }) {
   const sent = [];
   global.fetch = vi.fn((url, init = {}) => { sent.push(JSON.parse(init.body)); return Promise.resolve(json(200, { report_id: 1 })); });
-  const wrapper = mount(PaymentEntryModal, { props: { show: false, row: r } });
+  const wrapper = portalMount(PaymentEntryModal, { props: { show: false, row: r } });
   await wrapper.setProps({ show: true }); await nextTick();
   await wrapper.find('input[type="radio"][value="cash"]').setValue(true);
   if (typed !== undefined) await wrapper.find('input[type="number"]').setValue(typed);

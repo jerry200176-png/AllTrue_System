@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { mount, flushPromises } from '@vue/test-utils';
+import {  flushPromises } from '@vue/test-utils';
+import { portalMount } from './portalMount.js';
 import { nextTick } from 'vue';
 import PaymentEntryModal from '../PaymentEntryModal.vue';
 import AccountingLedgerModal from '../AccountingLedgerModal.vue';
@@ -11,7 +12,7 @@ beforeEach(() => {
 });
 async function attempt(code, amount, extra = {}) {
   global.fetch.mockResolvedValueOnce({ ok: false, status: 422, json: async () => ({ code, message: 'synthetic refusal', ...extra }) });
-  const w = mount(PaymentEntryModal, { props: { show: false, row: {
+  const w = portalMount(PaymentEntryModal, { props: { show: false, row: {
     id: 901, student_name: 'Synthetic fixture', subject: 'Synthetic subject',
     charge: 8000, payable_status: 'invoiced', payable_amount: 8000, payable_outstanding: 8000, payable_invoice_id: 902, billing_period: '2026-03',
   } } });
@@ -62,7 +63,7 @@ it.each([
   const refusal = { code, billing_period: '2026-04', ...(expected === null ? {} : { expected_amount: expected }),
     message: expected === 0 ? '2026 年 4 月沒有應收款。請核對這筆付款的月份。' : '請核對本期費用。' };
   global.fetch.mockResolvedValueOnce({ ok: false, status: 422, json: async () => refusal });
-  const w = mount(PaymentEntryModal, { props: { show: false, nextOffer: true, row: {
+  const w = portalMount(PaymentEntryModal, { props: { show: false, nextOffer: true, row: {
     id: 901, student_name: 'Synthetic fixture', subject: 'Synthetic subject', charge: 4200,
     payable_status: 'unbilled', billing_period: '2026-03', estimated_amount: 4200,
   } } });
@@ -147,10 +148,10 @@ it.each(['accounting ledger', 'ledger inside collection'])('keeps mismatched pen
     return { ok: true, status: 200, json: async () => path.includes('/accounting/ledger') ? currentLedger : path.includes('/alerts/tuition') ? [currentRow] : [] };
   });
   const stubs = { MonthlyBillingReview: true, MonthlyDraftsPanel: true, PaymentSlipModal: true, ReceiptModal: true,
-    AccountingLedgerModal: owner === 'ledger inside collection' ? false : true, teleport: true };
+    AccountingLedgerModal: owner === 'ledger inside collection' ? false : true };
   const w = owner === 'ledger inside collection'
-    ? mount(TuitionCollectionPage, { props: { branchId: 1, initialTab: 'all' }, global: { stubs } })
-    : mount(AccountingLedgerModal, { props: { show: true, studentClassId: 901, branchId: 1 }, global: { stubs: { Transition: false } } });
+    ? portalMount(TuitionCollectionPage, { props: { branchId: 1, initialTab: 'all' }, global: { stubs } })
+    : portalMount(AccountingLedgerModal, { props: { show: true, studentClassId: 901, branchId: 1 }, global: { stubs: { Transition: false } } });
   try {
     await flushPromises();
     if (owner === 'ledger inside collection') {
@@ -159,7 +160,8 @@ it.each(['accounting ledger', 'ledger inside collection'])('keeps mismatched pen
     }
     const frame = owner === 'ledger inside collection' ? w.findComponent(AccountingLedgerModal) : w;
     await frame.find('[data-testid="contract-record"]').trigger('click');
-    const entry = frame.findComponent(PaymentEntryModal);
+    const entryComponent = frame.findComponent(PaymentEntryModal);
+    const entry = { props: (name) => entryComponent.props(name), find: (selector) => w.find(selector), text: () => w.text() }; // the form renders in a portal
     await entry.find('input[type="number"]').setValue(8800);
     await entry.find('form').trigger('submit');
     await flushPromises();

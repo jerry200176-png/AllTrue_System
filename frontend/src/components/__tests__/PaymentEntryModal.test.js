@@ -1,3 +1,4 @@
+import { portalMount } from './portalMount.js';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
@@ -20,7 +21,7 @@ async function tick() {
 const row = { id: 5, student_name: '王小明', subject: '英文', charge: 3000, payable_status: 'invoiced', payable_amount: 3000, payable_outstanding: 3000 };
 async function submitRow(over) { // open the modal on a queue row (overrides merged in) and submit it as shown
   global.fetch.mockResolvedValue(ok({ report_id: 1 }));
-  const w = mount(PaymentEntryModal, { props: { show: false, row: { ...row, ...over } } });
+  const w = portalMount(PaymentEntryModal, { props: { show: false, row: { ...row, ...over } } });
   await w.setProps({ show: true }); await nextTick(); await w.find('form').trigger('submit'); await tick();
   return w;
 }
@@ -33,7 +34,7 @@ beforeEach(() => {
 describe('PaymentEntryModal — director-record submission contract', () => {
   it('emits confirmed with the API result on success (this is what report_id flows through)', async () => {
     global.fetch.mockResolvedValueOnce(ok({ message: '已送出待對帳', report_id: 42, payment_id: null, invoice_id: 2, status: 'pending' }));
-    const wrapper = mount(PaymentEntryModal, { props: { show: false, row } });
+    const wrapper = portalMount(PaymentEntryModal, { props: { show: false, row } });
     await wrapper.setProps({ show: true });
     await nextTick();
 
@@ -45,7 +46,7 @@ describe('PaymentEntryModal — director-record submission contract', () => {
 
   it('pays the queue row\'s payable invoice (the bill whose outstanding prefilled the amount)', async () => {
     global.fetch.mockResolvedValue(ok({ report_id: 1 }));
-    const wrapper = mount(PaymentEntryModal, { props: { show: false, row: { ...row, payable_invoice_id: 77 } } });
+    const wrapper = portalMount(PaymentEntryModal, { props: { show: false, row: { ...row, payable_invoice_id: 77 } } });
     await wrapper.setProps({ show: true });
     await nextTick();
     await wrapper.find('form').trigger('submit');
@@ -56,7 +57,7 @@ describe('PaymentEntryModal — director-record submission contract', () => {
 
   it('#6124 item 2: asks the server to post the record, with one request key kept across a resend', async () => {
     global.fetch.mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({}) }).mockResolvedValueOnce(ok({ report_id: 1, status: 'confirmed' }));
-    const wrapper = mount(PaymentEntryModal, { props: { show: false, row: { ...row, payable_invoice_id: 77 } } });
+    const wrapper = portalMount(PaymentEntryModal, { props: { show: false, row: { ...row, payable_invoice_id: 77 } } });
     await wrapper.setProps({ show: true });
     await nextTick();
     await wrapper.find('form').trigger('submit');
@@ -115,7 +116,7 @@ describe('PaymentEntryModal — director-record submission contract', () => {
   });
 
   it('offers no free/gift mark on a course that charges', async () => {
-    const w = mount(PaymentEntryModal, { props: { show: false, row } });
+    const w = portalMount(PaymentEntryModal, { props: { show: false, row } });
     await w.setProps({ show: true }); await nextTick();
     expect(w.find('[data-testid="pe-free-gift"]').exists()).toBe(false);
   });
@@ -124,7 +125,7 @@ describe('PaymentEntryModal — director-record submission contract', () => {
   // 'confirmed', so the parent never navigates to a receipt or treats it as success. ──
   it('does not emit confirmed when the API call fails (no navigation on payment failure)', async () => {
     global.fetch.mockResolvedValueOnce(fail(422, '此課程已標記為已繳費，請勿重複入帳'));
-    const wrapper = mount(PaymentEntryModal, { props: { show: false, row } });
+    const wrapper = portalMount(PaymentEntryModal, { props: { show: false, row } });
     await wrapper.setProps({ show: true });
     await nextTick();
 
@@ -141,7 +142,7 @@ describe('PaymentEntryModal — director-record submission contract', () => {
       status: 422,
       json: () => Promise.resolve({ code: 'pending_report_exists', message: '此課程已有待對帳回報', report_id: 42 }),
     });
-    const wrapper = mount(PaymentEntryModal, { props: { show: false, row } });
+    const wrapper = portalMount(PaymentEntryModal, { props: { show: false, row } });
     await wrapper.setProps({ show: true });
     await nextTick();
 
@@ -157,7 +158,7 @@ describe('PaymentEntryModal — director-record submission contract', () => {
 
   it('does not emit confirmed on a network error either', async () => {
     global.fetch.mockRejectedValueOnce(new Error('network down'));
-    const wrapper = mount(PaymentEntryModal, { props: { show: false, row } });
+    const wrapper = portalMount(PaymentEntryModal, { props: { show: false, row } });
     await wrapper.setProps({ show: true });
     await nextTick();
 
@@ -172,7 +173,7 @@ describe('PaymentEntryModal — director-record submission contract', () => {
   it('disables the submit button while a request is in flight, preventing a duplicate director-record call', async () => {
     let resolveFetch;
     global.fetch.mockImplementationOnce(() => new Promise((resolve) => { resolveFetch = resolve; }));
-    const wrapper = mount(PaymentEntryModal, { props: { show: false, row } });
+    const wrapper = portalMount(PaymentEntryModal, { props: { show: false, row } });
     await wrapper.setProps({ show: true });
     await nextTick();
 
@@ -197,7 +198,7 @@ describe('PaymentEntryModal — director-record submission contract', () => {
 
 describe('PaymentEntryModal — monthly month by month (in-app #432)', () => {
   it('an unbilled monthly row shows the month being collected and its amount', async () => {
-    const w = mount(PaymentEntryModal, { props: { show: false, row: { ...row, payable_status: 'unbilled', payable_amount: null, billing_period: '2026-08', estimated_amount: 1650 } } });
+    const w = portalMount(PaymentEntryModal, { props: { show: false, row: { ...row, payable_status: 'unbilled', payable_amount: null, billing_period: '2026-08', estimated_amount: 1650 } } });
     await w.setProps({ show: true }); await nextTick();
     expect(w.find('.pe-info').text()).toContain('期別2026-08');
     expect(w.find('.pe-info').text()).toContain('NT$ 1,650');
@@ -206,7 +207,7 @@ describe('PaymentEntryModal — monthly month by month (in-app #432)', () => {
 
 describe('PaymentEntryModal — 補登收款 on a zero-fee course (in-app #511)', () => {
   it('explains the next step up front and on submit, with no hidden-box error and no request', async () => {
-    const w = mount(PaymentEntryModal, { attachTo: document.body, props: { show: false, row: { ...row, charge: 0, current_contract_rate_positive: false, payable_status: 'unbilled', payable_amount: null, payable_outstanding: null }, mode: 'legacy-backfill' } });
+    const w = portalMount(PaymentEntryModal, { attachTo: document.body, props: { show: false, row: { ...row, charge: 0, current_contract_rate_positive: false, payable_status: 'unbilled', payable_amount: null, payable_outstanding: null }, mode: 'legacy-backfill' } });
     await w.setProps({ show: true });
     await nextTick();
     expect(w.find('[data-testid="pe-legacy-zero-hint"]').text()).toContain('無須繳費');
@@ -222,7 +223,7 @@ describe('PaymentEntryModal — 補登收款 on a zero-fee course (in-app #511)'
 
 describe('PaymentEntryModal — 補登 with charge 0 but money owed (in-app #511)', () => {
   it.each([true, undefined, null, 'false'])('does not claim no obligation when the contract rate flag is %s (#4990)', async (ratePositive) => {
-    const w = mount(PaymentEntryModal, { attachTo: document.body, props: {
+    const w = portalMount(PaymentEntryModal, { attachTo: document.body, props: {
       show: false, mode: 'legacy-backfill', row: {
         ...row, charge: 0, current_contract_rate_positive: ratePositive,
         payable_status: 'unbilled', payable_amount: null, payable_outstanding: null,
@@ -238,7 +239,7 @@ describe('PaymentEntryModal — 補登 with charge 0 but money owed (in-app #511
 
   it('keeps the normal 補登 path when an invoice is still outstanding', async () => {
     global.fetch.mockResolvedValueOnce(ok({ report_id: 3, status: 'confirmed' }));
-    const w = mount(PaymentEntryModal, { attachTo: document.body, props: { show: false, row: { ...row, charge: 0, payable_status: 'invoiced', payable_amount: 1500, payable_outstanding: 1500 }, mode: 'legacy-backfill' } });
+    const w = portalMount(PaymentEntryModal, { attachTo: document.body, props: { show: false, row: { ...row, charge: 0, payable_status: 'invoiced', payable_amount: 1500, payable_outstanding: 1500 }, mode: 'legacy-backfill' } });
     await w.setProps({ show: true });
     await nextTick();
     expect(w.find('[data-testid="pe-legacy-zero-hint"]').exists()).toBe(false);
@@ -252,14 +253,15 @@ describe('PaymentEntryModal — 補登 with charge 0 but money owed (in-app #511
 });
 
 describe('PaymentEntryModal — side sheet placement (#4659 step 3)', () => {
-  it('placement="right" renders the same form inside the AtDialog sheet and still submits', async () => {
+  it('placement="right" renders the same form inside the side sheet and still submits', async () => {
     global.fetch.mockResolvedValueOnce(ok({ report_id: 9, status: 'pending' }));
-    const w = mount(PaymentEntryModal, { attachTo: document.body, props: { show: false, row, placement: 'right', mode: 'legacy-backfill' } });
+    const w = portalMount(PaymentEntryModal, { attachTo: document.body, props: { show: false, row, placement: 'right', mode: 'legacy-backfill' } });
     await w.setProps({ show: true });
     await nextTick();
-    expect(document.body.querySelector('.at-dialog-overlay--right .at-dialog__panel--sheet')).not.toBeNull();
-    expect(document.body.querySelector('.modal-overlay')).toBeNull();
-    expect(document.body.querySelector('.at-dialog__title').textContent).toBe('補登收款');
+    expect(document.body.querySelector('[data-slot="sheet-content"][data-testid="payment-entry"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-slot="dialog-content"]')).toBeNull();
+    expect(document.body.querySelector('[data-slot="dialog-title"]').textContent).toBe('補登收款');
+    expect(document.body.querySelector('[role="dialog"]').getAttribute('aria-describedby')).toBeTruthy();
     document.body.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }));
     await tick();
     expect(w.emitted('confirmed')).toHaveLength(1);
@@ -268,23 +270,24 @@ describe('PaymentEntryModal — side sheet placement (#4659 step 3)', () => {
 
   it('Esc, 取消 and the backdrop do not close the form while a save is in flight', async () => {
     global.fetch.mockReturnValue(new Promise(() => {}));
-    const w = mount(PaymentEntryModal, { attachTo: document.body, props: { show: false, row, placement: 'right' } });
+    const w = portalMount(PaymentEntryModal, { attachTo: document.body, props: { show: false, row, placement: 'right' } });
     await w.setProps({ show: true });
     await nextTick();
     document.body.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }));
     await nextTick();
-    const panel = document.body.querySelector('.at-dialog__panel');
+    const panel = document.body.querySelector('[role="dialog"]');
     panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    document.body.querySelector('.at-dialog-overlay').click();
-    expect(document.body.querySelector('.pe-actions .ghost').disabled).toBe(true);
+    document.body.querySelector('[data-slot="sheet-overlay"]')?.click();
+    await nextTick();
+    expect([...document.querySelectorAll('.pe-actions button')].find((b) => b.textContent.trim() === '取消').disabled).toBe(true);
     expect(w.emitted('close')).toBeUndefined();
     w.unmount();
   });
 
   it('shows the cycle range next to the billing period (in-app #514)', async () => {
-    const w = mount(PaymentEntryModal, { props: { show: false, row: { ...row, billing_period: '2026-05', billing_period_start: '2026-04-29', billing_period_end: '2026-05-27' } } });
+    const w = portalMount(PaymentEntryModal, { props: { show: false, row: { ...row, billing_period: '2026-05', billing_period_start: '2026-04-29', billing_period_end: '2026-05-27' } } });
     await w.setProps({ show: true }); await nextTick();
     expect(w.text()).toContain('2026-05（2026/04/29–2026/05/27）');
-    expect(w.text()).toContain('帳務期間2026/04/29–2026/05/27');
+    expect(w.text()).not.toContain('帳務期間'); // the range is shown once, beside the period
   });
 });
