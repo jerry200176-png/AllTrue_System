@@ -293,6 +293,7 @@ class StudentClass extends Model
         SecurityAuditEvent::append('student_class.closed', 'success', [
             'actor_type' => 'system', 'actor_id' => 0,
             'subject_type' => 'student_class', 'subject_id' => $course->getKey(),
+            'campus_id' => (int) (DB::table('Student')->where('id', (int) $course->getAttribute('StudentID'))->value('CampusID') ?: 0) ?: null,
         ], ['reason_code' => $reason, 'source' => self::END_SOURCE_SYSTEM], true);
     }
 

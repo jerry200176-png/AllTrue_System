@@ -211,12 +211,6 @@ final class CollectionTarget
         return null;
     }
 
-    /** A monthly pause stored as a close before #6456 (no recorded end): paid, it stays resumable (`completed`), not 結案. */
-    private static function isOldMonthlyPause(StudentClass $sc): bool
-    {
-        return (string) ($sc->getAttribute('ScheduleMode') ?? 'count') !== 'count' && !StudentClass::hasRecordedEnd((int) $sc->getKey());
-    }
-
     /**
      * What a payment settles once its bill is recomputed. F7 S7: only the resolver (all non-void invoices) may settle the
      * course; a partial leaves Paid=0. A count package is one shared obligation; a monthly ('date') member settles only itself
@@ -229,7 +223,7 @@ final class CollectionTarget
                 'Paid' => 1,
                 'PayDate' => Carbon::today()->toDateString(),
                 'closed_reason' => $sc->getAttribute('closed_reason') === 'settled_pending'
-                    ? (self::isOldMonthlyPause($sc) ? 'completed' : 'settled')
+                    ? 'settled'
                     : $sc->getAttribute('closed_reason'),
             ]);
         }
