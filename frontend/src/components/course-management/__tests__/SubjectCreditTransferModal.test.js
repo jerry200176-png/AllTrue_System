@@ -46,6 +46,15 @@ describe('in-app #535 subject-credit workflow', () => {
     expect(button(unnamed, '還原這筆轉用').attributes('disabled')).toBeDefined();
     expect(unnamed.text()).toContain('學生資料未完整載入');
   });
+  it('FSD-2026-12-19: shows the converted lesson count and the remainder kept on the source, only when there is one', async () => {
+    const w = await open(); await fill(w); await preview(w);
+    expect(w.find('[data-testid="credit-remainder"]').exists()).toBe(false);
+    writes.push(response({ ...plan, plan: { ...plan.plan, moved_sessions: 1, amount: 1000, destination_sessions: 1, destination_unit_price: '1000', destination_lesson_minutes: 60, remainder_amount: 500 } }));
+    await preview(w);
+    expect(w.get('[data-testid="credit-preview"]').text()).toContain('1 堂／1,000 元');
+    expect(w.get('[data-testid="credit-remainder"]').text()).toBe('換不滿一堂的 500 元留在原科，不退費也不另收。');
+  });
+
   it('loads all bounded same-student pages and names the actual destination teacher', async () => {
     const w = await open();
     expect(fetcher.mock.calls.filter(([u]) => u.includes('?student_id=1'))).toHaveLength(2);

@@ -1,0 +1,18 @@
+updates:
+  - id: staff-2026-12-19-subject-credit-by-amount
+    published_at: "2026-12-19"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 跨科轉用改用金額換算
+    summary: 兩科單價不同時，轉出的金額換成新科整堂數，換不滿一堂的錢留在原科。
+    items:
+      - category: improved
+        text: 跨科轉用不再要求轉出堂數剛好換得完，系統會用金額換成新科的整堂數。
+      - category: improved
+        text: 換不滿一堂的餘額留在原科，不退費也不另收；試算畫面會寫出這筆餘額。
+      - category: fixed
+        text: 原科之後辦退費時，這筆餘額不算在可退金額內，退費視窗會標明。
+    source_refs:
+      - "changelog:2026-12-19:subject-credit-by-amount"

@@ -149,7 +149,10 @@ final class SubjectCreditPreview
             $this->refusePaid($reason);
         }
         $rate = BigRational::of((string) $source->Rate);
-        if (!$rate->multipliedBy((int) $source->SessionCount)->isEqualTo($paid)
+        // FSD-2026-12-19-BATCH item 1: an earlier cross-price transfer may have left money with no lesson on this source.
+        // The separate existing-course allocation path keeps the strict rule and refuses such a source.
+        $leftover = $sourceEvidenceOnly ? 0 : SubjectCreditTransfer::keptRemainder((int) $source->ID);
+        if (!$rate->multipliedBy((int) $source->SessionCount)->plus($leftover)->isEqualTo($paid)
             || !BigRational::of((string) $target->Rate)->multipliedBy((int) $target->SessionCount)->isEqualTo((int) $target->Charge)) {
             $this->refuse('subject_credit_price_unproven', '合約單價、堂數與學費未能完全對上，請先核對原約定價格。');
         }
@@ -197,18 +200,28 @@ final class SubjectCreditPreview
         } catch (MathException) {
             $this->refuse('subject_credit_fractional_amount', '這個堂數換算會產生零碎金額，請調整堂數或先核對帳務。');
         }
-        // #6188 (Founder 2026-12-11): money moves only as whole lessons on both sides. No remainder is created, so
-        // nothing becomes stored value; what does not fit stays in the source contract as its own whole lessons.
+        // FSD-2026-12-19-BATCH item 1 (supersedes 2026-12-11): convert by money. The destination gets whole lessons
+        // (rounded down) and exactly their price; the remainder stays paid on the source: no refund, no extra charge.
         $perTarget = BigRational::of((string) $target->Rate);
         $destinationSessions = $moving;
+        $remainder = 0;
         if (!$sourceEvidenceOnly && !$perTarget->isEqualTo($rate)) {
-            $converted = BigRational::of($amount)->dividedBy($perTarget)->simplified();
-            if (!$converted->getDenominator()->isEqualTo(1)) {
-                $step = $rate->dividedBy($perTarget)->simplified();
-                $this->refuse('subject_credit_uneven', '兩科單價不同：來源每 ' . $step->getDenominator() . ' 堂剛好換目的科 '
-                    . $step->getNumerator() . ' 堂。請把轉出堂數改成 ' . $step->getDenominator() . ' 的倍數；換不完的堂數留在來源科。');
+            $destinationSessions = BigRational::of($amount)->dividedBy($perTarget)->quotient()->toInt();
+            if ($destinationSessions < 1) {
+                $this->refuse('subject_credit_too_small', '轉出的 ' . number_format($amount) . ' 元不夠換目的科一堂，請多轉幾堂。');
             }
-            $destinationSessions = $converted->toInt();
+            try {
+                $movedAmount = $perTarget->multipliedBy($destinationSessions)->toInt();
+            } catch (MathException) {
+                $this->refuse('subject_credit_fractional_amount', '這個堂數換算會產生零碎金額，請調整堂數或先核對帳務。');
+            }
+            $remainder = $amount - $movedAmount;
+            // A remainder worth a whole source lesson means fewer lessons buy the same destination lessons.
+            if ($rate->isLessThanOrEqualTo($remainder)) {
+                $fewer = $moving - BigRational::of($remainder)->dividedBy($rate)->quotient()->toInt();
+                $this->refuse('subject_credit_remainder_too_large', "轉 {$fewer} 堂就能換到目的科 {$destinationSessions} 堂，請改轉 {$fewer} 堂。");
+            }
+            $amount = $movedAmount;
         }
         $destinationMoney = $this->verdict->forCourse($target);
         $state = [
@@ -229,7 +242,7 @@ final class SubjectCreditPreview
                 'unit_price' => (string) $rate->simplified(), 'lesson_minutes' => (int) $source->SessionDuration,
                 'destination_sessions' => $destinationSessions, 'destination_unit_price' => (string) $perTarget->simplified(),
                 'destination_lesson_minutes' => (int) $target->SessionDuration,
-                'amount' => $amount, 'source_keeps_amount' => $paid - $amount,
+                'amount' => $amount, 'remainder_amount' => $remainder, 'source_keeps_amount' => $paid - $amount,
                 'destination_existing_outstanding' => $destinationMoney?->outstanding,
                 'stored_remaining_sessions' => (int) $source->RemainingSessions,
                 'stored_used_sessions' => (int) $source->UsedSessions,

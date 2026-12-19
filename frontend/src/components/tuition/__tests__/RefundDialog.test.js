@@ -48,6 +48,14 @@ it('shows the server numbers and suggests the refundable amount', async () => {
   expect(t(w, 'refund-amount').element.value).toBe('2500');
 });
 
+it('FSD-2026-12-19: names the cross-subject remainder that is not refunded, only when there is one', async () => {
+  const w = await open();
+  expect(t(w, 'refund-used').text()).not.toContain('不退');
+  w.unmount(); wrappers = []; document.body.innerHTML = '';
+  const k = await open({ ...preview, refundable: 2000, kept_remainder: 500 });
+  expect(t(k, 'refund-used').text()).toContain('跨科轉用留下的 NT$500 不退');
+});
+
 it('refuses an amount above the maximum', async () => {
   const w = await open();
   await t(w, 'refund-reason').setValue('搬家');
