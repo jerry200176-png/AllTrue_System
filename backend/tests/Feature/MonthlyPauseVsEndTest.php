@@ -165,6 +165,23 @@ class MonthlyPauseVsEndTest extends TestCase
         }
     }
 
+    public function test_end_on_an_old_monthly_pause_is_recorded_and_guarded(): void
+    {
+        foreach (['settled_pending', 'completed'] as $reason) {
+            $course = $this->monthlyCourse();
+            $this->monthBill($course);
+            DB::table('StudentClass')->where('ID', $course->ID)->update(['Stop' => 1, 'closed_reason' => $reason]); // saved before #6456
+            $this->lifecycle($course->fresh(), ['action' => 'pause', 'reason' => 'settled'])->assertOk();
+            $this->assertSame(1, DB::table('security_audit_events')->where('event_type', 'student_class.closed')
+                ->where('subject_ref', \App\Models\SecurityAuditEvent::ref('student_class', $course->ID))->count());
+
+            Carbon::setTestNow('2026-08-20 09:00:00');
+            $this->lifecycle($course, ['action' => 'resume'])->assertStatus(409)->assertJsonPath('error_code', 'course_closed_use_renewal');
+            $this->assertSame(1, (int) $course->fresh()->Stop);
+            Carbon::setTestNow('2026-08-19 12:00:00');
+        }
+    }
+
     public function test_paused_course_with_an_earlier_unpaid_bill_reads_as_ended_unpaid_once_the_contract_is_over(): void
     {
         foreach ([[0, 'settled_pending'], [6600, 'completed']] as [$paidJuly, $expected]) {

@@ -253,6 +253,28 @@ class StudentClass extends Model
             && ($end === '' || $end >= \Illuminate\Support\Carbon::today()->toDateString());
     }
 
+    /** #6456: `source` values of a `student_class.closed` record that mark a real end (staff 結束, monthly renewal). */
+    public const END_SOURCE_STAFF = 'staff_end';
+    public const END_SOURCE_RENEWAL = 'renewal';
+
+    /**
+     * #6456: the latest close record of the course is an end not undone since: marked with an end source, or a 結案
+     * (`settled`, which a plain pause never stored). Monthly pauses saved before #6456 have no record or an unmarked
+     * completed / settled_pending one.
+     */
+    public static function hasRecordedEnd(int $id): bool
+    {
+        $ref = SecurityAuditEvent::ref('student_class', $id);
+        $last = DB::table('security_audit_events')->where('event_type', 'student_class.closed')->where('subject_ref', $ref)
+            ->orderByDesc('id')->first(['id', 'metadata']);
+        $meta = $last !== null ? (json_decode((string) $last->metadata, true) ?: []) : [];
+
+        return $last !== null
+            && (in_array($meta['source'] ?? null, [self::END_SOURCE_STAFF, self::END_SOURCE_RENEWAL], true) || ($meta['reason_code'] ?? null) === 'settled')
+            && !DB::table('security_audit_events')->where('event_type', 'student_class.close_reopened')
+                ->where('subject_ref', $ref)->where('id', '>', $last->id)->exists();
+    }
+
     /** The committed (locked) terminal closure of a course, or null. */
     public static function terminalClosureInDb(int $id): ?string
     {

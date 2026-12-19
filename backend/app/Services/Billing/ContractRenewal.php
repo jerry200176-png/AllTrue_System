@@ -1554,6 +1554,12 @@ final class ContractRenewal
             // An unpaid old period must stay in the accounting queue, not vanish as settled.
             $studentClass->closed_reason = $this->courseNeedsPaymentReconciliation($studentClass) ? 'settled_pending' : 'settled';
             $studentClass->save();
+            // #6456: record the close as an end, so the old period is not resumed like an old monthly pause.
+            \App\Models\SecurityAuditEvent::append('student_class.closed', 'success', [
+                'actor_type' => 'user', 'actor_id' => $actorId > 0 ? $actorId : null,
+                'subject_type' => 'student_class', 'subject_id' => $studentClass->getKey(),
+                'campus_id' => (int) (optional($studentClass->student)->CampusID ?: 0) ?: null,
+            ], ['reason_code' => (string) $studentClass->closed_reason, 'source' => StudentClass::END_SOURCE_RENEWAL], true);
             $cancelled = $this->cancelFutureScheduledSessions($studentClass, 'settled');
             $studentClass->refresh();
 
