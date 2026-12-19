@@ -210,9 +210,10 @@ class PaymentReportController extends Controller
             return $blockedTutoringPayment;
         }
 
-        // Founder 2026-12-06: a parent cannot report payment on an estimate bill (it is shown, not owed).
-        if ($this->courseMoneyBlockReason((int) $sc->getKey(), 0) === 'estimate') {
-            return $this->duplicateCoursePaymentResponse('estimate', $sc);
+        // Founder 2026-12-06: a parent cannot report payment on an estimate bill (it is shown, not owed); nor (2026-12-19)
+        // on a month still open, settled at month end.
+        if (in_array($blocked = $this->courseMoneyBlockReason((int) $sc->getKey(), 0), ['estimate', 'month_open'], true)) {
+            return $this->duplicateCoursePaymentResponse($blocked, $sc);
         }
 
         // 確認不收（waived）為終態：鎖課程後再建立回報，避免與 waive 競爭。
@@ -224,9 +225,9 @@ class PaymentReportController extends Controller
             }
             // Same target confirm() will pick; cap against that bill, not the course total (#3864 hotfix P1-a).
             $target = $this->pickOpenInvoice((int) $locked->getKey(), $locked);
-            $refusal = $target && $this->invoiceCoveredByPayments($target, $locked)
+            $refusal = $this->recordGate->monthOpenBillRefusal($target) ?? ($target && $this->invoiceCoveredByPayments($target, $locked)
                 ? $this->invoiceAlreadyCoveredResponse($target)
-                : $this->amountExceedsInvoiceResponse($target, $locked, (float) $data['reported_amount']);
+                : $this->amountExceedsInvoiceResponse($target, $locked, (float) $data['reported_amount']));
             if ($refusal) {
                 return null;
             }
@@ -424,9 +425,10 @@ class PaymentReportController extends Controller
             if ($sc && !$legacyFlagBackfill && ($blockReason = $this->courseMoneyBlockReason((int) $sc->getKey(), (int) ($sc->getAttribute('Paid') ?? 0)))) {
                 return $this->duplicateCoursePaymentResponse($blockReason, $sc);
             }
-            // Founder 2026-12-06: the legacy 補登 path skips the check above, but an estimate bill never takes money either.
-            if ($sc && $legacyFlagBackfill && $this->courseMoneyBlockReason((int) $sc->getKey(), 0) === 'estimate') {
-                return $this->duplicateCoursePaymentResponse('estimate', $sc);
+            // Founder 2026-12-06: the legacy 補登 path skips the check above, but an estimate bill never takes money either,
+            // nor (2026-12-19) a month still open.
+            if ($sc && $legacyFlagBackfill && in_array($blocked = $this->courseMoneyBlockReason((int) $sc->getKey(), 0), ['estimate', 'month_open'], true)) {
+                return $this->duplicateCoursePaymentResponse($blocked, $sc);
             }
             if ($sc && !$legacyFlagBackfill && ($over = $this->amountExceedsOutstandingResponse((int) $sc->getKey(), (float) $report->reported_amount))) {
                 return $over;
@@ -461,6 +463,9 @@ class PaymentReportController extends Controller
             }
             if ($invoice && (int) $invoice->StudentID !== (int) $report->StudentID) {
                 return response()->json(['message' => '回報與帳單的學生不一致，請重新核對。沒有變更帳款。', 'code' => 'invoice_owner_changed'], 409);
+            }
+            if ($monthOpen = $this->recordGate->monthOpenBillRefusal($invoice)) { // named or picked bill, legacy path too (#680)
+                return $monthOpen;
             }
             $lineCourses = $invoice ? CollectionTarget::lockInvoiceLineCourses($invoice, $lockedCourses, $courseLocks) : collect();
 
@@ -772,6 +777,9 @@ class PaymentReportController extends Controller
             // 沒指定帳單：用名單上顯示的那張（月結＝最早未繳清的一期；Founder 2026-10-13，取代 FR-006 當月優先）
             if (! $invoice) {
                 $invoice = $this->recordGate->pickOpenInvoice((int) $sc->ID, $lockedCourse, true, true);
+            }
+            if ($monthOpen = $this->recordGate->monthOpenBillRefusal($invoice)) { // Founder 2026-12-19 (#680): named or picked
+                return $monthOpen;
             }
 
             if ($invoice && ($covered = $this->recordGate->coveredRefusal($invoice, $lockedCourse, true))) {

@@ -499,8 +499,13 @@ class AccountingController extends Controller
 
         // 更正帳單: the key is only present on rows of a campus where it is on (absent = no button).
         $correctCampusOn = \App\Services\Billing\BillCorrection::campusOn((int) $student->CampusID);
+        // In-app #425: 金額待確認 only applies to a stopped contract (BillingPayableResolver::isAmountPendingConfirmation),
+        // so the resolver runs for stopped courses only; none stopped = no extra query. Also read for a month still open (#680).
+        $stoppedClasses = $classes->filter(fn (StudentClass $c) => (int) ($c->getAttribute('Stop') ?? 0) === 1)->values();
+        $stoppedVerdicts = $stoppedClasses->isEmpty() ? [] : app(BillingPayableResolver::class)
+            ->courseStatusesByStudentClassIds($stoppedClasses->pluck('ID')->map(fn ($id) => (int) $id)->all(), $stoppedClasses);
         $resolver = app(BillingPayableResolver::class);
-        $invoiceRows = $invoices->map(function (Invoice $invoice) use ($correctCampusOn, $restatedPaymentIds, $reportsByPaymentId, $reportsById, $reportsByInvoiceId, $firstSessionDates, $subjectNames, &$anomalies, $resolver) {
+        $invoiceRows = $invoices->map(function (Invoice $invoice) use ($correctCampusOn, $restatedPaymentIds, $reportsByPaymentId, $reportsById, $reportsByInvoiceId, $firstSessionDates, $subjectNames, &$anomalies, $resolver, $stoppedVerdicts) {
             $invoiceStudentClassId = (int) $invoice->getAttribute('StudentClassID');
             $invoiceStudentClass = $invoice->getRelationValue('studentClass');
             $historical = $invoiceStudentClass === null;
@@ -513,7 +518,9 @@ class AccountingController extends Controller
             $overpaidAmount = $projection['overpaid_amount'];
             $status = (string) ($invoice->Status ?? '');
             // 作廢帳單保留總額供稽核，但不算欠款。
-            $outstanding = $status === 'void' ? 0 : $projection['outstanding_amount'];
+            // Founder 2026-12-19 (in-app #680): a bill whose month is still open owes nothing until month end.
+            $monthOpen = BillingPayableResolver::isMonthOpenBill($stoppedVerdicts[$invoiceStudentClassId] ?? [], (int) $invoice->id);
+            $outstanding = $status === 'void' || $monthOpen ? 0 : $projection['outstanding_amount'];
             $paidAmount = (int) ($invoice->PaidAmount ?? 0);
             $invoiceAnomalies = [];
 
@@ -733,7 +740,7 @@ class AccountingController extends Controller
                 'voided_amount' => $voidedAmount,
                 'overpaid_amount' => $overpaidAmount,
                 'outstanding_amount' => $outstanding,
-                'status' => $status,
+                'status' => $monthOpen ? 'month_open' : $status,
                 // 繳費日 line: the latest receipt still standing after reversals, by the resolver's own last-paid rule (no queries).
                 'standing_payment' => $standingPayment,
                 'can_direct_void' => !$historical && (!in_array($status, ['paid', 'partial', 'void'], true) || ($status === 'paid' && $invoice->zero_amount_reason !== null && $paymentRows->isEmpty())
@@ -836,14 +843,10 @@ class AccountingController extends Controller
         $appliedTotal = (int) $invoiceRows->sum('calculated_applied_amount');
         // Founder 2026-12-06: an estimate is money not billed yet; staff totals leave it out and report it apart.
         $estimateTotal = (int) $invoiceRows->where('status', 'estimate')->sum('total_amount');
-        $invoiceTotal = (int) $invoiceRows->where('status', '!=', 'estimate')->sum('total_amount');
-        $openInvoiceTotal = (int) $invoiceRows->whereNotIn('status', ['void', 'estimate'])->sum('total_amount');
+        // A month still open (#680) is not billed money yet either: its amount is set at month end.
+        $invoiceTotal = (int) $invoiceRows->whereNotIn('status', ['estimate', 'month_open'])->sum('total_amount');
+        $openInvoiceTotal = (int) $invoiceRows->whereNotIn('status', ['void', 'estimate', 'month_open'])->sum('total_amount');
 
-        // In-app #425: 金額待確認 only applies to a stopped contract (BillingPayableResolver::isAmountPendingConfirmation),
-        // so the resolver runs for stopped courses only; none stopped = no extra query.
-        $stoppedClasses = $classes->filter(fn (StudentClass $c) => (int) ($c->getAttribute('Stop') ?? 0) === 1)->values();
-        $stoppedVerdicts = $stoppedClasses->isEmpty() ? [] : app(BillingPayableResolver::class)
-            ->courseStatusesByStudentClassIds($stoppedClasses->pluck('ID')->map(fn ($id) => (int) $id)->all(), $stoppedClasses);
         $amountPendingIds = $stoppedClasses
             ->filter(fn (StudentClass $c) => BillingPayableResolver::isAmountPendingConfirmation($c, $stoppedVerdicts[(int) $c->ID] ?? []))
             ->map(fn (StudentClass $c) => (int) $c->ID)->values()->all();

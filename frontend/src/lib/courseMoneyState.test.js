@@ -199,6 +199,16 @@ assert.equal(M.periodPaymentLabel('partial'), '繳了一部分');
 assert.equal(M.periodPaymentLabel('review_required'), '月結帳單與上課堂數不符，請核對');
 assert.equal(M.periodPaymentLabel('unknown'), '月結帳單與上課堂數不符，請核對', 'unattributed sessions are a review case');
 assert.equal(M.periodPaymentLabel('something_new'), '需核對');
+// Founder 2026-12-19 (in-app #680): a month still open is not a review; neutral badge, ledger bill row says the same.
+assert.equal(M.periodPaymentLabel('month_open'), '本月尚未結束');
+assert.equal(M.INVOICE_STATUS_LABELS.month_open, '本月尚未結束');
+const monthOpenCourse = { payment_status: 'unpaid', ScheduleMode: 'date', monthly_payment: { billing_period: '2026-08', payment_status: 'month_open', review_required: false } };
+assert.deepEqual(M.coursePaymentBadge(monthOpenCourse, { monthlyPeriod: true }), { label: '2026-08 本月尚未結束', tone: 'neutral', nextAction: 'billing' });
+assert.equal(M.coursePaymentStatusTone(monthOpenCourse, { monthlyPeriod: true }), 'neutral');
+// The student list badge (no monthlyPeriod) reads the course status the server sends: same label, neutral, no payment action.
+const monthOpenListed = { ...monthOpenCourse, payment_status: 'month_open' };
+assert.deepEqual(M.coursePaymentBadge(monthOpenListed), { label: '本月尚未結束', tone: 'neutral', nextAction: 'billing' });
+assert.equal(M.coursePaymentStatusTone(monthOpenListed), 'neutral');
 assert.equal(M.periodPaymentLabel('pending_report'), '待確認入帳');
 assert.equal(M.REPORT_STATUS_LABELS.pending, '待確認入帳');
 assert.equal(M.TUITION_STATUS_CONFIG.pending_report.label, '待確認入帳');
@@ -335,7 +345,8 @@ console.log('courseMoneyState passed');
 
 // #6124 item 1: the money chips use this word list. A new word needs a Founder decision, then a line here.
 {
-  const ALLOWED = ['未繳', '繳了一部分', '待確認入帳', '需核對', '已收', '不收了', '免費／贈送', '續課待處理', '月結將到期'];
+  // 本月尚未結束: Founder 2026-12-19 option A (in-app #680, #6448).
+  const ALLOWED = ['未繳', '繳了一部分', '待確認入帳', '需核對', '已收', '不收了', '免費／贈送', '續課待處理', '月結將到期', '本月尚未結束'];
   const used = [...Object.values(M.TUITION_STATUS_CONFIG).map((c) => c.label), M.ENDED_PENDING_LABEL, M.ENDED_REVIEW_LABEL,
     M.PAUSED_PENDING_LABEL, M.LEGACY_FLAG_UNVERIFIED_LABEL, M.REVIEW_REQUIRED_SHORT_LABEL, M.UNKNOWN_STATUS_LABEL];
   assert.deepEqual([...new Set(used)].filter((w) => !ALLOWED.includes(w)), []);

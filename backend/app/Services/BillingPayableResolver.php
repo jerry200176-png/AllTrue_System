@@ -29,7 +29,8 @@ class BillingPayableResolver
     public function settledCourseIds(iterable $courses, string $site): array
     {
         // Founder 2026-12-06: an estimate-only course is never chased, whatever the paid-status switch says.
-        $settledStatuses = config('billing.paid_status_outbound_notifications', true) ? ['paid', 'free', 'estimate'] : ['estimate'];
+        // Founder 2026-12-19: nor is a month still open (month_open) before it ends.
+        $settledStatuses = config('billing.paid_status_outbound_notifications', true) ? ['paid', 'free', 'estimate', 'month_open'] : ['estimate', 'month_open'];
         $courses = collect($courses);
         if ($courses->isEmpty()) {
             return [];
@@ -64,6 +65,18 @@ class BillingPayableResolver
             && ($verdict['status'] ?? null) === 'review_required'
             && ($verdict['source'] ?? null) === 'invoice'
             && (int) ($verdict['outstanding'] ?? 0) > 0;
+    }
+
+    /**
+     * Founder 2026-12-19 (in-app #680): this bill's month is still open (courseStatus period `month_open`). It is settled at
+     * month end; until then no payment, slip or parent amount is taken from it.
+     *
+     * @param array<string, mixed> $verdict courseStatusesByStudentClassIds() row
+     */
+    public static function isMonthOpenBill(array $verdict, int $invoiceId): bool
+    {
+        return collect($verdict['periods'] ?? [])->contains(fn ($period) => ($period['status'] ?? null) === 'month_open'
+            && in_array($invoiceId, $period['invoice_ids'] ?? [], true));
     }
 
     /**
@@ -364,9 +377,15 @@ class BillingPayableResolver
             $periods[$key] = $row;
         }
         ksort($periods);
+        // Founder 2026-12-19 (in-app #680): a month the period engine holds open owes nothing until it ends (like an estimate).
+        $openMonths = collect($monthly['periods'] ?? [])->where('payment_status', 'month_open')->pluck('billing_period')->all();
         foreach ($periods as &$row) {
+            $open = in_array($row['billing_period'], $openMonths, true);
+            if ($open) {
+                $row = ['total' => 0, 'applied' => 0, 'open_invoice_ids' => [], 'due_date' => null] + $row;
+            }
             $row['outstanding'] = $row['total'] - $row['applied'];
-            $row['status'] = $row['outstanding'] <= 0 ? 'paid' : ($row['applied'] > 0 ? 'partial' : 'unpaid');
+            $row['status'] = $open ? 'month_open' : ($row['outstanding'] <= 0 ? 'paid' : ($row['applied'] > 0 ? 'partial' : 'unpaid'));
         }
         unset($row);
         $periods = array_values($periods);
@@ -383,7 +402,9 @@ class BillingPayableResolver
         $refundedClean = (string) $course->getAttribute('closed_reason') === 'refunded' && (int) collect($periods)->sum('overpaid') === 0;
         $zeroValueOnly = !$hasBillableInvoice && !$refundedClean && !$invoices->contains(fn ($invoice) => $invoice->isFullDiscount() && $invoice->freeGiftHolds($course)); // #4018: a full-discount NT$0 term is settled, not review // free courses already returned above
 
-        $status = ($unattributed !== [] || $monthlyReview || $zeroValueOnly) ? 'review_required' : ($worst['status'] ?? 'paid');
+        $monthOpen = $worst === null && collect($periods)->contains('status', 'month_open');
+        $currentInvoiceId = $monthOpen ? 0 : $currentInvoiceId; // nothing to collect against yet
+        $status = ($unattributed !== [] || $monthlyReview || $zeroValueOnly) ? 'review_required' : ($worst['status'] ?? ($monthOpen ? 'month_open' : 'paid'));
         if ($status === 'paid' && $sharedBillOwes) {
             $status = 'review_required';
         }

@@ -884,7 +884,7 @@ class ParentPortalController extends Controller
                     $cardStatus = match ($resolved) {
                         'free' => ['free', '免費（不適用）'],
                         'partial' => ['partial', '部分繳'],
-                        'review_required' => ['review_required', '帳務確認中'],
+                        'review_required', 'month_open' => ['review_required', '帳務確認中'], // month_open: settled at month end (Founder 2026-12-19)
                         'estimate' => ['estimate', '預估學費'], // Founder 2026-12-06: shown, not owed
                         default => $cardStatus,
                     };
@@ -2074,6 +2074,8 @@ class ParentPortalController extends Controller
                 $paid = (int) ($billed['applied'] ?? 0);
             } elseif ((int) $course->Stop === 1 && in_array($billed['status'] ?? null, ['unbilled', 'free'], true)) {
                 $charge = (int) $billed['payable_total']; // #6071: an ended course asks for the lessons taught
+            } elseif (($billed['status'] ?? null) === 'month_open') {
+                $charge = 0; // Founder 2026-12-19 (#680): its amount is only known at month end; no record until then
             }
             $campusId = (int) ($studentCampusIds->get((int) $course->StudentID) ?? 0);
 
