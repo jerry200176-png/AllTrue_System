@@ -210,7 +210,7 @@ final class SettledReceiptPopTest extends TestCase
         // Two unrelated facts wrong at once: headquarters gets both lines in one answer; a director gets neither.
         DB::beginTransaction();
         try {
-            DB::table('Invoice')->where('id', $p['invoice_id'])->update(['billing_snapshot' => '{}']);
+            DB::table('Invoice')->where('id', $p['invoice_id'])->update(['billing_snapshot' => '1']);
             DB::table('payment_reports')->where('id', $p['report_id'])->update(['rejection_note' => 'x']);
             $both = $this->withHeaders($hq)->postJson($url, ['parameters' => $p])->assertStatus(422);
             self::assertCount(2, $both->json('checks'));
@@ -232,10 +232,18 @@ final class SettledReceiptPopTest extends TestCase
         $this->flushHeaders()->postJson($check, [], $triage)->assertStatus(405);
         DB::beginTransaction();
         try {
-            DB::table('Invoice')->where('id', $p['invoice_id'])->update(['billing_snapshot' => '{}']);
+            DB::table('Invoice')->where('id', $p['invoice_id'])->update(['billing_snapshot' => '1']);
             $no = $this->flushHeaders()->getJson($check, $triage)->assertOk()->assertJsonPath('eligible', false);
             self::assertCount(1, $no->json('checks'));
             self::assertArrayNotHasKey('state_hash', $no->json());
+            // A bill with no stored evidence is still the reviewed case; evidence of another kind or amount is not.
+            DB::table('Invoice')->where('id', $p['invoice_id'])->update(['billing_snapshot' => null]);
+            $this->flushHeaders()->getJson($check, $triage)->assertOk()->assertJsonPath('eligible', true);
+            foreach (['{"source":"package_obligation","billing_period":"2026-09","charge":10500}',
+                '{"source":"monthly_billable_sessions","billing_period":"2026-09","charge":5000}'] as $wrong) {
+                DB::table('Invoice')->where('id', $p['invoice_id'])->update(['billing_snapshot' => $wrong]);
+                self::assertCount(1, $this->flushHeaders()->getJson($check, $triage)->assertOk()->assertJsonPath('eligible', false)->json('checks'));
+            }
         } finally {
             DB::rollBack();
         }
