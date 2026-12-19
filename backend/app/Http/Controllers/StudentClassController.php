@@ -7546,7 +7546,7 @@ class StudentClassController extends Controller
                         'campus_id' => (int) (optional($sc->student)->CampusID ?: 0) ?: null,
                     ], ['reason_code' => $closedReason, 'reason_hash' => sha1($reopenReason), 'source' => $ownSameDayUndo ? 'own_same_day_undo' : 'super_admin'], true); // reason_code = the close being undone
                 }
-                $undone = $ownSameDayUndo && !$superAdminReopen ? (json_decode((string) $lastClose->metadata, true) ?: []) : [];
+                $undone = $ownSameDayUndo ? (json_decode((string) $lastClose->metadata, true) ?: []) : [];
                 if (array_key_exists('prev_end', $undone)) {
                     $sc->EndDate = $undone['prev_end'] !== '' ? $undone['prev_end'] : null; // the 結束 pulled it to its own day
                 }
