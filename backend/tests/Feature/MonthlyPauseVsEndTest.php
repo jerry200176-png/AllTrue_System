@@ -204,6 +204,26 @@ class MonthlyPauseVsEndTest extends TestCase
         $this->assertSame([1, 'refunded'], [(int) $course->fresh()->Stop, $course->fresh()->closed_reason]);
     }
 
+    public function test_a_re_close_cannot_launder_a_guarded_monthly_close_into_an_old_pause(): void
+    {
+        // [stored reason, Paid, bill?, re-close reason] — the re-close stores completed / settled_pending, the old-pause set.
+        foreach ([['settled', 1, false, 'completed'], ['converted_trial', 1, false, 'completed'], ['settled', 0, true, 'settled']] as [$stored, $paid, $bill, $again]) {
+            $course = $this->monthlyCourse(['Paid' => $paid]);
+            if ($bill) {
+                $this->monthBill($course);
+            }
+            DB::table('StudentClass')->where('ID', $course->ID)->update(['Stop' => 1, 'closed_reason' => $stored]); // no close record
+            $this->lifecycle($course->fresh(), ['action' => 'pause', 'reason' => $again])->assertOk();
+            $this->assertContains($course->fresh()->closed_reason, ['completed', 'settled_pending'], $stored);
+
+            $this->lifecycle($course, ['action' => 'resume'])->assertStatus(409)->assertJsonPath('error_code', 'course_closed_use_renewal');
+            Carbon::setTestNow('2026-08-20 09:00:00');
+            $this->lifecycle($course, ['action' => 'resume'])->assertStatus(409)->assertJsonPath('error_code', 'course_closed_use_renewal');
+            $this->assertSame(1, (int) $course->fresh()->Stop);
+            Carbon::setTestNow('2026-08-19 12:00:00');
+        }
+    }
+
     public function test_paused_course_with_an_earlier_unpaid_bill_reads_as_ended_unpaid_once_the_contract_is_over(): void
     {
         foreach ([[0, 'settled_pending'], [6600, 'completed']] as [$paidJuly, $expected]) {

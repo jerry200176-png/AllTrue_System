@@ -7419,10 +7419,10 @@ class StudentClassController extends Controller
 
             if ($action === 'pause') {
                 $wasClosed = $this->courseCloseCommitted($sc); // a close on top of a close is not a new close to undo
-                // #6456: 結束 on an old monthly pause (stored as completed / settled_pending, no end record) is recorded as an
-                // end. Only those two reasons: any other close was never resumable and must not gain a same-day undo.
+                // #6456: any 結束 on a monthly row already stored as a close with no end record is recorded as an end
+                // (staff_end_reclose: no same-day undo), whatever the previous reason, so a re-close can never turn a guarded
+                // close into something that looks like an old pause. Count courses are unchanged.
                 $unmarkedMonthly = $wasClosed && (string) ($sc->ScheduleMode ?? 'count') !== 'count'
-                    && in_array((string) ($sc->closed_reason ?? ''), ['completed', 'settled_pending'], true)
                     && !StudentClass::hasRecordedEnd((int) $sc->getKey());
                 $sc->setAttribute('Stop', 1);
                 if ($reason === 'completed') {
