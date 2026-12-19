@@ -267,7 +267,9 @@ export const reviewReasonFixes = (codes) => (Array.isArray(codes) ? codes : [])
 export const reviewReasonsText = (codes) => (Array.isArray(codes) ? codes.map((code) => REVIEW_REASON_LABELS[code]).filter(Boolean).join('、') : '');
 export const reviewReasonText = (course) => reviewReasonsText(course?.monthly_payment?.review_reasons);
 export const PAUSED_PENDING_LABEL = '未繳';
-export const INVOICE_STATUS_LABELS = { paid: '已收', unpaid: '未繳', partial: '繳了一部分', void: '已作廢', estimate: '預估' };
+// month_open (Founder 2026-12-19, in-app #680): a course stopped mid-month waits for month end; settled then at the lessons held.
+export const MONTH_OPEN_LABEL = '本月尚未結束';
+export const INVOICE_STATUS_LABELS = { paid: '已收', unpaid: '未繳', partial: '繳了一部分', void: '已作廢', estimate: '預估', month_open: MONTH_OPEN_LABEL };
 // #3991 (Founder 2026-10-13): a NT$0 bill exists only when marked free/gift. Mirrors Invoice::ZERO_REASON_FREE_GIFT.
 export const ZERO_REASON_FREE_GIFT = 'free_gift';
 export const FREE_GIFT_LABEL = '免費／贈送';
@@ -280,7 +282,7 @@ export const REVIEW_REQUIRED_LABEL = '月結帳單與上課堂數不符，請核
 export const REVIEW_REQUIRED_SHORT_LABEL = '需核對'; // chip text on the payment page; REVIEW_REQUIRED_LABEL goes in its title
 export const UNKNOWN_STATUS_LABEL = '需核對';
 export const periodPaymentLabel = (status) => ({
-  paid: '已收', unpaid: '未繳', partial: '繳了一部分', pending_report: REPORT_STATUS_LABELS.pending, estimate: '預估',
+  paid: '已收', unpaid: '未繳', partial: '繳了一部分', pending_report: REPORT_STATUS_LABELS.pending, estimate: '預估', month_open: MONTH_OPEN_LABEL,
   // 'unknown' = sessions with no bill (MonthlyPeriodPaymentService), itself a review case.
   review_required: REVIEW_REQUIRED_LABEL, unknown: REVIEW_REQUIRED_LABEL,
 })[status] || UNKNOWN_STATUS_LABEL;
@@ -338,6 +340,8 @@ export const coursePaymentBadge = (course, { monthlyPeriod = false } = {}) => {
   }
   // The free/gift verdict outranks the period label: its NT$0 period reads 已收 or review (Codex P2 on #4204).
   const monthly = monthlyPeriod && status !== 'free' ? monthlyPaymentLabel(course) : null;
+  // month_open (Founder 2026-12-19): nothing to collect before month end, so no payment action either.
+  if (monthly && course.monthly_payment.payment_status === 'month_open' && !course.monthly_payment.review_required) return { label: monthly, tone: 'neutral', nextAction: 'billing' };
   if (monthly) return { label: monthly, tone: course.monthly_payment.review_required ? 'review' : tone, nextAction };
   if (status === 'review_required') return { label: REVIEW_REQUIRED_LABEL, tone, nextAction };
   return { label: TUITION_STATUS_CONFIG[status]?.label || UNKNOWN_STATUS_LABEL, tone, nextAction };

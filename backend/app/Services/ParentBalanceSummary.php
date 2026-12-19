@@ -122,7 +122,8 @@ class ParentBalanceSummary
         return $course->isTerminalMoneyClosure() || ($state['status'] ?? '') === 'free'
             || strtolower(trim((string) $invoice->Status)) === 'paid'
             || ($invoice->payments->isEmpty() && (int) $invoice->PaidAmount > 0)
-            || BillingPayableResolver::isAmountPendingConfirmation($course, $state);
+            || BillingPayableResolver::isAmountPendingConfirmation($course, $state)
+            || BillingPayableResolver::isMonthOpenBill($state, (int) $invoice->id); // Founder 2026-12-19: no amount before month end
     }
 
     public static function unavailable(): array

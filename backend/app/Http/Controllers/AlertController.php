@@ -1038,6 +1038,9 @@ class AlertController extends Controller
         if ($settlement === 'estimate') {
             return response()->json(['message' => '這是預估學費，月底依實際上課結算後才會開繳費單', 'code' => 'estimate_bill_not_collectible'], 422);
         }
+        if ($settlement === 'month_open') { // Founder 2026-12-19 (#680): settled at month end
+            return response()->json(['message' => '這個月還沒結束，月底照實際上課堂數結算後才能開繳費單', 'code' => 'month_not_ended'], 422);
+        }
         // Founder 2026-10-14: a count-mode contract whose Charge is empty ("not filled in") is never priced from Rate on a slip
         // a parent can download; the queue row keeps its estimate until a director fills in the Charge.
         if ($settlement === 'review_required' && ($sc->ScheduleMode ?? 'count') === 'count' && !$sc->isPartOfPackage()

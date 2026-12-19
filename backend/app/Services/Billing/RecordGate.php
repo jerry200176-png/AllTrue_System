@@ -19,6 +19,9 @@ use Illuminate\Support\Collection;
  */
 final class RecordGate
 {
+    /** Founder 2026-12-19 (in-app #680): a course stopped mid-month is settled at month end at the lessons held. */
+    public const MONTH_OPEN_REFUSAL = '這個月還沒結束，月底會照實際上課堂數結算，之後才能收款。沒有登記任何款項。';
+
     public function __construct(private MonthlyBillingService $monthlyBilling)
     {
     }
@@ -153,6 +156,7 @@ final class RecordGate
             $status === 'paid' => 'paid',
             $status === 'free' => 'free',
             $status === 'estimate' => 'estimate',
+            $status === 'month_open' => 'month_open', // Founder 2026-12-19: settled at month end, nothing collected before
             default => null,
         };
     }
@@ -261,10 +265,11 @@ final class RecordGate
         }
         // Same code and status for every reason; only the sentence differs so the director knows what to do next.
         return response()->json([
-            'code'    => $reason === 'estimate' ? 'estimate_bill_not_collectible' : 'course_already_paid',
+            'code'    => match ($reason) { 'estimate' => 'estimate_bill_not_collectible', 'month_open' => 'month_not_ended', default => 'course_already_paid' },
             'message' => match ($reason) {
                 'free' => '這門課是免費課程（輔導、試上或 0 元），不需要收款。',
                 'estimate' => Invoice::ESTIMATE_REFUSAL,
+                'month_open' => self::MONTH_OPEN_REFUSAL,
                 'paid' => '這門課的款項已收齊，不需要再登記；若收錯了，請先作廢原收款再重新登記。',
                 // Any other/unknown reason is the safe sentence, never "已收齊".
                 default => '暫時無法確認這門課的繳費狀態，沒有登記任何款項。請稍後再試；一直失敗請回報。',

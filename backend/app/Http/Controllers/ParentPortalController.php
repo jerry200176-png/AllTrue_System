@@ -884,7 +884,7 @@ class ParentPortalController extends Controller
                     $cardStatus = match ($resolved) {
                         'free' => ['free', '免費（不適用）'],
                         'partial' => ['partial', '部分繳'],
-                        'review_required' => ['review_required', '帳務確認中'],
+                        'review_required', 'month_open' => ['review_required', '帳務確認中'], // month_open: settled at month end (Founder 2026-12-19)
                         'estimate' => ['estimate', '預估學費'], // Founder 2026-12-06: shown, not owed
                         default => $cardStatus,
                     };
@@ -2085,7 +2085,7 @@ class ParentPortalController extends Controller
                 'period' => $course->StartDate ? substr($course->StartDate, 0, 7) : null,
                 'charge' => $charge,
                 'paid' => min($paid, $charge),
-                'status' => ($billed['status'] ?? null) === 'estimate' ? 'estimate'
+                'status' => in_array($billed['status'] ?? null, ['estimate', 'month_open'], true) ? 'estimate' // not owed until month end
                     : ContractMoneyState::parentRecordStatus(ContractMoneyState::isWaived($course), $paid, $charge),
             ];
         })->filter(fn (array $r) => $r['charge'] > 0)->values();

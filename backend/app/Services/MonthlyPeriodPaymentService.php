@@ -110,16 +110,18 @@ final class MonthlyPeriodPaymentService
             // total (repriceable), so the issue-time total is not a mismatch to review. Stays in review: no held lesson
             // (NT$0), a legacy paid amount, and a month with a second live bill (each would be repriced to the whole
             // month's lessons, so the month would be owed twice).
-            // in-app #680: a course that was ended inside a month with no lesson left to mark has finished that month
-            // already, so its bill settles at the held lessons now instead of waiting for the calendar month to pass.
-            $finishedEarly = (int) $course->getAttribute('Stop') === 1 && !$sessions->contains(fn ($s) =>
+            $reprices = $amount['amount_discrepancy'] && $amount['repriceable'] && $paid === 0
+                && (int) ($amount['computed_total_amount'] ?? 0) > 0
+                && $invoices->where('billing_period', $invoice->billing_period)->count() === 1;
+            $repriced = $reprices && $end < Carbon::now('Asia/Taipei')->toDateString();
+            // Founder 2026-12-19 (in-app #680, option A): a course stopped inside a running month with no lesson left to
+            // decide waits for month end, where the rule above prices it at the held lessons. Until then the month is open:
+            // not a review, not owed, not collectable. Stop=1 is also a plain pause whose lessons a resume restores, so it
+            // never settles early.
+            $monthOpen = $reprices && !$repriced && (int) $course->getAttribute('Stop') === 1 && !$sessions->contains(fn ($s) =>
                 in_array(strtolower(trim((string) $s->Status)), ['', 'scheduled', 'leave_requested'], true) // same undecided set as MonthlyEstimateFinalizer
                 && substr((string) $s->SessionDate, 0, 10) >= $start && substr((string) $s->SessionDate, 0, 10) <= $end);
-            $repriced = $amount['amount_discrepancy'] && $amount['repriceable'] && $paid === 0
-                && (int) ($amount['computed_total_amount'] ?? 0) > 0
-                && ($end < Carbon::now('Asia/Taipei')->toDateString() || $finishedEarly)
-                && $invoices->where('billing_period', $invoice->billing_period)->count() === 1;
-            $amount['amount_discrepancy'] = $amount['amount_discrepancy'] && !$repriced;
+            $amount['amount_discrepancy'] = $amount['amount_discrepancy'] && !$repriced && !$monthOpen;
             $existing['amount_discrepancy'] = $existing['amount_discrepancy'] || $amount['amount_discrepancy'];
             $existing['stored_charge'] = ($existing['stored_charge'] ?? 0) + (int) $amount['stored_total_amount'];
             // in-app #510 / #518: kept as data only; forDisplay() reads it. Guards keep using amount_discrepancy unchanged.
@@ -137,8 +139,10 @@ final class MonthlyPeriodPaymentService
             $existing['amount_deferred'] = ($existing['amount_deferred'] ?? false) || $deferrable;
             $existing['amount_undeferrable'] = ($existing['amount_undeferrable'] ?? false) || ($amount['amount_discrepancy'] && !$deferrable);
             // Founder 2026-12-06: an estimate bill covers its month but is not money owed (charge stays 0 until it is finalized).
-            $existing['charge'] += $amount['is_estimate'] ? 0 : $amount['total_amount'];
+            $existing['charge'] += $amount['is_estimate'] || $monthOpen ? 0 : $amount['total_amount'];
             $existing['estimate'] = ($existing['estimate'] ?? false) || $amount['is_estimate'];
+            $existing['month_open'] = ($existing['month_open'] ?? false) || $monthOpen;
+            $existing['month_open_charge'] = ($existing['month_open_charge'] ?? 0) + ($monthOpen ? $amount['total_amount'] : 0);
             $existing['paid_amount'] += $paid;
             $existing['invoice_ids'][] = (int) $invoice->id;
             $periods[$period] = $existing;
@@ -194,8 +198,8 @@ final class MonthlyPeriodPaymentService
         foreach ($periods as &$period) {
             $period['amount_discrepancy'] ??= false;
             $period['payment_status'] = $period['source'] === 'unattributed' ? 'unknown'
-                : (($period['estimate'] ?? false) && $period['charge'] === 0 ? 'estimate'
-                : ($period['paid_amount'] >= $period['charge'] ? 'paid' : ($period['paid_amount'] > 0 ? 'partial' : 'unpaid')));
+                : (($period['estimate'] ?? false) && $period['charge'] === 0 ? 'estimate' : (($period['month_open'] ?? false) ? 'month_open'
+                : ($period['paid_amount'] >= $period['charge'] ? 'paid' : ($period['paid_amount'] > 0 ? 'partial' : 'unpaid'))));
             $period['outstanding_amount'] = $period['charge'] === null ? null : max(0, $period['charge'] - $period['paid_amount']);
         }
         unset($period);
@@ -216,6 +220,18 @@ final class MonthlyPeriodPaymentService
                 return $estimate;
             })->values()->all();
         $review = collect($rows)->contains('amount_discrepancy', true) || collect($sessionReview)->contains(fn ($row) => $row['outside_contract_sessions'] > 0) || $ambiguous || collect($rows)->contains('payment_status', 'unknown');
+        // A month held open is the verdict only when nothing else is to review; otherwise its bill stays today's mismatch.
+        if ($review) {
+            foreach ($rows as &$row) {
+                if (!($row['month_open'] ?? false)) continue;
+                $row['month_open'] = false;
+                $row['amount_discrepancy'] = $row['amount_undeferrable'] = true;
+                $row['charge'] += $row['month_open_charge'];
+                $row['payment_status'] = $row['paid_amount'] >= $row['charge'] ? 'paid' : ($row['paid_amount'] > 0 ? 'partial' : 'unpaid');
+                $row['outstanding_amount'] = max(0, $row['charge'] - $row['paid_amount']);
+            }
+            unset($row);
+        }
         if (collect($rows)->contains('amount_discrepancy', true)) $reasons[] = 'amount_discrepancy';
         if (collect($sessionReview)->contains(fn ($row) => $row['outside_contract_sessions'] > 0)) $reasons[] = 'outside_contract_sessions';
         if (collect($rows)->contains('payment_status', 'unknown')) $reasons[] = 'unbilled_month';

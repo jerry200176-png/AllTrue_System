@@ -199,6 +199,12 @@ assert.equal(M.periodPaymentLabel('partial'), '繳了一部分');
 assert.equal(M.periodPaymentLabel('review_required'), '月結帳單與上課堂數不符，請核對');
 assert.equal(M.periodPaymentLabel('unknown'), '月結帳單與上課堂數不符，請核對', 'unattributed sessions are a review case');
 assert.equal(M.periodPaymentLabel('something_new'), '需核對');
+// Founder 2026-12-19 (in-app #680): a month still open is not a review; neutral badge, ledger bill row says the same.
+assert.equal(M.periodPaymentLabel('month_open'), '本月尚未結束');
+assert.equal(M.INVOICE_STATUS_LABELS.month_open, '本月尚未結束');
+const monthOpenCourse = { payment_status: 'unpaid', ScheduleMode: 'date', monthly_payment: { billing_period: '2026-08', payment_status: 'month_open', review_required: false } };
+assert.deepEqual(M.coursePaymentBadge(monthOpenCourse, { monthlyPeriod: true }), { label: '2026-08 本月尚未結束', tone: 'neutral', nextAction: 'billing' });
+assert.equal(M.coursePaymentStatusTone(monthOpenCourse, { monthlyPeriod: true }), 'neutral');
 assert.equal(M.periodPaymentLabel('pending_report'), '待確認入帳');
 assert.equal(M.REPORT_STATUS_LABELS.pending, '待確認入帳');
 assert.equal(M.TUITION_STATUS_CONFIG.pending_report.label, '待確認入帳');
