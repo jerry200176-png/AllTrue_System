@@ -1193,7 +1193,7 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
         # dispatch must not make the window's kick stand down (nothing re-kicks after it ends).
         # #3992: a train still waiting from before this window is stale and does not count.
         self.assertIn('select(.id != ${RUN_ID} and ((.status == \\"waiting\\" and (.display_title != \\"Release train\\" or .created_at >= \\"${SINCE}\\")) or (.status != \\"waiting\\" and .display_title == \\"Release train\\")))] | length', job)
-        self.assertIn('select(.status != "completed" and .display_title == "Release train")] | length', job)
+        self.assertIn('select(.status != \\"completed\\" and .display_title == \\"Release train\\" and .created_at >= \\"${SINCE}\\")] | length', job)
         self.assertIn("PENDING=$((PENDING + n))", job)
         self.assertLess(job.index('if [[ "$PENDING" -ge 1 ]]'), dispatch)
         # One train per window: a train since the window that reached approval or deploy used it.
@@ -1209,10 +1209,15 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
         for name in ("Founder production approval (same run)", "Deploy to Production"):
             self.assertIn(f"    name: {name}\n", self.workflow)
         self.assertIn("group: alltrue-release-train-kick", job)
-        # Least privilege; it never approves, reviews, or touches environments.
+        # Only dispatch is a write. The kick has no protected environment of its own.
         self.assertIn("permissions:\n      actions: write", job)
         self.assertIn("contents: read", job)
-        for forbidden in ("environment", "pending_deployments", "contents: write", "secrets."):
+        self.assertIn("deployments: read", job)
+        self.assertNotRegex(job, r"(?m)^\s+environment:")
+        self.assertEqual(re.findall(r'(?m)^\s*gh api -X .*$', job), [
+            '          gh api -X POST "/repos/${REPO}/actions/workflows/deploy.yml/dispatches" \\',
+        ])
+        for forbidden in ("contents: write", "deployments: write", "secrets."):
             self.assertNotIn(forbidden, job)
 
     def test_release_train_kick_picks_the_latest_passed_window(self):
@@ -1369,6 +1374,80 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
                 since = "2026-10-29T04:17:00Z" if created.startswith("2026-10-28T13") else "2026-10-28T10:17:00Z"
                 _, _, stdout = self._run_fake_gh(script, routes, {"RUN_ID": "100", "SINCE": since})
                 self.assertIn(f"PENDING={expected}", stdout)
+
+    def test_release_train_kick_ignores_only_a_proven_stale_queued_approval(self):
+        script = self._step_script("Dispatch the window's release train unless one already ran")
+        script = script[script.index("PENDING=0"):script.index('if [[ "$PENDING" -ge 1 ]]')] + 'echo "PENDING=$PENDING"'
+        created = "2026-12-07T16:58:47Z"
+        window = "2026-12-08T04:17:00Z"
+        job_url = "https://github.com/o/r/actions/runs/7/job/42"
+        train = {"id": 7, "status": "queued", "display_title": "Release train",
+                 "head_branch": "main", "head_sha": self.OLD, "created_at": created}
+        approval = {"id": 42, "name": "Founder production approval (same run)", "status": "queued",
+                    "conclusion": None, "runner_id": None, "steps": [], "html_url": job_url}
+        deployment = {"id": 9, "ref": "main", "sha": self.OLD, "environment": "production-activation"}
+        waiting = {"state": "waiting", "log_url": job_url, "creator": {"login": "github-actions[bot]"}}
+        for name, run, jobs, reviews, statuses, expect_pending in (
+            ("stale", train, [approval], [], [waiting], 0),
+            ("current", {**train, "created_at": window}, [approval], [], [waiting], 1),
+            ("invalid date", {**train, "created_at": ""}, [approval], [], [waiting], 1),
+            ("runner assigned", train, [{**approval, "runner_id": 8}], [], [waiting], 1),
+            ("deploy active", train, [approval, {"name": "Deploy to Production", "status": "in_progress"}],
+             [], [waiting], 1),
+            ("approved", train, [approval], [{"state": "approved"}], [waiting], 1),
+            ("other deployment", train, [approval], [], [{**waiting, "log_url": job_url + "0"}], 1),
+            ("other creator", train, [approval], [], [{**waiting, "creator": {"login": "octocat"}}], 1),
+            ("statuses unreadable", train, [approval], [], None, 1),
+        ):
+            with self.subTest(name=name):
+                routes = [
+                    [r"status=queued", {"workflow_runs": [run]}],
+                    [r"status=", {"workflow_runs": []}],
+                    [r"runs/7/jobs\?", {"total_count": len(jobs), "jobs": jobs}],
+                    [r"runs/7/approvals$", reviews],
+                    [r"runs/7/pending_deployments$", []],
+                    [r"deployments\?", [deployment]],
+                    [r"/commits/main$", {"sha": self.TIP}],
+                    [rf"/compare/{self.OLD}\.\.\.{self.TIP}$", {"status": "ahead"}],
+                ]
+                if statuses is not None:
+                    routes.append([r"deployments/9/statuses\?", statuses])
+                _, log, stdout = self._run_fake_gh(
+                    script, routes, {"RUN_ID": "100", "SINCE": window, "GITHUB_SERVER_URL": "https://github.com"},
+                )
+                self.assertIn(f"PENDING={expect_pending}", stdout)
+                self.assertNotIn("POST", log)
+        # Each remaining piece of evidence, when it disagrees, keeps the run counted.
+        for name, run, override in (
+            ("approvable", train, {r"runs/7/pending_deployments$": [{"environment": {"name": "production-activation"}}]}),
+            ("main not ahead", train, {rf"/compare/{self.OLD}\.\.\.{self.TIP}$": {"status": "identical"}}),
+            ("main behind", train, {rf"/compare/{self.OLD}\.\.\.{self.TIP}$": {"status": "behind"}}),
+            ("two deployments", train, {r"deployments\?": [deployment, {**deployment, "id": 10}]}),
+            ("more jobs than listed", train, {r"runs/7/jobs\?": {"total_count": 2, "jobs": [approval]}}),
+            ("other branch", {**train, "head_branch": "other"}, {}),
+        ):
+            with self.subTest(name=name):
+                routes = [
+                    [r"status=queued", {"workflow_runs": [run]}],
+                    [r"status=", {"workflow_runs": []}],
+                    [r"runs/7/jobs\?", {"total_count": 1, "jobs": [approval]}],
+                    [r"runs/7/approvals$", []],
+                    [r"runs/7/pending_deployments$", []],
+                    [r"deployments\?", [deployment]],
+                    [r"/commits/main$", {"sha": self.TIP}],
+                    [rf"/compare/{self.OLD}\.\.\.{self.TIP}$", {"status": "ahead"}],
+                    [r"deployments/9/statuses\?", [waiting]],
+                ]
+                routes = [[pattern, override.get(pattern, body)] for pattern, body in routes]
+                _, log, stdout = self._run_fake_gh(
+                    script, routes, {"RUN_ID": "100", "SINCE": window, "GITHUB_SERVER_URL": "https://github.com"},
+                )
+                self.assertIn("PENDING=1", stdout)
+                self.assertNotIn("POST", log)
+
+    def test_release_train_wait_counts_only_this_windows_runs(self):
+        script = self._step_script("Dispatch the window's release train unless one already ran")
+        self.assertIn('.display_title == \\"Release train\\" and .created_at >= \\"${SINCE}\\")] | length', script)
 
     def test_existing_ci_completion_trigger_is_preserved(self):
         self.assertIn('workflows: ["CI — PHPUnit Tests"]', self.workflow)
