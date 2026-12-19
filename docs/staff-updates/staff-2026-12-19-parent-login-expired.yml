@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-19-parent-login-expired
+    published_at: "2026-12-19"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 家長登入過期時直接回到登入畫面
+    summary: 家長操作時如果登入已過期，家長入口會回到登入畫面，請家長重新登入即可。
+    items:
+      - category: fixed
+        text: 以前只顯示錯誤，家長要自己重新整理。現在會直接回到登入畫面。
+    source_refs:
+      - "changelog:2026-12-19:parent-login-expired"

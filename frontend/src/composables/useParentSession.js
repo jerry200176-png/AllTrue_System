@@ -1,6 +1,10 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 
 const key = 'parent_portal_token';
+const expiredEvent = 'parent-login-expired';
+
+// The server refused this login (401). The view that owns it signs out; a report about any other login is ignored.
+export const reportExpiredParentLogin = (value) => window.dispatchEvent(new CustomEvent(expiredEvent, { detail: value }));
 
 // A mounted view owns one login at a time. A tab never adopts another tab's
 // login implicitly. Even returning to the same stored value starts a new view.
@@ -56,8 +60,13 @@ export function useParentSession(clearView) {
     if (event.key === null ? !!token.value : event.oldValue === token.value && event.newValue !== token.value) detach();
   }
 
+  function checkExpired(event) {
+    if (event.detail && event.detail === token.value) leave();
+  }
+
   onMounted(() => {
     window.addEventListener('storage', checkStorage);
+    window.addEventListener(expiredEvent, checkExpired);
     window.addEventListener('pageshow', current);
     document.addEventListener('visibilitychange', current);
     current();
@@ -65,6 +74,7 @@ export function useParentSession(clearView) {
   onBeforeUnmount(() => {
     mounted = false;
     window.removeEventListener('storage', checkStorage);
+    window.removeEventListener(expiredEvent, checkExpired);
     window.removeEventListener('pageshow', current);
     document.removeEventListener('visibilitychange', current);
   });
