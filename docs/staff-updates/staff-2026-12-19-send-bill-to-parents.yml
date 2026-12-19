@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-19-send-bill-to-parents
+    published_at: "2026-12-19"
+    audiences:
+      - director
+    importance: digest
+    title: 繳費通知可以直接傳給家長
+    summary: 主任首頁的繳費項目多一顆「傳給家長」，用分校自己的 LINE 傳出。
+    items:
+      - category: added
+        text: 繳費與續課每一筆多一顆「傳給家長」，按一下就用分校的 LINE 傳給已綁定的家長；家長沒綁定時改用「複製通知」。
+    source_refs:
+      - "changelog:2026-12-19:send-bill-to-parents"
