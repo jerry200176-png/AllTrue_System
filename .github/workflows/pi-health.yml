@@ -173,6 +173,21 @@ jobs:
           fi
 
           # ── 3b.1. Cache lock permission diagnostic (#2327) ─────────────
+          # #6387: the nightly attachment move reports directory_unwritable. Metadata only (mode, owner, group
+          # names); nothing is created or changed. Tells whether the web user's folders shut the scheduler user out.
+          for ATTACH_PATH in /home/admin/backend/storage/app /home/admin/backend/storage/app/bug-reports \
+            /home/admin/backend/storage/app/public /home/admin/backend/storage/app/public/bug-reports; do
+            if [ -e "$ATTACH_PATH" ]; then
+              stat -c 'attachment_path=%n exists=true mode=%a owner=%U group=%G' "$ATTACH_PATH" 2>/dev/null \
+                || echo "attachment_path=${ATTACH_PATH} exists=true stat=denied"
+              if test -w "$ATTACH_PATH" && test -x "$ATTACH_PATH"; then echo "attachment_access path=${ATTACH_PATH} result=writable"; else echo "attachment_access path=${ATTACH_PATH} result=not_writable"; fi
+            else
+              echo "attachment_path=${ATTACH_PATH} exists=false_or_hidden"
+            fi
+          done
+          for GROUP_USER in "$(id -un)" www-data; do
+            echo "groups user=${GROUP_USER} names=$(id -Gn "$GROUP_USER" 2>/dev/null | tr ' ' ',' || echo unknown)"
+          done
           # Read-only by contract: inspect metadata and use test -w under the
           # observed/probable runtime identities. Never create, truncate, or
           # delete a cache file from a health check.
