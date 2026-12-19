@@ -590,6 +590,7 @@
 | DELETE | `api/v1/me/security/sessions/{id}` | `AuthController@revokeSession` | public |
 | GET | `api/v1/me/today-attendance` | `TeacherTodaySessionsController` | role+campus |
 | GET | `api/v1/me/unread-feedback-count` | `LearningRecordFeedbackController@unreadCount` | role+campus |
+| GET | `api/v1/me/week-hours` | `FinanceController@myWeekHours` | role+campus |
 
 ## /api/v1/notifications
 

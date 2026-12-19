@@ -26,6 +26,7 @@ export async function installTeacherWorkbenchLayoutMock(page) {
     if (endpoint.endsWith('/class-sessions')) return json({ data: sessions, total: sessions.length });
     if (endpoint.endsWith('/me/learning-pending-summary')) return json({ total: sessions.length });
     if (endpoint.endsWith('/me/awaiting-reply-count')) return json({ awaiting_reply_count: 0 });
+    if (endpoint.endsWith('/me/week-hours')) return json({ from: today, to: today, hours: 6.5, lessons: 4 });
     if (endpoint.endsWith('/teacher-attendance/today')) {
       return json({ status: 'normal', sign_in_dt: `${today} 08:40:00`, first_class_start_time: '09:00' });
     }

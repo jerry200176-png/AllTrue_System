@@ -233,6 +233,9 @@
           </Button>
         </div>
       </div>
+      <p v-if="weekHours?.hours != null && weekOffset === 0" class="tw:mb-2 tw:text-tpl-body" data-testid="teacher-week-hours">
+        本週已上 <strong>{{ weekHours.hours }}</strong> 小時（{{ weekHours.lessons }} 堂，以已點名為準）
+      </p>
       <Alert v-if="weekLoadError" :tone="weekLoadedOnce ? 'info' : 'danger'" :title="weekLoadError" class="tw:my-3 tw:text-tpl-body">
         <p v-if="weekLoadedOnce" class="tw:mt-1 tw:text-tpl-body">仍顯示這週上次成功載入的課表。</p>
         <Button type="button" variant="outline" :class="control.row" class="tw:mt-2" @click="retryWeekSchedule">重試</Button>
@@ -592,6 +595,19 @@ async function fetchAwaitingReplyCount() {
     awaitingReplyLoadError.value = '家長回覆資料暫時無法載入';
   } finally {
     awaitingReplyLoading.value = false;
+  }
+}
+
+// #6460: own taught hours this week. A side fact: a failed load shows nothing rather than an error.
+const weekHours = ref(null);
+async function fetchWeekHours() {
+  try {
+    const token = await getToken();
+    if (!token) return;
+    const res = await fetch('/api/v1/me/week-hours', { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } });
+    weekHours.value = res.ok ? await res.json() : null;
+  } catch {
+    weekHours.value = null;
   }
 }
 
@@ -1050,6 +1066,7 @@ async function refreshAll() {
       fetchAwaitingReplyCount(),
       fetchOverdueLearning(),
       fetchPendingExams(),
+      fetchWeekHours(),
       loadWorkbenchWeeks(),
       fetchClockinStatus(),
     ]);
@@ -1186,6 +1203,7 @@ onMounted(() => {
     fetchPendingAttendance(),
     fetchOverdueLearning(),
     fetchPendingExams(),
+    fetchWeekHours(),
     loadWorkbenchWeeks(),
     fetchAwaitingReplyCount(),
     fetchClockinStatus(),

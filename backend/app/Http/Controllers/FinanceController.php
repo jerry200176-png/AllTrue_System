@@ -695,6 +695,46 @@ class FinanceController extends Controller
         return 2.0; // last-resort default
     }
 
+    /**
+     * GET /api/v1/me/week-hours (#6460, Founder 2026-12-19): the signed-in teacher's own taught hours this week
+     * (Monday–Sunday, Taipei). Same attendance basis, payee resolution and hour length as part-time payroll; no pay.
+     * Own lessons only, at every campus the teacher taught in — there is no campus filter because the row filter is the caller.
+     */
+    public function myWeekHours(Request $request)
+    {
+        $me = (int) ($request->attributes->get('auth_user')->id ?? 0);
+        $monday = \Carbon\Carbon::now('Asia/Taipei')->startOfWeek(\Carbon\Carbon::MONDAY);
+        $from = $monday->toDateString();
+        $to = $monday->copy()->addDays(6)->toDateString();
+
+        // Candidates only: every place the payee resolver can find the caller (sign-in, contract, a dated schedule row
+        // such as a substitute, the lesson's learning record). The resolver below still decides whose lesson it is.
+        $lessons = $me <= 0 ? collect() : $this->parttimeBaseQuery([], $from, $to)
+            ->where(fn ($q) => $q->where('StudentSingIn.TeacherID', $me)
+                ->orWhereHas('studentClass', fn ($c) => $c->where('TeacherID', $me))
+                ->tap(fn ($c) => SubstituteScheduleService::orWhereTeacherScheduledOn($c, 'ClassSession.StudentClassID', 'ClassSession.SessionDate', $me))
+                ->orWhereExists(fn ($s) => $s->from('LearningRecord')->whereColumn('LearningRecord.ClassSessionID', 'ClassSession.id')
+                    ->whereNull('LearningRecord.VoidedAt')->where('LearningRecord.TeacherID', $me)))
+            ->get()
+            ->map(function ($record) {
+                $record->TeacherID = $this->resolveParttimePayrollTeacherId($record);
+
+                return $record;
+            })
+            ->toBase()
+            ->groupBy('id')
+            ->filter(fn ($lesson) => $lesson->pluck('TeacherID')->unique()->count() === 1)
+            ->map(fn ($lesson) => $lesson->last())
+            ->filter(fn ($record) => (int) $record->TeacherID === $me);
+
+        return response()->json([
+            'from' => $from,
+            'to' => $to,
+            'hours' => round($lessons->sum(fn ($r) => $this->buildSessionRow($r)['hours']), 2),
+            'lessons' => $lessons->count(),
+        ]);
+    }
+
     // ── Parttime Payroll ────────────────────────────────────────────
 
     /**

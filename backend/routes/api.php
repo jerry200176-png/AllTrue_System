@@ -798,6 +798,7 @@ Route::prefix('v1')->group(function () {
         Route::get('me/unread-feedback-count', [LearningRecordFeedbackController::class, 'unreadCount']);
         Route::get('me/awaiting-reply-count', [LearningRecordFeedbackController::class, 'awaitingReplyCount']);
         Route::get('me/today-attendance', TeacherTodaySessionsController::class);
+        Route::get('me/week-hours', [FinanceController::class, 'myWeekHours']); // #6460: own taught hours, no pay
         Route::get('me/learning-pending-summary', [LearningRecordController::class, 'teacherPendingBadgeSummary']);
         Route::get('me/learning-progress-summary', [LearningRecordController::class, 'teacherLearningProgressSummary']);
         Route::get('me/exam-pending-summary', [ExamRoundController::class, 'pendingSummary']);

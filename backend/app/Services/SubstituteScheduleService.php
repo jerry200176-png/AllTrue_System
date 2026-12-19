@@ -316,6 +316,15 @@ class SubstituteScheduleService
         return $on === [] ? '0=1' : "{$campusColumn} IN (" . implode(',', $on) . ')';
     }
 
+    /** #6460: OR-clause for lessons with a dated schedule row (substitute, makeup) naming this teacher. Candidates only; the payee resolver decides. */
+    public static function orWhereTeacherScheduledOn($scope, string $courseIdColumn, string $dateColumn, int $teacherId): void
+    {
+        $scope->orWhereExists(fn ($s) => $s->select(DB::raw(1))->from('schedules as wk_s')
+            ->whereColumn('wk_s.student_course_id', $courseIdColumn)
+            ->whereColumn('wk_s.schedule_date', $dateColumn)
+            ->where('wk_s.teacher_id', $teacherId));
+    }
+
     /**
      * TD-076 flag on, #3590 item 8: a substitute for a makeup (`extra`) occurrence lives on the LearningRecord only, so
      * course-level "does this teacher teach here" scopes need it too. Adds an OR EXISTS to the scope builder
