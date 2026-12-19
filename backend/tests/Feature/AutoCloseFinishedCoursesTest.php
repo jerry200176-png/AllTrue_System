@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Console\Commands\AutoCloseFinishedCourses;
 use App\Models\ClassSession;
 use App\Models\SecurityAuditEvent;
 use App\Models\Student;
@@ -34,6 +35,48 @@ class AutoCloseFinishedCoursesTest extends TestCase
         }
 
         return $course;
+    }
+
+    private function billPaid(StudentClass $course): StudentClass
+    {
+        $invoice = \App\Models\Invoice::create([
+            'StudentID' => $course->StudentID, 'StudentClassID' => $course->ID, 'IssueDate' => '2026-06-02',
+            'TotalAmount' => 8800, 'PaidAmount' => 8800, 'Status' => 'paid',
+        ]);
+        \App\Models\Payment::create([
+            'InvoiceID' => $invoice->id, 'Amount' => 8800, 'PaidAt' => '2026-06-02', 'Method' => 'transfer',
+        ]);
+
+        return $course;
+    }
+
+    public function test_a_real_run_closes_only_bill_paid_courses(): void
+    {
+        $unpriced = $this->course(['Paid' => 0, 'Charge' => 0, 'Rate' => 0], 45);
+        $legacy = $this->course([], 45);
+        $other = $this->course(['ClassType' => 'tutoring', 'Paid' => 0], 45);
+        $invoiced = $this->billPaid($this->course(['Paid' => 0], 45));
+        $freeBilled = $this->billPaid($this->course(['Paid' => 0], 45));
+        StudentClass::query()->whereKey($freeBilled->ID)->update(['Charge' => 0]);   // bill-paid verdict, zero course fee
+
+        $this->artisan('courses:auto-close-finished')
+            ->expectsOutputToContain("closed=1 checked=5 failed=0 ids={$invoiced->ID}")->assertSuccessful();
+        $this->assertSame([1, 'completed'], [(int) $invoiced->fresh()->Stop, $invoiced->fresh()->closed_reason]);
+        foreach ([$unpriced, $legacy, $other, $freeBilled] as $open) {
+            $this->assertSame(0, (int) $open->fresh()->Stop);
+            $this->assertNull($open->fresh()->closed_reason);
+        }
+        $this->assertSame(1, DB::table('security_audit_events')->where('event_type', 'student_class.closed')->count());
+    }
+
+    public function test_a_real_run_stops_at_the_nightly_cap(): void
+    {
+        for ($i = 0; $i <= AutoCloseFinishedCourses::MAX_PER_RUN; $i++) {
+            $this->billPaid($this->course(['Paid' => 0], 45));
+        }
+        $this->artisan('courses:auto-close-finished')
+            ->expectsOutputToContain('closed=' . AutoCloseFinishedCourses::MAX_PER_RUN . ' ')->assertSuccessful();
+        $this->assertSame(1, StudentClass::query()->where('Stop', 0)->count());
     }
 
     private function lesson(StudentClass $course, int $daysAgo, string $status): void
@@ -96,7 +139,7 @@ class AutoCloseFinishedCoursesTest extends TestCase
 
     public function test_only_used_up_paid_courses_idle_for_30_days_close(): void
     {
-        $done = $this->course([], 31);
+        $done = $this->billPaid($this->course(['Paid' => 0], 31));
         $recent = $this->course([], 10);                                 // renewal reminder still up
         $lessonsLeft = $this->course(['RemainingSessions' => 2, 'UsedSessions' => 6], 40, 6);
         $unpaid = $this->course(['Paid' => 0], 40);
@@ -120,10 +163,10 @@ class AutoCloseFinishedCoursesTest extends TestCase
     {
         $open = [
             'no bill, no total, only a unit price: still owes' => $this->course(['Charge' => 0, 'Paid' => 0], 40),
-            'counter says 8 of 8, only 6 lessons were held' => $this->course([], 40, 6),
-            'a lesson nobody marked' => $unmarked = $this->course([], 40),
-            'a payment report waits for 確認入帳' => $reported = $this->course([], 40),
-            'a person reopened it' => $reopened = $this->course([], 40),
+            'counter says 8 of 8, only 6 lessons were held' => $this->billPaid($this->course(['Paid' => 0], 40, 6)),
+            'a lesson nobody marked' => $unmarked = $this->billPaid($this->course(['Paid' => 0], 40)),
+            'a payment report waits for 確認入帳' => $reported = $this->billPaid($this->course(['Paid' => 0], 40)),
+            'a person reopened it' => $reopened = $this->billPaid($this->course(['Paid' => 0], 40)),
         ];
         $this->lesson($unmarked, 100, 'scheduled');
         DB::table('payment_reports')->insert(['StudentID' => $reported->StudentID, 'StudentClassID' => $reported->ID,
