@@ -374,8 +374,19 @@ class MonthlyPeriodPaymentTest extends TestCase
             try { return $svc->batch(collect([$course->fresh()]))[$course->ID]; } finally { \Illuminate\Support\Carbon::setTestNow(); }
         };
 
+        $course->update(['Stop' => 0]);
         $running = $at('2026-08-20 12:00:00');
         $this->assertTrue($running['periods'][0]['amount_discrepancy'], 'a month still running keeps the review');
+        $course->update(['Stop' => 1]);
+
+        // in-app #680: the course was ended inside the month and no lesson is left to mark, so the month is finished now.
+        $endedEarly = $at('2026-08-20 12:00:00');
+        $this->assertFalse($endedEarly['periods'][0]['amount_discrepancy']);
+        $this->assertNotContains('amount_discrepancy', $endedEarly['review_reasons']);
+        $this->assertSame([1000, 'unpaid'], [$endedEarly['periods'][0]['charge'], $endedEarly['periods'][0]['payment_status']]);
+        $unmarked = ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => '2026-08-10', 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'scheduled']);
+        $this->assertTrue($at('2026-08-20 12:00:00')['periods'][0]['amount_discrepancy'], 'a lesson nobody marked can still change the total');
+        $unmarked->delete();
 
         $ended = $at('2026-09-05 12:00:00');
         $this->assertFalse($ended['periods'][0]['amount_discrepancy']);

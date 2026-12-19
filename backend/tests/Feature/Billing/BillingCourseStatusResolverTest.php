@@ -78,6 +78,21 @@ class BillingCourseStatusResolverTest extends TestCase
         $this->assertSame($r['periods'][1]['invoice_ids'][0], $r['current_invoice_id']);
     }
 
+    public function test_course_ended_inside_a_running_month_owes_its_held_lessons_not_a_review(): void // in-app #680
+    {
+        \Illuminate\Support\Carbon::setTestNow('2026-08-19 12:00:00');
+        try {
+            $attrs = ['ScheduleMode' => 'date', 'StartDate' => '2026-08-01', 'EndDate' => '2026-08-31', 'Charge' => 6600, 'Rate' => 1650];
+            $open = $this->resolve($this->course([['2026-08', 6600, 'unpaid', []]], $attrs, ['2026-08-04']));
+            $this->assertSame('review_required', $open['status'], 'an open course in a running month keeps its review');
+
+            $ended = $this->resolve($this->course([['2026-08', 6600, 'unpaid', []]], $attrs + ['Stop' => 1], ['2026-08-04']));
+            $this->assertSame(['unpaid', 1650, 1650], [$ended['status'], $ended['payable_total'], $ended['outstanding']]);
+        } finally {
+            \Illuminate\Support\Carbon::setTestNow();
+        }
+    }
+
     public function test_legacy_flag_counts_only_without_a_non_void_invoice(): void
     {
         $legacy = $this->resolve($this->course([], ['Paid' => 1]));

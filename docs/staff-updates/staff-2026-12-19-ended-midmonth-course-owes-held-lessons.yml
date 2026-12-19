@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-19-ended-midmonth-course-owes-held-lessons
+    published_at: "2026-12-19"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 月中結束的月結課程 不再顯示需核對
+    summary: 月結課程在月中結束、而且沒有還沒點名的課時，學費直接照已上的堂數計算，不用等到月底。
+    items:
+      - category: fixed
+        text: 月結課程月中就結束時，收學費不再顯示「需核對」，會直接列出已上堂數的應收金額。
+      - category: improved
+        text: 課程還在上、這個月還沒過完的，照舊等月底結算；有課還沒點名的，點完名金額才會確定。
+    source_refs:
+      - "changelog:2026-12-19:ended-midmonth-course-owes-held-lessons"

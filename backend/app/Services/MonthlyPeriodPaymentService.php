@@ -110,8 +110,14 @@ final class MonthlyPeriodPaymentService
             // total (repriceable), so the issue-time total is not a mismatch to review. Stays in review: no held lesson
             // (NT$0), a legacy paid amount, and a month with a second live bill (each would be repriced to the whole
             // month's lessons, so the month would be owed twice).
+            // in-app #680: a course that was ended inside a month with no lesson left to mark has finished that month
+            // already, so its bill settles at the held lessons now instead of waiting for the calendar month to pass.
+            $finishedEarly = (int) $course->getAttribute('Stop') === 1 && !$sessions->contains(fn ($s) =>
+                in_array((string) $s->Status, ['', 'scheduled'], true)
+                && substr((string) $s->SessionDate, 0, 10) >= $start && substr((string) $s->SessionDate, 0, 10) <= $end);
             $repriced = $amount['amount_discrepancy'] && $amount['repriceable'] && $paid === 0
-                && (int) ($amount['computed_total_amount'] ?? 0) > 0 && $end < Carbon::now('Asia/Taipei')->toDateString()
+                && (int) ($amount['computed_total_amount'] ?? 0) > 0
+                && ($end < Carbon::now('Asia/Taipei')->toDateString() || $finishedEarly)
                 && $invoices->where('billing_period', $invoice->billing_period)->count() === 1;
             $amount['amount_discrepancy'] = $amount['amount_discrepancy'] && !$repriced;
             $existing['amount_discrepancy'] = $existing['amount_discrepancy'] || $amount['amount_discrepancy'];
