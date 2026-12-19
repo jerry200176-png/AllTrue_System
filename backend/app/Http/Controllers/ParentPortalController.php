@@ -1713,6 +1713,16 @@ class ParentPortalController extends Controller
             }
         );
 
+        SecurityAuditEvent::append('payment_notice.manual_send', $sent > 0 ? 'success' : 'failure', [
+            'campus_id' => $campusId,
+            'subject_type' => 'student',
+            'subject_id' => (int) $student->getKey(),
+        ], [
+            'actor_user_id' => (int) ($request->attributes->get('auth_user')->id ?? 0),
+            'delivered' => $sent,
+            'bound' => $bindings->count(),
+        ]);
+
         if ($sent === 0) {
             Cache::forget($key);
 
