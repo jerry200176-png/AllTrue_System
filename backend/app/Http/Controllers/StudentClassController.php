@@ -7592,8 +7592,10 @@ class StudentClassController extends Controller
      */
     private function closedCourseEditRefusal(StudentClass $sc, array $mapped): ?\Illuminate\Http\JsonResponse
     {
+        // 確認不收 keeps its own, older refusal for a reopen (422 from the model, with its own wording).
+        $waived = (string) ($sc->getAttribute('closed_reason') ?? '') === 'waived';
         if (!$this->courseCloseCommitted($sc)
-            || !((array_key_exists('Stop', $mapped) && (int) $mapped['Stop'] === 0 && (int) ($sc->getAttribute('Stop') ?? 0) !== 0)
+            || !((!$waived && array_key_exists('Stop', $mapped) && (int) $mapped['Stop'] === 0 && (int) ($sc->getAttribute('Stop') ?? 0) !== 0)
                 || (array_key_exists('ScheduleMode', $mapped) && (string) $mapped['ScheduleMode'] !== (string) ($sc->ScheduleMode ?? 'count')))) {
             return null;
         }
