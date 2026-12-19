@@ -1717,10 +1717,10 @@ class ParentPortalController extends Controller
             'campus_id' => $campusId,
             'subject_type' => 'student',
             'subject_id' => (int) $student->getKey(),
+            'actor_type' => 'user',
+            'actor_id' => (int) ($request->attributes->get('auth_user')->id ?? 0),
         ], [
-            'actor_user_id' => (int) ($request->attributes->get('auth_user')->id ?? 0),
-            'delivered' => $sent,
-            'bound' => $bindings->count(),
+            'row_count' => $sent,
         ]);
 
         if ($sent === 0) {
