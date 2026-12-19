@@ -113,7 +113,7 @@ final class MonthlyPeriodPaymentService
             // in-app #680: a course that was ended inside a month with no lesson left to mark has finished that month
             // already, so its bill settles at the held lessons now instead of waiting for the calendar month to pass.
             $finishedEarly = (int) $course->getAttribute('Stop') === 1 && !$sessions->contains(fn ($s) =>
-                in_array((string) $s->Status, ['', 'scheduled'], true)
+                in_array(strtolower(trim((string) $s->Status)), ['', 'scheduled', 'leave_requested'], true) // same undecided set as MonthlyEstimateFinalizer
                 && substr((string) $s->SessionDate, 0, 10) >= $start && substr((string) $s->SessionDate, 0, 10) <= $end);
             $repriced = $amount['amount_discrepancy'] && $amount['repriceable'] && $paid === 0
                 && (int) ($amount['computed_total_amount'] ?? 0) > 0

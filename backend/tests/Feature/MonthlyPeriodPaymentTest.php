@@ -386,6 +386,8 @@ class MonthlyPeriodPaymentTest extends TestCase
         $this->assertSame([1000, 'unpaid'], [$endedEarly['periods'][0]['charge'], $endedEarly['periods'][0]['payment_status']]);
         $unmarked = ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => '2026-08-10', 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'scheduled']);
         $this->assertTrue($at('2026-08-20 12:00:00')['periods'][0]['amount_discrepancy'], 'a lesson nobody marked can still change the total');
+        $unmarked->update(['Status' => 'leave_requested']);
+        $this->assertTrue($at('2026-08-20 12:00:00')['periods'][0]['amount_discrepancy'], 'a leave nobody decided yet can still become a held lesson');
         $unmarked->delete();
 
         $ended = $at('2026-09-05 12:00:00');
