@@ -103,7 +103,7 @@ export function getToolbarItems(role) {
   return isDirectorRole(role) ? DIRECTOR_TOOLBAR.map(item => ({ ...item, ...(item.badgeTypes ? { badgeTypes: [...item.badgeTypes] } : {}) })) : [];
 }
 
-function teacherGroups({ truefitEnabled = false } = {}) {
+function teacherGroups({ truefitEnabled = false, partTime = false } = {}) {
   const teachingItems = [
     { page: 'teacher-home', label: '教學工作台', icon: 'space_dashboard' },
     { page: 'calendar', label: '我的課表', icon: 'calendar_today' },
@@ -121,7 +121,8 @@ function teacherGroups({ truefitEnabled = false } = {}) {
   }, {
     key: 'teaching-tools', title: '教學工具', defaultOpen: false, primary: false,
     items: [
-      { page: 'subject-units', label: '科目數統計', icon: 'calculate' },
+      // Founder 2026-12-20: 科目數 means nothing to a part-time teacher; they get their own pay instead.
+      partTime ? { page: 'my-pay', label: '我的薪水', icon: 'payments' } : { page: 'subject-units', label: '科目數統計', icon: 'calculate' },
     ],
   }, {
     key: 'communication', title: '訊息與回報', defaultOpen: false, primary: false,
@@ -201,7 +202,7 @@ export function getMobileTabItems(role) {
 const pagesOf = (groups) => new Set(navigationPages(groups));
 // Director-capability pages only: super_admin-only pages (director-accounts, branch-*) must never trigger an auto-switch.
 const DIRECTOR_PAGES = new Set([...pagesOf(directorGroups('director')), ...DIRECTOR_TOOLBAR.map(item => item.page), ...DIRECTOR_TODO_PAGES.map(item => item.page)]);
-const TEACHER_PAGES = pagesOf(teacherGroups({ truefitEnabled: true }));
+const TEACHER_PAGES = new Set([...pagesOf(teacherGroups({ truefitEnabled: true })), ...pagesOf(teacherGroups({ partTime: true }))]);
 export function requiredContextForPage(page) {
   if (DIRECTOR_PAGES.has(page) && !TEACHER_PAGES.has(page)) return 'director';
   if (TEACHER_PAGES.has(page) && !DIRECTOR_PAGES.has(page)) return 'teacher';

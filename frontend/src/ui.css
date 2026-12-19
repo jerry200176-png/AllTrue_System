@@ -90,6 +90,7 @@
 @source "./components/learning-records/LearningScheduleLesson.vue";
 @source "./components/learning-records/LearningRecordExportModal.vue";
 @source "./pages/LearningRecordsPage.vue";
+@source "./pages/MyPayPage.vue";
 @source "./components/motion/NumberTicker.vue";
 @source "./components/motion/TextReveal.vue";
 @source "./pages/ExamGradesPage.vue";

@@ -707,9 +707,22 @@ class FinanceController extends Controller
         $from = $monday->toDateString();
         $to = $monday->copy()->addDays(6)->toDateString();
 
+        $lessons = $this->ownTaughtLessons($me, $from, $to);
+
+        return response()->json([
+            'from' => $from,
+            'to' => $to,
+            'hours' => round($lessons->sum(fn ($r) => $this->buildSessionRow($r)['hours']), 2),
+            'lessons' => $lessons->count(),
+        ]);
+    }
+
+    /** Lessons the payee resolver gives to this user in a date range, at any campus. @return \Illuminate\Support\Collection<int, ClassSession> */
+    private function ownTaughtLessons(int $me, string $from, string $to)
+    {
         // Candidates only: every place the payee resolver can find the caller (sign-in, contract, a dated schedule row
         // such as a substitute, the lesson's learning record). The resolver below still decides whose lesson it is.
-        $lessons = $me <= 0 ? collect() : $this->parttimeBaseQuery([], $from, $to)
+        return $me <= 0 ? collect() : $this->parttimeBaseQuery([], $from, $to)
             ->where(fn ($q) => $q->where('StudentSingIn.TeacherID', $me)
                 ->orWhereHas('studentClass', fn ($c) => $c->where('TeacherID', $me))
                 ->tap(fn ($c) => SubstituteScheduleService::orWhereTeacherScheduledOn($c, 'ClassSession.StudentClassID', 'ClassSession.SessionDate', $me))
@@ -726,12 +739,101 @@ class FinanceController extends Controller
             ->filter(fn ($lesson) => $lesson->pluck('TeacherID')->unique()->count() === 1)
             ->map(fn ($lesson) => $lesson->last())
             ->filter(fn ($record) => (int) $record->TeacherID === $me);
+    }
+
+    /**
+     * GET /api/v1/me/month-pay?month=YYYY-MM (default: this month; past months allowed) (#6460, Founder 2026-12-19): a part-time teacher's own pay so far this month.
+     * Per campus it is exactly the row the director's part-time payroll shows (locked snapshot or live calculation,
+     * plus admin bonus); only the caller's row leaves this method. Behind require_pin like every payroll read.
+     * Campuses = the caller's own plus wherever they taught or got a bonus this month, each computed alone as its director sees it.
+     */
+    public function myMonthPay(Request $request)
+    {
+        if (!config('payroll.enabled', true)) {
+            return response()->json(['error' => 'Payroll feature is disabled'], 503);
+        }
+        $user = $request->attributes->get('auth_user');
+        $me = (int) ($user->id ?? 0);
+        if ($me <= 0 || ($user->employment_type ?? 'full_time') !== 'part_time') {
+            return response()->json(['code' => 'not_part_time'], 404);
+        }
+
+        $thisMonth = \Carbon\Carbon::now('Asia/Taipei')->format('Y-m');
+        $month = $request->query('month', $thisMonth);
+        $month = is_string($month) ? $month : '';
+        if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month) || $month > $thisMonth) {
+            return response()->json(['error' => 'month must be YYYY-MM and not in the future'], 422);
+        }
+        $lockedCampuses = 0;
+        $paidCampuses = 0;
+        $levels = ['high_hours', 'junior_hours', 'elementary_hours', 'tutoring_hours'];
+        $total = array_fill_keys(['salary', 'hours', 'lessons', 'admin_bonus', ...$levels], 0);
+        $reasons = [];
+        $sessions = [];
+        $rules = [];
+        $start = $month . '-01';
+        $end = date('Y-m-t', strtotime($start));
+        // ponytail: each campus's whole payroll is computed to read one row; fine for an on-demand tap, cache if it gets slow.
+        // Payroll files a lesson under the campus where it was taught and a bonus under its own campus, so the caller's
+        // bindings alone would miss a lesson taught elsewhere.
+        $campusIds = collect((array) $request->attributes->get('auth_campus_ids', []))
+            ->merge($this->ownTaughtLessons($me, $start, $end)
+                ->map(fn ($r) => $r->studentClass->teaching_campus_id ?? $r->studentClass->student->CampusID ?? 0))
+            ->merge(\App\Models\ParttimePayrollAdminBonus::where('month', $month)->where('teacher_id', $me)->pluck('campus_id'))
+            ->map(fn ($id) => (int) $id)->filter(fn ($id) => $id > 0)->unique()->values();
+        foreach ($campusIds as $campusId) {
+            $lockRow = PayrollMonthStatus::where('branch_id', $campusId)->where('month', $month)->first();
+            $run = $this->lockedPayrollRun($lockRow);
+            $ruleCtx = $this->resolvePayrollRule($campusId, $lockRow, $month);
+            $rows = $run ? $this->buildParttimePayrollRowsFromSnapshot($run) : $this->buildParttimePayrollData($month, [$campusId], $ruleCtx);
+            $row = collect($this->withAdminBonus($rows, [$campusId], $month))->first(fn ($r) => (int) $r['teacher_id'] === $me);
+            if (!$row) {
+                continue;
+            }
+            // The caller's own rates at this campus, resolved as buildSessionRow / buildConcurrencyBonusMap resolve them.
+            $own = $ruleCtx['teacher_overrides'][$me] ?? $ruleCtx;
+            $rates = $own['base_rates'] ?? config('payroll.base_rates', []);
+            $rules[] = [
+                'campus' => (string) (DB::table('Campus')->where('id', $campusId)->value('name') ?? ''),
+                'base_rates' => array_map(fn ($level) => (int) ($rates[$level] ?? 300), array_combine(['high', 'junior', 'elementary', 'tutoring'], ['high', 'junior', 'elementary', 'tutoring'])),
+                'concurrency_bonus' => (int) ($own['headcount_bonus'] ?? $ruleCtx['headcount_bonus'] ?? config('payroll.concurrency_bonus_per_student', 50)),
+            ];
+            $paidCampuses++;
+            $lockedCampuses += $run ? 1 : 0;
+            $total['salary'] += (int) $row['total_salary'];
+            $total['hours'] += (float) $row['total_hours'];
+            $total['lessons'] += (int) $row['session_count'];
+            $total['admin_bonus'] += (int) $row['admin_bonus'];
+            foreach ($levels as $level) {
+                $total[$level] += (float) $row[$level];
+            }
+            if ($row['admin_bonus_reason']) {
+                $reasons[] = $row['admin_bonus_reason'];
+            }
+            // Per-lesson lines, built the way the director's 逐堂明細 builds them (parttimePayrollSessions).
+            if ($run) {
+                $lines = $run->lines->where('teacher_id', $me)->map(fn ($line) => $line->payload ?: [])->all();
+            } else {
+                $mine = $this->parttimePayrollRecords([$campusId], $start, $end)->filter(fn ($r) => (int) $r->TeacherID === $me)->values();
+                $bonusMap = $this->buildConcurrencyBonusMap($mine, $this->buildRateMap($mine, $ruleCtx), $ruleCtx);
+                $lines = $mine->map(fn ($r) => $this->buildSessionRow($r, $ruleCtx, $bonusMap))->all();
+            }
+            foreach ($lines as $line) {
+                $sessions[] = \Illuminate\Support\Arr::only($line, ['session_date', 'start_time', 'end_time', 'student_name', 'subject', 'level_label',
+                    'class_type', 'hours', 'base_rate', 'effective_rate', 'concurrency_bonus_amount', 'session_salary']);
+            }
+        }
+        usort($sessions, fn ($a, $b) => [$a['session_date'] ?? '', $a['start_time'] ?? ''] <=> [$b['session_date'] ?? '', $b['start_time'] ?? '']);
 
         return response()->json([
-            'from' => $from,
-            'to' => $to,
-            'hours' => round($lessons->sum(fn ($r) => $this->buildSessionRow($r)['hours']), 2),
-            'lessons' => $lessons->count(),
+            // locked = every campus that pays the caller this month has closed it: the number is final.
+            'locked' => $paidCampuses > 0 && $lockedCampuses === $paidCampuses,
+            'month' => $month, 'salary' => $total['salary'], 'hours' => round($total['hours'], 2), 'lessons' => $total['lessons'],
+            'level_hours' => array_map(fn ($level) => round($total[$level], 2), array_combine(['high', 'junior', 'elementary', 'tutoring'], $levels)),
+            'admin_bonus' => $total['admin_bonus'], 'admin_bonus_reason' => implode('；', $reasons) ?: null,
+            'sessions' => $sessions,
+            // Usually one campus; several only when the caller teaches at campuses with different rates.
+            'rules' => collect($rules)->unique(fn ($rule) => json_encode([$rule['base_rates'], $rule['concurrency_bonus']]))->values()->all(),
         ]);
     }
 

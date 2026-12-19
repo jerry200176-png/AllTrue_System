@@ -578,6 +578,7 @@
 | GET | `api/v1/me/exam-pending-summary` | `ExamRoundController@pendingSummary` | role+campus |
 | GET | `api/v1/me/learning-pending-summary` | `LearningRecordController@teacherPendingBadgeSummary` | role+campus |
 | GET | `api/v1/me/learning-progress-summary` | `LearningRecordController@teacherLearningProgressSummary` | role+campus |
+| GET | `api/v1/me/month-pay` | `FinanceController@myMonthPay` | role+campus+pin |
 | GET | `api/v1/me/notification-preferences` | `AuthController@notificationPreferences` | public |
 | PUT | `api/v1/me/notification-preferences` | `AuthController@updateNotificationPreferences` | public |
 | POST | `api/v1/me/pin/lock` | `PinVerificationController@lock` | public |

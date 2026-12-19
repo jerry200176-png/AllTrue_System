@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-20-parttime-own-pay
+    published_at: "2026-12-20"
+    audiences:
+      - teacher
+    importance: digest
+    title: 兼職老師可以看自己本月薪水
+    summary: 兼職老師的選單多了「我的薪水」，可以看自己本月到目前的薪水和本週時數。
+    items:
+      - category: added
+        text: 兼職老師選單的「科目數統計」換成「我的薪水」：本月薪水、各學段時數、逐堂明細。有設 PIN 要先輸入。
+    source_refs:
+      - "changelog:2026-12-20:parttime-own-pay"
