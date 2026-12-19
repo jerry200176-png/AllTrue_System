@@ -672,8 +672,9 @@ class SessionDeductionService
                 $sc->UsedSessions      = $usedByAttendance;
                 $sc->RemainingSessions  = 0;
                 // Zero-count prepaid credit can be explicitly closed by a complete refund/transfer.
-                // Recounting does not authorize reopening. Preserve date-mode and unmarked legacy behavior.
-                if ((string) $sc->ScheduleMode !== 'count' || (string) ($sc->closed_reason ?? '') === '') {
+                // Recounting does not authorize reopening. Preserve unmarked legacy count behavior.
+                // #6456: a monthly course is paused or ended only by staff; a recount never reopens it.
+                if ((string) $sc->ScheduleMode === 'count' && (string) ($sc->closed_reason ?? '') === '') {
                     $sc->setAttribute('Stop', 0);
                 }
                 $sc->RemainingMinutes  = 0;

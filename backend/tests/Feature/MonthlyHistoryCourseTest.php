@@ -11,18 +11,14 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 /**
- * b3：月結制課程停用後應進入歷史課程區。
- *
- * 修復前行為：togglePause 對月結課（ScheduleMode='date'）不自動寫入 closed_reason，
- * 導致前端 effectiveClosedReason 回傳 null，課程永遠不在歷史區。
- *
- * 修復後行為：月結課停用時自動補 closed_reason='completed'（reason 未傳時）。
+ * 月結制課程的暫停與結束（#6456）：暫停不寫 closed_reason（和堂數制一樣），
+ * 結束（reason=completed／settled）依繳費狀態推斷 completed／settled／settled_pending。
  */
 class MonthlyHistoryCourseTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_pause_unpaid_monthly_course_stays_pending_reconciliation(): void
+    public function test_end_unpaid_monthly_course_stays_pending_reconciliation(): void
     {
         $token = $this->createDirectorToken([1], 'director-monthly-pause-unpaid@example.com');
         $student = $this->createStudent();
@@ -32,7 +28,7 @@ class MonthlyHistoryCourseTest extends TestCase
         ]);
 
         $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
-            ->postJson("/api/v1/student-classes/{$course->ID}/pause", ['action' => 'pause'])
+            ->postJson("/api/v1/student-classes/{$course->ID}/pause", ['action' => 'pause', 'reason' => 'completed'])
             ->assertOk()->assertJsonPath('pending_reconciliation', true);
 
         $this->assertSame('settled_pending', (string) $course->fresh()->closed_reason);
@@ -51,7 +47,7 @@ class MonthlyHistoryCourseTest extends TestCase
             'billing_period' => '2026-08',
         ], $invoice));
         $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
-            ->postJson("/api/v1/student-classes/{$sc->ID}/pause", ['action' => 'pause'])->assertOk();
+            ->postJson("/api/v1/student-classes/{$sc->ID}/pause", ['action' => 'pause', 'reason' => 'completed'])->assertOk();
 
         return (string) $sc->fresh()->closed_reason;
     }
@@ -73,7 +69,7 @@ class MonthlyHistoryCourseTest extends TestCase
         $this->assertSame('settled_pending', $this->pauseClosedReason($course, ['TotalAmount' => 6000, 'PaidAmount' => 2000, 'Status' => 'partial']));
     }
 
-    public function test_pause_monthly_course_auto_sets_closed_reason_completed(): void
+    public function test_plain_pause_of_monthly_course_keeps_no_close_reason(): void
     {
         $token = $this->createDirectorToken([1], 'director-monthly-pause@example.com');
         $student = $this->createStudent();
@@ -98,8 +94,7 @@ class MonthlyHistoryCourseTest extends TestCase
 
         $course->refresh();
         $this->assertSame(1, (int) $course->Stop);
-        $this->assertSame('completed', (string) $course->closed_reason,
-            '月結課停用後應自動寫入 closed_reason=completed');
+        $this->assertNull($course->closed_reason, '#6456: 月結課暫停不是結束，不寫 closed_reason');
     }
 
     public function test_pause_monthly_course_with_explicit_reason_is_not_overridden(): void

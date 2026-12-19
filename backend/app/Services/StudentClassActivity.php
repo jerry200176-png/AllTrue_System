@@ -78,7 +78,7 @@ final class StudentClassActivity
             return null;
         }
         if (($course->ScheduleMode ?? 'count') !== 'count') {
-            return $running ? null : 'completed';
+            return $running || StudentClass::isPausedMonthly($course) ? null : 'completed'; // #6456: a monthly pause stays in the list
         }
         if ($running && (int) ($course->PackageID ?? 0) > 0) {
             return null; // FR-001: a package member draws on the shared pool.

@@ -839,7 +839,8 @@ final class ContractRenewal
         // Invoiced: any unattributed period, or any open invoice not covered by legacy stored PaidAmount
         // (an invoice with PaidAmount but no Payment rows counts as received, as before S6), is open debt.
         $periods = collect($row['periods'] ?? []);
-        if ($periods->contains(fn ($period) => ($period['status'] ?? '') === 'review_required')) {
+        // #6456: a month still open (#6452) owes its held lessons at month end, so ending the course leaves it to collect.
+        if ($periods->contains(fn ($period) => in_array($period['status'] ?? '', ['review_required', 'month_open'], true))) {
             return true;
         }
         $openIds = $periods->flatMap(fn ($period) => $period['open_invoice_ids'] ?? [])->all();

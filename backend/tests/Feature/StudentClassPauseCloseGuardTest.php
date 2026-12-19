@@ -192,12 +192,15 @@ class StudentClassPauseCloseGuardTest extends TestCase
 
     public function test_monthly_pause_stays_resumable_paid_or_unpaid(): void
     {
-        // A 月結 plain pause is stored as completed, or settled_pending while unpaid; both stay a resume (#4200 review).
+        // #6456: a 月結 plain pause keeps closed_reason null. Rows stored before as completed, or settled_pending while
+        // unpaid, may be old pauses: both stay a resume (#4200 review).
         Carbon::setTestNow(Carbon::parse('2026-10-16 10:00:00'));
         foreach ([['Paid' => 1, 'Charge' => 0], ['Paid' => 0, 'Charge' => 8000]] as $money) {
             [$token, $course] = $this->fixture(['ScheduleMode' => 'date', 'EndDate' => '2026-12-31'] + $money);
             $this->lifecycle($token, $course, ['action' => 'pause'])->assertOk();
-            $this->assertContains($course->fresh()->closed_reason, ['completed', 'settled_pending']);
+            $this->assertNull($course->fresh()->closed_reason);
+            $this->lifecycle($token, $course, ['action' => 'resume'])->assertOk();
+            DB::table('StudentClass')->where('ID', $course->ID)->update(['Stop' => 1, 'closed_reason' => $money['Paid'] ? 'completed' : 'settled_pending']);
 
             $this->lifecycle($token, $course, ['action' => 'resume'])->assertOk();
             $course->refresh();

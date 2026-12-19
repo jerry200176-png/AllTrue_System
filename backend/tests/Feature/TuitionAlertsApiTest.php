@@ -1479,7 +1479,7 @@ class TuitionAlertsApiTest extends TestCase
             'explicit count completed' => [['action' => 'pause', 'reason' => 'completed'], 'count', 0],
             'inferred exhausted count completion' => [['action' => 'pause'], 'count', 0],
             'explicit monthly close' => [['action' => 'pause', 'reason' => 'settled'], 'date', 0],
-            'inferred monthly completion' => [['action' => 'pause'], 'date', 0],
+            'explicit monthly completion' => [['action' => 'pause', 'reason' => 'completed'], 'date', 0], // #6456: a plain monthly pause is no close
             'forfeit does not grant pool closure' => [['action' => 'pause', 'reason' => 'settled', 'forfeit_remaining' => true], 'count', 1],
         ];
     }

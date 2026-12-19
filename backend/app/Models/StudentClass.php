@@ -239,6 +239,20 @@ class StudentClass extends Model
         return in_array((string) $this->getAttribute('closed_reason'), self::TERMINAL_MONEY_CLOSURES, true);
     }
 
+    /**
+     * #6456: a stopped monthly (date-mode) course with no close reason is 暫停 (it comes back) until its contract end date has
+     * passed; after that it reads as finished (completed), as before. 結束 always stores a reason. One rule for every reader.
+     */
+    public static function isPausedMonthly(Model $course): bool
+    {
+        $end = substr((string) $course->getAttribute('EndDate'), 0, 10);
+
+        return (string) ($course->getAttribute('ScheduleMode') ?? 'count') !== 'count'
+            && (int) ($course->getAttribute('Stop') ?? 0) === 1
+            && trim((string) ($course->getAttribute('closed_reason') ?? '')) === ''
+            && ($end === '' || $end >= \Illuminate\Support\Carbon::today()->toDateString());
+    }
+
     /** The committed (locked) terminal closure of a course, or null. */
     public static function terminalClosureInDb(int $id): ?string
     {

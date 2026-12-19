@@ -7358,10 +7358,7 @@ class StudentClassController extends Controller
                 $reason = 'completed';
             }
 
-            // 月結制課程停用時，無論剩餘堂數，一律視為完課（completed）
-            if (!$reason && (string) ($sc->ScheduleMode ?? 'count') !== 'count') {
-                $reason = 'completed';
-            }
+            // #6456: a plain pause of a monthly course is a pause (closed_reason null), as on a count course; 結束 sends its reason.
 
             // #5494 / shared-package RFC acceptance40: a row's ID is only its representative
             // member. Closing it must not claim that the whole pool has ended. Check after
@@ -7478,8 +7475,8 @@ class StudentClassController extends Controller
                 $superAdminReopen = $request->attributes->get('auth_role') === 'super_admin'
                     && $reopenReason !== '' && mb_strlen($reopenReason) <= 500
                     && !in_array($closedReason, [...StudentClass::TERMINAL_MONEY_CLOSURES, 'converted_trial'], true);
-                // A 月結 (date-mode) course stores every plain pause as a close (completed, or settled_pending while
-                // unpaid), so those two reasons cannot tell a monthly pause from a close: they resume as before #4188.
+                // Before #6456 a 月結 (date-mode) plain pause was stored as a close (completed, or settled_pending while
+                // unpaid), so on monthly rows those two reasons cannot tell an old pause from a close: they resume as before #4188.
                 // Every other close (settled, converted_trial, ...) stays guarded on monthly courses too.
                 $monthlyPause = (string) ($sc->ScheduleMode ?? 'count') !== 'count'
                     && in_array($closedReason, ['completed', 'settled_pending'], true);
