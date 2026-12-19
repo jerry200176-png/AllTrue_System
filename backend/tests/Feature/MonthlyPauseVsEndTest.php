@@ -266,6 +266,65 @@ class MonthlyPauseVsEndTest extends TestCase
         }
     }
 
+    public function test_an_ended_course_that_owes_again_stays_ended(): void
+    {
+        // Closed 結案 by a path that wrote no record (before the close records existed), then its payment is taken back.
+        $course = $this->monthlyCourse(['Stop' => 1, 'Paid' => 1, 'closed_reason' => 'settled']);
+        \App\Services\Billing\CollectionTarget::unsettle($course, null, false);
+
+        $this->assertSame('settled_pending', $course->fresh()->closed_reason);
+        $this->assertTrue(StudentClass::hasRecordedEnd((int) $course->ID), 'the end is recorded before the reason changes');
+        $this->lifecycle($course, ['action' => 'resume'])->assertStatus(409)->assertJsonPath('error_code', 'course_closed_use_renewal');
+    }
+
+    public function test_an_old_unpaid_pause_that_gets_paid_still_resumes(): void
+    {
+        $course = $this->monthlyCourse(['Stop' => 1, 'closed_reason' => 'settled_pending']); // how an unpaid pause was stored before
+        $bill = $this->monthBill($course); // one lesson was taught: the month owes 1650
+        $bill->update(['TotalAmount' => 1650, 'PaidAmount' => 1650, 'Status' => 'paid']);
+        Payment::create(['InvoiceID' => $bill->id, 'Amount' => 1650, 'PaidAt' => '2026-08-19', 'Method' => 'cash']);
+        Carbon::setTestNow('2026-09-05 12:00:00'); // a stopped month settles once it is over (#6452)
+        \App\Services\Billing\CollectionTarget::settle($course->fresh(), null, 'paid', false, '2026-08-19');
+
+        $this->assertSame([1, 'completed'], [(int) $course->fresh()->Paid, $course->fresh()->closed_reason]);
+        $this->lifecycle($course, ['action' => 'resume'])->assertOk();
+    }
+
+    public function test_the_general_edit_cannot_reopen_an_ended_course_or_change_its_billing_mode(): void
+    {
+        $course = $this->monthlyCourse();
+        $this->lifecycle($course, ['action' => 'pause', 'reason' => 'settled'])->assertOk();
+        $before = $course->fresh()->only(['Stop', 'closed_reason', 'ScheduleMode']);
+
+        foreach ([['status' => 'active'], ['payment_type' => 'session']] as $body) {
+            $this->putJson("/api/v1/student-classes/{$course->ID}", $body, $this->headers())
+                ->assertStatus(409)->assertJsonPath('error_code', 'course_closed_use_renewal');
+            $this->assertSame($before, $course->fresh()->only(['Stop', 'closed_reason', 'ScheduleMode']));
+        }
+    }
+
+    public function test_end_on_an_early_settled_course_keeps_its_usage_lock(): void
+    {
+        $course = $this->monthlyCourse();
+        DB::table('StudentClass')->where('ID', $course->ID)->update(['Stop' => 1, 'closed_reason' => 'contract_amended']);
+        $this->lifecycle($course, ['action' => 'pause', 'reason' => 'settled'])->assertStatus(409)->assertJsonPath('error_code', 'course_already_closed');
+
+        $this->assertSame('contract_amended', $course->fresh()->closed_reason);
+        $this->assertTrue($course->fresh()->isUsageSettlementLocked());
+    }
+
+    public function test_undoing_an_end_pressed_on_a_paused_course_goes_back_to_paused(): void
+    {
+        $course = $this->monthlyCourse();
+        $this->lifecycle($course, ['action' => 'pause'])->assertOk();
+        $this->lifecycle($course, ['action' => 'pause', 'reason' => 'settled'])->assertOk();
+        $this->lifecycle($course, ['action' => 'resume'])->assertOk();
+
+        $this->assertSame([1, null], [(int) $course->fresh()->Stop, $course->fresh()->closed_reason], 'paused again, not running');
+        $this->lifecycle($course, ['action' => 'resume'])->assertOk();
+        $this->assertSame(0, (int) $course->fresh()->Stop);
+    }
+
     public function test_another_campus_cannot_pause_or_end_the_course(): void
     {
         $course = $this->monthlyCourse();

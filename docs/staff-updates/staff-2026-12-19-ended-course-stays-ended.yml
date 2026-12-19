@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-19-ended-course-stays-ended
+    published_at: "2026-12-19"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 已結束的月結課會維持結束
+    summary: 已結束的課要繼續上請用「續課」；暫停中誤按結束，當天取消會回到暫停。
+    items:
+      - category: fixed
+        text: 已結束的月結課，不會因為撤銷收款或編輯課程又變回可以直接恢復。
+      - category: improved
+        text: 暫停中的課誤按「結束課程」，本人當天取消後回到暫停，要上課再按一次「恢復課程」。
+    source_refs:
+      - "changelog:2026-12-19:ended-course-stays-ended"

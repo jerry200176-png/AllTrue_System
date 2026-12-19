@@ -22,7 +22,7 @@ final class SecurityAuditEvent
         'http_status', 'method', 'new_remaining_sessions', 'new_session_count',
         'new_charge', 'new_type', 'notification_type', 'old_remaining_sessions',
         'old_session_count', 'old_charge', 'old_type', 'outcome', 'provider_status',
-        'reason_code', 'row_count', 'source', 'student_count',
+        'reason_code', 'row_count', 'source', 'student_count', 'was_paused',
         'verification_method',
         // Refund (#4843): money amounts only, never names.
         'amount', 'refundable', 'paid',

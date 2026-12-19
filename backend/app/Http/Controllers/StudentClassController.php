@@ -1832,6 +1832,17 @@ class StudentClassController extends Controller
         }
 
         $mapped = $this->mapFrontendPayload($request);
+        // A committed close is reopened only through 恢復 (togglePause), which holds the rules for who may undo it; and an
+        // ended course keeps its billing mode, or its close would read as an old monthly pause.
+        if ($this->courseCloseCommitted($studentClass)
+            && ((array_key_exists('Stop', $mapped) && (int) $mapped['Stop'] === 0 && (int) ($studentClass->getAttribute('Stop') ?? 0) === 1)
+                || (array_key_exists('ScheduleMode', $mapped) && (string) $mapped['ScheduleMode'] !== (string) ($studentClass->ScheduleMode ?? 'count')))) {
+            return response()->json([
+                'message' => '這門課已經結案，不能在這裡恢復或更改收費方式。要繼續上課，請用「續課」建立新的一期。課程沒有變更。',
+                'error_code' => 'course_closed_use_renewal',
+                'closed_reason' => $studentClass->getAttribute('closed_reason'),
+            ], 409);
+        }
         if (app(\App\Services\MonthlyContractBoundaryService::class)->extensionRequiresRenewal($studentClass, $mapped)) {
             return response()->json(['message' => '已收款月結課程不可直接延長期間，請選用或建立下一期未繳費合約。',
                 'code' => 'monthly_paid_period_extension_requires_renewal', 'suggested_actions' => ['renew_monthly']], 422);
@@ -7417,8 +7428,19 @@ class StudentClassController extends Controller
                 ], 422);
             }
 
+            if ($action === 'pause' && $reason
+                && in_array((string) ($sc->getAttribute('closed_reason') ?? ''), StudentClass::USAGE_LOCK_CLOSURES, true)) {
+                DB::rollBack();
+                return response()->json([
+                    'message' => '這門課已經提前結清，已是結束狀態，不用再按結束。課程沒有變更。',
+                    'error_code' => 'course_already_closed',
+                    'closed_reason' => $sc->getAttribute('closed_reason'),
+                ], 409);
+            }
+
             if ($action === 'pause') {
                 $wasClosed = $this->courseCloseCommitted($sc); // a close on top of a close is not a new close to undo
+                $wasPaused = !$wasClosed && (int) ($sc->getAttribute('Stop') ?? 0) === 1; // 結束 pressed on a paused course
                 // #6456: any 結束 on a monthly row already stored as a close with no end record is recorded as an end
                 // (staff_end_reclose: no same-day undo), whatever the previous reason, so a re-close can never turn a guarded
                 // close into something that looks like an old pause. Count courses are unchanged.
@@ -7446,7 +7468,7 @@ class StudentClassController extends Controller
                         'actor_type' => 'user', 'actor_id' => $request->attributes->get('auth_user')?->id,
                         'subject_type' => 'student_class', 'subject_id' => $sc->getKey(),
                         'campus_id' => (int) (optional($sc->student)->CampusID ?: 0) ?: null,
-                    ], ['reason_code' => (string) $sc->closed_reason, 'source' => $endSource], true); // #6456: marks a real 結束
+                    ], ['reason_code' => (string) $sc->closed_reason, 'source' => $endSource, 'was_paused' => $wasPaused], true); // #6456: marks a real 結束
                 }
 
                 $cancelled = $cancelRemaining
@@ -7524,6 +7546,13 @@ class StudentClassController extends Controller
                         'subject_id' => $sc->getKey(),
                         'campus_id' => (int) (optional($sc->student)->CampusID ?: 0) ?: null,
                     ], ['reason_code' => $closedReason, 'reason_hash' => sha1($reopenReason), 'source' => $ownSameDayUndo ? 'own_same_day_undo' : 'super_admin'], true); // reason_code = the close being undone
+                }
+                if ($ownSameDayUndo && !$superAdminReopen && (json_decode((string) $lastClose->metadata, true)['was_paused'] ?? false)) {
+                    $sc->closed_reason = null; // back to what it was before the 結束: paused
+                    $sc->save();
+                    DB::commit();
+
+                    return response()->json(['message' => '已取消結束，課程回到暫停。要上課請再按一次「恢復課程」。', 'restored_count' => 0]);
                 }
                 $sc->setAttribute('Stop', 0);
                 $sc->closed_reason = null;
