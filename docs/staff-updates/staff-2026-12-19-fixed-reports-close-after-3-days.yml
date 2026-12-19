@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-19-fixed-reports-close-after-3-days
+    published_at: "2026-12-19"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 修好的回報 三天沒回覆就會結案
+    summary: 問題修好並回覆後，三天內沒有新留言就自動結案；之後再留言會重新打開。
+    items:
+      - category: improved
+        text: 回報修好後不用特地按確認。三天沒有新留言，系統會自動結案（原本是十四天）。
+      - category: improved
+        text: 修好後覺得還有問題，可按「問題仍存在」；結案後直接在原回報留言，就會重新打開。
+    source_refs:
+      - "changelog:2026-12-19:fixed-reports-close-after-3-days"
