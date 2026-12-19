@@ -1999,6 +1999,7 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 ### R165. 補排只能挪「沒人排過」的堂；第二次補排不可把第一次挪回去（in-app #679／#6442，2026-12-19）
 
 - **現象**：堂數固定、沒有空堂的課，在「預排」日期按「補排此堂」，系統把最後一堂未上課挪過去；再補排另一個日期時，又挪了剛補排好的那堂，前一個日期退回「預排」。
-- **強制規則**：`StudentClassController::detectAddSessionConflict` 選要挪的堂（add-session 與 add-session/check 共用）只取 `systemMayMoveSession()` 為真的堂：(1) 不在固定時段外（`IsContractException`）；(2) 備註沒有 add-session 的標記「系統加課／系統調整堂次」——新增的堂即使主任填了備註也要保留標記（附在後面，超過 255 留尾端）；(3) 還在出生日（`OriginalSessionDate`），或出生時段已不在合約上（改上課星期／時間的重排是系統做的，仍可挪；人調課時出生時段仍在合約上）。沒有可挪的堂時照容量回 `SESSIONS_FULL`（訊息與建議用「續課」，跟按鈕同名）；補課表單與行事曆加課視窗收到它時把沒用的「重新檢查」換成「續課」（老師沒有續課入口，按鈕直接拿掉），不加說明文字。
-- **已知缺口**：只改開始日、星期與時間不變的重排，出生時段仍在合約上，會被當成人排過；2026-10-11 前建立、被行事曆調課挪過的舊堂沒有出生日，仍可能被挪。
-- **測試**：`AddSessionConflictTest::test_second_makeup_never_moves_*`（依回報順序重現；日期都在合約星期上，含主任自己填備註）、`test_makeup_still_moves_a_lesson_the_weekday_change_re_dated`、`QuickAddSessionModal.test.js`、`CalendarExtraLessonModal.test.js`。
+- **強制規則**：`StudentClassController::detectAddSessionConflict` 選要挪的堂（add-session 與 add-session/check 共用）只取 `systemMayMoveSession()` 為真的堂：不在固定時段外（`IsContractException`），且備註沒有 add-session 的標記「系統加課／系統調整堂次」。add-session 新增或挪動一堂時，主任填的備註放前面、標記一定附在後面（超過 255 留尾端）。沒有可挪的堂時照容量回 `SESSIONS_FULL`（訊息與建議用「續課」，跟按鈕同名）；補課表單與行事曆加課視窗收到它時把沒用的「重新檢查」換成「續課」（老師沒有續課入口，按鈕直接拿掉），不加說明文字。
+- **禁止**：不要用 `OriginalSessionDate`（出生日）判斷「人排過」。改上課星期、加減星期或改開始日時，系統會原地重排堂次而出生日不變，會把沒人碰過的堂當成人排過，補排變成誤擋並叫人續課（審查兩次退回）。
+- **已知缺口**：行事曆「調課」挪到固定時段的堂次沒有標記，補排仍可能挪它（#6442 之前就如此），見 TECH_DEBT TD-106。
+- **測試**：`AddSessionConflictTest::test_second_makeup_never_moves_*`（依回報順序重現；日期都在合約星期上；含主任填備註的新增與挪動）、`test_makeup_still_moves_a_lesson_a_weekday_edit_re_dated`（改星期、加星期）、`QuickAddSessionModal.test.js`、`CalendarExtraLessonModal.test.js`。

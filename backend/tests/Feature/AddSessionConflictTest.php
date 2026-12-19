@@ -715,8 +715,9 @@ class AddSessionConflictTest extends TestCase
         return ['system note' => [''], 'person\'s note' => ['家長要求']];
     }
 
-    // #6442 review: a weekday change re-dates lessons in place; those lessons were not placed by a person and stay movable.
-    public function test_makeup_still_moves_a_lesson_the_weekday_change_re_dated(): void
+    // #6442 review: a weekday edit re-dates lessons in place; nobody placed them, so they stay movable.
+    #[DataProvider('weekdayEdits')]
+    public function test_makeup_still_moves_a_lesson_a_weekday_edit_re_dated(array $days, array $redated): void
     {
         Carbon::setTestNow('2026-05-08 10:00:00');
         DB::table('Subject')->where('Subject_Name', 'Math')->where('id', '<>', 1)->update(['Subject_Name' => 'Math (legacy)']);
@@ -737,14 +738,46 @@ class AddSessionConflictTest extends TestCase
         $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
 
         $this->withHeaders($headers)->putJson("/api/v1/student-classes/{$sc->ID}", [
-            'subject' => 'Math', 'class_type' => 'one_on_one', 'duration_hours' => 2, 'days_of_week' => [6],
-            'start_time' => '18:30', 'day_time_slots' => [['day' => 6, 'start_time' => '18:30']], 'payment_type' => 'session',
+            'subject' => 'Math', 'class_type' => 'one_on_one', 'duration_hours' => 2, 'days_of_week' => $days, 'start_time' => '18:30',
+            'day_time_slots' => array_map(fn ($d) => ['day' => $d, 'start_time' => '18:30'], $days), 'payment_type' => 'session',
         ])->assertOk();
-        $this->assertSame(['2026-05-09', '2026-05-16'], ClassSession::where('StudentClassID', $sc->ID)->where('Status', 'scheduled')
+        $this->assertSame($redated, ClassSession::where('StudentClassID', $sc->ID)->where('Status', 'scheduled')
             ->orderBy('SessionDate')->pluck('SessionDate')->map(fn ($d) => substr((string) $d, 0, 10))->all());
 
+        // The course is full (3 of 3); the latest re-dated lesson moves.
         $this->withHeaders($headers)->postJson("/api/v1/student-classes/{$sc->ID}/add-session", ['session_date' => '2026-05-23', 'start_time' => '18:30'])
-            ->assertStatus(201)->assertJsonPath('moved_from_date', '2026-05-16');
+            ->assertStatus(201)->assertJsonPath('moved_from_date', end($redated));
+    }
+
+    public static function weekdayEdits(): array
+    {
+        return [
+            'Sunday to Saturday' => [[6], ['2026-05-09', '2026-05-16']],
+            'add Wednesday' => [[3, 7], ['2026-05-10', '2026-05-13']],
+        ];
+    }
+
+    // #6442 review: a lesson moved by 補排 with the person's own note keeps the move marker, so the next 補排 leaves it.
+    public function test_second_makeup_never_moves_a_lesson_the_first_one_moved_with_a_note(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-19 10:00:00', 'Asia/Taipei'));
+        $token = $this->createDirectorToken([1]);
+        $sc = $this->createStudentClass($this->createStudent(1)->id, ['SessionCount' => 3, 'week' => 2, 'time' => '19:00']);
+        // Rows from before the original-slot column: nothing but the note can mark them.
+        $lesson = fn (string $date, string $status) => ClassSession::create(['StudentClassID' => $sc->ID, 'SessionDate' => $date,
+            'StartTime' => '19:00:00', 'EndTime' => '21:00:00', 'Status' => $status]);
+        $lesson('2026-12-15', 'completed');
+        $ordinary = $lesson('2026-12-22', 'scheduled');
+        $last = $lesson('2027-01-12', 'scheduled');
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+        $makeUp = fn (string $date, ?string $note = null) => $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$sc->ID}/add-session", ['session_date' => $date, 'start_time' => '19:00', 'note' => $note]);
+
+        $makeUp('2026-12-29', '家長要求')->assertStatus(201)->assertJsonPath('moved_from_date', '2027-01-12');
+        $this->assertStringStartsWith('家長要求; 系統調整堂次', (string) $last->fresh()->Note);
+        $makeUp('2027-01-05')->assertStatus(201)->assertJsonPath('moved_from_date', '2026-12-22');
+        $this->assertSame('2026-12-29', substr((string) $last->fresh()->SessionDate, 0, 10));
+        $this->assertSame('2027-01-05', substr((string) $ordinary->fresh()->SessionDate, 0, 10));
     }
 
     // --- check endpoint: locked ---
