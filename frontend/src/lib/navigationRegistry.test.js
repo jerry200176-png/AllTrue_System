@@ -17,6 +17,14 @@ describe('navigation registry', () => {
     expect(pages('super_admin')).not.toEqual(expect.arrayContaining(['assessments', 'question-banks']));
     expect(pages('director')).toContain('exam-grades');
     expect(pages('teacher')).toContain('exam-grades');
+    // Founder 2026-12-20: a part-time teacher gets 我的薪水 instead of 科目數統計; everyone else is unchanged.
+    const partTime = navigationPages(getNavigationGroups('teacher', { partTime: true }));
+    expect(partTime).toContain('my-pay');
+    expect(partTime).not.toContain('subject-units');
+    expect(pages('teacher')).toContain('subject-units');
+    expect(pages('teacher')).not.toContain('my-pay');
+    expect(navigationPages(getNavigationGroups('director', { partTime: true }))).not.toContain('my-pay');
+    expect(requiredContextForPage('my-pay')).toBe('teacher');
     expect(pages('super_admin')).toEqual(expect.arrayContaining([
       'director-accounts', 'branch-management', 'branch-health-board', 'nightly-reconcile', 'bill-corrections',
     ]));

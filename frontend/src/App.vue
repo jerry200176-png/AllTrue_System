@@ -583,6 +583,7 @@
         <SubjectSettingsPage :branch-id="currentBranch" :user-role="role" />
       </main>
       <SubjectUnitsPage v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && (isDirector || isTeacher) && active === 'subject-units'" :branch-id="currentBranch" :user-role="role" />
+      <MyPayPage v-if="!isPasswordChangeLocked && isTeacher && active === 'my-pay' && !pinModalActive" />
 
       <main v-if="!isPasswordChangeLocked && isTeacher && active === 'teacher-home'">
         <TeacherHomePage
@@ -931,6 +932,7 @@ const SubjectSettingsPage   = asyncPage(() => import('./pages/SubjectSettingsPag
 const TeachersList          = asyncPage(() => import('./pages/TeachersList.vue'));
 const AttendancePage        = asyncPage(() => import('./pages/AttendancePage.vue'));
 const SubjectUnitsPage      = asyncPage(() => import('./pages/SubjectUnitsTimelinePage.vue'));
+const MyPayPage             = asyncPage(() => import('./pages/MyPayPage.vue'));
 const TuitionCollectionPage = asyncPage(() => import('./pages/TuitionCollectionPage.vue'));
 const ParttimePayrollPage   = asyncPage(() => import('./pages/ParttimePayrollPage.vue'));
 const TeacherEligibilityPage = asyncPage(() => import('./pages/TeacherEligibilityPage.vue'));
@@ -2344,6 +2346,7 @@ const toolbarItems = computed(() => getToolbarItems(role.value));
 const sidebarNavGroups = computed(() => getNavigationGroups(role.value, {
   admissionsEnabled: perfFlags.ADMISSIONS_FUNNEL_V1,
   truefitEnabled: isTrueFitFeatureEnabled(),
+  partTime: userProfile.value?.employment_type === 'part_time',
 }));
 const mobileMoreFilteredGroups = computed(() => {
   const q = mobileMoreSearchQuery.value.trim().toLowerCase();
@@ -2875,6 +2878,7 @@ const fetchProfile = async (_uid, revision = authRevision, retry = true) => {
             role: me.role,
             branch_ids: Array.isArray(me.campuses) ? me.campuses : [],
             must_change_password: mustChangePassword,
+            employment_type: me.employment_type || 'full_time',
             capabilities: caps,
             acting_as: me.acting_as ?? null,
             capability_campuses: me.capability_campuses ?? null,
