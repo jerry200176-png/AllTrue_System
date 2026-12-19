@@ -97,6 +97,21 @@ final class RecordGate
         return $reason === null ? null : $this->duplicateCoursePaymentResponse($reason, $course);
     }
 
+    /**
+     * Founder 2026-12-19 (in-app #680): the bill a payment or report would land on waits for its month to end (resolver
+     * period `month_open`). Bill-level, so a named or picked bill is refused even while another month of the course owes.
+     */
+    public function monthOpenBillRefusal(?Invoice $invoice): ?JsonResponse
+    {
+        $course = $invoice ? StudentClass::query()->find((int) $invoice->StudentClassID) : null;
+        if (!$course || (int) $course->getAttribute('Stop') !== 1 || (string) $course->getAttribute('ScheduleMode') !== 'date') {
+            return null; // only a stopped monthly course can hold a month open
+        }
+        $verdict = app(BillingPayableResolver::class)->courseStatusesByStudentClassIds([(int) $course->ID], [$course])[(int) $course->ID] ?? [];
+
+        return BillingPayableResolver::isMonthOpenBill($verdict, (int) $invoice->id) ? $this->duplicateCoursePaymentResponse('month_open', $course) : null;
+    }
+
     /** E: the bill to collect against is settled by its Payment rows. */
     public function coveredRefusal(Invoice $invoice, ?StudentClass $course, bool $lock = false): ?JsonResponse
     {

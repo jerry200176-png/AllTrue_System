@@ -250,10 +250,8 @@ class BillingController extends Controller
             if ($fresh->isEstimate()) { // Founder 2026-12-06: an estimate bill is shown, never collected
                 return response()->json(['message' => Invoice::ESTIMATE_REFUSAL, 'code' => 'estimate_bill_not_collectible'], 422);
             }
-            $billCourse = $fresh->studentClass;
-            if ($billCourse instanceof StudentClass && (int) $billCourse->Stop === 1 && BillingPayableResolver::isMonthOpenBill( // Founder 2026-12-19 (#680)
-                app(BillingPayableResolver::class)->courseStatusesByStudentClassIds([(int) $billCourse->ID], [$billCourse])[(int) $billCourse->ID] ?? [], (int) $fresh->id)) {
-                return response()->json(['message' => \App\Services\Billing\RecordGate::MONTH_OPEN_REFUSAL, 'code' => 'month_not_ended'], 422);
+            if ($monthOpen = app(\App\Services\Billing\RecordGate::class)->monthOpenBillRefusal($fresh)) { // Founder 2026-12-19 (#680)
+                return $monthOpen;
             }
             $this->assertInvoiceOwnersUnchanged($fresh, $route, (int) $invoice->StudentID);
             $invoice = $fresh;

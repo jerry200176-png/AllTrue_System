@@ -144,6 +144,61 @@ class BillingCourseStatusResolverTest extends TestCase
         }
     }
 
+    public function test_a_month_open_bill_is_refused_by_bill_even_while_an_older_month_owes(): void // #680 security review
+    {
+        \Illuminate\Support\Carbon::setTestNow('2026-08-19 12:00:00');
+        try {
+            $course = $this->course([['2026-07', 6600, 'unpaid', []], ['2026-08', 6600, 'unpaid', []]], ['ScheduleMode' => 'date', 'StartDate' => '2026-07-01',
+                'EndDate' => '2026-08-31', 'Charge' => 6600, 'Rate' => 1650, 'Stop' => 1, 'closed_reason' => 'settled_pending', 'Paid' => 1], ['2026-07-07', '2026-08-04']);
+            foreach (['2026-08-21', '2026-08-25'] as $d) {
+                ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => $d, 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'cancelled']);
+            }
+            [$july, $august] = Invoice::query()->where('StudentClassID', $course->ID)->orderBy('billing_period')->pluck('id')->map(fn ($id) => (int) $id)->all();
+            $verdict = $this->resolve($course);
+            $this->assertSame(['unpaid', 1650, $july], [$verdict['status'], $verdict['outstanding'], $verdict['current_invoice_id']], 'July still owes');
+            $this->assertTrue(BillingPayableResolver::isMonthOpenBill($verdict, $august));
+
+            $headers = $this->directorHeaders();
+            $record = ['student_class_id' => $course->ID, 'payment_date' => '2026-08-19', 'payment_method' => 'cash', 'amount' => 1650];
+            $this->withHeaders($headers)->postJson('/api/v1/payment-reports/director-record', $record + ['invoice_id' => $august])
+                ->assertStatus(422)->assertJsonPath('code', 'month_not_ended');
+            $this->withHeaders($headers)->postJson("/api/v1/invoices/$august/payments", ['Amount' => 1650])
+                ->assertStatus(422)->assertJsonPath('code', 'month_not_ended');
+            $report = \App\Models\PaymentReport::create(['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID, 'InvoiceID' => $august,
+                'reported_by_name' => 't', 'payment_date' => '2026-08-19', 'payment_method' => 'cash', 'reported_amount' => 1650, 'status' => 'pending',
+                'report_token_hash' => hash('sha256', 'month-open-confirm'), 'token_expires_at' => now()->addDay()]);
+            $this->withHeaders($headers)->putJson("/api/v1/payment-reports/{$report->id}/confirm")->assertStatus(422)->assertJsonPath('code', 'month_not_ended');
+            $report->delete();
+            // Legacy 補登 (Paid=1, no receipt) skips the course gate; the bill it names is still refused.
+            $this->withHeaders($headers)->postJson('/api/v1/payment-reports/director-record', $record + ['invoice_id' => $august,
+                'legacy_flag_backfill' => true, 'idempotency_key' => (string) \Illuminate\Support\Str::uuid()])->assertStatus(422)->assertJsonPath('code', 'month_not_ended');
+            $this->assertSame(0, Payment::query()->count());
+        } finally {
+            \Illuminate\Support\Carbon::setTestNow();
+        }
+    }
+
+    public function test_parent_report_and_legacy_backfill_refuse_a_month_open_course(): void // #680 security review
+    {
+        \Illuminate\Support\Carbon::setTestNow('2026-08-19 12:00:00');
+        try {
+            $course = $this->stoppedMidMonth();
+            $tokens = app(\App\Services\PaymentReportTokenService::class);
+            $submit = app(\App\Http\Controllers\PaymentReportController::class)->submit(\Illuminate\Http\Request::create('/x', 'POST', [
+                'token' => $tokens->generate($course->ID, 1)['token'], 'payment_date' => '2026-08-19', 'payment_method' => 'cash', 'reported_amount' => 1650]), $tokens);
+            $this->assertSame([422, 'month_not_ended'], [$submit->getStatusCode(), $submit->getData(true)['code'] ?? null]);
+            $this->assertSame(0, \App\Models\PaymentReport::query()->count());
+
+            $course->update(['Paid' => 1]);
+            $this->withHeaders($this->directorHeaders())->postJson('/api/v1/payment-reports/director-record', ['student_class_id' => $course->ID,
+                'payment_date' => '2026-08-19', 'payment_method' => 'cash', 'amount' => 1650, 'legacy_flag_backfill' => true, 'idempotency_key' => (string) \Illuminate\Support\Str::uuid()])
+                ->assertStatus(422)->assertJsonPath('code', 'month_not_ended');
+            $this->assertSame(0, Payment::query()->count());
+        } finally {
+            \Illuminate\Support\Carbon::setTestNow();
+        }
+    }
+
     public function test_paused_then_resumed_in_the_same_month_runs_as_a_normal_month(): void // Founder 2026-12-19 (#680 review)
     {
         \Illuminate\Support\Carbon::setTestNow('2026-08-19 12:00:00');
