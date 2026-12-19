@@ -585,8 +585,8 @@
       :new-end-time="computedExtraEndTime"
       :is-monthly="extraParentPaymentType === 'monthly'"
       :check="extraSessionCheck" :checking="extraSessionChecking" :check-error="extraSessionCheckError"
-      :ready="extraSessionReady" :submitting="extraSubmitting"
-      @close="closeExtraModal"
+      :ready="extraSessionReady" :submitting="extraSubmitting" :can-renew="!isTeacher"
+      @close="closeExtraModal" @renew="extraGoToPurchase"
       @submit="submitExtraLesson" @check="refreshExtraSessionCheck"
       @duration-change="onExtraFormTimeChange"
       @start-time-change="onExtraFormStartTimeChange"
@@ -2366,6 +2366,12 @@ function handleSchedulerDuplicate(evt) {
   duplicateConflicts.value = normalizeDuplicateConflicts(evt?.conflicts);
   interceptOriginalPayload.value = evt?.originalPayload || null;
   showDuplicateInterceptModal.value = true;
+}
+
+function extraGoToPurchase() {
+  const courseId = Number(editingCourseId.value || 0);
+  closeExtraModal();
+  emit('navigate', buildStudentsCommercialNav({ id: courseId, student_id: extraForm.value.student_id }, { intent: 'purchase' }));
 }
 
 function interceptGoToPurchase(conflict) {

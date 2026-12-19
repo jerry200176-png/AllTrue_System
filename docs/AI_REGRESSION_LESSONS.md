@@ -1999,5 +1999,6 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 ### R165. 補排只能挪「沒人排過」的堂；第二次補排不可把第一次挪回去（in-app #679／#6442，2026-12-19）
 
 - **現象**：堂數固定、沒有空堂的課，在「預排」日期按「補排此堂」，系統把最後一堂未上課挪過去；再補排另一個日期時，又挪了剛補排好的那堂，前一個日期退回「預排」。
-- **強制規則**：`StudentClassController::detectAddSessionConflict` 選要挪的堂（add-session 與 add-session/check 共用）只取 `systemMayMoveSession()` 為真的堂：不在固定時段外（`IsContractException`）、還在出生日（`OriginalSessionDate`）、不是 add-session 加或挪過的（備註「系統加課／系統調整堂次」，給沒有出生日的舊列）。沒有可挪的堂時照容量回 `SESSIONS_FULL`；補課表單（`QuickAddSessionModal`）收到它時把沒用的「重新檢查」換成「續課」，不加說明文字。
-- **測試**：`AddSessionConflictTest::test_second_makeup_never_moves_*`（依回報順序重現，含使用者自己填備註的挪堂）、`QuickAddSessionModal.test.js`。
+- **強制規則**：`StudentClassController::detectAddSessionConflict` 選要挪的堂（add-session 與 add-session/check 共用）只取 `systemMayMoveSession()` 為真的堂：(1) 不在固定時段外（`IsContractException`）；(2) 備註沒有 add-session 的標記「系統加課／系統調整堂次」——新增的堂即使主任填了備註也要保留標記（附在後面，超過 255 留尾端）；(3) 還在出生日（`OriginalSessionDate`），或出生時段已不在合約上（改上課星期／時間的重排是系統做的，仍可挪；人調課時出生時段仍在合約上）。沒有可挪的堂時照容量回 `SESSIONS_FULL`（訊息與建議用「續課」，跟按鈕同名）；補課表單與行事曆加課視窗收到它時把沒用的「重新檢查」換成「續課」（老師沒有續課入口，按鈕直接拿掉），不加說明文字。
+- **已知缺口**：只改開始日、星期與時間不變的重排，出生時段仍在合約上，會被當成人排過；2026-10-11 前建立、被行事曆調課挪過的舊堂沒有出生日，仍可能被挪。
+- **測試**：`AddSessionConflictTest::test_second_makeup_never_moves_*`（依回報順序重現；日期都在合約星期上，含主任自己填備註）、`test_makeup_still_moves_a_lesson_the_weekday_change_re_dated`、`QuickAddSessionModal.test.js`、`CalendarExtraLessonModal.test.js`。

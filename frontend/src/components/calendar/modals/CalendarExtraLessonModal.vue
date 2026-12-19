@@ -67,7 +67,11 @@
       </Alert>
       <Alert v-else-if="check && !check.can_add" tone="danger">
         <span class="tw:text-tpl-caption">{{ check.message || '此時段無法加課。' }}</span>
-        <Button type="button" variant="outline" class="tw:mt-2 tw:min-h-11" @click="$emit('check')">重新檢查</Button>
+        <!-- #6442: a full course cannot be cleared by checking again; offer 續課 to those who can renew, else nothing. -->
+        <template v-if="check.error_code === 'SESSIONS_FULL'">
+          <Button v-if="canRenew" type="button" variant="outline" class="tw:mt-2 tw:min-h-11" @click="$emit('renew')">{{ RENEW_LESSONS_LABEL }}</Button>
+        </template>
+        <Button v-else type="button" variant="outline" class="tw:mt-2 tw:min-h-11" @click="$emit('check')">重新檢查</Button>
       </Alert>
       <Alert v-else-if="check?.is_ended" tone="warning">
         <label class="tw:flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:gap-3 tw:text-tpl-body">
@@ -94,6 +98,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { classTypeLabel } from '../../../lib/calendarFormat';
+import { RENEW_LESSONS_LABEL } from '../../../lib/courseIntent';
 
 const props = defineProps({
   show: { type: Boolean, default: false },
@@ -108,8 +113,9 @@ const props = defineProps({
   submitting: { type: Boolean, default: false },
   checking: { type: Boolean, default: false },
   checkError: { type: String, default: '' },
+  canRenew: { type: Boolean, default: false },
 });
-const emit = defineEmits(['close', 'submit', 'duration-change', 'start-time-change', 'check']);
+const emit = defineEmits(['close', 'submit', 'duration-change', 'start-time-change', 'check', 'renew']);
 const durationOptions = [1, 1.5, 2, 2.5, 3];
 const askBackfill = ref(false);
 // The student, subject, teacher and type come from the lesson that was clicked; they are shown, not edited.

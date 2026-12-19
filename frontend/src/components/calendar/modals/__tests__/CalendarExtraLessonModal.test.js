@@ -107,6 +107,25 @@ describe('CalendarExtraLessonModal', () => {
     expect(w.emitted('submit')).toBeUndefined();
   });
 
+  // #6442: a full course cannot be cleared by checking again.
+  it.each([
+    [true, '續課'],
+    [false, null],
+  ])('on a full course offers 續課 only to those who can renew (%s), never 重新檢查', async (canRenew, label) => {
+    const w = await open({ ready: true, canRenew, check: { can_add: false, error_code: 'SESSIONS_FULL', message: '此課程堂次已排滿且無可調整的未來堂次。' } });
+    expect(byText('重新檢查')).toBeUndefined();
+    if (!label) { expect(byText('續課')).toBeUndefined(); return; }
+    byText(label).click();
+    await flushPromises();
+    expect(w.emitted('renew')).toHaveLength(1);
+  });
+
+  it('keeps 重新檢查 for a conflict a recheck can clear', async () => {
+    await open({ ready: true, canRenew: true, check: { can_add: false, error_code: 'TEACHER_CAPACITY_CONFLICT', message: '老師此時段已有其他課程' } });
+    expect(byText('重新檢查')).toBeDefined();
+    expect(byText('續課')).toBeUndefined();
+  });
+
   it('has no axe violations', async () => {
     await open({ ready: true, check: { can_add: true, is_ended: true }, newEndTime: '18:00' });
     const result = await axe.run(q('[role="dialog"]'), { rules: { 'color-contrast': { enabled: false } } });

@@ -4288,13 +4288,16 @@ class StudentClassController extends Controller
                     }
                     $classSession->save();
                 } else {
+                    // #6442: the marker survives a typed note (tail kept, like the move branch), so a later 補排 never moves this lesson.
+                    $marker = $isEnded ? '系統補登加課' : '系統加課';
+                    $createdNote = $note === '' ? $marker : mb_substr($note . '; ' . $marker, -255);
                     $classSession = app(ClassSessionMaterializationService::class)->upsertSlot([
                         'StudentClassID' => $classId,
                         'SessionDate' => $sessionDate,
                         'StartTime' => $startTime,
                         'EndTime' => $endTime,
                         'Status' => $isEnded ? 'completed' : 'scheduled',
-                        'Note' => $note !== '' ? $note : ($isEnded ? '系統補登加課' : '系統加課'),
+                        'Note' => $createdNote,
                     ])['session'];
                 }
             }
@@ -4748,7 +4751,7 @@ class StudentClassController extends Controller
                 ->orderBy('SessionDate', 'desc')
                 ->orderBy('StartTime', 'desc')
                 ->get()
-                ->first(fn (ClassSession $row) => $this->systemMayMoveSession($row));
+                ->first(fn (ClassSession $row) => $this->systemMayMoveSession($row, $studentClass));
 
             $packageHasCapacity = true;
             $isSharedPackage = false;
@@ -4798,8 +4801,8 @@ class StudentClassController extends Controller
                     return [
                         'conflict_type' => 'full_capacity',
                         'error_code' => 'SESSIONS_FULL',
-                        'message' => '此課程堂次已排滿且無可調整的未來堂次。請先調課、請假，或增加總堂數。',
-                        'suggested_actions' => ['調課', '請假', '增加總堂數'],
+                        'message' => '此課程堂次已排滿且無可調整的未來堂次。請先調課、請假，或續課。',
+                        'suggested_actions' => ['調課', '請假', '續課'],
                         '_existing_session' => null,
                         '_movable_session' => null,
                     ];
@@ -4834,19 +4837,30 @@ class StudentClassController extends Controller
     }
 
     /**
-     * A lesson nobody has placed by hand: on the fixed schedule, still on the day it was created for, and not
-     * one this endpoint added or moved (its notes mark those when the row predates the original-slot column).
+     * A lesson nobody has placed by hand: on the fixed schedule, not added or moved by this endpoint (notes), and
+     * either on the day it was created for or created on a slot the fixed schedule no longer has. A schedule
+     * edit re-dates lessons in place and takes their original slot off the contract; a person's move does not.
      */
-    private function systemMayMoveSession(ClassSession $row): bool
+    private function systemMayMoveSession(ClassSession $row, ?StudentClass $course): bool
     {
         $note = (string) $row->Note;
         if ($row->IsContractException || str_contains($note, '系統調整堂次') || str_contains($note, '系統加課')) {
             return false;
         }
+        $original = ContractSessionSchedule::normalizeDateString($row->OriginalSessionDate);
+        if (!$original || $original === ContractSessionSchedule::normalizeDateString($row->SessionDate)) {
+            return true;
+        }
 
-        return !$row->OriginalSessionDate
-            || ContractSessionSchedule::normalizeDateString($row->OriginalSessionDate)
-                === ContractSessionSchedule::normalizeDateString($row->SessionDate);
+        if ($course === null) {
+            return false;
+        }
+        // The lesson's own length, so a per-weekday duration on the contract is compared like for like.
+        $start = substr((string) ($row->OriginalStartTimeHM ?: $row->StartTime), 0, 5);
+        $minutes = $row->EndTime ? Carbon::parse((string) $row->StartTime)->diffInMinutes(Carbon::parse((string) $row->EndTime)) : 0;
+        $end = $minutes > 0 ? Carbon::parse($start)->addMinutes((int) $minutes)->format('H:i') : null;
+
+        return !app(ContractScheduleMatcher::class)->matchesContract($original, $start, $end, $course);
     }
 
     /**

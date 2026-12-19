@@ -15,6 +15,7 @@ use App\Services\CourseLeaveCascadeService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class AddSessionConflictTest extends TestCase
@@ -656,7 +657,7 @@ class AddSessionConflictTest extends TestCase
     {
         Carbon::setTestNow(Carbon::parse('2026-12-19 10:00:00', 'Asia/Taipei'));
         $token = $this->createDirectorToken([1]);
-        $sc = $this->createStudentClass($this->createStudent(1)->id, ['SessionCount' => 3, 'week' => 1, 'time' => '19:00']);
+        $sc = $this->createStudentClass($this->createStudent(1)->id, ['SessionCount' => 3, 'week' => 2, 'time' => '19:00']);
         $lesson = fn (string $date, string $status) => ClassSession::create([
             'StudentClassID' => $sc->ID, 'SessionDate' => $date, 'StartTime' => '19:00:00', 'EndTime' => '21:00:00',
             'Status' => $status, 'OriginalSessionDate' => $date, 'OriginalStartTimeHM' => '19:00',
@@ -675,6 +676,8 @@ class AddSessionConflictTest extends TestCase
         $this->assertSame('2026-12-29', substr((string) $last->fresh()->SessionDate, 0, 10));
 
         // Both remaining lessons were placed by a person (one with the person's own note): refuse, move nothing.
+        // Every date here is a Tuesday on the fixed schedule, so the off-schedule flag cannot be what protects them.
+        $this->assertSame(0, ClassSession::where('StudentClassID', $sc->ID)->where('IsContractException', true)->count());
         $makeUp('2027-01-19')->assertStatus(409)->assertJsonPath('error_code', 'SESSIONS_FULL');
         $this->withHeaders($headers)->postJson("/api/v1/student-classes/{$sc->ID}/add-session/check", [
             'session_date' => '2027-01-19', 'start_time' => '19:00',
@@ -684,21 +687,64 @@ class AddSessionConflictTest extends TestCase
         $this->assertSame(3, ClassSession::where('StudentClassID', $sc->ID)->count());
     }
 
-    public function test_second_makeup_never_moves_a_lesson_the_first_one_added(): void
+    #[DataProvider('firstMakeUpNotes')]
+    public function test_second_makeup_never_moves_a_lesson_the_first_one_added(string $note): void
     {
         Carbon::setTestNow(Carbon::parse('2026-12-19 10:00:00', 'Asia/Taipei'));
         $token = $this->createDirectorToken([1]);
-        $sc = $this->createStudentClass($this->createStudent(1)->id, ['SessionCount' => 3, 'week' => 1, 'time' => '19:00']);
+        $sc = $this->createStudentClass($this->createStudent(1)->id, ['SessionCount' => 3, 'week' => 2, 'time' => '19:00']);
         ClassSession::create(['StudentClassID' => $sc->ID, 'SessionDate' => '2026-12-15', 'StartTime' => '19:00:00',
             'EndTime' => '21:00:00', 'Status' => 'completed']);
         $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
-        $makeUp = fn (string $date) => $this->withHeaders($headers)
-            ->postJson("/api/v1/student-classes/{$sc->ID}/add-session", ['session_date' => $date, 'start_time' => '19:00']);
+        $makeUp = fn (string $date, ?string $note = null) => $this->withHeaders($headers)
+            ->postJson("/api/v1/student-classes/{$sc->ID}/add-session", ['session_date' => $date, 'start_time' => '19:00', 'note' => $note]);
 
-        $first = $makeUp('2026-12-22')->assertStatus(201)->assertJsonPath('moved_from_date', null)->json('class_session_id');
+        // The form invites a note; the person's note must not erase what marks the lesson as added.
+        $first = $makeUp('2026-12-22', $note ?: null)->assertStatus(201)->assertJsonPath('moved_from_date', null)->json('class_session_id');
         $makeUp('2026-12-29')->assertStatus(201)->assertJsonPath('moved_from_date', null);
         $makeUp('2027-01-05')->assertStatus(409)->assertJsonPath('error_code', 'SESSIONS_FULL');
         $this->assertSame('2026-12-22', substr((string) ClassSession::find($first)->SessionDate, 0, 10));
+        $this->assertFalse((bool) ClassSession::find($first)->IsContractException);
+        if ($note !== '') {
+            $this->assertStringStartsWith($note, (string) ClassSession::find($first)->Note);
+        }
+    }
+
+    public static function firstMakeUpNotes(): array
+    {
+        return ['system note' => [''], 'person\'s note' => ['家長要求']];
+    }
+
+    // #6442 review: a weekday change re-dates lessons in place; those lessons were not placed by a person and stay movable.
+    public function test_makeup_still_moves_a_lesson_the_weekday_change_re_dated(): void
+    {
+        Carbon::setTestNow('2026-05-08 10:00:00');
+        DB::table('Subject')->where('Subject_Name', 'Math')->where('id', '<>', 1)->update(['Subject_Name' => 'Math (legacy)']);
+        DB::table('Subject')->updateOrInsert(['id' => 1], ['School_id' => 1, 'Grade_no' => 0, 'Subject_Name' => 'Math']);
+        $token = $this->createDirectorToken([1]);
+        $student = $this->createStudent(1);
+        $sc = $this->createStudentClass($student->id, ['SessionCount' => 3, 'RemainingSessions' => 2, 'UsedSessions' => 1,
+            'StartDate' => '2026-05-03', 'Rate' => 500, 'week' => 7, 'time' => '18:30:00']);
+        $past = ClassSession::create(['StudentClassID' => $sc->ID, 'SessionDate' => '2026-05-03', 'StartTime' => '18:30:00',
+            'EndTime' => '20:30:00', 'Status' => 'attended']);
+        StudentSignIn::create(['StudentClassID' => $sc->ID, 'StudentID' => $student->id, 'TeacherID' => 99, 'GradeID' => 1,
+            'SubjectID' => 1, 'CampusID' => 1, 'SignInDT' => '2026-05-03 18:30:00', 'MDT' => now(),
+            'ClassSessionID' => $past->id, 'Status' => 'present', 'SessionDeducted' => 1]);
+        foreach (['2026-05-10', '2026-05-17'] as $date) {
+            ClassSession::create(['StudentClassID' => $sc->ID, 'SessionDate' => $date, 'StartTime' => '18:30:00', 'EndTime' => '20:30:00',
+                'Status' => 'scheduled', 'OriginalSessionDate' => $date, 'OriginalStartTimeHM' => '18:30']);
+        }
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+
+        $this->withHeaders($headers)->putJson("/api/v1/student-classes/{$sc->ID}", [
+            'subject' => 'Math', 'class_type' => 'one_on_one', 'duration_hours' => 2, 'days_of_week' => [6],
+            'start_time' => '18:30', 'day_time_slots' => [['day' => 6, 'start_time' => '18:30']], 'payment_type' => 'session',
+        ])->assertOk();
+        $this->assertSame(['2026-05-09', '2026-05-16'], ClassSession::where('StudentClassID', $sc->ID)->where('Status', 'scheduled')
+            ->orderBy('SessionDate')->pluck('SessionDate')->map(fn ($d) => substr((string) $d, 0, 10))->all());
+
+        $this->withHeaders($headers)->postJson("/api/v1/student-classes/{$sc->ID}/add-session", ['session_date' => '2026-05-23', 'start_time' => '18:30'])
+            ->assertStatus(201)->assertJsonPath('moved_from_date', '2026-05-16');
     }
 
     // --- check endpoint: locked ---
