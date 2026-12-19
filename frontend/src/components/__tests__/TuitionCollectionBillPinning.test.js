@@ -117,6 +117,23 @@ describe('帳單 rows open the clicked contract', () => {
     w.unmount();
   });
 
+  it('save-and-next from a row outside the remembered 未繳 list does not jump to the top (#4923)', async () => {
+    const w = await pageWith([
+      row({ id: 10, subject: '數學' }),
+      row({ id: 11, subject: '英文' }),
+      row({ id: 13, subject: '自然', payment_status: 'amount_review', amount_pending_confirmation: true }),
+    ]);
+    const ledger = () => w.findComponent({ name: 'AccountingLedgerModal' });
+    w.getComponent({ name: 'BillList' }).vm.$emit('action', { class_id: 13, student_id: 1, src: { id: 13, student_id: 1 } }, 'record');
+    await flushPromises();
+    expect(ledger().props('studentClassId')).toBe(13);
+    ledger().vm.$emit('save-next');
+    await flushPromises();
+    expect(ledger().props('show')).toBe(false);
+    expect(toastState.toasts.at(-1).title).toBe('已經是最後一筆未繳了');
+    w.unmount();
+  });
+
   it('核對 on a 需核對 row opens the student drawer on that contract', async () => {
     const w = await pageWith([row({ id: 13, subject: '自然', payment_status: 'amount_review', amount_pending_confirmation: true, pending_confirmation_amount: 500 })]);
     await w.get('[data-testid="bill-action-c13"]').trigger('click');
