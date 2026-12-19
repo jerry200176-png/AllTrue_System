@@ -408,6 +408,7 @@ class AuthController extends Controller
             'role'     => $role,
             'campuses' => $campusIds,
             'must_change_password' => $mustChangePassword,
+            'employment_type' => $user->employment_type ?? 'full_time', // #6460: part-time teachers get 我的薪水 in the menu
             'notification_preferences' => $notificationPreferences,
             'security_summary' => $securitySummary,
             'teacher_config' => $teacherConfig,

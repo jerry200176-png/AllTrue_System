@@ -44,6 +44,7 @@ const pageModules = {
   calendar: () => import('../../../src/pages/SmartCalendar.vue'),
   discrepancy: () => import('../../../src/pages/ScheduleDiscrepancyPage.vue'),
   teacher: () => import('../../../src/pages/TeacherHomePage.vue'),
+  'my-pay': () => import('../../../src/pages/MyPayPage.vue'),
   teachers: () => import('../../../src/pages/TeachersList.vue'),
   attendance: () => import('../../../src/pages/AttendancePage.vue'),
   classroom: () => import('../../../src/pages/ClassroomManagement.vue'),

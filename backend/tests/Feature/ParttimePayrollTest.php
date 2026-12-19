@@ -67,6 +67,60 @@ class ParttimePayrollTest extends TestCase
         \Carbon\Carbon::setTestNow();
     }
 
+    // #6460: a part-time teacher reads their own pay for this month — the same number the director sees, their row only, behind the PIN.
+    public function test_part_time_teacher_sees_only_their_own_pay_for_this_month(): void
+    {
+        \Carbon\Carbon::setTestNow(\Carbon\Carbon::parse('2026-04-20 12:00', 'Asia/Taipei'));
+        $dir = $this->createDirector('dir-own-pay@test.com', [1]);
+        $me = $this->createPartTimeTeacher(1, 'own-pay-me@test.com', '兼職我');
+        $other = $this->createPartTimeTeacher(1, 'own-pay-other@test.com', '兼職別人');
+        $full = $this->createFullTimeTeacher(1, 'own-pay-full@test.com', '專職');
+        $this->makeApprovedLR($this->makeStudentClass($this->createStudent(1, '高中生甲'), $me, 10, 'one_on_one'), $me, '2026-04-01', '16:00', '18:00');
+        $this->makeApprovedLR($this->makeStudentClass($this->createStudent(1, '高中生乙'), $other, 10, 'one_on_one'), $other, '2026-04-02', '16:00', '18:00');
+        $this->makeApprovedLR($this->makeStudentClass($this->createStudent(1, '高中生丙'), $me, 10, 'one_on_one'), $me, '2026-03-31', '16:00', '18:00'); // last month
+        $tokenFor = function (int $userId): string {
+            $token = bin2hex(random_bytes(16));
+            AuthToken::create(['user_id' => $userId, 'token' => $token, 'expires_at' => now()->addDay()]);
+
+            return $token;
+        };
+
+        $mine = collect($this->withHeaders($this->authHeaders($dir['token']))
+            ->getJson('/api/v1/finance/parttime-payroll?month=2026-04&branch_id=1')->json('teachers'))->firstWhere('teacher_id', $me);
+        $this->withHeaders($this->authHeaders($tokenFor($me)))->getJson('/api/v1/me/month-pay')
+            ->assertOk()->assertJson(['month' => '2026-04', 'salary' => 800, 'hours' => 2, 'lessons' => 1, 'admin_bonus' => 0])
+            ->assertJsonPath('salary', $mine['total_salary'])
+            ->assertJsonPath('level_hours.high', $mine['high_hours'])
+            // Same lesson lines as the director's 逐堂明細, and never another teacher's student.
+            ->assertJsonCount(1, 'sessions')
+            ->assertJsonPath('sessions.0.student_name', '高中生甲')
+            ->assertJsonPath('sessions.0.session_salary', $this->withHeaders($this->authHeaders($dir['token']))
+                ->getJson("/api/v1/finance/parttime-payroll/{$me}/sessions?month=2026-04&branch_id=1")->json('sessions.0.session_salary'))
+            ->assertJsonPath('rules.0.base_rates.high', $this->withHeaders($this->authHeaders($dir['token']))
+                ->getJson("/api/v1/finance/parttime-payroll/{$me}/sessions?month=2026-04&branch_id=1")->json('sessions.0.base_rate') ?? 400)
+            ->assertJsonMissing(['student_name' => '高中生乙'])
+            ->assertJsonMissingPath('sessions.0.teacher_name');
+        $this->withHeaders($this->authHeaders($tokenFor($me)))->getJson('/api/v1/me')->assertOk()->assertJsonPath('employment_type', 'part_time');
+
+        $this->withHeaders($this->authHeaders($tokenFor($full)))->getJson('/api/v1/me/month-pay')->assertStatus(404);
+        // Other months: last month is readable, the future is not.
+        $this->withHeaders($this->authHeaders($tokenFor($me)))->getJson('/api/v1/me/month-pay?month=2026-03')
+            ->assertOk()->assertJson(['month' => '2026-03', 'salary' => 800, 'lessons' => 1, 'locked' => false])->assertJsonPath('sessions.0.student_name', '高中生丙');
+        $this->withHeaders($this->authHeaders($tokenFor($me)))->getJson('/api/v1/me/month-pay?month=2026-05')->assertStatus(422);
+        $this->withHeaders($this->authHeaders($tokenFor($me)))->getJson('/api/v1/me/month-pay?month[]=2026-04')->assertStatus(422);
+
+        // A lesson taught at a campus the teacher is not bound to is paid by that campus; it is still the teacher's pay.
+        $this->makeApprovedLR($this->makeStudentClass($this->createStudent(2, '外校高中生'), $me, 10, 'one_on_one'), $me, '2026-04-03', '16:00', '18:00');
+        $this->withHeaders($this->authHeaders($tokenFor($me)))->getJson('/api/v1/me/month-pay')
+            ->assertOk()->assertJson(['month' => '2026-04', 'salary' => 1600, 'hours' => 4, 'lessons' => 2])
+            ->assertJsonPath('sessions.1.student_name', '外校高中生');
+
+        User::whereKey($me)->update(['pin_hash' => password_hash('2468', PASSWORD_DEFAULT)]);
+        $this->withHeaders($this->authHeaders($tokenFor($me)))->getJson('/api/v1/me/month-pay')
+            ->assertStatus(423)->assertJsonPath('code', 'pin_required');
+        \Carbon\Carbon::setTestNow();
+    }
+
     // Founder 2026-12-08 (in-app #633): a trial lesson is paid like a regular lesson of the same grade.
     public function test_trial_lesson_is_paid_like_a_regular_lesson(): void
     {
