@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-19-teacher-week-hours
+    published_at: "2026-12-19"
+    audiences:
+      - teacher
+    importance: digest
+    title: 首頁看得到本週已上幾小時
+    summary: 老師首頁「本週課表」下面多一行，顯示本週已上幾小時、幾堂。
+    items:
+      - category: added
+        text: 首頁「本週課表」下面顯示本週已上幾小時、幾堂，只算已點名的課。數字不對時，先看有沒有漏點名。
+    source_refs:
+      - "changelog:2026-12-19:teacher-week-hours"

@@ -45,6 +45,28 @@ class ParttimePayrollTest extends TestCase
         $this->assertEquals(2, $teacher['high_hours']);
     }
 
+    // #6460: a teacher sees their own taught hours for this week — own lessons only, attended only, no pay.
+    public function test_teacher_sees_only_their_own_attended_hours_this_week(): void
+    {
+        \Carbon\Carbon::setTestNow(\Carbon\Carbon::parse('2026-04-08 12:00', 'Asia/Taipei')); // a Wednesday
+        $me = $this->createFullTimeTeacher(1, 'wk-me@test.com', '我');
+        $other = $this->createPartTimeTeacher(1, 'wk-other@test.com', '別人');
+        $mine = $this->makeStudentClass($this->createStudent(1, '學生甲'), $me, 10, 'one_on_one');
+        $theirs = $this->makeStudentClass($this->createStudent(1, '學生乙'), $other, 10, 'one_on_one');
+        $this->makeApprovedLR($mine, $me, '2026-04-06', '16:00', '18:00');    // Monday of this week
+        $this->makeApprovedLR($mine, $me, '2026-04-12', '10:00', '12:00');    // Sunday of this week
+        $this->makeApprovedLR($mine, $me, '2026-04-05', '16:00', '18:00');    // last week
+        $this->makeApprovedLR($theirs, $other, '2026-04-07', '16:00', '18:00'); // someone else's lesson
+        $this->makeAttendance($mine, $me, '2026-04-09', '16:00', '18:00', 'absent'); // not a taught lesson
+        $token = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $me, 'token' => $token, 'expires_at' => now()->addDay()]);
+
+        $res = $this->withHeaders($this->authHeaders($token))->getJson('/api/v1/me/week-hours');
+
+        $res->assertOk()->assertExactJson(['from' => '2026-04-06', 'to' => '2026-04-12', 'hours' => 4, 'lessons' => 2]);
+        \Carbon\Carbon::setTestNow();
+    }
+
     // Founder 2026-12-08 (in-app #633): a trial lesson is paid like a regular lesson of the same grade.
     public function test_trial_lesson_is_paid_like_a_regular_lesson(): void
     {
@@ -934,6 +956,16 @@ class ParttimePayrollTest extends TestCase
         $detail->assertOk()
             ->assertJsonPath('teacher.teacher_name', '代課老師')
             ->assertJsonPath('sessions.0.student_name', '輔導生');
+
+        // #6460: the same lesson counts in the substitute's own week, not the contract teacher's, although the sign-in names the contract teacher.
+        \Carbon\Carbon::setTestNow(\Carbon\Carbon::parse('2026-09-10 12:00', 'Asia/Taipei'));
+        foreach ([[$substituteTeacherId, 2, 1], [$contractTeacherId, 0, 0]] as [$teacherId, $hours, $lessons]) {
+            $token = bin2hex(random_bytes(16));
+            AuthToken::create(['user_id' => $teacherId, 'token' => $token, 'expires_at' => now()->addDay()]);
+            $this->withHeaders($this->authHeaders($token))->getJson('/api/v1/me/week-hours')
+                ->assertOk()->assertJsonPath('hours', $hours)->assertJsonPath('lessons', $lessons);
+        }
+        \Carbon\Carbon::setTestNow();
     }
 
     // ──────────────────────────────────────────
