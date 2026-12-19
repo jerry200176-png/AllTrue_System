@@ -255,6 +255,7 @@ assert.equal(M.closedReason(null), null);
 // the server's history_reason decides when a stopped monthly course has finished.
 assert.equal(M.closedReason({ status: 'inactive', payment_type: 'monthly', closed_reason: null, history_reason: null }), null);
 assert.equal(M.closedReason({ status: 'inactive', payment_type: 'monthly', closed_reason: null, history_reason: 'completed' }), 'completed');
+assert.equal(M.closedReason({ status: 'inactive', payment_type: 'monthly', closed_reason: null, history_reason: 'settled_pending' }), 'settled_pending');
 assert.deepEqual(['settled', 'settled_pending', 'waived', 'contract_amended', 'completed', 'converted_trial', 'x', null].map(M.isClosedReason),
   [true, true, true, true, true, true, false, false]);
 // in-app #427: history is the server's verdict (history_reason / is_active_course); the client only reads it.

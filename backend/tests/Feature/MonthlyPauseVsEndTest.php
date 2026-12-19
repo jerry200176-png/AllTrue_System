@@ -58,9 +58,11 @@ class MonthlyPauseVsEndTest extends TestCase
         }
         $this->assertSame(0, DB::table('security_audit_events')->where('event_type', 'student_class.closed')->count(), 'a pause is not a close');
 
-        // Once the contract end date has passed, a stopped monthly course without a reason reads as finished, as before.
+        // Once the contract end date has passed, a stopped monthly course without a reason has ended: 完課 when paid,
+        // 結束未收款 while money is still owed (P2-a review).
         Carbon::setTestNow('2026-09-01 09:00:00');
-        $this->assertSame('completed', StudentClassActivity::historyReason($course->fresh(), 0, null));
+        $this->assertSame('completed', StudentClassActivity::historyReason($course->fresh(), 0, ['status' => 'paid']));
+        $this->assertSame('settled_pending', StudentClassActivity::historyReason($course->fresh(), 0, ['status' => 'unpaid']));
         $this->assertSame('history_completed', AccountingCourseClarity::lifecycle($course->fresh())['code']);
     }
 
@@ -131,10 +133,60 @@ class MonthlyPauseVsEndTest extends TestCase
         $this->assertSame('settled', $paid->fresh()->closed_reason);
 
         Carbon::setTestNow('2026-08-20 09:00:00'); // past the closer's own same-day undo
-        $this->lifecycle($paid, ['action' => 'resume'])->assertStatus(409)->assertJsonPath('error_code', 'course_closed_use_renewal');
-        // An unpaid end stores settled_pending, which on old monthly rows is also a pause: it stays resumable, so its
-        // month keeps waiting for month end (#6452) instead of settling at once.
+        // A new 結束 is guarded like any close, paid or unpaid: 續課 or an admin, not a plain resume (#4188).
+        foreach ([$paid, $course] as $ended) {
+            $this->lifecycle($ended, ['action' => 'resume'])->assertStatus(409)->assertJsonPath('error_code', 'course_closed_use_renewal');
+            $this->assertSame(1, (int) $ended->fresh()->Stop);
+        }
+    }
+
+    public function test_the_director_who_ended_it_may_undo_the_same_day(): void
+    {
+        $course = $this->monthlyCourse();
+        $this->monthBill($course);
+        $this->lifecycle($course, ['action' => 'pause', 'reason' => 'settled'])->assertOk();
         $this->lifecycle($course, ['action' => 'resume'])->assertOk();
+        $this->assertSame([0, null], [(int) $course->fresh()->Stop, $course->fresh()->closed_reason]);
+    }
+
+    public function test_an_old_pause_with_an_unmarked_close_record_still_resumes(): void
+    {
+        // Monthly pauses saved between 2026-12-05 and #6456 were stored as completed / settled_pending AND wrote a close
+        // record without the 結束 marker. They stay resumable by any director.
+        foreach (['completed', 'settled_pending'] as $reason) {
+            $course = $this->monthlyCourse();
+            DB::table('StudentClass')->where('ID', $course->ID)->update(['Stop' => 1, 'closed_reason' => $reason]);
+            \App\Models\SecurityAuditEvent::append('student_class.closed', 'success', ['actor_type' => 'user', 'actor_id' => 1,
+                'subject_type' => 'student_class', 'subject_id' => $course->ID], ['reason_code' => $reason]);
+            Carbon::setTestNow('2026-08-25 09:00:00');
+            $this->lifecycle($course, ['action' => 'resume'])->assertOk();
+            $this->assertSame([0, null], [(int) $course->fresh()->Stop, $course->fresh()->closed_reason]);
+            Carbon::setTestNow('2026-08-19 12:00:00');
+        }
+    }
+
+    public function test_paused_course_with_an_earlier_unpaid_bill_reads_as_ended_unpaid_once_the_contract_is_over(): void
+    {
+        foreach ([[0, 'settled_pending'], [6600, 'completed']] as [$paidJuly, $expected]) {
+            $course = $this->monthlyCourse(['StartDate' => '2026-07-01']);
+            ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => '2026-07-07', 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'attended']);
+            $july = Invoice::create(['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID, 'IssueDate' => '2026-07-01',
+                'DueDate' => '2026-07-15', 'TotalAmount' => 1650, 'PaidAmount' => 0, 'Status' => 'unpaid', 'billing_period' => '2026-07']);
+            if ($paidJuly) {
+                Payment::create(['InvoiceID' => $july->id, 'Amount' => 1650, 'PaidAt' => '2026-07-10', 'Method' => 'cash']);
+                $july->update(['PaidAmount' => 1650, 'Status' => 'paid']);
+            }
+            Invoice::create(['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID, 'IssueDate' => '2026-08-01',
+                'DueDate' => '2026-08-15', 'TotalAmount' => 1650, 'PaidAmount' => 1650, 'Status' => 'paid', 'billing_period' => '2026-08']);
+            Payment::create(['InvoiceID' => Invoice::query()->where('StudentClassID', $course->ID)->where('billing_period', '2026-08')->value('id'),
+                'Amount' => 1650, 'PaidAt' => '2026-08-05', 'Method' => 'cash']);
+            $this->lifecycle($course, ['action' => 'pause'])->assertOk();
+
+            Carbon::setTestNow('2026-09-05 12:00:00'); // contract end date (08-31) has passed
+            $verdict = app(StudentClassActivity::class)->evaluate(collect([$course->fresh()]))[(int) $course->ID];
+            $this->assertSame([$expected, false], [$verdict['history_reason'], $verdict['is_active_course']], "July paid: {$paidJuly}");
+            Carbon::setTestNow('2026-08-19 12:00:00');
+        }
     }
 
     public function test_old_monthly_rows_stored_as_completed_keep_todays_behaviour(): void

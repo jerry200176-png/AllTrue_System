@@ -7440,7 +7440,7 @@ class StudentClassController extends Controller
                         'actor_type' => 'user', 'actor_id' => $request->attributes->get('auth_user')?->id,
                         'subject_type' => 'student_class', 'subject_id' => $sc->getKey(),
                         'campus_id' => (int) (optional($sc->student)->CampusID ?: 0) ?: null,
-                    ], ['reason_code' => (string) $sc->closed_reason]);
+                    ], ['reason_code' => (string) $sc->closed_reason, 'source' => self::STAFF_END_SOURCE], true); // #6456: marks a real 結束
                 }
 
                 $cancelled = $cancelRemaining
@@ -7476,10 +7476,11 @@ class StudentClassController extends Controller
                     && $reopenReason !== '' && mb_strlen($reopenReason) <= 500
                     && !in_array($closedReason, [...StudentClass::TERMINAL_MONEY_CLOSURES, 'converted_trial'], true);
                 // Before #6456 a 月結 (date-mode) plain pause was stored as a close (completed, or settled_pending while
-                // unpaid), so on monthly rows those two reasons cannot tell an old pause from a close: they resume as before #4188.
+                // unpaid). Such an old row, with no marked 結束 record, resumes as before #4188; a 結束 made since is guarded.
                 // Every other close (settled, converted_trial, ...) stays guarded on monthly courses too.
                 $monthlyPause = (string) ($sc->ScheduleMode ?? 'count') !== 'count'
-                    && in_array($closedReason, ['completed', 'settled_pending'], true);
+                    && in_array($closedReason, ['completed', 'settled_pending'], true)
+                    && !$this->staffEndRecorded($sc);
                 $closeToReopen = $this->courseCloseCommitted($sc) && !$monthlyPause;
                 // Founder 2026-12-05 (course 5197): the person who pressed the close may undo it themselves on the same day.
                 // The latest close record of this course must be theirs and from today; anything else stays super admin only.
@@ -7551,6 +7552,21 @@ class StudentClassController extends Controller
     {
         return $sc->isUsageSettlementLocked()
             || (string) ($sc->getAttribute('closed_reason') ?? '') !== '';
+    }
+
+    /** #6456: metadata `source` of the close record a 結束 writes; monthly pauses saved before #6456 lack it. */
+    private const STAFF_END_SOURCE = 'staff_end';
+
+    /** #6456: the latest close record of this course is a marked 結束 that was not undone since. */
+    private function staffEndRecorded(StudentClass $sc): bool
+    {
+        $ref = SecurityAuditEvent::ref('student_class', $sc->getKey());
+        $last = DB::table('security_audit_events')->where('event_type', 'student_class.closed')->where('subject_ref', $ref)
+            ->orderByDesc('id')->first(['id', 'metadata']);
+
+        return $last !== null && (json_decode((string) $last->metadata, true)['source'] ?? null) === self::STAFF_END_SOURCE
+            && !DB::table('security_audit_events')->where('event_type', 'student_class.close_reopened')
+                ->where('subject_ref', $ref)->where('id', '>', $last->id)->exists();
     }
 
     /**

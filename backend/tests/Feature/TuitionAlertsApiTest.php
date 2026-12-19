@@ -1419,29 +1419,9 @@ class TuitionAlertsApiTest extends TestCase
     public function test_inapp5494_package_close_must_not_claim_success_while_pool_reappears(array $request, string $mode, int $remaining): void
     {
         Carbon::setTestNow(Carbon::parse('2026-11-18 12:00:00', 'Asia/Taipei'));
-        $token = $this->createDirectorToken([1], 'inapp5494-synthetic@example.com');
-        $student = Student::create([
-            'name' => 'Synthetic pool close', 'CampusID' => 1, 'ClassID' => 1,
-            'enable' => 1, 'MDT' => now(), 'Notify_Token' => '',
-        ]);
-        $package = CoursePackage::create([
-            'student_id' => $student->id, 'campus_id' => 1, 'name' => 'Synthetic exhausted pool',
-            'total_sessions' => 8, 'remaining_sessions' => $remaining, 'used_sessions' => 8 - $remaining,
-            'rate' => 1000, 'rate_unit' => 'session', 'class_type' => 'one_on_one',
-            'paid' => true, 'stop' => false, 'enabled' => true,
-        ]);
-        $member = ['Paid' => 1, 'Charge' => 0, 'SessionCount' => 8, 'RemainingSessions' => $remaining, 'ScheduleMode' => $mode,
-            'PackageID' => $package->id, 'PackageTotalSessions' => 8, 'PackageName' => $package->name];
-        $a = $this->createCountModeClass($student->id, $member);
-        $b = $this->createCountModeClass($student->id, $member + ['SubjectID' => 2]);
-        foreach (['2026-11-17' => 'attended', '2026-11-19' => 'scheduled'] as $date => $status) {
-            \Illuminate\Support\Facades\DB::table('ClassSession')->insert([
-                'StudentClassID' => $a->ID, 'SessionDate' => $date, 'StartTime' => '23:00', 'EndTime' => '23:30', 'Status' => $status,
-            ]);
-        }
+        [$headers, $package, $a, $b] = $this->inapp5494Pool($mode, $remaining);
         $snapshot = [$a->fresh()->getAttributes(), $b->fresh()->getAttributes(), $package->fresh()->getAttributes(),
             \Illuminate\Support\Facades\DB::table('ClassSession')->orderBy('id')->get()->toArray()];
-        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
         $before = collect($this->withHeaders($headers)->getJson('/api/v1/alerts/tuition?branch_id=1')
             ->assertOk()->json())->firstWhere('package_id', $package->id);
         $this->assertNotNull($before);
@@ -1469,6 +1449,53 @@ class TuitionAlertsApiTest extends TestCase
         $this->assertSame(0, (int) $a->fresh()->Stop);
         $this->assertSame(0, (int) $b->fresh()->Stop);
         $this->assertFalse((bool) $package->fresh()->stop);
+    }
+
+    /** #5494 fixture: an exhausted shared pool of two members; member A has one past and one future lesson. */
+    private function inapp5494Pool(string $mode, int $remaining): array
+    {
+        $token = $this->createDirectorToken([1], 'inapp5494-synthetic@example.com');
+        $student = Student::create([
+            'name' => 'Synthetic pool close', 'CampusID' => 1, 'ClassID' => 1,
+            'enable' => 1, 'MDT' => now(), 'Notify_Token' => '',
+        ]);
+        $package = CoursePackage::create([
+            'student_id' => $student->id, 'campus_id' => 1, 'name' => 'Synthetic exhausted pool',
+            'total_sessions' => 8, 'remaining_sessions' => $remaining, 'used_sessions' => 8 - $remaining,
+            'rate' => 1000, 'rate_unit' => 'session', 'class_type' => 'one_on_one',
+            'paid' => true, 'stop' => false, 'enabled' => true,
+        ]);
+        $member = ['Paid' => 1, 'Charge' => 0, 'SessionCount' => 8, 'RemainingSessions' => $remaining, 'ScheduleMode' => $mode,
+            'PackageID' => $package->id, 'PackageTotalSessions' => 8, 'PackageName' => $package->name];
+        $a = $this->createCountModeClass($student->id, $member);
+        $b = $this->createCountModeClass($student->id, $member + ['SubjectID' => 2]);
+        foreach (['2026-11-17' => 'attended', '2026-11-19' => 'scheduled'] as $date => $status) {
+            \Illuminate\Support\Facades\DB::table('ClassSession')->insert([
+                'StudentClassID' => $a->ID, 'SessionDate' => $date, 'StartTime' => '23:00', 'EndTime' => '23:30', 'Status' => $status,
+            ]);
+        }
+
+        return [['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'], $package, $a, $b];
+    }
+
+    /** #6456: a plain pause of a monthly package member is a pause, as on a count member: allowed, the pool stays open. */
+    public function test_plain_pause_of_a_monthly_package_member_pauses_only_that_member(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-11-18 12:00:00', 'Asia/Taipei'));
+        [$headers, $package, $a, $b] = $this->inapp5494Pool('date', 0);
+        $before = collect($this->withHeaders($headers)->getJson('/api/v1/alerts/tuition?branch_id=1')
+            ->assertOk()->json())->firstWhere('package_id', $package->id);
+        $this->assertSame((int) $a->ID, (int) $before['id']);
+
+        $this->withHeaders($headers)->postJson("/api/v1/student-classes/{$a->ID}/pause", ['action' => 'pause'])->assertOk();
+
+        $this->assertSame([1, null], [(int) $a->fresh()->Stop, $a->fresh()->closed_reason]);
+        $this->assertSame(0, (int) $b->fresh()->Stop);
+        $this->assertFalse((bool) $package->fresh()->stop);
+        $after = collect($this->withHeaders($headers)->getJson('/api/v1/alerts/tuition?branch_id=1')
+            ->assertOk()->json())->firstWhere('package_id', $package->id);
+        // The pool is still listed, now through the member that keeps running.
+        $this->assertSame((int) $b->ID, $after === null ? null : (int) $after['id']);
     }
 
     /** @return array<string, array{0: array<string, mixed>, 1: string, 2: int}> */

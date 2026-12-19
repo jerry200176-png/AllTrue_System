@@ -32,6 +32,8 @@ class StudentClassActivityTest extends TestCase
             'monthly paused, no end date' => [['ScheduleMode' => 'date', 'Stop' => 1], 0, 'paid', null, false],
             'monthly paused, end date ahead' => [['ScheduleMode' => 'date', 'Stop' => 1, 'EndDate' => '2999-12-31'], 0, 'paid', null, false],
             'monthly stopped, contract over' => [['ScheduleMode' => 'date', 'Stop' => 1, 'EndDate' => '2000-01-31'], 0, 'paid', 'completed', false],
+            'monthly stopped, contract over, still owed' => [['ScheduleMode' => 'date', 'Stop' => 1, 'EndDate' => '2000-01-31'], 0, 'unpaid', 'settled_pending', false],
+            'monthly stopped, contract over, no verdict' => [['ScheduleMode' => 'date', 'Stop' => 1, 'EndDate' => '2000-01-31'], 0, null, 'settled_pending', false],
             'package member reads the pool' => [['PackageID' => 7], 0, 'paid', null, true],
         ];
     }
