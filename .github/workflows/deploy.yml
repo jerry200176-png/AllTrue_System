@@ -1407,7 +1407,7 @@ jobs:
             n="$(jq "[.workflow_runs[] | select(.id != ${RUN_ID} and ((.status == \"waiting\" and (.display_title != \"Release train\" or .created_at >= \"${SINCE}\")) or (.status != \"waiting\" and .display_title == \"Release train\")))] | length" <<< "$runs")"
             if [[ "$q" == "event=workflow_dispatch&status=queued" && "$n" -gt 0 ]]; then
               while IFS=$'\t' read -r id head; do
-                if stale_queued_approval "$id" "$head"; then
+                if stale_queued_approval "$id" "$head" </dev/null; then
                   n=$((n - 1))
                   echo "::notice::Release train: older queued run ${id} still awaits approval. The new train will use the existing approval gate."
                 fi
@@ -1446,9 +1446,10 @@ jobs:
           gh api -X POST "/repos/${REPO}/actions/workflows/deploy.yml/dispatches" \
             -f ref=main -f 'inputs[phase]=release-train' -f 'inputs[confirm]=RELEASE_TRAIN' >/dev/null
           # Wait until the new run is listed so a queued kick behind this one sees it and stands down.
+          # Only this window's runs count: an older stale queued train (#6055) must not end the wait early.
           for _ in $(seq 1 12); do
             SEEN="$(gh api "/repos/${REPO}/actions/workflows/deploy.yml/runs?event=workflow_dispatch&per_page=5" \
-              --jq '[.workflow_runs[] | select(.status != "completed" and .display_title == "Release train")] | length')"
+              --jq "[.workflow_runs[] | select(.status != \"completed\" and .display_title == \"Release train\" and .created_at >= \"${SINCE}\")] | length")"
             if [[ "$SEEN" -ge 1 ]]; then break; fi
             sleep 5
           done

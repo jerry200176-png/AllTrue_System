@@ -1193,7 +1193,7 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
         # dispatch must not make the window's kick stand down (nothing re-kicks after it ends).
         # #3992: a train still waiting from before this window is stale and does not count.
         self.assertIn('select(.id != ${RUN_ID} and ((.status == \\"waiting\\" and (.display_title != \\"Release train\\" or .created_at >= \\"${SINCE}\\")) or (.status != \\"waiting\\" and .display_title == \\"Release train\\")))] | length', job)
-        self.assertIn('select(.status != "completed" and .display_title == "Release train")] | length', job)
+        self.assertIn('select(.status != \\"completed\\" and .display_title == \\"Release train\\" and .created_at >= \\"${SINCE}\\")] | length', job)
         self.assertIn("PENDING=$((PENDING + n))", job)
         self.assertLess(job.index('if [[ "$PENDING" -ge 1 ]]'), dispatch)
         # One train per window: a train since the window that reached approval or deploy used it.
@@ -1417,6 +1417,37 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
                 )
                 self.assertIn(f"PENDING={expect_pending}", stdout)
                 self.assertNotIn("POST", log)
+        # Each remaining piece of evidence, when it disagrees, keeps the run counted.
+        for name, run, override in (
+            ("approvable", train, {r"runs/7/pending_deployments$": [{"environment": {"name": "production-activation"}}]}),
+            ("main not ahead", train, {rf"/compare/{self.OLD}\.\.\.{self.TIP}$": {"status": "identical"}}),
+            ("main behind", train, {rf"/compare/{self.OLD}\.\.\.{self.TIP}$": {"status": "behind"}}),
+            ("two deployments", train, {r"deployments\?": [deployment, {**deployment, "id": 10}]}),
+            ("more jobs than listed", train, {r"runs/7/jobs\?": {"total_count": 2, "jobs": [approval]}}),
+            ("other branch", {**train, "head_branch": "other"}, {}),
+        ):
+            with self.subTest(name=name):
+                routes = [
+                    [r"status=queued", {"workflow_runs": [run]}],
+                    [r"status=", {"workflow_runs": []}],
+                    [r"runs/7/jobs\?", {"total_count": 1, "jobs": [approval]}],
+                    [r"runs/7/approvals$", []],
+                    [r"runs/7/pending_deployments$", []],
+                    [r"deployments\?", [deployment]],
+                    [r"/commits/main$", {"sha": self.TIP}],
+                    [rf"/compare/{self.OLD}\.\.\.{self.TIP}$", {"status": "ahead"}],
+                    [r"deployments/9/statuses\?", [waiting]],
+                ]
+                routes = [[pattern, override.get(pattern, body)] for pattern, body in routes]
+                _, log, stdout = self._run_fake_gh(
+                    script, routes, {"RUN_ID": "100", "SINCE": window, "GITHUB_SERVER_URL": "https://github.com"},
+                )
+                self.assertIn("PENDING=1", stdout)
+                self.assertNotIn("POST", log)
+
+    def test_release_train_wait_counts_only_this_windows_runs(self):
+        script = self._step_script("Dispatch the window's release train unless one already ran")
+        self.assertIn('.display_title == \\"Release train\\" and .created_at >= \\"${SINCE}\\")] | length', script)
 
     def test_existing_ci_completion_trigger_is_preserved(self):
         self.assertIn('workflows: ["CI — PHPUnit Tests"]', self.workflow)
