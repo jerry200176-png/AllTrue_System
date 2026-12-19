@@ -19,6 +19,8 @@ use UnexpectedValueException;
 final class LeaveAndMakeupList implements ReadOperation
 {
     private const MAX_ITEMS = 30;
+    /** Same list as the director page's pending cases (frontend exceptionWorkflowFocus.js). */
+    private const DIRECTOR_CAN_ACT = ['open', 'candidate_ready', ExceptionWorkflow::TEACHER_CONFIRMED, ExceptionWorkflow::ESCALATED];
     private const ALLOWED_FILTERS = ['all', 'leave_requested', 'teacher_pending', 'needs_makeup'];
 
     public function read(Request $actor, array $input): array
@@ -40,8 +42,8 @@ final class LeaveAndMakeupList implements ReadOperation
         $workflowsBySession = ExceptionWorkflow::query()
             ->whereIn('campus_id', $sameSiteIds)
             ->where('type', 'student_leave')
-            ->whereIn('status', ['open', ExceptionWorkflow::TEACHER_PENDING, ExceptionWorkflow::PARENT_CHOOSING, ExceptionWorkflow::ESCALATED])
-            ->get(['id', 'class_session_id', 'status'])
+            ->whereIn('status', [...self::DIRECTOR_CAN_ACT, ExceptionWorkflow::TEACHER_PENDING, ExceptionWorkflow::PARENT_CHOOSING])
+            ->get(['id', 'class_session_id', 'status', 'campus_id'])
             ->keyBy('class_session_id');
 
         $rows = DB::table('ClassSession as cs')
@@ -90,7 +92,9 @@ final class LeaveAndMakeupList implements ReadOperation
                 'status' => $sessionStatus,
                 'workflow_status' => $wfStatus,
                 'category' => $category,
-                'link' => $attendanceLink,
+                // A case the director can act on opens itself; the rest open the roll-call page.
+                'link' => $wf && in_array($wfStatus, self::DIRECTOR_CAN_ACT, true)
+                    ? StaffCampusScope::leaveCaseUrl((int) $wf->id, (int) $wf->campus_id) : $attendanceLink,
             ];
         }
 

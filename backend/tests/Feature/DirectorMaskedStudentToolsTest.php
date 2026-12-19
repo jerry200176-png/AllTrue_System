@@ -197,6 +197,16 @@ final class DirectorMaskedStudentToolsTest extends TestCase
             'status' => ExceptionWorkflow::TEACHER_PENDING,
         ]);
 
+        $case = ExceptionWorkflow::create([
+            'source_key' => 'leave-test-' . $s1->id,
+            'campus_id' => $campusId,
+            'student_id' => $student->id,
+            'student_class_id' => $course->ID,
+            'class_session_id' => $s1->id,
+            'type' => 'student_leave',
+            'status' => 'open',
+        ]);
+
         $token = $this->mcpToken($director);
         $res = $this->callMcpTool($token, 'leave_and_makeup_list', ['branch_id' => $campusId]);
         $this->assertFalse($res['isError']);
@@ -208,6 +218,12 @@ final class DirectorMaskedStudentToolsTest extends TestCase
         $this->assertStringNotContainsString('林老師', $res['content'][0]['text']);
         $this->assertSame("李○玲（#{$student->id}）", $data['items'][0]['masked_name']);
         $this->assertStringNotContainsString('李美玲', json_encode($data, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+
+        // A case the director can act on links to itself; the others open the roll-call page, never a bare path.
+        $this->assertStringEndsWith("/?page=director&section=exception-workflows&workflow_id={$case->id}&branch_id={$campusId}", $data['items'][0]['link']);
+        $this->assertStringEndsWith('/?app_page=attendance', $data['items'][1]['link']);
+        $this->assertStringEndsWith('/?app_page=attendance', $data['items'][2]['link']);
+        $this->assertStringEndsWith('/?app_page=calendar', $data['links']['calendar']);
 
         // Status filter returns only matching items while keeping full counts.
         $filtered = $this->callMcpTool($token, 'leave_and_makeup_list', ['branch_id' => $campusId, 'status' => 'teacher_pending']);

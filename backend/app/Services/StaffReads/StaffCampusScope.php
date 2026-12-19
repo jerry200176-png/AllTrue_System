@@ -26,11 +26,25 @@ final class StaffCampusScope
         return $branchId;
     }
 
+    /** The app is one page and reads only the query string: a path such as /attendance opens the default page. */
+    private const PAGE_KEYS = [
+        '/attendance' => 'attendance', '/calendar' => 'calendar', '/courses' => 'course-mgmt',
+        '/tuition-collection' => 'tuition-collect', '/students' => 'students', '/duplicate-sessions' => 'duplicate-review',
+    ];
+
     public static function appUrl(string $path): string
     {
-        $base = rtrim((string) config('app.url', ''), '/');
-        $normalized = '/' . ltrim($path, '/');
+        return self::base() . '/?app_page=' . (self::PAGE_KEYS['/' . ltrim($path, '/')] ?? 'calendar');
+    }
 
-        return $base !== '' ? $base . $normalized : $normalized;
+    /** Opens one leave case on the director page, where the director picks a slot and presses 確認補課. */
+    public static function leaveCaseUrl(int $workflowId, int $branchId): string
+    {
+        return self::base() . "/?page=director&section=exception-workflows&workflow_id={$workflowId}&branch_id={$branchId}";
+    }
+
+    private static function base(): string
+    {
+        return rtrim((string) config('app.url', ''), '/');
     }
 }

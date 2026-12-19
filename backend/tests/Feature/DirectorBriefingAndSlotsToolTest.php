@@ -53,8 +53,10 @@ final class DirectorBriefingAndSlotsToolTest extends TestCase
         $this->assertSame(1, $data['today_roll_call']['pending']);
         $this->assertGreaterThanOrEqual(1, $data['sessions_next_7d']);
         $this->assertGreaterThanOrEqual(1, $data['unpaid_active_courses']);
-        $this->assertStringContainsString('/attendance', $data['links']['attendance']);
-        $this->assertStringContainsString('/calendar', $data['links']['calendar']);
+        $this->assertStringEndsWith('/?app_page=attendance', $data['links']['attendance']);
+        $this->assertStringEndsWith('/?app_page=calendar', $data['links']['calendar']);
+        $this->assertStringEndsWith('/?app_page=tuition-collect', $data['links']['billing']);
+        $this->assertStringEndsWith('/?app_page=course-mgmt', $data['links']['courses']);
 
         // Zero student PII leaks anywhere in the briefing payload.
         $serialized = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
