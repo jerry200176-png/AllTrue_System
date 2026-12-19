@@ -1,7 +1,6 @@
 import { portalMount } from './portalMount.js';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { ref, nextTick } from 'vue';
-import { mount } from '@vue/test-utils';
 import { ymdInTaipei, recentDaysRangeTaipei } from '../../lib/sessionDates.js';
 import { useCalendarLeaveExtra } from '../../composables/calendar/useCalendarLeaveExtra.js';
 import PaymentEntryModal from '../PaymentEntryModal.vue';

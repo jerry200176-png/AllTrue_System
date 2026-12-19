@@ -1,6 +1,6 @@
 import { portalMount } from './portalMount.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mount, flushPromises } from '@vue/test-utils';
+import { flushPromises } from '@vue/test-utils';
 import { reactive, nextTick } from 'vue';
 import fc from 'fast-check';
 import PaymentEntryModal from '../PaymentEntryModal.vue';
