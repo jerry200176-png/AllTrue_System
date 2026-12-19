@@ -6,11 +6,11 @@ updates:
       - director
       - super_admin
     importance: digest
-    title: 修好的回報 3 天沒回覆就會結案
-    summary: 問題修好並回覆後，3 天內沒有新留言就自動結案；之後再留言會重新打開。
+    title: 修好的回報 三天沒回覆就會結案
+    summary: 問題修好並回覆後，三天內沒有新留言就自動結案；之後再留言會重新打開。
     items:
       - category: improved
-        text: 回報修好後不用特地按確認。3 天沒有新留言，系統會自動結案（原本是 14 天）。
+        text: 回報修好後不用特地按確認。三天沒有新留言，系統會自動結案（原本是 十四天）。
       - category: improved
         text: 如果問題還在，直接在原回報留言或按「問題仍存在」，回報會重新打開。
     source_refs:
