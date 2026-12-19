@@ -5,12 +5,12 @@ updates:
       - director
       - super_admin
     importance: digest
-    title: 月中結束或暫停的月結課 月底自動結算
-    summary: 月結課程在月中結束或暫停，月底前顯示「本月尚未結束」，月底自動照已上堂數結算，不用處理。
+    title: 月中完課或暫停的月結課 月底自動結算
+    summary: 月結課程在月中完課或暫停，月底前顯示「本月尚未結束」，月底自動照已上堂數結算，不用處理。
     items:
       - category: fixed
         text: 這類課程月底前不再顯示「需核對」，也不會列在收學費名單；月底前不能收款，也不會產生繳費單。
       - category: improved
-        text: 月底一到，系統照這個月實際上過的堂數算出應收金額，再照平常方式收款。
+        text: 月底照實際上過的堂數算出應收，照平常收款；結案時改短結束日的課，照舊需核對。
     source_refs:
       - "changelog:2026-12-19:midmonth-stop-waits-month-end"

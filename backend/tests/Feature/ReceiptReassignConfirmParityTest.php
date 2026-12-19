@@ -59,6 +59,7 @@ class ReceiptReassignConfirmParityTest extends TestCase
             'gate: zero-fee course' => ['free', 'zero_fee_no_payment_obligation', 'reassign_target_not_collectable', []],
             'gate: waived contract' => ['waived', null, 'reassign_target_not_collectable', []],
             'gate: month already on another course\'s shared bill' => ['shared_month', 'period_on_shared_bill', 'reassign_target_not_collectable', []],
+            'gate: bill of a month still open (#680)' => ['month_open', 'month_not_ended', 'reassign_target_not_collectable', []],
             'hold: stored-paid bill of a paid package takes no money' => ['package_hold', 'course_already_paid', 'reassign_target_package_paid', []],
             'hold: an unpaid package holds nothing; its paid bill marks it' => ['package', false, null, $paid + ['course_paid' => 1, 'package_paid' => true]],
             'settle: whole bill paid settles the course' => ['plain', false, null, $paid + ['course_paid' => 1, 'package_paid' => null]],
@@ -189,11 +190,13 @@ class ReceiptReassignConfirmParityTest extends TestCase
             'tutoring' => ['ClassType' => 'tutoring'],
             'free' => ['Charge' => 0],
             'date_member', 'shared_month' => ['ScheduleMode' => 'date', 'StartDate' => '2026-11-01', 'EndDate' => '2026-11-30'],
+            // Stopped mid-month: 1 lesson held, the rest cancelled, the whole month billed (in-app #680).
+            'month_open' => ['ScheduleMode' => 'date', 'StartDate' => '2026-11-01', 'EndDate' => '2026-11-30', 'Rate' => 1650, 'Stop' => 1, 'closed_reason' => 'settled_pending'],
             default => [],
         };
         $total = match ($case) { 'partial' => self::AMOUNT + 1000, 'free' => 0, default => self::AMOUNT };
         $invoiceOverrides = match ($case) {
-            'date_member', 'shared_month' => ['billing_period' => '2026-11'],
+            'date_member', 'shared_month', 'month_open' => ['billing_period' => '2026-11'],
             'package_hold' => ['Status' => 'paid'], // stored paid, no money on it: the hold, not the Payment rows, decides
             default => [],
         };
@@ -201,6 +204,11 @@ class ReceiptReassignConfirmParityTest extends TestCase
         if ($case === 'shared_month') { // another course's live November bill already carries this course's lessons
             $carrier = $this->bill($student, self::AMOUNT, 'unpaid', 0, [], ['billing_period' => '2026-11']);
             $carrier['invoice']->items()->create(['StudentClassID' => $bill['course']->ID, 'Description' => 'shared', 'Amount' => self::AMOUNT]);
+        }
+        if ($case === 'month_open') {
+            foreach (['2026-11-03' => 'attended', '2026-11-20' => 'cancelled'] as $date => $status) {
+                \App\Models\ClassSession::create(['StudentClassID' => $bill['course']->ID, 'SessionDate' => $date, 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => $status]);
+            }
         }
         if ($case === 'waived') {
             $bill['course']->update(['closed_reason' => 'waived']); // a waived contract takes no new bill either, so it is waived after billing

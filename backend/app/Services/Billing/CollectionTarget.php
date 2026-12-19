@@ -31,7 +31,10 @@ final class CollectionTarget
         $estimate = $invoiceId !== null && Invoice::query()->whereKey($invoiceId)->where('Status', Invoice::STATUS_ESTIMATE)->exists()
             ? response()->json(['message' => Invoice::ESTIMATE_REFUSAL, 'code' => 'estimate_bill_not_collectible'], 422) : null;
 
-        return self::courseGate($sc) ?? $estimate ?? ($sc ? self::sharedBillRefusal($sc, $invoiceId, $paymentDate) : null);
+        // Founder 2026-12-19 (in-app #680): nor a bill whose month is still open (settled at month end).
+        $monthOpen = $estimate === null && $invoiceId !== null ? app(RecordGate::class)->monthOpenBillRefusal(Invoice::query()->find($invoiceId)) : null;
+
+        return self::courseGate($sc) ?? $estimate ?? $monthOpen ?? ($sc ? self::sharedBillRefusal($sc, $invoiceId, $paymentDate) : null);
     }
 
     /** The course half of {@see gate()} (waived / refunded, then tutoring / zero-fee), for callers that batch the shared-month half. */

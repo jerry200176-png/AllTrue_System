@@ -2074,6 +2074,8 @@ class ParentPortalController extends Controller
                 $paid = (int) ($billed['applied'] ?? 0);
             } elseif ((int) $course->Stop === 1 && in_array($billed['status'] ?? null, ['unbilled', 'free'], true)) {
                 $charge = (int) $billed['payable_total']; // #6071: an ended course asks for the lessons taught
+            } elseif (($billed['status'] ?? null) === 'month_open') {
+                $charge = 0; // Founder 2026-12-19 (#680): its amount is only known at month end; no record until then
             }
             $campusId = (int) ($studentCampusIds->get((int) $course->StudentID) ?? 0);
 
@@ -2085,7 +2087,7 @@ class ParentPortalController extends Controller
                 'period' => $course->StartDate ? substr($course->StartDate, 0, 7) : null,
                 'charge' => $charge,
                 'paid' => min($paid, $charge),
-                'status' => in_array($billed['status'] ?? null, ['estimate', 'month_open'], true) ? 'estimate' // not owed until month end
+                'status' => ($billed['status'] ?? null) === 'estimate' ? 'estimate'
                     : ContractMoneyState::parentRecordStatus(ContractMoneyState::isWaived($course), $paid, $charge),
             ];
         })->filter(fn (array $r) => $r['charge'] > 0)->values();

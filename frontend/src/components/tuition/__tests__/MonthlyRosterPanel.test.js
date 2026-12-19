@@ -248,3 +248,14 @@ it('a free course (tutoring, zero fee) says 不收了, not 已收齊', async () 
   await flushPromises();
   expect(wrapper.find('[data-testid="roster-course-21"]').text()).toContain('不收了');
 });
+
+it('says 本月尚未結束 for a month still open, not 還沒有帳單 (in-app #680)', async () => {
+  mockFetch.mockImplementation(async () => res({ ...roster, data: [{ student_id: 3, student_name: '陳小安', school: '崇光', outstanding: 0, courses: [
+    course(31, { schedule_mode: 'date', stopped: true, money: { status: 'month_open', outstanding: 0, current_period: '2026-11', month_total: null, month_invoiced: true } }),
+  ] }] }));
+  wrapper = mountIt();
+  await flushPromises();
+  const row = wrapper.find('[data-testid="roster-course-31"]').text();
+  expect(row).toContain('本月尚未結束');
+  expect(row).not.toContain('還沒有帳單');
+});

@@ -325,4 +325,23 @@ class ParentPortalBilledAmountsTest extends TestCase
 
         $this->assertSame([5000, 5000], [$rows[$header->ID]['charge'], $rows[$member->ID]['charge']], 'NT$10,000 billed once, not 10,000 + 5,000');
     }
+
+    public function test_billing_history_lists_no_amount_for_a_month_still_open(): void // Founder 2026-12-19 (in-app #680)
+    {
+        $this->travelTo(Carbon::parse('2026-08-19 12:00', 'Asia/Taipei'));
+        $student = $this->student();
+        $course = $this->course($student, 1, ['ScheduleMode' => 'date', 'SessionCount' => 0, 'RemainingSessions' => 0, 'SessionDuration' => 120,
+            'StartDate' => '2026-08-01', 'EndDate' => '2026-08-31', 'Stop' => 1, 'closed_reason' => 'settled_pending']);
+        foreach (['2026-08-04' => 'attended', '2026-08-21' => 'cancelled'] as $date => $status) {
+            ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => $date, 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => $status]);
+        }
+        $this->bill($course, 6600, 0, ['billing_period' => '2026-08']);
+        $history = fn () => collect($this->getJson('/api/v1/parent/billing-history', $this->bearer($student))->assertOk()->json('records'))->keyBy('student_class_id');
+
+        $this->assertArrayNotHasKey($course->ID, $history()->all(), 'no amount before month end: the whole month (6,600) would be wrong');
+
+        $this->travelTo(Carbon::parse('2026-09-02 12:00', 'Asia/Taipei'));
+        $row = $history()[$course->ID];
+        $this->assertSame([1650, 'unpaid'], [$row['charge'], $row['status']], 'settled at month end at the held lesson');
+    }
 }

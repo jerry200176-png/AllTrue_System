@@ -843,8 +843,9 @@ class AccountingController extends Controller
         $appliedTotal = (int) $invoiceRows->sum('calculated_applied_amount');
         // Founder 2026-12-06: an estimate is money not billed yet; staff totals leave it out and report it apart.
         $estimateTotal = (int) $invoiceRows->where('status', 'estimate')->sum('total_amount');
-        $invoiceTotal = (int) $invoiceRows->where('status', '!=', 'estimate')->sum('total_amount');
-        $openInvoiceTotal = (int) $invoiceRows->whereNotIn('status', ['void', 'estimate'])->sum('total_amount');
+        // A month still open (#680) is not billed money yet either: its amount is set at month end.
+        $invoiceTotal = (int) $invoiceRows->whereNotIn('status', ['estimate', 'month_open'])->sum('total_amount');
+        $openInvoiceTotal = (int) $invoiceRows->whereNotIn('status', ['void', 'estimate', 'month_open'])->sum('total_amount');
 
         $amountPendingIds = $stoppedClasses
             ->filter(fn (StudentClass $c) => BillingPayableResolver::isAmountPendingConfirmation($c, $stoppedVerdicts[(int) $c->ID] ?? []))

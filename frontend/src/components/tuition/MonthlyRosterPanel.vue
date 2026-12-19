@@ -97,6 +97,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { FilterChip, SectionCard, StatItem, StatStrip, StatusBadge, control, dataTable as t } from '@/components/ui/page';
 import { authedFetch, getAccessToken } from '../../lib/authedFetch';
+import { MONTH_OPEN_LABEL } from '../../lib/courseMoneyState.js';
 
 const props = defineProps({ branchId: { type: [Number, String], default: null } });
 const emit = defineEmits(['open']);
@@ -155,6 +156,7 @@ function state(c) {
   if (c.money.legacy_unverified) return { tone: 'warning', label: '需核對' }; // only the old Paid mark, no bill or payment (Founder 2026-11-17)
   if (c.money.status === 'free') return { tone: 'neutral', label: '不收了' }; // tutoring or a zero-fee course: nothing was collected (ledger: 不需繳費)
   if (c.money.status === 'paid') return { tone: 'success', label: '已收' };
+  if (c.money.status === 'month_open') return { tone: 'neutral', label: MONTH_OPEN_LABEL }; // settled at month end (#680)
   return { tone: 'neutral', label: '還沒有帳單' };
 }
 const matches = {

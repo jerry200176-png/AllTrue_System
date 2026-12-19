@@ -127,6 +127,7 @@ class BillingCourseStatusResolverTest extends TestCase
             $ledger = $this->withHeaders($headers)->getJson("/api/v1/accounting/ledger?student_class_id={$course->ID}")->assertOk();
             $this->assertSame(['month_open', 0], [$ledger->json('invoices.0.status'), $ledger->json('invoices.0.outstanding_amount')]);
             $this->assertSame('month_not_ended', $ledger->json('courses.0.record_block.code'), 'the ledger card does not offer 登記這筆');
+            $this->assertSame([0, 0], [$ledger->json('summary.invoice_total'), $ledger->json('summary.outstanding_total')], 'not billed money yet');
             $this->assertSame(0, Payment::query()->count());
 
             // Parents see no amount due, as for any amount still to be confirmed.
@@ -173,6 +174,11 @@ class BillingCourseStatusResolverTest extends TestCase
             $this->withHeaders($headers)->postJson('/api/v1/payment-reports/director-record', $record + ['invoice_id' => $august,
                 'legacy_flag_backfill' => true, 'idempotency_key' => (string) \Illuminate\Support\Str::uuid()])->assertStatus(422)->assertJsonPath('code', 'month_not_ended');
             $this->assertSame(0, Payment::query()->count());
+
+            // The older month is still collected as usual.
+            $this->withHeaders($headers)->postJson("/api/v1/invoices/$july/payments", ['Amount' => 1650])->assertSuccessful();
+            $this->assertSame([$july], Payment::query()->pluck('InvoiceID')->map(fn ($id) => (int) $id)->all());
+            $this->assertSame('month_open', $this->resolve($course->fresh())['status'], 'July paid; August still waits for month end');
         } finally {
             \Illuminate\Support\Carbon::setTestNow();
         }
@@ -230,6 +236,15 @@ class BillingCourseStatusResolverTest extends TestCase
             $undecided->update(['Status' => 'scheduled']);
             $this->assertSame('review_required', $this->resolve($course->fresh())['status'], 'a lesson still to come can change the total');
             $undecided->update(['Status' => 'cancelled']);
+            // An issued month bill carries its service dates; a 結案 that pulls the end date back keeps the existing review rule.
+            \App\Models\InvoiceItem::create(['InvoiceID' => Invoice::query()->where('StudentClassID', $course->ID)->value('id'), 'StudentClassID' => $course->ID,
+                'Description' => '8月', 'Amount' => 6600, 'PeriodStart' => '2026-08-01', 'PeriodEnd' => '2026-08-31']);
+            $this->assertSame('month_open', $this->resolve($course->fresh())['status'], 'completed or paused, end date kept');
+            $course->update(['EndDate' => '2026-08-04']);
+            $r = $this->resolve($course->fresh());
+            $this->assertSame('review_required', $r['status']);
+            $this->assertContains('item_period_outside_contract', $r['review_reasons']);
+            $course->update(['EndDate' => '2026-08-31']);
 
             ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => '2026-07-20', 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'attended']);
             $r = $this->resolve($course->fresh());

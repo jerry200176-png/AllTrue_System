@@ -203,6 +203,8 @@ export const TUITION_STATUS_CONFIG = {
   pending_reconciliation: { label: '未繳', cls: 'st-pending' },
   // Founder D2 (in-app #394): an open bill whose amount is still to be confirmed. Listed, never summed as owed.
   amount_review: { label: '需核對', cls: 'st-pending' },
+  // Founder 2026-12-19 (in-app #680): stopped mid-month, settled at month end; not a review, nothing to collect yet.
+  month_open: { label: '本月尚未結束', cls: 'st-pending' },
   paid: { label: '已收', cls: 'st-paid' },
   // #4150: free-gift contract (BillingPayableResolver 'free'). Settled, nothing to collect. Same text as FREE_GIFT_LABEL.
   free: { label: '免費／贈送', cls: 'st-paid' },
@@ -268,7 +270,7 @@ export const reviewReasonsText = (codes) => (Array.isArray(codes) ? codes.map((c
 export const reviewReasonText = (course) => reviewReasonsText(course?.monthly_payment?.review_reasons);
 export const PAUSED_PENDING_LABEL = '未繳';
 // month_open (Founder 2026-12-19, in-app #680): a course stopped mid-month waits for month end; settled then at the lessons held.
-export const MONTH_OPEN_LABEL = '本月尚未結束';
+export const MONTH_OPEN_LABEL = TUITION_STATUS_CONFIG.month_open.label;
 export const INVOICE_STATUS_LABELS = { paid: '已收', unpaid: '未繳', partial: '繳了一部分', void: '已作廢', estimate: '預估', month_open: MONTH_OPEN_LABEL };
 // #3991 (Founder 2026-10-13): a NT$0 bill exists only when marked free/gift. Mirrors Invoice::ZERO_REASON_FREE_GIFT.
 export const ZERO_REASON_FREE_GIFT = 'free_gift';
@@ -306,7 +308,7 @@ export function monthlyPaymentLabel(course) {
 export const PAYMENT_STATUS_LOADING_LABEL = '繳費狀態載入中';
 const BADGE_TONES = {
   paid: 'settled', free: 'free', partial: 'owing', unpaid: 'owing',
-  pending_report: 'review', amount_review: 'review', review_required: 'review',
+  pending_report: 'review', amount_review: 'review', review_required: 'review', month_open: 'neutral',
 };
 const NEXT_ACTIONS = { unpaid: 'report_payment', partial: 'report_payment', pending_report: 'view_report' };
 
