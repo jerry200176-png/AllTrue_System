@@ -4275,26 +4275,26 @@ class StudentClassController extends Controller
                     $classSession->StartTime = $startTime;
                     $classSession->EndTime = $endTime;
                     $classSession->Status = $isEnded ? 'completed' : 'scheduled';
-                    if ($note !== '') {
-                        $classSession->Note = $note;
-                    } else {
-                        $suffix = $movedFromDate ? ("系統調整堂次（原 {$movedFromDate}）") : '系統調整堂次';
-                        $baseNote = trim((string) ($classSession->Note ?? ''));
-                        $combinedNote = $baseNote === '' ? $suffix : ($baseNote . '; ' . $suffix);
-                        // Note is varchar(255); repeated moves would otherwise grow this
-                        // unbounded and trip a DB truncation error (Sentry PHP-LARAVEL-29).
-                        // Keep the tail so the most recent adjustments survive truncation.
-                        $classSession->Note = mb_strlen($combinedNote) > 255 ? mb_substr($combinedNote, -255) : $combinedNote;
-                    }
+                    $suffix = $movedFromDate ? ("系統調整堂次（原 {$movedFromDate}）") : '系統調整堂次';
+                    // #6442: a typed note replaces the old note but never the marker, so a later 補排 leaves this lesson alone.
+                    $baseNote = $note !== '' ? $note : trim((string) ($classSession->Note ?? ''));
+                    $combinedNote = $baseNote === '' ? $suffix : ($baseNote . '; ' . $suffix);
+                    // Note is varchar(255); repeated moves would otherwise grow this
+                    // unbounded and trip a DB truncation error (Sentry PHP-LARAVEL-29).
+                    // Keep the tail so the most recent adjustments survive truncation.
+                    $classSession->Note = mb_strlen($combinedNote) > 255 ? mb_substr($combinedNote, -255) : $combinedNote;
                     $classSession->save();
                 } else {
+                    // #6442: the marker survives a typed note (tail kept, like the move branch), so a later 補排 never moves this lesson.
+                    $marker = $isEnded ? '系統補登加課' : '系統加課';
+                    $createdNote = $note === '' ? $marker : mb_substr($note . '; ' . $marker, -255);
                     $classSession = app(ClassSessionMaterializationService::class)->upsertSlot([
                         'StudentClassID' => $classId,
                         'SessionDate' => $sessionDate,
                         'StartTime' => $startTime,
                         'EndTime' => $endTime,
                         'Status' => $isEnded ? 'completed' : 'scheduled',
-                        'Note' => $note !== '' ? $note : ($isEnded ? '系統補登加課' : '系統加課'),
+                        'Note' => $createdNote,
                     ])['session'];
                 }
             }
@@ -4742,10 +4742,13 @@ class StudentClassController extends Controller
             if (!empty($lockedSessionIdMap)) {
                 $movableQuery->whereNotIn('id', array_keys($lockedSessionIdMap));
             }
+            // #6442: only a lesson nobody placed by hand may be pulled here. One a person already placed
+            // (made up, moved, or set off the fixed schedule) stays put, so a second 補排 cannot undo the first.
             $movableSession = $movableQuery
                 ->orderBy('SessionDate', 'desc')
                 ->orderBy('StartTime', 'desc')
-                ->first();
+                ->get()
+                ->first(fn (ClassSession $row) => $this->systemMayMoveSession($row));
 
             $packageHasCapacity = true;
             $isSharedPackage = false;
@@ -4795,8 +4798,8 @@ class StudentClassController extends Controller
                     return [
                         'conflict_type' => 'full_capacity',
                         'error_code' => 'SESSIONS_FULL',
-                        'message' => '此課程堂次已排滿且無可調整的未來堂次。請先調課、請假，或增加總堂數。',
-                        'suggested_actions' => ['調課', '請假', '增加總堂數'],
+                        'message' => '此課程堂次已排滿且無可調整的未來堂次。請先調課、請假，或續課。',
+                        'suggested_actions' => ['調課', '請假', '續課'],
                         '_existing_session' => null,
                         '_movable_session' => null,
                     ];
@@ -4828,6 +4831,17 @@ class StudentClassController extends Controller
             '_existing_session' => $existing,
             '_movable_session' => $movableSession,
         ];
+    }
+
+    /**
+     * A lesson nobody has placed by hand: on the fixed schedule and not added or moved by this endpoint (its note
+     * markers survive a typed note). A lesson moved with calendar 調課 onto a fixed slot carries no marker (TD).
+     */
+    private function systemMayMoveSession(ClassSession $row): bool
+    {
+        $note = (string) $row->Note;
+
+        return !$row->IsContractException && !str_contains($note, '系統調整堂次') && !str_contains($note, '系統加課');
     }
 
     /**

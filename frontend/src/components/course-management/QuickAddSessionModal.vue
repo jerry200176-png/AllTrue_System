@@ -58,7 +58,9 @@
           <ul v-if="conflict.suggested_actions?.length" class="tw:my-2 tw:list-disc tw:pl-5">
             <li v-for="action in conflict.suggested_actions" :key="action">{{ action }}</li>
           </ul>
-          <Button type="button" variant="outline" class="tw:mt-2 tw:min-h-11" @click="emit('check')">重新檢查</Button>
+          <!-- #6442: no lesson can give way, so checking again cannot help; the real next step is 續課. -->
+          <Button v-if="conflict.error_code === 'SESSIONS_FULL'" type="button" variant="outline" class="tw:mt-2 tw:min-h-11" @click="emit('renew')">{{ RENEW_LESSONS_LABEL }}</Button>
+          <Button v-else type="button" variant="outline" class="tw:mt-2 tw:min-h-11" @click="emit('check')">重新檢查</Button>
         </template>
       </Alert>
 
@@ -90,6 +92,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { getSubjectLabel } from '../../lib/constants';
+import { RENEW_LESSONS_LABEL } from '../../lib/courseIntent';
 import { askConfirm } from '../../composables/useConfirmDialog';
 
 const dialog = ref(null);
@@ -103,7 +106,7 @@ const props = defineProps({
   billingNotice: { type: Object, default: null },
   checking: { type: Boolean, default: false },
 });
-const emit = defineEmits(['close', 'submit', 'check', 'view-history']);
+const emit = defineEmits(['close', 'submit', 'check', 'view-history', 'renew']);
 const subjectLabel = computed(() => getSubjectLabel(props.form?.subject));
 const submitDisabled = computed(() =>
   props.checking || Boolean(props.conflict && props.conflict.conflict_type !== 'none')
