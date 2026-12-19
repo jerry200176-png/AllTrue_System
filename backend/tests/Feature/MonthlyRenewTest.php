@@ -178,6 +178,25 @@ class MonthlyRenewTest extends TestCase
         $this->assertSame((int) $response->json('new_course.id'), (int) $invoice->items()->firstOrFail()->StudentClassID);
     }
 
+    public function test_renewed_old_monthly_period_cannot_be_resumed_like_an_old_pause(): void // #6456
+    {
+        Carbon::setTestNow('2026-09-01 08:00:00');
+        $token = $this->createDirectorToken([1], 'director-renew-guard@example.com');
+        $course = $this->createStudentClass($this->createStudent()->id, ['ScheduleMode' => 'date', 'StartDate' => '2026-08-01', 'EndDate' => '2026-09-10',
+            'settlement_day' => 31, 'week' => 3, 'time' => '18:00:00', 'Rate' => 1500, 'monthly_sessions' => 4, 'Charge' => 6000]);
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+        $this->withHeaders($headers)->postJson("/api/v1/student-classes/{$course->ID}/renew-monthly", ['end_date' => '2026-10-31'])->assertCreated();
+        $this->assertSame([1, 'settled_pending'], [(int) $course->fresh()->Stop, $course->fresh()->closed_reason]);
+
+        // Not even the renewing director the same day: the new period already runs.
+        $this->withHeaders($headers)->postJson("/api/v1/student-classes/{$course->ID}/pause", ['action' => 'resume'])
+            ->assertStatus(409)->assertJsonPath('error_code', 'course_closed_use_renewal');
+        Carbon::setTestNow('2026-09-02 08:00:00');
+        $this->withHeaders($headers)->postJson("/api/v1/student-classes/{$course->ID}/pause", ['action' => 'resume'])
+            ->assertStatus(409)->assertJsonPath('error_code', 'course_closed_use_renewal');
+        $this->assertSame([1, 'settled_pending'], [(int) $course->fresh()->Stop, $course->fresh()->closed_reason]);
+    }
+
     public function test_cycle_starting_late_april_with_may_lessons_is_labelled_may_and_next_cycle_is_not_double_billed(): void
     {
         // in-app #514: 04-29 ~ 05-27 holds 05/05, 05/12, 05/19, 05/26 -> 2026-05, not the start month.

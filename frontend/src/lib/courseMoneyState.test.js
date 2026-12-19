@@ -251,6 +251,11 @@ for (const [name, c, unified, cm, sl] of closedCases) {
   assert.equal(slClosed(c), sl, `sl legacy: ${name}`);
 }
 assert.equal(M.closedReason(null), null);
+// #6456: a server row of a paused monthly course (no closed_reason, history_reason null) is 暫停, not 完課;
+// the server's history_reason decides when a stopped monthly course has finished.
+assert.equal(M.closedReason({ status: 'inactive', payment_type: 'monthly', closed_reason: null, history_reason: null }), null);
+assert.equal(M.closedReason({ status: 'inactive', payment_type: 'monthly', closed_reason: null, history_reason: 'completed' }), 'completed');
+assert.equal(M.closedReason({ status: 'inactive', payment_type: 'monthly', closed_reason: null, history_reason: 'settled_pending' }), 'settled_pending');
 assert.deepEqual(['settled', 'settled_pending', 'waived', 'contract_amended', 'completed', 'converted_trial', 'x', null].map(M.isClosedReason),
   [true, true, true, true, true, true, false, false]);
 // in-app #427: history is the server's verdict (history_reason / is_active_course); the client only reads it.

@@ -134,8 +134,9 @@ export const classificationUnknown = (course) => {
 };
 
 /**
- * The one closed-reason verdict. Server `closed_reason` wins; for legacy rows without one an
- * inactive course counts as 'completed' when it is monthly/non-session, or session-mode with the
+ * The one closed-reason verdict. Server `closed_reason` wins; for rows without one an inactive
+ * monthly/non-session course follows the server `history_reason` (null = 暫停, #6456; 'completed' when
+ * no server verdict is present), and a session-mode course counts as 'completed' with the
  * server saying paid (`isCourseSettled === true`, so `_noncanonical` rows never count) and a known
  * own remaining <= 0 (missing remaining is not "used up").
  */
@@ -145,7 +146,8 @@ export const closedReason = (course) => {
   // in-app #540: unknown is not history. A fallback row that cannot tell session mode from monthly must not
   // fall into the `!isSessionPayment` default below and read as 'completed'.
   if (classificationUnknown(course)) return null;
-  if (!isSessionPayment(course)) return 'completed';
+  // #6456: a monthly pause keeps no closed_reason; on a server row its history_reason says whether it has finished.
+  if (!isSessionPayment(course)) return !course?._noncanonical && course?.history_reason !== undefined ? course.history_reason || null : 'completed';
   const remaining = ownRemainingSessions(course);
   return isCourseSettled(course) === true && remaining != null && remaining <= 0 ? 'completed' : null;
 };

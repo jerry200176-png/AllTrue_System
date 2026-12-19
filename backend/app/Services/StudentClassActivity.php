@@ -78,7 +78,12 @@ final class StudentClassActivity
             return null;
         }
         if (($course->ScheduleMode ?? 'count') !== 'count') {
-            return $running ? null : 'completed';
+            // #6456: a monthly pause stays in the list; a stop past its contract end still owed reads as ended unpaid.
+            if ($running || StudentClass::isPausedMonthly($course)) {
+                return null;
+            }
+
+            return in_array($settlementStatus, self::SETTLED, true) ? 'completed' : 'settled_pending';
         }
         if ($running && (int) ($course->PackageID ?? 0) > 0) {
             return null; // FR-001: a package member draws on the shared pool.

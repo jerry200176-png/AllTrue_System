@@ -7358,10 +7358,7 @@ class StudentClassController extends Controller
                 $reason = 'completed';
             }
 
-            // 月結制課程停用時，無論剩餘堂數，一律視為完課（completed）
-            if (!$reason && (string) ($sc->ScheduleMode ?? 'count') !== 'count') {
-                $reason = 'completed';
-            }
+            // #6456: a plain pause of a monthly course is a pause (closed_reason null), as on a count course; 結束 sends its reason.
 
             // #5494 / shared-package RFC acceptance40: a row's ID is only its representative
             // member. Closing it must not claim that the whole pool has ended. Check after
@@ -7422,6 +7419,11 @@ class StudentClassController extends Controller
 
             if ($action === 'pause') {
                 $wasClosed = $this->courseCloseCommitted($sc); // a close on top of a close is not a new close to undo
+                // #6456: any 結束 on a monthly row already stored as a close with no end record is recorded as an end
+                // (staff_end_reclose: no same-day undo), whatever the previous reason, so a re-close can never turn a guarded
+                // close into something that looks like an old pause. Count courses are unchanged.
+                $unmarkedMonthly = $wasClosed && (string) ($sc->ScheduleMode ?? 'count') !== 'count'
+                    && !StudentClass::hasRecordedEnd((int) $sc->getKey());
                 $sc->setAttribute('Stop', 1);
                 if ($reason === 'completed') {
                     $sc->closed_reason = $pendingReconciliation ? 'settled_pending' : 'completed';
@@ -7437,13 +7439,14 @@ class StudentClassController extends Controller
                     $sc->closed_reason = null;
                 }
                 $sc->save();
-                if ($sc->closed_reason !== null && !$wasClosed) {
+                if ($sc->closed_reason !== null && (!$wasClosed || $unmarkedMonthly)) {
+                    $endSource = $wasClosed ? StudentClass::END_SOURCE_RECLOSE : StudentClass::END_SOURCE_STAFF;
                     // Founder 2026-12-05: who closed it and when, so that person may undo their own close the same day.
                     SecurityAuditEvent::append('student_class.closed', 'success', [
                         'actor_type' => 'user', 'actor_id' => $request->attributes->get('auth_user')?->id,
                         'subject_type' => 'student_class', 'subject_id' => $sc->getKey(),
                         'campus_id' => (int) (optional($sc->student)->CampusID ?: 0) ?: null,
-                    ], ['reason_code' => (string) $sc->closed_reason]);
+                    ], ['reason_code' => (string) $sc->closed_reason, 'source' => $endSource], true); // #6456: marks a real 結束
                 }
 
                 $cancelled = $cancelRemaining
@@ -7478,11 +7481,12 @@ class StudentClassController extends Controller
                 $superAdminReopen = $request->attributes->get('auth_role') === 'super_admin'
                     && $reopenReason !== '' && mb_strlen($reopenReason) <= 500
                     && !in_array($closedReason, [...StudentClass::TERMINAL_MONEY_CLOSURES, 'converted_trial'], true);
-                // A 月結 (date-mode) course stores every plain pause as a close (completed, or settled_pending while
-                // unpaid), so those two reasons cannot tell a monthly pause from a close: they resume as before #4188.
+                // Before #6456 a 月結 (date-mode) plain pause was stored as a close (completed, or settled_pending while
+                // unpaid). Such an old row, with no marked 結束 record, resumes as before #4188; a 結束 made since is guarded.
                 // Every other close (settled, converted_trial, ...) stays guarded on monthly courses too.
                 $monthlyPause = (string) ($sc->ScheduleMode ?? 'count') !== 'count'
-                    && in_array($closedReason, ['completed', 'settled_pending'], true);
+                    && in_array($closedReason, ['completed', 'settled_pending'], true)
+                    && !StudentClass::hasRecordedEnd((int) $sc->getKey());
                 $closeToReopen = $this->courseCloseCommitted($sc) && !$monthlyPause;
                 // Founder 2026-12-05 (course 5197): the person who pressed the close may undo it themselves on the same day.
                 // The latest close record of this course must be theirs and from today; anything else stays super admin only.
@@ -7495,7 +7499,11 @@ class StudentClassController extends Controller
                     : null;
                 // The record must be this very close: same reason as the row carries now, and not already undone once
                 // (a later close by another path writes no record and must not be undone with an old one).
+                // #6456: a renewal's close of the old period (the new period already runs) and a close recorded on top of a
+                // close are not a 結束 their actor may undo.
                 $ownSameDayUndo = $lastClose !== null && substr((string) $lastClose->occurred_at, 0, 10) === $today
+                    && !in_array(json_decode((string) $lastClose->metadata, true)['source'] ?? null,
+                        [StudentClass::END_SOURCE_RENEWAL, StudentClass::END_SOURCE_RECLOSE], true)
                     && hash_equals((string) SecurityAuditEvent::ref('user', $actorId), (string) $lastClose->actor_ref)
                     && (json_decode((string) $lastClose->metadata, true)['reason_code'] ?? null) === $closedReason
                     && !DB::table('security_audit_events')->where('event_type', 'student_class.close_reopened')
