@@ -99,7 +99,8 @@ class AutoCloseFinishedCourses extends Command
             }
             // FSD-2026-12-19-BATCH item 2: only a course whose bills are fully paid closes itself.
             // Zero price, the old 已繳 flag alone, and anything else stay open for a person.
-            if ($basis !== 'invoice') {
+            // A zero course fee settled by a full-discount bill also reads as bill-paid; it is still a zero-price course.
+            if ($basis !== 'invoice' || (float) $sc->Charge <= 0) {
                 return null;
             }
             $sc->Stop = 1;

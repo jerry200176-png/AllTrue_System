@@ -56,11 +56,13 @@ class AutoCloseFinishedCoursesTest extends TestCase
         $legacy = $this->course([], 45);
         $other = $this->course(['ClassType' => 'tutoring', 'Paid' => 0], 45);
         $invoiced = $this->billPaid($this->course(['Paid' => 0], 45));
+        $freeBilled = $this->billPaid($this->course(['Paid' => 0], 45));
+        StudentClass::query()->whereKey($freeBilled->ID)->update(['Charge' => 0]);   // bill-paid verdict, zero course fee
 
         $this->artisan('courses:auto-close-finished')
-            ->expectsOutput("closed=1 checked=4 failed=0 ids={$invoiced->ID}")->assertSuccessful();
+            ->expectsOutputToContain("closed=1 checked=5 failed=0 ids={$invoiced->ID}")->assertSuccessful();
         $this->assertSame([1, 'completed'], [(int) $invoiced->fresh()->Stop, $invoiced->fresh()->closed_reason]);
-        foreach ([$unpriced, $legacy, $other] as $open) {
+        foreach ([$unpriced, $legacy, $other, $freeBilled] as $open) {
             $this->assertSame(0, (int) $open->fresh()->Stop);
             $this->assertNull($open->fresh()->closed_reason);
         }
