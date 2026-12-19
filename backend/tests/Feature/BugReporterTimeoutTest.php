@@ -711,12 +711,12 @@ class BugReporterTimeoutTest extends TestCase
             ->assertJsonPath('data', []);
     }
 
-    public function test_auto_closes_only_14_day_silent_resolved_once_with_the_plain_reply(): void
+    public function test_auto_closes_only_3_day_silent_resolved_once_with_the_plain_reply(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-10-20 12:00:00'));
         [$admin, $reporter] = $this->seedUsers();
-        $old = $this->makeResolvedBug($admin->id, $reporter->id, Carbon::now()->subDays(15), true);
-        $young = $this->makeResolvedBug($admin->id, $reporter->id, Carbon::now()->subDays(10), true);
+        $old = $this->makeResolvedBug($admin->id, $reporter->id, Carbon::now()->subDays(4), true);
+        $young = $this->makeResolvedBug($admin->id, $reporter->id, Carbon::now()->subDays(2), true);
         $replied = $this->makeResolvedBug($admin->id, $reporter->id, Carbon::now()->subDays(16), true);
         $this->comment($replied, $reporter->id, Carbon::now()->subDays(2), false, '還是不行');
         $awaiting = $this->makeTriagedBug($admin->id, $reporter->id, Carbon::now()->subDays(20));
@@ -730,7 +730,7 @@ class BugReporterTimeoutTest extends TestCase
         $this->assertSame('resolved', $young->fresh()->status);
         $this->assertSame('resolved', $replied->fresh()->status);
         $this->assertSame('triaged', $awaiting->fresh()->status, 'auto handles the resolved queue only');
-        $reply = '超過 14 天沒收到回覆，先結案。直接在這裡回覆就會重開。';
+        $reply = '超過 3 天沒收到回覆，先結案。直接在這裡回覆就會重開。';
         $this->assertSame(1, BugReportComment::where('bug_report_id', $old->id)->where('body', $reply)->count());
 
         $this->artisan('bugs:close-stale-resolved', ['--auto' => true, '--actor' => $admin->id])->assertExitCode(0);
