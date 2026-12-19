@@ -32,6 +32,7 @@ final class PackagePaidMarks
     {
         $members = StudentClass::query()->whereIn('ID', self::courseIds($course))->get();
         foreach ($members as $member) {
+            StudentClass::recordSystemEnd($member);
             $member->update(['Paid' => 0, 'Pay' => 0, 'PayDate' => null]
                 + ($member->getAttribute('closed_reason') === 'settled' ? ['closed_reason' => 'settled_pending'] : []));
         }

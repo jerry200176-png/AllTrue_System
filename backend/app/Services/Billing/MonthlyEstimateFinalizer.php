@@ -130,6 +130,7 @@ final class MonthlyEstimateFinalizer
             // The bill now owes: a course closed while it was only an estimate was filed 'settled'; it is owing money, like any
             // course closed with an open bill (CollectionTarget::unsettle).
             if ((int) $course->Stop === 1 && in_array((string) $course->closed_reason, ['settled', 'completed'], true)) {
+                \App\Models\StudentClass::recordSystemEnd($course);
                 $course->update(['closed_reason' => 'settled_pending']);
             }
             if ($invoice->items->count() === 1) { // the one month line follows the bill, as a bill the resolver reprices does

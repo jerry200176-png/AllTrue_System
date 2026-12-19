@@ -273,6 +273,7 @@ final class CollectionTarget
         if ($ledgerBacked && self::resolvedPaid($sc)) {
             return (int) $sc->Paid;
         }
+        StudentClass::recordSystemEnd($sc); // an ended course that owes again stays ended
         $reopen = $sc->getAttribute('closed_reason') === 'settled' ? ['closed_reason' => 'settled_pending'] : [];
         $sc->update(['Paid' => 0, 'PayDate' => null] + $reopen);
 

@@ -258,6 +258,8 @@ class StudentClass extends Model
     public const END_SOURCE_RENEWAL = 'renewal';
     /** A 結束 recorded on top of an old monthly pause already stored as a close: an end, but no same-day undo. */
     public const END_SOURCE_RECLOSE = 'staff_end_reclose';
+    /** Written by the system just before a money flip or mode change would make an unrecorded close look like an old pause. */
+    public const END_SOURCE_SYSTEM = 'system_end';
 
     /**
      * #6456: the latest close record of the course is an end not undone since: marked with an end source, or a 結案
@@ -272,9 +274,27 @@ class StudentClass extends Model
         $meta = $last !== null ? (json_decode((string) $last->metadata, true) ?: []) : [];
 
         return $last !== null
-            && (in_array($meta['source'] ?? null, [self::END_SOURCE_STAFF, self::END_SOURCE_RENEWAL, self::END_SOURCE_RECLOSE], true) || ($meta['reason_code'] ?? null) === 'settled')
+            && (in_array($meta['source'] ?? null, [self::END_SOURCE_STAFF, self::END_SOURCE_RENEWAL, self::END_SOURCE_RECLOSE, self::END_SOURCE_SYSTEM], true) || ($meta['reason_code'] ?? null) === 'settled')
             && !DB::table('security_audit_events')->where('event_type', 'student_class.close_reopened')
                 ->where('subject_ref', $ref)->where('id', '>', $last->id)->exists();
+    }
+
+    /**
+     * Keep an end an end: call before a writer changes a closed course into a state an old monthly pause also used
+     * (settled -> settled_pending, or a switch to monthly). Records the current close as an end unless one is recorded.
+     * `$reasons` = the close reasons this writer is about to move away from.
+     */
+    public static function recordSystemEnd(Model $course, array $reasons = ['settled']): void
+    {
+        $reason = (string) ($course->getAttribute('closed_reason') ?? '');
+        if (!in_array($reason, $reasons, true) || self::hasRecordedEnd((int) $course->getKey())) {
+            return;
+        }
+        SecurityAuditEvent::append('student_class.closed', 'success', [
+            'actor_type' => 'system', 'actor_id' => 0,
+            'subject_type' => 'student_class', 'subject_id' => $course->getKey(),
+            'campus_id' => (int) (DB::table('Student')->where('id', (int) $course->getAttribute('StudentID'))->value('CampusID') ?: 0) ?: null,
+        ], ['reason_code' => $reason, 'source' => self::END_SOURCE_SYSTEM], true);
     }
 
     /** The committed (locked) terminal closure of a course, or null. */
