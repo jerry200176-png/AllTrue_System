@@ -213,6 +213,7 @@ POST api/v1/parent/learning-records/{learningRecord}/feedback/reply
 POST api/v1/parent/leave-cases/{id}/pick => none: books the makeup slot through the director confirm path; undone by the director (reject/regenerate), same as confirm-candidate
 POST api/v1/parent/login
 POST api/v1/parent/login-line
+POST api/v1/parent/payment-message/{studentId}/send => none: one LINE message to the parents; a message cannot be recalled, a repeat of the same text is refused for 10 minutes
 POST api/v1/parent/sessions/{sessionId}/leave
 POST api/v1/parent/switch-student
 POST api/v1/parent/telegram-bind-code

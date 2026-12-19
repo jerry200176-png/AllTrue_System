@@ -637,6 +637,7 @@
 | GET | `api/v1/parent/notification-preferences` | `ParentPortalController@getNotificationPreferences` | public |
 | PUT | `api/v1/parent/notification-preferences` | `ParentPortalController@setNotificationPreferences` | public |
 | GET | `api/v1/parent/payment-message/{studentId}` | `ParentPortalController@paymentMessage` | role+campus |
+| POST | `api/v1/parent/payment-message/{studentId}/send` | `ParentPortalController@sendPaymentMessage` | role+campus |
 | GET | `api/v1/parent/resolve-liff` | `ParentPortalController@resolveLiff` | public |
 | POST | `api/v1/parent/sessions/{sessionId}/leave` | `ParentPortalController@requestLeave` | public |
 | GET | `api/v1/parent/study-tasks` | `ParentStudyTaskController@week` | public |

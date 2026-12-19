@@ -1065,6 +1065,7 @@ Route::prefix('v1')->group(function () {
     // require_campus: these act on one campus's LINE channel or students, so a director without a campus has nothing here.
     Route::middleware(['role:director', 'require_campus', 'require_password_change'])->group(function () {
         Route::get('parent/payment-message/{studentId}', [ParentPortalController::class, 'paymentMessage']);
+        Route::post('parent/payment-message/{studentId}/send', [ParentPortalController::class, 'sendPaymentMessage']);
         Route::get('line/status', [LineWebhookController::class, 'status']);
         Route::get('telegram/bindings', [TelegramBindingReviewController::class, 'index']);
         Route::post('telegram/bindings/unbind', [TelegramBindingReviewController::class, 'unbind']);
