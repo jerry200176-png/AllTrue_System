@@ -2,6 +2,7 @@ import { mount } from '@vue/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
 import fc from 'fast-check';
 import { useParentSession } from '../useParentSession';
+import { parentLogin, parentRequestLeave } from '../../api';
 
 const key = 'parent_portal_token';
 let view;
@@ -20,6 +21,7 @@ function open() {
 afterEach(() => {
   view?.unmount();
   localStorage.removeItem(key);
+  vi.unstubAllGlobals();
 });
 
 it('invalidates all earlier views on replacement even if a value is reused', () => {
@@ -66,4 +68,19 @@ it('keeps the current view on a malformed selection result', () => {
   expect(() => session.enter('   ')).toThrow();
   expect(session.token.value).toBe('first');
   expect(localStorage.getItem(key)).toBe('first');
+});
+
+it('signs out when the server refuses this login, but not for a sign-in attempt or an earlier login', async () => {
+  localStorage.setItem(key, 'first');
+  const session = open();
+  const current = session.capture();
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ message: 'Unauthorized' }), { status: 401 })));
+  await expect(parentLogin({ Name: '甲', Phone: '0900000000' })).rejects.toMatchObject({ status: 401 });
+  await expect(parentRequestLeave('earlier', 5)).rejects.toMatchObject({ status: 401 });
+  expect(current()).toBe(true);
+  await expect(parentRequestLeave('first', 5)).rejects.toMatchObject({ status: 401 });
+  expect(current()).toBe(false);
+  expect(session.token.value).toBe('');
+  expect(session.changedElsewhere.value).toBe(false);
+  expect(localStorage.getItem(key)).toBeNull();
 });

@@ -54,6 +54,7 @@
 import { ref, watch } from 'vue';
 import { isMakeupTime } from '../../lib/makeupTime';
 import { trackedFetch as fetch } from '../../lib/loadingBar';
+import { reportExpiredParentLogin } from '../../composables/useParentSession';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 
@@ -107,6 +108,7 @@ async function request(scope, action, body) {
       ...(body && { method: 'POST', body: JSON.stringify(body) }),
     });
     const json = await res.json().catch(() => null);
+    if (res.status === 401) reportExpiredParentLogin(scope.token);
     if (!controller.signal.aborted) return { ok: res.ok, status: res.status, data: json?.data };
   } catch {
     // A lost reply, including an interrupted POST, requires a fresh read.
