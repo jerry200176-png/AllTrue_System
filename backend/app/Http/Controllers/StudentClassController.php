@@ -4742,10 +4742,13 @@ class StudentClassController extends Controller
             if (!empty($lockedSessionIdMap)) {
                 $movableQuery->whereNotIn('id', array_keys($lockedSessionIdMap));
             }
+            // #6442: only a lesson nobody placed by hand may be pulled here. One a person already placed
+            // (made up, moved, or set off the fixed schedule) stays put, so a second 補排 cannot undo the first.
             $movableSession = $movableQuery
                 ->orderBy('SessionDate', 'desc')
                 ->orderBy('StartTime', 'desc')
-                ->first();
+                ->get()
+                ->first(fn (ClassSession $row) => $this->systemMayMoveSession($row));
 
             $packageHasCapacity = true;
             $isSharedPackage = false;
@@ -4828,6 +4831,22 @@ class StudentClassController extends Controller
             '_existing_session' => $existing,
             '_movable_session' => $movableSession,
         ];
+    }
+
+    /**
+     * A lesson nobody has placed by hand: on the fixed schedule, still on the day it was created for, and not
+     * one this endpoint added or moved (its notes mark those when the row predates the original-slot column).
+     */
+    private function systemMayMoveSession(ClassSession $row): bool
+    {
+        $note = (string) $row->Note;
+        if ($row->IsContractException || str_contains($note, '系統調整堂次') || str_contains($note, '系統加課')) {
+            return false;
+        }
+
+        return !$row->OriginalSessionDate
+            || ContractSessionSchedule::normalizeDateString($row->OriginalSessionDate)
+                === ContractSessionSchedule::normalizeDateString($row->SessionDate);
     }
 
     /**

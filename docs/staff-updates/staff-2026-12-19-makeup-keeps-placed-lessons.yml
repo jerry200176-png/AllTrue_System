@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-19-makeup-keeps-placed-lessons
+    published_at: "2026-12-19"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 補排不會再挪走剛補排的那堂
+    summary: 堂數固定的課程連續補排時，前一次補排好的日期會留著。
+    items:
+      - category: fixed
+        text: 在預排日期按「補排此堂」，系統只會挪還沒調整過的堂次，剛補排或調課過的堂次不會被挪回預排。
+      - category: improved
+        text: 堂數都已排定時，補課表單改提供「續課」，要多上一堂請先續課或調課。
+    source_refs:
+      - "changelog:2026-12-19:makeup-keeps-placed-lessons"

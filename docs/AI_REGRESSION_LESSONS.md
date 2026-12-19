@@ -1995,3 +1995,9 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 
 - **現象**：一班 train 目標是較早的 SHA，Founder 還沒按 approve；排程看到「已有 train 在等」就不再發新的。結果之後合併的 13 個 PR（包含 Founder 已批准的 drop migration）都卡在後面，一次核准只能上一小段。
 - **作法**：請 Founder 按之前，先比對 train 的 `Resolved activation target` 與 `origin/main`。如果 train 還沒核准、而且已經落後，就取消它（`waiting` 狀態要用 `actions/runs/{id}/force-cancel`），再 dispatch `release-train`，讓一次核准涵蓋全部。drop／contract migration 要等移除讀取端的 PR 先上線，才能合併（expand → contract），不可以跟讀取端移除排在同一班。
+
+### R165. 補排只能挪「沒人排過」的堂；第二次補排不可把第一次挪回去（in-app #679／#6442，2026-12-19）
+
+- **現象**：堂數固定、沒有空堂的課，在「預排」日期按「補排此堂」，系統把最後一堂未上課挪過去；再補排另一個日期時，又挪了剛補排好的那堂，前一個日期退回「預排」。
+- **強制規則**：`StudentClassController::detectAddSessionConflict` 選要挪的堂（add-session 與 add-session/check 共用）只取 `systemMayMoveSession()` 為真的堂：不在固定時段外（`IsContractException`）、還在出生日（`OriginalSessionDate`）、不是 add-session 加或挪過的（備註「系統加課／系統調整堂次」，給沒有出生日的舊列）。沒有可挪的堂時照容量回 `SESSIONS_FULL`；補課表單（`QuickAddSessionModal`）收到它時把沒用的「重新檢查」換成「續課」，不加說明文字。
+- **測試**：`AddSessionConflictTest::test_second_makeup_never_moves_*`（依回報順序重現，含使用者自己填備註的挪堂）、`QuickAddSessionModal.test.js`。
