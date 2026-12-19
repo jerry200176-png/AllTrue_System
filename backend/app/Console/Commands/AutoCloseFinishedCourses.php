@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\DB;
  * last 30 days (none ahead either) closes itself as 「已完課」. The 30 days keep the renewal reminder up first.
  * 「Finished」 is the course list's own verdict (StudentClassActivity): settled per the bills, and lessons recounted, not the
  * stored counters. Left open too: a payment report waiting for 確認入帳, a lesson nobody marked, a course a person reopened.
+ * The preview counts every payment basis; a real run closes only the bill-paid ones (Founder 2026-12-19).
  * Trials and never-used rows are left alone. Shared plans are never closed one member at a time (same rule as the manual close). Undo: a super admin reopens; directors renew with 續課.
  */
 class AutoCloseFinishedCourses extends Command
@@ -24,6 +25,9 @@ class AutoCloseFinishedCourses extends Command
     protected $description = 'Close fully used, fully paid count-mode courses idle for 30 days';
 
     public const IDLE_DAYS = 30;
+
+    /** A real run closes at most this many, lowest ID first, so a wrong rule shows up small. The preview is not capped. */
+    public const MAX_PER_RUN = 50;
 
     public function handle(StudentClassActivity $activity): int
     {
@@ -49,6 +53,9 @@ class AutoCloseFinishedCourses extends Command
         $closed = [];
         $failed = 0;
         foreach ($ids as $id) {
+            if (!$this->option('dry-run') && count($closed) >= self::MAX_PER_RUN) {
+                break;
+            }
             try {
                 $basis = $this->closeOne((int) $id, $activity);
                 if ($basis !== null) {
@@ -89,6 +96,11 @@ class AutoCloseFinishedCourses extends Command
             }
             if ($this->option('dry-run')) {
                 return $basis;
+            }
+            // FSD-2026-12-19-BATCH item 2: only a course whose bills are fully paid closes itself.
+            // Zero price, the old 已繳 flag alone, and anything else stay open for a person.
+            if ($basis !== 'invoice') {
+                return null;
             }
             $sc->Stop = 1;
             $sc->closed_reason = 'completed';
