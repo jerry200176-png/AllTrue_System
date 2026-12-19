@@ -175,11 +175,33 @@ class MonthlyPauseVsEndTest extends TestCase
             $this->assertSame(1, DB::table('security_audit_events')->where('event_type', 'student_class.closed')
                 ->where('subject_ref', \App\Models\SecurityAuditEvent::ref('student_class', $course->ID))->count());
 
+            // A close recorded on top of a close grants no same-day undo, not even to the person who pressed it.
+            $this->lifecycle($course, ['action' => 'resume'])->assertStatus(409)->assertJsonPath('error_code', 'course_closed_use_renewal');
             Carbon::setTestNow('2026-08-20 09:00:00');
             $this->lifecycle($course, ['action' => 'resume'])->assertStatus(409)->assertJsonPath('error_code', 'course_closed_use_renewal');
             $this->assertSame(1, (int) $course->fresh()->Stop);
             Carbon::setTestNow('2026-08-19 12:00:00');
         }
+    }
+
+    public function test_end_on_a_monthly_row_already_closed_otherwise_never_opens_a_resume(): void
+    {
+        foreach (['settled', 'converted_trial'] as $reason) { // no close record (before 2026-12-05)
+            $course = $this->monthlyCourse(['Paid' => 1]);
+            DB::table('StudentClass')->where('ID', $course->ID)->update(['Stop' => 1, 'closed_reason' => $reason]);
+            $this->lifecycle($course->fresh(), ['action' => 'pause', 'reason' => 'settled'])->assertOk();
+            $this->lifecycle($course, ['action' => 'resume'])->assertStatus(409)->assertJsonPath('error_code', 'course_closed_use_renewal');
+            Carbon::setTestNow('2026-08-20 09:00:00');
+            $this->lifecycle($course, ['action' => 'resume'])->assertStatus(409)->assertJsonPath('error_code', 'course_closed_use_renewal');
+            $this->assertSame(1, (int) $course->fresh()->Stop);
+            Carbon::setTestNow('2026-08-19 12:00:00');
+        }
+        // 退費 is terminal: neither a 結束 nor a resume touches it.
+        $course = $this->monthlyCourse(['Paid' => 1]);
+        DB::table('StudentClass')->where('ID', $course->ID)->update(['Stop' => 1, 'closed_reason' => 'refunded']);
+        $this->lifecycle($course->fresh(), ['action' => 'pause', 'reason' => 'settled'])->assertStatus(422);
+        $this->lifecycle($course, ['action' => 'resume'])->assertStatus(422);
+        $this->assertSame([1, 'refunded'], [(int) $course->fresh()->Stop, $course->fresh()->closed_reason]);
     }
 
     public function test_paused_course_with_an_earlier_unpaid_bill_reads_as_ended_unpaid_once_the_contract_is_over(): void
