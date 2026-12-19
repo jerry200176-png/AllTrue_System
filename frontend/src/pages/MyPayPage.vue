@@ -36,7 +36,7 @@
             <div v-for="level in levels" :key="level.key"><dt :class="factLabel">{{ level.label }}時薪</dt><dd class="tw:m-0 tw:font-semibold">NT$ {{ fmt(rule.base_rates[level.key]) }}</dd></div>
           </dl>
           <ul class="tw:mt-3 tw:mb-0 tw:pl-5">
-            <li>每堂薪水 = 時數 × 時薪。時數照課程排定的長度算。</li>
+            <li>每堂薪水 = 時數乘以時薪。時數照課程排定的長度算。</li>
             <li>同一時段同時上好幾堂（併堂）：這段時間只算一次，用最高的時薪，每多一堂每小時加 NT$ {{ fmt(rule.concurrency_bonus) }}。錢記在時薪最高那一堂，其他堂只算沒重疊的時間（整堂重疊就是 NT$ 0）。</li>
             <li>要點名完成的課才會算進來。</li>
           </ul>
@@ -50,7 +50,7 @@
             <span class="tw:text-tpl-body tw:font-semibold">{{ s.student_name }}</span>
             <span class="tw:text-right tw:text-tpl-body tw:font-semibold tw:tabular-nums">NT$ {{ fmt(s.session_salary) }}</span>
             <span class="tw:col-span-2 tw:text-tpl-body tw:text-tpl-secondary tw:tabular-nums tw:md:col-span-1">{{ String(s.session_date || "").slice(5) }} {{ s.start_time }}–{{ s.end_time }}・{{ s.subject }}・{{ s.level_label }}</span>
-            <span class="tw:col-span-2 tw:text-tpl-body tw:text-tpl-secondary tw:tabular-nums tw:md:col-span-1 tw:md:text-right">{{ classTypeLabel(s.class_type) }}・{{ s.hours }} 小時<template v-if="s.concurrency_bonus_amount < 0 && Number(s.session_salary) === 0">・併堂，算在同時段另一堂</template><template v-else-if="s.concurrency_bonus_amount < 0">・併堂，只算沒重疊的時間</template><template v-else> × {{ fmt(s.effective_rate) }}<template v-if="s.concurrency_bonus_amount > 0"> + 併堂 {{ fmt(s.concurrency_bonus_amount) }}</template></template></span>
+            <span class="tw:col-span-2 tw:text-tpl-body tw:text-tpl-secondary tw:tabular-nums tw:md:col-span-1 tw:md:text-right">{{ classTypeLabel(s.class_type) }}・{{ s.hours }} 小時<template v-if="s.concurrency_bonus_amount < 0 && Number(s.session_salary) === 0">・併堂，算在同時段另一堂</template><template v-else-if="s.concurrency_bonus_amount < 0">・併堂，只算沒重疊的時間</template><template v-else>，時薪 {{ fmt(s.effective_rate) }}<template v-if="s.concurrency_bonus_amount > 0"> + 併堂 {{ fmt(s.concurrency_bonus_amount) }}</template></template></span>
           </li>
         </ul>
       </SectionCard>
