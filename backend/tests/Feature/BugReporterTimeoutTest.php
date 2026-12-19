@@ -128,7 +128,7 @@ class BugReporterTimeoutTest extends TestCase
             if ($field === 'producer') $m['producer'] = 'untrusted_producer';
             elseif ($field === 'window_days_type') $m['context']['window_days'] = '14';
             else $m['context'][$field] = match ($field) {
-                'queue' => 'resolved', 'window_days' => $rebind ? 6 : 7,
+                'queue' => 'resolved', 'window_days' => $rebind ? 2 : 3,
                 'status_log_id' => 999999, 'status_log_sha256' => str_repeat('0', 64),
             };
             $changes = ['metadata' => json_encode($m, JSON_THROW_ON_ERROR)];

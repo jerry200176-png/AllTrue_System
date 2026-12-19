@@ -94,7 +94,7 @@ final class NativeInappCommentOrigin
                     if (($m['producer'] ?? null) !== 'reporter_timeout') continue;
                     $queue = $context['queue'] ?? null; $days = $context['window_days'] ?? null;
                     if (!in_array($queue, ['awaiting_reporter', 'resolved', 'legacy_resolved'], true)
-                        || ($queue === 'legacy_resolved' ? $days !== null : (!is_int($days) || $days < 7))) continue;
+                        || ($queue === 'legacy_resolved' ? $days !== null : (!is_int($days) || $days < ($queue === 'resolved' ? \App\Services\BugReportService::REPORTER_TIMEOUT_MIN_DAYS : 7)))) continue;
                     $log = $logs->get($context['status_log_id'] ?? 0);
                     if (!($log instanceof BugReportStatusLog) || (int) $log->getAttribute('changed_by') !== $m['author_id']
                         || $log->getAttribute('from_status') !== ($queue === 'awaiting_reporter' ? 'triaged' : 'resolved')
