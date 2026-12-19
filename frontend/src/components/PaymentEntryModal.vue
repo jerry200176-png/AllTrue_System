@@ -11,7 +11,7 @@
       <form class="tw:contents" @submit.prevent="submit">
         <DialogHeader class="tw:p-6 tw:pr-14 tw:pb-4 tw:text-left">
           <DialogTitle class="tw:text-tpl-list tw:font-bold tw:text-balance">{{ formTitle }}</DialogTitle>
-          <DialogDescription class="tw:text-tpl-caption tw:text-tpl-secondary"><span class="tw:font-semibold tw:whitespace-nowrap tw:text-foreground">{{ row?.student_name }}</span>・<span class="tw:inline-block">{{ row?.subject }}</span></DialogDescription>
+          <DialogDescription class="tw:text-tpl-body tw:text-tpl-secondary"><span class="tw:font-semibold tw:whitespace-nowrap tw:text-foreground">{{ row?.student_name }}</span>・<span class="tw:inline-block">{{ row?.subject }}</span></DialogDescription>
         </DialogHeader>
 
         <div class="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:gap-4 tw:overflow-y-auto tw:px-6 tw:pb-4 tw:text-tpl-body">
@@ -21,7 +21,7 @@
               <div v-if="monthlyQuote.amount !== null" :class="factClass"><dt :class="factLabel">送出時應收</dt><dd :class="factValue">NT$ {{ monthlyQuote.amount.toLocaleString('zh-TW') }}</dd></div>
             </template>
             <template v-else>
-              <div v-if="row?.billing_period" :class="factClass"><dt :class="factLabel">期別</dt><dd :class="factValue">{{ row.billing_period }}<small v-if="periodRange" class="pe-period-range tw:ml-1 tw:inline-block tw:whitespace-nowrap tw:text-tpl-caption tw:font-normal tw:text-tpl-secondary">（{{ periodRange }}）</small></dd></div>
+              <div v-if="row?.billing_period" :class="factClass"><dt :class="factLabel">期別</dt><dd :class="factValue">{{ row.billing_period }}<small v-if="periodRange" class="pe-period-range tw:ml-1 tw:inline-block tw:whitespace-nowrap tw:text-tpl-body tw:font-normal tw:text-tpl-secondary">（{{ periodRange }}）</small></dd></div>
               <div v-if="row?.payable_status !== 'unbilled'" :class="factClass"><dt :class="factLabel">{{ row?.payable_status === 'invoiced' ? '帳單應繳' : '應繳' }}</dt><dd :class="factValue">NT$ {{ Number(row?.payable_amount ?? 0).toLocaleString('zh-TW') }}</dd></div>
               <div v-else :class="factClass"><dt :class="factLabel">應繳</dt><dd :class="[factValue, 'tw:text-[var(--ds-warning-text)]']">還沒開帳單</dd></div>
               <div v-if="row?.estimated_amount != null" :class="factClass"><dt :class="factLabel">估算</dt><dd :class="[factValue, 'tw:font-normal tw:text-tpl-secondary']">NT$ {{ Number(row.estimated_amount).toLocaleString('zh-TW') }}</dd></div>
@@ -132,7 +132,7 @@ const sheet = computed(() => props.placement === 'right');
 // 'right' docks the form as a side sheet; the default is the centred dialog. Both share one body and the same focus trap, Esc and scroll lock.
 const shellProps = computed(() => (sheet.value ? { side: 'right', closeButtonAttrs: { class: 'tw:min-h-0 tw:border-0 tw:bg-transparent tw:p-3.5 tw:-m-3.5 tw:shadow-none' } } : {}));
 const factClass = 'tw:flex tw:flex-wrap tw:items-baseline tw:justify-between tw:gap-x-4 tw:gap-y-1 tw:px-4 tw:py-3';
-const factLabel = 'tw:text-tpl-caption tw:text-tpl-secondary';
+const factLabel = 'tw:text-tpl-body tw:text-tpl-secondary';
 const factValue = 'tw:m-0 tw:text-right tw:font-semibold tw:tabular-nums';
 const fieldClass = 'tw:grid tw:gap-2';
 const labelClass = 'tw:text-tpl-body tw:font-semibold tw:text-foreground';
@@ -140,7 +140,7 @@ const inputClass = 'tw:h-11 tw:bg-background tw:text-tpl-body tw:md:text-tpl-bod
 const methodClass = 'tw:flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:justify-center tw:gap-2 tw:rounded-full tw:border tw:border-solid tw:px-4 tw:text-tpl-body tw:text-foreground tw:has-[:focus-visible]:ring-3 tw:has-[:focus-visible]:ring-ring/50';
 const checkClass = 'tw:mt-2 tw:flex tw:min-h-11 tw:cursor-pointer tw:items-start tw:gap-2 tw:text-tpl-body';
 const checkboxClass = 'tw:mt-0.5 tw:size-5 tw:shrink-0 tw:accent-foreground';
-const hintClass = 'tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary tw:text-pretty';
+const hintClass = 'tw:m-0 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty';
 const LEGACY_ZERO_FEE_HELP = '這門課費用是 0，無須繳費，不需要補登收款，也不需要改成未繳。若這門課其實要收費，請先到課程管理設定費用，再回來補登。';
 const BILLING_MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const periodRange = computed(() => (props.row?.billing_period_start && props.row?.billing_period_end ? `${props.row.billing_period_start.replaceAll("-", "/")}–${props.row.billing_period_end.replaceAll("-", "/")}` : ""));
