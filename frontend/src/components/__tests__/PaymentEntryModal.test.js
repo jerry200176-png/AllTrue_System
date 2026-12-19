@@ -268,20 +268,22 @@ describe('PaymentEntryModal — side sheet placement (#4659 step 3)', () => {
     w.unmount();
   });
 
-  it('Esc, 取消 and the backdrop do not close the form while a save is in flight', async () => {
+  it.each(['right', 'center'])('Esc, the backdrop and 取消 do not close the %s form while a save is in flight', async (placement) => {
     global.fetch.mockReturnValue(new Promise(() => {}));
-    const w = portalMount(PaymentEntryModal, { attachTo: document.body, props: { show: false, row, placement: 'right' } });
+    const w = portalMount(PaymentEntryModal, { attachTo: document.body, props: { show: false, row, placement } });
     await w.setProps({ show: true });
     await nextTick();
     document.body.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }));
     await nextTick();
-    const panel = document.body.querySelector('[role="dialog"]');
-    panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    document.body.querySelector('[data-slot="sheet-overlay"]')?.click();
+    document.querySelector('[role="dialog"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    const overlay = document.body.querySelector('[data-slot="sheet-overlay"], [data-slot="dialog-overlay"]');
+    expect(overlay).not.toBeNull();
+    overlay.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
+    overlay.click();
     await nextTick();
-    expect([...document.querySelectorAll('.pe-actions button')].find((b) => b.textContent.trim() === '取消').disabled).toBe(true);
+    const cancel = [...document.querySelectorAll('.pe-actions button')].find((b) => b.textContent.trim() === '取消');
+    expect(cancel.disabled).toBe(true);
     expect(w.emitted('close')).toBeUndefined();
-    w.unmount();
   });
 
   it('shows the cycle range next to the billing period (in-app #514)', async () => {

@@ -10,7 +10,7 @@
     >
       <form class="tw:contents" @submit.prevent="submit">
         <DialogHeader class="tw:p-6 tw:pr-14 tw:pb-4 tw:text-left">
-          <DialogTitle class="tw:text-tpl-list tw:font-bold tw:text-balance">{{ formTitle }}</DialogTitle>
+          <DialogTitle class="tw:text-tpl-list tw:font-bold tw:text-balance">{{ sheet ? formTitle : '登記收款' }}</DialogTitle>
           <DialogDescription class="tw:text-tpl-body tw:text-tpl-secondary"><span class="tw:font-semibold tw:whitespace-nowrap tw:text-foreground">{{ row?.student_name }}</span>・<span class="tw:inline-block">{{ row?.subject }}</span></DialogDescription>
         </DialogHeader>
 
@@ -92,7 +92,7 @@
           <Button type="button" variant="outline" :class="[control.page, 'tw:min-w-0 tw:flex-1 tw:sm:flex-none']" :disabled="submitting" @click="requestClose">取消</Button>
           <Button v-if="nextOffer && !legacyBackfill" type="button" variant="outline" :class="[control.page, 'tw:min-w-0 tw:flex-2 tw:sm:flex-none']" :disabled="saveDisabled" data-testid="pe-save-next" @click="submit(true)">儲存並看下一筆未繳</Button>
           <Button type="submit" :class="[control.page, 'tw:order-first tw:basis-full tw:sm:order-none tw:sm:basis-auto']" :disabled="saveDisabled" :aria-busy="submitting || undefined">
-            {{ submitting ? '處理中…' : (form.free_gift ? `登錄${FREE_GIFT_LABEL}帳單` : formTitle) }}
+            {{ submitting ? '處理中…' : (form.free_gift ? `登錄${FREE_GIFT_LABEL}帳單` : '登記收款') }}
           </Button>
         </DialogFooter>
       </form>
