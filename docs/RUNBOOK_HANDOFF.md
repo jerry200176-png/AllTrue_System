@@ -1,6 +1,6 @@
 # 交接狀態 Handoff（活的；每個 milestone 由 coordinator 更新）
 
-Updated: 2026-11-28 06:15 UTC（`origin/main` `d770d50e3`；deploy run `46113075733` 已上線，無 waiting approve train）
+Updated: 2026-12-19 08:30 UTC（`origin/main` `b28a76c83` 已由 `deploy.yml` run `50459005447` 上線；無 waiting train）
 Source SHA: main（以 GitHub 為準）
 Owner: coordinator（每個 milestone、PR merge、deploy 後更新；完成的項目直接刪除）
 
@@ -18,15 +18,23 @@ The trackers hold the full detail: flow is #4953 and UI is #4989. This file only
 
 | 項目 | 狀態 | 下一步（誰） | 去哪看 |
 |---|---|---|---|
-| Release | `origin/main` `d770d50e3`（#5722）已由 `deploy.yml` run `46113075733` 成功部署；目前無 `status=waiting` 的 release train。 | 正常持續交付 | `gh run list --workflow deploy.yml --status waiting` |
-| 進行中 PR | `#5723`（登帳引導共用方案）、`#5672`（Dependabot GitHub Actions）、`#5627`（skeleton flash）。 | 依 CI / review 收尾 | `gh pr list --state open` |
+| Release | `origin/main` `b28a76c83`（#6452、#6455）已上線；release train 無 migration 時 agent 可自行核准（Founder 2026-12-10）。 | 正常持續交付 | `gh run list --workflow deploy.yml --status waiting` |
+| 進行中 PR | `#6438`（fork 貢獻者，#3967）待審；`#6441`（LICENSE）。 | 依 CI / review 收尾 | `gh pr list --state open` |
+| 簡化計畫（Founder 2026-12-19） | 先量使用量再減；月結「暫停」與「結束」分開存。 | 做 `#6456`（agent） | `#6456` |
+| 月結月中停課（in-app 680） | `#6452` 已上線：月底前顯示「本月尚未結束」，不提早收款。剩兩個 P3：月中仍可按「確認不收」、點名重算會重設停課。 | 開 follow-up（agent） | `#6448`、`#6452` |
+| 跨科轉用照金額（#6188） | `#6455` 已上線；餘額留在原科。 | 觀察；P3 見 PR 留言 | `#6455` |
+| 主機資料夾權限（#6387） | 診斷已上線，等每日 Pi Health 報告。 | 2026-12-20 09:00（台北）後讀報告並修（agent） | `#6387`、`#6389` |
+| 大安學費核對（#5618） | 帳務一致性檢查全過；少數未收／未開單需主任看。 | 給主任短清單（agent 準備） | `#5618` |
+| Sentry N+1（#6424） | 工單只有截斷的 SQL，定位不到路徑。 | 需 Sentry 事件內容（route／stack） | `#6424` |
+| 可直接做 | `#5178` 第 2 部分、`#4335`、`#6440`、`#6169`。 | agent 依序 | 各 issue |
+| 每週學習（跨 repo） | 雲端排程每週一 09:00 讀 engineering-intelligence 報告，最多開 3 張 `learning:` 小實驗工單。 | 首次 2026-12-21 | engineering-intelligence「Weekly top 3 log」 |
 | 工程治理 / 成熟度（M4–M8） | `#868`–`#870`、`#872`–`#873`、`#875`–`#886`、`#890`–`#892` 皆已結案；仍開：**`#871`（Land queue）、`#887`（主機硬化）、`#888`（IAM 盤點）、`#889`（個資與保存）**。 | 聚焦剩餘 4 項與 `SOP_MATURITY.md` | `docs/SOP_MATURITY.md` |
 | 資料保存期限與個資（#889） | Founder 2026-11-17 已定保存期限表；`#5421`（`privacy:prune-logs`）已上線；學生 2 年去識別化試跑 0 人符合（2027-09 前再做）。尚待收斂：`purgeStudentRecords()` 補清孤兒個資表、上傳附件由 `public` disk 轉受保護存取。 | 拆小 PR 依序收斂 | `#889`、`docs/REF_PRIVACY_DATA_INVENTORY.md` |
 | 四校資料治理（2026-11-23） | 四校唯讀掃描與 12 項帳務指標、簽到補登 POP 預演（寫入與待審均為 0）已完成。剩餘：新店 2 筆作廢帳單收據 + 1 筆已付清課程旗標未同步（F2，待精確重驗與核准）、717 筆排課關聯候選預演、以及 1–10 月未涵蓋帳單等總部回填確認。 | 總部回填 + 工程準備精確 POP 證據包 | 本地私有證據目錄（不進公開 repo） |
 | DB 時鐘 (#5276) | 摘要與排課生成仍用資料庫時鐘。 | 需正式 DB 時區查詢結果 | `#5276` |
 | UI 改版 (#4989) & OSS 正確性 (#4991) | 依 tracker 順序持續推進。 | 見 tracker 最新留言 | `#4989`、`#4991` |
 
-**等 Founder：** 目前無 waiting `deploy.yml` train；其餘看 `needs-founder` 標籤（`#5475`、`#4261`、`#3419`：`gh issue list --label needs-founder`）。
+**等 Founder：** 只報重大決策與非他不可的事（Founder 2026-12-19：不要工單總整理、不要英文、能自己做的不要丟給他）。目前：是否停用少用的收費方式（時薪制／實際時長扣堂）待回覆；其餘看 `gh issue list --label needs-founder`。
 
 **Founder 已定（近況摘要，權威定義見 `docs/governance/FOUNDER_STANDING_DECISIONS.md`）：** 2026-11-17：`#889` 保存期限表選項 A；帳務計畫 4 項照推薦。2026-11-27：AI 唯讀金鑰可讀分校學校名稱與人數（`#5681`）。2026-11-28：`schoolExamReferenceData.generated.js` 原地修改且通過純資料驗證時不因缺 patch 卡住自動上線（`#5706`）。
 
