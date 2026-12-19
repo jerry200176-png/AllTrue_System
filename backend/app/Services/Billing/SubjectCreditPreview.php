@@ -153,7 +153,8 @@ final class SubjectCreditPreview
         // The separate existing-course allocation path keeps the strict rule and refuses such a source.
         $leftover = $sourceEvidenceOnly ? 0 : SubjectCreditTransfer::keptRemainder((int) $source->ID);
         if (!$rate->multipliedBy((int) $source->SessionCount)->plus($leftover)->isEqualTo($paid)
-            || !BigRational::of((string) $target->Rate)->multipliedBy((int) $target->SessionCount)->isEqualTo((int) $target->Charge)) {
+            || !BigRational::of((string) $target->Rate)->multipliedBy((int) $target->SessionCount)
+                ->plus($sourceEvidenceOnly ? 0 : SubjectCreditTransfer::keptRemainder((int) $target->ID))->isEqualTo((int) $target->Charge)) { // a destination may hold a kept remainder too
             $this->refuse('subject_credit_price_unproven', '合約單價、堂數與學費未能完全對上，請先核對原約定價格。');
         }
 
@@ -208,7 +209,7 @@ final class SubjectCreditPreview
         if (!$sourceEvidenceOnly && !$perTarget->isEqualTo($rate)) {
             $destinationSessions = BigRational::of($amount)->dividedBy($perTarget)->quotient()->toInt();
             if ($destinationSessions < 1) {
-                $this->refuse('subject_credit_too_small', '轉出的 ' . number_format($amount) . ' 元不夠換目的科一堂，請多轉幾堂。');
+                $this->refuse('subject_credit_too_small', '轉出的 ' . number_format($amount) . ' 元不夠換目的科一堂' . ($moving >= $available ? '，可轉的堂數已全部算入。' : '，請多轉幾堂。'));
             }
             try {
                 $movedAmount = $perTarget->multipliedBy($destinationSessions)->toInt();

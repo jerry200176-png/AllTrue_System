@@ -530,4 +530,23 @@ class SubjectCreditTransferTest extends TestCase
     {
         return $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/subject-credit-transfer", $input);
     }
+
+    /** FSD-2026-12-19-BATCH item 1: a contract that kept a remainder is still a valid destination for a later transfer. */
+    public function test_a_course_that_kept_a_remainder_can_be_the_destination_of_a_later_transfer(): void
+    {
+        [$token, $source, $template, $invoice] = $this->fixture();
+        $template->forceFill(['Rate' => 1000, 'Charge' => 8000, 'SessionDuration' => 60])->save();
+        $input = ['target_course_id' => $template->ID, 'sessions' => 1];
+        $p = $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/subject-credit-transfer/preview", $input)->assertOk();
+        $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/subject-credit-transfer",
+            $input + ['state_hash' => $p->json('state_hash'), 'reason' => 'r', 'idempotency_key' => 'review-key-0001'])->assertCreated();
+        $this->assertSame(500, \App\Models\SubjectCreditTransfer::keptRemainder((int) $source->ID));
+        // A third, plain paid course in another subject now tries to move money INTO the math subject using $source as template.
+        $c = \App\Models\StudentClass::create(array_replace($source->fresh()->only(['StudentID','GradeID','TeacherID','by1','Period','StartDate','TotalHours','Pay','Paid','PayDate','Disconunt','rate_unit','MDate','ScheduleMode','SessionDuration','deduction_basis','ClassType']),
+            ['SubjectID' => 970003, 'Rate' => 1500, 'Charge' => 12000, 'Pay' => 12000, 'Paid' => 1, 'Stop' => 0, 'SessionCount' => 8, 'UsedSessions' => 0, 'RemainingSessions' => 8]));
+        $inv = \App\Models\Invoice::create(['StudentID' => $c->StudentID, 'StudentClassID' => $c->ID, 'IssueDate' => '2026-09-01', 'TotalAmount' => 12000, 'PaidAmount' => 12000, 'Status' => 'paid', 'ScheduleModeAtIssue' => 'count']);
+        \App\Models\InvoiceItem::create(['InvoiceID' => $inv->id, 'StudentClassID' => $c->ID, 'Description' => 'c', 'Amount' => 12000]);
+        \App\Models\Payment::create(['InvoiceID' => $inv->id, 'Amount' => 12000, 'PaidAt' => '2026-09-01', 'Method' => 'cash']);
+        $this->withToken($token)->postJson("/api/v1/student-classes/{$c->ID}/subject-credit-transfer/preview", ['target_course_id' => $source->ID, 'sessions' => 1])->assertOk()->assertJsonPath('plan.destination_sessions', 1);
+    }
 }
