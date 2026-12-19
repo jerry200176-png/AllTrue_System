@@ -1,6 +1,6 @@
 # 交接狀態 Handoff（活的；每個 milestone 由 coordinator 更新）
 
-Updated: 2026-12-19 08:30 UTC（`origin/main` `b28a76c83` 已由 `deploy.yml` run `50459005447` 上線；無 waiting train）
+Updated: 2026-12-19 14:40 UTC（`origin/main` `5db62fe47`（#6458）已由 release train run `50486646070` 上線；無 waiting train）
 Source SHA: main（以 GitHub 為準）
 Owner: coordinator（每個 milestone、PR merge、deploy 後更新；完成的項目直接刪除）
 
@@ -18,9 +18,11 @@ The trackers hold the full detail: flow is #4953 and UI is #4989. This file only
 
 | 項目 | 狀態 | 下一步（誰） | 去哪看 |
 |---|---|---|---|
-| Release | `origin/main` `b28a76c83`（#6452、#6455）已上線；release train 無 migration 時 agent 可自行核准（Founder 2026-12-10）。 | 正常持續交付 | `gh run list --workflow deploy.yml --status waiting` |
+| Release | `origin/main` `5db62fe47`（#6452、#6455、#6458）已上線；release train 無 migration 時 agent 可自行核准（Founder 2026-12-10）；核准前先看過受影響畫面的前後對照圖。 | 正常持續交付 | `gh run list --workflow deploy.yml --status waiting` |
 | 進行中 PR | `#6438`（fork 貢獻者，#3967）待審；`#6441`（LICENSE）。 | 依 CI / review 收尾 | `gh pr list --state open` |
-| 簡化計畫（Founder 2026-12-19） | 先量使用量再減；月結「暫停」與「結束」分開存。 | 做 `#6456`（agent） | `#6456` |
+| 簡化計畫（Founder 2026-12-19） | 月結「暫停」與「結束」分開存：`#6458` 已上線。後續（已結束的課維持結束）在 branch `fix/close-guard-gaps`，送審中。舊的月結暫停仍顯示成已結案，改標示屬資料修正，需 Founder GO。 | 合併後續 PR；再量使用量（agent） | `#6456` |
+| 不自動發訊息給家長（Founder 2026-12-19） | 繳費單由主任按鈕手動傳；上課前一天提醒不自動發。 | 做手動傳送按鈕（agent） | `#6425`、`#6459` |
+| 優先順序（Founder 2026-12-19） | AllTrue 優先於其他專案。接下來：`#6461` 老闆每日摘要 → `#6425` 手動傳繳費單 → `#6460` 老師看自己的堂數。 | agent 依序 | 各 issue |
 | 月結月中停課（in-app 680） | `#6452` 已上線：月底前顯示「本月尚未結束」，不提早收款。剩兩個 P3：月中仍可按「確認不收」、點名重算會重設停課。 | 開 follow-up（agent） | `#6448`、`#6452` |
 | 跨科轉用照金額（#6188） | `#6455` 已上線；餘額留在原科。 | 觀察；P3 見 PR 留言 | `#6455` |
 | 主機資料夾權限（#6387） | 診斷已上線，等每日 Pi Health 報告。 | 2026-12-20 09:00（台北）後讀報告並修（agent） | `#6387`、`#6389` |
