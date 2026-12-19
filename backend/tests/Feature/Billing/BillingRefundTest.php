@@ -70,7 +70,7 @@ class BillingRefundTest extends TestCase
     {
         $c = $this->course();
         $this->withToken($this->token())->getJson("/api/v1/student-classes/{$c->ID}/refund/preview")->assertOk()
-            ->assertExactJson(['paid' => 4000, 'used_lessons' => 2, 'rate' => 500, 'refundable' => 3000]);
+            ->assertExactJson(['paid' => 4000, 'used_lessons' => 2, 'rate' => 500, 'refundable' => 3000, 'kept_remainder' => 0]);
     }
 
     public function test_refund_balances_the_books_and_ends_the_contract(): void

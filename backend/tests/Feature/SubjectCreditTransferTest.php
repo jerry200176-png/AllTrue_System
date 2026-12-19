@@ -2,7 +2,8 @@
 
 namespace Tests\Feature;
 
-use App\Models\{Campus, Invoice, Payment, PaymentReport, StudentClass};
+use App\Models\{Campus, Invoice, Payment, PaymentReport, StudentClass, SubjectCreditTransfer};
+use App\Services\BillingPayableResolver;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -64,6 +65,92 @@ class SubjectCreditTransferTest extends TestCase
         $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/subject-credit-transfer/{$r->json('transfer.id')}/reverse", ['reason' => 'isolated reversal'])->assertOk();
         $this->assertSame([8, 12000], [(int) $source->fresh()->SessionCount, (int) $source->fresh()->Charge]);
         $this->assertSame(0, (int) $new->fresh()->SessionCount);
+    }
+
+    /** FSD-2026-12-19-BATCH item 1: 1 lesson at 1,500 buys 1 lesson at 1,000; 500 stays paid on the source, never refunded. */
+    public function test_uneven_transfer_keeps_the_remainder_on_the_source_and_reverses_exactly(): void
+    {
+        [$token, $source, $template, $invoice] = $this->fixture();
+        $template->forceFill(['Rate' => 1000, 'Charge' => 8000, 'SessionDuration' => 60])->save();
+        $before = $this->businessSnapshot();
+
+        $r = $this->send($token, $source, $this->payload($token, $source, $template, 1))->assertCreated();
+        $new = StudentClass::findOrFail($r->json('transfer.target_course_id'));
+        $this->assertSame([1, 1000, 1000], [(int) $new->SessionCount, (int) $new->Charge, (int) Invoice::where('StudentClassID', $new->ID)->value('PaidAmount')]);
+        $src = $source->fresh();
+        $this->assertSame([7, 11000, 11000, 0], [(int) $src->SessionCount, (int) $src->Charge, (int) $src->Pay, (int) $src->Stop]);
+        $this->assertSame([11000, 11000, 'paid'], [(int) $invoice->fresh()->TotalAmount, (int) $invoice->fresh()->PaidAmount, $invoice->fresh()->Status]);
+        $this->assertSame(11000, (int) \App\Models\InvoiceItem::where('InvoiceID', $invoice->id)->value('Amount'));
+        $this->assertSame(12000, (int) Payment::sum('Amount'));
+        $this->assertSame(0, (int) Payment::whereIn('Method', ['transfer_in', 'transfer_out'])->sum('Amount'));
+        $this->assertSame(500, SubjectCreditTransfer::keptRemainder((int) $source->ID));
+        // Not a debt, not an overpayment, not a review case; the 500 is not refundable.
+        $money = app(BillingPayableResolver::class)->courseStatusesByStudentClassIds([(int) $source->ID])[(int) $source->ID];
+        $this->assertSame(['paid', 0, 0], [$money['status'], $money['outstanding'], $money['overpaid']]);
+        $this->withToken($token)->getJson("/api/v1/student-classes/{$source->ID}/refund/preview")->assertOk()
+            ->assertJsonPath('paid', 11000)->assertJsonPath('refundable', 7500)->assertJsonPath('kept_remainder', 500);
+
+        $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/subject-credit-transfer/{$r->json('transfer.id')}/reverse", ['reason' => 'isolated reversal'])->assertOk();
+        $src = $source->fresh();
+        $this->assertSame([8, 12000, 12000], [(int) $src->SessionCount, (int) $src->Charge, (int) $src->Pay]);
+        $this->assertSame([12000, 12000, 'paid'], [(int) $invoice->fresh()->TotalAmount, (int) $invoice->fresh()->PaidAmount, $invoice->fresh()->Status]);
+        $this->assertSame(12000, (int) \App\Models\InvoiceItem::where('InvoiceID', $invoice->id)->value('Amount'));
+        $this->assertSame(0, SubjectCreditTransfer::keptRemainder((int) $source->ID));
+        $this->assertSame(12000, (int) Payment::sum('Amount'));
+        $this->assertNotSame($before, $this->businessSnapshot()); // compensating rows are kept as history
+    }
+
+    public function test_a_source_with_a_remainder_transfers_again_replays_and_closes_when_used_up(): void
+    {
+        [$token, $source, $template, $invoice] = $this->fixture();
+        $template->forceFill(['Rate' => 1000, 'Charge' => 8000, 'SessionDuration' => 60])->save();
+        $this->send($token, $source, $this->payload($token, $source, $template, 1))->assertCreated();
+        $payload = $this->payload($token, $source, $template, 1);
+        $second = $this->send($token, $source, $payload)->assertCreated();
+        $snapshot = $this->businessSnapshot();
+        $this->send($token, $source, $payload)->assertOk()->assertJsonPath('replayed', true)->assertJsonPath('transfer.id', $second->json('transfer.id'));
+        $this->assertSame($snapshot, $this->businessSnapshot());
+        $this->assertSame([6, 10000], [(int) $source->fresh()->SessionCount, (int) $source->fresh()->Charge]);
+        $this->assertSame([10000, 1000], [(int) $invoice->fresh()->PaidAmount, SubjectCreditTransfer::keptRemainder((int) $source->ID)]);
+        $this->assertSame(12000, (int) Payment::sum('Amount'));
+
+        // The 4 lessons left are taught; the nightly close still closes the course as 已完課.
+        foreach (range(10, 13) as $day) {
+            $this->appendClassSession($source, "2026-09-{$day}", 'attended');
+        }
+        \App\Services\SessionDeductionService::recomputeCounters((int) $source->ID);
+        Carbon::setTestNow(Carbon::parse('2026-11-30 10:00:00', 'Asia/Taipei'));
+        $this->artisan('courses:auto-close-finished')->assertSuccessful();
+        $this->assertSame([1, 'completed'], [(int) $source->fresh()->Stop, $source->fresh()->closed_reason]);
+    }
+
+    public function test_refunding_a_source_with_a_remainder_returns_only_unused_lessons_and_keeps_the_bill_matched(): void
+    {
+        [$token, $source, $template, $invoice] = $this->fixture();
+        $template->forceFill(['Rate' => 1000, 'Charge' => 8000, 'SessionDuration' => 60])->save();
+        $this->send($token, $source, $this->payload($token, $source, $template, 1))->assertCreated();
+        $body = ['amount' => 7501, 'method' => 'cash', 'date' => '2026-09-30', 'reason' => 'isolated refund'];
+        $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/refund", $body)->assertStatus(422);
+        $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/refund", array_replace($body, ['amount' => 7500]))->assertOk();
+        $this->assertSame([3500, 3500, 3500], [(int) $source->fresh()->Charge, (int) $invoice->fresh()->TotalAmount, (int) $invoice->fresh()->PaidAmount]);
+        $money = app(BillingPayableResolver::class)->courseStatusesByStudentClassIds([(int) $source->ID])[(int) $source->ID];
+        $this->assertSame(['paid', 0, 0], [$money['status'], $money['outstanding'], $money['overpaid']]);
+        $this->assertSame(4500, (int) Payment::sum('Amount'));
+    }
+
+    public function test_moving_every_lesson_with_a_remainder_closes_the_source_as_paid(): void
+    {
+        [$token, $source, $template, $invoice] = $this->fixture();
+        $template->forceFill(['Rate' => 1400, 'Charge' => 11200])->save();
+        $r = $this->send($token, $source, $this->payload($token, $source, $template, 6))->assertCreated();
+        $this->assertSame([6, 8400], [(int) StudentClass::find($r->json('transfer.target_course_id'))->SessionCount, (int) $r->json('transfer.amount')]);
+        $src = $source->fresh();
+        $this->assertSame([2, 3600, 1, 'completed'], [(int) $src->SessionCount, (int) $src->Charge, (int) $src->Stop, $src->closed_reason]);
+        $this->assertSame(3600, (int) $invoice->fresh()->PaidAmount);
+        $money = app(BillingPayableResolver::class)->courseStatusesByStudentClassIds([(int) $source->ID])[(int) $source->ID];
+        $this->assertSame(['paid', 0, 0], [$money['status'], $money['outstanding'], $money['overpaid']]);
+        $this->assertSame('invoice', app(\App\Services\StudentClassActivity::class)->completedPaymentBasis($src));
+        $this->assertSame(12000, (int) Payment::sum('Amount'));
     }
 
     public function test_exact_replay_is_one_operation_and_changed_key_parameters_conflict(): void
@@ -442,5 +529,24 @@ class SubjectCreditTransferTest extends TestCase
     private function send(string $token, StudentClass $source, array $input)
     {
         return $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/subject-credit-transfer", $input);
+    }
+
+    /** FSD-2026-12-19-BATCH item 1: a contract that kept a remainder is still a valid destination for a later transfer. */
+    public function test_a_course_that_kept_a_remainder_can_be_the_destination_of_a_later_transfer(): void
+    {
+        [$token, $source, $template, $invoice] = $this->fixture();
+        $template->forceFill(['Rate' => 1000, 'Charge' => 8000, 'SessionDuration' => 60])->save();
+        $input = ['target_course_id' => $template->ID, 'sessions' => 1];
+        $p = $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/subject-credit-transfer/preview", $input)->assertOk();
+        $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/subject-credit-transfer",
+            $input + ['state_hash' => $p->json('state_hash'), 'reason' => 'r', 'idempotency_key' => 'review-key-0001'])->assertCreated();
+        $this->assertSame(500, \App\Models\SubjectCreditTransfer::keptRemainder((int) $source->ID));
+        // A third, plain paid course in another subject now tries to move money INTO the math subject using $source as template.
+        $c = \App\Models\StudentClass::create(array_replace($source->fresh()->only(['StudentID','GradeID','TeacherID','by1','Period','StartDate','TotalHours','Pay','Paid','PayDate','Disconunt','rate_unit','MDate','ScheduleMode','SessionDuration','deduction_basis','ClassType']),
+            ['SubjectID' => 970003, 'Rate' => 1500, 'Charge' => 12000, 'Pay' => 12000, 'Paid' => 1, 'Stop' => 0, 'SessionCount' => 8, 'UsedSessions' => 0, 'RemainingSessions' => 8]));
+        $inv = \App\Models\Invoice::create(['StudentID' => $c->StudentID, 'StudentClassID' => $c->ID, 'IssueDate' => '2026-09-01', 'TotalAmount' => 12000, 'PaidAmount' => 12000, 'Status' => 'paid', 'ScheduleModeAtIssue' => 'count']);
+        \App\Models\InvoiceItem::create(['InvoiceID' => $inv->id, 'StudentClassID' => $c->ID, 'Description' => 'c', 'Amount' => 12000]);
+        \App\Models\Payment::create(['InvoiceID' => $inv->id, 'Amount' => 12000, 'PaidAt' => '2026-09-01', 'Method' => 'cash']);
+        $this->withToken($token)->postJson("/api/v1/student-classes/{$c->ID}/subject-credit-transfer/preview", ['target_course_id' => $source->ID, 'sessions' => 1])->assertOk()->assertJsonPath('plan.destination_sessions', 1);
     }
 }

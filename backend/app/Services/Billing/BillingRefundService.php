@@ -9,6 +9,7 @@ use App\Models\Payment;
 use App\Models\Schedule;
 use App\Models\SecurityAuditEvent;
 use App\Models\StudentClass;
+use App\Models\SubjectCreditTransfer;
 use App\Services\InvoiceAmountReconciliationService;
 use App\Services\SessionDeductionService;
 use Carbon\Carbon;
@@ -31,7 +32,7 @@ final class BillingRefundService
     {
     }
 
-    /** @return array{paid:int,used_lessons:int,rate:int|float,refundable:int} server-side truth; the UI shows exactly this. */
+    /** @return array{paid:int,used_lessons:int,rate:int|float,refundable:int,kept_remainder:int} server-side truth; the UI shows exactly this. */
     public function preview(StudentClass $course): array
     {
         $this->assertRefundable($course);
@@ -66,8 +67,10 @@ final class BillingRefundService
         if ($used > 0 && $rate <= 0) {
             throw ValidationException::withMessages(['course' => '這門課沒有每堂單價，無法算出已上課的金額，請先到課程管理設定單價。']);
         } // keep fractions; round only the consumed value
+        // FSD-2026-12-19-BATCH item 1: what a cross-subject transfer left on this course is never refunded.
+        $kept = SubjectCreditTransfer::keptRemainder((int) $course->getKey());
         return ['paid' => $paid, 'used_lessons' => $used, 'rate' => $rate == floor($rate) ? (int) $rate : $rate,
-            'refundable' => max(0, $paid - (int) round($used * $rate))];
+            'refundable' => max(0, $paid - (int) round($used * $rate) - $kept), 'kept_remainder' => $kept];
     }
 
     public function refund(StudentClass $course, int $amount, string $method, string $date, string $reason, ?int $actorId): array
@@ -112,7 +115,7 @@ final class BillingRefundService
             // Entitlement follows what was used (like the #4846 amendment): nothing left, and the amount follows the count.
             $locked->SessionCount = $p['used_lessons'];
             $locked->UsedSessions = $p['used_lessons'];
-            $locked->Charge = (int) round($p['used_lessons'] * (float) ($locked->Rate ?? 0));
+            $locked->Charge = (int) round($p['used_lessons'] * (float) ($locked->Rate ?? 0)) + $p['kept_remainder']; // the bill keeps it too
             $locked->Stop = 1;
             $locked->EndDate = $today;
             $locked->RemainingSessions = 0;

@@ -35,7 +35,7 @@
             <dd class="tw:m-0 tw:text-tpl-body tw:font-bold tw:tabular-nums tw:whitespace-nowrap">{{ money(preview.refundable) }}</dd>
           </div>
         </dl>
-        <p class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary" data-testid="refund-used">已上 {{ preview.used_lessons }} 堂，每堂 {{ money(preview.rate) }}</p>
+        <p class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary" data-testid="refund-used">已上 {{ preview.used_lessons }} 堂，每堂 {{ money(preview.rate) }}<template v-if="preview.kept_remainder">；跨科轉用留下的 {{ money(preview.kept_remainder) }} 不退</template></p>
         <div class="tw:flex tw:flex-col tw:gap-2">
           <Label for="refund-amount">退費金額（最多 {{ money(preview.refundable) }}）</Label>
           <Input id="refund-amount" v-model="amount" type="number" inputmode="numeric" min="1" :max="preview.refundable" :disabled="busy" class="tw:h-11 tw:tabular-nums" data-testid="refund-amount" />
