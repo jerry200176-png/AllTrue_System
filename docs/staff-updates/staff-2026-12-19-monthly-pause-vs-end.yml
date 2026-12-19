@@ -6,7 +6,7 @@ updates:
       - super_admin
     importance: digest
     title: 月結課的暫停和結束分開了
-    summary: 月結課按「暫停課程」會留在課程清單、標「暫停」，之後可以恢復或結束；要結束請按「結束課程」。
+    summary: 月結課暫停後標「暫停」留在清單，之後可恢復；要結束請按「結束課程」。
     items:
       - category: fixed
         text: 月結課暫停後不再顯示成「已完課」，課程留在清單裡，可以恢復，也可以再按「結束課程」。

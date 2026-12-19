@@ -94,7 +94,7 @@ class MonthlyHistoryCourseTest extends TestCase
 
         $course->refresh();
         $this->assertSame(1, (int) $course->Stop);
-        $this->assertNull($course->closed_reason, '#6456: 月結課暫停不是結束，不寫 closed_reason');
+        $this->assertSame(null, $course->closed_reason, '#6456: 月結課暫停不是結束，不寫 closed_reason');
     }
 
     public function test_pause_monthly_course_with_explicit_reason_is_not_overridden(): void
