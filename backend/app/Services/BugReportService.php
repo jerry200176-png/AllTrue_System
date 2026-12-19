@@ -26,7 +26,7 @@ class BugReportService
 
     public const ATTACHMENT_URL_TTL_MINUTES = 30;
 
-    public const REPORTER_TIMEOUT_MIN_DAYS = 7;
+    public const REPORTER_TIMEOUT_MIN_DAYS = 3;
 
     /** Structured status-log marker for product disposition (no schema migration). */
     public const DISPOSITION_MARKER = '[product_disposition]';

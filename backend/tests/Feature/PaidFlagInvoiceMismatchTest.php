@@ -162,7 +162,7 @@ class PaidFlagInvoiceMismatchTest extends TestCase
         $rows = (new PaidFlagInvoiceMismatch())->rows();
 
         $this->assertSame([$dateMode], array_column($rows, 'student_class_id'));
-        $this->assertTrue($rows[0]['recount_can_reopen']);
+        $this->assertFalse($rows[0]['recount_can_reopen'], '#6456: a recount never reopens a monthly course');
         $this->assertFalse($rows[0]['closed_reason_set']);
         $this->assertSame($this->nightlyCount(), count($rows));
     }

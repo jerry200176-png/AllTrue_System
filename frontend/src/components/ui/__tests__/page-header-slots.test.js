@@ -56,4 +56,15 @@ describe('CollapsibleGroup', () => {
     await w.setProps({ expanded: true });
     expect(toggle.attributes('aria-expanded')).toBe('true');
   });
+
+  it('puts the lead slot before the toggle, outside the toggle button', () => {
+    const w = mount(CollapsibleGroup, {
+      props: { expanded: true, controls: 'g-panel' },
+      slots: { lead: '<button data-testid="lead">歐陽子安</button>', title: '<span>2 筆</span>' },
+    });
+    const lead = w.get('[data-testid="lead"]');
+    const toggle = w.get('[data-slot="collapsible-group-toggle"]');
+    expect(toggle.element.contains(lead.element)).toBe(false);
+    expect(lead.element.compareDocumentPosition(toggle.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
 });

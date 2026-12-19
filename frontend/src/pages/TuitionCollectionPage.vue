@@ -1133,7 +1133,7 @@ function onSaveNext() {
   const cur = Number(ledgerStudentClassId.value);
   const owing = new Map(billRows(rows.value).filter((x) => x.kind === 'owing').map((x) => [Number(x.class_id), x]));
   const currentIndex = recordQueue.indexOf(cur);
-  const after = currentIndex < 0 && ledgerInitialAction.value === 'record-unbilled' ? [] : recordQueue.slice(currentIndex + 1);
+  const after = currentIndex < 0 ? [] : recordQueue.slice(currentIndex + 1); // started from a row outside the remembered list: no "next", never the top
   const next = after.map((id) => owing.get(Number(id))).find(Boolean);
   if (next) { ledgerInitialAction.value = 'record'; ledgerStudentClassId.value = next.class_id; ledgerReportId.value = null; return; }
   ledgerOpen.value = false;

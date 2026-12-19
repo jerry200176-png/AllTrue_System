@@ -210,7 +210,7 @@ final class InappReportResolveAfterDeployStrategy
     }
 
     /**
-     * Any report whose own fix shipped resolves like a bug (both retest outcomes, then reporter confirm or the 14-day
+     * Any report whose own fix shipped resolves like a bug (both retest outcomes, then reporter confirm or the AUTO_DAYS
      * timeout), whatever triage first called it: bug, unclassified, suggestion, ux_friction, needs_info, already_solved.
      * The evidence gates (fix PR names the issue, fix in the deployed revision, smoke, health) are what prove a fix exists.
      * An allowlist: `duplicate`/`not_planned` and any future kind stay with a person; so does a report ever closed as logged (that has its own ship branch;

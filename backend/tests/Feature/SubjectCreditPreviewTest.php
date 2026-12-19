@@ -35,7 +35,7 @@ class SubjectCreditPreviewTest extends TestCase
             ->assertJsonPath('plan.remaining_sessions', 6)->assertJsonPath('plan.reserved_sessions', 0)
             ->assertJsonPath('plan.available_sessions', 6)->assertJsonPath('plan.moved_sessions', 2)
             ->assertJsonPath('plan.amount', 3000)->assertJsonPath('plan.source_keeps_amount', 9000)
-            ->assertJsonPath('plan.destination_existing_outstanding', 12000);
+            ->assertJsonPath('plan.remainder_amount', 0)->assertJsonPath('plan.destination_existing_outstanding', 12000);
         $this->assertSame($before, $this->businessSnapshot());
     }
 
@@ -116,8 +116,8 @@ class SubjectCreditPreviewTest extends TestCase
         $this->preview($token, $source, $target)->assertStatus(422)->assertJsonPath('code', 'subject_credit_price_unproven');
     }
 
-    /** #6188 (Founder 2026-12-11): different prices may convert, but only as whole lessons on both sides. */
-    public function test_different_price_and_lesson_length_convert_only_as_whole_lessons(): void
+    /** #6188, FSD-2026-12-19-BATCH item 1: different prices convert by money; the remainder stays on the source. */
+    public function test_different_price_converts_by_money_and_keeps_the_remainder_on_the_source(): void
     {
         [$token, $source, $target] = $this->fixture();
         $target->forceFill(['Rate' => 1000, 'Charge' => 8000, 'SessionDuration' => 60])->save();
@@ -125,8 +125,26 @@ class SubjectCreditPreviewTest extends TestCase
         $this->preview($token, $source, $target, 2)->assertOk()
             ->assertJsonPath('plan.amount', 3000)->assertJsonPath('plan.moved_sessions', 2)
             ->assertJsonPath('plan.destination_sessions', 3)->assertJsonPath('plan.destination_lesson_minutes', 60)
-            ->assertJsonPath('plan.source_keeps_amount', 9000);
-        $this->preview($token, $source, $target, 1)->assertStatus(422)->assertJsonPath('code', 'subject_credit_uneven');
+            ->assertJsonPath('plan.remainder_amount', 0)->assertJsonPath('plan.source_keeps_amount', 9000);
+        // 1 lesson at 1,500 buys 1 lesson at 1,000; 500 stays paid on the source.
+        $this->preview($token, $source, $target, 1)->assertOk()
+            ->assertJsonPath('plan.moved_sessions', 1)->assertJsonPath('plan.destination_sessions', 1)
+            ->assertJsonPath('plan.amount', 1000)->assertJsonPath('plan.remainder_amount', 500)
+            ->assertJsonPath('plan.source_keeps_amount', 11000);
+    }
+
+    public function test_too_little_money_for_one_destination_lesson_or_a_whole_lesson_left_over_is_refused(): void
+    {
+        [$token, $source, $target] = $this->fixture();
+        $target->forceFill(['Rate' => 2000, 'Charge' => 16000])->save();
+        $this->preview($token, $source, $target, 1)->assertStatus(422)->assertJsonPath('code', 'subject_credit_too_small');
+
+        // 3 lessons (4,500) buy 1 lesson at 2,500 and would leave 2,000, more than a source lesson: 2 lessons buy the same.
+        $target->forceFill(['Rate' => 2500, 'Charge' => 20000])->save();
+        $this->preview($token, $source, $target, 3)->assertStatus(422)->assertJsonPath('code', 'subject_credit_remainder_too_large')
+            ->assertJsonPath('message', '轉 2 堂就能換到目的科 1 堂，請改轉 2 堂。');
+        $this->preview($token, $source, $target, 2)->assertOk()->assertJsonPath('plan.destination_sessions', 1)
+            ->assertJsonPath('plan.remainder_amount', 500);
     }
 
     public function test_exact_decimal_price_requires_an_integer_transfer_amount_without_rounding(): void

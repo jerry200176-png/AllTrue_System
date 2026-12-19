@@ -38,7 +38,7 @@ last_reviewed: 2026-12-05
 
 同一修復加外層交易後，原本的普通 count／校區查詢可能落在 `REPEATABLE READ` 舊快照：堂次有鎖也會漏掉剛提交的點名、評量、扣堂或轉校區。新單案先鎖合約再鎖堂次，活動與校區也用 current locking read；回歸必須用已提交 fixture 與第二條真實連線，在規劃後提交異動，並驗證另一方先拿鎖時會擋住寫入。不可移除共同提交來消除競態。
 
-**F7／跨科額度的雙向預約邊界（#5197，in-app #535）**：轉用讀取端不能只看已物化堂次，須保留已提交但尚待投影的排課。反向也要保護：轉用耗盡來源、或還原後歸零的新批次，既有排課與直接堂次物化入口都須以 current locking read 拒絕新增使用，不能信任舊 preload 或僅以停課標記判斷。回歸須涵蓋雙方先贏的時序、原收據缺帳單編號、補償失敗後重試；不得把內部轉出當收據撤銷。完整邊界見 [同單位轉用計畫](plans/2026-11-15-same-unit-subject-credit-transfer.md)。
+**F7／跨科額度的雙向預約邊界（#5197，in-app #535）**：轉用讀取端不能只看已物化堂次，須保留已提交但尚待投影的排課。反向也要保護：轉用耗盡來源、或還原後歸零的新批次，既有排課與直接堂次物化入口都須以 current locking read 拒絕新增使用，不能信任舊 preload 或僅以停課標記判斷。回歸須涵蓋雙方先贏的時序、原收據缺帳單編號、補償失敗後重試；不得把內部轉出當收據撤銷。完整邊界見 [同單位轉用計畫](plans/2026-11-15-same-unit-subject-credit-transfer.md)。跨價轉用（FSD-2026-12-19-BATCH 第一項）以金額換整堂，餘額留在來源合約：凡以「單價×堂數＝實收」驗證來源、或算可退金額的地方，都要扣掉 `SubjectCreditTransfer::keptRemainder()`，否則會誤擋再轉或把餘額退掉。
 
 **佇列跨版本升級（#4103）**：PR 自己通過 CI，不代表從舊版 main 啟動的合併佇列能替它跑組合測試。刪除 dispatch 目標前，先將呼叫端更新合併到 main；過渡版本保留手動 dispatch 相容性，等新版佇列生效再刪檔。`land-queue-dispatch-contract.test.mjs` 核對已安裝 main 的 dispatch 目標仍存在，避免佇列在升級自己時找不到 workflow。
 
@@ -1075,8 +1075,8 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 ### R141. 無人值守的結案必須固定視窗、限量、鎖內重查，並保留回報者重開出口（in-app 閉環 2A，2026-10-08）
 
 - **現象**：逾時結案原本只能人工逐筆審核，沒人跑就永遠堆著（F11）；改成排程後，若沿用人工參數或沒有上限，一個資格判斷的錯誤會一次關掉一大批單。
-- **強制規則**：`--auto` 視窗固定 14 天、只處理「已修好」佇列、不接受 `--days`／`--reviewed-ids`；單次資格筆數超過上限就整批不動並失敗。寫入在列鎖內重查資格，與白話回覆同一交易，重跑不重複。正式站指令不支援 `--auto` 時 workflow 失敗而不是猜測。回報者留言或按「問題仍存在」必須仍能重開。
-- **測試必補**：`BugReporterTimeoutTest` 的 auto 三個案例（14 天視窗／回覆排除／冪等／重開、旗標誤用與超量不動、reporter-verify 重開端對端）與 `scripts/ci/bug-reporter-timeout-workflow.test.mjs` 的 auto 契約。
+- **強制規則**：`--auto` 視窗固定為 `AUTO_DAYS`（2026-12-19 起 3 天）、只處理「已修好」佇列、不接受 `--days`／`--reviewed-ids`；單次資格筆數超過上限就整批不動並失敗。寫入在列鎖內重查資格，與白話回覆同一交易，重跑不重複。正式站指令不支援 `--auto` 時 workflow 失敗而不是猜測。回報者留言或按「問題仍存在」必須仍能重開。
+- **測試必補**：`BugReporterTimeoutTest` 的 auto 三個案例（`AUTO_DAYS` 視窗／回覆排除／冪等／重開、旗標誤用與超量不動、reporter-verify 重開端對端）與 `scripts/ci/bug-reporter-timeout-workflow.test.mjs` 的 auto 契約。
 
 ### R66. session-dates projected 不可因排除 leave materialized 而在同日合成幽靈時段
 
@@ -1995,3 +1995,11 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 
 - **現象**：一班 train 目標是較早的 SHA，Founder 還沒按 approve；排程看到「已有 train 在等」就不再發新的。結果之後合併的 13 個 PR（包含 Founder 已批准的 drop migration）都卡在後面，一次核准只能上一小段。
 - **作法**：請 Founder 按之前，先比對 train 的 `Resolved activation target` 與 `origin/main`。如果 train 還沒核准、而且已經落後，就取消它（`waiting` 狀態要用 `actions/runs/{id}/force-cancel`），再 dispatch `release-train`，讓一次核准涵蓋全部。drop／contract migration 要等移除讀取端的 PR 先上線，才能合併（expand → contract），不可以跟讀取端移除排在同一班。
+
+### R165. 補排只能挪「沒人排過」的堂；第二次補排不可把第一次挪回去（in-app #679／#6442，2026-12-19）
+
+- **現象**：堂數固定、沒有空堂的課，在「預排」日期按「補排此堂」，系統把最後一堂未上課挪過去；再補排另一個日期時，又挪了剛補排好的那堂，前一個日期退回「預排」。
+- **強制規則**：`StudentClassController::detectAddSessionConflict` 選要挪的堂（add-session 與 add-session/check 共用）只取 `systemMayMoveSession()` 為真的堂：不在固定時段外（`IsContractException`），且備註沒有 add-session 的標記「系統加課／系統調整堂次」。add-session 新增或挪動一堂時，主任填的備註放前面、標記一定附在後面（超過 255 留尾端）。沒有可挪的堂時照容量回 `SESSIONS_FULL`（訊息與建議用「續課」，跟按鈕同名）；補課表單與行事曆加課視窗收到它時把沒用的「重新檢查」換成「續課」（老師沒有續課入口，按鈕直接拿掉），不加說明文字。
+- **禁止**：不要用 `OriginalSessionDate`（出生日）判斷「人排過」。改上課星期、加減星期或改開始日時，系統會原地重排堂次而出生日不變，會把沒人碰過的堂當成人排過，補排變成誤擋並叫人續課（審查兩次退回）。
+- **已知缺口**：行事曆「調課」挪到固定時段的堂次沒有標記，補排仍可能挪它（#6442 之前就如此），見 TECH_DEBT TD-106。
+- **測試**：`AddSessionConflictTest::test_second_makeup_never_moves_*`（依回報順序重現；日期都在合約星期上；含主任填備註的新增與挪動）、`test_makeup_still_moves_a_lesson_a_weekday_edit_re_dated`（改星期、加星期）、`QuickAddSessionModal.test.js`、`CalendarExtraLessonModal.test.js`。

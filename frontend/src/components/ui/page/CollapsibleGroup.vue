@@ -1,7 +1,7 @@
 <script setup>
 // Collapsible group header (PAGE_TEMPLATE §4/§5): a list-row header inside a SectionCard. The whole title area is one toggle button
 // (aria-expanded + aria-controls); the action slot sits beside it, never inside it, so a nested control is not a button-in-button.
-// Slots: `title` (name, badges), `meta` (counts; second line on phone, right edge on desktop), `actions` (a 44px control), default (what follows the header).
+// Slots: `lead` (a control placed before the toggle, e.g. a name that filters; 44px), `title` (name, badges), `meta` (counts; second line on phone, right edge on desktop), `actions` (a 44px control), default (what follows the header).
 import { ChevronRight } from 'lucide-vue-next';
 import { cn } from '@/lib/utils';
 
@@ -18,6 +18,7 @@ const emit = defineEmits(['toggle']);
 <template>
   <div data-slot="collapsible-group" :class="cn('tw:min-w-0', props.class)">
     <div class="tw:flex tw:items-center tw:gap-3 tw:px-4">
+      <div v-if="$slots.lead" data-slot="collapsible-group-lead" class="tw:shrink-0"><slot name="lead" /></div>
       <button
         type="button"
         data-slot="collapsible-group-toggle"

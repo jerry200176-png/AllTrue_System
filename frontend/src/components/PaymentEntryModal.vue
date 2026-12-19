@@ -547,6 +547,8 @@ async function submit(andNext = false) {
   margin-top: 8px;
 }
 
+.pe-actions button { min-height: 44px; } /* touch target at 390px */
+
 .spin { animation: rotate 1s linear infinite; }
 @keyframes rotate { to { transform: rotate(360deg); } }
 </style>

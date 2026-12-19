@@ -143,13 +143,14 @@ describe('LearningRecords review queue accessibility', () => {
   });
 
   it('#4488 student groups are disclosure cards: name filter beside the toggle, not nested in a summary', () => {
-    const start = source.indexOf('<AtDisclosureCard');
-    const group = source.slice(start, source.indexOf('<template #summary>', start));
+    const start = source.indexOf('<CollapsibleGroup\n            :expanded="openGroupKeys.has(group.key)"');
+    const group = source.slice(start, source.indexOf('</CollapsibleGroup>', start));
     expect(start).toBeGreaterThanOrEqual(0);
     expect(source).not.toContain('<details\n          v-for="(group) in filteredGroupedRecords"');
-    expect(group).toContain(':open="openGroupKeys.has(group.key)"');
-    expect(group).toContain('@update:open="setGroupOpen(group.key, $event)"');
-    expect(group).toContain('<template #actions>');
+    expect(source).not.toContain('AtDisclosureCard');
+    expect(group).toContain('@toggle="setGroupOpen(group.key, !openGroupKeys.has(group.key))"');
+    expect(group).toContain('<template #lead>');
     expect(group).toContain('@click="filterByStudent(group)"');
+    expect(group.indexOf('<template #lead>')).toBeLessThan(group.indexOf('<template #title>'));
   });
 });

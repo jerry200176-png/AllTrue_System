@@ -134,8 +134,9 @@ export const classificationUnknown = (course) => {
 };
 
 /**
- * The one closed-reason verdict. Server `closed_reason` wins; for legacy rows without one an
- * inactive course counts as 'completed' when it is monthly/non-session, or session-mode with the
+ * The one closed-reason verdict. Server `closed_reason` wins; for rows without one an inactive
+ * monthly/non-session course follows the server `history_reason` (null = 暫停, #6456; 'completed' when
+ * no server verdict is present), and a session-mode course counts as 'completed' with the
  * server saying paid (`isCourseSettled === true`, so `_noncanonical` rows never count) and a known
  * own remaining <= 0 (missing remaining is not "used up").
  */
@@ -145,7 +146,8 @@ export const closedReason = (course) => {
   // in-app #540: unknown is not history. A fallback row that cannot tell session mode from monthly must not
   // fall into the `!isSessionPayment` default below and read as 'completed'.
   if (classificationUnknown(course)) return null;
-  if (!isSessionPayment(course)) return 'completed';
+  // #6456: a monthly pause keeps no closed_reason; on a server row its history_reason says whether it has finished.
+  if (!isSessionPayment(course)) return !course?._noncanonical && course?.history_reason !== undefined ? course.history_reason || null : 'completed';
   const remaining = ownRemainingSessions(course);
   return isCourseSettled(course) === true && remaining != null && remaining <= 0 ? 'completed' : null;
 };
@@ -203,6 +205,8 @@ export const TUITION_STATUS_CONFIG = {
   pending_reconciliation: { label: '未繳', cls: 'st-pending' },
   // Founder D2 (in-app #394): an open bill whose amount is still to be confirmed. Listed, never summed as owed.
   amount_review: { label: '需核對', cls: 'st-pending' },
+  // Founder 2026-12-19 (in-app #680): stopped mid-month, settled at month end; not a review, nothing to collect yet.
+  month_open: { label: '本月尚未結束', cls: 'st-pending' },
   paid: { label: '已收', cls: 'st-paid' },
   // #4150: free-gift contract (BillingPayableResolver 'free'). Settled, nothing to collect. Same text as FREE_GIFT_LABEL.
   free: { label: '免費／贈送', cls: 'st-paid' },
@@ -267,7 +271,9 @@ export const reviewReasonFixes = (codes) => (Array.isArray(codes) ? codes : [])
 export const reviewReasonsText = (codes) => (Array.isArray(codes) ? codes.map((code) => REVIEW_REASON_LABELS[code]).filter(Boolean).join('、') : '');
 export const reviewReasonText = (course) => reviewReasonsText(course?.monthly_payment?.review_reasons);
 export const PAUSED_PENDING_LABEL = '未繳';
-export const INVOICE_STATUS_LABELS = { paid: '已收', unpaid: '未繳', partial: '繳了一部分', void: '已作廢', estimate: '預估' };
+// month_open (Founder 2026-12-19, in-app #680): a course stopped mid-month waits for month end; settled then at the lessons held.
+export const MONTH_OPEN_LABEL = TUITION_STATUS_CONFIG.month_open.label;
+export const INVOICE_STATUS_LABELS = { paid: '已收', unpaid: '未繳', partial: '繳了一部分', void: '已作廢', estimate: '預估', month_open: MONTH_OPEN_LABEL };
 // #3991 (Founder 2026-10-13): a NT$0 bill exists only when marked free/gift. Mirrors Invoice::ZERO_REASON_FREE_GIFT.
 export const ZERO_REASON_FREE_GIFT = 'free_gift';
 export const FREE_GIFT_LABEL = '免費／贈送';
@@ -280,7 +286,7 @@ export const REVIEW_REQUIRED_LABEL = '月結帳單與上課堂數不符，請核
 export const REVIEW_REQUIRED_SHORT_LABEL = '需核對'; // chip text on the payment page; REVIEW_REQUIRED_LABEL goes in its title
 export const UNKNOWN_STATUS_LABEL = '需核對';
 export const periodPaymentLabel = (status) => ({
-  paid: '已收', unpaid: '未繳', partial: '繳了一部分', pending_report: REPORT_STATUS_LABELS.pending, estimate: '預估',
+  paid: '已收', unpaid: '未繳', partial: '繳了一部分', pending_report: REPORT_STATUS_LABELS.pending, estimate: '預估', month_open: MONTH_OPEN_LABEL,
   // 'unknown' = sessions with no bill (MonthlyPeriodPaymentService), itself a review case.
   review_required: REVIEW_REQUIRED_LABEL, unknown: REVIEW_REQUIRED_LABEL,
 })[status] || UNKNOWN_STATUS_LABEL;
@@ -304,7 +310,7 @@ export function monthlyPaymentLabel(course) {
 export const PAYMENT_STATUS_LOADING_LABEL = '繳費狀態載入中';
 const BADGE_TONES = {
   paid: 'settled', free: 'free', partial: 'owing', unpaid: 'owing',
-  pending_report: 'review', amount_review: 'review', review_required: 'review',
+  pending_report: 'review', amount_review: 'review', review_required: 'review', month_open: 'neutral',
 };
 const NEXT_ACTIONS = { unpaid: 'report_payment', partial: 'report_payment', pending_report: 'view_report' };
 
@@ -338,6 +344,8 @@ export const coursePaymentBadge = (course, { monthlyPeriod = false } = {}) => {
   }
   // The free/gift verdict outranks the period label: its NT$0 period reads 已收 or review (Codex P2 on #4204).
   const monthly = monthlyPeriod && status !== 'free' ? monthlyPaymentLabel(course) : null;
+  // month_open (Founder 2026-12-19): nothing to collect before month end, so no payment action either.
+  if (monthly && course.monthly_payment.payment_status === 'month_open' && !course.monthly_payment.review_required) return { label: monthly, tone: 'neutral', nextAction: 'billing' };
   if (monthly) return { label: monthly, tone: course.monthly_payment.review_required ? 'review' : tone, nextAction };
   if (status === 'review_required') return { label: REVIEW_REQUIRED_LABEL, tone, nextAction };
   return { label: TUITION_STATUS_CONFIG[status]?.label || UNKNOWN_STATUS_LABEL, tone, nextAction };

@@ -374,8 +374,27 @@ class MonthlyPeriodPaymentTest extends TestCase
             try { return $svc->batch(collect([$course->fresh()]))[$course->ID]; } finally { \Illuminate\Support\Carbon::setTestNow(); }
         };
 
+        $course->update(['Stop' => 0]);
         $running = $at('2026-08-20 12:00:00');
         $this->assertTrue($running['periods'][0]['amount_discrepancy'], 'a month still running keeps the review');
+        $course->update(['Stop' => 1]);
+
+        // Founder 2026-12-19 (in-app #680, option A): stopped inside the month with nothing left to decide, the month stays
+        // open until it ends: not a review and nothing owed yet (settled at month end below).
+        $open = $at('2026-08-20 12:00:00');
+        $this->assertFalse($open['review_required']);
+        $this->assertSame([], $open['review_reasons']);
+        $this->assertSame([false, 0, 'month_open', 'month_open'], [$open['periods'][0]['amount_discrepancy'], $open['periods'][0]['charge'],
+            $open['periods'][0]['payment_status'], $open['payment_status']]);
+        $unmarked = ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => '2026-08-10', 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'scheduled']);
+        $this->assertTrue($at('2026-08-20 12:00:00')['periods'][0]['amount_discrepancy'], 'a lesson nobody marked can still change the total');
+        $unmarked->update(['Status' => 'leave_requested']);
+        $this->assertTrue($at('2026-08-20 12:00:00')['periods'][0]['amount_discrepancy'], 'a leave nobody decided yet can still become a held lesson');
+        $unmarked->delete();
+        $twin = $this->invoice($course, '2026-08', 0);
+        $twin->update(['TotalAmount' => 1500]);
+        $this->assertSame('review_required', $at('2026-08-20 12:00:00')['payment_status'], 'two bills in the month stay a review');
+        $twin->forceFill(['Status' => 'void'])->save();
 
         $ended = $at('2026-09-05 12:00:00');
         $this->assertFalse($ended['periods'][0]['amount_discrepancy']);

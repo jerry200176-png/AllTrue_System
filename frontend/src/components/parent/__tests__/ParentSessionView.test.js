@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ParentPortal from '../../../pages/ParentPortal.vue';
+import { reportExpiredParentLogin } from '../../../composables/useParentSession';
 import {
   getParentDashboard, getParentNotificationPreferences, parentLogin, parentLoginLine,
   parentSwitchStudent, setParentNotificationPreferences,
@@ -175,6 +176,26 @@ describe('parent portal session view (#4986)', () => {
     await flushPromises();
     expect(saved()).toBe('other');
     expect(button('重新開啟家長入口')).toBeDefined();
+  });
+
+  it('returns to sign-in when the server ends this login, and drops a read still on its way', async () => {
+    const pending = Promise.withResolvers();
+    await start();
+    reportExpiredParentLogin('earlier');
+    await flushPromises();
+    expect(card().get('h2').text()).toBe(first.name);
+    view.unmount();
+    getParentDashboard.mockReturnValueOnce(pending.promise);
+    await start();
+    reportExpiredParentLogin('one');
+    await flushPromises();
+    expect(saved()).toBeNull();
+    expect(loggedOut()).toBe(true);
+    pending.resolve(home());
+    await flushPromises();
+    expect(loggedOut()).toBe(true);
+    expect(view.text()).not.toContain(first.name);
+    expect(button('重新開啟家長入口')).toBeUndefined();
   });
 
   it('uses the current login for notification preferences', async () => {

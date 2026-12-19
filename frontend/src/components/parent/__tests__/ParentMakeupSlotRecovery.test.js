@@ -198,8 +198,13 @@ describe('Parent makeup slot reads and booking acknowledgements (#6224)', () => 
     });
 
   it.each([401, 403, 404])('removes stale choices after a terminal response (%s)', async (status) => {
+    const expired = vi.fn();
+    window.addEventListener('parent-login-expired', expired);
     await show(reply(offer()), reply(null, status));
     await choose();
+    window.removeEventListener('parent-login-expired', expired);
+    // Only a refused login ends the session; the portal then returns to sign-in (#4986).
+    expect(expired.mock.calls.map(([e]) => e.detail)).toEqual(status === 401 ? ['example-parent'] : []);
     expect(view.emitted('picked')).toBeUndefined();
     expect(item('makeup-slot-btn-82').exists()).toBe(false);
     expect(item('makeup-picker-error').exists()).toBe(true);

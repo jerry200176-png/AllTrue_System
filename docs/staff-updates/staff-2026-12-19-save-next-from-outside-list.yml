@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-19-save-next-from-outside-list
+    published_at: "2026-12-19"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 登記收款的「儲存並看下一筆未繳」更穩
+    summary: 從清單外的帳單登記收款時，不會再跳回清單最上面。
+    items:
+      - category: fixed
+        text: 從不在未繳清單裡的帳單登記收款，按「儲存並看下一筆未繳」會直接收起，不再跳到清單最上面那一筆。
+      - category: improved
+        text: 手機上收款視窗的按鈕加高，比較好按。
+    source_refs:
+      - "changelog:2026-12-19:save-next-from-outside-list"

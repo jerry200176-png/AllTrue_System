@@ -93,7 +93,8 @@ final class SubjectCreditMovement
             ]);
             if ((int) $source->fresh()->SessionCount + $n !== (int) $before['course']['SessionCount'] || (int) $target->SessionCount !== $targetSessions
                 || (int) $invoice->fresh()->PaidAmount + (int) $movement['invoice']->PaidAmount !== (int) $before['invoice']['PaidAmount']
-                || (int) $movement['in']->Amount + (int) $movement['out']->Amount !== 0) {
+                || (int) $movement['in']->Amount + (int) $movement['out']->Amount !== 0
+                || !BigRational::of($plan['unit_price'])->multipliedBy($n)->isEqualTo($amount + (int) $plan['remainder_amount'])) {
                 throw new \LogicException('Subject credit conservation failed.');
             }
             return ['status' => 201, 'body' => ['replayed' => false, 'transfer' => $this->describe($record)]];

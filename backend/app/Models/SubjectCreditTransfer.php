@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Brick\Math\BigRational;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\DB;
@@ -55,6 +56,17 @@ class SubjectCreditTransfer extends Model
         if ($operation) {
             abort(response()->json(['message' => '這份合約的轉用額度已耗盡或已還原，不能再新增或變更堂次。', 'code' => 'subject_credit_closed_course'], 422));
         }
+    }
+
+    /**
+     * FSD-2026-12-19-BATCH item 1: money that live cross-price transfers left paid on this source with no lesson
+     * (source price × lessons given up − money moved). Never refunded, never charged again. Same-price rows give 0.
+     */
+    public static function keptRemainder(int $sourceId): int
+    {
+        if (!Schema::hasTable('contract_subject_credit_transfers')) return 0;
+        return (int) self::where('source_student_class_id', $sourceId)->whereNull('reversed_at')->get(['sessions', 'amount', 'unit_price'])
+            ->sum(fn ($r) => BigRational::of((string) $r->unit_price)->multipliedBy((int) $r->sessions)->minus((int) $r->amount)->toInt());
     }
 
     /** Original issued quantity proven by this workflow's first cash/confirmed-receipt snapshot. */

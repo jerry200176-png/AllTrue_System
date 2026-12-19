@@ -58,7 +58,7 @@ class AccountingCourseClarity
         if ($stop && $mode !== 'date' && $isPaid && (int) ($sc->getAttribute('RemainingSessions') ?? 0) <= 0) {
             return ['code' => 'history_completed', 'label' => '已完課', 'is_history' => true];
         }
-        if ($stop && $mode === 'date') {
+        if ($stop && $mode === 'date' && !\App\Models\StudentClass::isPausedMonthly($sc)) { // #6456: a monthly pause reads 暫停 below
             return ['code' => 'history_completed', 'label' => '已完課', 'is_history' => true];
         }
         if ($stop) {

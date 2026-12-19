@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-19-monthly-pause-vs-end
+    published_at: "2026-12-19"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 月結課的暫停和結束分開了
+    summary: 月結課暫停後標「暫停」留在清單，之後可恢復；要結束請按「結束課程」。
+    items:
+      - category: fixed
+        text: 月結課暫停後不再顯示成「已完課」，課程留在清單裡，可以恢復，也可以再按「結束課程」。
+      - category: improved
+        text: 帳務照舊：月中停下的月份月底才結算，不用另外處理。
+    source_refs:
+      - "changelog:2026-12-19:monthly-pause-vs-end"

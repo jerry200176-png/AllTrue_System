@@ -250,6 +250,9 @@ class BillingController extends Controller
             if ($fresh->isEstimate()) { // Founder 2026-12-06: an estimate bill is shown, never collected
                 return response()->json(['message' => Invoice::ESTIMATE_REFUSAL, 'code' => 'estimate_bill_not_collectible'], 422);
             }
+            if ($monthOpen = app(\App\Services\Billing\RecordGate::class)->monthOpenBillRefusal($fresh)) { // Founder 2026-12-19 (#680)
+                return $monthOpen;
+            }
             $this->assertInvoiceOwnersUnchanged($fresh, $route, (int) $invoice->StudentID);
             $invoice = $fresh;
             // R28 (#3873 item 4), same rule as payment-report confirm: what is paid comes from Payment rows, never
@@ -653,7 +656,8 @@ class BillingController extends Controller
             $slipCourseId = (int) $slipCourse->getAttribute('ID');
             $slipVerdict = app(BillingPayableResolver::class)
                 ->courseStatusesByStudentClassIds([$slipCourseId], [$slipCourse])[$slipCourseId] ?? [];
-            $courseAmountPending = BillingPayableResolver::isAmountPendingConfirmation($slipCourse, $slipVerdict);
+            $courseAmountPending = BillingPayableResolver::isAmountPendingConfirmation($slipCourse, $slipVerdict)
+                || BillingPayableResolver::isMonthOpenBill($slipVerdict, (int) $invoice->id); // Founder 2026-12-19: no amount before month end
         }
 
         $campus = null;

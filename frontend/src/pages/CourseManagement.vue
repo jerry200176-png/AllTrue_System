@@ -1217,6 +1217,7 @@
       @submit="submitQuickAddSession"
       @check="runQuickAddCheck"
       @view-history="viewQuickAddHistory"
+      @renew="renewFromQuickAdd"
     />
 
     <MonthlyCorrectionPreviewModal :show="monthlyCorrectionShow" :candidates="monthlyCorrectionCandidates" :form="monthlyCorrectionForm" :preview="monthlyCorrectionPreview"
@@ -3897,6 +3898,12 @@ function viewQuickAddHistory() {
   if (!course) return;
   closeQuickAddSessionModal();
   return viewCourseSessionHistory(course);
+}
+
+function renewFromQuickAdd() {
+  const course = quickAddSessionCourse.value;
+  closeQuickAddSessionModal();
+  if (course) openCommercialPurchaseEntry(course);
 }
 
 function viewCourseSessionHistory(course) {

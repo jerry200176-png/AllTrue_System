@@ -173,6 +173,23 @@ jobs:
           fi
 
           # ── 3b.1. Cache lock permission diagnostic (#2327) ─────────────
+          # #6387: the nightly attachment move reports directory_unwritable. Metadata only (mode, owner, group,
+          # counts); nothing is created or changed, and no folder ids or group lists are printed (public log).
+          for ATTACH_PATH in /home/admin/backend/storage/app /home/admin/backend/storage/app/bug-reports \
+            /home/admin/backend/storage/app/public /home/admin/backend/storage/app/public/bug-reports; do
+            if [ -e "$ATTACH_PATH" ]; then
+              stat -c 'attachment_path=%n exists=true mode=%a owner=%U group=%G' "$ATTACH_PATH" 2>/dev/null \
+                || echo "attachment_path=${ATTACH_PATH} exists=true stat=denied"
+              if test -w "$ATTACH_PATH" && test -x "$ATTACH_PATH"; then echo "attachment_access path=${ATTACH_PATH} result=writable"; else echo "attachment_access path=${ATTACH_PATH} result=not_writable"; fi
+              if id -Gn | tr ' ' '\n' | grep -qxF "$(stat -c %G "$ATTACH_PATH" 2>/dev/null)"; then echo "scheduler_in_folder_group path=${ATTACH_PATH} result=yes"; else echo "scheduler_in_folder_group path=${ATTACH_PATH} result=no"; fi
+            else
+              echo "attachment_path=${ATTACH_PATH} exists=false_or_hidden"
+            fi
+          done
+          # The refusing folder can be a per-report child the web user created: count children by mode and owner.
+          find /home/admin/backend/storage/app/bug-reports -mindepth 1 -maxdepth 2 -type d -printf 'attachment_child mode=%m owner=%u group=%g\n' 2>/dev/null | sort | uniq -c || true
+          echo "attachment_children_not_writable=$(find /home/admin/backend/storage/app/bug-reports -mindepth 1 -maxdepth 2 -type d ! -writable 2>/dev/null | wc -l)"
+          stat -c 'schedule_log owner=%U' /home/admin/logs/schedule.log 2>/dev/null || true
           # Read-only by contract: inspect metadata and use test -w under the
           # observed/probable runtime identities. Never create, truncate, or
           # delete a cache file from a health check.

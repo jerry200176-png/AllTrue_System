@@ -162,8 +162,9 @@ final class PaidFlagInvoiceMismatch
                 'shared_bill' => array_filter($mine, static fn (array $b) => count($courseSets[$b['invoice_id']] ?? []) > 1) !== [],
                 'stop' => (int) $r->stop,
                 'closed_reason_set' => (int) $r->closed_reason_set === 1,
-                // H3: SessionDeductionService::recomputeCounters forces Stop=0 on these, so a recount can reopen them.
-                'recount_can_reopen' => (string) $r->schedule_mode !== 'count' || (int) $r->session_count === 0,
+                // H3: SessionDeductionService::recomputeCounters forces Stop=0 on a zero-count count course, so a recount can
+                // reopen it. #6456: never on a monthly course.
+                'recount_can_reopen' => (string) $r->schedule_mode === 'count' && (int) $r->session_count === 0,
             ];
         }
 

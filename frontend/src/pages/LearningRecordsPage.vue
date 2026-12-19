@@ -620,7 +620,7 @@
               :title="`只看 ${group.student_name} 的上課紀錄`"
               @click.stop.prevent="filterByStudent(group)"
             ><span class="lr-card-student-name">{{ group.student_name }}</span></Button>
-            <span class="lr-group-count">{{ group.records.length }} 筆</span>
+            <span class="lr-group-count tw:text-tpl-body tw:font-semibold tw:text-tpl-secondary tw:tabular-nums">{{ group.records.length }} 筆</span>
           </div>
           <div class="lr-card-grid">
             <article
@@ -716,87 +716,67 @@
         </section>
       </div>
 
-      <div v-else class="lr-groups">
-        <AtDisclosureCard
-          v-for="(group) in filteredGroupedRecords"
+      <div v-else class="lr-groups tw:flex tw:flex-col tw:gap-4">
+        <SectionCard
+          v-for="(group, groupIndex) in filteredGroupedRecords"
           :key="group.key"
           class="lr-group"
-          :stacked="group.records.length > 1"
-          :open="openGroupKeys.has(group.key)"
-          @update:open="setGroupOpen(group.key, $event)"
         >
-          <template #actions>
-            <button
-              type="button"
-              class="lr-group-student lr-group-student-btn"
-              :disabled="!group.student_id"
-              :title="`只看 ${group.student_name} 的上課紀錄`"
-              @click="filterByStudent(group)"
-            >{{ group.student_name }}</button>
-          </template>
-          <template #summary>
-            <span class="lr-group-title">
-              <span class="lr-group-count">{{ group.records.length }} 筆</span>
-              <span v-if="group.pending_count > 0" class="lr-group-pending">{{ group.pending_count }} 待處理</span>
-              <span v-if="group.unfilled_body_count > 0" class="lr-group-unfilled">{{ group.unfilled_body_count }} 未填</span>
-              <span v-if="group.oldest_date" class="lr-group-date-range" :title="'本學生已載入評量日期範圍'">
-                <span class="lr-group-date-range-label">日期</span>
-                <span v-if="group.oldest_date === group.newest_date">{{ group.oldest_date }}</span>
-                <span v-else>{{ group.oldest_date }} ～ {{ group.newest_date }}</span>
+          <CollapsibleGroup
+            :expanded="openGroupKeys.has(group.key)"
+            :toggle-id="`lr-group-toggle-${groupIndex}`"
+            :controls="`lr-group-body-${groupIndex}`"
+            @toggle="setGroupOpen(group.key, !openGroupKeys.has(group.key))"
+          >
+            <template #lead>
+              <Button
+                type="button"
+                variant="ghost"
+                class="lr-group-student lr-group-student-btn tw:h-11 tw:px-3 tw:text-tpl-body tw:font-bold tw:whitespace-nowrap tw:shadow-none"
+                :disabled="!group.student_id"
+                :title="`只看 ${group.student_name} 的上課紀錄`"
+                @click="filterByStudent(group)"
+              >{{ group.student_name }}</Button>
+            </template>
+            <template #title>
+              <span class="tw:sr-only">{{ group.student_name }}</span>
+              <span class="lr-group-count tw:text-tpl-body tw:font-semibold tw:text-tpl-secondary tw:tabular-nums">{{ group.records.length }} 筆</span>
+              <StatusBadge v-if="group.pending_count > 0" tone="warning" class="lr-group-pending">{{ group.pending_count }} 待處理</StatusBadge>
+              <StatusBadge v-if="group.unfilled_body_count > 0" tone="warning" class="lr-group-unfilled">{{ group.unfilled_body_count }} 未填</StatusBadge>
+            </template>
+            <template v-if="group.oldest_date" #meta>
+              <span class="lr-group-date-range tw:tabular-nums" :title="'本學生已載入評量日期範圍'">
+                <template v-if="group.oldest_date === group.newest_date">{{ group.oldest_date }}</template>
+                <template v-else>{{ group.oldest_date }} ～ {{ group.newest_date }}</template>
               </span>
-            </span>
-            <span class="lr-group-hint">展開 / 收合</span>
-          </template>
+            </template>
+          </CollapsibleGroup>
 
+          <div v-show="openGroupKeys.has(group.key)" :id="`lr-group-body-${groupIndex}`" class="lr-group-body tw:border-t tw:border-border">
           <div class="lr-subject-subgroups">
             <div
               v-for="sg in group.subjectGroups"
               :key="sg.subject"
-              class="lr-subject-subgroup"
+              class="lr-subject-subgroup tw:border-b tw:border-border tw:last:border-b-0"
               :class="{ 'lr-subject-uncategorized': sg.subject === '未分類' }"
             >
-              <div class="lr-subject-header">
-                <span class="lr-subject-name">{{ sg.subject }}</span>
-                <span class="lr-subject-count" :title="`目前顯示 ${sg.count} 筆`">{{ sg.count }}</span>
-                <div v-if="sg.statusCounts" class="lr-status-chips" aria-label="本科目狀態分佈">
-                  <span
-                    v-if="sg.statusCounts.approved"
-                    class="lr-status-chip chip-approved"
-                    :class="{ 'chip-muted': !isStatusInCurrentTab('approved') }"
-                  >
-                    <span class="lr-chip-dot"></span>已核准 {{ sg.statusCounts.approved }}
-                  </span>
-                  <span
-                    v-if="sg.statusCounts.pending"
-                    class="lr-status-chip chip-pending"
-                    :class="{ 'chip-muted': !isStatusInCurrentTab('pending') }"
-                  >
-                    <span class="lr-chip-dot"></span>待審 {{ sg.statusCounts.pending }}
-                  </span>
-                  <span
-                    v-if="sg.statusCounts.changes_requested"
-                    class="lr-status-chip chip-changes"
-                    :class="{ 'chip-muted': !isStatusInCurrentTab('changes_requested') }"
-                  >
-                    <span class="lr-chip-dot"></span>需修改 {{ sg.statusCounts.changes_requested }}
-                  </span>
-                  <span
-                    v-if="sg.statusCounts.rejected"
-                    class="lr-status-chip chip-rejected"
-                    :class="{ 'chip-muted': !isStatusInCurrentTab('rejected') }"
-                  >
-                    <span class="lr-chip-dot"></span>退回 {{ sg.statusCounts.rejected }}
-                  </span>
+              <div class="lr-subject-header tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-2 tw:border-b tw:border-border tw:bg-muted tw:px-4 tw:py-3">
+                <h3 class="lr-subject-name tw:m-0 tw:text-tpl-body tw:font-semibold tw:whitespace-nowrap" :class="sg.subject === '未分類' ? 'tw:text-[var(--ds-warning-text)]' : 'tw:text-foreground'">{{ sg.subject }}</h3>
+                <span class="lr-subject-count tw:text-tpl-body tw:text-tpl-secondary tw:tabular-nums" :title="`目前顯示 ${sg.count} 筆`">（{{ sg.count }}）</span>
+                <div v-if="sg.statusCounts" class="lr-status-chips tw:flex tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-2" aria-label="本科目狀態分佈">
+                  <StatusBadge v-if="sg.statusCounts.approved" :tone="isStatusInCurrentTab('approved') ? 'success' : 'neutral'">已核准 {{ sg.statusCounts.approved }}</StatusBadge>
+                  <StatusBadge v-if="sg.statusCounts.pending" :tone="isStatusInCurrentTab('pending') ? 'warning' : 'neutral'">待審 {{ sg.statusCounts.pending }}</StatusBadge>
+                  <StatusBadge v-if="sg.statusCounts.changes_requested" :tone="isStatusInCurrentTab('changes_requested') ? 'warning' : 'neutral'">需修改 {{ sg.statusCounts.changes_requested }}</StatusBadge>
+                  <StatusBadge v-if="sg.statusCounts.rejected" :tone="isStatusInCurrentTab('rejected') ? 'danger' : 'neutral'">退回 {{ sg.statusCounts.rejected }}</StatusBadge>
                 </div>
-                <button
+                <Button
                   v-if="sg.hiddenCount > 0"
                   type="button"
-                  class="lr-subject-show-all"
+                  variant="ghost"
+                  :class="[control.row, 'lr-subject-show-all tw:md:ml-auto']"
                   :title="`切換至「全部」tab 以顯示本科目另外 ${sg.hiddenCount} 筆`"
                   @click.stop="showAllStatuses"
-                >
-                  另有 {{ sg.hiddenCount }} 筆未顯示 →
-                </button>
+                >另有 {{ sg.hiddenCount }} 筆未顯示 →</Button>
               </div>
               <div class="lr-table-scroll">
                 <table>
@@ -906,7 +886,8 @@
               </div>
             </div>
           </div>
-        </AtDisclosureCard>
+          </div>
+        </SectionCard>
       </div>
 
       <!-- Load More / Load All (slide-up fade once fully loaded). -->
@@ -1668,7 +1649,7 @@ import LearningRecordExportModal from '../components/learning-records/LearningRe
 import LearningScheduleLesson from '../components/learning-records/LearningScheduleLesson.vue';
 import SearchableSelect from '../components/SearchableSelect.vue';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Eye, RefreshCw, Search, Trash2, X } from 'lucide-vue-next';
-import { CollapsibleGroup, FilterChip, PageHeader, SectionCard, SelectionBar, control, pageTabs } from '../components/ui/page';
+import { CollapsibleGroup, FilterChip, PageHeader, SectionCard, SelectionBar, StatusBadge, control, pageTabs } from '../components/ui/page';
 import { Button } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
@@ -1676,7 +1657,6 @@ import { Alert } from '../components/ui/alert';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
 import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
-import AtDisclosureCard from '../components/design-system/AtDisclosureCard.vue';
 import ConfirmDialog from '../components/app-overlay/ConfirmDialog.vue';
 import FormDialog from '../components/app-overlay/FormDialog.vue';
 import { useToast } from '../composables/useToast';
@@ -6118,12 +6098,6 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   overflow-wrap: anywhere;
 }
 
-.lr-groups {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 10px;
-}
 .lr-load-more {
   display: flex;
   justify-content: center;
@@ -6133,242 +6107,11 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   min-width: 200px;
 }
 
-/* AtDisclosureCard: head/body round their own corners; no overflow clip, so the stacked edges show. */
-.lr-group {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--card-bg);
-}
-
-.lr-group :deep(.at-disclosure__head) {
-  background: var(--ds-canvas-soft);
-}
-
-.lr-group-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.lr-group-student {
-  font-weight: 700;
-  font-size: 14px;
-}
-
-.lr-group-student-btn {
-  background: none;
-  border: none;
-  padding: 2px 6px;
-  margin-left: -6px;
-  font: inherit;
-  font-weight: 700;
-  color: inherit;
-  cursor: pointer;
-  border-radius: 6px;
-  transition: background 0.15s, color 0.15s;
-}
-.lr-group-student-btn:hover {
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink-mute);
-  text-decoration: underline;
-}
-
-.lr-group-count {
-  display: inline-flex;
-  align-items: center;
-  border-radius: 999px;
-  padding: 2px 8px;
-  font-size: 12px;
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink);
-}
-
-.lr-group-pending {
-  display: inline-flex;
-  align-items: center;
-  border-radius: 999px;
-  padding: 2px 8px;
-  font-size: 12px;
-  background: var(--ds-warning-wash);
-  color: var(--ds-danger);
-}
-
-.lr-group-unfilled {
-  display: inline-flex;
-  align-items: center;
-  border-radius: 999px;
-  padding: 2px 8px;
-  font-size: 12px;
-  font-weight: 600;
-  background: var(--ds-warning-wash);
-  color: var(--ds-primary-text);
-}
-
-.lr-group-hint {
-  font-size: 12px;
-  color: var(--text-light);
-}
-
-.lr-group-date-range {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border-radius: 999px;
-  padding: 2px 10px;
-  font-size: 12px;
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink-mute);
-  font-variant-numeric: tabular-nums;
-}
-.lr-group-date-range-label {
-  font-size: 11px;
-  opacity: 0.7;
-}
-
 /* ── Subject Subgroup (FR-004) ── */
-.lr-subject-subgroups {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 10px 12px 14px;
-  background: var(--card-bg);
-}
-.lr-subject-subgroup {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  overflow: hidden;
-  background: var(--card-bg);
-}
-.lr-subject-header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
-  background: var(--ds-canvas-soft);
-  border-bottom: 1px solid var(--border);
-  flex-wrap: wrap;
-}
-.lr-subject-name {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ds-ink);
-  flex: 0 1 auto;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.lr-subject-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 24px;
-  padding: 1px 8px;
-  font-size: 11px;
-  font-weight: 700;
-  border-radius: 999px;
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink);
-  font-variant-numeric: tabular-nums;
-}
-.lr-subject-uncategorized .lr-subject-header {
-  background: var(--ds-warning-wash);
-}
-.lr-subject-uncategorized .lr-subject-name {
-  color: var(--ds-danger);
-  font-style: italic;
-}
 
 /* ── Status distribution chips inside subject sub-header ── */
-.lr-status-chips {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: 1 1 auto;
-  flex-wrap: wrap;
-  min-width: 0;
-}
-.lr-status-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.6;
-  font-variant-numeric: tabular-nums;
-  border: 1px solid transparent;
-  transition: opacity 0.15s, background 0.15s;
-  white-space: nowrap;
-}
-.lr-status-chip .lr-chip-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-.lr-status-chip.chip-approved {
-  background: var(--ds-success-wash);
-  color: var(--ds-success);
-  border-color: var(--ds-success-wash);
-}
-.lr-status-chip.chip-approved .lr-chip-dot {
-  background: var(--ds-success);
-}
-.lr-status-chip.chip-pending {
-  background: var(--ds-warning-wash);
-  color: var(--ds-warning);
-  border-color: var(--ds-warning);
-}
-.lr-status-chip.chip-pending .lr-chip-dot {
-  background: var(--ds-warning);
-}
-.lr-status-chip.chip-changes {
-  background: var(--ds-warning-wash);
-  color: var(--ds-danger);
-  border-color: var(--ds-warning-wash);
-}
-.lr-status-chip.chip-changes .lr-chip-dot {
-  background: var(--ds-warning);
-}
-.lr-status-chip.chip-rejected {
-  background: var(--ds-danger-wash);
-  color: var(--ds-danger);
-  border-color: var(--ds-danger-wash);
-}
-.lr-status-chip.chip-rejected .lr-chip-dot {
-  background: var(--ds-danger);
-}
 /* 狀態不在目前 tab 範圍內 → 淡化，但仍可見（Gmail 模式） */
-.lr-status-chip.chip-muted {
-  opacity: 0.55;
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink-mute);
-  border-color: var(--ds-canvas-soft);
-}
-.lr-status-chip.chip-muted .lr-chip-dot {
-  background: var(--ds-ink-mute);
-}
 
-.lr-subject-show-all {
-  margin-left: auto;
-  padding: 4px 10px;
-  background: var(--ds-canvas);
-  border: 1px solid var(--ds-canvas-soft);
-  border-radius: 999px;
-  color: var(--ds-ink-mute);
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
-  white-space: nowrap;
-}
-.lr-subject-show-all:hover {
-  background: var(--ds-canvas-soft);
-  border-color: var(--ds-ink-mute);
-}
 
 /* ── Top-level "hidden by tab" info banner (GitHub Issues / Notion pattern) ── */
 .lr-tab-filter-banner {
@@ -6427,9 +6170,6 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   .lr-tab-filter-banner__cta {
     width: 100%;
     text-align: center;
-  }
-  .lr-subject-show-all {
-    margin-left: 0;
   }
   /* 快速語句改由 .lr-phrase-row--hscroll 全寬橫向捲動 */
 }
@@ -7482,10 +7222,6 @@ textarea.lr-editor-entry {
   .lr-empty-state {
     padding: 32px 16px;
   }
-  .lr-subject-subgroups {
-    padding: 8px 8px 12px;
-    gap: 10px;
-  }
   :deep(.lr-form-grid) {
     grid-template-columns: 1fr;
   }
@@ -7516,12 +7252,6 @@ textarea.lr-editor-entry {
   .lr-page {
     padding: 0;
   }
-
-
-
-
-
-
 
   /* Modal: full screen bottom sheet on mobile */
   .modal-overlay {
@@ -7868,29 +7598,6 @@ textarea.lr-editor-entry {
   margin-top: 10px;
 }
 /* Record cards → iOS grouped table rows */
-.lr-page--teacher .lr-card-view .lr-groups {
-  gap: 20px;
-  padding: 0;
-}
-.lr-page--teacher .lr-group {
-  background: var(--ios-surface);
-  border-radius: var(--ios-radius);
-  box-shadow: var(--ios-shadow);
-  border: none;
-}
-.lr-page--teacher .lr-group.is-open :deep(.at-disclosure__head) {
-  border-bottom-color: var(--ios-separator);
-}
-.lr-page--teacher .lr-group :deep(.at-disclosure__head) {
-  padding: 12px 16px;
-  background: var(--ios-surface);
-  font-family: var(--ios-font);
-  font-size: var(--ds-font-size-md);
-  font-weight: 600;
-  color: var(--ios-label-secondary);
-  letter-spacing: 0.3px;
-  text-transform: uppercase;
-}
 .lr-page--teacher .lr-group-detail {
   border-top: none;
   padding: 0;
@@ -7979,30 +7686,6 @@ textarea.lr-editor-entry {
 }
 .lr-page:not(.lr-page--teacher) .lr-view-toolbar {
   margin: 12px 0 8px;
-}
-.lr-page:not(.lr-page--teacher) .lr-groups {
-  gap: 12px;
-  padding: 0;
-}
-.lr-page:not(.lr-page--teacher) .lr-group {
-  border-color: var(--ds-hairline);
-  border-radius: 12px;
-  box-shadow: var(--ds-shadow-1);
-}
-.lr-page:not(.lr-page--teacher) .lr-group :deep(.at-disclosure__head) {
-  padding: 14px 16px;
-  background: var(--ds-canvas);
-}
-.lr-page:not(.lr-page--teacher) .lr-subject-subgroups {
-  padding: 10px 12px 14px;
-  background: var(--ds-canvas-soft);
-}
-.lr-page:not(.lr-page--teacher) .lr-subject-subgroup {
-  border-color: var(--ds-hairline);
-  background: var(--ds-canvas);
-}
-.lr-page:not(.lr-page--teacher) .lr-subject-header {
-  padding: 11px 14px;
 }
 .lr-page:not(.lr-page--teacher) .lr-table-row:hover {
   background: var(--ds-canvas-soft);

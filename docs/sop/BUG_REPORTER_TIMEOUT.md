@@ -1,6 +1,6 @@
 # Bug reporter-verify timeout (manual operational)
 
-> Founder 2A automatic close runs daily at 08:20 Taipei on the production Laravel scheduler. It invokes `--auto` (resolved queue, 14 days, max 20 per run, oldest first, plain public reply). The `bugs-reporter-timeout` entry in Scheduler Evidence shows completed, zero work, failed, or missing executions. GitHub remains available for the existing manual preview and apply paths.
+> Founder 2A automatic close runs daily at 08:20 Taipei on the production Laravel scheduler. It invokes `--auto` (resolved queue, 3 days, max 20 per run, oldest first, plain public reply). The `bugs-reporter-timeout` entry in Scheduler Evidence shows completed, zero work, failed, or missing executions. GitHub remains available for the existing manual preview and apply paths.
 
 **Status:** Manual operational capability — **not** fully automated.  
 **Owner:** Founder / CTO Agent  
