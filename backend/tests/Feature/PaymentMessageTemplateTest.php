@@ -3,15 +3,19 @@
 namespace Tests\Feature;
 
 use App\Models\AuthToken;
+use App\Models\Campus;
 use App\Models\CoursePackage;
 use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\Student;
 use App\Models\StudentClass;
+use App\Models\StudentLineBinding;
 use App\Models\Subject;
 use App\Models\User;
 use App\Models\UserCampus;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class PaymentMessageTemplateTest extends TestCase
@@ -236,6 +240,76 @@ class PaymentMessageTemplateTest extends TestCase
         $this->assertStringContainsString('共7,200元', $message);
         $this->assertStringNotContainsString('英文', $message);
         $this->assertStringNotContainsString('115.3.1', $message);
+    }
+
+    public function test_director_can_send_the_server_built_bill_to_bound_parents_once(): void
+    {
+        Http::fake(['api.line.me/*' => Http::response([], 200)]);
+        $campus = Campus::factory()->create();
+        DB::table('Campus')->where('id', $campus->id)->update(['messaging_channel_token' => 'tok-a']);
+        $token = $this->createDirectorToken([$campus->id], 'director-send@example.com');
+        $student = $this->studentWithUnpaidCourse($campus->id);
+        $this->bind($student->id, $campus->id, 'Uparent1');
+        // another campus's binding for the same student must never be messaged
+        $this->bind($student->id, $campus->id + 999, 'Uother');
+
+        $url = "/api/v1/parent/payment-message/{$student->id}/send";
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+
+        $this->withHeaders($headers)->postJson($url, ['message' => 'client text must be ignored'])
+            ->assertOk()->assertJson(['sent' => 1, 'bound' => 1]);
+
+        Http::assertSentCount(1);
+        $sent = Http::recorded()->first()[0];
+        $body = json_decode($sent->body(), true);
+        $this->assertSame('Uparent1', $body['to']);
+        $this->assertStringContainsString('再麻煩媽媽 幫我繳款 謝謝你', $body['messages'][0]['text']);
+        $this->assertStringNotContainsString('client text', $body['messages'][0]['text']);
+
+        $this->withHeaders($headers)->postJson($url)->assertStatus(409);
+        Http::assertSentCount(1);
+    }
+
+    public function test_send_refuses_a_director_of_another_campus_and_unbound_students(): void
+    {
+        Http::fake();
+        $campus = Campus::factory()->create();
+        DB::table('Campus')->where('id', $campus->id)->update(['messaging_channel_token' => 'tok-a']);
+        $student = $this->studentWithUnpaidCourse($campus->id);
+        $this->bind($student->id, $campus->id, 'Uparent1');
+
+        $other = $this->createDirectorToken([$campus->id + 999], 'director-other@example.com');
+        $this->withHeaders(['Authorization' => "Bearer {$other}", 'Accept' => 'application/json'])
+            ->postJson("/api/v1/parent/payment-message/{$student->id}/send")->assertStatus(403);
+
+        $unbound = $this->studentWithUnpaidCourse($campus->id);
+        $own = $this->createDirectorToken([$campus->id], 'director-own@example.com');
+        $this->withHeaders(['Authorization' => "Bearer {$own}", 'Accept' => 'application/json'])
+            ->postJson("/api/v1/parent/payment-message/{$unbound->id}/send")->assertStatus(422);
+
+        Http::assertNothingSent();
+    }
+
+    private function studentWithUnpaidCourse(int $campusId): Student
+    {
+        $student = Student::create([
+            'name' => '傳送測試', 'CampusID' => $campusId, 'ClassID' => 1, 'enable' => 1,
+            'MDT' => now(), 'Notify_Token' => '',
+        ]);
+        $this->createStudentClass($student->id, [
+            'StartDate' => '2026-03-16', 'SessionCount' => 8, 'RemainingSessions' => 1,
+            'Rate' => 1500, 'Charge' => 12000, 'Paid' => 0,
+        ]);
+
+        return $student;
+    }
+
+    private function bind(int $studentId, int $campusId, string $lineUserId): StudentLineBinding
+    {
+        return StudentLineBinding::create([
+            'student_id' => $studentId, 'line_user_id' => $lineUserId, 'campus_id' => $campusId,
+            'bound_at' => now(), 'verified_at' => now(), 'verification_method' => 'contact_phone',
+        ]);
     }
 
     private function createDirectorToken(array $campusIds, string $loginName): string

@@ -28,6 +28,8 @@ use App\Models\Subject;
 use App\Models\User;
 use App\Http\Controllers\LearningRecordController;
 use App\Services\Billing\ContractMoneyState;
+use App\Services\Line\LinePush;
+use App\Services\Line\ParentLinePush;
 use App\Services\BillingPayableResolver;
 use App\Services\ParentBalanceSummary;
 use App\Services\ParentPendingMakeups;
@@ -37,6 +39,7 @@ use App\Services\StudentIdentityService;
 use App\Support\DeadlockRetry;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -1645,6 +1648,83 @@ class ParentPortalController extends Controller
             return response()->json(['message' => 'Forbidden'], 403);
         }
 
+        $built = $this->composePaymentMessage($student);
+        if ($built === null) {
+            return response()->json(['message' => '此學生目前無待繳費課程']);
+        }
+
+        return response()->json([
+            'message' => $built['message'],
+            'student_name' => $student->name,
+            'total_amount' => $built['total_amount'],
+            'items' => $built['items'],
+        ]);
+    }
+
+    /**
+     * Director taps "傳給家長": push the same server-built bill wording to the student's verified
+     * same-campus LINE bindings. The text is never taken from the client. A repeat of the same
+     * wording within 10 minutes is refused so a double tap cannot message parents twice.
+     */
+    public function sendPaymentMessage(Request $request, int $studentId)
+    {
+        $student = Student::find($studentId);
+        if (!$student) {
+            return response()->json(['message' => 'Student not found'], 404);
+        }
+
+        $campusId = (int) ($student->CampusID ?? 0);
+        $role = (string) $request->attributes->get('auth_role', '');
+        $campusIds = array_map('intval', $request->attributes->get('auth_campus_ids', []));
+        if ($role !== 'super_admin' && !in_array($campusId, $campusIds, true)) {
+            return response()->json(['message' => 'Forbidden'], 403);
+        }
+
+        $built = $this->composePaymentMessage($student);
+        if ($built === null) {
+            return response()->json(['message' => '此學生目前無待繳費課程'], 422);
+        }
+
+        $parents = app(ParentLinePush::class);
+        $bindings = $parents->bindings((int) $student->getKey(), $campusId);
+        $token = (string) DB::table('Campus')->where('id', $campusId)->value('messaging_channel_token');
+        if ($bindings->isEmpty() || $token === '') {
+            return response()->json(['message' => '家長尚未綁定 LINE，請改用複製通知'], 422);
+        }
+
+        $key = 'payment_msg_sent:' . $student->getKey() . ':' . md5($built['message']);
+        if (!Cache::add($key, 1, now()->addMinutes(10))) {
+            return response()->json(['message' => '剛剛已傳送過相同的繳費通知'], 409);
+        }
+
+        $sent = $parents->deliver(
+            $bindings,
+            (int) $student->getKey(),
+            $campusId,
+            'payment_notice_manual',
+            function ($binding) use ($token, $built) {
+                try {
+                    return app(LinePush::class)->send($token, (string) $binding->line_user_id, [['type' => 'text', 'text' => $built['message']]])->successful();
+                } catch (\Throwable $e) {
+                    Log::error('payment_notice_manual_line_push: ' . $e->getMessage());
+
+                    return false;
+                }
+            }
+        );
+
+        if ($sent === 0) {
+            Cache::forget($key);
+
+            return response()->json(['message' => '傳送失敗，請稍後再試或改用複製通知'], 502);
+        }
+
+        return response()->json(['sent' => $sent, 'bound' => $bindings->count()]);
+    }
+
+    /** @return array{message: string, total_amount: int|float, items: list<array<string,mixed>>}|null null = nothing owed */
+    private function composePaymentMessage(Student $student): ?array
+    {
         $classes = StudentClass::where('StudentID', $student->id)
             ->with('coursePackage')
             ->where('Stop', 0)
@@ -1654,7 +1734,7 @@ class ParentPortalController extends Controller
             ->get();
 
         if ($classes->isEmpty()) {
-            return response()->json(['message' => '此學生目前無待繳費課程']);
+            return null;
         }
 
         // F7 S4: what is owed comes from the resolver (invoices net of real payments), not the legacy Paid flag.
@@ -1709,7 +1789,7 @@ class ParentPortalController extends Controller
         }
 
         if (empty($lineItems)) {
-            return response()->json(['message' => '此學生目前無待繳費課程']);
+            return null;
         }
 
         $parts = [
@@ -1734,13 +1814,9 @@ class ParentPortalController extends Controller
         $parts[] = '再麻煩媽媽 幫我繳款 謝謝你';
         $message = implode("\n", $parts);
 
-        return response()->json([
-            'message' => $message,
-            'student_name' => $student->name,
-            'total_amount' => $totalAmount,
-            'items' => $lineItems,
-        ]);
+        return ['message' => $message, 'total_amount' => $totalAmount, 'items' => $lineItems];
     }
+
 
     // ── Leave request ─────────────────────────────────────────────────────
 
