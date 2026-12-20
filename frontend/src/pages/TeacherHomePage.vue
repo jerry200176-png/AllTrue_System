@@ -6,6 +6,9 @@
       class="tw:mb-4"
       data-guide="teacher-home-header"
     >
+      <template v-if="weekHours?.hours != null" #context>
+        <span class="tw:text-tpl-body tw:text-foreground" data-testid="teacher-week-hours">本週已上 <strong>{{ weekHours.hours }}</strong> 小時（{{ weekHours.lessons }} 堂，以已點名為準）</span>
+      </template>
       <template #actions>
         <Button type="button" variant="outline" :class="control.pageIcon" aria-label="重新整理" title="重新整理"
           :disabled="refreshing" :aria-busy="refreshing || undefined" @click="refreshAll">
@@ -233,9 +236,6 @@
           </Button>
         </div>
       </div>
-      <p v-if="weekHours?.hours != null && weekOffset === 0" class="tw:mb-2 tw:text-tpl-body" data-testid="teacher-week-hours">
-        本週已上 <strong>{{ weekHours.hours }}</strong> 小時（{{ weekHours.lessons }} 堂，以已點名為準）
-      </p>
       <Alert v-if="weekLoadError" :tone="weekLoadedOnce ? 'info' : 'danger'" :title="weekLoadError" class="tw:my-3 tw:text-tpl-body">
         <p v-if="weekLoadedOnce" class="tw:mt-1 tw:text-tpl-body">仍顯示這週上次成功載入的課表。</p>
         <Button type="button" variant="outline" :class="control.row" class="tw:mt-2" @click="retryWeekSchedule">重試</Button>

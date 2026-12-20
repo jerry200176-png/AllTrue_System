@@ -2217,6 +2217,7 @@ test.describe('Visual regression @visual', () => {
           await expect(page.locator('[data-guide="teacher-next-action"]').getByRole('button')).toBeVisible();
           await expect(page.locator('[data-guide="teacher-home-clockin"]')).toContainText('08:40');
           await expect(page.getByTestId('teacher-week-hours')).toHaveText('本週已上 6.5 小時（4 堂，以已點名為準）');
+          await expect(page.getByTestId('teacher-week-hours')).toBeInViewport(); // no scrolling, however many lessons today has
         }
         await page.waitForLoadState('networkidle');
         await expect(page).toHaveScreenshot(`${name}-${vp.name}.png`, {
