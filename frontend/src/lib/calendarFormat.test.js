@@ -27,6 +27,7 @@ test('classTypeLabel：已知型別中譯', () => {
   assert.equal(classTypeLabel('one_on_one'), '一對一');
   assert.equal(classTypeLabel('one_on_three'), '一對三');
   assert.equal(classTypeLabel('trial'), '試聽');
+  assert.equal(classTypeLabel('regular'), '一般'); // the column default; must never reach a screen in English
 });
 test('classTypeLabel：未知型別原樣回傳', () => {
   assert.equal(classTypeLabel('zzz'), 'zzz');

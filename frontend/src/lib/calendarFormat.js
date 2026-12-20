@@ -2,7 +2,7 @@
 // 100% 純函式：輸入 → 輸出，不依賴任何 Vue reactive state。
 // ⚠️ 行為等價：函式體一字未改，僅加上 export。請勿微調邏輯（影響排課時間/標籤顯示）。
 
-export const classTypeLabel = (type) => ({ one_on_one: '一對一', one_on_two: '一對二', one_on_three: '一對三', tutoring: '輔導', trial: '試聽' }[type] || type);
+export const classTypeLabel = (type) => ({ one_on_one: '一對一', one_on_two: '一對二', one_on_three: '一對三', tutoring: '輔導', trial: '試聽', regular: '一般' }[type] || type);
 
 /** Compact calendar split cells: keep type readable without vertical clip (#317). */
 export const classTypeShortLabel = (type) => ({
