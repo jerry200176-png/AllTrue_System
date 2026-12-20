@@ -799,6 +799,64 @@ class BillingController extends Controller
     }
 
     /**
+     * #6425: a director presses one button to push this bill to the student's verified parent LINE accounts
+     * (Founder 2026-12-19: never automatic, one person-pressed send per bill). The wording is built here from the
+     * same payload the printed slip uses, so the amount rules (month still open, 金額待確認, paid, void) are not
+     * re-decided; the client never supplies text.
+     */
+    public function sendToParents(Request $request, Invoice $invoice)
+    {
+        $invoice->loadMissing('student');
+        if (!$invoice->student) {
+            return response()->json(['message' => 'Invoice has no linked student'], 404);
+        }
+        $this->assertInvoiceStudentCampusAllowed($request, (int) $invoice->student->CampusID);
+
+        $slip = $this->slipData($invoice, $request)->getData(true);
+        $remaining = $slip['remaining'] ?? null;
+        if (($slip['status'] ?? null) === 'void' || ($slip['amount_pending_confirmation'] ?? false) || $remaining === null || (int) $remaining <= 0) {
+            return response()->json(['message' => '這張帳單現在不需要請家長繳費（已收清、已作廢，或金額還沒確認），所以沒有傳送。'], 422);
+        }
+
+        $studentId = (int) $invoice->student->getKey();
+        $campusId = (int) $invoice->student->CampusID;
+        $parents = app(\App\Services\Line\ParentLinePush::class);
+        $bindings = $parents->bindings($studentId, $campusId);
+        $token = (string) DB::table('Campus')->where('id', $campusId)->value('messaging_channel_token');
+        if ($bindings->isEmpty() || $token === '') {
+            return response()->json(['message' => '這位學生還沒有綁定家長的 LINE，請改用「複製繳費單文字」。'], 422);
+        }
+
+        $lines = ['親愛的家長您好，', '', "{$slip['student_name']} 同學的繳費單："];
+        foreach ($slip['items'] as $item) {
+            $lines[] = '．' . $item['description'] . ($item['amount'] !== null ? '　NT$ ' . number_format((int) $item['amount']) : '');
+        }
+        $lines[] = '待繳金額：NT$ ' . number_format((int) $remaining);
+        if (!empty($slip['due_date'])) {
+            $lines[] = '繳費期限：' . substr((string) $slip['due_date'], 0, 10);
+        }
+        $lines[] = '';
+        $lines[] = '如已繳費請忽略此訊息，謝謝！';
+        $text = implode("\n", $lines);
+
+        $sent = $parents->deliver($bindings, $studentId, $campusId, 'tuition_bill_manual', function ($binding) use ($token, $text) {
+            try {
+                return app(\App\Services\Line\LinePush::class)->send($token, $binding->line_user_id, [['type' => 'text', 'text' => $text]])->successful();
+            } catch (\Throwable $e) {
+                Log::error('[InvoiceSendToParents] push failed', ['error' => class_basename($e)]);
+                return false;
+            }
+        });
+        Log::info('[InvoiceSendToParents]', ['invoice_id' => $invoice->id, 'bindings' => $bindings->count(), 'sent' => $sent]);
+
+        if ($sent === 0) {
+            return response()->json(['message' => '傳送失敗，LINE 沒有收到。請稍後再試，或改用「複製繳費單文字」。', 'sent' => 0, 'total' => $bindings->count()], 502);
+        }
+
+        return response()->json(['sent' => $sent, 'total' => $bindings->count()]);
+    }
+
+    /**
      * Decision matrix: Invoice payment → StudentClass.Paid / PayDate sync.
      *
      * | Scenario                            | Paid  | PayDate                  |
