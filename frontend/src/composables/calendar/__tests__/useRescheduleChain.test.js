@@ -97,6 +97,13 @@ describe('useRescheduleChain', () => {
     expect(lost.onApplied).not.toHaveBeenCalled();
   });
 
+  it('says nothing changed when only the question for a proposal got lost', async () => {
+    const { chain, error } = await setup({ 'POST schedule-chain/plan': { ok: true, json: async () => { throw new SyntaxError('cut'); } } });
+    await chain.on.plan();
+    expect(error.value).toContain('課表沒有變動');
+    expect(chain.panel.value.loading).toBe(false);
+  });
+
   it.each([
     ['an answer cut off half way', { ok: true, json: async () => { throw new SyntaxError('Unexpected end of JSON input'); } }],
     ['an answer that does not confirm the change', ok({})],

@@ -167,8 +167,9 @@ class DirectorTeacherLinkController extends Controller
     }
 
     /**
-     * Teacher accounts another director account, still in use, once joined as their own, undone or not. A second director may not take them
-     * over: the new grant would overwrite `granted_by`, and SelfApprovalGuard needs it to know the first director is that teacher.
+     * Teacher accounts another director account once joined as their own, undone or not, until that director account is deleted (a
+     * suspended one counts). A second director may not take them over: the new grant would overwrite `granted_by`, and
+     * SelfApprovalGuard needs it to know the first director is that teacher.
      *
      * @param array<int, mixed> $teacherIds
      * @return list<int>

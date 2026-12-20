@@ -237,6 +237,23 @@ class RescheduleChainTest extends TestCase
         $this->assertContains('2026-09-05 18:00', $targets($a));
     }
 
+    /** 17:00-19:00 and 19:00-21:00 never meet, so a one-on-two student at 18:00-20:00 sits with one other student at any moment. */
+    public function test_back_to_back_groups_do_not_add_up(): void
+    {
+        $as = function (string $type): int {
+            $id = $this->course();
+            StudentClass::whereKey($id)->update(['ClassType' => $type]);
+
+            return $id;
+        };
+        $a = $this->lesson($this->course(), '2026-09-02', '18:00', '20:00');
+        $this->lesson($as('one_on_two'), '2026-09-04', '18:00', '20:00');
+        $this->lesson($as('one_on_three'), '2026-09-05', '17:00', '19:00');
+        $this->lesson($as('one_on_three'), '2026-09-05', '19:00', '21:00');
+        $targets = array_map(fn ($o) => $o['moves'][1]['to']['date'] . ' ' . $o['moves'][1]['to']['start'], $this->plan($a)->json('options'));
+        $this->assertContains('2026-09-05 18:00', $targets, json_encode($targets));
+    }
+
     /** A teacher never has more than three students, so full groups must not use up the trials of a tutoring student (class size 4). */
     public function test_full_groups_do_not_use_up_the_trials_of_a_tutoring_student(): void
     {

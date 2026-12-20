@@ -289,8 +289,8 @@ class RescheduleChainPlanner
             if ($date < now()->toDateString() || ($all === [] && $date !== $swapDay)) {
                 continue;
             }
-            // Same seat rule as the write guard, per candidate time: a one-to-one lesson shares with nobody, a group is full at the
-            // incoming student's own class size. Anything finer is decided by the trial.
+            // Same seat rule as the write guard, per candidate time: a one-to-one lesson shares with nobody, a group is full when
+            // the most students present at one moment reach the incoming student's own class size. Anything finer is decided by the trial.
             $taken = collect($this->substitutes->collectTeacherBusySlotsWithCapacity($teacher, $date, [], (int) $course->StudentID));
             for ($t = Carbon::parse($date . ' ' . self::OPEN); $t->copy()->addMinutes($minutes)->format('H:i') <= self::CLOSE && $t->toDateString() === $date; $t->addMinutes(30)) {
                 $start = $t->format('H:i');
@@ -298,7 +298,7 @@ class RescheduleChainPlanner
                 $there = $taken->filter(fn ($b) => $start < substr((string) $b['end_time'], 0, 5) && $end > substr((string) $b['start_time'], 0, 5));
                 if ($t->isPast() || ($d === 0 && $start === $from->format('H:i')) || $end < $start
                     || $notes->contains(fn (SchedulingNote $n) => $n->forbids($date, $start, $end))
-                    || $there->contains('class_type', 'one_on_one') || $there->unique('occupant_key')->count() >= $seats) {
+                    || $there->contains('class_type', 'one_on_one') || $this->mostAtOnce($there) >= $seats) {
                     continue;
                 }
                 // Another day costs more than another hour; a very different hour costs more than one day.
@@ -308,6 +308,13 @@ class RescheduleChainPlanner
         }
 
         return $out;
+    }
+
+    /** Most students present at one moment, like ScheduleGuardService::countDistinctStudents: back-to-back lessons never add up. */
+    private function mostAtOnce(\Illuminate\Support\Collection $rows): int
+    {
+        return (int) $rows->max(fn ($at) => $rows
+            ->filter(fn ($b) => $b['start_time'] <= $at['start_time'] && $at['start_time'] < $b['end_time'])->unique('occupant_key')->count());
     }
 
     private function describe(ClassSession $s, string $date, string $start, string $end, bool $requested): array

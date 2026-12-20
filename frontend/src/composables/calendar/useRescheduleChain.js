@@ -22,18 +22,20 @@ export function useRescheduleChain({ branchId, show, form, preview, error, getTo
     loading.value = false;
   };
   const lost = () => { throw new Error('連線斷了，不確定有沒有完成。請關掉視窗，重新整理課表確認。'); };
+  const again = () => { throw new Error('連線斷了，還沒找到排法。課表沒有變動，請再按一次。'); };
   const call = async (method, path, body) => {
     const mine = turn;
     const sameVisit = captureRequestScope();
     const token = await getToken();
+    const broken = path === 'schedule-chain/plan' ? again : lost; // asking for a proposal changes nothing
     // The account, campus or form may change while the token is fetched: never send this visit's change as someone else.
     if (method !== 'GET' && (mine !== turn || !sameVisit())) throw new Error('畫面已經換過，這次沒有送出。請重新打開調課。');
     const response = await fetchImpl(`/api/v1/${path}`, {
       method, credentials: 'include',
       headers: { Accept: 'application/json', Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
-    }).catch(lost);
-    const data = await response.json().catch(() => (response.ok ? lost() : {}));
+    }).catch(broken);
+    const data = await response.json().catch(() => (response.ok ? broken() : {}));
     if (!response.ok) throw new Error(/[\u4e00-\u9fff]/.test(data?.message || '') ? data.message : '沒有完成。請確認日期不是過去，重新整理課表後再試。');
     return data;
   };
