@@ -276,7 +276,8 @@ class RescheduleSessionService
             $query->whereRaw('SUBSTRING(StartTime, 1, 5) = ?', [substr($oldStartTime, 0, 5)]);
         }
 
-        return $query->orderBy('id')->first();
+        // A cancelled lesson and its live replacement can share one slot: the live one is the lesson people see and move.
+        return $query->orderByRaw("CASE WHEN Status = 'cancelled' THEN 1 ELSE 0 END")->orderBy('id')->first();
     }
 
     /** @return array<string, mixed>|null */

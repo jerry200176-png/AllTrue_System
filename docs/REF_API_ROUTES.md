@@ -738,6 +738,14 @@
 |--------|-----|--------|------|
 | GET | `api/v1/schedule-audit` | `ScheduleAuditController@index` | role+campus |
 
+## /api/v1/schedule-chain
+
+| Method | URI | Action | Auth |
+|--------|-----|--------|------|
+| GET | `api/v1/schedule-chain` | `RescheduleChainController@show` | role+campus |
+| POST | `api/v1/schedule-chain/apply` | `RescheduleChainController@apply` | role+campus |
+| POST | `api/v1/schedule-chain/plan` | `RescheduleChainController@plan` | role+campus |
+
 ## /api/v1/schedule-discrepancies
 
 | Method | URI | Action | Auth |
@@ -773,6 +781,13 @@
 | DELETE | `api/v1/schedules/{schedule}` | `ScheduleController@destroy` | role+campus |
 | POST | `api/v1/schedules/{schedule}/cancel-makeup` | `ScheduleController@cancelMakeup` | role+campus |
 | POST | `api/v1/schedules/{schedule}/undo-leave` | `ScheduleController@undoLeave` | role+campus |
+
+## /api/v1/scheduling-notes
+
+| Method | URI | Action | Auth |
+|--------|-----|--------|------|
+| POST | `api/v1/scheduling-notes` | `RescheduleChainController@storeNote` | role+campus |
+| DELETE | `api/v1/scheduling-notes/{id}` | `RescheduleChainController@destroyNote` | role+campus |
 
 ## /api/v1/school-merge
 
