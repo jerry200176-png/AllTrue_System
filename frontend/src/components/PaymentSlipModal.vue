@@ -3,7 +3,7 @@
     <DialogContent
       data-testid="slip-modal-panel"
       aria-label="繳費單"
-      class="tw:max-h-[90dvh] tw:grid-rows-[auto_minmax(0,1fr)_auto] tw:gap-0 tw:overflow-hidden tw:p-0 tw:sm:max-w-2xl"
+      class="tw:max-h-[90dvh] tw:flex tw:flex-col tw:gap-0 tw:overflow-hidden tw:p-0 tw:sm:max-w-2xl"
       @open-auto-focus="focusPanel"
       @close-auto-focus="giveFocusBack"
     >
@@ -12,7 +12,7 @@
         <DialogDescription class="tw:sr-only">下載的圖片與這裡看到的完全一樣</DialogDescription>
       </DialogHeader>
 
-      <div class="tw:flex tw:min-h-0 tw:flex-col tw:gap-4 tw:overflow-y-auto tw:px-6 tw:pb-4 tw:text-tpl-body">
+      <div class="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:gap-4 tw:overflow-y-auto tw:px-6 tw:pb-4 tw:text-tpl-body">
         <div v-if="loading" class="tw:flex tw:flex-col tw:gap-3" data-testid="slip-loading" role="status" aria-label="載入中">
           <Skeleton class="tw:h-16 tw:w-full tw:rounded-2xl" />
           <Skeleton class="tw:h-40 tw:w-full tw:rounded-2xl" />
@@ -25,15 +25,16 @@
         </Alert>
 
         <template v-else-if="doc">
-          <Alert v-if="actionError" tone="danger" data-testid="slip-action-error">
-            <p class="tw:m-0 tw:text-tpl-body">{{ actionError }}</p>
-          </Alert>
           <div class="slip-preview-wrap tw:flex tw:justify-start tw:overflow-x-auto tw:rounded-2xl tw:bg-muted tw:p-4">
             <!-- What you see here is exactly the exported PNG. -->
             <BillingDocument ref="docRef" :doc="doc" />
           </div>
         </template>
       </div>
+
+      <Alert v-if="actionError && doc" tone="danger" class="tw:mx-6 tw:mb-4 tw:w-auto" data-testid="slip-action-error">
+        <p class="tw:m-0 tw:text-tpl-body">{{ actionError }}</p>
+      </Alert>
 
       <DialogFooter v-if="doc && !loading && !error" class="slip-actions tw:border-t tw:bg-background tw:p-4 tw:sm:px-6">
         <!-- in-app #553: the same content as text, for pasting into a message. -->
@@ -90,11 +91,13 @@ const exporting = ref(false);
 // close only this dialog on Escape, give focus back on close.
 const actionError = ref('');
 let returnFocusEl = null;
+let panelEl = null;
 watch(() => props.show, (visible) => {
-  if (visible) returnFocusEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  if (visible) returnFocusEl = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
 }, { immediate: true });
 function focusPanel(event) {
   event.preventDefault();
+  panelEl = event.target;
   nextTick(() => event.target?.focus?.());
 }
 function giveFocusBack(event) {
@@ -137,6 +140,8 @@ async function load() {
     loading.value = false;
   } finally {
     exporting.value = false;
+    // The retry button unmounts while loading; keep keyboard focus inside the dialog.
+    if (props.show) nextTick(() => panelEl?.focus?.());
   }
 }
 watch(() => props.show, (v) => { if (v) load(); }, { immediate: true });

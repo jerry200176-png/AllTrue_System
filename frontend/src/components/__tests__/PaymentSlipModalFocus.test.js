@@ -29,3 +29,18 @@ describe('PaymentSlipModal nested-dialog focus (in-app #425)', () => {
     expect(document.activeElement).toBe(opener);
   });
 });
+
+describe('PaymentSlipModal return focus', () => {
+  it('uses return-focus-to when nothing but the page body had focus', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 422, json: async () => ({ message: 'x' }) })));
+    const target = document.createElement('button');
+    document.body.appendChild(target);
+    (document.activeElement instanceof HTMLElement) && document.activeElement.blur();
+    const w = portalMount(PaymentSlipModal, { props: { show: false, invoiceId: 3, returnFocusTo: target } });
+    await w.setProps({ show: true });
+    await flushPromises();
+    await w.setProps({ show: false });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(document.activeElement).toBe(target);
+  });
+});
