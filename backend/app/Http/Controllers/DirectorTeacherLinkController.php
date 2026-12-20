@@ -96,7 +96,13 @@ class DirectorTeacherLinkController extends Controller
         }
 
         $done = DB::transaction(function () use ($request, $me, $teacher): bool {
-            User::query()->whereKey([$me->getKey(), $teacher->getKey()])->orderBy('id')->lockForUpdate()->get();
+            $now = User::query()->whereKey([$me->getKey(), $teacher->getKey()])->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            // A password replaced since it was checked above proves nothing any more.
+            foreach ([$me, $teacher] as $checked) {
+                if ($now->get($checked->getKey())?->getAttribute('PSW') !== $checked->getAttribute('PSW')) {
+                    return false;
+                }
+            }
             if ($this->grants($me)->exists() || $this->authorizer->holdsDirectorGrant((int) $teacher->getKey())) {
                 return false;
             }
@@ -114,7 +120,7 @@ class DirectorTeacherLinkController extends Controller
             return true;
         });
         if (!$done) {
-            return response()->json(['message' => '這個主任帳號或老師帳號已經合併過了。請重新整理。'], 409);
+            return response()->json(['message' => '這個主任帳號或老師帳號已經合併過，或剛改了密碼。請重新整理再試。'], 409);
         }
         array_map(fn (string $key) => RateLimiter::clear($key), $keys);
 

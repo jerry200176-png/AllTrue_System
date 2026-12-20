@@ -109,7 +109,7 @@ class DirectorTeacherLinkTest extends TestCase
         $this->as($this->director)->deleteJson('/api/v1/me/teacher-link')->assertOk();
         UserCampus::where('UserID', $this->director->id)->update(['Approved' => 1]);
         $this->assertTrue(app(StaffCapabilityAuthorizer::class)->resolve($this->teacher, 'director')['context_denied']);
-        $this->assertNull(\App\Support\SelfApprovalGuard::reject($request, $this->teacher->id));
+        $this->assertNotNull(\App\Support\SelfApprovalGuard::reject($request, $this->teacher->id));
     }
 
     public function test_the_role_ends_with_the_director_account_and_can_be_undone(): void
@@ -134,6 +134,17 @@ class DirectorTeacherLinkTest extends TestCase
         $this->link()->assertOk(); // and joined again later
 
         $admin = $this->user('S', [], 'admin-pass');
+        $device = $this->token($this->teacher);
+        $this->as($admin)->postJson("/api/v1/directors/{$this->director->id}/reset-password")->assertOk();
+        $this->assertTrue($auth->resolve($this->teacher, 'director')['context_denied']);
+        $this->assertDatabaseMissing('auth_tokens', ['token' => $device]);
+        $this->director->refresh()->update(['MustChangePassword' => false, 'PSW' => password_hash('boss-pass', PASSWORD_BCRYPT, ['cost' => 4])]);
+        $this->link()->assertOk();
+        // The other way an admin can replace a password ends it as well.
+        $this->as($admin)->putJson("/api/v1/profiles/{$this->director->id}", ['password' => 'new-pass'])->assertOk();
+        $this->assertTrue($auth->resolve($this->teacher, 'director')['context_denied']);
+        $this->director->refresh()->update(['PSW' => password_hash('boss-pass', PASSWORD_BCRYPT, ['cost' => 4]), 'MustChangePassword' => false]);
+        $this->link()->assertOk();
         $this->as($admin)->deleteJson("/api/v1/directors/{$this->director->id}")->assertOk();
         $this->assertFalse($auth->holdsDirectorGrant((int) $this->teacher->id));
     }

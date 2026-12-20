@@ -17,8 +17,8 @@ final class SelfApprovalGuard
         if ($actor === null || $subjectTeacherId === null) {
             return null;
         }
-        // Their own teacher account, joined in 個人資料 (#2908), is themselves too.
-        if ((int) $subjectTeacherId !== $actor && !UserCapabilityGrant::query()->whereNull('revoked_at')
+        // A teacher account they ever joined as their own (#2908) is themselves too; undoing the link must not open this.
+        if ((int) $subjectTeacherId !== $actor && !UserCapabilityGrant::query()
             ->where('granted_by', $actor)->where('user_id', (int) $subjectTeacherId)->exists()) {
             return null;
         }

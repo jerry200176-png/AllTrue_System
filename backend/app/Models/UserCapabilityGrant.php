@@ -27,6 +27,18 @@ class UserCapabilityGrant extends Model
     ];
 
     /**
+     * An admin replaced this account's password: whoever knew the old one may have joined a teacher account with it (#2908).
+     * Undo every join this account made or received and sign the teacher account out.
+     */
+    public static function undoJoinsOf(int $userId): void
+    {
+        $rows = self::query()->whereNull('revoked_at')->whereNotNull('granted_by')
+            ->where(fn ($q) => $q->where('granted_by', $userId)->orWhere('user_id', $userId))->get(['id', 'user_id']);
+        self::query()->whereKey($rows->modelKeys())->update(['revoked_at' => now()]);
+        $rows->pluck('user_id')->unique()->each(fn ($teacherId) => AuthToken::revokeAllForUser((int) $teacherId));
+    }
+
+    /**
      * Grants that count now. A grant a director gave to their own teacher account (granted_by = that director, #2908) lives
      * only while the director account is in use and approved on the same campus: remove, suspend or move the director and
      * the teacher account loses it at once, with nothing to clean up.
