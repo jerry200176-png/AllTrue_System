@@ -604,11 +604,14 @@
       :preview="reschedulePreview"
       :time-options="timeOptions30"
       :error="rescheduleError"
-      :submitting="rescheduleSubmitting"
+      :submitting="rescheduleSubmitting || chainSubmitting"
+      :submit-disabled="chainChoosing"
       @close="showRescheduleModal = false"
       @submit="submitReschedule"
       @new-start-change="onRescheduleNewStartChange"
-    />
+    >
+      <RescheduleChainPanel v-if="chainVisible" v-bind="chainPanel" v-on="chainOn" />
+    </CalendarRescheduleModal>
 
     <!-- ===== Right-click Context Menu ===== -->
     <div
@@ -688,6 +691,7 @@ import CalendarSessionEditModal from '../components/calendar/modals/CalendarSess
 import SessionHistorySheet from '../components/calendar/SessionHistorySheet.vue';
 import CalendarLeaveModal from '../components/calendar/modals/CalendarLeaveModal.vue';
 import CalendarRescheduleModal from '../components/calendar/modals/CalendarRescheduleModal.vue';
+import RescheduleChainPanel from '../components/calendar/RescheduleChainPanel.vue';
 import CalendarSubstituteLegacyModal from '../components/calendar/modals/CalendarSubstituteLegacyModal.vue';
 import CalendarExtraLessonModal from '../components/calendar/modals/CalendarExtraLessonModal.vue';
 import CalendarPrintDialog from '../components/calendar/CalendarPrintDialog.vue';
@@ -729,6 +733,7 @@ import { useCalendarDataLoad } from '../composables/calendar/useCalendarDataLoad
 import { useCalendarLeaveExtra } from '../composables/calendar/useCalendarLeaveExtra.js';
 import { useCalendarSubstitute } from '../composables/calendar/useCalendarSubstitute.js';
 import { useCalendarReschedule } from '../composables/calendar/useCalendarReschedule.js';
+import { useRescheduleChain } from '../composables/calendar/useRescheduleChain.js';
 import { useSessionRecovery } from '../composables/useSessionRecovery.js';
 import { usePartnerCampuses } from '../composables/usePartnerCampuses';
 import { courseIdOf, normalizeNavigationId, resolveCalendarFocusCourse } from '../lib/workflowNavigationContext.js';
@@ -1214,6 +1219,12 @@ const {
   exceptions,
   getSubjectLabel,
   lessonDisplay,
+});
+
+// #6468: when the new slot is taken, propose which other lesson to move.
+const { visible: chainVisible, choosing: chainChoosing, submitting: chainSubmitting, panel: chainPanel, on: chainOn } = useRescheduleChain({
+  branchId: computed(() => props.branchId), show: showRescheduleModal, form: rescheduleForm, preview: reschedulePreview, error: rescheduleError, getToken,
+  onApplied: async () => { showRescheduleModal.value = false; await loadCourses(); toastRef.value?.show?.({ title: '兩堂都調好了，之後每週照舊', variant: 'success', durationMs: 4000 }); },
 });
 
 const coursePreviewsBlocked = computed(() =>

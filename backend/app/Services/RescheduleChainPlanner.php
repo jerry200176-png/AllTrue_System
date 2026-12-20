@@ -290,7 +290,7 @@ class RescheduleChainPlanner
             }
             // A group with a free seat is not "busy" for a group student; the trial decides whether the types fit.
             $busy = array_filter($this->substitutes->collectTeacherBusySlotsWithCapacity($teacher, $date, [], (int) $course->StudentID),
-                fn ($b) => $b['remaining_capacity'] <= 0 || ClassTypeCapacity::for((string) $course->ClassType) <= 1);
+                fn ($b) => $b['remaining_capacity'] <= 0 || $b['student_count'] >= ClassTypeCapacity::for((string) $course->ClassType));
             for ($t = Carbon::parse($date . ' ' . self::OPEN); $t->copy()->addMinutes($minutes)->format('H:i') <= self::CLOSE && $t->toDateString() === $date; $t->addMinutes(30)) {
                 $start = $t->format('H:i');
                 $end = $t->copy()->addMinutes($minutes)->format('H:i');
