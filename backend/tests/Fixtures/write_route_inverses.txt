@@ -17,6 +17,7 @@ DELETE api/v1/finance/parttime-payroll/admin-bonus
 DELETE api/v1/finance/parttime-payroll/teacher-rules
 DELETE api/v1/learning-records/{learningRecord}
 DELETE api/v1/me/security/sessions/{id} => none: ends one of the user's own sessions; signing in again makes a new one
+DELETE api/v1/me/teacher-link => POST api/v1/me/teacher-link
 DELETE api/v1/part-time-rate-cards/{id}
 DELETE api/v1/pending-swipes/{pendingSwipe}
 DELETE api/v1/profiles/{id}
@@ -94,6 +95,7 @@ POST api/v1/bugs/mark-inbox-seen
 POST api/v1/bugs/{id}/comments
 POST api/v1/bugs/{id}/reporter-verify
 POST api/v1/bugs/{id}/status
+POST api/v1/me/teacher-link => DELETE api/v1/me/teacher-link
 POST api/v1/schedule-chain/apply => POST api/v1/learning-records/reschedule-session (move each lesson back)
 POST api/v1/schedule-chain/plan => none: writes nothing, every trial is rolled back
 POST api/v1/scheduling-notes => DELETE api/v1/scheduling-notes/{id}

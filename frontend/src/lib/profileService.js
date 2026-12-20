@@ -100,3 +100,13 @@ export async function revokeSession(token, sessionId) {
   });
   return parseResponse(res);
 }
+
+/** #2908: GET = joined account or the accounts to pick from; POST joins; DELETE undoes. */
+export async function teacherLink(token, method = 'GET', payload = undefined) {
+  const res = await fetch(`${API_BASE}/me/teacher-link`, {
+    method,
+    headers: buildHeaders(token, payload ? { 'Content-Type': 'application/json' } : {}),
+    body: payload && JSON.stringify(payload),
+  });
+  return parseResponse(res);
+}

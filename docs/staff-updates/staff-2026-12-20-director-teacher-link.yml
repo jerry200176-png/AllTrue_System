@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-20-director-teacher-link
+    published_at: "2026-12-20"
+    audiences:
+      - director
+    importance: digest
+    title: 主任兼老師，可以自己合併兩個帳號
+    summary: 有主任和老師兩個帳號的人，可以在「個人資料」自己合併，登入一次就能切換。
+    items:
+      - category: added
+        text: 用主任帳號打開「個人資料」，最下面按「合併我的老師帳號」，輸入兩個密碼。之後用老師帳號登入，點上方身分按鈕切換。
+    source_refs:
+      - "changelog:2026-12-20:director-teacher-link"

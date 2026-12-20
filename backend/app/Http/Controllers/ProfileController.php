@@ -528,6 +528,9 @@ class ProfileController extends Controller
         if (Schema::hasColumn('User', 'LineID')) {
             $attributes['LineID'] = $data['line_id'] ?? null;
         }
+        if (Schema::hasColumn('User', 'PasswordSetByUserID')) {
+            $attributes['PasswordSetByUserID'] = $request->attributes->get('auth_user')?->id;
+        }
 
         $user = User::create($attributes);
 
@@ -855,6 +858,9 @@ class ProfileController extends Controller
         if (!empty($input['password'])) {
             $user->PSW = password_hash($input['password'], PASSWORD_DEFAULT);
             $endTargetSessions = !$this->isCaller($request, (int) $user->id);
+            if (Schema::hasColumn('User', 'PasswordSetByUserID')) {
+                $user->PasswordSetByUserID = $request->attributes->get('auth_user')?->id;
+            }
         }
         if (isset($input['employment_type']) && Schema::hasColumn('User', 'employment_type')) {
             $user->employment_type = $input['employment_type'];

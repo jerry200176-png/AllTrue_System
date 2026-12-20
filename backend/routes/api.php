@@ -272,6 +272,13 @@ Route::prefix('v1')->group(function () {
     Route::post('me/pin/reset', [\App\Http\Controllers\PinVerificationController::class, 'reset'])->middleware('throttle:10,10');
     Route::post('me/pin/lock', [\App\Http\Controllers\PinVerificationController::class, 'lock']);
 
+    // #2908: a director who also teaches joins their own teacher account (both passwords), or undoes it.
+    Route::middleware(['require_auth', 'role:director', 'require_password_change'])->group(function () {
+        Route::get('me/teacher-link', [\App\Http\Controllers\DirectorTeacherLinkController::class, 'show']);
+        Route::post('me/teacher-link', [\App\Http\Controllers\DirectorTeacherLinkController::class, 'store'])->middleware('throttle:20,10');
+        Route::delete('me/teacher-link', [\App\Http\Controllers\DirectorTeacherLinkController::class, 'destroy']);
+    });
+
     // ── Health Detailed (auth required) ─────────────────────────────
     // SEC-F3: Operational metrics behind auth — not exposed to unauthenticated requests.
     Route::get('health/detailed', function () {

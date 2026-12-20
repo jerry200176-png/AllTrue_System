@@ -321,7 +321,7 @@ class DirectorAccountController extends Controller
             // No revoked_by column exists on user_capability_grants; revoked_at alone marks the revocation.
             if (Schema::hasTable('user_capability_grants')) {
                 DB::table('user_capability_grants')
-                    ->where('user_id', $uid)
+                    ->where(fn ($q) => $q->where('user_id', $uid)->orWhere('granted_by', $uid)) // also their joined teacher account
                     ->whereNull('revoked_at')
                     ->update(['revoked_at' => now()]);
             }

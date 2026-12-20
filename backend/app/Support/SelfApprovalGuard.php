@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\SecurityAuditEvent;
+use App\Models\UserCapabilityGrant;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -13,7 +14,12 @@ final class SelfApprovalGuard
     {
         $id = $request->attributes->get('auth_user_id') ?? $request->attributes->get('auth_user')?->id;
         $actor = $id !== null ? (int) $id : null;
-        if ($actor === null || $subjectTeacherId === null || (int) $subjectTeacherId !== $actor) {
+        if ($actor === null || $subjectTeacherId === null) {
+            return null;
+        }
+        // Their own teacher account, joined in 個人資料 (#2908), is themselves too.
+        if ((int) $subjectTeacherId !== $actor && !UserCapabilityGrant::query()->whereNull('revoked_at')
+            ->where('granted_by', $actor)->where('user_id', (int) $subjectTeacherId)->exists()) {
             return null;
         }
         SecurityAuditEvent::append('approval.self_blocked', 'denied', [

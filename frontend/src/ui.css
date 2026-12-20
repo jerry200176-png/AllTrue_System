@@ -18,6 +18,7 @@
 @source "./App.vue";
 @source "./components/LinePairingDialog.vue";
 @source "./components/McpConnectorPanel.vue";
+@source "./components/DirectorTeacherLinkCard.vue";
 @source "./components/defineAsyncPage.js";
 @source "./components/ui";
 @source "./components/BugReportAttachment.vue";

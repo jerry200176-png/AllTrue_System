@@ -52,6 +52,56 @@ async function installProfileMocks(page, mode = 'profile') {
 }
 
 test.describe('Profile controls real Vue page', () => {
+  for (const width of [390, 820]) {
+    test(`2908: a director joins their own teacher account, then can undo it (${width}px)`, async ({ page }) => {
+      let linked = null;
+      const sent = [];
+      await installProfileMocks(page);
+      await page.route('**/api/v1/me/teacher-link', async (route) => {
+        const method = route.request().method();
+        if (method === 'POST') {
+          sent.push(route.request().postDataJSON());
+          if (sent.length === 1) return route.fulfill({ status: 422, json: { message: '老師帳號的密碼不對。' } });
+          linked = { name: '王小美', account: 'mei-t' };
+          return route.fulfill({ json: { message: '合併好了。', linked } });
+        }
+        if (method === 'DELETE') {
+          linked = null;
+          return route.fulfill({ json: { message: '已分開。老師帳號只剩老師身分，主任請用原本的主任帳號登入。' } });
+        }
+        return route.fulfill({ json: { available: true, linked, teachers: linked ? [] : [
+          { id: 7, name: '王小美', account: 'mei-t', likely: true }, { id: 8, name: '陳老師', account: 'chen', likely: false }] } });
+      });
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto('/pilot-mount.html?page=profile');
+      const card = page.getByTestId('teacher-link');
+      const shot = async (name) => {
+        await card.scrollIntoViewIfNeeded();
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/link-${name}-${width}.png` });
+      };
+      await expect(card).toContainText('合併後只要登入一次');
+      await shot('1-entry');
+      await card.getByRole('button', { name: '合併我的老師帳號' }).click();
+      await expect(card.getByRole('button', { name: '合併', exact: true })).toBeDisabled();
+      await card.getByRole('combobox').click();
+      await page.getByRole('option', { name: /王小美/ }).click();
+      await card.getByLabel('老師帳號的密碼').fill('wrong');
+      await card.getByLabel('現在這個主任帳號的密碼').fill('mine');
+      await card.getByRole('button', { name: '合併', exact: true }).click();
+      await expect(card.getByRole('alert')).toHaveText('老師帳號的密碼不對。');
+      await shot('2-wrong');
+      await card.getByLabel('老師帳號的密碼').fill('right');
+      await card.getByRole('button', { name: '合併', exact: true }).click();
+      await expect(card).toContainText('已和老師帳號「王小美（mei-t）」合併');
+      expect(sent[1]).toEqual({ teacher_id: 7, teacher_password: 'right', password: 'mine' });
+      await shot('3-joined');
+      await card.getByRole('button', { name: '分開兩個帳號' }).click();
+      await card.getByRole('button', { name: '確定分開' }).click();
+      await expect(card.getByRole('button', { name: '合併我的老師帳號' })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    });
+  }
+
   for (const mode of ['hq', 'profile']) {
     test(`AI read reasons in the security tab respect the role (${mode})`, async ({ page }) => {
       await installProfileMocks(page, mode);
