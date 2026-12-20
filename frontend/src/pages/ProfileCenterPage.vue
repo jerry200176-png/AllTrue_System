@@ -186,6 +186,8 @@
             </AtSubmitButton>
           </div>
         </div>
+
+        <DirectorTeacherLinkCard v-if="isDirector" :token="token" />
       </section>
 
       <section v-if="activeTab === 'ai' && securitySummary.mcp?.eligible" id="profile-panel-ai" class="card" data-guide="profile-active-panel" role="tabpanel" aria-labelledby="profile-tab-ai" tabindex="0">
@@ -365,6 +367,7 @@ import TextSizeToggle from '../components/TextSizeToggle.vue';
 import AtSubmitButton from '../components/design-system/AtSubmitButton.vue';
 import AtPageHeader from '../components/design-system/AtPageHeader.vue';
 import AvatarCropModal from '../components/AvatarCropModal.vue';
+import DirectorTeacherLinkCard from '../components/DirectorTeacherLinkCard.vue';
 import McpConnectorPanel from '../components/McpConnectorPanel.vue';
 import { readStoredSession } from '../lib/authSessionIdentity';
 import { changedPageOwner, pageOwner } from '../lib/requestScope';
@@ -418,6 +421,7 @@ const activeTab = ref(props.forcePasswordChange ? 'security' : props.initialTab 
 const forcePasswordChange = computed(() => props.forcePasswordChange);
 const isTeacher = ref(false);
 const isSuperAdmin = ref(false);
+const isDirector = ref(false);
 // Owned here so the one-time triage token survives a tab switch (TriageTokenPanel unmounts with the tab).
 const triageSecret = ref('');
 const triagePending = ref(false);
@@ -548,6 +552,7 @@ async function loadData() {
     const me = await getMe(props.token);
     isTeacher.value = (me?.role === 'teacher');
     isSuperAdmin.value = (me?.role === 'super_admin');
+    isDirector.value = (me?.role === 'director');
     uiSfxEnabled.value = isUiSfxEnabled();
     teacherStreakDisplayEnabled.value = isTeacher.value && isTeacherStreakDisplayEnabled();
     profileForm.value = {

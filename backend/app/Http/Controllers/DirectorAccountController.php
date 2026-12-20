@@ -8,6 +8,7 @@ use App\Models\SecurityAuditEvent;
 use App\Models\User;
 use App\Services\StaffCapabilityAuthorizer;
 use App\Models\UserCampus;
+use App\Models\UserCapabilityGrant;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -248,6 +249,7 @@ class DirectorAccountController extends Controller
             $user->save();
             // Founder 2026-10-22: the director is signed out on every device; the caller's own session is untouched.
             $revoked = AuthToken::revokeAllForUser((int) $user->id);
+            UserCapabilityGrant::undoJoinsOf((int) $user->id);
 
             // #1813: admin-initiated password reset must leave a hashed trail; never log the temp password.
             // Required (2026-10-22): a failed audit insert rolls back the new password and the sign-out.
@@ -321,7 +323,7 @@ class DirectorAccountController extends Controller
             // No revoked_by column exists on user_capability_grants; revoked_at alone marks the revocation.
             if (Schema::hasTable('user_capability_grants')) {
                 DB::table('user_capability_grants')
-                    ->where('user_id', $uid)
+                    ->where(fn ($q) => $q->where('user_id', $uid)->orWhere('granted_by', $uid)) // also their joined teacher account
                     ->whereNull('revoked_at')
                     ->update(['revoked_at' => now()]);
             }

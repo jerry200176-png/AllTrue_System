@@ -7,6 +7,7 @@ use App\Models\Campus;
 use App\Models\SecurityAuditEvent;
 use App\Models\User;
 use App\Models\UserCampus;
+use App\Models\UserCapabilityGrant;
 use App\Services\StaffCapabilityAuthorizer;
 use App\Services\TeacherScopeService;
 use App\Support\PinGate;
@@ -528,6 +529,9 @@ class ProfileController extends Controller
         if (Schema::hasColumn('User', 'LineID')) {
             $attributes['LineID'] = $data['line_id'] ?? null;
         }
+        if (Schema::hasColumn('User', 'PasswordSetByUserID')) {
+            $attributes['PasswordSetByUserID'] = $request->attributes->get('auth_user')?->id;
+        }
 
         $user = User::create($attributes);
 
@@ -855,6 +859,9 @@ class ProfileController extends Controller
         if (!empty($input['password'])) {
             $user->PSW = password_hash($input['password'], PASSWORD_DEFAULT);
             $endTargetSessions = !$this->isCaller($request, (int) $user->id);
+            if (Schema::hasColumn('User', 'PasswordSetByUserID')) {
+                $user->PasswordSetByUserID = $request->attributes->get('auth_user')?->id;
+            }
         }
         if (isset($input['employment_type']) && Schema::hasColumn('User', 'employment_type')) {
             $user->employment_type = $input['employment_type'];
@@ -1322,6 +1329,7 @@ class ProfileController extends Controller
     private function endSessionsAfterAdminPasswordChange(Request $request, User $target, string $reasonCode, string $source): void
     {
         $revoked = AuthToken::revokeAllForUser((int) $target->id);
+        UserCapabilityGrant::undoJoinsOf((int) $target->id);
         $role = (string) $request->attributes->get('auth_role');
         $campusQuery = DB::table('UserCampus')->where('UserID', $target->id)->orderBy('CampusID');
         if ($role !== 'super_admin') {

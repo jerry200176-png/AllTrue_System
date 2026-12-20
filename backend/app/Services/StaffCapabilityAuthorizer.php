@@ -97,7 +97,8 @@ class StaffCapabilityAuthorizer
     /**
      * Founder policy 3 (2026-10-22): an unrevoked director grant makes the account a director for account management,
      * whatever User.type says (a merged staff identity stays type T). Checked whether or not STAFF_MULTI_ROLE_V1 is on, so
-     * turning the flag on later cannot leave such an account editable by another director.
+     * turning the flag on later cannot leave such an account editable by another director. Unrevoked, not active(): while
+     * the linked director is suspended the account stays protected, or someone could take it over before they come back.
      */
     public function holdsDirectorGrant(int $userId): bool
     {
@@ -162,14 +163,18 @@ class StaffCapabilityAuthorizer
         if (Schema::hasTable('user_capability_grants')) {
             $rows = UserCapabilityGrant::query()
                 ->where('user_id', $userId)
-                ->whereNull('revoked_at')
-                ->get(['capability', 'campus_id']);
+                ->active()
+                ->get(['capability', 'campus_id', 'granted_by']);
             foreach ($rows as $row) {
                 $cap = (string) $row->getAttribute('capability');
                 if (!isset($map[$cap])) {
                     continue;
                 }
                 $map[$cap][] = (int) $row->getAttribute('campus_id');
+            }
+            // Linked by the director themselves (#2908): teaching campuses stay the account's own live list.
+            if ($userType === 'T' && $map[self::CAP_TEACHER] === [] && $rows->whereNotNull('granted_by')->isNotEmpty()) {
+                $map[self::CAP_TEACHER] = $this->legacyCampusIds($userId);
             }
         }
         // Legacy synthesis for single-role accounts (not dual-account merge).
@@ -222,7 +227,7 @@ class StaffCapabilityAuthorizer
 
         return UserCapabilityGrant::query()
             ->where('capability', self::CAP_DIRECTOR)
-            ->whereNull('revoked_at')
+            ->active()
             ->when($campusId !== null, fn ($q) => $q->where('campus_id', $campusId))
             // Grant holder must still exist, be a teacher/director account and not be inactive/suspended.
             ->whereExists(function ($sub) {

@@ -101,3 +101,4 @@ log 裡「role-resolution diff」區段：
 - 不要在 Pi 上執行 `config:clear`（incident B）；工作流只用 `php artisan optimize` + opcache reset。
 - 所有動作都留 artifact 稽核檔（保留 90 天）；grant／revoke 另寫一筆 `staff.capability.pilot.*` 安全稽核事件（只存雜湊，無個資）。
 - 本流程**不**做雙帳號合併、不改 TeacherID、不撤銷 session（另案 R3）。
+- 2026-12-20 起主任可在「個人資料」自己合併（`DirectorTeacherLinkController`，只寫 `granted_by`＝該主任的老闆授權，老師分校照帳號現況）。若曾 `disable`，再 `enable` 前要先處理「剛好一位試點者」的檢查：自己合併的人會讓它拒絕。
