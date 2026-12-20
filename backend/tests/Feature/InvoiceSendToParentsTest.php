@@ -1,0 +1,74 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AuthToken;
+use App\Models\Invoice;
+use App\Models\InvoiceItem;
+use App\Models\Student;
+use App\Models\StudentLineBinding;
+use App\Models\User;
+use App\Models\UserCampus;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+/** #6425: a director-pressed LINE send of one bill; the server writes the text and refuses what is not owed. */
+class InvoiceSendToParentsTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_sends_owed_bill_to_verified_parent_and_refuses_paid_and_unbound(): void
+    {
+        Http::fake(['api.line.me/*' => Http::response([], 200)]);
+        $token = $this->directorToken();
+        DB::table('Campus')->updateOrInsert(['id' => 1], ['name' => '測試校', 'messaging_channel_token' => 'tok']);
+        $student = Student::create(['name' => '寄送測試', 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        $owed = $this->invoice($student, 3000, 0, 'unpaid');
+        $paid = $this->invoice($student, 2000, 2000, 'paid');
+        $headers = ['Authorization' => "Bearer {$token}"];
+
+        // No verified binding yet: nothing is sent.
+        $this->postJson("/api/v1/invoices/{$owed->id}/send-to-parents", [], $headers)->assertStatus(422);
+        Http::assertNothingSent();
+
+        StudentLineBinding::create([
+            'student_id' => $student->id, 'line_user_id' => 'Uparent1', 'campus_id' => 1,
+            'bound_at' => now(), 'verified_at' => now(), 'verification_method' => 'contact_phone',
+        ]);
+
+        $this->postJson("/api/v1/invoices/{$owed->id}/send-to-parents", [], $headers)
+            ->assertOk()->assertJson(['sent' => 1, 'total' => 1]);
+        Http::assertSent(fn ($r) => str_contains($r['messages'][0]['text'], '3,000') && $r['to'] === 'Uparent1');
+
+        // A bill that is already paid is never pushed.
+        Http::fake(['api.line.me/*' => Http::response([], 200)]);
+        $this->postJson("/api/v1/invoices/{$paid->id}/send-to-parents", [], $headers)->assertStatus(422);
+        Http::assertNothingSent();
+    }
+
+    private function invoice(Student $student, int $total, int $paidAmount, string $status): Invoice
+    {
+        $invoice = Invoice::create([
+            'StudentID' => $student->id, 'IssueDate' => '2026-12-01', 'DueDate' => '2026-12-15',
+            'TotalAmount' => $total, 'PaidAmount' => $paidAmount, 'Status' => $status,
+        ]);
+        InvoiceItem::create(['InvoiceID' => $invoice->id, 'Description' => '學費', 'Amount' => $total]);
+        if ($paidAmount > 0) {
+            \App\Models\Payment::create(['InvoiceID' => $invoice->id, 'Amount' => $paidAmount, 'PaidAt' => '2026-12-05', 'Method' => 'cash']);
+        }
+
+        return $invoice;
+    }
+
+    private function directorToken(): string
+    {
+        $user = User::create(['LoginName' => 'director-send@example.com', 'Name' => '主任測試', 'PSW' => 'secret', 'type' => 'A', 'phone' => 912345678]);
+        UserCampus::create(['CampusID' => 1, 'UserID' => $user->id, 'Admin' => 1, 'Approved' => 1]);
+        $token = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $user->id, 'token' => $token, 'expires_at' => now()->addDay()]);
+
+        return $token;
+    }
+}
