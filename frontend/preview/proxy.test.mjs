@@ -60,3 +60,10 @@ test('preview-config: proxy only when staging health answers; else mocks', async
     assert.deepEqual(await (await call('/api/preview-config')).json(), { proxy: true });
   } finally { globalThis.fetch = real; }
 });
+test('proxy is used only when staging health passes (#5609)', async () => {
+  const { proxyUsable } = await import('./proxyHealth.js');
+  assert.equal(await proxyUsable({ proxy: true }, async () => ({ ok: true })), true);
+  assert.equal(await proxyUsable({ proxy: true }, async () => ({ ok: false, status: 502 })), false);
+  assert.equal(await proxyUsable({ proxy: true }, async () => { throw new Error('down'); }), false);
+  assert.equal(await proxyUsable({ proxy: false }, async () => ({ ok: true })), false);
+});

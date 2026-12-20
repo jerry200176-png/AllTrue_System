@@ -1,11 +1,12 @@
 // PR preview entry: boots the real app (src/main.js) exactly as production would.
 // Data: staging via the Pages Function if configured, else fail-closed in-browser mocks.
+import { proxyUsable } from './proxyHealth.js';
 import { previewResponse, sessionFor } from './previewApi.js';
 window.__ALLTRUE_UI_PREVIEW__ = true;
 const nativeFetch = window.fetch.bind(window);
 const stub = (why) => new Response(JSON.stringify({ message: `preview: ${why}` }), { status: 503, headers: { 'Content-Type': 'application/json' } });
 const cfg = await nativeFetch('/api/preview-config').then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
-const proxied = cfg.proxy === true;
+const proxied = await proxyUsable(cfg, nativeFetch);
 window.fetch = async (input, init = {}) => {
   const req = new Request(input, init);
   const url = new URL(req.url, location.href);
