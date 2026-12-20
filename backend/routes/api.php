@@ -505,6 +505,12 @@ Route::prefix('v1')->group(function () {
         Route::post('learning-records/batch-reject', [LearningRecordController::class, 'batchReject']);
         Route::post('learning-records/batch-request-changes', [LearningRecordController::class, 'batchRequestChanges']);
         Route::post('learning-records/reschedule-session', [LearningRecordController::class, 'rescheduleSession']);
+        // #6468: the wanted slot is taken → propose which other lesson moves; nothing is written before apply.
+        Route::get('schedule-chain', [\App\Http\Controllers\RescheduleChainController::class, 'show']);
+        Route::post('schedule-chain/plan', [\App\Http\Controllers\RescheduleChainController::class, 'plan'])->middleware('throttle:30,1');
+        Route::post('schedule-chain/apply', [\App\Http\Controllers\RescheduleChainController::class, 'apply'])->middleware('throttle:30,1');
+        Route::post('scheduling-notes', [\App\Http\Controllers\RescheduleChainController::class, 'storeNote']);
+        Route::delete('scheduling-notes/{id}', [\App\Http\Controllers\RescheduleChainController::class, 'destroyNote'])->whereNumber('id');
         Route::post('learning-records/ensure-past', [LearningRecordController::class, 'ensurePastRecords']);
 
         Route::get('finance/summary', [FinanceController::class, 'summary']);
