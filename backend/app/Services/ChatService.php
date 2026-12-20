@@ -445,6 +445,7 @@ class ChatService
         $ext      = $file->extension();
         $filename = time() . '_' . Str::random(8) . ($ext ? '.' . $ext : '');
         $path     = $file->storeAs("chat-attachments/{$threadId}", $filename, 'local');
+        \App\Support\PrivateAttachmentFolders::openToGroup('chat-attachments');
 
         $mime        = $file->getMimeType() ?? '';
         $messageType = str_starts_with($mime, 'image/') ? 'image' : 'file';
