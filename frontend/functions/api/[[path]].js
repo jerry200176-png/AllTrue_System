@@ -18,7 +18,12 @@ function upstream(env, path, init = {}) {
 }
 export async function onRequest({ request, env }) {
   const url = new URL(request.url);
-  if (url.pathname === '/api/preview-config') return json({ proxy: Boolean(env.PREVIEW_API_ORIGIN) });
+  if (url.pathname === '/api/preview-config') {
+    if (!env.PREVIEW_API_ORIGIN) return json({ proxy: false });
+    // Staging down (tunnel alive, app dead => 502): fall back to the in-browser mocks instead of a dead login.
+    const res = await upstream(env, '/api/v1/health', { signal: AbortSignal.timeout(4000) }).catch(() => null);
+    return json({ proxy: Boolean(res && res.ok) });
+  }
   if (!env.PREVIEW_API_ORIGIN) return json({ message: 'preview: no staging configured' }, 503);
   if (url.pathname === '/api/preview-demo-login' && request.method === 'POST') {
     const { role } = await request.json().catch(() => ({}));

@@ -49,3 +49,14 @@ test('demo login runs server-side and never returns the password', async () => {
     assert.equal(JSON.parse(text).session.access_token, 't');
   });
 });
+test('preview-config: proxy only when staging health answers; else mocks', async () => {
+  const real = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => new Response('bad gateway', { status: 502 });
+    assert.deepEqual(await (await call('/api/preview-config')).json(), { proxy: false });
+    globalThis.fetch = async () => { throw new Error('dns'); };
+    assert.deepEqual(await (await call('/api/preview-config')).json(), { proxy: false });
+    globalThis.fetch = async () => new Response('{}', { status: 200 });
+    assert.deepEqual(await (await call('/api/preview-config')).json(), { proxy: true });
+  } finally { globalThis.fetch = real; }
+});
