@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Storage;
 
 /**
@@ -14,6 +15,32 @@ final class PrivateAttachmentFolders
 {
     /** rwx owner and group; others may only pass through, not list. Same value in config/filesystems.php. */
     public const MODE = 0771;
+
+    /**
+     * Make $directory on the scheduler's side. Every folder made here gets its parent's group (the web server's) and the
+     * shared mode, or the next upload into that chat or report would be refused. Existing folders are not touched.
+     */
+    public static function make(Filesystem $disk, string $directory): bool
+    {
+        $made = [];
+        for ($d = $directory; !in_array($d, ['', '.', '/'], true) && !file_exists($disk->path($d)); $d = dirname($d)) {
+            array_unshift($made, $disk->path($d));
+        }
+        if (!$disk->makeDirectory($directory)) {
+            return false;
+        }
+        foreach ($made as $path) {
+            clearstatcache();
+            $group = @filegroup(dirname($path));
+            if (($group !== @filegroup($path) && !@chgrp($path, $group)) || !@chmod($path, self::MODE)) {
+                array_map(static fn ($p) => @rmdir($p), array_reverse($made)); // empty: better none than one uploads cannot use
+
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     public static function openToGroup(string $prefix): void
     {

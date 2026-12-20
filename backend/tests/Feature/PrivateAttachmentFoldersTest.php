@@ -51,6 +51,36 @@ class PrivateAttachmentFoldersTest extends TestCase
         PrivateAttachmentFolders::openToGroup('chat-attachments'); // nothing there yet: no error
     }
 
+    public function test_a_folder_the_scheduler_made_is_shared_with_the_group_of_its_parent(): void
+    {
+        $groups = array_values(array_diff(posix_getgroups(), [posix_getegid()]));
+        if ($groups !== []) {
+            chgrp($this->root, $groups[0]);
+        }
+        $this->assertTrue(PrivateAttachmentFolders::make(Storage::disk('local'), 'chat-attachments/5'));
+        $this->assertSame(['0771', '0771'], [$this->mode('chat-attachments'), $this->mode('chat-attachments/5')]);
+        clearstatcache();
+        $this->assertSame(filegroup($this->root), filegroup($this->root . '/chat-attachments/5'));
+    }
+
+    public function test_the_nightly_move_leaves_folders_the_web_server_can_write(): void
+    {
+        $public = Storage::build(['driver' => 'local', 'root' => $this->root . '-public']);
+        $public->put('chat-attachments/5/a.txt', 'x');
+        $result = (new \App\Services\LegacyAttachmentMigration($public, Storage::disk('local')))->transfer('chat-attachments/5/a.txt');
+        File::deleteDirectory($this->root . '-public');
+        $this->assertNull($result);
+        $this->assertSame(['0771', '0771'], [$this->mode('chat-attachments'), $this->mode('chat-attachments/5')]);
+    }
+
+    public function test_a_chat_upload_that_was_not_stored_saves_no_message(): void
+    {
+        $file = \Mockery::mock(UploadedFile::fake()->create('a.txt', 1))->makePartial();
+        $file->shouldReceive('storeAs')->andReturn(false);
+        $this->expectExceptionMessage('檔案沒有存成功');
+        \App\Services\ChatService::uploadAttachment(1, 0, $file);
+    }
+
     private function mode(string $dir): string
     {
         clearstatcache();
