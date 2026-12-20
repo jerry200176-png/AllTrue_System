@@ -1,7 +1,8 @@
 // Founder D2 (#4121 review): a parent slip never carries an amount that is still 金額待確認.
 // The API answers 422; every slip entry shows that reason instead of a slip.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mount, flushPromises } from '@vue/test-utils';
+import { flushPromises } from '@vue/test-utils';
+import { portalMount } from './portalMount.js';
 import { slipAvailability } from '../../lib/billingDocState.js';
 import { billMenuGroups } from '../../lib/billRows.js';
 import PaymentSlipModal from '../PaymentSlipModal.vue';
@@ -25,7 +26,7 @@ describe('payment slip on 金額待確認 contracts', () => {
 
   it('course slip (course page, dashboard) shows the API 422 reason and renders no slip', async () => {
     global.fetch.mockResolvedValueOnce(refused());
-    const w = mount(PaymentSlipModal, { props: { show: true, studentClassId: 9 } });
+    const w = portalMount(PaymentSlipModal, { props: { show: true, studentClassId: 9 } });
     await flushPromises();
     expect(global.fetch.mock.calls[0][0]).toBe('/api/v1/alerts/tuition-slip/9');
     expect(w.find('.slip-error').text()).toContain(MSG);
@@ -37,7 +38,7 @@ describe('payment slip on 金額待確認 contracts', () => {
       invoice_id: 1623, student_name: '王小明', status: 'unpaid', amount_pending_confirmation: true,
       total_amount: null, paid_amount: null, remaining: null, items: [{ description: '數學月結費用', amount: null }], sessions: [],
     }) });
-    const w = mount(PaymentSlipModal, { props: { show: true, invoiceId: 1623 } });
+    const w = portalMount(PaymentSlipModal, { props: { show: true, invoiceId: 1623 } });
     await flushPromises();
     expect(global.fetch.mock.calls[0][0]).toBe('/api/v1/invoices/1623/slip-data');
     expect(w.find('.slip-error').text()).toContain(MSG);
@@ -52,7 +53,7 @@ describe('payment slip on 金額待確認 contracts', () => {
       invoice_id: 1700, student_name: '王小明', status: 'unpaid', amount_pending_confirmation: false,
       total_amount: 1200, paid_amount: 0, remaining: 1200, items: [{ description: '數學', amount: 1200 }], sessions: [],
     }) });
-    const w = mount(PaymentSlipModal, { props: { show: true, invoiceId: 1700 } });
+    const w = portalMount(PaymentSlipModal, { props: { show: true, invoiceId: 1700 } });
     await flushPromises();
     expect(w.find('.slip-error').exists()).toBe(false);
     expect(w.text()).toContain('NT$ 1,200');

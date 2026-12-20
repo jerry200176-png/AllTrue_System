@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mount, flushPromises } from '@vue/test-utils';
+import { flushPromises } from '@vue/test-utils';
+import { portalMount } from './portalMount.js';
 import PaymentSlipModal from '../PaymentSlipModal.vue';
 import { domToBlob } from 'modern-screenshot';
 
@@ -32,7 +33,7 @@ describe('PaymentSlipModal', () => {
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 
-    const wrapper = mount(PaymentSlipModal, { props: { show: true, invoiceId: 1623 } });
+    const wrapper = portalMount(PaymentSlipModal, { props: { show: true, invoiceId: 1623 } });
     await flushPromises();
 
     expect(global.fetch.mock.calls[0][0]).toBe('/api/v1/invoices/1623/slip-data');
@@ -40,7 +41,7 @@ describe('PaymentSlipModal', () => {
     expect(wrapper.text()).toContain('NT$ 3,600');
     expect(wrapper.text()).toContain('2026/08/04（二）');
 
-    await wrapper.find('button.primary').trigger('click');
+    await wrapper.find('[data-testid="slip-download"]').trigger('click');
     await flushPromises();
     expect(domToBlob).toHaveBeenLastCalledWith(wrapper.find('.slip').element, expect.objectContaining({ font: false }));
     expect(click).toHaveBeenCalled();
@@ -48,7 +49,7 @@ describe('PaymentSlipModal', () => {
 
   it('renders a count-mode tuition notice as 課程明細', async () => {
     global.fetch.mockResolvedValueOnce(ok(TUITION));
-    const wrapper = mount(PaymentSlipModal, { props: { show: true, studentClassId: 9 } });
+    const wrapper = portalMount(PaymentSlipModal, { props: { show: true, studentClassId: 9 } });
     await flushPromises();
 
     expect(global.fetch.mock.calls[0][0]).toBe('/api/v1/alerts/tuition-slip/9');
