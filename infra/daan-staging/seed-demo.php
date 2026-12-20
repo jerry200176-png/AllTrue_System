@@ -98,7 +98,7 @@ step('courses', function () use (&$courses, &$sessions, &$attended, &$records, $
             try {
                 App\Models\StudentSignIn::create(['StudentClassID' => $cid, 'StudentID' => $s['id'], 'TeacherID' => $t, 'GradeID' => $s['grade'],
                     'SubjectID' => $subj, 'Hours' => 1, 'SignInDT' => $d->copy()->setTimeFromTimeString($time), 'SignOutDT' => $d->copy()->setTimeFromTimeString($time)->addHour(),
-                    'MDT' => now(), 'ClassSessionID' => $sess, 'Status' => 'attended']);
+                    'MDT' => now(), 'ClassSessionID' => $sess, 'Status' => 'present']);
                 $attended++;
             } catch (Throwable $e) {}
             if ($w % 2 === 0) {
