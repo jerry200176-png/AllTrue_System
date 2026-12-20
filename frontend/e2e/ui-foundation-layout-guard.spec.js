@@ -1735,6 +1735,61 @@ const PAGES = [
       },
     },
   },
+  ...['loaded', 'failed'].map((state) => ({
+    // 帳務中心 sub-window: 繳費單預覽 (shared Dialog). The paper keeps its fixed width and scrolls inside the preview; the dialog never scrolls sideways,
+    // every button is 44px and the footer stays on screen. `failed` shows the refusal inside the dialog with 再試一次.
+    key: `tuition-payment-slip-dialog-${state}`,
+    url: '/payment-slip-pilot-mount.html',
+    names: state === 'loaded' ? ['司徒雅婷'] : ['繳費單預覽'],
+    rows: [],
+    touch: ['[data-testid="slip-modal-panel"] button'],
+    mock: async (page) => {
+      await page.route('**/api/v1/alerts/tuition-slip/9', (r) => (state === 'failed'
+        ? r.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ message: '金額待確認，請先確認應收金額' }) })
+        : r.fulfill({ json: {
+          student_class_id: 9, student_name: '司徒雅婷', subject: '國中數學進階衝刺班', schedule_mode: 'count',
+          sessions_purchased: 8, remaining_sessions: 4, estimated_amount: 12345,
+          deduction_basis: 'fixed_session', scheduling_policy: 'auto_recurrence', package_id: null,
+          sessions: Array.from({ length: 8 }, (_, i) => ({ class_session_id: i + 1, date: `2026-11-${String(i + 2).padStart(2, '0')}`,
+            status: i < 4 ? 'attended' : 'scheduled', start_time: '18:00', end_time: '20:00' })),
+        } })));
+    },
+    setup: async (page) => {
+      await page.getByRole('button', { name: '預覽繳費通知' }).click();
+      await expect(state === 'loaded' ? page.locator('article.slip') : page.locator('.slip-error')).toBeVisible();
+      await page.waitForTimeout(400); // open animation
+    },
+    extra: {
+      arg: state,
+      run: (kind) => {
+        const dialog = document.querySelector('[data-testid="slip-modal-panel"]');
+        const box = dialog.getBoundingClientRect();
+        const buttons = [...dialog.querySelectorAll('button')].map((b) => b.getBoundingClientRect());
+        const preview = dialog.querySelector('.slip-preview-wrap');
+        return {
+          kind,
+          inView: box.left >= 0 && box.right <= window.innerWidth && box.top >= 0 && box.bottom <= window.innerHeight + 1,
+          dialogOverflowX: dialog.scrollWidth - dialog.clientWidth,
+          footerOnScreen: buttons.every((r) => r.bottom <= window.innerHeight && r.top >= box.top),
+          actions: dialog.querySelectorAll('.slip-actions button').length,
+          previewScrolls: preview ? preview.scrollWidth > preview.clientWidth : null,
+          retry: [...dialog.querySelectorAll('button')].some((b) => b.textContent.trim() === '再試一次'),
+          labelled: !!dialog.getAttribute('aria-labelledby') && !!dialog.getAttribute('aria-describedby'),
+        };
+      },
+      assert: (r) => {
+        expect(r.inView, 'the dialog sits inside the viewport').toBe(true);
+        expect(r.dialogOverflowX, 'the dialog does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.footerOnScreen, 'the buttons stay on screen').toBe(true);
+        expect(r.labelled, 'the dialog has a name and a description').toBe(true);
+        if (r.kind === 'loaded') expect(r.actions, 'download and both copy buttons are shown').toBe(3);
+        else {
+          expect(r.retry, 'a refusal offers 再試一次 inside the dialog').toBe(true);
+          expect(r.actions, 'no share actions without a slip').toBe(0);
+        }
+      },
+    },
+  })),
   ...[false, true].map((withDialog) => ({
     // 帳務中心 sub-panel: 代收代付. Names stay on one line, money columns never wrap, rows and dialog controls are 44px, the dialog fits the screen.
     key: withDialog ? 'tuition-fee-ledger-dialog' : 'tuition-fee-ledger',

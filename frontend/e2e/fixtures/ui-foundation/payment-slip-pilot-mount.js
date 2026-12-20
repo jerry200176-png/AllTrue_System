@@ -1,8 +1,8 @@
-import { createApp, h, ref } from 'vue';
-import '../../../src/styles.css';
-import '../../../src/ui.css';
-import PaymentSlipModal from '../../../src/components/PaymentSlipModal.vue';
-
+const [{ createApp, h, ref }, , , { initTextSize }, { default: PaymentSlipModal }] = await Promise.all([
+  import('vue'), import('../../../src/styles.css'), import('../../../src/ui.css'),
+  import('../../../src/composables/useTextSize.js'), import('../../../src/components/PaymentSlipModal.vue'),
+]);
+initTextSize();
 createApp({ setup() {
   const show = ref(false);
   return () => h('main', [
@@ -10,3 +10,4 @@ createApp({ setup() {
     h(PaymentSlipModal, { show: show.value, studentClassId: 9, onClose: () => { show.value = false; } }),
   ]);
 } }).mount('#app');
+document.documentElement.dataset.pilotReady = '1';

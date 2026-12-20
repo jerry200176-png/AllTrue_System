@@ -1,63 +1,72 @@
 <template>
-  <div v-if="show" class="modal-overlay" @click.self="$emit('close')">
-    <div
-      ref="panelRef"
-      class="modal slip-modal"
-      role="dialog"
-      aria-modal="true"
-      aria-label="繳費單"
-      tabindex="-1"
+  <Dialog :open="show" @update:open="(isOpen) => { if (!isOpen) $emit('close'); }">
+    <DialogContent
       data-testid="slip-modal-panel"
-      @keydown.esc.stop.prevent="$emit('close')"
-      @keydown.tab="onTab"
+      aria-label="繳費單"
+      class="tw:max-h-[90dvh] tw:flex tw:flex-col tw:gap-0 tw:overflow-hidden tw:p-0 tw:sm:max-w-2xl"
+      @open-auto-focus="focusPanel"
+      @close-auto-focus="giveFocusBack"
     >
-      <div class="slip-header">
-        <h3>繳費單預覽</h3>
-        <button class="ghost icon-btn" @click="$emit('close')" title="關閉">
-          <span class="material-symbols-outlined">close</span>
-        </button>
-      </div>
+      <DialogHeader class="tw:p-6 tw:pr-14 tw:pb-4 tw:text-left">
+        <DialogTitle class="tw:text-tpl-list tw:font-bold tw:text-balance">繳費單預覽</DialogTitle>
+        <DialogDescription class="tw:sr-only">下載的圖片與這裡看到的完全一樣</DialogDescription>
+      </DialogHeader>
 
-      <div v-if="loading" class="slip-loading">
-        <span class="material-symbols-outlined spin">progress_activity</span>
-        <span>載入中…</span>
-      </div>
-
-      <div v-else-if="error" class="slip-error">
-        <p>{{ error }}</p>
-        <button class="ghost" @click="$emit('close')">關閉</button>
-      </div>
-
-      <template v-else-if="doc">
-        <div class="slip-preview-wrap">
-          <!-- What you see here is exactly the exported PNG. -->
-          <BillingDocument ref="docRef" :doc="doc" />
+      <div class="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:gap-4 tw:overflow-y-auto tw:px-6 tw:pb-4 tw:text-tpl-body">
+        <div v-if="loading" class="tw:flex tw:flex-col tw:gap-3" data-testid="slip-loading" role="status" aria-label="載入中">
+          <Skeleton class="tw:h-16 tw:w-full tw:rounded-2xl" />
+          <Skeleton class="tw:h-40 tw:w-full tw:rounded-2xl" />
+          <Skeleton class="tw:h-24 tw:w-full tw:rounded-2xl" />
         </div>
-        <div class="slip-actions">
-          <button class="primary" @click="downloadPng" :disabled="exporting">
-            <span class="material-symbols-outlined">download</span>
-            下載圖片
-          </button>
-          <button class="ghost" @click="copyToClipboard" :disabled="copying || exporting">
-            <span class="material-symbols-outlined">content_copy</span>
-            {{ copying ? '已複製' : '複製到剪貼簿' }}
-          </button>
-          <!-- in-app #553: the same content as text, for pasting into a message. -->
-          <button class="ghost" data-testid="slip-copy-text" @click="copyText">
-            <span class="material-symbols-outlined">notes</span>
-            {{ { done: '已複製文字', failed: '複製失敗，請再試一次' }[textCopy] || '複製文字' }}
-          </button>
-        </div>
-      </template>
-    </div>
-  </div>
+
+        <Alert v-else-if="error" tone="danger" class="slip-error">
+          <p class="tw:m-0 tw:text-tpl-body">{{ error }}</p>
+          <Button type="button" variant="outline" :class="[control.row, 'tw:mt-3']" @click="load">再試一次</Button>
+        </Alert>
+
+        <template v-else-if="doc">
+          <div class="slip-preview-wrap tw:flex tw:justify-start tw:overflow-x-auto tw:rounded-2xl tw:bg-muted tw:p-4">
+            <!-- What you see here is exactly the exported PNG. -->
+            <BillingDocument ref="docRef" :doc="doc" />
+          </div>
+        </template>
+      </div>
+
+      <Alert v-if="actionError && doc" tone="danger" class="tw:mx-6 tw:mb-4 tw:w-auto" data-testid="slip-action-error">
+        <p class="tw:m-0 tw:text-tpl-body">{{ actionError }}</p>
+      </Alert>
+
+      <DialogFooter v-if="doc && !loading && !error" class="slip-actions tw:border-t tw:bg-background tw:p-4 tw:sm:px-6">
+        <!-- in-app #553: the same content as text, for pasting into a message. -->
+        <Button type="button" variant="outline" :class="control.row" data-testid="slip-copy-text" @click="copyText">
+          <FileText aria-hidden="true" class="tw:size-4" />
+          {{ { done: '已複製文字', failed: '複製失敗，請再試一次' }[textCopy] || '複製文字' }}
+        </Button>
+        <Button type="button" variant="outline" :class="control.row" :disabled="copying || exporting" @click="copyToClipboard">
+          <Copy aria-hidden="true" class="tw:size-4" />
+          {{ copying ? '已複製' : '複製到剪貼簿' }}
+        </Button>
+        <Button type="button" :class="control.row" data-testid="slip-download" :disabled="exporting" @click="downloadPng">
+          <Download aria-hidden="true" class="tw:size-4" />
+          下載圖片
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
 </template>
 
 <script setup>
 import { ref, computed, watch, nextTick } from 'vue';
+import { Copy, Download, FileText } from '@lucide/vue';
 import BillingDocument from './BillingDocument.vue';
+import { Alert } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+} from '@/components/ui/dialog';
+import { Skeleton } from '@/components/ui/skeleton';
+import { control } from '@/components/ui/page';
 import { paymentSlipView, slipPlainText } from '../lib/billingDocumentView.js';
-import { trapTab } from '../lib/focusTrap';
 import { loadSlipData } from '../lib/slipData.js';
 
 const props = defineProps({
@@ -78,24 +87,26 @@ const copying = ref(false);
 const textCopy = ref('');
 const exporting = ref(false);
 
-// Same nested-dialog behaviour as ReceiptModal (the slip can open over the ledger, in-app #425): take focus,
-// keep Tab inside, close only this dialog on Escape, give focus back on close.
-const panelRef = ref(null);
+// Nested-dialog behaviour (the slip can open over the ledger, in-app #425): take focus, keep Tab inside (Reka),
+// close only this dialog on Escape, give focus back on close.
+const actionError = ref('');
 let returnFocusEl = null;
-function onTab(event) {
-  trapTab(event, panelRef.value);
-}
+let panelEl = null;
 watch(() => props.show, (visible) => {
-  if (visible) {
-    returnFocusEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    nextTick(() => panelRef.value?.focus());
-    return;
-  }
+  if (visible) returnFocusEl = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+}, { immediate: true });
+function focusPanel(event) {
+  event.preventDefault();
+  panelEl = event.target;
+  nextTick(() => event.target?.focus?.());
+}
+function giveFocusBack(event) {
+  event.preventDefault();
   const opener = returnFocusEl;
   returnFocusEl = null;
   const target = opener && opener.isConnected ? opener : props.returnFocusTo;
   if (target && target.isConnected && typeof target.focus === 'function') target.focus();
-}, { immediate: true });
+}
 
 // ─── Export (modern-screenshot, MIT) ─────────────────────────────
 async function renderBlob() {
@@ -112,11 +123,11 @@ async function warmUp() {
   await renderBlob().catch(() => {});
 }
 
-watch(() => props.show, async (v) => {
-  if (!v) return;
+async function load() {
   if (!props.invoiceId && !props.studentClassId) return;
   loading.value = true;
   error.value = '';
+  actionError.value = '';
   raw.value = null;
   try {
     raw.value = await loadSlipData({ invoiceId: props.invoiceId, studentClassId: props.studentClassId });
@@ -129,11 +140,15 @@ watch(() => props.show, async (v) => {
     loading.value = false;
   } finally {
     exporting.value = false;
+    // The retry button unmounts while loading; keep keyboard focus inside the dialog.
+    if (props.show) nextTick(() => panelEl?.focus?.());
   }
-}, { immediate: true });
+}
+watch(() => props.show, (v) => { if (v) load(); }, { immediate: true });
 
 async function downloadPng() {
   if (!docRef.value) return;
+  actionError.value = '';
   exporting.value = true;
   try {
     const blob = await renderBlob();
@@ -144,7 +159,7 @@ async function downloadPng() {
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch {
-    alert('圖片產生失敗，請再試一次');
+    actionError.value = '圖片產生失敗，請再試一次';
   } finally {
     exporting.value = false;
   }
@@ -162,6 +177,7 @@ async function copyText() {
 
 async function copyToClipboard() {
   if (!docRef.value) return;
+  actionError.value = '';
   try {
     // Pass the promise straight in: Safari only allows clipboard writes
     // started synchronously inside the click.
@@ -169,73 +185,15 @@ async function copyToClipboard() {
     copying.value = true;
     setTimeout(() => { copying.value = false; }, 2000);
   } catch {
-    alert('複製失敗，請使用下載功能');
+    actionError.value = '複製失敗，請使用下載功能';
   }
 }
 </script>
 
 <style scoped>
-.slip-modal {
-  width: 100%;
-  max-width: 660px;
-  max-height: 92vh;
-  overflow-y: auto;
-  padding: 20px;
-}
-.slip-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-.slip-header h3 { margin: 0; }
-.icon-btn {
-  border: none;
-  background: none;
-  cursor: pointer;
-  padding: 4px;
-  border-radius: 8px;
-  color: var(--text-light);
-}
-.icon-btn:hover { background: var(--bg); }
-.slip-loading, .slip-error {
-  text-align: center;
-  padding: 48px 0;
-  color: var(--text-light);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-}
-.spin {
-  animation: rotate 1s linear infinite;
-  font-size: 32px;
-}
-@keyframes rotate { to { transform: rotate(360deg); } }
-
-.slip-preview-wrap {
-  background: var(--bg);
-  border-radius: 12px;
-  padding: 16px;
-  display: flex;
-  justify-content: flex-start;
-  overflow-x: auto;
-}
+/* Auto margins centre a fitting document but become zero on overflow.
+   justify-content:center made the left half unreachable on phones (#548). */
 .slip-preview-wrap :deep(.slip) {
-  /* Auto margins center a fitting document, but become zero on overflow.
-     justify-content:center made the left half unreachable on phones (#548). */
   margin-inline: auto;
-}
-.slip-actions {
-  display: flex;
-  gap: 8px;
-  justify-content: center;
-  margin-top: 16px;
-  flex-wrap: wrap;
-}
-.slip-actions button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
 }
 </style>
