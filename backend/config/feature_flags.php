@@ -16,6 +16,11 @@ foreach ($names as $name) {
 // Campuses switched on in the repo. An environment line for the same name still wins, so it can be turned off there.
 $values += [
     'FEATURE_PARENT_BINDING_PAIRING_CAMPUS_9' => true, // #1441 / in-app #416: one-time LINE QR for parents, 新店 first
+    // #6468 phase 1, Founder 2026-12-20: the dialog proposes which other lesson to move. 新店, 大安, 木柵, 興隆.
+    'FEATURE_SCHEDULE_CHAIN_CAMPUS_9' => true,
+    'FEATURE_SCHEDULE_CHAIN_CAMPUS_15' => true,
+    'FEATURE_SCHEDULE_CHAIN_CAMPUS_16' => true,
+    'FEATURE_SCHEDULE_CHAIN_CAMPUS_17' => true,
 ];
 
 return ['values' => $values];

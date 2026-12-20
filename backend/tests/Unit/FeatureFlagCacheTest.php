@@ -63,6 +63,14 @@ class FeatureFlagCacheTest extends TestCase
         unset($_SERVER[$name]);
     }
 
+    public function test_schedule_chain_pilot_is_on_for_the_four_chosen_campuses_only(): void
+    {
+        app()->instance('config', new Repository(['feature_flags' => require dirname(__DIR__, 2) . '/config/feature_flags.php']));
+        $on = array_filter(range(1, 40), fn (int $campus): bool => FeatureFlag::enabled('schedule-chain', $campus));
+        self::assertSame([9, 15, 16, 17], array_values($on));
+        self::assertFalse(FeatureFlag::enabled('schedule-chain'));
+    }
+
     /** @dataProvider flagCases */
     #[DataProvider('flagCases')]
     public function test_configured_values_survive_fresh_cached_bootstrap(?string $global, ?string $override, int $campus, bool $expected): void
