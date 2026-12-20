@@ -1,0 +1,115 @@
+import { computed, ref, watch } from 'vue';
+import { computeEndTime, normalizeTimeTo30 } from '../../lib/calendarFormat.js';
+import { captureRequestScope } from '../../lib/requestScope.js';
+
+/** #6468: the wanted slot is taken → ask the server which other lesson could move. Every answer belongs to one form state. */
+export function useRescheduleChain({ branchId, show, form, preview, error, getToken, onApplied, fetchImpl = (...a) => fetch(...a) }) {
+  const enabled = ref(false);
+  const loading = ref(false);
+  const submitting = ref(false);
+  const options = ref(null);
+  const notes = ref([]);
+  const emptyReason = ref('');
+  const fits = ref(false);
+  let turn = 0; // a newer form, campus or dialog makes every older answer void
+
+  const reset = () => {
+    turn += 1;
+    options.value = null;
+    notes.value = [];
+    emptyReason.value = '';
+    fits.value = false;
+    loading.value = false;
+  };
+  const call = async (method, path, body) => {
+    const mine = turn;
+    const sameVisit = captureRequestScope();
+    const token = await getToken();
+    // The account, campus or form may change while the token is fetched: never send this visit's change as someone else.
+    if (method !== 'GET' && (mine !== turn || !sameVisit())) throw new Error('畫面已經換過，這次沒有送出。請重新打開調課。');
+    const lost = () => { throw new Error('連線斷了，不確定有沒有完成。請關掉視窗，重新整理課表確認。'); };
+    const response = await fetchImpl(`/api/v1/${path}`, {
+      method, credentials: 'include',
+      headers: { Accept: 'application/json', Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    }).catch(lost);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(/[\u4e00-\u9fff]/.test(data?.message || '') ? data.message : '沒有完成。請確認日期不是過去，重新整理課表後再試。');
+    return data;
+  };
+  const wanted = () => {
+    const f = form.value;
+    const start = normalizeTimeTo30(f.new_start);
+    return {
+      student_class_id: f.course_id, old_date: f.original_date, old_start_time: String(f.original_start).slice(0, 5),
+      new_date: f.new_date, start_time: start, end_time: computeEndTime(start, f.duration_hours), subject: f.subject || null,
+    };
+  };
+
+  watch([show, () => Number(branchId.value) || 0], async ([open, campus]) => {
+    enabled.value = false;
+    if (!open || !campus) return;
+    const asked = `${campus}`;
+    const answer = await call('GET', `schedule-chain?branch_id=${campus}`).catch(() => ({}));
+    if (show.value && `${Number(branchId.value) || 0}` === asked) enabled.value = answer.enabled === true;
+  }, { immediate: true });
+  watch([show, form, () => form.value.new_date, () => form.value.new_start], reset, { flush: 'sync' });
+
+  async function plan() {
+    reset();
+    const mine = turn;
+    error.value = '';
+    loading.value = true;
+    try {
+      const data = await call('POST', 'schedule-chain/plan', wanted());
+      if (mine !== turn) return;
+      options.value = data.options || [];
+      notes.value = data.notes || [];
+      emptyReason.value = data.empty_reason || '';
+      fits.value = data.fits === true;
+    } catch (e) {
+      if (mine === turn) error.value = e.message;
+    } finally {
+      if (mine === turn) loading.value = false;
+    }
+  }
+  /** Writes are never repeated on their own: one tap, one request, and the server's words on failure. */
+  async function write(run) {
+    if (submitting.value) return;
+    const mine = turn;
+    submitting.value = true;
+    error.value = '';
+    try {
+      await run();
+      return mine === turn;
+    } catch (e) {
+      if (mine === turn) error.value = e.message;
+      return false;
+    } finally {
+      submitting.value = false;
+    }
+  }
+  async function apply(option) {
+    const body = { ...wanted(), moves: option.moves.filter(m => !m.requested).map(m => ({ session_id: m.session_id, from: m.from, to: m.to })) };
+    if (await write(() => call('POST', 'schedule-chain/apply', body))) await onApplied(option);
+  }
+  async function refuse(note) {
+    const { student_id, kind, weekday, start_time, end_time } = note; // the name is only for the button
+    if (await write(() => call('POST', 'scheduling-notes', { student_id, kind, weekday, start_time, end_time }))) await plan();
+  }
+  async function forget(note) {
+    if (await write(() => call('DELETE', `scheduling-notes/${note.id}`))) await plan();
+  }
+  function dismiss(option) {
+    options.value = options.value.filter(o => o.key !== option.key);
+    if (!options.value.length) emptyReason.value = '沒有別的排法了。請換一個新時間。';
+  }
+
+  return {
+    visible: computed(() => enabled.value && (Boolean(preview.value?.blocked) || Boolean(error.value) || loading.value || options.value !== null)),
+    choosing: computed(() => Boolean(options.value?.length)),
+    submitting,
+    panel: computed(() => ({ options: options.value, notes: notes.value, emptyReason: emptyReason.value, fits: fits.value, loading: loading.value, submitting: submitting.value })),
+    on: { plan, apply, refuse, forget, dismiss },
+  };
+}

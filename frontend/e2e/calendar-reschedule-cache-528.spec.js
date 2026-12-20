@@ -5,7 +5,7 @@ import { test, expect } from '@playwright/test';
 
 test.use({ viewport: { width: 390, height: 844 }, timezoneId: 'Asia/Taipei', serviceWorkers: 'block' });
 
-async function installCalendar(page, context, { today = '2026-11-09', lessonDate = today, legacyException = false, blockedDeleteId = null, originalSlotKnown = true } = {}) {
+async function installCalendar(page, context, { today = '2026-11-09', lessonDate = today, legacyException = false, blockedDeleteId = null, originalSlotKnown = true, otherTeacherId = 6 } = {}) {
   await page.clock.install({ time: new Date(today + 'T11:00:00Z') });
   await context.route(url => !['127.0.0.1', 'localhost'].includes(url.hostname), route => route.abort());
   const course = {
@@ -14,10 +14,10 @@ async function installCalendar(page, context, { today = '2026-11-09', lessonDate
     day_of_week: 1, start_time: '20:00', end_time: '22:00', duration_hours: 2,
     first_class_date: '2026-11-02', status: 'active', payment_type: 'monthly', weeks: [1, 2, 3, 4, 5],
   };
-  const other = { ...course, id: 100, student_id: 2, student_name: 'Synthetic Other', teacher_id: 6, start_time: '17:00', end_time: '19:00' };
+  const other = { ...course, id: 100, student_id: 2, student_name: 'Synthetic Other', teacher_id: otherTeacherId, start_time: '17:00', end_time: '19:00' };
   let session = { id: 7001, student_class_id: 99, student_id: 1, teacher_id: 5,
     session_date: lessonDate, start_time: '20:00', end_time: '22:00', status: 'scheduled' };
-  const otherSession = { ...session, id: 7002, student_class_id: 100, student_id: 2, teacher_id: 6, start_time: '17:00', end_time: '19:00' };
+  const otherSession = { ...session, id: 7002, student_class_id: 100, student_id: 2, teacher_id: otherTeacherId, start_time: '17:00', end_time: '19:00' };
   const writes = [];
   const projections = [];
   const deletions = [];
@@ -119,6 +119,52 @@ test.describe('Calendar reschedule controls in portrait', () => {
     });
   }
 });
+
+for (const width of [390, 820]) {
+  test(`6468: a taken slot offers which other lesson to move, at ${width}px`, async ({ page, context }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    const { card, writes } = await installCalendar(page, context, { otherTeacherId: 5 });
+    const sent = [];
+    const slot = (start, end) => ({ date: '2026-11-09', start, end });
+    const option = { key: 'swap', moves: [
+      { session_id: 7001, requested: true, student_id: 1, student_name: 'Synthetic Move', subject: 'Math', from: slot('20:00', '22:00'), to: slot('17:00', '19:00') },
+      { session_id: 7002, requested: false, student_id: 2, student_name: 'Synthetic Other', subject: 'Math', from: slot('17:00', '19:00'), to: slot('20:00', '22:00') },
+    ] };
+    let notes = [];
+    await page.route(/\/api\/v1\/(schedule-chain|scheduling-notes)/, async route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname.replace('/api/v1/', '');
+      if (request.method() === 'GET') return route.fulfill({ json: { enabled: true } });
+      sent.push([path, request.postDataJSON()]);
+      if (path === 'scheduling-notes') notes = [{ id: 1, student_id: 2, student_name: 'Synthetic Other', text: '週一 20:00–22:00 不行' }];
+      if (path === 'schedule-chain/plan') return route.fulfill({ json: { options: notes.length ? [{ ...option, key: 'later', moves: [option.moves[0], { ...option.moves[1], to: slot('19:00', '21:00') }] }] : [option], notes, empty_reason: null, fits: false } });
+      return route.fulfill({ json: { committed: true } });
+    });
+    await card.click();
+    await page.getByRole('button', { name: '🔄 調課', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: '調課', exact: true });
+    await expect(dialog.getByRole('button', { name: '幫我看怎麼挪' })).toHaveCount(0);
+    await dialog.getByLabel('新開始時間').selectOption('17:00');
+    await dialog.getByRole('button', { name: '幫我看怎麼挪' }).click();
+    await expect(dialog.getByText('這樣排可以嗎？')).toBeVisible();
+    await expect(dialog.getByRole('button', { name: '確認調課', exact: true })).toBeDisabled();
+    await dialog.getByRole('button', { name: '就這樣排' }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath('plan.png') });
+    await dialog.getByRole('button', { name: '不行', exact: true }).click();
+    await page.screenshot({ path: info.outputPath('why.png') });
+    await dialog.getByRole('button', { name: '記住：Synthetic Other 週一 20:00 不行' }).click();
+    await expect(dialog.getByText('改到 11/9（一）19:00–21:00')).toBeVisible();
+    await expect(dialog.getByText('Synthetic Other：週一 20:00–22:00 不行')).toBeVisible();
+    expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await page.screenshot({ path: info.outputPath('after-note.png') });
+    await dialog.getByRole('button', { name: '就這樣排' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.locator('.twu')).toContainText('兩堂都調好了');
+    expect(sent.map(([path]) => path)).toEqual(['schedule-chain/plan', 'scheduling-notes', 'schedule-chain/plan', 'schedule-chain/apply']);
+    expect(sent.at(-1)[1]).toMatchObject({ student_class_id: 99, new_date: '2026-11-09', start_time: '17:00', moves: [{ session_id: 7002 }] });
+    expect(writes).toHaveLength(0);
+  });
+}
 
 async function reschedule(page, card, date, start) {
   await card.click();

@@ -10,7 +10,7 @@
     :description="rescheduleDesc"
     submit-label="確認調課"
     :loading="submitting"
-    :submit-disabled="!form.new_date"
+    :submit-disabled="!form.new_date || submitDisabled"
     @update:open="(open) => { if (!open) $emit('close'); }"
     @submit="$emit('submit')"
   >
@@ -56,6 +56,7 @@
         </ul>
       </Alert>
       <Alert v-if="error" tone="danger"><span class="tw:text-tpl-caption">{{ error }}</span></Alert>
+      <slot />
     </div>
   </FormDialog>
 </template>
@@ -78,6 +79,7 @@ defineProps({
   timeOptions: { type: Array, default: () => [] },
   error: { type: String, default: '' },
   submitting: { type: Boolean, default: false },
+  submitDisabled: { type: Boolean, default: false }, // a proposed plan is open: its own button confirms
 });
 defineEmits(['close', 'submit', 'new-start-change']);
 const rescheduleDesc = RESCHEDULE_ACTION_DESC;
