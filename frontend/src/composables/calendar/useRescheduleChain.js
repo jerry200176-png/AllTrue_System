@@ -21,19 +21,19 @@ export function useRescheduleChain({ branchId, show, form, preview, error, getTo
     fits.value = false;
     loading.value = false;
   };
+  const lost = () => { throw new Error('連線斷了，不確定有沒有完成。請關掉視窗，重新整理課表確認。'); };
   const call = async (method, path, body) => {
     const mine = turn;
     const sameVisit = captureRequestScope();
     const token = await getToken();
     // The account, campus or form may change while the token is fetched: never send this visit's change as someone else.
     if (method !== 'GET' && (mine !== turn || !sameVisit())) throw new Error('畫面已經換過，這次沒有送出。請重新打開調課。');
-    const lost = () => { throw new Error('連線斷了，不確定有沒有完成。請關掉視窗，重新整理課表確認。'); };
     const response = await fetchImpl(`/api/v1/${path}`, {
       method, credentials: 'include',
       headers: { Accept: 'application/json', Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
     }).catch(lost);
-    const data = await response.json().catch(() => ({}));
+    const data = await response.json().catch(() => (response.ok ? lost() : {}));
     if (!response.ok) throw new Error(/[\u4e00-\u9fff]/.test(data?.message || '') ? data.message : '沒有完成。請確認日期不是過去，重新整理課表後再試。');
     return data;
   };
@@ -91,7 +91,7 @@ export function useRescheduleChain({ branchId, show, form, preview, error, getTo
   }
   async function apply(option) {
     const body = { ...wanted(), moves: option.moves.filter(m => !m.requested).map(m => ({ session_id: m.session_id, from: m.from, to: m.to })) };
-    if (await write(() => call('POST', 'schedule-chain/apply', body))) await onApplied(option);
+    if (await write(async () => (await call('POST', 'schedule-chain/apply', body))?.committed === true || lost())) await onApplied(option);
   }
   async function refuse(note) {
     const { student_id, kind, weekday, start_time, end_time } = note; // the name is only for the button

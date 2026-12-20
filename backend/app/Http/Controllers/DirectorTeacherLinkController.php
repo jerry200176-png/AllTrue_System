@@ -48,7 +48,7 @@ class DirectorTeacherLinkController extends Controller
             return response()->json(['available' => false, 'linked' => null, 'teachers' => []]);
         }
         $teachers = $this->teachers($request)->orderBy('Name')->get();
-        $directors = $this->authorizer->directorGrantHolderIds($teachers->modelKeys());
+        $directors = array_merge($this->authorizer->directorGrantHolderIds($teachers->modelKeys()), $this->someoneElses($me, $teachers->modelKeys()));
 
         return response()->json(['available' => true, 'linked' => null, 'teachers' => $teachers
             ->reject(fn (Model $t) => in_array((int) $t->getKey(), $directors, true))
@@ -103,7 +103,8 @@ class DirectorTeacherLinkController extends Controller
                     return false;
                 }
             }
-            if ($this->grants($me)->exists() || $this->authorizer->holdsDirectorGrant((int) $teacher->getKey())) {
+            if ($this->grants($me)->exists() || $this->authorizer->holdsDirectorGrant((int) $teacher->getKey())
+                || $this->someoneElses($me, [$teacher->getKey()]) !== []) {
                 return false;
             }
             foreach ($this->campusIds($request) as $campusId) {
@@ -163,6 +164,21 @@ class DirectorTeacherLinkController extends Controller
         return UserCapabilityGrant::query()->whereNull('revoked_at')->where('capability', StaffCapabilityAuthorizer::CAP_DIRECTOR)
             ->whereNotNull('granted_by')
             ->where(fn ($q) => $q->where('granted_by', $me->getKey())->orWhere('user_id', $me->getKey()));
+    }
+
+    /**
+     * Teacher accounts another director account, still in use, once joined as their own, undone or not. A second director may not take them
+     * over: the new grant would overwrite `granted_by`, and SelfApprovalGuard needs it to know the first director is that teacher.
+     *
+     * @param array<int, mixed> $teacherIds
+     * @return list<int>
+     */
+    private function someoneElses(User $me, array $teacherIds): array
+    {
+        return UserCapabilityGrant::query()->whereIn('user_id', $teacherIds)->where('capability', StaffCapabilityAuthorizer::CAP_DIRECTOR)
+            ->where('granted_by', '!=', $me->getKey())
+            ->whereIn('granted_by', User::query()->select('id')->where('type', 'D'))
+            ->pluck('user_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
     }
 
     /** Teacher accounts in use and approved on one of this director's campuses. @return Builder<User> */

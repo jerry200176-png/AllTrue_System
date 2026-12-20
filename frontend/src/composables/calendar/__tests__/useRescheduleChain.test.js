@@ -16,6 +16,7 @@ async function setup(answers = {}) {
     const key = `${init.method} ${url.replace('/api/v1/', '').split('?')[0]}`;
     const answer = answers[key];
     if (typeof answer === 'function') return answer();
+    if (!answer && key === 'POST schedule-chain/apply') return ok({ committed: true });
     return answer ?? (key === 'GET schedule-chain' ? ok({ enabled: true }) : ok({ options: [option('a', '乙'), option('b', '丙')], notes: [], empty_reason: null, fits: false }));
   });
   const show = ref(true);
@@ -94,5 +95,17 @@ describe('useRescheduleChain', () => {
     expect(lost.error.value).toContain('不確定有沒有完成');
     expect(onApplied).not.toHaveBeenCalled();
     expect(lost.onApplied).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['an answer cut off half way', { ok: true, json: async () => { throw new SyntaxError('Unexpected end of JSON input'); } }],
+    ['an answer that does not confirm the change', ok({})],
+    ['an empty answer', ok(null)],
+  ])('does not claim success on %s', async (_, answer) => {
+    const { chain, error, onApplied } = await setup({ 'POST schedule-chain/apply': answer });
+    await chain.on.plan();
+    await chain.on.apply(chain.panel.value.options[0]);
+    expect(error.value).toContain('不確定有沒有完成');
+    expect(onApplied).not.toHaveBeenCalled();
   });
 });
