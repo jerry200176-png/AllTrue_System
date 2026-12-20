@@ -112,6 +112,23 @@ class DirectorTeacherLinkTest extends TestCase
         $this->assertNotNull(\App\Support\SelfApprovalGuard::reject($request, $this->teacher->id));
     }
 
+    public function test_a_second_director_cannot_take_over_an_account_that_was_joined_before(): void
+    {
+        $first = $this->director;
+        $this->link()->assertOk();
+        $this->as($first)->deleteJson('/api/v1/me/teacher-link')->assertOk();
+
+        $this->director = $this->user('D', [1], 'boss-pass');
+        $this->assertSame([], $this->as($this->director)->getJson('/api/v1/me/teacher-link')->assertOk()->json('teachers'));
+        $this->link()->assertStatus(409);
+        $request = \Illuminate\Http\Request::create('/');
+        $request->attributes->set('auth_user', $first);
+        $this->assertNotNull(\App\Support\SelfApprovalGuard::reject($request, $this->teacher->id));
+
+        $this->director = $first; // their own account is still theirs to join again
+        $this->link()->assertOk();
+    }
+
     public function test_the_role_ends_with_the_director_account_and_can_be_undone(): void
     {
         $this->link()->assertOk();
