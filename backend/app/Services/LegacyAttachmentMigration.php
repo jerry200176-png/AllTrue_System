@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\PrivateAttachmentFolders;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Filesystem\FilesystemAdapter;
 use League\Flysystem\FilesystemException;
@@ -255,7 +256,7 @@ final class LegacyAttachmentMigration
         // Signed downloads try local first. A direct put can mask the original on a short write.
         // Flysystem may chmod an existing directory on makeDirectory(). Preserve the host's access rules.
         $parent = dirname($path);
-        if (!is_dir($this->local->path($parent)) && !$this->local->makeDirectory($parent)) {
+        if (!is_dir($this->local->path($parent)) && !PrivateAttachmentFolders::make($this->local, $parent)) {
             return $this->directoryFailure($path);
         }
         $temporary = self::STAGING.'/v1-'.bin2hex(random_bytes(16)).'.part';
