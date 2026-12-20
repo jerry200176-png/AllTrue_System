@@ -106,6 +106,11 @@ class RescheduleChainTest extends TestCase
         $b->update(['StartTime' => '17:00', 'EndTime' => '19:00']);
         $this->apply($a, $b, ['date' => '2026-09-05', 'start' => '18:00'], '18:00')->assertStatus(409)->assertJsonPath('code', 'plan_stale');
         $this->assertNotNull($third->fresh());
+        // Same start, longer lesson: the confirmed end time would no longer be true.
+        $b->update(['StartTime' => '18:00', 'EndTime' => '21:00']);
+        $before = $this->snapshot();
+        $this->apply($a, $b, ['date' => '2026-09-05', 'start' => '18:00'])->assertStatus(409)->assertJsonPath('code', 'plan_stale');
+        $this->assertSame($before, $this->snapshot());
     }
 
     public function test_notes_are_obeyed_shown_and_removable(): void
@@ -206,6 +211,70 @@ class RescheduleChainTest extends TestCase
         $this->apply($a, $b, ['date' => '2026-09-03', 'start' => '18:00'])->assertOk();
     }
 
+    /** Seats are counted for the moved student's own class size, and only over the time they would really sit there. */
+    public function test_free_seats_are_counted_for_the_moved_student_and_the_candidate_time(): void
+    {
+        $as = function (string $type): int {
+            $id = $this->course();
+            StudentClass::whereKey($id)->update(['ClassType' => $type]);
+
+            return $id;
+        };
+        $targets = fn (ClassSession $a) => array_map(fn ($o) => $o['moves'][1]['to']['date'] . ' ' . $o['moves'][1]['to']['start'], $this->plan($a)->json('options'));
+
+        // Third seat next to a one-on-two and a one-on-three student.
+        $a = $this->lesson($this->course(), '2026-09-02', '18:00', '20:00');
+        $b = $this->lesson($as('one_on_three'), '2026-09-04', '18:00', '20:00');
+        $this->lesson($as('one_on_two'), '2026-09-03', '18:00', '20:00');
+        $this->lesson($as('one_on_three'), '2026-09-03', '18:00', '20:00');
+        $this->assertContains('2026-09-03 18:00', $targets($a));
+
+        // A one-on-two student finds both seats taken there. On Saturday two group lessons meet only 20:00-20:30, so 18:00-20:00 has one other student.
+        StudentClass::whereKey($b->StudentClassID)->update(['ClassType' => 'one_on_two']);
+        $this->lesson($as('one_on_three'), '2026-09-05', '18:00', '20:30');
+        $this->lesson($as('one_on_three'), '2026-09-05', '20:00', '21:30');
+        $this->assertNotContains('2026-09-03 18:00', $targets($a));
+        $this->assertContains('2026-09-05 18:00', $targets($a));
+    }
+
+    /** 17:00-19:00 and 19:00-21:00 never meet, so a one-on-two student at 18:00-20:00 sits with one other student at any moment. */
+    public function test_back_to_back_groups_do_not_add_up(): void
+    {
+        $as = function (string $type): int {
+            $id = $this->course();
+            StudentClass::whereKey($id)->update(['ClassType' => $type]);
+
+            return $id;
+        };
+        $a = $this->lesson($this->course(), '2026-09-02', '18:00', '20:00');
+        $this->lesson($as('one_on_two'), '2026-09-04', '18:00', '20:00');
+        $this->lesson($as('one_on_three'), '2026-09-05', '17:00', '19:00');
+        $this->lesson($as('one_on_three'), '2026-09-05', '19:00', '21:00');
+        $targets = array_map(fn ($o) => $o['moves'][1]['to']['date'] . ' ' . $o['moves'][1]['to']['start'], $this->plan($a)->json('options'));
+        $this->assertContains('2026-09-05 18:00', $targets, json_encode($targets));
+    }
+
+    /** A teacher never has more than three students, so full groups must not use up the trials of a tutoring student (class size 4). */
+    public function test_full_groups_do_not_use_up_the_trials_of_a_tutoring_student(): void
+    {
+        $as = function (string $type): int {
+            $id = $this->course();
+            StudentClass::whereKey($id)->update(['ClassType' => $type]);
+
+            return $id;
+        };
+        $a = $this->lesson($this->course(), '2026-09-02', '18:00', '20:00');
+        $this->lesson($as('tutoring'), '2026-09-04', '18:00', '20:00');
+        foreach (['2026-09-01', '2026-09-03', '2026-09-05', '2026-09-06', '2026-09-07'] as $day) {
+            foreach (range(1, 3) as $seat) {
+                $this->lesson($as('one_on_three'), $day, '12:00', '21:30');
+            }
+        }
+        $this->lesson($this->course(), '2026-09-08', '09:00', '10:00');
+        $tos = array_map(fn ($o) => $o['moves'][1]['to']['date'], $this->plan($a)->assertOk()->json('options'));
+        $this->assertContains('2026-09-08', $tos, json_encode($tos));
+    }
+
     public function test_a_time_note_blocks_only_that_time(): void
     {
         $note = new SchedulingNote(['kind' => 'unavailable', 'weekday' => 5, 'start_time' => '18:00:00', 'end_time' => '20:00:00']);
@@ -276,7 +345,7 @@ class RescheduleChainTest extends TestCase
     private function apply(ClassSession $a, ClassSession $b, array $to, string $from = '18:00', ?string $token = null)
     {
         return $this->api($token)->postJson('/api/v1/schedule-chain/apply', $this->wanted($a) + ['moves' => [
-            ['session_id' => $b->id, 'from' => ['date' => '2026-09-04', 'start' => $from], 'to' => $to],
+            ['session_id' => $b->id, 'from' => ['date' => '2026-09-04', 'start' => $from, 'end' => '20:00'], 'to' => $to],
         ]]);
     }
 

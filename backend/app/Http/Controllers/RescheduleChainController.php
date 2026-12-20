@@ -55,7 +55,7 @@ class RescheduleChainController extends Controller
     {
         $data = $request->validate(self::WANTED + [
             'moves' => 'required|array|size:1', 'moves.*.session_id' => 'required|integer',
-            'moves.*.from.date' => 'required|date_format:Y-m-d', 'moves.*.from.start' => 'required|date_format:H:i',
+            'moves.*.from.date' => 'required|date_format:Y-m-d', 'moves.*.from.start' => 'required|date_format:H:i', 'moves.*.from.end' => 'required|date_format:H:i',
             'moves.*.to.date' => 'required|date_format:Y-m-d|after_or_equal:today', 'moves.*.to.start' => 'required|date_format:H:i',
         ]);
         $wanted = array_diff_key($data, ['moves' => 1]);
@@ -68,8 +68,9 @@ class RescheduleChainController extends Controller
             if (!$session || ($refusal = $this->refuseCourse($request, (int) $session->StudentClassID))) {
                 return $refusal ?? response()->json(['message' => '找不到這堂課，請重新試排。', 'code' => 'plan_stale'], 409);
             }
-            // The lesson length is the server's; a lesson that moved since the plan was shown makes the plan void.
-            if (substr((string) $session->SessionDate, 0, 10) !== $move['from']['date'] || substr((string) $session->StartTime, 0, 5) !== $move['from']['start']) {
+            // The lesson length is the server's; a lesson that moved or changed length since the plan was shown makes the plan void.
+            $now = [substr((string) $session->SessionDate, 0, 10), substr((string) $session->StartTime, 0, 5), substr((string) $session->EndTime, 0, 5)];
+            if ($now !== [$move['from']['date'], $move['from']['start'], $move['from']['end']]) {
                 return response()->json(['message' => '課表剛剛有變動，請重新試排。', 'code' => 'plan_stale'], 409);
             }
             $length = \Carbon\Carbon::parse((string) $session->StartTime)->diffInMinutes(\Carbon\Carbon::parse((string) $session->EndTime));
