@@ -11,8 +11,10 @@ permissions:
 jobs:
   slow-query-check:
     name: MySQL Slow Query Analysis
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production-ssh
+    timeout-minutes: 10
 
     steps:
       - name: Checkout pinned SSH trust helper
@@ -20,6 +22,7 @@ jobs:
         with:
           sparse-checkout: |
             .github/actions/production-ssh-trust
+            scripts/report_metrics.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Configure pinned production SSH trust
@@ -28,80 +31,56 @@ jobs:
           host: ${{ secrets.PI_HOST || secrets.PI_SSH_HOST }}
           host-key: ${{ secrets.PI_HOST_KEY }}
       - name: Check Pi secrets
-        id: secrets
         env:
           PI_HOST:    ${{ secrets.PI_HOST }}
           PI_USER:    ${{ secrets.PI_USER }}
           PI_SSH_KEY: ${{ secrets.PI_SSH_KEY }}
           PI_HOST_KEY: ${{ secrets.PI_HOST_KEY }}
         run: |
-          missing=""
-          [ -z "$PI_HOST" ]    && missing="$missing PI_HOST"
-          [ -z "$PI_USER" ]    && missing="$missing PI_USER"
-          [ -z "$PI_SSH_KEY" ] && missing="$missing PI_SSH_KEY"
-          [ -z "$PI_HOST_KEY" ] && missing="$missing PI_HOST_KEY"
-          if [ -n "$missing" ]; then
-            echo "::notice::Pi secrets 未設定（$missing）— 略過慢查詢報告。請至 repo Settings → Secrets → Actions 設定後生效。"
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "configured=true" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          if [[ -z "$PI_HOST" || -z "$PI_USER" || -z "$PI_SSH_KEY" || -z "$PI_HOST_KEY" ]]; then
+            echo "::error::Report configuration incomplete."
+            exit 1
           fi
 
       - name: Setup SSH
-        if: steps.secrets.outputs.configured == 'true'
         env:
           PI_SSH_KEY: ${{ secrets.PI_SSH_KEY }}
-          PI_HOST_KEY: ${{ secrets.PI_HOST_KEY }}
         run: |
+          set -euo pipefail
+          umask 077
           mkdir -p ~/.ssh
           echo "$PI_SSH_KEY" | tr -d '[:space:]' | base64 -d > ~/.ssh/pi_key
           chmod 600 ~/.ssh/pi_key
 
       - name: Fetch slow query stats from Pi
-        if: steps.secrets.outputs.configured == 'true'
         env:
           PI_HOST: ${{ secrets.PI_HOST }}
           PI_USER: ${{ secrets.PI_USER }}
         run: |
-          ssh -i ~/.ssh/pi_key -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts ${PI_USER}@${PI_HOST} bash << 'REMOTE'
-          DB_USER=$(grep '^DB_USERNAME=' /home/admin/backend/.env | cut -d= -f2-)
-          DB_PASS=$(grep DB_PASSWORD /home/admin/backend/.env | cut -d= -f2)
-          DB_NAME=$(grep DB_DATABASE /home/admin/backend/.env | cut -d= -f2)
-
-          echo "=== 慢查詢報告 $(date '+%Y-%m-%d') ==="
-          echo ""
-
-          # 1. slow_query_log 狀態
-          echo "--- Slow Query Log 設定 ---"
-          mysql -h 127.0.0.1 -u "$DB_USER" -p"${DB_PASS}" -e \
-            "SHOW VARIABLES LIKE 'slow_query_log%'; SHOW VARIABLES LIKE 'long_query_time';" 2>/dev/null || \
-            echo "⚠️ 無法讀取 MySQL 設定（可能 user 無 SHOW VARIABLES 權限）"
-
-          # 2. 如果 slow query log 已啟用，列出最近 TOP 10 慢查詢
-          SLOW_LOG=$(mysql -h 127.0.0.1 -u "$DB_USER" -p"${DB_PASS}" -sN -e \
-            "SHOW VARIABLES LIKE 'slow_query_log_file';" 2>/dev/null | awk '{print $2}')
-
-          if [ -f "$SLOW_LOG" ]; then
-            echo ""
-            echo "--- 最近 1 週 TOP 10 慢查詢（> long_query_time） ---"
-            # mysqldumpslow 匯總
-            mysqldumpslow -s t -t 10 "$SLOW_LOG" 2>/dev/null | head -60 || echo "無資料或工具不存在"
-          else
-            echo ""
-            echo "⚠️ Slow query log 未啟用或路徑無法讀取。"
-            echo "   建議執行：SET GLOBAL slow_query_log='ON'; SET GLOBAL long_query_time=1;"
-          fi
-
-          # 3. information_schema.PROCESSLIST 即時查看
-          echo ""
-          echo "--- 目前執行中的長查詢（> 3 秒）---"
-          mysql -h 127.0.0.1 -u "$DB_USER" -p"${DB_PASS}" -e \
-            "SELECT ID, USER, DB, TIME, STATE, COMMAND FROM information_schema.PROCESSLIST WHERE COMMAND != 'Sleep' AND TIME > 3 ORDER BY TIME DESC;" \
-            2>/dev/null || echo "（無或無法讀取）"
+          set -euo pipefail
+          if ! summary="$(
+            ssh -i ~/.ssh/pi_key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 \
+              -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts \
+              "${PI_USER}@${PI_HOST}" bash 2>/dev/null <<'REMOTE' | python3 -I scripts/report_metrics.py slow-query
+          set -euo pipefail
+          cd "$HOME/backend"
+          php artisan tinker --execute='
+          $db = \Illuminate\Support\Facades\DB::connection();
+          $config = $db->selectOne("SELECT @@global.slow_query_log AS enabled, ROUND(@@global.long_query_time * 1000) AS threshold_ms");
+          $total = $db->selectOne("SHOW GLOBAL STATUS LIKE ".$db->getPdo()->quote("Slow_queries"));
+          $active = $db->selectOne("SELECT COUNT(*) AS n FROM information_schema.processlist WHERE db = DATABASE() AND command IN (?, ?) AND time > ?", ["Query", "Execute", 3]);
+          $data = ["enabled" => $config->enabled ?? null, "threshold_ms" => $config->threshold_ms ?? null,
+                   "active_over_3s" => $active->n ?? null, "slow_since_start" => $total->Value ?? null];
+          foreach ($data as $key => $value) {
+              $data[$key] = filter_var($value, FILTER_VALIDATE_INT, ["options" => ["min_range" => 0]]);
+              if ($data[$key] === false) { throw new RuntimeException("Unavailable metric"); }
+          }
+          echo json_encode(["monitor" => "slow-query", "ok" => true] + $data, JSON_THROW_ON_ERROR), PHP_EOL;
+          '
           REMOTE
-
-      - name: Write summary
-        if: always()
-        run: |
-          echo "### 🐢 Slow Query Weekly Report — $(date '+%Y-%m-%d')" >> "$GITHUB_STEP_SUMMARY"
-          echo "詳細輸出見 job log。如 slow_query_log 未啟用，請手動開啟。" >> "$GITHUB_STEP_SUMMARY"
+          )"; then
+            echo "::error::Slow query report unavailable. Check collection privately."
+            exit 1
+          fi
+          printf '%s\n' "$summary" >> "$GITHUB_STEP_SUMMARY"

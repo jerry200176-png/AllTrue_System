@@ -24,6 +24,7 @@ permissions:
 jobs:
   probe:
     name: Pi FN probe (read-only)
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production-ssh
     timeout-minutes: 20
@@ -33,6 +34,7 @@ jobs:
         with:
           sparse-checkout: |
             .github/actions/production-ssh-trust
+            scripts/report_metrics.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Configure pinned production SSH trust
@@ -45,20 +47,22 @@ jobs:
           PI_SSH_KEY: ${{ secrets.PI_SSH_KEY }}
         run: |
           set -euo pipefail
+          umask 077
           mkdir -p ~/.ssh
           echo "$PI_SSH_KEY" | tr -d '[:space:]' | base64 -d > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
 
       - name: Run de-identified FN metrics
+        id: measure
         env:
           PI_SSH_USER: ${{ secrets.PI_SSH_USER }}
           PI_SSH_HOST: ${{ secrets.PI_SSH_HOST }}
         run: |
           set -euo pipefail
-          mkdir -p out
-          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes \
-            -o UserKnownHostsFile=~/.ssh/known_hosts \
-            "${PI_SSH_USER}@${PI_SSH_HOST}" bash <<'REMOTE' | tee out/pi-td059.log
+          if ! result="$(
+            ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 \
+              -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts \
+              "${PI_SSH_USER}@${PI_SSH_HOST}" bash 2>/dev/null <<'REMOTE' | python3 -I scripts/report_metrics.py td059-decision-b
           set -euo pipefail
           cd /home/admin/backend
           php artisan tinker --execute='
@@ -81,76 +85,37 @@ jobs:
             "null_minutes_deduct_blind_spot" => $nullMinutesDeduct,
             "package_session_ledger_rows" => $pkgLedger,
             "personal_partial_member_courses" => $driftMembers,
-            "drift_proxy_note" => "partial_minutes_signal>0 on package members is the Decision B escalate trigger",
-            "blind_spot" => "null minutes historical rows cannot prove partial makeup (pre-#613 / whole-session path)",
-          ], JSON_UNESCAPED_UNICODE), PHP_EOL;
+          ], JSON_THROW_ON_ERROR), PHP_EOL;
           '
           REMOTE
-          python3 <<'PY'
-          import json, re
-          from pathlib import Path
-          text = Path("out/pi-td059.log").read_text(errors="replace")
-          metrics = {"ok": False, "error": "parse_failed"}
-          for line in text.splitlines():
-              line=line.strip()
-              if line.startswith("{") and "td059-decision-b" in line:
-                  metrics = json.loads(line)
-                  break
-          Path("out/td059-monitor.json").write_text(json.dumps(metrics, indent=2, ensure_ascii=False))
-          print("METRICS", json.dumps({k: metrics.get(k) for k in (
-              "ok","multi_member_packages","partial_minutes_signal","partial_minutes_reverse",
-              "personal_partial_member_courses","null_minutes_deduct_blind_spot"
-          )}))
-          PY
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: td059-monitor
-          path: out/
-          retention-days: 30
+          )"; then
+            echo "::error::Report unavailable. No decision or notification was made."
+            exit 1
+          fi
+          case "$result" in
+            clear|review) printf 'status=%s\n' "$result" >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
 
       - name: Escalate #1343 only on first hit
+        if: steps.measure.outputs.status == 'review'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          REPO="${{ github.repository }}"
-          RUN="${{ github.run_id }}"
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          m = json.loads(Path("out/td059-monitor.json").read_text())
-          hit = int(m.get("partial_minutes_signal") or 0) > 0
-          Path("/tmp/td059-hit").write_text("1" if hit else "0")
-          Path("/tmp/td059-metrics.json").write_text(json.dumps({
-              "partial_minutes_signal": m.get("partial_minutes_signal"),
-              "partial_minutes_reverse": m.get("partial_minutes_reverse"),
-              "personal_partial_member_courses": m.get("personal_partial_member_courses"),
-              "multi_member_packages": m.get("multi_member_packages"),
-              "null_minutes_deduct_blind_spot": m.get("null_minutes_deduct_blind_spot"),
-              "blind_spot": m.get("blind_spot"),
-          }, ensure_ascii=False, indent=2))
-          PY
-          if [ "$(cat /tmp/td059-hit)" = "1" ]; then
-            {
-              echo "## TD-059 monitor ALERT — escalate to P1"
-              echo
-              echo "Run: https://github.com/${REPO}/actions/runs/${RUN}"
-              echo
-              echo "De-identified evidence:"
-              echo '```json'
-              cat /tmp/td059-metrics.json
-              echo '```'
-              echo
-              echo "**禁止**自動 schema migration。需 ARCH + Founder 批准後才可改 schema。"
-              echo
-              echo "Blind spot (known): null-minutes historical whole-session deducts."
-            } > /tmp/1343.md
-            jq -n --arg body "$(cat /tmp/1343.md)" '{body:$body}' \
-              | gh api "repos/${REPO}/issues/1343/comments" --input -
-            gh api -X POST "repos/${REPO}/issues/1343/labels" \
-              -f 'labels[]=P1' || true
-            echo "ESCALATED"
-          else
-            echo "CLEAN — no Issue comment (avoid noise). Artifact retained."
+          issue="repos/${GITHUB_REPOSITORY}/issues/1343"
+          if ! state="$(gh api "$issue" --jq .state 2>/dev/null)" || [[ "$state" != open ]]; then
+            echo "::error::Review required. Tracker unavailable or closed. No public message sent."
+            exit 1
           fi
+          # Read all pages and stop on API errors. The job runs under one concurrency group.
+          prior="$(gh api "$issue/comments?per_page=100" --paginate --jq '
+            .[] | select(.user.login == "github-actions[bot]" and
+            (.body | startswith("## TD-059 monitor ALERT"))) | .id' 2>/dev/null)"
+          if [[ -n "$prior" ]]; then
+            echo "Existing escalation retained."
+            exit 0
+          fi
+          gh api --silent --method POST "$issue/labels" -f 'labels[]=P1' 2>/dev/null
+          body="$(printf '## TD-059 monitor ALERT — escalate to P1\n\nReview the aggregate signal. Do not run schema migrations automatically.\n\nRun: https://github.com/%s/actions/runs/%s' "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")"
+          gh api --silent --method POST "$issue/comments" -f "body=$body" 2>/dev/null
