@@ -64,7 +64,7 @@ jobs:
             ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 \
               -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts \
               "${PI_SSH_USER}@${PI_SSH_HOST}" \
-              'cd "$HOME/backend" && REPORT_td059-decision-b=td059-decision-b php -d display_errors=stderr' \
+              'cd "$HOME/backend" && REPORT_KIND=td059-decision-b php -d display_errors=stderr' \
               < scripts/read_report_metrics.php 2>/dev/null | python3 -I scripts/report_metrics.py td059-decision-b
           )"; then
             echo "::error::Report unavailable. No decision or notification was made."

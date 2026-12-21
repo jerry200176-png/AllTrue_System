@@ -64,7 +64,7 @@ jobs:
             ssh -i ~/.ssh/pi_key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 \
               -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts \
               "${PI_USER}@${PI_HOST}" \
-              'cd "$HOME/backend" && REPORT_slow-query=slow-query php -d display_errors=stderr' \
+              'cd "$HOME/backend" && REPORT_KIND=slow-query php -d display_errors=stderr' \
               < scripts/read_report_metrics.php 2>/dev/null | python3 -I scripts/report_metrics.py slow-query
           )"; then
             echo "::error::Slow query report unavailable. Check collection privately."

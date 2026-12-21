@@ -39,7 +39,17 @@ class ReportTests(unittest.TestCase):
                         GITHUB_STEP_SUMMARY=str(self.dir / "summary"),
                         PI_USER="fixture", PI_HOST="invalid", PI_SSH_USER="fixture", PI_SSH_HOST="invalid",
                         CANARY=CANARY)
-        self.command("ssh", """cat >/dev/null
+        # Run the actual command passed to the remote shell, with a fake PHP
+        # executable and fixture backend. The selector and stdin must both arrive.
+        (self.dir / "backend").mkdir()
+        self.command("ssh", """set -eu
+exec bash --noprofile --norc -eu -c "${!#}"
+""")
+        self.command("php", """set -eu
+[[ "$PWD" == "$HOME/backend" ]] || exit 79
+[[ "${REPORT_KIND:-}" == "$EXPECTED_REPORT" ]] || exit 80
+[[ "$*" == "-d display_errors=stderr" ]] || exit 81
+cmp - "$HOME/scripts/read_report_metrics.php"
 echo "$CANARY" >&2
 cat "$HOME/input"
 exit "${SSH_STATUS:-0}"
@@ -81,7 +91,8 @@ exit "${GH_STATUS:-0}"
 
     def collect(self, report, data, **flags):
         name = "Run de-identified FN metrics" if report == TD else "Fetch slow query stats from Pi"
-        return self.execute(report, name, data, **flags)
+        kind = "td059-decision-b" if report == TD else "slow-query"
+        return self.execute(report, name, data, EXPECTED_REPORT=kind, **flags)
 
     def test_clean_is_verified(self):
         rc, output, _, writes = self.collect(TD, TD_DATA)
@@ -197,6 +208,7 @@ exit "${GH_STATUS:-0}"
 
     def test_collector_uses_one_read_only_connection(self):
         source = (ROOT / "scripts/read_report_metrics.php").read_text()
+        self.assertIn("getenv('REPORT_KIND')", source)
         for token in ("SET TRANSACTION READ ONLY", "$db->beginTransaction();", "$db->rollBack();", "echo json_encode"):
             self.assertIn(token, source)
         begin = source.index("$db->beginTransaction();")
