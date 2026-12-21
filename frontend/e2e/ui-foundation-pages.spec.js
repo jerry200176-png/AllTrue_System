@@ -2203,6 +2203,30 @@ test.describe('Visual regression @visual', () => {
     { name: '375', width: 375, height: 812, scenarios: pages },
     { name: '390', width: 390, height: 844, scenarios: [directorHome, teacherHome] },
   ]) {
+    test(`teacher-home fallback @${vp.name}`, async ({ page }) => {
+      await page.clock.setFixedTime(new Date('2026-09-15T10:00:00+08:00'));
+      let requested = false;
+      await openPilot(page, { pageName: 'teacher', mode: 'normal', viewport: vp,
+        configure: async p => {
+          await installTeacherWorkbenchLayoutMock(p);
+          await p.route('**/api/v1/me/week-hours', route => {
+            requested = true;
+            return route.fulfill({ status: 503, json: {} });
+          });
+        },
+      });
+      await dismissOverlays(page);
+      await expect(page.locator('[data-guide="teacher-next-action"]').getByRole('button')).toBeVisible();
+      await expect(page.locator('[data-guide="teacher-home-clockin"]')).toContainText('08:40');
+      await page.waitForLoadState('networkidle');
+      expect(requested).toBe(true);
+      await expect(page.getByTestId('teacher-week-hours')).toHaveCount(0);
+      await expect(page.locator('[data-guide="teacher-home-header"]')).toContainText('查看今日待辦與本週跨分校課表。');
+      await expect(page).toHaveScreenshot(`teacher-home-fallback-${vp.name}.png`, {
+        fullPage: true,
+        mask: [page.locator('[class*="avatar"], time')],
+      });
+    });
     for (const [name, pageName, mode] of vp.scenarios) {
       test(`${name} @${vp.name}`, async ({ page }) => {
         await page.clock.setFixedTime(new Date('2026-09-15T10:00:00+08:00'));
@@ -2280,6 +2304,15 @@ test.describe('Visual regression @visual', () => {
         await page.goto(`/pilot-mount.html?page=course-manager&tab=${tab}&mode=needs`);
         await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1', { timeout: 15_000 });
         if (view) await page.locator(`[data-testid="course-manager-view-${view}"]`).click();
+        if (name === 'course-manager-overview') {
+          const remaining = page.getByTestId('course-manager-overview')
+            .locator('[aria-label="營運狀態"] [aria-live="polite"]');
+          await expect(remaining).toHaveText('剩 5 堂');
+          await expect(remaining).toBeInViewport();
+          expect(await remaining.evaluate(el =>
+            el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight
+          )).toBe(true);
+        }
         await page.waitForLoadState('networkidle');
         await expect(page).toHaveScreenshot(`${name}-${vp.name}.png`, { fullPage: true });
       });
