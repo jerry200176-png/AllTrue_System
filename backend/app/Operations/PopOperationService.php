@@ -399,10 +399,13 @@ final class PopOperationService
 
             $approvedRoles = $this->approvedRoles($requestId);
             $ready = array_diff($requiredRoles, $approvedRoles) === [];
+            $correctionExpiry = $locked->operation_id === Strategies\ExactPackageSubjectCorrectionStrategy::REF
+                ? $this->correctionApprovalExpiry($locked, $this->approvals($locked)->lockForUpdate()->get(), $ready) : null;
             $token = null;
             $expiresAt = null;
             if ($ready) {
-                $expiresAt = $renewal && !$nativeCancel ? Carbon::parse((string) $this->approvals($locked)->min('expires_at')) : now()->addMinutes($ttlMinutes);
+                $expiresAt = $correctionExpiry ?? ($renewal && !$nativeCancel
+                    ? Carbon::parse((string) $this->approvals($locked)->min('expires_at')) : now()->addMinutes($ttlMinutes));
                 $token = $this->sign($locked, $approvalPhase, $commitSha, $expiresAt->timestamp);
                 DB::table('pop_approval_events')
                     ->where('id', $approvalId)
@@ -1955,6 +1958,24 @@ final class PopOperationService
         return $expiresAt . '.' . hash_hmac('sha256', $body, $key);
     }
 
+    /** A correction never renews or combines stale approvals. Reject the entire draft on drift.
+     * @param \Illuminate\Support\Collection<int,\stdClass> $events
+     */
+    private function correctionApprovalExpiry(object $request, \Illuminate\Support\Collection $events, bool $complete = true): Carbon
+    {
+        $count = $complete ? 2 : 1;
+        if ($events->count() !== $count || $events->pluck('approver_role')->unique()->count() !== $count
+            || $events->pluck('approver_id')->unique()->count() !== $count || $events->pluck('commit_sha')->unique()->count() !== 1
+            || !$events->every(fn ($e) => (int) $e->approver_id > 0 && $e->approver === 'user:'.$e->approver_id
+                && $e->approver !== $request->actor && in_array($e->approver_role, ['director', 'super_admin'], true)
+                && $e->phase === 'execute' && $e->parameters_hash === $request->parameters_hash
+                && $e->expires_at && Carbon::parse($e->expires_at)->isFuture())) {
+            throw new RuntimeException('POP correction requires separate, current approvals bound to this request.');
+        }
+
+        return Carbon::parse((string) $events->min('expires_at'));
+    }
+
     private function validApproval(object $request, string $token, string $commitSha, string $phase): ?object
     {
         $this->assertCommitSha($commitSha);
@@ -1968,6 +1989,8 @@ final class PopOperationService
         }
         $entry = $this->catalog->operation((string) $request->operation_id);
         $approvals = $this->approvals($request)->get();
+        if ($request->operation_id === Strategies\ExactPackageSubjectCorrectionStrategy::REF
+            && $expiresAt > $this->correctionApprovalExpiry($request, $approvals)->timestamp) return null;
         $requiredRoles = $this->quorumRoles($entry, $approvals, (string) $request->id);
         $this->assertMonthlyApprovalEvents($request, $entry, $approvals->all());
         $approvedRoles = $approvals->pluck('approver_role')->map(fn ($role): string => (string) $role)->unique()->values()->all();
@@ -2011,6 +2034,9 @@ final class PopOperationService
             ->where('event_type', 'approved')
             ->get();
         $current = $approvals->filter(fn ($row) => Carbon::parse((string) $row->expires_at)->isFuture());
+        if ($request->operation_id === Strategies\ExactPackageSubjectCorrectionStrategy::REF) {
+            $this->correctionApprovalExpiry($request, $approvals);
+        }
         if ($this->nativeSnapshotRecovery($request) && $current->isNotEmpty()) $approvals = $current;
         if ($this->isNativePastScheduledRecovery($request)) {
             $purpose = $phase === 'verify' ? ['execute', 'execute-recovery'] : [$this->financialRecoveryPhase($request) ?? 'execute'];

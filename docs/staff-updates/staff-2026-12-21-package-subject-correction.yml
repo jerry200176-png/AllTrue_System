@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-21-package-subject-correction
+    published_at: "2026-12-21"
+    audiences:
+      - director
+    importance: digest
+    title: 共用方案的固定時段不會提早釋出
+    summary: 共用堂數還有剩時，單科的舊上課紀錄不會讓系統誤判固定時段已空出。
+    items:
+      - category: fixed
+        text: 兩科共用整份方案的堂數時，重新點名後仍會保留週課表的固定時段，避免重複排課。
+    source_refs:
+      - "changelog:2026-12-21:package-subject-correction"

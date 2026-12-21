@@ -626,7 +626,21 @@ class StudentClass extends Model
             $q->whereNull("$alias.ScheduleMode")
                 ->orWhere("$alias.ScheduleMode", '!=', 'count')
                 ->orWhereNull("$alias.RemainingSessions")
-                ->orWhere("$alias.RemainingSessions", '>', 0);
+                ->orWhere("$alias.RemainingSessions", '>', 0)
+                // A full-pool contract may have attended lessons from before the pool was
+                // created. A course recount includes those lessons and can hit its cap while
+                // shared credit is still available. Never borrow another student's balance.
+                ->orWhereExists(function ($pool) use ($alias) {
+                    $pool->selectRaw('1')->from('course_packages as seat_pool')
+                        ->join('Student as seat_owner', 'seat_owner.id', '=', 'seat_pool.student_id')
+                        ->whereColumn('seat_pool.id', "$alias.PackageID")
+                        ->whereColumn('seat_pool.student_id', "$alias.StudentID")
+                        ->whereColumn('seat_pool.campus_id', 'seat_owner.CampusID')
+                        ->whereColumn('seat_pool.total_sessions', "$alias.SessionCount")
+                        ->where("$alias.deduction_basis", 'fixed_session')
+                        ->where('seat_pool.billing_mode', 'count')->where('seat_pool.enabled', 1)
+                        ->where('seat_pool.stop', 0)->where('seat_pool.remaining_sessions', '>', 0);
+                });
         });
     }
 

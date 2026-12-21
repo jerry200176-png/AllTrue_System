@@ -6,6 +6,7 @@ use App\Http\Controllers\AttendanceController;
 use App\Http\Controllers\LearningRecordController;
 use App\Models\CoursePackage;
 use App\Models\StudentClass;
+use App\Models\StudentSignIn;
 use App\Operations\PopOperationCatalog;
 use App\Operations\PopOperationService;
 use App\Operations\Strategies\ExactPackageSubjectCorrectionStrategy as Correction;
@@ -187,15 +188,68 @@ final class ExactPackageSubjectCorrectionTest extends TestCase
     private function approved(): array
     {
         $service = app(PopOperationService::class);
-        $id = $service->createDraft(Correction::REF, $this->parameters(), 'subject-test-fixture', 'user:1', 'director', [self::CAMPUS], 1)['id'];
-        $dry = $service->runDryRun($id, 'user:1', 1, 'director', [self::CAMPUS]);
-        self::assertTrue($dry['ok'], implode(',', $dry['plan']['errors']));
-        $first = $service->approve($id, 'founder-go-test-case', 'user:2', 'director', self::SHA, 2, [self::CAMPUS]);
-        self::assertNull($first['token']);
+        $id = $this->firstApproval();
         $second = $service->approve($id, 'founder-go-test-case', 'user:3', 'super_admin', self::SHA, 3, [self::CAMPUS]);
         self::assertTrue($second['ready']);
 
         return [$id, $second['token']];
+    }
+
+    private function firstApproval(int $minutes = 15): string
+    {
+        $service = app(PopOperationService::class);
+        $id = $service->createDraft(Correction::REF, $this->parameters(), 'subject-test-fixture', 'user:1', 'director', [self::CAMPUS], 1)['id'];
+        $dry = $service->runDryRun($id, 'user:1', 1, 'director', [self::CAMPUS]);
+        self::assertTrue($dry['ok'], implode(',', $dry['plan']['errors']));
+        $first = $service->approve($id, 'founder-go-test-case', 'user:2', 'director', self::SHA, 2, [self::CAMPUS], $minutes);
+        self::assertNull($first['token']);
+
+        return $id;
+    }
+
+    public function test_the_first_approval_must_still_be_current_for_the_second_approver(): void
+    {
+        $id = $this->firstApproval(1);
+        $this->travel(2)->minutes();
+        $this->expectExceptionMessage('separate, current approvals');
+        app(PopOperationService::class)->approve($id, 'founder-go-test-case', 'user:3', 'super_admin', self::SHA, 3, [self::CAMPUS]);
+    }
+
+    public function test_two_roles_cannot_be_cast_by_one_person(): void
+    {
+        $id = $this->firstApproval();
+        $this->expectExceptionMessage('separate, current approvals');
+        app(PopOperationService::class)->approve($id, 'founder-go-test-case', 'user:2', 'super_admin', self::SHA, 2, [self::CAMPUS]);
+    }
+
+    public function test_the_token_expires_with_the_earliest_approval(): void
+    {
+        $this->freezeTime();
+        $id = $this->firstApproval(1);
+        $pop = app(PopOperationService::class);
+        $second = $pop->approve($id, 'founder-go-test-case', 'user:3', 'super_admin', self::SHA, 3, [self::CAMPUS]);
+        self::assertSame(now()->addMinute()->timestamp, (int) explode('.', $second['token'])[0]);
+        $this->travel(2)->minutes();
+        $this->expectExceptionMessage('missing, expired');
+        $pop->run($id, 'execute', $second['token'], self::SHA);
+    }
+
+    public function test_recheck_the_non_signing_event_on_both_local_claim_and_execution(): void
+    {
+        [$id, $token] = $this->approved();
+        $first = DB::table('pop_approval_events')->where('operation_id', $id)->where('approver_role', 'director');
+        $first->update(['parameters_hash' => str_repeat('e', 64)]);
+        $pop = app(PopOperationService::class);
+        try {
+            $pop->runApprovedLocally($id);
+            self::fail('No claim with parameter drift');
+        } catch (RuntimeException $e) {
+            self::assertStringContainsString('separate, current approvals', $e->getMessage());
+        }
+        $first->update(['parameters_hash' => DB::table('pop_operation_requests')->where('id', $id)->value('parameters_hash'),
+            'expires_at' => now()->subMinute()]);
+        $this->expectExceptionMessage('separate, current approvals');
+        $pop->run($id, 'execute', $token, self::SHA);
     }
 
     public function test_pop_corrects_the_same_four_lessons_once_without_recharging_or_replacing_work(): void
@@ -337,6 +391,24 @@ final class ExactPackageSubjectCorrectionTest extends TestCase
         $planning = app(SharedPackagePlanningService::class)->summarize(CoursePackage::findOrFail(self::PACKAGE));
         self::assertSame(8, $planning['remaining_sessions']);
         self::assertSame(5, $planning['actual_consumed']);
+        $attendance = StudentSignIn::findOrFail(array_values(self::LESSONS)[0][0]);
+        self::assertFalse(SessionDeductionService::deductOnAttendance(StudentClass::findOrFail(self::TO), $attendance));
+        $this->assertDatabaseHas('StudentClass', ['ID' => self::TO, 'RemainingSessions' => 0]);
+        self::assertTrue(StudentClass::whereKey(self::TO)->holdsTemplateSeat()->exists());
+        $this->seedSession(99007, self::TO, '2026-03-10', 'attended');
+        self::assertTrue(SessionDeductionService::deductOnAttendance(StudentClass::findOrFail(self::TO), null, 99007));
+        $this->assertDatabaseHas('course_packages', ['id' => self::PACKAGE, 'used_sessions' => 6, 'remaining_sessions' => 7]);
+        self::assertTrue(StudentClass::whereKey(self::TO)->holdsTemplateSeat()->exists());
+        self::assertTrue(StudentClass::applyHoldsTemplateSeat(DB::table('StudentClass as sc')->where('sc.ID', self::TO), 'sc')->exists());
+        foreach (['student_id' => 999, 'campus_id' => 999, 'enabled' => 0, 'stop' => 1, 'remaining_sessions' => 0, 'total_sessions' => 20] as $field => $value) {
+            $pool = DB::table('course_packages')->where('id', self::PACKAGE);
+            $old = $pool->value($field);
+            $pool->update([$field => $value]);
+            self::assertFalse(StudentClass::whereKey(self::TO)->holdsTemplateSeat()->exists(), $field);
+            $pool->update([$field => $old]);
+        }
+        DB::table('StudentClass')->where('ID', self::TO)->update(['Stop' => 1]);
+        self::assertFalse(StudentClass::whereKey(self::TO)->holdsTemplateSeat()->exists());
     }
 
     public function test_only_a_director_in_the_expected_branch_can_request_this_case_as_director(): void
@@ -354,6 +426,36 @@ final class ExactPackageSubjectCorrectionTest extends TestCase
         $this->assertDatabaseHas('LearningRecord', ['id' => array_values(self::LESSONS)[0][1], 'Content' => 'teacher edit after approval', 'StudentClassID' => self::FROM]);
         $this->assertDatabaseHas('ClassSession', ['id' => self::EMPTY_SLOT, 'Status' => 'scheduled']);
         $this->assertDatabaseCount('class_session_reassignments', 0);
+    }
+
+    public function test_a_follow_up_on_a_different_date_after_approval_blocks_the_move(): void
+    {
+        [$id, $token] = $this->approved();
+        DB::table('LearningRecord')->insert([
+            'StudentID' => 0, 'StudentClassID' => self::FROM, 'ClassSessionID' => 99999, 'TeacherID' => self::TARGET_TEACHER,
+            'SessionDate' => '2026-03-03', 'Status' => 'pending', 'Content' => 'follow up', 'CheckOfRecordID' => array_values(self::LESSONS)[0][1],
+        ]);
+        $state = $this->dumpState();
+        self::assertSame(['linked_assessment'], app(Correction::class)->plan($this->parameters())['errors']);
+        self::assertFalse(app(PopOperationService::class)->run($id, 'execute', $token, self::SHA)['ok']);
+        self::assertSame($state, $this->dumpState());
+    }
+
+    public function test_either_kind_of_plan_completion_blocks_a_previously_approved_move(): void
+    {
+        [$id, $token] = $this->approved();
+        DB::table('student_plan_units')->insert([
+            'id' => 90909, 'plan_id' => 1, 'title' => 'unit', 'planned_start' => '2026-01-01', 'planned_end' => '2026-02-28',
+            'completed_session_id' => self::EMPTY_SLOT,
+        ]);
+        self::assertSame(['plan_completion'], app(Correction::class)->plan($this->parameters())['errors']);
+        DB::table('student_plan_units')->where('id', 90909)->update([
+            'completed_session_id' => null, 'completed_record_id' => array_values(self::LESSONS)[0][1],
+        ]);
+        $state = $this->dumpState();
+        self::assertSame(['plan_completion'], app(Correction::class)->plan($this->parameters())['errors']);
+        self::assertFalse(app(PopOperationService::class)->run($id, 'execute', $token, self::SHA)['ok']);
+        self::assertSame($state, $this->dumpState());
     }
 
     public function test_deployed_pin_rejects_synthetic_inputs_and_the_test_pin_rejects_tampering(): void

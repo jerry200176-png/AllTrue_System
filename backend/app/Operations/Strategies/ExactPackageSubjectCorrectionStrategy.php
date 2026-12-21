@@ -11,6 +11,7 @@ use App\Services\ContractScheduleMatcher;
 use App\Services\PackageDeductionService;
 use App\Services\Scheduling\ClassSessionDeleteGuard;
 use App\Services\SessionDeductionService;
+use App\Services\SubstituteScheduleService;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -108,13 +109,16 @@ final class ExactPackageSubjectCorrectionStrategy
                 foreach ($patches as $id => $patch) {
                     $snapshot[$table][$id] = array_intersect_key($rows[$table][$id], $patch);
                     $rows[$table][$id] = $patch + $rows[$table][$id];
-                    // Both ledger synchronization and course counter writes belong to their domain services.
-                    if ($table === 'package_session_ledger' || $table === 'StudentClass') continue;
+                    // Schedules, shared credits and course counters are written by their owning services.
+                    if (in_array($table, ['schedules', 'package_session_ledger', 'StudentClass'], true)) continue;
                     $affected = DB::table($table)->where('id', $id)->update($patch);
                     $this->require($affected === 1, 'write_count_changed');
                 }
             }
-            foreach (array_keys($this->case->lessons) as $session) {
+            foreach ($this->case->lessons as $session => [, , , , $anchor, $substitute]) {
+                SubstituteScheduleService::supersedePair(
+                    $this->case->campus, $this->case->from, $anchor, $substitute, $changes['schedules'][$anchor]['updated_at']
+                );
                 PackageDeductionService::syncReassignedSession($session, $this->case->from, $this->case->package, $this->case->to, $this->case->package, true);
                 DB::table('class_session_reassignments')->insert([
                     'class_session_id' => $session, 'old_student_class_id' => $this->case->from, 'new_student_class_id' => $this->case->to,
@@ -216,8 +220,7 @@ final class ExactPackageSubjectCorrectionStrategy
         $rows['package_session_ledger'] = $get(DB::table('package_session_ledger')->where('package_id', $this->case->package)
             ->orWhereIn('class_session_id', $ids));
         $scheduleIds = [...array_column($this->case->lessons, 4), ...array_column($this->case->lessons, 5)];
-        $rows['schedules'] = $get(DB::table('schedules')->whereIn('id', $scheduleIds)->orWhereIn('original_schedule_id', $scheduleIds)
-            ->orWhere(fn ($q) => $q->whereIn('student_course_id', $courses)->whereIn('schedule_date', $dates)));
+        $rows['schedules'] = SubstituteScheduleService::relatedRowsForCorrection($courses, $dates, $scheduleIds, $lock);
         // An unresolved substitute:<id> enables "restore original teacher" even after the old schedule is retired.
         $keys = array_map(fn ($id) => 'substitute:'.$id, $ids);
         $rows['Notifications'] = $get(DB::table('Notifications')->whereIn('SourceKey', $keys)
@@ -230,8 +233,15 @@ final class ExactPackageSubjectCorrectionStrategy
 
         // Also check references which carry only a schedule or assessment ID, and no session ID.
         $this->require(!$get(DB::table('schedule_change_log')->whereIn('schedule_id', $scheduleIds)), 'schedule_history');
-        foreach (['learning_record_feedbacks', 'learning_record_teacher_comments'] as $table) {
-            $this->require(!$get(DB::table($table)->whereIn('learning_record_id', array_column($this->case->lessons, 1))), 'assessment_history');
+        $recordIds = array_column($this->case->lessons, 1);
+        $this->require(!$get(DB::table('LearningRecord')->select('id')->whereIn('CheckOfRecordID', $recordIds)), 'linked_assessment');
+        $this->require(!$get(DB::table('student_plan_units')->select('id')->whereIn('completed_record_id', $recordIds)
+            ->orWhereIn('completed_session_id', $ids)), 'plan_completion');
+        $this->require(!$get(DB::table('session_corrections')->select('id')->whereIn('preserved_learning_record_id', $recordIds)
+            ->orWhereIn('keeper_learning_record_id', $recordIds)), 'correction_history');
+        foreach (['learning_record_feedbacks', 'learning_record_teacher_comments', 'learning_record_teacher_changes',
+            'learning_record_author_snapshots', 'feedback_push_log'] as $table) {
+            $this->require(!$get(DB::table($table)->select('id')->whereIn('learning_record_id', $recordIds)), 'assessment_history');
         }
         $this->require(!ClassSessionDeleteGuard::referencedSessionIds($ids, $lock, [
             'StudentSingIn', 'LearningRecord', 'session_deduction_ledger', 'package_session_ledger', 'class_session_reassignments',
@@ -256,6 +266,7 @@ final class ExactPackageSubjectCorrectionStrategy
                 && (int) $c['SubjectID'] === $subject && (int) $c['TeacherID'] === $teacher && (int) $c['by1'] === 1
                 && !$c['Stop'] && $c['closed_reason'] === null && $c['settlement_locked_at'] === null
                 && $c['ScheduleMode'] === 'count' && $c['deduction_basis'] === 'fixed_session'
+                && (int) $c['SessionCount'] === (int) $package['total_sessions']
                 && (int) $c['SessionDuration'] === 120 && $c['agreed_renewal_price'] === null, 'course_changed');
             $this->require(trim((string) ($rows['Subject'][$subject]['Subject_Name'] ?? '')) !== ''
                 && (int) ($rows['Subject'][$subject]['CampusID'] ?? $this->case->campus) === $this->case->campus, 'subject_missing');

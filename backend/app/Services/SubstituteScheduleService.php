@@ -19,6 +19,43 @@ class SubstituteScheduleService
 {
     private const FLAG_KEY = 'FEATURE_SCHEDULE_OCCURRENCE_V2';
 
+    /**
+     * A correction must see the original AND substitute, including inactive rows hidden from
+     * the calendar. Include descendants moved off these dates so an extra link vetoes repair.
+     *
+     * @param list<int> $courseIds
+     * @param array<int,string> $dates
+     * @param list<int> $scheduleIds
+     * @return array<int,array<string,mixed>>
+     */
+    public static function relatedRowsForCorrection(array $courseIds, array $dates, array $scheduleIds, bool $lock): array
+    {
+        if ($lock && DB::transactionLevel() < 1) {
+            throw new \LogicException('Locking substitute records requires a transaction.');
+        }
+
+        return DB::table('schedules')->whereIn('id', $scheduleIds)->orWhereIn('original_schedule_id', $scheduleIds)
+            ->orWhere(fn ($q) => $q->whereIn('student_course_id', $courseIds)->whereIn('schedule_date', $dates))
+            ->orderBy('id')->when($lock, fn ($q) => $q->lockForUpdate())->get()
+            ->keyBy('id')->map(fn ($row) => (array) $row)->all();
+    }
+
+    /** Both rows must have been locked and checked by the caller in the same transaction. */
+    public static function supersedePair(int $campusId, int $courseId, int $anchor, int $substitute, string $at): void
+    {
+        if (DB::transactionLevel() < 1) {
+            throw new \LogicException('Retiring substitute records requires a transaction.');
+        }
+        $pair = DB::table('schedules')->where('branch_id', $campusId)->where('student_course_id', $courseId)
+            ->where('type', 'normal')->where(function ($q) use ($anchor, $substitute) {
+                $q->where(fn ($q) => $q->where('id', $anchor)->whereNull('original_schedule_id')->where('status', 'rescheduled'))
+                    ->orWhere(fn ($q) => $q->where('id', $substitute)->where('original_schedule_id', $anchor)->where('status', 'scheduled'));
+            });
+        if ($pair->update(['status' => Schedule::STATUS_SUPERSEDED, 'deduction' => 0, 'updated_at' => $at]) !== 2) {
+            throw new \RuntimeException('Substitution changed during correction.');
+        }
+    }
+
     /** Rows belong to one teacher. A newer booking can reclaim a previously released occurrence. */
     public static function freedOccurrences(iterable $rows, ?string $date = null): array
     {
