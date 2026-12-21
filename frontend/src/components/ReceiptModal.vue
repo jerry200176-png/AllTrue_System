@@ -250,11 +250,13 @@ async function downloadReceiptImage() {
 // The receipt can open on top of another overlay (the ledger, #398/#405): take focus, keep Tab inside (Reka),
 // close only this dialog on Escape, and give focus back when it closes.
 let returnFocusEl = null;
+let panelEl = null;
 watch(() => props.show, (visible) => {
   if (visible) returnFocusEl = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
 }, { immediate: true });
 function focusPanel(event) {
   event.preventDefault();
+  panelEl = event.target;
   nextTick(() => event.target?.focus?.());
 }
 function giveFocusBack(event) {
@@ -267,7 +269,8 @@ function giveFocusBack(event) {
 
 // 再試一次 re-runs the same load through the watcher below.
 const retryKey = ref(0);
-function retry() { retryKey.value += 1; }
+// The retry button unmounts while loading; keep keyboard focus inside the dialog.
+function retry() { retryKey.value += 1; nextTick(() => panelEl?.focus?.()); }
 
 watch(() => [props.show, props.reportId, retryKey.value], async ([visible, reportId], _previous, onCleanup) => {
   let current = true;
