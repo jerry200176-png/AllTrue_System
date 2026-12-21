@@ -795,6 +795,7 @@ final class PopOperationService
             Strategies\ForwardOverdeductReassignStrategy::class, Strategies\DuplicateAttendedCancelStrategy::class,
             Strategies\BackfilledPastLessonsRemovalStrategy::class,
             Strategies\ExactLessonContractReassignStrategy::class,
+            Strategies\ExactPackageSubjectCorrectionStrategy::class,
             Strategies\ExactPackageReassign2219Strategy::class,
         ], true);
     }

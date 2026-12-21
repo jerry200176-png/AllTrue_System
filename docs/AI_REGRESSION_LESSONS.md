@@ -1846,6 +1846,8 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 - **測試必補**：500 字中文備註可確認且 Payment.Note 完整相等；確認重試回 422 且 payment_report_id 只有一筆 Payment；交易失敗後 PaymentReport／Payment／Invoice／Paid 維持原子狀態。
 ### R127. 堂次轉移必須同步扣堂台帳與衍生計數（2026-08-27）
 
+- **共用方案個案（F4，2026-12-21）**：同一位老師可以真正代課，不能只憑老師或科目不同推斷轉課。已確認的跨科更正須限定堂次和所有關聯列，保留評量原作者與內容。單科歷史已完成堂次與共用帳淨扣堂可能不同，重算單科後還要核對方案帳、兩科可用餘額與固定時段，避免誤釋出座位。回歸見 `ExactPackageSubjectCorrectionTest`。
+
 - **現象**：舊版轉移流程只搬 `ClassSession`、評量與點名，`session_deduction_ledger` 仍留在來源合約，造成新合約已上堂數與扣堂紀錄不一致，並使課程被標為待對帳。
 - **強制規則**：轉移以 `ClassSession` 所屬合約為唯一擁有者；同一交易內同步評量、點名、扣堂台帳，最後只能透過 `SessionDeductionService` 重算來源／目標計數。既有資料修復須使用明確 allowlist、dry-run、備份、交易與 post-check，不得直接改 `UsedSessions`。
 - **測試必補**：轉移含扣堂 ledger 的已上課堂次後，ledger owner 與來源／目標 `UsedSessions` 必須一致；目標同時段衝突或來源／目標學生科目不符時整批不變。
