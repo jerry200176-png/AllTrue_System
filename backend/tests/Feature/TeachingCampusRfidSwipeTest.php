@@ -55,7 +55,7 @@ class TeachingCampusRfidSwipeTest extends TestCase
         return Campus::create([
             'name' => $name, 'Token' => $token, 'code' => $code, 'Current' => 0,
             'LineNotifyID' => '', 'Client_ID' => '', 'Client_Secret' => '', 'LIFFID' => '', 'LIFF_URL' => '',
-            'URL' => '', 'TelegramToken' => '', 'TelegramChatID' => '', 'TelegramURL' => '',
+            'URL' => '', 'TelegramToken' => 'fake-campus-tg', 'TelegramChatID' => '', 'TelegramURL' => '',
             'TeachLIFFID' => '', 'TeachLIFF_URL' => '',
         ]);
     }
@@ -142,6 +142,7 @@ class TeachingCampusRfidSwipeTest extends TestCase
             ->assertJsonPath('action', 'sign_in')
             ->assertJsonPath('class.id', $partnerCourse->ID)
             ->assertJsonPath('record.CampusID', $this->partnerCampus->id)
+            ->assertJsonPath('campus', ['TelegramToken' => null])
             ->assertJsonPath('student.TelegramID', null)
             ->assertJsonPath('student.TelegramID1', null)
             ->assertJsonPath('student.TelegramID2', null);
@@ -180,7 +181,8 @@ class TeachingCampusRfidSwipeTest extends TestCase
         $this->withHeaders(['Authorization' => 'Bearer tok-xzjp'])
             ->postJson('/api/v1/swipe-rfid', ['branch_code' => 'xzjp-p3', 'rfid' => 'CARD-P3-002'])
             ->assertStatus(422)
-            ->assertJsonPath('error', 'no_partner_session');
+            ->assertJsonPath('error', 'no_partner_session')
+            ->assertJsonPath('campus', ['TelegramToken' => null]);
         $this->assertSame(0, StudentSignIn::where('StudentID', $student->id)->count());
         $this->assertSame('CARD-P3-002', TempRfid::where('CampusID', $this->partnerCampus->id)->value('RFID'));
         $this->assertSame(4, (int) $partnerCourse->fresh()->RemainingSessions);
@@ -190,7 +192,8 @@ class TeachingCampusRfidSwipeTest extends TestCase
         $this->withHeaders(['Authorization' => 'Bearer tok-foreign'])
             ->postJson('/api/v1/swipe-rfid', ['branch_code' => 'foreign-p3', 'rfid' => 'CARD-P3-002'])
             ->assertStatus(404)
-            ->assertJsonPath('error', 'rfid_not_found');
+            ->assertJsonPath('error', 'rfid_not_found')
+            ->assertJsonPath('campus', ['TelegramToken' => null]);
         $this->assertSame(0, StudentSignIn::where('StudentID', $student->id)->count());
         $this->assertSame(4, (int) $partnerCourse->fresh()->RemainingSessions);
 
@@ -240,7 +243,8 @@ class TeachingCampusRfidSwipeTest extends TestCase
         $this->withHeaders(['Authorization' => 'Bearer tok-xzjp'])
             ->postJson('/api/v1/swipe-rfid', ['branch_code' => 'xzjp-p3', 'rfid' => 'CARD-P3-004'])
             ->assertStatus(422)
-            ->assertJsonPath('error', 'no_partner_session');
+            ->assertJsonPath('error', 'no_partner_session')
+            ->assertJsonPath('campus', ['TelegramToken' => null]);
         $this->withHeaders(['X-API-KEY' => 'key-xzjp-2'])
             ->postJson('/api/v1/attendance/swipe', ['RFID' => 'CARD-P3-004', 'SwipeAt' => '2026-08-10 18:00:00'])
             ->assertStatus(202)
@@ -299,7 +303,8 @@ class TeachingCampusRfidSwipeTest extends TestCase
         $this->withHeaders(['Authorization' => 'Bearer tok-xzjp'])
             ->postJson('/api/v1/swipe-rfid', ['branch_code' => 'xzjp-p3', 'rfid' => 'CARD-P3-006'])
             ->assertStatus(422)
-            ->assertJsonPath('error', 'no_partner_session');
+            ->assertJsonPath('error', 'no_partner_session')
+            ->assertJsonPath('campus', ['TelegramToken' => null]);
         $this->assertNull($voided->fresh()->SignOutDT);
         $this->assertSame('scheduled', (string) $otherSession->fresh()->Status);
         $this->assertSame(4, (int) $partnerCourse->fresh()->RemainingSessions);
@@ -397,7 +402,8 @@ class TeachingCampusRfidSwipeTest extends TestCase
         $this->withHeaders(['Authorization' => 'Bearer tok-xzjp'])
             ->postJson('/api/v1/swipe-rfid', ['branch_code' => 'xzjp-p3', 'rfid' => 'SHARED-RFID'])
             ->assertStatus(422)
-            ->assertJsonPath('error', 'ambiguous_partner_rfid');
+            ->assertJsonPath('error', 'ambiguous_partner_rfid')
+            ->assertJsonPath('campus', ['TelegramToken' => null]);
         $this->assertSame(0, StudentSignIn::whereIn('ClassSessionID', [$sessionA2->id, $sessionB2->id])->count());
     }
 
@@ -535,7 +541,8 @@ class TeachingCampusRfidSwipeTest extends TestCase
         $this->withHeaders(['Authorization' => 'Bearer tok-xzjp'])
             ->postJson('/api/v1/swipe-rfid', ['branch_code' => 'xzjp-p3', 'rfid' => 'CARD-TMP-P3'])
             ->assertStatus(422)
-            ->assertJsonPath('error', 'no_partner_session');
+            ->assertJsonPath('error', 'no_partner_session')
+            ->assertJsonPath('campus', ['TelegramToken' => null]);
         $this->assertSame('CARD-TMP-P3', \App\Models\TempRfid::where('CampusID', $this->partnerCampus->id)->value('RFID'));
 
         // 2) Cancelled/leave session for A does not block B on /attendance/swipe, and derived presence-window

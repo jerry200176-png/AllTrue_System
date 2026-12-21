@@ -39,6 +39,10 @@ class SwipeRfidController extends Controller
     private const PHOTO_DIR = 'swipe-photos';
     private const PHOTO_TTL_DAYS = 7;
 
+    // Keep the legacy JSON shape for existing readers, without giving a device Telegram credentials or recipients.
+    private const READER_CAMPUS = ['TelegramToken' => null];
+    private const TEACHER_READER_CAMPUS = ['TelegramChatID' => null] + self::READER_CAMPUS;
+
     /**
      * POST /api/v1/swipe-rfid
      * Body: { branch_code: "daan", rfid: "xxx" }
@@ -115,7 +119,7 @@ class SwipeRfidController extends Controller
                             'ok'      => false,
                             'error'   => 'ambiguous_partner_rfid',
                             'message' => '多間合作分校學生共用此卡號且同時符合簽到條件，請由分校主任手動點名',
-                            'campus'  => ['TelegramToken' => $campus->TelegramToken ?? null],
+                            'campus'  => self::READER_CAMPUS,
                         ], 422);
                     }
 
@@ -129,7 +133,7 @@ class SwipeRfidController extends Controller
                         'ok'      => false,
                         'error'   => 'no_partner_session',
                         'message' => '今日在本分校沒有可簽到的跨校課程',
-                        'campus'  => ['TelegramToken' => $campus->TelegramToken ?? null],
+                        'campus'  => self::READER_CAMPUS,
                     ], 422);
                 }
             }
@@ -145,7 +149,7 @@ class SwipeRfidController extends Controller
                 'ok'     => false,
                 'error'  => 'rfid_not_found',
                 'message' => 'RFID 未綁定學生或老師（已暫存，請於 5 分鐘內綁定）',
-                'campus' => ['TelegramToken' => $campus->TelegramToken ?? null],
+                'campus' => self::READER_CAMPUS,
             ], 404);
         } catch (\InvalidArgumentException $e) {
             return response()->json([
@@ -317,7 +321,7 @@ class SwipeRfidController extends Controller
             if ($result['action'] === 'sign_in') {
                 $body['class'] = $result['class']; // null = 自習（沒有符合的課堂）
             }
-            $body['campus'] = ['TelegramToken' => $campus->TelegramToken ?? null];
+            $body['campus'] = self::READER_CAMPUS;
 
             return response()->json($body, $result['status']);
         });
@@ -329,15 +333,13 @@ class SwipeRfidController extends Controller
      */
     private function studentPayload(Student $student, int $swipeCampusId): array
     {
-        $sameCampus = (int) $student->getAttribute('CampusID') === $swipeCampusId;
-
         return [
             'id'          => $student->id,
             'name'        => $student->name,
-            // TelegramID* 綁定在原校 Bot（L4 PII），跨校刷卡時不交給合作校讀卡機避免外洩與錯 Bot 推播。
-            'TelegramID'  => $sameCampus ? $student->TelegramID : null,
-            'TelegramID1' => $sameCampus ? $student->TelegramID1 : null,
-            'TelegramID2' => $sameCampus ? $student->TelegramID2 : null,
+            // 同校與跨校一致，保留相容欄位但不傳送 Telegram 收件人。
+            'TelegramID'  => null,
+            'TelegramID1' => null,
+            'TelegramID2' => null,
             'LineIDs'     => !LineNotifySettings::enabled($swipeCampusId, 'swipe') ? [] : app(ParentLinePush::class)
                 // 只給刷卡分校頻道的綁定：跨校刷卡時不將他校 LINE 頻道的 userId 交給這台讀卡機。
                 ->bindings((int) $student->id, $swipeCampusId)
@@ -383,10 +385,7 @@ class SwipeRfidController extends Controller
                     'action' => 'duplicate_ignored',
                     'record' => $openRecord,
                     'teacher' => ['id' => $teacher->id, 'name' => $teacherName],
-                    'campus' => [
-                        'TelegramChatID' => $campus->TelegramChatID ?? null,
-                        'TelegramToken'  => $campus->TelegramToken ?? null,
-                    ],
+                    'campus' => self::TEACHER_READER_CAMPUS,
                 ], 200);
             }
 
@@ -400,10 +399,7 @@ class SwipeRfidController extends Controller
                 'action' => 'sign_out',
                 'record' => $openRecord->fresh(),
                 'teacher' => ['id' => $teacher->id, 'name' => $teacherName],
-                'campus' => [
-                    'TelegramChatID' => $campus->TelegramChatID ?? null,
-                    'TelegramToken'  => $campus->TelegramToken ?? null,
-                ],
+                'campus' => self::TEACHER_READER_CAMPUS,
             ], 200);
         }
 
@@ -425,10 +421,7 @@ class SwipeRfidController extends Controller
             'action' => 'sign_in',
             'record' => $record,
             'teacher' => ['id' => $teacher->id, 'name' => $teacherName],
-            'campus' => [
-                'TelegramChatID' => $campus->TelegramChatID ?? null,
-                'TelegramToken'  => $campus->TelegramToken ?? null,
-            ],
+            'campus' => self::TEACHER_READER_CAMPUS,
         ], 201);
     }
 
