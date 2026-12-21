@@ -252,6 +252,22 @@ final class ExactPackageSubjectCorrectionTest extends TestCase
         $pop->run($id, 'execute', $token, self::SHA);
     }
 
+    public function test_stale_approval_also_stops_the_locked_strategy_before_its_first_write(): void
+    {
+        [$id] = $this->approved();
+        $strategy = app(Correction::class);
+        $plan = $strategy->plan($this->parameters());
+        $state = $this->dumpState();
+        $this->travel(16)->minutes();
+        try {
+            $strategy->execute($plan, ['operation_id' => $id]);
+            self::fail('An approved status cannot keep expired approvals alive');
+        } catch (RuntimeException $e) {
+            self::assertStringContainsString('separate, current approvals', $e->getMessage());
+        }
+        self::assertSame($state, $this->dumpState());
+    }
+
     public function test_pop_corrects_the_same_four_lessons_once_without_recharging_or_replacing_work(): void
     {
         $this->assertTeacherViews(self::FROM, '歷史');

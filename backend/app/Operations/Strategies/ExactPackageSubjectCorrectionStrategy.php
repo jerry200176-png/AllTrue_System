@@ -12,6 +12,7 @@ use App\Services\PackageDeductionService;
 use App\Services\Scheduling\ClassSessionDeleteGuard;
 use App\Services\SessionDeductionService;
 use App\Services\SubstituteScheduleService;
+use Carbon\Carbon;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -49,14 +50,34 @@ final class ExactPackageSubjectCorrectionStrategy
         $this->case = (object) (['campus' => $parameters['campus_id']] + $parameters['manifest']);
     }
 
+    /** A correction never renews or combines stale approvals. Reject the entire draft on drift.
+     * @param \Illuminate\Support\Collection<int,\stdClass> $events
+     */
+    public static function approvalExpiry(object $request, \Illuminate\Support\Collection $events, bool $complete = true): Carbon
+    {
+        $count = $complete ? 2 : 1;
+        if ($events->count() !== $count || $events->pluck('approver_role')->unique()->count() !== $count
+            || $events->pluck('approver_id')->unique()->count() !== $count || $events->pluck('commit_sha')->unique()->count() !== 1
+            || !$events->every(fn ($e) => (int) $e->approver_id > 0 && $e->approver === 'user:'.$e->approver_id
+                && $e->approver !== $request->actor && in_array($e->approver_role, ['director', 'super_admin'], true)
+                && $e->phase === 'execute' && $e->parameters_hash === $request->parameters_hash
+                && $e->expires_at && Carbon::parse($e->expires_at)->isFuture())) {
+            throw new \RuntimeException('POP correction requires separate, current approvals bound to this request.');
+        }
+
+        return Carbon::parse((string) $events->min('expires_at'));
+    }
+
     /** Reload from the POP request, never from a caller-provided plan or snapshot. */
-    private function bindRequest(string $id, bool $executing): void
+    private function bindRequest(string $id, bool $executing): object
     {
         $request = DB::table('pop_operation_requests')->where('id', $id)->where('operation_id', self::REF)
             ->where('strategy_id', self::class)->when($executing, fn ($q) => $q->where('status', 'approved')->lockForUpdate())
-            ->first(['parameters']);
+            ->first(['parameters', 'parameters_hash', 'actor']);
         $this->require($request !== null, 'approved_request_required');
         $this->bind(json_decode($request->parameters, true, 512, JSON_THROW_ON_ERROR));
+
+        return $request;
     }
 
     /** @param array<string,mixed> $parameters @return array<string,mixed> */
@@ -92,7 +113,7 @@ final class ExactPackageSubjectCorrectionStrategy
         return DB::transaction(function () use ($plan, $context): array {
             // POP re-plans at execution. Bind to the original successful preview as well as the current plan.
             $requestId = (string) ($context['operation_id'] ?? '');
-            $this->bindRequest($requestId, true);
+            $request = $this->bindRequest($requestId, true);
             $receipt = DB::table('pop_execution_records')->where('operation_id', $requestId)
                 ->where('phase', 'dry-run')->where('result', 'succeeded')->orderByDesc('attempt_no')->lockForUpdate()->value('payload');
             $preview = json_decode((string) $receipt, true);
@@ -104,6 +125,11 @@ final class ExactPackageSubjectCorrectionStrategy
                 && ($preview['plan']['ok'] ?? null) === true && ($preview['plan']['digest'] ?? null) === $digest,
                 'preview_missing_or_changed');
 
+            // The approval can expire while waiting for business row locks. Check again before any writes.
+            $events = DB::table('pop_approval_events')->where('operation_id', $requestId)
+                ->where('event_type', 'approved')->lockForUpdate()->get();
+            self::approvalExpiry($request, $events);
+            $this->require($events->whereNotNull('token_hash')->count() === 1, 'approval_missing');
             $snapshot = [];
             foreach ($changes as $table => $patches) {
                 foreach ($patches as $id => $patch) {
