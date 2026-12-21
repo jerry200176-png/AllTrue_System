@@ -1306,6 +1306,35 @@ operations:
     tags: [repair, session, contract, reassign]
     notes: Exact manifest of Founder decision 2026-12-07 (campus 9, student 44, subject 66, teacher 53). Moves attended ClassSession 48562 (2026-11-09 16:00-18:00) from paid one_on_three StudentClass 4804 to free tutoring StudentClass 4955 via ClassSessionContractReassigner (with StudentSingIn, LearningRecord, session_deduction_ledger, reassignment audit and Get1byID aligned to 4955.by1), removes legacy reschedule schedule pair 16255/16256 on 4804, restores 4804's scheduled slot on 2026-12-30 18:00-20:00, cancels surplus tail slot 50243 (2027-01-11) on 4955, aligns 4955 StartDate/EndDate to 2026-11-09..2027-01-04, and recomputes counters through SessionDeductionService. Money/billing tables are never written; both courses must have zero invoices/payment_reports. No production rollback adapter: execute snapshots the full before-state and created session id; undoing is a new Founder-reviewed operation (runbook). Pi-local POP only.
 
+  shared-pool-lesson-correction:
+    lifecycle: active
+    domain: session
+    business_owner: director-scheduling
+    technical_owner: platform-scheduling
+    owner: platform-ops
+    approver_roles: [director, super_admin]
+    approval_policy: critical-dual-approval
+    founder_approval_required: true
+    runbook: docs/incidents/RM-SHARED-POOL-LESSON-CORRECTION.md
+    alert_group: LINE:ops-scheduling
+    escalation_policy: session-critical-escalation
+    capabilities: [repair, plan, dry_run, verify, snapshot, audit]
+    risk: critical
+    reversible: false
+    snapshot_required: true
+    transaction_required: true
+    rollback_supported: false
+    verification_required: true
+    approval_required: true
+    execution_authority: pop-pi-local
+    blast_radius: exact_manifest_same_package_subject_correction
+    estimated_duration: 5m
+    invariant_packs: [session-pack@1.0.0]
+    strategy_class: App\Operations\Strategies\ExactPackageSubjectCorrectionStrategy
+    parameter_keys: [campus_id, decision_reference, manifest]
+    tags: [repair, session, contract, package]
+    notes: Reassign the confirmed lessons within one shared pool. Restore only the proven cancellation and its single reversed debit, retire the unused overlapping slot and linked auto-extension, and reset the original end date. Preserve ledger history and teacher work. Recovery requires a separate reviewed compensation.
+
   package-reassign-2219-20261207:
     lifecycle: active
     domain: billing-entitlement

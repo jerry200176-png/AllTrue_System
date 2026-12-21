@@ -399,10 +399,13 @@ final class PopOperationService
 
             $approvedRoles = $this->approvedRoles($requestId);
             $ready = array_diff($requiredRoles, $approvedRoles) === [];
+            $correctionExpiry = $locked->operation_id === Strategies\ExactPackageSubjectCorrectionStrategy::REF
+                ? Strategies\ExactPackageSubjectCorrectionStrategy::approvalExpiry($locked, $this->approvals($locked)->lockForUpdate()->get(), $ready) : null;
             $token = null;
             $expiresAt = null;
             if ($ready) {
-                $expiresAt = $renewal && !$nativeCancel ? Carbon::parse((string) $this->approvals($locked)->min('expires_at')) : now()->addMinutes($ttlMinutes);
+                $expiresAt = $correctionExpiry ?? ($renewal && !$nativeCancel
+                    ? Carbon::parse((string) $this->approvals($locked)->min('expires_at')) : now()->addMinutes($ttlMinutes));
                 $token = $this->sign($locked, $approvalPhase, $commitSha, $expiresAt->timestamp);
                 DB::table('pop_approval_events')
                     ->where('id', $approvalId)
@@ -795,6 +798,7 @@ final class PopOperationService
             Strategies\ForwardOverdeductReassignStrategy::class, Strategies\DuplicateAttendedCancelStrategy::class,
             Strategies\BackfilledPastLessonsRemovalStrategy::class,
             Strategies\ExactLessonContractReassignStrategy::class,
+            Strategies\ExactPackageSubjectCorrectionStrategy::class,
             Strategies\ExactPackageReassign2219Strategy::class,
         ], true);
     }
@@ -1967,6 +1971,8 @@ final class PopOperationService
         }
         $entry = $this->catalog->operation((string) $request->operation_id);
         $approvals = $this->approvals($request)->get();
+        if ($request->operation_id === Strategies\ExactPackageSubjectCorrectionStrategy::REF
+            && $expiresAt > Strategies\ExactPackageSubjectCorrectionStrategy::approvalExpiry($request, $approvals)->timestamp) return null;
         $requiredRoles = $this->quorumRoles($entry, $approvals, (string) $request->id);
         $this->assertMonthlyApprovalEvents($request, $entry, $approvals->all());
         $approvedRoles = $approvals->pluck('approver_role')->map(fn ($role): string => (string) $role)->unique()->values()->all();
@@ -2010,6 +2016,8 @@ final class PopOperationService
             ->where('event_type', 'approved')
             ->get();
         $current = $approvals->filter(fn ($row) => Carbon::parse((string) $row->expires_at)->isFuture());
+        if ($request->operation_id === Strategies\ExactPackageSubjectCorrectionStrategy::REF)
+            Strategies\ExactPackageSubjectCorrectionStrategy::approvalExpiry($request, $approvals);
         if ($this->nativeSnapshotRecovery($request) && $current->isNotEmpty()) $approvals = $current;
         if ($this->isNativePastScheduledRecovery($request)) {
             $purpose = $phase === 'verify' ? ['execute', 'execute-recovery'] : [$this->financialRecoveryPhase($request) ?? 'execute'];
