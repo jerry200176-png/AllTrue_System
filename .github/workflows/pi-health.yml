@@ -110,7 +110,7 @@ jobs:
           PI_HOST: ${{ secrets.PI_HOST }}
           PI_USER: ${{ secrets.PI_USER }}
         run: |
-          ssh -i ~/.ssh/pi_key -v \
+          ssh -i ~/.ssh/pi_key \
             -o ConnectTimeout=15 \
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
