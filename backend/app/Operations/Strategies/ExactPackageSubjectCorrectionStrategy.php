@@ -8,12 +8,15 @@ use App\Models\SecurityAuditEvent;
 use App\Models\StudentClass;
 use App\Operations\PopOperationService;
 use App\Services\ContractScheduleMatcher;
+use App\Services\CourseLeaveCascadeService;
 use App\Services\PackageDeductionService;
 use App\Services\Scheduling\ClassSessionDeleteGuard;
 use App\Services\SessionDeductionService;
+use App\Services\SharedPackagePlanningService;
 use App\Services\SubstituteScheduleService;
 use Carbon\Carbon;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -30,10 +33,12 @@ final class ExactPackageSubjectCorrectionStrategy
 
     // The exact IDs, dates and random nonce are delivered to the authorized operator privately.
     // Never take the expected digest from a request. POP always constructs this class with the pinned default.
-    private const PIN = '65b45ecd2f5aa2d12e78ee2f8ea2c73bf59f16f1a581fc4dc6064d32834bc4ba';
+    private const PIN = '6ce40706858e658dfa337050180e31d0309980bffc1dd78b8e89f0e1e9ac4a7b';
 
     /** @var object{campus:int,student:int,from:int,to:int,sourceTeacher:int,targetTeacher:int,
      *   sourceSubject:int,targetSubject:int,package:int,emptySlot:int,overlap:int,
+     *   tail:int,previous:int,tailSlot:list<string>,previousSlot:list<string>,cancelledAt:string,
+     *   reverseCharge:int,reverseDebit:int,cancelAudit:int,tailAudit:int,
      *   lessons:array<int,list<int>>,slots:array<int,list<string>>} */
     private object $case;
 
@@ -94,12 +99,14 @@ final class ExactPackageSubjectCorrectionStrategy
                 'ok' => true, 'state' => 'before', 'errors' => [],
                 'digest' => $this->digest($rows + ['projected_usage' => $changes['StudentClass']]),
                 'from' => $this->case->from, 'to' => $this->case->to, 'cancel_empty' => $this->case->emptySlot,
-                'lessons' => $this->case->slots,
+                'lessons' => $this->case->slots, 'restore' => $this->case->overlap, 'cancel_tail' => $this->case->tail,
+                'tail_slot' => $this->case->tailSlot, 'restore_end' => $this->case->previousSlot[0],
                 'counts' => [
                     'lessons' => count($this->case->lessons), 'retired_schedules' => count($changes['schedules']),
-                    'resolve_notices' => count($changes['Notifications'] ?? []), 'empty_slots' => 1,
+                    'resolve_notices' => count($changes['Notifications'] ?? []), 'empty_slots' => 2,
                     'used' => (int) $pool['used_sessions'], 'remaining' => (int) $pool['remaining_sessions'],
-                    'member_counters_after' => $changes['StudentClass'], 'debit_delta' => 0,
+                    'remaining_after' => (int) $pool['remaining_sessions'] - 1,
+                    'member_counters_after' => $changes['StudentClass'], 'debit_delta' => 1,
                 ],
             ];
         } catch (\DomainException $e) {
@@ -130,13 +137,21 @@ final class ExactPackageSubjectCorrectionStrategy
                 ->where('event_type', 'approved')->lockForUpdate()->get();
             self::approvalExpiry($request, $events);
             $this->require($events->whereNotNull('token_hash')->count() === 1, 'approval_missing');
+            $this->require(app(SharedPackagePlanningService::class)->usedUpRefusal($this->case->package, $this->case->overlap) === null,
+                'pool_exhausted');
             $snapshot = [];
             foreach ($changes as $table => $patches) {
                 foreach ($patches as $id => $patch) {
                     $snapshot[$table][$id] = array_intersect_key($rows[$table][$id], $patch);
+                    foreach (['VoidReason', 'Note'] as $field) {
+                        if (isset($snapshot[$table][$id][$field])) {
+                            $snapshot[$table][$id][$field] = Crypt::encryptString((string) $snapshot[$table][$id][$field]);
+                        }
+                    }
                     $rows[$table][$id] = $patch + $rows[$table][$id];
                     // Schedules, shared credits and course counters are written by their owning services.
-                    if (in_array($table, ['schedules', 'package_session_ledger', 'StudentClass'], true)) continue;
+                    if ($table === 'StudentClass') $patch = array_intersect_key($patch, ['EndDate' => true]);
+                    if (!$patch || in_array($table, ['schedules', 'package_session_ledger', 'course_packages'], true)) continue;
                     $affected = DB::table($table)->where('id', $id)->update($patch);
                     $this->require($affected === 1, 'write_count_changed');
                 }
@@ -150,6 +165,21 @@ final class ExactPackageSubjectCorrectionStrategy
                     'class_session_id' => $session, 'old_student_class_id' => $this->case->from, 'new_student_class_id' => $this->case->to,
                     'reason' => self::REF, 'performed_by' => null, 'created_at' => now(),
                 ]);
+            }
+            // Keep the original debit and the matching credit. Only this zero-net session needs a new debit.
+            $this->require(SessionDeductionService::deductForSession($this->case->to, $this->case->overlap, 'attendance', null, self::REF),
+                'restore_charge_failed');
+            $newDebits = [];
+            foreach (['session_deduction_ledger', 'package_session_ledger'] as $table) {
+                $added = DB::table($table)->where('class_session_id', $this->case->overlap)
+                    ->whereNotIn('id', array_keys($rows[$table]))->lockForUpdate()->get();
+                $entry = $added->first();
+                $this->require($added->count() === 1 && $entry && (int) $entry->student_class_id === $this->case->to
+                    && ($table === 'session_deduction_ledger'
+                        ? $entry->event_type === 'deduct' && $entry->source === 'attendance' && $entry->minutes === null
+                        : (int) $entry->package_id === $this->case->package && (int) $entry->delta === -1), 'restore_ledger_mismatch');
+                $rows[$table][$entry->id] = (array) $entry;
+                $newDebits[$table] = $entry->id;
             }
             ClassSession::resetSettlementLockCache();
             SessionDeductionService::recomputeCounters($this->case->to);
@@ -173,6 +203,7 @@ final class ExactPackageSubjectCorrectionStrategy
 
             $result = [
                 'ok' => true, 'updated' => count($this->case->lessons), 'snapshot' => $snapshot, 'course_usage' => $courseUsage,
+                'restored_debits' => $newDebits,
                 'operation_id' => $requestId, 'repair_correlation_id' => $correlationId, 'after_digest' => $this->digest($rows),
             ];
             $this->checkAfter($result, true);
@@ -227,12 +258,16 @@ final class ExactPackageSubjectCorrectionStrategy
         $rows['StudentClass'] = $get(DB::table('StudentClass')->where('PackageID', $this->case->package), 'ID');
         $rows['course_packages'] = $get(DB::table('course_packages')->where('id', $this->case->package));
         $rows['Subject'] = $get(DB::table('Subject')->select('id', 'Subject_Name', 'CampusID')->whereIn('id', [$this->case->sourceSubject, $this->case->targetSubject]));
-        $ids = [...array_keys($this->case->lessons), $this->case->emptySlot];
+        $ids = [...array_keys($this->case->lessons), $this->case->emptySlot, $this->case->tail];
         $courses = [$this->case->from, $this->case->to];
         $lessons = $get(DB::table('ClassSession')->whereIn('id', $ids));
-        $this->require(count($lessons) === 5, 'missing_session');
+        $this->require(count($lessons) === 6, 'missing_session');
         $dates = array_unique(array_column($lessons, 'SessionDate'));
-        $this->require(count($dates) === 4, 'unexpected_dates');
+        $this->require(count($dates) === 5, 'unexpected_dates');
+        $rows['previous'] = $get(DB::table('ClassSession')->where('StudentClassID', $this->case->from)
+            ->where('SessionDate', '>=', $this->case->previousSlot[0])->where('id', '!=', $this->case->tail)
+            ->where(fn ($q) => $q->whereNull('Status')->orWhere('Status', '!=', 'cancelled')));
+        $rows['schedule_audit_logs'] = $get(DB::table('schedule_audit_logs')->whereIn('session_id', [$this->case->overlap, $this->case->tail]));
         $rows['ClassSession'] = $lessons;
         $this->require(!$get(DB::table('ClassSession')->whereIn('StudentClassID', $courses)->whereIn('SessionDate', $dates)
             ->whereNotIn('id', $ids)->where(fn ($q) => $q->whereNull('Status')->orWhere('Status', '!=', 'cancelled'))), 'other_booking');
@@ -272,7 +307,7 @@ final class ExactPackageSubjectCorrectionStrategy
         $this->require(!ClassSessionDeleteGuard::referencedSessionIds($ids, $lock, [
             'StudentSingIn', 'LearningRecord', 'session_deduction_ledger', 'package_session_ledger', 'class_session_reassignments',
         ]), 'unexpected_session_history');
-        $this->require(!$get(DB::table('class_session_reassignments')->where('class_session_id', $this->case->emptySlot)), 'slot_history');
+        $this->require(!$get(DB::table('class_session_reassignments')->whereIn('class_session_id', [$this->case->emptySlot, $this->case->tail])), 'slot_history');
 
         return $rows;
     }
@@ -305,10 +340,10 @@ final class ExactPackageSubjectCorrectionStrategy
             $used -= (int) $entry['delta'];
             if (isset($rows['ClassSession'][$entry['class_session_id']])) ++$debits;
         }
-        $this->require($debits === 4 && $used === (int) $package['used_sessions']
+        $this->require($debits === 5 && $used > 0 && (int) $package['remaining_sessions'] > 0 && $used === (int) $package['used_sessions']
             && $used + (int) $package['remaining_sessions'] === (int) $package['total_sessions'], 'pool_balance');
         $this->require(count($rows['StudentSingIn']) === 4 && count($rows['LearningRecord']) === 4
-            && count($rows['session_deduction_ledger']) === 4 && count($rows['schedules']) === 8, 'unexpected_mirror_count');
+            && count($rows['session_deduction_ledger']) === 5 && count($rows['schedules']) === 8, 'unexpected_mirror_count');
         $this->require(!DB::table('class_session_reassignments')->whereIn('class_session_id', array_keys($this->case->lessons))->exists(), 'prior_reassignment');
 
         $blank = $rows['ClassSession'][$this->case->emptySlot];
@@ -319,6 +354,54 @@ final class ExactPackageSubjectCorrectionStrategy
         foreach ($this->case->lessons as $id => $refs) {
             $this->validateLesson($rows, $id, $refs);
         }
+        $this->validateCancellation($rows);
+    }
+
+    /** @param Rows $rows */
+    private function validateCancellation(array $rows): void
+    {
+        $c = $this->case;
+        [$signIn, $record] = $c->lessons[$c->overlap];
+        $si = $rows['StudentSingIn'][$signIn];
+        $lr = $rows['LearningRecord'][$record];
+        $who = (int) $si['VoidedByUserID'];
+        $this->require($who > 0 && $who === (int) $lr['VoidedByUserID'] && trim((string) $si['VoidReason']) !== ''
+            && $si['VoidReason'] === $lr['VoidReason'], 'void_mismatch');
+        $charge = $rows['session_deduction_ledger'][$c->reverseCharge] ?? [];
+        $debit = $rows['package_session_ledger'][$c->reverseDebit] ?? [];
+        foreach ([$charge, $debit] as $r) {
+            $this->require($r && (int) $r['class_session_id'] === $c->overlap && (int) $r['student_class_id'] === $c->from
+                && $r['created_at'] === $c->cancelledAt, 'reversal_mismatch');
+        }
+        $this->require($charge['event_type'] === 'reverse' && $charge['source'] === 'status_adjust' && $charge['minutes'] === null
+            && (int) $charge['created_by'] === $who && (int) $debit['recorded_by'] === $who && (int) $debit['delta'] === 1,
+            'reversal_mismatch');
+        $tail = $rows['ClassSession'][$c->tail];
+        $previous = $rows['previous'][$c->previous] ?? [];
+        $this->require($this->slot($tail) === $c->tailSlot && $tail['SessionDate'] > now()->toDateString()
+            && (int) $tail['StudentClassID'] === $c->from && $tail['Status'] === 'scheduled' && !$tail['IsContractException']
+            && $tail['OriginalSessionDate'] === $tail['SessionDate'] && $tail['SubjectID'] === null && $tail['session_charge'] === null
+            && $tail['Note'] === CourseLeaveCascadeService::buildAutoExtendedNote($c->slots[$c->overlap][0], $c->overlap)
+            && $tail['created_at'] === $c->cancelledAt && $tail['updated_at'] === $c->cancelledAt
+            && $rows['StudentClass'][$c->from]['EndDate'] === $c->tailSlot[0].' 00:00:00'
+            && count($rows['previous']) === 1 && $previous && $this->slot($previous) === $c->previousSlot
+            && $previous['Status'] === 'scheduled', 'extension_mismatch');
+        foreach ([$c->overlap => $c->cancelAudit, $c->tail => $c->tailAudit] as $id => $auditId) {
+            $r = $rows['schedule_audit_logs'][$auditId] ?? [];
+            $s = $rows['ClassSession'][$id];
+            $after = json_decode($r['new_data'] ?? '', true);
+            $before = json_decode($r['old_data'] ?? '', true);
+            $this->require($r && (int) $r['session_id'] === $id && (int) $r['operator_id'] === $who
+                && (int) $r['branch_id'] === $c->campus && $r['created_at'] === $c->cancelledAt
+                && $s['updated_at'] === $c->cancelledAt && is_array($after) && !isset($after['source'])
+                && ($after['Status'] ?? null) === $s['Status'] && ($after['Note'] ?? null) === $s['Note']
+                && (int) ($after['StudentClassID'] ?? 0) === $c->from && $this->slot($after) === $this->slot($s)
+                && ($id === $c->tail ? $r['action_type'] === 'create' : $r['action_type'] === 'update'
+                    && ($before['Status'] ?? null) === 'attended' && (int) ($before['StudentClassID'] ?? 0) === $c->from
+                    && $this->slot($before) === $this->slot($s)), 'cancellation_audit');
+            $this->require(!collect($rows['schedule_audit_logs'])->contains(fn ($a) =>
+                (int) $a['session_id'] === $id && (int) $a['id'] > $auditId), 'later_schedule_change');
+        }
     }
 
     /** @param Rows $rows @param list<int> $refs */
@@ -327,7 +410,9 @@ final class ExactPackageSubjectCorrectionStrategy
         [$signIn, $record, $charge, $debit, $anchor, $child] = $refs;
         $s = $rows['ClassSession'][$id];
         $slot = $this->slot($s);
-        $this->require($slot === $this->case->slots[$id] && $s['Status'] === 'attended' && (int) $s['StudentClassID'] === $this->case->from
+        $restore = $id === $this->case->overlap;
+        $voided = $restore ? $this->case->cancelledAt : null;
+        $this->require($slot === $this->case->slots[$id] && $s['Status'] === ($restore ? 'cancelled' : 'attended') && (int) $s['StudentClassID'] === $this->case->from
             && $s['SubjectID'] === null && $s['session_charge'] === null && $s['IsContractException']
             && $s['OriginalSessionDate'] !== null && $s['OriginalSessionDate'] !== $s['SessionDate']
             && strtotime($slot[2]) - strtotime($slot[1]) === 7200, 'session_mismatch');
@@ -336,12 +421,12 @@ final class ExactPackageSubjectCorrectionStrategy
             && (int) $a['CampusID'] === $this->case->campus && (int) $a['StudentID'] === $this->case->student && (int) $a['SubjectID'] === $this->case->sourceSubject
             && (int) $a['TeacherID'] === $this->case->targetTeacher && (int) $a['RecordedByUserID'] === $this->case->targetTeacher && (int) $a['Get1byID'] === 1
             && (int) $a['Hours'] === 2 && (int) $a['SessionDeducted'] === 1 && $a['Status'] === 'present'
-            && $a['VoidedAt'] === null && $a['SignInDT'] === $slot[0].' '.$slot[1] && $a['SignOutDT'] === $slot[0].' '.$slot[2], 'attendance_mismatch');
+            && $a['VoidedAt'] === $voided && $a['SignInDT'] === $slot[0].' '.$slot[1] && $a['SignOutDT'] === $slot[0].' '.$slot[2], 'attendance_mismatch');
         $lr = $rows['LearningRecord'][$record] ?? [];
         $this->require($lr && (int) $lr['ClassSessionID'] === $id && (int) $lr['StudentClassID'] === $this->case->from
             && in_array($lr['StudentID'], [0, $this->case->student], true) && (int) $lr['TeacherID'] === $this->case->targetTeacher && $this->slot($lr) === $slot
             && $lr['Status'] === 'pending' && $lr['ApprovedAt'] === null && $lr['ApprovedBy'] === null
-            && $lr['VoidedAt'] === null && $lr['CheckOfRecordID'] === null && !$lr['SessionDeducted'] && !$lr['ExcludeFromSubjectCount']
+            && $lr['VoidedAt'] === $voided && $lr['CheckOfRecordID'] === null && !$lr['SessionDeducted'] && !$lr['ExcludeFromSubjectCount']
             && in_array($lr['Subject'], [null, '', $rows['Subject'][$this->case->sourceSubject]['Subject_Name']], true), 'assessment_mismatch');
         $c = $rows['session_deduction_ledger'][$charge] ?? [];
         $p = $rows['package_session_ledger'][$debit] ?? [];
@@ -380,6 +465,7 @@ final class ExactPackageSubjectCorrectionStrategy
         $now = now()->toDateTimeString();
         // Release the single overlapping, unreferenced prebooking before the active-slot unique index is checked.
         $changes['ClassSession'][$this->case->emptySlot] = ['Status' => 'cancelled', 'updated_at' => $now];
+        $changes['ClassSession'][$this->case->tail] = ['Status' => 'cancelled', 'updated_at' => $now];
         foreach ($this->case->lessons as $id => [$attendance, $record, $charge, $debit, $anchor, $child]) {
             [$date, $start, $end] = $this->slot($rows['ClassSession'][$id]);
             $changes['ClassSession'][$id] = [
@@ -388,6 +474,14 @@ final class ExactPackageSubjectCorrectionStrategy
             ];
             $changes['StudentSingIn'][$attendance] = ['StudentClassID' => $this->case->to, 'SubjectID' => $this->case->targetSubject];
             $changes['LearningRecord'][$record] = ['StudentClassID' => $this->case->to, 'Subject' => $rows['Subject'][$this->case->targetSubject]['Subject_Name']];
+            if ($id === $this->case->overlap) {
+                $changes['ClassSession'][$id] += ['Status' => 'attended', 'Note' => trim((string) $rows['ClassSession'][$id]['Note'].'; recovered-cancelled', '; ')];
+                $restore = ['VoidedAt' => null, 'VoidedByUserID' => null, 'VoidReason' => null];
+                $changes['StudentSingIn'][$attendance] += $restore;
+                $changes['LearningRecord'][$record] += $restore;
+                $changes['session_deduction_ledger'][$this->case->reverseCharge] = ['student_class_id' => $this->case->to];
+                $changes['package_session_ledger'][$this->case->reverseDebit] = ['student_class_id' => $this->case->to];
+            }
             $changes['session_deduction_ledger'][$charge] = ['student_class_id' => $this->case->to];
             $changes['package_session_ledger'][$debit] = ['student_class_id' => $this->case->to];
             foreach ([$anchor, $child] as $scheduleId) {
@@ -400,7 +494,9 @@ final class ExactPackageSubjectCorrectionStrategy
         // R127: course usage includes historical completions even when they never spent pool credit.
         // Preview the fixed-session projection only. A different result from either canonical recount aborts.
         $usage = SessionDeductionService::batchExpectedUsedSessionDiagnostics([$this->case->from, $this->case->to]);
-        foreach ([$this->case->from => -count($this->case->lessons), $this->case->to => count($this->case->lessons)] as $course => $delta) {
+        $pool = $rows['course_packages'][$this->case->package];
+        $changes['course_packages'][$this->case->package] = ['used_sessions' => (int) $pool['used_sessions'] + 1, 'remaining_sessions' => (int) $pool['remaining_sessions'] - 1];
+        foreach ([$this->case->from => 1 - count($this->case->lessons), $this->case->to => count($this->case->lessons)] as $course => $delta) {
             $stats = $usage[$course];
             $total = $stats['session_count'];
             $held = min($total, $stats['uncapped_used'] + $delta);
@@ -408,11 +504,12 @@ final class ExactPackageSubjectCorrectionStrategy
             $this->require($total > 0 && !$stats['has_partial'] && $held >= 0 && $debited >= 0, 'unsupported_member_usage');
             $minutes = (int) $rows['StudentClass'][$course]['SessionDuration'];
             $changes['StudentClass'][$course] = [
-                'UsedSessions' => $debited, 'RemainingSessions' => (int) $rows['course_packages'][$this->case->package]['remaining_sessions'],
+                'UsedSessions' => $debited, 'RemainingSessions' => (int) $pool['remaining_sessions'] - 1,
                 'PurchasedMinutes' => $total * $minutes, 'RemainingMinutes' => ($total - $held) * $minutes,
             ];
         }
 
+        $changes['StudentClass'][$this->case->from]['EndDate'] = $this->case->previousSlot[0].' 00:00:00';
         return $changes;
     }
 

@@ -10,6 +10,7 @@ use App\Models\StudentSignIn;
 use App\Operations\PopOperationCatalog;
 use App\Operations\PopOperationService;
 use App\Operations\Strategies\ExactPackageSubjectCorrectionStrategy as Correction;
+use App\Services\CourseLeaveCascadeService;
 use App\Services\SessionDeductionService;
 use App\Services\SharedPackagePlanningService;
 use App\Services\StudentClassActivity;
@@ -41,6 +42,9 @@ final class ExactPackageSubjectCorrectionTest extends TestCase
     private const TARGET_TEACHER = 92202;
     private const OVERLAP = 93002;
     private const EMPTY_SLOT = 93005;
+    private const TAIL = 93006;
+    private const PREVIOUS = 93007;
+    private const AT = '2026-02-14 14:00:00';
     private const LESSONS = [
         93001 => [94001, 95001, 96001, 97001, 98001, 98002],
         self::OVERLAP => [94002, 95002, 96002, 97002, 98003, 98004],
@@ -59,6 +63,9 @@ final class ExactPackageSubjectCorrectionTest extends TestCase
             'sourceSubject' => self::SOURCE_SUBJECT, 'targetSubject' => self::TARGET_SUBJECT,
             'sourceTeacher' => self::SOURCE_TEACHER, 'targetTeacher' => self::TARGET_TEACHER,
             'emptySlot' => self::EMPTY_SLOT, 'overlap' => self::OVERLAP,
+            'tail' => self::TAIL, 'previous' => self::PREVIOUS, 'cancelledAt' => self::AT,
+            'reverseCharge' => 96005, 'reverseDebit' => 97005, 'cancelAudit' => 99001, 'tailAudit' => 99002,
+            'previousSlot' => ['2033-04-04', '16:00:00', '18:00:00'], 'tailSlot' => ['2033-04-11', '16:00:00', '18:00:00'],
             'lessons' => self::LESSONS, 'slots' => $slots, 'nonce' => 'test-only',
         ]];
     }
@@ -71,7 +78,7 @@ final class ExactPackageSubjectCorrectionTest extends TestCase
         DB::table('Student')->insert(['id' => self::STUDENT, 'name' => 'fixture', 'CampusID' => self::CAMPUS, 'ClassID' => 1, 'enable' => 1]);
         DB::table('course_packages')->insert([
             'id' => self::PACKAGE, 'student_id' => self::STUDENT, 'campus_id' => self::CAMPUS, 'name' => 'Test', 'billing_mode' => 'count',
-            'total_sessions' => 13, 'remaining_sessions' => 8, 'used_sessions' => 5, 'class_type' => 'one_on_two',
+            'total_sessions' => 13, 'remaining_sessions' => 9, 'used_sessions' => 4, 'class_type' => 'one_on_two',
             'stop' => 0, 'enabled' => 1,
         ]);
         foreach ([[self::TO, self::TARGET_SUBJECT, self::TARGET_TEACHER, '地理', 2], [self::FROM, self::SOURCE_SUBJECT, self::SOURCE_TEACHER, '歷史', 1]] as [$course, $subject, $teacher, $label, $day]) {
@@ -119,6 +126,27 @@ final class ExactPackageSubjectCorrectionTest extends TestCase
         $this->seedSession(self::EMPTY_SLOT, self::TO, '2026-02-07', 'scheduled');
         $this->seedSession(99999, self::FROM, '2026-01-26', 'attended');
         $this->debit(9999, 99999);
+        $this->seedSession(self::PREVIOUS, self::FROM, '2033-04-04', 'scheduled');
+        $this->seedSession(self::TAIL, self::FROM, '2033-04-11', 'scheduled');
+        DB::table('StudentClass')->where('ID', self::FROM)->update(['EndDate' => '2033-04-11']);
+        DB::table('ClassSession')->where('id', self::TAIL)->update([
+            'Note' => CourseLeaveCascadeService::buildAutoExtendedNote(self::DATES[1], self::OVERLAP), 'created_at' => self::AT, 'updated_at' => self::AT,
+        ]);
+        DB::table('ClassSession')->where('id', self::OVERLAP)->update(['Status' => 'cancelled', 'Note' => 'cancelled-after-attended', 'updated_at' => self::AT]);
+        foreach (['StudentSingIn', 'LearningRecord'] as $table) {
+            DB::table($table)->where('ClassSessionID', self::OVERLAP)->update(['VoidedAt' => self::AT, 'VoidedByUserID' => 7, 'VoidReason' => 'private-void-text']);
+        }
+        $event = ['class_session_id' => self::OVERLAP, 'student_class_id' => self::FROM, 'created_at' => self::AT];
+        DB::table('session_deduction_ledger')->insert($event + ['id' => 96005, 'event_type' => 'reverse', 'source' => 'status_adjust', 'created_by' => 7]);
+        DB::table('package_session_ledger')->insert($event + ['id' => 97005, 'package_id' => self::PACKAGE, 'delta' => 1, 'reason' => 'status_adjust', 'recorded_by' => 7]);
+        foreach ([99001 => self::OVERLAP, 99002 => self::TAIL] as $audit => $lesson) {
+            $s = (array) DB::table('ClassSession')->where('id', $lesson)->first();
+            DB::table('schedule_audit_logs')->insert([
+                'id' => $audit, 'session_id' => $lesson, 'action_type' => $lesson === self::TAIL ? 'create' : 'update',
+                'operator_id' => 7, 'branch_id' => self::CAMPUS, 'description' => 'fixture', 'created_at' => self::AT,
+                'old_data' => $lesson === self::TAIL ? null : json_encode(['Status' => 'attended'] + $s), 'new_data' => json_encode($s),
+            ]);
+        }
         foreach ([array_key_first(self::LESSONS), self::OVERLAP, 99999] as $session) {
             DB::table('Notifications')->insert([
                 'Type' => 'substitute', 'CampusID' => self::CAMPUS, 'SourceType' => 'ClassSession',
@@ -167,7 +195,10 @@ final class ExactPackageSubjectCorrectionTest extends TestCase
         self::assertSame(1, $plan['counts']['resolve_notices']);
         self::assertSame(4, $plan['counts']['member_counters_after'][self::TO]['UsedSessions']);
         self::assertSame(1, $plan['counts']['member_counters_after'][self::FROM]['UsedSessions']);
-        self::assertSame(8, $plan['counts']['remaining']);
+        self::assertSame(9, $plan['counts']['remaining']);
+        self::assertSame(8, $plan['counts']['remaining_after']);
+        self::assertSame(1, $plan['counts']['debit_delta']);
+        self::assertStringNotContainsString('private-void-text', json_encode($plan, JSON_THROW_ON_ERROR));
         self::assertStringNotContainsString('protected-content', json_encode($plan, JSON_THROW_ON_ERROR));
         self::assertSame($before, $this->dumpState());
     }
@@ -186,12 +217,12 @@ final class ExactPackageSubjectCorrectionTest extends TestCase
                         $this->debit(72000 + $i, 71000 + $i, $owner);
                     }
                     $balance = ['used_sessions' => 5 + $extra, 'remaining_sessions' => 8 - $extra];
-                    DB::table('course_packages')->where('id', self::PACKAGE)->update($balance);
+                    DB::table('course_packages')->where('id', self::PACKAGE)->update(['used_sessions' => 4 + $extra, 'remaining_sessions' => 9 - $extra]);
                     [$id, $token] = $this->approved();
                     self::assertTrue(app(PopOperationService::class)->run($id, 'execute', $token, self::SHA)['ok']);
                     $this->assertDatabaseHas('course_packages', ['id' => self::PACKAGE] + $balance);
                     self::assertSame(-5 - $extra, (int) DB::table('package_session_ledger')->where('package_id', self::PACKAGE)->sum('delta'));
-                    self::assertSame(4, DB::table('session_deduction_ledger')->where('student_class_id', self::TO)->where('event_type', 'deduct')->count());
+                    self::assertSame(4, \App\Models\SessionDeductionLedger::netCount(self::TO));
                     foreach ([self::TO => 4 + $to, self::FROM => 1 + $extra - $to] as $course => $expected) {
                         $this->assertDatabaseHas('StudentClass', ['ID' => $course, 'UsedSessions' => $expected, 'RemainingSessions' => 8 - $extra]);
                     }
@@ -208,7 +239,8 @@ final class ExactPackageSubjectCorrectionTest extends TestCase
         $attendance = app(AttendanceController::class)->index($request)->getData(true)['data'];
         $records = app(LearningRecordController::class)->index($request)->getData(true)['data'];
         foreach ([$attendance, $records] as $rows) {
-            self::assertEqualsCanonicalizing(array_keys(self::LESSONS), array_column($rows, 'ClassSessionID'));
+            $expected = $course === self::TO ? array_keys(self::LESSONS) : array_diff(array_keys(self::LESSONS), [self::OVERLAP]);
+            self::assertEqualsCanonicalizing($expected, array_column($rows, 'ClassSessionID'));
             self::assertSame([$course], array_unique(array_column($rows, 'StudentClassID')));
         }
         self::assertSame([$subject], array_unique(array_column($attendance, 'subject_name')));
@@ -300,7 +332,7 @@ final class ExactPackageSubjectCorrectionTest extends TestCase
         self::assertSame($state, $this->dumpState());
     }
 
-    public function test_pop_corrects_the_same_four_lessons_once_without_recharging_or_replacing_work(): void
+    public function test_pop_restores_the_voided_lesson_and_charges_only_its_reversed_debit_once(): void
     {
         $this->assertTeacherViews(self::FROM, '歷史');
         [$id, $token] = $this->approved();
@@ -311,6 +343,16 @@ final class ExactPackageSubjectCorrectionTest extends TestCase
         self::assertSame('歷史', $receipt['snapshot']['LearningRecord'][array_values(self::LESSONS)[0][1]]['Subject']);
         self::assertSame('scheduled', $receipt['snapshot']['ClassSession'][self::EMPTY_SLOT]['Status']);
         self::assertStringNotContainsString('protected-content', json_encode($receipt, JSON_THROW_ON_ERROR));
+        self::assertStringNotContainsString('private-void-text', json_encode($receipt, JSON_THROW_ON_ERROR));
+        $snapshot = $receipt['snapshot'];
+        self::assertSame('private-void-text', \Illuminate\Support\Facades\Crypt::decryptString($snapshot['LearningRecord'][self::LESSONS[self::OVERLAP][1]]['VoidReason']));
+        self::assertSame('cancelled', $snapshot['ClassSession'][self::OVERLAP]['Status']);
+        self::assertSame('2033-04-11 00:00:00', $snapshot['StudentClass'][self::FROM]['EndDate']);
+        self::assertSame(9, $snapshot['course_packages'][self::PACKAGE]['remaining_sessions']);
+        $this->assertDatabaseHas('session_deduction_ledger', ['id' => $receipt['restored_debits']['session_deduction_ledger'],
+            'class_session_id' => self::OVERLAP, 'event_type' => 'deduct', 'student_class_id' => self::TO]);
+        $this->assertDatabaseHas('package_session_ledger', ['id' => $receipt['restored_debits']['package_session_ledger'],
+            'class_session_id' => self::OVERLAP, 'delta' => -1, 'student_class_id' => self::TO]);
         self::assertSame(4, $receipt['updated']);
         self::assertSame($receipt['execution_id'], $service->run($id, 'execute', $token, self::SHA)['execution_id']);
         self::assertTrue($service->run($id, 'verify', $token, self::SHA)['ok']);
@@ -321,17 +363,23 @@ final class ExactPackageSubjectCorrectionTest extends TestCase
             ]);
             $this->assertDatabaseHas('StudentSingIn', [
                 'id' => $attendance, 'ClassSessionID' => $session, 'StudentClassID' => self::TO, 'SubjectID' => self::TARGET_SUBJECT,
-                'TeacherID' => self::TARGET_TEACHER, 'SessionDeducted' => 1, 'Status' => 'present',
+                'TeacherID' => self::TARGET_TEACHER, 'SessionDeducted' => 1, 'Status' => 'present', 'VoidedAt' => null, 'VoidReason' => null,
             ]);
             $this->assertDatabaseHas('LearningRecord', [
                 'id' => $record, 'StudentClassID' => self::TO, 'ClassSessionID' => $session, 'Subject' => '地理',
                 'TeacherID' => self::TARGET_TEACHER, 'StudentID' => 0, 'Content' => 'protected-content-'.$record, 'Status' => 'pending',
-                'updated_at' => '2026-02-14 14:00:00',
+                'updated_at' => '2026-02-14 14:00:00', 'VoidedAt' => null, 'VoidReason' => null,
             ]);
             $this->assertDatabaseHas('session_deduction_ledger', ['id' => $charge, 'student_class_id' => self::TO, 'event_type' => 'deduct']);
             $this->assertDatabaseHas('package_session_ledger', ['id' => $debit, 'student_class_id' => self::TO, 'delta' => -1]);
         }
         $this->assertDatabaseHas('ClassSession', ['id' => self::EMPTY_SLOT, 'Status' => 'cancelled']);
+        $this->assertDatabaseHas('ClassSession', ['id' => self::TAIL, 'Status' => 'cancelled']);
+        $this->assertDatabaseHas('ClassSession', ['id' => self::PREVIOUS, 'Status' => 'scheduled']);
+        $this->assertDatabaseHas('StudentClass', ['ID' => self::FROM, 'EndDate' => '2033-04-04 00:00:00']);
+        $this->assertDatabaseHas('session_deduction_ledger', ['id' => 96005, 'student_class_id' => self::TO, 'event_type' => 'reverse']);
+        $this->assertDatabaseHas('package_session_ledger', ['id' => 97005, 'student_class_id' => self::TO, 'delta' => 1]);
+        $this->assertDatabaseHas('package_session_ledger', ['class_session_id' => self::OVERLAP, 'student_class_id' => self::TO, 'delta' => -1, 'reason' => 'attendance#2']);
         $this->assertDatabaseHas('ClassSession', ['id' => 99999, 'StudentClassID' => self::FROM, 'Status' => 'attended']);
         $this->assertDatabaseHas('package_session_ledger', ['id' => 9999, 'student_class_id' => self::FROM, 'delta' => -1]);
         $this->assertDatabaseHas('course_packages', ['id' => self::PACKAGE, 'used_sessions' => 5, 'remaining_sessions' => 8]);
@@ -349,9 +397,28 @@ final class ExactPackageSubjectCorrectionTest extends TestCase
         $this->assertDatabaseCount('class_session_reassignments', 4);
         $this->assertDatabaseCount('StudentSingIn', 4);
         $this->assertDatabaseCount('LearningRecord', 4);
-        $this->assertDatabaseCount('session_deduction_ledger', 4);
-        $this->assertDatabaseCount('package_session_ledger', 5);
+        $this->assertDatabaseCount('session_deduction_ledger', 6);
+        $this->assertDatabaseCount('package_session_ledger', 7);
         self::assertFalse(app(Correction::class)->plan($this->parameters())['ok']);
+    }
+
+    public function test_a_new_booking_past_the_previous_end_blocks_the_shortening(): void
+    {
+        [$id, $token] = $this->approved();
+        $this->seedSession(73100, self::FROM, '2033-04-18', 'scheduled');
+        $before = $this->dumpState();
+        self::assertFalse(app(PopOperationService::class)->run($id, 'execute', $token, self::SHA)['ok']);
+        self::assertSame($before, $this->dumpState());
+    }
+
+    public function test_exhausted_credit_cannot_be_restored_even_on_consistent_ledgers(): void
+    {
+        for ($i = 1; $i <= 9; ++$i) {
+            $this->seedSession(70000 + $i, self::FROM, sprintf('2026-01-%02d', $i), 'attended');
+            $this->debit(71000 + $i, 70000 + $i);
+        }
+        DB::table('course_packages')->where('id', self::PACKAGE)->update(['used_sessions' => 13, 'remaining_sessions' => 0]);
+        self::assertSame(['pool_balance'], app(Correction::class)->plan($this->parameters())['errors']);
     }
 
     public function test_receipt_failure_rolls_back_all_changes_including_the_blank_slot_and_audit(): void
@@ -387,7 +454,7 @@ final class ExactPackageSubjectCorrectionTest extends TestCase
     {
         $this->seedSession(99998, self::FROM, '2026-01-19', 'attended');
         $this->debit(9998, 99998);
-        DB::table('course_packages')->where('id', self::PACKAGE)->update(['used_sessions' => 6, 'remaining_sessions' => 7]);
+        DB::table('course_packages')->where('id', self::PACKAGE)->update(['used_sessions' => 5, 'remaining_sessions' => 8]);
         [$id] = $this->approved();
         $path = tempnam(sys_get_temp_dir(), 'package-subject-deploy-');
         self::assertNotFalse($path);
@@ -557,7 +624,27 @@ final class ExactPackageSubjectCorrectionTest extends TestCase
         yield 'different package' => ['StudentClass', self::FROM, ['PackageID' => null]];
         yield 'stopped package' => ['course_packages', self::PACKAGE, ['stop' => 1]];
         yield 'package at other campus' => ['course_packages', self::PACKAGE, ['campus_id' => 4]];
-        yield 'mismatched balance' => ['course_packages', self::PACKAGE, ['remaining_sessions' => 9]];
+        yield 'mismatched balance' => ['course_packages', self::PACKAGE, ['remaining_sessions' => 8]];
+        yield 'already restored' => ['ClassSession', self::OVERLAP, ['Status' => 'attended']];
+        yield 'voiding user' => ['LearningRecord', $otherAssessment, ['VoidedByUserID' => 19]];
+        yield 'different void' => ['LearningRecord', $otherAssessment, ['VoidReason' => 'unrelated']];
+        yield 'unvoided' => ['StudentSingIn', $otherAttendance, ['VoidedAt' => null]];
+        yield 'reversal moved' => ['session_deduction_ledger', 96005, ['student_class_id' => self::TO]];
+        yield 'reversal operator' => ['package_session_ledger', 97005, ['recorded_by' => null]];
+        yield 'reversal reason' => ['session_deduction_ledger', 96005, ['source' => 'retro_leave']];
+        yield 'reversal timestamp' => ['session_deduction_ledger', 96005, ['created_at' => '2026-02-13 20:00:00']];
+        yield 'partial reversal' => ['session_deduction_ledger', 96005, ['minutes' => 30]];
+        yield 'unrelated reversal' => ['session_deduction_ledger', 96005, ['class_session_id' => array_key_first(self::LESSONS)]];
+        yield 'a fresh teacher edit' => ['ClassSession', self::TAIL, ['updated_at' => '2026-02-15 19:00:00']];
+        yield 'changed previous day' => ['ClassSession', self::PREVIOUS, ['StartTime' => '14:00:00']];
+        yield 'another audit author' => ['schedule_audit_logs', 99002, ['operator_id' => 8]];
+        yield 'tail note' => ['ClassSession', self::TAIL, ['Note' => 'unrelated']];
+        yield 'tail attended' => ['ClassSession', self::TAIL, ['Status' => 'attended']];
+        yield 'no earlier slot' => ['ClassSession', self::PREVIOUS, ['Status' => 'cancelled']];
+        yield 'different end' => ['StudentClass', self::FROM, ['EndDate' => '2033-04-17']];
+        yield 'different cancellation provenance' => ['schedule_audit_logs', 99001, ['old_data' => '{"Status":"scheduled"}']];
+        yield 'different campus receipt' => ['schedule_audit_logs', 99002, ['branch_id' => 4]];
+        yield 'different creation receipt' => ['schedule_audit_logs', 99002, ['new_data' => '{}']];
         yield 'session subject override' => ['ClassSession', array_key_first(self::LESSONS), ['SubjectID' => self::TARGET_SUBJECT]];
         yield 'nonempty slot' => ['ClassSession', self::EMPTY_SLOT, ['Note' => 'reserved for a different lesson']];
         yield 'changed roster' => ['ClassSession', self::EMPTY_SLOT, ['Status' => 'attended']];

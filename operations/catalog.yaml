@@ -1333,7 +1333,7 @@ operations:
     strategy_class: App\Operations\Strategies\ExactPackageSubjectCorrectionStrategy
     parameter_keys: [campus_id, decision_reference, manifest]
     tags: [repair, session, contract, package]
-    notes: Reassign four confirmed lessons and their existing records within one shared pool. Retire only the specified substitution pairs and unused duplicate. Preserve both ledger nets and teacher work. Recovery requires a separate reviewed compensation.
+    notes: Reassign the confirmed lessons within one shared pool. Restore only the proven cancellation and its single reversed debit, retire the unused overlapping slot and linked auto-extension, and reset the original end date. Preserve ledger history and teacher work. Recovery requires a separate reviewed compensation.
 
   package-reassign-2219-20261207:
     lifecycle: active
