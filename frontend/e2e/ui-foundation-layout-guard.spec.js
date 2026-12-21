@@ -1790,6 +1790,65 @@ const PAGES = [
       },
     },
   })),
+  ...['loaded', 'failed'].map((state) => ({
+    // 帳務中心 sub-window: 電子收據 (shared Dialog). The paper keeps its fixed width and scrolls inside the preview; the dialog never scrolls sideways,
+    // every button is 44px and the footer stays on screen. `failed` shows the refusal inside the dialog with 再試一次 and no share actions.
+    key: `tuition-receipt-dialog-${state}`,
+    url: '/receipt-pilot-mount.html',
+    names: state === 'loaded' ? ['司徒雅婷'] : ['電子收據'],
+    rows: [],
+    touch: ['[data-testid="receipt-modal-panel"] button'],
+    mock: async (page) => {
+      await page.route('**/api/v1/payment-reports/31/receipt', (r) => (state === 'failed'
+        ? r.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ message: '尚未核帳確認，無法產生收據' }) })
+        : r.fulfill({ json: {
+          receipt_no: 'R-000231', student_name: '司徒雅婷', campus_name: '大安分校', subject: '國中數學進階衝刺班',
+          session_count: 12, period_start: '2026/09/01', period_end: '2026/12/31', amount: 24680,
+          payment_date: '2026/11/03', payment_method: 'cash', confirmed_at: '2026/11/03', confirmed_by: '合成主任',
+          schedule_mode: 'count', is_backfilled: true, billing_mode_changed: true,
+          session_dates: Array.from({ length: 12 }, (_, i) => ({ date: `2026/09/${String(i + 2).padStart(2, '0')}`, expected: i >= 6 })),
+          attended_dates: [], course_lifecycle_label: '進行中', first_session_display: '2026/09/02', first_session_note: '首堂已上',
+        } })));
+    },
+    setup: async (page) => {
+      await page.getByRole('button', { name: '開啟電子收據' }).click();
+      await expect(state === 'loaded' ? page.locator('article.slip') : page.locator('.receipt-error')).toBeVisible();
+      await page.waitForTimeout(400); // open animation
+    },
+    extra: {
+      arg: state,
+      run: (kind) => {
+        const dialog = document.querySelector('[data-testid="receipt-modal-panel"]');
+        const box = dialog.getBoundingClientRect();
+        const buttons = [...dialog.querySelectorAll('button')].map((b) => b.getBoundingClientRect());
+        const preview = dialog.querySelector('.receipt-preview-wrap');
+        return {
+          kind,
+          inView: box.left >= 0 && box.right <= window.innerWidth && box.top >= 0 && box.bottom <= window.innerHeight + 1,
+          dialogOverflowX: dialog.scrollWidth - dialog.clientWidth,
+          footerOnScreen: buttons.every((r) => r.bottom <= window.innerHeight && r.top >= box.top),
+          actions: dialog.querySelectorAll('.receipt-actions button').length,
+          previewScrolls: preview ? preview.scrollWidth > preview.clientWidth : null,
+          notices: dialog.querySelectorAll('.receipt-backfill-notice').length,
+          retry: [...dialog.querySelectorAll('button')].some((b) => b.textContent.trim() === '再試一次'),
+          labelled: !!dialog.getAttribute('aria-labelledby') && !!dialog.getAttribute('aria-describedby'),
+        };
+      },
+      assert: (r) => {
+        expect(r.inView, 'the dialog sits inside the viewport').toBe(true);
+        expect(r.dialogOverflowX, 'the dialog does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.footerOnScreen, 'the buttons stay on screen').toBe(true);
+        expect(r.labelled, 'the dialog has a name and a description').toBe(true);
+        if (r.kind === 'loaded') {
+          expect(r.actions, 'later, print, download and both copy buttons are shown').toBe(5);
+          expect(r.notices, 'the backfill and billing-mode notices are both shown').toBe(2);
+        } else {
+          expect(r.retry, 'a refusal offers 再試一次 inside the dialog').toBe(true);
+          expect(r.actions, 'no share actions without a receipt').toBe(0);
+        }
+      },
+    },
+  })),
   ...[false, true].map((withDialog) => ({
     // 帳務中心 sub-panel: 代收代付. Names stay on one line, money columns never wrap, rows and dialog controls are 44px, the dialog fits the screen.
     key: withDialog ? 'tuition-fee-ledger-dialog' : 'tuition-fee-ledger',

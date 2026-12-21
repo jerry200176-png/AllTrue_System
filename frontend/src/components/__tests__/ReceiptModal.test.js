@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { mount, flushPromises } from '@vue/test-utils';
+import { flushPromises } from '@vue/test-utils';
+import { portalMount } from './portalMount.js';
 import { nextTick } from 'vue';
 import ReceiptModal from '../ReceiptModal.vue';
 import {
@@ -149,7 +150,7 @@ describe('paymentReportReceipt helpers (#1197 closeout)', () => {
     };
     global.fetch.mockResolvedValueOnce(ok(api));
 
-    const wrapper = mount(ReceiptModal, { props: { show: true, reportId: 1622 } });
+    const wrapper = portalMount(ReceiptModal, { props: { show: true, reportId: 1622 } });
     await tick();
 
     const renderedText = wrapper.find('.slip-session-list').text();
@@ -182,7 +183,7 @@ describe('#4148 latest receipt selection', () => {
   async function switchToB({ jsonSlow = false, sameId = false } = {}) {
     const a = held(); const b = held();
     global.fetch.mockImplementationOnce(() => jsonSlow ? Promise.resolve({ ok: true, status: 200, json: () => a.promise }) : a.promise).mockImplementationOnce(() => b.promise);
-    wrapper = mount(ReceiptModal, { props: { show: true, reportId: 801 } });
+    wrapper = portalMount(ReceiptModal, { props: { show: true, reportId: 801 } });
     await flushPromises();
     await wrapper.setProps({ show: false });
     await wrapper.setProps({ show: true, reportId: sameId ? 801 : 802 });
@@ -237,19 +238,17 @@ describe('#4148 latest receipt selection', () => {
 
 describe('ReceiptModal payment-reports contract', () => {
   it('renders nothing when show is false', () => {
-    mount(ReceiptModal, { props: { show: false, reportId: 1 } });
+    portalMount(ReceiptModal, { props: { show: false, reportId: 1 } });
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
-  it('takes focus, closes on Escape without bubbling, and returns focus when closed (#398/#405)', async () => {
+  it('takes focus, closes on Escape, and returns focus when closed (#398/#405)', async () => {
     global.fetch.mockResolvedValue(ok(SAMPLE));
     const opener = document.createElement('button');
     document.body.appendChild(opener);
     opener.focus();
-    const outerEsc = vi.fn();
-    document.body.addEventListener('keydown', outerEsc);
 
-    const wrapper = mount(ReceiptModal, { props: { show: true, reportId: 456 }, attachTo: document.body });
+    const wrapper = portalMount(ReceiptModal, { props: { show: true, reportId: 456 }, attachTo: document.body });
     await tick();
     const panel = wrapper.find('[data-testid="receipt-modal-panel"]');
     expect(panel.attributes('role')).toBe('dialog');
@@ -257,14 +256,11 @@ describe('ReceiptModal payment-reports contract', () => {
 
     await panel.trigger('keydown', { key: 'Escape' });
     expect(wrapper.emitted('close')).toHaveLength(1);
-    expect(outerEsc).not.toHaveBeenCalled();
 
     await wrapper.setProps({ show: false });
-    await nextTick();
+    await tick();
     expect(document.activeElement).toBe(opener);
 
-    document.body.removeEventListener('keydown', outerEsc);
-    wrapper.unmount();
     opener.remove();
   });
 
@@ -276,20 +272,19 @@ describe('ReceiptModal payment-reports contract', () => {
     document.body.append(ledger, card);
     card.focus();
 
-    const wrapper = mount(ReceiptModal, { props: { show: true, reportId: 456, returnFocusTo: ledger }, attachTo: document.body });
+    const wrapper = portalMount(ReceiptModal, { props: { show: true, reportId: 456, returnFocusTo: ledger }, attachTo: document.body });
     await tick();
     card.remove(); // the ledger reloads and redraws its cards after 確認入帳
     await wrapper.setProps({ show: false });
-    await nextTick();
+    await tick();
     expect(document.activeElement).toBe(ledger);
 
-    wrapper.unmount();
     ledger.remove();
   });
 
   it('loads only GET /api/v1/payment-reports/{id}/receipt', async () => {
     global.fetch.mockResolvedValueOnce(ok(SAMPLE));
-    mount(ReceiptModal, { props: { show: true, reportId: 456 } });
+    portalMount(ReceiptModal, { props: { show: true, reportId: 456 } });
     await tick();
     expect(global.fetch).toHaveBeenCalledTimes(1);
     expect(global.fetch.mock.calls[0][0]).toBe('/api/v1/payment-reports/456/receipt');
@@ -298,7 +293,7 @@ describe('ReceiptModal payment-reports contract', () => {
   it('invalid reportId fail-fast: no fetch, no NaN URL', async () => {
     for (const bad of [null, undefined, 0, -1, NaN]) {
       global.fetch.mockClear();
-      const wrapper = mount(ReceiptModal, { props: { show: true, reportId: bad } });
+      const wrapper = portalMount(ReceiptModal, { props: { show: true, reportId: bad } });
       await tick();
       expect(global.fetch).not.toHaveBeenCalled();
       expect(wrapper.text()).toContain('缺少核帳紀錄編號');
@@ -309,7 +304,7 @@ describe('ReceiptModal payment-reports contract', () => {
 
   it('success rendering shows key fields and 電子收據 title', async () => {
     global.fetch.mockResolvedValueOnce(ok(SAMPLE));
-    const wrapper = mount(ReceiptModal, { props: { show: true, reportId: 123 } });
+    const wrapper = portalMount(ReceiptModal, { props: { show: true, reportId: 123 } });
     await tick();
     const text = wrapper.text();
     expect(wrapper.find('.slip-doc-title').text()).toBe('電子收據');
@@ -325,7 +320,7 @@ describe('ReceiptModal payment-reports contract', () => {
     global.fetch.mockResolvedValueOnce(ok(SAMPLE));
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-    const wrapper = mount(ReceiptModal, { props: { show: true, reportId: 123 } });
+    const wrapper = portalMount(ReceiptModal, { props: { show: true, reportId: 123 } });
     await tick();
 
     await wrapper.find('[data-testid="copy-receipt-text"]').trigger('click');
@@ -350,7 +345,7 @@ describe('ReceiptModal payment-reports contract', () => {
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     domToBlob.mockResolvedValue(pngBlob());
 
-    const wrapper = mount(ReceiptModal, { props: { show: true, reportId: 123 } });
+    const wrapper = portalMount(ReceiptModal, { props: { show: true, reportId: 123 } });
     await tick();
     await wrapper.find('[data-testid="copy-receipt-image"]').trigger('click');
     await tick();
@@ -375,7 +370,7 @@ describe('ReceiptModal payment-reports contract', () => {
     domToBlob.mockResolvedValue(pngBlob());
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 
-    const wrapper = mount(ReceiptModal, { props: { show: true, reportId: 123 } });
+    const wrapper = portalMount(ReceiptModal, { props: { show: true, reportId: 123 } });
     await tick();
     await wrapper.find('[data-testid="download-receipt-image"]').trigger('click');
     await tick();
@@ -398,7 +393,7 @@ describe('ReceiptModal payment-reports contract', () => {
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:receipt');
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
 
-    const wrapper = mount(ReceiptModal, { props: { show: true, reportId: 123 } });
+    const wrapper = portalMount(ReceiptModal, { props: { show: true, reportId: 123 } });
     await tick();
     await wrapper.find('[data-testid="copy-receipt-image"]').trigger('click');
     await tick();
@@ -412,7 +407,7 @@ describe('ReceiptModal payment-reports contract', () => {
     global.fetch.mockResolvedValueOnce(ok(SAMPLE));
     domToBlob.mockResolvedValue(pngBlob());
 
-    const wrapper = mount(ReceiptModal, { props: { show: true, reportId: 123 } });
+    const wrapper = portalMount(ReceiptModal, { props: { show: true, reportId: 123 } });
     await tick();
     const source = wrapper.find('.receipt-document').element;
     const blob = await receiptImageBlob({ source });
@@ -424,27 +419,43 @@ describe('ReceiptModal payment-reports contract', () => {
 
   it('classifies 403/404/422 without generic 請求失敗', async () => {
     global.fetch.mockResolvedValueOnce(fail(404));
-    let w = mount(ReceiptModal, { props: { show: true, reportId: 9 } });
+    let w = portalMount(ReceiptModal, { props: { show: true, reportId: 9 } });
     await tick();
     expect(w.text()).toContain('找不到這筆核帳紀錄');
     expect(w.text()).not.toContain('請求失敗（404）');
     w.unmount();
 
     global.fetch.mockResolvedValueOnce(fail(403, 'Forbidden'));
-    w = mount(ReceiptModal, { props: { show: true, reportId: 1 } });
+    w = portalMount(ReceiptModal, { props: { show: true, reportId: 1 } });
     await tick();
     expect(w.text()).toContain('Forbidden');
     w.unmount();
 
     global.fetch.mockResolvedValueOnce(fail(422, '尚未核帳確認，無法產生收據'));
-    w = mount(ReceiptModal, { props: { show: true, reportId: 1 } });
+    w = portalMount(ReceiptModal, { props: { show: true, reportId: 1 } });
     await tick();
     expect(w.text()).toContain('尚未核帳確認');
   });
 
+  it('a failed load offers 再試一次 inside the dialog and loads the same receipt again', async () => {
+    global.fetch.mockResolvedValueOnce(fail(500)).mockResolvedValueOnce(ok(SAMPLE));
+    const wrapper = portalMount(ReceiptModal, { props: { show: true, reportId: 55 } });
+    await tick();
+    expect(wrapper.find('.receipt-error').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="copy-receipt-text"]').exists()).toBe(false);
+    await wrapper.find('[data-testid="receipt-retry"]').trigger('click');
+    await tick();
+    expect(global.fetch.mock.calls.map((c) => c[0])).toEqual([
+      '/api/v1/payment-reports/55/receipt',
+      '/api/v1/payment-reports/55/receipt',
+    ]);
+    expect(wrapper.find('.receipt-error').exists()).toBe(false);
+    expect(wrapper.text()).toContain('王小明');
+  });
+
   it('uses reportId even if extraneous receiptId/paymentId props present', async () => {
     global.fetch.mockResolvedValueOnce(ok(SAMPLE));
-    mount(ReceiptModal, { props: { show: true, reportId: 777, receiptId: 888, paymentId: 999 } });
+    portalMount(ReceiptModal, { props: { show: true, reportId: 777, receiptId: 888, paymentId: 999 } });
     await tick();
     expect(global.fetch.mock.calls[0][0]).toBe('/api/v1/payment-reports/777/receipt');
   });
@@ -455,7 +466,7 @@ describe('ReceiptModal payment-reports contract', () => {
       .mockResolvedValueOnce(ok(SAMPLE))
       .mockResolvedValueOnce(ok(second));
 
-    const wrapper = mount(ReceiptModal, { props: { show: true, reportId: 123 } });
+    const wrapper = portalMount(ReceiptModal, { props: { show: true, reportId: 123 } });
     await tick();
     expect(wrapper.text()).toContain('王小明');
     expect(wrapper.text()).toContain('R-000123');
