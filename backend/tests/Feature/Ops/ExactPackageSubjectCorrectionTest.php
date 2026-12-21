@@ -14,6 +14,8 @@ use App\Services\SessionDeductionService;
 use App\Services\SharedPackagePlanningService;
 use App\Services\StudentClassActivity;
 use DomainException;
+use Eris\Generators;
+use Eris\TestTrait;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -24,6 +26,7 @@ use Tests\TestCase;
 final class ExactPackageSubjectCorrectionTest extends TestCase
 {
     use RefreshDatabase;
+    use TestTrait;
 
     // Entirely synthetic. The deployed pin must reject these inputs.
     private const SHA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -135,10 +138,10 @@ final class ExactPackageSubjectCorrectionTest extends TestCase
         ]);
     }
 
-    private function debit(int $id, int $lesson): void
+    private function debit(int $id, int $lesson, int $owner = self::FROM): void
     {
         DB::table('package_session_ledger')->insert([
-            'id' => $id, 'package_id' => self::PACKAGE, 'student_class_id' => self::FROM, 'class_session_id' => $lesson,
+            'id' => $id, 'package_id' => self::PACKAGE, 'student_class_id' => $owner, 'class_session_id' => $lesson,
             'delta' => -1, 'reason' => 'attendance',
         ]);
     }
@@ -167,6 +170,35 @@ final class ExactPackageSubjectCorrectionTest extends TestCase
         self::assertSame(8, $plan['counts']['remaining']);
         self::assertStringNotContainsString('protected-content', json_encode($plan, JSON_THROW_ON_ERROR));
         self::assertSame($before, $this->dumpState());
+    }
+
+    public function test_attribution_preserves_any_intervening_pool_usage_and_both_ledger_nets(): void
+    {
+        $this->seed = (int) (getenv('ERIS_SEED') ?: 770421);
+        $this->shrinkingTimeLimit(3)->limitTo(14)->forAll(Generators::choose(0, 8), Generators::choose(0, 8))
+            ->then(function (int $extra, int $cut): void {
+                DB::beginTransaction();
+                try {
+                    $to = min($extra, $cut);
+                    for ($i = 0; $i < $extra; ++$i) {
+                        $owner = $i < $to ? self::TO : self::FROM;
+                        $this->seedSession(71000 + $i, $owner, sprintf('2026-01-%02d', $i + 1), 'attended');
+                        $this->debit(72000 + $i, 71000 + $i, $owner);
+                    }
+                    $balance = ['used_sessions' => 5 + $extra, 'remaining_sessions' => 8 - $extra];
+                    DB::table('course_packages')->where('id', self::PACKAGE)->update($balance);
+                    [$id, $token] = $this->approved();
+                    self::assertTrue(app(PopOperationService::class)->run($id, 'execute', $token, self::SHA)['ok']);
+                    $this->assertDatabaseHas('course_packages', ['id' => self::PACKAGE] + $balance);
+                    self::assertSame(-5 - $extra, (int) DB::table('package_session_ledger')->where('package_id', self::PACKAGE)->sum('delta'));
+                    self::assertSame(4, DB::table('session_deduction_ledger')->where('student_class_id', self::TO)->where('event_type', 'deduct')->count());
+                    foreach ([self::TO => 4 + $to, self::FROM => 1 + $extra - $to] as $course => $expected) {
+                        $this->assertDatabaseHas('StudentClass', ['ID' => $course, 'UsedSessions' => $expected, 'RemainingSessions' => 8 - $extra]);
+                    }
+                } finally {
+                    DB::rollBack();
+                }
+            });
     }
 
     private function assertTeacherViews(int $course, string $subject): void
