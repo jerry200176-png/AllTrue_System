@@ -23,6 +23,7 @@ jobs:
           sparse-checkout: |
             .github/actions/production-ssh-trust
             scripts/report_metrics.py
+            scripts/read_report_metrics.php
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Configure pinned production SSH trust
@@ -62,23 +63,9 @@ jobs:
           if ! summary="$(
             ssh -i ~/.ssh/pi_key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 \
               -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts \
-              "${PI_USER}@${PI_HOST}" bash 2>/dev/null <<'REMOTE' | python3 -I scripts/report_metrics.py slow-query
-          set -euo pipefail
-          cd "$HOME/backend"
-          php artisan tinker --execute='
-          $db = \Illuminate\Support\Facades\DB::connection();
-          $config = $db->selectOne("SELECT @@global.slow_query_log AS enabled, ROUND(@@global.long_query_time * 1000) AS threshold_ms");
-          $total = $db->selectOne("SHOW GLOBAL STATUS LIKE ".$db->getPdo()->quote("Slow_queries"));
-          $active = $db->selectOne("SELECT COUNT(*) AS n FROM information_schema.processlist WHERE db = DATABASE() AND command IN (?, ?) AND time > ?", ["Query", "Execute", 3]);
-          $data = ["enabled" => $config->enabled ?? null, "threshold_ms" => $config->threshold_ms ?? null,
-                   "active_over_3s" => $active->n ?? null, "slow_since_start" => $total->Value ?? null];
-          foreach ($data as $key => $value) {
-              $data[$key] = filter_var($value, FILTER_VALIDATE_INT, ["options" => ["min_range" => 0]]);
-              if ($data[$key] === false) { throw new RuntimeException("Unavailable metric"); }
-          }
-          echo json_encode(["monitor" => "slow-query", "ok" => true] + $data, JSON_THROW_ON_ERROR), PHP_EOL;
-          '
-          REMOTE
+              "${PI_USER}@${PI_HOST}" \
+              'cd "$HOME/backend" && REPORT_slow-query=slow-query php -d display_errors=stderr' \
+              < scripts/read_report_metrics.php 2>/dev/null | python3 -I scripts/report_metrics.py slow-query
           )"; then
             echo "::error::Slow query report unavailable. Check collection privately."
             exit 1

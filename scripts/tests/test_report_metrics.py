@@ -55,9 +55,9 @@ esac
 exit "${GH_STATUS:-0}"
 """)
         (self.dir / "scripts").mkdir()
-        helper = ROOT / "scripts/report_metrics.py"
-        if helper.is_file():
-            (self.dir / "scripts/report_metrics.py").write_bytes(helper.read_bytes())
+        for entry in ("report_metrics.py", "read_report_metrics.php"):
+            p = ROOT / "scripts" / entry
+            (self.dir / "scripts" / entry).write_bytes(p.read_bytes())
 
     def command(self, name, body):
         f = self.dir / name
@@ -162,7 +162,10 @@ exit "${GH_STATUS:-0}"
             self.assertIn("BatchMode=yes", src)
             self.assertIn("IdentitiesOnly=yes", src)
             self.assertIn("UserKnownHostsFile=~/.ssh/known_hosts", src)
-            self.assertIn("scripts/report_metrics.py\n", src)
+            self.assertIn("            scripts/report_metrics.py\n", src)
+            self.assertIn("            scripts/read_report_metrics.php\n", src)
+            self.assertIn("< scripts/read_report_metrics.php 2>/dev/null", src)
+            self.assertNotIn("artisan tinker", src)
             self.assertNotIn("continue-on-error", src)
         td = (WF / TD).read_text()
         self.assertIn("cancel-in-progress: false", td)
@@ -191,3 +194,19 @@ exit "${GH_STATUS:-0}"
         self.assertEqual(self.execute(SLOW, "Check Pi secrets", **defaults)[0], 0)
         for key in defaults:
             self.assertNotEqual(self.execute(SLOW, "Check Pi secrets", **dict(defaults, **{key: ""}))[0], 0)
+
+    def test_collector_uses_one_read_only_connection(self):
+        source = (ROOT / "scripts/read_report_metrics.php").read_text()
+        for token in ("SET TRANSACTION READ ONLY", "$db->beginTransaction();", "$db->rollBack();", "echo json_encode"):
+            self.assertIn(token, source)
+        begin = source.index("$db->beginTransaction();")
+        self.assertLess(source.index("SET TRANSACTION READ ONLY"), begin)
+        self.assertIn("!$pdo->inTransaction()", source[begin:])
+        self.assertIn("$db->getReadPdo() !== $pdo", source[begin:])
+        self.assertIn("$db->getPdo() !== $pdo", source[begin:])
+        self.assertIn("finally {", source[begin:])
+        self.assertLess(source.index("$db->rollBack();"), source.index("echo json_encode"))
+        self.assertNotIn("->commit(", source)
+        self.assertNotIn("->pluck(", source)
+        self.assertNotIn("SELECT *", source.upper())
+        self.assertIn("CAST(ROUND(@@global.long_query_time * 1000) AS UNSIGNED)", source)

@@ -35,6 +35,7 @@ jobs:
           sparse-checkout: |
             .github/actions/production-ssh-trust
             scripts/report_metrics.py
+            scripts/read_report_metrics.php
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Configure pinned production SSH trust
@@ -62,32 +63,9 @@ jobs:
           if ! result="$(
             ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 \
               -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts \
-              "${PI_SSH_USER}@${PI_SSH_HOST}" bash 2>/dev/null <<'REMOTE' | python3 -I scripts/report_metrics.py td059-decision-b
-          set -euo pipefail
-          cd /home/admin/backend
-          php artisan tinker --execute='
-          $memberIds = \Illuminate\Support\Facades\DB::table("StudentClass")->whereNotNull("PackageID")->where("PackageID", ">", 0)->where("Stop", 0)->pluck("ID")->all();
-          $multi = \Illuminate\Support\Facades\DB::table("StudentClass")->select("PackageID", \Illuminate\Support\Facades\DB::raw("COUNT(*) as c"))->whereNotNull("PackageID")->where("PackageID", ">", 0)->where("Stop", 0)->groupBy("PackageID")->havingRaw("COUNT(*) > 1")->get();
-          $partialAny = 0; $partialReverse = 0; $nullMinutesDeduct = 0; $pkgLedger = 0; $driftMembers = 0;
-          if ($memberIds) {
-            $partialAny = (int) \Illuminate\Support\Facades\DB::table("session_deduction_ledger")->whereIn("student_class_id", $memberIds)->whereNotNull("minutes")->where("minutes", ">", 0)->count();
-            $partialReverse = (int) \Illuminate\Support\Facades\DB::table("session_deduction_ledger")->whereIn("student_class_id", $memberIds)->where("event_type", "reverse")->whereNotNull("minutes")->where("minutes", ">", 0)->count();
-            $nullMinutesDeduct = (int) \Illuminate\Support\Facades\DB::table("session_deduction_ledger")->whereIn("student_class_id", $memberIds)->where("event_type", "deduct")->whereNull("minutes")->count();
-            $pkgLedger = (int) \Illuminate\Support\Facades\DB::table("package_session_ledger")->count();
-            $driftMembers = $partialAny > 0 ? (int) \Illuminate\Support\Facades\DB::table("session_deduction_ledger")->whereIn("student_class_id", $memberIds)->whereNotNull("minutes")->where("minutes", ">", 0)->distinct("student_class_id")->count("student_class_id") : 0;
-          }
-          echo json_encode([
-            "ok" => true,
-            "monitor" => "td059-decision-b",
-            "multi_member_packages" => $multi->count(),
-            "partial_minutes_signal" => $partialAny,
-            "partial_minutes_reverse" => $partialReverse,
-            "null_minutes_deduct_blind_spot" => $nullMinutesDeduct,
-            "package_session_ledger_rows" => $pkgLedger,
-            "personal_partial_member_courses" => $driftMembers,
-          ], JSON_THROW_ON_ERROR), PHP_EOL;
-          '
-          REMOTE
+              "${PI_SSH_USER}@${PI_SSH_HOST}" \
+              'cd "$HOME/backend" && REPORT_td059-decision-b=td059-decision-b php -d display_errors=stderr' \
+              < scripts/read_report_metrics.php 2>/dev/null | python3 -I scripts/report_metrics.py td059-decision-b
           )"; then
             echo "::error::Report unavailable. No decision or notification was made."
             exit 1
