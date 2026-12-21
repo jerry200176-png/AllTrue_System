@@ -430,11 +430,11 @@ for (const width of [375, 1280]) for (const [size, theme] of [['standard', 'ligh
     await page.getByTestId('ledger-payment-receipt-72').focus(); await page.keyboard.press('Enter');
     const receipt = page.getByTestId('receipt-modal-panel');
     await expect(receipt).toContainText('合成收據802');
-    await receipt.locator('button[title="關閉"]').click();
+    await receipt.getByRole('button', { name: '關閉', exact: true }).click();
     await expect(page.getByTestId('ledger-payment-receipt-72')).toBeFocused();
     await firstReceiptRow.getByRole('button', { name: '查看收據', exact: true }).press('Enter');
     await expect(receipt).toContainText('合成收據801');
-    await receipt.locator('button[title="關閉"]').click();
+    await receipt.getByRole('button', { name: '關閉', exact: true }).click();
     await expect(ledger.getByTestId('ledger-receipt-view-801')).toBeFocused();
     await page.getByTestId('ledger-invoice-501').hover();
     const scan = await new AxeBuilder({ page }).include('#ledger-sec-invoices, #ledger-sec-receipts').analyze();
@@ -457,7 +457,7 @@ for (const width of [375, 1280]) for (const [size, theme] of [['standard', 'ligh
     await expect(historic.getByTestId('ledger-fold-invoices')).toHaveCount(0);
     await page.getByTestId('ledger-receipt-view-900').click();
     await expect(receipt).toContainText('合成收據900');
-    await receipt.locator('button[title="關閉"]').click();
+    await receipt.getByRole('button', { name: '關閉', exact: true }).click();
     await historic.getByRole('button', { name: '關閉學生帳務', exact: true }).click();
     await expect(page.getByTestId('bill-search')).toHaveValue('合成暫停學生');
     await expect(page.getByTestId('bill-document-student-99')).toBeFocused();
@@ -529,7 +529,7 @@ for (const width of [390, 1280]) {
     await exactReceipt.press('Enter');
     const receipt = page.getByTestId('receipt-modal-panel');
     await expect(receipt).toContainText('合成收據802');
-    await receipt.locator('button[title="關閉"]').click();
+    await receipt.getByRole('button', { name: '關閉', exact: true }).click();
     await expect(exactReceipt).toBeFocused();
     expect(receiptIds).toEqual([802]);
     expect(unsafeMethods).toEqual([]);

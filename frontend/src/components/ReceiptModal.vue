@@ -1,100 +1,100 @@
 <template>
-  <div v-if="show" class="modal-overlay" @click.self="$emit('close')">
-    <div
-      ref="panelRef"
-      class="modal receipt-modal"
-      role="dialog"
-      aria-modal="true"
-      aria-label="電子收據"
-      tabindex="-1"
+  <Dialog :open="show" @update:open="(isOpen) => { if (!isOpen) $emit('close'); }">
+    <DialogContent
       data-testid="receipt-modal-panel"
-      @keydown.esc.stop.prevent="$emit('close')"
-      @keydown.tab="onTab"
+      aria-label="電子收據"
+      class="receipt-modal tw:max-h-[90dvh] tw:flex tw:flex-col tw:gap-0 tw:overflow-hidden tw:p-0 tw:sm:max-w-2xl tw:print:max-h-none tw:print:overflow-visible"
+      @open-auto-focus="focusPanel"
+      @close-auto-focus="giveFocusBack"
     >
-      <div class="receipt-header">
-        <h3>電子收據</h3>
-        <button class="ghost icon-btn" @click="$emit('close')" title="關閉">
-          <span class="material-symbols-outlined">close</span>
-        </button>
-      </div>
+      <DialogHeader class="tw:p-6 tw:pr-14 tw:pb-4 tw:text-left">
+        <DialogTitle class="tw:text-tpl-list tw:font-bold tw:text-balance">電子收據</DialogTitle>
+        <DialogDescription class="tw:sr-only">複製或下載的圖片與這裡看到的完全一樣</DialogDescription>
+      </DialogHeader>
 
-      <div v-if="loading" class="receipt-loading">
-        <span class="material-symbols-outlined spin">progress_activity</span>
-        <span>載入中…</span>
-      </div>
-
-      <div v-else-if="error" class="receipt-error">
-        <p>{{ error }}</p>
-        <button class="ghost" @click="$emit('close')">關閉</button>
-      </div>
-
-      <template v-else-if="receipt">
-        <!-- Backfill notice legacy -->
-        <div v-if="receipt.is_backfilled" class="receipt-backfill-notice">
-          <span class="material-symbols-outlined" style="font-size:16px;flex-shrink:0;margin-top:1px">info</span>
-          <span>此收據由系統依舊繳費記錄補建，原始付款方式與日期可能不精確。</span>
+      <div class="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:gap-4 tw:overflow-y-auto tw:px-6 tw:pb-4 tw:text-tpl-body tw:print:overflow-visible">
+        <div v-if="loading" class="receipt-loading tw:flex tw:flex-col tw:gap-3" role="status" aria-label="載入中">
+          <Skeleton class="tw:h-16 tw:w-full tw:rounded-2xl" />
+          <Skeleton class="tw:h-40 tw:w-full tw:rounded-2xl" />
+          <Skeleton class="tw:h-24 tw:w-full tw:rounded-2xl" />
         </div>
 
-        <!-- Billing mode changed since issue (#934) -->
-        <div v-if="receipt.billing_mode_changed" class="receipt-backfill-notice">
-          <span class="material-symbols-outlined" style="font-size:16px;flex-shrink:0;margin-top:1px">warning</span>
-          <span>此課程計費模式已變更，此收據可能已被取代，請以最新繳費紀錄為準。</span>
-        </div>
+        <Alert v-else-if="error" tone="danger" class="receipt-error">
+          <p class="tw:m-0 tw:text-tpl-body">{{ error }}</p>
+          <Button type="button" variant="outline" :class="[control.row, 'tw:mt-3']" data-testid="receipt-retry" @click="retry">再試一次</Button>
+        </Alert>
 
-        <!-- Voided banner -->
-        <div v-if="receipt.status === 'voided'" class="receipt-voided-banner">
-          <span class="material-symbols-outlined">cancel</span>
-          <div>
-            <strong>此收據已作廢</strong>
-            <p v-if="receipt.void_reason">原因：{{ receipt.void_reason }}</p>
-            <p class="voided-meta">作廢時間：{{ formatDateTime(receipt.voided_at) }}</p>
+        <template v-else-if="receipt">
+          <!-- Backfill notice legacy -->
+          <Alert v-if="receipt.is_backfilled" tone="warning" class="receipt-backfill-notice">
+            <p class="tw:m-0 tw:text-tpl-body">此收據由系統依舊繳費記錄補建，原始付款方式與日期可能不精確。</p>
+          </Alert>
+
+          <!-- Billing mode changed since issue (#934) -->
+          <Alert v-if="receipt.billing_mode_changed" tone="warning" class="receipt-backfill-notice">
+            <p class="tw:m-0 tw:text-tpl-body">此課程計費模式已變更，此收據可能已被取代，請以最新繳費紀錄為準。</p>
+          </Alert>
+
+          <!-- Voided banner -->
+          <Alert v-if="receipt.status === 'voided'" tone="danger" class="receipt-voided-banner">
+            <p class="tw:m-0 tw:font-semibold tw:text-tpl-body">此收據已作廢</p>
+            <p v-if="receipt.void_reason" class="tw:m-0 tw:mt-1 tw:text-tpl-body">原因：{{ receipt.void_reason }}</p>
+            <p class="tw:m-0 tw:mt-1 tw:text-tpl-body">作廢時間：{{ formatDateTime(receipt.voided_at) }}</p>
+          </Alert>
+
+          <!-- Receipt document preview: exactly what the image export captures. -->
+          <div class="receipt-preview-wrap tw:flex tw:justify-start tw:overflow-x-auto tw:rounded-2xl tw:bg-muted tw:p-4" :class="{ 'tw:opacity-70': receipt.status === 'voided' }">
+            <BillingDocument ref="docRef" :doc="doc" class="receipt-document" />
           </div>
-        </div>
 
-        <!-- Receipt document preview: exactly what the image export captures. -->
-        <div class="receipt-preview-wrap" :class="{ voided: receipt.status === 'voided' }">
-          <BillingDocument ref="docRef" :doc="doc" class="receipt-document" />
-        </div>
+          <div v-if="snapshot.course_lifecycle_label || snapshot.first_session_note" class="receipt-ops tw:rounded-xl tw:bg-muted tw:px-4 tw:py-3 tw:text-tpl-body tw:text-muted-foreground tw:print:hidden" aria-label="帳務說明">
+            <p v-if="snapshot.course_lifecycle_label" class="tw:m-0">課程狀態：{{ snapshot.course_lifecycle_label }}</p>
+            <p v-if="snapshot.first_session_note" class="tw:m-0 tw:mt-1 tw:first:mt-0">
+              第一堂課：{{ snapshot.first_session_display || '—' }}
+              · {{ snapshot.first_session_note }}
+            </p>
+          </div>
+        </template>
+      </div>
 
-        <div v-if="snapshot.course_lifecycle_label || snapshot.first_session_note" class="receipt-ops" aria-label="帳務說明">
-          <p v-if="snapshot.course_lifecycle_label">課程狀態：{{ snapshot.course_lifecycle_label }}</p>
-          <p v-if="snapshot.first_session_note">
-            第一堂課：{{ snapshot.first_session_display || '—' }}
-            · {{ snapshot.first_session_note }}
-          </p>
-        </div>
+      <Alert v-if="copyState === 'error' && receipt" tone="danger" class="receipt-copy-error tw:mx-6 tw:mb-4 tw:w-auto" role="status" data-testid="receipt-action-error">
+        <p class="tw:m-0 tw:text-tpl-body">{{ copyError }}</p>
+      </Alert>
 
-        <!-- Actions -->
-        <div class="receipt-actions">
-          <button data-testid="copy-receipt-image" class="primary" type="button" :disabled="copyState === 'copying'" @click="copyReceiptImage">
-            <span class="material-symbols-outlined">image</span>
-            {{ copyState === 'copied-image' ? '已複製圖片' : '複製圖片' }}
-          </button>
-          <button data-testid="copy-receipt-text" class="ghost" type="button" :disabled="copyState === 'copying'" @click="copyReceiptText">
-            <span class="material-symbols-outlined">content_copy</span>
-            {{ copyState === 'copied-text' ? '已複製文字' : '複製文字' }}
-          </button>
-          <button data-testid="download-receipt-image" class="ghost" type="button" :disabled="copyState === 'copying'" @click="downloadReceiptImage">
-            <span class="material-symbols-outlined">download</span>
-            下載圖片
-          </button>
-          <button class="ghost" type="button" @click="printReceipt">
-            <span class="material-symbols-outlined">print</span>
-            列印
-          </button>
-          <button v-if="laterLabel" data-testid="receipt-later" class="ghost" type="button" @click="$emit('close')">{{ laterLabel }}</button>
-          <span v-if="copyState === 'error'" class="receipt-copy-error" role="status">{{ copyError }}</span>
-        </div>
-      </template>
-    </div>
-
-    <!-- Void / PDF / legal-info deferred — backend not on main (§R79) -->
-  </div>
+      <!-- Actions -->
+      <DialogFooter v-if="receipt && !loading && !error" class="receipt-actions tw:border-t tw:bg-background tw:p-4 tw:sm:px-6 tw:print:hidden">
+        <Button v-if="laterLabel" type="button" variant="outline" :class="control.row" data-testid="receipt-later" @click="$emit('close')">{{ laterLabel }}</Button>
+        <Button type="button" variant="outline" :class="control.row" @click="printReceipt">
+          <Printer aria-hidden="true" class="tw:size-4" />
+          列印
+        </Button>
+        <Button type="button" variant="outline" :class="control.row" data-testid="download-receipt-image" :disabled="copyState === 'copying'" @click="downloadReceiptImage">
+          <Download aria-hidden="true" class="tw:size-4" />
+          下載圖片
+        </Button>
+        <Button type="button" variant="outline" :class="control.row" data-testid="copy-receipt-text" :disabled="copyState === 'copying'" @click="copyReceiptText">
+          <Copy aria-hidden="true" class="tw:size-4" />
+          {{ copyState === 'copied-text' ? '已複製文字' : '複製文字' }}
+        </Button>
+        <Button type="button" :class="control.row" data-testid="copy-receipt-image" :disabled="copyState === 'copying'" @click="copyReceiptImage">
+          <ImageIcon aria-hidden="true" class="tw:size-4" />
+          {{ copyState === 'copied-image' ? '已複製圖片' : '複製圖片' }}
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
 </template>
 
 <script setup>
 import { ref, computed, watch, nextTick } from 'vue';
-import { trapTab } from '../lib/focusTrap';
+import { Copy, Download, Image as ImageIcon, Printer } from '@lucide/vue';
+import { Alert } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+} from '@/components/ui/dialog';
+import { Skeleton } from '@/components/ui/skeleton';
+import { control } from '@/components/ui/page';
 import {
   adaptPaymentReportReceipt,
   buildReceiptCopyText,
@@ -247,27 +247,32 @@ async function downloadReceiptImage() {
   }
 }
 
-// The receipt can open on top of another overlay (the ledger, #398/#405): take focus,
-// keep Tab inside, close on Escape without closing the overlay underneath, and give
-// focus back when it closes.
-const panelRef = ref(null);
+// The receipt can open on top of another overlay (the ledger, #398/#405): take focus, keep Tab inside (Reka),
+// close only this dialog on Escape, and give focus back when it closes.
 let returnFocusEl = null;
-function onTab(event) {
-  trapTab(event, panelRef.value);
-}
+let panelEl = null;
 watch(() => props.show, (visible) => {
-  if (visible) {
-    returnFocusEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    nextTick(() => panelRef.value?.focus());
-    return;
-  }
+  if (visible) returnFocusEl = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+}, { immediate: true });
+function focusPanel(event) {
+  event.preventDefault();
+  panelEl = event.target;
+  nextTick(() => event.target?.focus?.());
+}
+function giveFocusBack(event) {
+  event.preventDefault();
   const opener = returnFocusEl;
   returnFocusEl = null;
   const target = opener && opener.isConnected ? opener : props.returnFocusTo;
   if (target && target.isConnected && typeof target.focus === 'function') target.focus();
-}, { immediate: true });
+}
 
-watch(() => [props.show, props.reportId], async ([visible, reportId], _previous, onCleanup) => {
+// 再試一次 re-runs the same load through the watcher below.
+const retryKey = ref(0);
+// The retry button unmounts while loading; keep keyboard focus inside the dialog.
+function retry() { retryKey.value += 1; nextTick(() => panelEl?.focus?.()); }
+
+watch(() => [props.show, props.reportId, retryKey.value], async ([visible, reportId], _previous, onCleanup) => {
   let current = true;
   // Abort cannot invalidate a body already being parsed; cleanup also retires this selection.
   const controller = new AbortController();
@@ -279,123 +284,3 @@ watch(() => [props.show, props.reportId], async ([visible, reportId], _previous,
   await loadReceipt(isCurrent, controller.signal);
 }, { immediate: true });
 </script>
-
-<style scoped>
-.modal-overlay {
-  position: fixed; inset: 0; background: rgba(0,0,0,0.4);
-  display: flex; align-items: center; justify-content: center;
-  z-index: 10000; padding: 16px;
-}
-.modal {
-  background: var(--card-bg); border-radius: 14px; padding: 20px;
-  box-shadow: 0 20px 60px rgba(0,0,0,0.2);
-}
-.receipt-modal { width: 100%; max-width: 680px; max-height: 92vh; overflow-y: auto; }
-.receipt-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
-.receipt-header h3 { margin: 0; font-size: 18px; }
-.icon-btn { border: none; background: none; cursor: pointer; padding: 4px; border-radius: 8px; color: var(--text-light); }
-.icon-btn:hover { background: var(--bg); }
-
-.receipt-loading, .receipt-error {
-  text-align: center; padding: 48px 0; color: var(--text-light);
-  display: flex; flex-direction: column; align-items: center; gap: 12px;
-}
-.spin { animation: rotate 1s linear infinite; font-size: 32px; }
-@keyframes rotate { to { transform: rotate(360deg); } }
-
-.receipt-backfill-notice {
-  background: var(--ds-warning-wash); border: 1px solid var(--ds-warning); color: var(--ds-warning);
-  padding: 10px 14px; border-radius: 8px; font-size: 13px; margin-bottom: 12px;
-  display: flex; align-items: flex-start; gap: 6px;
-}
-.receipt-voided-banner {
-  background: var(--ds-danger-wash); border: 1px solid var(--ds-danger); color: var(--ds-danger);
-  padding: 12px 14px; border-radius: 8px; font-size: 13px; margin-bottom: 12px;
-  display: flex; align-items: flex-start; gap: 8px;
-}
-.receipt-voided-banner .material-symbols-outlined { font-size: 20px; flex-shrink: 0; margin-top: 1px; }
-.receipt-voided-banner p { margin: 4px 0 0; }
-.voided-meta { font-size: 11px; opacity: 0.8; }
-
-.receipt-preview-wrap {
-  background: var(--bg); border-radius: 12px; padding: 16px;
-  display: flex; justify-content: center; overflow-x: auto;
-}
-.receipt-preview-wrap.voided { opacity: 0.7; }
-.receipt-ops { margin-top: 12px; padding: 10px 12px; background: var(--ds-canvas-soft); border-radius: 8px; font-size: 12px; color: var(--ds-ink-mute); }
-.receipt-ops p { margin: 0 0 4px; }
-.receipt-ops p:last-child { margin-bottom: 0; }
-@media print {
-  .receipt-ops { display: none; }
-  /* Print the whole receipt, not the scroll window of the modal. */
-  .receipt-modal { max-height: none; overflow: visible; }
-}
-
-.receipt-actions { display: flex; gap: 8px; justify-content: center; margin-top: 16px; flex-wrap: wrap; align-items: center; }
-.receipt-actions button { display: inline-flex; align-items: center; gap: 6px; }
-.receipt-copy-error { flex-basis: 100%; color: var(--ds-danger); font-size: 12px; text-align: center; }
-.receipt-pdf-format { display: flex; gap: 12px; margin-right: 8px; }
-.receipt-format-label { font-size: 12px; display: flex; align-items: center; gap: 4px; cursor: pointer; }
-.receipt-btn-void { color: var(--ds-danger); }
-.receipt-btn-void:hover { background: var(--ds-danger-wash); }
-
-.receipt-legal-setup { display: flex; flex-direction: column; gap: 16px; }
-.receipt-legal-notice {
-  display: flex; align-items: flex-start; gap: 8px; padding: 12px 14px;
-  background: var(--ds-warning-wash); border: 1px solid var(--ds-warning);
-  border-radius: 8px; color: var(--ds-warning); font-size: 13px;
-}
-.receipt-legal-notice p { margin: 4px 0 0; font-size: 12px; }
-.legal-form { display: flex; flex-direction: column; gap: 12px; }
-.legal-form label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; font-weight: 500; }
-.legal-form input, .legal-form textarea {
-  min-height: 38px; border: 1px solid var(--border); border-radius: 8px;
-  padding: 8px 10px; background: var(--bg); color: var(--text); font: inherit; font-size: 13px;
-}
-.legal-form textarea { resize: vertical; min-height: 64px; }
-.legal-form-actions { display: flex; justify-content: flex-end; gap: 8px; }
-
-.tc-overlay {
-  position: fixed; inset: 0; background: rgba(0,0,0,0.4);
-  display: flex; align-items: center; justify-content: center; z-index: 10001; padding: 16px;
-}
-.tc-dialog {
-  background: var(--card-bg); border-radius: 14px; padding: 24px;
-  width: 100%; max-width: 440px; box-shadow: 0 20px 60px rgba(0,0,0,0.2);
-}
-.tc-dialog-title { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 16px; }
-.tc-dialog-desc { margin: 0 0 12px; font-size: 13px; color: var(--text-light); line-height: 1.5; }
-.tc-dialog-info { padding: 8px 12px; background: var(--bg); border-radius: 8px; font-size: 13px; font-weight: 500; margin-bottom: 12px; }
-.tc-dialog-info small { display: block; margin-top: 4px; color: var(--text-light); font-weight: 400; }
-.tc-dialog-label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px; color: var(--text); }
-.tc-dialog-textarea {
-  width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px;
-  font-size: 14px; font-family: inherit; resize: vertical; min-height: 72px; outline: none;
-  background: var(--bg); color: var(--text); box-sizing: border-box;
-}
-.tc-dialog-textarea:focus { border-color: var(--primary-light); box-shadow: 0 0 0 3px rgba(37,99,235,0.08); }
-.tc-dialog-charcount { text-align: right; font-size: 11px; color: var(--text-light); margin-top: 4px; margin-bottom: 16px; }
-.tc-dialog-btns { display: flex; justify-content: flex-end; gap: 8px; }
-
-.primary, .ghost, .tc-btn--danger {
-  display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px;
-  border-radius: 8px; font-size: 13px; font-weight: 500; cursor: pointer;
-  font-family: inherit; transition: all 0.15s; border: 1px solid var(--border);
-}
-.primary { background: var(--primary); border-color: var(--primary); color: var(--ds-on-primary); }
-.primary:hover:not(:disabled) { opacity: 0.9; }
-.primary:disabled { opacity: 0.5; cursor: not-allowed; }
-.ghost { background: transparent; color: var(--text); }
-.ghost:hover:not(:disabled) { background: var(--bg); }
-.tc-btn--danger { background: var(--ds-danger); border-color: var(--ds-danger); color: var(--ds-on-primary); }
-.tc-btn--danger:hover:not(:disabled) { opacity: 0.9; }
-.tc-btn--danger:disabled { background: var(--ds-hairline); border-color: var(--ds-hairline); cursor: not-allowed; }
-
-.fade-enter-active { transition: opacity 0.2s ease; }
-.fade-leave-active { transition: opacity 0.15s ease; }
-.fade-enter-from, .fade-leave-to { opacity: 0; }
-
-@media (max-width: 640px) {
-  .receipt-modal { max-width: 100%; padding: 14px; }
-}
-</style>
