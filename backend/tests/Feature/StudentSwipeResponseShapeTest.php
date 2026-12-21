@@ -20,13 +20,15 @@ class StudentSwipeResponseShapeTest extends TestCase
             'URL' => '', 'TelegramToken' => 'tg-x', 'TelegramChatID' => '', 'TelegramURL' => '',
             'TeachLIFFID' => '', 'TeachLIFF_URL' => '',
         ]);
-        $student = Student::create(['name' => 'ShapeKid', 'CampusID' => $campus->id, 'ClassID' => 1, 'RFID' => 'SH-1', 'enable' => 1]);
+        $student = Student::create(['name' => 'ShapeKid', 'CampusID' => $campus->id, 'ClassID' => 1, 'RFID' => 'SH-1', 'enable' => 1,
+            'TelegramID' => 'fake-tg-a', 'TelegramID1' => 'fake-tg-b', 'TelegramID2' => 'fake-tg-c',
+        ]);
         $swipe = fn () => $this->postJson('/api/v1/swipe-rfid', ['branch_code' => (string) $campus->id, 'rfid' => 'SH-1'], ['Authorization' => 'Bearer shape-token']);
 
         $this->travelTo(today()->setTime(10, 0));
         $in = $swipe()->assertStatus(201);
         $this->assertSame(['ok', 'type', 'action', 'record', 'student', 'class', 'campus'], array_keys($in->json()));
-        $in->assertJson(['ok' => true, 'type' => 'student', 'action' => 'sign_in', 'class' => null, 'campus' => ['TelegramToken' => 'tg-x']]);
+        $in->assertJson(['ok' => true, 'type' => 'student', 'action' => 'sign_in', 'class' => null]);
         $in->assertJsonPath('record.Memo', 'self_study')->assertJsonPath('student.id', $student->id);
 
         $this->travel(30)->seconds();
@@ -40,6 +42,16 @@ class StudentSwipeResponseShapeTest extends TestCase
         $out->assertJson(['action' => 'sign_out']);
         $this->assertNotNull($out->json('record.SignOutDT'));
         $this->assertSame(1, \App\Models\StudentSignIn::count());
+        foreach ([$in, $dup, $out] as $reply) {
+            $this->assertSame(['TelegramToken' => null], $reply->json('campus'));
+            $reply->assertJsonStructure(['student' => ['TelegramID', 'TelegramID1', 'TelegramID2']]);
+            foreach (['TelegramID', 'TelegramID1', 'TelegramID2'] as $field) {
+                $reply->assertJsonPath('student.'.$field, null);
+            }
+            foreach (['tg-x', 'fake-tg-a', 'fake-tg-b', 'fake-tg-c'] as $forbidden) {
+                $this->assertStringNotContainsString($forbidden, $reply->getContent());
+            }
+        }
     }
 
     public function test_failure_while_building_the_response_rolls_the_swipe_back(): void

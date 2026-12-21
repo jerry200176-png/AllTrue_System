@@ -48,8 +48,8 @@ class SwipeRfidEdgeCaseTest extends TestCase
             'LIFFID'         => '',
             'LIFF_URL'       => '',
             'URL'            => '',
-            'TelegramToken'  => '',
-            'TelegramChatID' => '',
+            'TelegramToken'  => 'fake-reader-token',
+            'TelegramChatID' => 'fake-chat-id',
             'TelegramURL'    => '',
             'TeachLIFFID'    => '',
             'TeachLIFF_URL'  => '',
@@ -218,12 +218,15 @@ class SwipeRfidEdgeCaseTest extends TestCase
         ]);
         DB::table('UserCampus')->insert(['CampusID' => $this->campus->id, 'UserID' => $teacher,
             'Admin' => 0, 'Approved' => 1, 'RFID' => 'EDGE-BOUNDARY-TEACHER']);
-        $this->swipe('EDGE-BOUNDARY-TEACHER')->assertStatus(201)->assertJsonPath('action', 'sign_in');
+        $this->swipe('EDGE-BOUNDARY-TEACHER')->assertStatus(201)->assertJsonPath('action', 'sign_in')
+            ->assertJsonPath('campus', ['TelegramChatID' => null, 'TelegramToken' => null]);
         Carbon::setTestNow($start->copy()->addSeconds(60)->addMilliseconds(500));
-        $this->swipe('EDGE-BOUNDARY-TEACHER')->assertOk()->assertJsonPath('action', 'duplicate_ignored');
+        $this->swipe('EDGE-BOUNDARY-TEACHER')->assertOk()->assertJsonPath('action', 'duplicate_ignored')
+            ->assertJsonPath('campus', ['TelegramChatID' => null, 'TelegramToken' => null]);
         $this->assertNull(TeacherSignIn::where('TeacherID', $teacher)->first()->SignOutDT);
         Carbon::setTestNow($start->copy()->addSeconds(61));
-        $this->swipe('EDGE-BOUNDARY-TEACHER')->assertOk()->assertJsonPath('action', 'sign_out');
+        $this->swipe('EDGE-BOUNDARY-TEACHER')->assertOk()->assertJsonPath('action', 'sign_out')
+            ->assertJsonPath('campus', ['TelegramChatID' => null, 'TelegramToken' => null]);
     }
 
     // ── TD-007: 同一 ClassSession 已有 active StudentSignIn 時不應重複建立 ────
