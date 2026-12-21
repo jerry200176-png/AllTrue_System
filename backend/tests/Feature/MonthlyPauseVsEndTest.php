@@ -347,6 +347,72 @@ class MonthlyPauseVsEndTest extends TestCase
         $this->assertGreaterThanOrEqual($last, substr((string) $course->EndDate, 0, 10), 'no live lesson sits after the contract end');
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    public function test_monthly_receipt_reversal_and_retry_do_not_reopen_an_end_or_duplicate_money(bool $legacy): void
+    {
+        $course = $this->monthlyCourse();
+        $bill = $this->monthBill($course);
+        if ($legacy) {
+            // Already closed before dedicated end events were recorded.
+            DB::table('StudentClass')->where('ID', $course->ID)->update(['Stop' => 1, 'closed_reason' => 'settled_pending']);
+            ClassSession::where('StudentClassID', $course->ID)->where('Status', 'scheduled')->update(['Status' => 'cancelled']);
+        } else {
+            $this->lifecycle($course, ['action' => 'pause', 'reason' => 'settled'])->assertOk();
+        }
+        $bill->update(['TotalAmount' => 1650]); // only one lesson was held
+        $this->assertSame(!$legacy, StudentClass::hasRecordedEnd((int) $course->ID));
+        $this->assertSame('settled_pending', $course->fresh()->closed_reason);
+        Carbon::setTestNow('2026-09-05 12:00:00');
+
+        $id = $this->postJson('/api/v1/payment-reports/director-record', [
+            'student_class_id' => $course->ID, 'payment_date' => '2026-09-05',
+            'payment_method' => 'cash', 'amount' => 1650,
+        ], $this->headers())->assertOk()->json('report_id');
+        $uri = "/api/v1/payment-reports/{$id}";
+        $this->putJson("{$uri}/confirm", [], $this->headers())->assertOk();
+        $this->assertSame('paid', $bill->fresh()->Status);
+        $this->assertSame(1650, (int) $bill->payments()->sum('Amount'));
+        $this->assertSame([1, 'settled'], [(int) $course->fresh()->Paid, $course->fresh()->closed_reason]);
+
+        $undo = ['void_reason' => 'Synthetic reversal'];
+        $this->putJson("{$uri}/void", $undo, $this->headers())->assertOk();
+        $this->putJson("{$uri}/void", $undo, $this->headers())->assertStatus(422);
+        $this->assertSame(['unpaid', 0], [$bill->fresh()->Status, (int) $bill->fresh()->PaidAmount]);
+        $this->assertSame(2, $bill->payments()->count());
+        $this->assertSame(0, (int) $bill->payments()->sum('Amount'));
+        $this->assertSame(1, Invoice::where('StudentClassID', $course->ID)->count());
+        $this->assertTrue(StudentClass::hasRecordedEnd((int) $course->ID));
+        $this->assertSame(1, DB::table('security_audit_events')->where('event_type', 'student_class.closed')->count());
+        $this->putJson("/api/v1/student-classes/{$course->ID}", [
+            'payment_type' => 'monthly', 'memo' => 'Corrected note',
+        ], $this->headers())->assertOk();
+        $this->lifecycle($course, ['action' => 'resume'])->assertStatus(409)->assertJsonPath('error_code', 'course_closed_use_renewal');
+        $fresh = $course->fresh();
+        $this->assertSame([1, 0, 'settled_pending'], [(int) $fresh->Stop, (int) $fresh->Paid, $fresh->closed_reason]);
+        $this->assertSame(1650, (int) $this->resolve($fresh)['outstanding']);
+    }
+
+    public function test_monthly_same_day_undo_belongs_to_the_closer_and_restores_the_pause_once(): void
+    {
+        $course = $this->monthlyCourse();
+        $this->lifecycle($course, ['action' => 'pause'])->assertOk();
+        $this->lifecycle($course, ['action' => 'pause', 'reason' => 'settled'])->assertOk();
+        $closed = $course->fresh()->only(['Stop', 'EndDate', 'closed_reason', 'Paid']);
+        $another = $this->director((int) $this->campus->id);
+        $this->postJson("/api/v1/student-classes/{$course->ID}/pause", ['action' => 'resume'],
+            ['Authorization' => "Bearer {$another}"])->assertStatus(409)->assertJsonPath('error_code', 'course_closed_use_renewal');
+        $this->assertEquals($closed, $course->fresh()->only(['Stop', 'EndDate', 'closed_reason', 'Paid']));
+        $this->assertTrue(StudentClass::hasRecordedEnd((int) $course->ID));
+
+        $this->lifecycle($course, ['action' => 'resume'])->assertOk()->assertJsonPath('restored_count', 0);
+        $this->assertTrue(StudentClass::isPausedMonthly($course->fresh()));
+        $this->assertFalse(StudentClass::hasRecordedEnd((int) $course->ID));
+        $this->assertSame(1, DB::table('security_audit_events')->where('event_type', 'student_class.close_reopened')->count());
+        $this->assertSame(0, ClassSession::where('StudentClassID', $course->ID)->where('Status', 'scheduled')->count());
+        $this->assertSame(0, Payment::count());
+    }
+
     public function test_another_campus_cannot_pause_or_end_the_course(): void
     {
         $course = $this->monthlyCourse();
