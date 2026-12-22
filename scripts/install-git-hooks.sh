@@ -9,7 +9,8 @@
 
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-HOOKS_DIR="$(git -C "$REPO_ROOT" rev-parse --git-path hooks)"
+cd "$REPO_ROOT"
+HOOKS_DIR="$(git rev-parse --git-path hooks)"
 
 if [ "${1:-}" = "--uninstall" ]; then
   echo "=== 卸載 git hooks ==="
