@@ -75,7 +75,7 @@
 
 ## E2. 每月 / 每季固定檢查
 
-- [ ] 每月確認 `backup-restore-test.yml` 或 Pi restore drill 成功，並抽查 `Student`、`StudentClass`、`ClassSession` row count 合理
+- [ ] 每月核對上個月的隔離還原紀錄與 `backup-restore-test.yml` 結果。私下核對核心資料表筆數、帳務合計和附件，缺少任一項就保留待查。
 - [ ] 每月下載最新 Drive manifest，確認 manifest 日期與備份日期一致
 - [ ] 每季做一次 offsite restore drill：從 Google Drive 取備份還原到 drill DB，不觸碰 production `AllTrue`
 - [ ] 每半年做一次 full server tabletop：假設 Pi 壞掉，列出從 GitHub + Drive + secrets 重建服務所需步驟與缺口
