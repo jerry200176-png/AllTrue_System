@@ -63,23 +63,36 @@ final class PrivateAttachmentFolders
      */
     public static function openToGroup(string $prefix): void
     {
+        if (!in_array($prefix, self::PREFIXES, true)) {
+            return;
+        }
         foreach (['local' => self::MODE, 'public' => 0070] as $disk => $add) {
             $root = rtrim(Storage::disk($disk)->path($prefix), '/');
-            // The tree itself: a linked prefix folder is not ours to open, and nothing outside this tree is touched.
             $base = is_link($root) ? false : realpath($root);
-            // ponytail: folders are at most prefix/<id>/<uuid>; a stat per folder on each upload (hundreds, not thousands).
-            foreach ([$root, ...(glob($root . '/*', GLOB_ONLYDIR) ?: []), ...(glob($root . '/*/*', GLOB_ONLYDIR) ?: [])] as $dir) {
-                // Never follow a link, at any level: the resolved path must still be inside this attachment tree, so a
-                // link to another folder of the same disk is skipped together with everything under it.
-                $real = realpath($dir);
-                if ($base === false || $real === false || is_link($dir) || ($real !== $base && !str_starts_with($real, $base . DIRECTORY_SEPARATOR))) {
-                    continue;
-                }
-                $mode = fileperms($real) & 07777;
-                // A new folder also loses group write to the usual umask (022), so this is not only for old ones.
-                if (($mode & 0070) !== 0070) {
-                    @chmod($real, $mode | $add); // another owner's folder simply stays as it is
-                }
+            if ($base !== false) {
+                self::openFolder($base, $add, 2);
+            }
+        }
+    }
+
+    /** Visit prefix, id and uuid only. A link is not a directory, even if its target is in the same tree. */
+    private static function openFolder(string $path, int $add, int $levels): void
+    {
+        $stat = @lstat($path);
+        if ($stat === false || ($stat['mode'] & 0170000) !== 0040000 || realpath($path) !== $path) {
+            return;
+        }
+        $mode = $stat['mode'] & 07777;
+        // Umask may remove group write even for a new folder. Another owner's folder simply stays as it is.
+        if (($mode & 0070) !== 0070) {
+            @chmod($path, $mode | $add);
+        }
+        if ($levels === 0) {
+            return;
+        }
+        foreach (@scandir($path, SCANDIR_SORT_NONE) ?: [] as $child) {
+            if (!str_starts_with($child, '.')) {
+                self::openFolder($path . DIRECTORY_SEPARATOR . $child, $add, $levels - 1);
             }
         }
     }

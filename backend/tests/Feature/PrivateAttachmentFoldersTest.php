@@ -84,6 +84,28 @@ class PrivateAttachmentFoldersTest extends TestCase
         File::deleteDirectory($outside);
     }
 
+    public function test_a_link_inside_the_same_tree_does_not_extend_the_two_level_limit(): void
+    {
+        $root = "{$this->root}/bug-reports";
+        mkdir("{$root}/7/u/unrelated", 0700, true);
+        symlink("{$root}/7/u", "{$root}/alias");
+        chmod("{$root}/7/u/unrelated", 0700);
+
+        PrivateAttachmentFolders::openToGroup('bug-reports');
+
+        $this->assertSame('0771', $this->mode('bug-reports/7/u'));
+        $this->assertSame('0700', $this->mode('bug-reports/7/u/unrelated'));
+    }
+
+    public function test_only_attachment_prefixes_can_be_opened(): void
+    {
+        mkdir("{$this->root}/exports", 0700, true);
+
+        PrivateAttachmentFolders::openToGroup('exports');
+
+        $this->assertSame('0700', $this->mode('exports'));
+    }
+
     public function test_a_folder_the_scheduler_made_is_shared_with_the_group_of_its_parent(): void
     {
         $groups = array_values(array_diff(posix_getgroups(), [posix_getegid()]));
