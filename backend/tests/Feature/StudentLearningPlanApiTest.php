@@ -754,6 +754,7 @@ class StudentLearningPlanApiTest extends TestCase
 
             // Pinning B manually to 2026-10-12 consumes that lesson, so A uses 2026-10-02 and 2026-10-12 is NOT
             // falsely advertised as a review slot.
+            $unitA = $plan['units'][0]['id'];
             $unitB = $plan['units'][1]['id'];
             $manual = $this->as($dir)->patchJson("/api/v1/learning-plans/{$plan['id']}/units/{$unitB}", [
                 'planned_start' => '2026-10-12', 'planned_end' => '2026-10-12',
@@ -761,6 +762,20 @@ class StudentLearningPlanApiTest extends TestCase
             $this->assertSame(1, $manual['schedule_summary']['segments'][0]['sessions_available']);
             $this->assertFalse($manual['schedule_summary']['segments'][0]['review_reserved']);
             $this->assertNull($manual['schedule_summary']['segments'][0]['review_date']);
+
+            // Restore B to automatic (still stored on 2026-10-12), then check A complete WITHOUT recalculating:
+            // B still occupies 2026-10-12 in the persisted Gantt, so 2026-10-12 must NOT be advertised as review
+            // until recalculate persists B onto 2026-10-02.
+            $this->as($dir)->patchJson("/api/v1/learning-plans/{$plan['id']}/units/{$unitB}", ['dates_manual' => false])->assertOk();
+            $afterComplete = $this->as($dir)->patchJson("/api/v1/learning-plans/{$plan['id']}/units/{$unitA}", ['completed' => true])->assertOk()->json('data');
+            $this->assertSame('2026-10-12', $afterComplete['units'][1]['planned_start']);
+            $this->assertFalse($afterComplete['schedule_summary']['segments'][0]['review_reserved']);
+            $this->assertNull($afterComplete['schedule_summary']['segments'][0]['review_date']);
+
+            $afterRecalc = $this->as($dir)->postJson("/api/v1/learning-plans/{$plan['id']}/recalculate")->assertOk()->json('data');
+            $this->assertSame('2026-10-02', $afterRecalc['units'][1]['planned_start']);
+            $this->assertTrue($afterRecalc['schedule_summary']['segments'][0]['review_reserved']);
+            $this->assertSame('2026-10-12', $afterRecalc['schedule_summary']['segments'][0]['review_date']);
         } finally {
             Carbon::setTestNow();
         }

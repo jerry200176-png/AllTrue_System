@@ -337,12 +337,31 @@ class StudentLearningPlanController extends Controller
                 $exams,
                 $sessionDates,
             );
-            $segments = array_map(static function (array $seg) use ($units): array {
+            $unfinishedPersistedRanges = $units
+                ->filter(static fn (StudentPlanUnit $u): bool => $u->completed_at === null)
+                ->map(static fn (StudentPlanUnit $u): array => [$u->planned_start->toDateString(), $u->planned_end->toDateString()])
+                ->values()
+                ->all();
+            $segments = array_map(static function (array $seg) use ($units, $unfinishedPersistedRanges): array {
                 $overflowTitles = array_map(
                     static fn (int $idx): string => (string) ($units[$idx]->title ?? ''),
                     $seg['overflow_unit_indexes'],
                 );
                 unset($seg['overflow_unit_indexes']);
+
+                // Never advertise a review slot while a persisted unfinished unit still occupies that lesson date
+                // (e.g. a unit was checked complete without running recalculate yet).
+                if ($seg['review_reserved'] && $seg['review_date'] !== null) {
+                    $reviewDate = $seg['review_date'];
+                    foreach ($unfinishedPersistedRanges as [$uStart, $uEnd]) {
+                        if ($reviewDate >= $uStart && $reviewDate <= $uEnd) {
+                            $seg['review_reserved'] = false;
+                            $seg['review_date'] = null;
+                            $seg['teaching_sessions'] = $seg['sessions_available'];
+                            break;
+                        }
+                    }
+                }
 
                 return $seg + ['overflow_units' => $overflowTitles];
             }, $computed['segments']);
