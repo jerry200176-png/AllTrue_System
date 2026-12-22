@@ -161,7 +161,7 @@ def project(raw):
                 perf=section(raw["perf"], True, days), apache_access=section(raw["apache_access"], False, days))
 
 
-def publish(path):
+def publish(path, output):
     with path.open("rb") as source:
         data = source.read(DEFAULT_MAX_OUTPUT_BYTES + 1)
     require(0 < len(data) <= DEFAULT_MAX_OUTPUT_BYTES)
@@ -169,7 +169,7 @@ def publish(path):
     encoded = json.dumps(result, allow_nan=False, separators=(",", ":")).encode()
     require(len(encoded) <= DEFAULT_MAX_OUTPUT_BYTES)
     # Never rename, log, or upload the remote JSON, even if every check passes.
-    with path.with_name("capacity-baseline.json").open("xb") as target:
+    with output.open("xb") as target:
         target.write(encoded)
     if result["collection_status"] != "complete" or result["output_truncated"]:
         print("::warning::Capacity evidence is incomplete")
@@ -178,6 +178,6 @@ def publish(path):
 
 if __name__ == "__main__":
     try:
-        publish(Path(sys.argv[1]))
+        publish(Path(sys.argv[1]), Path(sys.argv[2]))
     except Exception:
         sys.exit("::error::Capacity evidence unavailable or invalid")

@@ -24,8 +24,12 @@ class PublicCapacity(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.target = self.root/"capacity-baseline.json"
-        self.raw = self.root/"source.tmp"
+        output = self.root/"out"
+        runner = self.root/"runner-temp"
+        output.mkdir()
+        runner.mkdir()
+        self.target = output/"capacity-baseline.json"
+        self.raw = runner/"source.tmp"
         self.args = parse_args(["--perf-dir",tmp.name,"--access-dir",tmp.name,
                                 "--window-end",ENV["CAPACITY_WINDOW_END"]])
 
@@ -45,11 +49,12 @@ class PublicCapacity(unittest.TestCase):
 
     def publish(self,data,ok=True,env=ENV):
         self.raw.write_text(data if isinstance(data,str) else json.dumps(data))
-        result = subprocess.run([sys.executable,"-B",SCRIPT,self.raw],cwd=self.root,
+        result = subprocess.run([sys.executable,"-B",SCRIPT,self.raw,self.target],cwd=self.root,
                                 env=env,capture_output=True,text=True,timeout=6)
         self.assertEqual(result.returncode == 0, ok, result.stdout+result.stderr)
         self.assertNotIn(CANARY, result.stdout+result.stderr)
         self.assertNotIn("Traceback", result.stderr)
+        self.assertFalse((self.raw.parent / self.target.name).exists())
         self.assertEqual(self.target.exists(),ok)
         if ok:
             published = self.target.read_text()
@@ -103,7 +108,7 @@ class PublicCapacity(unittest.TestCase):
     def test_workflow_writes_only_new_artifact_and_bounds_remote_output(self):
         text = WORKFLOW.read_text()
         self.assertIn('head -c 65537 > "$tmp"',text)
-        self.assertIn('python3 -B scripts/infra/public_capacity.py "$tmp"',text)
+        self.assertIn('python3 -B scripts/infra/public_capacity.py "$tmp" out/capacity-baseline.json\n',text)
         self.assertIn("path: out/capacity-baseline.json\n",text)
         self.assertNotIn('path.replace(',text)
         self.assertIn('mktemp "$RUNNER_TEMP/',text)

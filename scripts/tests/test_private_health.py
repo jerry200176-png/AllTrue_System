@@ -61,6 +61,13 @@ class HostPolicy(unittest.TestCase):
         self.assertEqual(self.run_audit(summary=True).stdout,'OK\n')
         self.assertNotEqual(self.run_audit(summary=True, connection='').returncode,0)
 
+    def test_scheduled_failure_uses_the_existing_notifier_mode(self):
+        step = WORKFLOW.read_text().split('- name: Notify ops channel on scheduled failure',1)[1].split('      - name:',1)[0]
+        self.assertIn("failure() && github.event_name == 'schedule'",step)
+        self.assertIn('monitor-alert.sh\\" notify ',step)
+        self.assertIn('notify)  shift; send_notify "$*"', (ROOT/'scripts/monitor-alert.sh').read_text())
+        self.assertIn('>/dev/null 2>/dev/null',step)
+
     def test_aggregate_only_and_no_partial_success(self):
         text=WORKFLOW.read_text()
         self.assertNotIn('pi_key -v',text)

@@ -201,7 +201,7 @@ jobs:
             echo "::error::Capacity check failed"
             exit "$ssh_rc"
           fi
-          python3 -B scripts/infra/public_capacity.py "$tmp"
+          python3 -B scripts/infra/public_capacity.py "$tmp" out/capacity-baseline.json
 
       - name: Upload capacity baseline artifact
         if: steps.capacity_baseline.outcome == 'success' && inputs.collect_capacity_baseline == true
@@ -278,7 +278,7 @@ jobs:
           set -euo pipefail
           ssh -i ~/.ssh/pi_key -o ForwardAgent=no -o BatchMode=yes -o ConnectTimeout=20 -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts \
-            "${PI_USER}@${PI_HOST}" "bash \"\$HOME/scripts/monitor-alert.sh\" notify-required '🖥️ Pi Health Monitor（每日排程）失敗，含夜間資料不變式檢查：${RUN_URL}'" >/dev/null 2>/dev/null
+            "${PI_USER}@${PI_HOST}" "bash \"\$HOME/scripts/monitor-alert.sh\" notify '🖥️ Pi Health Monitor（每日排程）失敗，含夜間資料不變式檢查：${RUN_URL}'" >/dev/null 2>/dev/null
 
       - name: Remove ephemeral client key
         if: always()
