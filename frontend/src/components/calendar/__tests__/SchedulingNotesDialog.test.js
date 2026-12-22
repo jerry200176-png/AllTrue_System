@@ -101,6 +101,40 @@ describe('SchedulingNotesDialog (#6468)', () => {
     expect(w.find(remove).exists()).toBe(false);
   });
 
+  it('discards an inactive calendar on a campus round trip but keeps a normal page switch', async () => {
+    const fetchImpl = vi.fn(async (url) => url.includes('/schedule-chain?')
+      ? ok({ enabled: true, notes_count: 1 })
+      : ok({ data: [example] }));
+    const w = mount({
+      components: { SchedulingNotesDialog },
+      props: ['active', 'revision'],
+      setup: () => ({ getToken: async () => 'tok', fetchImpl }),
+      template: `<KeepAlive :key="'calendar:' + revision">
+        <SchedulingNotesDialog v-if="active" :branch-id="3" :get-token="getToken" :fetch-impl="fetchImpl" />
+      </KeepAlive>`,
+    }, { props: { active: true, revision: 1 } });
+    wrappers.push(w);
+    await flushPromises();
+    await w.setProps({ active: false });
+    await w.setProps({ active: true });
+    await flushPromises();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    await w.setProps({ active: false });
+    invalidateRequestScope();
+    await w.setProps({ revision: 2 });
+    invalidateRequestScope();
+    await w.setProps({ revision: 3, active: true });
+    await flushPromises();
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    await w.get(trigger).trigger('click');
+    await flushPromises();
+    expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([
+      '/api/v1/schedule-chain?branch_id=3',
+      '/api/v1/schedule-chain?branch_id=3',
+      '/api/v1/scheduling-notes?branch_id=3',
+    ]);
+  });
+
   it('does not delete a cached row after changing account before the click', async () => {
     const { w, fetchImpl } = await openFixture(() => ok({ data: [example] }));
     invalidateRequestScope();
