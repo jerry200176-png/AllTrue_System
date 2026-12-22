@@ -224,6 +224,37 @@ class LearningPlanSchedulerTest extends TestCase
         $this->assertSame([], $res['segments'][0]['overflow_unit_indexes']);
     }
 
+    public function test_schedule_by_sessions_does_not_reserve_review_without_closing_exam(): void
+    {
+        // No exams at all: 1 unit with 2 sessions uses both sessions for teaching, never reserving a review slot.
+        $noExams = LearningPlanScheduler::scheduleBySessions(
+            [[]],
+            '2026-12-01',
+            '2026-12-31',
+            [],
+            ['2026-12-10', '2026-12-24'],
+        );
+        $this->assertSame([0 => '2026-12-10..2026-12-24'], $this->ranges($noExams['dates']));
+        $this->assertFalse($noExams['segments'][0]['review_reserved']);
+        $this->assertNull($noExams['segments'][0]['review_date']);
+        $this->assertSame(2, $noExams['segments'][0]['teaching_sessions']);
+
+        // Trailing segment after the last exam: exam 1 reserves review, trailing unit after exam 1 does not.
+        $trailing = LearningPlanScheduler::scheduleBySessions(
+            [['exam_sequence' => 1], ['exam_sequence' => 2]],
+            '2026-10-01',
+            '2026-11-30',
+            [$this->exam(1, '2026-10-20') + ['label' => '第一次段考']],
+            ['2026-10-05', '2026-10-12', '2026-11-05', '2026-11-19'],
+        );
+        $this->assertSame([0 => '2026-10-05..2026-10-05', 1 => '2026-11-05..2026-11-19'], $this->ranges($trailing['dates']));
+        $this->assertTrue($trailing['segments'][0]['review_reserved']);
+        $this->assertSame('2026-10-12', $trailing['segments'][0]['review_date']);
+        $this->assertFalse($trailing['segments'][1]['review_reserved']);
+        $this->assertNull($trailing['segments'][1]['review_date']);
+        $this->assertSame(2, $trailing['segments'][1]['teaching_sessions']);
+    }
+
     public function test_schedule_by_sessions_reports_honest_shortfall_and_overflow_when_lessons_are_short(): void
     {
         // 4 units before exam 1, but student took leave leaving only 2 lessons -> shortfall 2, overflow indexes [2, 3].

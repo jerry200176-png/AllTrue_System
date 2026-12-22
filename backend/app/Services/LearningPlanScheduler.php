@@ -60,8 +60,10 @@ final class LearningPlanScheduler
      *     - Collect sorted active session dates falling inside [segStart, segEnd] (multiple sessions on the same
      *       day count as separate slots).
      *     - If there are no sessions in the segment, fall back to calendar-day dates and report shortfall = count(units).
-     *     - If sessions_available >= units_count + 1, reserve the last session before the exam as a review session
-     *       (`review_reserved = true`, `review_date`) and split the remaining teaching slots evenly across units.
+     *     - If the segment ends in an exam (`$examMeta !== null`) and `sessions_available >= units_count + 1`,
+     *       reserve the last session before the exam as a review session (`review_reserved = true`, `review_date`)
+     *       and split the remaining teaching slots evenly across units. Segments without a closing exam use all
+     *       available sessions for teaching.
      *     - If 0 < sessions_available < units_count, assign 1 slot each to the first sessions_available - 1 units,
      *       compress the rest onto the last available session date, and report `shortfall_sessions` and
      *       `overflow_unit_indexes` honestly without inventing extra classes.
@@ -138,7 +140,7 @@ final class LearningPlanScheduler
                 $overflow = $indexes;
                 $out += self::splitCalendarSegment($indexes, $segStart, $segEnd, $first, $last);
             } else {
-                if ($available >= $unitCount + 1) {
+                if ($examMeta !== null && $available >= $unitCount + 1) {
                     $reviewReserved = true;
                     $reviewDate = gmdate('Y-m-d', $segSessions[$available - 1] * 86400);
                     $teachingSlots = $available - 1;

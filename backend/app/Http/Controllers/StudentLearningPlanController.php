@@ -9,6 +9,7 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\StudentLearningPlan;
 use App\Models\StudentPlanUnit;
+use App\Services\ClassSessionIndexReadService;
 use App\Services\LearningPlanScheduler;
 use App\Services\StudentExamPeriodResolver;
 use App\Services\TeacherScopeService;
@@ -319,8 +320,8 @@ class StudentLearningPlanController extends Controller
         $exams = $this->examRows($student, $plan);
         $next = collect($exams)->first(fn ($e) => $this->day($e['start_date'])->gte($today));
         $sessionDates = $this->scheduledSessionDates($plan);
-        $sessionSummary = null;
-        if ($sessionDates !== []) {
+        $hasCourseSessions = $sessionDates !== [] || $this->hasAnyCourseSessionsInRange($plan);
+        if ($hasCourseSessions) {
             $computed = LearningPlanScheduler::scheduleBySessions(
                 $units->map(fn ($u) => [
                     'exam_sequence' => $u->exam_sequence,
@@ -364,22 +365,41 @@ class StudentLearningPlanController extends Controller
 
     /**
      * #6469 v1: Active teachable ClassSession dates for this course in [plan_start, plan_end].
-     * Excludes held lessons (already taught), cancelled/voided, and all leave/pending-leave statuses.
+     * Reuses ClassSessionIndexReadService's canonical effective-status semantics so ended scheduled rows with an
+     * active present/late/leave sign-in are excluded alongside held/cancelled/leave rows, while voided sign-ins
+     * and future sign-in residue do not consume a scheduled slot.
      *
      * @return list<string> Y-m-d dates in chronological order (duplicates preserved = multiple lessons on one day)
      */
     private function scheduledSessionDates(StudentLearningPlan $plan): array
     {
-        return ClassSession::query()
-            ->where('StudentClassID', $plan->student_class_id)
-            ->where('Status', SessionStatus::SCHEDULED)
-            ->whereBetween('SessionDate', [$plan->plan_start->toDateString(), $plan->plan_end->toDateString()])
-            ->orderBy('SessionDate')
-            ->orderBy('StartTime')
-            ->pluck('SessionDate')
-            ->map(static fn ($d): string => substr((string) $d, 0, 10))
+        [$effectiveSql, $effectiveBindings] = ClassSessionIndexReadService::effectiveStatusSelect();
+
+        return DB::table('ClassSession as cs')
+            ->leftJoin('StudentSingIn as si', function ($join): void {
+                $join->on('si.ClassSessionID', '=', 'cs.id')
+                    ->whereRaw(ClassSessionIndexReadService::LATEST_SIGN_IN_SQL);
+            })
+            ->where('cs.StudentClassID', $plan->student_class_id)
+            ->where('cs.Status', SessionStatus::SCHEDULED)
+            ->whereBetween('cs.SessionDate', [$plan->plan_start->toDateString(), $plan->plan_end->toDateString()])
+            ->select(['cs.SessionDate'])
+            ->selectRaw($effectiveSql, $effectiveBindings)
+            ->orderBy('cs.SessionDate')
+            ->orderBy('cs.StartTime')
+            ->get()
+            ->filter(static fn (object $row): bool => strtolower((string) $row->effective_status) === SessionStatus::SCHEDULED)
+            ->map(static fn (object $row): string => substr((string) $row->SessionDate, 0, 10))
             ->values()
             ->all();
+    }
+
+    private function hasAnyCourseSessionsInRange(StudentLearningPlan $plan): bool
+    {
+        return ClassSession::query()
+            ->where('StudentClassID', $plan->student_class_id)
+            ->whereBetween('SessionDate', [$plan->plan_start->toDateString(), $plan->plan_end->toDateString()])
+            ->exists();
     }
 
     /** @return list<array{sequence: int, label: string, start_date: string, academic_year: int, semester: int}> in date order */

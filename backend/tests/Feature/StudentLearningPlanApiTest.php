@@ -613,7 +613,7 @@ class StudentLearningPlanApiTest extends TestCase
         $s4 = $seedSession('2026-11-05');
         $s5 = $seedSession('2026-11-19');
         // Before exam 3 (12-01..01-03): 1 scheduled lesson -> D on 12-15 (exact fit, no review).
-        $seedSession('2026-12-15');
+        $s6 = $seedSession('2026-12-15');
 
         $created = $this->create($dir, $student, $course, $tpl, ['plan_end' => '2027-01-15'])->assertCreated();
         $plan = $created->json('data');
@@ -671,8 +671,88 @@ class StudentLearningPlanApiTest extends TestCase
         $this->assertSame('2026-09-25', $short['units'][0]['planned_start']);
         $this->assertSame('2026-11-12', $short['units'][2]['planned_start']);
 
+        // Cancelling the very last scheduled session (s6) across the entire plan MUST preserve shortfall reporting
+        // instead of dropping back to total_shortfall_sessions = 0.
+        $s6->update(['Status' => 'cancelled']);
+        $allGone = $this->as($dir)->postJson("/api/v1/learning-plans/{$plan['id']}/recalculate")->assertOk()->json('data');
+        $this->assertSame('sessions', $allGone['schedule_summary']['mode']);
+        $this->assertSame(2, $allGone['schedule_summary']['total_shortfall_sessions']);
+        $this->assertSame(['B'], $allGone['schedule_summary']['segments'][0]['overflow_units']);
+        $this->assertSame(['D'], $allGone['schedule_summary']['segments'][1]['overflow_units']);
+
         // Archived plan refuses recalculate.
         $this->as($dir)->patchJson("/api/v1/learning-plans/{$plan['id']}", ['status' => 'archived'])->assertOk();
         $this->as($dir)->postJson("/api/v1/learning-plans/{$plan['id']}/recalculate")->assertUnprocessable();
+    }
+
+    public function test_recalculate_excludes_ended_scheduled_sessions_with_active_signin_while_keeping_voided_and_future_residue(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-10-05 20:00:00', 'Asia/Taipei'));
+        try {
+            $campus = (int) CampusFactory::new()->create()->id;
+            $dir = $this->staff('A', $campus);
+            $teacher = $this->staff('T', $campus);
+            $student = $this->student($campus);
+            $course = $this->course($student, $teacher['id']);
+            $this->exams($campus);
+            $tpl = $this->template($campus); // A, B before exam 1 (10-20)
+
+            $mkSession = fn (string $date): ClassSession => ClassSession::create([
+                'StudentClassID' => $course->ID,
+                'SessionDate' => $date,
+                'StartTime' => '18:00:00',
+                'EndTime' => '19:00:00',
+                'Status' => 'scheduled',
+                'Note' => '',
+            ]);
+            $mkSignIn = function (ClassSession $session, string $status, bool $deducted = true, ?string $voidedAt = null) use ($course, $student, $teacher, $campus): void {
+                \Illuminate\Support\Facades\DB::table('StudentSingIn')->insert([
+                    'StudentClassID' => $course->ID,
+                    'StudentID' => $student->id,
+                    'TeacherID' => $teacher['id'],
+                    'RecordedByUserID' => $teacher['id'],
+                    'GradeID' => 1,
+                    'SubjectID' => 1,
+                    'Get1byID' => 0,
+                    'Hours' => 1,
+                    'Memo' => '',
+                    'SignInDT' => $session->SessionDate . ' 18:00:00',
+                    'SignOutDT' => $session->SessionDate . ' 19:00:00',
+                    'MDT' => '2026-10-05 20:00:00',
+                    'ClassSessionID' => $session->id,
+                    'Status' => $status,
+                    'PersonType' => 'student',
+                    'CampusID' => $campus,
+                    'SessionDeducted' => $deducted ? 1 : 0,
+                    'VoidedAt' => $voidedAt,
+                ]);
+            };
+
+            // Ended scheduled lesson with active present sign-in -> effectively attended -> MUST be excluded.
+            $endedAttended = $mkSession('2026-09-25');
+            $mkSignIn($endedAttended, 'present', true);
+
+            // Ended scheduled lesson whose only sign-in was voided -> still available -> MUST be kept.
+            $endedVoided = $mkSession('2026-10-02');
+            $mkSignIn($endedVoided, 'present', true, '2026-10-03 10:00:00');
+
+            // Future scheduled lesson with deducted sign-in residue -> still scheduled -> MUST be kept.
+            $futureResidue = $mkSession('2026-10-12');
+            $mkSignIn($futureResidue, 'present', true);
+
+            // Future scheduled lesson with non-deducted active leave sign-in -> effectively leave -> MUST be excluded.
+            $futureLeave = $mkSession('2026-10-16');
+            $mkSignIn($futureLeave, 'leave', false);
+
+            $plan = $this->create($dir, $student, $course, $tpl, ['plan_end' => '2026-10-31'])->assertCreated()->json('data');
+
+            // Only 2026-10-02 and 2026-10-12 remain available for A & B (exact fit, no review reserved).
+            $this->assertSame('A 2026-10-02..2026-10-02', $this->ranges($plan['units'])[0]);
+            $this->assertSame('B 2026-10-12..2026-10-12', $this->ranges($plan['units'])[1]);
+            $this->assertSame(2, $plan['schedule_summary']['segments'][0]['sessions_available']);
+            $this->assertFalse($plan['schedule_summary']['segments'][0]['review_reserved']);
+        } finally {
+            Carbon::setTestNow();
+        }
     }
 }
