@@ -344,6 +344,25 @@ class AttendanceEndedSessionsSubstituteTest extends TestCase
         self::assertSame(-1, (int) DB::table('package_session_ledger')->where('package_id', $course->PackageID)->sum('delta'));
     }
 
+    public function test_every_ended_unmarked_status_checks_the_subject_before_backfill(): void
+    {
+        [, $token, , $session, , $course] = $this->sharedConflict();
+        foreach (ClassSession::ENDED_UNMARKED_STATUSES as $state) {
+            DB::table('ClassSession')->where('id', $session->id)->update(['Status' => $state]);
+            $this->postAttendance($token, $session)->assertUnprocessable()->assertJsonPath('code', 'lesson_subject_conflict');
+            $item = collect($this->callEndedSessions($token)->assertOk()->json('data'))->firstWhere('id', $session->id);
+            self::assertSame($state, $item['session_status']);
+            self::assertTrue($item['subject_review_required']);
+            self::assertSame($state, $session->fresh()->Status);
+        }
+        foreach (['StudentSingIn', 'LearningRecord'] as $table) {
+            $this->assertDatabaseMissing($table, ['ClassSessionID' => $session->id]);
+        }
+        $this->assertDatabaseMissing('session_deduction_ledger', ['class_session_id' => $session->id]);
+        $this->assertDatabaseMissing('package_session_ledger', ['package_id' => $course->PackageID]);
+        self::assertSame(10, (int) DB::table('course_packages')->where('id', $course->PackageID)->value('remaining_sessions'));
+    }
+
     public function test_unconfigured_teacher_is_not_a_conflict(): void
     {
         [, $token, $to, $session] = $this->sharedConflict();

@@ -396,6 +396,16 @@ describe('#6223 — handoff from the director day to attendance', () => {
     expect(writes).toEqual([]);
   });
 
+  it.each(['attended', 'completed'])('holds an already taught %s lesson that still lacks a mark', async state => {
+    const held = { ...lesson, status: state, session_status: state, subject_review_required: true };
+    await open({ role: 'teacher', ended: () => list([held]) });
+    expect(makeup().text()).toContain('課程已上，缺點名紀錄');
+    expect(makeup().text()).toContain('科目待核對');
+    expect(makeup().find('select').exists()).toBe(false);
+    expect(action(makeup(), '補登')).toBeUndefined();
+    expect(writes).toEqual([]);
+  });
+
   it.each(['director', 'teacher'])('keeps a conflicting subject out of single, deferred and batch marks for %s', async role => {
     const hold = { ...scheduled, subject_review_required: true };
     const ok = { ...scheduled, id: 49, class_session_id: 49, student_id: 27, student_name: '另一堂' };

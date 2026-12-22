@@ -378,8 +378,8 @@ class AttendanceController extends Controller
         }
 
         $review = AttendanceSubjectGuard::conflicts($items
-            ->filter(fn ($cs) => in_array(strtolower((string) $cs->Status), ['scheduled', 'absent'], true)
-                && (int) $cs->getAttribute('effective_teacher') !== (int) $cs->studentClass?->TeacherID)
+            // endedUnmarked() already selects every eligible state, including taught lessons awaiting backfill.
+            ->filter(fn ($cs) => (int) $cs->getAttribute('effective_teacher') !== (int) $cs->studentClass?->TeacherID)
             ->map(fn ($cs) => [(int) $cs->StudentClassID, (int) $cs->getAttribute('effective_teacher')]));
         $sessions->getCollection()->transform(function (ClassSession $cs) use ($subjectNames, $teacherNames, $review) {
             $sc = $cs->studentClass;
@@ -400,8 +400,7 @@ class AttendanceController extends Controller
                 'subject_name' => $subjectNames[$subjectId] ?? '—',
                 'teacher_name' => $teacherNames[$teacherId] ?? '—',
                 'session_status' => $sessionStatus,
-                'subject_review_required' => in_array($sessionStatus, ['scheduled', 'absent'], true)
-                    && isset($review[$cs->StudentClassID][$teacherId]),
+                'subject_review_required' => isset($review[$cs->StudentClassID][$teacherId]),
             ];
         });
 
