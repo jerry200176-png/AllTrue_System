@@ -19,13 +19,13 @@ class SharedPackageSlipOneSlipTest extends TestCase
 {
     use RefreshDatabase;
 
-    private function package(string $mode = 'count'): array
+    private function package(string $mode = 'count', int $sessions = 10): array
     {
         $campus = CampusFactory::new()->create();
         $student = Student::create(['name' => '學生', 'CampusID' => $campus->id, 'ClassID' => 1, 'enable' => 1, 'MDT' => now()]);
         $pkg = CoursePackage::create([
             'student_id' => $student->id, 'campus_id' => $campus->id, 'name' => '英數方案',
-            'total_sessions' => 10, 'remaining_sessions' => 10, 'used_sessions' => 0,
+            'total_sessions' => $sessions, 'remaining_sessions' => $sessions, 'used_sessions' => 0,
             'rate' => 1650, 'rate_unit' => 'session', 'class_type' => 'one_on_one', 'paid' => false, 'stop' => false, 'enabled' => true,
         ]);
         foreach ([1 => '國文', 2 => '英文'] as $sid => $name) {
@@ -37,7 +37,7 @@ class SharedPackageSlipOneSlipTest extends TestCase
             $members[] = StudentClass::create([
                 'StudentID' => $student->id, 'GradeID' => 1, 'SubjectID' => $id, 'TeacherID' => 1,
                 'by1' => 1, 'Period' => 4, 'StartDate' => now()->subDays(3)->toDateString(),
-                'TotalHours' => 0, 'SessionCount' => 10, 'RemainingSessions' => 10, 'UsedSessions' => 0,
+                'TotalHours' => 0, 'SessionCount' => $sessions, 'RemainingSessions' => $sessions, 'UsedSessions' => 0,
                 'Rate' => 1650, 'Charge' => 0, 'Pay' => 0, 'Paid' => 0, 'Stop' => 0,
                 'PackageID' => $pkg->id, 'ScheduleMode' => $mode, 'MDate' => now(),
             ]);
@@ -101,7 +101,7 @@ class SharedPackageSlipOneSlipTest extends TestCase
         $only = $this->addSlipSession($second, 1);
         $other = Student::create(['name' => '其他學生', 'CampusID' => $first->student->CampusID, 'ClassID' => 1, 'enable' => 1, 'MDT' => now()]);
         foreach ([['StudentID' => $other->id], ['PackageID' => null], ['Stop' => 1],
-            ['ClassType' => 'tutoring'], ['ScheduleMode' => 'date']] as $i => $overrides) {
+            ['ClassType' => 'tutoring'], ['ClassType' => '  TuToRiNg  '], ['ScheduleMode' => 'date']] as $i => $overrides) {
             $excluded = $first->replicate();
             $excluded->forceFill($overrides)->save();
             $this->addSlipSession($excluded, 3 + $i);
@@ -110,6 +110,68 @@ class SharedPackageSlipOneSlipTest extends TestCase
             ->assertOk()->assertJsonCount(1, 'sessions')
             ->assertJsonPath('sessions.0.class_session_id', $only->id)
             ->assertJsonPath('sessions.0.subject', '英文');
+    }
+
+    public function test_each_subject_lists_all_eight_dates_but_only_one_package_amount(): void
+    {
+        [[$first, $second], $token] = $this->package('count', 8);
+        $dates = [];
+        $subjects = [];
+        foreach (range(1, 8) as $day) {
+            $dates[] = $this->addSlipSession($day % 2 ? $first : $second, $day)->id;
+            $subjects[] = $day % 2 ? '國文' : '英文';
+        }
+        foreach ([$first, $second] as $course) {
+            $slip = $this->withToken($token)->getJson("/api/v1/alerts/tuition-slip/{$course->ID}")
+                ->assertOk()->assertJsonPath('charge', 13200)->assertJsonPath('estimated_amount', 13200)
+                ->assertJsonPath('remaining_sessions', 8)->assertJsonPath('charged_sessions', null)
+                ->assertJsonCount(8, 'sessions');
+            $this->assertSame($dates, array_column($slip->json('sessions'), 'class_session_id'));
+            $this->assertSame($subjects, array_column($slip->json('sessions'), 'subject'));
+        }
+    }
+
+    public function test_tutoring_member_still_cannot_generate_a_payment_slip(): void
+    {
+        [[$first, $second], $token] = $this->package();
+        $first->forceFill(['ClassType' => 'tutoring'])->save();
+        $this->addSlipSession($second, 2);
+        $this->withToken($token)->getJson("/api/v1/alerts/tuition-slip/{$first->ID}")
+            ->assertStatus(422)->assertJsonMissingPath('sessions');
+    }
+
+    public function test_excluded_course_cannot_borrow_dates_from_two_eligible_courses(): void
+    {
+        [[$first, $second], $token] = $this->package();
+        $leaving = $first->replicate();
+        $leaving->save();
+        $this->addSlipSession($first, 1);
+        $this->addSlipSession($second, 2);
+        $own = $this->addSlipSession($leaving, 3);
+
+        // The selected course leaves after it was read, before the current member list is fetched.
+        $moved = false;
+        StudentClass::retrieved(static function (StudentClass $row) use (&$moved, $leaving): void {
+            if (!$moved && $row->is($leaving)) {
+                $moved = true;
+                DB::table('StudentClass')->where('ID', $leaving->ID)->update(['PackageID' => null]);
+            }
+        });
+        $this->withToken($token)->getJson("/api/v1/alerts/tuition-slip/{$leaving->ID}")
+            ->assertOk()->assertJsonPath('subject', '國文')->assertJsonCount(1, 'sessions')
+            ->assertJsonPath('sessions.0.class_session_id', $own->id);
+        $this->assertTrue($moved);
+    }
+
+    public function test_only_one_active_member_keeps_its_own_subject_and_dates(): void
+    {
+        [[$first, $second], $token] = $this->package();
+        $this->addSlipSession($second, 1);
+        $own = $this->addSlipSession($first, 2);
+        $second->forceFill(['Stop' => 1])->save();
+        $this->withToken($token)->getJson("/api/v1/alerts/tuition-slip/{$first->ID}")
+            ->assertOk()->assertJsonPath('subject', '國文')->assertJsonCount(1, 'sessions')
+            ->assertJsonPath('sessions.0.class_session_id', $own->id);
     }
 
     public function test_member_with_inconsistent_package_ownership_never_exposes_sibling_dates(): void

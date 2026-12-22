@@ -1069,8 +1069,9 @@ class AlertController extends Controller
             $members = StudentClass::query()->where('PackageID', $package->id)->where('StudentID', $sc->StudentID)
                 ->where('Stop', 0)->orderBy('ID')->get()
                 ->filter(fn (StudentClass $m) => ($m->ScheduleMode ?? 'count') === 'count'
-                    && strtolower(trim((string) ($m->ClassType ?? ''))) !== 'tutoring');
-            if ($members->contains($sc) && $members->count() > 1) {
+                    && strtolower(trim($m->ClassType ?? '')) !== 'tutoring');
+            // With only the selected course, its own subject and dates are unchanged.
+            if ($members->contains($sc)) {
                 $slipCourseIds = $members->modelKeys();
                 $subject = $members->map(fn (StudentClass $m) => $this->subjectLabel($m))->unique()->implode('、');
             }
