@@ -18,11 +18,13 @@ use Database\Factories\CampusFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Tests\Concerns\AssertsQueryBudget;
 use Tests\TestCase;
 
 /** 學生學習計畫 API (#4970 step 4a). Fake data only; "today" is frozen at 2026-11-13 (ROC 115, semester 1). */
 class StudentLearningPlanApiTest extends TestCase
 {
+    use AssertsQueryBudget;
     use RefreshDatabase;
 
     protected function setUp(): void
@@ -732,6 +734,51 @@ class StudentLearningPlanApiTest extends TestCase
         $this->as($teacher)->patchJson("$path/units/$u", ['completed' => true])->assertForbidden();
         $this->assertDatabaseHas('student_learning_plans', ['id' => $plan['id'], 'title' => $plan['title']]);
         $this->assertDatabaseHas('student_plan_units', ['id' => $u, 'completed_at' => null]);
+    }
+
+    public function test_plan_list_has_a_fixed_query_budget_and_keeps_course_windows_separate(): void
+    {
+        $campus = (int) CampusFactory::new()->create()->id;
+        $student = $this->student($campus);
+        $dir = $this->staff('A', $campus);
+        $teacher = $this->staff('T', $campus);
+        $template = $this->template($campus);
+        $this->exams($campus);
+        $path = "/api/v1/students/{$student->id}/learning-plans";
+        $seed = function (int $i) use ($student, $teacher, $dir, $template): int {
+            $course = $this->course($student, $teacher['id']);
+            $row = $this->create($dir, $student, $course, $template, [
+                'plan_start' => $i === 1 ? '2026-10-22' : '2026-09-01',
+                'plan_end' => $i === 2 ? '2026-10-15' : '2026-12-10',
+            ])->assertCreated()->json('data');
+            if ($i < 5) {
+                ClassSession::create([
+                    'StudentClassID' => $course->ID, 'SessionDate' => '2026-10-05',
+                    'StartTime' => '16:00:00', 'EndTime' => '17:00:00',
+                    'Status' => $i === 3 ? 'cancelled' : 'scheduled', 'Note' => '',
+                ]);
+            }
+
+            return $row['id'];
+        };
+        $ids = [$seed(0)];
+        $this->as($dir)->getJson($path)->assertOk();
+        $one = $this->assertQueryCountAtMost(25, fn () => $this->as($dir)->getJson($path)->assertOk()->assertJsonCount(1, 'data'));
+        for ($i = 1; $i < 8; $i++) {
+            $ids[] = $seed($i);
+        }
+        $eight = $this->assertQueryCountAtMost($one + 1, function () use ($path, $dir, $ids): void {
+            $plans = collect($this->as($dir)->getJson($path)->assertOk()->assertJsonCount(8, 'data')->json('data'))->keyBy('id');
+            $this->assertSame(1, $plans[$ids[0]]['schedule_summary']['segments'][0]['sessions_available']);
+            $this->assertSame('calendar', $plans[$ids[1]]['schedule_summary']['mode']);
+            $this->assertSame('2026-12-01', $plans[$ids[1]]['next_exam']['start_date']);
+            $this->assertNull($plans[$ids[2]]['schedule_summary']['segments'][0]['exam_date']);
+            $this->assertNull($plans[$ids[2]]['next_exam']);
+            $this->assertSame('sessions', $plans[$ids[3]]['schedule_summary']['mode']);
+            $this->assertSame(0, $plans[$ids[3]]['schedule_summary']['segments'][0]['sessions_available']);
+            $this->assertSame('calendar', $plans[$ids[7]]['schedule_summary']['mode']);
+        });
+        $this->assertSame($one, $eight, 'Batch queries must be independent of plan count.');
     }
 
     public function test_director_never_gets_dates_from_a_reassigned_course(): void

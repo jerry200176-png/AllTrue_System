@@ -3,17 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\ScopesLearningPlanAccess;
-use App\Models\ClassSession;
 use App\Models\CurriculumTemplate;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\StudentLearningPlan;
 use App\Models\StudentPlanUnit;
-use App\Services\ClassSessionIndexReadService;
+use App\Services\LearningPlanCalendar;
 use App\Services\LearningPlanScheduler;
-use App\Services\StudentExamPeriodResolver;
 use App\Services\TeacherScopeService;
-use App\Support\SessionStatus;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -21,6 +18,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 /**
+ * @phpstan-import-type Calendar from LearningPlanCalendar
+ *
  * 學生學習計畫 API (#4970 step 4a). Campus-scoped; archive, never delete. Units are copied from a template and
  * dated by LearningPlanScheduler from the exam periods inside the plan range (any term).
  * Reads: director, super_admin, a teacher for courses visible to them (StudentClass::visibleToTeacher).
@@ -32,7 +31,7 @@ class StudentLearningPlanController extends Controller
 
     private const DATE = ['date_format:Y-m-d'];
 
-    public function __construct(private StudentExamPeriodResolver $exams)
+    public function __construct(private LearningPlanCalendar $calendar)
     {
     }
 
@@ -72,8 +71,10 @@ class StudentLearningPlanController extends Controller
 
         $scoresBySubject = $this->latestExamScoresBySubject($student);
 
-        $plans = $q->with('units')->orderByDesc('id')->get()->map(function (StudentLearningPlan $plan) use ($student, $scoresBySubject) {
-            $data = $this->present($plan, $student);
+        $plans = $q->with('units')->orderByDesc('id')->get();
+        $calendars = $this->calendar->forPlans($student, $plans->all());
+        $plans = $plans->map(function (StudentLearningPlan $plan) use ($calendars, $scoresBySubject) {
+            $data = $this->present($plan, $calendars[$plan->id]);
             $normalizedSubject = null;
             if ($data['course_subject'] ?? null) {
                 $normalizedSubject = TeacherScopeService::normalizeSubjectName((string) $data['course_subject']);
@@ -139,9 +140,7 @@ class StudentLearningPlanController extends Controller
                 StudentPlanUnit::create(['plan_id' => $plan->id, 'sort_order' => $i + 1, 'title' => $u->title, 'note' => $u->note,
                     'exam_sequence' => $u->exam_sequence, 'planned_start' => $start->toDateString(), 'planned_end' => $end->toDateString()]);
             }
-            $this->applySchedule($plan);
-
-            return response()->json(['data' => $this->present($plan->load('units'), $current)], 201);
+            return $this->planResponse($plan, $current, true, 201);
         });
 
         if ($error instanceof JsonResponse) {
@@ -180,11 +179,7 @@ class StudentLearningPlanController extends Controller
             }
             $locked->update(array_filter(['title' => isset($data['title']) ? trim($data['title']) : null, 'status' => $data['status'] ?? null],
                 fn ($v) => $v !== null) + ['plan_start' => $start->toDateString(), 'plan_end' => $end->toDateString()]);
-            if (isset($data['plan_start']) || isset($data['plan_end'])) {
-                $this->applySchedule($locked);
-            }
-
-            return null;
+            return isset($data['plan_start']) || isset($data['plan_end']);
         });
     }
 
@@ -227,11 +222,7 @@ class StudentLearningPlanController extends Controller
                     : ($u->completed_at === null ? ['completed_at' => now(), 'completed_by' => $request->attributes->get('auth_user')?->id] : []);
             }
             $u->update($changes);
-            if (!$hasDates && isset($data['dates_manual']) && !$data['dates_manual']) {
-                $this->applySchedule($locked);
-            }
-
-            return null;
+            return !$hasDates && isset($data['dates_manual']) && !$data['dates_manual'];
         });
     }
 
@@ -247,9 +238,7 @@ class StudentLearningPlanController extends Controller
             if ((int) $course->Stop !== 0) {
                 return '這門課已停課，不能重新排程';
             }
-            $this->applySchedule($locked);
-
-            return null;
+            return true;
         });
     }
 
@@ -277,7 +266,10 @@ class StudentLearningPlanController extends Controller
         return [$student, $course];
     }
 
-    /** Build the response from the same ownership snapshot as the write. */
+    /**
+     * Build the response from the same ownership snapshot as the write.
+     * @param callable(StudentLearningPlan, StudentClass): (bool|string) $fn Return a validation message or whether to reschedule.
+     */
     private function mutate(Request $request, StudentLearningPlan $plan, callable $fn): JsonResponse
     {
         return DB::transaction(function () use ($request, $plan, $fn) {
@@ -289,79 +281,65 @@ class StudentLearningPlanController extends Controller
                 ->where('student_class_id', $course->ID)->lockForUpdate()->first();
             abort_if($locked === null, 404);
 
-            $error = $fn($locked, $course);
-            if ($error !== null) {
-                return response()->json(['message' => $error], 422);
+            $reschedule = $fn($locked, $course);
+            if (is_string($reschedule)) {
+                return response()->json(['message' => $reschedule], 422);
             }
 
-            return response()->json(['data' => $this->present($locked->load('units'), $student)]);
+            return $this->planResponse($locked, $student, $reschedule);
         });
     }
 
-    /** Re-date every unfinished, non-manual unit from active class sessions (or calendar fallback) and exams. */
-    private function applySchedule(StudentLearningPlan $plan): void
+    /** Compute the written dates and response from one calendar, including an empty calendar. */
+    private function planResponse(StudentLearningPlan $plan, Student $student, bool $reschedule, int $status = 200): JsonResponse
     {
-        $units = $plan->units()->get()->values();
-        $student = Student::query()->find($plan->student_id);
-        $exams = $this->examRows($student, $plan);
-        $sessionDates = $this->scheduledSessionDates($plan);
-        $unitInputs = $units->map(fn ($u) => [
-            'exam_sequence' => $u->exam_sequence,
-            'dates_manual' => (bool) $u->dates_manual,
-            'completed' => $u->completed_at !== null,
-            'planned_start' => $u->planned_start->toDateString(),
-            'planned_end' => $u->planned_end->toDateString(),
-        ])->all();
+        $plan->load('units');
+        $calendar = $this->calendar->forPlans($student, [$plan])[$plan->id];
 
-        $dates = $sessionDates !== []
-            ? LearningPlanScheduler::scheduleBySessions(
-                $unitInputs,
-                $plan->plan_start->toDateString(),
-                $plan->plan_end->toDateString(),
-                $exams,
-                $sessionDates,
-            )['dates']
-            : LearningPlanScheduler::schedule(
-                $units->map(fn ($u) => [
-                    'exam_sequence' => $u->exam_sequence,
-                    'dates_manual' => (bool) $u->dates_manual || $u->completed_at !== null,
-                ])->all(),
-                $plan->plan_start->toDateString(),
-                $plan->plan_end->toDateString(),
-                $exams,
-            );
-
-        foreach ($units as $i => $u) {
-            if (isset($dates[$i])) {
-                $u->update(['planned_start' => $dates[$i]['start'], 'planned_end' => $dates[$i]['end']]);
+        $computed = $reschedule ? $this->schedule($plan, $calendar) : null;
+        if ($computed !== null) {
+            $units = $plan->units->values();
+            // The scheduler omits completed and manual units, including the calendar fallback.
+            foreach ($computed['dates'] as $i => $range) {
+                $u = $units[$i];
+                $u->fill(['planned_start' => $range['start'], 'planned_end' => $range['end']]);
+                if ($u->isDirty(['planned_start', 'planned_end']) && !$u->save()) {
+                    throw new \RuntimeException('Could not save a learning plan unit');
+                }
             }
         }
+
+        return response()->json(['data' => $this->present($plan, $calendar, $computed)], $status);
     }
 
-    /** Stored fields plus derived (never stored) percent_done, units_behind, next_exam and schedule_summary (#6469). */
-    private function present(StudentLearningPlan $plan, ?Student $student): array
+    /** @param Calendar $calendar */
+    private function schedule(StudentLearningPlan $plan, array $calendar): array
+    {
+        return LearningPlanScheduler::scheduleBySessions(
+            $plan->units->values()->map(fn ($u) => [
+                'exam_sequence' => $u->exam_sequence,
+                'dates_manual' => (bool) $u->dates_manual,
+                'completed' => $u->completed_at !== null,
+                'planned_start' => $u->planned_start->toDateString(),
+                'planned_end' => $u->planned_end->toDateString(),
+            ])->all(),
+            $plan->plan_start->toDateString(),
+            $plan->plan_end->toDateString(),
+            $calendar['exams'],
+            $calendar['dates'],
+        );
+    }
+
+    /** @param Calendar $calendar */
+    private function present(StudentLearningPlan $plan, array $calendar, ?array $computed = null): array
     {
         $today = now()->startOfDay();
         $units = $plan->units->values();
         $done = $units->filter(fn ($u) => $u->completed_at !== null)->count();
-        $exams = $this->examRows($student, $plan);
+        $exams = $calendar['exams'];
         $next = collect($exams)->first(fn ($e) => $this->day($e['start_date'])->gte($today));
-        $sessionDates = $this->scheduledSessionDates($plan);
-        $hasCourseSessions = $sessionDates !== [] || $this->hasAnyCourseSessionsInRange($plan);
-        if ($hasCourseSessions) {
-            $computed = LearningPlanScheduler::scheduleBySessions(
-                $units->map(fn ($u) => [
-                    'exam_sequence' => $u->exam_sequence,
-                    'dates_manual' => (bool) $u->dates_manual,
-                    'completed' => $u->completed_at !== null,
-                    'planned_start' => $u->planned_start->toDateString(),
-                    'planned_end' => $u->planned_end->toDateString(),
-                ])->all(),
-                $plan->plan_start->toDateString(),
-                $plan->plan_end->toDateString(),
-                $exams,
-                $sessionDates,
-            );
+        if ($calendar['has_sessions']) {
+            $computed ??= $this->schedule($plan, $calendar);
             $staleUnfinishedRanges = [];
             foreach ($units as $idx => $u) {
                 if ($u->completed_at !== null || $u->dates_manual) {
@@ -416,60 +394,6 @@ class StudentLearningPlanController extends Controller
             'next_exam' => $next === null ? null : $next + ['days_left' => (int) $today->diffInDays($this->day($next['start_date']))],
             'schedule_summary' => $sessionSummary,
         ];
-    }
-
-    /**
-     * #6469 v1: Active teachable ClassSession dates for this course in [plan_start, plan_end].
-     * Reuses ClassSessionIndexReadService's canonical effective-status semantics so ended scheduled rows with an
-     * active present/late/leave sign-in are excluded alongside held/cancelled/leave rows, while voided sign-ins
-     * and future sign-in residue do not consume a scheduled slot.
-     *
-     * @return list<string> Y-m-d dates in chronological order (duplicates preserved = multiple lessons on one day)
-     */
-    private function scheduledSessionDates(StudentLearningPlan $plan): array
-    {
-        [$effectiveSql, $effectiveBindings] = ClassSessionIndexReadService::effectiveStatusSelect();
-
-        return DB::table('ClassSession as cs')
-            ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
-            ->where('sc.StudentID', $plan->student_id)
-            ->whereRaw(ClassSessionIndexReadService::HIDE_STOPPED_SCHEDULED_SQL)
-            ->where(function ($query): void {
-                $query->whereNull('cs.SubjectID')->orWhereColumn('cs.SubjectID', 'sc.SubjectID');
-            })
-            ->leftJoin('StudentSingIn as si', function ($join): void {
-                $join->on('si.ClassSessionID', '=', 'cs.id')
-                    ->whereRaw(ClassSessionIndexReadService::LATEST_SIGN_IN_SQL);
-            })
-            ->where('cs.StudentClassID', $plan->student_class_id)
-            ->where('cs.Status', SessionStatus::SCHEDULED)
-            ->whereBetween('cs.SessionDate', [$plan->plan_start->toDateString(), $plan->plan_end->toDateString()])
-            ->select(['cs.SessionDate'])
-            ->selectRaw($effectiveSql, $effectiveBindings)
-            ->orderBy('cs.SessionDate')
-            ->orderBy('cs.StartTime')
-            ->get()
-            ->filter(static fn (object $row): bool => strtolower((string) $row->effective_status) === SessionStatus::SCHEDULED)
-            ->map(static fn (object $row): string => substr((string) $row->SessionDate, 0, 10))
-            ->values()
-            ->all();
-    }
-
-    private function hasAnyCourseSessionsInRange(StudentLearningPlan $plan): bool
-    {
-        return ClassSession::query()
-            ->where('StudentClassID', $plan->student_class_id)
-            ->whereBetween('SessionDate', [$plan->plan_start->toDateString(), $plan->plan_end->toDateString()])
-            ->exists();
-    }
-
-    /** @return list<array{sequence: int, label: string, start_date: string, academic_year: int, semester: int}> in date order */
-    private function examRows(?Student $student, StudentLearningPlan $plan): array
-    {
-        return $student === null ? [] : $this->exams->forRange($student, $plan->plan_start, $plan->plan_end)->map(fn ($p) => [
-            'sequence' => (int) $p->seq, 'label' => (string) $p->label, 'start_date' => $p->start_date->toDateString(),
-            'academic_year' => (int) $p->academic_year, 'semester' => (int) $p->semester,
-        ])->all();
     }
 
     private function day(string $date): Carbon
