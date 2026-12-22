@@ -156,6 +156,8 @@ const hiddenCount = computed(() => Math.max(0, props.doc.sessions.length - MAX_S
   --slip-leave-wash: var(--ds-print-leave-wash);
   --slip-paper: var(--ds-print-paper);
   flex: 0 0 auto;
+  /* Never stretched to the preview's height: the PNG is captured at this box's height, so the lesson rows below it were cut off. */
+  align-self: flex-start;
   width: 580px;
   box-sizing: border-box;
   background: var(--slip-paper);
