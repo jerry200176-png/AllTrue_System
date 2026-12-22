@@ -6,7 +6,7 @@ import { studentProfileApi as api } from '../../lib/studentProfileApi';
 import { getSubjectLabel, GRADES, SUBJECTS } from '../../lib/constants';
 import { ymdInTaipei } from '../../lib/sessionDates';
 import {
-  STATE_LABELS, activeCourses, barSpan, buildTimeline, currentPlans, dateRangeText, examMarkers, latestExamScoreText, lessonDoneText, markerPercent, summaryText, unitAriaText, unitState,
+  STATE_LABELS, activeCourses, barSpan, buildTimeline, currentPlans, dateRangeText, examMarkers, latestExamScoreText, lessonDoneText, markerPercent, scheduleSummaryBadges, summaryText, unitAriaText, unitState,
 } from '../../lib/learningPlanGantt';
 import CurriculumTemplatesPanel from '../CurriculumTemplatesPanel.vue';
 import ConfirmDialog from '../app-overlay/ConfirmDialog.vue';
@@ -74,7 +74,7 @@ const chart = (plan) => {
   const units = [...(plan.units || [])].sort((a, b) => a.sort_order - b.sort_order);
   const late = units.filter(u => unitState(u, today.value) === 'behind');
   const agrees = late.length === plan.units_behind;
-  return { timeline, units, agrees, firstBehind: agrees ? late[0] : null, markers: examMarkers(timeline, plan), todayPercent: markerPercent(timeline, today.value) };
+  return { timeline, units, agrees, firstBehind: agrees ? late[0] : null, markers: examMarkers(timeline, plan), todayPercent: markerPercent(timeline, today.value), scheduleBadges: scheduleSummaryBadges(plan.schedule_summary, today.value) };
 };
 
 // Open the chart with the today line about a third from the left of the visible track (start if today is before the plan, end if after).
@@ -284,6 +284,9 @@ async function submitRange() {
   if (!r || !r.start || !r.end) { actionError.value = '請填計畫開始日與結束日'; return; }
   if (await write(`/learning-plans/${r.plan.id}`, 'PATCH', { plan_start: r.start, plan_end: r.end }, r.plan)) editingRange.value = null;
 }
+async function recalculatePlan(plan) {
+  await write(`/learning-plans/${plan.id}/recalculate`, 'POST', {}, plan);
+}
 // The Action button closes the dialog and fires confirm in one click: clear after the click so confirmArchive still sees it.
 const closeConfirm = (open) => { if (!open) queueMicrotask(() => { archiving.value = null; }); };
 async function confirmArchive() {
@@ -345,10 +348,13 @@ onBeforeUnmount(() => { scope += 1; loadSeq += 1; templateSeq += 1; });
               </Button>
               <Badge v-else variant="outline">{{ c.agrees ? summaryText(s.plan).behind : '落後進度待核對' }}</Badge>
               <Badge variant="outline">{{ summaryText(s.plan).exam }}</Badge>
+              <Badge v-if="c.scheduleBadges.reviewText" variant="outline" data-testid="plan-review-date">{{ c.scheduleBadges.reviewText }}</Badge>
+              <Badge v-if="c.scheduleBadges.shortfallText" variant="destructive" data-testid="plan-shortfall">{{ c.scheduleBadges.shortfallText }}</Badge>
               <Badge v-if="latestExamScoreText(s.plan.latest_exam_score)" variant="outline" data-testid="latest-exam-score">{{ latestExamScoreText(s.plan.latest_exam_score) }}</Badge>
               <span class="tw:text-sm tw:text-muted-foreground">計畫期間 {{ s.plan.plan_start }} 至 {{ s.plan.plan_end }}</span>
             </div>
             <div v-if="!readOnly" class="tw:flex tw:flex-wrap tw:gap-2">
+              <Button v-if="s.plan.schedule_summary?.mode === 'sessions'" variant="outline" class="tw:min-h-11" :disabled="saving" data-testid="recalculate-plan-btn" @click="recalculatePlan(s.plan)">依課表重算</Button>
               <Button variant="outline" class="tw:min-h-11" :disabled="saving" @click="openRange(s.plan)">調整計畫期間</Button>
               <Button variant="outline" class="tw:min-h-11" :disabled="saving" @click="archiving = s.plan">封存計畫</Button>
             </div>

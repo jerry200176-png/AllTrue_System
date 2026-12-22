@@ -683,6 +683,58 @@ describe('student learning plan Gantt (#4970 step 4b)', () => {
     expect(w.find('[data-testid="latest-exam-score"]').exists()).toBe(false);
   });
 
+  it('shows exam-countdown review date, shortfall badge, and recalculates by schedule (#6469)', async () => {
+    const sessionPlan = {
+      ...PLAN,
+      schedule_summary: {
+        mode: 'sessions',
+        total_shortfall_sessions: 2,
+        segments: [
+          {
+            exam_sequence: 2,
+            exam_label: '第二次段考',
+            exam_date: '2026-12-01',
+            review_reserved: true,
+            review_date: '2026-11-28',
+            shortfall_sessions: 2,
+            overflow_units: ['代數', '方程式'],
+          },
+        ],
+      },
+    };
+    plans = [sessionPlan];
+    routes['POST /api/v1/learning-plans/5/recalculate'] = () => json({ data: sessionPlan });
+    const w = mountGantt(); await flushPromises();
+
+    expect(w.get('[data-testid="plan-review-date"]').text()).toBe('第二次段考考前複習 11/28');
+    expect(w.get('[data-testid="plan-shortfall"]').text()).toBe('缺 2 堂（代數、方程式）');
+    const btn = w.get('[data-testid="recalculate-plan-btn"]');
+    expect(btn.text()).toBe('依課表重算');
+
+    await btn.trigger('click'); await flushPromises();
+    expect(calls.filter((c) => c.method === 'POST')).toEqual([
+      { method: 'POST', url: '/api/v1/learning-plans/5/recalculate', body: {} },
+    ]);
+    expect(calls.filter((c) => c.method === 'GET' && c.url.endsWith('/learning-plans'))).toHaveLength(2);
+
+    document.body.appendChild(w.element);
+    const axeRes = await axe.run(w.element, { rules: { 'color-contrast': { enabled: false } } });
+    expect(axeRes.violations).toEqual([]);
+    w.element.remove();
+
+    plans = [{ ...PLAN, schedule_summary: { mode: 'calendar', total_shortfall_sessions: 0, segments: [] } }];
+    await w.setProps({ studentId: 2 }); await flushPromises();
+    expect(w.find('[data-testid="plan-review-date"]').exists()).toBe(false);
+    expect(w.find('[data-testid="plan-shortfall"]').exists()).toBe(false);
+    expect(w.find('[data-testid="recalculate-plan-btn"]').exists()).toBe(false);
+
+    plans = [sessionPlan];
+    routes['POST /api/v1/learning-plans/5/recalculate'] = () => json({ message: 'Forbidden' }, 403);
+    await w.setProps({ studentId: 3 }); await flushPromises();
+    await w.get('[data-testid="recalculate-plan-btn"]').trigger('click'); await flushPromises();
+    expect(w.find('[data-testid="recalculate-plan-btn"]').exists()).toBe(false);
+  });
+
   it('has no axe violations (colour contrast is checked in the browser)', async () => {
     const w = mountGantt(); await flushPromises();
     document.body.appendChild(w.element);

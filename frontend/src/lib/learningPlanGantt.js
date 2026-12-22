@@ -153,3 +153,27 @@ export function latestExamScoreText(latest) {
   }
   return `最近段考：${latest.round_title} ${formatScoreNum(latest.score)} 分${deltaText}${suffix}`;
 }
+
+/** #6469: Compact exam-countdown session summary badges for the learning-plan header. */
+export function scheduleSummaryBadges(summary, today = '') {
+  if (!summary || summary.mode !== 'sessions' || !Array.isArray(summary.segments)) {
+    return { reviewText: '', shortfallText: '' };
+  }
+  const reviewSegs = summary.segments.filter((s) => s?.review_reserved && formatMd(s.review_date));
+  const reviewSeg = (today && reviewSegs.find((s) => s.review_date >= today)) || reviewSegs[0] || null;
+  const reviewLabel = reviewSeg?.exam_label ? `${reviewSeg.exam_label}考前複習` : '考前複習';
+  const reviewText = reviewSeg ? `${reviewLabel} ${formatMd(reviewSeg.review_date)}` : '';
+
+  const shortfall = Number(summary.total_shortfall_sessions);
+  let shortfallText = '';
+  if (Number.isInteger(shortfall) && shortfall > 0) {
+    const overflow = summary.segments
+      .flatMap((s) => (Array.isArray(s?.overflow_units) ? s.overflow_units : []))
+      .filter((t) => typeof t === 'string' && t.trim());
+    const preview = overflow.length > 2
+      ? `（${overflow.slice(0, 2).join('、')}等 ${overflow.length} 單元）`
+      : overflow.length > 0 ? `（${overflow.join('、')}）` : '';
+    shortfallText = `缺 ${shortfall} 堂${preview}`;
+  }
+  return { reviewText, shortfallText };
+}

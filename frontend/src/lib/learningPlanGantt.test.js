@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  addDays, barSpan, buildTimeline, dayNumber, examMarkers, formatMd, markerPercent, summaryText, unitAriaText, unitState,
+  addDays, barSpan, buildTimeline, dayNumber, examMarkers, formatMd, markerPercent, scheduleSummaryBadges, summaryText, unitAriaText, unitState,
 } from './learningPlanGantt';
 
 const u = (s, e, extra = {}) => ({ title: '分數', planned_start: s, planned_end: e, completed_at: null, dates_manual: false, ...extra });
@@ -78,5 +78,53 @@ describe('texts', () => {
       .toEqual({ percent: '完成 40%', behind: '落後 2 個單元', exam: '距離段考二還有 7 天' });
     expect(summaryText({ percent_done: 0, units_behind: 0, next_exam: null }).exam).toBe('計畫期間內沒有後續段考');
     expect(summaryText({ next_exam: { label: '期末', days_left: 0 } }).exam).toBe('期末 就是今天');
+  });
+});
+
+describe('scheduleSummaryBadges (#6469)', () => {
+  it('returns empty strings when summary is absent, calendar-mode, or malformed', () => {
+    expect(scheduleSummaryBadges(null)).toEqual({ reviewText: '', shortfallText: '' });
+    expect(scheduleSummaryBadges({ mode: 'calendar', total_shortfall_sessions: 0, segments: [] }))
+      .toEqual({ reviewText: '', shortfallText: '' });
+    expect(scheduleSummaryBadges({ mode: 'sessions', total_shortfall_sessions: 0, segments: null }))
+      .toEqual({ reviewText: '', shortfallText: '' });
+  });
+
+  it('picks the next upcoming review date when today is supplied and falls back to the first reserved segment', () => {
+    const summary = {
+      mode: 'sessions',
+      total_shortfall_sessions: 0,
+      segments: [
+        { exam_label: '第一次段考', review_reserved: true, review_date: '2026-10-12', overflow_units: [] },
+        { exam_label: '第二次段考', review_reserved: true, review_date: '2026-11-28', overflow_units: [] },
+      ],
+    };
+    expect(scheduleSummaryBadges(summary, '2026-11-13')).toEqual({
+      reviewText: '第二次段考考前複習 11/28',
+      shortfallText: '',
+    });
+    expect(scheduleSummaryBadges(summary, '2026-12-20')).toEqual({
+      reviewText: '第一次段考考前複習 10/12',
+      shortfallText: '',
+    });
+  });
+
+  it('formats shortfall sessions with up to two overflow unit titles or a count summary', () => {
+    expect(scheduleSummaryBadges({
+      mode: 'sessions',
+      total_shortfall_sessions: 1,
+      segments: [{ exam_label: null, review_reserved: true, review_date: '2026-11-28', overflow_units: ['方程式'] }],
+    })).toEqual({
+      reviewText: '考前複習 11/28',
+      shortfallText: '缺 1 堂（方程式）',
+    });
+    expect(scheduleSummaryBadges({
+      mode: 'sessions',
+      total_shortfall_sessions: 3,
+      segments: [{ exam_label: '期末', review_reserved: false, review_date: null, overflow_units: ['分數', '代數', '方程式'] }],
+    })).toEqual({
+      reviewText: '',
+      shortfallText: '缺 3 堂（分數、代數等 3 單元）',
+    });
   });
 });
