@@ -531,14 +531,15 @@ class AttendanceController extends Controller
                 $status = 'leave';
             }
 
-            // Founder 2026-12-03: a shared lesson plan that has used everything it bought takes no new lesson until renewed.
-            if (!in_array($status, AttendanceStatus::deductibleCodes(), true)
-                && AttendanceSubjectGuard::blocked($studentClass, (int) $classSession->id)) {
+            // The authenticated teacher takes precedence. A director can also select a teacher
+            // without creating a substitution row. Validate both that selection and the occurrence.
+            $deductible = in_array($status, AttendanceStatus::deductibleCodes(), true);
+            if (($authTeacherId <= 0 && AttendanceSubjectGuard::incompatible($studentClass, $effectiveTeacherId))
+                || (!$deductible && AttendanceSubjectGuard::blocked($studentClass, (int) $classSession->id))) {
                 throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(
                     AttendanceSubjectGuard::response(AttendanceSubjectGuard::MESSAGE), 422));
             }
-            if (in_array($status, AttendanceStatus::deductibleCodes(), true)
-                && ($refusal = app(SharedPackagePlanningService::class)->lessonRefusal($studentClass, (int) $classSession->id ?: null))) {
+            if ($deductible && ($refusal = app(SharedPackagePlanningService::class)->lessonRefusal($studentClass, (int) $classSession->id ?: null))) {
                 // Thrown, not returned: a lesson slot created above for this check-in must roll back with it.
                 throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(AttendanceSubjectGuard::response($refusal), 422));
             }
