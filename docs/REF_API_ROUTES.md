@@ -789,6 +789,7 @@
 
 | Method | URI | Action | Auth |
 |--------|-----|--------|------|
+| GET | `api/v1/scheduling-notes` | `RescheduleChainController@indexNotes` | role+campus |
 | POST | `api/v1/scheduling-notes` | `RescheduleChainController@storeNote` | role+campus |
 | DELETE | `api/v1/scheduling-notes/{id}` | `RescheduleChainController@destroyNote` | role+campus |
 

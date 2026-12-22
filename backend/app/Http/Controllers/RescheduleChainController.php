@@ -11,6 +11,7 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Services\RescheduleChainPlanner;
 use App\Support\LearningRecordMutableOwnership;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -31,8 +32,33 @@ class RescheduleChainController extends Controller
     public function show(Request $request): JsonResponse
     {
         $campusId = (int) $request->query('branch_id');
+        $enabled = $this->mayUse($request, $campusId);
 
-        return response()->json(['enabled' => $this->mayUse($request, $campusId)]);
+        return response()->json([
+            'enabled' => $enabled,
+            'notes_count' => $enabled ? $this->activeNotesQuery($campusId)->count() : 0,
+        ]);
+    }
+
+    /** #6468 phase 1: visible, editable list of all active scheduling notes for a pilot campus (no hidden memory). */
+    public function indexNotes(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'branch_id' => 'required|integer|min:1',
+            'student_id' => 'nullable|integer|min:1',
+        ]);
+        $campusId = (int) $data['branch_id'];
+        if (!$this->mayUse($request, $campusId)) {
+            return response()->json(['message' => 'Forbidden'], 403);
+        }
+        $query = $this->activeNotesQuery($campusId);
+        if (!empty($data['student_id'])) {
+            $query->where('scheduling_notes.student_id', (int) $data['student_id']);
+        }
+        $presented = $this->planner->presentNotes($query->orderBy('scheduling_notes.id')->get());
+        usort($presented, static fn (array $a, array $b): int => [$a['student_name'], $a['id']] <=> [$b['student_name'], $b['id']]);
+
+        return response()->json(['data' => $presented]);
     }
 
     public function plan(Request $request): JsonResponse
@@ -131,6 +157,19 @@ class RescheduleChainController extends Controller
 
         return $wanted && LearningRecordMutableOwnership::protectedRecordForSlot($courseId, $wanted['old_date'], $wanted['old_start_time'])
             ? response()->json(['message' => '這堂課老師已寫評量，請用一般調課處理。', 'code' => 'session_protected'], 409) : null;
+    }
+
+    /** @return Builder<SchedulingNote> */
+    private function activeNotesQuery(int $campusId): Builder
+    {
+        $studentTable = (new Student())->getTable();
+
+        return SchedulingNote::query()
+            ->select('scheduling_notes.*')
+            ->join($studentTable, "{$studentTable}.id", '=', 'scheduling_notes.student_id')
+            ->whereNull('scheduling_notes.removed_at')
+            ->where('scheduling_notes.campus_id', $campusId)
+            ->where("{$studentTable}.CampusID", $campusId);
     }
 
     private function mayUse(Request $request, int $campusId): bool

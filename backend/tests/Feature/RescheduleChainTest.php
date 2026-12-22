@@ -321,8 +321,58 @@ class RescheduleChainTest extends TestCase
 
         config(["feature_flags.values.FEATURE_SCHEDULE_CHAIN_CAMPUS_{$this->campus}" => false]);
         $this->plan($a)->assertStatus(403);
-        $this->api()->getJson("/api/v1/schedule-chain?branch_id={$this->campus}")->assertOk()->assertJsonPath('enabled', false);
+        $this->api()->getJson("/api/v1/scheduling-notes?branch_id={$this->campus}")->assertStatus(403);
+        $this->api()->getJson("/api/v1/schedule-chain?branch_id={$this->campus}")->assertOk()
+            ->assertJsonPath('enabled', false)
+            ->assertJsonPath('notes_count', 0);
         $this->assertSame($before, $this->snapshot());
+    }
+
+    public function test_campus_scheduling_notes_list_is_visible_scoped_and_excludes_removed_or_transferred_students(): void
+    {
+        $far = (int) Campus::factory()->create()->id;
+        config(["feature_flags.values.FEATURE_SCHEDULE_CHAIN_CAMPUS_{$far}" => true]);
+        $stranger = $this->director($far);
+
+        $s1 = Student::create(['name' => '乙學生', 'CampusID' => $this->campus, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        $s2 = Student::create(['name' => '甲學生', 'CampusID' => $this->campus, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        $moved = Student::create(['name' => '轉校生', 'CampusID' => $far, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+
+        $n1 = SchedulingNote::create(['campus_id' => $this->campus, 'student_id' => $s1->id, 'kind' => 'fixed']);
+        $n2 = SchedulingNote::create([
+            'campus_id' => $this->campus,
+            'student_id' => $s2->id,
+            'kind' => 'unavailable',
+            'weekday' => 3,
+            'start_time' => '18:00:00',
+            'end_time' => '20:00:00',
+        ]);
+        SchedulingNote::create(['campus_id' => $this->campus, 'student_id' => $s1->id, 'kind' => 'unavailable', 'weekday' => 5, 'removed_at' => now()]);
+        SchedulingNote::create(['campus_id' => $this->campus, 'student_id' => $moved->id, 'kind' => 'fixed']);
+        SchedulingNote::create(['campus_id' => $far, 'student_id' => $moved->id, 'kind' => 'fixed']);
+
+        $this->api()->getJson("/api/v1/schedule-chain?branch_id={$this->campus}")
+            ->assertOk()
+            ->assertJsonPath('enabled', true)
+            ->assertJsonPath('notes_count', 2);
+
+        $rows = $this->api()->getJson("/api/v1/scheduling-notes?branch_id={$this->campus}")
+            ->assertOk()
+            ->json('data');
+        $this->assertSame([$n1->id, $n2->id], array_column($rows, 'id'));
+        $this->assertSame(['乙學生', '甲學生'], array_column($rows, 'student_name'));
+
+        $filtered = $this->api()->getJson("/api/v1/scheduling-notes?branch_id={$this->campus}&student_id={$s2->id}")
+            ->assertOk()
+            ->json('data');
+        $this->assertCount(1, $filtered);
+        $this->assertSame($n2->id, $filtered[0]['id']);
+
+        $this->api($stranger)->getJson("/api/v1/scheduling-notes?branch_id={$this->campus}")->assertStatus(403);
+
+        $teacherToken = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $this->teacher, 'token' => $teacherToken, 'expires_at' => now()->addDay()]);
+        $this->api($teacherToken)->getJson("/api/v1/scheduling-notes?branch_id={$this->campus}")->assertStatus(403);
     }
 
     /** A wants Friday 18:00, which B holds. Both have the same one-to-one teacher. @return array{0: ClassSession, 1: ClassSession} */
