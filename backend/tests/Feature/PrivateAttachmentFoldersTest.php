@@ -97,6 +97,18 @@ class PrivateAttachmentFoldersTest extends TestCase
         $this->assertSame('0700', $this->mode('bug-reports/7/u/unrelated'));
     }
 
+    public function test_a_different_group_cannot_inherit_folder_access_from_a_later_upload(): void
+    {
+        $path = $this->root . '/bug-reports/22';
+        mkdir($path, 0700, true);
+        $groups = array_values(array_diff(posix_getgroups(), [posix_getegid()]));
+        if ($groups) {
+            $this->assertTrue(chgrp($path, $groups[0]));
+        }
+        PrivateAttachmentFolders::openAll();
+        $this->assertSame($groups ? '0700' : '0771', $this->mode('bug-reports/22'));
+    }
+
     public function test_only_attachment_prefixes_can_be_opened(): void
     {
         mkdir("{$this->root}/exports", 0700, true);

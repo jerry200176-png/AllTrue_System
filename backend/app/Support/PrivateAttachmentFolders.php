@@ -150,19 +150,22 @@ final class PrivateAttachmentFolders
             return;
         }
         foreach (['local' => self::MODE, 'public' => 0070] as $disk => $add) {
-            $root = rtrim(Storage::disk($disk)->path($prefix), '/');
+            $storage = Storage::disk($disk);
+            $root = rtrim($storage->path($prefix), '/');
+            clearstatcache(true);
             $base = is_link($root) ? false : realpath($root);
-            if ($base !== false) {
-                self::openFolder($base, $add, 2);
+            $group = @filegroup($storage->path(''));
+            if ($base !== false && $group !== false) {
+                self::openFolder($base, $group, $add, 2);
             }
         }
     }
 
     /** Visit prefix, id and uuid only. A link is not a directory, even if its target is in the same tree. */
-    private static function openFolder(string $path, int $add, int $levels): void
+    private static function openFolder(string $path, int $group, int $add, int $levels): void
     {
         $stat = @lstat($path);
-        if ($stat === false || ($stat['mode'] & 0170000) !== 0040000 || realpath($path) !== $path) {
+        if ($stat === false || $stat['gid'] !== $group || ($stat['mode'] & 0170000) !== 0040000 || realpath($path) !== $path) {
             return;
         }
         $mode = $stat['mode'] & 07777;
@@ -175,7 +178,7 @@ final class PrivateAttachmentFolders
         }
         foreach (@scandir($path, SCANDIR_SORT_NONE) ?: [] as $child) {
             if (!str_starts_with($child, '.')) {
-                self::openFolder($path . DIRECTORY_SEPARATOR . $child, $add, $levels - 1);
+                self::openFolder($path . DIRECTORY_SEPARATOR . $child, $group, $add, $levels - 1);
             }
         }
     }
