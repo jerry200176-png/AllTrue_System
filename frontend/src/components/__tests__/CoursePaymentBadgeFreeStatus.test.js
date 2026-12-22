@@ -150,6 +150,11 @@ describe('#4150 both pages use the shared badge helper', () => {
     expect(source.match(/closedPaymentState\((c|hc)\) === 'unknown'/g)).toHaveLength(3);
     expect(source).toContain(`v-else-if="closedPaymentState(hc) === 'unknown'" tone="neutral">{{ PAYMENT_STATUS_LOADING_LABEL }}</StatusBadge>`);
   });
+  it('CourseManagement hides 確認不收 on month_open courses before month end (#6456)', () => {
+    const source = pageSource('CourseManagement');
+    expect(source).toContain("isMonthOpenCourse = (c) => String(c?.payment_status ?? '').toLowerCase() === 'month_open'");
+    expect(source).toContain("&& !isMonthOpenCourse(c);");
+  });
   it('StudentsList attention uses the shared notice statuses', () => {
     const source = pageSource('StudentsList');
     expect(source).not.toContain("['overdue', 'unpaid', 'pending']");

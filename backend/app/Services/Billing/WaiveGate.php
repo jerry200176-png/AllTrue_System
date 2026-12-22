@@ -5,6 +5,7 @@ namespace App\Services\Billing;
 use App\Models\Invoice;
 use App\Models\PaymentReport;
 use App\Models\StudentClass;
+use App\Services\MonthlyPeriodPaymentService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -77,6 +78,23 @@ final class WaiveGate
                 $out[$id] = '此合約已有確認過的繳費回報，請先到帳務更正後再處理';
             } elseif ($statuses->contains('pending')) {
                 $out[$id] = '有待確認的繳費回報，請先確認或退回';
+            }
+        }
+
+        // #6452 / #6456 (Founder 2026-12-19): a monthly course stopped mid-month waits for month end;
+        // never waive and void a month_open bill before its billing month finishes.
+        $dateCourses = $courses->filter(fn (StudentClass $c): bool => !isset($out[(int) $c->getKey()])
+            && in_array((int) $c->getKey(), $rest, true)
+            && (string) ($c->ScheduleMode ?? '') === 'date');
+        if ($dateCourses->isNotEmpty()) {
+            $summaries = app(MonthlyPeriodPaymentService::class)->batch($dateCourses);
+            foreach ($dateCourses as $course) {
+                $id = (int) $course->getKey();
+                $periods = $summaries[$id]['periods'] ?? [];
+                if (collect($periods)->contains(fn (array $p): bool => ($p['month_open'] ?? false) === true
+                    || ($p['payment_status'] ?? null) === 'month_open')) {
+                    $out[$id] = '這個月還沒結束，月底照實際上課堂數結算後才能確認不收';
+                }
             }
         }
 

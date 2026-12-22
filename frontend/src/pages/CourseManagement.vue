@@ -4945,7 +4945,9 @@ const reloadCoursesQuietly = () => { quietRefreshNext = true; return loadCourses
 // in-app #610: an ended contract that still owes can be waived right here (same dialog and request as 帳務中心).
 // Package members are waived as a whole in 帳務中心; the server still decides (WaiveGate) and its refusal shows in the dialog.
 const waiveTarget = ref(null);
-const canWaiveClosed = (c) => isDirectorRole(props.userRole) && closedPaymentState(c) === 'pending' && !isPackageMember(c);
+const isMonthOpenCourse = (c) => String(c?.payment_status ?? '').toLowerCase() === 'month_open'
+  || String(c?.monthly_payment?.payment_status ?? '').toLowerCase() === 'month_open';
+const canWaiveClosed = (c) => isDirectorRole(props.userRole) && closedPaymentState(c) === 'pending' && !isPackageMember(c) && !isMonthOpenCourse(c);
 const openWaive = (c, group) => { waiveTarget.value = { id: c.id, student_name: c.student_name || group?.student_name || '', subject: getSubjectLabel(c.subject) }; };
 function onCourseWaived() {
   waiveTarget.value = null;

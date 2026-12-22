@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-23-waive-month-open-guard
+    published_at: "2026-12-23"
+    audiences:
+      - director
+    importance: digest
+    title: 月結課月中停課於月底前不可確認不收
+    summary: 月結課在「本月尚未結束」期間不再開放確認不收，等月底照實際堂數結算後再處理。
+    items:
+      - category: fixed
+        text: 帳務中心與課程管理已同步擋下尚未月底結算的月結帳單，避免在月底前誤作廢當月帳單。
+    source_refs:
+      - "changelog:2026-12-23:waive-month-open-guard"
