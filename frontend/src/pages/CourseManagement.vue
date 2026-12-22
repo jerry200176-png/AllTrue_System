@@ -6335,6 +6335,7 @@ let wasHidden = false;
 onDeactivated(() => {
   wasHidden = true;
   showPurchaseModal.value = false;
+  restoreCancelledUnit.value = null;
   document.removeEventListener('click', closeActionMenu);
   pageVisible = false;
   syncScrollLock();
