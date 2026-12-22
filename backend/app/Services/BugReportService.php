@@ -148,7 +148,7 @@ class BugReportService
             }
         }
 
-        \App\Support\PrivateAttachmentFolders::openToGroup('bug-reports');
+        \App\Support\PrivateAttachmentFolders::openAll();
 
         if ($staged === []) {
             return $failCount;

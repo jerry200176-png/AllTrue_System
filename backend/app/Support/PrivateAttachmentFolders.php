@@ -42,21 +42,41 @@ final class PrivateAttachmentFolders
         return true;
     }
 
+    /** Attachment kinds that have both a private folder tree and an old public one. */
+    public const PREFIXES = ['bug-reports', 'chat-attachments'];
+
+    /**
+     * Only the owner may change a mode, and the owner of the old folders is the web server, so this has to run in a web
+     * request. Every attachment upload opens both kinds: old bug-report folders do not wait for the next bug report.
+     */
+    public static function openAll(): void
+    {
+        foreach (self::PREFIXES as $prefix) {
+            self::openToGroup($prefix);
+        }
+    }
+
     /**
      * Also the old public folders of the same prefix: the nightly move deletes each file there after its private copy is
      * verified, and a folder the web server made with 0755 lets the scheduler read but not delete (remove_source).
+     * A public folder only gains the group bits; every other bit stays as it was.
      */
     public static function openToGroup(string $prefix): void
     {
-        foreach (['local', 'public'] as $disk) {
+        foreach (['local' => self::MODE, 'public' => 0070] as $disk => $add) {
+            $base = realpath(Storage::disk($disk)->path(''));
             $root = Storage::disk($disk)->path($prefix);
             // ponytail: folders are at most prefix/<id>/<uuid>; a stat per folder on each upload (hundreds, not thousands).
             foreach ([$root, ...(glob($root . '/*', GLOB_ONLYDIR) ?: []), ...(glob($root . '/*/*', GLOB_ONLYDIR) ?: [])] as $dir) {
-                $mode = @fileperms($dir) & 0777;
+                // Never follow a link, at any level: the resolved path must still be inside this disk.
+                $real = realpath($dir);
+                if ($base === false || $real === false || is_link($dir) || !str_starts_with($real, $base . DIRECTORY_SEPARATOR)) {
+                    continue;
+                }
+                $mode = fileperms($real) & 07777;
                 // A new folder also loses group write to the usual umask (022), so this is not only for old ones.
-                // Only bits are added: a public 0755 folder becomes 0775 and stays readable as before.
-                if (!is_link($dir) && ($mode & 0070) !== 0070) {
-                    @chmod($dir, $mode | self::MODE); // another owner's folder simply stays as it is
+                if (($mode & 0070) !== 0070) {
+                    @chmod($real, $mode | $add); // another owner's folder simply stays as it is
                 }
             }
         }

@@ -448,7 +448,7 @@ class ChatService
         if ($path === false) {
             throw new \RuntimeException('檔案沒有存成功，請再傳一次。'); // never save a message that points at nothing
         }
-        \App\Support\PrivateAttachmentFolders::openToGroup('chat-attachments');
+        \App\Support\PrivateAttachmentFolders::openAll();
 
         $mime        = $file->getMimeType() ?? '';
         $messageType = str_starts_with($mime, 'image/') ? 'image' : 'file';

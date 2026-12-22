@@ -51,20 +51,32 @@ class PrivateAttachmentFoldersTest extends TestCase
         PrivateAttachmentFolders::openToGroup('chat-attachments'); // nothing there yet: no error
     }
 
-    public function test_old_public_folders_are_opened_so_the_nightly_move_can_delete_the_source(): void
+    public function test_old_public_folders_gain_only_the_group_bits_and_links_are_never_followed(): void
     {
         $publicRoot = $this->root . '-public';
+        $outside = $this->root . '-outside';
         Storage::set('public', Storage::build(['root' => $publicRoot] + config('filesystems.disks.public')));
-        foreach (['bug-reports', 'bug-reports/7', 'bug-reports/7/u', 'avatars'] as $dir) {
-            mkdir("{$publicRoot}/{$dir}", 0755, true);
-            chmod("{$publicRoot}/{$dir}", 0755);
+        // Deepest first: once a folder is read-only for its owner, nothing can be made inside it.
+        foreach (['bug-reports/7/u' => 0750, 'bug-reports/7' => 0555, 'bug-reports' => 0755, 'chat-attachments' => 02755, 'avatars' => 0755] as $dir => $mode) {
+            is_dir("{$publicRoot}/{$dir}") || mkdir("{$publicRoot}/{$dir}", 0755, true);
+            chmod("{$publicRoot}/{$dir}", $mode);
         }
-        chmod("{$publicRoot}/bug-reports/7", 0555);
-        PrivateAttachmentFolders::openToGroup('bug-reports');
-        $mode = fn ($d) => sprintf('%04o', fileperms("{$publicRoot}/{$d}") & 0777);
+        mkdir("{$outside}/inner", 0755, true);
+        symlink($outside, "{$publicRoot}/bug-reports/linked");
+
+        PrivateAttachmentFolders::openAll(); // one upload of either kind opens both kinds
+
         clearstatcache();
-        $this->assertSame(['0775', '0775', '0775', '0755'], array_map($mode, ['bug-reports', 'bug-reports/7', 'bug-reports/7/u', 'avatars']));
+        $mode = fn ($path) => sprintf('%04o', fileperms($path) & 07777);
+        $this->assertSame(
+            ['0775', '0575', '0770', '2775', '0755'],
+            array_map(fn ($d) => $mode("{$publicRoot}/{$d}"), ['bug-reports', 'bug-reports/7', 'bug-reports/7/u', 'chat-attachments', 'avatars']),
+            'group bits only: no bit for others is added, setgid and the owner bits stay'
+        );
+        $this->assertSame(['0755', '0755'], [$mode($outside), $mode("{$outside}/inner")], 'a link out of the disk is not followed');
+        chmod("{$publicRoot}/bug-reports/7", 0755); // owner write back, so the cleanup can empty it
         File::deleteDirectory($publicRoot);
+        File::deleteDirectory($outside);
     }
 
     public function test_a_folder_the_scheduler_made_is_shared_with_the_group_of_its_parent(): void
