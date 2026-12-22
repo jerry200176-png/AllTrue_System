@@ -355,7 +355,8 @@ const props = defineProps({
   standalone: { type: Boolean, default: false },
 });
 
-const portal = useParentSession(resetParentView);
+const loginExpiredMessage = '登入已逾時，請重新登入';
+const portal = useParentSession(resetParentView, () => { loginError.value = loginExpiredMessage; });
 const { token, changedElsewhere, leave: logout } = portal;
 const reopen = () => window.location.reload();
 // campus_id from the URL (injected by LINE webhook portal link via ?campus_id=X)
@@ -888,6 +889,7 @@ const loadDashboard = async ({ resetRecords = true, campusScopeOverride = null, 
     const isUnauthorized = status === 401 || /unauthorized/i.test(String(e?.message || ''));
     if (isUnauthorized) {
       logout();
+      loginError.value = loginExpiredMessage;
       onLoginRequired?.();
       return false;
     }
