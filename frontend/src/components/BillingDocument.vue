@@ -115,7 +115,7 @@
 <script setup>
 import { computed } from 'vue';
 import {
-  BRAND_TITLE, STATUS_ZH, formatAmount, formatBrandTitle, formatSessionDate, formatTime, statusTone, isDone,
+  BRAND_TITLE, STATUS_ZH, formatAmount, formatBrandTitle, formatSessionDate, formatTime, statusTone, isDone, showSessionSubjects,
 } from '../lib/billingDocumentView.js';
 // Cropped 256px mark: the full logo.png has wide white margins.
 import logoUrl from '../assets/slip-logo.png';
@@ -127,7 +127,7 @@ const props = defineProps({
 });
 
 const attendedCount = computed(() => props.doc.sessions.filter(s => isDone(s.status)).length);
-const hasSubject = computed(() => new Set(props.doc.sessions.map(s => s.subject).filter(Boolean)).size > 1);
+const hasSubject = computed(() => showSessionSubjects(props.doc));
 const hasPeriod = computed(() => props.doc.items.some(i => i.period));
 const hasUnitPrice = computed(() => props.doc.items.some(i => i.unit_price));
 // Bounded so a long course still exports as one PNG within canvas limits.

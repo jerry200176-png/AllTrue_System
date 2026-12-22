@@ -273,6 +273,7 @@ class ClassSession extends Model
             ->with(['studentClass'])
             ->orderBy('SessionDate')
             ->orderBy('StartTime')
+            ->orderBy('id')
             ->get()
             ->map(function (ClassSession $s) use ($multiCourse) {
                 $date = $s->SessionDate ? substr((string) $s->SessionDate, 0, 10) : '';
