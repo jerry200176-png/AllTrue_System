@@ -5411,7 +5411,10 @@ class StudentClassController extends Controller
                 || ($invoiceIds !== [] && DB::table('Payment')->whereIn('InvoiceID', $invoiceIds)->exists())
                 || DB::table('payment_reports')->where('StudentClassID', $id)->exists();
             if ($hasMoney) {
-                return response()->json(['message' => '此合約已有收款或繳費回報，請先到帳務處理後再刪除'], 422);
+                return response()->json([
+                    'code' => 'course_has_payment_history',
+                    'message' => '這門課有收款或繳費回報，不能直接刪除。請先查看帳務與紀錄，確認款項和舊課狀態。',
+                ], 422);
             }
             // Consolidated invoices in either direction: this contract on another invoice, or another contract on this one's.
             $sharedOut = DB::table('InvoiceItem')->where('StudentClassID', $id)->whereNotIn('InvoiceID', $invoiceIds ?: [0])->exists();

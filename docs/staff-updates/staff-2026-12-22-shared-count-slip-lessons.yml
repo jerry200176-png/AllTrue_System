@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-22-shared-count-slip-lessons
+    published_at: "2026-12-22"
+    audiences:
+      - director
+    importance: digest
+    title: 共用堂數的繳費單列出各科上課日期
+    summary: 從共用堂數方案的任一科開啟課程繳費通知，都會依日期列出同一方案各科的有效堂次。
+    items:
+      - category: fixed
+        text: 即使只有一科已排課，繳費單圖片和複製的文字也會列出該堂科目，方便家長核對。
+    source_refs:
+      - "changelog:2026-12-22:shared-count-slip-lessons"

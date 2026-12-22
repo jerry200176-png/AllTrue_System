@@ -41,7 +41,7 @@ class WeeklyBugSlaReportContractTest(unittest.TestCase):
         self.assertIn("bash <<'REMOTE'", self.workflow)
         self.assertIn("\n          REMOTE\n", self.workflow)
         self.assertIn('REPORT="$(ssh -i ~/.ssh/deploy_key', self.workflow)
-        self.assertIn('printf \'%s\\n\' "$REPORT" | python3 -c', self.workflow)
+        self.assertIn('printf \'%s\\n\' "$REPORT" | python3 scripts/validate_weekly_snapshot.py', self.workflow)
         for forbidden in ("->update(", "->delete(", "->insert(", "close-stale", "reporter-verify", "cache:clear"):
             self.assertNotIn(forbidden, self.workflow)
         self.assertIn('source" => "production:bug_reports+bug_report_status_logs"', self.workflow)

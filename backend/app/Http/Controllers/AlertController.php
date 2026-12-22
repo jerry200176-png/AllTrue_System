@@ -1058,15 +1058,22 @@ class AlertController extends Controller
         $subject = $this->subjectLabel($sc);
         $remaining = max(0, (int) ($sc->RemainingSessions ?? 0));
         $mode = $sc->ScheduleMode ?? 'count';
-        // in-app #442: a count-mode shared package is one obligation (the charge below is already the package's), so its slip
-        // names every active member subject; whichever member the staff opens, it is the same one slip.
-        if ($mode === 'count' && $sc->isPartOfPackage()) {
-            $subjects = StudentClass::query()->where('PackageID', $sc->PackageID)->where('StudentID', $sc->StudentID)
+        // The heading and the dates of a shared count slip must use the same eligible courses.
+        // Do not expand a stale package link or turn a historical course into a current package slip.
+        $slipCourseIds = [(int) $sc->getKey()];
+        $package = $sc->coursePackage;
+        if ($mode === 'count' && $sc->isPartOfPackage() && $package && $package->enabled && !$package->stop
+            && $package->billing_mode === CoursePackage::BILLING_MODE_SESSION
+            && (int) $package->student_id === (int) $sc->StudentID && (int) $sc->Stop === 0
+            && (int) $package->campus_id === (int) $student->CampusID) {
+            $members = StudentClass::query()->where('PackageID', $package->id)->where('StudentID', $sc->StudentID)
                 ->where('Stop', 0)->orderBy('ID')->get()
-                ->reject(fn (StudentClass $m) => strtolower(trim((string) ($m->ClassType ?? ''))) === 'tutoring')
-                ->map(fn (StudentClass $m) => $this->subjectLabel($m))->unique()->values();
-            if ($subjects->count() > 1) {
-                $subject = $subjects->implode('、');
+                ->filter(fn (StudentClass $m) => ($m->ScheduleMode ?? 'count') === 'count'
+                    && strtolower(trim($m->ClassType ?? '')) !== 'tutoring');
+            // With only the selected course, its own subject and dates are unchanged.
+            if ($members->contains($sc)) {
+                $slipCourseIds = $members->modelKeys();
+                $subject = $members->map(fn (StudentClass $m) => $this->subjectLabel($m))->unique()->implode('、');
             }
         }
         $today = Carbon::today();
@@ -1217,7 +1224,7 @@ class AlertController extends Controller
             'sessions' => match (true) {
                 $invoiceProjection !== null => $this->monthlyBilling->invoiceCoveredSessions($payableInvoice, $invoiceProjection),
                 $mode === 'date' => $this->monthlyBilling->slipSessionDetailsForPeriod($sc, $billingPeriod, $priceFrom, $priceTo),
-                default => ClassSession::sessionsForPaymentSlip([$studentClassId], $billing['period_start'], $billing['period_end']),
+                default => ClassSession::sessionsForPaymentSlip($slipCourseIds, $billing['period_start'], $billing['period_end']),
             },
         ] + FeeCharge::slipBlock((int) $student->id, (int) $student->CampusID, $billingPeriod)); // #439: beside tuition, never in it
     }

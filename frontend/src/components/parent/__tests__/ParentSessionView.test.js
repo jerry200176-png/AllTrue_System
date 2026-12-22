@@ -191,6 +191,7 @@ describe('parent portal session view (#4986)', () => {
     await flushPromises();
     expect(saved()).toBeNull();
     expect(loggedOut()).toBe(true);
+    expect(view.text()).toContain('登入已逾時，請重新登入');
     pending.resolve(home());
     await flushPromises();
     expect(loggedOut()).toBe(true);

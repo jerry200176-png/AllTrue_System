@@ -148,15 +148,32 @@ jobs:
               '.url == $url and (.state == "OPEN" or .state == "CLOSED")' <<<"$raw" >/dev/null || return 2
             printf '%s' "$raw"
           }
+          # Ask for one extra result so that a truncated list never picks an arbitrary tracker.
+          search_ids() {
+            local list item
+            local -a found
+            list="$(gh issue list --state all --limit 21 --search "$1" --json number -q '.[].number')" || return 2
+            [ -n "$list" ] || return 0
+            mapfile -t found <<<"$list"
+            (( ${#found[@]} <= 20 )) || return 2
+            for item in "${found[@]}"; do
+              [[ "$item" =~ ^[1-9][0-9]*$ ]] || return 2
+            done
+            printf '%s\n' "${found[@]}"
+          }
           find_trusted() {
             local n raw docs target targets="" chosen="" fallback="" hit nums="${1:-}" part
             # Fail closed: a search or view error must stop the run, never look like "no issue yet".
             for who in "${GITHUB_REPOSITORY_OWNER}" app/github-actions; do
-              part="$(gh issue list --state all --limit 20 --search "\"alltrue:bug_report:${id}\" author:${who}" --json number -q '.[].number')" || return 2
+              part="$(search_ids "\"alltrue:bug_report:${id}\" author:${who}")" || return 2
               nums="$nums $part"
-              part="$(gh issue list --state all --limit 20 --search "\"alltrue:bug_report:${id}\" commenter:${who}" --json number -q '.[].number')" || return 2
+              part="$(search_ids "\"alltrue:bug_report:${id}\" commenter:${who}")" || return 2
               nums="$nums $part"
             done
+            # A follow-up may be indexed before the tracker's body/comment. A title is just a candidate:
+            # read_issue, trusted_refs and the one-hop canonical check below still decide ownership.
+            part="$(search_ids "\"in-app #${id}\" in:title")" || return 2
+            nums="$nums $part"
             for n in $(printf '%s\n' $nums | sort -n | uniq); do
               [[ "$n" =~ ^[1-9][0-9]*$ ]] || return 2
               raw="$(read_issue "$n")" || return 2

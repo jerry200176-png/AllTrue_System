@@ -6,6 +6,40 @@ import BillingDocument from '../BillingDocument.vue';
 import { paymentSlipView, slipPlainText, unitPriceLabel, lessonLengthLabel, formatSessionDate, statusTone, isDone, STATUS_ZH } from '../../lib/billingDocumentView.js';
 
 describe('paymentSlipView', () => {
+  it.each([
+    ['only one member scheduled', ['國文']],
+    ['several members scheduled', ['英文', '國文']],
+  ])('names each package lesson in the image and the copy text when %s', (_name, subjects) => {
+    const raw = {
+      student_class_id: 70, student_name: '測試', schedule_mode: 'count', package_id: 82,
+      subject: '國文、英文', estimated_amount: 9600, sessions_purchased: 8, remaining_sessions: 8,
+      sessions: subjects.map((subject, i) => ({
+        class_session_id: i + 1, date: '2026-12-23', start_time: '14:00', end_time: '16:00', subject, status: 'scheduled',
+      })),
+    };
+    const doc = paymentSlipView(raw);
+    const wrapper = mount(BillingDocument, { props: { doc } });
+    expect(wrapper.findAll('.slip-session-subject').map(el => el.text())).toEqual(subjects);
+    const lines = slipPlainText(doc).split('\n').filter(line => /^\d+\. /.test(line));
+    expect(lines).toHaveLength(subjects.length);
+    subjects.forEach((subject, i) => expect(lines[i]).toContain(subject));
+    expect(doc.sessions).toHaveLength(subjects.length);
+    expect(doc.planning_notice).toBeNull();
+    expect(doc.unscheduled_notice).toBeNull();
+    wrapper.unmount();
+  });
+
+  it('keeps a single ordinary course date free of a repeated subject', () => {
+    const doc = paymentSlipView({
+      student_class_id: 71, student_name: '測試', schedule_mode: 'count', subject: '國文',
+      sessions: [{ class_session_id: 1, date: '2026-12-23', subject: '國文', status: 'scheduled' }],
+    });
+    const wrapper = mount(BillingDocument, { props: { doc } });
+    expect(wrapper.find('.slip-session-subject').exists()).toBe(false);
+    expect(slipPlainText(doc).split('\n').find(line => /^1\. /.test(line))).not.toContain('國文');
+    wrapper.unmount();
+  });
+
   // In-app #548: transferred history and future bookings can exceed the
   // purchased quota. Explain that mismatch without hiding dates or billing it.
   const overplanned = {

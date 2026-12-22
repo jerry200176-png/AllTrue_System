@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-22-parttime-pay-month-order
+    published_at: "2026-12-22"
+    audiences:
+      - teacher
+    importance: digest
+    title: 切換月份時保留最新薪資
+    summary: 兼職老師在「我的薪水」切到上個月再切回來時，畫面會保留最新的金額和結算狀態。
+    items:
+      - category: fixed
+        text: 切回本月後，較早查到的薪水不會再蓋過最新的結算結果。
+    source_refs:
+      - "changelog:2026-12-22:parttime-pay-month-order"
