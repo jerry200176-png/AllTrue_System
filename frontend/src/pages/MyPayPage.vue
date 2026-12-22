@@ -84,25 +84,31 @@ const levels = [{ key: 'high', label: '高中' }, { key: 'junior', label: '國�
 const factLabel = 'tw:text-tpl-body tw:text-tpl-secondary';
 const fmt = n => Number(n || 0).toLocaleString();
 
-let needsPin = false;
-async function read(path, token) {
-  const res = await fetch(path, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } });
-  if (res.status === 423) needsPin = true;
-  return res.ok ? res.json() : null;
-}
+let latestLoad = 0;
 async function load() {
-  error.value = '';
-  needsPin = false;
+  // Going back to the same month can leave two requests for it in flight.
+  const request = ++latestLoad;
   const want = month.value;
+  let needsPin = false;
+  error.value = '';
   try {
     const token = await getToken();
-    const [monthPay, weekHours] = token ? await Promise.all([read(`/api/v1/me/month-pay?month=${month.value}`, token), read('/api/v1/me/week-hours', token)]) : [null, null];
-    if (month.value !== want) return; // a slow answer for a month the user already left
+    if (request !== latestLoad) return;
+    async function read(path) {
+      const res = await fetch(path, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } });
+      if (res.status === 423) needsPin = true;
+      return res.ok ? res.json() : null;
+    }
+    const [monthPay, weekHours] = token ? await Promise.all([
+      read(`/api/v1/me/month-pay?month=${want}`),
+      read('/api/v1/me/week-hours'),
+    ]) : [null, null];
+    if (request !== latestLoad) return;
     week.value = weekHours;
     pay.value = monthPay;
     if (!monthPay) error.value = needsPin ? '要先輸入 PIN 才能看薪水。請重新打開這一頁並輸入 PIN。' : '薪水暫時讀不到，請稍後再試。';
   } catch {
-    if (month.value !== want) return;
+    if (request !== latestLoad) return;
     error.value = '薪水暫時讀不到，請稍後再試。';
   }
 }

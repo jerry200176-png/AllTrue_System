@@ -20,6 +20,7 @@ permissions:
 jobs:
   report:
     name: Export redacted bug SLA snapshot
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production-ssh
     timeout-minutes: 10
@@ -29,6 +30,7 @@ jobs:
         with:
           sparse-checkout: |
             .github/actions/production-ssh-trust
+            scripts/validate_weekly_snapshot.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Configure pinned production SSH trust
@@ -54,7 +56,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out
-          REPORT="$(ssh -i ~/.ssh/deploy_key \
+          REPORT="$(ssh -i ~/.ssh/deploy_key 2>/dev/null \
             -o IdentitiesOnly=yes \
             -o BatchMode=yes \
             -o ConnectTimeout=20 \
@@ -162,51 +164,8 @@ jobs:
           ], JSON_UNESCAPED_UNICODE), PHP_EOL;
           '
           REMOTE
-          )"
-          printf '%s\n' "$REPORT" | python3 -c '
-          import json
-          import sys
-
-          candidates = []
-          for line in sys.stdin:
-              line = line.strip()
-              if not line.startswith("{"):
-                  continue
-              try:
-                  value = json.loads(line)
-              except json.JSONDecodeError:
-                  continue
-              if value.get("schema_version") == "bug-sla-weekly-v1":
-                  candidates.append(value)
-          if len(candidates) != 1:
-              raise SystemExit("expected exactly one redacted SLA snapshot")
-          snapshot = candidates[0]
-          if snapshot.get("read_only") is not True or snapshot.get("pii_redacted") is not True:
-              raise SystemExit("snapshot safety markers are invalid")
-          with open("out/bug-sla-weekly.json", "w", encoding="utf-8") as handle:
-              json.dump(snapshot, handle, ensure_ascii=False, indent=2)
-              handle.write("\n")
-          '
-
-      - name: Validate artifact shape
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-
-          snapshot = json.loads(Path("out/bug-sla-weekly.json").read_text(encoding="utf-8"))
-          required = {
-              "schema_version", "generated_at", "timezone", "read_only",
-              "pii_redacted", "source", "status_counts", "open_backlog", "triage_sla",
-          }
-          required.add("weekly")
-          if not required.issubset(snapshot):
-              raise SystemExit("weekly SLA artifact is missing required fields")
-          if snapshot["read_only"] is not True or snapshot["pii_redacted"] is not True:
-              raise SystemExit("weekly SLA artifact safety markers are invalid")
-          print("weekly_bug_sla_artifact=validated")
-          PY
+          )" || { echo "::error::weekly snapshot query failed"; exit 1; }
+          printf '%s\n' "$REPORT" | python3 scripts/validate_weekly_snapshot.py
 
       - name: Upload weekly report artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -276,15 +235,34 @@ jobs:
           python3 scripts/inapp-weekly-onepager.py --snapshot out/bug-sla-weekly.json --issues out/issues.json --out-dir out --owner "$GITHUB_REPOSITORY_OWNER" --cap 20000
           title="$(cat out/title.txt)"
           [[ "$title" =~ ^in-app\ 週報\ [0-9]{4}-W[0-9]{2}$ ]] || { echo "::error::unexpected title"; exit 1; }
-          # Only an issue this workflow's bot created counts as the weekly issue (anyone can open a lookalike).
-          existing="$(gh issue list --state all --author app/github-actions --search "\"$title\" in:title" --json number,title -q "[.[] | select(.title == \"$title\")] | sort_by(.number) | .[0].number // empty")"
+          # Search indexing can lag the issue inventory already read for the report. A title alone
+          # cannot authorize editing an issue. Require the bot author and reject conflicting matches.
+          gh issue list --state all --author app/github-actions --search "\"$title\" in:title" \
+            --json number,title > out/indexed.json
+          plan="$(jq -ce --arg title "$title" --slurpfile index out/indexed.json '
+            def positive: type == "number" and . >= 1 and floor == .;
+            def current: [.[] | select(.title == $title) | .number] | unique;
+            if type != "array" or length == 0 or length >= 20000 or
+               ($index | length) != 1 or ($index[0] | type) != "array"
+            then error("invalid weekly inventory") else . end
+            | [.[] | select(.title | test("^in-app 週報 [0-9]{4}-W[0-9]{2}$"))
+               | if .author.login == "app/github-actions" and .author.is_bot != true then
+                   error("incomplete author evidence")
+                 else select(.author.login == "app/github-actions" and .author.is_bot == true) end]
+            | current as $listed | ($index[0] | current) as $indexed
+            | if any(.[]; (.number | positive | not)) or ($listed | length) > 1 or
+                 (($indexed | length) > 0 and $listed != $indexed)
+              then error("ambiguous weekly report")
+              else {existing: ($listed[0] // null),
+                    older: ([.[] | select(.state == "OPEN" and .title < $title) | .number] | unique)}
+              end' out/issues.json)"
+          existing="$(jq -r '.existing // empty' <<<"$plan")"
           if [ -n "$existing" ]; then
             gh issue edit "$existing" --body-file out/body.md
             echo "updated #$existing"
           else
             gh issue create --title "$title" --body-file out/body.md
           fi
-          # This week's issue replaces the bot's older ones (2026-11-17: W46 stayed open after W47 was posted).
-          gh issue list --state open --author app/github-actions --search '"in-app 週報" in:title' --json number,title \
-            -q ".[] | select(.title | test(\"^in-app 週報 [0-9]{4}-W[0-9]{2}$\")) | select(.title != \"$title\") | .number" \
-            | while read -r n; do gh issue close "$n" --comment "已由「$title」取代。"; done
+          jq -r '.older[]' <<<"$plan" | while read -r n; do
+            gh issue close "$n" --comment "已由「$title」取代。"
+          done

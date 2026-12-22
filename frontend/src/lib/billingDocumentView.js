@@ -109,6 +109,12 @@ export function lessonLengthLabel(unit, sessions) {
   return `每堂 ${minutes % 30 ? `${minutes} 分鐘` : `${minutes / 60} 小時`}`;
 }
 
+// A shared package can have just one subject scheduled so far. Keep the image and copy in sync.
+export function showSessionSubjects(doc) {
+  const subjects = new Set((doc.sessions || []).map(s => s.subject).filter(Boolean));
+  return subjects.size > 1 || (doc.shared_count === true && subjects.size > 0);
+}
+
 /** The slip as plain text (in-app #553): what the image says, for pasting into a message. */
 export function slipPlainText(doc) {
   const lines = [`${formatBrandTitle(doc.campus_name)}　${doc.title}`];
@@ -129,8 +135,8 @@ export function slipPlainText(doc) {
     lines.push(`${doc.session_title || '本期上課日期'}（共 ${doc.sessions.length} ${doc.session_count_unit || '堂'}）`);
     if (doc.unscheduled_notice) lines.push(doc.unscheduled_notice);
     // Same rule as the image: a slip for several subjects names the subject on each date.
-    const manySubjects = new Set(doc.sessions.map((s) => s.subject).filter(Boolean)).size > 1;
-    doc.sessions.forEach((s, i) => lines.push([`${i + 1}.`, formatSessionDate(s.date), formatTime(s), manySubjects ? s.subject : '', STATUS_ZH[s.status] || s.status || '排定'].filter(Boolean).join(' ')));
+    const showSubject = showSessionSubjects(doc);
+    doc.sessions.forEach((s, i) => lines.push([`${i + 1}.`, formatSessionDate(s.date), formatTime(s), showSubject ? s.subject : '', STATUS_ZH[s.status] || s.status || '排定'].filter(Boolean).join(' ')));
   } else if (doc.unscheduled_notice) {
     lines.push(doc.unscheduled_notice);
   }
@@ -213,6 +219,7 @@ export function paymentSlipView(raw) {
   const days = raw.days_until_settlement;
   return {
     tone: 'tuition',
+    shared_count: raw.schedule_mode === 'count' && isPackageMember(raw),
     student_name: raw.student_name,
     campus_name: raw.campus_name,
     title: '繳費通知',

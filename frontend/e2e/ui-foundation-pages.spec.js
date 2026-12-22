@@ -2203,6 +2203,30 @@ test.describe('Visual regression @visual', () => {
     { name: '375', width: 375, height: 812, scenarios: pages },
     { name: '390', width: 390, height: 844, scenarios: [directorHome, teacherHome] },
   ]) {
+    test(`teacher-home fallback @${vp.name}`, async ({ page }) => {
+      await page.clock.setFixedTime(new Date('2026-09-15T10:00:00+08:00'));
+      let requested = false;
+      await openPilot(page, { pageName: 'teacher', mode: 'normal', viewport: vp,
+        configure: async p => {
+          await installTeacherWorkbenchLayoutMock(p);
+          await p.route('**/api/v1/me/week-hours', route => {
+            requested = true;
+            return route.fulfill({ status: 503, json: {} });
+          });
+        },
+      });
+      await dismissOverlays(page);
+      await expect(page.locator('[data-guide="teacher-next-action"]').getByRole('button')).toBeVisible();
+      await expect(page.locator('[data-guide="teacher-home-clockin"]')).toContainText('08:40');
+      await page.waitForLoadState('networkidle');
+      expect(requested).toBe(true);
+      await expect(page.getByTestId('teacher-week-hours')).toHaveCount(0);
+      await expect(page.locator('[data-guide="teacher-home-header"]')).toContainText('查看今日待辦與本週跨分校課表。');
+      await expect(page).toHaveScreenshot(`teacher-home-fallback-${vp.name}.png`, {
+        fullPage: true,
+        mask: [page.locator('[class*="avatar"], time')],
+      });
+    });
     for (const [name, pageName, mode] of vp.scenarios) {
       test(`${name} @${vp.name}`, async ({ page }) => {
         await page.clock.setFixedTime(new Date('2026-09-15T10:00:00+08:00'));
@@ -2280,6 +2304,15 @@ test.describe('Visual regression @visual', () => {
         await page.goto(`/pilot-mount.html?page=course-manager&tab=${tab}&mode=needs`);
         await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1', { timeout: 15_000 });
         if (view) await page.locator(`[data-testid="course-manager-view-${view}"]`).click();
+        if (name === 'course-manager-overview') {
+          const remaining = page.getByTestId('course-manager-overview')
+            .locator('[aria-label="營運狀態"] [aria-live="polite"]');
+          await expect(remaining).toHaveText('剩 5 堂');
+          await expect(remaining).toBeInViewport();
+          expect(await remaining.evaluate(el =>
+            el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight
+          )).toBe(true);
+        }
         await page.waitForLoadState('networkidle');
         await expect(page).toHaveScreenshot(`${name}-${vp.name}.png`, { fullPage: true });
       });
@@ -3365,3 +3398,47 @@ for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { wi
     expect(await page.evaluate(() => document.querySelector('.main-content').scrollLeft)).toBe(0);
   });
 }
+
+test.describe('own salary after switching months twice', () => {
+  for (const late of ['unsettled', 'PIN protected', 'unavailable', 'invalid JSON', 'success after lock', 'success after outage']) {
+    test(`keeps the latest result when the first reply is ${late}`, async ({ page }) => {
+      await page.clock.setFixedTime(new Date('2026-09-15T10:00:00+08:00'));
+      await installApiMocks(page, 'normal', 'my-pay');
+      await page.route('**/api/v1/me/week-hours', route => route.fulfill({ json: { hours: 6.5, lessons: 4 } }));
+      const amount = (salary, locked = true) => ({ salary, locked, hours: 8, lessons: 1, sessions: [], rules: [] });
+      let first;
+      await page.route('**/api/v1/me/month-pay?*', route => {
+        if (!first) {
+          first = route;
+          return;
+        }
+        const month = new URL(route.request().url()).searchParams.get('month');
+        if (month === '2026-08') return route.fulfill({ json: amount(1800) });
+        if (late === 'success after lock') return route.fulfill({ status: 423, json: {} });
+        if (late === 'success after outage') return route.fulfill({ status: 503, json: {} });
+        return route.fulfill({ json: amount(6400) });
+      });
+      await page.goto('/pilot-mount.html?page=my-pay&mode=normal&role=teacher');
+      await expect.poll(() => Boolean(first)).toBe(true);
+      const body = page.locator('body');
+      await page.getByRole('button', { name: '上個月' }).click();
+      await expect(body).toContainText('1,800');
+      await page.getByRole('button', { name: '下個月' }).click();
+      const expected = late === 'success after lock' ? '要先輸入 PIN'
+        : late === 'success after outage' ? '薪水暫時讀不到' : '6,400';
+      await expect(body).toContainText(expected);
+
+      const finished = page.waitForEvent('requestfinished', req => req === first.request());
+      if (late === 'unsettled' || late.startsWith('success')) await first.fulfill({ json: amount(5100, false) });
+      else if (late === 'PIN protected') await first.fulfill({ status: 423, json: {} });
+      else if (late === 'unavailable') await first.fulfill({ status: 503, json: {} });
+      else await first.fulfill({ contentType: 'application/json', body: '{' });
+      await finished;
+      await page.waitForLoadState('networkidle');
+      await expect(body).toContainText(expected, { timeout: 2000 });
+      if (expected === '6,400') await expect(body).toContainText('主任已結算');
+      else await expect(body).not.toContainText('NT$');
+      await expect(body).not.toContainText('5,100');
+    });
+  }
+});

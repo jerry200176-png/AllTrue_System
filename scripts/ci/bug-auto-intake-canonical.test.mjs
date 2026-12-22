@@ -23,6 +23,10 @@ let issues = [...cfg.issues, ...(created ? (cfg.race || []) : [])];
 if (created) issues.push({number:9000,url:'https://github.com/owner/repo/issues/9000',state:'OPEN',body:'SourceRef: alltrue:bug_report:416',author:{login:'github-actions'},comments:[]});
 if (a[0] === 'issue' && a[1] === 'list') {
   if (cfg.searchError || (created && cfg.searchErrorAfterCreate)) process.exit(1);
+  if (a[a.indexOf('--search')+1].includes('"in-app #416" in:title')) {
+    if (cfg.titleError) process.exit(1);
+    console.log((cfg.titleResults || []).join('\\n')); process.exit(0);
+  }
   console.log(issues.filter(x=>!(cfg.hidden || []).includes(x.number)).map(x=>x.number).join('\\n'));
 } else if (a[0] === 'issue' && a[1] === 'view') {
   const n = Number(a[2]); if ((cfg.viewError || []).includes(n)) process.exit(1);
@@ -72,6 +76,33 @@ function blocked(result) {
   assert.equal(result.output, '');
   for (const op of ['create', 'reopen', 'close']) assert.equal(writes(result, op).length, 0, op);
 }
+// Title search is independent of SourceRef search. Only a trusted declaration can own a report.
+const fwd = issue(102, 'CLOSED', 'Follow-up', 'owner', [comment('SourceRef: alltrue:bug_report:416')]);
+const tracking = issue(101, 'CLOSED');
+const lag = { hidden: [101], titleResults: [101] };
+r = run([tracking, fwd], lag);
+ok(r, 101);
+assert.deepEqual(writes(r, 'reopen').map(a => a[2]), [tracking.url]);
+assert.equal(writes(r, 'create').length, 0);
+assert.equal(writes(r, 'close').length, 0);
+r = run([tracking, fwd], { ...lag, dry: true });
+ok(r, 101);
+for (const op of ['create', 'reopen', 'close', 'comment', 'edit']) assert.equal(writes(r, op).length, 0);
+r = run([tracking], lag);
+ok(r, 101);
+assert.equal(writes(r, 'create').length, 0);
+ok(run([issue(101, 'CLOSED', 'SourceRef: alltrue:bug_report:416', 'unknown'), fwd], lag), 102);
+ok(run([issue(101, 'CLOSED', 'Related SourceRef: alltrue:bug_report:416'), fwd], lag), 102);
+ok(run([issue(101, 'CLOSED', 'SourceRef: alltrue:bug_report:4160'), fwd], lag), 102);
+ok(run([issue(101, 'CLOSED', 'SourceRef: alltrue:bug_report:416\n' + marker(102)), fwd], lag), 102);
+blocked(run([tracking, fwd], { ...lag, viewError: [101] }));
+blocked(run([tracking], { titleError: true }));
+blocked(run([], { titleError: true }));
+blocked(run([tracking], { titleResults: Array(21).fill(101) }));
+blocked(run(Array(21).fill(tracking)));
+ok(run([tracking], { titleResults: Array(20).fill(101) }), 101);
+
+
 ok(run([duplicate, issue(4195)], { hidden: [4195] }), 4195); // Direct target lookup outside search window.
 r = run([issue(4182, 'CLOSED')]); ok(r, 4182);
 assert.equal(writes(r, 'reopen').length, 1, 'ordinary closed canonical still reopens');
