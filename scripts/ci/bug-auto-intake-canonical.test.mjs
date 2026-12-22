@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,6 +18,7 @@ function run(issues, opts = {}) {
     writeFileSync(join(dir, 'gh'), `#!/usr/bin/env node
 const fs = require('fs'), p = process.env.TEST_DIR, cfg = JSON.parse(fs.readFileSync(p+'/data')), a = process.argv.slice(2);
 fs.appendFileSync(p+'/calls', JSON.stringify(a)+'\\n');
+console.error('synthdiagnostic');
 const created = fs.existsSync(p+'/created');
 let issues = [...cfg.issues, ...(created ? (cfg.race || []) : [])];
 if (created) issues.push({number:9000,url:'https://github.com/owner/repo/issues/9000',state:'OPEN',body:'SourceRef: alltrue:bug_report:416',author:{login:'github-actions'},comments:[]});
@@ -34,15 +35,19 @@ if (a[0] === 'issue' && a[1] === 'list') {
 } else if (a[0] === 'issue' && a[1] === 'create') {
   fs.writeFileSync(p+'/created','1'); console.log('https://github.com/owner/repo/issues/9000');
 } else if (a[0] === 'label' || (a[0] === 'issue' && a[1] === 'edit')) {
+  if (cfg.labelError && a[1] === 'list') process.exit(1);
   if (a[1] === 'list') console.log('');
 } else if (a[0] === 'issue' && ['reopen','close'].includes(a[1])) {
+  console.log('synthmutation');
   if (cfg.writeError) process.exit(1);
 } else process.exit(2);
 `, { mode: 0o755 });
     writeFileSync(join(dir, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     const result = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`,
       TEST_DIR: dir, GITHUB_OUTPUT: join(dir, 'output'), GITHUB_REPOSITORY_OWNER: 'owner', GITHUB_REPOSITORY: repo, GH_REPO: repo,
-      CANDIDATES: JSON.stringify([{ bug_id: 416, campus_id: 1, severity: 'medium', family: '', safety: opts.safety || [] }]), DRY_RUN: opts.dry ? 'true' : 'false' } });
+      CANDIDATES: JSON.stringify([{ bug_id: 416, severity: 'medium', family: '', safety: opts.safety || [] }]), DRY_RUN: opts.dry ? 'true' : 'false',
+      REOPENED: '[]', CANDIDATE_COUNT: '1', REOPENED_COUNT: '0', ...opts.input } });
+    assert.doesNotMatch(result.stdout + result.stderr, /synthdiagnostic|synthmutation/);
     let output = '', calls = [];
     try { output = readFileSync(join(dir, 'output'), 'utf8'); } catch {}
     try { calls = readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n').map(JSON.parse); } catch {}
@@ -62,6 +67,11 @@ assert.ok(r.calls.some((a) => a[0] === 'label' && a[1] === 'create' && a[2] === 
 assert.ok(r.calls.some((a) => a[0] === 'issue' && a[1] === 'edit' && a.includes('safety:review')), 'issue labelled');
 assert.ok(!r.calls.some((a) => a.some((x) => x.includes('area:'))), 'flagged report is not clustered');
 assert.match(r.calls.find((a) => a[1] === 'create').join(' '), /HELD for human review \(codes: money_change\)/);
+assert.doesNotMatch(writes(r, 'create')[0].join(' '), /campus|created_at/i);
+r = run([issue(8)], { labelError: true, safety: ['unscreened'] });
+assert.notEqual(r.status, 0);
+assert.equal(r.output, '');
+assert.ok(!r.calls.some(a => a[1] === 'create'));
 r = run([], { safety: [] });
 assert.ok(!r.calls.some((a) => a.includes('safety:review')), 'unflagged report is untouched');
 // Exact report ownership and trusted consolidation, including shared-issue comment refs.
@@ -76,6 +86,20 @@ function blocked(result) {
   assert.equal(result.output, '');
   for (const op of ['create', 'reopen', 'close']) assert.equal(writes(result, op).length, 0, op);
 }
+// Dropped outputs or malformed second input must stop the job before the first API call.
+for (const input of [
+  { CANDIDATES: '' }, { REOPENED: '' }, { CANDIDATE_COUNT: '' }, { REOPENED_COUNT: '' },
+  { CANDIDATE_COUNT: '2' }, { REOPENED_COUNT: '1' }, { REOPENED: '[]\n[]' }, { REOPENED: 'not-json' },
+  { REOPENED: '{}' }, { CANDIDATES: '[]' }, { DRY_RUN: '' },
+]) {
+  const incomplete = run([], { input });
+  blocked(incomplete);
+  assert.deepEqual(incomplete.calls, []);
+}
+const empty = run([], { input: { CANDIDATES: '[]', CANDIDATE_COUNT: '0' } });
+assert.equal(empty.status, 0, empty.stderr);
+assert.deepEqual(empty.calls, []);
+assert.equal(empty.output, 'pairs=[]\n');
 // Title search is independent of SourceRef search. Only a trusted declaration can own a report.
 const fwd = issue(102, 'CLOSED', 'Follow-up', 'owner', [comment('SourceRef: alltrue:bug_report:416')]);
 const tracking = issue(101, 'CLOSED');
@@ -159,20 +183,25 @@ const ackScript = ackStep.split('        run: |\n')[1].split('\n').map((line) =>
 const ackPairs = [
   { bug_id: 701, url: issue(801).url },
   { bug_id: 702, url: issue(802).url },
+  { bug_id: 703, url: issue(801).url }, // two distinct reports on a shared tracker
 ];
 const ackDir = mkdtempSync(join(tmpdir(), 'intake-ack-'));
 try {
   // Model SSH forwarding its stdin by draining the stream before recording the command.
-  writeFileSync(join(ackDir, 'ssh'), '#!/bin/bash\ncat >/dev/null\nprintf "%s\\n" "${@: -1}"\n', { mode: 0o700 });
+  const helper = 'scripts/ci/bug-auto-intake-output.py';
+  mkdirSync(join(ackDir,'scripts/ci'), {recursive:true});
+  writeFileSync(join(ackDir, helper), readFileSync(new URL('../../' + helper, import.meta.url)));
+  writeFileSync(join(ackDir, 'ssh'), "#!/bin/bash\ncat >/dev/null\nlast=\"${@: -1}\"\necho \"$last\" >> calls\nid=\"${last##*--bug-id=}\"\nurl=\"${last##*--issue-url=}\"\nprintf '{\"bug_id\":%s,\"status\":\"new\",\"ack\":\"posted\",\"issue\":\"%s\"}\\n' \"${id%% *}\" \"$url\"\n", { mode: 0o700 });
   const ack = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', ackScript], {
     cwd: ackDir, encoding: 'utf8', timeout: 10000,
     env: {
       HOME: ackDir, PATH: `${ackDir}:${process.env.PATH}`, PI_SSH_USER: 'synthetic',
-      PI_SSH_HOST: '127.0.0.1', GITHUB_REPOSITORY: repo, PAIRS: JSON.stringify(ackPairs),
+      PI_SSH_HOST: '127.0.0.1', GITHUB_REPOSITORY: repo, PAIRS: JSON.stringify(ackPairs), EXPECTED_COUNT: String(ackPairs.length),
     },
   });
   assert.equal(ack.status, 0, ack.stderr);
-  const argumentsByCall = ack.stdout.trim().split('\n').map((line) => line.split(' ').slice(-2));
+  assert.equal(ack.stdout, '', 'no remote text in the public log');
+  const argumentsByCall = readFileSync(join(ackDir, 'calls'), 'utf8').trim().split('\n').map((line) => line.split(' ').slice(-2));
   assert.deepEqual(argumentsByCall, ackPairs.map(({ bug_id, url }) => [`--bug-id=${bug_id}`, `--issue-url=${url}`]),
     'each report in the batch gets its own acknowledgement call');
 } finally {
