@@ -37,14 +37,176 @@ final class LearningPlanScheduler
             return [];
         }
 
-        $bounds = []; // [day, sequence, term], date order
+        [$starts, $ends, $bySegment] = self::buildSegments($units, $first, $last, $exams, skipCompleted: false);
+
+        $out = [];
+        foreach ($bySegment as $seg => $indexes) {
+            $out += self::splitCalendarSegment($indexes, $starts[$seg], $ends[$seg], $first, $last);
+        }
+        ksort($out);
+
+        return $out;
+    }
+
+    /**
+     * #6469 v1: Schedule unfinished, non-manual units onto actual active class session dates before each exam.
+     * Pure and deterministic: no DB, no clock.
+     *
+     * Rules:
+     *  1. Segment boundaries and cursor walking match schedule().
+     *  2. Units with `dates_manual` or `completed` keep their stored dates (absent from `dates`), while still
+     *     walking the exam-sequence cursor so following units stay in the right segment.
+     *  3. Inside each segment [segStart, segEnd]:
+     *     - Collect sorted active session dates falling inside [segStart, segEnd] (multiple sessions on the same
+     *       day count as separate slots).
+     *     - If there are no sessions in the segment, fall back to calendar-day dates and report shortfall = count(units).
+     *     - If sessions_available >= units_count + 1, reserve the last session before the exam as a review session
+     *       (`review_reserved = true`, `review_date`) and split the remaining teaching slots evenly across units.
+     *     - If 0 < sessions_available < units_count, assign 1 slot each to the first sessions_available - 1 units,
+     *       compress the rest onto the last available session date, and report `shortfall_sessions` and
+     *       `overflow_unit_indexes` honestly without inventing extra classes.
+     *
+     * @param  list<array{exam_sequence?: int|null, dates_manual?: bool, completed?: bool}>  $units  in plan order
+     * @param  list<array{sequence: int, start_date: string, label?: string, academic_year?: int, semester?: int}>  $exams
+     * @param  list<string>  $sessionDates  Y-m-d dates of active (scheduled, non-leave) lessons; duplicates allowed
+     * @return array{
+     *   dates: array<int, array{start: string, end: string}>,
+     *   segments: list<array{
+     *     exam_sequence: ?int,
+     *     exam_label: ?string,
+     *     exam_date: ?string,
+     *     window_start: string,
+     *     window_end: string,
+     *     units_count: int,
+     *     sessions_available: int,
+     *     teaching_sessions: int,
+     *     review_reserved: bool,
+     *     review_date: ?string,
+     *     shortfall_sessions: int,
+     *     overflow_unit_indexes: list<int>,
+     *     used_calendar_fallback: bool
+     *   }>
+     * }
+     */
+    public static function scheduleBySessions(
+        array $units,
+        string $planStart,
+        string $planEnd,
+        array $exams,
+        array $sessionDates,
+    ): array {
+        $first = self::dayNumber($planStart);
+        $last = self::dayNumber($planEnd);
+        if ($units === [] || $last < $first) {
+            return ['dates' => [], 'segments' => []];
+        }
+
+        [$starts, $ends, $bySegment, $bounds] = self::buildSegments($units, $first, $last, $exams, skipCompleted: true);
+
+        $sessionDays = [];
+        foreach ($sessionDates as $d) {
+            $day = self::dayNumber((string) $d);
+            if ($day >= $first && $day <= $last) {
+                $sessionDays[] = $day;
+            }
+        }
+        sort($sessionDays);
+
+        $out = [];
+        $segments = [];
+        foreach ($bySegment as $seg => $indexes) {
+            $segStart = $starts[$seg];
+            $segEnd = $ends[$seg];
+            $segSessions = array_values(array_filter(
+                $sessionDays,
+                static fn (int $d): bool => $d >= $segStart && $d <= $segEnd,
+            ));
+            $unitCount = count($indexes);
+            $available = count($segSessions);
+            $examMeta = $bounds[$seg] ?? null;
+
+            $reviewReserved = false;
+            $reviewDate = null;
+            $teachingSlots = $available;
+            $shortfall = 0;
+            $overflow = [];
+            $usedFallback = false;
+
+            if ($available === 0) {
+                $usedFallback = true;
+                $shortfall = $unitCount;
+                $overflow = array_values($indexes);
+                $out += self::splitCalendarSegment($indexes, $segStart, $segEnd, $first, $last);
+            } else {
+                if ($available >= $unitCount + 1) {
+                    $reviewReserved = true;
+                    $reviewDate = gmdate('Y-m-d', $segSessions[$available - 1] * 86400);
+                    $teachingSlots = $available - 1;
+                }
+
+                if ($unitCount <= $teachingSlots) {
+                    $slotCursor = 0;
+                    foreach ($indexes as $n => $i) {
+                        $len = intdiv($teachingSlots, $unitCount) + ($n < $teachingSlots % $unitCount ? 1 : 0);
+                        $from = $segSessions[$slotCursor];
+                        $to = $segSessions[$slotCursor + $len - 1];
+                        $slotCursor += $len;
+                        $out[$i] = ['start' => gmdate('Y-m-d', $from * 86400), 'end' => gmdate('Y-m-d', $to * 86400)];
+                    }
+                } else {
+                    $shortfall = $unitCount - $teachingSlots;
+                    $overflow = array_values(array_slice($indexes, $teachingSlots));
+                    foreach ($indexes as $n => $i) {
+                        $day = $segSessions[min($n, $teachingSlots - 1)];
+                        $date = gmdate('Y-m-d', $day * 86400);
+                        $out[$i] = ['start' => $date, 'end' => $date];
+                    }
+                }
+            }
+
+            $windowStart = min($last, max($first, $segStart));
+            $windowEnd = $segEnd >= $segStart ? min($last, max($first, $segEnd)) : $windowStart;
+            $segments[] = [
+                'exam_sequence' => $examMeta !== null ? $examMeta[1] : null,
+                'exam_label' => $examMeta !== null ? $examMeta[3] : null,
+                'exam_date' => $examMeta !== null ? gmdate('Y-m-d', $examMeta[0] * 86400) : null,
+                'window_start' => gmdate('Y-m-d', $windowStart * 86400),
+                'window_end' => gmdate('Y-m-d', $windowEnd * 86400),
+                'units_count' => $unitCount,
+                'sessions_available' => $available,
+                'teaching_sessions' => $teachingSlots,
+                'review_reserved' => $reviewReserved,
+                'review_date' => $reviewDate,
+                'shortfall_sessions' => $shortfall,
+                'overflow_unit_indexes' => $overflow,
+                'used_calendar_fallback' => $usedFallback,
+            ];
+        }
+        ksort($out);
+
+        return ['dates' => $out, 'segments' => $segments];
+    }
+
+    /**
+     * @param  list<array{exam_sequence?: int|null, dates_manual?: bool, completed?: bool}>  $units
+     * @param  list<array{sequence: int, start_date: string, label?: string, academic_year?: int, semester?: int}>  $exams
+     * @return array{list<int>, list<int>, array<int, list<int>>, list<array{int, int, int, ?string}>}
+     */
+    private static function buildSegments(array $units, int $first, int $last, array $exams, bool $skipCompleted): array
+    {
+        $bounds = []; // [day, sequence, term, label], date order
         foreach ($exams as $e) {
             $day = self::dayNumber((string) $e['start_date']);
             if ($day >= $first && $day <= $last) {
-                $bounds[] = [$day, (int) $e['sequence'], (int) ($e['academic_year'] ?? 0) * 10 + (int) ($e['semester'] ?? 0)];
+                $bounds[] = [
+                    $day,
+                    (int) $e['sequence'],
+                    (int) ($e['academic_year'] ?? 0) * 10 + (int) ($e['semester'] ?? 0),
+                    isset($e['label']) ? (string) $e['label'] : null,
+                ];
             }
         }
-        usort($bounds, fn ($a, $b) => $a <=> $b);
+        usort($bounds, fn ($a, $b) => [$a[0], $a[1], $a[2]] <=> [$b[0], $b[1], $b[2]]);
         $starts = array_merge([$first], array_column($bounds, 0));
         $ends = array_merge(array_map(fn ($d) => $d - 1, array_column($bounds, 0)), [$last]);
 
@@ -57,35 +219,42 @@ final class LearningPlanScheduler
                 $cursor = self::segmentFor($seq, $prevSeq, $cursor, $bounds);
             }
             $prevSeq = $seq;
-            if (empty($unit['dates_manual'])) {
-                $bySegment[$cursor][] = $i;
+            if (!empty($unit['dates_manual']) || ($skipCompleted && !empty($unit['completed']))) {
+                continue;
             }
+            $bySegment[$cursor][] = $i;
         }
 
+        return [$starts, $ends, $bySegment, $bounds];
+    }
+
+    /**
+     * @param  list<int>  $indexes
+     * @return array<int, array{start: string, end: string}>
+     */
+    private static function splitCalendarSegment(array $indexes, int $segStart, int $segEnd, int $first, int $last): array
+    {
+        $days = $segEnd - $segStart + 1;
+        $count = count($indexes);
+        $cursor = $segStart;
         $out = [];
-        foreach ($bySegment as $seg => $indexes) {
-            $days = $ends[$seg] - $starts[$seg] + 1;
-            $count = count($indexes);
-            $cursor = $starts[$seg];
-            foreach ($indexes as $n => $i) {
-                if ($days <= 0) { // no room before the exam: share the segment's first day
-                    $from = $to = min($last, max($first, $starts[$seg]));
-                } elseif ($count > $days) { // more units than days: one day each, the rest share the last day
-                    $from = $to = $starts[$seg] + min($n, $days - 1);
-                } else {
-                    $len = intdiv($days, $count) + ($n < $days % $count ? 1 : 0);
-                    [$from, $to] = [$cursor, $cursor + $len - 1];
-                    $cursor += $len;
-                }
-                $out[$i] = ['start' => gmdate('Y-m-d', $from * 86400), 'end' => gmdate('Y-m-d', $to * 86400)];
+        foreach ($indexes as $n => $i) {
+            if ($days <= 0) { // no room before the exam: share the segment's first day
+                $from = $to = min($last, max($first, $segStart));
+            } elseif ($count > $days) { // more units than days: one day each, the rest share the last day
+                $from = $to = $segStart + min($n, $days - 1);
+            } else {
+                $len = intdiv($days, $count) + ($n < $days % $count ? 1 : 0);
+                [$from, $to] = [$cursor, $cursor + $len - 1];
+                $cursor += $len;
             }
+            $out[$i] = ['start' => gmdate('Y-m-d', $from * 86400), 'end' => gmdate('Y-m-d', $to * 86400)];
         }
-        ksort($out);
 
         return $out;
     }
 
-    /** @param list<array{int, int, int}> $bounds [day, sequence, term] in date order */
+    /** @param list<array{int, int, int, ?string}> $bounds [day, sequence, term, label] in date order */
     private static function segmentFor(int $seq, ?int $prev, int $cursor, array $bounds): int
     {
         $m = count($bounds);

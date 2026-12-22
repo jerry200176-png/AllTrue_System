@@ -182,5 +182,127 @@ class LearningPlanSchedulerTest extends TestCase
     {
         $this->assertSame([], LearningPlanScheduler::schedule([[]], '2026-09-10', '2026-09-01', []));
         $this->assertSame([], LearningPlanScheduler::schedule([], '2026-09-01', '2026-09-10', []));
+        $this->assertSame(['dates' => [], 'segments' => []], LearningPlanScheduler::scheduleBySessions([[]], '2026-09-10', '2026-09-01', [], ['2026-09-05']));
+    }
+
+    public function test_schedule_by_sessions_reserves_last_pre_exam_lesson_for_review_when_room_exists(): void
+    {
+        // 2 units before exam 1 (2026-10-20), 4 scheduled lessons -> 3 teaching slots (2+1) + 1 review lesson on 10-16.
+        $units = [['exam_sequence' => 1], ['exam_sequence' => 1]];
+        $exams = [$this->exam(1, '2026-10-20') + ['label' => '第一次段考']];
+        $sessions = ['2026-09-25', '2026-10-02', '2026-10-09', '2026-10-16'];
+
+        $res = LearningPlanScheduler::scheduleBySessions($units, '2026-09-01', '2026-10-31', $exams, $sessions);
+
+        $this->assertSame([
+            0 => '2026-09-25..2026-10-02',
+            1 => '2026-10-09..2026-10-09',
+        ], $this->ranges($res['dates']));
+        $this->assertCount(1, $res['segments']);
+        $seg = $res['segments'][0];
+        $this->assertTrue($seg['review_reserved']);
+        $this->assertSame('2026-10-16', $seg['review_date']);
+        $this->assertSame(4, $seg['sessions_available']);
+        $this->assertSame(3, $seg['teaching_sessions']);
+        $this->assertSame(0, $seg['shortfall_sessions']);
+        $this->assertSame([], $seg['overflow_unit_indexes']);
+        $this->assertFalse($seg['used_calendar_fallback']);
+    }
+
+    public function test_schedule_by_sessions_exact_fit_uses_all_lessons_with_no_review_and_zero_shortfall(): void
+    {
+        $units = [['exam_sequence' => 1], ['exam_sequence' => 1]];
+        $exams = [$this->exam(1, '2026-10-20')];
+        $sessions = ['2026-10-02', '2026-10-16'];
+
+        $res = LearningPlanScheduler::scheduleBySessions($units, '2026-09-01', '2026-10-31', $exams, $sessions);
+
+        $this->assertSame([0 => '2026-10-02..2026-10-02', 1 => '2026-10-16..2026-10-16'], $this->ranges($res['dates']));
+        $this->assertFalse($res['segments'][0]['review_reserved']);
+        $this->assertNull($res['segments'][0]['review_date']);
+        $this->assertSame(0, $res['segments'][0]['shortfall_sessions']);
+        $this->assertSame([], $res['segments'][0]['overflow_unit_indexes']);
+    }
+
+    public function test_schedule_by_sessions_reports_honest_shortfall_and_overflow_when_lessons_are_short(): void
+    {
+        // 4 units before exam 1, but student took leave leaving only 2 lessons -> shortfall 2, overflow indexes [2, 3].
+        $units = [['exam_sequence' => 1], ['exam_sequence' => 1], ['exam_sequence' => 1], ['exam_sequence' => 1]];
+        $exams = [$this->exam(1, '2026-10-20')];
+        $sessions = ['2026-10-05', '2026-10-12'];
+
+        $res = LearningPlanScheduler::scheduleBySessions($units, '2026-09-01', '2026-10-31', $exams, $sessions);
+
+        $this->assertSame([
+            0 => '2026-10-05..2026-10-05',
+            1 => '2026-10-12..2026-10-12',
+            2 => '2026-10-12..2026-10-12',
+            3 => '2026-10-12..2026-10-12',
+        ], $this->ranges($res['dates']));
+        $seg = $res['segments'][0];
+        $this->assertFalse($seg['review_reserved']);
+        $this->assertSame(2, $seg['shortfall_sessions']);
+        $this->assertSame([2, 3], $seg['overflow_unit_indexes']);
+    }
+
+    public function test_schedule_by_sessions_preserves_completed_and_manual_units_while_advancing_cursor(): void
+    {
+        $units = [
+            ['exam_sequence' => 1, 'completed' => true],
+            ['exam_sequence' => 2, 'dates_manual' => true],
+            [], // inherits exam_sequence 2 from manual unit
+            ['exam_sequence' => 3],
+        ];
+        $exams = [$this->exam(1, '2026-10-20'), $this->exam(2, '2026-12-01'), $this->exam(3, '2027-01-04')];
+        $sessions = ['2026-10-25', '2026-11-15', '2026-12-10', '2026-12-24'];
+
+        $res = LearningPlanScheduler::scheduleBySessions($units, '2026-09-01', '2027-01-10', $exams, $sessions);
+
+        $this->assertArrayNotHasKey(0, $res['dates']);
+        $this->assertArrayNotHasKey(1, $res['dates']);
+        // Unit 2 in exam-2 segment (2 sessions -> 1 teach on 10-25 + 1 review on 11-15)
+        // Unit 3 in exam-3 segment (2 sessions -> 1 teach on 12-10 + 1 review on 12-24)
+        $this->assertSame([
+            2 => '2026-10-25..2026-10-25',
+            3 => '2026-12-10..2026-12-10',
+        ], $this->ranges($res['dates']));
+        $this->assertCount(2, $res['segments']);
+        $this->assertSame('2026-11-15', $res['segments'][0]['review_date']);
+        $this->assertSame('2026-12-24', $res['segments'][1]['review_date']);
+    }
+
+    public function test_schedule_by_sessions_counts_multiple_lessons_on_same_day_as_distinct_slots(): void
+    {
+        $units = [['exam_sequence' => 1], ['exam_sequence' => 1]];
+        $exams = [$this->exam(1, '2026-10-20')];
+        // Two lessons on 10-05 + one on 10-12 = 3 slots -> 2 teaching slots (both on 10-05) + 1 review on 10-12.
+        $sessions = ['2026-10-05', '2026-10-05', '2026-10-12'];
+
+        $res = LearningPlanScheduler::scheduleBySessions($units, '2026-09-01', '2026-10-31', $exams, $sessions);
+
+        $this->assertSame([0 => '2026-10-05..2026-10-05', 1 => '2026-10-05..2026-10-05'], $this->ranges($res['dates']));
+        $this->assertTrue($res['segments'][0]['review_reserved']);
+        $this->assertSame('2026-10-12', $res['segments'][0]['review_date']);
+    }
+
+    public function test_schedule_by_sessions_segment_without_sessions_falls_back_to_calendar_and_flags_shortfall(): void
+    {
+        $units = [['exam_sequence' => 1], ['exam_sequence' => 2]];
+        $exams = [$this->exam(1, '2026-10-20'), $this->exam(2, '2026-12-01')];
+        // Sessions only exist before exam 2, none before exam 1.
+        $sessions = ['2026-11-05', '2026-11-19'];
+
+        $res = LearningPlanScheduler::scheduleBySessions($units, '2026-09-01', '2026-12-31', $exams, $sessions);
+
+        $this->assertSame([
+            0 => '2026-09-01..2026-10-19',
+            1 => '2026-11-05..2026-11-05',
+        ], $this->ranges($res['dates']));
+        $this->assertTrue($res['segments'][0]['used_calendar_fallback']);
+        $this->assertSame(1, $res['segments'][0]['shortfall_sessions']);
+        $this->assertSame([0], $res['segments'][0]['overflow_unit_indexes']);
+        $this->assertFalse($res['segments'][1]['used_calendar_fallback']);
+        $this->assertTrue($res['segments'][1]['review_reserved']);
+        $this->assertSame('2026-11-19', $res['segments'][1]['review_date']);
     }
 }

@@ -178,6 +178,7 @@ POST api/v1/invoices
 POST api/v1/invoices/{invoice}/exception-void
 POST api/v1/invoices/{invoice}/payments
 POST api/v1/invoices/{invoice}/void
+POST api/v1/learning-plans/{plan}/recalculate => PATCH api/v1/learning-plans/{plan}/units/{unit}
 POST api/v1/learning-record-feedbacks/{feedback}/dismiss-awaiting
 POST api/v1/learning-record-feedbacks/{feedback}/read
 POST api/v1/learning-record-feedbacks/{feedback}/reply

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\ScopesLearningPlanAccess;
+use App\Models\ClassSession;
 use App\Models\CurriculumTemplate;
 use App\Models\Student;
 use App\Models\StudentClass;
@@ -11,6 +12,7 @@ use App\Models\StudentPlanUnit;
 use App\Services\LearningPlanScheduler;
 use App\Services\StudentExamPeriodResolver;
 use App\Services\TeacherScopeService;
+use App\Support\SessionStatus;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -229,6 +231,21 @@ class StudentLearningPlanController extends Controller
         });
     }
 
+    /** #6469 v1: Re-date unfinished, non-manual units using current active ClassSession rows & exams. */
+    public function recalculate(Request $request, StudentLearningPlan $plan): JsonResponse
+    {
+        $this->planInput($request, $plan, []);
+
+        return $this->mutate($plan, function (StudentLearningPlan $locked) {
+            if ($locked->status === 'archived') {
+                return '已封存的計畫不能重新排程，請先還原再重算';
+            }
+            $this->applySchedule($locked);
+
+            return null;
+        });
+    }
+
     /** Authorise, then validate. Unauthorised callers never learn what is wrong with their input. */
     private function planInput(Request $request, StudentLearningPlan $plan, array $rules): array
     {
@@ -255,15 +272,37 @@ class StudentLearningPlanController extends Controller
         return response()->json(['data' => $this->present($plan, Student::query()->find($plan->student_id))]);
     }
 
-    /** Re-date every non-manual unit from the plan range and the exam periods inside it. */
+    /** Re-date every unfinished, non-manual unit from active class sessions (or calendar fallback) and exams. */
     private function applySchedule(StudentLearningPlan $plan): void
     {
         $units = $plan->units()->get()->values();
         $student = Student::query()->find($plan->student_id);
-        $dates = LearningPlanScheduler::schedule(
-            $units->map(fn ($u) => ['exam_sequence' => $u->exam_sequence, 'dates_manual' => $u->dates_manual])->all(),
-            $plan->plan_start->toDateString(), $plan->plan_end->toDateString(), $this->examRows($student, $plan),
-        );
+        $exams = $this->examRows($student, $plan);
+        $sessionDates = $this->scheduledSessionDates($plan);
+        $unitInputs = $units->map(fn ($u) => [
+            'exam_sequence' => $u->exam_sequence,
+            'dates_manual' => (bool) $u->dates_manual,
+            'completed' => $u->completed_at !== null,
+        ])->all();
+
+        $dates = $sessionDates !== []
+            ? LearningPlanScheduler::scheduleBySessions(
+                $unitInputs,
+                $plan->plan_start->toDateString(),
+                $plan->plan_end->toDateString(),
+                $exams,
+                $sessionDates,
+            )['dates']
+            : LearningPlanScheduler::schedule(
+                $units->map(fn ($u) => [
+                    'exam_sequence' => $u->exam_sequence,
+                    'dates_manual' => (bool) $u->dates_manual || $u->completed_at !== null,
+                ])->all(),
+                $plan->plan_start->toDateString(),
+                $plan->plan_end->toDateString(),
+                $exams,
+            );
+
         foreach ($units as $i => $u) {
             if (isset($dates[$i])) {
                 $u->update(['planned_start' => $dates[$i]['start'], 'planned_end' => $dates[$i]['end']]);
@@ -271,19 +310,76 @@ class StudentLearningPlanController extends Controller
         }
     }
 
-    /** Stored fields plus derived (never stored) percent_done, units_behind and next_exam. */
+    /** Stored fields plus derived (never stored) percent_done, units_behind, next_exam and schedule_summary (#6469). */
     private function present(StudentLearningPlan $plan, ?Student $student): array
     {
         $today = now()->startOfDay();
-        $units = $plan->units;
+        $units = $plan->units->values();
         $done = $units->filter(fn ($u) => $u->completed_at !== null)->count();
-        $next = collect($this->examRows($student, $plan))->first(fn ($e) => $this->day($e['start_date'])->gte($today));
+        $exams = $this->examRows($student, $plan);
+        $next = collect($exams)->first(fn ($e) => $this->day($e['start_date'])->gte($today));
+        $sessionDates = $this->scheduledSessionDates($plan);
+        $sessionSummary = null;
+        if ($sessionDates !== []) {
+            $computed = LearningPlanScheduler::scheduleBySessions(
+                $units->map(fn ($u) => [
+                    'exam_sequence' => $u->exam_sequence,
+                    'dates_manual' => (bool) $u->dates_manual,
+                    'completed' => $u->completed_at !== null,
+                ])->all(),
+                $plan->plan_start->toDateString(),
+                $plan->plan_end->toDateString(),
+                $exams,
+                $sessionDates,
+            );
+            $segments = array_map(static function (array $seg) use ($units): array {
+                $overflowTitles = array_values(array_map(
+                    static fn (int $idx): string => (string) ($units[$idx]->title ?? ''),
+                    $seg['overflow_unit_indexes'],
+                ));
+                unset($seg['overflow_unit_indexes']);
+
+                return $seg + ['overflow_units' => $overflowTitles];
+            }, $computed['segments']);
+            $sessionSummary = [
+                'mode' => 'sessions',
+                'total_shortfall_sessions' => array_sum(array_column($segments, 'shortfall_sessions')),
+                'segments' => $segments,
+            ];
+        } else {
+            $sessionSummary = [
+                'mode' => 'calendar',
+                'total_shortfall_sessions' => 0,
+                'segments' => [],
+            ];
+        }
 
         return $plan->toArray() + [
             'percent_done' => $units->isEmpty() ? 0 : (int) round($done * 100 / $units->count()),
             'units_behind' => $units->filter(fn ($u) => $u->completed_at === null && $u->planned_end->lt($today))->count(),
             'next_exam' => $next === null ? null : $next + ['days_left' => (int) $today->diffInDays($this->day($next['start_date']))],
+            'schedule_summary' => $sessionSummary,
         ];
+    }
+
+    /**
+     * #6469 v1: Active teachable ClassSession dates for this course in [plan_start, plan_end].
+     * Excludes held lessons (already taught), cancelled/voided, and all leave/pending-leave statuses.
+     *
+     * @return list<string> Y-m-d dates in chronological order (duplicates preserved = multiple lessons on one day)
+     */
+    private function scheduledSessionDates(StudentLearningPlan $plan): array
+    {
+        return ClassSession::query()
+            ->where('StudentClassID', $plan->student_class_id)
+            ->where('Status', SessionStatus::SCHEDULED)
+            ->whereBetween('SessionDate', [$plan->plan_start->toDateString(), $plan->plan_end->toDateString()])
+            ->orderBy('SessionDate')
+            ->orderBy('StartTime')
+            ->pluck('SessionDate')
+            ->map(static fn ($d): string => substr((string) $d, 0, 10))
+            ->values()
+            ->all();
     }
 
     /** @return list<array{sequence: int, label: string, start_date: string, academic_year: int, semester: int}> in date order */
