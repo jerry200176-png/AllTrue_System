@@ -333,10 +333,10 @@ class StudentLearningPlanController extends Controller
                 $sessionDates,
             );
             $segments = array_map(static function (array $seg) use ($units): array {
-                $overflowTitles = array_values(array_map(
+                $overflowTitles = array_map(
                     static fn (int $idx): string => (string) ($units[$idx]->title ?? ''),
                     $seg['overflow_unit_indexes'],
-                ));
+                );
                 unset($seg['overflow_unit_indexes']);
 
                 return $seg + ['overflow_units' => $overflowTitles];

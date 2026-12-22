@@ -135,7 +135,7 @@ final class LearningPlanScheduler
             if ($available === 0) {
                 $usedFallback = true;
                 $shortfall = $unitCount;
-                $overflow = array_values($indexes);
+                $overflow = $indexes;
                 $out += self::splitCalendarSegment($indexes, $segStart, $segEnd, $first, $last);
             } else {
                 if ($available >= $unitCount + 1) {
@@ -155,7 +155,7 @@ final class LearningPlanScheduler
                     }
                 } else {
                     $shortfall = $unitCount - $teachingSlots;
-                    $overflow = array_values(array_slice($indexes, $teachingSlots));
+                    $overflow = array_slice($indexes, $teachingSlots);
                     foreach ($indexes as $n => $i) {
                         $day = $segSessions[min($n, $teachingSlots - 1)];
                         $date = gmdate('Y-m-d', $day * 86400);
