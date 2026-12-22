@@ -348,8 +348,9 @@ class RescheduleChainTest extends TestCase
             'end_time' => '20:00:00',
         ]);
         SchedulingNote::create(['campus_id' => $this->campus, 'student_id' => $s1->id, 'kind' => 'unavailable', 'weekday' => 5, 'removed_at' => now()]);
-        SchedulingNote::create(['campus_id' => $this->campus, 'student_id' => $moved->id, 'kind' => 'fixed']);
-        SchedulingNote::create(['campus_id' => $far, 'student_id' => $moved->id, 'kind' => 'fixed']);
+        // Note created at this campus before the student transferred to $far: hidden from this campus, visible & deletable at $far.
+        $transferredOriginNote = SchedulingNote::create(['campus_id' => $this->campus, 'student_id' => $moved->id, 'kind' => 'fixed']);
+        $farNativeNote = SchedulingNote::create(['campus_id' => $far, 'student_id' => $moved->id, 'kind' => 'unavailable', 'weekday' => 2]);
 
         $this->api()->getJson("/api/v1/schedule-chain?branch_id={$this->campus}")
             ->assertOk()
@@ -361,6 +362,15 @@ class RescheduleChainTest extends TestCase
             ->json('data');
         $this->assertSame([$n1->id, $n2->id], array_column($rows, 'id'));
         $this->assertSame(['乙學生', '甲學生'], array_column($rows, 'student_name'));
+
+        // At the destination campus ($far), BOTH active notes enforced by the planner are visible (no hidden memory).
+        $this->api($stranger)->getJson("/api/v1/schedule-chain?branch_id={$far}")
+            ->assertOk()
+            ->assertJsonPath('notes_count', 2);
+        $farRows = $this->api($stranger)->getJson("/api/v1/scheduling-notes?branch_id={$far}")
+            ->assertOk()
+            ->json('data');
+        $this->assertSame([$transferredOriginNote->id, $farNativeNote->id], array_column($farRows, 'id'));
 
         $filtered = $this->api()->getJson("/api/v1/scheduling-notes?branch_id={$this->campus}&student_id={$s2->id}")
             ->assertOk()

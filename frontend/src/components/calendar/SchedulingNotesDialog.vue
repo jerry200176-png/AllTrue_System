@@ -34,7 +34,7 @@
 
           <template v-else-if="notes.length">
             <Input
-              v-if="notes.length > 5"
+              v-if="notes.length > 5 || query.trim().length > 0"
               v-model="query"
               type="search"
               class="tw:h-11"
@@ -60,7 +60,7 @@
                   type="button"
                   variant="outline"
                   class="tw:min-h-11 tw:shrink-0"
-                  :disabled="deletingId !== null"
+                  :disabled="loading || deletingId !== null"
                   :aria-label="`刪除筆記：${note.student_name} ${note.text}`"
                   @click="removeNote(note)"
                 >
@@ -103,6 +103,7 @@ const notes = ref([]);
 const query = ref('');
 
 let scopeSeq = 0;
+let listSeq = 0;
 
 const filteredNotes = computed(() => {
   const q = query.value.trim().toLowerCase();
@@ -129,6 +130,7 @@ async function apiCall(method, path) {
 
 watch(() => Number(props.branchId) || 0, async (campus) => {
   const my = ++scopeSeq;
+  listSeq += 1;
   enabled.value = false;
   notesCount.value = 0;
   open.value = false;
@@ -152,18 +154,19 @@ async function loadNotes() {
   const campus = Number(props.branchId) || 0;
   if (!campus) return;
   const my = scopeSeq;
+  const req = ++listSeq;
   loading.value = true;
   error.value = '';
   try {
     const body = await apiCall('GET', `scheduling-notes?branch_id=${campus}`);
-    if (my !== scopeSeq) return;
+    if (my !== scopeSeq || req !== listSeq) return;
     const rows = Array.isArray(body?.data) ? body.data : [];
     notes.value = rows;
     notesCount.value = rows.length;
   } catch (e) {
-    if (my === scopeSeq) error.value = e?.message || '載入排課筆記失敗，請稍後再試。';
+    if (my === scopeSeq && req === listSeq) error.value = e?.message || '載入排課筆記失敗，請稍後再試。';
   } finally {
-    if (my === scopeSeq) loading.value = false;
+    if (my === scopeSeq && req === listSeq) loading.value = false;
   }
 }
 
@@ -179,8 +182,9 @@ function handleOpenChange(next) {
 }
 
 async function removeNote(note) {
-  if (deletingId.value !== null) return;
+  if (loading.value || deletingId.value !== null) return;
   const my = scopeSeq;
+  listSeq += 1;
   const sameVisit = captureRequestScope();
   deletingId.value = note.id;
   error.value = '';

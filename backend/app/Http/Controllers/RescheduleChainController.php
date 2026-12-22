@@ -164,11 +164,12 @@ class RescheduleChainController extends Controller
     {
         $studentTable = (new Student())->getTable();
 
+        // Scope by the student's current campus (matching RescheduleChainPlanner & destroyNote) so notes created
+        // before a student transferred campuses remain visible and deletable at their current campus with no hidden memory.
         return SchedulingNote::query()
             ->select('scheduling_notes.*')
             ->join($studentTable, "{$studentTable}.id", '=', 'scheduling_notes.student_id')
             ->whereNull('scheduling_notes.removed_at')
-            ->where('scheduling_notes.campus_id', $campusId)
             ->where("{$studentTable}.CampusID", $campusId);
     }
 

@@ -115,6 +115,53 @@ describe('SchedulingNotesDialog (#6468)', () => {
     await w.get('[data-testid="scheduling-notes-search"]').setValue('週五');
     expect(w.findAll('[data-testid="scheduling-note-item"]')).toHaveLength(1);
     expect(w.get('[data-testid="scheduling-note-item"]').text()).toContain('學生5');
+
+    // Deleting the matching row drops total notes to 5, but the active filter input must stay visible so the user can clear it.
+    await w.get('[aria-label="刪除筆記：學生5 週五整天不行"]').trigger('click');
+    await flushPromises();
+    expect(w.find('[data-testid="scheduling-notes-search"]').exists()).toBe(true);
+    await w.get('[data-testid="scheduling-notes-search"]').setValue('');
+    expect(w.findAll('[data-testid="scheduling-note-item"]')).toHaveLength(5);
+  });
+
+  it('prevents a stale refresh from restoring a deleted note when reopening the dialog', async () => {
+    let releaseRefresh;
+    let getCount = 0;
+    const initial = [
+      { id: 10, student_id: 1, student_name: '王小明', text: '這堂課固定，不要動' },
+      { id: 11, student_id: 2, student_name: '李小華', text: '週三整天不行' },
+    ];
+    const fetchImpl = vi.fn(async (url, init = {}) => {
+      if (url.includes('/schedule-chain?')) return ok({ enabled: true, notes_count: 2 });
+      if (url.includes('/scheduling-notes?')) {
+        getCount += 1;
+        if (getCount === 1) return ok({ data: initial });
+        return new Promise((resolve) => {
+          releaseRefresh = () => resolve(ok({ data: initial }));
+        });
+      }
+      if (init.method === 'DELETE') return ok({ removed: true });
+      return ok({});
+    });
+
+    const w = mountDialog(fetchImpl);
+    await flushPromises();
+    await w.get('[data-testid="scheduling-notes-trigger"]').trigger('click');
+    await flushPromises();
+
+    // Close and reopen so a refresh GET is in flight while cached rows are visible.
+    await w.findAll('button').find((b) => b.text() === '關閉').trigger('click');
+    await w.get('[data-testid="scheduling-notes-trigger"]').trigger('click');
+    await flushPromises();
+    expect(w.get('[aria-label="刪除筆記：王小明 這堂課固定，不要動"]').attributes('disabled')).toBeDefined();
+
+    releaseRefresh();
+    await flushPromises();
+    expect(w.get('[aria-label="刪除筆記：王小明 這堂課固定，不要動"]').attributes('disabled')).toBeUndefined();
+    await w.get('[aria-label="刪除筆記：王小明 這堂課固定，不要動"]').trigger('click');
+    await flushPromises();
+    expect(w.findAll('[data-testid="scheduling-note-item"]')).toHaveLength(1);
+    expect(w.get('[data-testid="scheduling-notes-trigger"]').text()).toBe('排課筆記（1）');
   });
 
   it('shows an error without retrying when deletion loses connection', async () => {
