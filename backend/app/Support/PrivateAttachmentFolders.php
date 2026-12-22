@@ -3,7 +3,9 @@
 namespace App\Support;
 
 use Illuminate\Contracts\Filesystem\Filesystem;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Facades\Storage;
+use League\Flysystem\Local\LocalFilesystemAdapter;
 
 /**
  * #6387: two accounts work in the private attachment folders, the web server (uploads, downloads) and the scheduler
@@ -40,6 +42,87 @@ final class PrivateAttachmentFolders
         }
 
         return true;
+    }
+
+    /**
+     * Finalize only a file this request just created. Do not run a chmod on existing
+     * uploads, a retried destination or a directory tree. A restrictive umask can
+     * leave a verified copy readable by its writer alone.
+     */
+    public static function finishNewFile(Filesystem $disk, string $path, ?string $destination = null): bool
+    {
+        if ($destination !== null && !preg_match('~^\.legacy-attachment-migration/v1-[a-f0-9]{32}\.part$~D', $path)) {
+            return false;
+        }
+        $target = $destination ?? $path;
+        $group = self::attachmentGroup($disk, $target, $destination !== null);
+        if ($group === null || !function_exists('posix_geteuid')) {
+            return false;
+        }
+        $file = $disk->path($path);
+        clearstatcache(true);
+        $before = @lstat($file);
+        if (!$before || realpath($file) !== $file || ($before['mode'] & 0170000) !== 0100000
+            || $before['uid'] !== posix_geteuid() || $before['nlink'] !== 1) {
+            return false;
+        }
+        if (($before['gid'] !== $group && !@chgrp($file, $group))
+            || (($before['mode'] & 07777) !== 0640 && !@chmod($file, 0640))) {
+            return false;
+        }
+        clearstatcache(true);
+        $after = @lstat($file);
+
+        return $after && $after['dev'] === $before['dev'] && $after['ino'] === $before['ino']
+            && $after['nlink'] === 1 && $after['gid'] === $group && ($after['mode'] & 07777) === 0640;
+    }
+
+    /** Re-check the final location, including on a retry. Never change an existing destination. */
+    public static function sharedCopy(Filesystem $disk, string $path): bool
+    {
+        $group = self::attachmentGroup($disk, $path, true);
+        if ($group === null) {
+            return false;
+        }
+        $file = $disk->path($path);
+        $stat = @lstat($file);
+
+        return $stat && realpath($file) === $file && ($stat['mode'] & 0170000) === 0100000
+            && $stat['nlink'] === 1 && $stat['gid'] === $group && ($stat['mode'] & 0040) === 0040;
+    }
+
+    private static function attachmentGroup(Filesystem $disk, string $path, bool $requireTraversal = false): ?int
+    {
+        $parts = explode('/', $path);
+        if (!$disk instanceof FilesystemAdapter || !$disk->getAdapter() instanceof LocalFilesystemAdapter
+            || count($parts) < 2 || !in_array($parts[0], self::PREFIXES, true)
+            || array_intersect(['', '.', '..'], $parts) || str_contains($path, '\\') || str_contains($path, "\0")) {
+            return null;
+        }
+        clearstatcache(true);
+        $dir = dirname($disk->path($path));
+        $group = realpath($dir) === $dir ? @filegroup($dir) : false;
+        // A nested folder must not redirect sharing to a different group.
+        $tree = $disk->path($parts[0]);
+
+        if ($group === false || $group !== @filegroup($disk->path(''))) {
+            return null;
+        }
+        while (true) {
+            $entry = @lstat($dir);
+            if (!$entry || $entry['gid'] !== $group || ($entry['mode'] & 0170000) !== 0040000
+                || ($requireTraversal && !($entry['mode'] & 0010))) {
+                return null;
+            }
+            if ($dir === $tree) {
+                return $group;
+            }
+            $parent = dirname($dir);
+            if ($parent === $dir) {
+                return null;
+            }
+            $dir = $parent;
+        }
     }
 
     /** Attachment kinds that have both a private folder tree and an old public one. */

@@ -124,7 +124,8 @@ class BugReportService
                 $ownedPath = $directory.'/'.$file->hashName();
                 $ownedPaths[] = $ownedPath;
                 $storedPath = $file->store($directory, 'local');
-                if ($storedPath !== $ownedPath) {
+                if ($storedPath !== $ownedPath
+                    || !\App\Support\PrivateAttachmentFolders::finishNewFile(Storage::disk('local'), $storedPath)) {
                     throw new \RuntimeException('Attachment storage did not complete');
                 }
                 $staged[] = [
