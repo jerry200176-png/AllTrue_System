@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-22-payment-history-ledger-link
+    published_at: "2026-12-22"
+    audiences:
+      - director
+    importance: digest
+    title: 舊課有收款紀錄時可直接查帳
+    summary: 在課程管理刪除舊課時，如果系統發現收款或繳費回報，會保留課程和紀錄。
+    items:
+      - category: fixed
+        text: 點選「查看帳務與紀錄」即可核對原課程的款項。若已轉約，請一併核對新舊課的堂數。
+    source_refs:
+      - "changelog:2026-12-22:payment-history-ledger-link"

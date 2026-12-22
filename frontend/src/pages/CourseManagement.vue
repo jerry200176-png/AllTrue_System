@@ -1462,8 +1462,8 @@
     <Dialog :open="!!confirmDeleteTarget" @update:open="(v) => { if (!v && !deleteCourseSubmitting) confirmDeleteTarget = null; }">
       <DialogContent :show-close-button="false" class="tw:sm:max-w-sm" data-testid="delete-course-dialog" @interact-outside="(e) => deleteCourseSubmitting && e.preventDefault()" @open-auto-focus="(e) => { e.preventDefault(); deleteCancelBtn?.$el?.focus(); }">
         <DialogHeader class="tw:text-left">
-          <DialogTitle id="delete-course-title" class="tw:text-tpl-list tw:font-bold tw:text-balance">{{ deleteCourseError?.code === 'course_has_history' ? '這門課需要保留紀錄' : `刪除${confirmDeleteTarget ? (confirmDeleteTarget.subject_name || getSubjectLabel(confirmDeleteTarget.subject)) : ''}？` }}</DialogTitle>
-          <DialogDescription class="tw:sr-only">{{ deleteCourseError?.code === 'course_has_history' ? '可結束未結案課程，既有上課與帳務紀錄會保留' : '刪除後無法復原' }}</DialogDescription>
+          <DialogTitle id="delete-course-title" class="tw:text-tpl-list tw:font-bold tw:text-balance">{{ deleteHistoryBlocked ? '這門課需要保留紀錄' : `刪除${confirmDeleteTarget ? (confirmDeleteTarget.subject_name || getSubjectLabel(confirmDeleteTarget.subject)) : ''}？` }}</DialogTitle>
+          <DialogDescription class="tw:sr-only">{{ deleteHistoryBlocked ? '上課與帳務紀錄會保留' : '刪除後無法復原' }}</DialogDescription>
         </DialogHeader>
   <template v-if="confirmDeleteTarget">
           <p class="tw:m-0 tw:text-tpl-body tw:text-tpl-secondary">
@@ -1471,12 +1471,13 @@
           </p>
           <p v-if="deleteCourseError" class="tw:m-0 tw:text-tpl-body tw:text-pretty" role="alert" data-testid="delete-course-refusal">{{ deleteCourseError.message }}</p>
           <p v-if="deleteCourseError?.code === 'course_has_history'" class="tw:m-0 tw:text-tpl-body tw:text-tpl-secondary">結束課程會取消未來排課，已上課與收款紀錄仍保留；沒收的錢不會自動免除。</p>
+          <p v-else-if="deleteHistoryBlocked" class="tw:m-0 tw:text-tpl-body tw:text-tpl-secondary">若已轉約，請先核對新舊課的堂數和款項。</p>
           <p v-else class="tw:m-0 tw:text-tpl-body tw:font-semibold tw:text-[var(--ds-danger-text)]">刪除後無法復原，所有堂次紀錄將一併移除，未繳帳單會一併作廢。</p>
         </template>
         <DialogFooter>
           <Button ref="deleteCancelBtn" type="button" variant="secondary" :class="control.page" :disabled="deleteCourseSubmitting" @click="confirmDeleteTarget = null">取消</Button>
           <Button v-if="deleteCourseError?.code === 'course_has_history' && canCloseCourse(confirmDeleteTarget)" type="button" :class="control.page" :disabled="deleteCourseSubmitting" @click="closeAfterDeleteRefusal">結束課程（保留紀錄）</Button>
-          <Button v-else-if="deleteCourseError?.code === 'course_has_history'" type="button" :class="control.page" :disabled="deleteCourseSubmitting" @click="openDeleteRefusalLedger">查看帳務與紀錄</Button>
+          <Button v-else-if="deleteHistoryBlocked" type="button" :class="control.page" :disabled="deleteCourseSubmitting" @click="openDeleteRefusalLedger">查看帳務與紀錄</Button>
           <Button v-else type="button" variant="destructive" :class="control.page" :disabled="deleteCourseSubmitting" @click="executeDeleteCourse">
             {{ deleteCourseSubmitting ? '刪除中…' : '刪除課程' }}
           </Button>
@@ -5776,6 +5777,9 @@ const persistEdit = async () => {
 const confirmDeleteTarget = ref(null);
 const deleteCourseSubmitting = ref(false);
 const deleteCourseError = ref(null);
+const deleteHistoryBlocked = computed(() =>
+  ['course_has_history', 'course_has_payment_history'].includes(deleteCourseError.value?.code)
+);
 watch(confirmDeleteTarget, () => { deleteCourseError.value = null; });
 const ledgerOpen = ref(false);
 const ledgerStudentClassId = ref(null);

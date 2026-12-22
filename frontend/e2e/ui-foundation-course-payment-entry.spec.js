@@ -475,17 +475,21 @@ const READ_ONLY_POSTS = new Set(['/api/v1/student-classes/session-dates', '/api/
 
 // #5410: a paused course with teaching history must not require a temporary resume to close.
 for (const width of [390, 1440]) {
-  for (const { cancelClose, closedReason } of [
+  for (const { cancelClose, closedReason, paymentHistory = false } of [
+    { cancelClose: true, closedReason: null, paymentHistory: true },
     { cancelClose: true, closedReason: null }, { cancelClose: false, closedReason: null },
     ...['refunded', 'usage_settled', 'unknown_future_closure'].map(closedReason => ({ cancelClose: true, closedReason })),
   ]) {
-    test(`history-protected deletion offers the existing paused-course close, cancel=${cancelClose}, closed=${closedReason} @${width}`, async ({ page }, testInfo) => {
+    const scenario = paymentHistory ? 'payment-protected deletion offers the original ledger only'
+      : `history-protected deletion offers the existing paused-course close, cancel=${cancelClose}, closed=${closedReason}`;
+    test(`${scenario} @${width}`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width, height: 900 });
       const target = { ...course(7101, 7201, '合成結案學生', 'unpaid'), status: 'inactive', stop: 1,
         payment_type: 'session',
         closed_reason: closedReason, sessions_purchased: 8, sessions_used: 5, remaining_sessions: 3,
         UsedSessions: 5, RemainingSessions: 3 };
       const writes = [];
+      const ledgerReads = [];
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
       await page.route('**/*', async route => {
@@ -498,6 +502,9 @@ for (const width of [390, 1440]) {
         if (request.method() !== 'GET') {
           writes.push({ method: request.method(), path, body: request.postDataJSON() });
           if (request.method() === 'DELETE' && path === '/api/v1/student-classes/7101') {
+            if (paymentHistory) return route.fulfill({ status: 422, json: {
+              code: 'course_has_payment_history', message: '這門課有收款或繳費回報，不能直接刪除。請先查看帳務與紀錄，確認款項和舊課狀態。',
+            } });
             return route.fulfill({ status: 422, json: { code: 'course_has_history', reasons: ['sign_in', 'held_session'],
               message: '這門課已有點名、上課或請假紀錄，不能刪除；尚未收款的費用不會自動免除。' } });
           }
@@ -506,6 +513,14 @@ for (const width of [390, 1440]) {
             return route.fulfill({ json: { pending_reconciliation: true } });
           }
           return route.fulfill({ status: 500, json: { message: 'unexpected write' } });
+        }
+        if (path === '/api/v1/accounting/ledger') {
+          ledgerReads.push(url.searchParams.get('student_class_id'));
+          return route.fulfill({ json: {
+            student: { id: target.student_id, name: target.student_name },
+            scope: { student_class_id: target.id },
+            courses: [], invoices: [], payments: [], reports: [], receipts: [], anomalies: [],
+          } });
         }
         if (path === '/api/v1/student-classes') return route.fulfill({ json: { data: [target], total: 1, current_page: 1, last_page: 1 } });
         if (path === '/api/v1/students') return route.fulfill({ json: { data: [{ id: 7201, name: '合成結案學生' }] } });
@@ -526,6 +541,20 @@ for (const width of [390, 1440]) {
       await page.getByRole('menuitem', { name: '刪除課程…', exact: true }).click();
       const deletion = page.getByTestId('delete-course-dialog');
       await deletion.getByRole('button', { name: '刪除課程', exact: true }).click();
+      if (paymentHistory) {
+        await expect(deletion.getByRole('alert')).toContainText('收款或繳費回報');
+        await expect(deletion).not.toContainText('刪除後無法復原');
+        await expect(deletion.getByRole('button', { name: /刪除課程|結束課程/ })).toHaveCount(0);
+        await expect(deletion).toContainText('若已轉約');
+        await deletion.getByRole('button', { name: '查看帳務與紀錄', exact: true }).click();
+        await expect.poll(() => ledgerReads).toEqual(['7101']);
+        await expect(deletion).toHaveCount(0);
+        await expect(page.locator('#ledger-modal-title')).toHaveText(`${target.student_name}的帳務`);
+        expect(writes).toHaveLength(1);
+        expect(writes[0]).toMatchObject({ method: 'DELETE', path: '/api/v1/student-classes/7101' });
+        expect(errors).toEqual([]);
+        return;
+      }
       await expect(page.getByTestId('delete-course-refusal')).toContainText('點名');
       await expect(deletion).toContainText('尚未收款的費用不會自動免除');
       await expect(deletion.getByRole('button', { name: '刪除課程', exact: true })).toHaveCount(0);
