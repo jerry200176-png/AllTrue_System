@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\AttendanceSubjectGuard;
 use App\Models\ClassSession;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
@@ -4262,7 +4263,7 @@ class StudentClassController extends Controller
             // Founder 2026-12-04: recording a lesson that already ended is a taught lesson, so a used-up contract or shared
             // plan refuses it here, before the lesson is marked completed. The course row is locked above.
             if ($isEnded && ($refusal = app(SharedPackagePlanningService::class)->lessonRefusal($studentClass, $existing?->id))) {
-                throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422));
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(AttendanceSubjectGuard::response($refusal), 422));
             }
 
             if ($existing) {

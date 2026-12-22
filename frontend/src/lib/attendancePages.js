@@ -46,6 +46,7 @@ function makeupLesson(row) {
     end_time: String(row?.end_time || '').slice(0, 5),
     student_name: row?.student_name || '',
     subject_name: row?.subject_name || '',
+    subject_review_required: row?.subject_review_required === true,
     teacher_name: row?.teacher_name || '',
     session_status: String(row?.session_status || row?.status || '').toLowerCase(),
   };

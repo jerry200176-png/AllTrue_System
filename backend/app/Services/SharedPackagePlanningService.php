@@ -72,6 +72,9 @@ class SharedPackagePlanningService
     {
         $packageId = (int) $course->getAttribute('PackageID');
         if ($packageId > 0) {
+            if (AttendanceSubjectGuard::blocked($course, $classSessionId, $movingToHm)) {
+                return AttendanceSubjectGuard::MESSAGE;
+            }
             return $this->usedUpRefusal($packageId, $classSessionId, $movingToHm);
         }
         if ((string) ($course->getAttribute('ScheduleMode') ?? 'count') !== 'count' || (int) $course->getAttribute('SessionCount') <= 0) {

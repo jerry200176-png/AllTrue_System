@@ -32,6 +32,7 @@ const longSession = {
 function sessionsFor(mode) {
   if (mode === 'empty' || mode === 'error' || mode === 'loading') return [];
   if (mode === 'long') return [longSession];
+  if (mode === 'subject-review') return [{ ...longSession, subject_name: '物理', subject_review_required: true }];
   if (mode === 'dense') {
     return Array.from({ length: 5 }, (_, index) => ({
       ...longSession,
@@ -115,6 +116,18 @@ async function expectNoOverflow(page) {
 }
 
 for (const [width, height] of [[390, 844], [402, 874], [1536, 784]]) {
+  test(`shared subject conflict shows a review notice without attendance actions @${width}`, async ({ page }) => {
+    const { mutations } = await openAttendance(page, 'subject-review', { width, height });
+    const notice = page.locator('[data-test="subject-review"]');
+    await expect(notice).toBeVisible();
+    await expect(notice).toContainText('科目待核對');
+    await expect(notice).toContainText('物理');
+    await expect(notice.locator('button, input, select')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '開始點名', exact: true })).toHaveCount(0);
+    await expectNoOverflow(page);
+    expect(mutations).toHaveLength(0);
+  });
+
   test(`marked attendance shows complete notes and distinct statuses @${width}`, async ({ page }) => {
     const note = '已與家長核對待審請假，待分校確認後通知授課老師。'.repeat(4);
     const diagnostics = await installAttendanceMocks(page, 'empty');
