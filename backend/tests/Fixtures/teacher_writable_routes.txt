@@ -32,6 +32,7 @@ POST api/v1/chat/threads/{threadId}/transfer-owner
 POST api/v1/chat/threads/{threadId}/typing
 POST api/v1/class-sessions/batch
 POST api/v1/exam-rounds/{examRound}/scores
+POST api/v1/learning-plans/{plan}/recalculate
 POST api/v1/learning-record-feedbacks/{feedback}/dismiss-awaiting
 POST api/v1/learning-record-feedbacks/{feedback}/read
 POST api/v1/learning-record-feedbacks/{feedback}/reply
