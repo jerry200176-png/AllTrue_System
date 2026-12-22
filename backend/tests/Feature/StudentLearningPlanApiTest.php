@@ -685,6 +685,103 @@ class StudentLearningPlanApiTest extends TestCase
         $this->as($dir)->postJson("/api/v1/learning-plans/{$plan['id']}/recalculate")->assertUnprocessable();
     }
 
+    #[\PHPUnit\Framework\Attributes\DataProvider('changedOwnership')]
+    public function test_recalculation_rechecks_the_student_course_and_owner_under_lock(string $change): void
+    {
+        $campus = (int) CampusFactory::new()->create()->id;
+        $other = (int) CampusFactory::new()->create()->id;
+        $student = $this->student($campus);
+        $teacher = $this->staff('T', $campus);
+        $course = $this->course($student, $teacher['id']);
+        $plan = $this->create($teacher, $student, $course, $this->template($campus))->assertCreated()->json('data');
+        $next = $this->staff('T', $campus);
+        $second = $this->student($campus);
+        $changed = false;
+        DB::connection()->beforeExecuting(
+            static function (string $sql) use (&$changed, $student, $course, $change, $other, $second, $next): void {
+                if ($changed || !str_contains($sql, 'Student')
+                    || !(str_contains(strtolower($sql), 'for update') || str_contains(strtolower($sql), 'lock in share mode'))) return;
+                $changed = true;
+                match ($change) {
+                    'other-campus' => Student::whereKey($student->id)->update(['CampusID' => $other]),
+                    'different-student' => StudentClass::whereKey($course->ID)->update(['StudentID' => $second->id]),
+                    'new-teacher' => StudentClass::whereKey($course->ID)->update(['TeacherID' => $next['id']]),
+                };
+            });
+        $this->as($teacher)->postJson("/api/v1/learning-plans/{$plan['id']}/recalculate")->assertForbidden();
+        self::assertTrue($changed);
+        $this->assertDatabaseHas('student_plan_units', [
+            'id' => $plan['units'][0]['id'], 'planned_start' => $plan['units'][0]['planned_start'],
+        ]);
+    }
+
+    public function test_transferred_student_cannot_be_recalculated_or_edited_from_the_old_campus(): void
+    {
+        $campus = (int) CampusFactory::new()->create()->id;
+        $other = (int) CampusFactory::new()->create()->id;
+        $student = $this->student($campus);
+        $teacher = $this->staff('T', $campus);
+        $director = $this->staff('A', $campus);
+        $course = $this->course($student, $teacher['id']);
+        $plan = $this->create($teacher, $student, $course, $this->template($campus))->assertCreated()->json('data');
+        $student->update(['CampusID' => $other]);
+        $path = "/api/v1/learning-plans/{$plan['id']}";
+        $u = $plan['units'][0]['id'];
+        $this->as($director)->postJson("$path/recalculate")->assertForbidden();
+        $this->as($director)->patchJson($path, ['title' => 'other'])->assertForbidden();
+        $this->as($teacher)->patchJson("$path/units/$u", ['completed' => true])->assertForbidden();
+        $this->assertDatabaseHas('student_learning_plans', ['id' => $plan['id'], 'title' => $plan['title']]);
+        $this->assertDatabaseHas('student_plan_units', ['id' => $u, 'completed_at' => null]);
+    }
+
+    public function test_director_never_gets_dates_from_a_reassigned_course(): void
+    {
+        $campus = (int) CampusFactory::new()->create()->id;
+        $student = $this->student($campus);
+        $dir = $this->staff('A', $campus);
+        $course = $this->course($student, $this->staff('T', $campus)['id']);
+        $plan = $this->create($dir, $student, $course, $this->template($campus))->assertCreated()->json('data');
+        $other = $this->student($campus);
+        StudentClass::whereKey($course->ID)->update(['StudentID' => $other->id]);
+        $this->as($dir)->getJson("/api/v1/students/{$student->id}/learning-plans")->assertOk()->assertJsonCount(0, 'data');
+        $this->as($dir)->getJson("/api/v1/students/{$other->id}/learning-plans")->assertOk()->assertJsonCount(0, 'data');
+        $this->as($dir)->postJson("/api/v1/learning-plans/{$plan['id']}/recalculate")->assertForbidden();
+    }
+
+    public function test_only_sessions_belonging_to_the_subject_and_active_course_count_towards_review(): void
+    {
+        $campus = (int) CampusFactory::new()->create()->id;
+        $student = $this->student($campus);
+        $dir = $this->staff('A', $campus);
+        $course = $this->course($student, $this->staff('T', $campus)['id']);
+        $math = DB::table('Subject')->insertGetId(['Subject_Name' => '數學', 'School_id' => 1, 'Grade_no' => 0]);
+        $english = DB::table('Subject')->insertGetId(['Subject_Name' => '英文', 'School_id' => 1, 'Grade_no' => 0]);
+        $course->update(['SubjectID' => $math]);
+        $this->exams($campus);
+        foreach (['2026-10-01' => null, '2026-10-02' => $english, '2026-10-03' => $math] as $day => $subject) {
+            ClassSession::create([
+                'StudentClassID' => $course->ID, 'SessionDate' => $day, 'SubjectID' => $subject,
+                'StartTime' => '17:00:00', 'EndTime' => '18:00:00', 'Status' => 'scheduled', 'Note' => '',
+            ]);
+        }
+        $plan = $this->create($dir, $student, $course, $this->template($campus))->assertCreated()->json('data');
+        $this->assertSame(2, $plan['schedule_summary']['segments'][0]['sessions_available']);
+        $this->assertFalse($plan['schedule_summary']['segments'][0]['review_reserved']);
+        $this->assertSame('2026-10-03', $plan['units'][1]['planned_start']);
+
+        $course->update(['Stop' => 1]);
+        $this->as($dir)->getJson("/api/v1/students/{$student->id}/learning-plans")
+            ->assertOk()->assertJsonPath('data.0.schedule_summary.segments.0.sessions_available', 0)
+            ->assertJsonPath('data.0.schedule_summary.segments.0.review_reserved', false);
+        $this->as($dir)->postJson("/api/v1/learning-plans/{$plan['id']}/recalculate")->assertUnprocessable();
+        $this->as($dir)->patchJson("/api/v1/learning-plans/{$plan['id']}", ['plan_start' => '2026-10-01'])->assertUnprocessable();
+        $unitId = $plan['units'][1]['id'];
+        $this->as($dir)->patchJson("/api/v1/learning-plans/{$plan['id']}/units/$unitId", ['dates_manual' => false])->assertUnprocessable();
+        $this->assertDatabaseHas('student_plan_units', [
+            'id' => $plan['units'][1]['id'], 'planned_start' => '2026-10-03',
+        ]);
+    }
+
     public function test_recalculate_excludes_ended_scheduled_sessions_with_active_signin_while_keeping_voided_and_future_residue(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-10-05 20:00:00', 'Asia/Taipei'));

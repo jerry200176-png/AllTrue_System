@@ -41,7 +41,13 @@ class StudentLearningPlanController extends Controller
         if (!$this->campusAllowed($request, (int) $student->CampusID)) {
             return $this->forbidden();
         }
-        $q = StudentLearningPlan::query()->where('campus_id', $student->CampusID)->where('student_id', $student->id);
+        $q = StudentLearningPlan::query()->where('campus_id', $student->CampusID)->where('student_id', $student->id)
+            ->whereExists(function ($query) use ($student): void {
+                $query->selectRaw('1')->from('StudentClass as current_course')
+                    ->join('Student as enrolled', 'enrolled.id', '=', 'current_course.StudentID')
+                    ->whereColumn('current_course.ID', 'student_learning_plans.student_class_id')
+                    ->where('current_course.StudentID', $student->id)->where('enrolled.CampusID', $student->CampusID);
+            });
         if ($this->teacherId($request) !== null) {
             $visible = StudentClass::query()->where('StudentID', $student->id)->visibleToTeacher($this->teacherId($request))
                 ->pluck('ID')->map(fn ($id) => (int) $id)->all();
@@ -105,16 +111,8 @@ class StudentLearningPlanController extends Controller
         $start = $this->day($data['plan_start']);
         $end = isset($data['plan_end']) ? $this->day($data['plan_end']) : $start->copy()->addWeeks(18);
 
-        $plan = null;
-        $error = DB::transaction(function () use ($request, $student, $course, $data, $start, $end, &$plan) {
-            // Match study-task lock order. A transfer or teacher reassignment may have won the race.
-            $current = Student::whereKey($student->id)->where('CampusID', $student->CampusID)->sharedLock()->first();
-            $teacher = $this->teacherId($request);
-            $locked = StudentClass::query()->where('ID', $course->ID)->lockForUpdate()->first();
-            if (!$current || !$locked || (int) $locked->StudentID !== (int) $current->id
-                || ($teacher !== null && ($teacher <= 0 || (int) $locked->TeacherID !== $teacher))) {
-                return $this->forbidden();
-            }
+        $error = DB::transaction(function () use ($request, $student, $course, $data, $start, $end) {
+            [$current, $locked] = $this->lockOwnership($request, (int) $student->id, (int) $student->CampusID, (int) $course->ID);
             if ((int) $locked->Stop !== 0) {
                 return '這門課已停課，不能建立學習計畫';
             }
@@ -143,15 +141,14 @@ class StudentLearningPlanController extends Controller
             }
             $this->applySchedule($plan);
 
-            return null;
+            return response()->json(['data' => $this->present($plan->load('units'), $current)], 201);
         });
 
         if ($error instanceof JsonResponse) {
             return $error;
         }
 
-        return $error !== null ? response()->json(['message' => $error], 422)
-            : response()->json(['data' => $this->present($plan->load('units'), $student)], 201);
+        return response()->json(['message' => $error], 422);
     }
 
     /** Title, status, and the plan range; touching either date re-dates every non-manual unit. */
@@ -162,7 +159,7 @@ class StudentLearningPlanController extends Controller
             'plan_start' => ['sometimes', ...self::DATE], 'plan_end' => ['sometimes', ...self::DATE],
         ]);
 
-        return $this->mutate($plan, function (StudentLearningPlan $locked) use ($data) {
+        return $this->mutate($request, $plan, function (StudentLearningPlan $locked, StudentClass $course) use ($data) {
             if ($locked->status === 'archived' && array_diff(array_keys($data), ['status']) !== []) {
                 return '已封存的計畫只能改回使用中，其他欄位請先還原再修改';
             }
@@ -173,6 +170,9 @@ class StudentLearningPlanController extends Controller
             }
             if (($data['status'] ?? 'archived') !== 'archived' && $locked->status === 'archived' && $this->hasOpenPlan((int) $locked->student_class_id)) {
                 return '這門課已經有另一份學習計畫';
+            }
+            if ((isset($data['plan_start']) || isset($data['plan_end'])) && (int) $course->Stop !== 0) {
+                return '這門課已停課，不能重新排程';
             }
             $outside = $locked->units()->get()->filter(fn ($u) => $u->dates_manual && ($u->planned_start->lt($start) || $u->planned_end->gt($end)))->count();
             if ($outside > 0) {
@@ -202,11 +202,14 @@ class StudentLearningPlanController extends Controller
             return response()->json(['message' => '不能同時改日期又要求自動排程'], 422);
         }
 
-        return $this->mutate($plan, function (StudentLearningPlan $locked) use ($request, $unit, $data, $hasDates) {
+        return $this->mutate($request, $plan, function (StudentLearningPlan $locked, StudentClass $course) use ($request, $unit, $data, $hasDates) {
             if ($locked->status === 'archived') {
                 return '已封存的計畫不能再修改單元';
             }
-            $u = StudentPlanUnit::query()->whereKey($unit->id)->first();
+            if (isset($data['dates_manual']) && !$data['dates_manual'] && (int) $course->Stop !== 0) {
+                return '這門課已停課，不能重新排程';
+            }
+            $u = StudentPlanUnit::query()->whereKey($unit->id)->where('plan_id', $locked->id)->lockForUpdate()->firstOrFail();
             $changes = array_intersect_key($data, ['title' => 1, 'dates_manual' => 1]);
             if (array_key_exists('note', $data)) {
                 $changes['note'] = trim((string) $data['note']) ?: null;
@@ -237,9 +240,12 @@ class StudentLearningPlanController extends Controller
     {
         $this->planInput($request, $plan, []);
 
-        return $this->mutate($plan, function (StudentLearningPlan $locked) {
+        return $this->mutate($request, $plan, function (StudentLearningPlan $locked, StudentClass $course) {
             if ($locked->status === 'archived') {
                 return '已封存的計畫不能重新排程，請先還原再重算';
+            }
+            if ((int) $course->Stop !== 0) {
+                return '這門課已停課，不能重新排程';
             }
             $this->applySchedule($locked);
 
@@ -255,22 +261,41 @@ class StudentLearningPlanController extends Controller
         return $request->validate($rules);
     }
 
-    /** Run $fn on the locked plan (course row first, as store() does); a returned string is a 422 message. */
-    private function mutate(StudentLearningPlan $plan, callable $fn): JsonResponse
+    /**
+     * Same lock order as study tasks. The student, campus or teacher may have
+     * changed since the form was opened or even since request validation.
+     * @return array{Student, StudentClass}
+     */
+    private function lockOwnership(Request $request, int $studentId, int $campusId, int $courseId): array
     {
-        $error = DB::transaction(function () use ($plan, $fn) {
-            StudentClass::query()->where('ID', $plan->student_class_id)->lockForUpdate()->first();
-            $locked = StudentLearningPlan::query()->whereKey($plan->id)->lockForUpdate()->first();
+        $student = Student::whereKey($studentId)->where('CampusID', $campusId)->sharedLock()->first();
+        $course = StudentClass::query()->where('ID', $courseId)->where('StudentID', $studentId)->lockForUpdate()->first();
+        $teacher = $this->teacherId($request);
+        abort_if(!$student || !$course || !$this->campusAllowed($request, $campusId)
+            || ($teacher !== null && ($teacher <= 0 || (int) $course->TeacherID !== $teacher)), 403, 'Forbidden');
+
+        return [$student, $course];
+    }
+
+    /** Build the response from the same ownership snapshot as the write. */
+    private function mutate(Request $request, StudentLearningPlan $plan, callable $fn): JsonResponse
+    {
+        return DB::transaction(function () use ($request, $plan, $fn) {
+            [$student, $course] = $this->lockOwnership(
+                $request, (int) $plan->student_id, (int) $plan->campus_id, (int) $plan->student_class_id,
+            );
+            $locked = StudentLearningPlan::query()->whereKey($plan->id)
+                ->where('campus_id', $plan->campus_id)->where('student_id', $student->id)
+                ->where('student_class_id', $course->ID)->lockForUpdate()->first();
             abort_if($locked === null, 404);
 
-            return $fn($locked);
-        });
-        if ($error !== null) {
-            return response()->json(['message' => $error], 422);
-        }
-        $plan = StudentLearningPlan::query()->with('units')->findOrFail($plan->id);
+            $error = $fn($locked, $course);
+            if ($error !== null) {
+                return response()->json(['message' => $error], 422);
+            }
 
-        return response()->json(['data' => $this->present($plan, Student::query()->find($plan->student_id))]);
+            return response()->json(['data' => $this->present($locked->load('units'), $student)]);
+        });
     }
 
     /** Re-date every unfinished, non-manual unit from active class sessions (or calendar fallback) and exams. */
@@ -406,6 +431,12 @@ class StudentLearningPlanController extends Controller
         [$effectiveSql, $effectiveBindings] = ClassSessionIndexReadService::effectiveStatusSelect();
 
         return DB::table('ClassSession as cs')
+            ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
+            ->where('sc.StudentID', $plan->student_id)
+            ->whereRaw(ClassSessionIndexReadService::HIDE_STOPPED_SCHEDULED_SQL)
+            ->where(function ($query): void {
+                $query->whereNull('cs.SubjectID')->orWhereColumn('cs.SubjectID', 'sc.SubjectID');
+            })
             ->leftJoin('StudentSingIn as si', function ($join): void {
                 $join->on('si.ClassSessionID', '=', 'cs.id')
                     ->whereRaw(ClassSessionIndexReadService::LATEST_SIGN_IN_SQL);
