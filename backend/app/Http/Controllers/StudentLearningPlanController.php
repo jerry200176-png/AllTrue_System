@@ -284,6 +284,8 @@ class StudentLearningPlanController extends Controller
             'exam_sequence' => $u->exam_sequence,
             'dates_manual' => (bool) $u->dates_manual,
             'completed' => $u->completed_at !== null,
+            'planned_start' => $u->planned_start->toDateString(),
+            'planned_end' => $u->planned_end->toDateString(),
         ])->all();
 
         $dates = $sessionDates !== []
@@ -327,6 +329,8 @@ class StudentLearningPlanController extends Controller
                     'exam_sequence' => $u->exam_sequence,
                     'dates_manual' => (bool) $u->dates_manual,
                     'completed' => $u->completed_at !== null,
+                    'planned_start' => $u->planned_start->toDateString(),
+                    'planned_end' => $u->planned_end->toDateString(),
                 ])->all(),
                 $plan->plan_start->toDateString(),
                 $plan->plan_end->toDateString(),

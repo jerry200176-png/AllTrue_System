@@ -68,7 +68,7 @@ final class LearningPlanScheduler
      *       compress the rest onto the last available session date, and report `shortfall_sessions` and
      *       `overflow_unit_indexes` honestly without inventing extra classes.
      *
-     * @param  list<array{exam_sequence?: int|null, dates_manual?: bool, completed?: bool}>  $units  in plan order
+     * @param  list<array{exam_sequence?: int|null, dates_manual?: bool, completed?: bool, planned_start?: string|null, planned_end?: string|null}>  $units  in plan order
      * @param  list<array{sequence: int, start_date: string, label?: string, academic_year?: int, semester?: int}>  $exams
      * @param  list<string>  $sessionDates  Y-m-d dates of active (scheduled, non-leave) lessons; duplicates allowed
      * @return array{
@@ -105,10 +105,31 @@ final class LearningPlanScheduler
 
         [$starts, $ends, $bySegment, $bounds] = self::buildSegments($units, $first, $last, $exams, skipCompleted: true);
 
+        $manualRanges = [];
+        foreach ($units as $u) {
+            if (!empty($u['dates_manual']) && empty($u['completed']) && !empty($u['planned_start']) && !empty($u['planned_end'])) {
+                $mStart = self::dayNumber((string) $u['planned_start']);
+                $mEnd = self::dayNumber((string) $u['planned_end']);
+                if ($mEnd >= $mStart) {
+                    $manualRanges[] = [$mStart, $mEnd];
+                }
+            }
+        }
+
         $sessionDays = [];
         foreach ($sessionDates as $d) {
             $day = self::dayNumber((string) $d);
-            if ($day >= $first && $day <= $last) {
+            if ($day < $first || $day > $last) {
+                continue;
+            }
+            $occupiedByManual = false;
+            foreach ($manualRanges as [$mStart, $mEnd]) {
+                if ($day >= $mStart && $day <= $mEnd) {
+                    $occupiedByManual = true;
+                    break;
+                }
+            }
+            if (!$occupiedByManual) {
                 $sessionDays[] = $day;
             }
         }

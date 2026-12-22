@@ -255,6 +255,31 @@ class LearningPlanSchedulerTest extends TestCase
         $this->assertSame(2, $trailing['segments'][1]['teaching_sessions']);
     }
 
+    public function test_schedule_by_sessions_excludes_slots_occupied_by_unfinished_manual_units(): void
+    {
+        // Lessons on Oct 5 and Oct 12 before exam on Oct 20; unit 1 is unfinished manual on Oct 12 ->
+        // Oct 12 is occupied by the manual unit, so unit 0 gets Oct 5 and Oct 12 is NOT advertised as review.
+        $units = [
+            ['exam_sequence' => 1],
+            ['exam_sequence' => 1, 'dates_manual' => true, 'planned_start' => '2026-10-12', 'planned_end' => '2026-10-12'],
+        ];
+        $exams = [$this->exam(1, '2026-10-20') + ['label' => '第一次段考']];
+        $res = LearningPlanScheduler::scheduleBySessions($units, '2026-10-01', '2026-10-31', $exams, ['2026-10-05', '2026-10-12']);
+
+        $this->assertSame([0 => '2026-10-05..2026-10-05'], $this->ranges($res['dates']));
+        $this->assertSame(1, $res['segments'][0]['sessions_available']);
+        $this->assertFalse($res['segments'][0]['review_reserved']);
+        $this->assertNull($res['segments'][0]['review_date']);
+        $this->assertSame(0, $res['segments'][0]['shortfall_sessions']);
+
+        // Completed manual unit on Oct 12 does NOT consume a future lesson slot.
+        $units[1]['completed'] = true;
+        $afterDone = LearningPlanScheduler::scheduleBySessions($units, '2026-10-01', '2026-10-31', $exams, ['2026-10-05', '2026-10-12']);
+        $this->assertSame(2, $afterDone['segments'][0]['sessions_available']);
+        $this->assertTrue($afterDone['segments'][0]['review_reserved']);
+        $this->assertSame('2026-10-12', $afterDone['segments'][0]['review_date']);
+    }
+
     public function test_schedule_by_sessions_reports_honest_shortfall_and_overflow_when_lessons_are_short(): void
     {
         // 4 units before exam 1, but student took leave leaving only 2 lessons -> shortfall 2, overflow indexes [2, 3].

@@ -751,6 +751,16 @@ class StudentLearningPlanApiTest extends TestCase
             $this->assertSame('B 2026-10-12..2026-10-12', $this->ranges($plan['units'])[1]);
             $this->assertSame(2, $plan['schedule_summary']['segments'][0]['sessions_available']);
             $this->assertFalse($plan['schedule_summary']['segments'][0]['review_reserved']);
+
+            // Pinning B manually to 2026-10-12 consumes that lesson, so A uses 2026-10-02 and 2026-10-12 is NOT
+            // falsely advertised as a review slot.
+            $unitB = $plan['units'][1]['id'];
+            $manual = $this->as($dir)->patchJson("/api/v1/learning-plans/{$plan['id']}/units/{$unitB}", [
+                'planned_start' => '2026-10-12', 'planned_end' => '2026-10-12',
+            ])->assertOk()->json('data');
+            $this->assertSame(1, $manual['schedule_summary']['segments'][0]['sessions_available']);
+            $this->assertFalse($manual['schedule_summary']['segments'][0]['review_reserved']);
+            $this->assertNull($manual['schedule_summary']['segments'][0]['review_date']);
         } finally {
             Carbon::setTestNow();
         }
