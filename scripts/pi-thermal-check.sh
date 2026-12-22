@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -uo pipefail
+format=detail
 
 is_valid_temperature() {
   [[ "$1" =~ ^-?[0-9]+([.][0-9]+)?$ ]] &&
@@ -58,6 +59,12 @@ classify_readings() {
     fi
   else
     warnings+=("CPU throttling telemetry unavailable")
+  fi
+
+  if [[ "$format" == summary ]]; then
+    ((${#criticals[@]})) && return 1
+    if ((${#warnings[@]})); then echo WARN; else echo OK; fi
+    return 0
   fi
 
   echo "CPU thermal telemetry: vcgencmd=${vc_temp:-unavailable}°C sysfs=${sys_temp:-unavailable}°C throttling=${throttle_state}${throttle_hex:+:${throttle_hex}}"
@@ -149,6 +156,7 @@ self_test() {
 
 case "${1:-}" in
   --self-test) self_test ;;
+  --summary) format=summary; run_check ;;
   "") run_check ;;
-  *) echo "Usage: $0 [--self-test]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [--self-test|--summary]" >&2; exit 2 ;;
 esac
