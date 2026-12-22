@@ -8,7 +8,7 @@ export const reportExpiredParentLogin = (value) => window.dispatchEvent(new Cust
 
 // A mounted view owns one login at a time. A tab never adopts another tab's
 // login implicitly. Even returning to the same stored value starts a new view.
-export function useParentSession(clearView) {
+export function useParentSession(clearView, onExpired) {
   const read = () => localStorage.getItem(key) || '';
   const token = ref(read());
   const changedElsewhere = ref(false);
@@ -61,7 +61,9 @@ export function useParentSession(clearView) {
   }
 
   function checkExpired(event) {
-    if (event.detail && event.detail === token.value) leave();
+    if (!event.detail || event.detail !== token.value) return;
+    leave();
+    onExpired?.();
   }
 
   onMounted(() => {
