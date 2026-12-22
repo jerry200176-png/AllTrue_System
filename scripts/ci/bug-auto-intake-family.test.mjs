@@ -23,15 +23,23 @@ const sample = JSON.stringify({
     { bug_id: 6, campus_id: 2, severity: 'Low', family: 'UI', safety_reasons: {} },
     { bug_id: 7, campus_id: 2, severity: 'Low', family: 'UI', safety_reasons: 'money_change' },
     { bug_id: 8, campus_id: 2, severity: 'Low', family: 'UI', safety_reasons: ['!!!'] },
+    { bug_id: 9, campus_id: 2, severity: 'High', family: 'arbitrary-slug', safety_reasons: ['ai_instruction'] },
+    { bug_id: 10, campus_id: 2, severity: 'Low', family: 'ui!', safety_reasons: ['money_change', 'unknown'] },
   ],
 });
 const helper = new URL('bug-auto-intake-output.py', import.meta.url);
 const result = execFileSync('python3', ['-ISB', helper.pathname, 'collect'], {input:sample,encoding:'utf8'});
-const transformed = JSON.parse(result.split('\n').find(line => line.startsWith('json=')).slice(5));
-assert.deepEqual(transformed.map(c => c.family), ['ui','billing','ui','ui','ui','ui','ui','ui']);
+const fields = Object.fromEntries(result.trim().split('\n').map(line => line.split('=')));
+const transformed = JSON.parse(fields.json);
+assert.equal(fields.count, '10', 'one output row per input, including held reports');
+assert.deepEqual(transformed.map(c => c.bug_id), [1,2,3,4,5,6,7,8,9,10], 'never substitute or lose a report');
+assert.deepEqual(Object.keys(transformed[0]).sort(), ['bug_id','family','safety','severity'], 'only tracker fields cross the boundary');
+assert.doesNotMatch(result, /secret_token|arbitrary-slug|unknown|campus_id/i, 'neither arbitrary family nor safety values are exposed');
+assert.match(wf, /python3 -ISB scripts\/ci\/bug-auto-intake-output\.py collect/, 'candidates actually use this projection');
+assert.deepEqual(transformed.map(c => c.family), ['ui','billing','ui','ui','ui','ui','ui','ui','','']);
 assert.deepEqual(
   transformed.map((c) => c.safety),
-  [[], ['unscreened'], ['unscreened'], ['unscreened'], ['unscreened'], ['unscreened'], ['unscreened'], ['unscreened']],
+  [[], ['unscreened'], ['unscreened'], ['unscreened'], ['unscreened'], ['unscreened'], ['unscreened'], ['unscreened'], ['ai_instruction'], ['unscreened']],
   'screened-safe stays empty, unknown, missing and non-array codes all fail closed as unscreened'
 );
 assert.match(wf, /gh issue edit "\$url" --add-label "safety:review"/, 'flagged issue is labelled safety:review');
