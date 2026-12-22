@@ -3,6 +3,7 @@
 namespace Tests\Feature\Billing;
 
 use App\Models\AuthToken;
+use App\Models\ClassSession;
 use App\Models\CoursePackage;
 use App\Models\Student;
 use App\Models\StudentClass;
@@ -67,5 +68,84 @@ class SharedPackageSlipOneSlipTest extends TestCase
         $res = $this->withHeaders(['Authorization' => "Bearer {$tok}", 'Accept' => 'application/json'])
             ->getJson("/api/v1/alerts/tuition-slip/{$members[0]->ID}");
         $this->assertNotSame('國文、英文', $res->json('subject'));
+    }
+
+    private function addSlipSession(StudentClass $course, int $day, string $status = 'scheduled'): ClassSession
+    {
+        return ClassSession::create([
+            'StudentClassID' => $course->ID, 'SessionDate' => now()->addDays($day)->toDateString(),
+            'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => $status,
+        ]);
+    }
+
+    public function test_either_member_shows_the_same_ordered_subjects_and_dates_without_changing_money(): void
+    {
+        [[$first, $second], $token] = $this->package();
+        $later = $this->addSlipSession($first, 3);
+        $earlier = $this->addSlipSession($second, 1);
+        $this->addSlipSession($second, 2, 'cancelled');
+        foreach ([$first, $second] as $member) {
+            $response = $this->withToken($token)->getJson("/api/v1/alerts/tuition-slip/{$member->ID}")
+                ->assertOk()->assertJsonPath('subject', '國文、英文')
+                ->assertJsonPath('charge', 16500)->assertJsonPath('remaining_sessions', 10)
+                ->assertJsonPath('charged_sessions', null)->assertJsonCount(2, 'sessions');
+            $rows = $response->json('sessions');
+            $this->assertSame([$earlier->id, $later->id], array_column($rows, 'class_session_id'));
+            $this->assertSame(['英文', '國文'], array_column($rows, 'subject'));
+        }
+    }
+
+    public function test_detail_respects_student_package_status_and_teaching_mode_boundaries(): void
+    {
+        [[$first, $second], $token] = $this->package();
+        $only = $this->addSlipSession($second, 1);
+        $other = Student::create(['name' => '其他學生', 'CampusID' => $first->student->CampusID, 'ClassID' => 1, 'enable' => 1, 'MDT' => now()]);
+        foreach ([['StudentID' => $other->id], ['PackageID' => null], ['Stop' => 1],
+            ['ClassType' => 'tutoring'], ['ScheduleMode' => 'date']] as $i => $overrides) {
+            $excluded = $first->replicate();
+            $excluded->forceFill($overrides)->save();
+            $this->addSlipSession($excluded, 3 + $i);
+        }
+        $this->withToken($token)->getJson("/api/v1/alerts/tuition-slip/{$first->ID}")
+            ->assertOk()->assertJsonCount(1, 'sessions')
+            ->assertJsonPath('sessions.0.class_session_id', $only->id)
+            ->assertJsonPath('sessions.0.subject', '英文');
+    }
+
+    public function test_member_with_inconsistent_package_ownership_never_exposes_sibling_dates(): void
+    {
+        [[$first, $second], $token] = $this->package();
+        $this->addSlipSession($first, 4);
+        $this->addSlipSession($second, 2);
+        $foreignCampus = CampusFactory::new()->create();
+        $first->coursePackage()->update(['campus_id' => $foreignCampus->id]);
+        $this->withToken($token)->getJson("/api/v1/alerts/tuition-slip/{$first->ID}")
+            ->assertOk()->assertJsonPath('subject', '國文')
+            ->assertJsonCount(1, 'sessions')->assertJsonPath('sessions.0.student_class_id', $first->ID);
+    }
+
+    public function test_same_start_times_have_a_stable_order_from_either_member(): void
+    {
+        [[$first, $second], $token] = $this->package();
+        $earlierId = $this->addSlipSession($second, 2);
+        $overlap = $earlierId->replicate();
+        $overlap->StudentClassID = $first->ID;
+        $overlap->setAllowStudentOverlap()->save();
+        foreach ([$first, $second] as $member) {
+            $response = $this->withToken($token)->getJson("/api/v1/alerts/tuition-slip/{$member->ID}")
+                ->assertOk()->assertJsonCount(2, 'sessions');
+            $this->assertSame([$earlierId->id, $overlap->id], array_column($response->json('sessions'), 'class_session_id'));
+        }
+    }
+
+    public function test_stopped_package_does_not_expand_dates_from_a_member_link(): void
+    {
+        [[$first, $second], $token] = $this->package();
+        $this->addSlipSession($first, 1);
+        $this->addSlipSession($second, 2);
+        $first->coursePackage()->update(['stop' => true]);
+        $this->withToken($token)->getJson("/api/v1/alerts/tuition-slip/{$first->ID}")
+            ->assertOk()->assertJsonCount(1, 'sessions')
+            ->assertJsonPath('sessions.0.student_class_id', $first->ID);
     }
 }
