@@ -35,6 +35,8 @@ class Snapshot(unittest.TestCase):
         self.ledger = self.home / 'backend/storage/logs/scheduler-evidence/2026-12-21.jsonl'
         for d in (self.bin, self.home/'scripts',self.backups,self.ledger.parent,self.log.parent):
             d.mkdir(parents=True)
+        for directory in ('app','framework/cache'):
+            (self.home/'backend'/'storage'/directory).mkdir(parents=True)
         shutil.copyfile(ROOT/'scripts/verify-db-backup.sh',self.home/'scripts/verify-db-backup.sh')
         self.path = self.archive()
         self.log.write_text(CANARY)
@@ -62,6 +64,9 @@ class Snapshot(unittest.TestCase):
         esac''')
         stub(self.bin/'fake-php','''echo "$PRIVATE" >&2
             touch "$HOME/verified"
+            if [[ "${REPLACE:-}" == 1 ]]; then
+              for f in "$HOME"/backups/sixhour/*.sql.gz; do printf x >> "$f"; done
+            fi
             [[ "$2" == "scheduler:evidence-summary" && "$3" == "--date=2026-12-21" ]]
             printf "%s" "$DATA"; exit "${STATUS:-0}"''')
         script=CHECK.read_text().replace('/usr/bin/php8.2','fake-php')
@@ -93,6 +98,19 @@ class Snapshot(unittest.TestCase):
         self.check('WARN',USED='95')
         self.check(USED='96')
         self.check(USED='nan')
+
+    def test_permission_diagnostics_remain_read_only_and_skip_links(self):
+        tree = self.home/'backend/storage/app/public/bug-reports'
+        tree.mkdir(parents=True)
+        self.check('OK')
+        (tree/CANARY).symlink_to(self.home)
+        self.check('WARN')
+        self.assertTrue((tree/CANARY).is_symlink())
+        (tree/CANARY).unlink()
+        self.check('OK')
+
+    def test_verified_archive_must_still_be_the_same_at_completion(self):
+        self.check(REPLACE='1')
 
     def test_local_backup_bounds_and_independent_filename(self):
         self.path.unlink()

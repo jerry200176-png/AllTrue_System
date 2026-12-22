@@ -38,11 +38,23 @@ check_age() {
   if ((age >= 18000)); then warning=1; fi
 }
 check_age
+verified_file=$(stat -c '%d:%i:%s:%y:%z' -- "$latest")
 timeout 90 bash "$root/scripts/verify-db-backup.sh" "$latest" >/dev/null
 
 fresh_file "$root/logs/schedule.log" 600
 fresh_file "$root/backend/storage/logs/scheduler-evidence/$today.jsonl" 129600
 cd "$root/backend"
+# Same read-only diagnostics under the current identity. Never enumerate names into logs.
+for base in storage/framework/cache storage/app; do
+  if [[ -L "$base" || ! -d "$base" || ! -w "$base" || ! -x "$base" ]]; then warning=1; fi
+done
+for tree in storage/app/{,public/}{bug-reports,chat-attachments} storage/framework/cache/data; do
+  [[ -e "$tree" || -L "$tree" ]] || continue
+  if [[ -L "$tree" || -L "$(dirname "$tree")" || ! -d "$tree" ]]; then warning=1; continue; fi
+  if ! trouble=$(timeout 10 find -P "$tree" -xdev -maxdepth 2 \
+      \( -type l -o \( -type d \( ! -readable -o ! -writable -o ! -executable \) \) \) \
+      -printf x -quit) || [[ -n "$trouble" ]]; then warning=1; fi
+done
 # The scheduled command returns nonzero on execution failures. Also reject damaged or
 # stale summaries even when a wrapper incorrectly returns a successful exit status.
 result=$(timeout 90 /usr/bin/php8.2 artisan scheduler:evidence-summary --date="$today" |
@@ -120,4 +132,6 @@ now=$(date +%s)
 check_age
 fresh_file "$root/logs/schedule.log" 600
 fresh_file "$root/backend/storage/logs/scheduler-evidence/$today.jsonl" 129600
+[[ -f "$latest" && -s "$latest" && ! -L "$latest" ]] || exit 1
+[[ "$(stat -c '%d:%i:%s:%y:%z' -- "$latest")" == "$verified_file" ]] || exit 1
 if ((warning)); then echo WARN; else echo OK; fi
