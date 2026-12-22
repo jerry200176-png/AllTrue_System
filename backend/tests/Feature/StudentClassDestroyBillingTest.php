@@ -211,7 +211,9 @@ class StudentClassDestroyBillingTest extends TestCase
         DB::table('Payment')->insert(['InvoiceID' => $inv, 'Amount' => 1000, 'PaidAt' => now(), 'Method' => 'cash']);
 
         $this->deleteJson("/api/v1/student-classes/{$c->ID}", [], $this->auth())
-            ->assertStatus(422)->assertJsonPath('message', '此合約已有收款或繳費回報，請先到帳務處理後再刪除');
+            ->assertStatus(422)->assertJsonPath('code', 'course_has_payment_history')
+            ->assertJsonPath('message', '這門課有收款或繳費回報，不能直接刪除。請先查看帳務與紀錄，確認款項和舊課狀態。');
+        $this->assertSame(1, DB::table('Payment')->where('InvoiceID', $inv)->count());
         $this->assertUntouched($c, $inv, 'paid');
     }
 
@@ -222,7 +224,9 @@ class StudentClassDestroyBillingTest extends TestCase
         DB::table('payment_reports')->insert(['StudentID' => $c->StudentID, 'StudentClassID' => $c->ID, 'reported_by_name' => '家長',
             'payment_date' => '2026-09-02', 'reported_amount' => 1000, 'status' => 'pending', 'report_token_hash' => 'x', 'token_expires_at' => now()->addDay()]);
 
-        $this->deleteJson("/api/v1/student-classes/{$c->ID}", [], $this->auth())->assertStatus(422);
+        $this->deleteJson("/api/v1/student-classes/{$c->ID}", [], $this->auth())->assertStatus(422)
+            ->assertJsonPath('code', 'course_has_payment_history');
+        $this->assertSame('pending', DB::table('payment_reports')->where('StudentClassID', $c->ID)->value('status'));
         $this->assertUntouched($c, $inv, 'unpaid');
     }
 
