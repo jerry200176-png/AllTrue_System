@@ -62,7 +62,10 @@ class PrivateAttachmentFoldersTest extends TestCase
             chmod("{$publicRoot}/{$dir}", $mode);
         }
         mkdir("{$outside}/inner", 0755, true);
+        mkdir("{$publicRoot}/avatars/kept", 0755);
+        mkdir("{$this->root}/exports", 0700, true); // another private folder of the same disk
         symlink($outside, "{$publicRoot}/bug-reports/linked");
+        symlink("{$publicRoot}/avatars", "{$publicRoot}/chat-attachments/same-disk"); // a link that stays inside the disk
 
         PrivateAttachmentFolders::openAll(); // one upload of either kind opens both kinds
 
@@ -74,6 +77,8 @@ class PrivateAttachmentFoldersTest extends TestCase
             'group bits only: no bit for others is added, setgid and the owner bits stay'
         );
         $this->assertSame(['0755', '0755'], [$mode($outside), $mode("{$outside}/inner")], 'a link out of the disk is not followed');
+        $this->assertSame(['0755', '0700'], [$mode("{$publicRoot}/avatars/kept"), $mode("{$this->root}/exports")],
+            'other folders of the same disks stay as they were, also when a link inside the tree points at them');
         chmod("{$publicRoot}/bug-reports/7", 0755); // owner write back, so the cleanup can empty it
         File::deleteDirectory($publicRoot);
         File::deleteDirectory($outside);

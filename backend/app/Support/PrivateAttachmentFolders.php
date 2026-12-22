@@ -64,13 +64,15 @@ final class PrivateAttachmentFolders
     public static function openToGroup(string $prefix): void
     {
         foreach (['local' => self::MODE, 'public' => 0070] as $disk => $add) {
-            $base = realpath(Storage::disk($disk)->path(''));
-            $root = Storage::disk($disk)->path($prefix);
+            $root = rtrim(Storage::disk($disk)->path($prefix), '/');
+            // The tree itself: a linked prefix folder is not ours to open, and nothing outside this tree is touched.
+            $base = is_link($root) ? false : realpath($root);
             // ponytail: folders are at most prefix/<id>/<uuid>; a stat per folder on each upload (hundreds, not thousands).
             foreach ([$root, ...(glob($root . '/*', GLOB_ONLYDIR) ?: []), ...(glob($root . '/*/*', GLOB_ONLYDIR) ?: [])] as $dir) {
-                // Never follow a link, at any level: the resolved path must still be inside this disk.
+                // Never follow a link, at any level: the resolved path must still be inside this attachment tree, so a
+                // link to another folder of the same disk is skipped together with everything under it.
                 $real = realpath($dir);
-                if ($base === false || $real === false || is_link($dir) || !str_starts_with($real, $base . DIRECTORY_SEPARATOR)) {
+                if ($base === false || $real === false || is_link($dir) || ($real !== $base && !str_starts_with($real, $base . DIRECTORY_SEPARATOR))) {
                     continue;
                 }
                 $mode = fileperms($real) & 07777;
