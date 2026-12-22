@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Support\PrivateAttachmentFolders;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -208,6 +209,57 @@ class PrivateAttachmentFoldersTest extends TestCase
             $this->assertFalse(PrivateAttachmentFolders::finishNewFile($local, $key));
             $this->assertSame('0600', $this->mode('private/dummy'));
         }
+    }
+
+    public function test_trusted_disk_alias_works_for_upload_and_migration_without_allowing_redirects_below_it(): void
+    {
+        $alias = $this->root . '-alias';
+        $public = Storage::build(['driver' => 'local', 'root' => $this->root . '-public']);
+        $this->assertTrue(symlink($this->root, $alias));
+        try {
+            foreach (['', '/sub'] as $suffix) {
+                $local = Storage::build(['root' => $alias . $suffix] + config('filesystems.disks.local'));
+                $path = 'chat-attachments/1/a.txt';
+                $this->assertTrue($local->put($path, 'synthetic'));
+                chmod($local->path('chat-attachments'), 0770);
+                chmod($local->path('chat-attachments/1'), 0770);
+                chmod($local->path($path), 0600);
+                $this->assertTrue(PrivateAttachmentFolders::finishNewFile($local, $path));
+                $this->assertTrue(PrivateAttachmentFolders::sharedCopy($local, $path));
+                $this->assertTrue(symlink($local->path('chat-attachments/1'), $local->path('chat-attachments/2')));
+                $this->assertFalse(PrivateAttachmentFolders::sharedCopy($local, 'chat-attachments/2/a.txt'));
+                chmod($local->path($path), 0600);
+                $this->assertFalse(PrivateAttachmentFolders::finishNewFile($local, 'chat-attachments/2/a.txt'));
+                clearstatcache();
+                $this->assertSame(0600, fileperms($local->path($path)) & 0777);
+                $legacy = 'bug-reports/3/b.txt';
+                $this->assertTrue($public->put($legacy, 'synthetic'));
+                $this->assertNull((new \App\Services\LegacyAttachmentMigration($public, $local))->transfer($legacy));
+                $this->assertTrue(PrivateAttachmentFolders::sharedCopy($local, $legacy));
+                $this->assertSame('synthetic', $local->get($legacy));
+            }
+        } finally {
+            unlink($alias);
+            File::deleteDirectory($this->root . '-public');
+        }
+    }
+
+    public function test_legacy_disk_setup_failure_does_not_interrupt_either_private_tree(): void
+    {
+        $local = Storage::disk('local');
+        foreach (PrivateAttachmentFolders::PREFIXES as $prefix) {
+            $this->assertTrue($local->put("$prefix/4/a.txt", 'synthetic'));
+            chmod($local->path("$prefix/4"), 0700);
+        }
+        Storage::forgetDisk('public');
+        config(['filesystems.disks.public.driver' => 'unavailable-synthetic']);
+        Log::spy();
+        PrivateAttachmentFolders::openAll();
+        foreach (PrivateAttachmentFolders::PREFIXES as $prefix) {
+            $this->assertSame('0771', $this->mode("$prefix/4"));
+            $this->assertSame('synthetic', $local->get("$prefix/4/a.txt"));
+        }
+        Log::shouldHaveReceived('warning')->once()->with('Legacy attachment folder maintenance unavailable');
     }
 
     private function mode(string $dir): string

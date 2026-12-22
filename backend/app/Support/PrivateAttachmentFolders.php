@@ -4,6 +4,7 @@ namespace App\Support;
 
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Filesystem\FilesystemAdapter;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use League\Flysystem\Local\LocalFilesystemAdapter;
 
@@ -55,11 +56,12 @@ final class PrivateAttachmentFolders
             return false;
         }
         $target = $destination ?? $path;
-        $group = self::attachmentGroup($disk, $target, $destination !== null);
-        if ($group === null || !function_exists('posix_geteuid')) {
+        $location = self::attachmentLocation($disk, $target, $destination !== null);
+        if ($location === null || !function_exists('posix_geteuid')) {
             return false;
         }
-        $file = $disk->path($path);
+        [$root, $group] = $location;
+        $file = $root . DIRECTORY_SEPARATOR . $path;
         clearstatcache(true);
         $before = @lstat($file);
         if (!$before || realpath($file) !== $file || ($before['mode'] & 0170000) !== 0100000
@@ -80,18 +82,20 @@ final class PrivateAttachmentFolders
     /** Re-check the final location, including on a retry. Never change an existing destination. */
     public static function sharedCopy(Filesystem $disk, string $path): bool
     {
-        $group = self::attachmentGroup($disk, $path, true);
-        if ($group === null) {
+        $location = self::attachmentLocation($disk, $path, true);
+        if ($location === null) {
             return false;
         }
-        $file = $disk->path($path);
+        [$root, $group] = $location;
+        $file = $root . DIRECTORY_SEPARATOR . $path;
         $stat = @lstat($file);
 
         return $stat && realpath($file) === $file && ($stat['mode'] & 0170000) === 0100000
             && $stat['nlink'] === 1 && $stat['gid'] === $group && ($stat['mode'] & 0040) === 0040;
     }
 
-    private static function attachmentGroup(Filesystem $disk, string $path, bool $requireTraversal = false): ?int
+    /** @return array{string, int}|null Canonical disk root and shared group. */
+    private static function attachmentLocation(Filesystem $disk, string $path, bool $requireTraversal = false): ?array
     {
         $parts = explode('/', $path);
         if (!$disk instanceof FilesystemAdapter || !$disk->getAdapter() instanceof LocalFilesystemAdapter
@@ -100,12 +104,18 @@ final class PrivateAttachmentFolders
             return null;
         }
         clearstatcache(true);
-        $dir = dirname($disk->path($path));
+        // A configured disk may use a mount alias. Never resolve away a redirect within the tree.
+        $root = realpath($disk->path(''));
+        if ($root === false) {
+            return null;
+        }
+        $root = rtrim($root, DIRECTORY_SEPARATOR);
+        $dir = dirname($root . DIRECTORY_SEPARATOR . $path);
         $group = realpath($dir) === $dir ? @filegroup($dir) : false;
         // A nested folder must not redirect sharing to a different group.
-        $tree = $disk->path($parts[0]);
+        $tree = $root . DIRECTORY_SEPARATOR . $parts[0];
 
-        if ($group === false || $group !== @filegroup($disk->path(''))) {
+        if ($group === false || $group !== @filegroup($root . DIRECTORY_SEPARATOR)) {
             return null;
         }
         while (true) {
@@ -115,7 +125,7 @@ final class PrivateAttachmentFolders
                 return null;
             }
             if ($dir === $tree) {
-                return $group;
+                return [$root, $group];
             }
             $parent = dirname($dir);
             if ($parent === $dir) {
@@ -134,9 +144,7 @@ final class PrivateAttachmentFolders
      */
     public static function openAll(): void
     {
-        foreach (self::PREFIXES as $prefix) {
-            self::openToGroup($prefix);
-        }
+        self::openPrefixes(self::PREFIXES);
     }
 
     /**
@@ -149,8 +157,25 @@ final class PrivateAttachmentFolders
         if (!in_array($prefix, self::PREFIXES, true)) {
             return;
         }
-        foreach (['local' => self::MODE, 'public' => 0070] as $disk => $add) {
-            $storage = Storage::disk($disk);
+        self::openPrefixes([$prefix]);
+    }
+
+    /** @param list<string> $prefixes */
+    private static function openPrefixes(array $prefixes): void
+    {
+        self::openDisk(Storage::disk('local'), $prefixes, self::MODE);
+        try {
+            self::openDisk(Storage::disk('public'), $prefixes, 0070);
+        } catch (\Throwable) {
+            // Legacy maintenance is independent of the new private upload. Never log paths or storage errors.
+            Log::warning('Legacy attachment folder maintenance unavailable');
+        }
+    }
+
+    /** @param list<string> $prefixes */
+    private static function openDisk(Filesystem $storage, array $prefixes, int $add): void
+    {
+        foreach ($prefixes as $prefix) {
             $root = rtrim($storage->path($prefix), '/');
             clearstatcache(true);
             $base = is_link($root) ? false : realpath($root);
