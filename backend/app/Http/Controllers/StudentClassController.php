@@ -4188,6 +4188,10 @@ class StudentClassController extends Controller
                 return response()->json(['message' => '找不到此課程，可能已被刪除'], 404);
             }
             $studentClass->refresh(); // #4939: a deadlock re-run must not reuse counters the rolled-back attempt changed in memory
+            // A new make-up has no session ID. Validate the role-resolved teacher before creating the lesson or record.
+            if (AttendanceSubjectGuard::incompatible($studentClass, $teacherId)) {
+                return response()->json(AttendanceSubjectGuard::response(AttendanceSubjectGuard::MESSAGE), 422);
+            }
             $authUser = request()->attributes->get('auth_user');
             $authUserId = is_object($authUser) ? (int) ($authUser->id ?? 0) : 0;
             $hasLearningRecordSessionDeducted = Schema::hasColumn('LearningRecord', 'SessionDeducted');
@@ -4433,6 +4437,7 @@ class StudentClassController extends Controller
         }
 
         $data = $request->validate([
+            'teacher_id' => 'nullable|integer',
             'session_date' => 'required|date',
             'start_time' => 'nullable|date_format:H:i',
             'duration_minutes' => 'nullable|integer|min:30|max:480',
@@ -4476,6 +4481,16 @@ class StudentClassController extends Controller
                 ->addMinutes(max(30, (int) ($data['duration_minutes'] ?? 120)))
                 ->format('H:i:s');
         $isEnded = ContractSessionSchedule::sessionEndedByEndTime($sessionDate, $endTime);
+
+        $teacherId = $request->attributes->get('auth_role') === 'teacher'
+            ? (int) $studentClass->TeacherID : (int) ($data['teacher_id'] ?? $studentClass->TeacherID);
+        if ($canAdd && AttendanceSubjectGuard::incompatible($studentClass, $teacherId)) {
+            $canAdd = false;
+            $result['conflict_type'] = AttendanceSubjectGuard::CODE;
+            $result['error_code'] = AttendanceSubjectGuard::CODE;
+            $result['message'] = AttendanceSubjectGuard::MESSAGE;
+            $result['suggested_actions'] = [AttendanceSubjectGuard::MESSAGE];
+        }
 
         if ($canAdd && empty($result['_existing_session'])) {
             $teacherConflicts = $this->teacherCapacityConflictsForSession(

@@ -94,7 +94,7 @@ final class AttendanceSubjectGuard
         if (!$sessionId || (int) $course->PackageID <= 0) return false;
         $slot = ClassSession::query()->whereKey($sessionId)->where('StudentClassID', $course->getKey())
             ->lockForUpdate()->first(['Status', 'SessionDate', 'StartTime']);
-        if (!$slot || !in_array(strtolower((string) $slot->Status), ['scheduled', 'rescheduled', 'absent'], true)) return false;
+        if (!$slot || !in_array(strtolower((string) $slot->Status), ['scheduled', 'rescheduled', 'absent', 'completed'], true)) return false;
         foreach (array_unique(array_filter([(string) $slot->StartTime, $movingTo])) as $start) {
             $teacher = SubstituteScheduleService::teacherForOccurrence((int) $course->getKey(), $slot->SessionDate,
                 (int) $course->TeacherID, $start, true);
