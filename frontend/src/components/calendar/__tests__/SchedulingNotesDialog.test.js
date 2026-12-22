@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import axe from 'axe-core';
+import { invalidateRequestScope } from '../../../lib/requestScope.js';
 import SchedulingNotesDialog from '../SchedulingNotesDialog.vue';
 
 const ok = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
@@ -37,6 +38,92 @@ afterEach(() => {
 });
 
 describe('SchedulingNotesDialog (#6468)', () => {
+  const example = { id: 37, student_id: 7, student_name: '測試甲', text: '週一不排課' };
+  const trigger = '[data-testid="scheduling-notes-trigger"]';
+  const remove = '[aria-label="刪除筆記：測試甲 週一不排課"]';
+
+  async function openFixture(read, write = async () => ok({ removed: true })) {
+    const fetchImpl = vi.fn(async (url, init) => {
+      if (url.includes('/schedule-chain?')) return ok({ enabled: true, notes_count: 1 });
+      return init.method === 'DELETE' ? write() : read();
+    });
+    const w = mountDialog(fetchImpl);
+    await flushPromises();
+    await w.get(trigger).trigger('click');
+    await flushPromises();
+    return { w, fetchImpl };
+  }
+
+  it.each([
+    ['a missing result', () => ok({})],
+    ['a negative result', () => ok({ removed: false })],
+    ['a broken response', () => ({ ok: true, json: async () => { throw new Error('invalid'); } })],
+    ['a lost response', () => { throw new TypeError('connection lost'); }],
+  ])('requires a refresh after %s without retrying the deletion', async (_, write) => {
+    const { w, fetchImpl } = await openFixture(() => ok({ data: [example] }), write);
+    await w.get(remove).trigger('click');
+    await flushPromises();
+    expect(w.get('[role="alert"]').text()).toContain('不確定');
+    expect(w.get(trigger).text()).toContain('（1）');
+    expect(w.get(remove).attributes('disabled')).toBeDefined();
+    await w.get(remove).trigger('click');
+    expect(fetchImpl.mock.calls.filter(([, init]) => init.method === 'DELETE')).toHaveLength(1);
+    await w.get('[role="alert"] button').trigger('click');
+    await flushPromises();
+    expect(w.get(remove).attributes('disabled')).toBeUndefined();
+  });
+
+  it('does not report an empty list for a malformed success response', async () => {
+    const { w } = await openFixture(() => ok({}));
+    expect(w.find('[role="alert"]').exists()).toBe(true);
+    expect(w.find('[data-testid="scheduling-notes-empty"]').exists()).toBe(false);
+    expect(w.get(trigger).text()).toContain('（1）');
+  });
+
+  it('drops cached rows when a refresh no longer has permission', async () => {
+    const read = vi.fn().mockResolvedValueOnce(ok({ data: [example] })).mockResolvedValueOnce(ok({}, 403));
+    const { w } = await openFixture(read);
+    await w.findAll('button').find(b => b.text() === '關閉').trigger('click');
+    await w.get(trigger).trigger('click');
+    await flushPromises();
+    expect(w.find('[role="alert"]').exists()).toBe(true);
+    expect(w.text()).not.toContain(example.student_name);
+    expect(w.find(remove).exists()).toBe(false);
+  });
+
+  it('does not display a late list from a retired visit, even on the same campus', async () => {
+    let release;
+    const { w } = await openFixture(() => new Promise(resolve => { release = resolve; }));
+    invalidateRequestScope();
+    release(ok({ data: [example] }));
+    await flushPromises();
+    expect(w.text()).not.toContain(example.student_name);
+    expect(w.find(remove).exists()).toBe(false);
+  });
+
+  it('does not delete a cached row after changing account before the click', async () => {
+    const { w, fetchImpl } = await openFixture(() => ok({ data: [example] }));
+    invalidateRequestScope();
+    await w.get(remove).trigger('click');
+    await flushPromises();
+    expect(fetchImpl.mock.calls.some(([, init]) => init.method === 'DELETE')).toBe(false);
+    expect(w.text()).not.toContain(example.student_name);
+  });
+
+  it('ignores a late deletion reply after switching branches', async () => {
+    let resolveDelete;
+    const { w } = await openFixture(() => ok({ data: [example] }),
+      () => new Promise(resolve => { resolveDelete = resolve; }));
+    await w.get(remove).trigger('click');
+    await flushPromises();
+    await w.setProps({ branchId: 4 });
+    await flushPromises();
+    resolveDelete(ok({ removed: true }));
+    await flushPromises();
+    expect(w.get(trigger).text()).toContain('（1）');
+    expect(w.find('[role="dialog"]').exists()).toBe(false);
+  });
+
   it('stays hidden when schedule-chain pilot is disabled for the campus', async () => {
     const fetchImpl = vi.fn(async () => ok({ enabled: false, notes_count: 0 }));
     const w = mountDialog(fetchImpl);
@@ -57,7 +144,7 @@ describe('SchedulingNotesDialog (#6468)', () => {
           ],
         });
       }
-      if (init.method === 'DELETE' && url.endsWith('/scheduling-notes/10')) return ok({ removed: true });
+      if (init.method === 'DELETE' && url.endsWith('/scheduling-notes/10?branch_id=3')) return ok({ removed: true });
       return ok({});
     });
 
@@ -82,7 +169,7 @@ describe('SchedulingNotesDialog (#6468)', () => {
     await w.get('[aria-label="刪除筆記：王小明 這堂課固定，不要動"]').trigger('click');
     await flushPromises();
 
-    expect(calls.filter(([m]) => m === 'DELETE')).toEqual([['DELETE', '/api/v1/scheduling-notes/10']]);
+    expect(calls.filter(([m]) => m === 'DELETE')).toEqual([['DELETE', '/api/v1/scheduling-notes/10?branch_id=3']]);
     expect(w.findAll('[data-testid="scheduling-note-item"]')).toHaveLength(1);
     expect(w.get('[data-testid="scheduling-notes-trigger"]').text()).toBe('排課筆記（1）');
   });
@@ -95,7 +182,8 @@ describe('SchedulingNotesDialog (#6468)', () => {
       text: i === 4 ? '週五整天不行' : '這堂課固定，不要動',
     }));
     let list = [];
-    const fetchImpl = vi.fn(async (url) => {
+    const fetchImpl = vi.fn(async (url, init) => {
+      if (init.method === 'DELETE') return ok({ removed: true });
       if (url.includes('/schedule-chain?')) return ok({ enabled: true, notes_count: list.length });
       return ok({ data: list });
     });

@@ -14,11 +14,13 @@ use App\Support\LearningRecordMutableOwnership;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 /** #6468 phase 1: propose which other lesson to move, apply it on the director's confirm, remember a "no". */
 class RescheduleChainController extends Controller
 {
     private const WANTED = [
+        'branch_id' => 'sometimes|required|integer|min:1',
         'student_class_id' => 'required|integer', 'old_date' => 'required|date_format:Y-m-d', 'old_start_time' => 'required|date_format:H:i',
         'new_date' => 'required|date_format:Y-m-d|after_or_equal:today', 'start_time' => 'required|date_format:H:i',
         'end_time' => 'required|date_format:H:i|after:start_time', 'subject' => 'nullable|string|max:32',
@@ -55,7 +57,8 @@ class RescheduleChainController extends Controller
         if (!empty($data['student_id'])) {
             $query->where('scheduling_notes.student_id', (int) $data['student_id']);
         }
-        $presented = $this->planner->presentNotes($query->orderBy('scheduling_notes.id')->get());
+        $presented = $query->orderBy('scheduling_notes.id')->get()
+            ->map(fn (SchedulingNote $note) => $this->planner->presentNote($note, (string) $note->getAttribute('student_name')))->all();
         usort($presented, static fn (array $a, array $b): int => [$a['student_name'], $a['id']] <=> [$b['student_name'], $b['id']]);
 
         return response()->json(['data' => $presented]);
@@ -64,11 +67,13 @@ class RescheduleChainController extends Controller
     public function plan(Request $request): JsonResponse
     {
         $wanted = $request->validate(self::WANTED);
-        if ($refusal = $this->refuseCourse($request, (int) $wanted['student_class_id'], $wanted)) {
-            return $refusal;
+        $campus = $this->courseCampus($request, (int) $wanted['student_class_id'], $wanted['branch_id'] ?? null, $wanted);
+        if ($campus instanceof JsonResponse) {
+            return $campus;
         }
+        unset($wanted['branch_id']);
         try {
-            $result = $this->planner->plan($wanted, $this->campusIds($request), $this->userId($request));
+            $result = $this->planner->plan($wanted, $campus, $this->userId($request));
         } catch (RescheduleSessionException $e) {
             return $this->failed($e);
         }
@@ -85,14 +90,20 @@ class RescheduleChainController extends Controller
             'moves.*.to.date' => 'required|date_format:Y-m-d|after_or_equal:today', 'moves.*.to.start' => 'required|date_format:H:i',
         ]);
         $wanted = array_diff_key($data, ['moves' => 1]);
-        if ($refusal = $this->refuseCourse($request, (int) $wanted['student_class_id'], $wanted)) {
-            return $refusal;
+        $campus = $this->courseCampus($request, (int) $wanted['student_class_id'], $wanted['branch_id'] ?? null, $wanted);
+        if ($campus instanceof JsonResponse) {
+            return $campus;
         }
+        unset($wanted['branch_id']);
         $moves = [];
         foreach ($data['moves'] as $move) {
             $session = ClassSession::query()->find((int) $move['session_id']);
-            if (!$session || ($refusal = $this->refuseCourse($request, (int) $session->StudentClassID))) {
-                return $refusal ?? response()->json(['message' => '找不到這堂課，請重新試排。', 'code' => 'plan_stale'], 409);
+            if (!$session) {
+                return response()->json(['message' => '找不到這堂課，請重新試排。', 'code' => 'plan_stale'], 409);
+            }
+            $other = $this->courseCampus($request, (int) $session->StudentClassID, $campus);
+            if ($other instanceof JsonResponse) {
+                return $other;
             }
             // The lesson length is the server's; a lesson that moved or changed length since the plan was shown makes the plan void.
             $now = [substr((string) $session->SessionDate, 0, 10), substr((string) $session->StartTime, 0, 5), substr((string) $session->EndTime, 0, 5)];
@@ -104,7 +115,7 @@ class RescheduleChainController extends Controller
                 'end' => \Carbon\Carbon::parse($move['to']['start'])->addMinutes((int) $length)->format('H:i')];
         }
         try {
-            $this->planner->apply($moves, $wanted, $this->userId($request));
+            $this->planner->apply($moves, $wanted, $this->userId($request), $campus);
         } catch (RescheduleSessionException $e) {
             return $this->failed($e);
         }
@@ -116,61 +127,75 @@ class RescheduleChainController extends Controller
     public function storeNote(Request $request): JsonResponse
     {
         $data = $request->validate([
+            'branch_id' => 'sometimes|required|integer|min:1',
             'student_id' => 'required|integer', 'kind' => 'required|in:fixed,unavailable',
             'weekday' => 'required_if:kind,unavailable|nullable|integer|between:1,7',
             'start_time' => 'nullable|date_format:H:i|required_with:end_time', 'end_time' => 'nullable|date_format:H:i|after:start_time|required_with:start_time',
         ]);
-        $campusId = (int) Student::query()->whereKey((int) $data['student_id'])->value('CampusID');
-        if (!$this->mayUse($request, $campusId)) {
-            return response()->json(['message' => 'Forbidden'], 403);
-        }
         $fact = ['student_id' => (int) $data['student_id'], 'kind' => $data['kind']]
             + ($data['kind'] === 'fixed' ? ['weekday' => null, 'start_time' => null, 'end_time' => null]
                 : ['weekday' => (int) $data['weekday'], 'start_time' => $data['start_time'] ?? null, 'end_time' => $data['end_time'] ?? null]);
-        $note = SchedulingNote::query()->whereNull('removed_at')->firstOrCreate($fact, ['campus_id' => $campusId, 'created_by' => $this->userId($request)]);
-        $this->record($request, 'schedule.chain.note', $data['kind'], 1);
+        return DB::transaction(function () use ($request, $fact, $data): JsonResponse {
+            $student = Student::query()->whereKey($fact['student_id'])->lockForUpdate()->first();
+            if (!$student || !$this->mayUse($request, (int) $student->CampusID)
+                || (isset($data['branch_id']) && (int) $data['branch_id'] !== (int) $student->CampusID)) {
+                return response()->json(['message' => 'Forbidden'], 403);
+            }
+            $note = SchedulingNote::query()->whereNull('removed_at')->firstOrCreate($fact, [
+                'campus_id' => (int) $student->CampusID, 'created_by' => $this->userId($request),
+            ]);
+            $this->record($request, 'schedule.chain.note', $data['kind'], 1);
 
-        return response()->json($this->planner->presentNotes(collect([$note]))[0], 201);
+            return response()->json($this->planner->presentNote($note, (string) $student->name), 201);
+        });
     }
 
     public function destroyNote(Request $request, int $id): JsonResponse
     {
-        $note = SchedulingNote::query()->whereNull('removed_at')->find($id);
-        if (!$note || !$this->mayUse($request, (int) Student::query()->whereKey($note->student_id)->value('CampusID'))) {
-            return response()->json(['message' => '找不到這則筆記'], 404);
-        }
-        $note->update(['removed_at' => now(), 'removed_by' => $this->userId($request)]);
+        // Legacy forms may omit branch_id. A list action additionally belongs to
+        // the campus shown when the list was loaded, even for a director of multiple campuses.
+        $data = $request->validate(['branch_id' => 'sometimes|required|integer|min:1']);
 
-        return response()->json(['removed' => true]);
+        return DB::transaction(function () use ($request, $id, $data): JsonResponse {
+            $note = SchedulingNote::query()->whereNull('removed_at')->lockForUpdate()->find($id);
+            $campus = $note ? (int) Student::query()->whereKey($note->student_id)->lockForUpdate()->value('CampusID') : 0;
+            if (!$note || !$this->mayUse($request, $campus)
+                || (isset($data['branch_id']) && (int) $data['branch_id'] !== $campus)) {
+                return response()->json(['message' => '找不到這則筆記'], 404);
+            }
+            $note->update(['removed_at' => now(), 'removed_by' => $this->userId($request)]);
+
+            return response()->json(['removed' => true]);
+        });
     }
 
     /** Same boundary as learning-records/reschedule-session: the student's campus, and never a lesson whose record a teacher wrote. */
-    private function refuseCourse(Request $request, int $courseId, ?array $wanted = null): ?JsonResponse
+    private function courseCampus(Request $request, int $courseId, ?int $expected, ?array $wanted = null): int|JsonResponse
     {
         $course = StudentClass::query()->find($courseId);
         if (!$course) {
             return response()->json(['message' => '找不到課程'], 404);
         }
-        if (!$this->mayUse($request, (int) Student::query()->whereKey((int) $course->StudentID)->value('CampusID'))) {
+        $campus = (int) Student::query()->whereKey((int) $course->StudentID)->value('CampusID');
+        if (!$this->mayUse($request, $campus) || ($expected !== null && $campus !== $expected)) {
             return response()->json(['message' => 'Forbidden'], 403);
         }
 
         return $wanted && LearningRecordMutableOwnership::protectedRecordForSlot($courseId, $wanted['old_date'], $wanted['old_start_time'])
-            ? response()->json(['message' => '這堂課老師已寫評量，請用一般調課處理。', 'code' => 'session_protected'], 409) : null;
+            ? response()->json(['message' => '這堂課老師已寫評量，請用一般調課處理。', 'code' => 'session_protected'], 409) : $campus;
     }
 
     /** @return Builder<SchedulingNote> */
     private function activeNotesQuery(int $campusId): Builder
     {
-        $studentTable = (new Student())->getTable();
+        // Preserve the operational Student scope. Take the displayed name and the current
+        // campus from the same snapshot, including students who transferred with notes.
+        $students = Student::query()->select(['id', 'name'])->where('CampusID', $campusId);
 
-        // Scope by the student's current campus (matching RescheduleChainPlanner & destroyNote) so notes created
-        // before a student transferred campuses remain visible and deletable at their current campus with no hidden memory.
         return SchedulingNote::query()
-            ->select('scheduling_notes.*')
-            ->join($studentTable, "{$studentTable}.id", '=', 'scheduling_notes.student_id')
-            ->whereNull('scheduling_notes.removed_at')
-            ->where("{$studentTable}.CampusID", $campusId);
+            ->select('scheduling_notes.*', 'current_student.name as student_name')
+            ->joinSub($students, 'current_student', 'current_student.id', '=', 'scheduling_notes.student_id')
+            ->whereNull('scheduling_notes.removed_at');
     }
 
     private function mayUse(Request $request, int $campusId): bool

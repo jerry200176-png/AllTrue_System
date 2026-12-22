@@ -169,7 +169,8 @@ class RescheduleChainTest extends TestCase
             app(\App\Services\RescheduleChainPlanner::class)->apply(
                 [['session' => $seenByOther, 'date' => '2026-09-03', 'start' => '18:00', 'end' => '20:00']],
                 ['old_date' => '2026-09-03', 'student_class_id' => $c->StudentClassID] + $this->wanted($a),
-                1
+                1,
+                $this->campus
             );
             $this->fail('the older plan must be refused');
         } catch (\App\Exceptions\RescheduleSessionException $e) {
@@ -326,6 +327,112 @@ class RescheduleChainTest extends TestCase
             ->assertJsonPath('enabled', false)
             ->assertJsonPath('notes_count', 0);
         $this->assertSame($before, $this->snapshot());
+    }
+
+    private function secondCampus(): int
+    {
+        $other = (int) Campus::factory()->create()->id;
+        config(["feature_flags.values.FEATURE_SCHEDULE_CHAIN_CAMPUS_{$other}" => true]);
+        $directorId = AuthToken::query()->where('token', $this->token)->value('user_id');
+        UserCampus::create(['CampusID' => $other, 'UserID' => $directorId, 'Admin' => 1, 'Approved' => 1]);
+
+        return $other;
+    }
+
+    public function test_even_an_authorized_second_campus_cannot_supply_notes_or_proposals_in_this_pilot(): void
+    {
+        [$a, $b] = $this->clash();
+        $other = $this->secondCampus();
+        $student = (int) StudentClass::findOrFail($b->StudentClassID)->StudentID;
+        Student::whereKey($student)->update(['CampusID' => $other]);
+        $before = $this->snapshot();
+        $this->plan($a)->assertOk()->assertJsonPath('options', []);
+        SchedulingNote::create(['student_id' => $student, 'campus_id' => $other, 'kind' => 'fixed']);
+        $this->plan($a)->assertOk()->assertJsonPath('notes', []);
+        $this->assertSame($before, $this->snapshot());
+    }
+
+    public function test_a_confirmed_proposal_cannot_move_a_lesson_that_changed_campus(): void
+    {
+        [$a, $b] = $this->clash();
+        $other = $this->secondCampus();
+        $to = $this->plan($a)->assertOk()->json('options.0.moves.1.to');
+        $student = (int) StudentClass::findOrFail($b->StudentClassID)->StudentID;
+        Student::whereKey($student)->update(['CampusID' => $other]);
+        $before = $this->snapshot();
+        $this->apply($a, $b, $to)->assertForbidden();
+        $this->assertSame($before, $this->snapshot());
+    }
+
+    public function test_transaction_rechecks_the_confirmed_students_when_the_campus_changed_after_validation(): void
+    {
+        [$a, $b] = $this->clash();
+        $student = (int) StudentClass::findOrFail($b->StudentClassID)->StudentID;
+        Student::whereKey($student)->update(['CampusID' => $this->secondCampus()]);
+        $before = $this->snapshot();
+        try {
+            app(\App\Services\RescheduleChainPlanner::class)->apply(
+                [['session' => $b, 'date' => '2026-09-02', 'start' => '18:00', 'end' => '20:00']],
+                $this->wanted($a),
+                1,
+                $this->campus
+            );
+            $this->fail('a transferred student must invalidate the whole change');
+        } catch (\App\Exceptions\RescheduleSessionException $e) {
+            $this->assertSame('plan_stale', $e->errorCode());
+        }
+        $this->assertSame($before, $this->snapshot());
+    }
+
+    public function test_the_open_campus_must_match_the_current_student_for_a_new_note(): void
+    {
+        [$a] = $this->clash();
+        $other = $this->secondCampus();
+        $student = (int) StudentClass::findOrFail($a->StudentClassID)->StudentID;
+        $fact = ['student_id' => $student, 'kind' => 'fixed'];
+        $this->api()->postJson('/api/v1/scheduling-notes', $fact + ['branch_id' => $other])->assertForbidden();
+        $this->assertSame(0, SchedulingNote::count());
+        $this->api()->postJson('/api/v1/scheduling-notes', $fact + ['branch_id' => $this->campus])->assertCreated();
+        $this->api()->postJson('/api/v1/scheduling-notes', $fact + ['branch_id' => $this->campus])->assertCreated();
+        $this->assertSame(1, SchedulingNote::count());
+    }
+
+    public function test_an_open_form_cannot_switch_to_another_authorized_campus_on_transfer(): void
+    {
+        [$a, $b] = $this->clash();
+        $other = $this->secondCampus();
+        $wrong = $this->wanted($a) + ['branch_id' => $other];
+        $before = $this->snapshot();
+        $this->api()->postJson('/api/v1/schedule-chain/plan', $wrong)->assertForbidden();
+        $this->api()->postJson('/api/v1/schedule-chain/apply', $wrong + ['moves' => [
+            ['session_id' => $b->id, 'from' => ['date' => '2026-09-04', 'start' => '18:00', 'end' => '20:00'],
+                'to' => ['date' => '2026-09-02', 'start' => '18:00']],
+        ]])->assertForbidden();
+        $this->assertSame($before, $this->snapshot());
+    }
+
+    public function test_delete_is_tied_to_the_list_campus_even_for_a_director_of_both_campuses(): void
+    {
+        $other = $this->secondCampus();
+        $directorId = AuthToken::query()->where('token', $this->token)->value('user_id');
+        $student = Student::create(['name' => '測試學生', 'CampusID' => $this->campus, 'ClassID' => 1,
+            'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        $note = SchedulingNote::create(['campus_id' => $this->campus, 'student_id' => $student->id, 'kind' => 'fixed']);
+        $path = "/api/v1/scheduling-notes/{$note->id}";
+
+        $this->api()->getJson("/api/v1/scheduling-notes?branch_id={$this->campus}")
+            ->assertOk()->assertJsonPath('data.0.id', $note->id);
+        $student->update(['CampusID' => $other]);
+        $this->api()->deleteJson("{$path}?branch_id={$this->campus}")->assertStatus(404);
+        $this->assertNull($note->fresh()->removed_at);
+        $this->api()->deleteJson("{$path}?branch_id=bad")->assertStatus(422);
+        $this->assertNull($note->fresh()->removed_at);
+        $this->api()->deleteJson("{$path}?branch_id={$other}")->assertOk()->assertJsonPath('removed', true);
+        $removed = $note->fresh();
+        $this->assertNotNull($removed->removed_at);
+        $this->assertSame((int) $directorId, (int) $removed->removed_by);
+        $this->api()->deleteJson("{$path}?branch_id={$other}")->assertStatus(404);
+        $this->assertSame($removed->getRawOriginal('removed_at'), $note->fresh()->getRawOriginal('removed_at'));
     }
 
     public function test_campus_scheduling_notes_list_is_visible_scoped_and_excludes_removed_or_transferred_students(): void

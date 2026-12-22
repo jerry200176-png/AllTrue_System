@@ -1,4 +1,4 @@
-import { computed, ref, watch } from 'vue';
+import { computed, onScopeDispose, ref, watch } from 'vue';
 import { computeEndTime, normalizeTimeTo30 } from '../../lib/calendarFormat.js';
 import { captureRequestScope } from '../../lib/requestScope.js';
 
@@ -25,17 +25,17 @@ export function useRescheduleChain({ branchId, show, form, preview, error, getTo
   const again = () => { throw new Error('連線斷了，還沒找到排法。課表沒有變動，請再按一次。'); };
   const call = async (method, path, body) => {
     const mine = turn;
-    const sameVisit = captureRequestScope();
+    const visit = visitId;
     const token = await getToken();
     const broken = path === 'schedule-chain/plan' ? again : lost; // asking for a proposal changes nothing
-    // The account, campus or form may change while the token is fetched: never send this visit's change as someone else.
-    if (method !== 'GET' && (mine !== turn || !sameVisit())) throw new Error('畫面已經換過，這次沒有送出。請重新打開調課。');
+    if (!inScope(visit) || (method !== 'GET' && mine !== turn)) throw new Error('畫面已經換過，這次沒有送出。請重新打開調課。');
     const response = await fetchImpl(`/api/v1/${path}`, {
       method, credentials: 'include',
       headers: { Accept: 'application/json', Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
     }).catch(broken);
     const data = await response.json().catch(() => (response.ok ? broken() : {}));
+    if (!inScope(visit)) throw new Error('畫面已經換過。請重新整理課表確認。');
     if (!response.ok) throw new Error(/[\u4e00-\u9fff]/.test(data?.message || '') ? data.message : '沒有完成。請確認日期不是過去，重新整理課表後再試。');
     return data;
   };
@@ -43,21 +43,39 @@ export function useRescheduleChain({ branchId, show, form, preview, error, getTo
     const f = form.value;
     const start = normalizeTimeTo30(f.new_start);
     return {
-      student_class_id: f.course_id, old_date: f.original_date, old_start_time: String(f.original_start).slice(0, 5),
+      branch_id: Number(branchId.value), student_class_id: f.course_id, old_date: f.original_date, old_start_time: String(f.original_start).slice(0, 5),
       new_date: f.new_date, start_time: start, end_time: computeEndTime(start, f.duration_hours), subject: f.subject || null,
     };
   };
 
-  watch([show, () => Number(branchId.value) || 0], async ([open, campus]) => {
+  // Bind every action to the account that opened the form, even before another tab's
+  // storage event is delivered. A → B → A is still a different campus visit.
+  let visitId = 0;
+  let sameVisit = () => false;
+  function invalidate() {
+    visitId += 1;
     enabled.value = false;
-    if (!open || !campus) return;
-    const asked = `${campus}`;
-    const answer = await call('GET', `schedule-chain?branch_id=${campus}`).catch(() => ({}));
-    if (show.value && `${Number(branchId.value) || 0}` === asked) enabled.value = answer.enabled === true;
-  }, { immediate: true });
-  watch([show, form, () => form.value.new_date, () => form.value.new_start], reset, { flush: 'sync' });
+    reset();
+  }
+  function inScope(visit) {
+    if (visit !== visitId || !show.value) return false;
+    if (sameVisit()) return true;
+    invalidate();
+    return false;
+  }
+  onScopeDispose(invalidate);
+  watch([show, () => Number(branchId.value) || 0], async ([open, campus]) => {
+    invalidate();
+    if (!open || !Number.isSafeInteger(campus) || campus < 1) return;
+    sameVisit = captureRequestScope();
+    const visit = visitId;
+    const answer = await call('GET', `schedule-chain?branch_id=${campus}`).catch(() => null);
+    if (inScope(visit)) enabled.value = answer?.enabled === true;
+  }, { immediate: true, flush: 'sync' });
+  watch([form, () => form.value.new_date, () => form.value.new_start, () => form.value.duration_hours, () => form.value.subject], reset, { flush: 'sync' });
 
   async function plan() {
+    if (!enabled.value || !inScope(visitId)) return;
     reset();
     const mine = turn;
     error.value = '';
@@ -77,7 +95,7 @@ export function useRescheduleChain({ branchId, show, form, preview, error, getTo
   }
   /** Writes are never repeated on their own: one tap, one request, and the server's words on failure. */
   async function write(run) {
-    if (submitting.value) return;
+    if (submitting.value || !enabled.value || !inScope(visitId)) return;
     const mine = turn;
     submitting.value = true;
     error.value = '';
@@ -97,10 +115,16 @@ export function useRescheduleChain({ branchId, show, form, preview, error, getTo
   }
   async function refuse(note) {
     const { student_id, kind, weekday, start_time, end_time } = note; // the name is only for the button
-    if (await write(() => call('POST', 'scheduling-notes', { student_id, kind, weekday, start_time, end_time }))) await plan();
+    if (await write(async () => {
+      const data = await call('POST', 'scheduling-notes', { branch_id: Number(branchId.value), student_id, kind, weekday, start_time, end_time });
+      if (!Number.isSafeInteger(data?.id) || data.id < 1) lost();
+    })) await plan();
   }
   async function forget(note) {
-    if (await write(() => call('DELETE', `scheduling-notes/${note.id}`))) await plan();
+    if (await write(async () => {
+      const data = await call('DELETE', `scheduling-notes/${note.id}?branch_id=${Number(branchId.value)}`);
+      if (data?.removed !== true) lost();
+    })) await plan();
   }
   function dismiss(option) {
     options.value = options.value.filter(o => o.key !== option.key);
