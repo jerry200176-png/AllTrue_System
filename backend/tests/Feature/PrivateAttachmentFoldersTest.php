@@ -51,6 +51,22 @@ class PrivateAttachmentFoldersTest extends TestCase
         PrivateAttachmentFolders::openToGroup('chat-attachments'); // nothing there yet: no error
     }
 
+    public function test_old_public_folders_are_opened_so_the_nightly_move_can_delete_the_source(): void
+    {
+        $publicRoot = $this->root . '-public';
+        Storage::set('public', Storage::build(['root' => $publicRoot] + config('filesystems.disks.public')));
+        foreach (['bug-reports', 'bug-reports/7', 'bug-reports/7/u', 'avatars'] as $dir) {
+            mkdir("{$publicRoot}/{$dir}", 0755, true);
+            chmod("{$publicRoot}/{$dir}", 0755);
+        }
+        chmod("{$publicRoot}/bug-reports/7", 0555);
+        PrivateAttachmentFolders::openToGroup('bug-reports');
+        $mode = fn ($d) => sprintf('%04o', fileperms("{$publicRoot}/{$d}") & 0777);
+        clearstatcache();
+        $this->assertSame(['0775', '0775', '0775', '0755'], array_map($mode, ['bug-reports', 'bug-reports/7', 'bug-reports/7/u', 'avatars']));
+        File::deleteDirectory($publicRoot);
+    }
+
     public function test_a_folder_the_scheduler_made_is_shared_with_the_group_of_its_parent(): void
     {
         $groups = array_values(array_diff(posix_getgroups(), [posix_getegid()]));

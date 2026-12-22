@@ -42,15 +42,22 @@ final class PrivateAttachmentFolders
         return true;
     }
 
+    /**
+     * Also the old public folders of the same prefix: the nightly move deletes each file there after its private copy is
+     * verified, and a folder the web server made with 0755 lets the scheduler read but not delete (remove_source).
+     */
     public static function openToGroup(string $prefix): void
     {
-        $root = Storage::disk('local')->path($prefix);
-        // ponytail: folders are at most prefix/<id>/<uuid>; a stat per folder on each upload (hundreds, not thousands).
-        foreach ([$root, ...(glob($root . '/*', GLOB_ONLYDIR) ?: []), ...(glob($root . '/*/*', GLOB_ONLYDIR) ?: [])] as $dir) {
-            $mode = @fileperms($dir) & 0777;
-            // A new folder also loses group write to the usual umask (022), so this is not only for old ones.
-            if (!is_link($dir) && ($mode & 0070) !== 0070) {
-                @chmod($dir, $mode | self::MODE); // another owner's folder simply stays as it is
+        foreach (['local', 'public'] as $disk) {
+            $root = Storage::disk($disk)->path($prefix);
+            // ponytail: folders are at most prefix/<id>/<uuid>; a stat per folder on each upload (hundreds, not thousands).
+            foreach ([$root, ...(glob($root . '/*', GLOB_ONLYDIR) ?: []), ...(glob($root . '/*/*', GLOB_ONLYDIR) ?: [])] as $dir) {
+                $mode = @fileperms($dir) & 0777;
+                // A new folder also loses group write to the usual umask (022), so this is not only for old ones.
+                // Only bits are added: a public 0755 folder becomes 0775 and stays readable as before.
+                if (!is_link($dir) && ($mode & 0070) !== 0070) {
+                    @chmod($dir, $mode | self::MODE); // another owner's folder simply stays as it is
+                }
             }
         }
     }
