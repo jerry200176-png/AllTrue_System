@@ -776,6 +776,25 @@ class StudentLearningPlanApiTest extends TestCase
             $this->assertSame('2026-10-02', $afterRecalc['units'][1]['planned_start']);
             $this->assertTrue($afterRecalc['schedule_summary']['segments'][0]['review_reserved']);
             $this->assertSame('2026-10-12', $afterRecalc['schedule_summary']['segments'][0]['review_date']);
+
+            // Two distinct lessons on the same date (2026-10-12) for 1 unfinished automatic unit (B):
+            // 1st lesson teaches B on 2026-10-12, 2nd lesson on 2026-10-12 stays reserved as exam review.
+            $endedVoided->update(['Status' => 'cancelled']);
+            ClassSession::create([
+                'StudentClassID' => $course->ID,
+                'SessionDate' => '2026-10-12',
+                'StartTime' => '19:30:00',
+                'EndTime' => '20:30:00',
+                'Status' => 'scheduled',
+                'Note' => '',
+            ]);
+            $sameDay = $this->as($dir)->postJson("/api/v1/learning-plans/{$plan['id']}/recalculate")->assertOk()->json('data');
+            $this->assertSame('2026-10-12', $sameDay['units'][1]['planned_start']);
+            $this->assertSame('2026-10-12', $sameDay['units'][1]['planned_end']);
+            $this->assertSame(2, $sameDay['schedule_summary']['segments'][0]['sessions_available']);
+            $this->assertSame(1, $sameDay['schedule_summary']['segments'][0]['teaching_sessions']);
+            $this->assertTrue($sameDay['schedule_summary']['segments'][0]['review_reserved']);
+            $this->assertSame('2026-10-12', $sameDay['schedule_summary']['segments'][0]['review_date']);
         } finally {
             Carbon::setTestNow();
         }
