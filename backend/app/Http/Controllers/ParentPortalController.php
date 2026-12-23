@@ -7,6 +7,8 @@ use App\Models\LearningRecord;
 use App\Models\LearningRecordFeedback;
 use App\Models\ParentSession;
 use App\Services\ParentBinding\ParentBindingObservability;
+use App\Services\ParentBinding\LineSubjectAccessLock;
+use App\Services\ParentBinding\LineSubjectLockTimeoutException;
 use App\Services\ParentBinding\ParentGuardianAccessService;
 use App\Support\ParentBinding\ParentBindingCodes;
 use App\Models\ParentCrossCampusAccess;
@@ -374,20 +376,13 @@ class ParentPortalController extends Controller
         }
 
         $preferredCampusId = !empty($data['campus_id']) ? (int) $data['campus_id'] : null;
-        // #3988: look up access and create the session while holding a shared
-        // lock on this LINE subject's bindings. Every unbind path locks its
-        // binding row first (BindingService::revokeGuardianAccess()), so an
-        // in-flight unbind makes this wait and then see the binding gone, and
-        // an unbind that starts now waits and then expires this session. The
-        // lock selects whole rows so it lands on the clustered rows the unbind
-        // locks too (an id-only read would lock a different index entry).
-        // Not covered: guardian links without a binding row under the
-        // multi-guardian dual-read flag (#4335).
-        // Under READ COMMITTED an empty or partial lock read takes no gap lock,
-        // so a binding committed right after it could authorize this login
-        // unlocked: re-lock after reading access and recompute until the
-        // locked set is stable.
-        $login = DB::transaction(function () use ($lineUserId, $preferredCampusId) {
+        // #3988 + #4335: serialize LINE login against every binding unbind and
+        // multi-guardian create/update/revoke on one per-LINE advisory key held
+        // outside DB::transaction() until after COMMIT/ROLLBACK, while keeping
+        // the existing student_line_bindings sharedLock() inside the transaction
+        // for defence in depth across legacy binding-only paths.
+        try {
+            $login = app(LineSubjectAccessLock::class)->withLock($lineUserId, fn () => DB::transaction(function () use ($lineUserId, $preferredCampusId) {
             $lockBindings = fn () => DB::table('student_line_bindings')
                 ->where('line_user_id', $lineUserId)
                 ->orderBy('id')
@@ -436,7 +431,13 @@ class ParentPortalController extends Controller
             }
 
             return ['revoked' => false, 'first' => $firstStudent, 'students' => $students, 'result' => $result];
-        });
+        }));
+        } catch (LineSubjectLockTimeoutException) {
+            SecurityAuditEvent::append('parent.auth', 'failure', [
+                'campus_id' => (int) ($data['campus_id'] ?? 0),
+            ], ['method' => 'line', 'reason_code' => 'lock_wait_timeout']);
+            return response()->json(['message' => 'LINE authentication unavailable'], 503);
+        }
         if ($login['retry'] ?? false) {
             SecurityAuditEvent::append('parent.auth', 'failure', [
                 'campus_id' => (int) ($data['campus_id'] ?? 0),
