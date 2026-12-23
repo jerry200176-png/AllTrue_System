@@ -865,9 +865,15 @@ class BillingController extends Controller
         if ($request->hasFile('image')) {
             // Same private store and 7-day signed link as swipe photos (SwipeRfidController::showPhoto serves it).
             // Pruned here too: a campus with no card reader never uploads a swipe photo.
-            SwipeRfidController::prunePhotos("swipe-photos/{$campusId}");
             $file = \Illuminate\Support\Str::uuid() . '.' . ($request->file('image')->extension() === 'png' ? 'png' : 'jpg');
-            if ($request->file('image')->storeAs("swipe-photos/{$campusId}", $file, 'local') === false) {
+            try {
+                SwipeRfidController::prunePhotos("swipe-photos/{$campusId}");
+                $stored = $request->file('image')->storeAs("swipe-photos/{$campusId}", $file, 'local');
+            } catch (\Throwable $e) { // a throwing disk must not leave the replay guard set: nothing was sent
+                Log::error('[InvoiceSendToParents] image store failed', ['error' => class_basename($e)]);
+                $stored = false;
+            }
+            if ($stored === false) {
                 \Illuminate\Support\Facades\Cache::forget($replayKey); // nothing went out: a retry must be possible
 
                 return response()->json(['message' => '繳費單圖片存不起來，沒有傳送。請稍後再試，或改用下載圖片。'], 500);
