@@ -808,6 +808,23 @@ class SubstituteTeacherTest extends TestCase
         $this->withHeaders($headers)->postJson("/api/v1/class-sessions/{$session->id}/substitute/undo")->assertStatus(404);
     }
 
+    /** #6534: the refusal is also hit when two contracts were switched by hand, so it must not claim "the other subject". */
+    public function test_undo_refused_after_a_contract_move_uses_neutral_wording(): void
+    {
+        [$dirToken, , $subId, $session] = $this->seedSubstituteScenario();
+        $headers = ['Authorization' => "Bearer {$dirToken}", 'Accept' => 'application/json'];
+
+        $this->withHeaders($headers)->postJson("/api/v1/class-sessions/{$session->id}/substitute", ['substitute_teacher_id' => $subId])->assertOk();
+        DB::table('class_session_reassignments')->insert([
+            'class_session_id' => $session->id, 'old_student_class_id' => $session->StudentClassID,
+            'new_student_class_id' => $session->StudentClassID, 'reason' => 'test', 'created_at' => now()->addSecond(),
+        ]);
+
+        $res = $this->withHeaders($headers)->postJson("/api/v1/class-sessions/{$session->id}/substitute/undo")->assertStatus(409);
+        $this->assertStringNotContainsString('另一科', (string) $res->json('message'));
+        $this->assertStringContainsString('科目已被調整過', (string) $res->json('message'));
+    }
+
     public function test_a_pool_teacher_with_two_courses_or_a_time_change_is_still_refused_and_nothing_is_written(): void
     {
         [$dirToken, , $poolTeacherId, $session, $target] = $this->seedPoolWithAnotherSubjectsTeacher();
