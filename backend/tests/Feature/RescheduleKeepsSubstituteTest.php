@@ -144,12 +144,10 @@ class RescheduleKeepsSubstituteTest extends TestCase
         DB::table('teacher_subject_levels')->insert(['teacher_id' => $this->bId, 'subject_id' => 8302, 'level' => 'elementary']);
     }
 
-    public function test_shared_plan_cannot_be_moved_to_incompatible_subject_by_director(): void
+    public function test_shared_plan_cannot_be_rescheduled_to_incompatible_subject_but_assigning_that_teacher_changes_the_subject(): void
     {
         $this->sharedPlan();
         $before = DB::table('schedules')->orderBy('id')->get()->toJson();
-        $this->api()->postJson("/api/v1/class-sessions/{$this->session->id}/substitute", ['substitute_teacher_id' => $this->bId])
-            ->assertUnprocessable()->assertJsonPath('code', 'lesson_subject_conflict');
         $this->api()->postJson('/api/v1/learning-records/reschedule-session', [
             'student_class_id' => $this->sc->ID, 'old_date' => '2026-04-19', 'old_start_time' => '13:00',
             'new_date' => '2026-04-22', 'start_time' => '15:00', 'end_time' => '17:00',
@@ -157,6 +155,11 @@ class RescheduleKeepsSubstituteTest extends TestCase
         ])->assertUnprocessable()->assertJsonPath('code', 'lesson_subject_conflict');
         self::assertSame($before, DB::table('schedules')->orderBy('id')->get()->toJson());
         self::assertSame('2026-04-19', Carbon::parse($this->session->fresh()->SessionDate)->toDateString());
+        // #6530: a shared pool's lesson is not bound to a subject. Assigning the other subject's teacher makes it theirs.
+        $this->api()->postJson("/api/v1/class-sessions/{$this->session->id}/substitute", ['substitute_teacher_id' => $this->bId])
+            ->assertOk()->assertJsonPath('subject_moved', true);
+        self::assertSame($before, DB::table('schedules')->orderBy('id')->get()->toJson());
+        self::assertNotSame((int) $this->sc->ID, (int) $this->session->fresh()->StudentClassID);
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('flags')]

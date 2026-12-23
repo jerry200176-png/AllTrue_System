@@ -111,7 +111,11 @@ final class ClassSessionContractReassigner
             // A cross-subject move means the target course's teacher taught it: the sign-in says so too, or part-time
             // pay would fall back to the old course's teacher once the substitute pair is retired.
             DB::table('StudentSingIn')->where('ClassSessionID', $session->id)->update(['StudentClassID' => $newId]
-                + (isset($pair) ? ['SubjectID' => (int) $new->getAttribute('SubjectID'), 'TeacherID' => (int) $new->getAttribute('TeacherID')] : []));
+                + (isset($pair) ? ['SubjectID' => (int) $new->getAttribute('SubjectID')] : []));
+            if (isset($pair)) {
+                DB::table('StudentSingIn')->where('ClassSessionID', $session->id)->whereNull('VoidedAt')
+                    ->update(['TeacherID' => (int) $new->getAttribute('TeacherID')]);
+            }
             if (isset($pair) && is_array($pair) && $pair !== []) {
                 SubstituteScheduleService::supersedePair($pair['campus'], $oldId, $pair['anchor'], $pair['substitute'], now()->toDateTimeString());
             }
@@ -251,7 +255,12 @@ final class ClassSessionContractReassigner
         // #6530: a director is assigning the target course's teacher to a lesson nobody substitutes yet. There is no
         // pair to retire; the lesson simply becomes that teacher's own.
         if ($target > 0 && $assignedTeacherId === $target && $teacher === (int) $old->getAttribute('TeacherID')) {
-            return [];
+            // Only a plain lesson. Any live timetable row at this slot (moved here, on leave, a make-up) would stay
+            // on the old course and show a ghost lesson there: that needs a person.
+            return DB::table('schedules')->where('student_course_id', $oldId)->where('schedule_date', $date)
+                ->whereRaw('LEFT(start_time, 5) = ?', [substr((string) $session->StartTime, 0, 5)])
+                ->where('status', '<>', \App\Models\Schedule::STATUS_SUPERSEDED)->lockForUpdate()->exists()
+                ? '這堂課調過課、請假或補課，系統不能直接改成另一科。請回報由系統管理員處理。' : [];
         }
         if ($target <= 0 || $teacher !== $target) {
             return '這堂課當天的老師不是目標課程的老師，不能改成另一科。請先確認當天由誰上課。';

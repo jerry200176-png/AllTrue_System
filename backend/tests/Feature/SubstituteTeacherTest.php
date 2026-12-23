@@ -801,7 +801,7 @@ class SubstituteTeacherTest extends TestCase
 
         $this->assertSame((int) $target->ID, (int) $session->fresh()->StudentClassID);
         $this->assertSame(0, DB::table('schedules')->where('schedule_date', '2026-04-19')->whereNotNull('original_schedule_id')->count(), 'no substitute rows: it is their own lesson now');
-        $this->assertDatabaseMissing('Notification', ['Type' => 'substitute', 'SourceID' => (string) $session->id]);
+        $this->assertDatabaseMissing('Notifications', ['Type' => 'substitute', 'SourceID' => (string) $session->id]);
         $this->assertSame($poolTeacherId, (int) LearningRecord::query()->where('ClassSessionID', $session->id)->value('TeacherID'));
         $this->assertDatabaseHas('class_session_reassignments', ['class_session_id' => $session->id, 'new_student_class_id' => $target->ID]);
         // Nothing to undo as a substitution.
@@ -824,6 +824,24 @@ class SubstituteTeacherTest extends TestCase
 
         $this->assertNotSame((int) $target->ID, (int) $session->fresh()->StudentClassID);
         $this->assertSame(0, DB::table('class_session_reassignments')->where('class_session_id', $session->id)->count());
+    }
+
+    public function test_a_pool_lesson_that_was_moved_or_is_on_leave_is_not_auto_changed_to_the_other_subject(): void
+    {
+        [$dirToken, , $poolTeacherId, $session, $target] = $this->seedPoolWithAnotherSubjectsTeacher();
+        $course = StudentClass::findOrFail($session->StudentClassID);
+        // A lesson dragged onto this slot leaves a live timetable row on the old course.
+        Schedule::create([
+            'student_id' => $course->StudentID, 'teacher_id' => $course->TeacherID, 'student_course_id' => $course->ID,
+            'day_of_week' => 7, 'schedule_date' => '2026-04-19', 'start_time' => '13:00', 'end_time' => '15:00',
+            'duration_hours' => 2, 'subject' => '國文', 'class_type' => '1對1', 'branch_id' => 1, 'status' => 'scheduled', 'type' => 'normal',
+        ]);
+
+        $this->withHeaders(['Authorization' => "Bearer {$dirToken}", 'Accept' => 'application/json'])
+            ->postJson("/api/v1/class-sessions/{$session->id}/substitute", ['substitute_teacher_id' => $poolTeacherId])
+            ->assertStatus(422)->assertJsonPath('code', 'lesson_subject_conflict');
+        $this->assertSame((int) $course->ID, (int) $session->fresh()->StudentClassID);
+        $this->assertSame(1, DB::table('schedules')->count());
     }
 
     private function seedCapacityConflictScenario(): array
