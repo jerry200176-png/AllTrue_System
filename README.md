@@ -22,13 +22,13 @@ AllTrue 是給多校區補習班使用的營運平台，目前已在正式環境
 | 領域 | 內容 |
 |---|---|
 | 多校區 | 依授權切換分校；後端強制隔離各分校的學生、課表與帳務資料 |
-| 學生與合約 | 學籍、家長聯絡人、RFID 卡綁定；單堂、套裝、多生共約與試聽方案 |
+| 學生與合約 | 學籍、家長聯絡人、RFID 卡綁定；單堂、套裝、多科共用堂數、多生共約與試聽方案 |
 | 排課 | 週行事曆與日課表；排課時檢查學生重複、老師跨校衝堂與教室容量 |
 | 師資與代課 | 授課資格、可用時段、鐘點費率；代課派任與跨校調度 |
 | 出勤 | RFID 刷卡與手動點名，出席即時連動合約扣堂 |
 | 請假與補課 | 家長線上請假；系統推薦補課時段，主任核准或退回 |
 | 學習評量 | 老師課後填寫，主任審核後才發布給家長 |
-| 帳務 | 應收帳款、逾期提醒、繳費單與收據、各分校當月學收試算 |
+| 帳務 | 帳務中心：應收帳款、逾期提醒、繳費單與收據、月對帳表；繳費單可一鍵用 LINE 傳給家長（含圖片） |
 | 家長端 | LINE 綁定；到校／離校通知、課表、評量與剩餘堂數 |
 | 異常回報 | 老師一鍵回報「現場與系統不符」，主任處理並留下稽核紀錄 |
 
@@ -44,6 +44,16 @@ AllTrue 是給多校區補習班使用的營運平台，目前已在正式環境
 > [!NOTE]
 > 同一儲存庫也包含開發中的 **TrueFit 學習工作台**（功能旗標關閉，尚未上線）。紙本考卷上傳、OCR 與 AI 診斷**尚未實作**。實際狀態以 [`docs/truefit/PROGRAM_STATUS.md`](docs/truefit/PROGRAM_STATUS.md) 為準；產品邊界見 [`docs/truefit/PRODUCT_ARCHITECTURE_BRIEF.md`](docs/truefit/PRODUCT_ARCHITECTURE_BRIEF.md)。
 
+## 關於開發團隊
+
+AllTrue 是全真自行研發、自己維護的系統。
+
+| 項目 | 說明 |
+|---|---|
+| 主要開發者 | Google Developer Group（GDG）成員，一年以上系統開發經驗，使用 Python、C++、SQL |
+| 技術顧問 | 劉宇陽 副教授（臺北市立大學 學習與媒材設計學系）、鄭先生（台安醫院 資訊人員） |
+| 開發方式 | 採用 Anthropic Claude、OpenAI GPT、Google Gemini 等目前世界最先進的 AI 大模型協助開發。每一項修改都要通過自動檢查和獨立覆核，並由負責人核准後才上線 |
+
 ## 系統架構
 
 ```mermaid
@@ -58,8 +68,8 @@ graph LR
 
 | 層 | 技術 |
 |---|---|
-| 前端 | Vue 3、Vite、Vitest、Playwright |
-| 後端 | Laravel 8、PHP 8.2（正式環境 8.2.35）、PHPUnit、PHPStan |
+| 前端 | Vue 3、Vite、Tailwind CSS 4、shadcn-vue（Reka UI）、Vitest、Playwright |
+| 後端 | Laravel 12、PHP 8.2（正式環境 8.2.35）、PHPUnit、PHPStan |
 | 資料庫 | MySQL 8.0 |
 | 整合 | LINE Messaging API、RFID 刷卡 |
 | CI / 部署 | GitHub Actions；正式部署只走 [`deploy.yml`](.github/workflows/deploy.yml)（發車班表 + 自動部署最新一個綠燈 commit） |
@@ -121,7 +131,7 @@ AllTrue 站在下列成熟開源專案之上（僅列直接依賴與實際使用
 
 | 領域 | 專案 | 版本 | 授權 | 用途 |
 |---|---|---|---|---|
-| 後端 | [Laravel](https://laravel.com) | 8.x | MIT | API 框架、ORM、排程 |
+| 後端 | [Laravel](https://laravel.com) | 12.x | MIT | API 框架、ORM、排程 |
 | 後端 | [Laravel Sanctum](https://github.com/laravel/sanctum) | 2.15 | MIT | API token 驗證 |
 | 後端 | [Laravel Tinker](https://github.com/laravel/tinker) | 2.11 | MIT | 維運用 REPL |
 | 後端 | [Guzzle](https://github.com/guzzle/guzzle) | 7.x | MIT | 呼叫 LINE 等外部 HTTP API |
