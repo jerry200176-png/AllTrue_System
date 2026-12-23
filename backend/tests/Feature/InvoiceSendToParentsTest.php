@@ -179,4 +179,37 @@ class InvoiceSendToParentsTest extends TestCase
         \Illuminate\Support\Facades\Storage::fake('local');
         $this->post("/api/v1/invoices/{$owed->id}/send-to-parents", ['image' => $img()], $headers)->assertOk();
     }
+
+    public function test_image_over_one_mb_is_refused_and_nothing_is_sent(): void
+    {
+        $token = $this->directorToken();
+        DB::table('Campus')->updateOrInsert(['id' => 1], ['name' => '測試校', 'messaging_channel_token' => 'tok']);
+        $student = Student::create(['name' => '寄送測試', 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        $owed = $this->invoice($student, 3000, 0, 'unpaid');
+        StudentLineBinding::create([
+            'student_id' => $student->id, 'line_user_id' => 'Uparent4', 'campus_id' => 1,
+            'bound_at' => now(), 'verified_at' => now(), 'verification_method' => 'contact_phone',
+        ]);
+        Http::fake(['api.line.me/*' => Http::response([], 200)]);
+        $big = \Illuminate\Http\UploadedFile::fake()->create('slip.jpg', 1500, 'image/jpeg');
+
+        $this->post("/api/v1/invoices/{$owed->id}/send-to-parents", ['image' => $big],
+            ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])->assertStatus(422);
+        Http::assertNothingSent();
+    }
+
+    public function test_prune_removes_only_expired_photos_and_survives_a_vanished_file(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $disk = \Illuminate\Support\Facades\Storage::disk('local');
+        $disk->put('swipe-photos/1/old.jpg', 'x');
+        $disk->put('swipe-photos/1/new.jpg', 'x');
+        touch($disk->path('swipe-photos/1/old.jpg'), now()->subDays(60)->getTimestamp());
+
+        \App\Http\Controllers\SwipeRfidController::prunePhotos('swipe-photos/1');
+
+        $this->assertFalse($disk->exists('swipe-photos/1/old.jpg'));
+        $this->assertTrue($disk->exists('swipe-photos/1/new.jpg'));
+        \App\Http\Controllers\SwipeRfidController::prunePhotos('swipe-photos/missing'); // empty dir: no error
+    }
 }
