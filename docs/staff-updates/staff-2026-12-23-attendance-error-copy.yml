@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-23-attendance-error-copy
+    published_at: "2026-12-23"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 出缺勤與學習紀錄的失敗提示改成中文
+    summary: 點名、補建、退回待審失敗時，原本會出現的英文提示改成看得懂的中文。
+    items:
+      - category: improved
+        text: 例如「這堂課已經有出缺勤紀錄」、「這筆紀錄已經核准過了」。
+    source_refs:
+      - "changelog:2026-12-23:attendance-error-copy"
