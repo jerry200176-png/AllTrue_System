@@ -2058,7 +2058,8 @@ class ClassSessionController extends Controller
     /**
      * GET /api/v1/class-sessions/{id}/reassign-contract-targets
      *
-     * Same-student + same-subject contracts (closed ones flagged `closed`) this session can move onto.
+     * Same-student + same-subject contracts (closed ones flagged `closed`) this session can move onto,
+     * plus the other subjects of the same shared count plan (`other_subject`).
      */
     public function reassignContractTargets(Request $request, int $id)
     {
@@ -2072,9 +2073,12 @@ class ClassSessionController extends Controller
             ->where('ID', '!=', $old->getKey())
             ->orderBy('StartDate')
             ->get();
+        // Shared count plan: the plan's other subject is a target too (the server rechecks the lesson's teacher).
+        $peers = ClassSessionContractReassigner::poolPeers($old);
 
         return response()->json([
-            'data' => $targets->map(fn (StudentClass $t) => ClassSessionContractReassigner::summary($t))->values(),
+            'data' => $targets->map(fn (StudentClass $t) => ClassSessionContractReassigner::summary($t))
+                ->concat($peers->map(fn (StudentClass $t) => ClassSessionContractReassigner::summary($t) + ['other_subject' => true]))->values(),
         ]);
     }
 

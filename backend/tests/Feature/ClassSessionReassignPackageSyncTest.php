@@ -379,4 +379,70 @@ class ClassSessionReassignPackageSyncTest extends TestCase
         $this->assertSame(-1, (int) PackageSessionLedger::where('package_id', $pkgA->id)->where('class_session_id', $peer->id)->sum('delta'));
         $this->assertSame([1, 15], [(int) $pkgB->fresh()->used_sessions, (int) $pkgB->fresh()->remaining_sessions]);
     }
+
+    /** The pool's other teacher takes a lesson of course A: [session, courseA, courseB, package, anchorId, substituteId]. */
+    private function poolLessonTakenByTheOtherTeacher(string $status = 'scheduled'): array
+    {
+        [$student, $english] = $this->seedStudentAndTeacher();
+        [, $math] = $this->seedStudentAndTeacher();
+        $pkg = $this->createPackage($student->id, 17, 16);
+        $from = $this->createCourse($student->id, $english->id, 65, $pkg->id);
+        $to = $this->createCourse($student->id, $math->id, 66, $pkg->id);
+        $session = $status === 'attended'
+            ? $this->seedAttendedSession($from, '2026-12-22', '18:00:00', '20:00:00')
+            : ClassSession::create(['StudentClassID' => $from->ID, 'SessionDate' => '2026-12-22', 'StartTime' => '18:00:00', 'EndTime' => '20:00:00', 'Status' => 'scheduled']);
+        $row = ['student_id' => $student->id, 'day_of_week' => 2, 'subject' => 'synthetic', 'type' => 'normal', 'branch_id' => 17,
+            'student_course_id' => $from->ID, 'schedule_date' => '2026-12-22', 'start_time' => '18:00', 'end_time' => '20:00',
+            'duration_hours' => 2, 'class_type' => 'one_on_two', 'created_at' => now(), 'updated_at' => now()];
+        $anchor = DB::table('schedules')->insertGetId($row + ['teacher_id' => $english->id, 'status' => 'rescheduled', 'deduction' => 0]);
+        $substitute = DB::table('schedules')->insertGetId($row + ['teacher_id' => $math->id, 'status' => 'scheduled', 'deduction' => 1, 'original_schedule_id' => $anchor]);
+
+        return [$session, $from, $to, $pkg, $anchor, $substitute];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('poolLessonStates')]
+    public function test_pool_lesson_taught_by_the_other_subjects_teacher_moves_to_that_course_without_changing_the_pool(string $status, int $used): void
+    {
+        [$session, $from, $to, $pkg, $anchor, $substitute] = $this->poolLessonTakenByTheOtherTeacher($status);
+        $this->assertSame([(int) $to->ID], ClassSessionContractReassigner::poolPeers($from)->pluck('ID')->map(fn ($id) => (int) $id)->all());
+
+        $preview = app(ClassSessionContractReassigner::class)->reassign((int) $session->id, (int) $to->ID, 'shared pool subject', null, true);
+        $this->assertArrayNotHasKey('error', $preview);
+        $this->assertSame((int) $from->ID, (int) $session->fresh()->StudentClassID, 'a preview writes nothing');
+        $this->assertSame('scheduled', DB::table('schedules')->where('id', $substitute)->value('status'));
+
+        $result = app(ClassSessionContractReassigner::class)->reassign((int) $session->id, (int) $to->ID, 'shared pool subject', null, false);
+        $this->assertArrayNotHasKey('error', $result);
+        $this->assertSame((int) $to->ID, (int) $session->fresh()->StudentClassID);
+        $this->assertSame(['superseded', 'superseded'], DB::table('schedules')->whereIn('id', [$anchor, $substitute])->orderBy('id')->pluck('status')->all());
+        $this->assertSame($used, (int) $pkg->fresh()->used_sessions, 'one shared pool: the balance must not move');
+        $this->assertSame($used, (int) $to->fresh()->UsedSessions);
+        $this->assertSame(0, (int) $from->fresh()->UsedSessions);
+        if ($status === 'attended') {
+            $this->assertSame(66, (int) StudentSignIn::query()->where('ClassSessionID', $session->id)->value('SubjectID'));
+            $this->assertSame([(int) $to->ID], PackageSessionLedger::query()->where('class_session_id', $session->id)->pluck('student_class_id')->unique()->map(fn ($id) => (int) $id)->values()->all());
+        }
+        $this->assertDatabaseHas('class_session_reassignments', ['class_session_id' => $session->id, 'old_student_class_id' => $from->ID, 'new_student_class_id' => $to->ID]);
+    }
+
+    public static function poolLessonStates(): array
+    {
+        return ['not yet marked' => ['scheduled', 0], 'already marked under the wrong subject' => ['attended', 1]];
+    }
+
+    public function test_a_lesson_never_changes_subject_unless_the_target_courses_teacher_taught_it_in_the_same_pool(): void
+    {
+        [$session, $from, $to, , $anchor, $substitute] = $this->poolLessonTakenByTheOtherTeacher();
+        $reassigner = app(ClassSessionContractReassigner::class);
+
+        // Another subject outside the pool stays refused, as before.
+        $outside = $this->createCourse((int) $from->StudentID, (int) $to->TeacherID, 66);
+        $this->assertSame('新舊課程合約的學生或科目不一致，拒絕改派。', $reassigner->reassign((int) $session->id, (int) $outside->ID, 'x', null, false)['error'] ?? null);
+
+        // No substitute: the lesson is still the original subject's own lesson.
+        DB::table('schedules')->whereIn('id', [$anchor, $substitute])->update(['status' => 'superseded']);
+        $this->assertStringContainsString('不是目標課程的老師', $reassigner->reassign((int) $session->id, (int) $to->ID, 'x', null, false)['error'] ?? '');
+        $this->assertSame((int) $from->ID, (int) $session->fresh()->StudentClassID);
+        $this->assertDatabaseCount('class_session_reassignments', 0);
+    }
 }
