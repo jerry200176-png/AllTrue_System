@@ -647,26 +647,15 @@ final class ClosedCourseReminderCensus
      */
     private function overdueOwedInvoiceSet(array $invoiceIds): array
     {
-        if ($invoiceIds === []) {
-            return [];
-        }
         $onResolver = (bool) config('billing.paid_status_outbound_notifications', true);
         $amounts = app(InvoiceAmountReconciliationService::class);
-        $set = [];
-        $invoices = Invoice::query()->with($onResolver ? ['studentClass', 'payments'] : [])
-            ->whereIn('id', $invoiceIds)
-            ->whereNotNull('DueDate')
-            ->whereIn('Status', ['unpaid', 'partial'])
-            ->whereDate('DueDate', '<', now()->toDateString())
-            ->get();
-        foreach ($invoices as $invoice) {
-            // With the resolver off the sync keeps every unpaid/partial overdue bill; mirror it.
-            if (!$onResolver || (int) $amounts->resolve($invoice)['outstanding_amount'] > 0) {
-                $set[(int) $invoice->id] = true;
-            }
-        }
 
-        return $set;
+        // With the resolver off the sync keeps every unpaid/partial overdue bill; mirror it.
+        return $invoiceIds === [] ? [] : Invoice::query()->with($onResolver ? ['studentClass', 'payments'] : [])
+            ->whereIn('id', $invoiceIds)->whereNotNull('DueDate')->whereIn('Status', ['unpaid', 'partial'])
+            ->whereDate('DueDate', '<', now()->toDateString())->get()
+            ->filter(fn (Invoice $i): bool => !$onResolver || (int) $amounts->resolve($i)['outstanding_amount'] > 0)
+            ->mapWithKeys(fn (Invoice $i): array => [(int) $i->id => true])->all();
     }
 
     /**
