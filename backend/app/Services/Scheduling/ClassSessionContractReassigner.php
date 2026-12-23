@@ -257,9 +257,7 @@ final class ClassSessionContractReassigner
         if ($target > 0 && $assignedTeacherId === $target && $teacher === (int) $old->getAttribute('TeacherID')) {
             // Only a plain lesson. Any live timetable row at this slot (moved here, on leave, a make-up) would stay
             // on the old course and show a ghost lesson there: that needs a person.
-            return DB::table('schedules')->where('student_course_id', $oldId)->where('schedule_date', $date)
-                ->whereRaw('LEFT(start_time, 5) = ?', [substr((string) $session->StartTime, 0, 5)])
-                ->where('status', '<>', \App\Models\Schedule::STATUS_SUPERSEDED)->lockForUpdate()->exists()
+            return SubstituteScheduleService::hasLiveRowAtSlot($oldId, $date, (string) $session->StartTime)
                 ? '這堂課調過課、請假或補課，系統不能直接改成另一科。請回報由系統管理員處理。' : [];
         }
         if ($target <= 0 || $teacher !== $target) {

@@ -68,6 +68,14 @@ class SubstituteScheduleService
         return ['campus' => (int) $sub->branch_id, 'anchor' => (int) $anchor->id, 'substitute' => (int) $sub->id];
     }
 
+    /** Any live timetable row of this course at the slot (moved here, leave, make-up, substitute), locked. */
+    public static function hasLiveRowAtSlot(int $courseId, string $date, string $startTime): bool
+    {
+        return DB::table('schedules')->where('student_course_id', $courseId)->where('schedule_date', $date)
+            ->whereRaw('LEFT(start_time, 5) = ?', [substr($startTime, 0, 5)])
+            ->where('status', '<>', Schedule::STATUS_SUPERSEDED)->lockForUpdate()->exists();
+    }
+
     /** Both rows must have been locked and checked by the caller in the same transaction. */
     public static function supersedePair(int $campusId, int $courseId, int $anchor, int $substitute, string $at): void
     {
