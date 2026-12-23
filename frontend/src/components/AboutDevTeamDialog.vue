@@ -29,6 +29,7 @@ const emit = defineEmits(['update:open']);
 export const ABOUT_DEV_TEAM = [
   { label: '主要開發者', text: 'Google Developer Group（GDG）成員，一年以上系統開發經驗，使用 Python、C++、SQL。' },
   { label: '技術顧問', text: '劉宇陽 副教授（臺北市立大學 學習與媒材設計學系）、鄭先生（台安醫院 資訊人員）。' },
-  { label: '開發方式', text: '採用 Anthropic Claude、OpenAI GPT、Google Gemini 等目前世界最先進的 AI 大模型協助開發。每一項修改都要通過自動檢查和獨立覆核，並由負責人核准後才上線。' },
+  { label: '開發方式', text: '採用 Anthropic Claude、OpenAI GPT、Google Gemini 等目前世界最先進的 AI 大模型協助開發。每一項修改都要通過自動檢查和覆核後才上線。' },
+  { label: '開發中', text: '自行研發的 AI 主任與 AI 學生學習管家。' },
 ];
 </script>

@@ -52,7 +52,8 @@ AllTrue 是全真自行研發、自己維護的系統。
 |---|---|
 | 主要開發者 | Google Developer Group（GDG）成員，一年以上系統開發經驗，使用 Python、C++、SQL |
 | 技術顧問 | 劉宇陽 副教授（臺北市立大學 學習與媒材設計學系）、鄭先生（台安醫院 資訊人員） |
-| 開發方式 | 採用 Anthropic Claude、OpenAI GPT、Google Gemini 等目前世界最先進的 AI 大模型協助開發。每一項修改都要通過自動檢查和獨立覆核，並由負責人核准後才上線 |
+| 開發方式 | 採用 Anthropic Claude、OpenAI GPT、Google Gemini 等目前世界最先進的 AI 大模型協助開發。每一項修改都要通過自動檢查和覆核後才上線 |
+| 開發中 | 自行研發的 AI 主任與 AI 學生學習管家 |
 
 ## 系統架構
 
@@ -132,7 +133,7 @@ AllTrue 站在下列成熟開源專案之上（僅列直接依賴與實際使用
 | 領域 | 專案 | 版本 | 授權 | 用途 |
 |---|---|---|---|---|
 | 後端 | [Laravel](https://laravel.com) | 12.x | MIT | API 框架、ORM、排程 |
-| 後端 | [Laravel Sanctum](https://github.com/laravel/sanctum) | 2.15 | MIT | API token 驗證 |
+| 後端 | [Laravel Sanctum](https://github.com/laravel/sanctum) | 4.x | MIT | API token 驗證 |
 | 後端 | [Laravel Tinker](https://github.com/laravel/tinker) | 2.11 | MIT | 維運用 REPL |
 | 後端 | [Guzzle](https://github.com/guzzle/guzzle) | 7.x | MIT | 呼叫 LINE 等外部 HTTP API |
 | 後端 | [Laravel Excel](https://github.com/SpartnerNL/Laravel-Excel) | 3.1 | MIT | 學生課程、教師出勤的匯入匯出 |
