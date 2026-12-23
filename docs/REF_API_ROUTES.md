@@ -489,6 +489,7 @@
 | POST | `api/v1/invoices/{invoice}/correction/preview` | `BillCorrectionController@preview` | role+campus |
 | POST | `api/v1/invoices/{invoice}/exception-void` | `BillingController@exceptionVoidInvoice` | role+campus |
 | POST | `api/v1/invoices/{invoice}/payments` | `BillingController@recordPayment` | role+campus |
+| POST | `api/v1/invoices/{invoice}/send-to-parents` | `BillingController@sendToParents` | role+campus |
 | GET | `api/v1/invoices/{invoice}/slip-data` | `BillingController@slipData` | role+campus |
 | POST | `api/v1/invoices/{invoice}/void` | `BillingController@voidInvoice` | role+campus |
 

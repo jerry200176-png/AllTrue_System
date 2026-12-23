@@ -65,10 +65,14 @@ class InvoiceSendToParentsTest extends TestCase
         ]);
         $headers = ['Authorization' => "Bearer {$token}"];
 
-        Http::fake(['api.line.me/*' => Http::response([], 500)]);
+        // One stub for both calls: a second Http::fake() would not replace the first one's answer.
+        $lineStatus = 500;
+        Http::fake(function () use (&$lineStatus) {
+            return Http::response([], $lineStatus);
+        });
         $this->postJson("/api/v1/invoices/{$owed->id}/send-to-parents", [], $headers)->assertStatus(502);
 
-        Http::fake(['api.line.me/*' => Http::response([], 200)]);
+        $lineStatus = 200;
         $this->postJson("/api/v1/invoices/{$owed->id}/send-to-parents", [], $headers)->assertOk()->assertJson(['sent' => 1]);
     }
 
