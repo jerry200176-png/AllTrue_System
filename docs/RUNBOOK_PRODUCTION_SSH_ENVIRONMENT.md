@@ -38,7 +38,7 @@ Steps (a)–(c) → merge the PR → (d) → (e) → (f) → (g).
 2. **Deployment branches and tags** → **Selected branches and tags** → add the rule `main`. Add no
    other branch or tag.
 3. **Required reviewers: leave this OFF.** Scheduled jobs (`pi-health`, `slow-query-report`,
-   `backup-restore-test`, `bug-auto-intake`, the `deploy.yml` schedule, and others) must keep running
+   `bug-auto-intake`, the `deploy.yml` schedule, and others) must keep running
    with nobody present. The branch policy is the control here, not a reviewer. Leave the wait timer
    at 0.
 
