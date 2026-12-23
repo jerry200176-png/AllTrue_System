@@ -301,8 +301,13 @@ class SwipeRfidController extends Controller
         $cutoff = now()->subDays(self::PHOTO_TTL_DAYS)->getTimestamp();
         $disk = Storage::disk('local');
         foreach ($disk->files($dir) as $old) {
-            if ($disk->lastModified($old) < $cutoff) {
-                $disk->delete($old);
+            // Another request may prune the same file at the same moment; a vanished file is not a failure of ours.
+            try {
+                if ($disk->lastModified($old) < $cutoff) {
+                    $disk->delete($old);
+                }
+            } catch (\Throwable $e) {
+                continue;
             }
         }
     }
