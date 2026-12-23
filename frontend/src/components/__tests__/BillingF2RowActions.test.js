@@ -248,7 +248,7 @@ describe('現在確認入帳 inside the side sheet (#4659 step 3)', () => {
     expect(w.emitted('close')).toBeUndefined();
     expect(body('ledger-recorded-text').textContent).toContain('已登記 NT$ 4,400，待確認入帳');
     expect(body('ledger-recorded-later').textContent).toContain('稍後');
-    expect(document.body.querySelector('.at-dialog__panel--sheet')).not.toBeNull();
+    expect(document.body.querySelector('[role="dialog"] [data-testid="ledger-recorded-text"]')).not.toBeNull();
     expect(confirmCalls(fetchMock)).toHaveLength(0);
     body('ledger-recorded-confirm').click();
     await flushPromises();

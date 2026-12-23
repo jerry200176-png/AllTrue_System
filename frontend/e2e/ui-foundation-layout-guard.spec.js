@@ -1692,6 +1692,52 @@ const PAGES = [
     },
   },
   {
+    // 帳務中心 sub-panel: 學生帳務 (AccountingLedgerModal), slice 1: the 開立這期帳單 question (FormDialog) over a real ledger, plus the ledger's own loading / error states.
+    key: 'tuition-ledger-issue-dialog',
+    url: '/ledger-issue-pilot-mount.html',
+    names: ['你點開的這門課'],
+    rows: [],
+    touch: ['[data-testid="ledger-issue-submit"]', '[data-testid="ledger-sticky-pay-btn"]'],
+    mock: async (page) => {
+      const course = (id, subject) => ({ id, subject, schedule_mode: 'count', charge: 12345678, paid: false, stop: false, package_id: null });
+      await page.route('**/api/v1/accounting/ledger*', (r) => json(r, {
+        student: { id: 5, name: '歐陽子安', campus_id: 1 }, summary: {}, scope: { student_class_id: 11 }, anomalies: [],
+        courses: [course(11, '國中數學'), course(12, '高一英文閱讀')],
+        invoices: [{ id: 1, student_class_id: 12, status: 'unpaid', outstanding_amount: 12345678, total_amount: 12345678, due_date: '2026-10-01', payments: [] }],
+        receipts: [],
+      }));
+      await page.route('**/api/v1/accounting/monthly-drafts*', (r) => json(r, { data: [{ student_class_id: 11, status: 'ready', subject: '國中數學', proposed_start_date: '2026-11-01', proposed_end_date: '2999-11-30', period_sessions: 4, amount: 12345678, due_date: '2026-11-05' }] }));
+    },
+    setup: async (page) => {
+      await expect(page.getByTestId('ledger-issue-text')).toBeVisible();
+      await page.waitForTimeout(400); // open animation
+    },
+    extra: {
+      run: () => {
+        const dialog = document.querySelector('[role="dialog"][data-slot="dialog-content"]');
+        const box = dialog.getBoundingClientRect();
+        const buttons = [...dialog.querySelectorAll('button')].map((b) => b.getBoundingClientRect());
+        const text = dialog.querySelector('[data-testid="ledger-issue-text"]');
+        return {
+          inView: box.left >= 0 && box.right <= window.innerWidth && box.top >= 0 && box.bottom <= window.innerHeight + 1,
+          dialogOverflowX: dialog.scrollWidth - dialog.clientWidth,
+          bodyOverflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          footerOnScreen: buttons.length >= 2 && buttons.every((r) => r.bottom <= window.innerHeight + 1),
+          money: text.textContent.includes('NT$ 12,345,678'),
+          focusInside: dialog.contains(document.activeElement),
+        };
+      },
+      assert: (r) => {
+        expect(r.inView, 'the question sits inside the viewport').toBe(true);
+        expect(r.dialogOverflowX, 'the question does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.bodyOverflowX, 'the page does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.footerOnScreen, 'the buttons stay on screen').toBe(true);
+        expect(r.money, 'the amount reads in full').toBe(true);
+        expect(r.focusInside, 'focus is inside the dialog').toBe(true);
+      },
+    },
+  },
+  {
     // 帳務中心 sub-panel: 改成未繳 dialog (FormDialog) opened from the 需核對 card's two actions. Every control is 44px, the footer stays on screen.
     key: 'tuition-legacy-flag-dialog',
     url: '/legacy-flag-pilot-mount.html',
