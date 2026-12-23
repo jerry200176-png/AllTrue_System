@@ -891,7 +891,7 @@ class BillingController extends Controller
         \App\Models\SecurityAuditEvent::append('invoice_slip.manual_send', $sent > 0 ? 'success' : 'failure', [
             'campus_id' => $campusId, 'subject_type' => 'invoice', 'subject_id' => (int) $invoice->id,
             'actor_type' => 'user', 'actor_id' => $actorId,
-        ], ['row_count' => $sent]);
+        ], ['row_count' => $sent, 'method' => $request->hasFile('image') ? 'text_and_image' : 'text']);
 
         if ($sent === 0) {
             \Illuminate\Support\Facades\Cache::forget($replayKey);

@@ -65,6 +65,12 @@ class InvoiceSendToParentsTest extends TestCase
         Http::assertNothingSent();
 
         $this->assertDatabaseHas('security_audit_events', ['event_type' => 'invoice_slip.manual_send', 'outcome' => 'success', 'campus_id' => 1]);
+        // The audit record says whether the picture went with the text, and the 1MB preview limit is enforced.
+        $methods = DB::table('security_audit_events')->where('event_type', 'invoice_slip.manual_send')->pluck('metadata')
+            ->map(fn ($m) => json_decode($m, true)['method'] ?? null)->all();
+        $this->assertContains('text_and_image', $methods);
+        $this->assertContains('text', $methods);
+        $this->post("/api/v1/invoices/{$owed->id}/send-to-parents", ['image' => \Illuminate\Http\UploadedFile::fake()->create('big.jpg', 2048, 'image/jpeg')], $headers + ['Accept' => 'application/json'])->assertStatus(422);
 
         // A part-paid bill says what was paid, so the amounts add up; a void bill is never pushed.
         $part = $this->invoice($student, 3000, 2000, 'partial');
