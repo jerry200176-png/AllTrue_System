@@ -5,7 +5,7 @@ updates:
       - director
     importance: digest
     title: 繳費單可一鍵用 LINE 傳給家長
-    summary: 繳費單預覽視窗多了「傳給家長」，按一下就傳給已綁定的家長。
+    summary: 繳費單預覽視窗多了「傳給家長」，按一下就把繳費單圖片傳給已綁定的家長。
     items:
       - category: added
         text: 只在你按的時候才傳，一次一張；已收清或金額還沒確認的帳單不能傳。學生沒綁 LINE 時，照舊用「複製文字」。

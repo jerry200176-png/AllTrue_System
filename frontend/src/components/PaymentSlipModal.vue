@@ -42,7 +42,7 @@
 
       <DialogFooter v-if="doc && !loading && !error" class="slip-actions tw:border-t tw:bg-background tw:p-4 tw:sm:px-6">
         <!-- #6425: only an issued bill can be sent; an estimate (no bill yet) keeps copy and download. -->
-        <Button v-if="raw?.invoice_id" type="button" variant="outline" :class="control.row" data-testid="slip-send-line" :disabled="sending" @click="sendToParents">
+        <Button v-if="raw?.invoice_id" type="button" variant="outline" :class="control.row" data-testid="slip-send-line" :disabled="sending || exporting" @click="sendToParents">
           <Send aria-hidden="true" class="tw:size-4" />
           {{ sending ? '傳送中…' : '傳給家長' }}
         </Button>
@@ -122,10 +122,20 @@ function giveFocusBack(event) {
 }
 
 // ─── Export (modern-screenshot, MIT) ─────────────────────────────
-async function renderBlob() {
+async function renderBlob(options = {}) {
   const { domToBlob } = await import('modern-screenshot');
   // font: false — the slip uses system fonts, nothing to embed.
-  return domToBlob(docRef.value.$el, { scale: 2, backgroundColor: '#ffffff', type: 'image/png', font: false });
+  return domToBlob(docRef.value.$el, { scale: 2, backgroundColor: '#ffffff', type: 'image/png', font: false, ...options });
+}
+// LINE shows a picture only up to 1MB: JPEG, and a smaller one when a long slip is still too big.
+const LINE_IMAGE_MAX_BYTES = 1000 * 1000;
+async function renderLineImage() {
+  await document.fonts?.ready;
+  for (const scale of [2, 1.5, 1]) {
+    const blob = await renderBlob({ type: 'image/jpeg', quality: 0.85, scale });
+    if (blob && blob.size <= LINE_IMAGE_MAX_BYTES) return blob;
+  }
+  throw new Error('繳費單圖片太大，無法用 LINE 傳送。請改用下載圖片。');
 }
 
 async function warmUp() {
@@ -181,16 +191,20 @@ async function downloadPng() {
 }
 
 async function sendToParents() {
-  const invoiceId = Number(raw.value?.invoice_id) || 0;
-  if (!invoiceId || sending.value) return;
-  if (!await askConfirm({ title: '傳給家長？', message: '會用本校 LINE 把這張繳費單傳給已綁定的家長，傳出後收不回。', confirmLabel: '傳送' })) return;
-  // A reply that comes back after the dialog moved on to another bill must not be shown on that bill.
+  // The bill on screen now. If the dialog moves to another bill while we ask, draw or send, stop: the picture of one
+  // student's slip must never go out under another bill's id, and a late reply must not be shown on the next bill.
   const slip = raw.value;
+  const invoiceId = Number(slip?.invoice_id) || 0;
+  if (!invoiceId || sending.value) return;
+  if (!await askConfirm({ title: '傳給家長？', message: '會用本校 LINE 把這張繳費單的圖片和金額傳給已綁定的家長，傳出後收不回。', confirmLabel: '傳送' })) return;
+  if (raw.value !== slip) return;
   sending.value = true;
   actionError.value = '';
   sentNotice.value = '';
   try {
-    const body = await sendSlipToParents(invoiceId);
+    const image = await renderLineImage();
+    if (raw.value !== slip) return;
+    const body = await sendSlipToParents(invoiceId, image);
     if (raw.value !== slip) return;
     sentNotice.value = body.sent < body.total
       ? `已傳給 ${body.sent} 位家長，另有 ${body.total - body.sent} 位沒送成，請改用複製文字。`

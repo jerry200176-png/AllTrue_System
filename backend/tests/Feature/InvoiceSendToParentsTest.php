@@ -42,6 +42,23 @@ class InvoiceSendToParentsTest extends TestCase
             ->assertOk()->assertJson(['sent' => 1, 'total' => 1]);
         Http::assertSent(fn ($r) => str_contains($r['messages'][0]['text'], '3,000') && $r['to'] === 'Uparent1');
 
+        // With the slip picture: parents get the picture first, then the server's text; the link is signed and served.
+        \Illuminate\Support\Facades\Cache::flush();
+        \Illuminate\Support\Facades\Storage::fake('local');
+        Http::fake(['api.line.me/*' => Http::response([], 200)]);
+        $this->post("/api/v1/invoices/{$owed->id}/send-to-parents", ['image' => \Illuminate\Http\UploadedFile::fake()->image('slip.jpg', 400, 900)], $headers + ['Accept' => 'application/json'])->assertOk();
+        $url = null;
+        Http::assertSent(function ($r) use (&$url) {
+            if ($r['messages'][0]['type'] !== 'image') {
+                return false;
+            }
+            $url = $r['messages'][0]['originalContentUrl'];
+
+            return $r['messages'][0]['previewImageUrl'] === $url && str_contains($r['messages'][1]['text'], '3,000');
+        });
+        $this->get(substr((string) $url, strlen(rtrim((string) config('app.url'), '/'))))->assertOk();
+        $this->post("/api/v1/invoices/{$owed->id}/send-to-parents", ['image' => \Illuminate\Http\UploadedFile::fake()->create('slip.pdf', 10)], $headers + ['Accept' => 'application/json'])->assertStatus(422);
+
         // A repeat within 10 minutes (lost response, second director) is refused and nothing more is pushed.
         Http::fake(['api.line.me/*' => Http::response([], 200)]);
         $this->postJson("/api/v1/invoices/{$owed->id}/send-to-parents", [], $headers)->assertStatus(409);
