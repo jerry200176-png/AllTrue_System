@@ -483,23 +483,29 @@ const canWebClock = computed(() => !clockinLoading.value && !clockinError.value
 const clockinOpen = computed(() => !!clockinRecord.value.sign_in_dt && !clockinRecord.value.sign_out_dt
   && Number(clockinRecord.value.sign_in_campus_id ?? props.branchId) === Number(props.branchId));
 
-// #6558：確認視窗。意圖在按下時就定住，視窗開著時卡片更新也不會變成反向打卡。
-const clockConfirm = ref(null); // { intent: 'in' | 'out', at: 'HH:MM' } | null
+// #6558：確認視窗。按下時就把「做什麼、哪個分校」定住；送出用定住的值，不再讀當下畫面。
+const clockConfirm = ref(null); // { intent: 'in' | 'out', campusId, at: 'HH:MM' } | null
 function askClock() {
-  if (clockinPunching.value) return;
+  if (clockinPunching.value || !canWebClock.value) return;
   const now = new Date();
   clockConfirm.value = {
     intent: clockinOpen.value ? 'out' : 'in',
+    campusId: Number(props.branchId),
     at: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
   };
 }
 function confirmClock() {
-  const intent = clockConfirm.value?.intent;
+  const confirmed = clockConfirm.value;
   clockConfirm.value = null;
-  if (intent) webClock(intent);
+  if (confirmed) webClock(confirmed.intent, confirmed.campusId);
 }
+// 視窗開著時，分校、上下班狀態、日期或可不可以打卡只要變了，就關掉重新確認，不送出舊的意思。
+watch(
+  [() => props.branchId, clockinOpen, canWebClock, () => clockinRecord.value.date],
+  () => { clockConfirm.value = null; },
+);
 
-async function webClock(intent) {
+async function webClock(intent, campusId) {
   if (clockinPunching.value) return;
   clockinPunching.value = true;
   clockinPunchError.value = '';
@@ -508,7 +514,7 @@ async function webClock(intent) {
     const res = await fetch('/api/v1/teacher-attendance/clock', {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ campus_id: Number(props.branchId), intent }),
+      body: JSON.stringify({ campus_id: campusId, intent }),
     });
     if (res.status === 409) {
       // 卡片是舊的（例如剛在別的分校刷卡）：再按也沒用，顯示原因並重新讀狀態。

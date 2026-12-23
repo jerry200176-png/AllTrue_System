@@ -204,6 +204,63 @@ describe('teacher phone clock button', () => {
     expect(document.body.querySelector('[data-testid="clock-confirm"]')).toBeNull();
   });
 
+  const confirmBtn = () => document.body.querySelector('[data-testid="clock-confirm"]');
+
+  it('closes the confirmation without sending when the campus changes while it is open', async () => {
+    today.mockResolvedValue(ok({ status: 'no_record', web_clock_campus_ids: [9, 15] }));
+    const w = render();
+    await flushPromises();
+    await clockBtn(w).trigger('click');
+    await flushPromises();
+    expect(confirmBtn()).not.toBeNull();
+    await w.setProps({ branchId: 15 });
+    await flushPromises();
+    expect(confirmBtn()).toBeNull();
+    expect(clock).not.toHaveBeenCalled();
+  });
+
+  it('closes the confirmation when the open sign-in changes under it (stale 上班 is not sent)', async () => {
+    today.mockResolvedValueOnce(ok({ status: 'no_record', web_clock_campus_ids: [9] }));
+    today.mockResolvedValue(ok({ status: 'normal', sign_in_dt: '2026-10-27 09:01:00', web_clock_campus_ids: [9] }));
+    const w = render();
+    await flushPromises();
+    await clockBtn(w).trigger('click');
+    await flushPromises();
+    expect(document.body.textContent).toContain('確認上班打卡？');
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(confirmBtn()).toBeNull();
+    expect(clock).not.toHaveBeenCalled();
+    expect(clockBtn(w).text()).toBe('下班打卡');
+  });
+
+  it('sends once even when confirm is pressed twice', async () => {
+    today.mockResolvedValueOnce(ok({ status: 'no_record', web_clock_campus_ids: [9] }));
+    clock.mockResolvedValue(ok({ action: 'sign_in', status: 'normal', sign_in_dt: '2026-10-27 09:01:00', web_clock_campus_ids: [9] }));
+    const w = render();
+    await flushPromises();
+    await clockBtn(w).trigger('click');
+    await flushPromises();
+    const btn = confirmBtn();
+    btn.click();
+    btn.click();
+    await flushPromises();
+    expect(clock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(clock.mock.calls[0][1].body)).toEqual({ campus_id: 9, intent: 'in' });
+  });
+
+  it('Escape closes the confirmation without sending', async () => {
+    today.mockResolvedValueOnce(ok({ status: 'no_record', web_clock_campus_ids: [9] }));
+    const w = render();
+    await flushPromises();
+    await clockBtn(w).trigger('click');
+    await flushPromises();
+    document.body.querySelector('[role="alertdialog"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await flushPromises();
+    expect(confirmBtn()).toBeNull();
+    expect(clock).not.toHaveBeenCalled();
+  });
+
   it('shows only when the branch is allow-listed, and flips with the open sign-in', async () => {
     today.mockResolvedValueOnce(ok({ status: 'no_record', web_clock_campus_ids: [3] }));
     let w = render();
