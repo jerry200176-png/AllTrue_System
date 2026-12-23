@@ -61,7 +61,8 @@ class InvoiceSendToParentsTest extends TestCase
 
         // A repeat within 10 minutes (lost response, second director) is refused and nothing more is pushed.
         Http::fake(['api.line.me/*' => Http::response([], 200)]);
-        $this->postJson("/api/v1/invoices/{$owed->id}/send-to-parents", [], $headers)->assertStatus(409);
+        $this->postJson("/api/v1/invoices/{$owed->id}/send-to-parents", [], $headers)
+            ->assertStatus(409)->assertJson(['message' => '這張繳費單正在傳送或剛傳過，10 分鐘內不會重複傳。']);
         Http::assertNothingSent();
 
         $this->assertDatabaseHas('security_audit_events', ['event_type' => 'invoice_slip.manual_send', 'outcome' => 'success', 'campus_id' => 1]);
@@ -107,6 +108,27 @@ class InvoiceSendToParentsTest extends TestCase
 
         $lineStatus = 200;
         $this->postJson("/api/v1/invoices/{$owed->id}/send-to-parents", [], $headers)->assertOk()->assertJson(['sent' => 1]);
+    }
+
+    public function test_only_unpaid_pass_through_fees_are_listed_in_the_message(): void
+    {
+        Http::fake(['api.line.me/*' => Http::response([], 200)]);
+        $token = $this->directorToken();
+        DB::table('Campus')->updateOrInsert(['id' => 1], ['name' => '測試校', 'messaging_channel_token' => 'tok']);
+        $student = Student::create(['name' => '代收測試', 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        $owed = $this->invoice($student, 3000, 0, 'unpaid');
+        StudentLineBinding::create([
+            'student_id' => $student->id, 'line_user_id' => 'Uparent3', 'campus_id' => 1,
+            'bound_at' => now(), 'verified_at' => now(), 'verification_method' => 'contact_phone',
+        ]);
+        $fee = ['campus_id' => 1, 'student_id' => $student->id, 'category' => 'books', 'amount' => 450, 'charged_on' => '2026-12-01', 'created_by' => 1];
+        \App\Models\FeeCharge::create($fee + ['title' => '未繳講義費']);
+        \App\Models\FeeCharge::create($fee + ['title' => '已繳教材費', 'paid_on' => '2026-12-05', 'paid_method' => 'cash']);
+
+        $this->postJson("/api/v1/invoices/{$owed->id}/send-to-parents", [], ['Authorization' => "Bearer {$token}"])->assertOk();
+        Http::assertSent(fn ($r) => str_contains($r['messages'][0]['text'], '代收款（非學費，另計）')
+            && str_contains($r['messages'][0]['text'], '未繳講義費　NT$ 450')
+            && !str_contains($r['messages'][0]['text'], '已繳教材費'));
     }
 
     private function invoice(Student $student, int $total, int $paidAmount, string $status): Invoice
