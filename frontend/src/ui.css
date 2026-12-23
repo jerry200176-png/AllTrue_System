@@ -101,6 +101,7 @@
 @source "./pages/ParentPortal.vue";
 @source "./components/BillingDataQualityCard.vue";
 @source "./components/AiActivityCard.vue";
+@source "./components/AboutDevTeamDialog.vue";
 @source "./components/calendar/SessionHistorySheet.vue";
 @source "./components/calendar/DayTabsBar.vue";
 @source "./components/calendar/TeacherColumnHeader.vue";
