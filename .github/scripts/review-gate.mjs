@@ -300,27 +300,36 @@ export function trivialRebase(n, head, old, io = {}, notRun = []) {
 // The gate's samePatch dependency for PR n at head (one wiring for the publisher and the tests).
 export const samePatchFor = (n, head, io = {}) => (old, notRun) => trivialRebase(n, head, old, io, notRun);
 
-// Database ids of the PR comments GitHub records as never edited. Any failure returns an empty set, so marker lanes
-// fail closed while the Codex lane (its own bot account, not editable with the owner token) keeps working.
-function uneditedIds(n) {
+// Marks each REST comment `unedited` only when GitHub's edit record (GraphQL node with the same database id) says it
+// was never edited AND carries the very same body. The two reads are not one snapshot: an edit between them changes
+// the body on one side, so a mismatch, a missing node or a missing field all mean edited (pure; fails closed).
+export function bindEdits(comments, nodes) {
+  const clean = new Map((Array.isArray(nodes) ? nodes : [])
+    .filter((n) => n && n.lastEditedAt === null && n.includesCreatedEdit === false && typeof n.body === 'string')
+    .map((n) => [n.databaseId, n.body]));
+  return comments.map((c) => ({ ...c, unedited: clean.has(c.id) && clean.get(c.id) === c.body }));
+}
+
+// GitHub's edit record for every comment of the PR. Any failure returns no nodes, so marker lanes fail closed while
+// the Codex lane (its own bot account, not editable with the owner token) keeps working.
+function editNodes(n) {
   try {
     const [owner, name] = REPO.split('/');
-    const query = 'query($owner:String!,$name:String!,$n:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$n){comments(first:100,after:$endCursor){nodes{databaseId lastEditedAt includesCreatedEdit} pageInfo{hasNextPage endCursor}}}}}';
+    const query = 'query($owner:String!,$name:String!,$n:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$n){comments(first:100,after:$endCursor){nodes{databaseId body lastEditedAt includesCreatedEdit} pageInfo{hasNextPage endCursor}}}}}';
     const pages = JSON.parse(gh('api', 'graphql', '--paginate', '--slurp', '-f', `query=${query}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `n=${n}`));
-    return new Set(pages.flatMap((p) => p.data.repository.pullRequest.comments.nodes)
-      .filter((c) => c.lastEditedAt === null && c.includesCreatedEdit === false).map((c) => c.databaseId));
-  } catch { return new Set(); }
+    return pages.flatMap((p) => p.data.repository.pullRequest.comments.nodes);
+  } catch { return []; }
 }
 
 // Reads the PR's comments and evaluates the head; any read failure is unknown (never passes).
 export function readReview(n, head) {
   try {
     const scope = prScope(n, head);
-    const unedited = uneditedIds(n);
-    const comments = JSON.parse(gh('api', `/repos/${REPO}/issues/${n}/comments?per_page=100`, '--paginate', '--slurp')).flat()
-      .map((c) => ({ ...c, unedited: unedited.has(c.id) }));
+    const comments = JSON.parse(gh('api', `/repos/${REPO}/issues/${n}/comments?per_page=100`, '--paginate', '--slurp')).flat();
     const authorApp = api(`issues/${n}`).performed_via_github_app?.slug ?? null; // unreadable -> throws -> never passes
-    return reviewGate(comments, head, REPO.split('/')[0], scope, samePatchFor(n, head), authorApp);
+    // REST first, edit record second: an edit after the REST read cannot add a marker to what was read; one before
+    // the GraphQL read shows up there as edited or as a different body.
+    return reviewGate(bindEdits(comments, editNodes(n)), head, REPO.split('/')[0], scope, samePatchFor(n, head), authorApp);
   } catch (e) { return { ok: false, why: `PR comments unreadable (${e.message.split('\n')[0]})` }; }
 }
 

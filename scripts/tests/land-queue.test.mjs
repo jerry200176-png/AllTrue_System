@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { toRollup } from '../ci/pr-digest.mjs';
 import { BATCH_BASE_MESSAGE, BATCH_MAX, batchSerial, guardedSquash, isBatchBase, TRUSTED_AUTHORS, contextRuns, fromPinned, readCheckPages, rollupFor, suiteRuns, memberOf, staleReason, batchVerdict, canRetryStartup, checkStates, decide, marker, memberMessage, neutral, orderQueue, parseMember, planBatch, queuedAtHead, retryStartup, serialDecision, unresolvedCount, waitingNotice } from '../../.github/scripts/land-queue.mjs';
-import { CODEX_LOGIN, REVIEW_CHECK, automaticMerge, carryChecks, carryRepo, sharedCarryRepo, trivialRebase, withCarryRepo, classifyScope, decodeEntities, gateMarker, onlyMainMerged, patchId, reviewGate, reviewMarker, sameDiff, samePatchFor, verdictText } from '../../.github/scripts/review-gate.mjs';
+import { CODEX_LOGIN, REVIEW_CHECK, automaticMerge, carryChecks, carryRepo, sharedCarryRepo, trivialRebase, withCarryRepo, classifyScope, decodeEntities, gateMarker, onlyMainMerged, patchId, reviewGate, reviewMarker, bindEdits, sameDiff, samePatchFor, verdictText } from '../../.github/scripts/review-gate.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
@@ -1274,4 +1274,19 @@ test('review gate: a vendor cannot pass a PR opened through its own connector', 
   assert.equal(viaCodex([codex(clean(OLDH))], 'chatgpt-codex-connector').ok, false);
   assert.equal(viaCodex([codex(clean()), posted(reviewMarker(H), 'meta-muse-ai')], 'chatgpt-codex-connector').ok, true); // another vendor passes it
   assert.equal(viaCodex([codex(clean())], null).ok, true);
+});
+
+test('review gate: the edit record is bound to the comment body (two reads are not one snapshot)', () => {
+  const rest = (body) => ({ id: 7, user: { login: OWNER }, body, created_at: T0, updated_at: T0, performed_via_github_app: { slug: 'meta-muse-ai' } });
+  const node = (o = {}) => ({ databaseId: 7, body: `ok\n${reviewMarker(H)}`, lastEditedAt: null, includesCreatedEdit: false, ...o });
+  const pass = (comments, nodes) => gateOf(bindEdits(comments, nodes)).ok;
+  assert.equal(pass([rest(`ok\n${reviewMarker(H)}`)], [node()]), true);
+  // same-second edit between the reads: the record still says unedited, but for a different body
+  assert.equal(pass([rest(`ok\n${reviewMarker(H)}`)], [node({ body: 'ok' })]), false);
+  assert.equal(pass([rest(`ok\n${reviewMarker(H)}`)], [node({ lastEditedAt: '2026-12-24T01:00:00Z' })]), false);
+  assert.equal(pass([rest(`ok\n${reviewMarker(H)}`)], [node({ includesCreatedEdit: true })]), false);
+  // missing node, missing fields, wrong id, unreadable record: all fail closed
+  for (const nodes of [[], null, undefined, [node({ databaseId: 8 })], [node({ lastEditedAt: undefined })], [node({ includesCreatedEdit: undefined })], [node({ body: undefined })], [null]]) {
+    assert.equal(pass([rest(`ok\n${reviewMarker(H)}`)], nodes), false);
+  }
 });
