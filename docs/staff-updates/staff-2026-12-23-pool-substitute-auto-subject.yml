@@ -5,7 +5,7 @@ updates:
       - director
       - super_admin
     importance: digest
-    title: 共用堂數指定代課會自動改成該老師的科目
+    title: 共用堂數代課會自動改成該科
     summary: 共用堂數的堂次指定給同方案另一科老師時，系統直接改記為該科，堂數不變。
     items:
       - category: fixed
