@@ -2559,9 +2559,13 @@ class ClassSessionController extends Controller
         }
         $ok = !isset($moved['error']) && !isset($moved['locked']);
 
-        return $response->setData($response->getData(true) + ($ok
-            ? ['subject_moved' => true, 'new_student_class_id' => $moved['new_student_class_id'], 'subject_notice' => '這位老師教的是同方案的另一科，這堂已改記為該科，堂數不變。']
-            : ['subject_moved' => false, 'subject_notice' => '這堂仍記在原科目：' . ($moved['error'] ?? '評量表已填寫，不能自動改科目') . '']));
+        // Both screens show `message` as it is, so the notice rides on it.
+        $notice = $ok ? '這位老師教的是同方案的另一科，這堂已改記為該科，堂數不變。'
+            : '這堂仍記在原科目：' . ($moved['error'] ?? '評量表已填寫，不能自動改科目');
+        $body = $response->getData(true);
+
+        return $response->setData(['message' => trim(($body['message'] ?? '代課設定完成') . ' ' . $notice), 'subject_moved' => $ok]
+            + ($ok ? ['new_student_class_id' => $moved['new_student_class_id']] : []) + $body);
     }
 
     /**
