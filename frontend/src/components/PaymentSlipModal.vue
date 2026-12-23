@@ -42,7 +42,7 @@
 
       <DialogFooter v-if="doc && !loading && !error" class="slip-actions tw:border-t tw:bg-background tw:p-4 tw:sm:px-6">
         <!-- #6425: only an issued bill can be sent; an estimate (no bill yet) keeps copy and download. -->
-        <Button v-if="raw?.invoice_id" type="button" variant="outline" :class="control.row" data-testid="slip-send-line" :disabled="sending" @click="sendToParents">
+        <Button v-if="raw?.invoice_id" type="button" variant="outline" :class="control.row" data-testid="slip-send-line" :disabled="sending || exporting" @click="sendToParents">
           <Send aria-hidden="true" class="tw:size-4" />
           {{ sending ? '傳送中…' : '傳給家長' }}
         </Button>

@@ -863,10 +863,15 @@ class BillingController extends Controller
 
         $messages = [['type' => 'text', 'text' => $text]];
         if ($request->hasFile('image')) {
-            // Same private store and 7-day signed link as swipe photos (SwipeRfidController::showPhoto serves it);
-            // that folder is pruned on every swipe upload.
+            // Same private store and 7-day signed link as swipe photos (SwipeRfidController::showPhoto serves it).
+            // Pruned here too: a campus with no card reader never uploads a swipe photo.
+            SwipeRfidController::prunePhotos("swipe-photos/{$campusId}");
             $file = \Illuminate\Support\Str::uuid() . '.' . ($request->file('image')->extension() === 'png' ? 'png' : 'jpg');
-            $request->file('image')->storeAs("swipe-photos/{$campusId}", $file, 'local');
+            if ($request->file('image')->storeAs("swipe-photos/{$campusId}", $file, 'local') === false) {
+                \Illuminate\Support\Facades\Cache::forget($replayKey); // nothing went out: a retry must be possible
+
+                return response()->json(['message' => '繳費單圖片存不起來，沒有傳送。請稍後再試，或改用下載圖片。'], 500);
+            }
             $url = rtrim((string) config('app.url'), '/') . \Illuminate\Support\Facades\URL::temporarySignedRoute(
                 'swipe-photo.show', now()->addDays(7), ['campus' => $campusId, 'file' => $file], false);
             array_unshift($messages, ['type' => 'image', 'originalContentUrl' => $url, 'previewImageUrl' => $url]);
