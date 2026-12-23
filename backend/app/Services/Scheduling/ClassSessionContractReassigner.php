@@ -32,7 +32,7 @@ final class ClassSessionContractReassigner
     /**
      * @return array{error: string}|array{locked: true}|array{old_student_class_id: int, new_student_class_id: int, before: array<string, mixed>, after: array<string, mixed>, warnings: list<string>}
      */
-    public function reassign(int $sessionId, int $newId, string $reason, ?int $actorId, bool $dryRun): array
+    public function reassign(int $sessionId, int $newId, string $reason, ?int $actorId, bool $dryRun, ?int $assignedTeacherId = null): array
     {
         DB::beginTransaction();
         try {
@@ -62,7 +62,7 @@ final class ClassSessionContractReassigner
             } elseif ((int) $new->getAttribute('StudentID') !== (int) $old->getAttribute('StudentID')) {
                 $error = '新舊課程合約的學生或科目不一致，拒絕改派。';
             } elseif ((int) $new->getAttribute('SubjectID') !== (int) $old->getAttribute('SubjectID')
-                && is_string($pair = self::poolSubjectMove($session, $old, $new))) {
+                && is_string($pair = self::poolSubjectMove($session, $old, $new, $assignedTeacherId))) {
                 $error = $pair;
             } elseif (($lockedLr = LearningRecordMutableOwnership::protectedRecordForSession((int) $session->id, true))
                 && (int) $lockedLr->TeacherID !== (int) $new->getAttribute('TeacherID')) {
@@ -108,8 +108,14 @@ final class ClassSessionContractReassigner
             DB::table('ClassSession')->where('id', $session->id)->update(['StudentClassID' => $newId, 'updated_at' => now()]
                 // A lesson that carries its own subject follows the course it now belongs to (timeline, learning plan).
                 + (isset($pair) && $session->SubjectID !== null ? ['SubjectID' => (int) $new->getAttribute('SubjectID')] : []));
+            // A cross-subject move means the target course's teacher taught it: the sign-in says so too, or part-time
+            // pay would fall back to the old course's teacher once the substitute pair is retired.
             DB::table('StudentSingIn')->where('ClassSessionID', $session->id)->update(['StudentClassID' => $newId]
                 + (isset($pair) ? ['SubjectID' => (int) $new->getAttribute('SubjectID')] : []));
+            if (isset($pair)) {
+                DB::table('StudentSingIn')->where('ClassSessionID', $session->id)->whereNull('VoidedAt')
+                    ->update(['TeacherID' => (int) $new->getAttribute('TeacherID')]);
+            }
             if (isset($pair) && is_array($pair) && $pair !== []) {
                 SubstituteScheduleService::supersedePair($pair['campus'], $oldId, $pair['anchor'], $pair['substitute'], now()->toDateTimeString());
             }
@@ -128,7 +134,10 @@ final class ClassSessionContractReassigner
                 ]);
             }
             // in-app #499: a teacher-filled assessment locks the teacher (checked above), so no snapshot / refill step remains.
-            DB::table('LearningRecord')->where('ClassSessionID', $session->id)->update(['StudentClassID' => $newId]);
+            // With an assigned teacher there was no substitute step to hand the assessment over; a filled one by
+            // someone else was refused above, so what is left is theirs to write.
+            DB::table('LearningRecord')->where('ClassSessionID', $session->id)->update(['StudentClassID' => $newId]
+                + ($assignedTeacherId !== null ? ['TeacherID' => (int) $new->getAttribute('TeacherID')] : []));
             ClassSession::resetSettlementLockCache();
 
             SessionDeductionService::recomputeCounters($oldId);
@@ -193,6 +202,19 @@ final class ClassSessionContractReassigner
         ];
     }
 
+    /**
+     * #6530: a shared pool's lesson follows who teaches it. The one running course of the same pool that this teacher
+     * teaches, or null (none, or two: never guess). The caller decides whether the teacher can be covering the
+     * lesson's own subject (AttendanceSubjectGuard::incompatible).
+     */
+    public static function substituteTarget(StudentClass $old, int $teacherId): ?int
+    {
+        $targets = self::poolPeers($old)->filter(fn (StudentClass $c): bool => (int) $c->getAttribute('TeacherID') === $teacherId
+            && (int) $c->getAttribute('Stop') === 0)->values();
+
+        return $targets->count() === 1 ? (int) $targets[0]->getKey() : null;
+    }
+
     /** Other courses of the same count plan (shared pool) with a different subject; the only cross-subject targets. */
     public static function poolPeers(StudentClass $old): \Illuminate\Support\Collection
     {
@@ -220,7 +242,7 @@ final class ClassSessionContractReassigner
      *
      * @return string|array{}|array{campus:int,anchor:int,substitute:int}
      */
-    private static function poolSubjectMove(ClassSession $session, StudentClass $old, StudentClass $new): string|array
+    private static function poolSubjectMove(ClassSession $session, StudentClass $old, StudentClass $new, ?int $assignedTeacherId = null): string|array
     {
         if (!self::poolPeers($old)->contains(fn (StudentClass $c) => (int) $c->getKey() === (int) $new->getKey())) {
             return '新舊課程合約的學生或科目不一致，拒絕改派。';
@@ -230,6 +252,14 @@ final class ClassSessionContractReassigner
         $date = substr((string) $session->SessionDate, 0, 10);
         // Never guess the subject: the lesson must already be taught by the target course's own teacher.
         $teacher = SubstituteScheduleService::teacherForOccurrence($oldId, $date, (int) $old->getAttribute('TeacherID'), (string) $session->StartTime, true);
+        // #6530: a director is assigning the target course's teacher to a lesson nobody substitutes yet. There is no
+        // pair to retire; the lesson simply becomes that teacher's own.
+        if ($target > 0 && $assignedTeacherId === $target && $teacher === (int) $old->getAttribute('TeacherID')) {
+            // Only a plain lesson. Any live timetable row at this slot (moved here, on leave, a make-up) would stay
+            // on the old course and show a ghost lesson there: that needs a person.
+            return SubstituteScheduleService::hasLiveRowAtSlot($oldId, $date, (string) $session->StartTime)
+                ? '這堂課調過課、請假或補課，系統不能直接改成另一科。請回報由系統管理員處理。' : [];
+        }
         if ($target <= 0 || $teacher !== $target) {
             return '這堂課當天的老師不是目標課程的老師，不能改成另一科。請先確認當天由誰上課。';
         }
