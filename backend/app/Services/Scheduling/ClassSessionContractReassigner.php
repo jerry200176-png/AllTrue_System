@@ -226,17 +226,8 @@ final class ClassSessionContractReassigner
         if ($target === (int) $old->getAttribute('TeacherID')) {
             return [];
         }
-        $subs = DB::table('schedules')->where('student_course_id', $oldId)->where('schedule_date', $date)
-            ->whereRaw('LEFT(start_time, 5) = ?', [substr((string) $session->StartTime, 0, 5)])
-            ->where('status', 'scheduled')->where('teacher_id', $target)->whereNotNull('original_schedule_id')
-            ->where('type', 'normal')->lockForUpdate()->get(['id', 'original_schedule_id', 'branch_id']);
-        $anchor = $subs->count() === 1 ? DB::table('schedules')->where('id', $subs[0]->original_schedule_id)
-            ->where('student_course_id', $oldId)->where('status', 'rescheduled')->whereNull('original_schedule_id')->lockForUpdate()->first(['id']) : null;
-        if (!$anchor) {
-            return '這堂課的代課紀錄不是單純的一筆，系統不自動改科目。請回報由系統管理員處理。';
-        }
-
-        return ['campus' => (int) $subs[0]->branch_id, 'anchor' => (int) $anchor->id, 'substitute' => (int) $subs[0]->id];
+        return SubstituteScheduleService::livePairForCorrection($oldId, $date, (string) $session->StartTime, $target)
+            ?? '這堂課的代課紀錄不是單純的一筆，系統不自動改科目。請回報由系統管理員處理。';
     }
 
     /** @return array<string, mixed> */

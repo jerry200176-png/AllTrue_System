@@ -40,6 +40,28 @@ class SubstituteScheduleService
             ->keyBy('id')->map(fn ($row) => (array) $row)->all();
     }
 
+    /**
+     * The one clean substitute pair (rescheduled anchor + scheduled substitute) of this occurrence, locked; null
+     * when there is none or more than one. Input for supersedePair().
+     *
+     * @return array{campus:int,anchor:int,substitute:int}|null
+     */
+    public static function livePairForCorrection(int $courseId, string $date, string $startTime, int $teacherId): ?array
+    {
+        if (DB::transactionLevel() < 1) {
+            throw new \LogicException('Locking substitute records requires a transaction.');
+        }
+        $subs = DB::table('schedules')->where('student_course_id', $courseId)->where('schedule_date', $date)
+            ->whereRaw('LEFT(start_time, 5) = ?', [substr($startTime, 0, 5)])
+            ->where('status', 'scheduled')->where('teacher_id', $teacherId)->whereNotNull('original_schedule_id')
+            ->where('type', 'normal')->lockForUpdate()->get(['id', 'original_schedule_id', 'branch_id']);
+        $anchor = $subs->count() === 1 ? DB::table('schedules')->where('id', $subs[0]->original_schedule_id)
+            ->where('student_course_id', $courseId)->where('status', 'rescheduled')->whereNull('original_schedule_id')
+            ->lockForUpdate()->value('id') : null;
+
+        return $anchor ? ['campus' => (int) $subs[0]->branch_id, 'anchor' => (int) $anchor, 'substitute' => (int) $subs[0]->id] : null;
+    }
+
     /** Both rows must have been locked and checked by the caller in the same transaction. */
     public static function supersedePair(int $campusId, int $courseId, int $anchor, int $substitute, string $at): void
     {
