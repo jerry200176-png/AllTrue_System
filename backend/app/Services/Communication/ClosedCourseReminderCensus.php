@@ -87,8 +87,7 @@ final class ClosedCourseReminderCensus
         if (!$result['truncated']) {
             $this->countDirectorInboxCaseLeaks($result, $deadline);
         }
-        // Observation only (not part of mismatch_count): last, so a slow run still finishes the real checks.
-        if (!$result['truncated']) {
+        if (!$result['truncated']) { // observation only: last, so a slow run still finishes the real checks
             $this->countOwedClosedCourses($result, $rowCap, $chunk, $deadline, $activeSessionPkgMemberSet);
         }
 
@@ -604,10 +603,8 @@ final class ClosedCourseReminderCensus
                     return !$result['truncated'];
                 }
 
-                // The sync only makes an Invoice tuition notice for that one bill while it is overdue and still owed
-                // (NotificationSyncService::buildInvoiceOverdueNotifications). Judge the same bill, not the whole course.
+                // Judge the one bill, as NotificationSyncService::buildInvoiceOverdueNotifications does, not the whole course.
                 $overdueOwedInvoiceSet = $this->overdueOwedInvoiceSet($invoiceIds);
-
                 foreach ($notifications as $notification) {
                     $sourceId = (int) $notification->SourceID;
                     $courseId = $notification->SourceType === 'StudentClass'
@@ -625,8 +622,7 @@ final class ClosedCourseReminderCensus
                     }
 
                     // Type === 'tuition'
-                    // A StudentClass tuition notice is only ever made for Stop=0 courses (buildTuitionNotifications),
-                    // so one still open on a closed course is a leftover whether or not money is owed.
+                    // A StudentClass tuition notice is only made for Stop=0 courses, so here it is always a leftover.
                     $isWaived = (string) ($course->closed_reason ?? '') === 'waived';
                     if (!$isWaived && $notification->SourceType === 'Invoice' && isset($overdueOwedInvoiceSet[$sourceId])) {
                         $result['owed_closed_notifications'] = (int) $result['owed_closed_notifications'] + 1;
@@ -639,17 +635,11 @@ final class ClosedCourseReminderCensus
             });
     }
 
-    /**
-     * Bills the notification sync would still remind about today: unpaid or partial, past due, balance left.
-     *
-     * @param  list<int>  $invoiceIds
-     * @return array<int, true>
-     */
+    /** Bills the sync would still remind about today (unpaid/partial, past due, balance left). @return array<int, true> */
     private function overdueOwedInvoiceSet(array $invoiceIds): array
     {
         $onResolver = (bool) config('billing.paid_status_outbound_notifications', true);
         $amounts = app(InvoiceAmountReconciliationService::class);
-
         // With the resolver off the sync keeps every unpaid/partial overdue bill; mirror it.
         return $invoiceIds === [] ? [] : Invoice::query()->with($onResolver ? ['studentClass', 'payments'] : [])
             ->whereIn('id', $invoiceIds)->whereNotNull('DueDate')->whereIn('Status', ['unpaid', 'partial'])
