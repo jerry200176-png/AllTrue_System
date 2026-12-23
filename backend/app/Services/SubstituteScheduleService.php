@@ -593,6 +593,17 @@ class SubstituteScheduleService
         return self::loadMakeupOccurrences($teacherId, $startDate, $endDate, [], $excludeStudentId, $branchId, false);
     }
 
+    /**
+     * Cross-campus counterpart for a closed date range, matching makeupOccurrencesTaughtBy() per date without N+1 queries.
+     *
+     * @param  int[]  $excludeScheduleIds
+     * @return list<object>
+     */
+    public static function makeupOccurrencesInRange(int $teacherId, string $startDate, string $endDate, array $excludeScheduleIds = [], ?int $excludeStudentId = null): array
+    {
+        return self::loadMakeupOccurrences($teacherId, $startDate, $endDate, $excludeScheduleIds, $excludeStudentId, null, false);
+    }
+
     private static function loadMakeupOccurrences(int $teacherId, string $ymd, ?string $endDate, array $excludeScheduleIds, ?int $excludeStudentId, ?int $branchId, bool $lock): array
     {
         if ($teacherId <= 0 || !self::anyCampusOn()) {

@@ -325,6 +325,93 @@ class RescheduleChainTest extends TestCase
         $this->assertSame($before, $this->snapshot());
     }
 
+    /** #6424: multi-date busy window matches per-day readers identically while issuing a single ClassSession read. */
+    public function test_busy_slots_by_date_range_matches_single_day_readers_with_constant_queries(): void
+    {
+        $courseA = $this->course();
+        $courseB = $this->course();
+        $studentA = (int) StudentClass::findOrFail($courseA)->StudentID;
+        StudentClass::whereKey($courseB)->update(['ClassType' => 'one_on_two']);
+
+        // Day 1: only excluded student's lesson (has_any=true, slots=[])
+        $this->lesson($courseA, '2026-09-02', '18:00', '20:00');
+        // Day 2: another student's group lesson
+        $this->lesson($courseB, '2026-09-03', '16:00', '18:00');
+        // Day 3: scheduled exception row + excluded student's own scheduled row
+        DB::table('schedules')->insert([
+            [
+                'teacher_id' => $this->teacher, 'student_course_id' => $courseB,
+                'student_id' => (int) StudentClass::findOrFail($courseB)->StudentID,
+                'branch_id' => $this->campus, 'day_of_week' => 5, 'subject' => 'synthetic',
+                'schedule_date' => '2026-09-04', 'start_time' => '14:00:00', 'end_time' => '16:00:00',
+                'duration_hours' => 2, 'class_type' => 'one_on_two', 'status' => 'scheduled', 'type' => 'regular',
+                'created_at' => now(), 'updated_at' => now(),
+            ],
+            [
+                'teacher_id' => $this->teacher, 'student_course_id' => $courseA,
+                'student_id' => $studentA,
+                'branch_id' => $this->campus, 'day_of_week' => 6, 'subject' => 'synthetic',
+                'schedule_date' => '2026-09-05', 'start_time' => '10:00:00', 'end_time' => '12:00:00',
+                'duration_hours' => 2, 'class_type' => 'one_on_one', 'status' => 'scheduled', 'type' => 'regular',
+                'created_at' => now(), 'updated_at' => now(),
+            ],
+        ]);
+        // Day 5: held trial hold only
+        \App\Models\TrialHold::create([
+            'campus_id' => $this->campus, 'teacher_id' => $this->teacher,
+            'hold_date' => '2026-09-06', 'start_time' => '13:00', 'end_time' => '14:30',
+            'status' => \App\Models\TrialHold::HELD, 'prospect_name' => '試聽生',
+        ]);
+        // Day 6 (2026-09-07): empty day; Day 7..10: extra sessions
+        foreach (['2026-09-08', '2026-09-09', '2026-09-10', '2026-09-11'] as $d) {
+            $this->lesson($courseB, $d, '18:00', '20:00');
+        }
+
+        $svc = app(\App\Services\SubstituteService::class);
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $window = $svc->busySlotsWithCapacityByDateRange($this->teacher, '2026-09-02', '2026-09-11', [], $studentA);
+        $queries = DB::getQueryLog();
+        DB::disableQueryLog();
+
+        $sessionQueries = array_filter($queries, fn (array $q) => (bool) preg_match('/select\s+[`"]?cs[`"]?\.[`"]?StartTime[`"]?\s+as\s+[`"]?start_time[`"]?/i', (string) ($q['query'] ?? '')));
+        $this->assertCount(1, $sessionQueries, '10-day window must run the ClassSession capacity query once, not per day');
+
+        for ($cursor = Carbon::parse('2026-09-02'); $cursor->lte(Carbon::parse('2026-09-11')); $cursor->addDay()) {
+            $ymd = $cursor->toDateString();
+            $this->assertArrayHasKey($ymd, $window);
+            $this->assertSame(
+                $svc->collectTeacherBusySlots($this->teacher, $ymd) !== [],
+                $window[$ymd]['has_any'],
+                "has_any mismatch on {$ymd}"
+            );
+            $this->assertSame(
+                $svc->collectTeacherBusySlotsWithCapacity($this->teacher, $ymd, [], $studentA),
+                $window[$ymd]['slots'],
+                "slots mismatch on {$ymd}"
+            );
+        }
+    }
+
+    /** #6424 (Sentry PHP-LARAVEL-5K): /schedule-chain/plan must not issue per-day busy-slot N+1 queries. */
+    public function test_plan_scans_candidate_window_without_per_day_busy_slot_n_plus_1(): void
+    {
+        [$a, $b] = $this->clash();
+        foreach (['2026-09-01', '2026-09-03', '2026-09-05', '2026-09-06', '2026-09-07', '2026-09-08', '2026-09-09', '2026-09-10'] as $d) {
+            $this->lesson($this->course(), $d, '14:00', '16:00');
+        }
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $res = $this->plan($a)->assertOk()->assertJsonPath('fits', false);
+        $queries = DB::getQueryLog();
+        DB::disableQueryLog();
+
+        $this->assertNotEmpty($res->json('options'));
+        $offending = array_filter($queries, fn (array $q) => (bool) preg_match('/select\s+[`"]?cs[`"]?\.[`"]?StartTime[`"]?\s+as\s+[`"]?start_time[`"]?/i', (string) ($q['query'] ?? '')));
+        $this->assertLessThanOrEqual(1, count($offending), 'expected <=1 capacity ClassSession scan for the full candidate window');
+    }
+
     /** A wants Friday 18:00, which B holds. Both have the same one-to-one teacher. @return array{0: ClassSession, 1: ClassSession} */
     private function clash(): array
     {
