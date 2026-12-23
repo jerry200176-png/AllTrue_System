@@ -480,7 +480,7 @@ for (const width of [390, 1440]) {
     { cancelClose: true, closedReason: null }, { cancelClose: false, closedReason: null },
     ...['refunded', 'usage_settled', 'unknown_future_closure'].map(closedReason => ({ cancelClose: true, closedReason })),
   ]) {
-    const scenario = paymentHistory ? 'payment-protected deletion offers the original ledger only'
+    const scenario = paymentHistory ? 'payment-protected deletion offers the ledger and the in-place close'
       : `history-protected deletion offers the existing paused-course close, cancel=${cancelClose}, closed=${closedReason}`;
     test(`${scenario} @${width}`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width, height: 900 });
@@ -544,7 +544,9 @@ for (const width of [390, 1440]) {
       if (paymentHistory) {
         await expect(deletion.getByRole('alert')).toContainText('收款或繳費回報');
         await expect(deletion).not.toContainText('刪除後無法復原');
-        await expect(deletion.getByRole('button', { name: /刪除課程|結束課程/ })).toHaveCount(0);
+        await expect(deletion.getByRole('button', { name: '刪除課程', exact: true })).toHaveCount(0);
+        // in-app #684: a payment-protected course can still be ended in place; the ledger stays one click away.
+        await expect(deletion.getByRole('button', { name: '結束課程（保留紀錄）', exact: true })).toBeVisible();
         await expect(deletion).toContainText('若已轉約');
         await deletion.getByRole('button', { name: '查看帳務與紀錄', exact: true }).click();
         await expect.poll(() => ledgerReads).toEqual(['7101']);

@@ -1476,6 +1476,7 @@
         </template>
         <DialogFooter>
           <Button ref="deleteCancelBtn" type="button" variant="secondary" :class="control.page" :disabled="deleteCourseSubmitting" @click="confirmDeleteTarget = null">取消</Button>
+          <Button v-if="deleteCourseError?.code === 'course_has_payment_history' && canCloseCourse(confirmDeleteTarget)" type="button" variant="secondary" :class="control.page" :disabled="deleteCourseSubmitting" @click="closeAfterDeleteRefusal">結束課程（保留紀錄）</Button>
           <Button v-if="deleteCourseError?.code === 'course_has_history' && canCloseCourse(confirmDeleteTarget)" type="button" :class="control.page" :disabled="deleteCourseSubmitting" @click="closeAfterDeleteRefusal">結束課程（保留紀錄）</Button>
           <Button v-else-if="deleteHistoryBlocked" type="button" :class="control.page" :disabled="deleteCourseSubmitting" @click="openDeleteRefusalLedger">查看帳務與紀錄</Button>
           <Button v-else type="button" variant="destructive" :class="control.page" :disabled="deleteCourseSubmitting" @click="executeDeleteCourse">
