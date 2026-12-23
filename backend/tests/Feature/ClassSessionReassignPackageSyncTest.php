@@ -385,6 +385,7 @@ class ClassSessionReassignPackageSyncTest extends TestCase
     {
         [$student, $english] = $this->seedStudentAndTeacher();
         [, $math] = $this->seedStudentAndTeacher();
+        DB::table('UserCampus')->insert(['UserID' => $math->id, 'CampusID' => 17, 'Approved' => 1, 'Admin' => 0]); // a substitute counts only for a teacher of some campus (#4835)
         $pkg = $this->createPackage($student->id, 17, 16);
         $from = $this->createCourse($student->id, $english->id, 65, $pkg->id);
         $to = $this->createCourse($student->id, $math->id, 66, $pkg->id);
