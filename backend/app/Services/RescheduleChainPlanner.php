@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Exceptions\RescheduleSessionException;
-use App\Helpers\FeatureFlag;
 use App\Models\ClassSession;
 use App\Models\SchedulingNote;
 use App\Models\Student;
@@ -40,13 +39,13 @@ class RescheduleChainPlanner
 
     /**
      * @param  array<string, mixed>  $wanted  payload of learning-records/reschedule-session, already authorised
-     * @param  list<int>|null  $campusIds  campuses the caller manages; null = all
+     * @param  int  $campus  current pilot campus of the requested lesson
      * @return array{options: list<array<string, mixed>>, notes: list<array<string, mixed>>, empty_reason: ?string, fits: bool}
      */
-    public function plan(array $wanted, ?array $campusIds, int $userId): array
+    public function plan(array $wanted, int $campus, int $userId): array
     {
         $mine = $this->requestedSession($wanted);
-        $refusal = $this->trial([], $wanted, $mine, $userId);
+        $refusal = $this->trial([], $wanted, $mine, $userId, $campus);
         if (!$refusal) {
             return ['options' => [], 'notes' => [], 'empty_reason' => null, 'fits' => true];
         }
@@ -54,7 +53,7 @@ class RescheduleChainPlanner
             return ['options' => [], 'notes' => [], 'empty_reason' => $refusal->getMessage(), 'fits' => false];
         }
 
-        $blockers = $this->blockers($refusal->context()['conflicts'] ?? [], $wanted, $mine, $campusIds);
+        $blockers = $this->blockers($refusal->context()['conflicts'] ?? [], $wanted, $mine, $campus);
         $notes = SchedulingNote::query()->whereNull('removed_at')->whereIn('student_id', $blockers->map(fn ($s) => $this->studentId($s))->unique()->all())
             ->orderBy('id')->get()->groupBy('student_id');
         $movable = $blockers->filter(fn ($s) => !$notes->get($this->studentId($s), collect())->contains('kind', 'fixed'));
@@ -82,13 +81,13 @@ class RescheduleChainPlanner
                 break;
             }
             $move = ['session' => $slot['session'], 'date' => $slot['date'], 'start' => $slot['start'], 'end' => $slot['end']];
-            if ($this->trial([$move], $wanted, $mine, $userId) === null) {
+            if ($this->trial([$move], $wanted, $mine, $userId, $campus) === null) {
                 $usedDays[$day] = true;
                 $options[] = [
                     'key' => $day . '|' . $slot['start'],
                     'moves' => [
-                        $this->describe($mine, $wanted['new_date'], $wanted['start_time'], $wanted['end_time'], true),
-                        $this->describe($slot['session'], $slot['date'], $slot['start'], $slot['end'], false),
+                        $this->describe($mine, $wanted['new_date'], $wanted['start_time'], $wanted['end_time'], true, $campus),
+                        $this->describe($slot['session'], $slot['date'], $slot['start'], $slot['end'], false, $campus),
                     ],
                 ];
             }
@@ -96,7 +95,7 @@ class RescheduleChainPlanner
 
         return [
             'options' => $options,
-            'notes' => $this->presentNotes($notes->flatten(1)),
+            'notes' => $this->presentNotes($notes->flatten(1), $campus),
             'empty_reason' => match (true) {
                 $options !== [] => null,
                 $blockers->isEmpty() => '卡住的那一堂不能由這裡移動（例如別的分校、已點名或已寫評量的課）。請換一個新時間。',
@@ -114,11 +113,11 @@ class RescheduleChainPlanner
      * @param  list<array{session: ClassSession, date: string, start: string, end: string}>  $moves
      * @param  array<string, mixed>  $wanted
      */
-    public function apply(array $moves, array $wanted, int $userId): void
+    public function apply(array $moves, array $wanted, int $userId, int $campus): void
     {
         $mine = $this->requestedSession($wanted); // outside: the transaction's first read must come after its locks, or it sees an old timetable
         try {
-            DB::transaction(fn () => $this->execute($moves, $wanted, $mine, $userId), DeadlockRetry::ATTEMPTS);
+            DB::transaction(fn () => $this->execute($moves, $wanted, $mine, $userId, $campus), DeadlockRetry::ATTEMPTS);
         } catch (\Throwable $e) {
             throw DeadlockRetry::causedBy($e) ? $this->busy() : $e;
         }
@@ -147,21 +146,32 @@ class RescheduleChainPlanner
     }
 
     /** @param  \Illuminate\Support\Collection<int, SchedulingNote>  $notes */
-    public function presentNotes($notes): array
+    private function presentNotes($notes, int $campus): array
     {
-        $names = Student::query()->whereIn('id', $notes->pluck('student_id')->unique()->all())->pluck('name', 'id');
+        if ($notes->isEmpty()) {
+            return [];
+        }
+        $names = Student::query()->where('CampusID', $campus)
+            ->whereIn('id', $notes->pluck('student_id')->unique()->all())->pluck('name', 'id');
 
-        return $notes->map(fn (SchedulingNote $n) => [
-            'id' => $n->id, 'student_id' => $n->student_id, 'student_name' => (string) ($names[$n->student_id] ?? ''), 'text' => $n->text(),
-        ])->values()->all();
+        return $notes->filter(fn (SchedulingNote $n) => $names->has($n->student_id))
+            ->map(fn (SchedulingNote $n) => $this->presentNote($n, (string) $names[$n->student_id]))->values()->all();
+    }
+
+    /** @return array<string, mixed> */
+    public function presentNote(SchedulingNote $note, string $name): array
+    {
+        return [
+            'id' => $note->id, 'student_id' => $note->student_id, 'student_name' => $name, 'text' => $note->text(),
+        ];
     }
 
     /** Run the plan for real and undo it. Null = it works. One short transaction per trial, so nobody waits for the whole search. */
-    private function trial(array $moves, array $wanted, ClassSession $mine, int $userId): ?RescheduleSessionException
+    private function trial(array $moves, array $wanted, ClassSession $mine, int $userId, int $campus): ?RescheduleSessionException
     {
         DB::beginTransaction();
         try {
-            $this->execute($moves, $wanted, $mine, $userId);
+            $this->execute($moves, $wanted, $mine, $userId, $campus);
 
             return null;
         } catch (RescheduleSessionException $e) {
@@ -173,11 +183,19 @@ class RescheduleChainPlanner
         }
     }
 
-    private function execute(array $moves, array $wanted, ClassSession $mine, int $userId): void
+    private function execute(array $moves, array $wanted, ClassSession $mine, int $userId, int $campus): void
     {
         // Same lock order as a normal reschedule (contract, then lesson); several contracts always in id order.
         $courseIds = collect($moves)->map(fn ($m) => (int) $m['session']->StudentClassID)->push((int) $mine->StudentClassID)->unique()->sort()->values();
         $courses = StudentClass::query()->whereIn('ID', $courseIds->all())->orderBy('ID')->lockForUpdate()->get()->keyBy('ID');
+        // A transfer may commit between proposal and confirmation. Check every locked
+        // contract against this one campus before vacating either slot, including on retry.
+        $students = $courses->pluck('StudentID')->unique()->sort()->values();
+        $matched = Student::query()->whereIn('id', $students->all())->where('CampusID', $campus)
+            ->orderBy('id')->lockForUpdate()->pluck('id');
+        if ($courses->count() !== $courseIds->count() || $matched->count() !== $students->count()) {
+            throw $this->stale();
+        }
         $this->lockUnchanged($mine);
         // The requested lesson gives up its old seat first, so the other student can take it (a swap).
         $this->vacate($mine);
@@ -248,7 +266,7 @@ class RescheduleChainPlanner
     }
 
     /** @return \Illuminate\Support\Collection<int, ClassSession> */
-    private function blockers(array $conflicts, array $wanted, ClassSession $mine, ?array $campusIds)
+    private function blockers(array $conflicts, array $wanted, ClassSession $mine, int $campus)
     {
         $courseIds = collect($conflicts)->flatMap(fn ($c) => $c['overlap_details'] ?? [])->pluck('course_id')->map(fn ($id) => (int) $id)
             ->filter()->unique()->values();
@@ -258,11 +276,7 @@ class RescheduleChainPlanner
             ->filter(fn (ClassSession $s) => substr((string) $s->StartTime, 0, 5) < substr((string) $wanted['end_time'], 0, 5)
                 && substr((string) $s->EndTime, 0, 5) > substr((string) $wanted['start_time'], 0, 5))
             ->filter(fn (ClassSession $s) => $this->canMove($s))
-            ->filter(function (ClassSession $s) use ($campusIds) {
-                $campus = (int) Student::query()->whereKey($this->studentId($s))->value('CampusID');
-
-                return ($campusIds === null || in_array($campus, $campusIds, true)) && FeatureFlag::enabled(self::FLAG, $campus);
-            })
+            ->filter(fn (ClassSession $s) => Student::query()->whereKey($this->studentId($s))->where('CampusID', $campus)->exists())
             ->values();
     }
 
@@ -335,13 +349,17 @@ class RescheduleChainPlanner
             ->filter(fn ($b) => $b['start_time'] <= $at['start_time'] && $at['start_time'] < $b['end_time'])->unique('occupant_key')->count());
     }
 
-    private function describe(ClassSession $s, string $date, string $start, string $end, bool $requested): array
+    private function describe(ClassSession $s, string $date, string $start, string $end, bool $requested, int $campus): array
     {
         $course = StudentClass::query()->findOrFail((int) $s->StudentClassID);
+        $student = Student::query()->whereKey((int) $course->StudentID)->where('CampusID', $campus)->first(['name']);
+        if (!$student) {
+            throw $this->stale();
+        }
 
         return [
             'session_id' => (int) $s->id, 'requested' => $requested, 'student_id' => (int) $course->StudentID,
-            'student_name' => (string) Student::query()->whereKey((int) $course->StudentID)->value('name'),
+            'student_name' => (string) $student->name,
             'subject' => (string) $course->displaySubjectName(),
             'from' => ['date' => $this->date($s), 'start' => substr((string) $s->StartTime, 0, 5), 'end' => substr((string) $s->EndTime, 0, 5)],
             'to' => ['date' => substr($date, 0, 10), 'start' => substr($start, 0, 5), 'end' => substr($end, 0, 5)],

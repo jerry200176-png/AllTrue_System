@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-23-scheduling-notes-list
+    published_at: "2026-12-23"
+    audiences:
+      - director
+    importance: digest
+    title: 課表可隨時查看與刪除排課筆記
+    summary: 試點分校在課表工具列新增「排課筆記」，可一次查看並刪除系統記下的排課限制。
+    items:
+      - category: added
+        text: 在「篩選與更多操作」開啟「排課筆記」查閱或刪除限制。若無法確認刪除結果，請按「重新整理」。
+    source_refs:
+      - "changelog:2026-12-23:scheduling-notes-list"

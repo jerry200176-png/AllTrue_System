@@ -146,6 +146,7 @@
                 <Button type="button" variant="outline" :class="control.row" @click="showRoomManager = !showRoomManager" title="管理教室">教室</Button>
                 <Button type="button" :class="control.row" data-guide="calendar-quick-add" @click="openQuickAdd">快速排課</Button>
                 <Button v-if="canHoldTrials" type="button" variant="outline" :class="control.row" data-testid="calendar-trial-hold" @click="openHoldDialog({ hold_date: ymdOfDow(selectedDow) })">試聽暫留</Button>
+                <SchedulingNotesDialog v-if="!isTeacher" :branch-id="props.branchId" :get-token="getToken" :button-class="control.row" />
               </div>
             </div>
           </div>
@@ -692,6 +693,7 @@ import SessionHistorySheet from '../components/calendar/SessionHistorySheet.vue'
 import CalendarLeaveModal from '../components/calendar/modals/CalendarLeaveModal.vue';
 import CalendarRescheduleModal from '../components/calendar/modals/CalendarRescheduleModal.vue';
 import RescheduleChainPanel from '../components/calendar/RescheduleChainPanel.vue';
+import SchedulingNotesDialog from '../components/calendar/SchedulingNotesDialog.vue';
 import CalendarSubstituteLegacyModal from '../components/calendar/modals/CalendarSubstituteLegacyModal.vue';
 import CalendarExtraLessonModal from '../components/calendar/modals/CalendarExtraLessonModal.vue';
 import CalendarPrintDialog from '../components/calendar/CalendarPrintDialog.vue';

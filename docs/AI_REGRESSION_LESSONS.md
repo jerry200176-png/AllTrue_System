@@ -1405,6 +1405,8 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 
 - **延伸（2026-11-18／#5404 前置）**：一般新增／沿用 `scheduled` 也不可先提交 Schedule 才補 ClassSession。原生 student／metadata／occupancy 鎖與整個寫入投影須在同一個有界重試交易；投影或沿用更新失敗時，全部回復。afterCommit 觀察點必須已看見投影，不可把已移除的中間缺口當測試契約。保留跨日 anchor 的既有例外；測試見 `ScheduleStoreAtomicProjectionTest`、`SubjectCreditConcurrencyTest`。
 
+- **延伸（#6468）** 調課提案與筆記只屬於打開畫面時的帳號和分校。切換後拒絕晚到回覆及舊操作。確認時在交易內重核每堂課的學生現屬分校，任一不合就整組不動。刪除要等伺服器明確確認，結果不明只重讀。以 `RescheduleChainTest` 和 `calendar-reschedule-cache-528.spec.js` 守住跨校及切換帳號案例。
+
 ### R72. 已取消 ClassSession 不得讓 schedules.scheduled 例外繼續佔用代課老師
 
 - **觸發情境**：2026-07-18 in-app #203／GitHub #1296：主任代課時挑選器顯示老師「已滿／衝堂」，但該時段僅有 `schedules.status=scheduled` 例外 row，對應 ClassSession 已全部 `cancelled`。

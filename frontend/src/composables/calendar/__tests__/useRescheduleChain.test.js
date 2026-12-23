@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { effectScope, nextTick, ref } from 'vue';
 import { flushPromises } from '@vue/test-utils';
+import { invalidateRequestScope } from '../../../lib/requestScope.js';
 import { useRescheduleChain } from '../useRescheduleChain.js';
 
 const option = (key, name) => ({ key, moves: [
@@ -35,11 +36,88 @@ describe('useRescheduleChain', () => {
     expect(chain.visible.value).toBe(false);
   });
 
+  it('discards a late proposal on campus changes even if the original campus is reopened', async () => {
+    let done;
+    const { chain, branchId } = await setup({
+      'POST schedule-chain/plan': () => new Promise(resolve => { done = resolve; }),
+    });
+    const pending = chain.on.plan();
+    await flushPromises();
+    branchId.value = 8;
+    branchId.value = 9;
+    done(ok({ options: [option('old', '乙')], notes: [{ id: 7 }] }));
+    await pending;
+    await flushPromises();
+    expect(chain.panel.value).toMatchObject({ options: null, notes: [], loading: false });
+    expect(chain.visible.value).toBe(true);
+  });
+
+  it('clears old notes and refuses a delete in flight before the campus changed', async () => {
+    const { chain, calls, branchId } = await setup({
+      'POST schedule-chain/plan': ok({ options: [option('a', '乙')], notes: [{ id: 7 }] }),
+      'DELETE scheduling-notes/7': ok({ removed: true }),
+    });
+    await chain.on.plan();
+    const pending = chain.on.forget(chain.panel.value.notes[0]);
+    branchId.value = 8;
+    await pending;
+    expect(calls.filter(([method]) => method === 'DELETE')).toHaveLength(0);
+    expect(chain.panel.value).toMatchObject({ options: null, notes: [] });
+  });
+
+  it('rejects actions on a proposal after the account changed before the click', async () => {
+    const { chain, calls, onApplied } = await setup();
+    await chain.on.plan();
+    const selected = chain.panel.value.options[0];
+    invalidateRequestScope();
+    await chain.on.apply(selected);
+    expect(calls.filter(([, path]) => path === 'schedule-chain/apply')).toHaveLength(0);
+    expect(onApplied).not.toHaveBeenCalled();
+    expect(chain.panel.value.options).toBe(null);
+  });
+
+  it('ignores a late pilot response after closing and reopening the same campus', async () => {
+    let done;
+    let requests = 0;
+    const { chain, show } = await setup({
+      'GET schedule-chain': () => ++requests === 1 ? new Promise(resolve => { done = resolve; }) : ok({ enabled: false }),
+    });
+    show.value = false;
+    await nextTick();
+    show.value = true;
+    await flushPromises();
+    done(ok({ enabled: true }));
+    await flushPromises();
+    expect(chain.visible.value).toBe(false);
+  });
+
+  it('requires explicit confirmation of note changes before asking for another plan', async () => {
+    const { chain, calls, error } = await setup({
+      'DELETE scheduling-notes/7': ok({ removed: false }),
+      'POST scheduling-notes': ok({ id: 0 }),
+    });
+    await chain.on.plan();
+    await chain.on.forget({ id: 7 });
+    expect(error.value).toContain('不確定');
+    expect(calls.at(-1)[1]).toBe('scheduling-notes/7?branch_id=9');
+    expect(calls).toHaveLength(3);
+    await chain.on.refuse({ student_id: 2, kind: 'fixed' });
+    expect(error.value).toContain('不確定');
+    expect(calls).toHaveLength(4);
+  });
+
+  it('only replans once when the delete was acknowledged in this campus', async () => {
+    const { chain, calls } = await setup({ 'DELETE scheduling-notes/7': ok({ removed: true }) });
+    await chain.on.plan();
+    await chain.on.forget({ id: 7 });
+    expect(calls.slice(2).map(c => c[1])).toEqual(['scheduling-notes/7?branch_id=9', 'schedule-chain/plan']);
+  });
+
   it('asks with the confirmed lesson and applies only the lessons of others', async () => {
     const { chain, calls, onApplied } = await setup();
     expect(chain.visible.value).toBe(true);
     await chain.on.plan();
-    expect(calls.at(-1)).toEqual(['POST', 'schedule-chain/plan', { student_class_id: 5, old_date: '2026-09-02', old_start_time: '18:00', new_date: '2026-09-04', start_time: '18:00', end_time: '20:00', subject: 'math' }]);
+    expect(calls.at(-1)).toEqual(['POST', 'schedule-chain/plan', { branch_id: 9, student_class_id: 5, old_date: '2026-09-02', old_start_time: '18:00', new_date: '2026-09-04', start_time: '18:00', end_time: '20:00', subject: 'math' }]);
     expect(chain.choosing.value).toBe(true);
     await chain.on.apply(chain.panel.value.options[0]);
     expect(calls.at(-1)[2].moves).toEqual([{ session_id: 2, from: option('a').moves[1].from, to: option('a').moves[1].to }]);
@@ -64,7 +142,7 @@ describe('useRescheduleChain', () => {
     await chain.on.plan();
     await chain.on.refuse({ student_id: 2, student_name: '乙', kind: 'fixed' });
     expect(calls.slice(-2).map(c => c[1])).toEqual(['scheduling-notes', 'schedule-chain/plan']);
-    expect(calls.at(-2)[2]).toEqual({ student_id: 2, kind: 'fixed' });
+    expect(calls.at(-2)[2]).toEqual({ branch_id: 9, student_id: 2, kind: 'fixed' });
     const before = calls.length;
     chain.on.dismiss(chain.panel.value.options[0]);
     chain.on.dismiss(chain.panel.value.options[0]);

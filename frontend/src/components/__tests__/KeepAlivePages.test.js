@@ -11,7 +11,7 @@ const app = read('../../App.vue');
 describe('App.vue keeps the 5 main pages alive', () => {
   const keptPages = [
     ['DirectorDashboard', ''], ['CourseManagement', ''], ['StudentsList', 'students'],
-    ['TuitionCollectionPage', ''], ['SmartCalendar', ''],
+    ['TuitionCollectionPage', ''], ['SmartCalendar', 'calendar'],
   ];
   it.each(keptPages)('%s is wrapped in its own KeepAlive', (name, page) => {
     const key = page ? ` :key="'${page}:' \\+ pageCacheRevision"` : '';

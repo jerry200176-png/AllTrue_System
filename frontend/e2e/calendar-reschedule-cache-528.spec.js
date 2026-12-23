@@ -5,7 +5,7 @@ import { test, expect } from '@playwright/test';
 
 test.use({ viewport: { width: 390, height: 844 }, timezoneId: 'Asia/Taipei', serviceWorkers: 'block' });
 
-async function installCalendar(page, context, { today = '2026-11-09', lessonDate = today, legacyException = false, blockedDeleteId = null, originalSlotKnown = true, otherTeacherId = 6 } = {}) {
+async function installCalendar(page, context, { today = '2026-11-09', lessonDate = today, legacyException = false, blockedDeleteId = null, originalSlotKnown = true, otherTeacherId = 6, notesPilot = false } = {}) {
   await page.clock.install({ time: new Date(today + 'T11:00:00Z') });
   await context.route(url => !['127.0.0.1', 'localhost'].includes(url.hostname), route => route.abort());
   const course = {
@@ -34,6 +34,17 @@ async function installCalendar(page, context, { today = '2026-11-09', lessonDate
     const request = route.request();
     const url = new URL(request.url());
     const json = body => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+    if (notesPilot && url.pathname === '/api/v1/schedule-chain') {
+      return json({ enabled: url.searchParams.get('branch_id') === '1', notes_count: 1 });
+    }
+    if (notesPilot && url.pathname === '/api/v1/scheduling-notes') {
+      expect(url.searchParams.get('branch_id')).toBe('1');
+      return json({ data: [{ id: 7, student_id: 1, student_name: '測試甲', text: '週一不排課' }] });
+    }
+    if (notesPilot && request.method() === 'DELETE' && url.pathname === '/api/v1/scheduling-notes/7') {
+      deletions.push(url.searchParams.get('branch_id'));
+      return json({ removed: deletions.length > 1 });
+    }
     if (request.method() === 'POST' && url.pathname === '/api/v1/learning-records/reschedule-session') {
       const payload = request.postDataJSON();
       writes.push(payload);
@@ -88,6 +99,41 @@ async function installCalendar(page, context, { today = '2026-11-09', lessonDate
   return { card, writes, projections, deletions };
 }
 
+test('6468: the director can verify an uncertain deletion without a repeat write', async ({ page, context }) => {
+  const { writes, deletions } = await installCalendar(page, context, { notesPilot: true });
+  await page.getByText('篩選與更多操作', { exact: true }).click();
+  const trigger = page.getByTestId('scheduling-notes-trigger');
+  await expect(trigger).toHaveText('排課筆記（1）');
+  await trigger.click();
+  const remove = page.getByRole('button', { name: '刪除筆記：測試甲 週一不排課' });
+  await remove.click();
+  await expect(page.getByRole('alert').filter({ hasText: '不確定' })).toBeVisible();
+  await expect(remove).toBeDisabled();
+  await expect(page.getByTestId('scheduling-note-item')).toHaveCount(1);
+  expect(deletions).toEqual(['1']);
+  await page.getByRole('alert').getByRole('button', { name: '重新整理' }).click();
+  await expect(remove).toBeEnabled();
+  expect(deletions).toHaveLength(1);
+  await remove.click();
+  await expect(page.getByTestId('scheduling-notes-empty')).toBeVisible();
+  expect(deletions).toEqual(['1', '1']);
+  expect(writes).toHaveLength(0);
+  await page.keyboard.press('Escape');
+  await expect(trigger).toHaveText('排課筆記');
+});
+
+test('6468: the real calendar drops notes when another tab switches the account', async ({ page, context }) => {
+  const { deletions } = await installCalendar(page, context, { notesPilot: true });
+  await page.getByText('篩選與更多操作', { exact: true }).click();
+  await page.getByTestId('scheduling-notes-trigger').click();
+  const remove = page.getByRole('button', { name: '刪除筆記：測試甲 週一不排課' });
+  await expect(remove).toBeVisible();
+  await page.evaluate(() => localStorage.setItem('alltrue_session', JSON.stringify({ user: { id: 9555, role: 'director' } })));
+  await remove.click();
+  await expect(page.getByTestId('scheduling-notes-list')).toHaveCount(0);
+  expect(deletions).toHaveLength(0);
+});
+
 test.describe('Calendar reschedule controls in portrait', () => {
   test.use({ hasTouch: true, isMobile: true });
 
@@ -136,7 +182,11 @@ for (const width of [390, 820]) {
       const path = new URL(request.url()).pathname.replace('/api/v1/', '');
       if (request.method() === 'GET') return route.fulfill({ json: { enabled: true } });
       sent.push([path, request.postDataJSON()]);
-      if (path === 'scheduling-notes') notes = [{ id: 1, student_id: 2, student_name: 'Synthetic Other', text: '週一 20:00–22:00 不行' }];
+      expect(request.postDataJSON().branch_id).toBe(1);
+      if (path === 'scheduling-notes') {
+        notes = [{ id: 1, student_id: 2, student_name: 'Synthetic Other', text: '週一 20:00–22:00 不行' }];
+        return route.fulfill({ status: 201, json: notes[0] });
+      }
       if (path === 'schedule-chain/plan') return route.fulfill({ json: { options: notes.length ? [{ ...option, key: 'later', moves: [option.moves[0], { ...option.moves[1], to: slot('19:00', '21:00') }] }] : [option], notes, empty_reason: null, fits: false } });
       return route.fulfill({ json: { committed: true } });
     });
