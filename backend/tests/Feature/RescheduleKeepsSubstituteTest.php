@@ -55,7 +55,7 @@ class RescheduleKeepsSubstituteTest extends TestCase
         parent::tearDown();
     }
 
-    /** @dataProvider flags */
+    #[\PHPUnit\Framework\Attributes\DataProvider('flags')]
     public function test_drag_of_a_moved_then_substituted_lesson_checks_and_keeps_the_substitute(bool $v2): void
     {
         $this->movedThenSubstituted($v2);
@@ -68,7 +68,7 @@ class RescheduleKeepsSubstituteTest extends TestCase
             'schedule_date' => '2026-04-22', 'teacher_id' => $this->bId]);
     }
 
-    /** @dataProvider flags */
+    #[\PHPUnit\Framework\Attributes\DataProvider('flags')]
     public function test_drag_is_refused_when_the_substitute_is_busy(bool $v2): void
     {
         $this->movedThenSubstituted($v2);
@@ -126,6 +126,48 @@ class RescheduleKeepsSubstituteTest extends TestCase
             'RemainingSessions' => 6, 'UsedSessions' => 2, 'Charge' => 1600, 'Pay' => 12800, 'Paid' => 0, 'Rate' => 800, 'Stop' => 0,
             'MDate' => now(), 'ScheduleMode' => 'count',
         ]);
+    }
+
+    private function sharedPlan(): void
+    {
+        foreach ([[8301, '歷史'], [8302, '地理']] as [$id, $name]) {
+            DB::table('Subject')->updateOrInsert(['id' => $id], ['Subject_Name' => $name, 'School_id' => 1, 'Grade_no' => 1]);
+        }
+        $pool = DB::table('course_packages')->insertGetId([
+            'student_id' => $this->sc->StudentID, 'campus_id' => 1, 'name' => 'Shared',
+            'total_sessions' => 8, 'used_sessions' => 2, 'remaining_sessions' => 6,
+            'class_type' => 'one_on_one', 'billing_mode' => 'count', 'enabled' => 1, 'stop' => 0,
+        ]);
+        $this->sc->forceFill(['SubjectID' => 8301, 'PackageID' => $pool])->save();
+        $this->sc->replicate()->forceFill(['SubjectID' => 8302, 'TeacherID' => $this->bId,
+            'week' => 3, 'time' => '15:00:00'])->save();
+        DB::table('teacher_subject_levels')->insert(['teacher_id' => $this->bId, 'subject_id' => 8302, 'level' => 'elementary']);
+    }
+
+    public function test_shared_plan_cannot_be_moved_to_incompatible_subject_by_director(): void
+    {
+        $this->sharedPlan();
+        $before = DB::table('schedules')->orderBy('id')->get()->toJson();
+        $this->api()->postJson("/api/v1/class-sessions/{$this->session->id}/substitute", ['substitute_teacher_id' => $this->bId])
+            ->assertUnprocessable()->assertJsonPath('code', 'lesson_subject_conflict');
+        $this->api()->postJson('/api/v1/learning-records/reschedule-session', [
+            'student_class_id' => $this->sc->ID, 'old_date' => '2026-04-19', 'old_start_time' => '13:00',
+            'new_date' => '2026-04-22', 'start_time' => '15:00', 'end_time' => '17:00',
+            'teacher_id' => $this->bId, 'ensure_schedule_exception' => true,
+        ])->assertUnprocessable()->assertJsonPath('code', 'lesson_subject_conflict');
+        self::assertSame($before, DB::table('schedules')->orderBy('id')->get()->toJson());
+        self::assertSame('2026-04-19', Carbon::parse($this->session->fresh()->SessionDate)->toDateString());
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('flags')]
+    public function test_shared_plan_drag_checks_the_actual_inherited_teacher_before_changing_anything(bool $v2): void
+    {
+        $this->movedThenSubstituted($v2);
+        $this->sharedPlan();
+        $before = DB::table('schedules')->orderBy('id')->get()->toJson();
+        $this->drag()->assertUnprocessable()->assertJsonPath('code', 'lesson_subject_conflict');
+        self::assertSame($before, DB::table('schedules')->orderBy('id')->get()->toJson());
+        self::assertSame('2026-04-21', Carbon::parse($this->session->fresh()->SessionDate)->toDateString());
     }
 
     private function api()

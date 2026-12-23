@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-22-shared-lesson-subject
+    published_at: "2026-12-22"
+    audiences:
+      - teacher
+      - director
+    importance: digest
+    title: 點名前核對共用課程的科目
+    summary: 調課後若老師的授課設定和原科目不符，這堂課會先暫停點名。
+    items:
+      - category: fixed
+        text: 看到「科目待核對」時，請主任核對當天實際課程和代課老師，再重新整理。其他課可照常點名。
+    source_refs:
+      - "changelog:2026-12-22:shared-lesson-subject"
