@@ -23,10 +23,14 @@ export const CODEX_LOGIN = 'chatgpt-codex-connector[bot]';
 // connector app (`performed_via_github_app.slug`, set by GitHub, not by the author). A marker typed with the shared
 // owner token (gh CLI: no app) or through Claude's own app is the author reviewing itself and never passes.
 // Fail markers keep counting from any owner comment (blocking is always safe).
-// ponytail: assumes PR authors are Claude (true for every agent PR today); a PR written through one of these
-// connectors needs an author-vendor check before that vendor's marker may pass it.
 export const REVIEWER_APPS = ['chatgpt-codex-connector', 'meta-muse-ai'];
-const viaReviewer = (c) => REVIEWER_APPS.includes(c?.performed_via_github_app?.slug);
+// The owner token can edit any owner comment and the app field survives the edit, so an edited comment is never pass
+// evidence: created_at must be a readable time and equal updated_at (a reviewer posts a new comment per verdict).
+// authorApp: the connector the PR itself was opened through (null for the gh CLI); that vendor cannot pass its own PR.
+const viaReviewer = (c, authorApp = null) => {
+  const slug = c?.performed_via_github_app?.slug;
+  return REVIEWER_APPS.includes(slug) && slug !== authorApp && Number.isFinite(isoMs(c.created_at)) && c.created_at === c.updated_at;
+};
 const SHA40 = /^[0-9a-f]{40}$/;
 const STATE = /<!-- codex-review-state:v1 ([\s\S]*?) -->/g;
 export const reviewMarker = (sha) => `<!-- independent-review:v1 sha=${sha} verdict=pass -->`;
@@ -67,13 +71,13 @@ export const gateMarker = (role, sha, verdict = 'pass') => `<!-- gate:${role}:v1
 // samePatch(oldSha, notRun) => true only when the PR's own diff at oldSha is byte-identical to head's and every SHA in
 // notRun (Codex could-not-run states, see codexGate) is oldSha or its ancestor (I/O layer; fails closed).
 // A carried verdict also names the reviewed SHA in full: {ok: true, via: '<kind>-carried:<sha7>', from: <sha40>}.
-export function reviewGate(comments, head, owner, scope, samePatch = () => false) {
-  const g = codexGate(comments, head, owner, samePatch);
+export function reviewGate(comments, head, owner, scope, samePatch = () => false, authorApp = null) {
+  const g = codexGate(comments, head, owner, samePatch, authorApp);
   if (!Array.isArray(comments) || !owner || !SHA40.test(head || '')) return g;
   const lower = owner.toLowerCase();
   const own = comments.filter((c) => c?.user?.login?.toLowerCase() === lower);
   const mine = own.map((c) => c.body || '');
-  const r3Pass = (b, sha, i) => viaReviewer(own[i]) && (b.includes(gateMarker('security-data-reviewer', sha)) || b.includes(reviewMarker(sha)));
+  const r3Pass = (b, sha, i) => viaReviewer(own[i], authorApp) && (b.includes(gateMarker('security-data-reviewer', sha)) || b.includes(reviewMarker(sha)));
   if (mine.some((b) => failOf(head).test(b))) return { ok: false, why: `gate verdict=fail on ${head.slice(0, 7)}` };
   if (!g.ok || scope === 'lower') return g;
   if (mine.some((b, i) => r3Pass(b, head, i))) return g;
@@ -82,7 +86,7 @@ export function reviewGate(comments, head, owner, scope, samePatch = () => false
   return { ok: false, why: `R3 needs a security-data-reviewer marker on ${head.slice(0, 7)}` };
 }
 
-function codexGate(comments, head, owner, samePatch = () => false) {
+function codexGate(comments, head, owner, samePatch = () => false, authorApp = null) {
   if (!SHA40.test(head || '')) return { ok: false, why: 'PR head SHA unknown' };
   if (!Array.isArray(comments) || !owner) return { ok: false, why: 'PR comments unreadable' };
   const short = head.slice(0, 7);
@@ -138,7 +142,7 @@ function codexGate(comments, head, owner, samePatch = () => false) {
   const lower = owner.toLowerCase();
   const own = comments.filter((c) => c?.user?.login?.toLowerCase() === lower);
   const mine = own.map((c) => c.body || '');
-  if (mine.some((b, i) => viaReviewer(own[i]) && b.includes(reviewMarker(head)))) return { ok: true, via: 'independent-review' };
+  if (mine.some((b, i) => viaReviewer(own[i], authorApp) && b.includes(reviewMarker(head)))) return { ok: true, via: 'independent-review' };
   // A marker carry takes the old head's whole verdict: any Codex record on another SHA with findings, an unfinished
   // review or an unreadable verdict vetoes it (the marker alone never overrides Codex findings).
   // One exception (#5210): a usage-limited Codex writes {status:'failed', has_unresolved_findings:true} without
@@ -150,7 +154,7 @@ function codexGate(comments, head, owner, samePatch = () => false) {
   // flag is copied from the previous state, which may be real findings on the reviewed SHA.
   const notRun = vetoes.every((r) => r.cr.status === 'failed' && r.cr.has_unresolved_findings === true && r.cr.commit_sha !== head);
   const seenAll = (i) => vetoes.every((r) => isoMs(own[i].created_at) > r.at); // NaN compares false
-  const isMarker = (b, sha, i) => viaReviewer(own[i]) && b.includes(reviewMarker(sha));
+  const isMarker = (b, sha, i) => viaReviewer(own[i], authorApp) && b.includes(reviewMarker(sha));
   const old = !codexVeto ? carried(mine, head, isMarker, samePatch)
     : notRun ? carried(mine, head, (b, sha, i) => isMarker(b, sha, i) && seenAll(i), (sha) => samePatch(sha, [...new Set(vetoes.map((r) => r.cr.commit_sha))]))
       : null;
@@ -296,7 +300,8 @@ export function readReview(n, head) {
   try {
     const scope = prScope(n, head);
     const comments = JSON.parse(gh('api', `/repos/${REPO}/issues/${n}/comments?per_page=100`, '--paginate', '--slurp')).flat();
-    return reviewGate(comments, head, REPO.split('/')[0], scope, samePatchFor(n, head));
+    const authorApp = api(`issues/${n}`).performed_via_github_app?.slug ?? null; // unreadable -> throws -> never passes
+    return reviewGate(comments, head, REPO.split('/')[0], scope, samePatchFor(n, head), authorApp);
   } catch (e) { return { ok: false, why: `PR comments unreadable (${e.message.split('\n')[0]})` }; }
 }
 

@@ -466,7 +466,7 @@ const OWNER = 'jerry200176-png';
 const codex = (cr, o = {}) => ({ user: { login: CODEX_LOGIN }, updated_at: '2026-10-21T05:00:00Z', body: `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 ${JSON.stringify({ code_review: cr, security_review: { commit_sha: null, status: null } })} -->\n## Codex Review Summary`, ...o });
 const clean = (sha = H, o = {}) => ({ commit_sha: sha, has_any_findings: false, has_unresolved_findings: false, status: 'completed', ...o });
 // Owner comments in these fixtures arrive through another vendor's connector, as a real review does.
-const VIA = { performed_via_github_app: { slug: 'chatgpt-codex-connector' } };
+const VIA = { performed_via_github_app: { slug: 'chatgpt-codex-connector' }, created_at: '2026-10-21T04:00:00Z', updated_at: '2026-10-21T04:00:00Z' };
 const fallback = (sha, login = OWNER) => ({ ...VIA, user: { login }, body: `independent /code-review: no findings\n${reviewMarker(sha)}` });
 const gateOf = (comments, scope = 'lower') => reviewGate(comments, H, OWNER, scope);
 const decideWith = (comments) => decide(pr({ sha: H, review: gateOf(comments) }), req);
@@ -1036,7 +1036,7 @@ test('TRIVIAL_REBASE: an owner fail marker on the old head or any in-between hea
 // --- #5201: the independent-review marker survives a base merge when Codex could not run ---
 // The literal state a usage-limited Codex writes without reviewing anything (#5208: one commit, no PR review).
 const limited = (sha, o = {}, cr = {}) => codex(clean(sha, { status: 'failed', has_any_findings: true, has_unresolved_findings: true, ...cr }), o);
-const markerAt = (sha, created_at = '2026-10-21T06:00:00Z', login = OWNER) => ({ ...VIA, user: { login }, created_at, body: `independent review: pass\n${reviewMarker(sha)}` });
+const markerAt = (sha, created_at = '2026-10-21T06:00:00Z', login = OWNER) => ({ ...VIA, user: { login }, created_at, updated_at: created_at, body: `independent review: pass\n${reviewMarker(sha)}` });
 
 test('marker carry: a Codex could-not-run state on or before the reviewed SHA no longer stops it (#5210)', () => {
   const ANC = 'c'.repeat(40);
@@ -1231,18 +1231,39 @@ test('serialDecision: batchable PRs are never updated; ready ones wait for the b
 });
 
 // --- cross-vendor review: the pass must come through another vendor's connector, not the shared owner token ---
+const T0 = '2026-12-24T01:00:00Z';
+const posted = (body, app, o = {}) => ({ user: { login: OWNER }, body, created_at: T0, updated_at: T0, ...(app ? { performed_via_github_app: { slug: app } } : {}), ...o });
+
 test('review gate: a pass marker counts only when another vendor connector posted it', () => {
-  const marker = (app) => ({ user: { login: OWNER }, body: reviewMarker(H), ...(app ? { performed_via_github_app: { slug: app } } : {}) });
-  for (const app of ['chatgpt-codex-connector', 'meta-muse-ai']) assert.equal(gateOf([marker(app)]).ok, true, app);
+  for (const app of ['chatgpt-codex-connector', 'meta-muse-ai']) assert.equal(gateOf([posted(reviewMarker(H), app)]).ok, true, app);
   // typed with the owner token (gh CLI), posted through the author's own app, or through an unknown app: never passes
-  for (const app of [null, 'claude', 'some-other-app']) assert.equal(gateOf([marker(app)]).ok, false, String(app));
+  for (const app of [null, 'claude', 'some-other-app']) assert.equal(gateOf([posted(reviewMarker(H), app)]).ok, false, String(app));
   // R3: the security marker follows the same rule
-  const r3 = (app) => [marker('chatgpt-codex-connector'), { user: { login: OWNER }, body: gateMarker('security-data-reviewer', H), ...(app ? { performed_via_github_app: { slug: app } } : {}) }];
-  assert.equal(reviewGate([{ user: { login: OWNER }, body: reviewMarker(H) }, { user: { login: OWNER }, body: gateMarker('security-data-reviewer', H) }], H, OWNER, 'r3').ok, false);
+  const r3 = (app) => [posted(reviewMarker(H), 'chatgpt-codex-connector'), posted(gateMarker('security-data-reviewer', H), app)];
+  assert.equal(reviewGate([posted(reviewMarker(H)), posted(gateMarker('security-data-reviewer', H))], H, OWNER, 'r3').ok, false);
   assert.equal(reviewGate(r3('meta-muse-ai'), H, OWNER, 'r3').ok, true);
   // a fail typed with the owner token still blocks a connector pass (blocking is always allowed)
-  assert.equal(gateOf([marker('chatgpt-codex-connector'), { user: { login: OWNER }, body: `<!-- independent-review:v1 sha=${H} verdict=fail -->` }]).ok, false);
+  assert.equal(gateOf([posted(reviewMarker(H), 'chatgpt-codex-connector'), posted(`<!-- independent-review:v1 sha=${H} verdict=fail -->`)]).ok, false);
   // an old-head marker typed with the owner token is not carried either
+  assert.equal(reviewGate([posted(reviewMarker('b'.repeat(40)))], H, OWNER, 'lower', () => true).ok, false);
+});
+
+test('review gate: an edited connector comment is never pass evidence (the owner token can edit it)', () => {
+  const edited = { updated_at: '2026-12-24T01:05:00Z' };
   const OLDH = 'b'.repeat(40);
-  assert.equal(reviewGate([{ user: { login: OWNER }, body: reviewMarker(OLDH) }], H, OWNER, 'lower', () => true).ok, false);
+  assert.equal(gateOf([posted(reviewMarker(H), 'meta-muse-ai', edited)]).ok, false); // head marker
+  const r3 = (o) => reviewGate([codex(clean()), posted(gateMarker('security-data-reviewer', H), 'meta-muse-ai', o)], H, OWNER, 'r3').ok; // Codex clean, R3 marker
+  assert.equal(r3(edited), false);
+  assert.equal(r3({}), true);
+  assert.equal(reviewGate([posted(reviewMarker(OLDH), 'meta-muse-ai', edited)], H, OWNER, 'lower', () => true).ok, false); // carry
+  assert.equal(reviewGate([posted(reviewMarker(OLDH), 'meta-muse-ai')], H, OWNER, 'lower', () => true).ok, true); // unedited carry still works
+  // unreadable or missing times fail closed
+  for (const o of [{ created_at: undefined }, { updated_at: undefined }, { created_at: 'yesterday', updated_at: 'yesterday' }]) assert.equal(gateOf([posted(reviewMarker(H), 'meta-muse-ai', o)]).ok, false);
+});
+
+test('review gate: a vendor cannot pass a PR opened through its own connector', () => {
+  const by = (app, authorApp) => reviewGate([posted(reviewMarker(H), app)], H, OWNER, 'lower', () => false, authorApp);
+  assert.equal(by('chatgpt-codex-connector', 'chatgpt-codex-connector').ok, false);
+  assert.equal(by('meta-muse-ai', 'chatgpt-codex-connector').ok, true);
+  assert.equal(by('chatgpt-codex-connector', null).ok, true); // opened with the gh CLI (Claude)
 });

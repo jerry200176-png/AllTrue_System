@@ -8,7 +8,7 @@ const OWNER = 'octo';
 const pr = (over = {}) => ({ number: 7, draft: false, mergeable_state: 'clean', head: { sha: HEAD }, labels: [{ name: 'queue' }, { name: 'bug' }], ...over });
 const cr = (name, conclusion, started = '2026-11-10T01:00:00Z', status = 'completed') => ({ name, conclusion, status, started_at: started });
 // Owner comments arrive through another vendor's connector, as a real review does (review-gate REVIEWER_APPS).
-const owner = (body) => ({ user: { login: OWNER }, performed_via_github_app: { slug: 'chatgpt-codex-connector' }, body, created_at: '2026-11-10T00:00:00Z' });
+const owner = (body) => ({ user: { login: OWNER }, performed_via_github_app: { slug: 'chatgpt-codex-connector' }, body, created_at: '2026-11-10T00:00:00Z', updated_at: '2026-11-10T00:00:00Z' });
 const base = (over = {}) => ({ pr: pr(), checkRuns: [], statuses: [], comments: [], behindBy: 0, threads: null, required: ['A', 'B'], owner: OWNER, ...over });
 
 test('duplicate check names keep the newest run', () => {
