@@ -25,7 +25,7 @@ final class LegacyAttachmentMigrationTest extends TestCase
         $this->limitTo(32)->forAll(Generators::choose(0, 8193), Generators::choose(0, 255))
             ->then(function (int $length, int $octet): void {
                 $public = Storage::fake('public');
-                $local = Storage::fake('local');
+                $local = Storage::fake('local', ['permissions' => config('filesystems.disks.local.permissions')]);
                 $migrate = new LegacyAttachmentMigration($public, $local);
                 $bytes = substr(str_repeat(chr($octet)."\0\xff", 2731), 0, $length);
                 $other = $bytes === '' ? "\0" : chr($octet ^ 1).substr($bytes, 1);
@@ -227,12 +227,15 @@ final class LegacyAttachmentMigrationTest extends TestCase
         $unrelated = dirname($parts[0]).'/unrelated.part';
         $local->put($unrelated, 'not our work');
         $this->artisan('privacy:prune-logs')
-            ->expectsOutput('Legacy attachment failures: remove_temporary=1')
+            ->expectsOutput('Legacy attachment failures: remove_temporary=1, destination_mismatch=1')
             ->assertFailed();
+        // Do not remove the source while the destination is still linked to an uncollected work file.
+        $this->assertSame('kept', $public->get($path));
         $this->assertSame('kept', $local->get($parts[0]));
         Storage::set('local', $local);
         $this->artisan('privacy:prune-logs')->assertSuccessful();
         $local->assertMissing($parts);
+        $public->assertMissing($path);
         $this->assertSame('not our work', $local->get($unrelated));
         $this->assertSame('kept', $local->get($path));
     }
@@ -240,7 +243,7 @@ final class LegacyAttachmentMigrationTest extends TestCase
     public function test_6387_existing_directories_keep_their_permissions(): void
     {
         $public = Storage::fake('public');
-        $local = Storage::fake('local');
+        $local = Storage::fake('local', ['permissions' => config('filesystems.disks.local.permissions')]);
         $path = 'bug-reports/10/example.png';
         $public->put($path, 'keep');
         $local->makeDirectory(dirname($path));
@@ -294,7 +297,7 @@ final class LegacyAttachmentMigrationTest extends TestCase
     public function test_6387_a_directory_is_not_a_verified_copy_even_for_an_empty_attachment(): void
     {
         $public = Storage::fake('public');
-        $local = Storage::fake('local');
+        $local = Storage::fake('local', ['permissions' => config('filesystems.disks.local.permissions')]);
         $path = 'bug-reports/10/empty.png';
         $public->put($path, '');
         $local->makeDirectory($path);
@@ -345,7 +348,7 @@ final class LegacyAttachmentMigrationTest extends TestCase
     public function test_one_uncreatable_directory_preserves_the_source_and_other_work_and_retries_next_run(): void
     {
         $public = Storage::fake('public');
-        $local = Storage::fake('local');
+        $local = Storage::fake('local', ['permissions' => config('filesystems.disks.local.permissions')]);
         // Exercise real Flysystem, including when the test runner can write read-only directories.
         $blocked = 'bug-reports/10/example.png';
         $other = 'bug-reports/20/other.png';
