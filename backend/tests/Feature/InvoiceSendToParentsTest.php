@@ -47,6 +47,16 @@ class InvoiceSendToParentsTest extends TestCase
         $this->postJson("/api/v1/invoices/{$owed->id}/send-to-parents", [], $headers)->assertStatus(409);
         Http::assertNothingSent();
 
+        $this->assertDatabaseHas('security_audit_events', ['event_type' => 'invoice_slip.manual_send', 'outcome' => 'success', 'campus_id' => 1]);
+
+        // A part-paid bill says what was paid, so the amounts add up; a void bill is never pushed.
+        $part = $this->invoice($student, 3000, 2000, 'partial');
+        $void = $this->invoice($student, 1500, 0, 'void');
+        Http::fake(['api.line.me/*' => Http::response([], 200)]);
+        $this->postJson("/api/v1/invoices/{$part->id}/send-to-parents", [], $headers)->assertOk();
+        Http::assertSent(fn ($r) => str_contains($r['messages'][0]['text'], '應繳總額 NT$ 3,000，已繳 NT$ 2,000') && str_contains($r['messages'][0]['text'], '待繳金額：NT$ 1,000'));
+        $this->postJson("/api/v1/invoices/{$void->id}/send-to-parents", [], $headers)->assertStatus(422);
+
         // A bill that is already paid is never pushed.
         Http::fake(['api.line.me/*' => Http::response([], 200)]);
         $this->postJson("/api/v1/invoices/{$paid->id}/send-to-parents", [], $headers)->assertStatus(422);

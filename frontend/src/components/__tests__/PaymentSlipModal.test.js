@@ -69,6 +69,27 @@ describe('PaymentSlipModal', () => {
     expect(wrapper.find('[data-testid="slip-sent-notice"]').exists()).toBe(false);
   });
 
+  it('#6425: a reply that arrives after the dialog moved to another bill is not shown on that bill', async () => {
+    global.fetch.mockResolvedValueOnce(ok(INVOICE));
+    const wrapper = portalMount(PaymentSlipModal, { props: { show: true, invoiceId: 1623 } });
+    await flushPromises();
+
+    let reply;
+    global.fetch.mockReturnValueOnce(new Promise((resolve) => { reply = resolve; }));
+    await wrapper.find('[data-testid="slip-send-line"]').trigger('click');
+    await flushPromises();
+
+    global.fetch.mockResolvedValueOnce(ok({ ...INVOICE, invoice_id: 1700 }));
+    await wrapper.setProps({ show: false });
+    await wrapper.setProps({ show: true, invoiceId: 1700 });
+    await flushPromises();
+    reply(ok({ sent: 1, total: 1 }));
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="slip-sent-notice"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="slip-send-line"]').attributes('disabled')).toBeUndefined();
+  });
+
   it('#6425: an estimate with no bill yet has no send button', async () => {
     global.fetch.mockResolvedValueOnce(ok(TUITION));
     const wrapper = portalMount(PaymentSlipModal, { props: { show: true, studentClassId: 9 } });

@@ -293,6 +293,8 @@
         <TriageTokenPanel v-if="isSuperAdmin" v-model:secret="triageSecret" v-model:pending="triagePending" :token="token" />
         <PopInappAgentKeyPanel v-if="isSuperAdmin" :token="token" @update:pending="popKeyPending = $event" />
         <ContractLookupPanel v-if="isSuperAdmin" :token="token" />
+        <!-- The slip dialog reached from the ledger asks before sending to parents (#6425); every page that can open it needs a host. -->
+        <ConfirmDialogHost v-if="isSuperAdmin" />
         <!-- 帳務中心重整 G2: how many records of each known billing problem every campus holds (read-only). -->
         <BillingDataQualityCard v-if="isSuperAdmin" :token="token" />
         <AiActivityCard v-if="isSuperAdmin" :token="token" />
@@ -374,6 +376,7 @@ import { changedPageOwner, pageOwner } from '../lib/requestScope';
 import TriageTokenPanel from '../components/TriageTokenPanel.vue';
 import PopInappAgentKeyPanel from '../components/PopInappAgentKeyPanel.vue';
 import ContractLookupPanel from '../components/ContractLookupPanel.vue';
+import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
 import BillingDataQualityCard from '../components/BillingDataQualityCard.vue';
 import AiActivityCard from '../components/AiActivityCard.vue';
 import {

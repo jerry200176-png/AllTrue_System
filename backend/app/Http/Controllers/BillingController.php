@@ -831,7 +831,19 @@ class BillingController extends Controller
         foreach ($slip['items'] as $item) {
             $lines[] = '．' . $item['description'] . ($item['amount'] !== null ? '　NT$ ' . number_format((int) $item['amount']) : '');
         }
+        // Same facts as the printed slip: a part-paid bill says what was paid; 代收款 is listed apart, never added in.
+        if ((int) ($slip['paid_amount'] ?? 0) > 0) {
+            $lines[] = '應繳總額 NT$ ' . number_format((int) $slip['total_amount']) . '，已繳 NT$ ' . number_format((int) $slip['paid_amount']);
+        }
         $lines[] = '待繳金額：NT$ ' . number_format((int) $remaining);
+        $unpaidFees = array_filter($slip['pass_through'] ?? [], fn ($fee) => ($fee['status'] ?? '') !== 'paid');
+        if ($unpaidFees !== []) {
+            $lines[] = '';
+            $lines[] = '代收款（非學費，另計）：';
+            foreach ($unpaidFees as $fee) {
+                $lines[] = '．' . $fee['title'] . '　NT$ ' . number_format((int) $fee['amount']);
+            }
+        }
         if (!empty($slip['due_date'])) {
             $lines[] = '繳費期限：' . substr((string) $slip['due_date'], 0, 10);
         }
@@ -854,7 +866,13 @@ class BillingController extends Controller
                 return false;
             }
         });
-        Log::info('[InvoiceSendToParents]', ['invoice_id' => $invoice->id, 'bindings' => $bindings->count(), 'sent' => $sent]);
+        $actorId = (int) ($request->attributes->get('auth_user')->id ?? 0);
+        Log::info('[InvoiceSendToParents]', ['invoice_id' => $invoice->id, 'user_id' => $actorId, 'bindings' => $bindings->count(), 'sent' => $sent]);
+        // Who pressed it, for which bill: same durable record as ParentPortalController::sendPaymentMessage().
+        \App\Models\SecurityAuditEvent::append('invoice_slip.manual_send', $sent > 0 ? 'success' : 'failure', [
+            'campus_id' => $campusId, 'subject_type' => 'invoice', 'subject_id' => (int) $invoice->id,
+            'actor_type' => 'user', 'actor_id' => $actorId,
+        ], ['row_count' => $sent]);
 
         if ($sent === 0) {
             \Illuminate\Support\Facades\Cache::forget($replayKey);

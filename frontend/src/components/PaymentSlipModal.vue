@@ -142,6 +142,7 @@ async function load() {
   error.value = '';
   actionError.value = '';
   sentNotice.value = '';
+  sending.value = false;
   raw.value = null;
   try {
     raw.value = await loadSlipData({ invoiceId: props.invoiceId, studentClassId: props.studentClassId });
@@ -183,18 +184,21 @@ async function sendToParents() {
   const invoiceId = Number(raw.value?.invoice_id) || 0;
   if (!invoiceId || sending.value) return;
   if (!await askConfirm({ title: '傳給家長？', message: '會用本校 LINE 把這張繳費單傳給已綁定的家長，傳出後收不回。', confirmLabel: '傳送' })) return;
+  // A reply that comes back after the dialog moved on to another bill must not be shown on that bill.
+  const slip = raw.value;
   sending.value = true;
   actionError.value = '';
   sentNotice.value = '';
   try {
     const body = await sendSlipToParents(invoiceId);
+    if (raw.value !== slip) return;
     sentNotice.value = body.sent < body.total
       ? `已傳給 ${body.sent} 位家長，另有 ${body.total - body.sent} 位沒送成，請改用複製文字。`
       : `已傳給 ${body.sent} 位家長。`;
   } catch (e) {
-    actionError.value = e.message || '傳送失敗，請再試一次';
+    if (raw.value === slip) actionError.value = e.message || '傳送失敗，請再試一次';
   } finally {
-    sending.value = false;
+    if (raw.value === slip) sending.value = false;
   }
 }
 
