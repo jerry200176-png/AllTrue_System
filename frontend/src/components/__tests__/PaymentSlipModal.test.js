@@ -115,6 +115,26 @@ describe('PaymentSlipModal', () => {
     expect(wrapper.find('[data-testid="slip-action-error"]').text()).toContain('圖片太大');
   });
 
+  it('#6425: nothing is sent when the dialog moved to another bill while the picture was being drawn', async () => {
+    global.fetch.mockResolvedValueOnce(ok(INVOICE));
+    const wrapper = portalMount(PaymentSlipModal, { props: { show: true, invoiceId: 1623 } });
+    await flushPromises();
+
+    let drawn;
+    domToBlob.mockReturnValueOnce(new Promise((resolve) => { drawn = resolve; }));
+    await wrapper.find('[data-testid="slip-send-line"]').trigger('click');
+    await flushPromises();
+
+    global.fetch.mockResolvedValueOnce(ok({ ...INVOICE, invoice_id: 1700 }));
+    await wrapper.setProps({ show: false });
+    await wrapper.setProps({ show: true, invoiceId: 1700 });
+    await flushPromises();
+    drawn(new Blob(['jpg'], { type: 'image/jpeg' }));
+    await flushPromises();
+
+    expect(global.fetch.mock.calls.some(([url]) => String(url).includes('send-to-parents'))).toBe(false);
+  });
+
   it('#6425: an estimate with no bill yet has no send button', async () => {
     global.fetch.mockResolvedValueOnce(ok(TUITION));
     const wrapper = portalMount(PaymentSlipModal, { props: { show: true, studentClassId: 9 } });
