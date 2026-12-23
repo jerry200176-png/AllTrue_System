@@ -466,7 +466,7 @@ const OWNER = 'jerry200176-png';
 const codex = (cr, o = {}) => ({ user: { login: CODEX_LOGIN }, updated_at: '2026-10-21T05:00:00Z', body: `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 ${JSON.stringify({ code_review: cr, security_review: { commit_sha: null, status: null } })} -->\n## Codex Review Summary`, ...o });
 const clean = (sha = H, o = {}) => ({ commit_sha: sha, has_any_findings: false, has_unresolved_findings: false, status: 'completed', ...o });
 // Owner comments in these fixtures arrive through another vendor's connector, as a real review does.
-const VIA = { performed_via_github_app: { slug: 'chatgpt-codex-connector' }, created_at: '2026-10-21T04:00:00Z', updated_at: '2026-10-21T04:00:00Z' };
+const VIA = { unedited: true, performed_via_github_app: { slug: 'chatgpt-codex-connector' }, created_at: '2026-10-21T04:00:00Z', updated_at: '2026-10-21T04:00:00Z' };
 const fallback = (sha, login = OWNER) => ({ ...VIA, user: { login }, body: `independent /code-review: no findings\n${reviewMarker(sha)}` });
 const gateOf = (comments, scope = 'lower') => reviewGate(comments, H, OWNER, scope);
 const decideWith = (comments) => decide(pr({ sha: H, review: gateOf(comments) }), req);
@@ -1232,7 +1232,7 @@ test('serialDecision: batchable PRs are never updated; ready ones wait for the b
 
 // --- cross-vendor review: the pass must come through another vendor's connector, not the shared owner token ---
 const T0 = '2026-12-24T01:00:00Z';
-const posted = (body, app, o = {}) => ({ user: { login: OWNER }, body, created_at: T0, updated_at: T0, ...(app ? { performed_via_github_app: { slug: app } } : {}), ...o });
+const posted = (body, app, o = {}) => ({ user: { login: OWNER }, body, unedited: true, created_at: T0, updated_at: T0, ...(app ? { performed_via_github_app: { slug: app } } : {}), ...o });
 
 test('review gate: a pass marker counts only when another vendor connector posted it', () => {
   for (const app of ['chatgpt-codex-connector', 'meta-muse-ai']) assert.equal(gateOf([posted(reviewMarker(H), app)]).ok, true, app);
@@ -1258,7 +1258,8 @@ test('review gate: an edited connector comment is never pass evidence (the owner
   assert.equal(reviewGate([posted(reviewMarker(OLDH), 'meta-muse-ai', edited)], H, OWNER, 'lower', () => true).ok, false); // carry
   assert.equal(reviewGate([posted(reviewMarker(OLDH), 'meta-muse-ai')], H, OWNER, 'lower', () => true).ok, true); // unedited carry still works
   // unreadable or missing times fail closed
-  for (const o of [{ created_at: undefined }, { updated_at: undefined }, { created_at: 'yesterday', updated_at: 'yesterday' }]) assert.equal(gateOf([posted(reviewMarker(H), 'meta-muse-ai', o)]).ok, false);
+  // GitHub's own edit record wins over equal timestamps (a same-second edit); missing record = edited
+  for (const o of [{ unedited: false }, { unedited: undefined }, { created_at: undefined }, { updated_at: undefined }, { created_at: 'yesterday', updated_at: 'yesterday' }]) assert.equal(gateOf([posted(reviewMarker(H), 'meta-muse-ai', o)]).ok, false);
 });
 
 test('review gate: a vendor cannot pass a PR opened through its own connector', () => {
@@ -1266,4 +1267,11 @@ test('review gate: a vendor cannot pass a PR opened through its own connector', 
   assert.equal(by('chatgpt-codex-connector', 'chatgpt-codex-connector').ok, false);
   assert.equal(by('meta-muse-ai', 'chatgpt-codex-connector').ok, true);
   assert.equal(by('chatgpt-codex-connector', null).ok, true); // opened with the gh CLI (Claude)
+  // the Codex lane is the same vendor: its clean review, fresh or carried, cannot pass its own connector's PR
+  const OLDH = 'b'.repeat(40);
+  const viaCodex = (comments, authorApp) => reviewGate(comments, H, OWNER, 'lower', () => true, authorApp);
+  assert.equal(viaCodex([codex(clean())], 'chatgpt-codex-connector').ok, false);
+  assert.equal(viaCodex([codex(clean(OLDH))], 'chatgpt-codex-connector').ok, false);
+  assert.equal(viaCodex([codex(clean()), posted(reviewMarker(H), 'meta-muse-ai')], 'chatgpt-codex-connector').ok, true); // another vendor passes it
+  assert.equal(viaCodex([codex(clean())], null).ok, true);
 });

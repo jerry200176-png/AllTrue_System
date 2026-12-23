@@ -94,6 +94,8 @@ export function summarizePr(i) {
   const advisoryFail = others.filter((n) => ast[n] === 'fail');
   const fh = checkStates(rollup, [REVIEW_CHECK]);
   const finalHead = present.has(REVIEW_CHECK) ? fh[REVIEW_CHECK] : 'none';
+  // ponytail: this digest reads comments without GitHub's edit record, so owner-marker passes show as 'no' here; the
+  // authoritative verdict is the review/final-head check (readReview). Add the edit record if the digest must match.
   const rg = Array.isArray(i.comments)
     ? reviewGate(i.comments, head, i.owner, 'lower')
     : { ok: false, why: 'PR comments unreadable' };

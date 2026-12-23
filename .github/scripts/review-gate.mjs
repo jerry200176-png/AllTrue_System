@@ -23,13 +23,16 @@ export const CODEX_LOGIN = 'chatgpt-codex-connector[bot]';
 // connector app (`performed_via_github_app.slug`, set by GitHub, not by the author). A marker typed with the shared
 // owner token (gh CLI: no app) or through Claude's own app is the author reviewing itself and never passes.
 // Fail markers keep counting from any owner comment (blocking is always safe).
-export const REVIEWER_APPS = ['chatgpt-codex-connector', 'meta-muse-ai'];
+const CODEX_APP = 'chatgpt-codex-connector';
+export const REVIEWER_APPS = [CODEX_APP, 'meta-muse-ai'];
 // The owner token can edit any owner comment and the app field survives the edit, so an edited comment is never pass
 // evidence: created_at must be a readable time and equal updated_at (a reviewer posts a new comment per verdict).
+// Timestamps have one-second resolution, so `unedited` must also be true: readReview sets it from GitHub's own edit
+// record (GraphQL lastEditedAt / includesCreatedEdit); missing or unreadable means edited.
 // authorApp: the connector the PR itself was opened through (null for the gh CLI); that vendor cannot pass its own PR.
 const viaReviewer = (c, authorApp = null) => {
   const slug = c?.performed_via_github_app?.slug;
-  return REVIEWER_APPS.includes(slug) && slug !== authorApp && Number.isFinite(isoMs(c.created_at)) && c.created_at === c.updated_at;
+  return REVIEWER_APPS.includes(slug) && slug !== authorApp && c.unedited === true && Number.isFinite(isoMs(c.created_at)) && c.created_at === c.updated_at;
 };
 const SHA40 = /^[0-9a-f]{40}$/;
 const STATE = /<!-- codex-review-state:v1 ([\s\S]*?) -->/g;
@@ -120,11 +123,13 @@ function codexGate(comments, head, owner, samePatch = () => false, authorApp = n
   // `failed` = Codex could not run on this head (e.g. usage limit). Its findings flag is carried over from an
   // earlier head, not a result, so it neither passes nor vetoes; open review threads are gated separately.
   const onHead = cr?.commit_sha === head && cr.status !== 'failed';
-  if (onHead && cr.status === 'completed' && cr.has_unresolved_findings === false) return { ok: true, via: 'codex' };
+  const ownPr = authorApp === CODEX_APP; // opened through the Codex connector: Codex findings still veto, but its pass is self-review
+  if (!ownPr && onHead && cr.status === 'completed' && cr.has_unresolved_findings === false) return { ok: true, via: 'codex' };
   if (onHead && (cr.has_unresolved_findings === true || (cr.status === 'completed' && cr.has_unresolved_findings !== false))) return { ok: false, why: `Codex reported unresolved findings on ${short}` };
   // A fallback is for absent/limited review capacity, not an override of an active
   // review. Otherwise the same head could merge before its pending findings arrive.
-  if (onHead) return { ok: false, why: `Codex review ${cr.status ?? 'unknown'} on ${short}` };
+  const cleanOnHead = onHead && cr.status === 'completed' && cr.has_unresolved_findings === false; // only reachable when ownPr
+  if (onHead && !cleanOnHead) return { ok: false, why: `Codex review ${cr.status ?? 'unknown'} on ${short}` };
   // Anything but an exact `false` findings flag on ANY record vetoes (null, missing or non-boolean fail closed), including the head's own `failed` sticky state (a usage-limited Codex rewrites its one
   // comment for the head but keeps the old findings flag).
   const vetoes = records.filter((r) => r.cr.has_unresolved_findings !== false || (r.cr.commit_sha !== head
@@ -138,7 +143,7 @@ function codexGate(comments, head, owner, samePatch = () => false, authorApp = n
   // A reviewer FAIL must not be cleared by an update-branch: any owner fail marker (old head, an in-between head or
   // later) blocks the Codex carry, same as carried() does for markers.
   const failed = comments.some((c) => c?.user?.login?.toLowerCase() === owner.toLowerCase() && (c.body || '').includes('verdict=fail'));
-  try { if (stale && !failed && samePatch(cr.commit_sha)) return { ok: true, via: `codex-carried:${cr.commit_sha.slice(0, 7)}`, from: cr.commit_sha }; } catch { /* fail closed */ }
+  try { if (!ownPr && stale && !failed && samePatch(cr.commit_sha)) return { ok: true, via: `codex-carried:${cr.commit_sha.slice(0, 7)}`, from: cr.commit_sha }; } catch { /* fail closed */ }
   const lower = owner.toLowerCase();
   const own = comments.filter((c) => c?.user?.login?.toLowerCase() === lower);
   const mine = own.map((c) => c.body || '');
@@ -295,11 +300,25 @@ export function trivialRebase(n, head, old, io = {}, notRun = []) {
 // The gate's samePatch dependency for PR n at head (one wiring for the publisher and the tests).
 export const samePatchFor = (n, head, io = {}) => (old, notRun) => trivialRebase(n, head, old, io, notRun);
 
+// Database ids of the PR comments GitHub records as never edited. Any failure returns an empty set, so marker lanes
+// fail closed while the Codex lane (its own bot account, not editable with the owner token) keeps working.
+function uneditedIds(n) {
+  try {
+    const [owner, name] = REPO.split('/');
+    const query = 'query($owner:String!,$name:String!,$n:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$n){comments(first:100,after:$endCursor){nodes{databaseId lastEditedAt includesCreatedEdit} pageInfo{hasNextPage endCursor}}}}}';
+    const pages = JSON.parse(gh('api', 'graphql', '--paginate', '--slurp', '-f', `query=${query}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `n=${n}`));
+    return new Set(pages.flatMap((p) => p.data.repository.pullRequest.comments.nodes)
+      .filter((c) => c.lastEditedAt === null && c.includesCreatedEdit === false).map((c) => c.databaseId));
+  } catch { return new Set(); }
+}
+
 // Reads the PR's comments and evaluates the head; any read failure is unknown (never passes).
 export function readReview(n, head) {
   try {
     const scope = prScope(n, head);
-    const comments = JSON.parse(gh('api', `/repos/${REPO}/issues/${n}/comments?per_page=100`, '--paginate', '--slurp')).flat();
+    const unedited = uneditedIds(n);
+    const comments = JSON.parse(gh('api', `/repos/${REPO}/issues/${n}/comments?per_page=100`, '--paginate', '--slurp')).flat()
+      .map((c) => ({ ...c, unedited: unedited.has(c.id) }));
     const authorApp = api(`issues/${n}`).performed_via_github_app?.slug ?? null; // unreadable -> throws -> never passes
     return reviewGate(comments, head, REPO.split('/')[0], scope, samePatchFor(n, head), authorApp);
   } catch (e) { return { ok: false, why: `PR comments unreadable (${e.message.split('\n')[0]})` }; }
