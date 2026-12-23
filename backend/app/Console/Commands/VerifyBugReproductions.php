@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\Invoice;
 use App\Models\StudentClass;
+use App\Services\Communication\ClosedCourseReminderCensus;
 use App\Services\Billing\InvoiceAmountParityCensus;
 use App\Services\Billing\PackageMonthBillLineCensus;
 use App\Services\Billing\PaidFlagInvoiceMismatch;
@@ -409,6 +410,12 @@ class VerifyBugReproductions extends Command
                 'label' => 'Standalone count contracts above or below purchased lessons (includes unfilled capacity)',
                 'issue' => '#6188/#4991', 'enforced' => false,
                 'census' => ContractScheduleCensus::class,
+            ],
+            [
+                'key' => 'closed_course_in_reminders',
+                'label' => 'Terminally closed courses improperly remaining in renewal packages or director inbox (owed debt tracked separately)',
+                'issue' => '#6187', 'enforced' => false,
+                'census' => ClosedCourseReminderCensus::class,
             ],
         ];
     }

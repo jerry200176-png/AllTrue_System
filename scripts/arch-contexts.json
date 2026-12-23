@@ -20,7 +20,7 @@
     { "context": "assessment",     "match": "Assessment|ExamRound|ExamScore|SchoolExamPeriod|CurriculumTemplate|StudentLearningPlan|ScopesLearningPlanAccess|StudentPlanUnit|StudentStudyTask|LearningPlanScheduler|StudentExamPeriodResolver|SchoolNameGrouper|SchoolMergeController|SchoolNameSuggester|SchoolMergeService|SchoolMergeException" },
     { "context": "payroll",        "match": "Payroll|RateCard|TeacherMonthly|PartTime" },
     { "context": "engagement",     "match": "Engagement|Xp|Badge|Rank|Adoption" },
-    { "context": "communication",  "match": "Chat|Notification|Announcement|NotificationSync|FeedbackPush|Telegram|Alert|ActionInbox" },
+    { "context": "communication",  "match": "Chat|Notification|Announcement|NotificationSync|FeedbackPush|Telegram|Alert|ActionInbox|ClosedCourseReminderCensus" },
     { "context": "parent-portal",  "match": "Parent|Line|Liff|Routing|Binding|Guardian" },
     { "context": "platform",       "match": "GlobalSearch" },
     { "context": "platform",       "match": "^ReadOperation$" },
