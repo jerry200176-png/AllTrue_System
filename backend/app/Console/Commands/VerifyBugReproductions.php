@@ -4,7 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\Invoice;
 use App\Models\StudentClass;
-use App\Services\Billing\ClosedCourseReminderCensus;
+use App\Services\Communication\ClosedCourseReminderCensus;
 use App\Services\Billing\InvoiceAmountParityCensus;
 use App\Services\Billing\PackageMonthBillLineCensus;
 use App\Services\Billing\PaidFlagInvoiceMismatch;
@@ -405,7 +405,7 @@ class VerifyBugReproductions extends Command
             ],
             [
                 'key' => 'closed_course_in_reminders',
-                'label' => 'Terminally closed courses still appearing in tuition alerts, package renewal reminders, or director inbox',
+                'label' => 'Terminally closed courses improperly remaining in renewal packages or director inbox (owed debt tracked separately)',
                 'issue' => '#6187', 'enforced' => false,
                 'census' => ClosedCourseReminderCensus::class,
             ],
