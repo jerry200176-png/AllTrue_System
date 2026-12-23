@@ -20,6 +20,22 @@ class SubstituteScheduleService
     private const FLAG_KEY = 'FEATURE_SCHEDULE_OCCURRENCE_V2';
 
     /**
+     * #6525: live lessons of a shared count plan that the plan's other-subject teacher is standing in for. The
+     * lesson still belongs to the first subject, so attendance is blocked (#6510) until it is moved to that
+     * teacher's course (ClassSessionContractReassigner). Observe-only count for bugs:verify-reproductions.
+     */
+    public const POOL_OTHER_SUBJECT_SUBSTITUTE_SQL = "SELECT COUNT(DISTINCT cs.id) AS c
+        FROM ClassSession cs
+        JOIN StudentClass sc ON sc.ID = cs.StudentClassID AND sc.PackageID > 0
+        JOIN course_packages p ON p.id = sc.PackageID AND p.billing_mode = 'count'
+        JOIN schedules s ON s.student_course_id = sc.ID AND s.schedule_date = cs.SessionDate
+            AND SUBSTRING(s.start_time, 1, 5) = SUBSTRING(cs.StartTime, 1, 5)
+            AND s.status = 'scheduled' AND s.original_schedule_id IS NOT NULL
+        JOIN StudentClass peer ON peer.PackageID = sc.PackageID AND peer.StudentID = sc.StudentID
+            AND peer.SubjectID <> sc.SubjectID AND peer.TeacherID = s.teacher_id AND peer.TeacherID <> sc.TeacherID
+        WHERE LOWER(cs.Status) NOT IN ('cancelled', 'voided')";
+
+    /**
      * A correction must see the original AND substitute, including inactive rows hidden from
      * the calendar. Include descendants moved off these dates so an extra link vetoes repair.
      *
