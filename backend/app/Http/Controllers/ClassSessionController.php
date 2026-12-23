@@ -2485,7 +2485,7 @@ class ClassSessionController extends Controller
         }
 
         try {
-            return $this->runSubstituteTransaction(
+            $response = $this->runSubstituteTransaction(
                 $request,
                 $session,
                 $data,
@@ -2511,6 +2511,8 @@ class ClassSessionController extends Controller
                 $origStartTime,
                 $origEndTime
             );
+
+            return $this->followPoolSubject($request, $response, (int) $session->id, $newTeacherId, $hasReschedule);
         } catch (\App\Exceptions\SlotOccupiedException $e) {
             // #1161: moving the session onto an occupied slot is an expected domain
             // outcome (the active-only unique index would 1062). Surface an
@@ -2538,6 +2540,28 @@ class ClassSessionController extends Controller
                 'message' => config('app.debug') ? $e->getMessage() : '代課設定失敗，請稍後再試或聯絡管理員',
             ], 500);
         }
+    }
+
+    /**
+     * #6530: the substitute just assigned teaches another subject of the same shared pool, so the lesson becomes that
+     * subject's lesson. The substitution itself already succeeded; a refused move only adds a notice.
+     */
+    private function followPoolSubject(Request $request, mixed $response, int $sessionId, int $teacherId, bool $hasReschedule): mixed
+    {
+        // A substitute that also moved the lesson to another day is not one clean pair; leave it for a person.
+        if ($hasReschedule || !$response instanceof \Illuminate\Http\JsonResponse || !$response->isSuccessful()) {
+            return $response;
+        }
+        $actorId = optional($request->attributes->get('auth_user'))->id;
+        $moved = app(ClassSessionContractReassigner::class)->followSubstitute($sessionId, $teacherId, $actorId === null ? null : (int) $actorId);
+        if ($moved === null) {
+            return $response;
+        }
+        $ok = !isset($moved['error']) && !isset($moved['locked']);
+
+        return $response->setData($response->getData(true) + ($ok
+            ? ['subject_moved' => true, 'new_student_class_id' => $moved['new_student_class_id'], 'subject_notice' => '這位老師教的是同方案的另一科，這堂已改記為該科，堂數不變。']
+            : ['subject_moved' => false, 'subject_notice' => '這堂仍記在原科目：' . ($moved['error'] ?? '評量表已填寫，不能自動改科目') . '']));
     }
 
     /**

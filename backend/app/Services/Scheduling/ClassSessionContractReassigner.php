@@ -193,6 +193,29 @@ final class ClassSessionContractReassigner
         ];
     }
 
+    /**
+     * #6530: a shared pool's lesson follows who teaches it. Call right after a director assigns a substitute:
+     * when that teacher teaches exactly one other running course of the same pool, the lesson moves to that course
+     * (and the substitute pair is retired) instead of staying under the wrong subject.
+     *
+     * @return null|array<string, mixed> null = not a pool lesson or no single match (the substitute stays as it is);
+     *                                   otherwise reassign()'s result, which may carry `error` or `locked`.
+     */
+    public function followSubstitute(int $sessionId, int $teacherId, ?int $actorId): ?array
+    {
+        $old = StudentClass::query()->find((int) ClassSession::query()->whereKey($sessionId)->value('StudentClassID'));
+        if (!$old || $teacherId <= 0 || $teacherId === (int) $old->getAttribute('TeacherID')) {
+            return null;
+        }
+        // Never guess between two courses of the same teacher: one match or nothing.
+        $targets = self::poolPeers($old)->filter(fn (StudentClass $c): bool => (int) $c->getAttribute('TeacherID') === $teacherId
+            && (int) $c->getAttribute('Stop') === 0)->values();
+
+        return $targets->count() === 1
+            ? $this->reassign($sessionId, (int) $targets[0]->getKey(), '指定代課的老師是同方案另一科的老師，系統自動改成該科', $actorId, false)
+            : null;
+    }
+
     /** Other courses of the same count plan (shared pool) with a different subject; the only cross-subject targets. */
     public static function poolPeers(StudentClass $old): \Illuminate\Support\Collection
     {

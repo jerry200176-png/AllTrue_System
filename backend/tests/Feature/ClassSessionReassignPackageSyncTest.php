@@ -428,6 +428,31 @@ class ClassSessionReassignPackageSyncTest extends TestCase
         $this->assertDatabaseHas('class_session_reassignments', ['class_session_id' => $session->id, 'old_student_class_id' => $from->ID, 'new_student_class_id' => $to->ID]);
     }
 
+    public function test_assigning_the_pools_other_teacher_as_substitute_moves_the_lesson_to_that_teachers_subject(): void
+    {
+        [$session, $from, $to, $pkg, $anchor, $substitute] = $this->poolLessonTakenByTheOtherTeacher();
+        $reassigner = app(ClassSessionContractReassigner::class);
+
+        // The course's own teacher, or a teacher outside the pool: nothing to follow.
+        $this->assertNull($reassigner->followSubstitute((int) $session->id, (int) $from->TeacherID, null));
+        $this->assertNull($reassigner->followSubstitute((int) $session->id, 999999, null));
+
+        $result = $reassigner->followSubstitute((int) $session->id, (int) $to->TeacherID, null);
+        $this->assertArrayNotHasKey('error', (array) $result);
+        $this->assertSame((int) $to->ID, (int) $session->fresh()->StudentClassID);
+        $this->assertSame(['superseded', 'superseded'], DB::table('schedules')->whereIn('id', [$anchor, $substitute])->orderBy('id')->pluck('status')->all());
+        $this->assertSame(0, (int) $pkg->fresh()->used_sessions, 'one shared pool: the balance must not move');
+    }
+
+    public function test_a_substitute_who_teaches_two_courses_of_the_pool_is_never_guessed(): void
+    {
+        [$session, $from, $to] = $this->poolLessonTakenByTheOtherTeacher();
+        $this->createCourse((int) $from->StudentID, (int) $to->TeacherID, 69, (int) $from->PackageID);
+
+        $this->assertNull(app(ClassSessionContractReassigner::class)->followSubstitute((int) $session->id, (int) $to->TeacherID, null));
+        $this->assertSame((int) $from->ID, (int) $session->fresh()->StudentClassID);
+    }
+
     public static function poolLessonStates(): array
     {
         return ['not yet marked' => ['scheduled', 0], 'already marked under the wrong subject' => ['attended', 1]];
