@@ -154,4 +154,29 @@ class InvoiceSendToParentsTest extends TestCase
 
         return $token;
     }
+
+    public function test_image_store_that_throws_releases_the_replay_guard(): void
+    {
+        $token = $this->directorToken();
+        DB::table('Campus')->updateOrInsert(['id' => 1], ['name' => '測試校', 'messaging_channel_token' => 'tok']);
+        $student = Student::create(['name' => '寄送測試', 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        $owed = $this->invoice($student, 3000, 0, 'unpaid');
+        StudentLineBinding::create([
+            'student_id' => $student->id, 'line_user_id' => 'Uparent3', 'campus_id' => 1,
+            'bound_at' => now(), 'verified_at' => now(), 'verification_method' => 'contact_phone',
+        ]);
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+        \Illuminate\Support\Facades\Cache::flush();
+        Http::fake(['api.line.me/*' => Http::response([], 200)]);
+        $disk = \Mockery::mock(\Illuminate\Filesystem\FilesystemAdapter::class)->makePartial();
+        $disk->shouldReceive('files')->andThrow(new \RuntimeException('disk gone'));
+        \Illuminate\Support\Facades\Storage::set('local', $disk);
+
+        $img = fn () => \Illuminate\Http\UploadedFile::fake()->image('slip.jpg', 400, 900);
+        $this->post("/api/v1/invoices/{$owed->id}/send-to-parents", ['image' => $img()], $headers)->assertStatus(500);
+
+        // Nothing went out, so the retry is not told "just sent".
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $this->post("/api/v1/invoices/{$owed->id}/send-to-parents", ['image' => $img()], $headers)->assertOk();
+    }
 }
