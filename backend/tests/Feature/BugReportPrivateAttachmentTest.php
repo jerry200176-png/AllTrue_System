@@ -45,18 +45,24 @@ class BugReportPrivateAttachmentTest extends TestCase
         Storage::fake('public');
         [$headers] = $this->createUserHeaders('bug-priv-1@example.com');
 
-        $createRes = $this->withHeaders($headers)->post('/api/v1/bugs', [
-            'title' => '私有附件測試',
-            'description' => '截圖不應進 public disk',
-            'severity' => 'medium',
-            'branch_id' => 1,
-            'attachments' => [UploadedFile::fake()->image('shot.png', 40, 40)],
-        ])->assertCreated();
+        $old = umask(0077);
+        try {
+            $createRes = $this->withHeaders($headers)->post('/api/v1/bugs', [
+                'title' => '私有附件測試',
+                'description' => '截圖不應進 public disk',
+                'severity' => 'medium',
+                'branch_id' => 1,
+                'attachments' => [UploadedFile::fake()->image('shot.png', 40, 40)],
+            ])->assertCreated();
+        } finally {
+            umask($old);
+        }
 
         $bugId = (int) $createRes->json('id');
         $att = BugReportAttachment::query()->where('bug_report_id', $bugId)->firstOrFail();
 
         Storage::disk('local')->assertExists($att->stored_path);
+        $this->assertSame(0640, fileperms(Storage::disk('local')->path($att->stored_path)) & 0777);
         Storage::disk('public')->assertMissing($att->stored_path);
 
         $detail = $this->withHeaders($headers)->getJson("/api/v1/bugs/{$bugId}")->assertOk();

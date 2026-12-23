@@ -184,9 +184,9 @@
       <div :class="sectionBody">
         <p>家長加入補習班 LINE 官方帳號後，可傳送以下指令完成綁定。</p>
         <div class="tw:rounded-xl tw:bg-muted tw:p-3">
-          <code>綁定 學生姓名<br />例：綁定 王小明</code>
+          <code>綁定 學生姓名 家長手機<br />例：綁定 王小明 0912345678</code>
         </div>
-        <p :class="hint">綁定成功後，家長傳送任意訊息即可取得查看連結。遇到同名學生，系統會提示改用「綁定 學號」。</p>
+        <p :class="hint">綁定成功後，家長傳送任意訊息即可取得查看連結。手機要和學生資料裡登記的家長手機相同；對不上時系統會請家長再確認。</p>
         <div class="tw:flex tw:flex-wrap tw:gap-2">
           <Button type="button" variant="outline" :class="control.row" @click="copyParentGuide('short')">
             {{ copied === 'guide-short' ? '已複製家長簡版' : '複製家長簡版' }}
@@ -460,13 +460,13 @@ async function copy(text, key) {
 }
 
 function copyParentGuide(mode = 'short') {
-  const shortText = '加入補習班 LINE 官方帳號後，請傳送以下訊息完成綁定：\n\n綁定 學生姓名\n例：綁定 王小明\n\n綁定成功後，傳任何訊息都可以收到查看學習狀況的連結。';
+  const shortText = '加入補習班 LINE 官方帳號後，請傳送以下訊息完成綁定：\n\n綁定 學生姓名 家長手機\n例：綁定 王小明 0912345678\n\n綁定成功後，傳任何訊息都可以收到查看學習狀況的連結。';
   const fullText = [
     '【LINE 綁定操作（給家長）】',
     '1) 請先加入補習班 LINE 官方帳號',
-    '2) 傳送：綁定 學生姓名（例：綁定 王小明）',
+    '2) 傳送：綁定 學生姓名 家長手機（例：綁定 王小明 0912345678）',
     '3) 收到確認訊息後，日後只要傳任意訊息即可收到查看連結',
-    '※ 若同名學生，系統會提示改用學號綁定',
+    '※ 手機要和學生資料裡登記的家長手機相同',
   ].join('\n');
   if (mode === 'full') {
     copy(fullText, 'guide-full');

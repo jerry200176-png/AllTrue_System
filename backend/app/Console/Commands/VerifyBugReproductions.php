@@ -11,6 +11,7 @@ use App\Services\CrossContractSubjects;
 use App\Services\Scheduling\ContractScheduleCensus;
 use App\Services\Scheduling\ScheduleTeacherParityCensus;
 use App\Services\ScheduleGuardService;
+use App\Services\SubstituteScheduleService;
 use App\Support\AppClockSql;
 use App\Support\AttendanceStatus;
 use App\Support\ContractPeriod;
@@ -395,6 +396,13 @@ class VerifyBugReproductions extends Command
                 'label' => 'Schedule rows whose course no longer exists',
                 'issue' => '#6048', 'enforced' => false,
                 'sql' => ScheduleGuardService::ORPHAN_SCHEDULE_ROWS_SQL,
+            ],
+            [
+                // Third teacher report at one campus before anyone counted: 60 lessons in 13 plans (2026-12-23).
+                'key' => 'pool_lesson_taught_by_other_subject_teacher',
+                'label' => 'Shared-plan lessons the other subject\'s teacher stands in for (still filed under the first subject)',
+                'issue' => '#6525', 'enforced' => false,
+                'sql' => SubstituteScheduleService::POOL_OTHER_SUBJECT_SUBSTITUTE_SQL,
             ],
             [
                 'key' => 'contract_schedule_occupancy',

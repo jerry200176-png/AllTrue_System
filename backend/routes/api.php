@@ -487,6 +487,7 @@ Route::prefix('v1')->group(function () {
         Route::get('invoices', [BillingController::class, 'index']);
         Route::post('invoices', [BillingController::class, 'store']);
         Route::get('invoices/{invoice}/slip-data', [BillingController::class, 'slipData']);
+        Route::post('invoices/{invoice}/send-to-parents', [BillingController::class, 'sendToParents'])->whereNumber('invoice');
         Route::post('invoices/{invoice}/payments', [BillingController::class, 'recordPayment']);
         Route::post('invoices/{invoice}/void', [BillingController::class, 'voidInvoice']);
         Route::post('invoices/{invoice}/exception-void', [BillingController::class, 'exceptionVoidInvoice']);

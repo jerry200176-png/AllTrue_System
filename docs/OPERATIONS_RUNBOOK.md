@@ -385,7 +385,7 @@ WSL2 feature branch → git push → PR → CI pass → merge main → deploy.ym
    ```bash
    gh secret set PI_HOST_KEY --body "<Founder-approved known_hosts entries>"
    ```
-4. 變更後以 `pi-health.yml`、`backup-restore-test.yml`、`slow-query-report.yml`
+4. 變更後以 `pi-health.yml`、`slow-query-report.yml`
    的 read-only path 驗證連線；任何 host-key mismatch 都必須維持 failure，
    不得 fallback 到動態接受新 key。
 
@@ -728,6 +728,13 @@ DB password 輪換屬高風險操作。執行前需先讀 `docs/DANGEROUS_OPERAT
 
 ## P. 工程成熟度現況（2026-04-25 評估）
 
+### 隔離還原月檢
+
+- 每月下旬由復原保管人在獨立環境完成一次異地讀回與還原。以同批基準核對核心表筆數、帳務合計與附件。演練未完成、缺件、核對不符或無法清理時不可簽發通過證明。
+- 沿用保管人端的 `alltrue-reconciled-restore-v2` 格式與專用簽章。私鑰、資料庫、附件、筆數和執行紀錄都留在私下。負責人先從獨立管道核對驗章公鑰，保護設定的變更權限。工作只需 `DRILL_VERIFY_KEY`（驗章公鑰）與 `DRILL_RECEIPT`（已簽章的單行證明）。兩者都能被同一人替換時，仍要由另一人比對公鑰和私下演練紀錄。
+- 每月 1 日台北時間 10 時，`main` 上的工作只驗證上個曆月。演練完成距今至多 31 天，資料截點至完成至多 6 小時。手動重查也沿用同一判準。證明只涵蓋該次演練，四小時備份與逾時告警要另外驗收。
+- 首次啟用先以假資料比對保管人端與驗章工具，再由負責人核實真實演練、設定和核准。任一設定缺少、簽章或時間不符都會失敗。值班人員先查私人紀錄，缺做的月份保留缺口，不回填日期。回退時保持此工作暫停，改由保管人私下核對。
+
 > 對標業界標準（中小型 SaaS，非 FAANG 規模），excluding staging 環境。
 
 ### ✅ 已達標
@@ -757,7 +764,7 @@ DB password 輪換屬高風險操作。執行前需先讀 `docs/DANGEROUS_OPERAT
 
 | 項目 | 實作方式 |
 |---|---|
-| 備份還原驗證 | `backup-restore-test.yml` 每月 1 日自動還原驗資料表筆數 |
+| 備份還原驗證 | `backup-restore-test.yml` 每月 1 日驗證上個月的隔離還原證明，核對方式見下方月檢 |
 | 備份 manifest | `gdrive-backup-sync.sh` 每次同步產生檔名 / 大小 / sha256 manifest 並同步到 Google Drive |
 | Migration dry-run | CI `migrate --pretend` 在 merge 前捕捉 SQL 錯誤 |
 | JSON 結構化 logging | `logging.json` channel（warning+），為 ELK/Loki 預留 |

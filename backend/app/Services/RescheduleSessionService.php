@@ -495,6 +495,10 @@ class RescheduleSessionService
             ? (int) $requestedTeacherId
             : ($targetTeacherId > 0 && $targetTeacherId !== $contractTeacherId ? $targetTeacherId : $occurrenceTeacherId);
 
+        if (AttendanceSubjectGuard::incompatible($course, $effectiveTeacherId)) {
+            throw new RescheduleSessionException(AttendanceSubjectGuard::MOVE, 422, AttendanceSubjectGuard::CODE);
+        }
+
         $conflicts = $this->scheduleGuardService->validateScheduleOccurrence([
             'teacher_id' => $effectiveTeacherId,
             'class_type' => (string) ($course->ClassType ?: 'one_on_one'),

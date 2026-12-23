@@ -2905,7 +2905,10 @@ const submitMoveContract = async () => {
       + ' → ' + preview.after[k].remaining_sessions;
     const warn = preview.warnings.length ? '\n\n注意：' + preview.warnings.join('；') : '';
     if (!confirm('確定把本堂從合約 #' + preview.old_student_class_id + ' 改到 #' + preview.new_student_class_id + '？\n\n'
-      + line('old', '原合約') + '\n' + line('new', '目標合約') + warn + '\n\n如需還原，再改回原合約即可。')) {
+      + line('old', '原合約') + '\n' + line('new', '目標合約') + warn + '\n\n'
+      + (mc.targets.find((t) => Number(t.id) === body.new_student_class_id)?.other_subject
+        ? '這堂會改成另一科的課，當天的代課紀錄會一併收掉，共用堂數不變。如需還原請回報。'
+        : '如需還原，再改回原合約即可。'))) {
       mc.submitting = false;
       return;
     }

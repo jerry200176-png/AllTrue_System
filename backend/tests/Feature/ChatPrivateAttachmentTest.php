@@ -25,6 +25,14 @@ class ChatPrivateAttachmentTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_a_chat_upload_that_was_not_stored_saves_no_message(): void
+    {
+        $file = \Mockery::mock(UploadedFile::fake()->create('a.txt', 1))->makePartial();
+        $file->shouldReceive('storeAs')->andReturn(false);
+        $this->expectExceptionMessage('檔案沒有存成功');
+        ChatService::uploadAttachment(1, 0, $file);
+    }
+
     private function createUserHeaders(string $email): array
     {
         $user = User::create([
@@ -54,15 +62,21 @@ class ChatPrivateAttachmentTest extends TestCase
             'branch_id' => 1,
         ])->assertCreated()->json('id');
 
-        $upload = $this->withHeaders($headersA)->post("/api/v1/chat/threads/{$threadId}/attachments", [
-            'file' => UploadedFile::fake()->image('evidence.png', 40, 40),
-        ])->assertCreated();
+        $old = umask(0077);
+        try {
+            $upload = $this->withHeaders($headersA)->post("/api/v1/chat/threads/{$threadId}/attachments", [
+                'file' => UploadedFile::fake()->image('evidence.png', 40, 40),
+            ])->assertCreated();
+        } finally {
+            umask($old);
+        }
 
         $msgId = (int) $upload->json('id');
         $signedUrl = (string) $upload->json('media_url');
         $storedPath = (string) ChatMessage::findOrFail($msgId)->media_url;
 
         Storage::disk('local')->assertExists($storedPath);
+        $this->assertSame(0640, fileperms(Storage::disk('local')->path($storedPath)) & 0777);
         Storage::disk('public')->assertMissing($storedPath);
         $this->assertStringStartsWith("/api/v1/chat/threads/{$threadId}/messages/{$msgId}/attachment?", $signedUrl);
         $this->assertStringNotContainsString('/storage/', $signedUrl);
@@ -111,7 +125,7 @@ class ChatPrivateAttachmentTest extends TestCase
 
     public function test_legacy_public_disk_chat_file_is_readable_as_download_and_pruner_cleans_local_disk(): void
     {
-        Storage::fake('local');
+        Storage::fake('local', ['permissions' => config('filesystems.disks.local.permissions')]);
         Storage::fake('public');
 
         $thread = ChatThread::create(['CampusID' => 1, 'created_by' => 1]);

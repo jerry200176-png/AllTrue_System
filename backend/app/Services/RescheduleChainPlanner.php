@@ -295,17 +295,35 @@ class RescheduleChainPlanner
         $from = Carbon::parse($this->date($session) . ' ' . $session->StartTime);
         $minutes = (int) $from->diffInMinutes(Carbon::parse($this->date($session) . ' ' . $session->EndTime));
         $seats = min(ScheduleGuardService::TEACHER_SLOT_ABSOLUTE_MAX, ClassTypeCapacity::for((string) $course->ClassType));
-        $out = [];
+        $today = now()->toDateString();
+        $candidateDates = [];
         for ($d = -self::DAYS; $d <= self::DAYS; $d++) {
             $date = $from->copy()->addDays($d)->toDateString();
+            if ($date >= $today) {
+                $candidateDates[$d] = $date;
+            }
+        }
+        if ($candidateDates === []) {
+            return [];
+        }
+        // #6424: read the whole candidate window once (constant queries) instead of twice per day.
+        $window = $this->substitutes->busySlotsWithCapacityByDateRange(
+            $teacher,
+            min($candidateDates),
+            max($candidateDates),
+            [],
+            (int) $course->StudentID,
+        );
+        $out = [];
+        foreach ($candidateDates as $d => $date) {
+            $day = $window[$date] ?? ['has_any' => false, 'slots' => []];
             // The whole day, this student included: a day with no lessons at all is a day the teacher does not come in.
-            $all = $this->substitutes->collectTeacherBusySlots($teacher, $date);
-            if ($date < now()->toDateString() || ($all === [] && $date !== $swapDay)) {
+            if (!$day['has_any'] && $date !== $swapDay) {
                 continue;
             }
             // Same seat rule as the write guard, per candidate time: a one-to-one lesson shares with nobody, a group is full when
             // the most students present at one moment reach the incoming student's own class size. Anything finer is decided by the trial.
-            $taken = collect($this->substitutes->collectTeacherBusySlotsWithCapacity($teacher, $date, [], (int) $course->StudentID));
+            $taken = collect($day['slots']);
             for ($t = Carbon::parse($date . ' ' . self::OPEN); $t->copy()->addMinutes($minutes)->format('H:i') <= self::CLOSE && $t->toDateString() === $date; $t->addMinutes(30)) {
                 $start = $t->format('H:i');
                 $end = $t->copy()->addMinutes($minutes)->format('H:i');

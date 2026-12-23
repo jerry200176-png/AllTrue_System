@@ -36,7 +36,16 @@
         <p class="tw:m-0 tw:text-tpl-body">{{ actionError }}</p>
       </Alert>
 
+      <Alert v-if="sentNotice && doc" tone="success" class="tw:mx-6 tw:mb-4 tw:w-auto" data-testid="slip-sent-notice">
+        <p class="tw:m-0 tw:text-tpl-body">{{ sentNotice }}</p>
+      </Alert>
+
       <DialogFooter v-if="doc && !loading && !error" class="slip-actions tw:border-t tw:bg-background tw:p-4 tw:sm:px-6">
+        <!-- #6425: only an issued bill can be sent; an estimate (no bill yet) keeps copy and download. -->
+        <Button v-if="raw?.invoice_id" type="button" variant="outline" :class="control.row" data-testid="slip-send-line" :disabled="sending || exporting" @click="sendToParents">
+          <Send aria-hidden="true" class="tw:size-4" />
+          {{ sending ? '傳送中…' : '傳給家長' }}
+        </Button>
         <!-- in-app #553: the same content as text, for pasting into a message. -->
         <Button type="button" variant="outline" :class="control.row" data-testid="slip-copy-text" @click="copyText">
           <FileText aria-hidden="true" class="tw:size-4" />
@@ -57,7 +66,7 @@
 
 <script setup>
 import { ref, computed, watch, nextTick } from 'vue';
-import { Copy, Download, FileText } from '@lucide/vue';
+import { Copy, Download, FileText, Send } from '@lucide/vue';
 import BillingDocument from './BillingDocument.vue';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -67,7 +76,8 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { control } from '@/components/ui/page';
 import { paymentSlipView, slipPlainText } from '../lib/billingDocumentView.js';
-import { loadSlipData } from '../lib/slipData.js';
+import { loadSlipData, sendSlipToParents } from '../lib/slipData.js';
+import { askConfirm } from '../composables/useConfirmDialog';
 
 const props = defineProps({
   show: Boolean,
@@ -90,6 +100,9 @@ const exporting = ref(false);
 // Nested-dialog behaviour (the slip can open over the ledger, in-app #425): take focus, keep Tab inside (Reka),
 // close only this dialog on Escape, give focus back on close.
 const actionError = ref('');
+// #6425
+const sending = ref(false);
+const sentNotice = ref('');
 let returnFocusEl = null;
 let panelEl = null;
 watch(() => props.show, (visible) => {
@@ -109,10 +122,20 @@ function giveFocusBack(event) {
 }
 
 // ─── Export (modern-screenshot, MIT) ─────────────────────────────
-async function renderBlob() {
+async function renderBlob(options = {}) {
   const { domToBlob } = await import('modern-screenshot');
   // font: false — the slip uses system fonts, nothing to embed.
-  return domToBlob(docRef.value.$el, { scale: 2, backgroundColor: '#ffffff', type: 'image/png', font: false });
+  return domToBlob(docRef.value.$el, { scale: 2, backgroundColor: '#ffffff', type: 'image/png', font: false, ...options });
+}
+// LINE shows a picture only up to 1MB: JPEG, and a smaller one when a long slip is still too big.
+const LINE_IMAGE_MAX_BYTES = 1000 * 1000;
+async function renderLineImage() {
+  await document.fonts?.ready;
+  for (const scale of [2, 1.5, 1]) {
+    const blob = await renderBlob({ type: 'image/jpeg', quality: 0.85, scale });
+    if (blob && blob.size <= LINE_IMAGE_MAX_BYTES) return blob;
+  }
+  throw new Error('繳費單圖片太大，無法用 LINE 傳送。請改用下載圖片。');
 }
 
 async function warmUp() {
@@ -128,6 +151,8 @@ async function load() {
   loading.value = true;
   error.value = '';
   actionError.value = '';
+  sentNotice.value = '';
+  sending.value = false;
   raw.value = null;
   try {
     raw.value = await loadSlipData({ invoiceId: props.invoiceId, studentClassId: props.studentClassId });
@@ -162,6 +187,32 @@ async function downloadPng() {
     actionError.value = '圖片產生失敗，請再試一次';
   } finally {
     exporting.value = false;
+  }
+}
+
+async function sendToParents() {
+  // The bill on screen now. If the dialog moves to another bill while we ask, draw or send, stop: the picture of one
+  // student's slip must never go out under another bill's id, and a late reply must not be shown on the next bill.
+  const slip = raw.value;
+  const invoiceId = Number(slip?.invoice_id) || 0;
+  if (!invoiceId || sending.value) return;
+  if (!await askConfirm({ title: '傳給家長？', message: '會用本校 LINE 把這張繳費單的圖片和金額傳給已綁定的家長，傳出後收不回。', confirmLabel: '傳送' })) return;
+  if (raw.value !== slip) return;
+  sending.value = true;
+  actionError.value = '';
+  sentNotice.value = '';
+  try {
+    const image = await renderLineImage();
+    if (raw.value !== slip) return;
+    const body = await sendSlipToParents(invoiceId, image);
+    if (raw.value !== slip) return;
+    sentNotice.value = body.sent < body.total
+      ? `已傳給 ${body.sent} 位家長，另有 ${body.total - body.sent} 位沒送成，請改用複製文字。`
+      : `已傳給 ${body.sent} 位家長。`;
+  } catch (e) {
+    if (raw.value === slip) actionError.value = e.message || '傳送失敗，請再試一次';
+  } finally {
+    if (raw.value === slip) sending.value = false;
   }
 }
 

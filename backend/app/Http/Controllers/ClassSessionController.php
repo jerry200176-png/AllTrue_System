@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\AttendanceSubjectGuard;
 use App\Exceptions\SlotOccupiedException;
 use App\Models\ClassSession;
 use App\Models\CourseContractGroupMember;
@@ -140,6 +141,12 @@ class ClassSessionController extends Controller
             ->paginate($perPage);
 
         $rows->getCollection()->transform(fn ($row) => $this->transformClassSessionIndexRow($row));
+        $review = AttendanceSubjectGuard::conflicts($rows->getCollection()
+            ->filter(fn ($row) => $row->status === 'scheduled' && $row->teacher_id !== $row->contract_teacher_id)
+            ->map(fn ($row) => [(int) $row->student_class_id, (int) $row->teacher_id]));
+        foreach ($rows->items() as $row) {
+            $row->subject_review_required = $row->status === 'scheduled' && isset($review[$row->student_class_id][$row->teacher_id]);
+        }
 
         $byClass = $this->buildByClassMapFromItems($rows->items());
 
@@ -1043,6 +1050,12 @@ class ClassSessionController extends Controller
                 $session = ClassSession::where('id', $session->id)->lockForUpdate()->first();
                 $reason = trim((string) ($data['reason'] ?? ''));
 
+                // A direct status change must not bypass the attendance form, even if it does not debit.
+                if ($currentStatus === 'scheduled' && in_array($newStatus, ['absent', 'leave'], true)
+                    && AttendanceSubjectGuard::blocked($studentClass, (int) $session->id)) {
+                    return response()->json(AttendanceSubjectGuard::response(AttendanceSubjectGuard::MESSAGE), 422);
+                }
+
                 // Founder 2026-12-03: a shared lesson plan that has used everything it bought takes no new taught lesson until
                 // renewed. Checked under the package lock, before any write. The course row is locked first, the order the
                 // attendance and swipe writers use (course, then package).
@@ -1053,7 +1066,7 @@ class ClassSessionController extends Controller
                         // A time change in the same request moves the lesson: its group slot is judged at the new time.
                         !empty($data['start_time']) && substr((string) $data['start_time'], 0, 5) !== substr((string) $session->StartTime, 0, 5)
                             ? substr((string) $data['start_time'], 0, 5) : null))) {
-                    return response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422);
+                    return response()->json(AttendanceSubjectGuard::response($refusal), 422);
                 }
 
                 $wasAttended = in_array($currentStatus, self::ATTENDED_STATUSES, true);
@@ -2045,7 +2058,8 @@ class ClassSessionController extends Controller
     /**
      * GET /api/v1/class-sessions/{id}/reassign-contract-targets
      *
-     * Same-student + same-subject contracts (closed ones flagged `closed`) this session can move onto.
+     * Same-student + same-subject contracts (closed ones flagged `closed`) this session can move onto,
+     * plus the other subjects of the same shared count plan (`other_subject`).
      */
     public function reassignContractTargets(Request $request, int $id)
     {
@@ -2059,9 +2073,12 @@ class ClassSessionController extends Controller
             ->where('ID', '!=', $old->getKey())
             ->orderBy('StartDate')
             ->get();
+        // Shared count plan: the plan's other subject is a target too (the server rechecks the lesson's teacher).
+        $peers = ClassSessionContractReassigner::poolPeers($old);
 
         return response()->json([
-            'data' => $targets->map(fn (StudentClass $t) => ClassSessionContractReassigner::summary($t))->values(),
+            'data' => $targets->map(fn (StudentClass $t) => ClassSessionContractReassigner::summary($t))
+                ->concat($peers->map(fn (StudentClass $t) => ClassSessionContractReassigner::summary($t) + ['other_subject' => true]))->values(),
         ]);
     }
 
@@ -2576,6 +2593,9 @@ class ClassSessionController extends Controller
             $session = $currentSession;
             if ($currentCourse->teachingCampusId() !== $teachingCampusId || (int) $currentCourse->TeacherID !== $oldTeacherId) {
                 return response()->json(['code' => 'course_schedule_changed', 'message' => '課程的老師或上課分校剛剛異動，請重新整理後再試。'], 409);
+            }
+            if (AttendanceSubjectGuard::incompatible($currentCourse, $newTeacherId)) {
+                return response()->json(['code' => AttendanceSubjectGuard::CODE, 'message' => AttendanceSubjectGuard::MOVE], 422);
             }
             if ($capacityPayload !== null) {
                 if ((int) $currentCourse->room_id !== (int) $roomId || (string) $currentCourse->ClassType !== $classType) {

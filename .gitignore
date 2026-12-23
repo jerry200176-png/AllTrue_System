@@ -156,6 +156,12 @@ frontend/ios/
 backend/storage/app/public/
 public/uploads/
 storage/app/public/
+# All runtime disks, including private attachments and local public mounts.
+/backend/storage/app/
+/storage/app/
+/backend/public/uploads/
+/backend/public/storage/
+/public/storage/
 # ── Shadow control plane quarantine (canonical copy: docs/archive/control-plane-shadow-v1/) ──
 /scripts/platform/
 /config/platform/

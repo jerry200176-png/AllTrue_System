@@ -25,3 +25,15 @@ export async function loadSlipData({ invoiceId = null, studentClassId = null } =
   if (body?.amount_pending_confirmation === true) throw new Error(AMOUNT_PENDING_REASON);
   return body;
 }
+
+/** #6425: the director presses it, one bill at a time; the server writes the message and refuses what is not owed. */
+export async function sendSlipToParents(invoiceId, image) {
+  const form = new FormData();
+  form.append('image', image, 'slip.jpg');
+  const resp = await trackedFetch(`/api/v1/invoices/${invoiceId}/send-to-parents`, {
+    method: 'POST', headers: { Accept: 'application/json', Authorization: `Bearer ${getToken()}` }, body: form,
+  });
+  const body = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(body.message || '傳送失敗，請再試一次');
+  return body;
+}

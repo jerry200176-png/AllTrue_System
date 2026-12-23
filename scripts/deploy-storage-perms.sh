@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # deploy.yml [2b/7]: keep Laravel's writable dirs at the historical 775 but never
 # widen storage/app/private, which holds host-local secrets (POP machine key,
-# reviewed financial manifest) whose writers set restrictive modes.
+# reviewed financial manifest) or override the attachment writers' own modes.
 # Runs from the backend directory (default: /home/admin/backend). Idempotent.
 # Exit 3: a private file is still world-accessible, a private directory is
 # world-writable, the subtree cannot be fully scanned, contains (or is) a
@@ -10,9 +10,14 @@ set -uo pipefail
 cd "${1:-/home/admin/backend}" || exit 1
 P=storage/app/private
 
-# Only real files and directories: chmod follows a symlink named on its command
-# line (unlike chmod -R during traversal), which could widen the link target.
-find storage bootstrap/cache -path "$P" -prune -o \( -type f -o -type d \) -exec chmod 775 {} + 2>/dev/null
+# Keep the application-managed modes for both attachment disks and the
+# transfer workspace. A second hard link outside them shares the same mode.
+# Never apply the general rule to a symlink or a multiply linked file.
+find storage bootstrap/cache \
+  \( -path "$P" -o -path storage/app/.legacy-attachment-migration \
+    -o -path storage/app/bug-reports -o -path storage/app/chat-attachments \
+    -o -path storage/app/public/bug-reports -o -path storage/app/public/chat-attachments \) -prune -o \
+  \( -type d -o \( -type f -links 1 \) \) -exec chmod 775 {} + 2>/dev/null
 status=0
 # find does not follow symlinks, so a linked private root or subdirectory would
 # be skipped by the checks below and reported as hardened. Refuse it instead.

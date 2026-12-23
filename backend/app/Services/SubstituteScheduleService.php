@@ -20,6 +20,22 @@ class SubstituteScheduleService
     private const FLAG_KEY = 'FEATURE_SCHEDULE_OCCURRENCE_V2';
 
     /**
+     * #6525: live lessons of a shared count plan that the plan's other-subject teacher is standing in for. The
+     * lesson still belongs to the first subject, so attendance is blocked (#6510) until it is moved to that
+     * teacher's course (ClassSessionContractReassigner). Observe-only count for bugs:verify-reproductions.
+     */
+    public const POOL_OTHER_SUBJECT_SUBSTITUTE_SQL = "SELECT COUNT(DISTINCT cs.id) AS c
+        FROM ClassSession cs
+        JOIN StudentClass sc ON sc.ID = cs.StudentClassID AND sc.PackageID > 0
+        JOIN course_packages p ON p.id = sc.PackageID AND p.billing_mode = 'count'
+        JOIN schedules s ON s.student_course_id = sc.ID AND s.schedule_date = cs.SessionDate
+            AND SUBSTRING(s.start_time, 1, 5) = SUBSTRING(cs.StartTime, 1, 5)
+            AND s.status = 'scheduled' AND s.original_schedule_id IS NOT NULL
+        JOIN StudentClass peer ON peer.PackageID = sc.PackageID AND peer.StudentID = sc.StudentID
+            AND peer.SubjectID <> sc.SubjectID AND peer.TeacherID = s.teacher_id AND peer.TeacherID <> sc.TeacherID
+        WHERE LOWER(cs.Status) NOT IN ('cancelled', 'voided')";
+
+    /**
      * A correction must see the original AND substitute, including inactive rows hidden from
      * the calendar. Include descendants moved off these dates so an extra link vetoes repair.
      *
@@ -38,6 +54,34 @@ class SubstituteScheduleService
             ->orWhere(fn ($q) => $q->whereIn('student_course_id', $courseIds)->whereIn('schedule_date', $dates))
             ->orderBy('id')->when($lock, fn ($q) => $q->lockForUpdate())->get()
             ->keyBy('id')->map(fn ($row) => (array) $row)->all();
+    }
+
+    /**
+     * The one clean substitute pair (rescheduled anchor + scheduled substitute) of this occurrence, locked; null
+     * when there is none or more than one. Input for supersedePair().
+     *
+     * @return array{campus:int,anchor:int,substitute:int}|null
+     */
+    public static function livePairForCorrection(int $courseId, string $date, string $startTime, int $teacherId): ?array
+    {
+        if (DB::transactionLevel() < 1) {
+            throw new \LogicException('Locking substitute records requires a transaction.');
+        }
+        // Every row of this course at the slot, plus anything hanging off them. A lesson that was also re-dated
+        // (anchor on another day) or has extra links is not a simple substitution: retiring it would revive the old slot.
+        $hm = substr($startTime, 0, 5);
+        $slot = DB::table('schedules')->where('student_course_id', $courseId)->where('schedule_date', $date)
+            ->whereRaw('LEFT(start_time, 5) = ?', [$hm])->where('status', '<>', Schedule::STATUS_SUPERSEDED)
+            ->lockForUpdate()->get(['id', 'original_schedule_id', 'branch_id', 'status', 'type', 'teacher_id']);
+        $sub = $slot->first(fn ($r) => $r->status === 'scheduled' && $r->type === 'normal' && (int) $r->teacher_id === $teacherId && $r->original_schedule_id !== null);
+        $anchor = $sub ? $slot->first(fn ($r) => (int) $r->id === (int) $sub->original_schedule_id && $r->status === 'rescheduled'
+            && $r->type === 'normal' && $r->original_schedule_id === null && (int) $r->branch_id === (int) $sub->branch_id) : null;
+        if (!$anchor || $slot->count() !== 2 || DB::table('schedules')->whereIn('original_schedule_id', [$anchor->id, $sub->id])
+            ->where('id', '<>', $sub->id)->where('status', '<>', Schedule::STATUS_SUPERSEDED)->lockForUpdate()->exists()) {
+            return null;
+        }
+
+        return ['campus' => (int) $sub->branch_id, 'anchor' => (int) $anchor->id, 'substitute' => (int) $sub->id];
     }
 
     /** Both rows must have been locked and checked by the caller in the same transaction. */
@@ -591,6 +635,17 @@ class SubstituteScheduleService
     public static function makeupOccurrencesInWindow(int $teacherId, int $branchId, string $startDate, ?string $endDate, ?int $excludeStudentId): array
     {
         return self::loadMakeupOccurrences($teacherId, $startDate, $endDate, [], $excludeStudentId, $branchId, false);
+    }
+
+    /**
+     * Cross-campus counterpart for a closed date range, matching makeupOccurrencesTaughtBy() per date without N+1 queries.
+     *
+     * @param  int[]  $excludeScheduleIds
+     * @return list<object>
+     */
+    public static function makeupOccurrencesInRange(int $teacherId, string $startDate, string $endDate, array $excludeScheduleIds = [], ?int $excludeStudentId = null): array
+    {
+        return self::loadMakeupOccurrences($teacherId, $startDate, $endDate, $excludeScheduleIds, $excludeStudentId, null, false);
     }
 
     private static function loadMakeupOccurrences(int $teacherId, string $ymd, ?string $endDate, array $excludeScheduleIds, ?int $excludeStudentId, ?int $branchId, bool $lock): array

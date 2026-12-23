@@ -46,6 +46,7 @@ final class SchedulerEvidence
         'package_month_bill_line_vs_held_lessons',
         'count_bill_above_charge_paid_in_full',
         'schedule_row_without_course',
+        'pool_lesson_taught_by_other_subject_teacher',
         'contract_schedule_occupancy',
     ];
     public const BUG_CONDITION_STATES = [

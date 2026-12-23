@@ -799,6 +799,110 @@ class BillingController extends Controller
     }
 
     /**
+     * #6425: a director presses one button to push this bill to the student's verified parent LINE accounts
+     * (Founder 2026-12-19: never automatic, one person-pressed send per bill). The wording is built here from the
+     * same payload the printed slip uses, so the amount rules (month still open, 金額待確認, paid, void) are not
+     * re-decided; the client never supplies text.
+     */
+    public function sendToParents(Request $request, Invoice $invoice)
+    {
+        // The slip picture the director is looking at (Founder 2026-12-23: parents get the picture). LINE's preview
+        // limit is 1MB and one file serves both fields, as for swipe photos. The amounts in the text stay the server's.
+        $request->validate(['image' => 'sometimes|file|mimes:jpeg,png|max:1024']);
+        $invoice->loadMissing('student');
+        if (!$invoice->student) {
+            return response()->json(['message' => 'Invoice has no linked student'], 404);
+        }
+        $this->assertInvoiceStudentCampusAllowed($request, (int) $invoice->student->CampusID);
+
+        $slip = $this->slipData($invoice, $request)->getData(true);
+        $remaining = $slip['remaining'] ?? null;
+        if (($slip['status'] ?? null) === 'void' || ($slip['amount_pending_confirmation'] ?? false) || $remaining === null || (int) $remaining <= 0) {
+            return response()->json(['message' => '這張帳單現在不需要請家長繳費（已收清、已作廢，或金額還沒確認），所以沒有傳送。'], 422);
+        }
+
+        $studentId = (int) $invoice->student->getKey();
+        $campusId = (int) $invoice->student->CampusID;
+        $parents = app(\App\Services\Line\ParentLinePush::class);
+        $bindings = $parents->bindings($studentId, $campusId);
+        $token = (string) DB::table('Campus')->where('id', $campusId)->value('messaging_channel_token');
+        if ($bindings->isEmpty() || $token === '') {
+            return response()->json(['message' => '這位學生還沒有綁定家長的 LINE，請改用「複製文字」。'], 422);
+        }
+
+        $lines = ['親愛的家長您好，', '', "{$slip['student_name']} 同學的繳費單："];
+        foreach ($slip['items'] as $item) {
+            $lines[] = '．' . $item['description'] . ($item['amount'] !== null ? '　NT$ ' . number_format((int) $item['amount']) : '');
+        }
+        // Same facts as the printed slip: a part-paid bill says what was paid; 代收款 is listed apart, never added in.
+        if ((int) ($slip['paid_amount'] ?? 0) > 0) {
+            $lines[] = '應繳總額 NT$ ' . number_format((int) $slip['total_amount']) . '，已繳 NT$ ' . number_format((int) $slip['paid_amount']);
+        }
+        $lines[] = '待繳金額：NT$ ' . number_format((int) $remaining);
+        $unpaidFees = array_filter($slip['pass_through'] ?? [], fn ($fee) => ($fee['status'] ?? '') !== 'paid');
+        if ($unpaidFees !== []) {
+            $lines[] = '';
+            $lines[] = '代收款（非學費，另計）：';
+            foreach ($unpaidFees as $fee) {
+                $lines[] = '．' . $fee['title'] . '　NT$ ' . number_format((int) $fee['amount']);
+            }
+        }
+        if (!empty($slip['due_date'])) {
+            $lines[] = '繳費期限：' . substr((string) $slip['due_date'], 0, 10);
+        }
+        $lines[] = '';
+        $lines[] = '如已繳費請忽略此訊息，謝謝！';
+        $text = implode("\n", $lines);
+
+        // Same replay guard as ParentPortalController::sendPaymentMessage(): a lost response or a second director
+        // must not message parents twice. Released below when nothing was delivered, so a retry can go out.
+        $replayKey = 'invoice_send_parents:' . $invoice->id . ':' . md5($text);
+        if (!\Illuminate\Support\Facades\Cache::add($replayKey, 1, now()->addMinutes(10))) {
+            return response()->json(['message' => '剛剛已傳送過這張繳費單，10 分鐘內不會重複傳。'], 409);
+        }
+
+        $messages = [['type' => 'text', 'text' => $text]];
+        if ($request->hasFile('image')) {
+            // Same private store and 7-day signed link as swipe photos (SwipeRfidController::showPhoto serves it).
+            // Pruned here too: a campus with no card reader never uploads a swipe photo.
+            SwipeRfidController::prunePhotos("swipe-photos/{$campusId}");
+            $file = \Illuminate\Support\Str::uuid() . '.' . ($request->file('image')->extension() === 'png' ? 'png' : 'jpg');
+            if ($request->file('image')->storeAs("swipe-photos/{$campusId}", $file, 'local') === false) {
+                \Illuminate\Support\Facades\Cache::forget($replayKey); // nothing went out: a retry must be possible
+
+                return response()->json(['message' => '繳費單圖片存不起來，沒有傳送。請稍後再試，或改用下載圖片。'], 500);
+            }
+            $url = rtrim((string) config('app.url'), '/') . \Illuminate\Support\Facades\URL::temporarySignedRoute(
+                'swipe-photo.show', now()->addDays(7), ['campus' => $campusId, 'file' => $file], false);
+            array_unshift($messages, ['type' => 'image', 'originalContentUrl' => $url, 'previewImageUrl' => $url]);
+        }
+
+        $sent = $parents->deliver($bindings, $studentId, $campusId, 'tuition_bill_manual', function ($binding) use ($token, $messages) {
+            try {
+                return app(\App\Services\Line\LinePush::class)->send($token, $binding->line_user_id, $messages)->successful();
+            } catch (\Throwable $e) {
+                Log::error('[InvoiceSendToParents] push failed', ['error' => class_basename($e)]);
+                return false;
+            }
+        });
+        $actorId = (int) ($request->attributes->get('auth_user')->id ?? 0);
+        Log::info('[InvoiceSendToParents]', ['invoice_id' => $invoice->id, 'user_id' => $actorId, 'bindings' => $bindings->count(), 'sent' => $sent]);
+        // Who pressed it, for which bill: same durable record as ParentPortalController::sendPaymentMessage().
+        \App\Models\SecurityAuditEvent::append('invoice_slip.manual_send', $sent > 0 ? 'success' : 'failure', [
+            'campus_id' => $campusId, 'subject_type' => 'invoice', 'subject_id' => (int) $invoice->id,
+            'actor_type' => 'user', 'actor_id' => $actorId,
+        ], ['row_count' => $sent]);
+
+        if ($sent === 0) {
+            \Illuminate\Support\Facades\Cache::forget($replayKey);
+
+            return response()->json(['message' => '傳送失敗，LINE 沒有收到。請稍後再試，或改用「複製文字」。', 'sent' => 0, 'total' => $bindings->count()], 502);
+        }
+
+        return response()->json(['sent' => $sent, 'total' => $bindings->count()]);
+    }
+
+    /**
      * Decision matrix: Invoice payment → StudentClass.Paid / PayDate sync.
      *
      * | Scenario                            | Paid  | PayDate                  |
