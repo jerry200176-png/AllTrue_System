@@ -858,7 +858,7 @@ class BillingController extends Controller
         // must not message parents twice. Released below when nothing was delivered, so a retry can go out.
         $replayKey = 'invoice_send_parents:' . $invoice->id . ':' . md5($text);
         if (!\Illuminate\Support\Facades\Cache::add($replayKey, 1, now()->addMinutes(10))) {
-            return response()->json(['message' => '剛剛已傳送過這張繳費單，10 分鐘內不會重複傳。'], 409);
+            return response()->json(['message' => '這張繳費單正在傳送或剛傳過，10 分鐘內不會重複傳。'], 409);
         }
 
         $messages = [['type' => 'text', 'text' => $text]];
