@@ -5,6 +5,7 @@ import PaymentSlipModal from '../PaymentSlipModal.vue';
 import { domToBlob } from 'modern-screenshot';
 
 vi.mock('modern-screenshot', () => ({ domToBlob: vi.fn() }));
+vi.mock('../../composables/useConfirmDialog', () => ({ askConfirm: vi.fn(async () => true) }));
 
 const ok = (body) => ({ ok: true, json: async () => body });
 const INVOICE = {
@@ -45,6 +46,34 @@ describe('PaymentSlipModal', () => {
     await flushPromises();
     expect(domToBlob).toHaveBeenLastCalledWith(wrapper.find('.slip').element, expect.objectContaining({ font: false }));
     expect(click).toHaveBeenCalled();
+  });
+
+  it('#6425: an issued bill can be sent to parents; the server reply is shown, and its refusal too', async () => {
+    global.fetch.mockResolvedValueOnce(ok(INVOICE));
+    const wrapper = portalMount(PaymentSlipModal, { props: { show: true, invoiceId: 1623 } });
+    await flushPromises();
+
+    global.fetch.mockResolvedValueOnce(ok({ sent: 1, total: 1 }));
+    await wrapper.find('[data-testid="slip-send-line"]').trigger('click');
+    await flushPromises();
+    const [url, init] = global.fetch.mock.calls.at(-1);
+    expect(url).toBe('/api/v1/invoices/1623/send-to-parents');
+    expect(init.method).toBe('POST');
+    expect(init.body).toBeUndefined(); // the client supplies no text
+    expect(wrapper.find('[data-testid="slip-sent-notice"]').text()).toContain('已傳給 1 位家長');
+
+    global.fetch.mockResolvedValueOnce({ ok: false, json: async () => ({ message: '這位學生還沒有綁定家長的 LINE，請改用「複製文字」。' }) });
+    await wrapper.find('[data-testid="slip-send-line"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="slip-action-error"]').text()).toContain('還沒有綁定家長的 LINE');
+    expect(wrapper.find('[data-testid="slip-sent-notice"]').exists()).toBe(false);
+  });
+
+  it('#6425: an estimate with no bill yet has no send button', async () => {
+    global.fetch.mockResolvedValueOnce(ok(TUITION));
+    const wrapper = portalMount(PaymentSlipModal, { props: { show: true, studentClassId: 9 } });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="slip-send-line"]').exists()).toBe(false);
   });
 
   it('renders a count-mode tuition notice as 課程明細', async () => {

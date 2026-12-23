@@ -42,10 +42,34 @@ class InvoiceSendToParentsTest extends TestCase
             ->assertOk()->assertJson(['sent' => 1, 'total' => 1]);
         Http::assertSent(fn ($r) => str_contains($r['messages'][0]['text'], '3,000') && $r['to'] === 'Uparent1');
 
+        // A repeat within 10 minutes (lost response, second director) is refused and nothing more is pushed.
+        Http::fake(['api.line.me/*' => Http::response([], 200)]);
+        $this->postJson("/api/v1/invoices/{$owed->id}/send-to-parents", [], $headers)->assertStatus(409);
+        Http::assertNothingSent();
+
         // A bill that is already paid is never pushed.
         Http::fake(['api.line.me/*' => Http::response([], 200)]);
         $this->postJson("/api/v1/invoices/{$paid->id}/send-to-parents", [], $headers)->assertStatus(422);
         Http::assertNothingSent();
+    }
+
+    public function test_a_failed_push_releases_the_replay_guard_so_a_retry_can_go_out(): void
+    {
+        $token = $this->directorToken();
+        DB::table('Campus')->updateOrInsert(['id' => 1], ['name' => '測試校', 'messaging_channel_token' => 'tok']);
+        $student = Student::create(['name' => '重送測試', 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        $owed = $this->invoice($student, 3000, 0, 'unpaid');
+        StudentLineBinding::create([
+            'student_id' => $student->id, 'line_user_id' => 'Uparent2', 'campus_id' => 1,
+            'bound_at' => now(), 'verified_at' => now(), 'verification_method' => 'contact_phone',
+        ]);
+        $headers = ['Authorization' => "Bearer {$token}"];
+
+        Http::fake(['api.line.me/*' => Http::response([], 500)]);
+        $this->postJson("/api/v1/invoices/{$owed->id}/send-to-parents", [], $headers)->assertStatus(502);
+
+        Http::fake(['api.line.me/*' => Http::response([], 200)]);
+        $this->postJson("/api/v1/invoices/{$owed->id}/send-to-parents", [], $headers)->assertOk()->assertJson(['sent' => 1]);
     }
 
     private function invoice(Student $student, int $total, int $paidAmount, string $status): Invoice

@@ -65,7 +65,6 @@
           <p v-if="facts.outstanding > 0" class="tw:m-0 tw:text-tpl-secondary" data-testid="bg-remaining">這張帳單還有未繳 {{ money(facts.outstanding) }}，會留在帳單清單。</p>
           <div v-if="receipt" class="tw:flex tw:flex-wrap tw:gap-2">
             <Button class="tw:min-h-11" data-testid="bg-doc-copy" @click="copyDocText">{{ copyLabel('複製收據文字') }}</Button>
-            <Button v-if="slipRaw?.invoice_id" variant="outline" class="tw:min-h-11" :disabled="sendingToParents" data-testid="bg-doc-send-line" @click="sendToParents">{{ sendingToParents ? '傳送中…' : '傳繳費單給家長（LINE）' }}</Button>
             <Button variant="outline" class="tw:min-h-11" data-testid="bg-doc-preview" @click="previewOpen = !previewOpen">{{ previewOpen ? '收起預覽' : '預覽' }}</Button>
             <Button variant="outline" class="tw:min-h-11" :disabled="exporting" data-testid="bg-doc-download" @click="downloadDoc">下載收據</Button>
           </div>
@@ -406,24 +405,6 @@ async function copyDocText() {
   const text = receipt.value ? buildReceiptCopyText(receipt.value.content_snapshot, receipt.value.receipt_number) : slipPlainText(slipDoc.value);
   try { await navigator.clipboard.writeText(text); copied.value = 'done'; } catch { copied.value = 'failed'; }
   setTimeout(() => { copied.value = ''; }, 2000);
-}
-// #6425: the director presses it, one bill at a time; the server writes the message and refuses what is not owed.
-const sendingToParents = ref(false);
-async function sendToParents() {
-  const invoiceId = Number(slipRaw.value?.invoice_id) || 0;
-  if (!invoiceId || sendingToParents.value) return;
-  if (!await askConfirm({ title: '傳給家長？', message: '會用本校 LINE 把這張繳費單傳給已綁定的家長，傳出後收不回。', confirmLabel: '傳送' })) return;
-  sendingToParents.value = true; actionError.value = ''; notice.value = '';
-  try {
-    const resp = await authedFetch(`/api/v1/invoices/${invoiceId}/send-to-parents`, { method: 'POST', headers: { Accept: 'application/json' } });
-    const body = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error(body.message || '傳送失敗，請再試一次');
-    notice.value = `已傳給 ${body.sent} 位家長。`;
-  } catch (e) {
-    actionError.value = humanizeApiErrorMessage(e.message || '傳送失敗，請再試一次');
-  } finally {
-    sendingToParents.value = false;
-  }
 }
 async function downloadDoc() {
   exporting.value = true; actionError.value = '';

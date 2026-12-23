@@ -824,7 +824,7 @@ class BillingController extends Controller
         $bindings = $parents->bindings($studentId, $campusId);
         $token = (string) DB::table('Campus')->where('id', $campusId)->value('messaging_channel_token');
         if ($bindings->isEmpty() || $token === '') {
-            return response()->json(['message' => '這位學生還沒有綁定家長的 LINE，請改用「複製繳費單文字」。'], 422);
+            return response()->json(['message' => '這位學生還沒有綁定家長的 LINE，請改用「複製文字」。'], 422);
         }
 
         $lines = ['親愛的家長您好，', '', "{$slip['student_name']} 同學的繳費單："];
@@ -839,6 +839,13 @@ class BillingController extends Controller
         $lines[] = '如已繳費請忽略此訊息，謝謝！';
         $text = implode("\n", $lines);
 
+        // Same replay guard as ParentPortalController::sendPaymentMessage(): a lost response or a second director
+        // must not message parents twice. Released below when nothing was delivered, so a retry can go out.
+        $replayKey = 'invoice_send_parents:' . $invoice->id . ':' . md5($text);
+        if (!\Illuminate\Support\Facades\Cache::add($replayKey, 1, now()->addMinutes(10))) {
+            return response()->json(['message' => '剛剛已傳送過這張繳費單，10 分鐘內不會重複傳。'], 409);
+        }
+
         $sent = $parents->deliver($bindings, $studentId, $campusId, 'tuition_bill_manual', function ($binding) use ($token, $text) {
             try {
                 return app(\App\Services\Line\LinePush::class)->send($token, $binding->line_user_id, [['type' => 'text', 'text' => $text]])->successful();
@@ -850,7 +857,9 @@ class BillingController extends Controller
         Log::info('[InvoiceSendToParents]', ['invoice_id' => $invoice->id, 'bindings' => $bindings->count(), 'sent' => $sent]);
 
         if ($sent === 0) {
-            return response()->json(['message' => '傳送失敗，LINE 沒有收到。請稍後再試，或改用「複製繳費單文字」。', 'sent' => 0, 'total' => $bindings->count()], 502);
+            \Illuminate\Support\Facades\Cache::forget($replayKey);
+
+            return response()->json(['message' => '傳送失敗，LINE 沒有收到。請稍後再試，或改用「複製文字」。', 'sent' => 0, 'total' => $bindings->count()], 502);
         }
 
         return response()->json(['sent' => $sent, 'total' => $bindings->count()]);
