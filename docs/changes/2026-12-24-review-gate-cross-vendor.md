@@ -24,4 +24,4 @@
 
 ## 驗證
 實際對線上 PR 跑過 `readReview`，GitHub 有回傳編輯紀錄。
-`node --test scripts/tests/land-queue.test.mjs`（84 項）、`node --test scripts/ci/pr-digest.test.mjs`（28 項）全過；新增一組測試涵蓋：兩家連接器通過、無連接器／Claude／未知連接器不通過、R3 同規則、不通過標記仍可擋、舊版本標記不沿用、被編輯的留言不算、自家連接器開的 PR 不算。
+`node --test scripts/tests/land-queue.test.mjs`（83 項）、`node --test scripts/ci/pr-digest.test.mjs`（28 項）全過；新增一組測試涵蓋：兩家連接器通過、無連接器／Claude／未知連接器不通過、R3 同規則、不通過標記仍可擋、舊版本標記不沿用、被編輯的留言不算、自家連接器開的 PR 不算。
