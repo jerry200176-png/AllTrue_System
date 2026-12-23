@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-23-about-dev-team
+    published_at: "2026-12-23"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 登入頁多了「關於開發團隊」
+    summary: 登入頁最下面有一行小字「關於開發團隊」，點開可以看到系統是誰開發、有哪些技術顧問、怎麼把關品質。
+    items:
+      - category: added
+        text: 家長或同事問「這套系統是誰做的」時，可以請他們點開看。
+    source_refs:
+      - "changelog:2026-12-23:about-dev-team"
