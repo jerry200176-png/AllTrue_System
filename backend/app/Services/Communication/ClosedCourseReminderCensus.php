@@ -525,8 +525,9 @@ final class ClosedCourseReminderCensus
      * terminally closed StudentClass directly or via its Invoice.
      *
      * - `low_sessions` on any terminally closed course is always a leak (`director_inbox_notifications`).
-     * - `tuition` on a `waived` course or a course that no longer owes is a leak (`director_inbox_notifications`).
-     * - `tuition` on a non-waived course that genuinely still owes is counted separately in
+     * - `tuition` on a `waived` course, a bill already paid, a bill not yet due, or a course-level notice
+     *   (the sync only makes those for open courses) is a leak (`director_inbox_notifications`).
+     * - `tuition` on a bill of a non-waived course that is past due and still owes is counted separately in
      *   `owed_closed_notifications` (NOT `mismatch_count`).
      *
      * @param  array<string, int|bool>  $result
@@ -604,7 +605,11 @@ final class ClosedCourseReminderCensus
                 }
 
                 // Judge the one bill, as NotificationSyncService::buildInvoiceOverdueNotifications does, not the whole course.
-                $overdueOwedInvoiceSet = $this->overdueOwedInvoiceSet($invoiceIds);
+                $closedInvoiceIds = array_values(array_filter(
+                    $invoiceIds,
+                    fn (int $id): bool => $terminalCourses->has($invoiceCourseMap[$id] ?? 0)
+                ));
+                $overdueOwedInvoiceSet = $this->overdueOwedInvoiceSet($closedInvoiceIds);
                 foreach ($notifications as $notification) {
                     $sourceId = (int) $notification->SourceID;
                     $courseId = $notification->SourceType === 'StudentClass'

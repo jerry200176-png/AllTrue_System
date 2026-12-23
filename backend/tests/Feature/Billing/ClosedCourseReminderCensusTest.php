@@ -183,7 +183,7 @@ class ClosedCourseReminderCensusTest extends TestCase
 
         // 3. Improper leak: tuition notification on a waived course (confirmed not collecting).
         $waivedCourse = $this->makeCourse(['Stop' => 1, 'Paid' => 0, 'closed_reason' => 'waived', 'RemainingSessions' => 0]);
-        $waivedInvoice = $this->makeInvoice($waivedCourse, ['Status' => 'unpaid', 'TotalAmount' => 4000, 'PaidAmount' => 0]);
+        $waivedInvoice = $this->makeInvoice($waivedCourse, ['Status' => 'unpaid', 'TotalAmount' => 4000, 'PaidAmount' => 0, 'DueDate' => '2026-10-05']);
         Notification::create([
             'CampusID' => $this->campus->id,
             'Type' => 'tuition',
@@ -449,6 +449,35 @@ class ClosedCourseReminderCensusTest extends TestCase
         $this->assertSame(1, $result['owed_closed_packages']);
         $this->assertSame(2, $result['mismatch_count']);
         $this->assertFalse($result['truncated']);
+    }
+
+    public function test_unpaid_monthly_package_whose_closed_members_owe_nothing_is_a_renewal_leak(): void
+    {
+        // Package row says unpaid, but its only (closed) member has a settled bill: nothing is owed, so it is a leak.
+        $pkg = CoursePackage::create([
+            'student_id' => $this->student->id,
+            'campus_id' => $this->campus->id,
+            'name' => '未繳但成員無欠款月結方案',
+            'billing_mode' => CoursePackage::BILLING_MODE_MONTHLY,
+            'total_sessions' => 0,
+            'remaining_sessions' => 0,
+            'used_sessions' => 0,
+            'settlement_day' => 15,
+            'rate' => 800,
+            'paid' => false,
+            'stop' => false,
+            'enabled' => true,
+        ]);
+        $member = $this->makeCourse([
+            'PackageID' => $pkg->id, 'ScheduleMode' => 'date', 'settlement_day' => 15,
+            'Stop' => 1, 'Paid' => 1, 'closed_reason' => 'completed',
+        ]);
+        $this->makeInvoice($member, ['Status' => 'paid', 'TotalAmount' => 3200, 'PaidAmount' => 3200, 'billing_period' => '2026-10']);
+
+        $result = app(ClosedCourseReminderCensus::class)->run();
+
+        $this->assertSame(1, $result['renewal_packages']);
+        $this->assertSame(0, $result['owed_closed_packages']);
     }
 
     public function test_tracks_amount_pending_confirmation_and_keeps_review_required_package_member_separate(): void
