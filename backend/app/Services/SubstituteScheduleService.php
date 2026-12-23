@@ -40,6 +40,34 @@ class SubstituteScheduleService
             ->keyBy('id')->map(fn ($row) => (array) $row)->all();
     }
 
+    /**
+     * The one clean substitute pair (rescheduled anchor + scheduled substitute) of this occurrence, locked; null
+     * when there is none or more than one. Input for supersedePair().
+     *
+     * @return array{campus:int,anchor:int,substitute:int}|null
+     */
+    public static function livePairForCorrection(int $courseId, string $date, string $startTime, int $teacherId): ?array
+    {
+        if (DB::transactionLevel() < 1) {
+            throw new \LogicException('Locking substitute records requires a transaction.');
+        }
+        // Every row of this course at the slot, plus anything hanging off them. A lesson that was also re-dated
+        // (anchor on another day) or has extra links is not a simple substitution: retiring it would revive the old slot.
+        $hm = substr($startTime, 0, 5);
+        $slot = DB::table('schedules')->where('student_course_id', $courseId)->where('schedule_date', $date)
+            ->whereRaw('LEFT(start_time, 5) = ?', [$hm])->where('status', '<>', Schedule::STATUS_SUPERSEDED)
+            ->lockForUpdate()->get(['id', 'original_schedule_id', 'branch_id', 'status', 'type', 'teacher_id']);
+        $sub = $slot->first(fn ($r) => $r->status === 'scheduled' && $r->type === 'normal' && (int) $r->teacher_id === $teacherId && $r->original_schedule_id !== null);
+        $anchor = $sub ? $slot->first(fn ($r) => (int) $r->id === (int) $sub->original_schedule_id && $r->status === 'rescheduled'
+            && $r->type === 'normal' && $r->original_schedule_id === null && (int) $r->branch_id === (int) $sub->branch_id) : null;
+        if (!$anchor || $slot->count() !== 2 || DB::table('schedules')->whereIn('original_schedule_id', [$anchor->id, $sub->id])
+            ->where('id', '<>', $sub->id)->where('status', '<>', Schedule::STATUS_SUPERSEDED)->lockForUpdate()->exists()) {
+            return null;
+        }
+
+        return ['campus' => (int) $sub->branch_id, 'anchor' => (int) $anchor->id, 'substitute' => (int) $sub->id];
+    }
+
     /** Both rows must have been locked and checked by the caller in the same transaction. */
     public static function supersedePair(int $campusId, int $courseId, int $anchor, int $substitute, string $at): void
     {

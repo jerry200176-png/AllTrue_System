@@ -10,6 +10,7 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Services\PackageDeductionService;
 use App\Services\SessionDeductionService;
+use App\Services\SubstituteScheduleService;
 use App\Support\LearningRecordMutableOwnership;
 use Illuminate\Support\Facades\DB;
 
@@ -19,6 +20,10 @@ use Illuminate\Support\Facades\DB;
  * contracts). Counters via SessionDeductionService; money untouched. `$dryRun` rolls back after
  * computing before/after. Moving back is the undo. Shared by the calendar's 改到其他合約 and
  * exact-case POP repairs (#4554); the caller checks access.
+ *
+ * One exception to same-subject: two courses drawing on the same count plan (shared pool). A director who
+ * has the pool's other teacher take a lesson is really teaching the other subject, so the lesson may move to
+ * that teacher's course in the pool. The pool balance does not change; the substitute pair is retired.
  */
 final class ClassSessionContractReassigner
 {
@@ -54,8 +59,11 @@ final class ClassSessionContractReassigner
                 $error = '目標課程合約與目前課程合約相同，無需改派。';
             } elseif ($old->isTerminalMoneyClosure() || $new->isTerminalMoneyClosure()) {
                 $error = '確認不收的合約不能改派堂次。';
-            } elseif ((int) $new->getAttribute('StudentID') !== (int) $old->getAttribute('StudentID') || (int) $new->getAttribute('SubjectID') !== (int) $old->getAttribute('SubjectID')) {
+            } elseif ((int) $new->getAttribute('StudentID') !== (int) $old->getAttribute('StudentID')) {
                 $error = '新舊課程合約的學生或科目不一致，拒絕改派。';
+            } elseif ((int) $new->getAttribute('SubjectID') !== (int) $old->getAttribute('SubjectID')
+                && is_string($pair = self::poolSubjectMove($session, $old, $new))) {
+                $error = $pair;
             } elseif (($lockedLr = LearningRecordMutableOwnership::protectedRecordForSession((int) $session->id, true))
                 && (int) $lockedLr->TeacherID !== (int) $new->getAttribute('TeacherID')) {
                 // #3824: compare the assessment's recorded teacher, not the two contract defaults (review r4247040032).
@@ -97,8 +105,14 @@ final class ClassSessionContractReassigner
                 || $ledgerNet > 0
                 || $hasOldPackageDebit;
 
-            DB::table('ClassSession')->where('id', $session->id)->update(['StudentClassID' => $newId, 'updated_at' => now()]);
-            DB::table('StudentSingIn')->where('ClassSessionID', $session->id)->update(['StudentClassID' => $newId]);
+            DB::table('ClassSession')->where('id', $session->id)->update(['StudentClassID' => $newId, 'updated_at' => now()]
+                // A lesson that carries its own subject follows the course it now belongs to (timeline, learning plan).
+                + (isset($pair) && $session->SubjectID !== null ? ['SubjectID' => (int) $new->getAttribute('SubjectID')] : []));
+            DB::table('StudentSingIn')->where('ClassSessionID', $session->id)->update(['StudentClassID' => $newId]
+                + (isset($pair) ? ['SubjectID' => (int) $new->getAttribute('SubjectID')] : []));
+            if (isset($pair) && is_array($pair) && $pair !== []) {
+                SubstituteScheduleService::supersedePair($pair['campus'], $oldId, $pair['anchor'], $pair['substitute'], now()->toDateTimeString());
+            }
             DB::table('session_deduction_ledger')->where('class_session_id', $session->id)->update(['student_class_id' => $newId]);
             // Preserve package-only charge evidence (e.g. creation-seeded absent lesson) when leaving the source package,
             // whether moving to a plain contract or to a group package whose target slot suppresses a duplicate debit.
@@ -179,6 +193,53 @@ final class ClassSessionContractReassigner
         ];
     }
 
+    /** Other courses of the same count plan (shared pool) with a different subject; the only cross-subject targets. */
+    public static function poolPeers(StudentClass $old): \Illuminate\Support\Collection
+    {
+        $pkg = (int) ($old->getAttribute('PackageID') ?? 0);
+        if ($pkg <= 0 || CoursePackage::query()->whereKey($pkg)->value('billing_mode') !== 'count') {
+            return collect();
+        }
+
+        // Paid per-lesson courses taught at the student's own campus only: never a free study hall, a monthly course,
+        // or a cross-campus course (the substitute lookup decides by the home campus).
+        $home = (int) DB::table('Student')->where('id', $old->getAttribute('StudentID'))->value('CampusID');
+        $plain = static fn (StudentClass $c): bool => $c->getAttribute('ScheduleMode') === 'count'
+            && $c->getAttribute('ClassType') !== 'tutoring' && $c->teachingCampusId() === $home;
+        if (!$plain($old)) {
+            return collect();
+        }
+
+        return StudentClass::query()->where('PackageID', $pkg)->where('StudentID', $old->getAttribute('StudentID'))
+            ->where('SubjectID', '!=', $old->getAttribute('SubjectID'))->orderBy('ID')->get()->filter($plain)->values();
+    }
+
+    /**
+     * Cross-subject move inside one shared pool. Returns a refusal, or the live substitute pair to retire
+     * ([] when the target teacher already is the lesson's own teacher). Rows are locked for the write.
+     *
+     * @return string|array{}|array{campus:int,anchor:int,substitute:int}
+     */
+    private static function poolSubjectMove(ClassSession $session, StudentClass $old, StudentClass $new): string|array
+    {
+        if (!self::poolPeers($old)->contains(fn (StudentClass $c) => (int) $c->getKey() === (int) $new->getKey())) {
+            return '新舊課程合約的學生或科目不一致，拒絕改派。';
+        }
+        $oldId = (int) $old->getKey();
+        $target = (int) $new->getAttribute('TeacherID');
+        $date = substr((string) $session->SessionDate, 0, 10);
+        // Never guess the subject: the lesson must already be taught by the target course's own teacher.
+        $teacher = SubstituteScheduleService::teacherForOccurrence($oldId, $date, (int) $old->getAttribute('TeacherID'), (string) $session->StartTime, true);
+        if ($target <= 0 || $teacher !== $target) {
+            return '這堂課當天的老師不是目標課程的老師，不能改成另一科。請先確認當天由誰上課。';
+        }
+        if ($target === (int) $old->getAttribute('TeacherID')) {
+            return [];
+        }
+        return SubstituteScheduleService::livePairForCorrection($oldId, $date, (string) $session->StartTime, $target)
+            ?? '這堂課的代課紀錄不是單純的一筆，系統不自動改科目。請回報由系統管理員處理。';
+    }
+
     /** @return array<string, mixed> */
     public static function summary(StudentClass $c): array
     {
@@ -192,6 +253,7 @@ final class ClassSessionContractReassigner
             'used_sessions' => (int) $c->getAttribute('UsedSessions'),
             'remaining_sessions' => (int) $c->getAttribute('RemainingSessions'),
             'closed' => $closed,
+            'subject_name' => (string) (DB::table('Subject')->where('id', $c->getAttribute('SubjectID'))->value('Subject_Name') ?? ''),
         ];
     }
 }
