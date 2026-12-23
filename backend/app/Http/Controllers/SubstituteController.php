@@ -315,7 +315,7 @@ class SubstituteController extends Controller
         // the old teacher here would leave them on the other subject's course, so this is not a plain undo any more.
         if ($createdAt && DB::table('class_session_reassignments')->where('class_session_id', $classSessionId)
             ->where('created_at', '>=', $createdAt->copy()->startOfSecond())->exists()) {
-            return response()->json(['message' => '這堂已改記為同方案的另一科，不能直接回復。請回報由系統管理員改回原科目。'], 409);
+            return response()->json(['message' => '這堂的科目已被調整過，不能直接回復代課。請回報由系統管理員處理。'], 409);
         }
 
         $payload = is_array($lastNotification->Payload) ? $lastNotification->Payload : [];
