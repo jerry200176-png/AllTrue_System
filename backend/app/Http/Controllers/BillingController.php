@@ -806,6 +806,9 @@ class BillingController extends Controller
      */
     public function sendToParents(Request $request, Invoice $invoice)
     {
+        // The slip picture the director is looking at (Founder 2026-12-23: parents get the picture). LINE's preview
+        // limit is 1MB and one file serves both fields, as for swipe photos. The amounts in the text stay the server's.
+        $request->validate(['image' => 'sometimes|file|mimes:jpeg,png|max:1024']);
         $invoice->loadMissing('student');
         if (!$invoice->student) {
             return response()->json(['message' => 'Invoice has no linked student'], 404);
@@ -858,9 +861,20 @@ class BillingController extends Controller
             return response()->json(['message' => '剛剛已傳送過這張繳費單，10 分鐘內不會重複傳。'], 409);
         }
 
-        $sent = $parents->deliver($bindings, $studentId, $campusId, 'tuition_bill_manual', function ($binding) use ($token, $text) {
+        $messages = [['type' => 'text', 'text' => $text]];
+        if ($request->hasFile('image')) {
+            // Same private store and 7-day signed link as swipe photos (SwipeRfidController::showPhoto serves it);
+            // that folder is pruned on every swipe upload.
+            $file = \Illuminate\Support\Str::uuid() . '.' . ($request->file('image')->extension() === 'png' ? 'png' : 'jpg');
+            $request->file('image')->storeAs("swipe-photos/{$campusId}", $file, 'local');
+            $url = rtrim((string) config('app.url'), '/') . \Illuminate\Support\Facades\URL::temporarySignedRoute(
+                'swipe-photo.show', now()->addDays(7), ['campus' => $campusId, 'file' => $file], false);
+            array_unshift($messages, ['type' => 'image', 'originalContentUrl' => $url, 'previewImageUrl' => $url]);
+        }
+
+        $sent = $parents->deliver($bindings, $studentId, $campusId, 'tuition_bill_manual', function ($binding) use ($token, $messages) {
             try {
-                return app(\App\Services\Line\LinePush::class)->send($token, $binding->line_user_id, [['type' => 'text', 'text' => $text]])->successful();
+                return app(\App\Services\Line\LinePush::class)->send($token, $binding->line_user_id, $messages)->successful();
             } catch (\Throwable $e) {
                 Log::error('[InvoiceSendToParents] push failed', ['error' => class_basename($e)]);
                 return false;

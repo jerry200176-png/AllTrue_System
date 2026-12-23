@@ -53,13 +53,17 @@ describe('PaymentSlipModal', () => {
     const wrapper = portalMount(PaymentSlipModal, { props: { show: true, invoiceId: 1623 } });
     await flushPromises();
 
+    domToBlob.mockResolvedValue(new Blob(['jpg'], { type: 'image/jpeg' }));
     global.fetch.mockResolvedValueOnce(ok({ sent: 1, total: 1 }));
     await wrapper.find('[data-testid="slip-send-line"]').trigger('click');
     await flushPromises();
     const [url, init] = global.fetch.mock.calls.at(-1);
     expect(url).toBe('/api/v1/invoices/1623/send-to-parents');
     expect(init.method).toBe('POST');
-    expect(init.body).toBeUndefined(); // the client supplies no text
+    // The client supplies the picture it shows and no text: the amounts in the message are the server's.
+    expect([...init.body.keys()]).toEqual(['image']);
+    expect(init.body.get('image').type).toBe('image/jpeg');
+    expect(domToBlob).toHaveBeenLastCalledWith(wrapper.find('.slip').element, expect.objectContaining({ type: 'image/jpeg', scale: 2 }));
     expect(wrapper.find('[data-testid="slip-sent-notice"]').text()).toContain('已傳給 1 位家長');
 
     global.fetch.mockResolvedValueOnce({ ok: false, json: async () => ({ message: '這位學生還沒有綁定家長的 LINE，請改用「複製文字」。' }) });
@@ -88,6 +92,27 @@ describe('PaymentSlipModal', () => {
 
     expect(wrapper.find('[data-testid="slip-sent-notice"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="slip-send-line"]').attributes('disabled')).toBeUndefined();
+  });
+
+  it('#6425: a slip too big for LINE is rendered smaller, and never sent when it still does not fit', async () => {
+    global.fetch.mockResolvedValueOnce(ok(INVOICE));
+    const wrapper = portalMount(PaymentSlipModal, { props: { show: true, invoiceId: 1623 } });
+    await flushPromises();
+    const big = new Blob([new Uint8Array(1000 * 1000 + 1)], { type: 'image/jpeg' });
+
+    domToBlob.mockResolvedValueOnce(big).mockResolvedValueOnce(new Blob(['ok'], { type: 'image/jpeg' }));
+    global.fetch.mockResolvedValueOnce(ok({ sent: 1, total: 1 }));
+    await wrapper.find('[data-testid="slip-send-line"]').trigger('click');
+    await flushPromises();
+    expect(domToBlob).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ scale: 1.5 }));
+    expect(global.fetch.mock.calls.at(-1)[1].body.get('image').size).toBe(2);
+
+    const sends = global.fetch.mock.calls.length;
+    domToBlob.mockResolvedValue(big);
+    await wrapper.find('[data-testid="slip-send-line"]').trigger('click');
+    await flushPromises();
+    expect(global.fetch.mock.calls.length).toBe(sends);
+    expect(wrapper.find('[data-testid="slip-action-error"]').text()).toContain('圖片太大');
   });
 
   it('#6425: an estimate with no bill yet has no send button', async () => {
