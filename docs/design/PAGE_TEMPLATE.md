@@ -99,6 +99,7 @@ Before building, write three answers in the PR body, one line each. A page that 
 - [ ] Numeric columns right-aligned and tabular; totals under their columns; one status badge per row.
 - [ ] No sideways scroll of the body at 375; phone gutter 16px; controls at least 44px.
 - [ ] Loading, empty and error states exist and sit inside the card.
+- [ ] The screen makes a file (copied image, download, PDF, print)? Make it with 8 and with 20+ rows, on desktop and phone, **open the file** and read its last line. The window can look right while the file is cut (#6485, #6498 → #6507).
 - [ ] Design skills run in this order and named in the PR: `impeccable`, `make-interfaces-feel-better`, `web-design-guidelines`, `ui-ux-pro-max` for tables, forms and charts.
 - [ ] Sequencing §7 fixed items still pass (page guide selectors, landmarks, old scoped style removed).
 

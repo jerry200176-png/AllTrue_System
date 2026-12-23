@@ -1773,6 +1773,8 @@ const PAGES = [
           footerOnScreen: buttons.every((r) => r.bottom <= window.innerHeight && r.top >= box.top),
           actions: dialog.querySelectorAll('.slip-actions button').length,
           previewScrolls: preview ? preview.scrollWidth > preview.clientWidth : null,
+          // The image is captured at the paper's own height: content taller than the paper is cut off the PNG.
+          paperCut: preview ? preview.querySelector('.slip').scrollHeight - preview.querySelector('.slip').clientHeight : 0,
           retry: [...dialog.querySelectorAll('button')].some((b) => b.textContent.trim() === '再試一次'),
           labelled: !!dialog.getAttribute('aria-labelledby') && !!dialog.getAttribute('aria-describedby'),
         };
@@ -1782,6 +1784,7 @@ const PAGES = [
         expect(r.dialogOverflowX, 'the dialog does not scroll sideways').toBeLessThanOrEqual(1);
         expect(r.footerOnScreen, 'the buttons stay on screen').toBe(true);
         expect(r.labelled, 'the dialog has a name and a description').toBe(true);
+        expect(r.paperCut, 'the exported paper keeps every lesson row').toBeLessThanOrEqual(1);
         if (r.kind === 'loaded') expect(r.actions, 'download and both copy buttons are shown').toBe(3);
         else {
           expect(r.retry, 'a refusal offers 再試一次 inside the dialog').toBe(true);
@@ -1829,6 +1832,8 @@ const PAGES = [
           footerOnScreen: buttons.every((r) => r.bottom <= window.innerHeight && r.top >= box.top),
           actions: dialog.querySelectorAll('.receipt-actions button').length,
           previewScrolls: preview ? preview.scrollWidth > preview.clientWidth : null,
+          // The image is captured at the paper's own height: content taller than the paper is cut off the PNG.
+          paperCut: preview ? preview.querySelector('.slip').scrollHeight - preview.querySelector('.slip').clientHeight : 0,
           notices: dialog.querySelectorAll('.receipt-backfill-notice').length,
           retry: [...dialog.querySelectorAll('button')].some((b) => b.textContent.trim() === '再試一次'),
           labelled: !!dialog.getAttribute('aria-labelledby') && !!dialog.getAttribute('aria-describedby'),
@@ -1839,6 +1844,7 @@ const PAGES = [
         expect(r.dialogOverflowX, 'the dialog does not scroll sideways').toBeLessThanOrEqual(1);
         expect(r.footerOnScreen, 'the buttons stay on screen').toBe(true);
         expect(r.labelled, 'the dialog has a name and a description').toBe(true);
+        expect(r.paperCut, 'the exported paper keeps every lesson row').toBeLessThanOrEqual(1);
         if (r.kind === 'loaded') {
           expect(r.actions, 'later, print, download and both copy buttons are shown').toBe(5);
           expect(r.notices, 'the backfill and billing-mode notices are both shown').toBe(2);

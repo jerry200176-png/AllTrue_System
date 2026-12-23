@@ -25,7 +25,7 @@
         </Alert>
 
         <template v-else-if="doc">
-          <div class="slip-preview-wrap tw:flex tw:justify-start tw:overflow-x-auto tw:rounded-2xl tw:bg-muted tw:p-4">
+          <div class="slip-preview-wrap tw:flex tw:shrink-0 tw:justify-start tw:overflow-x-auto tw:rounded-2xl tw:bg-muted tw:p-4">
             <!-- What you see here is exactly the exported PNG. -->
             <BillingDocument ref="docRef" :doc="doc" />
           </div>
