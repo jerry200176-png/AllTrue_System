@@ -195,8 +195,9 @@ final class ClassSessionContractReassigner
 
     /**
      * #6530: a shared pool's lesson follows who teaches it. Call right after a director assigns a substitute:
-     * when that teacher teaches exactly one other running course of the same pool, the lesson moves to that course
-     * (and the substitute pair is retired) instead of staying under the wrong subject.
+     * when that teacher teaches exactly one other running course of the same pool AND their recorded subjects do not
+     * include this lesson's subject (the #6510 rule: they cannot be covering it), the lesson moves to that course and
+     * the substitute pair is retired. A teacher who may teach both subjects is a real substitute and stays one.
      *
      * @return null|array<string, mixed> null = not a pool lesson or no single match (the substitute stays as it is);
      *                                   otherwise reassign()'s result, which may carry `error` or `locked`.
@@ -204,7 +205,7 @@ final class ClassSessionContractReassigner
     public function followSubstitute(int $sessionId, int $teacherId, ?int $actorId): ?array
     {
         $old = StudentClass::query()->find((int) ClassSession::query()->whereKey($sessionId)->value('StudentClassID'));
-        if (!$old || $teacherId <= 0 || $teacherId === (int) $old->getAttribute('TeacherID')) {
+        if (!$old || $teacherId <= 0 || !\App\Services\AttendanceSubjectGuard::incompatible($old, $teacherId)) {
             return null;
         }
         // Never guess between two courses of the same teacher: one match or nothing.
