@@ -2485,7 +2485,7 @@ class ClassSessionController extends Controller
         }
 
         try {
-            $response = $this->runSubstituteTransaction(
+            return $this->runSubstituteTransaction(
                 $request,
                 $session,
                 $data,
@@ -2511,8 +2511,6 @@ class ClassSessionController extends Controller
                 $origStartTime,
                 $origEndTime
             );
-
-            return $this->followPoolSubject($request, $response, (int) $session->id, $newTeacherId, $hasReschedule);
         } catch (\App\Exceptions\SlotOccupiedException $e) {
             // #1161: moving the session onto an occupied slot is an expected domain
             // outcome (the active-only unique index would 1062). Surface an
@@ -2540,32 +2538,6 @@ class ClassSessionController extends Controller
                 'message' => config('app.debug') ? $e->getMessage() : '代課設定失敗，請稍後再試或聯絡管理員',
             ], 500);
         }
-    }
-
-    /**
-     * #6530: the substitute just assigned teaches another subject of the same shared pool, so the lesson becomes that
-     * subject's lesson. The substitution itself already succeeded; a refused move only adds a notice.
-     */
-    private function followPoolSubject(Request $request, mixed $response, int $sessionId, int $teacherId, bool $hasReschedule): mixed
-    {
-        // A substitute that also moved the lesson to another day is not one clean pair; leave it for a person.
-        if ($hasReschedule || !$response instanceof \Illuminate\Http\JsonResponse || !$response->isSuccessful()) {
-            return $response;
-        }
-        $actorId = optional($request->attributes->get('auth_user'))->id;
-        $moved = app(ClassSessionContractReassigner::class)->followSubstitute($sessionId, $teacherId, $actorId === null ? null : (int) $actorId);
-        if ($moved === null) {
-            return $response;
-        }
-        $ok = !isset($moved['error']) && !isset($moved['locked']);
-
-        // Both screens show `message` as it is, so the notice rides on it.
-        $notice = $ok ? '這位老師教的是同方案的另一科，這堂已改記為該科，堂數不變。'
-            : '這堂仍記在原科目：' . ($moved['error'] ?? '評量表已填寫，不能自動改科目');
-        $body = $response->getData(true);
-
-        return $response->setData(['message' => trim(($body['message'] ?? '代課設定完成') . ' ' . $notice), 'subject_moved' => $ok]
-            + ($ok ? ['new_student_class_id' => $moved['new_student_class_id']] : []) + $body);
     }
 
     /**
@@ -2610,6 +2582,11 @@ class ClassSessionController extends Controller
                 }
             }
             $currentCourse = StudentClass::query()->whereKey($courseId)->lockForUpdate()->firstOrFail();
+            // #6530: a pool lesson may be moved to a sibling course below. The reassigner needs the package lock taken
+            // before this transaction's first plain read (TD-102/TD-104), so take it now.
+            if ((int) $currentCourse->PackageID > 0) {
+                \App\Models\CoursePackage::query()->whereKey((int) $currentCourse->PackageID)->lockForUpdate()->get(['id']);
+            }
             $currentSession = ClassSession::query()->whereKey($session->id)->lockForUpdate()->first();
             if (!$currentSession || (int) $currentSession->StudentClassID !== $courseId
                 || Carbon::parse($currentSession->SessionDate)->toDateString() !== $origSessionDate
@@ -2623,7 +2600,30 @@ class ClassSessionController extends Controller
                 return response()->json(['code' => 'course_schedule_changed', 'message' => '課程的老師或上課分校剛剛異動，請重新整理後再試。'], 409);
             }
             if (AttendanceSubjectGuard::incompatible($currentCourse, $newTeacherId)) {
-                return response()->json(['code' => AttendanceSubjectGuard::CODE, 'message' => AttendanceSubjectGuard::MOVE], 422);
+                // #6530 (Founder 2026-12-23): a shared pool's lesson is not bound to a subject. This teacher cannot be
+                // covering the lesson's subject and teaches one other course of the same pool, so the lesson becomes
+                // that course's lesson, taught by its own teacher. No substitute rows, pool balance unchanged.
+                $targetId = $hasReschedule ? null : ClassSessionContractReassigner::substituteTarget($currentCourse, $newTeacherId);
+                if ($targetId === null) {
+                    return response()->json(['code' => AttendanceSubjectGuard::CODE, 'message' => AttendanceSubjectGuard::MOVE], 422);
+                }
+                $actorId = optional($request->attributes->get('auth_user'))->id;
+                $moved = app(ClassSessionContractReassigner::class)->reassign((int) $session->id, $targetId,
+                    '指定的老師是同方案另一科的老師，改記為該科', $actorId === null ? null : (int) $actorId, false, $newTeacherId);
+                if (isset($moved['locked'])) {
+                    return LearningRecordMutableOwnership::lockedResponse();
+                }
+                if (isset($moved['error'])) {
+                    return response()->json(['code' => AttendanceSubjectGuard::CODE, 'message' => $moved['error']], 422);
+                }
+
+                return response()->json([
+                    'message' => '這位老師教的是同方案的另一科，這堂已改記為該科並由他上課，堂數不變。',
+                    'subject_moved' => true,
+                    'class_session_id' => (int) $session->id,
+                    'new_student_class_id' => $targetId,
+                    'substitute_teacher_id' => $newTeacherId,
+                ]);
             }
             if ($capacityPayload !== null) {
                 if ((int) $currentCourse->room_id !== (int) $roomId || (string) $currentCourse->ClassType !== $classType) {

@@ -5330,8 +5330,9 @@ const onSubstituteV2Submit = async (submitPayload) => {
       if (patch) updateLocalSessionRow(courseKey, patch);
     }
 
-    if (json.restored_teacher_id != null) {
+    if (json.restored_teacher_id != null || json.subject_moved === true) {
       // #3780: a restore is not a new substitute -- confirm it, no substitute-undo (it would 409).
+      // #6530: neither is a shared-pool lesson that became the other subject's own lesson.
       toastRef.value?.show?.({ title: json.message || '已回復正班老師', description: ctx.student_name || '', variant: 'success', durationMs: 5000 });
       await loadCourses();
       return;

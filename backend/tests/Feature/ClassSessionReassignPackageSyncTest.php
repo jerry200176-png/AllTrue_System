@@ -428,45 +428,26 @@ class ClassSessionReassignPackageSyncTest extends TestCase
         $this->assertDatabaseHas('class_session_reassignments', ['class_session_id' => $session->id, 'old_student_class_id' => $from->ID, 'new_student_class_id' => $to->ID]);
     }
 
-    public function test_assigning_the_pools_other_teacher_as_substitute_moves_the_lesson_to_that_teachers_subject(): void
+    public function test_the_one_running_pool_course_of_a_teacher_is_the_target_and_two_are_never_guessed(): void
     {
-        [$session, $from, $to, $pkg, $anchor, $substitute] = $this->poolLessonTakenByTheOtherTeacher();
-        $reassigner = app(ClassSessionContractReassigner::class);
-        DB::table('Subject')->updateOrInsert(['id' => 65], ['Subject_Name' => 'English', 'School_id' => 1, 'Grade_no' => 1]);
-        DB::table('Subject')->updateOrInsert(['id' => 66], ['Subject_Name' => 'Math', 'School_id' => 1, 'Grade_no' => 1]);
+        [, $from, $to] = $this->poolLessonTakenByTheOtherTeacher();
+        $this->assertSame((int) $to->ID, ClassSessionContractReassigner::substituteTarget($from, (int) $to->TeacherID));
+        $this->assertNull(ClassSessionContractReassigner::substituteTarget($from, (int) $from->TeacherID));
+        $this->assertNull(ClassSessionContractReassigner::substituteTarget($from, 999999));
 
-        // The course's own teacher, a teacher outside the pool, or a pool teacher with no recorded subjects
-        // (who may really be covering this subject): nothing to follow.
-        $this->assertNull($reassigner->followSubstitute((int) $session->id, (int) $from->TeacherID, null));
-        $this->assertNull($reassigner->followSubstitute((int) $session->id, 999999, null));
-        $this->assertNull($reassigner->followSubstitute((int) $session->id, (int) $to->TeacherID, null));
-
-        // Allowed to teach both subjects: a real substitute, the lesson keeps its subject.
-        DB::table('teacher_subjects')->insert([['teacher_id' => $to->TeacherID, 'subject_id' => 66], ['teacher_id' => $to->TeacherID, 'subject_id' => 65]]);
-        $this->assertNull($reassigner->followSubstitute((int) $session->id, (int) $to->TeacherID, null));
-        $this->assertSame((int) $from->ID, (int) $session->fresh()->StudentClassID);
-
-        // Maths only: they cannot be covering English, so the lesson is theirs.
-        DB::table('teacher_subjects')->where('teacher_id', $to->TeacherID)->where('subject_id', 65)->delete();
-
-        $result = $reassigner->followSubstitute((int) $session->id, (int) $to->TeacherID, null);
-        $this->assertArrayNotHasKey('error', (array) $result);
-        $this->assertSame((int) $to->ID, (int) $session->fresh()->StudentClassID);
-        $this->assertSame(['superseded', 'superseded'], DB::table('schedules')->whereIn('id', [$anchor, $substitute])->orderBy('id')->pluck('status')->all());
-        $this->assertSame(0, (int) $pkg->fresh()->used_sessions, 'one shared pool: the balance must not move');
+        $this->createCourse((int) $from->StudentID, (int) $to->TeacherID, 69, (int) $from->PackageID);
+        $this->assertNull(ClassSessionContractReassigner::substituteTarget($from, (int) $to->TeacherID));
     }
 
-    public function test_a_substitute_who_teaches_two_courses_of_the_pool_is_never_guessed(): void
+    public function test_an_attended_pool_lesson_moved_to_the_other_subject_credits_that_courses_teacher(): void
     {
-        [$session, $from, $to] = $this->poolLessonTakenByTheOtherTeacher();
-        foreach ([65 => 'English', 66 => 'Math', 69 => 'Science'] as $id => $name) {
-            DB::table('Subject')->updateOrInsert(['id' => $id], ['Subject_Name' => $name, 'School_id' => 1, 'Grade_no' => 1]);
-        }
-        DB::table('teacher_subjects')->insert([['teacher_id' => $to->TeacherID, 'subject_id' => 66], ['teacher_id' => $to->TeacherID, 'subject_id' => 69]]);
-        $this->createCourse((int) $from->StudentID, (int) $to->TeacherID, 69, (int) $from->PackageID);
+        [$session, $from, $to] = $this->poolLessonTakenByTheOtherTeacher('attended');
+        StudentSignIn::query()->where('ClassSessionID', $session->id)->update(['TeacherID' => $from->TeacherID]);
 
-        $this->assertNull(app(ClassSessionContractReassigner::class)->followSubstitute((int) $session->id, (int) $to->TeacherID, null));
-        $this->assertSame((int) $from->ID, (int) $session->fresh()->StudentClassID);
+        $result = app(ClassSessionContractReassigner::class)->reassign((int) $session->id, (int) $to->ID, 'shared pool subject', null, false);
+        $this->assertArrayNotHasKey('error', $result);
+        // Once the pair is retired, part-time pay falls back to the sign-in's teacher: it must be who taught.
+        $this->assertSame((int) $to->TeacherID, (int) StudentSignIn::query()->where('ClassSessionID', $session->id)->value('TeacherID'));
     }
 
     public static function poolLessonStates(): array

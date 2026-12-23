@@ -5,10 +5,10 @@ updates:
       - director
       - super_admin
     importance: digest
-    title: 共用堂數代課會自動改成該科
-    summary: 共用堂數的堂次指定給同方案另一科老師時，系統直接改記為該科，堂數不變。
+    title: 共用堂數可直接改成另一科老師
+    summary: 指定同方案另一科老師時，那堂直接改成該科，堂數不變。
     items:
       - category: fixed
-        text: 老師不會再在點名頁看到別科的堂次；主任不用再另外按「改到其他合約」。
+        text: 不用再先代課再改合約；老師點名頁會顯示自己的科目。
     source_refs:
       - "changelog:2026-12-23:pool-substitute-auto-subject"
