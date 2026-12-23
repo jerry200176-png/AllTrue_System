@@ -580,7 +580,7 @@ onBeforeUnmount(() => {
   margin: 0 auto 16px;
   padding: 0 12px;
   min-height: 44px;
-  font-size: 0.875rem;
+  font: inherit;
   color: var(--ds-ink-mute);
   background: transparent;
   border: none;
