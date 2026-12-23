@@ -22,6 +22,7 @@ permissions:
 jobs:
   health-check:
     name: Pi System Health
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     environment: production-ssh
 
@@ -49,21 +50,22 @@ jobs:
           [ -z "$PI_USER" ]    && missing="$missing PI_USER"
           [ -z "$PI_SSH_KEY" ] && missing="$missing PI_SSH_KEY"
           [ -z "$PI_HOST_KEY" ] && missing="$missing PI_HOST_KEY"
-          if [ -n "$missing" ]; then
-            echo "::notice::Pi secrets 未設定（$missing）— 略過本次執行。請至 repo Settings → Secrets → Actions 設定後生效。"
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "configured=true" >> "$GITHUB_OUTPUT"
+          if [ -n "$missing" ] || [[ ! "$PI_USER" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]]; then
+            echo "::error::Required health configuration unavailable"
+            exit 1
           fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
 
       - name: Setup SSH
         if: steps.secrets.outputs.configured == 'true'
         env:
           PI_SSH_KEY: ${{ secrets.PI_SSH_KEY }}
-          PI_HOST_KEY: ${{ secrets.PI_HOST_KEY }}
         run: |
+          set -euo pipefail
+          umask 077
           mkdir -p ~/.ssh
-          echo "$PI_SSH_KEY" | tr -d '[:space:]' | base64 -d > ~/.ssh/pi_key
+          printf '%s' "$PI_SSH_KEY" | tr -d '[:space:]' | base64 -d > ~/.ssh/pi_key
+          test -s ~/.ssh/pi_key
           chmod 600 ~/.ssh/pi_key
 
       - name: Check Pi thermal telemetry
@@ -74,26 +76,33 @@ jobs:
           PI_HOST: ${{ secrets.PI_HOST }}
           PI_USER: ${{ secrets.PI_USER }}
         run: |
-          ssh -i ~/.ssh/pi_key \
+          set -euo pipefail
+          ssh -i ~/.ssh/pi_key -o IdentitiesOnly=yes -o ForwardAgent=no \
             -o ConnectTimeout=15 \
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile=~/.ssh/known_hosts \
             -o PasswordAuthentication=no \
             -o PubkeyAuthentication=yes \
-            ${PI_USER}@${PI_HOST} 'bash -s' < scripts/pi-thermal-check.sh
+            "${PI_USER}@${PI_HOST}" 'bash -s -- --summary' < scripts/pi-thermal-check.sh 2>/dev/null |
+            python3 -c 'import sys
+          value = sys.stdin.buffer.read(6)
+          if value == b"WARN\n":
+              print("::warning::Thermal telemetry requires private review")
+          elif value != b"OK\n":
+              sys.exit("::error::Thermal evidence was not verified")'
 
-      # #887: daily read-only hardening audit (firewall, SSH settings, fail2ban, listening ports). This repo is public:
-      # the log shows only the number of findings; the script sends details to the private ops channel (Mondays).
-      # A finding is a warning on the run, never a red run, so the other checks keep their signal.
+      # Preserve the remaining measurements, then fail the whole job on unknown/unsafe checks.
       - name: Host hardening audit (read-only)
+        id: hardening
         if: steps.secrets.outputs.configured == 'true'
         continue-on-error: true
         env:
           PI_HOST: ${{ secrets.PI_HOST }}
           PI_USER: ${{ secrets.PI_USER }}
         run: |
-          ssh -i ~/.ssh/pi_key \
+          set -euo pipefail
+          ssh -i ~/.ssh/pi_key -o IdentitiesOnly=yes -o ForwardAgent=no \
             -o ConnectTimeout=15 \
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
@@ -102,7 +111,10 @@ jobs:
             -o PubkeyAuthentication=yes \
             -o ServerAliveInterval=15 \
             -o ServerAliveCountMax=4 \
-            ${PI_USER}@${PI_HOST} 'bash -s' < scripts/pi-host-hardening-audit.sh
+            "${PI_USER}@${PI_HOST}" 'bash -s -- --summary' < scripts/pi-host-hardening-audit.sh 2>/dev/null |
+            python3 -c 'import sys
+          if sys.stdin.buffer.read(4) != b"OK\n":
+              sys.exit("::error::Host control evidence was not verified")'
 
       - name: Run health checks on Pi
         if: steps.secrets.outputs.configured == 'true'
@@ -110,167 +122,21 @@ jobs:
           PI_HOST: ${{ secrets.PI_HOST }}
           PI_USER: ${{ secrets.PI_USER }}
         run: |
-          ssh -i ~/.ssh/pi_key \
+          set -euo pipefail
+          ssh -i ~/.ssh/pi_key -o IdentitiesOnly=yes -o ForwardAgent=no \
             -o ConnectTimeout=15 \
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile=~/.ssh/known_hosts \
             -o PasswordAuthentication=no \
             -o PubkeyAuthentication=yes \
-            ${PI_USER}@${PI_HOST} bash << 'REMOTE'
-          set -e
-          WARNINGS=""
-          CRITICALS=""
-
-          # ── 1. 磁碟空間 ──────────────────────────────────────────────
-          DISK_PCT=$(df / | awk 'NR==2 {gsub(/%/,""); print $5}')
-          echo "磁碟使用率：${DISK_PCT}%"
-          if [ "$DISK_PCT" -gt 95 ]; then
-            CRITICALS="${CRITICALS}🔴 磁碟使用率 ${DISK_PCT}% > 95% — 緊急！\n"
-          elif [ "$DISK_PCT" -gt 85 ]; then
-            WARNINGS="${WARNINGS}⚠️ 磁碟使用率 ${DISK_PCT}% > 85%\n"
-          fi
-
-          # ── 3. 備份年齡驗證 ──────────────────────────────────────────
-          BACKUP_DIR="/home/admin/backups/sixhour"
-          if [ -d "$BACKUP_DIR" ]; then
-            LATEST=$(ls "$BACKUP_DIR"/alltrue_6h_*.sql.gz 2>/dev/null | sort | tail -1)
-            if [ -z "$LATEST" ]; then
-              CRITICALS="${CRITICALS}🔴 備份目錄無任何 .sql.gz 檔案！\n"
-            else
-              BASENAME=$(basename "$LATEST")
-              STAMP=$(echo "$BASENAME" | sed -nE 's/^alltrue_6h_([0-9]{4}-[0-9]{2}-[0-9]{2})_([0-9]{2})([0-9]{2})\.sql\.gz$/\1 \2:\3/p')
-              if [ -n "$STAMP" ]; then
-                BACKUP_TS=$(date -d "$STAMP" +%s)
-                AGE_HOURS=$(( ( $(date +%s) - BACKUP_TS ) / 3600 ))
-              else
-                AGE_HOURS=$(( ( $(date +%s) - $(stat -c %Y "$LATEST") ) / 3600 ))
-                WARNINGS="${WARNINGS}⚠️ 備份檔名無法解析時間，已 fallback 到 mtime：${BASENAME}\n"
-              fi
-              echo "最新備份年齡：${AGE_HOURS} 小時（${LATEST}）"
-              if [ "$AGE_HOURS" -gt 24 ]; then
-                CRITICALS="${CRITICALS}🔴 最新備份已 ${AGE_HOURS} 小時！可能備份失敗！\n"
-              elif [ "$AGE_HOURS" -gt 8 ]; then
-                WARNINGS="${WARNINGS}⚠️ 最新備份已 ${AGE_HOURS} 小時未更新 (> 8hr)\n"
-              fi
-            fi
-          else
-            CRITICALS="${CRITICALS}🔴 備份目錄 ${BACKUP_DIR} 不存在\n"
-          fi
-
-          # ── 3b. Laravel scheduler 心跳（R68：schedule:list 顯示 Next Due ≠ 有在跑）──
-          # schedule:run 由 cron 每分鐘執行並 append schedule.log；超過 10 分鐘未更新
-          # = driver 死亡（2026-07-10 事故：Kernel 8 個夜間任務從未執行過，靜默數週）。
-          SCHED_LOG="/home/admin/logs/schedule.log"
-          if [ -f "$SCHED_LOG" ]; then
-            SCHED_AGE_MIN=$(( ( $(date +%s) - $(stat -c %Y "$SCHED_LOG") ) / 60 ))
-            echo "scheduler 心跳：${SCHED_AGE_MIN} 分鐘前"
-            if [ "$SCHED_AGE_MIN" -gt 10 ]; then
-              CRITICALS="${CRITICALS}🔴 Laravel scheduler 心跳停止 ${SCHED_AGE_MIN} 分鐘（schedule:run cron 死亡？）\n"
-            fi
-          else
-            CRITICALS="${CRITICALS}🔴 ${SCHED_LOG} 不存在 — Laravel scheduler 無 driver（見 #1127）\n"
-          fi
-
-          # ── 3b.1. Cache lock permission diagnostic (#2327) ─────────────
-          # #6387: the nightly attachment move reports directory_unwritable. Metadata only (mode, owner, group,
-          # counts); nothing is created or changed, and no folder ids or group lists are printed (public log).
-          for ATTACH_PATH in /home/admin/backend/storage/app /home/admin/backend/storage/app/bug-reports \
-            /home/admin/backend/storage/app/public /home/admin/backend/storage/app/public/bug-reports; do
-            if [ -e "$ATTACH_PATH" ]; then
-              stat -c 'attachment_path=%n exists=true mode=%a owner=%U group=%G' "$ATTACH_PATH" 2>/dev/null \
-                || echo "attachment_path=${ATTACH_PATH} exists=true stat=denied"
-              if test -w "$ATTACH_PATH" && test -x "$ATTACH_PATH"; then echo "attachment_access path=${ATTACH_PATH} result=writable"; else echo "attachment_access path=${ATTACH_PATH} result=not_writable"; fi
-              if id -Gn | tr ' ' '\n' | grep -qxF "$(stat -c %G "$ATTACH_PATH" 2>/dev/null)"; then echo "scheduler_in_folder_group path=${ATTACH_PATH} result=yes"; else echo "scheduler_in_folder_group path=${ATTACH_PATH} result=no"; fi
-            else
-              echo "attachment_path=${ATTACH_PATH} exists=false_or_hidden"
-            fi
-          done
-          # The refusing folder can be a per-report child the web user created: count children by mode and owner.
-          find /home/admin/backend/storage/app/bug-reports -mindepth 1 -maxdepth 2 -type d -printf 'attachment_child mode=%m owner=%u group=%g\n' 2>/dev/null | sort | uniq -c || true
-          echo "attachment_children_not_writable=$(find /home/admin/backend/storage/app/bug-reports -mindepth 1 -maxdepth 2 -type d ! -writable 2>/dev/null | wc -l)"
-          stat -c 'schedule_log owner=%U' /home/admin/logs/schedule.log 2>/dev/null || true
-          # Read-only by contract: inspect metadata and use test -w under the
-          # observed/probable runtime identities. Never create, truncate, or
-          # delete a cache file from a health check.
-          CACHE_ROOT="/home/admin/backend/storage/framework/cache"
-          CACHE_PATHS=(
-            "$CACHE_ROOT"
-            "$CACHE_ROOT/data"
-            "$CACHE_ROOT/data/d0/cc"
-          )
-          SCHEDULER_USER="$(id -un)"
-          echo "cache_permission_diagnostic=read-only"
-          echo "scheduler_shell_user=${SCHEDULER_USER}"
-          for CACHE_PATH in "${CACHE_PATHS[@]}"; do
-            if [ ! -e "$CACHE_PATH" ]; then
-              echo "cache_path=${CACHE_PATH} exists=false"
-              continue
-            fi
-            stat -c 'cache_path=%n exists=true mode=%a owner=%U group=%G' "$CACHE_PATH"
-            for PROBE_USER in "$SCHEDULER_USER" www-data; do
-              if ! id "$PROBE_USER" >/dev/null 2>&1; then
-                echo "cache_access user=${PROBE_USER} path=${CACHE_PATH} result=identity_missing"
-                continue
-              fi
-              if [ "$PROBE_USER" = "$SCHEDULER_USER" ]; then
-                if test -w "$CACHE_PATH"; then
-                  echo "cache_access user=${PROBE_USER} path=${CACHE_PATH} result=writable"
-                else
-                  echo "cache_access user=${PROBE_USER} path=${CACHE_PATH} result=not_writable"
-                  WARNINGS="${WARNINGS}⚠️ cache path not writable by scheduler shell user ${PROBE_USER}: ${CACHE_PATH}\n"
-                fi
-              elif command -v sudo >/dev/null 2>&1 && sudo -n -u "$PROBE_USER" test -w "$CACHE_PATH" 2>/dev/null; then
-                echo "cache_access user=${PROBE_USER} path=${CACHE_PATH} result=writable"
-              elif command -v sudo >/dev/null 2>&1; then
-                echo "cache_access user=${PROBE_USER} path=${CACHE_PATH} result=not_writable_or_probe_denied"
-              else
-                echo "cache_access user=${PROBE_USER} path=${CACHE_PATH} result=probe_unavailable"
-              fi
-            done
-          done
-
-          # ── 3c. 夜間任務輸出證據（#1127 / Phase 1）──────────────────
-          # Exit code = execution_healthy only. Reconciliation residuals → WARNINGS
-          # (must not conflate no-run / failed job with expected zero-work / data baseline).
-          EVIDENCE_DATE=$(TZ=Asia/Taipei date +%F)
-          set +e
-          EVIDENCE_OUTPUT=$(cd /home/admin/backend && /usr/bin/php8.2 artisan scheduler:evidence-summary --date="$EVIDENCE_DATE" 2>&1)
-          EVIDENCE_RC=$?
-          set -e
-          echo "scheduler job evidence: ${EVIDENCE_OUTPUT}"
-          if [ "$EVIDENCE_RC" -ne 0 ]; then
-            CRITICALS="${CRITICALS}🔴 夜間 scheduler 執行證據失敗（no-run/failed/partial/unknown — 見 #1127/#1317）\n"
-          else
-            RECON_STATUS=$(printf '%s' "$EVIDENCE_OUTPUT" | /usr/bin/php8.2 -r '$j=json_decode(stream_get_contents(STDIN),true); echo $j["reconciliation_baseline"]["status"]??"unknown";' 2>/dev/null || echo unknown)
-            if [ "$RECON_STATUS" = "amber" ] || [ "$RECON_STATUS" = "red" ]; then
-              WARNINGS="${WARNINGS}⚠️ reconciliation baseline ${RECON_STATUS}（data residuals — 不自動 repair；見 #1317）\n"
-            fi
-          fi
-
-          # Stale evidence: ledger older than 36h after overnight window should RED
-          LEDGER="/home/admin/backend/storage/logs/scheduler-evidence/${EVIDENCE_DATE}.jsonl"
-          if [ -f "$LEDGER" ]; then
-            LEDGER_AGE_H=$(( ( $(date +%s) - $(stat -c %Y "$LEDGER") ) / 3600 ))
-            echo "evidence ledger age: ${LEDGER_AGE_H}h"
-            if [ "$LEDGER_AGE_H" -gt 36 ]; then
-              CRITICALS="${CRITICALS}🔴 scheduler evidence stale ${LEDGER_AGE_H}h\n"
-            fi
-          fi
-
-          # ── 4. 輸出結果 ──────────────────────────────────────────────
-          if [ -n "$WARNINGS" ]; then
-            echo "=== ⚠️ WARNINGS（不使 workflow 失敗）==="
-            printf "$WARNINGS"
-          fi
-          if [ -n "$CRITICALS" ]; then
-            echo "=== 🔴 CRITICALS ==="
-            printf "$CRITICALS"
-            exit 1   # 只有 critical 才讓 GitHub Actions 判定 failure
-          else
-            echo "✅ 無 critical 指標"
-          fi
-          REMOTE
+            "${PI_USER}@${PI_HOST}" 'bash -s' < scripts/pi-health-snapshot.sh 2>/dev/null |
+            python3 -c 'import sys
+          value = sys.stdin.buffer.read(6)
+          if value == b"WARN\n":
+              print("::warning::Local checks completed with warnings. Review privately.")
+          elif value != b"OK\n":
+              sys.exit("::error::Local evidence was not verified")'
 
       - name: Read observed production runtime identity
         id: runtime
@@ -279,7 +145,7 @@ jobs:
           set -euo pipefail
           observed_at="$(date --iso-8601=seconds)"
           set +e
-          manifest="$(curl --fail --silent --show-error --max-time 10 https://daan.lifenet.com.tw/deployment.json 2>/dev/null)"
+          manifest="$(curl --fail --silent --show-error --max-filesize 65536 --max-time 10 https://daan.lifenet.com.tw/deployment.json 2>/dev/null | head -c 65537)"
           curl_rc=$?
           set -e
           if [ "$curl_rc" -ne 0 ]; then
@@ -289,6 +155,7 @@ jobs:
             exit 0
           fi
           sha="$(printf '%s' "$manifest" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("backend_sha") or "UNKNOWN")')"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ || "$sha" == UNKNOWN ]] || exit 1
           echo "sha=${sha}" >> "$GITHUB_OUTPUT"
           echo "observed_at=${observed_at}" >> "$GITHUB_OUTPUT"
           echo "runtime_sha_observed=${sha}"
@@ -299,116 +166,45 @@ jobs:
         env:
           PI_HOST: ${{ secrets.PI_HOST }}
           PI_USER: ${{ secrets.PI_USER }}
-          PI_SSH_KEY: ${{ secrets.PI_SSH_KEY }}
           RUNTIME_SHA_OBSERVED: ${{ steps.runtime.outputs.sha }}
           RUNTIME_OBSERVED_AT: ${{ steps.runtime.outputs.observed_at }}
           CAPACITY_WINDOW_END: ${{ inputs.capacity_window_end }}
         run: |
           set -euo pipefail
           mkdir -p out
-          tmp="out/capacity-baseline.json.tmp"
-          rm -f "$tmp" out/capacity-baseline.json
+          umask 077
+          tmp="$(mktemp "$RUNNER_TEMP/capacity.XXXXXXXX")"
+          trap 'rm -f -- "$tmp"' EXIT
+          rm -f out/capacity-baseline.json
           script_b64="$(base64 -w0 scripts/infra/capacity_log_aggregate.py)"
           remote_sha="$(printf '%q' "$RUNTIME_SHA_OBSERVED")"
           remote_at="$(printf '%q' "$RUNTIME_OBSERVED_AT")"
           window_arg=""
           if [ -n "$CAPACITY_WINDOW_END" ]; then
+            [[ "$CAPACITY_WINDOW_END" =~ ^[0-9T:+.Z-]{10,35}$ ]] || exit 1
             window_arg="--window-end $(printf '%q' "$CAPACITY_WINDOW_END")"
           fi
-          remote_command="RUNTIME_SHA_OBSERVED=${remote_sha} RUNTIME_OBSERVED_AT=${remote_at} bash -c 'base64 -d | timeout 55s python3 - --perf-dir /home/admin/backend/storage/logs --access-dir /var/log/apache2 ${window_arg} --days 7 --max-bytes 134217728 --max-line-bytes 65536 --max-records 200000 --max-output-bytes 65536'"
+          remote_command="RUNTIME_SHA_OBSERVED=${remote_sha} RUNTIME_OBSERVED_AT=${remote_at} bash -c 'base64 -d | timeout 55s python3 - --perf-dir \"\$HOME/backend/storage/logs\" --access-dir /var/log/apache2 ${window_arg} --days 7 --max-bytes 134217728 --max-line-bytes 65536 --max-records 200000 --max-output-bytes 65536'"
           set +e
-          printf '%s' "$script_b64" | ssh -i ~/.ssh/pi_key \
+          printf '%s' "$script_b64" | ssh -i ~/.ssh/pi_key -o IdentitiesOnly=yes -o ForwardAgent=no \
             -o ConnectTimeout=15 \
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile=~/.ssh/known_hosts \
             -o PasswordAuthentication=no \
             -o PubkeyAuthentication=yes \
-            "${PI_USER}@${PI_HOST}" "$remote_command" > "$tmp"
+            "${PI_USER}@${PI_HOST}" "$remote_command" 2>/dev/null | head -c 65537 > "$tmp"
           ssh_rc=$?
           set -e
           if [ "$ssh_rc" -ne 0 ]; then
             rm -f "$tmp"
-            echo "::error::capacity baseline executor failed with rc=${ssh_rc}"
+            echo "::error::Capacity check failed"
             exit "$ssh_rc"
           fi
-          python3 - "$tmp" <<'PY'
-          import json
-          import sys
-          from pathlib import Path
-
-          path = Path(sys.argv[1])
-          if not path.is_file() or path.stat().st_size == 0:
-              raise SystemExit("capacity baseline output is empty")
-          if path.stat().st_size > 65536:
-              raise SystemExit("capacity baseline output exceeds 64KiB")
-          data = json.loads(path.read_text(encoding="utf-8"))
-          required = {
-              "schema", "collection_status", "generated_at", "window", "runtime",
-              "limits", "read", "perf", "apache_access", "safety",
-          }
-          missing = required - data.keys()
-          if missing:
-              raise SystemExit(f"capacity baseline schema missing: {sorted(missing)}")
-          if data["collection_status"] not in {"complete", "partial", "unavailable"}:
-              raise SystemExit("invalid collection_status")
-          if data["safety"] != {
-              "raw_logs_emitted": False,
-              "query_strings_emitted": False,
-              "identifiers_emitted": False,
-              "safe_route_templates_only": True,
-              "source_file_contents_emitted": False,
-          }:
-              raise SystemExit("capacity baseline safety contract failed")
-          allowed = {
-              "/api/v1/learning-records",
-              "/api/v1/learning-records/{id}",
-              "/api/v1/notifications/unread-count",
-              "/api/v1/class-sessions",
-              "/api/v1/students",
-              "/api/v1/students/{id}",
-              "/api/v1/student-classes",
-              "/api/v1/student-classes/import",
-              "/api/v1/student-classes/export",
-              "/api/v1/student-classes/session-dates",
-              "/api/v1/student-classes/sync",
-              "/api/v1/student-classes/{id}",
-              "/api/v1/student-classes/{id}/editability",
-              "/api/v1/student-classes/{id}/package-conversion-preview",
-              "/api/v1/student-classes/{id}/convert-to-package",
-              "/api/v1/student-classes/{id}/confirm-payment",
-              "/api/v1/student-classes/{id}/renewal-preview",
-              "/api/v1/student-classes/{id}/renewal-confirm",
-              "/api/v1/student-classes/{id}/purchase-batch",
-              "/api/v1/student-classes/{id}/convert-trial",
-              "/api/v1/student-classes/{id}/renew-monthly",
-              "/api/v1/student-classes/{id}/invoices",
-              "/api/v1/student-classes/{id}/add-session",
-              "/api/v1/student-classes/{id}/add-session/check",
-              "/api/v1/student-classes/{id}/pause",
-              "/api/v1/student-classes/{id}/transfer-sessions",
-              "/api/v1/student-classes/{id}/billing-correction",
-              "/api/v1/student-classes/{id}/contract-amendment/preview",
-              "/api/v1/student-classes/{id}/contract-amendment",
-              "/api/v1/student-classes/{id}/charge-correction",
-              "/api/v1/student-classes/{id}/split-contract/preview",
-              "/api/v1/student-classes/{id}/split-contract",
-              "/api/v1/student-classes/{id}/recover-transfer-sessions",
-              "/api/v1/student-classes/{id}/continue-tutoring",
-              "/api/v1/student-classes/{id}/manual-sessions/check",
-              "/api/v1/student-classes/{id}/manual-sessions",
-              "OTHER",
-          }
-          for section in (data["perf"], data["apache_access"]):
-              for row in section.get("routes", []):
-                  if row.get("route") not in allowed:
-                      raise SystemExit("unknown route template in output")
-          path.replace(path.with_name("capacity-baseline.json"))
-          print(f"validated capacity baseline: status={data['collection_status']}")
-          PY
+          python3 -B scripts/infra/public_capacity.py "$tmp" out/capacity-baseline.json
 
       - name: Upload capacity baseline artifact
-        if: always() && steps.secrets.outputs.configured == 'true' && inputs.collect_capacity_baseline == true
+        if: steps.capacity_baseline.outcome == 'success' && inputs.collect_capacity_baseline == true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: alltrue-capacity-baseline-${{ github.run_id }}
@@ -417,51 +213,57 @@ jobs:
           retention-days: 14
 
       - name: UptimeRobot status check
+        if: always() && !cancelled()
         env:
           UPTIMEROBOT_API_KEY: ${{ secrets.UPTIMEROBOT_API_KEY }}
         run: |
-          if [ -z "$UPTIMEROBOT_API_KEY" ]; then
-            echo "::notice::UPTIMEROBOT_API_KEY 未設定 — 略過 UptimeRobot 檢查"
-            exit 0
-          fi
-          curl -s -X POST "https://api.uptimerobot.com/v2/getMonitors" \
-            -H "Content-Type: application/x-www-form-urlencoded" \
-            -d "api_key=${UPTIMEROBOT_API_KEY}&format=json&logs=0" \
-            -o /tmp/ur_response.json
+          python3 - <<'PYEOF'
+          import json, os, sys, urllib.parse, urllib.request
 
-          python3 - /tmp/ur_response.json << 'PYEOF'
-          import json, sys
-          path = sys.argv[1]
-          with open(path) as f:
-              data = json.load(f)
-          if data.get("stat") != "ok":
-              print(f"::warning::UptimeRobot API error: {data}")
-              sys.exit(0)
-          monitors = data.get("monitors", [])
-          if not monitors:
-              print("::warning::UptimeRobot: no monitors found")
-              sys.exit(0)
-          all_up = True
-          for m in monitors:
-              status = m.get("status")
-              name = m.get("friendly_name", "?")
-              # status: 2=up, 8=seems down, 9=down, 0=paused, 1=not checked yet
-              if status == 2:
-                  print(f"✅ UP   — {name}")
-              elif status in (8, 9):
-                  print(f"🔴 DOWN — {name} (status={status})")
-                  all_up = False
-              else:
-                  print(f"⚠️  WARN — {name}: status={status}")
-          if not all_up:
-              print("::error::UptimeRobot reports monitor is DOWN!")
-              sys.exit(1)
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          def unique(items):
+              values = dict(items)
+              if len(values) != len(items):
+                  raise ValueError
+              return values
+
+          def invalid(_):
+              raise ValueError
+
+          try:
+              key = os.environ.get("UPTIMEROBOT_API_KEY")
+              if not key:
+                  raise ValueError
+              form = urllib.parse.urlencode({"api_key": key, "format": "json", "logs": 0}).encode()
+              opener = urllib.request.build_opener(NoRedirect())
+              with opener.open("https://api.uptimerobot.com/v2/getMonitors", form, timeout=15) as response:
+                  payload = response.read(2000001)
+                  if len(payload) > 2000000:
+                      raise ValueError
+                  data = json.loads(payload, object_pairs_hook=unique, parse_constant=invalid)
+              monitors = data["monitors"]
+              if (data.get("stat") != "ok" or not isinstance(monitors, list) or not monitors
+                      or any(type(m["status"]) is not int or m["status"] != 2 for m in monitors)
+                      or type(data["pagination"]["total"]) is not int
+                      or data["pagination"]["total"] != len(monitors)):
+                  raise ValueError
+          except Exception:
+              sys.exit("::error::External availability checks failed or incomplete")
+          print("External availability checks passed")
           PYEOF
 
-      - name: Enforce thermal safety result
-        if: always() && steps.secrets.outputs.configured == 'true' && steps.thermal.outcome == 'failure'
+      - name: Enforce host hardening result
+        if: always() && steps.hardening.outcome != 'success'
         run: |
-          echo "::error::Pi thermal telemetry is unsafe or unavailable; see the thermal check output."
+          echo "::error::Host controls failed or could not be confirmed"
+          exit 1
+
+      - name: Enforce thermal safety result
+        if: always() && steps.secrets.outputs.configured == 'true' && steps.thermal.outcome != 'success'
+        run: |
+          echo "::error::Thermal evidence unavailable or unsafe. Review privately."
           exit 1
 
       # A red nightly check (incl. bugs:verify-reproductions drift, #4659) otherwise sits in the Actions tab; push it to the
@@ -474,9 +276,13 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          ssh -i ~/.ssh/pi_key -o BatchMode=yes -o ConnectTimeout=20 -o IdentitiesOnly=yes \
+          ssh -i ~/.ssh/pi_key -o ForwardAgent=no -o BatchMode=yes -o ConnectTimeout=20 -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts \
-            "${PI_USER}@${PI_HOST}" "bash /home/admin/scripts/monitor-alert.sh notify '🖥️ Pi Health Monitor（每日排程）失敗，含夜間資料不變式檢查：${RUN_URL}'"
+            "${PI_USER}@${PI_HOST}" "bash \"\$HOME/scripts/monitor-alert.sh\" notify '🖥️ Pi Health Monitor（每日排程）失敗，含夜間資料不變式檢查：${RUN_URL}'" >/dev/null 2>/dev/null
+
+      - name: Remove ephemeral client key
+        if: always()
+        run: rm -f -- "$HOME/.ssh/pi_key"
 
       - name: Report to GitHub Step Summary
         if: always()
