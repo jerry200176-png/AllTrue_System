@@ -51,15 +51,21 @@ class SubstituteScheduleService
         if (DB::transactionLevel() < 1) {
             throw new \LogicException('Locking substitute records requires a transaction.');
         }
-        $subs = DB::table('schedules')->where('student_course_id', $courseId)->where('schedule_date', $date)
-            ->whereRaw('LEFT(start_time, 5) = ?', [substr($startTime, 0, 5)])
-            ->where('status', 'scheduled')->where('teacher_id', $teacherId)->whereNotNull('original_schedule_id')
-            ->where('type', 'normal')->lockForUpdate()->get(['id', 'original_schedule_id', 'branch_id']);
-        $anchor = $subs->count() === 1 ? DB::table('schedules')->where('id', $subs[0]->original_schedule_id)
-            ->where('student_course_id', $courseId)->where('status', 'rescheduled')->whereNull('original_schedule_id')
-            ->lockForUpdate()->value('id') : null;
+        // Every row of this course at the slot, plus anything hanging off them. A lesson that was also re-dated
+        // (anchor on another day) or has extra links is not a simple substitution: retiring it would revive the old slot.
+        $hm = substr($startTime, 0, 5);
+        $slot = DB::table('schedules')->where('student_course_id', $courseId)->where('schedule_date', $date)
+            ->whereRaw('LEFT(start_time, 5) = ?', [$hm])->where('status', '<>', Schedule::STATUS_SUPERSEDED)
+            ->lockForUpdate()->get(['id', 'original_schedule_id', 'branch_id', 'status', 'type', 'teacher_id']);
+        $sub = $slot->first(fn ($r) => $r->status === 'scheduled' && $r->type === 'normal' && (int) $r->teacher_id === $teacherId && $r->original_schedule_id !== null);
+        $anchor = $sub ? $slot->first(fn ($r) => (int) $r->id === (int) $sub->original_schedule_id && $r->status === 'rescheduled'
+            && $r->type === 'normal' && $r->original_schedule_id === null && (int) $r->branch_id === (int) $sub->branch_id) : null;
+        if (!$anchor || $slot->count() !== 2 || DB::table('schedules')->whereIn('original_schedule_id', [$anchor->id, $sub->id])
+            ->where('id', '<>', $sub->id)->where('status', '<>', Schedule::STATUS_SUPERSEDED)->lockForUpdate()->exists()) {
+            return null;
+        }
 
-        return $anchor ? ['campus' => (int) $subs[0]->branch_id, 'anchor' => (int) $anchor, 'substitute' => (int) $subs[0]->id] : null;
+        return ['campus' => (int) $sub->branch_id, 'anchor' => (int) $anchor->id, 'substitute' => (int) $sub->id];
     }
 
     /** Both rows must have been locked and checked by the caller in the same transaction. */

@@ -105,7 +105,9 @@ final class ClassSessionContractReassigner
                 || $ledgerNet > 0
                 || $hasOldPackageDebit;
 
-            DB::table('ClassSession')->where('id', $session->id)->update(['StudentClassID' => $newId, 'updated_at' => now()]);
+            DB::table('ClassSession')->where('id', $session->id)->update(['StudentClassID' => $newId, 'updated_at' => now()]
+                // A lesson that carries its own subject follows the course it now belongs to (timeline, learning plan).
+                + (isset($pair) && $session->SubjectID !== null ? ['SubjectID' => (int) $new->getAttribute('SubjectID')] : []));
             DB::table('StudentSingIn')->where('ClassSessionID', $session->id)->update(['StudentClassID' => $newId]
                 + (isset($pair) ? ['SubjectID' => (int) $new->getAttribute('SubjectID')] : []));
             if (isset($pair) && is_array($pair) && $pair !== []) {
@@ -199,9 +201,17 @@ final class ClassSessionContractReassigner
             return collect();
         }
 
+        // Paid per-lesson courses taught at the student's own campus only: never a free study hall, a monthly course,
+        // or a cross-campus course (the substitute lookup decides by the home campus).
+        $home = (int) DB::table('Student')->where('id', $old->getAttribute('StudentID'))->value('CampusID');
+        $plain = static fn (StudentClass $c): bool => $c->getAttribute('ScheduleMode') === 'count'
+            && $c->getAttribute('ClassType') !== 'tutoring' && $c->teachingCampusId() === $home;
+        if (!$plain($old)) {
+            return collect();
+        }
+
         return StudentClass::query()->where('PackageID', $pkg)->where('StudentID', $old->getAttribute('StudentID'))
-            ->where('SubjectID', '!=', $old->getAttribute('SubjectID'))->orderBy('ID')->get()
-            ->filter(fn (StudentClass $c) => $c->teachingCampusId() === $old->teachingCampusId())->values();
+            ->where('SubjectID', '!=', $old->getAttribute('SubjectID'))->orderBy('ID')->get()->filter($plain)->values();
     }
 
     /**
