@@ -196,6 +196,77 @@ class ClosedCourseReminderCensusTest extends TestCase
         $this->assertSame(1, $row['detail']['director_inbox_cases']);
     }
 
+    public function test_detects_paid_package_above_two_sessions_when_closed_member_still_owes_or_has_pending_report(): void
+    {
+        // Paid package with remaining_sessions > 2 whose closed member still has an unpaid invoice (AlertController::tuition mayOweSql branch).
+        $owedPkg = CoursePackage::create([
+            'student_id' => $this->student->id,
+            'campus_id' => $this->campus->id,
+            'name' => '已付標記但成員仍欠費方案',
+            'billing_mode' => CoursePackage::BILLING_MODE_SESSION,
+            'total_sessions' => 10,
+            'remaining_sessions' => 5,
+            'used_sessions' => 5,
+            'paid' => true,
+            'stop' => false,
+            'enabled' => true,
+        ]);
+        $owedMember = $this->makeCourse(['PackageID' => $owedPkg->id, 'Stop' => 1, 'Paid' => 0, 'closed_reason' => 'settled']);
+        $this->makeInvoice($owedMember, ['Status' => 'unpaid', 'TotalAmount' => 5000, 'PaidAmount' => 0]);
+
+        // Paid package with remaining_sessions > 2 whose closed member still has a pending payment report.
+        $reportPkg = CoursePackage::create([
+            'student_id' => $this->student->id,
+            'campus_id' => $this->campus->id,
+            'name' => '已付標記但有待確認回報方案',
+            'billing_mode' => CoursePackage::BILLING_MODE_SESSION,
+            'total_sessions' => 10,
+            'remaining_sessions' => 6,
+            'used_sessions' => 4,
+            'paid' => true,
+            'stop' => false,
+            'enabled' => true,
+        ]);
+        $reportMember = $this->makeCourse(['PackageID' => $reportPkg->id, 'Stop' => 1, 'Paid' => 1, 'closed_reason' => 'completed']);
+        $this->makeInvoice($reportMember, ['Status' => 'paid', 'TotalAmount' => 5000, 'PaidAmount' => 5000]);
+        DB::table('payment_reports')->insert([
+            'StudentID' => $this->student->id,
+            'StudentClassID' => $reportMember->ID,
+            'reported_by_name' => '合成家長',
+            'reported_amount' => 5000,
+            'payment_method' => 'transfer',
+            'payment_date' => '2026-10-05',
+            'status' => 'pending',
+            'report_token_hash' => hash('sha256', 'syn-report-' . $reportMember->ID),
+            'token_expires_at' => now()->addDays(7),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        // Paid package with remaining_sessions > 2 whose closed member is fully settled and has no pending report: NOT a leak.
+        $cleanPkg = CoursePackage::create([
+            'student_id' => $this->student->id,
+            'campus_id' => $this->campus->id,
+            'name' => '已付且成員結清方案',
+            'billing_mode' => CoursePackage::BILLING_MODE_SESSION,
+            'total_sessions' => 10,
+            'remaining_sessions' => 5,
+            'used_sessions' => 5,
+            'paid' => true,
+            'stop' => false,
+            'enabled' => true,
+        ]);
+        $cleanMember = $this->makeCourse(['PackageID' => $cleanPkg->id, 'Stop' => 1, 'Paid' => 1, 'closed_reason' => 'completed']);
+        $this->makeInvoice($cleanMember, ['Status' => 'paid', 'TotalAmount' => 5000, 'PaidAmount' => 5000]);
+
+        $result = app(ClosedCourseReminderCensus::class)->run();
+
+        $this->assertSame(2, $result['renewal_packages']);
+        $this->assertSame(1, $result['tuition_alerts']);
+        $this->assertSame(3, $result['mismatch_count']);
+        $this->assertFalse($result['truncated']);
+    }
+
     /** @param array<string, mixed> $overrides */
     private function makeCourse(array $overrides = []): StudentClass
     {

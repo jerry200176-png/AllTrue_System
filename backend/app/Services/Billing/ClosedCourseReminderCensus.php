@@ -155,8 +155,9 @@ final class ClosedCourseReminderCensus
     }
 
     /**
-     * Active session packages (`stop = false`) matching AlertController's renewal/tuition selector
-     * whose owned member courses are all terminally closed (with at least one owned member).
+     * Active session packages (`stop = false`) matching AlertController::tuition()'s full selector
+     * (unpaid, remaining <= 2, owner-matched non-tutoring member invoice satisfying Invoice::mayOweSql(),
+     * or pending payment report) and retention check, whose owned member courses are all terminally closed.
      *
      * @param  array<string, int|bool>  $result
      */
@@ -164,16 +165,47 @@ final class ClosedCourseReminderCensus
     {
         $scanned = 0;
 
+        $pendingReportClassIds = DB::table('payment_reports')
+            ->where('status', 'pending')
+            ->pluck('StudentClassID')
+            ->filter()
+            ->map(fn ($id): int => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+        $pendingReportClassSet = array_flip($pendingReportClassIds);
+
+        $pendingReportPkgIds = $pendingReportClassIds === []
+            ? []
+            : StudentClass::query()
+                ->whereIn('ID', $pendingReportClassIds)
+                ->whereNotNull('PackageID')
+                ->pluck('PackageID')
+                ->filter()
+                ->map(fn ($id): int => (int) $id)
+                ->unique()
+                ->values()
+                ->all();
+
         CoursePackage::query()
             ->where('billing_mode', CoursePackage::BILLING_MODE_SESSION)
             ->where('stop', false)
-            ->where(function ($q): void {
+            ->where(function ($q) use ($pendingReportPkgIds): void {
                 $q->where('paid', false)
                     ->orWhereNull('paid')
-                    ->orWhere('remaining_sessions', '<=', 2);
+                    ->orWhere('remaining_sessions', '<=', 2)
+                    ->orWhereExists(fn ($inv) => $inv->select(DB::raw(1))->from('Invoice')
+                        ->join('StudentClass as owe_sc', 'owe_sc.ID', '=', 'Invoice.StudentClassID')
+                        ->whereColumn('owe_sc.PackageID', 'course_packages.id')
+                        ->whereColumn('owe_sc.StudentID', 'course_packages.student_id')
+                        ->whereRaw("LOWER(TRIM(COALESCE(owe_sc.ClassType, ''))) <> ?", ['tutoring'])
+                        ->whereRaw(Invoice::mayOweSql()));
+                if ($pendingReportPkgIds !== []) {
+                    $q->orWhereIn('id', $pendingReportPkgIds);
+                }
             })
             ->orderByDesc('id')
-            ->chunk($chunk, function (Collection $packages) use (&$result, &$scanned, $rowCap, $deadline): bool {
+            ->chunk($chunk, function (Collection $packages) use (&$result, &$scanned, $rowCap, $deadline, $pendingReportClassSet): bool {
                 if (microtime(true) >= $deadline) {
                     $result['truncated'] = true;
 
@@ -196,10 +228,13 @@ final class ClosedCourseReminderCensus
                 $ownerByPkg = $packages->pluck('student_id', 'id')->map(fn ($sid) => (int) $sid);
                 $membersByPkg = StudentClass::query()
                     ->whereIn('PackageID', $pkgIds)
-                    ->get(['ID', 'PackageID', 'StudentID', 'Stop', 'closed_reason'])
+                    ->get()
                     ->filter(fn (StudentClass $m): bool => (int) $m->StudentID === ($ownerByPkg[(int) $m->PackageID] ?? -1))
                     ->groupBy('PackageID');
 
+                $terminalPackages = [];
+                $allMemberIds = [];
+                $allMembers = collect();
                 foreach ($packages as $pkg) {
                     $members = $membersByPkg->get($pkg->id, collect());
                     if ($members->isEmpty()) {
@@ -209,9 +244,58 @@ final class ClosedCourseReminderCensus
                         fn (StudentClass $m): bool => (int) $m->Stop === 1
                             && in_array((string) ($m->closed_reason ?? ''), self::TERMINAL_CLOSED_REASONS, true)
                     );
-                    if ($allTerminal) {
-                        $result['renewal_packages'] = (int) $result['renewal_packages'] + 1;
+                    if (!$allTerminal) {
+                        continue;
                     }
+                    $terminalPackages[] = [$pkg, $members];
+                    foreach ($members as $member) {
+                        $allMemberIds[] = (int) $member->ID;
+                        $allMembers->push($member);
+                    }
+                }
+
+                if ($terminalPackages === []) {
+                    return !$result['truncated'];
+                }
+
+                $courseStatuses = $this->payableResolver->courseStatusesByStudentClassIds(
+                    array_values(array_unique($allMemberIds)),
+                    $allMembers
+                );
+
+                foreach ($terminalPackages as [$pkg, $members]) {
+                    $memberIds = $members->pluck('ID')->map(fn ($id): int => (int) $id)->all();
+                    $hasPendingReport = false;
+                    foreach ($memberIds as $mid) {
+                        if (isset($pendingReportClassSet[$mid])) {
+                            $hasPendingReport = true;
+                            break;
+                        }
+                    }
+
+                    $invoiceOutstanding = collect($memberIds)
+                        ->map(function (int $id) use ($courseStatuses): ?int {
+                            $status = $courseStatuses[$id] ?? null;
+                            if (($status['status'] ?? null) === 'review_required') {
+                                return null;
+                            }
+
+                            return ($status['source'] ?? null) === 'invoice' ? (int) ($status['outstanding'] ?? 0) : null;
+                        })
+                        ->filter(fn (?int $o): bool => $o !== null);
+                    $billedOwed = $invoiceOutstanding->isNotEmpty() ? (int) $invoiceOutstanding->sum() : null;
+                    $hasReviewRequired = collect($memberIds)
+                        ->contains(fn (int $id): bool => ($courseStatuses[$id]['status'] ?? null) === 'review_required');
+                    $remainingSessions = max(0, (int) ($pkg->remaining_sessions ?? 0));
+
+                    // Mirror AlertController::tuition() retention check: a paid package above 2 remaining
+                    // sessions stays in tuition alerts only if it still has a pending report, billed balance,
+                    // or review_required member.
+                    if ((bool) $pkg->paid && $remainingSessions > 2 && !$hasPendingReport && !($billedOwed > 0) && !$hasReviewRequired) {
+                        continue;
+                    }
+
+                    $result['renewal_packages'] = (int) $result['renewal_packages'] + 1;
                 }
 
                 return !$result['truncated'];
