@@ -139,7 +139,7 @@ class ClosedCourseReminderCensusTest extends TestCase
     {
         // 1. Legitimately owed closed course + overdue tuition notification (F7 S3a: MUST NOT count as mismatch).
         $owedCourse = $this->makeCourse(['Stop' => 1, 'Paid' => 0, 'closed_reason' => 'settled', 'RemainingSessions' => 0]);
-        $owedInvoice = $this->makeInvoice($owedCourse, ['Status' => 'unpaid', 'TotalAmount' => 4000, 'PaidAmount' => 0]);
+        $owedInvoice = $this->makeInvoice($owedCourse, ['Status' => 'unpaid', 'TotalAmount' => 4000, 'PaidAmount' => 0, 'DueDate' => '2026-10-05']);
         Notification::create([
             'CampusID' => $this->campus->id,
             'Type' => 'tuition',
@@ -162,6 +162,24 @@ class ClosedCourseReminderCensusTest extends TestCase
             'SourceKey' => 'low_sessions:leak:' . $owedCourse->ID,
             'ResolvedAt' => null,
         ]);
+
+        // 2b. Leftovers on the same owed closed course. The sync would not make any of these today:
+        //     a course-level notice (only made for Stop=0), a notice for a bill that is already paid,
+        //     and a notice for a bill that is not due yet. The course owing money does not excuse them.
+        $settledInvoice = $this->makeInvoice($owedCourse, ['Status' => 'paid', 'TotalAmount' => 1000, 'PaidAmount' => 1000, 'DueDate' => '2026-09-05']);
+        $notDueInvoice = $this->makeInvoice($owedCourse, ['Status' => 'unpaid', 'TotalAmount' => 1000, 'PaidAmount' => 0, 'DueDate' => '2026-10-20']);
+        foreach ([['StudentClass', $owedCourse->ID, 'course'], ['Invoice', $settledInvoice->id, 'paid-bill'], ['Invoice', $notDueInvoice->id, 'not-due']] as [$type, $id, $tag]) {
+            Notification::create([
+                'CampusID' => $this->campus->id,
+                'Type' => 'tuition',
+                'Severity' => 'high',
+                'Title' => '合成已結案課程殘留學費通知',
+                'SourceType' => $type,
+                'SourceID' => (string) $id,
+                'SourceKey' => "tuition:leftover:{$tag}:{$id}",
+                'ResolvedAt' => null,
+            ]);
+        }
 
         // 3. Improper leak: tuition notification on a waived course (confirmed not collecting).
         $waivedCourse = $this->makeCourse(['Stop' => 1, 'Paid' => 0, 'closed_reason' => 'waived', 'RemainingSessions' => 0]);
@@ -225,17 +243,18 @@ class ClosedCourseReminderCensusTest extends TestCase
         $this->assertSame(0, $result['owed_closed_packages']);
         $this->assertSame(1, $result['owed_closed_notifications']);
 
-        // True leaks only: 1 renewal package + 3 notifications (low_sessions + waived tuition + paid usage_settled tuition) + 1 leave case = 5.
+        // True leaks only: 1 renewal package + 6 notifications (low_sessions + waived tuition + paid usage_settled tuition
+        // + the three 2b leftovers) + 1 leave case = 8.
         $this->assertSame(1, $result['renewal_packages']);
-        $this->assertSame(3, $result['director_inbox_notifications']);
+        $this->assertSame(6, $result['director_inbox_notifications']);
         $this->assertSame(1, $result['director_inbox_cases']);
-        $this->assertSame(5, $result['mismatch_count']);
+        $this->assertSame(8, $result['mismatch_count']);
         $this->assertFalse($result['truncated']);
 
         $this->assertSame(0, Artisan::call('bugs:verify-reproductions', ['--json' => true]));
         $payload = json_decode(Artisan::output(), true, 32, JSON_THROW_ON_ERROR);
         $row = collect($payload['conditions'])->firstWhere('key', 'closed_course_in_reminders');
-        $this->assertSame(5, $row['count']);
+        $this->assertSame(8, $row['count']);
         $this->assertSame('OPEN', $row['state']);
         $this->assertSame(1, $row['detail']['owed_closed_courses']);
         $this->assertSame(1, $row['detail']['owed_closed_notifications']);
