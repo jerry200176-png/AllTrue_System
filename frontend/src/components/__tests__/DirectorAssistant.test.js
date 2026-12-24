@@ -176,6 +176,28 @@ describe('DirectorAssistant (#6468)', () => {
     expect(log()).toContain('課表讀不到，什麼都沒有改');
   });
 
+  it('cancels the lookup when the director leaves the home page', async () => {
+    const page = reactive({ home: true });
+    const navigate = vi.fn();
+    view = mount({ render: () => h(KeepAlive, null, { default: () => (page.home
+      ? h(DirectorAssistant, { branchId: 3, getToken: () => 'test-token', onNavigate: navigate }) : null) }) });
+    await flushPromises();
+    let answer;
+    projection = () => new Promise((resolve) => { answer = resolve; });
+    await send('王小明 下週三 請假');
+    page.home = false;
+    await flushPromises();
+    answer(lessons());
+    await flushPromises();
+    expect(navigate).not.toHaveBeenCalled();
+    page.home = true;
+    await flushPromises();
+    expect(log()).toContain('沒有打開那堂課');
+    projection = lessons;
+    await send('王小明 下週三 請假');
+    expect(navigate).toHaveBeenCalledTimes(1);
+  });
+
   it('drops a late answer and all names when the campus changes', async () => {
     await open();
     let answer;
