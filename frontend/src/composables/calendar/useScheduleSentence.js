@@ -8,8 +8,8 @@ const DAYS = [1, 2, 3, 4, 5, 6, 7];
 /**
  * #6468: the home-page assistant hands over one action ({ intent, branchId, courseId, date, startTime, newDate, newStart,
  * isCurrent }). Once the calendar shows that week, open the lesson the way a card click does, with the usual dialog
- * filled in. Used once (App drops it when the
- * calendar is left first); nothing is saved here. It always ends in a dialog or in one sentence from `tell`.
+ * filled in. Used once (App drops it when the calendar is left first); nothing is saved here.
+ * It always ends in a dialog or in one sentence from `tell`.
  */
 export function useScheduleSentence({
   action, branchId, clearAction, calendarLoading, lastCalendarFetch, filterTeacherId, filteredCourses, dateOfDow, isCancelled, tell,
