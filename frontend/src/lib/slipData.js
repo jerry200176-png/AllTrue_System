@@ -39,6 +39,6 @@ export async function sendSlipToParents(slip, image) {
     method: 'POST', headers: { Accept: 'application/json', Authorization: `Bearer ${getToken()}` }, body: form,
   });
   const body = await resp.json().catch(() => ({}));
-  if (!resp.ok) throw new Error(body.message || '傳送失敗，請再試一次');
+  if (!resp.ok) throw Object.assign(new Error(body.message || '傳送失敗，請再試一次'), { code: body.code });
   return body;
 }
