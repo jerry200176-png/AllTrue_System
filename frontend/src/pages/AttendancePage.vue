@@ -17,10 +17,10 @@
     </PageHeader>
     <SuccessorLeaveBlockers :blockers="leaveBlockers" :date="leaveBlockerDate" @navigate="emit('navigate-context', $event)" />
     <ConfirmDialogHost @close-auto-focus="onStatusConfirmClosed" />
+    <TeacherCorrectionRequests v-if="isDirectorOrAdmin" :campus-id="props.branchId" @decided="onCorrectionDecided" />
 
     <!-- ═══ Teacher Attendance Tab ═══ -->
     <TabsContent v-if="!isTeacher && activeTab === 'teacher'" value="teacher" tabindex="0">
-      <TeacherCorrectionRequests v-if="isDirectorOrAdmin" :campus-id="props.branchId" @decided="onCorrectionDecided" />
       <SectionCard title="課表異常待處理" :count="teacherAnomalies.length || null">
         <div class="tw:px-5 tw:pb-4">
           <p v-if="!branchId" role="status">請先選擇分校。</p>
