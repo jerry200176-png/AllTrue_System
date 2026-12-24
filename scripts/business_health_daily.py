@@ -37,7 +37,8 @@ if __name__ == "__main__":
     summary.add_argument("day", type=date.fromisoformat)
     summary.add_argument("file", type=Path)
     args = parser.parse_args()
-    if args.command == "date":
-        print(teaching_date(args.created_at))
-    else:
-        print(report(args.day, json.loads(args.file.read_text())))
+    # Public Actions log: a bad reply must fail with one fixed line, never a traceback or the reply itself.
+    try:
+        print(teaching_date(args.created_at) if args.command == "date" else report(args.day, json.loads(args.file.read_text())))
+    except Exception:
+        raise SystemExit("business health input was not usable") from None
