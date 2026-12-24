@@ -216,6 +216,7 @@ async function sendToParents() {
     if (raw.value !== slip) return;
     if (SLIP_MONEY_FIELDS.some((key) => fresh?.[key] !== slip[key])) {
       raw.value = fresh;
+      sending.value = false; // the finally below only frees the button for the bill it started on
       actionError.value = '這張帳單的金額剛剛有變動，畫面已更新。請確認後再按一次傳送。';
       return;
     }

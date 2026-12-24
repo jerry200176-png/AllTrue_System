@@ -174,6 +174,15 @@ describe('PaymentSlipModal', () => {
     expect(global.fetch.mock.calls.some(([url]) => String(url).includes('send-to-parents'))).toBe(false);
     expect(wrapper.find('[data-testid="slip-action-error"]').text()).toContain('金額剛剛有變動');
     expect(wrapper.text()).toContain('NT$ 2,600');
+
+    // The button is free again, and a second press sends the bill as it now stands.
+    expect(wrapper.find('[data-testid="slip-send-line"]').attributes('disabled')).toBeUndefined();
+    global.fetch.mockResolvedValueOnce(ok({ ...INVOICE, paid_amount: 4000, remaining: 2600 }));
+    global.fetch.mockResolvedValueOnce(ok({ sent: 1, total: 1 }));
+    await wrapper.find('[data-testid="slip-send-line"]').trigger('click');
+    await flushPromises();
+    expect(global.fetch.mock.calls.filter(([url]) => String(url).includes('send-to-parents')).length).toBe(1);
+    expect(wrapper.find('[data-testid="slip-sent-notice"]').text()).toContain('已傳給 1 位家長');
   });
 
   it('#6425: an estimate with no bill yet has no send button', async () => {
