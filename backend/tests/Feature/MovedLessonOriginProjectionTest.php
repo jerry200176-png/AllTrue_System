@@ -74,7 +74,7 @@ class MovedLessonOriginProjectionTest extends TestCase
     {
         $json = $this->withHeaders($this->headers)->postJson('/api/v1/student-classes/session-dates', [
             'branch_id' => 1, 'range_start' => $from, 'range_end' => self::TO,
-            'courses' => [['id' => $course->ID, 'first_class_date' => '2026-04-06', 'sessions_purchased' => (int) $course->SessionCount, 'days_of_week' => [1]]],
+            'courses' => [['id' => $course->ID, 'first_class_date' => '2026-04-06', 'sessions_purchased' => (int) $course->SessionCount, 'days_of_week' => array_values(array_filter([(int) $course->week, (int) $course->week1]))]],
         ])->assertOk()->json("{$course->ID}.{$kind}");
 
         return array_column($json ?? [], 'session_date');
@@ -161,6 +161,22 @@ class MovedLessonOriginProjectionTest extends TestCase
         $this->lesson($course, '2026-04-16', '2026-04-13');
         $this->assertNotContains('2026-04-13', $this->listed($course));
         $this->assertNotContains('2026-04-13', $this->indexed($course));
+    }
+
+    /** R165: adding a weekday re-dates lessons in place and keeps their original day. Nobody moved them. */
+    public function test_lessons_re_dated_by_a_weekday_edit_do_not_hide_planned_dates(): void
+    {
+        foreach (['count', 'date'] as $mode) {
+            // Was Mondays only; Wednesday was added, so 04-13, 04-20, 04-27 slid to 04-08, 04-13, 04-15.
+            $course = $this->course($mode, ['week1' => 3, 'time1' => '10:00:00', 'SessionCount' => $mode === 'count' ? 7 : 0]);
+            foreach (['2026-04-06' => '2026-04-06', '2026-04-08' => '2026-04-13', '2026-04-13' => '2026-04-20', '2026-04-15' => '2026-04-27'] as $date => $original) {
+                $this->lesson($course, $date, $original, 'scheduled');
+            }
+            $planned = $mode === 'count' ? ['2026-04-20', '2026-04-22', '2026-04-27'] : ['2026-04-20', '2026-04-22', '2026-04-27', '2026-04-29'];
+            $this->assertSame($planned, $this->listed($course), $mode);
+            $this->assertSame($planned, $this->posted($course), $mode);
+            $this->assertSame($planned, $this->rosterPlanned($course), $mode);
+        }
     }
 
     public function test_another_courses_move_does_not_hide_this_courses_date(): void

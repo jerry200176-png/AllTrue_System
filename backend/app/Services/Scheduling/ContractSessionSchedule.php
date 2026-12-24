@@ -149,31 +149,44 @@ class ContractSessionSchedule
 
     /**
      * #6582: dates whose lesson was moved to another day, per class (any date, one query). The lesson row keeps its
-     * original slot, so that day has no row and must not be planned again. A day with a second contract time stays
-     * until every time was moved. Remove these after the contract walk: the moved lesson still uses one of the N.
+     * original slot, so that day has no row and must not be planned again. A lesson now on a fixed weekly slot does
+     * not count: a weekday edit re-dates lessons in place and keeps their original day (R165), and hiding a real
+     * planned lesson is worse than one extra date. A day with a second contract time stays until every time was moved.
+     * Remove these after the contract walk: the moved lesson still uses one of the N.
      *
      * @param  iterable<StudentClass>  $classes
      * @return array<int, array<string, bool>>
      */
     public static function movedAwayDatesByClass(iterable $classes): array
     {
-        $byId = [];
+        $slotsById = []; // course id => ISO weekday => fixed times
         foreach ($classes as $class) {
-            $byId[(int) $class->ID] = $class;
+            $slots = [];
+            foreach (['', '1', '2', '3', '4', '5', '6'] as $n) {
+                $time = substr(trim((string) ($class->{'time' . $n} ?? '')), 0, 5);
+                if ($time !== '') {
+                    $slots[(int) ($class->{'week' . $n} ?? 0)][$time] = true;
+                }
+            }
+            $slotsById[(int) $class->ID] = $slots;
         }
-        if ($byId === []) {
+        if ($slotsById === []) {
             return [];
         }
         $rows = ClassSession::query()
-            ->whereIn('StudentClassID', array_keys($byId))
+            ->whereIn('StudentClassID', array_keys($slotsById))
             ->whereNotNull('OriginalSessionDate')
             ->whereColumn('OriginalSessionDate', '!=', 'SessionDate')
             ->toBase()
-            ->get(['StudentClassID', 'OriginalSessionDate', 'OriginalStartTimeHM', 'Status']);
+            ->get(['StudentClassID', 'SessionDate', 'StartTime', 'OriginalSessionDate', 'OriginalStartTimeHM', 'Status']);
 
         $movedTimes = [];
         foreach ($rows as $row) {
             if (in_array(strtolower((string) $row->Status), [SessionStatus::CANCELLED, SessionStatus::VOIDED], true)) {
+                continue;
+            }
+            $weekday = Carbon::parse($row->SessionDate)->dayOfWeekIso;
+            if (isset($slotsById[(int) $row->StudentClassID][$weekday][substr((string) $row->StartTime, 0, 5)])) {
                 continue;
             }
             $movedTimes[(int) $row->StudentClassID][substr((string) $row->OriginalSessionDate, 0, 10)][substr((string) $row->OriginalStartTimeHM, 0, 5)] = true;
@@ -182,14 +195,7 @@ class ContractSessionSchedule
         $out = [];
         foreach ($movedTimes as $classId => $dates) {
             foreach ($dates as $date => $times) {
-                $contractTimes = [];
-                foreach (['', '1', '2', '3', '4', '5', '6'] as $n) {
-                    $time = substr(trim((string) ($byId[$classId]->{'time' . $n} ?? '')), 0, 5);
-                    if ($time !== '' && (int) ($byId[$classId]->{'week' . $n} ?? 0) === Carbon::parse($date)->dayOfWeekIso) {
-                        $contractTimes[$time] = true;
-                    }
-                }
-                if (count($times) >= count($contractTimes)) {
+                if (count($times) >= count($slotsById[$classId][Carbon::parse($date)->dayOfWeekIso] ?? [])) {
                     $out[$classId][$date] = true;
                 }
             }
