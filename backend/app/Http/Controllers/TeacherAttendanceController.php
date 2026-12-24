@@ -263,13 +263,14 @@ class TeacherAttendanceController extends Controller
     public function adjust(Request $request, int $id)
     {
         $request->validate([
-            'new_signin_dt'  => 'required|date',
-            'new_signout_dt' => 'nullable|date|after:new_signin_dt',
+            // Local time only: with an offset, the month checked and the month stored could differ.
+            'new_signin_dt'  => 'required|date_format:Y-m-d H:i,Y-m-d H:i:s',
+            'new_signout_dt' => 'nullable|date_format:Y-m-d H:i,Y-m-d H:i:s|after:new_signin_dt',
             'adjust_reason'  => 'required|string|min:2|max:500',
         ], [
             'new_signin_dt.required'   => '簽到時間必填',
-            'new_signin_dt.date'       => '簽到時間格式不正確',
-            'new_signout_dt.date'      => '簽退時間格式不正確',
+            'new_signin_dt.date_format'  => '簽到時間格式不正確',
+            'new_signout_dt.date_format' => '簽退時間格式不正確',
             'new_signout_dt.after'     => '簽退時間必須晚於簽到時間',
             'adjust_reason.required'   => '補卡原因必填',
             'adjust_reason.min'        => '補卡原因至少要寫兩個字',
@@ -289,11 +290,11 @@ class TeacherAttendanceController extends Controller
 
         return DB::transaction(function () use ($request, $signin, $authUser) {
             $signin = $this->lockPunch($signin);
-            if ($closed = $this->closedMonthResponse((int) $signin->CampusID, [$signin->SignInDT, $request->input('new_signin_dt')])) {
+            [$newIn, $newOut] = [$request->input('new_signin_dt'), $request->input('new_signout_dt')];
+            if ($closed = $this->closedMonthResponse((int) $signin->CampusID, array_filter([$signin->SignInDT, $newIn, $newOut]))) {
                 return $closed;
             }
-            $adjustment = $this->applyAdjustment($signin, (int) $authUser->id, (string) $request->input('adjust_reason'),
-                (string) $request->input('new_signin_dt'), $request->input('new_signout_dt'));
+            $adjustment = $this->applyAdjustment($signin, (int) $authUser->id, (string) $request->input('adjust_reason'), $newIn, $newOut);
 
             return response()->json([
                 'ok'            => true,

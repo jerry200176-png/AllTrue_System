@@ -32,9 +32,7 @@ class TeacherClockCorrectionLockTest extends TestCase
     private int $campusId;
     private int $requestId;
     private TeacherSignIn $punch;
-    /** @var array<string,string> */
-    private array $teacher;
-    /** @var array<string,string> */
+    private array $teacher; // request headers
     private array $director;
 
     protected function setUp(): void
@@ -74,7 +72,7 @@ class TeacherClockCorrectionLockTest extends TestCase
         return [(int) $user->id, ['Authorization' => "Bearer {$raw}", 'Accept' => 'application/json']];
     }
 
-    private function send(string $action): TestResponse
+    private function send(string $action, array $override = []): TestResponse
     {
         $base = '/api/v1/teacher-attendance';
         $month = ['year_month' => '2026-08', 'campus_id' => $this->campusId];
@@ -90,7 +88,7 @@ class TeacherClockCorrectionLockTest extends TestCase
             'reopen' => [$this->director, "{$base}/month-reopen", $month + ['reason' => '還要補登']],
         };
 
-        return $this->withHeaders($who)->postJson($url, $body);
+        return $this->withHeaders($who)->postJson($url, $override + $body);
     }
 
     private function closeRow(): array
@@ -106,45 +104,41 @@ class TeacherClockCorrectionLockTest extends TestCase
         $this->assertSame(['pending'], TeacherSignInCorrectionRequest::where('teacher_signin_id', $punch->id)->pluck('status')->all());
     }
 
-    /** @return array<string,array{string}> */
-    public static function everyPath(): array
+    public function test_every_path_waits_while_another_director_holds_the_campus(): void
     {
-        return ['ask' => ['ask'], 'approve' => ['approve'], 'adjust' => ['adjust'], 'close' => ['close'], 'reopen' => ['reopen']];
-    }
-
-    /** @dataProvider everyPath */
-    public function test_it_waits_while_another_director_holds_the_campus(string $action): void
-    {
-        if ($action === 'reopen') {
-            DB::table('teacher_attendance_month_closes')->insert($this->closeRow());
-        }
-        $closes = fn () => DB::table('teacher_attendance_month_closes')->where('campus_id', $this->campusId)->whereNull('reopened_at')->count();
-        $before = $closes();
         $other = DB::connection(self::OTHER);
         $other->beginTransaction();
         $other->table('Campus')->where('id', $this->campusId)->lockForUpdate()->first();
         DB::statement('SET SESSION innodb_lock_wait_timeout = 1');
 
-        $blocked = $this->send($action);
-
-        $this->assertSame(500, $blocked->status());
-        $this->assertStringContainsString('Lock wait timeout', (string) $blocked->exception?->getMessage());
+        foreach (['ask', 'approve', 'adjust', 'close', 'reopen'] as $action) {
+            $blocked = $this->send($action);
+            $this->assertSame(500, $blocked->status(), $action);
+            $this->assertStringContainsString('Lock wait timeout', (string) $blocked->exception?->getMessage(), $action);
+        }
         $other->rollBack();
         $this->assertNothingChanged();
-        $this->assertSame($before, $closes());
+        $this->assertSame(0, DB::table('teacher_attendance_month_closes')->where('campus_id', $this->campusId)->count());
     }
 
-    /** @return array<string,array{string,int}> */
-    public static function pathsThatCheckTheMonth(): array
+    /** With an offset, 00:30 on 1 August can be 22:30 on 31 July here: checked as an open month, stored in a closed one. */
+    public function test_a_directors_adjust_takes_local_times_only(): void
     {
-        return ['ask' => ['ask', 423], 'approve' => ['approve', 423], 'adjust' => ['adjust', 423], 'close' => ['close', 409]];
+        DB::table('teacher_attendance_month_closes')->insert(['year_month' => '2026-07'] + $this->closeRow());
+
+        $this->send('adjust', ['new_signin_dt' => '2026-08-01T00:30:00+10:00'])->assertStatus(422)->assertJsonValidationErrors('new_signin_dt');
+        $this->send('adjust', ['new_signout_dt' => '2026-08-05T20:00:00+10:00'])->assertStatus(422)->assertJsonValidationErrors('new_signout_dt');
+        $this->send('adjust', ['new_signin_dt' => '2026-07-31 22:30'])->assertStatus(423);
+        $this->assertNothingChanged();
+
+        // What the dialog sends: minutes only, and no sign-out when there is none.
+        $this->send('adjust', ['new_signin_dt' => '2026-08-05 09:10', 'new_signout_dt' => null])->assertOk();
     }
 
-    // The close commits after this transaction began and before it gets the lock: a check before the lock, or on an older snapshot, would miss it.
-    /** @dataProvider pathsThatCheckTheMonth */
-    public function test_a_close_committed_while_it_waits_is_seen(string $action, int $status): void
+    /** The close commits after the transaction began and before it gets the lock: a check before the lock, or on an older snapshot, would miss it. */
+    public function test_a_close_committed_while_it_waits_is_seen(): void
     {
-        $closed = false;
+        $closed = true;
         DB::connection()->beforeExecuting(function ($query) use (&$closed): void {
             if (! $closed && str_contains($query, '`Campus`') && str_contains($query, 'for update')) {
                 $this->assertGreaterThan(0, DB::transactionLevel());
@@ -152,12 +146,16 @@ class TeacherClockCorrectionLockTest extends TestCase
                 DB::connection(self::OTHER)->table('teacher_attendance_month_closes')->insert($this->closeRow());
             }
         });
+        $closes = fn () => DB::table('teacher_attendance_month_closes')->where('campus_id', $this->campusId);
 
-        $this->send($action)->assertStatus($status);
-
-        $this->assertTrue($closed);
-        $this->assertNothingChanged();
-        $this->assertSame(1, DB::table('teacher_attendance_month_closes')->where('campus_id', $this->campusId)->count());
+        foreach (['ask' => 423, 'approve' => 423, 'adjust' => 423, 'close' => 409] as $action => $status) {
+            $closes()->delete();
+            $closed = false;
+            $this->assertSame($status, $this->send($action)->status(), $action);
+            $this->assertTrue($closed, $action);
+            $this->assertNothingChanged();
+            $this->assertSame(1, $closes()->count(), $action);
+        }
         $this->withHeaders($this->teacher)->getJson('/api/v1/teacher-attendance/monthly?year_month=2026-08')
             ->assertOk()->assertJsonPath('closed_campus_ids', [$this->campusId]);
     }
