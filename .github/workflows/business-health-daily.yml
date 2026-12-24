@@ -40,7 +40,7 @@ jobs:
           set -euo pipefail
           python3 scripts/test_business_health_daily.py
           created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
-          day=$(python3 scripts/business_health_daily.py date "$created")
+          day=$(python3 scripts/business_health_daily.py date "$created" 2>/dev/null) || { echo "::error::run time was not usable"; exit 1; }
           echo "day=$day" >> "$GITHUB_OUTPUT"
           echo "Business observation date: $day (Asia/Taipei)" >> "$GITHUB_STEP_SUMMARY"
       - name: Read counts
@@ -61,8 +61,9 @@ jobs:
           api="${SMOKE_BASE_URL%/}/api/v1"
           token="$(smoke_login_and_token "$api" "$SMOKE_DIRECTOR_USER" "$SMOKE_DIRECTOR_PASS" director business-health)"
           echo "::add-mask::$token"
-          curl -fsS --max-time 20 -H "Authorization: Bearer $token" -H 'Accept: application/json' "$api/health/detailed?business_date=$BUSINESS_DATE" > "$RUNNER_TEMP/health.json"
-          red_summary=$(python3 scripts/business_health_daily.py summary "$BUSINESS_DATE" "$RUNNER_TEMP/health.json")
+          curl -fs --max-time 20 -H "Authorization: Bearer $token" -H 'Accept: application/json' "$api/health/detailed?business_date=$BUSINESS_DATE" > "$RUNNER_TEMP/health.json" || { echo "::error::health request failed"; exit 1; }  # no raw curl error in the public log
+          # A 200 with an unusable body (not JSON, wrong date, missing counts) fails here with a fixed line only.
+          red_summary=$(python3 scripts/business_health_daily.py summary "$BUSINESS_DATE" "$RUNNER_TEMP/health.json" 2>/dev/null) || { echo "::error::health reply was not usable"; exit 1; }
           echo "red=${red_summary%%|*}" >> "$GITHUB_OUTPUT"
           echo "summary=${red_summary#*|}" >> "$GITHUB_OUTPUT"
           echo "### Business health: ${red_summary#*|}" >> "$GITHUB_STEP_SUMMARY"

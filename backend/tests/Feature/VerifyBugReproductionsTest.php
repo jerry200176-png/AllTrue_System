@@ -118,6 +118,23 @@ class VerifyBugReproductionsTest extends TestCase
         return collect($json['conditions'])->firstWhere('key', $key);
     }
 
+    public function test_6590_taught_session_end_not_after_start_counts_only_taught_lessons_with_bad_times(): void
+    {
+        $key = 'taught_session_end_not_after_start';
+        $sc = $this->course();
+        $row = ['StudentClassID' => $sc, 'SessionDate' => '2026-12-01'];
+        DB::table('ClassSession')->insert($row + ['StartTime' => '10:00', 'EndTime' => '12:00', 'Status' => 'attended']);
+        $this->assertSame(0, $this->condition($key)['count'], 'a normal lesson is clean');
+
+        DB::table('ClassSession')->insert($row + ['StartTime' => '10:00:00', 'EndTime' => '09:00:00', 'Status' => 'attended']);
+        DB::table('ClassSession')->insert($row + ['StartTime' => '14:00', 'EndTime' => '14:00', 'Status' => 'completed']);
+        // Not taught: a cancelled lesson with the same bad times is ignored.
+        DB::table('ClassSession')->insert($row + ['StartTime' => '16:00', 'EndTime' => '15:00', 'Status' => 'cancelled']);
+        $result = $this->condition($key);
+        $this->assertSame(2, $result['count']);
+        $this->assertFalse($result['enforced']);
+    }
+
     private function course(array $over = []): int
     {
         static $n = 0;

@@ -45,6 +45,8 @@
 @source "./components/ReportDiscrepancyModal.vue";
 @source "./components/TeacherLeaveConfirmCard.vue";
 @source "./components/TeacherMonthlyAttendance.vue";
+@source "./components/TeacherCorrectionDialog.vue";
+@source "./components/TeacherCorrectionRequests.vue";
 @source "./components/SchoolNameInput.vue";
 @source "./components/CourseEditForm.vue";
 @source "./components/CourseEditStatus.vue";
@@ -93,6 +95,7 @@
 @source "./pages/LearningRecordsPage.vue";
 @source "./components/calendar/RescheduleChainPanel.vue";
 @source "./components/calendar/SchedulingNotesDialog.vue";
+@source "./components/DirectorAssistant.vue";
 @source "./pages/MyPayPage.vue";
 @source "./components/motion/NumberTicker.vue";
 @source "./components/motion/TextReveal.vue";

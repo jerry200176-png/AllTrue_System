@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-24-director-assistant
+    published_at: "2026-12-24"
+    audiences:
+      - director
+    importance: digest
+    title: 首頁新增主任助理
+    summary: 試點分校在首頁打一句話，系統會開好調課或請假視窗，確認後才存。
+    items:
+      - category: added
+        text: 打「王小明 下週三 請假」再按送出，看過視窗內容後按確認。
+      - category: added
+        text: 打「點名」「課表」「帳單」就直接打開那一頁。
+    source_refs:
+      - "changelog:2026-12-24:director-assistant"

@@ -1,6 +1,7 @@
 import { ref } from 'vue';
 import { supabase } from '../../supabase';
 import { fetchClassSessionsProjection, mapSessionViewModelsForCalendar, mergeSessionsByCourse } from '../../lib/classSessionsApi';
+import { lessonKey } from '../../lib/lessonKey.js';
 import { fetchAllPages } from '../../lib/pagedFetchAll';
 import { shouldUseLegacyCalendarFallback } from '../../lib/calendarLoadPerformance';
 import { trackedFetch } from '../../lib/loadingBar';
@@ -213,12 +214,14 @@ export function useCalendarDataLoad({
     courses.value = courseList;
     exceptions.value = excData;
 
+    let lessons = null; // the lessons this load read; null when that read failed (#6468)
     if (token && (bid || teacherMode)) {
       try {
         const projection = await sessionProjectionPromise;
         if (!isCurrent()) return;
         if (!projection) throw new Error('class-sessions projection unavailable');
         const { byClass } = projection;
+        lessons = new Set((projection.items || []).map(lessonKey));
         // #220/#221: this fetch is windowed to the currently-viewed week (±buffer), so it
         // only ever knows about a slice of each course's sessions. Wholesale-replacing the
         // shared cache here evicted every other week's already-loaded sessions (e.g. editing
@@ -263,7 +266,7 @@ export function useCalendarDataLoad({
     }
 
     lastCalendarFetch.value = courseApiSucceeded
-      ? { branchId: bid, schedStart, schedEnd }
+      ? { branchId: bid, schedStart, schedEnd, lessons }
       : null;
     calendarLoading.value = false;
     calendarLoadProgress.value = '';
