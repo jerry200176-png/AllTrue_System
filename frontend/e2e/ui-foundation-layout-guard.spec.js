@@ -1778,7 +1778,7 @@ const PAGES = [
           money: owed.textContent.includes('12,345,678'),
           moreButton: ps.length,
           rowInsideList: !!section,
-          oldChrome: !!dialog.querySelector('.ledger-header, .ledger-close, .ledger-step:not(button)'),
+          oldChrome: !!dialog.querySelector('.ledger-header, .ledger-steps, .ledger-step:not(button), .ledger-close:not(button)'),
         };
       },
       assert: (r) => {
