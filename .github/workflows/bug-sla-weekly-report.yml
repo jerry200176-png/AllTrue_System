@@ -64,7 +64,7 @@ jobs:
             -o UserKnownHostsFile=~/.ssh/known_hosts \
             "${PI_SSH_USER}@${PI_SSH_HOST}" bash <<'REMOTE'
           set -euo pipefail
-          cd /home/admin/backend
+          cd "$HOME/backend"
           php artisan tinker --execute='
           $statuses = ["new", "triaged", "in_progress", "resolved", "closed"];
           $statusCounts = array_fill_keys($statuses, 0);
@@ -231,6 +231,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          # Public log: a raw GitHub CLI error is never printed; the step still fails on a non-zero exit.
+          gh() { command gh "$@" 2>/dev/null; }
           gh issue list --state all --limit 20000 --json number,title,body,comments,state,labels,author,createdAt > out/issues.json
           python3 scripts/inapp-weekly-onepager.py --snapshot out/bug-sla-weekly.json --issues out/issues.json --out-dir out --owner "$GITHUB_REPOSITORY_OWNER" --cap 20000
           title="$(cat out/title.txt)"
