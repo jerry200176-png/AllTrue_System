@@ -46,9 +46,9 @@
 
 | 指標 | 定義（分子／分母、排除） | 範例 | 來源與更新時間 |
 |---|---|---|---|
-| **剩餘堂數**（堂數制） | 購買堂數 − 已上堂數，最小 0。已上堂數取四種紀錄的最大值且不超過購買數：有扣堂的點名、狀態為 `attended`／`late`／`completed` 的堂次、沒掛堂次的已核准評量、扣堂帳淨額。未來日期不算。有「部分時數」時改以分鐘計，再四捨五入成堂。共用方案看方案的剩餘（總堂數＋方案扣堂帳淨額） | 買 8 堂、已上 6 堂、另有 1 堂請假未扣堂 → 剩 2 | `SessionDeductionService::recomputeCounters()`，寫入 `StudentClass.RemainingSessions`；方案為 `CoursePackage::recomputeCounters()`。點名、扣堂等動作發生時重算 |
-| **未繳**（清單／筆數） | 進行中的課程（`Stop = 0`）中依收款紀錄還有欠款者；沒有帳單才看 `StudentClass.Paid`。結案或暫停仍欠款的另列「結案／待查帳」 | 應收 4,000、已收 1,000 → 未繳 3,000，算 1 筆 | `ContractMoneyVerdict`；清單規則 [`DIRECTOR_PAYMENT_ALERT_RULES.md`](DIRECTOR_PAYMENT_ALERT_RULES.md)。開頁時即時算 |
-| **續課提醒**（常被叫「續班」） | 堂數制、進行中、剩餘 ≤ 2 堂。同一學生同科已有另一門進行中且剩餘 > 2 的課程，不再提醒。**系統目前沒有「續班率」**，不可自行推算後當成正式數字回答 | 國文剩 1 堂、已另開新一期 8 堂 → 不提醒 | `AlertController::tuition`（`suppressRenewedLowSessionAlerts`），開頁時算；通知由 `NotificationSyncService` 同步 |
+| **剩餘堂數**（堂數制） | 購買堂數 − 已上堂數，最小 0。已上堂數取四種紀錄的最大值且不超過購買數：有扣堂的點名、狀態為 `attended`／`late`／`completed` 的堂次、沒掛堂次的已核准評量、扣堂帳淨額。**日期**：掛在堂次上的紀錄只算到今天（含）；沒掛堂次的扣堂點名、評量、扣堂帳，程式沒有用日期排除。有「部分時數」時改以扣堂帳分鐘計，再四捨五入成堂。共用方案看方案的剩餘（總堂數＋方案扣堂帳淨額，不分日期） | 買 8 堂、已上 6 堂、另有 1 堂請假未扣堂 → 剩 2 | `SessionDeductionService::recomputeCounters()`，寫入 `StudentClass.RemainingSessions`；方案為 `CoursePackage::recomputeCounters()`。點名、扣堂等動作發生時重算 |
+| **未繳**（狀態與金額） | 依收款紀錄判定還有欠款；沒有帳單的舊合約才看 `StudentClass.Paid`。判定為 `review_required`（需核對）時**不能當成已繳或已排除**，要講明「需核對」（提醒清單此時沿用舊算法）。只有舊「已收」標記、沒有付款紀錄的，畫面標「需核對」，不算欠款。**輔導課（`ClassType = tutoring`）一律不列催繳**。這不等於「繳費提醒清單筆數」：清單另看 `Paid != 1` 或未結帳單，月結制未逾期者只在繳費日前 0～4 天列入 | 應收 4,000、已收 1,000 → 未繳 3,000 | `ContractMoneyVerdict`；[`DIRECTOR_PAYMENT_ALERT_RULES.md`](DIRECTOR_PAYMENT_ALERT_RULES.md) §一頁摘要（含輔導課例外）、§單科合約的 payment_status、§只有舊「已收」標記。開頁時即時算 |
+| **續課提醒**（常被叫「續班」） | 堂數制、進行中、剩餘 ≤ 2 堂；**輔導課不列**。同一列同時未繳時以「未繳」呈現。單科：同一學生同科已有另一門進行中且剩餘 > 2 的課程，不再提醒。共用方案以整包一列、看方案剩餘。成員帳務判定需核對時，方案列保留不排除。**系統目前沒有「續班率」**，不可自行推算後當成正式數字回答 | 國文剩 1 堂、已另開新一期 8 堂 → 不提醒 | `AlertController::tuition`（`suppressRenewedLowSessionAlerts`）；[`DIRECTOR_PAYMENT_ALERT_RULES.md`](DIRECTOR_PAYMENT_ALERT_RULES.md) §一頁摘要、§多科共用堂數方案。開頁時算；通知由 `NotificationSyncService` 同步 |
 | **出席**（算一堂有上） | 扣堂看點名狀態：到班、遲到、補課扣堂；缺席、請假、停課、試聽、輔導、值班不扣。**系統目前沒有正式的「出席率」** | 到班 1、遲到 1、缺席 1 → 算上了 2 堂 | `App\Support\AttendanceStatus::META`、`ClassSession::HELD_STATUSES`。點名當下 |
 | **老師時數** | 本週已上、兼職薪資：有效點名且狀態可計薪（到班、遲到、試聽有到、值班、補課）、堂次未取消；一堂長度以合約約定時長優先。科目數統計（全職）：已核准評量（排除不計科目數的補登），輔導另看堂次狀態。兩者基礎不同，**不可互相對帳** | 老師本週 3 堂點名有效、每堂 2 小時 → 6 小時 | `FinanceController`：`myWeekHours`／`parttimeBaseQuery`、`subjectUnits`。開頁時算；鎖帳月份讀鎖帳快照 |
 
