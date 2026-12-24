@@ -204,11 +204,13 @@ async function downloadPng() {
 }
 
 const SLIP_MONEY_FIELDS = ['status', 'total_amount', 'paid_amount', 'remaining'];
-function showChanged(fresh) {
+function showChanged(fresh, message = '這張繳費單的金額剛剛有變動，畫面已更新。請確認後再按一次傳送。') {
   raw.value = fresh;
   sending.value = false; // sendToParents' finally only frees the button for the slip it started on
-  actionError.value = '這張繳費單的金額剛剛有變動，畫面已更新。請確認後再按一次傳送。';
+  actionError.value = message;
 }
+// The slip on screen, as the server knows it: its bill when it has one, else its course.
+const slipTarget = (slip) => (slip.invoice_id ? { invoiceId: slip.invoice_id } : { studentClassId: slip.student_class_id });
 async function sendToParents() {
   // The bill on screen now. If the dialog moves to another bill while we ask, draw or send, stop: the picture of one
   // student's slip must never go out under another bill's id, and a late reply must not be shown on the next bill.
@@ -226,7 +228,14 @@ async function sendToParents() {
     // The picture shows the bill as loaded when the dialog opened; the server writes the text from the bill as it is now.
     // A part-payment registered in between would make the two disagree, so look again and stop if the amounts moved (#6537).
     // #6573: the server also compares the snapshot it gave with the slip as it is when the send arrives (see catch).
-    const fresh = await loadSlipData({ invoiceId: props.invoiceId, studentClassId: props.studentClassId });
+    // #6573: a course that already has a bill is sent as that bill. Show the bill's own slip first, so the picture,
+    // the check and the text all come from one payload.
+    if (!slip.invoice_id && slip.payable_invoice_id > 0) {
+      const bill = await loadSlipData({ invoiceId: slip.payable_invoice_id });
+      if (raw.value === slip) showChanged(bill, '這門課已經開了帳單，畫面已換成那張帳單。請確認後再按一次傳送。');
+      return;
+    }
+    const fresh = await loadSlipData(slipTarget(slip));
     if (raw.value !== slip) return;
     if (fresh?.send_snapshot !== slip.send_snapshot || SLIP_MONEY_FIELDS.some((key) => fresh?.[key] !== slip[key])) {
       showChanged(fresh);
@@ -242,7 +251,7 @@ async function sendToParents() {
   } catch (e) {
     if (raw.value !== slip) return;
     if (e.code === 'slip_changed') {
-      const fresh = await loadSlipData({ invoiceId: props.invoiceId, studentClassId: props.studentClassId }).catch(() => null);
+      const fresh = await loadSlipData(slipTarget(slip)).catch(() => null);
       if (raw.value === slip && fresh) return showChanged(fresh);
     }
     if (raw.value === slip) actionError.value = e.message || '傳送失敗，請再試一次';

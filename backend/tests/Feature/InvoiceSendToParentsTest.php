@@ -46,7 +46,7 @@ class InvoiceSendToParentsTest extends TestCase
         \Illuminate\Support\Facades\Cache::flush();
         \Illuminate\Support\Facades\Storage::fake('local');
         Http::fake(['api.line.me/*' => Http::response([], 200)]);
-        $this->post("/api/v1/invoices/{$owed->id}/send-to-parents", ['image' => \Illuminate\Http\UploadedFile::fake()->image('slip.jpg', 400, 900)], $headers + ['Accept' => 'application/json'])->assertOk();
+        $this->post("/api/v1/invoices/{$owed->id}/send-to-parents", ['snapshot' => $this->getJson("/api/v1/invoices/{$owed->id}/slip-data", $headers)->json('send_snapshot'), 'image' => \Illuminate\Http\UploadedFile::fake()->image('slip.jpg', 400, 900)], $headers + ['Accept' => 'application/json'])->assertOk();
         $url = null;
         Http::assertSent(function ($r) use (&$url) {
             if ($r['messages'][0]['type'] !== 'image') {
@@ -57,7 +57,7 @@ class InvoiceSendToParentsTest extends TestCase
             return $r['messages'][0]['previewImageUrl'] === $url && str_contains($r['messages'][1]['text'], '3,000');
         });
         $this->get(substr((string) $url, strlen(rtrim((string) config('app.url'), '/'))))->assertOk();
-        $this->post("/api/v1/invoices/{$owed->id}/send-to-parents", ['image' => \Illuminate\Http\UploadedFile::fake()->create('slip.pdf', 10)], $headers + ['Accept' => 'application/json'])->assertStatus(422);
+        $this->post("/api/v1/invoices/{$owed->id}/send-to-parents", ['snapshot' => $this->getJson("/api/v1/invoices/{$owed->id}/slip-data", $headers)->json('send_snapshot'), 'image' => \Illuminate\Http\UploadedFile::fake()->create('slip.pdf', 10)], $headers + ['Accept' => 'application/json'])->assertStatus(422);
 
         // A repeat within 10 minutes (lost response, second director) is refused and nothing more is pushed.
         Http::fake(['api.line.me/*' => Http::response([], 200)]);
@@ -71,7 +71,7 @@ class InvoiceSendToParentsTest extends TestCase
             ->map(fn ($m) => json_decode($m, true)['method'] ?? null)->all();
         $this->assertContains('text_and_image', $methods);
         $this->assertContains('text', $methods);
-        $this->post("/api/v1/invoices/{$owed->id}/send-to-parents", ['image' => \Illuminate\Http\UploadedFile::fake()->create('big.jpg', 2048, 'image/jpeg')], $headers + ['Accept' => 'application/json'])->assertStatus(422);
+        $this->post("/api/v1/invoices/{$owed->id}/send-to-parents", ['snapshot' => $this->getJson("/api/v1/invoices/{$owed->id}/slip-data", $headers)->json('send_snapshot'), 'image' => \Illuminate\Http\UploadedFile::fake()->create('big.jpg', 2048, 'image/jpeg')], $headers + ['Accept' => 'application/json'])->assertStatus(422);
 
         // A part-paid bill says what was paid, so the amounts add up; a void bill is never pushed.
         $part = $this->invoice($student, 3000, 2000, 'partial');
@@ -167,9 +167,8 @@ class InvoiceSendToParentsTest extends TestCase
         $old = $snapshot($unbilled);
         $unbilled->forceFill(['Charge' => 9900])->save();
         $send($unbilled, $old)->assertStatus(409)->assertJsonPath('code', 'slip_changed');
-        // Not a confirmed amount: a package member, a waived contract, another campus's director.
-        $member = $course(5000, ['PackageID' => 77]);
-        $this->assertNotSame(200, $this->postJson($slipUrl($member) . '/send-to-parents', ['snapshot' => 'x'], $headers)->status());
+        // Never a request for payment: a waived contract, another campus's director. (A package member with a real
+        // snapshot: SharedPackageSlipOneSlipTest.)
         $waived = $course(5000, ['closed_reason' => 'waived']);
         $send($waived, 'x')->assertStatus(422);
         $other = User::create(['LoginName' => 'director-other@example.com', 'Name' => '他校主任', 'PSW' => 'secret', 'type' => 'A', 'phone' => 912345679]);
@@ -190,9 +189,22 @@ class InvoiceSendToParentsTest extends TestCase
         $this->postJson("/api/v1/invoices/{$issued->id}/send-to-parents", [], $headers)->assertStatus(409);
         Http::assertSentCount(1);
 
-        // A course that already has a bill goes out as that bill, and that bill's own button is then refused too.
-        $send($billed, $snapshot($billed))->assertOk();
-        Http::assertSent(fn ($r) => str_contains($r['messages'][0]['text'], '待繳金額：NT$ 6,600'));
+        // A course that already has a bill is never sent from the course's slip: the dialog is told to show the bill.
+        $send($billed, $snapshot($billed))->assertStatus(409)->assertJsonPath('code', 'slip_changed');
+        $billUrl = "/api/v1/invoices/{$bill->id}";
+        $billSnapshot = fn () => $this->getJson("{$billUrl}/slip-data", $headers)->assertOk()->json('send_snapshot');
+        // A picture never travels without the version it was drawn from.
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $this->post("{$billUrl}/send-to-parents", ['image' => \Illuminate\Http\UploadedFile::fake()->image('slip.jpg', 400, 900)], $headers + ['Accept' => 'application/json'])->assertStatus(422);
+        // Same amount still owed, other figures moved (total 6,600 -> 8,600 with 2,000 paid): the old picture is refused.
+        $old = $billSnapshot();
+        $bill->forceFill(['TotalAmount' => 8600, 'PaidAmount' => 2000, 'Status' => 'partial'])->save();
+        InvoiceItem::where('InvoiceID', $bill->id)->update(['Amount' => 8600]);
+        \App\Models\Payment::create(['InvoiceID' => $bill->id, 'Amount' => 2000, 'PaidAt' => '2026-12-05', 'Method' => 'cash']);
+        $this->postJson("{$billUrl}/send-to-parents", ['snapshot' => $old], $headers)->assertStatus(409)->assertJsonPath('code', 'slip_changed');
+        Http::assertSentCount(1);
+        $this->postJson("{$billUrl}/send-to-parents", ['snapshot' => $billSnapshot()], $headers)->assertOk();
+        Http::assertSent(fn ($r) => str_contains($r['messages'][0]['text'], '已繳 NT$ 2,000') && str_contains($r['messages'][0]['text'], '待繳金額：NT$ 6,600'));
         Http::assertSentCount(2);
         $this->assertSame(2, DB::table('security_audit_events')->where(['event_type' => 'invoice_slip.manual_send', 'outcome' => 'success'])->count());
     }
@@ -239,11 +251,11 @@ class InvoiceSendToParentsTest extends TestCase
         \Illuminate\Support\Facades\Storage::set('local', $disk);
 
         $img = fn () => \Illuminate\Http\UploadedFile::fake()->image('slip.jpg', 400, 900);
-        $this->post("/api/v1/invoices/{$owed->id}/send-to-parents", ['image' => $img()], $headers)->assertStatus(500);
+        $this->post("/api/v1/invoices/{$owed->id}/send-to-parents", ['snapshot' => $this->getJson("/api/v1/invoices/{$owed->id}/slip-data", $headers)->json('send_snapshot'), 'image' => $img()], $headers)->assertStatus(500);
 
         // Nothing went out, so the retry is not told "just sent".
         \Illuminate\Support\Facades\Storage::fake('local');
-        $this->post("/api/v1/invoices/{$owed->id}/send-to-parents", ['image' => $img()], $headers)->assertOk();
+        $this->post("/api/v1/invoices/{$owed->id}/send-to-parents", ['snapshot' => $this->getJson("/api/v1/invoices/{$owed->id}/slip-data", $headers)->json('send_snapshot'), 'image' => $img()], $headers)->assertOk();
     }
 
     public function test_image_over_one_mb_is_refused_and_nothing_is_sent(): void
@@ -259,7 +271,7 @@ class InvoiceSendToParentsTest extends TestCase
         Http::fake(['api.line.me/*' => Http::response([], 200)]);
         $big = \Illuminate\Http\UploadedFile::fake()->create('slip.jpg', 1500, 'image/jpeg');
 
-        $this->post("/api/v1/invoices/{$owed->id}/send-to-parents", ['image' => $big],
+        $this->post("/api/v1/invoices/{$owed->id}/send-to-parents", ['snapshot' => $this->getJson("/api/v1/invoices/{$owed->id}/slip-data", ["Authorization" => "Bearer {$token}"])->json('send_snapshot'), 'image' => $big],
             ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])->assertStatus(422);
         Http::assertNothingSent();
     }

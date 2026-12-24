@@ -1006,7 +1006,7 @@ class AlertController extends Controller
      * Only allowed for Paid != 1 (unpaid).
      */
     /**
-     * #6573 (Founder 2026-12-24): the send button is on every slip. A course whose bill exists goes out as that bill.
+     * #6573 (Founder 2026-12-24): the send button is on every slip. A course whose bill exists is sent from that bill.
      * With no bill, only a confirmed amount is asked for: a count contract outside any package, at its own stored fee.
      * Every other shape (package member, monthly month with no bill, estimate) is still an estimate and sends nothing.
      */
@@ -1021,16 +1021,17 @@ class AlertController extends Controller
         if ($request->input('snapshot') !== ($slip['send_snapshot'] ?? null)) {
             return BillingController::slipChanged();
         }
+        // A course that has a bill is sent as that bill, from that bill's own slip: one payload for the picture, the
+        // check and the text. The dialog loads it when it sees this answer.
+        if ((int) ($slip['payable_invoice_id'] ?? 0) > 0) {
+            return BillingController::slipChanged();
+        }
         $amount = self::slipShownAmount($slip);
         $billing = app(BillingController::class);
-        $invoice = (int) ($slip['payable_invoice_id'] ?? 0) > 0 ? Invoice::find((int) $slip['payable_invoice_id']) : null;
-        if ($invoice && ($slip['payable_status'] ?? null) === 'invoiced') {
-            return $billing->sendInvoiceSlip($request, $invoice, null, $amount); // the bill's own rules decide; it must owe what the picture shows
-        }
         $sc = StudentClass::with('student')->findOrFail($studentClassId);
         $status = $this->payableResolver->courseStatusesByStudentClassIds([$studentClassId], [$sc])[$studentClassId]['status'] ?? null;
         $fee = (int) ($sc->getAttribute('Charge') ?? 0);
-        if ($invoice || $status !== 'unbilled' || ($sc->ScheduleMode ?? 'count') !== 'count' || $sc->isPartOfPackage() || $fee <= 0 || $amount !== $fee) {
+        if ($status !== 'unbilled' || ($sc->ScheduleMode ?? 'count') !== 'count' || $sc->isPartOfPackage() || $fee <= 0 || $amount !== $fee) {
             return response()->json(['message' => '這張繳費單的金額還是預估，系統不能代為向家長請款，所以沒有傳送。請先用「複製文字」或「下載圖片」。', 'code' => 'slip_not_confirmed'], 422);
         }
         $lines = ['親愛的家長您好，', '', "{$slip['student_name']} 同學的繳費單：", "．{$slip['subject']}　NT$ " . number_format($amount), '待繳金額：NT$ ' . number_format($amount)];
@@ -1273,7 +1274,7 @@ class AlertController extends Controller
         ] + FeeCharge::slipBlock((int) $student->id, (int) $student->CampusID, $billingPeriod); // #439: beside tuition, never in it
 
         // #6573: the picture is drawn from this payload; a send must come back with the same snapshot.
-        return response()->json($payload + ['send_snapshot' => BillingController::slipSnapshot($payload, self::slipShownAmount($payload))]);
+        return response()->json($payload + ['send_snapshot' => BillingController::slipSnapshot($payload)]);
     }
 
     /**

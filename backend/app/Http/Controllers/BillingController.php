@@ -800,24 +800,19 @@ class BillingController extends Controller
         );
 
         // #6573: the picture is drawn from this payload; a send must come back with the same snapshot.
-        return response()->json($payload + ['send_snapshot' => self::slipSnapshot($payload, (int) ($payload['remaining'] ?? 0))]);
+        return response()->json($payload + ['send_snapshot' => self::slipSnapshot($payload)]);
     }
 
     /**
-     * What a parent is asked for: which bill or course, which period, how much, by when, and the unpaid 代收款.
-     * The slip payload carries it and the send compares it, so a picture never goes out beside newer amounts (#6573).
+     * The version of a slip: everything the picture is drawn from (identity, period, totals, paid, items, lessons, due
+     * date, 代收款). A send must come back with it, so a picture never goes out beside newer figures (#6573).
+     * Only the bound-parent count is left out: it is not on the picture and the send checks bindings itself.
      */
-    public static function slipSnapshot(array $slip, int $amount): string
+    public static function slipSnapshot(array $payload): string
     {
-        $fees = array_values(array_map(
-            fn ($fee) => [(string) ($fee['title'] ?? ''), (int) ($fee['amount'] ?? 0)],
-            array_filter($slip['pass_through'] ?? [], fn ($fee) => ($fee['status'] ?? '') !== 'paid'),
-        ));
+        unset($payload['parent_line_bound'], $payload['send_snapshot']);
 
-        return md5(json_encode([
-            (int) ($slip['invoice_id'] ?? 0), (int) ($slip['student_class_id'] ?? 0), (int) ($slip['payable_invoice_id'] ?? 0),
-            (string) ($slip['billing_period'] ?? ''), $amount, substr((string) ($slip['due_date'] ?? ''), 0, 10), $fees,
-        ]));
+        return md5(json_encode(json_decode(json_encode($payload), true))); // as the client receives it: models and dates flattened
     }
 
     /**
@@ -828,20 +823,10 @@ class BillingController extends Controller
      */
     public function sendToParents(Request $request, Invoice $invoice)
     {
-        $request->validate(['snapshot' => 'sometimes|string|max:64']);
-
-        return $this->sendInvoiceSlip($request, $invoice, $request->input('snapshot'), null);
-    }
-
-    /**
-     * @param  ?string  $snapshot  the slipData() snapshot the picture was drawn from; null when the caller compared its own
-     * @param  ?int  $mustOwe  the amount a course slip showed for this bill (#6573); the bill must still owe exactly that
-     */
-    public function sendInvoiceSlip(Request $request, Invoice $invoice, ?string $snapshot, ?int $mustOwe)
-    {
         // The slip picture the director is looking at (Founder 2026-12-23: parents get the picture). LINE's preview
         // limit is 1MB and one file serves both fields, as for swipe photos. The amounts in the text stay the server's.
-        $request->validate(['image' => 'sometimes|file|mimes:jpeg,png|max:1024']);
+        $request->validate(['image' => 'sometimes|file|mimes:jpeg,png|max:1024', 'snapshot' => 'required_with:image|string|max:64']);
+        $snapshot = $request->input('snapshot'); // a picture always comes with the version it was drawn from (#6573)
         $invoice->loadMissing('student');
         if (!$invoice->student) {
             return response()->json(['message' => 'Invoice has no linked student'], 404);
@@ -854,7 +839,7 @@ class BillingController extends Controller
             return response()->json(['message' => '這張帳單現在不需要請家長繳費（已收清、已作廢，或金額還沒確認），所以沒有傳送。'], 422);
         }
 
-        if (($snapshot !== null && $snapshot !== ($slip['send_snapshot'] ?? null)) || ($mustOwe !== null && $mustOwe !== (int) $remaining)) {
+        if ($snapshot !== null && $snapshot !== ($slip['send_snapshot'] ?? null)) {
             return self::slipChanged();
         }
 
@@ -869,11 +854,15 @@ class BillingController extends Controller
         $lines[] = '待繳金額：NT$ ' . number_format((int) $remaining);
         array_push($lines, ...self::slipClosingLines($slip));
 
-        // One debt, one send: the bill's own key, and each course on it at this amount, so the same money cannot go out
-        // again through the course's slip (#6573). A changed amount is a new key and may be sent after a new confirm.
+        // One debt, one send. The bill's own key always. Beside it, the key a slip with no bill uses (#6573): only for
+        // the bill's own count contract outside any package, the one shape that can be sent before its bill exists.
+        // Monthly bills never share a key: two months of one course at the same amount are two debts.
         $text = implode("\n", $lines);
-        $courseIds = collect([$invoice->StudentClassID])->merge($invoice->items()->pluck('StudentClassID'))->filter()->map(fn ($id) => (int) $id)->unique();
-        $keys = $courseIds->map(fn ($id) => self::courseDebtKey($id, (int) $remaining))->prepend('invoice_send_parents:' . $invoice->id . ':' . md5($text))->all();
+        $keys = ['invoice_send_parents:' . $invoice->id . ':' . md5($text)];
+        $contract = $invoice->StudentClassID ? StudentClass::find((int) $invoice->StudentClassID) : null;
+        if ($contract && ($contract->ScheduleMode ?? 'count') === 'count' && !$contract->isPartOfPackage()) {
+            $keys[] = self::courseDebtKey((int) $contract->ID, (int) $remaining);
+        }
 
         return $this->pushSlipToParents($request, (int) $invoice->student->getKey(), (int) $invoice->student->CampusID, $text, 'invoice', (int) $invoice->id, $keys);
     }

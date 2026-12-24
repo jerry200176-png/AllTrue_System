@@ -1149,6 +1149,36 @@ class MonthlyBillingSlipTest extends TestCase
             ->assertJsonPath('charge', 8000); // Founder Q3 (2026-10-11): Charge is the amount; Rate x count is only a list for directors to confirm
     }
 
+    /** #6573: two months of one course at the same amount are two debts; each is sent once, neither blocks the other. */
+    public function test_two_monthly_bills_of_one_course_at_the_same_amount_are_each_sent_once(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-08-05 09:00:00', 'Asia/Taipei'));
+        \Illuminate\Support\Facades\Http::fake(['api.line.me/*' => \Illuminate\Support\Facades\Http::response([], 200)]);
+        $headers = ['Authorization' => 'Bearer ' . $this->createDirectorToken('director-two-months@example.com'), 'Accept' => 'application/json'];
+        DB::table('Campus')->updateOrInsert(['id' => 1], ['name' => '測試校', 'messaging_channel_token' => 'tok']);
+        [$student, $course] = $this->makeMonthlyCourse('兩個月同額', '2026-06-01', '2026-07-31');
+        \App\Models\StudentLineBinding::create([
+            'student_id' => $student->id, 'line_user_id' => 'Uparent1', 'campus_id' => 1,
+            'bound_at' => now(), 'verified_at' => now(), 'verification_method' => 'contact_phone',
+        ]);
+        foreach (['2026-06' => ['2026-06-01', '2026-06-30'], '2026-07' => ['2026-07-01', '2026-07-31']] as $period => [$from, $to]) {
+            $invoice = Invoice::create([
+                'StudentID' => $student->id, 'StudentClassID' => $course->ID, 'IssueDate' => $to, 'DueDate' => $to,
+                'TotalAmount' => 6000, 'PaidAmount' => 0, 'Status' => 'unpaid', 'billing_period' => $period,
+            ]);
+            InvoiceItem::create(['InvoiceID' => $invoice->id, 'StudentClassID' => $course->ID, 'Description' => "月結費用 {$period}", 'Amount' => 6000, 'PeriodStart' => $from, 'PeriodEnd' => $to]);
+            $bills[] = $invoice;
+        }
+
+        foreach ($bills as $bill) {
+            $this->withHeaders($headers)->postJson("/api/v1/invoices/{$bill->id}/send-to-parents")->assertOk();
+        }
+        foreach ($bills as $bill) {
+            $this->withHeaders($headers)->postJson("/api/v1/invoices/{$bill->id}/send-to-parents")->assertStatus(409);
+        }
+        \Illuminate\Support\Facades\Http::assertSentCount(2);
+    }
+
     /** In-app #439: both slips carry a separate 代收款 block that never touches the tuition fields. */
     public function test_slips_show_pass_through_block_without_changing_tuition(): void
     {
