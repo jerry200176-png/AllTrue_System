@@ -25,6 +25,7 @@
             'csc-cell--today': cell.date === todayYmd,
             'csc-cell--materialized': cell.hasMaterialized,
             'csc-cell--projected': !cell.hasMaterialized && cell.hasProjected,
+            'csc-cell--unmarked': !cell.hasMaterialized && cell.hasProjected && !cell.isFutureOrToday,
             'csc-cell--creatable': cell.canCreate && createEnabled,
             'csc-cell--drop': dropDate === cell.date && isDropTarget(cell),
           },
@@ -43,7 +44,7 @@
       >
         <span class="csc-day-num">{{ cell.day }}</span>
         <small v-if="cell.hasMaterialized" class="csc-label csc-label--mat" :data-testid="`csc-time-${cell.date}`">{{ timeLabel(cell) }}</small>
-        <small v-else-if="cell.hasProjected" class="csc-label csc-label--proj">預排{{ timeLabel(cell) === '已排' ? '' : ` ${timeLabel(cell)}` }}</small>
+        <small v-else-if="cell.hasProjected" class="csc-label csc-label--proj">{{ projectedSessionLabel(cell.date, todayYmd) }}{{ timeLabel(cell) === '已排' ? '' : ` ${timeLabel(cell)}` }}</small>
         <small v-else-if="cell.canCreate && createEnabled" class="csc-label csc-label--add">＋</small>
         <small v-if="stateWord(cell)" class="csc-label csc-label--warn">{{ stateWord(cell) }}</small>
       </button>
@@ -51,6 +52,7 @@
     <div class="csc-legend tw:mt-4 tw:text-[length:var(--tpl-text-caption)]">
       <span class="csc-chip"><i class="csc-dot csc-dot--mat" aria-hidden="true" />已排（開始時間）</span>
       <span class="csc-chip"><i class="csc-dot csc-dot--proj" aria-hidden="true" />預排</span>
+      <span class="csc-chip"><i class="csc-dot csc-dot--unmarked" aria-hidden="true" />未點名</span>
       <span class="csc-chip"><i class="csc-dot csc-dot--warn" aria-hidden="true" />請假／取消</span>
       <span v-if="canMove" class="csc-chip">可拖拉改期</span>
     </div>
@@ -63,8 +65,9 @@ import {
   buildCourseSessionCalendarCells,
   courseSessionCalendarMonthLabel,
   courseSessionCalendarWeekdayLabels,
-  toYmd,
 } from '../../composables/course-management/useCourseSessionCalendar.js';
+import { ymdInTaipei } from '../../lib/sessionDates.js';
+import { projectedSessionLabel } from '../../lib/sessionPlanningStatus.js';
 import { ChevronLeft, ChevronRight } from 'lucide-vue-next';
 import { Button } from '@/components/ui/button';
 
@@ -72,7 +75,7 @@ const props = defineProps({
   course: { type: Object, required: true },
   sessions: { type: Array, default: () => [] },
   createEnabled: { type: Boolean, default: true },
-  todayYmd: { type: String, default: () => toYmd(new Date()) },
+  todayYmd: { type: String, default: () => ymdInTaipei() },
   initialYear: { type: Number, default: null },
   initialMonth: { type: Number, default: null },
   /** (session) => state word such as 請假; the parent already owns this rule. */
@@ -154,7 +157,7 @@ function goToday() {
 function cellAriaLabel(cell) {
   if (!cell.inMonth) return '';
   if (cell.hasMaterialized) return `${cell.date} 已建立堂次 ${timeLabel(cell)} ${stateWord(cell)}`.trim();
-  if (cell.hasProjected) return `${cell.date} 預排堂次`;
+  if (cell.hasProjected) return `${cell.date} ${projectedSessionLabel(cell.date, props.todayYmd)}堂次`;
   if (cell.canCreate && props.createEnabled) return `${cell.date} 新增堂次`;
   return cell.date;
 }
@@ -178,6 +181,7 @@ function onCellClick(cell) {
 .csc-cell--muted { opacity: .4; background: transparent; }
 .csc-cell--materialized { background: color-mix(in srgb, var(--ds-cat-blue-deep) 16%, var(--ds-canvas)); border-color: var(--ds-cat-blue-deep); }
 .csc-cell--projected { background: var(--ds-canvas); border: 1px dashed var(--ds-cat-violet-deep); }
+.csc-cell--unmarked { background: color-mix(in srgb, var(--ds-cat-violet-deep) 16%, var(--ds-canvas)); }
 .csc-cell--creatable { cursor: pointer; background: var(--ds-canvas); border: 1px dashed var(--ds-hairline-input); }
 .csc-cell[draggable='true'] { cursor: grab; }
 .csc-cell--drop { outline: 2px dashed var(--ds-ink); outline-offset: -2px; }
@@ -185,6 +189,7 @@ function onCellClick(cell) {
 .csc-day-num { display: grid; place-items: center; min-width: 2rem; height: 2rem; border-radius: 999px; font-weight: 700; line-height: 1; }
 .csc-cell--today .csc-day-num { background: var(--ds-ink); color: var(--ds-canvas); }
 .csc-label { font-size: .8125rem; font-weight: 700; line-height: 1.2; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--ds-ink); }
+.csc-label--proj { max-width: calc(100% + 4px); margin: 0 -2px; white-space: normal; } /* uses the cell padding: 未點名 fits a phone cell */
 .csc-label--warn { color: var(--ds-warning); }
 .csc-label--add { color: var(--ds-ink-secondary); font-size: 1.25rem; }
 .csc-legend { display: flex; flex-wrap: wrap; gap: 8px 16px; color: var(--ds-ink-secondary); }
@@ -192,5 +197,6 @@ function onCellClick(cell) {
 .csc-dot { width: 14px; height: 14px; border-radius: 999px; display: inline-block; }
 .csc-dot--mat { background: var(--ds-cat-blue-deep); }
 .csc-dot--proj { border: 2px dashed var(--ds-cat-violet-deep); }
+.csc-dot--unmarked { background: var(--ds-cat-violet-deep); }
 .csc-dot--warn { background: var(--ds-warning); }
 </style>

@@ -508,7 +508,7 @@ async function openCourseRowAction(page, name) {
 const COURSE_DIALOGS = {
   billing: { key: 'billing dialog', testid: 'billing-correction-dialog', open: async (page) => { await openCourseRowAction(page, '合約／堂次調整'); await page.getByRole('button', { name: /未付款，更正堂數/ }).click(); }, ready: '更正後購買堂數' },
   package: { key: 'package dialog', testid: 'package-conversion-dialog', open: async (page) => { await openCourseRowAction(page, '轉多科方案預檢'); await page.getByRole('button', { name: '繼續轉成多科共用方案' }).click(); }, ready: '方案名稱' },
-  chip: { key: 'chip dialog', testid: 'chip-action-dialog', open: async (page) => { await openCourseRowAction(page, '詳情'); const chip = page.locator('.date-chip--projected').first(); await chip.scrollIntoViewIfNeeded(); await chip.click(); }, ready: '這是預排日期，尚未建立正式堂次', small: true },
+  chip: { key: 'chip dialog', testid: 'chip-action-dialog', open: async (page) => { await openCourseRowAction(page, '詳情'); const chip = page.locator('.date-chip--projected').first(); await chip.scrollIntoViewIfNeeded(); await chip.click(); }, ready: '這是未點名日期，尚未建立正式堂次', small: true },
   pause: { key: 'pause dialog', testid: 'pause-confirm-dialog', open: (page) => openCourseRowAction(page, '暫停課程'), ready: '暫停後的影響', small: true },
   del: { key: 'delete dialog', testid: 'delete-course-dialog', open: (page) => openCourseRowAction(page, '刪除課程'), ready: '刪除後無法復原，所有堂次紀錄將一併移除，未繳帳單會一併作廢。', small: true },
 };

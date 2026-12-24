@@ -148,10 +148,94 @@ class ContractSessionSchedule
     }
 
     /**
-     * 堂數制：從第一堂日開始，依排課星期與請假/調課/加課，算出恰好 N 堂的有效日期（請假會讓結束日往後推）。
+     * #6582: original day => new day of lessons moved off the weekly schedule, per class (any date, one query). The
+     * lesson row keeps its original slot, so that day has no row and must not be planned again. Anything uncertain
+     * keeps the day, because hiding a real planned lesson is worse than one extra date:
+     * - now on a contract weekday: a weekday edit re-dates lessons in place and looks the same (R165), and one date
+     *   cannot show both that day's own lesson and the moved one;
+     * - not every fixed time of the original day was moved away, or the course has no fixed time there;
+     * - a schedules row plans something on the original day.
+     *
+     * @param  iterable<StudentClass>  $classes
+     * @param  array<int|string, array<string, bool>>  $scheduledByClass  course id => dates with a scheduled schedules row
+     * @return array<int, array<string, string>>
      */
-    public static function computeEffectiveSessionDates(string $startDate, int $n, array $daysOfWeek, array $leaveSet, array $scheduledSet, array $cancelledSet = []): array
+    public static function movedAwayDatesByClass(iterable $classes, array $scheduledByClass): array
     {
+        $slotsById = []; // course id => contract weekday => fixed times
+        foreach ($classes as $class) {
+            $slots = [];
+            foreach (['', '1', '2', '3', '4', '5', '6'] as $n) {
+                $time = substr(trim((string) ($class->{'time' . $n} ?? '')), 0, 5);
+                $slots[(int) ($class->{'week' . $n} ?? 0)] ??= [];
+                if ($time !== '') {
+                    $slots[(int) ($class->{'week' . $n} ?? 0)][$time] = true;
+                }
+            }
+            $slotsById[(int) $class->ID] = $slots;
+        }
+        if ($slotsById === []) {
+            return [];
+        }
+        $rows = ClassSession::query()
+            ->whereIn('StudentClassID', array_keys($slotsById))
+            ->whereNotNull('OriginalSessionDate')
+            ->whereColumn('OriginalSessionDate', '!=', 'SessionDate')
+            ->toBase()
+            ->get(['StudentClassID', 'SessionDate', 'OriginalSessionDate', 'OriginalStartTimeHM', 'Status']);
+
+        $movedTimes = [];
+        $newDays = [];
+        foreach ($rows as $row) {
+            if (in_array(strtolower((string) $row->Status), [SessionStatus::CANCELLED, SessionStatus::VOIDED], true)) {
+                continue;
+            }
+            $classId = (int) $row->StudentClassID;
+            $newDay = substr((string) $row->SessionDate, 0, 10);
+            if (isset($slotsById[$classId][Carbon::parse($newDay)->dayOfWeekIso])) {
+                continue;
+            }
+            $original = substr((string) $row->OriginalSessionDate, 0, 10);
+            $movedTimes[$classId][$original][substr((string) $row->OriginalStartTimeHM, 0, 5)] = true;
+            // Two lessons can share one original day, which stands for one of them. Pair it with a new day no
+            // schedules row plans, so the walk still counts the other one.
+            if (!isset($newDays[$classId][$original]) || !isset($scheduledByClass[$classId][$newDay])) {
+                $newDays[$classId][$original] = $newDay;
+            }
+        }
+
+        $out = [];
+        foreach ($movedTimes as $classId => $dates) {
+            foreach ($dates as $date => $times) {
+                $slots = $slotsById[$classId][Carbon::parse($date)->dayOfWeekIso] ?? [];
+                if ($slots !== [] && array_diff_key($slots, $times) === [] && !isset($scheduledByClass[$classId][$date])) {
+                    $out[$classId][$date] = $newDays[$classId][$date];
+                }
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * 堂數制：從第一堂日開始，依排課星期與請假/調課/加課，算出恰好 N 堂的有效日期（請假會讓結束日往後推）。
+     *
+     * @param  array<string, string>  $moved  one class of movedAwayDatesByClass(). A moved lesson is one of the N once:
+     *                                        its original day is walked, its new day is not, then the original day is
+     *                                        left out (the lesson's own row shows the new day).
+     */
+    public static function computeEffectiveSessionDates(string $startDate, int $n, array $daysOfWeek, array $leaveSet, array $scheduledSet, array $cancelledSet = [], array $moved = []): array
+    {
+        if ($moved !== []) {
+            $dates = self::computeEffectiveSessionDates($startDate, $n, $daysOfWeek, $leaveSet, array_diff_key($scheduledSet, array_flip($moved)), $cancelledSet);
+            // An original day outside the walk uses none of the N, so its new day must count as before.
+            $walked = array_intersect_key($moved, array_flip($dates));
+
+            return count($walked) === count($moved)
+                ? array_values(array_diff($dates, array_keys($moved)))
+                : self::computeEffectiveSessionDates($startDate, $n, $daysOfWeek, $leaveSet, $scheduledSet, $cancelledSet, $walked);
+        }
+
         $list = [];
         $d = Carbon::parse($startDate . ' 12:00:00');
         $end = $d->copy()->addYears(2);

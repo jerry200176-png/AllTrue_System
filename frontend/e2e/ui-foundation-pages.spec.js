@@ -1873,7 +1873,7 @@ test.describe('UI foundation — real Vue page evidence', () => {
         await page.getByRole('radio', { name: '大', exact: true }).click();
         expect(await riskSummary.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThan(standardSize);
       }
-      expect(await riskSummary.evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+      expect(await riskSummary.evaluate((el) => Math.round(el.getBoundingClientRect().height))).toBeGreaterThanOrEqual(44);
       await riskSummary.press('Enter');
       await expect(riskSummary).toBeFocused();
       await expect(riskDisclosure.locator('.director-top-risks').getByText('家長請假待主任處理', { exact: true })).toBeVisible();

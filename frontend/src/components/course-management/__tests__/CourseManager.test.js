@@ -242,6 +242,7 @@ describe('CourseManager polish', () => {
   })
 
   it('calendar/list switch shares the same session units', async () => {
+    vi.useFakeTimers({ now: new Date('2026-09-23T10:00:00+08:00'), toFake: ['Date'] })
     const w = mountCm({ tab: 'sessions' })
     await w.find('[data-testid="course-manager-view-calendar"]').trigger('click')
     await nextTick()
@@ -254,6 +255,22 @@ describe('CourseManager polish', () => {
     expect(w.text()).toContain('預排')
     expect(w.html()).not.toMatch(/取消此堂|改老師|改時間|this and future|this-and-future/i)
     w.unmount()
+    vi.useRealTimers()
+  })
+
+  it('lists a passed projected date as 未點名, by the Taipei day, and still opens it (#6582)', async () => {
+    vi.useFakeTimers({ now: new Date('2026-09-23T17:00:00Z'), toFake: ['Date'] }) // 09-24 01:00 in Taipei
+    try {
+      const unit = (date) => ({ id: null, date, isProjected: true })
+      const w = mountCm({ tab: 'sessions', sessionUnits: [unit('2026-09-23'), unit('2026-09-24')] })
+      const rows = w.findAll('.cmw__session-row')
+      expect(rows.map((r) => r.get('.cmw__session-state').text())).toEqual(['未點名', '預排'])
+      await rows[0].trigger('click')
+      expect(w.emitted('open-session')[0][0]).toMatchObject({ date: '2026-09-23' })
+      w.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('keeps the director focused on the edit form while on the settings tab', async () => {

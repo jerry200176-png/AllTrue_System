@@ -2009,3 +2009,9 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 - **禁止**：不要用 `OriginalSessionDate`（出生日）判斷「人排過」。改上課星期、加減星期或改開始日時，系統會原地重排堂次而出生日不變，會把沒人碰過的堂當成人排過，補排變成誤擋並叫人續課（審查兩次退回）。
 - **已知缺口**：行事曆「調課」挪到固定時段的堂次沒有標記，補排仍可能挪它（#6442 之前就如此），見 TECH_DEBT TD-106。
 - **測試**：`AddSessionConflictTest::test_second_makeup_never_moves_*`（依回報順序重現；日期都在合約星期上；含主任填備註的新增與挪動）、`test_makeup_still_moves_a_lesson_a_weekday_edit_re_dated`（改星期、加星期）、`QuickAddSessionModal.test.js`、`CalendarExtraLessonModal.test.js`。
+
+### R166. 每週時段投影要扣掉「已調到別天」的原訂日，而且調走的那堂剛好算一堂（#6582，2026-12-25，F5）
+- 調走的堂次只留 `OriginalSessionDate`，原訂日沒有列；投影只看「那天有沒有列」就會再排一次，還會把後面真正的一堂擠出購買堂數。
+- 唯一規則：`ContractSessionSchedule::movedAwayDatesByClass`，`session-dates` 與 `ClassSessionIndexProjectionService` 都用它；堂數制把結果交給 `computeEffectiveSessionDates` 的 `$moved`，不要在外面自己扣日期。外面扣會多算或少算：新日期若也有 `schedules` 列，走訪會把同一堂算兩次（#6589 第二次覆核退回）。
+- 不確定就保留日期：現在排在固定上課星期（改上課星期會原地重排、出生日不變，R165）、那天有固定時段沒被調走、課程沒有自己的時段、那天另有 `schedules` 排課。比個數或整天刪會藏掉真課（第一次覆核退回）。代價見 TECH_DEBT TD-107。
+- 沒有列的過去日期是「未點名」，不是「預排」：畫面一律用 `projectedSessionLabel()`。`MovedLessonOriginProjectionTest` 鎖住，含所有調課組合的總堂數。

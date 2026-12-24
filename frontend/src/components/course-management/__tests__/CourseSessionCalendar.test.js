@@ -34,6 +34,20 @@ describe('CourseSessionCalendar', () => {
     expect(wrapper.findAll('button').every((b) => !/取消堂次|取消排課/.test(b.text()))).toBe(true);
   });
 
+  it('labels a passed projected day 未點名 and keeps it clickable (#6582)', async () => {
+    const day = (date) => ({ date, isProjected: true, id: null, status: 'projected' });
+    const wrapper = mountCalendar({ sessions: [day('2026-09-16'), day('2026-09-17'), day('2026-09-24')] });
+    const cell = (date) => wrapper.get(`[data-testid="csc-day-${date}"]`);
+    expect(cell('2026-09-16').text()).toContain('未點名');
+    expect(cell('2026-09-16').text()).not.toContain('預排');
+    expect(cell('2026-09-16').attributes('aria-label')).toBe('2026-09-16 未點名堂次');
+    expect(cell('2026-09-17').text()).toContain('預排'); // today
+    expect(cell('2026-09-24').text()).toContain('預排');
+    expect(wrapper.get('.csc-legend').text()).toMatch(/預排.*未點名/);
+    await cell('2026-09-16').trigger('click');
+    expect(wrapper.emitted('select-day')[0][0]).toEqual({ date: '2026-09-16' });
+  });
+
   it('emits create-day only for empty future dates', async () => {
     const wrapper = mountCalendar();
     await wrapper.find('[data-testid="csc-day-2026-09-25"]').trigger('click');
