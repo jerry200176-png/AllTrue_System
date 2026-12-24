@@ -1051,8 +1051,7 @@ class StudentClassController extends Controller
                         // Cancelled dates are skipped by the walk so N contract dates remain after capping.
                         $leaveSet = $leaveByClass[$cid] ?? [];
                         $scheduledSet = $scheduledByClass[$cid] ?? [];
-                        $contractList = ContractSessionSchedule::computeEffectiveSessionDates($startDate, $n, $daysOfWeek, $leaveSet, $scheduledSet, $cancelledByClass[(int) $cid] ?? []);
-                        $contractList = array_diff($contractList, array_keys($movedByClass[(int) $cid] ?? []));
+                        $contractList = ContractSessionSchedule::computeEffectiveSessionDates($startDate, $n, $daysOfWeek, $leaveSet, $scheduledSet, $cancelledByClass[(int) $cid] ?? [], $movedByClass[(int) $cid] ?? []);
                         $mergedSet = [];
                         foreach ($contractList as $date) {
                             $mergedSet[$date] = true;
@@ -1304,8 +1303,7 @@ class StudentClassController extends Controller
                     $n = (int) $class->SessionCount;
                     $leaveSet = $leaveByClass[$id] ?? [];
                     $scheduledSet = $scheduledByClass[$id] ?? [];
-                    $contractList = ContractSessionSchedule::computeEffectiveSessionDates($startDate, $n, $daysOfWeek, $leaveSet, $scheduledSet, ContractSessionSchedule::cancelledDateSet($sessionsByClass[$id] ?? []));
-                    $contractList = array_diff($contractList, array_keys($movedByClass[$id] ?? []));
+                    $contractList = ContractSessionSchedule::computeEffectiveSessionDates($startDate, $n, $daysOfWeek, $leaveSet, $scheduledSet, ContractSessionSchedule::cancelledDateSet($sessionsByClass[$id] ?? []), $movedByClass[$id] ?? []);
 
                     // Regression guard (#440): when a count-mode course already has historical
                     // ClassSession rows but future scheduled rows are missing, we must not return

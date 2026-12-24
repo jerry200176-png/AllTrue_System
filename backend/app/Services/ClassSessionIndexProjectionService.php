@@ -169,6 +169,7 @@ class ClassSessionIndexProjectionService
                     $scheduledByClass[$classId] ?? [],
                     $existingSet
                 );
+                $effectiveDates = array_values(array_diff($effectiveDates, array_keys($movedByClass[$classId] ?? [])));
                 // #5069: match /student-classes/session-dates — a cancelled ClassSession consumes
                 // its date so a cancelled cross-date destination cannot resurface as a projected chip.
                 $cancelledDates = $cancelledByClass[(int) $classId] ?? [];
@@ -200,7 +201,8 @@ class ClassSessionIndexProjectionService
                         $daysOfWeek,
                         $leaveByClass[$classId] ?? [],
                         $scheduledByClass[$classId] ?? [],
-                        $cancelledByClass[(int) $classId] ?? []
+                        $cancelledByClass[(int) $classId] ?? [],
+                        $movedByClass[$classId] ?? []
                     );
                     $effectiveDates = array_values(array_filter(
                         $contractDates,
@@ -211,7 +213,7 @@ class ClassSessionIndexProjectionService
 
             $projected = $reader->buildProjectedFromEffectiveDates(
                 $classId,
-                array_values(array_diff($effectiveDates, array_keys($movedByClass[$classId] ?? []))),
+                $effectiveDates,
                 $materialized,
                 $class
             );

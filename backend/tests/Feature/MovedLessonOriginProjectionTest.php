@@ -9,6 +9,7 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
 use App\Models\UserCampus;
+use App\Services\Scheduling\ContractSessionSchedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -188,6 +189,95 @@ class MovedLessonOriginProjectionTest extends TestCase
         $this->lesson($course, '2026-04-16', '2026-04-13', 'attended', '10:00');
         $this->assertContains('2026-04-13', $this->listed($course));
         $this->assertContains('2026-04-13', $this->indexed($course));
+    }
+
+    private function scheduleRow(StudentClass $course, string $date, string $status): void
+    {
+        Schedule::create([
+            'student_id' => $course->StudentID, 'teacher_id' => 99, 'subject' => '數學', 'day_of_week' => (int) date('N', strtotime($date)),
+            'start_time' => '10:00', 'end_time' => '12:00', 'branch_id' => 1, 'schedule_date' => $date, 'status' => $status,
+            'type' => 'normal', 'student_course_id' => $course->ID,
+        ]);
+    }
+
+    /** The purchased total holds however the move was recorded: 4 bought = the moved lesson + 3 planned. */
+    public function test_count_course_total_with_a_schedule_row_on_the_new_day(): void
+    {
+        $cases = [
+            'new day only' => [['2026-04-15', 'scheduled']],
+            'both markers' => [['2026-04-13', 'rescheduled'], ['2026-04-15', 'scheduled']],
+        ];
+        foreach ($cases as $name => $rows) {
+            $course = $this->course('count');
+            $this->lesson($course, '2026-04-15', '2026-04-13');
+            foreach ($rows as [$date, $status]) {
+                $this->scheduleRow($course, $date, $status);
+            }
+            foreach ([$this->listed($course), $this->posted($course), $this->rosterPlanned($course)] as $path => $dates) {
+                $this->assertSame(['2026-04-06', '2026-04-20', '2026-04-27'], $dates, "{$name} #{$path}");
+            }
+        }
+    }
+
+    /** Seen in the report: two lessons share one original day. Both count, so two planned dates remain. */
+    public function test_two_lessons_from_one_original_day_both_count(): void
+    {
+        foreach ([['2026-04-14', '2026-04-15'], ['2026-04-15', '2026-04-14']] as $newDays) {
+            $course = $this->course('count');
+            foreach ($newDays as $day) {
+                $this->lesson($course, $day, '2026-04-13');
+            }
+            $this->scheduleRow($course, '2026-04-15', 'scheduled');
+            foreach ([$this->listed($course), $this->posted($course), $this->rosterPlanned($course)] as $path => $dates) {
+                $this->assertSame(['2026-04-06', '2026-04-20'], $dates, "{$newDays[0]} #{$path}");
+            }
+        }
+    }
+
+    /** Every set of moved lessons, with or without a schedules row on each new day. */
+    public function test_total_holds_for_every_combination_of_moves(): void
+    {
+        $newDays = ['2026-04-06' => '2026-04-08', '2026-04-13' => '2026-04-09', '2026-04-20' => '2026-06-02', '2026-04-27' => '2026-03-31', '2026-05-18' => '2026-04-15'];
+        $days = array_keys($newDays);
+        for ($movedMask = 0; $movedMask < 32; $movedMask++) {
+            for ($rowMask = 0; $rowMask < 32; $rowMask++) {
+                $moved = array_filter($newDays, fn ($day) => ($movedMask >> array_search($day, $days, true)) & 1, ARRAY_FILTER_USE_KEY);
+                $rows = array_filter($moved, fn ($day) => ($rowMask >> array_search($day, $days, true)) & 1, ARRAY_FILTER_USE_KEY);
+                $scheduled = array_fill_keys(array_values($rows), true);
+                $dates = ContractSessionSchedule::computeEffectiveSessionDates('2026-04-06', 4, [1], [], $scheduled, [], $moved);
+                $this->assertSame([], array_intersect($dates, array_intersect(array_keys($moved), ['2026-04-06', '2026-04-13', '2026-04-20', '2026-04-27'])));
+                $total = fn (array $list) => count(array_unique(array_merge($list, array_values($moved))));
+                $before = $total(ContractSessionSchedule::computeEffectiveSessionDates('2026-04-06', 4, [1], [], $scheduled));
+                $name = "moved {$movedMask} rows {$rowMask}";
+                $this->assertGreaterThanOrEqual(4, $total($dates), $name); // never a lesson short
+                $this->assertLessThanOrEqual($before, $total($dates), $name); // never more than without the rule
+                if (!isset($moved['2026-05-18'])) { // 05-18 is not one of the four purchased days
+                    $this->assertSame(4, $total($dates), $name);
+                }
+            }
+        }
+    }
+
+    /** Pulled forward from after the last purchased date: that day is not one of the four, so the total stays four. */
+    public function test_count_course_total_when_the_original_day_is_past_the_contract_walk(): void
+    {
+        $course = $this->course('count');
+        $this->lesson($course, '2026-04-15', '2026-05-18');
+        $this->scheduleRow($course, '2026-04-15', 'scheduled');
+        foreach ([$this->listed($course), $this->posted($course), $this->rosterPlanned($course)] as $path => $dates) {
+            $this->assertSame(['2026-04-06', '2026-04-13', '2026-04-20'], $dates, "#{$path}");
+        }
+    }
+
+    /** Moved onto another lesson's day at another time: one date cannot show both, so nothing is hidden. */
+    public function test_a_move_onto_another_lesson_day_does_not_shorten_the_course(): void
+    {
+        $course = $this->course('count');
+        $row = $this->lesson($course, '2026-04-20', '2026-04-13');
+        $row->update(['StartTime' => '17:00:00', 'EndTime' => '19:00:00']);
+        foreach ([$this->listed($course), $this->posted($course), $this->rosterPlanned($course)] as $path => $dates) {
+            $this->assertSame(['2026-04-06', '2026-04-13', '2026-04-27'], $dates, "#{$path}");
+        }
     }
 
     /** A replacement planned on the original day (schedule row only) is a real plan. */
