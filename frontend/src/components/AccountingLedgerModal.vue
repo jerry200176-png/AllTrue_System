@@ -77,7 +77,7 @@
               <li v-for="x in visibleExceptions" :key="x.key" class="tw:grid tw:gap-2 tw:p-4 tw:text-tpl-body">
                 <strong class="tw:font-semibold tw:text-pretty">{{ x.title }}</strong>
                 <span class="tw:text-pretty">{{ x.message }}</span>
-                <div v-if="x.detail || x.refused_message || x.hint || canMoveException(x) || (!x.can_void && !x.report_id && !x.self_service)" class="tw:grid tw:gap-1 tw:text-tpl-caption tw:text-tpl-secondary tw:text-pretty">
+                <div v-if="x.detail || x.refused_message || x.hint || canMoveException(x) || (!x.can_void && !x.report_id && !x.self_service)" class="tw:grid tw:gap-1 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty">
                   <small v-if="x.detail">{{ x.detail }}</small>
                   <small v-if="x.refused_message" class="ledger-muted" data-testid="ledger-void-refused">{{ x.refused_message }}</small>
                   <small v-else-if="x.hint" class="ledger-muted" data-testid="ledger-exception-hint">{{ x.hint }}</small>
