@@ -4,9 +4,10 @@ namespace App\Services;
 
 use App\Models\ClassSession;
 use App\Models\StudentClass;
+use App\Services\Scheduling\ClassSessionContractReassigner;
 use Illuminate\Support\Facades\DB;
 
-/** A move preserves its subject. A conflict requires review, never an automatic course transfer. */
+/** Finds lessons whose teacher is not set up for their subject. Who may take a lesson, and which course it then belongs to: ClassSessionContractReassigner::ruleForTeacher(). */
 final class AttendanceSubjectGuard
 {
     public const CODE = 'lesson_subject_conflict';
@@ -75,6 +76,26 @@ final class AttendanceSubjectGuard
             if ($source !== '' && isset($wanted[$course][$teacher], $allowed[$teacher][$other])
                 && !isset($allowed[$teacher][$source])) {
                 $out[$course][$teacher] = true;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * conflicts() that still need a director: a lesson that marking attendance moves to its teacher's own course (#6530)
+     * is not one of them.
+     *
+     * @param iterable<int, array{int,int}> $pairs
+     * @return array<int,array<int,true>>
+     */
+    public static function needingReview(iterable $pairs): array
+    {
+        $out = self::conflicts($pairs);
+        if ($out === []) return [];
+        foreach (StudentClass::query()->whereIn('ID', array_keys($out))->get() as $course) {
+            $id = (int) $course->getKey();
+            foreach (array_keys($out[$id]) as $teacher) {
+                if (is_int(ClassSessionContractReassigner::ruleForTeacher($course, $teacher))) unset($out[$id][$teacher]);
             }
         }
         return $out;

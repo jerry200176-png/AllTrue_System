@@ -471,14 +471,60 @@ class ClassSessionReassignPackageSyncTest extends TestCase
         $this->assertDatabaseCount('class_session_reassignments', 0);
     }
 
-    /** A lesson that was also re-dated, or has anything else at its slot, is not a simple substitution. */
+    /** The shape of the lessons the correction used to refuse (#6530): re-dated and given to the pool's other teacher. */
+    #[\PHPUnit\Framework\Attributes\DataProvider('redatedLessons')]
+    public function test_a_lesson_moved_to_another_day_and_given_to_the_other_teacher_can_be_corrected(string $status, bool $movedTwice, bool $v2): void
+    {
+        config(['feature_flags.values' => ['FEATURE_SCHEDULE_OCCURRENCE_V2' => $v2]]);
+        [$session, $from, $to, $pkg, $anchor, $substitute] = $this->poolLessonTakenByTheOtherTeacher($status);
+        $row = (array) DB::table('schedules')->where('id', $anchor)->first();
+        unset($row['id']);
+        // The lesson was due 2027-01-11; the anchor row stays there and marks that slot as moved away.
+        $original = $movedTwice ? DB::table('schedules')->insertGetId(['schedule_date' => '2027-01-11'] + $row) : null;
+        DB::table('schedules')->where('id', $anchor)->update($movedTwice
+            ? ['schedule_date' => '2026-12-28', 'original_schedule_id' => $original] : ['schedule_date' => '2027-01-11']);
+        if ($v2) {
+            DB::table('schedules')->where('id', $substitute)->update(['original_schedule_date' => '2027-01-11', 'original_start_time' => '18:00']);
+        }
+        // Another lesson of the course was once moved away from the new slot: its marker is not ours.
+        $foreign = DB::table('schedules')->insertGetId($row);
+        $kept = array_values(array_filter([$original, $anchor, $foreign]));
+
+        $preview = app(ClassSessionContractReassigner::class)->reassign((int) $session->id, (int) $to->ID, 'shared pool subject', null, true);
+        $this->assertArrayNotHasKey('error', $preview, (string) json_encode($preview, JSON_UNESCAPED_UNICODE));
+        $this->assertSame('scheduled', DB::table('schedules')->where('id', $substitute)->value('status'), 'a preview writes nothing');
+
+        $this->assertArrayNotHasKey('error', app(ClassSessionContractReassigner::class)->reassign((int) $session->id, (int) $to->ID, 'shared pool subject', null, false));
+        $this->assertSame((int) $to->ID, (int) $session->fresh()->StudentClassID);
+        $this->assertSame('superseded', DB::table('schedules')->where('id', $substitute)->value('status'));
+        $this->assertSame(array_fill(0, count($kept), 'rescheduled'), DB::table('schedules')->whereIn('id', $kept)->pluck('status')->all(), 'the original slot stays moved away');
+        $this->assertSame([(int) $to->ID], ClassSession::query()->pluck('StudentClassID')->map(fn ($id) => (int) $id)->all(), 'no lesson came back');
+        $this->assertSame($status === 'attended' ? 1 : 0, (int) $pkg->fresh()->used_sessions);
+        if ($status === 'attended') {
+            $signIn = StudentSignIn::query()->where('ClassSessionID', $session->id)->firstOrFail();
+            $this->assertSame([(int) $to->ID, 66, (int) $to->TeacherID], [(int) $signIn->StudentClassID, (int) $signIn->SubjectID, (int) $signIn->TeacherID]);
+        }
+        $this->assertSame(0, (int) DB::selectOne(\App\Services\SubstituteScheduleService::POOL_OTHER_SUBJECT_SUBSTITUTE_SQL)->c);
+    }
+
+    public static function redatedLessons(): array
+    {
+        return ['not yet marked' => ['scheduled', false, false], 'already marked' => ['attended', false, false],
+            'moved twice' => ['scheduled', true, false], 'occurrence flag on' => ['attended', false, true]];
+    }
+
+    /** A lesson that has anything else at its slot, or hanging off its rows, is not a simple substitution. */
     #[\PHPUnit\Framework\Attributes\DataProvider('notASimpleSubstitution')]
     public function test_pool_lesson_is_refused_when_its_substitution_is_not_one_clean_pair(string $case): void
     {
         [$session, $from, $to, , $anchor, $substitute] = $this->poolLessonTakenByTheOtherTeacher();
-        if ($case === 'anchor on another day') {
-            DB::table('schedules')->where('id', $anchor)->update(['schedule_date' => '2026-12-21']);
-        } elseif ($case === 'another link to the anchor') {
+        if (str_starts_with($case, 'anchor on another day')) {
+            DB::table('schedules')->where('id', $anchor)->update(['schedule_date' => '2026-12-21']
+                + (str_ends_with($case, 'of another course') ? ['student_course_id' => $to->ID] : []));
+        }
+        if (str_ends_with($case, 'of another course')) {
+            // the wrong anchor is the whole case
+        } elseif (str_contains($case, 'another link to the anchor')) {
             $row = (array) DB::table('schedules')->where('id', $substitute)->first();
             unset($row['id']);
             DB::table('schedules')->insert(['schedule_date' => '2026-12-29'] + $row);
@@ -498,7 +544,8 @@ class ClassSessionReassignPackageSyncTest extends TestCase
 
     public static function notASimpleSubstitution(): array
     {
-        return [['anchor on another day'], ['another link to the anchor'], ['another row at the slot']];
+        return [['anchor on another day of another course'], ['anchor on another day, another link to the anchor'],
+            ['anchor on another day, another row at the slot'], ['another link to the anchor'], ['another row at the slot']];
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('notPlainCourses')]

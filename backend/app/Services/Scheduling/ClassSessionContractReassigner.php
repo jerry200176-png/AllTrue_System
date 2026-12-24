@@ -8,11 +8,14 @@ use App\Models\CoursePackage;
 use App\Models\SecurityAuditEvent;
 use App\Models\Student;
 use App\Models\StudentClass;
+use App\Services\AttendanceSubjectGuard;
 use App\Services\PackageDeductionService;
 use App\Services\SessionDeductionService;
 use App\Services\SubstituteScheduleService;
 use App\Support\LearningRecordMutableOwnership;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\DB;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Moves one session (+ sign-in / ledger / learning record) to another contract of the same
@@ -117,7 +120,7 @@ final class ClassSessionContractReassigner
                     ->update(['TeacherID' => (int) $new->getAttribute('TeacherID')]);
             }
             if (isset($pair) && is_array($pair) && $pair !== []) {
-                SubstituteScheduleService::supersedePair($pair['campus'], $oldId, $pair['anchor'], $pair['substitute'], now()->toDateTimeString());
+                SubstituteScheduleService::retireForCorrection($pair, $oldId, now()->toDateTimeString());
             }
             DB::table('session_deduction_ledger')->where('class_session_id', $session->id)->update(['student_class_id' => $newId]);
             // Preserve package-only charge evidence (e.g. creation-seeded absent lesson) when leaving the source package,
@@ -204,8 +207,7 @@ final class ClassSessionContractReassigner
 
     /**
      * #6530: a shared pool's lesson follows who teaches it. The one running course of the same pool that this teacher
-     * teaches, or null (none, or two: never guess). The caller decides whether the teacher can be covering the
-     * lesson's own subject (AttendanceSubjectGuard::incompatible).
+     * teaches, or null (none, or two: never guess). Writers that give a lesson to a teacher ask ruleForTeacher().
      */
     public static function substituteTarget(StudentClass $old, int $teacherId): ?int
     {
@@ -213,6 +215,87 @@ final class ClassSessionContractReassigner
             && (int) $c->getAttribute('Stop') === 0)->values();
 
         return $targets->count() === 1 ? (int) $targets[0]->getKey() : null;
+    }
+
+    /** Refusals of ruleForTeacher(): this writer cannot move the lesson itself / nobody can tell which course it is. */
+    public const USE_SUBSTITUTE = '這位老師教的是同方案的另一科。要換老師請用「指定代課」，系統會把這堂改記到他那一科；要加課或補課，請到他那一科的課程安排。';
+    public const UNCLEAR = '這位老師教的是同方案的另一科，但系統無法確定這堂要算哪一門課（那一科已結束、不只一門，或不在本分校上課）。請先核對方案中的課程。';
+
+    /**
+     * #6530, the one rule for every write that gives a lesson of $course to $teacherId (Founder 2026-12-23: a shared
+     * pool's lesson follows who teaches it, whatever subjects the teacher is set up for).
+     *
+     * @return int|string|null null: nothing special; int: the lesson must become this course's; string: refuse, and why
+     */
+    public static function ruleForTeacher(StudentClass $course, int $teacherId): int|string|null
+    {
+        if ($teacherId <= 0 || (int) $course->getAttribute('PackageID') <= 0 || (int) $course->getAttribute('TeacherID') === $teacherId) {
+            return null;
+        }
+        $theirs = StudentClass::query()->where('PackageID', $course->getAttribute('PackageID'))
+            ->where('StudentID', $course->getAttribute('StudentID'))->where('TeacherID', $teacherId)
+            ->where(fn ($q) => $q->whereNull('ClassType')->orWhere('ClassType', '<>', 'tutoring'))->pluck('SubjectID');
+        // Not one of the pool's teachers, or one who also teaches this very subject in it: an ordinary substitute.
+        if ($theirs->isEmpty() || $theirs->contains(fn ($s) => (int) $s === (int) $course->getAttribute('SubjectID'))
+            || $course->getAttribute('ClassType') === 'tutoring'
+            || CoursePackage::query()->whereKey($course->getAttribute('PackageID'))->value('billing_mode') !== 'count') {
+            return AttendanceSubjectGuard::incompatible($course, $teacherId) ? AttendanceSubjectGuard::MOVE : null;
+        }
+
+        return self::substituteTarget($course, $teacherId) ?? self::UNCLEAR;
+    }
+
+    /** ruleForTeacher() for a writer that cannot move the lesson itself: the sentence to refuse with, or null. */
+    public static function refusalForTeacher(?StudentClass $course, int $teacherId): ?string
+    {
+        $rule = $course ? self::ruleForTeacher($course, $teacherId) : null;
+
+        return is_int($rule) ? self::USE_SUBSTITUTE : $rule;
+    }
+
+    /**
+     * #6530 S2: marking attendance for a lesson the timetable gives to the pool's other teacher. [course to move it to,
+     * that teacher], or null to record it as it is. $markedBy is the signed-in teacher (0 = a director): a teacher
+     * never takes a lesson the timetable gives to someone else. Read outside the write transaction; reassign()
+     * checks it again under its locks.
+     *
+     * @return array{int,int}|null
+     */
+    public static function attendanceTarget(StudentClass $course, string $date, string $startTime, int $markedBy = 0): ?array
+    {
+        if ((int) $course->getAttribute('PackageID') <= 0) {
+            return null;
+        }
+        $teacher = SubstituteScheduleService::effectiveInstructorUserId((int) $course->getKey(), $date, (int) $course->getAttribute('TeacherID'), $startTime);
+        $rule = $markedBy > 0 && $markedBy !== $teacher ? null : self::ruleForTeacher($course, $teacher);
+
+        return is_int($rule) ? [$rule, $teacher] : null;
+    }
+
+    /**
+     * Move the lesson to the course its teacher teaches, then run $write, all or nothing. Call it first in the
+     * transaction: it takes the locks (lesson, courses by ID, package). Any refusal, $write's included, is thrown so
+     * the move rolls back with it.
+     *
+     * @param array{int,int} $target from attendanceTarget()
+     * @param callable(): Response $write
+     */
+    public function moveThen(int $sessionId, array $target, ?int $actorId, callable $write): Response
+    {
+        [$courseId, $teacherId] = $target;
+        $moved = $this->reassign($sessionId, $courseId, '點名的老師是同方案另一科的老師，改記為該科', $actorId, false, $teacherId);
+        if (isset($moved['locked'])) {
+            throw new HttpResponseException(LearningRecordMutableOwnership::lockedResponse());
+        }
+        if (isset($moved['error'])) {
+            throw new HttpResponseException(response()->json(['code' => AttendanceSubjectGuard::CODE, 'message' => $moved['error']], 422));
+        }
+        $response = $write();
+        if ($response->getStatusCode() >= 400) {
+            throw new HttpResponseException($response);
+        }
+
+        return $response;
     }
 
     /** Other courses of the same count plan (shared pool) with a different subject; the only cross-subject targets. */
@@ -240,7 +323,7 @@ final class ClassSessionContractReassigner
      * Cross-subject move inside one shared pool. Returns a refusal, or the live substitute pair to retire
      * ([] when the target teacher already is the lesson's own teacher). Rows are locked for the write.
      *
-     * @return string|array{}|array{campus:int,anchor:int,substitute:int}
+     * @return string|array{}|array{campus:int,anchor:int,substitute:int,moved:bool}
      */
     private static function poolSubjectMove(ClassSession $session, StudentClass $old, StudentClass $new, ?int $assignedTeacherId = null): string|array
     {
@@ -252,13 +335,16 @@ final class ClassSessionContractReassigner
         $date = substr((string) $session->SessionDate, 0, 10);
         // Never guess the subject: the lesson must already be taught by the target course's own teacher.
         $teacher = SubstituteScheduleService::teacherForOccurrence($oldId, $date, (int) $old->getAttribute('TeacherID'), (string) $session->StartTime, true);
-        // #6530: a director is assigning the target course's teacher to a lesson nobody substitutes yet. There is no
-        // pair to retire; the lesson simply becomes that teacher's own.
-        if ($target > 0 && $assignedTeacherId === $target && $teacher === (int) $old->getAttribute('TeacherID')) {
-            // Only a plain lesson. Any live timetable row at this slot (moved here, on leave, a make-up) would stay
-            // on the old course and show a ghost lesson there: that needs a person.
-            return SubstituteScheduleService::hasLiveRowAtSlot($oldId, $date, (string) $session->StartTime)
-                ? '這堂課調過課、請假或補課，系統不能直接改成另一科。請回報由系統管理員處理。' : [];
+        // #6530: the target course's teacher is being assigned. A plain lesson simply becomes that teacher's own; one
+        // that was moved here or already has a substitute gives up that one row first.
+        if ($target > 0 && $assignedTeacherId === $target) {
+            if (!SubstituteScheduleService::hasLiveRowAtSlot($oldId, $date, (string) $session->StartTime)) {
+                return [];
+            }
+
+            // Any other live row (on leave, a make-up) would stay on the old course as a ghost lesson: that needs a person.
+            return SubstituteScheduleService::livePairForCorrection($oldId, $date, (string) $session->StartTime, $teacher)
+                ?? '這堂課請假、補課或有多筆調課紀錄，系統不能直接改成另一科。請回報由系統管理員處理。';
         }
         if ($target <= 0 || $teacher !== $target) {
             return '這堂課當天的老師不是目標課程的老師，不能改成另一科。請先確認當天由誰上課。';

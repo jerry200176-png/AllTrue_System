@@ -271,6 +271,7 @@ class AttendanceEndedSessionsSubstituteTest extends TestCase
     public function test_shared_plan_conflict_is_visible_and_direct_or_batch_attendance_cannot_charge(): void
     {
         [$original, $token, $to, $session, $target, $course] = $this->sharedConflict();
+        $this->secondPoolCourse($target);
         $d = Carbon::parse($session->SessionDate)->toDateString();
         $list = $this->withToken($token)->getJson("/api/v1/class-sessions?start=$d&end=$d&per_page=500")->assertOk()->json('data');
         $item = collect($list)->firstWhere('id', $session->id);
@@ -300,15 +301,113 @@ class AttendanceEndedSessionsSubstituteTest extends TestCase
         $this->assertDatabaseHas('course_packages', ['id' => $course->PackageID, 'remaining_sessions' => 10]);
     }
 
-    public function test_qualified_cover_with_alias_still_writes_one_lesson_record_and_debit(): void
+    /** The teacher has two courses in the plan: nobody can tell which subject the lesson is, so it still needs a director. */
+    private function secondPoolCourse(StudentClass $target): void
     {
-        [, $token, $to, $session, , $course] = $this->sharedConflict();
+        DB::table('Subject')->updateOrInsert(['id' => 8304], ['Subject_Name' => '化學', 'School_id' => 1, 'Grade_no' => 1]);
+        $target->replicate()->forceFill(['SubjectID' => 8304])->save();
+    }
+
+    /** #6530 S2: roll call by the pool's other teacher (or a director, for them) files the lesson under their own course. */
+    #[\PHPUnit\Framework\Attributes\DataProvider('rollCalls')]
+    public function test_marking_a_pool_lesson_taught_by_the_other_teacher_moves_it_to_their_course(string $via, string $status, bool $scoped): void
+    {
+        [$original, $token, $to, $session, $target, $course] = $this->sharedConflict();
+        if (!$scoped) {
+            DB::table('teacher_subject_levels')->where('teacher_id', $to)->delete();
+        }
+        $list = collect($this->callEndedSessions($token)->assertOk()->json('data'))->firstWhere('id', $session->id);
+        self::assertFalse($list['subject_review_required'], 'the teacher can mark it now');
+        $this->postAttendance($original, $session)->assertForbidden();
+        self::assertSame((int) $course->ID, (int) $session->fresh()->StudentClassID, 'a refused mark moves nothing');
+
+        $by = $via === 'director' ? $this->directorToken() : $token;
+        $item = ['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID, 'ClassSessionID' => $session->id, 'Status' => $status, 'mark_mode' => 'ended'];
+        match ($via) {
+            'batch' => $this->withToken($by)->postJson('/api/v1/attendance/batch-mark', ['items' => [$item]])->assertOk()->assertJsonPath('success_count', 1),
+            'status' => $this->withToken($by)->patchJson("/api/v1/class-sessions/{$session->id}", ['status' => $status])->assertOk(),
+            'slot' => $this->withToken($by)->postJson('/api/v1/attendance', ['ClassSessionID' => null, 'StartTime' => '14:00', 'EndTime' => '16:00',
+                'SessionDate' => Carbon::parse($session->SessionDate)->toDateString()] + $item)->assertCreated(),
+            default => $this->withToken($by)->postJson('/api/v1/attendance', $item)->assertCreated(),
+        };
+
+        self::assertSame((int) $target->ID, (int) $session->fresh()->StudentClassID);
+        self::assertSame(8302, (int) $session->fresh()->SubjectID);
+        $signIns = DB::table('StudentSingIn')->where('ClassSessionID', $session->id)->whereNull('VoidedAt')->get();
+        self::assertCount($via === 'status' && $status === 'leave' ? 0 : 1, $signIns);
+        foreach ($signIns as $signIn) {
+            self::assertSame([(int) $target->ID, 8302, $to], [(int) $signIn->StudentClassID, (int) $signIn->SubjectID, (int) $signIn->TeacherID]);
+        }
+        self::assertSame(0, DB::table('LearningRecord')->where('ClassSessionID', $session->id)->whereNull('VoidedAt')
+            ->where(fn ($q) => $q->where('TeacherID', '<>', $to)->orWhere('StudentClassID', '<>', $target->ID))->count());
+        self::assertSame($status === 'leave' ? 0 : -1, (int) DB::table('package_session_ledger')->where('package_id', $course->PackageID)->sum('delta'));
+        self::assertSame(0, (int) DB::selectOne(\App\Services\SubstituteScheduleService::POOL_OTHER_SUBJECT_SUBSTITUTE_SQL)->c);
+        $this->assertDatabaseHas('class_session_reassignments', ['class_session_id' => $session->id, 'new_student_class_id' => $target->ID]);
+    }
+
+    public static function rollCalls(): array
+    {
+        return ['teacher' => ['teacher', 'present', true], 'teacher without subject settings' => ['teacher', 'late', false],
+            'teacher marks leave' => ['teacher', 'leave', true], 'batch' => ['batch', 'present', true], 'by slot' => ['slot', 'present', true],
+            'director for them' => ['director', 'present', true], 'status change' => ['status', 'attended', true],
+            'status change to leave' => ['status', 'leave', false]];
+    }
+
+    /** All or nothing: roll call that is refused after the move leaves the lesson where it was. */
+    public function test_a_refused_roll_call_undoes_the_move(): void
+    {
+        [, $token, , $session, , $course] = $this->sharedConflict();
+        DB::table('course_packages')->where('id', $course->PackageID)->update(['total_sessions' => 0, 'remaining_sessions' => 0]);
+        $before = DB::table('schedules')->orderBy('id')->get()->toJson();
+
+        $this->postAttendance($token, $session)->assertUnprocessable()->assertJsonPath('code', 'package_used_up');
+        $this->withToken($token)->patchJson("/api/v1/class-sessions/{$session->id}", ['status' => 'attended'])
+            ->assertUnprocessable()->assertJsonPath('code', 'package_used_up');
+
+        self::assertSame((int) $course->ID, (int) $session->fresh()->StudentClassID);
+        self::assertSame($before, DB::table('schedules')->orderBy('id')->get()->toJson());
+        $this->assertDatabaseCount('class_session_reassignments', 0);
+        $this->assertDatabaseMissing('StudentSingIn', ['ClassSessionID' => $session->id]);
+    }
+
+    /** The move takes its locks in the reassigner's order: lesson, courses, package. */
+    public function test_roll_call_that_moves_a_lesson_locks_like_the_reassigner(): void
+    {
+        [, $token, , $session] = $this->sharedConflict();
+        $order = [];
+        $outer = DB::transactionLevel();
+        DB::listen(static function ($event) use (&$order, $outer) {
+            $sql = strtolower(str_replace(['`', '"'], '', $event->sql));
+            if ($event->connection->transactionLevel() > $outer && str_contains($sql, 'for update')
+                && preg_match('/ from (classsession|studentclass|course_packages)\b/', $sql, $m)) {
+                $order[$m[1]] = true;
+            }
+        });
+        $this->postAttendance($token, $session)->assertCreated();
+        self::assertSame(['classsession', 'studentclass', 'course_packages'], array_keys($order));
+    }
+
+    private function directorToken(): string
+    {
+        $director = User::create(['LoginName' => 'dir-6530@example.com', 'Name' => '主任', 'PSW' => 'x', 'type' => 'A',
+            'phone' => '0900653000', 'MustChangePassword' => false]);
+        UserCampus::create(['CampusID' => 1, 'UserID' => $director->id, 'Admin' => 1, 'Approved' => 1]);
+        $token = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $director->id, 'token' => $token, 'expires_at' => now()->addDay()]);
+
+        return $token;
+    }
+
+    /** Founder 2026-12-23: the lesson follows who teaches it, also when that teacher is set up for both subjects. */
+    public function test_a_pool_teacher_qualified_for_both_subjects_writes_one_record_and_debit_under_their_own_course(): void
+    {
+        [, $token, $to, $session, $target, $course] = $this->sharedConflict();
         DB::table('Subject')->updateOrInsert(['id' => 8303], ['Subject_Name' => 'Chinese', 'School_id' => 1, 'Grade_no' => 1]);
         DB::table('teacher_subject_levels')->insert(['teacher_id' => $to, 'subject_id' => 8303, 'level' => 'elementary']);
         $this->postAttendance($token, $session)->assertCreated();
-        $this->postAttendance($token, $session)->assertStatus(409);
-        $this->assertDatabaseHas('StudentSingIn', ['ClassSessionID' => $session->id, 'TeacherID' => $to, 'SubjectID' => 8301]);
-        $this->assertDatabaseHas('LearningRecord', ['ClassSessionID' => $session->id, 'TeacherID' => $to, 'Subject' => '國文']);
+        $this->postAttendance($token, $session->fresh())->assertStatus(409);
+        $this->assertDatabaseHas('StudentSingIn', ['ClassSessionID' => $session->id, 'TeacherID' => $to, 'SubjectID' => 8302, 'StudentClassID' => $target->ID]);
+        $this->assertDatabaseHas('LearningRecord', ['ClassSessionID' => $session->id, 'TeacherID' => $to, 'Subject' => '物理']);
         self::assertSame(1, DB::table('session_deduction_ledger')->where('class_session_id', $session->id)->count());
         self::assertSame(-1, (int) DB::table('package_session_ledger')->where('package_id', $course->PackageID)->sum('delta'));
     }
@@ -331,6 +430,7 @@ class AttendanceEndedSessionsSubstituteTest extends TestCase
     public function test_a_correctly_scheduled_peer_can_be_marked_once_while_a_conflicting_lesson_is_on_hold(): void
     {
         [, $token, $to, $hold, $peer, $course] = $this->sharedConflict();
+        $this->secondPoolCourse($peer);
         $date = Carbon::parse($hold->SessionDate)->subDay()->toDateString();
         $peer->forceFill(['EndDate' => null])->save();
         $valid = ClassSession::create(['StudentClassID' => $peer->ID, 'SessionDate' => $date,
@@ -346,7 +446,8 @@ class AttendanceEndedSessionsSubstituteTest extends TestCase
 
     public function test_every_ended_unmarked_status_checks_the_subject_before_backfill(): void
     {
-        [, $token, , $session, , $course] = $this->sharedConflict();
+        [, $token, , $session, $target, $course] = $this->sharedConflict();
+        $this->secondPoolCourse($target);
         foreach (ClassSession::ENDED_UNMARKED_STATUSES as $state) {
             DB::table('ClassSession')->where('id', $session->id)->update(['Status' => $state]);
             $this->postAttendance($token, $session)->assertUnprocessable()->assertJsonPath('code', 'lesson_subject_conflict');

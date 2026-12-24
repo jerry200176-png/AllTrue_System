@@ -23,6 +23,7 @@ use App\Services\LearningRecordResurrectionPolicy;
 use App\Services\NotificationSyncService;
 use App\Services\SessionDeductionService;
 use App\Services\RescheduleSessionService;
+use App\Services\Scheduling\ClassSessionContractReassigner;
 use App\Services\SubstituteScheduleService;
 use App\Support\AttendanceStatus;
 use App\Support\DeadlockRetry;
@@ -1616,6 +1617,10 @@ class LearningRecordController extends Controller
             } elseif (!UserCampus::where('UserID', $newTeacherId)->where('CampusID', $targetCampusId)->exists()) {
                 return response()->json(['message' => 'Teacher is not assigned to the target campus.',
                     'errors' => ['TeacherID' => ['所選老師未綁定此分校。']]], 422);
+            }
+            // #6530: the assessment of a shared pool's lesson cannot be handed to the pool's other teacher while the lesson keeps its subject.
+            if (!$updateClass && ($refusal = ClassSessionContractReassigner::refusalForTeacher($course, $newTeacherId))) {
+                return response()->json(['message' => $refusal, 'errors' => ['TeacherID' => [$refusal]]], 422);
             }
             LearningRecordMutableOwnership::assertTeacherChangeAllowed($sessionId);
             $occurrenceV2 = OccurrenceAssignmentService::enabledFor($targetCampusId);
