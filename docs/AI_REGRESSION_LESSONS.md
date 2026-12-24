@@ -2014,4 +2014,5 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 - 調走的堂次只留 `OriginalSessionDate`，原訂日沒有列；投影只看「那天有沒有列」就會再排一次，還會把後面真正的一堂擠出購買堂數。
 - 唯一規則：`ContractSessionSchedule::movedAwayDatesByClass`，`session-dates` 與 `ClassSessionIndexProjectionService` 都用它。在合約走訪時就跳過會多推一堂（調走的那堂仍算一堂）。
 - 現在排在固定時段上的堂次不算「調走」：改上課星期會原地重排、出生日不變（R165），當成調走會藏掉真的預排日。代價：調到另一個固定時段的堂次，原訂日仍會多顯示一格。
+- 只有完全對得上才藏：那天每個固定時段都有堂次從同一時間調走，且那天沒有另外排的課（`schedules` 的 scheduled 列）。比個數、或整天刪，都會藏掉改過時間或補排進去的真課（#6589 獨立覆核退回）。
 - 沒有列的過去日期是「未點名」，不是「預排」：畫面一律用 `projectedSessionLabel()`。`MovedLessonOriginProjectionTest` 鎖住。

@@ -943,7 +943,6 @@ class StudentClassController extends Controller
                 }
                 // Body rows are window-bounded; the contract walk needs cancellations on any date.
                 $cancelledByClass = ContractSessionSchedule::cancelledDatesByClass($courseIds);
-                $movedByClass = ContractSessionSchedule::movedAwayDatesByClass($bodyClasses);
                 $leaveByClass = [];
                 $scheduledByClass = [];
                 $sessionDatesByClass = [];
@@ -968,6 +967,7 @@ class StudentClassController extends Controller
                         $leaveByClass[$id][$d] = true;
                     }
                 }
+                $movedByClass = ContractSessionSchedule::movedAwayDatesByClass($bodyClasses, $scheduledByClass);
                 foreach ($classSessionsBody as $row) {
                     $id = (string) $row->StudentClassID;
                     $d = $row->SessionDate ? Carbon::parse($row->SessionDate)->toDateString() : null;
@@ -1176,7 +1176,6 @@ class StudentClassController extends Controller
                 ->get()
                 ->keyBy('ID');
             $packageFallbackDaysByClassId = $this->buildPackageFallbackDaysMap($classes);
-            $movedByClass = ContractSessionSchedule::movedAwayDatesByClass($classes);
 
             $schedules = Schedule::where('branch_id', $branchId)
                 ->whereNotNull('student_course_id')
@@ -1219,6 +1218,8 @@ class StudentClassController extends Controller
                     $leaveByClass[$id][$d] = true;
                 }
             }
+
+            $movedByClass = ContractSessionSchedule::movedAwayDatesByClass($classes, $scheduledByClass);
 
             // Keep the same session-then-schedule precedence as the legacy
             // per-class loops, but materialize each class's effective dates

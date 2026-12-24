@@ -151,13 +151,15 @@ class ContractSessionSchedule
      * #6582: dates whose lesson was moved to another day, per class (any date, one query). The lesson row keeps its
      * original slot, so that day has no row and must not be planned again. A lesson now on a fixed weekly slot does
      * not count: a weekday edit re-dates lessons in place and keeps their original day (R165), and hiding a real
-     * planned lesson is worse than one extra date. A day with a second contract time stays until every time was moved.
+     * planned lesson is worse than one extra date. Only an exact match hides a day: every fixed time of that weekday
+     * was moved away and no schedules row plans something there. Unknown slots (none of its own) keep the day.
      * Remove these after the contract walk: the moved lesson still uses one of the N.
      *
      * @param  iterable<StudentClass>  $classes
+     * @param  array<int|string, array<string, bool>>  $scheduledByClass  course id => dates with a scheduled schedules row
      * @return array<int, array<string, bool>>
      */
-    public static function movedAwayDatesByClass(iterable $classes): array
+    public static function movedAwayDatesByClass(iterable $classes, array $scheduledByClass): array
     {
         $slotsById = []; // course id => ISO weekday => fixed times
         foreach ($classes as $class) {
@@ -195,7 +197,8 @@ class ContractSessionSchedule
         $out = [];
         foreach ($movedTimes as $classId => $dates) {
             foreach ($dates as $date => $times) {
-                if (count($times) >= count($slotsById[$classId][Carbon::parse($date)->dayOfWeekIso] ?? [])) {
+                $slots = $slotsById[$classId][Carbon::parse($date)->dayOfWeekIso] ?? [];
+                if ($slots !== [] && array_diff_key($slots, $times) === [] && !isset($scheduledByClass[$classId][$date])) {
                     $out[$classId][$date] = true;
                 }
             }

@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\AuthToken;
 use App\Models\ClassSession;
+use App\Models\Schedule;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
@@ -177,6 +178,62 @@ class MovedLessonOriginProjectionTest extends TestCase
             $this->assertSame($planned, $this->posted($course), $mode);
             $this->assertSame($planned, $this->rosterPlanned($course), $mode);
         }
+    }
+
+    /** The old lesson was at 10:00; the course now has 11:00 and 15:00 that day. Neither of those was moved. */
+    public function test_moves_from_former_times_do_not_hide_the_current_slots(): void
+    {
+        $course = $this->course('date', ['time' => '11:00:00', 'week1' => 1, 'time1' => '15:00:00']);
+        $this->lesson($course, '2026-04-15', '2026-04-13', 'attended', '09:00');
+        $this->lesson($course, '2026-04-16', '2026-04-13', 'attended', '10:00');
+        $this->assertContains('2026-04-13', $this->listed($course));
+        $this->assertContains('2026-04-13', $this->indexed($course));
+    }
+
+    /** A replacement planned on the original day (schedule row only) is a real plan. */
+    public function test_a_replacement_planned_on_the_original_day_stays(): void
+    {
+        foreach (['count', 'date'] as $mode) {
+            $course = $this->course($mode);
+            $this->lesson($course, '2026-04-15', '2026-04-13');
+            Schedule::create([
+                'student_id' => $course->StudentID, 'teacher_id' => 99, 'subject' => '數學', 'day_of_week' => 1, 'start_time' => '17:00', 'end_time' => '19:00',
+                'branch_id' => 1, 'schedule_date' => '2026-04-13', 'status' => 'scheduled', 'type' => 'normal', 'student_course_id' => $course->ID,
+            ]);
+            foreach ([$this->listed($course), $this->posted($course), $this->rosterPlanned($course)] as $dates) {
+                $this->assertContains('2026-04-13', $dates, $mode);
+            }
+        }
+    }
+
+    /** A replacement that already has its own lesson row is shown as that lesson, once. */
+    public function test_a_replacement_lesson_on_the_original_day_stays(): void
+    {
+        $course = $this->course('date');
+        $this->lesson($course, '2026-04-15', '2026-04-13');
+        $this->lesson($course, '2026-04-13', null, 'scheduled');
+        $this->assertContains('2026-04-13', $this->listed($course, 'materialized'));
+        $this->assertNotContains('2026-04-13', $this->listed($course));
+    }
+
+    /** A package course without its own weekly times borrows a sibling's weekdays: no slot to match, so nothing is hidden. */
+    public function test_a_course_without_its_own_slots_keeps_its_dates(): void
+    {
+        $course = $this->course('count', ['week' => 0, 'time' => null, 'PackageID' => 6582]);
+        StudentClass::whereKey($this->course('count', ['PackageID' => 6582])->ID)->update(['StudentID' => $course->StudentID]);
+        $this->lesson($course, '2026-04-15', '2026-04-13');
+        $this->assertContains('2026-04-13', $this->listed($course));
+    }
+
+    /**
+     * Known limit: a one-off move onto another fixed slot looks exactly like a weekday edit (R165), so the original
+     * day stays listed. Showing one extra date is safer than hiding a planned lesson.
+     */
+    public function test_a_move_onto_another_fixed_slot_keeps_the_original_day(): void
+    {
+        $course = $this->course('date', ['week1' => 3, 'time1' => '10:00:00']);
+        $this->lesson($course, '2026-04-15', '2026-04-13');
+        $this->assertContains('2026-04-13', $this->listed($course));
     }
 
     public function test_another_courses_move_does_not_hide_this_courses_date(): void
