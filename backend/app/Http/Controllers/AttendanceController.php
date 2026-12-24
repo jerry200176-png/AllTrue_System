@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Services\AttendanceSubjectGuard;
 use App\Services\Scheduling\ClassSessionContractReassigner;
+use App\Services\Scheduling\PoolLessonAttendance;
 use App\Models\Campus;
 use App\Models\ClassSession;
 use App\Models\LearningRecord;
@@ -678,7 +679,7 @@ class AttendanceController extends Controller
         // The facade's generic PHPDoc does not expose exceptions propagated
         // from its callback, but this boundary must map them after rollback.
         try {
-            $poolTarget = $this->poolCourseForAttendance($request, $data);
+            $poolTarget = PoolLessonAttendance::target($request, $data);
 
             return DB::transaction(fn () => $poolTarget === null ? $mark($data)
                 : app(ClassSessionContractReassigner::class)->moveThen((int) $data['ClassSessionID'], $poolTarget,
@@ -690,50 +691,6 @@ class AttendanceController extends Controller
         } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
             return $e->getResponse(); // rolled back; batchMark reads it like any other refusal
         }
-    }
-
-    /**
-     * #6530 S2: a shared pool's lesson that the timetable gives to the pool's other teacher is that teacher's lesson.
-     * Only finds the course to move it to; $mark still does every permission, campus and time check, and a refusal
-     * there undoes the move.
-     *
-     * @return array{int,int}|null
-     */
-    private function poolCourseForAttendance(Request $request, array &$data): ?array
-    {
-        $course = StudentClass::query()->find((int) $data['StudentClassID']);
-        if (!$course || (int) $course->PackageID <= 0 || (int) $course->StudentID !== (int) $data['StudentID']) {
-            return null;
-        }
-        $role = $request->attributes->get('auth_role');
-        $campus = (int) Student::query()->whereKey($course->StudentID)->value('CampusID');
-        if ($role !== 'super_admin' && !in_array($campus, $request->attributes->get('auth_campus_ids', []), true)) {
-            return null;
-        }
-        $session = ClassSession::query()->where('StudentClassID', $course->ID)
-            ->when(!empty($data['ClassSessionID']), fn ($q) => $q->whereKey((int) $data['ClassSessionID']),
-                fn ($q) => $q->whereDate('SessionDate', $data['SessionDate'])
-                    ->whereRaw('SUBSTRING(StartTime, 1, 5) = ?', [substr((string) $data['StartTime'], 0, 5)])->orderBy('id'))
-            ->first();
-        if (!$session && !empty($data['ClassSessionID'])) {
-            return null;
-        }
-        $target = ClassSessionContractReassigner::attendanceTarget($course,
-            substr((string) ($session->SessionDate ?? $data['SessionDate']), 0, 10), (string) ($session->StartTime ?? $data['StartTime']),
-            $role === 'teacher' ? (int) $request->attributes->get('auth_teacher_id') : 0);
-        // Refused: no lesson to move yet (creating it here would file it under the wrong subject), or a director names the
-        // pool's other teacher for a lesson the timetable does not give them.
-        $refusal = $target !== null ? ($session ? null : ClassSessionContractReassigner::USE_SUBSTITUTE)
-            : ($role === 'teacher' ? null : ClassSessionContractReassigner::refusalForTeacher($course, (int) ($data['TeacherID'] ?? 0)));
-        if ($refusal !== null) {
-            throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(
-                ['code' => AttendanceSubjectGuard::CODE, 'message' => $refusal], 422));
-        }
-        if ($target !== null) {
-            $data['ClassSessionID'] = (int) $session->id;
-        }
-
-        return $target;
     }
 
     /**
