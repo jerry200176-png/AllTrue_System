@@ -266,7 +266,7 @@ final class ClassSessionContractReassigner
         if ((int) $course->getAttribute('PackageID') <= 0) {
             return null;
         }
-        $teacher = SubstituteScheduleService::effectiveInstructorUserId((int) $course->getKey(), $date, (int) $course->getAttribute('TeacherID'), $startTime);
+        $teacher = SubstituteScheduleService::teacherForOccurrence((int) $course->getKey(), $date, (int) $course->getAttribute('TeacherID'), $startTime);
         $rule = $markedBy > 0 && $markedBy !== $teacher ? null : self::ruleForTeacher($course, $teacher);
 
         return is_int($rule) ? [$rule, $teacher] : null;
