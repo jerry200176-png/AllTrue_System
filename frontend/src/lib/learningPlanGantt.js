@@ -155,12 +155,18 @@ export function latestExamScoreText(latest) {
 }
 
 /** #6469: Compact exam-countdown session summary badges for the learning-plan header. */
+/** Ids of units the timetable has no lesson for; the dates shown for them are only an estimate. */
+export function unscheduledUnitIds(summary) {
+  if (summary?.mode !== 'sessions' || !Array.isArray(summary.segments)) return new Set();
+  return new Set(summary.segments.flatMap((s) => s?.overflow_unit_ids || []).map(Number));
+}
+
 export function scheduleSummaryBadges(summary, today = '') {
   if (!summary || summary.mode !== 'sessions' || !Array.isArray(summary.segments)) {
     return { reviewText: '', shortfallText: '' };
   }
   const reviewSegs = summary.segments.filter((s) => s?.review_reserved && formatMd(s.review_date));
-  const reviewSeg = (today && reviewSegs.find((s) => s.review_date >= today)) || reviewSegs[0] || null;
+  const reviewSeg = (today ? reviewSegs.find((s) => s.review_date >= today) : reviewSegs[0]) || null;
   const reviewLabel = reviewSeg?.exam_label ? `${reviewSeg.exam_label}考前複習` : '考前複習';
   const reviewText = reviewSeg ? `${reviewLabel} ${formatMd(reviewSeg.review_date)}` : '';
 

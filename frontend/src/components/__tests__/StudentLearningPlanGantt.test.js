@@ -683,6 +683,23 @@ describe('student learning plan Gantt (#4970 step 4b)', () => {
     expect(w.find('[data-testid="latest-exam-score"]').exists()).toBe(false);
   });
 
+  it.each([
+    ['no lesson cancelled', [], '考前複習 11/28'],
+    ['one lesson short', [4], ''],
+    ['two lessons short', [2, 4], ''],
+  ])('labels units without a lesson and never invents a review: %s (#6469)', async (_name, ids, review) => {
+    plans = [{ ...PLAN, schedule_summary: {
+      mode: 'sessions', total_shortfall_sessions: ids.length,
+      segments: [{ review_reserved: review !== '', review_date: review ? '2026-11-28' : null, overflow_units: [], overflow_unit_ids: ids }],
+    } }];
+    const w = mountGantt(); await flushPromises();
+
+    expect(w.findAll('[data-testid="unit-unscheduled"]')).toHaveLength(ids.length);
+    expect(w.findAll('[data-testid="unit-item"]').filter((li) => li.text().includes('暫估'))).toHaveLength(ids.length);
+    expect(w.findAll('[data-testid="gantt-bar"]').filter((bar) => bar.attributes('title').includes('暫估'))).toHaveLength(ids.length);
+    expect(w.find('[data-testid="plan-review-date"]').exists() ? w.get('[data-testid="plan-review-date"]').text() : '').toBe(review);
+  });
+
   it('shows exam-countdown review date, shortfall badge, and recalculates by schedule (#6469)', async () => {
     const sessionPlan = {
       ...PLAN,

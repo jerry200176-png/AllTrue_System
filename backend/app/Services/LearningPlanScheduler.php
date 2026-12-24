@@ -71,6 +71,7 @@ final class LearningPlanScheduler
      * @param  list<array{exam_sequence?: int|null, dates_manual?: bool, completed?: bool, planned_start?: string|null, planned_end?: string|null}>  $units  in plan order
      * @param  list<array{sequence: int, start_date: string, label?: string, academic_year?: int, semester?: int}>  $exams
      * @param  list<string>  $sessionDates  Y-m-d dates of active (scheduled, non-leave) lessons; duplicates allowed
+     * @param  ?string  $today  Y-m-d; when set, the fallback never dates a unit before it
      * @return array{
      *   dates: array<int, array{start: string, end: string}>,
      *   segments: list<array{
@@ -96,6 +97,7 @@ final class LearningPlanScheduler
         string $planEnd,
         array $exams,
         array $sessionDates,
+        ?string $today = null,
     ): array {
         $first = self::dayNumber($planStart);
         $last = self::dayNumber($planEnd);
@@ -159,7 +161,11 @@ final class LearningPlanScheduler
                 $usedFallback = true;
                 $shortfall = $unitCount;
                 $overflow = $indexes;
-                $out += self::splitCalendarSegment($indexes, $segStart, $segEnd, $first, $last);
+                // Estimated dates only. An open window starts today; a window that is already over has no
+                // later day to use, so it is split over itself and shows as behind.
+                $now = $today === null ? $segStart : self::dayNumber($today);
+                $from = $now > $segStart && $now <= $segEnd ? $now : $segStart;
+                $out += self::splitCalendarSegment($indexes, $from, $segEnd, $first, $last);
             } else {
                 if ($examMeta !== null && $available >= $unitCount + 1) {
                     $reviewReserved = true;

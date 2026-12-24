@@ -327,6 +327,8 @@ class StudentLearningPlanController extends Controller
             $plan->plan_end->toDateString(),
             $calendar['exams'],
             $calendar['dates'],
+            // Without a timetable this is plain calendar planning, which stays as it was.
+            $calendar['has_sessions'] ? now()->toDateString() : null,
         );
     }
 
@@ -357,6 +359,10 @@ class StudentLearningPlanController extends Controller
                     static fn (int $idx): string => (string) ($units[$idx]->title ?? ''),
                     $seg['overflow_unit_indexes'],
                 );
+                $overflowIds = array_map(
+                    static fn (int $idx): int => (int) $units[$idx]->id,
+                    $seg['overflow_unit_indexes'],
+                );
                 unset($seg['overflow_unit_indexes']);
 
                 // Never advertise a review slot when a stale (un-recalculated) unfinished unit still occupies that
@@ -373,7 +379,7 @@ class StudentLearningPlanController extends Controller
                     }
                 }
 
-                return $seg + ['overflow_units' => $overflowTitles];
+                return $seg + ['overflow_units' => $overflowTitles, 'overflow_unit_ids' => $overflowIds];
             }, $computed['segments']);
             $sessionSummary = [
                 'mode' => 'sessions',
