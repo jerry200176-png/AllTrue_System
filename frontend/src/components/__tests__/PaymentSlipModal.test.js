@@ -135,6 +135,25 @@ describe('PaymentSlipModal', () => {
     expect(global.fetch.mock.calls.some(([url]) => String(url).includes('send-to-parents'))).toBe(false);
   });
 
+  it('#6537: a warm-up left over from the previous bill does not free the buttons of the next one', async () => {
+    global.fetch.mockResolvedValueOnce(ok(INVOICE));
+    let warmed;
+    domToBlob.mockReturnValueOnce(new Promise((resolve) => { warmed = resolve; }));
+    const wrapper = portalMount(PaymentSlipModal, { props: { show: true, invoiceId: 1623 } });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="slip-send-line"]').attributes('disabled')).toBeDefined();
+
+    global.fetch.mockResolvedValueOnce(ok({ ...INVOICE, invoice_id: 1700 }));
+    domToBlob.mockReturnValueOnce(new Promise(() => {})); // the new bill's own warm-up never finishes
+    await wrapper.setProps({ show: false });
+    await wrapper.setProps({ show: true, invoiceId: 1700 });
+    await flushPromises();
+    warmed(new Blob(['png'], { type: 'image/png' })); // the old one ends late
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="slip-send-line"]').attributes('disabled')).toBeDefined();
+  });
+
   it('#6425: an estimate with no bill yet has no send button', async () => {
     global.fetch.mockResolvedValueOnce(ok(TUITION));
     const wrapper = portalMount(PaymentSlipModal, { props: { show: true, studentClassId: 9 } });

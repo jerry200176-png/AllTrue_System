@@ -146,8 +146,11 @@ async function warmUp() {
   await renderBlob().catch(() => {});
 }
 
+// A warm-up still running for the previous bill must not free the buttons of the one now loading (#6537).
+let loadSeq = 0;
 async function load() {
   if (!props.invoiceId && !props.studentClassId) return;
+  const seq = ++loadSeq;
   loading.value = true;
   error.value = '';
   actionError.value = '';
@@ -155,16 +158,20 @@ async function load() {
   sending.value = false;
   raw.value = null;
   try {
-    raw.value = await loadSlipData({ invoiceId: props.invoiceId, studentClassId: props.studentClassId });
+    const data = await loadSlipData({ invoiceId: props.invoiceId, studentClassId: props.studentClassId });
+    if (seq !== loadSeq) return;
+    raw.value = data;
     loading.value = false;
     await nextTick();
+    if (seq !== loadSeq) return;
     exporting.value = true;
     await warmUp();
   } catch (e) {
+    if (seq !== loadSeq) return;
     error.value = e.message || '載入失敗';
     loading.value = false;
   } finally {
-    exporting.value = false;
+    if (seq === loadSeq) exporting.value = false;
     // The retry button unmounts while loading; keep keyboard focus inside the dialog.
     if (props.show) nextTick(() => panelEl?.focus?.());
   }
