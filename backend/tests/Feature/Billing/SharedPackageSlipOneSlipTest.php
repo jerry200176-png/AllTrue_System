@@ -62,6 +62,26 @@ class SharedPackageSlipOneSlipTest extends TestCase
         }
     }
 
+    /** #6573: a package member's amount is an estimate (Rate x lessons); with the slip's real snapshot it is still never sent. */
+    public function test_a_package_member_slip_with_no_bill_is_not_sent_to_parents(): void
+    {
+        \Illuminate\Support\Facades\Http::fake(['api.line.me/*' => \Illuminate\Support\Facades\Http::response([], 200)]);
+        [[$member], $tok] = $this->package();
+        $campusId = (int) $member->student->CampusID;
+        DB::table('Campus')->where('id', $campusId)->update(['messaging_channel_token' => 'tok']);
+        \App\Models\StudentLineBinding::create([
+            'student_id' => $member->StudentID, 'line_user_id' => 'Uparent1', 'campus_id' => $campusId,
+            'bound_at' => now(), 'verified_at' => now(), 'verification_method' => 'contact_phone',
+        ]);
+        $url = "/api/v1/alerts/tuition-slip/{$member->ID}";
+        $slip = $this->withToken($tok)->getJson($url)->assertOk()->json();
+        $this->assertSame(1, $slip['parent_line_bound']);
+
+        $this->withToken($tok)->postJson("{$url}/send-to-parents", ['snapshot' => $slip['send_snapshot']])
+            ->assertStatus(422)->assertJsonPath('code', 'slip_not_confirmed');
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+    }
+
     public function test_monthly_package_member_slip_keeps_its_own_subject(): void
     {
         [$members, $tok] = $this->package('date');

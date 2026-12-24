@@ -3,6 +3,7 @@ import { flushPromises } from '@vue/test-utils';
 import { portalMount } from './portalMount.js';
 import PaymentSlipModal from '../PaymentSlipModal.vue';
 import { domToBlob } from 'modern-screenshot';
+import { askConfirm } from '../../composables/useConfirmDialog';
 
 vi.mock('modern-screenshot', () => ({ domToBlob: vi.fn() }));
 vi.mock('../../composables/useConfirmDialog', () => ({ askConfirm: vi.fn(async () => true) }));
@@ -185,11 +186,63 @@ describe('PaymentSlipModal', () => {
     expect(wrapper.find('[data-testid="slip-sent-notice"]').text()).toContain('已傳給 1 位家長');
   });
 
-  it('#6425: an estimate with no bill yet has no send button', async () => {
-    global.fetch.mockResolvedValueOnce(ok(TUITION));
+  it('#6573: a slip with no bill yet is sent by its course, with the snapshot the server gave', async () => {
+    const slip = { ...TUITION, parent_line_bound: 1, send_snapshot: 'abc' };
+    global.fetch.mockResolvedValueOnce(ok(slip)).mockResolvedValueOnce(ok(slip)).mockResolvedValueOnce(ok({ sent: 1, total: 1 }));
+    domToBlob.mockResolvedValue(new Blob(['x'], { type: 'image/jpeg' }));
     const wrapper = portalMount(PaymentSlipModal, { props: { show: true, studentClassId: 9 } });
     await flushPromises();
-    expect(wrapper.find('[data-testid="slip-send-line"]').exists()).toBe(false);
+    await wrapper.find('[data-testid="slip-send-line"]').trigger('click');
+    await flushPromises();
+    expect(global.fetch.mock.calls.at(-1)[0]).toBe('/api/v1/alerts/tuition-slip/9/send-to-parents');
+    expect(global.fetch.mock.calls.at(-1)[1].body.get('snapshot')).toBe('abc');
+    expect(wrapper.find('[data-testid="slip-sent-notice"]').text()).toContain('已傳給 1 位家長');
+  });
+
+  it('#6573: the server says the slip changed: nothing more is sent, the new amount is shown, the button is free', async () => {
+    const slip = { ...TUITION, parent_line_bound: 1, send_snapshot: 'abc' };
+    global.fetch.mockResolvedValueOnce(ok(slip)).mockResolvedValueOnce(ok(slip))
+      .mockResolvedValueOnce({ ok: false, json: async () => ({ code: 'slip_changed', message: 'x' }) })
+      .mockResolvedValueOnce(ok({ ...slip, estimated_amount: 3000, send_snapshot: 'def' }));
+    domToBlob.mockResolvedValue(new Blob(['x'], { type: 'image/jpeg' }));
+    const wrapper = portalMount(PaymentSlipModal, { props: { show: true, studentClassId: 9 } });
+    await flushPromises();
+    await wrapper.find('[data-testid="slip-send-line"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="slip-action-error"]').text()).toContain('金額剛剛有變動');
+    expect(wrapper.text()).toContain('NT$ 3,000');
+    expect(wrapper.find('[data-testid="slip-send-line"]').attributes('disabled')).toBeUndefined();
+  });
+
+  it('#6573: a course that already has a bill shows that bill first, then sends it as the bill', async () => {
+    global.fetch.mockResolvedValueOnce(ok({ ...TUITION, parent_line_bound: 1, payable_status: 'invoiced', payable_amount: 6600, payable_invoice_id: 1623 }))
+      .mockResolvedValueOnce(ok({ ...INVOICE, parent_line_bound: 1, send_snapshot: 'bill' }));
+    domToBlob.mockResolvedValue(new Blob(['x'], { type: 'image/jpeg' }));
+    const wrapper = portalMount(PaymentSlipModal, { props: { show: true, studentClassId: 9 } });
+    await flushPromises();
+    await wrapper.find('[data-testid="slip-send-line"]').trigger('click');
+    await flushPromises();
+    expect(global.fetch.mock.calls.some(([url]) => String(url).includes('send-to-parents'))).toBe(false);
+    expect(wrapper.find('[data-testid="slip-action-error"]').text()).toContain('已換成那張帳單');
+    expect(wrapper.text()).toContain('帳單編號 #1623');
+
+    global.fetch.mockResolvedValueOnce(ok({ ...INVOICE, parent_line_bound: 1, send_snapshot: 'bill' })).mockResolvedValueOnce(ok({ sent: 1, total: 1 }));
+    await wrapper.find('[data-testid="slip-send-line"]').trigger('click');
+    await flushPromises();
+    expect(global.fetch.mock.calls.at(-1)[0]).toBe('/api/v1/invoices/1623/send-to-parents');
+    expect(global.fetch.mock.calls.at(-1)[1].body.get('snapshot')).toBe('bill');
+  });
+
+  it('#6573: with no bound parent the button stays, says why, and nothing is asked or sent', async () => {
+    global.fetch.mockResolvedValueOnce(ok({ ...INVOICE, parent_line_bound: 0 }));
+    const wrapper = portalMount(PaymentSlipModal, { props: { show: true, invoiceId: 1623 } });
+    await flushPromises();
+    askConfirm.mockClear();
+    await wrapper.find('[data-testid="slip-send-line"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="slip-not-bound"]').text()).toContain('還沒綁定本校 LINE');
+    expect(askConfirm).not.toHaveBeenCalled();
+    expect(global.fetch).toHaveBeenCalledTimes(1);
   });
 
   it('renders a count-mode tuition notice as 課程明細', async () => {

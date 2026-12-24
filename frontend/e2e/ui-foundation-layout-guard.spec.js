@@ -1831,7 +1831,7 @@ const PAGES = [
         expect(r.footerOnScreen, 'the buttons stay on screen').toBe(true);
         expect(r.labelled, 'the dialog has a name and a description').toBe(true);
         expect(r.paperCut, 'the exported paper keeps every lesson row').toBeLessThanOrEqual(1);
-        if (r.kind === 'loaded') expect(r.actions, 'download and both copy buttons are shown').toBe(3);
+        if (r.kind === 'loaded') expect(r.actions, 'send, download and both copy buttons are shown').toBe(4);
         else {
           expect(r.retry, 'a refusal offers 再試一次 inside the dialog').toBe(true);
           expect(r.actions, 'no share actions without a slip').toBe(0);

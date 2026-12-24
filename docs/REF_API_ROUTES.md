@@ -115,6 +115,7 @@
 |--------|-----|--------|------|
 | GET | `api/v1/alerts/tuition` | `AlertController@tuition` | role+campus |
 | GET | `api/v1/alerts/tuition-slip/{studentClassId}` | `AlertController@tuitionSlipData` | role+campus |
+| POST | `api/v1/alerts/tuition-slip/{studentClassId}/send-to-parents` | `AlertController@sendTuitionSlip` | role+campus |
 
 ## /api/v1/announcements
 

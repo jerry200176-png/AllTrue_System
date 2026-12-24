@@ -36,13 +36,17 @@
         <p class="tw:m-0 tw:text-tpl-body">{{ actionError }}</p>
       </Alert>
 
+      <Alert v-if="notBound && doc" tone="warning" class="tw:mx-6 tw:mb-4 tw:w-auto" data-testid="slip-not-bound">
+        <p class="tw:m-0 tw:text-tpl-body">這位學生的家長還沒綁定本校 LINE，所以還不能直接傳。請先用「複製文字」或「下載圖片」傳給家長。</p>
+      </Alert>
+
       <Alert v-if="sentNotice && doc" tone="success" class="tw:mx-6 tw:mb-4 tw:w-auto" data-testid="slip-sent-notice">
         <p class="tw:m-0 tw:text-tpl-body">{{ sentNotice }}</p>
       </Alert>
 
       <DialogFooter v-if="doc && !loading && !error" class="slip-actions tw:border-t tw:bg-background tw:p-4 tw:sm:px-6">
-        <!-- #6425: only an issued bill can be sent; an estimate (no bill yet) keeps copy and download. -->
-        <Button v-if="raw?.invoice_id" type="button" variant="outline" :class="control.row" data-testid="slip-send-line" :disabled="sending || exporting" @click="sendToParents">
+        <!-- #6573: always here. No bill yet goes out by its course; no bound parent is said on press, not hidden. -->
+        <Button type="button" variant="outline" :class="control.row" data-testid="slip-send-line" :disabled="sending || exporting" @click="sendToParents">
           <Send aria-hidden="true" class="tw:size-4" />
           {{ sending ? '傳送中…' : '傳給家長' }}
         </Button>
@@ -103,6 +107,7 @@ const actionError = ref('');
 // #6425
 const sending = ref(false);
 const sentNotice = ref('');
+const notBound = ref(false);
 let returnFocusEl = null;
 let panelEl = null;
 watch(() => props.show, (visible) => {
@@ -155,6 +160,7 @@ async function load() {
   error.value = '';
   actionError.value = '';
   sentNotice.value = '';
+  notBound.value = false;
   sending.value = false;
   raw.value = null;
   try {
@@ -198,12 +204,21 @@ async function downloadPng() {
 }
 
 const SLIP_MONEY_FIELDS = ['status', 'total_amount', 'paid_amount', 'remaining'];
+function showChanged(fresh, message = '這張繳費單的金額剛剛有變動，畫面已更新。請確認後再按一次傳送。') {
+  raw.value = fresh;
+  sending.value = false; // sendToParents' finally only frees the button for the slip it started on
+  actionError.value = message;
+}
+// The slip on screen, as the server knows it: its bill when it has one, else its course.
+const slipTarget = (slip) => (slip.invoice_id ? { invoiceId: slip.invoice_id } : { studentClassId: slip.student_class_id });
 async function sendToParents() {
   // The bill on screen now. If the dialog moves to another bill while we ask, draw or send, stop: the picture of one
   // student's slip must never go out under another bill's id, and a late reply must not be shown on the next bill.
   const slip = raw.value;
-  const invoiceId = Number(slip?.invoice_id) || 0;
-  if (!invoiceId || sending.value) return;
+  if (!slip || sending.value) return;
+  // The server counted the parents who can receive it when it built the slip: say why before asking or drawing.
+  notBound.value = slip.parent_line_bound === 0;
+  if (notBound.value) return;
   if (!await askConfirm({ title: '傳給家長？', message: '會用本校 LINE 把這張繳費單的圖片和金額傳給已綁定的家長，傳出後收不回。', confirmLabel: '傳送' })) return;
   if (raw.value !== slip) return;
   sending.value = true;
@@ -212,22 +227,33 @@ async function sendToParents() {
   try {
     // The picture shows the bill as loaded when the dialog opened; the server writes the text from the bill as it is now.
     // A part-payment registered in between would make the two disagree, so look again and stop if the amounts moved (#6537).
-    const fresh = await loadSlipData({ invoiceId });
+    // #6573: the server also compares the snapshot it gave with the slip as it is when the send arrives (see catch).
+    // #6573: a course that already has a bill is sent as that bill. Show the bill's own slip first, so the picture,
+    // the check and the text all come from one payload.
+    if (!slip.invoice_id && slip.payable_invoice_id > 0) {
+      const bill = await loadSlipData({ invoiceId: slip.payable_invoice_id });
+      if (raw.value === slip) showChanged(bill, '這門課已經開了帳單，畫面已換成那張帳單。請確認後再按一次傳送。');
+      return;
+    }
+    const fresh = await loadSlipData(slipTarget(slip));
     if (raw.value !== slip) return;
-    if (SLIP_MONEY_FIELDS.some((key) => fresh?.[key] !== slip[key])) {
-      raw.value = fresh;
-      sending.value = false; // the finally below only frees the button for the bill it started on
-      actionError.value = '這張帳單的金額剛剛有變動，畫面已更新。請確認後再按一次傳送。';
+    if (fresh?.send_snapshot !== slip.send_snapshot || SLIP_MONEY_FIELDS.some((key) => fresh?.[key] !== slip[key])) {
+      showChanged(fresh);
       return;
     }
     const image = await renderLineImage();
     if (raw.value !== slip) return;
-    const body = await sendSlipToParents(invoiceId, image);
+    const body = await sendSlipToParents(slip, image);
     if (raw.value !== slip) return;
     sentNotice.value = body.sent < body.total
       ? `已傳給 ${body.sent} 位家長，另有 ${body.total - body.sent} 位沒送成，請改用複製文字。`
       : `已傳給 ${body.sent} 位家長。`;
   } catch (e) {
+    if (raw.value !== slip) return;
+    if (e.code === 'slip_changed') {
+      const fresh = await loadSlipData(slipTarget(slip)).catch(() => null);
+      if (raw.value === slip && fresh) return showChanged(fresh);
+    }
     if (raw.value === slip) actionError.value = e.message || '傳送失敗，請再試一次';
   } finally {
     if (raw.value === slip) sending.value = false;
