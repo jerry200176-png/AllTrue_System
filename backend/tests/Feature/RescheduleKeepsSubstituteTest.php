@@ -212,28 +212,20 @@ class RescheduleKeepsSubstituteTest extends TestCase
         self::assertSame(1, DB::table('class_session_reassignments')->count());
     }
 
-    public function test_sending_the_same_move_twice_answers_with_the_moved_lesson(): void
+    /** After the lesson moved to the other course, the old request is never answered as done: nothing says which lesson it was. */
+    #[\PHPUnit\Framework\Attributes\DataProvider('sentAgain')]
+    public function test_a_move_sent_again_after_the_lesson_changed_course_is_refused_and_writes_nothing(string $case): void
     {
         $this->sharedPlan();
         $this->moveTo('2026-04-22', $this->bId)->assertOk();
-        $before = DB::table('schedules')->orderBy('id')->get()->toJson();
-        $this->moveTo('2026-04-22', $this->bId)->assertOk()->assertJsonPath('idempotent_replay', true)
-            ->assertJsonPath('subject_moved', true)->assertJsonPath('session_id', (int) $this->session->id);
-        self::assertSame($before, DB::table('schedules')->orderBy('id')->get()->toJson());
-        self::assertSame(1, DB::table('class_session_reassignments')->count());
-    }
-
-    /** Not the same request: another length, another teacher, or a lesson that has moved on since. Never answered as done. */
-    #[\PHPUnit\Framework\Attributes\DataProvider('notReplays')]
-    public function test_a_different_request_after_the_move_is_refused_not_answered_as_done(string $case): void
-    {
-        $this->sharedPlan();
-        $this->moveTo('2026-04-22', $this->bId)->assertOk();
-        if ($case === 'lesson changed since') {
-            DB::table('ClassSession')->where('id', $this->session->id)->update(['EndTime' => '16:30:00']);
-        } elseif ($case === 'lesson reassigned since') {
-            DB::table('class_session_reassignments')->insert(['class_session_id' => $this->session->id, 'old_student_class_id' => $this->poolCourse()->ID,
-                'new_student_class_id' => $this->poolCourse()->ID, 'reason' => 'test', 'created_at' => now()]);
+        if ($case === 'another lesson took its place') {
+            // The first lesson moves on; a second one, from another slot, lands where the first had been.
+            DB::table('ClassSession')->where('id', $this->session->id)->update(['SessionDate' => '2026-04-29']);
+            $second = ClassSession::create(['StudentClassID' => $this->sc->ID, 'SessionDate' => '2026-04-20',
+                'StartTime' => '13:00', 'EndTime' => '15:00', 'Status' => 'scheduled']);
+            $this->api()->postJson('/api/v1/learning-records/reschedule-session', ['student_class_id' => $this->sc->ID, 'old_date' => '2026-04-20',
+                'old_start_time' => '13:00', 'new_date' => '2026-04-22', 'start_time' => '15:00', 'end_time' => '17:00',
+                'teacher_id' => $this->bId, 'ensure_schedule_exception' => true])->assertOk()->assertJsonPath('session_id', (int) $second->id);
         }
         $state = fn () => [DB::table('schedules')->orderBy('id')->get()->toJson(), DB::table('ClassSession')->orderBy('id')->get()->toJson(), DB::table('class_session_reassignments')->count()];
         $before = $state();
@@ -241,13 +233,13 @@ class RescheduleKeepsSubstituteTest extends TestCase
             'student_class_id' => $this->sc->ID, 'old_date' => '2026-04-19', 'old_start_time' => '13:00', 'new_date' => '2026-04-22', 'start_time' => '15:00',
             'end_time' => $case === 'another length' ? '18:00' : '17:00', 'teacher_id' => $case === 'another teacher' ? $this->aId : $this->bId,
             'ensure_schedule_exception' => true,
-        ])->assertUnprocessable()->assertJsonPath('code', 'session_not_found')->assertJsonMissing(['committed' => true]);
+        ])->assertStatus(409)->assertJsonPath('code', 'lesson_already_moved')->assertJsonMissing(['committed' => true]);
         self::assertSame($before, $state());
     }
 
-    public static function notReplays(): array
+    public static function sentAgain(): array
     {
-        return [['another length'], ['another teacher'], ['lesson changed since'], ['lesson reassigned since']];
+        return [['same request'], ['another length'], ['another teacher'], ['another lesson took its place']];
     }
 
     /** Two courses, or one that has ended: nobody can tell which subject it is. Refused, and nothing is written. */

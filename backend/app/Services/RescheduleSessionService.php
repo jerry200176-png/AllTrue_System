@@ -81,8 +81,7 @@ class RescheduleSessionService
                         (string) $oldStartTime,
                         $newDate,
                         $startTime,
-                        $endTime,
-                        isset($data['teacher_id']) ? (int) $data['teacher_id'] : null
+                        $endTime
                     );
                     if ($replay) {
                         return $replay;
@@ -308,45 +307,6 @@ class RescheduleSessionService
         return $query->orderByRaw("CASE WHEN Status = 'cancelled' THEN 1 ELSE 0 END")->orderBy('id')->first();
     }
 
-    /**
-     * #6530: the same request sent twice when the first one also moved the lesson to the new teacher's course. Only the
-     * same request: same start and end, same teacher when one is named, and the lesson still where that move put it.
-     * Anything else is not a replay, and the caller refuses it (the lesson is no longer at the old slot).
-     *
-     * @return array<string, mixed>|null
-     */
-    private function movedToPoolCourse(int $classId, int $anchorId, string $newDate, string $newStartTime, ?string $newEndTime, ?int $teacherId): ?array
-    {
-        $hm = substr($newStartTime, 0, 5);
-        $retired = Schedule::where('student_course_id', $classId)->where('original_schedule_id', $anchorId)
-            ->where('status', Schedule::STATUS_SUPERSEDED)->whereDate('schedule_date', $newDate)
-            ->whereRaw('SUBSTRING(start_time, 1, 5) = ?', [$hm])->orderByDesc('id')->first();
-        if (!$retired || ($teacherId > 0 && $teacherId !== (int) $retired->teacher_id)) {
-            return null;
-        }
-        $end = substr($newEndTime ?: (string) $retired->end_time, 0, 5);
-        $session = DB::table('class_session_reassignments as r')->join('ClassSession as cs', 'cs.id', '=', 'r.class_session_id')
-            ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')->where('sc.TeacherID', $retired->teacher_id)
-            ->whereRaw('SUBSTRING(cs.EndTime, 1, 5) = ?', [$end])
-            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('class_session_reassignments as later')
-                ->whereColumn('later.class_session_id', 'r.class_session_id')->whereColumn('later.id', '>', 'r.id'))
-            ->where('r.old_student_class_id', $classId)->whereColumn('cs.StudentClassID', 'r.new_student_class_id')
-            ->whereDate('cs.SessionDate', $newDate)->whereRaw('SUBSTRING(cs.StartTime, 1, 5) = ?', [$hm])
-            ->whereNotIn('cs.Status', ['cancelled', 'voided'])->orderByDesc('r.id')->first(['cs.id', 'cs.StudentClassID']);
-
-        return $session ? [
-            'message' => self::SUBJECT_MOVED,
-            'session_id' => (int) $session->id,
-            'rescheduled_schedule_id' => $anchorId,
-            'scheduled_schedule_id' => null,
-            'reset_to_scheduled' => false,
-            'committed' => true,
-            'idempotent_replay' => true,
-            'subject_moved' => true,
-            'new_student_class_id' => (int) $session->StudentClassID,
-        ] : null;
-    }
-
     /** @return array<string, mixed>|null */
     private function findCommittedReplay(
         int $classId,
@@ -354,8 +314,7 @@ class RescheduleSessionService
         string $oldStartTime,
         string $newDate,
         ?string $newStartTime,
-        ?string $newEndTime,
-        ?int $teacherId = null
+        ?string $newEndTime
     ): ?array {
         if (!$newStartTime) {
             return null;
@@ -376,8 +335,11 @@ class RescheduleSessionService
             ->whereRaw('SUBSTRING(start_time, 1, 5) = ?', [substr($newStartTime, 0, 5)])
             ->lockForUpdate()
             ->first();
-        if (!$target && ($moved = $this->movedToPoolCourse($classId, (int) $anchor->id, $newDate, $newStartTime, $newEndTime, $teacherId))) {
-            return $moved;
+        // #6530: this slot's lesson was moved away and now belongs to another course of the plan. Nothing ties the retired
+        // row to one lesson, so never answer "done" for a request sent again; say what happened instead.
+        if (!$target && Schedule::where('student_course_id', $classId)->where('original_schedule_id', (int) $anchor->id)
+            ->where('status', Schedule::STATUS_SUPERSEDED)->exists()) {
+            throw new RescheduleSessionException('原本這個時段的課已經調走，並改記到同方案的另一科。請重新整理課表，再到那一科調整。', 409, 'lesson_already_moved');
         }
         if (!$target || ($newEndTime && substr((string) $target->end_time, 0, 5) !== substr($newEndTime, 0, 5))) {
             return null;

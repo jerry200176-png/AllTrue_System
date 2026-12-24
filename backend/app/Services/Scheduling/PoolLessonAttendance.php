@@ -92,7 +92,9 @@ final class PoolLessonAttendance
         if ($target !== null && $response->getStatusCode() >= 400) {
             throw new HttpResponseException($response);
         }
-        if ($target === null && $sessionId && $response->getStatusCode() < 400) {
+        // A lesson named by its slot is known only once written: the sign-in in the response carries it.
+        $sessionId ??= (int) (json_decode((string) $response->getContent(), true)['ClassSessionID'] ?? 0);
+        if ($target === null && $sessionId > 0 && $response->getStatusCode() < 400) {
             $session = ClassSession::query()->findOrFail($sessionId);
             $course = StudentClass::query()->find((int) $session->StudentClassID);
             if ($course && ClassSessionContractReassigner::attendanceTarget($course, substr((string) $session->SessionDate, 0, 10), (string) $session->StartTime) !== null) {

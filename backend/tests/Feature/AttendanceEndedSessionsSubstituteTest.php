@@ -391,7 +391,7 @@ class AttendanceEndedSessionsSubstituteTest extends TestCase
 
     /** Review of d8d234b23: the timetable changes between the decision and the locks. Roll call never undoes that change. */
     #[\PHPUnit\Framework\Attributes\DataProvider('changesBeforeTheLock')]
-    public function test_roll_call_follows_the_timetable_as_it_is_under_the_locks(string $change): void
+    public function test_roll_call_follows_the_timetable_as_it_is_under_the_locks(string $change, string $by, bool $bySlot): void
     {
         [$original, $token, $to, $session, $target, $course] = $this->sharedConflict();
         DB::table('teacher_subject_levels')->where('teacher_id', $to)->delete();
@@ -400,10 +400,13 @@ class AttendanceEndedSessionsSubstituteTest extends TestCase
         if (!$given) {
             (clone $rows)->update(['teacher_id' => $course->TeacherID]);
         }
+        $third = (int) User::create(['LoginName' => 'third-6530@example.com', 'Name' => 'third', 'PSW' => 'x', 'type' => 'T',
+            'phone' => '0900653001', 'MustChangePassword' => false])->id;
+        UserCampus::create(['CampusID' => 1, 'UserID' => $third, 'Admin' => 0, 'Approved' => 1]);
         $before = DB::transactionLevel();
         $done = false;
         \Illuminate\Support\Facades\Event::listen(\Illuminate\Database\Events\TransactionBeginning::class,
-            function ($event) use (&$done, $before, $change, $rows, $target, $to, $course) {
+            function ($event) use (&$done, $before, $change, $rows, $target, $to, $course, $third) {
                 if ($done || $event->connection->transactionLevel() !== $before + 1) {
                     return;
                 }
@@ -411,13 +414,20 @@ class AttendanceEndedSessionsSubstituteTest extends TestCase
                 match ($change) {
                     'taken back' => (clone $rows)->update(['teacher_id' => $course->TeacherID]),
                     'second course' => $this->secondPoolCourse($target),
+                    // Both the course and the lesson went to a third teacher: they agree with each other, not with the request.
+                    'course and lesson to a third teacher' => [
+                        (clone $rows)->update(['teacher_id' => $third]),
+                        DB::table('StudentClass')->where('ID', $target->ID)->update(['TeacherID' => $third]),
+                    ],
                     default => (clone $rows)->update(['teacher_id' => $to]),
                 };
             });
 
-        $by = $given ? $token : $this->directorToken();
-        $res = $this->withToken($by)->postJson('/api/v1/attendance', ['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID,
-            'ClassSessionID' => $session->id, 'Status' => 'present', 'mark_mode' => 'ended']);
+        $by = $by === 'teacher' ? $token : $this->directorToken();
+        $lesson = $bySlot ? ['SessionDate' => Carbon::parse($session->SessionDate)->toDateString(), 'StartTime' => '14:00', 'EndTime' => '16:00']
+            : ['ClassSessionID' => $session->id];
+        $res = $this->withToken($by)->postJson('/api/v1/attendance', $lesson + ['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID,
+            'Status' => 'present', 'mark_mode' => 'ended']);
 
         self::assertTrue($done);
         $res->assertStatus($given ? 422 : 409)->assertJsonPath('code', 'lesson_subject_conflict');
@@ -428,7 +438,16 @@ class AttendanceEndedSessionsSubstituteTest extends TestCase
 
     public static function changesBeforeTheLock(): array
     {
-        return [['taken back'], ['second course'], ['given to the other teacher']];
+        $out = [];
+        foreach ([false, true] as $bySlot) {
+            foreach (['taken back', 'second course', 'course and lesson to a third teacher'] as $change) {
+                $out[] = [$change, 'teacher', $bySlot];
+                $out[] = [$change, 'director', $bySlot];
+            }
+            $out[] = ['given to the other teacher', 'director', $bySlot];
+        }
+
+        return $out;
     }
 
     /** All or nothing: roll call that is refused after the move leaves the lesson where it was. */

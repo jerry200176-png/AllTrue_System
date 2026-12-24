@@ -308,6 +308,10 @@ final class ClassSessionContractReassigner
         $date = substr((string) $session->SessionDate, 0, 10);
         // Never guess the subject: the lesson must already be taught by the target course's own teacher.
         $teacher = SubstituteScheduleService::teacherForOccurrence($oldId, $date, (int) $old->getAttribute('TeacherID'), (string) $session->StartTime, true);
+        // The request was about this one teacher; the course may have been given to someone else since it was read.
+        if ($assignedTeacherId !== null && $assignedTeacherId !== $target) {
+            return '方案中這門課的老師剛剛有變動，請重新整理後再試。';
+        }
         if ($onlyIfTeaching && ($teacher !== $target || self::substituteTarget($old, $target) !== (int) $new->getKey())) {
             return '這堂課的老師或方案的課程剛剛有變動，請重新整理後再點名。';
         }
