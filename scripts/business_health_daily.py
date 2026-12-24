@@ -2,9 +2,13 @@
 
 import argparse
 import json
-from datetime import date, datetime, time, timedelta
+import re
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+MAX_AGE = timedelta(hours=26)
+CLOCK_SKEW = timedelta(minutes=10)
 
 
 def teaching_date(created_at: str) -> date:
@@ -16,7 +20,42 @@ def teaching_date(created_at: str) -> date:
     return local.date() if local.time() >= time(22) else local.date() - timedelta(days=1)
 
 
-def report(expected: date, response: dict) -> str:
+def nightly_checks(block: object, now: datetime) -> tuple[bool, str]:
+    """#6591: (red, fixed sentence). Only condition keys and numbers reach the public log; anything unusable is red."""
+    if not isinstance(block, dict) or block.get("status") != "available":
+        return True, "nightly checks: result unavailable"
+    malformed = True, "nightly checks: result malformed"
+    rows = block.get("conditions")
+    try:
+        produced = datetime.fromisoformat(block["produced_at"].replace("Z", "+00:00"))
+        age = now - produced  # a time without a timezone raises here
+    except (KeyError, AttributeError, TypeError, ValueError):
+        return malformed
+    if age < -CLOCK_SKEW or not isinstance(rows, list):
+        return malformed
+    seen, enforced = set(), {}
+    for row in rows:
+        if not isinstance(row, dict) or type(row.get("enforced")) is not bool or "count" not in row:
+            return malformed
+        key, count = row.get("key"), row["count"]
+        if not isinstance(key, str) or not re.fullmatch(r"[a-z0-9_]{1,80}", key) or key in seen:
+            return malformed
+        if count is not None and (type(count) is not int or count < 0):
+            return malformed
+        seen.add(key)
+        if row["enforced"]:
+            enforced[key] = count
+    if not enforced:
+        return malformed
+    if age > MAX_AGE:
+        return True, "nightly checks: result older than 26 hours"
+    bad = [f"{key}={'unmeasured' if count is None else count}" for key, count in enforced.items() if count != 0]
+    if bad:
+        return True, f"nightly checks: enforced above zero or unmeasured ({', '.join(bad)})"
+    return False, f"nightly checks: ok ({len(enforced)} enforced at zero)"
+
+
+def report(expected: date, response: dict, now: datetime) -> str:
     day = response.get("business_day")
     if not isinstance(day, dict) or day.get("date") != expected.isoformat():
         raise ValueError("No business observations for the requested date")
@@ -26,7 +65,8 @@ def report(expected: date, response: dict) -> str:
     red = expected.weekday() < 5 and day["lessons_written"] == 0
     status = "no nonempty lesson records last updated on this weekday" if red else "ok"
     flags = ", ".join(f"{label}={'yes' if day[key] else 'no'}" for label, key in fields.items())
-    return f"{int(red)}|{expected} Asia/Taipei: {status} ({flags})"
+    nightly_red, nightly = nightly_checks(response.get("nightly_checks"), now)
+    return f"{int(red or nightly_red)}|{expected} Asia/Taipei: {status} ({flags}); {nightly}"
 
 
 if __name__ == "__main__":
@@ -39,6 +79,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     # Public Actions log: a bad reply must fail with one fixed line, never a traceback or the reply itself.
     try:
-        print(teaching_date(args.created_at) if args.command == "date" else report(args.day, json.loads(args.file.read_text())))
+        print(teaching_date(args.created_at) if args.command == "date" else report(args.day, json.loads(args.file.read_text()), datetime.now(timezone.utc)))
     except Exception:
         raise SystemExit("business health input was not usable") from None

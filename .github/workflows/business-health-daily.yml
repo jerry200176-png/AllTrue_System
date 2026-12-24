@@ -1,6 +1,7 @@
 name: Business health daily (read-only)
 # Gap 3 of #5070. No SSH, no production environment: logs in with the existing synthetic smoke
 # director (same helper as post-merge smoke) and reads aggregate counts from GET /api/v1/health/detailed.
+# Also reads the stored nightly bugs:verify-reproductions totals from the same reply (#6591).
 # Numbers only (no ids, names or PII). Red -> one GitHub issue.
 on:
   schedule:
@@ -87,7 +88,7 @@ jobs:
           set -euo pipefail
           title="[ops-alert] Business health check red"
           n="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label area:ops --search "\"$title\" in:title" --json number -q '.[0].number // empty')"
-          msg="${SUMMARY} - ${RUN_URL} (yes/no only, no counts)"
+          msg="${SUMMARY} - ${RUN_URL} (keys and totals only, no ids or names)"
           if [ -n "$n" ]; then
             gh issue comment "$n" --repo "$GITHUB_REPOSITORY" --body "$msg"
           else
