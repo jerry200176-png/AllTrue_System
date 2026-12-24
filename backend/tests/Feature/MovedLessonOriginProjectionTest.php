@@ -222,14 +222,13 @@ class MovedLessonOriginProjectionTest extends TestCase
     /** Seen in the report: two lessons share one original day. Both count, so two planned dates remain. */
     public function test_two_lessons_from_one_original_day_both_count(): void
     {
-        foreach ([['2026-04-14', '2026-04-15'], ['2026-04-15', '2026-04-14']] as $newDays) {
+        foreach (['2026-04-14', '2026-04-15'] as $plannedDay) {
             $course = $this->course('count');
-            foreach ($newDays as $day) {
-                $this->lesson($course, $day, '2026-04-13');
-            }
-            $this->scheduleRow($course, '2026-04-15', 'scheduled');
+            $this->lesson($course, '2026-04-14', '2026-04-13');
+            $this->lesson($course, '2026-04-15', '2026-04-13');
+            $this->scheduleRow($course, $plannedDay, 'scheduled');
             foreach ([$this->listed($course), $this->posted($course), $this->rosterPlanned($course)] as $path => $dates) {
-                $this->assertSame(['2026-04-06', '2026-04-20'], $dates, "{$newDays[0]} #{$path}");
+                $this->assertSame(['2026-04-06', '2026-04-20'], $dates, "{$plannedDay} #{$path}");
             }
         }
     }
