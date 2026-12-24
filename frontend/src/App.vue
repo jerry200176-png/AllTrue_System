@@ -878,6 +878,7 @@ import { getActiveSpan, getRootSpan } from '@sentry/vue';
 import { ArrowLeft, CalendarDays, ChevronDown, ClipboardCheck, ClipboardList, Grip, Inbox, LayoutDashboard, MessageSquareText, MessagesSquare, Users } from 'lucide-vue-next';
 import { computed, nextTick, ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { isDirectorRole } from './lib/roleCapabilities.js';
+import { shouldForceParent } from './lib/lineEntry.js';
 import TextSizeToggle from './components/TextSizeToggle.vue';
 import { defineAsyncControl, defineAsyncPage } from './components/defineAsyncPage.js';
 import { supabase } from './supabase';
@@ -1056,10 +1057,9 @@ const publicAdmissionBranchId = computed(() => {
   try {
     const params = new URLSearchParams(window.location.search);
     const hash = window.location.hash;
-    const alreadyParent = hash === '#/parent' || params.get('parent') === '1';
     const hasLiffParam = params.has('liff.state') || params.has('liff.id') || hash.includes('liff.state');
     const isLineInApp = /Line/i.test(navigator.userAgent);
-    if ((hasLiffParam || isLineInApp) && !alreadyParent) {
+    if (shouldForceParent({ search: window.location.search, hash, userAgent: navigator.userAgent, hasStaffSession: Boolean(localStorage.getItem('alltrue_session')) })) {
       window.location.hash = '#/parent';
       liffParentOverride.value = true;
     }
