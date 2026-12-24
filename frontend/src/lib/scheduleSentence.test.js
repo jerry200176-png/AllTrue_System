@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mentionsLesson, parseScheduleSentence, sentenceRange } from './scheduleSentence.js';
+import { mentionsLesson, onlyName, parseScheduleSentence, sentenceRange } from './scheduleSentence.js';
 
 const TODAY = '2026-12-24'; // Thursday; this week is 12/21–12/27
 const lesson = (id, studentId, studentName, date, startTime, status = 'scheduled') => ({ id, studentClassId: 900 + id, studentId, studentName, date, startTime, status });
@@ -92,6 +92,27 @@ describe('parseScheduleSentence (#6468)', () => {
     expect(result.ok).toBe(false);
     expect(result.message).toContain(reason);
     expect(result.message).toMatch(/例如：|直接點那堂課|已經請假了/);
+  });
+
+  it.each([
+    ['王曉明 下週三 改 週五 18:00', '王曉明', [['王小明', '王小明 下週三 改 週五 18:00'], ['王小', '王小 下週三 改 週五 18:00']]],
+    ['幫我把 小明 下週三 請假', '小明', [['王小明', '王小明 下週三 請假'], ['王小', '王小 下週三 請假']]],
+  ])('offers the closest students for a wrong name: %s', (text, typed, choices) => {
+    const result = parse(text);
+    expect(result).toMatchObject({ ok: false, message: `本分校找不到「${typed}」，請點正確的學生。` });
+    expect(result.choices.map(({ name, sentence }) => [name, sentence])).toEqual(choices);
+    expect(parse(result.choices[0].sentence)).toMatchObject({ ok: true, lesson: { id: 11 } });
+  });
+
+  it('offers at most three names, and asks who when no name was written', () => {
+    const many = ['林一', '林二', '林三', '林四'].map((name, i) => lesson(20 + i, 20 + i, name, '2026-12-30', '16:00'));
+    expect(parse('林五 下週三 請假', many).choices).toHaveLength(3);
+    expect(parse('下週三 請假').message).toContain('沒寫是哪位學生');
+  });
+
+  it('knows a name on its own', () => {
+    expect(onlyName(' 王 小明 ', LESSONS)).toBe('王小明');
+    for (const text of ['你好', '王小明明', '王小明 李華', '']) expect(onlyName(text, LESSONS)).toBe('');
   });
 
   it('finds nobody without lessons, and never throws', () => {

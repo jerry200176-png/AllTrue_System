@@ -3,6 +3,7 @@
 // Synthetic loopback data only; no credentials, production requests or replica DOM.
 import { test, expect } from '@playwright/test';
 import { dismissOverlays } from './fixtures/dismissOverlays.js';
+import { previewResponse } from '../preview/previewApi.js';
 
 test.use({ viewport: { width: 390, height: 844 }, timezoneId: 'Asia/Taipei', serviceWorkers: 'block' });
 
@@ -190,6 +191,85 @@ test('6468: a campus that is not a pilot has no assistant', async ({ page, conte
   await installCalendar(page, context, { home: true });
   await expect(page.getByRole('heading', { name: '今天', exact: true })).toBeVisible();
   await expect(page.getByTestId('director-assistant')).toHaveCount(0);
+});
+
+// The preview's own demo data (frontend/preview/previewApi.js), in the real app: every sentence ends in a dialog, a page or an answer.
+async function openDemoHome(page, context, today) {
+  await page.clock.install({ time: new Date(today + 'T11:00:00+08:00') });
+  await context.route(url => !['127.0.0.1', 'localhost'].includes(url.hostname), route => route.abort());
+  let blocked = false;
+  await page.route('**/api/v1/**', async route => {
+    const request = route.request();
+    if (blocked) return route.abort();
+    const headers = { ...request.headers(), authorization: 'Bearer preview-director-token' };
+    globalThis.location = new URL(page.url()); // the preview API reads which page is open
+    const hit = await previewResponse(new URL(request.url()), new Request(request.url(), { method: request.method(), headers, body: request.postData() ?? undefined }));
+    return route.fulfill({ status: hit?.status ?? 503, contentType: 'application/json', body: JSON.stringify(hit?.body ?? {}) });
+  });
+  await page.goto('/pilot-mount.html?page=app');
+  await dismissOverlays(page);
+  await expect(page.getByTestId('director-assistant')).toBeVisible();
+  return { cutLine: () => { blocked = true; } };
+}
+
+// A Thursday, a Sunday and a Wednesday: the examples say 下週三, so they must work whatever today is.
+for (const [today, wednesday, friday] of [['2026-12-24', '2026-12-30', '2027-01-01'], ['2027-02-28', '2027-03-03', '2027-03-05'], ['2027-06-09', '2027-06-16', '2027-06-18']]) {
+  test(`6468: each example works in the demo on ${today}`, async ({ page, context }) => {
+    await openDemoHome(page, context, today);
+    const assistant = page.getByTestId('director-assistant');
+    const examples = await assistant.locator('button[type="button"]').allInnerTexts();
+    expect(examples).toEqual(['王小明 下週三 請假', '王小明 下週三 改 週五 18:00', '點名']);
+
+    await assistant.getByRole('button', { name: examples[0] }).click();
+    const leave = page.getByRole('dialog').filter({ hasText: '王小明' });
+    await expect(leave).toContainText('請假');
+    await expect(leave.locator('input[type="date"]')).toHaveValue(wednesday);
+
+    await page.goto('/pilot-mount.html?page=app');
+    await dismissOverlays(page);
+    await assistant.getByRole('button', { name: examples[1] }).click();
+    const move = page.getByRole('dialog', { name: '調課', exact: true });
+    await expect(move).toContainText('王小明');
+    await expect(move.getByLabel('新日期')).toHaveValue(friday);
+    await expect(move.getByLabel('新開始時間')).toHaveValue('18:00');
+
+    await page.goto('/pilot-mount.html?page=app');
+    await dismissOverlays(page);
+    await assistant.getByRole('button', { name: examples[2] }).click();
+    await expect(page).toHaveURL(/app_page=attendance/);
+  });
+}
+
+test('6468: an unknown sentence, a wrong name, a cut line and a campus round trip all get an answer', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1528, height: 900 });
+  const { cutLine } = await openDemoHome(page, context, '2026-12-24');
+  const assistant = page.getByTestId('director-assistant');
+  const box = assistant.getByRole('textbox');
+  const answers = assistant.getByRole('log');
+  const say = async (text) => { await box.fill(text); await box.press('Enter'); await expect(answers).toContainText(text); };
+
+  await say('天氣真好');
+  await expect(answers).toContainText('我會調課、請假');
+  await say('王小明');
+  await expect(answers).toContainText('王小明要做什麼？');
+
+  // Another campus and back, on another page: this used to leave the box silent.
+  await page.getByRole('button', { name: /學生/ }).first().click();
+  await expect(assistant).toBeHidden();
+  const campus = page.locator('select').filter({ hasText: '東湖分校' }).first();
+  await campus.selectOption({ label: '東湖分校' });
+  await campus.selectOption({ label: '內湖分校' });
+  await page.goBack();
+  await say('王曉明 下週三 請假');
+  await answers.getByRole('button', { name: '王小明', exact: true }).click();
+  await expect(page.getByRole('dialog').filter({ hasText: '王小明' })).toContainText('請假');
+
+  await page.goto('/pilot-mount.html?page=app');
+  await dismissOverlays(page);
+  await expect(assistant).toBeVisible();
+  cutLine();
+  await say('王小明 下週三 請假');
+  await expect(answers).toContainText('什麼都沒有改，請再試一次');
 });
 
 test.describe('Calendar reschedule controls in portrait', () => {

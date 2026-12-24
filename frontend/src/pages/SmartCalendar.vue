@@ -2948,7 +2948,7 @@ const restoreCancelledSession = async () => {
 useScheduleSentence({
   action: computed(() => props.initialAction), branchId: computed(() => props.branchId), clearAction: () => emit('clear-initial-action'),
   calendarLoading, lastCalendarFetch, filterTeacherId, filteredCourses, dateOfDow: getDisplayDateFull, isCancelled: isSessionCancelledOnDate,
-  notFound: () => calendarToast.warning('課表上找不到那堂課，請直接點課表上的課。'), showModal,
+  tell: (message) => calendarToast.warning(message), showModal,
   selectLesson: onCourseClick, openLeaveModal, openRescheduleModal, rescheduleForm, onRescheduleNewStartChange });
 
 // ===== Right-click context menu =====

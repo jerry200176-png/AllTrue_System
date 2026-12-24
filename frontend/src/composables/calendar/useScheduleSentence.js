@@ -1,21 +1,31 @@
-import { watch } from 'vue';
+import { getCurrentInstance, onDeactivated, onScopeDispose, watch } from 'vue';
 import { normalizeTimeTo30 } from '../../lib/calendarFormat.js';
 import { courseIdOf } from '../../lib/workflowNavigationContext.js';
 
+export const WAIT_MS = 15000; // a timetable that never loads must not leave the director waiting
 const DAYS = [1, 2, 3, 4, 5, 6, 7];
 
 /**
  * #6468: the home-page assistant hands over one action ({ intent, branchId, courseId, date, startTime, newDate, newStart,
  * isCurrent }). Once the calendar shows that week, open the lesson the way a card click does, with the usual dialog
  * filled in. Used once (App drops it when the
- * calendar is left first); nothing is saved here.
+ * calendar is left first); nothing is saved here. It always ends in a dialog or in one sentence from `tell`.
  */
 export function useScheduleSentence({
-  action, branchId, clearAction, calendarLoading, lastCalendarFetch, filterTeacherId, filteredCourses, dateOfDow, isCancelled, notFound,
+  action, branchId, clearAction, calendarLoading, lastCalendarFetch, filterTeacherId, filteredCourses, dateOfDow, isCancelled, tell,
   showModal, selectLesson, openLeaveModal, openRescheduleModal, rescheduleForm, onRescheduleNewStartChange,
 }) {
   let waiting = null; // the action being placed
+  let timer = null;
   let staleFetch = null; // what the kept-alive page already had when the action arrived
+
+  const finish = (message) => {
+    clearTimeout(timer);
+    clearAction();
+    if (message) tell(message);
+  };
+  onScopeDispose(() => clearTimeout(timer));
+  if (getCurrentInstance()) onDeactivated(() => clearTimeout(timer)); // they left the calendar: say nothing later
 
   const openFromSentence = ({ intent, date, newDate, newStart }, lesson) => {
     selectLesson(lesson, date);
@@ -33,16 +43,19 @@ export function useScheduleSentence({
     const wanted = action.value;
     if (!wanted) {
       waiting = null;
+      clearTimeout(timer);
       return;
     }
     if (!wanted.isCurrent() || Number(branchId.value) !== wanted.branchId) {
-      clearAction();
+      finish('分校剛換過，沒有打開那堂課，請回首頁再打一次。');
       return;
     }
     if (waiting !== wanted) {
       waiting = wanted;
       staleFetch = lastCalendarFetch.value;
       filterTeacherId.value = ''; // a teacher filter left on would hide the lesson
+      clearTimeout(timer);
+      timer = setTimeout(() => finish('課表讀不到，什麼都沒有改，請再試一次。'), WAIT_MS);
     }
     const day = DAYS.find((dow) => dateOfDow(dow) === wanted.date);
     if (!day || calendarLoading.value || !lastCalendarFetch.value) return;
@@ -50,8 +63,7 @@ export function useScheduleSentence({
     const cards = filteredCourses.value.filter((card) => card.day_of_week === day && courseIdOf(card) === wanted.courseId
       && normalizeTimeTo30(card.start_time) === start && !isCancelled(card, wanted.date));
     if (!cards.length && lastCalendarFetch.value === staleFetch) return; // the refresh on return is still coming
-    clearAction();
+    finish(cards.length === 1 ? '' : '課表上找不到那堂課，請直接點課表上的課。');
     if (cards.length === 1) openFromSentence(wanted, cards[0]);
-    else notFound();
   }, { immediate: true, flush: 'post' });
 }

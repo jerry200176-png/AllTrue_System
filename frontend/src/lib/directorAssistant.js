@@ -23,5 +23,8 @@ export function readAssistantSentence(text) {
     if (pages.length) return { kind: 'open', answer: pages[0].answer, open: pages[0].open };
   }
   if (leave || move || day) return { kind: 'lesson' };
-  return { kind: 'unknown', answer: `我會調課、請假、點名、開課表、開帳單。例如：${ASSISTANT_EXAMPLES[0]}` };
+  // It may be a student's name on its own; only the timetable can tell.
+  return { kind: 'unknown', maybeName: sentence.length > 1 && sentence.length <= 20, answer: `我會調課、請假、點名、開課表、開帳單。例如：${ASSISTANT_EXAMPLES[0]}` };
 }
+
+export const askWhatFor = (name) => `${name}要做什麼？例如：${name} 下週三 請假`;

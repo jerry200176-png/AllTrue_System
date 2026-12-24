@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { effectScope, nextTick, ref, shallowRef } from 'vue';
 import { addDays } from '../../../lib/calendarDateUtils.js';
-import { useScheduleSentence } from '../useScheduleSentence.js';
+import { useScheduleSentence, WAIT_MS } from '../useScheduleSentence.js';
 
 const move = { intent: 'reschedule', branchId: 3, courseId: 70, date: '2026-12-30', startTime: '16:00', newDate: '2027-01-01', newStart: '18:00', isCurrent: () => true };
 const card = { id: 70, day_of_week: 3, start_time: '16:00:00' };
@@ -17,7 +17,7 @@ function setup({ action = move, cards = [card], opens = true, loading = false, m
     filterTeacherId: ref('9'), filteredCourses: ref(cards),
     dateOfDow: (dow) => addDays(shownMonday.value, dow - 1),
     isCancelled: (lesson) => lesson.cancelled === true,
-    notFound: vi.fn(),
+    tell: vi.fn(),
     showModal, rescheduleForm,
     selectLesson: vi.fn(() => { showModal.value = opens; }),
     openLeaveModal: vi.fn(),
@@ -63,23 +63,33 @@ describe('useScheduleSentence (#6468)', () => {
 
   it('lets the background refresh finish before saying the lesson is not there', async () => {
     const { deps } = setup({ cards: [] });
-    expect(deps.notFound).not.toHaveBeenCalled();
+    expect(deps.tell).not.toHaveBeenCalled();
     deps.lastCalendarFetch.value = {};
     await nextTick();
-    expect(deps.notFound).toHaveBeenCalledTimes(1);
+    expect(deps.tell).toHaveBeenCalledTimes(1);
     expect(deps.action.value).toBeNull();
+  });
+
+  it.each([['the timetable never loads', { loading: true }], ['the refresh never ends', { cards: [] }]])('says so when %s', (_name, options) => {
+    vi.useFakeTimers();
+    const { deps } = setup(options);
+    vi.advanceTimersByTime(WAIT_MS);
+    expect(deps.tell).toHaveBeenCalledTimes(1);
+    expect(deps.tell.mock.calls[0][0]).toContain('什麼都沒有改');
+    expect(deps.action.value).toBeNull();
+    vi.useRealTimers();
   });
 
   it.each([
     ['two cards match', { cards: [card, { ...card }] }, 1],
-    ['the campus is another one', { action: { ...move, branchId: 4 } }, 0],
-    ['the account or campus changed', { action: { ...move, isCurrent: () => false } }, 0],
+    ['the campus is another one', { action: { ...move, branchId: 4 } }, 1],
+    ['the account or campus changed', { action: { ...move, isCurrent: () => false } }, 1],
     ['the card click refuses the lesson', { opens: false }, 0],
   ])('opens no dialog when %s', (_name, options, told) => {
     const { deps } = setup(options);
     expect(deps.openRescheduleModal).not.toHaveBeenCalled();
     expect(deps.openLeaveModal).not.toHaveBeenCalled();
-    expect(deps.notFound).toHaveBeenCalledTimes(told);
+    expect(deps.tell).toHaveBeenCalledTimes(told);
     expect(deps.action.value).toBeNull();
   });
 });

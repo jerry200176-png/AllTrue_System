@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
+import { h, KeepAlive, reactive } from 'vue';
 import DirectorAssistant from '../DirectorAssistant.vue';
 import { invalidateRequestScope } from '../../lib/requestScope.js';
 
@@ -50,17 +51,73 @@ describe('DirectorAssistant (#6468)', () => {
     expect(view.find('[data-testid="director-assistant"]').exists()).toBe(false);
   });
 
-  it('is one box, one send button and three examples that only fill the box', async () => {
+  it('is one box, one send button and three examples, each of which sends itself', async () => {
     await open();
     expect(view.findAll('input')).toHaveLength(1);
     expect(view.findAll('button')).toHaveLength(4);
-    await view.findAll('button[type="button"]')[0].trigger('click');
-    expect(view.get('input').element.value).toBe('王小明 下週三 請假');
     expect(reads).toEqual(['/api/v1/schedule-chain?branch_id=3']);
-    expect(view.emitted('navigate')).toBeUndefined();
+    await view.findAll('button[type="button"]')[0].trigger('click');
+    await flushPromises();
+    expect(view.emitted('navigate')[0][0].action).toMatchObject({ intent: 'leave', date: '2026-12-30' });
+    expect(view.findAll('button')).toHaveLength(1);
     await send('你好');
     expect(log()).toContain('我會調課、請假');
-    expect(view.findAll('button')).toHaveLength(1);
+  });
+
+  it('shows the sentence and one progress line while it looks', async () => {
+    await open();
+    let answer;
+    projection = () => new Promise((resolve) => { answer = resolve; });
+    await send('王小明 下週三 請假');
+    expect(log()).toContain('王小明 下週三 請假');
+    expect(view.findAll('[role="status"]').map((line) => line.text())).toEqual(['正在看課表…']);
+    answer(lessons());
+    await flushPromises();
+    expect(view.find('[role="status"]').exists()).toBe(false);
+    expect(view.emitted('navigate')).toHaveLength(1);
+  });
+
+  it('asks what to do for a student when only the name is typed', async () => {
+    await open();
+    await send('王小明');
+    expect(log()).toContain('王小明要做什麼？例如：王小明 下週三 請假');
+    expect(view.emitted('navigate')).toBeUndefined();
+  });
+
+  it('offers the closest name, and one tap finishes the sentence', async () => {
+    await open();
+    await send('王曉明 下週三 請假');
+    expect(log()).toContain('本分校找不到「王曉明」');
+    await view.findAll('[role="log"] button')[0].trigger('click');
+    await flushPromises();
+    expect(view.emitted('navigate')[0][0].action).toMatchObject({ intent: 'leave', courseId: 70 });
+  });
+
+  // The preview finding: the campus changed and changed back on another page, so branchId looked the same here.
+  it('still answers after the campus changed and changed back on another page', async () => {
+    const page = reactive({ home: true });
+    const navigate = vi.fn();
+    view = mount({ render: () => h(KeepAlive, null, { default: () => (page.home
+      ? h(DirectorAssistant, { branchId: 3, getToken: () => 'test-token', onNavigate: navigate }) : null) }) });
+    await flushPromises();
+    page.home = false;
+    await flushPromises();
+    invalidateRequestScope();
+    page.home = true;
+    await flushPromises();
+    await send('王小明 下週三 請假');
+    expect(navigate).toHaveBeenCalledTimes(1);
+    invalidateRequestScope(); // also without leaving the page
+    await send('王小明 下週三 請假');
+    expect(navigate).toHaveBeenCalledTimes(2);
+  });
+
+  it('says so when the account changes while it looks', async () => {
+    await open();
+    projection = () => { invalidateRequestScope(); return lessons(); };
+    await send('王小明 下週三 請假');
+    expect(log()).toContain('請再送出一次');
+    expect(view.emitted('navigate')).toBeUndefined();
   });
 
   it('hands one lesson and its new time to the calendar', async () => {
@@ -96,12 +153,27 @@ describe('DirectorAssistant (#6468)', () => {
     expect(reads).toHaveLength(1);
   });
 
-  it('asks for another try when the timetable cannot be read', async () => {
+  it.each([
+    ['the server fails', () => reply({}, 500), '課表讀不到，什麼都沒有改'],
+    ['the line is down', () => { throw new Error('offline'); }, '課表讀不到，什麼都沒有改'],
+    ['the campus is not theirs', () => reply({}, 403), '這不是你的分校'],
+  ])('says nothing was changed when %s', async (_name, answer, words) => {
     await open();
-    projection = () => reply({}, 500);
+    projection = answer;
     await send('王小明 下週三 請假');
-    expect(log()).toContain('請再按一次送出');
+    expect(log()).toContain(words);
+    expect(view.get('input').element.value).toBe('王小明 下週三 請假');
     expect(view.get('button[type="submit"]').attributes('disabled')).toBeUndefined();
+  });
+
+  it('gives up on a lookup that never comes back', async () => {
+    await open();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: new Date('2026-12-24T10:00:00+08:00') });
+    projection = () => new Promise(() => {});
+    await view.get('input').setValue('王小明 下週三 請假');
+    await view.get('form').trigger('submit');
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(log()).toContain('課表讀不到，什麼都沒有改');
   });
 
   it('drops a late answer and all names when the campus changes', async () => {

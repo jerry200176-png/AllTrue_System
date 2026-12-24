@@ -90,6 +90,35 @@ function readDay({ week, dow, rel, slash, month, day }, { monday, today }) {
   return parts.length === 2 ? nearestDate(Number(parts[0]), Number(parts[1]), today) : null;
 }
 
+const letters = (value) => plain(value).replace(/\s/g, '');
+
+/** How many letters to change, add or drop to turn one name into the other. */
+function distance(a, b) {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j += 1) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length];
+}
+
+/** Up to three students whose name shares a letter with what was typed, closest first. */
+function closestNames(typed, lessons) {
+  return [...new Set(lessons.map((lesson) => lesson.studentName).filter(Boolean))]
+    .filter((name) => [...letters(name)].some((letter) => typed.includes(letter)))
+    .map((name) => ({ name, away: distance(typed, letters(name)) }))
+    .sort((a, b) => a.away - b.away)
+    .slice(0, 3)
+    .map(({ name }) => name);
+}
+
+/** The student's name when the sentence is a name and nothing else, or ''. */
+export function onlyName(text, sessions) {
+  const { found, rest } = takeNames(plain(text), filterEffectiveSessions(sessions));
+  return found.length === 1 && !rest.replace(FILLER, '') ? found[0].name : '';
+}
+
 export function parseScheduleSentence(text, sessions, today) {
   const lessons = filterEffectiveSessions(sessions);
   const refuse = (problem, example = '王小明 下週三 請假') => ({ ok: false, message: `${problem}例如：${example}` });
@@ -97,7 +126,14 @@ export function parseScheduleSentence(text, sessions, today) {
   if (!sentence) return refuse('請先打一句話。');
 
   const { found, rest } = takeNames(sentence, lessons);
-  if (!found.length) return refuse('這五週的課表找不到這位學生，請寫全名。');
+  if (!found.length) {
+    const said = [];
+    const typed = letters(sentence.replace(TOKEN, (raw) => { said.push(raw.trim()); return ' '; }).replace(FILLER, ''));
+    if (!typed) return refuse('沒寫是哪位學生。');
+    const names = closestNames(typed, lessons);
+    if (!names.length) return refuse('本分校這五週的課表找不到這位學生，請寫全名。');
+    return { ok: false, message: `本分校找不到「${typed}」，請點正確的學生。`, choices: names.map((name) => ({ name, sentence: [name, ...said].join(' ') })) };
+  }
   if (found.length > 1) return refuse('一次只能處理一位學生。');
   const { key, name } = found[0];
   const mine = lessons.filter((lesson) => plain(lesson.studentName).replace(/\s/g, '') === key);
