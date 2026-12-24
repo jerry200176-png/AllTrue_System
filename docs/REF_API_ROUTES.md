@@ -970,6 +970,8 @@
 |--------|-----|--------|------|
 | GET | `api/v1/teacher-attendance` | `TeacherAttendanceController@index` | role+campus |
 | POST | `api/v1/teacher-attendance/clock` | `TeacherAttendanceController@clock` | role+campus |
+| GET | `api/v1/teacher-attendance/correction-requests` | `TeacherAttendanceController@correctionRequests` | role+campus |
+| POST | `api/v1/teacher-attendance/correction-requests/{id}/decide` | `TeacherAttendanceController@decideCorrection` | role+campus |
 | GET | `api/v1/teacher-attendance/export` | `TeacherAttendanceController@export` | role+campus |
 | GET | `api/v1/teacher-attendance/export-monthly` | `TeacherAttendanceController@exportMonthly` | role+campus |
 | POST | `api/v1/teacher-attendance/month-close` | `TeacherAttendanceController@closeMonth` | role+campus |
@@ -978,6 +980,7 @@
 | GET | `api/v1/teacher-attendance/today` | `TeacherAttendanceController@today` | role+campus |
 | GET | `api/v1/teacher-attendance/unclosed` | `TeacherAttendanceController@unclosed` | role+campus |
 | POST | `api/v1/teacher-attendance/{id}/adjust` | `TeacherAttendanceController@adjust` | role+campus |
+| POST | `api/v1/teacher-attendance/{id}/correction-request` | `TeacherAttendanceController@requestCorrection` | role+campus |
 
 ## /api/v1/teacher-leaves
 

@@ -38,6 +38,7 @@
 | 資料表 | 內容 | 保存機制 |
 |---|---|---|
 | `StudentSingIn` / `TeacherSingIn` | RFID 刷卡時間戳、`Memo` 自由文字 | 僅隨學生/老師刪除清除，無獨立保存期限 |
+| `teacher_signin_correction_requests` | 老師申請更正打卡的原時間、申請時間、原因、主任退回原因（自由文字） | 無獨立保存期限，與補卡紀錄同樣留作出勤更正依據（#6558） |
 | `PendingSwipe` | `RFID`、`Payload` | ✅ **有保存機制**：`PrunePendingSwipes` command 清除 30 天以上舊資料（`#5421` 後與 `privacy:prune-logs` 同為排程式資料保存清除機制） |
 | `chat_messages` | `body`、`media_url` | 全庫**唯一**有 soft-delete 的表（手動維護的 `deleted_at`，非 Eloquent `SoftDeletes`）；✅ `#5421` 起軟刪除逾 30 天由 `privacy:prune-logs` 清除文字與附件檔（`#5747` 擴充為同時清除 `local` 與 `public` 雙磁碟附件） |
 | `LearningRecord.Content`/`Progress`/`Comment` 等 | 老師對特定學生的自由文字備註 | 僅隨學生刪除清除 |
