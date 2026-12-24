@@ -22,7 +22,7 @@
             <Button variant="outline" size="icon" class="ledger-step tw:size-11" type="button" aria-label="上一位學生" data-testid="ledger-step-prev" @click="$emit('step', -1)"><ChevronUp aria-hidden="true" class="tw:size-5" /></Button>
             <Button variant="outline" size="icon" class="ledger-step tw:size-11" type="button" aria-label="下一位學生" data-testid="ledger-step-next" @click="$emit('step', 1)"><ChevronDown aria-hidden="true" class="tw:size-5" /></Button>
           </div>
-          <Button variant="ghost" size="icon" class="tw:size-11 tw:shrink-0" type="button" aria-label="關閉學生帳務" @click="$emit('close')"><X aria-hidden="true" class="tw:size-5" /></Button>
+          <Button variant="ghost" size="icon" class="ledger-close tw:size-11 tw:shrink-0" type="button" aria-label="關閉學生帳務" @click="$emit('close')"><X aria-hidden="true" class="tw:size-5" /></Button>
         </div>
 
         <div v-if="loading" class="tw:grid tw:gap-3 tw:py-2" role="status" aria-label="載入中" data-testid="ledger-loading">
@@ -71,7 +71,7 @@
             <Alert v-if="overpaidTotal > 0" tone="warning" class="ledger-owed__over tw:mt-2 tw:text-tpl-body" role="status" data-testid="ledger-overpaid"><span class="tw:text-pretty">多收 {{ formatCurrency(overpaidTotal) }}（舊資料）。{{ ledgerExceptions.some((x) => x.can_void) ? '詳情在「要先處理」。' : '這筆多收目前無法在這裡直接處理，請按「回報給總部」核對。' }}</span></Alert>
           </div>
 
-          <section v-if="ledgerExceptions.length" class="ledger-section tw:mt-6">
+          <section v-if="ledgerExceptions.length" class="tw:mt-6">
             <h4 class="tw:m-0 tw:mb-3 tw:text-tpl-list tw:font-bold tw:text-balance">要先處理</h4>
             <ul class="tw:m-0 tw:list-none tw:divide-y tw:divide-border tw:rounded-2xl tw:border tw:border-solid tw:border-border tw:p-0">
               <li v-for="x in visibleExceptions" :key="x.key" class="tw:grid tw:gap-2 tw:p-4 tw:text-tpl-body">
@@ -115,7 +115,7 @@
           </section>
 
 
-          <section v-if="contractCourses.length" class="ledger-section tw:mt-6 tw:border-t tw:border-solid tw:border-border tw:pt-4" data-testid="ledger-contracts">
+          <section v-if="contractCourses.length" class="tw:mt-6 tw:border-t tw:border-solid tw:border-border tw:pt-4" data-testid="ledger-contracts">
             <h4 class="tw:m-0 tw:mb-1 tw:text-tpl-list tw:font-bold tw:text-balance">合約（每一堂課與付款）</h4>
             <p class="ledger-muted tw:m-0 tw:mb-3 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty">待確認入帳、未繳及待開帳單優先；同科依開課日由新到舊</p>
             <AtHelpDisclosure v-if="contractCourses.some(hasMultiplePackageBills)" label="共用方案" data-testid="ledger-package-batch-note"><p>共用方案有多門課的帳單待收，請從要處理的課程卡「登記這筆」；不加入下方批次收款。</p></AtHelpDisclosure>
@@ -159,7 +159,7 @@
             <Button v-if="doneContractCourses.length" variant="ghost" :class="[control.row, 'tw:mt-2']" type="button" :aria-expanded="showDoneContracts" data-testid="ledger-done-contracts-toggle" @click="showDoneContracts = !showDoneContracts">{{ showDoneContracts ? '收合已結清的舊合約' : `已結清的舊合約（${doneContractCourses.length}）` }}</Button>
           </section>
 
-          <section v-if="payload.invoices?.length || ledgerBothEmpty" class="ledger-section">
+          <section v-if="payload.invoices?.length || ledgerBothEmpty" class="ledger-section tw:border-t tw:border-solid tw:border-border">
             <h4>
               <button v-if="payload.invoices?.length" type="button" class="ledger-fold" :aria-expanded="fold.inv" :aria-controls="fold.inv ? 'ledger-sec-invoices' : undefined" data-testid="ledger-fold-invoices" @click="fold.inv = !fold.inv">帳單（{{ payload.invoices.length }}）<span v-if="invoiceWarnCount" class="ledger-fold__warn" data-testid="ledger-fold-warn">需留意 {{ invoiceWarnCount }}</span><span aria-hidden="true">{{ fold.inv ? '▾' : '▸' }}</span></button>
               <span v-else tabindex="-1" data-testid="ledger-fold-invoices">帳單與收款</span>
