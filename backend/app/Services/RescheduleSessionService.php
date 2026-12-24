@@ -5,12 +5,15 @@ namespace App\Services;
 use App\Exceptions\RescheduleSessionException;
 use App\Helpers\FeatureFlag;
 use App\Models\ClassSession;
+use App\Models\CoursePackage;
 use App\Models\LearningRecord;
 use App\Models\Schedule;
 use App\Models\ScheduleChangeLog;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\StudentSignIn;
+use App\Services\Scheduling\ClassSessionContractReassigner;
+use App\Support\LearningRecordMutableOwnership;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -18,6 +21,7 @@ use Illuminate\Support\Facades\Schema;
 class RescheduleSessionService
 {
     public const OCCURRENCE_V2_FLAG = 'schedule-occurrence-v2';
+    public const SUBJECT_MOVED = '調課完成。這位老師教的是同方案的另一科，這堂已改記為該科並由他上課，堂數不變。';
 
     public function __construct(
         private ClassSessionMaterializationService $materializationService,
@@ -46,6 +50,11 @@ class RescheduleSessionService
             $studentClass = StudentClass::where('ID', $classId)->lockForUpdate()->first();
             if (!$studentClass) {
                 throw new RescheduleSessionException('找不到課程', 404, 'course_not_found');
+            }
+            // #6530: the lesson may move to a sibling course of the pool below; the reassigner needs the package locked
+            // before this transaction's first plain read (TD-102/TD-104).
+            if ((int) $studentClass->PackageID > 0) {
+                CoursePackage::query()->whereKey((int) $studentClass->PackageID)->lockForUpdate()->get(['id']);
             }
 
             $this->assertWithinCourseDateBoundary($studentClass, $newDate);
@@ -115,8 +124,9 @@ class RescheduleSessionService
 
             $anchor = null;
             $target = null;
+            $poolCourseId = null;
             if ($atomic) {
-                [$anchor, $target] = $this->ensureScheduleException(
+                [$anchor, $target, $poolCourseId] = $this->ensureScheduleException(
                     $studentClass,
                     $student,
                     (string) $oldDate,
@@ -195,7 +205,7 @@ class RescheduleSessionService
                     $session->EndTime
                 );
 
-                return [
+                $done = [
                     'message' => $resetApplied ? '調課完成，未來堂次已重置為未上' : '調課完成',
                     'session_id' => (int) $session->id,
                     'rescheduled_schedule_id' => $anchor ? (int) $anchor->id : null,
@@ -203,6 +213,23 @@ class RescheduleSessionService
                     'reset_to_scheduled' => $resetApplied,
                     'committed' => true,
                 ];
+                if ($poolCourseId === null) {
+                    return $done;
+                }
+                // #6530: moved and given to the pool's other teacher. The lesson becomes that teacher's own; the old
+                // slot keeps its "moved away" row and the new slot's row is retired.
+                $moved = app(ClassSessionContractReassigner::class)->reassign((int) $session->id, $poolCourseId,
+                    '調課後由同方案另一科的老師上課，改記為該科', $authUserId > 0 ? $authUserId : null, false, (int) $target->teacher_id);
+                if (isset($moved['locked'])) {
+                    $locked = (array) LearningRecordMutableOwnership::lockedResponse()->getData(true);
+                    throw new RescheduleSessionException((string) $locked['message'], 409, (string) $locked['code']);
+                }
+                if (isset($moved['error'])) {
+                    throw new RescheduleSessionException($moved['error'], 422, AttendanceSubjectGuard::CODE);
+                }
+
+                return ['message' => self::SUBJECT_MOVED, 'scheduled_schedule_id' => null,
+                    'subject_moved' => true, 'new_student_class_id' => $poolCourseId] + $done;
             }
 
             $existing = ClassSession::where('StudentClassID', $classId)
@@ -308,6 +335,12 @@ class RescheduleSessionService
             ->whereRaw('SUBSTRING(start_time, 1, 5) = ?', [substr($newStartTime, 0, 5)])
             ->lockForUpdate()
             ->first();
+        // #6530: this slot's lesson was moved away and now belongs to another course of the plan. Nothing ties the retired
+        // row to one lesson, so never answer "done" for a request sent again; say what happened instead.
+        if (!$target && Schedule::where('student_course_id', $classId)->where('original_schedule_id', (int) $anchor->id)
+            ->where('status', Schedule::STATUS_SUPERSEDED)->exists()) {
+            throw new RescheduleSessionException('原本這個時段的課已經調走，並改記到同方案的另一科。請重新整理課表，再到那一科調整。', 409, 'lesson_already_moved');
+        }
         if (!$target || ($newEndTime && substr((string) $target->end_time, 0, 5) !== substr($newEndTime, 0, 5))) {
             return null;
         }
@@ -417,7 +450,7 @@ class RescheduleSessionService
         ]);
     }
 
-    /** @return array{0: Schedule, 1: Schedule} */
+    /** @return array{0: Schedule, 1: Schedule, 2: ?int} the third: the pool course the lesson must move to */
     private function ensureScheduleException(
         StudentClass $course,
         Student $student,
@@ -495,8 +528,10 @@ class RescheduleSessionService
             ? (int) $requestedTeacherId
             : ($targetTeacherId > 0 && $targetTeacherId !== $contractTeacherId ? $targetTeacherId : $occurrenceTeacherId);
 
-        if (AttendanceSubjectGuard::incompatible($course, $effectiveTeacherId)) {
-            throw new RescheduleSessionException(AttendanceSubjectGuard::MOVE, 422, AttendanceSubjectGuard::CODE);
+        // #6530: the pool's other teacher takes the lesson; execute() moves it to that teacher's course at the end.
+        $poolRule = ClassSessionContractReassigner::ruleForTeacher($course, $effectiveTeacherId);
+        if (is_string($poolRule)) {
+            throw new RescheduleSessionException($poolRule, 422, AttendanceSubjectGuard::CODE);
         }
 
         $conflicts = $this->scheduleGuardService->validateScheduleOccurrence([
@@ -547,7 +582,7 @@ class RescheduleSessionService
             Schedule::whereIn('id', $targets->skip(1)->pluck('id')->all())->delete();
         }
 
-        return [$anchor, $target];
+        return [$anchor, $target, $poolRule];
     }
 
     private function inferOldEndTime(

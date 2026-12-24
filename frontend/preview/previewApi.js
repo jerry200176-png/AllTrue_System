@@ -63,6 +63,21 @@ const STUDENT_TIMELINE = [
 const EXAM_SUBJECTS = [{ id: 21, name: '國文', max_score: 100 }, { id: 22, name: '數學', max_score: 100 }, { id: 23, name: '英文', max_score: 100 }];
 const EXAM_CELLS = { 21: examCell(null, null), 22: examCell(72, 'student'), 23: examCell(81, 'student', 85) };
 const EXAM_ROUND = { id: 2, title: '八上第二次段考', exam_date: '2026-12-01', status: 'published', grade_ids: [8], entry_deadline: null, subjects: EXAM_SUBJECTS };
+const ASSISTANT_COURSES = [[5101, 2000, '測試學生甲', 1, '10:00', '12:00'], [5102, 2002, '王小明', 3, '16:00', '18:00']]
+  .map(([id, student_id, student_name, day_of_week, start_time, end_time]) => ({ id, student_id, student_name, day_of_week, start_time, end_time,
+    subject: 'Math', class_type: 'one_on_one', teacher_id: 3000, teacher_name: '測試老師', duration_hours: 2, status: 'active', stop: 0 }));
+function assistantLessons(url) {
+  const day = new Date(`${url.searchParams.get('start')}T12:00:00Z`);
+  const end = new Date(`${url.searchParams.get('end')}T12:00:00Z`);
+  const rows = [];
+  for (; day <= end; day.setUTCDate(day.getUTCDate() + 1)) {
+    for (const c of ASSISTANT_COURSES.filter((x) => x.day_of_week === day.getUTCDay())) {
+      const session_date = day.toISOString().slice(0, 10);
+      rows.push({ ...c, id: c.id * 100000 + Number(session_date.slice(2).replace(/-/g, '')) % 100000, student_class_id: c.id, session_date, status: 'scheduled', branch_id: 1 });
+    }
+  }
+  return rows;
+}
 const cache = new Map();
 async function handlerFor(mode, page) {
   const key = `${mode}:${page}`;
@@ -100,6 +115,24 @@ export async function previewResponse(url, req) {
   }
   if (/^\/students\/\d+\/learning-timeline$/.test(p)) return ok({ items: STUDENT_TIMELINE, coverage: { limit_per_source: 300, capped_sources: [] } });
   if (/^\/students\/\d+\/(learning-plans|exam-periods)$/.test(p)) return ok({ data: [] });
+  // #6468 主任助理: one student whose Wednesday lesson matches the example sentences, on the home page and on the calendar.
+  const appPage = new URLSearchParams(location.search).get('app_page') || '';
+  if (role === 'director' && ['', 'director', 'calendar'].includes(appPage)) {
+    if (p === '/schedule-chain') return ok({ enabled: true, notes_count: 0 });
+    if (p === '/class-sessions/projection') return ok({ api_kind: 'projection', completeness: 'full', data: assistantLessons(url), by_class: {} });
+    if (p === '/schedules/leave-successor-shift/preview') return ok({ applicable: false }); // a read sent as POST
+    if (p === '/schedules/leave-cascade-preview') { // a read sent as POST
+      const { schedule_date } = await req.clone().json();
+      return ok({ policy: 'KEEP_FUTURE_DATES_APPEND_TAIL', leave_session_date: schedule_date, future_dates_unchanged: true, moves: [], vacated: [],
+        append: null, extended_end_date: null, contract_end_date: null, next_billable_session: null });
+    }
+    if (p === '/class-sessions' && appPage === 'calendar') {
+      const data = assistantLessons(url).filter((x) => [null, String(x.student_class_id)].includes(url.searchParams.get('student_class_id')));
+      return ok({ data, total: data.length, current_page: 1, last_page: 1 });
+    }
+    if (p === '/students' && appPage === 'calendar') return ok({ data: ASSISTANT_COURSES.map((c) => ({ id: c.student_id, name: c.student_name })), total: 2, last_page: 1 });
+    if (p === '/student-classes' && appPage === 'calendar') return ok({ data: ASSISTANT_COURSES, total: 2, last_page: 1 });
+  }
   if (p === '/exam-rounds') return ok({ data: [EXAM_ROUND] });
   if (p === `/exam-rounds/${EXAM_ROUND.id}/students`) {
     return ok({ data: [{

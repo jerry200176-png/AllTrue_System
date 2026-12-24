@@ -1,6 +1,7 @@
 name: Business health daily (read-only)
 # Gap 3 of #5070. No SSH, no production environment: logs in with the existing synthetic smoke
 # director (same helper as post-merge smoke) and reads aggregate counts from GET /api/v1/health/detailed.
+# Also reads the stored nightly bugs:verify-reproductions totals from the same reply (#6591).
 # Numbers only (no ids, names or PII). Red -> one GitHub issue.
 on:
   schedule:
@@ -29,6 +30,7 @@ jobs:
           sparse-checkout: |
             scripts/smoke-auth-lib.sh
             scripts/business_health_daily.py
+            scripts/nightly_bug_conditions.json
             scripts/test_business_health_daily.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
@@ -40,7 +42,7 @@ jobs:
           set -euo pipefail
           python3 scripts/test_business_health_daily.py
           created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
-          day=$(python3 scripts/business_health_daily.py date "$created")
+          day=$(python3 scripts/business_health_daily.py date "$created" 2>/dev/null) || { echo "::error::run time was not usable"; exit 1; }
           echo "day=$day" >> "$GITHUB_OUTPUT"
           echo "Business observation date: $day (Asia/Taipei)" >> "$GITHUB_STEP_SUMMARY"
       - name: Read counts
@@ -61,8 +63,9 @@ jobs:
           api="${SMOKE_BASE_URL%/}/api/v1"
           token="$(smoke_login_and_token "$api" "$SMOKE_DIRECTOR_USER" "$SMOKE_DIRECTOR_PASS" director business-health)"
           echo "::add-mask::$token"
-          curl -fsS --max-time 20 -H "Authorization: Bearer $token" -H 'Accept: application/json' "$api/health/detailed?business_date=$BUSINESS_DATE" > "$RUNNER_TEMP/health.json"
-          red_summary=$(python3 scripts/business_health_daily.py summary "$BUSINESS_DATE" "$RUNNER_TEMP/health.json")
+          curl -fs --max-time 20 -H "Authorization: Bearer $token" -H 'Accept: application/json' "$api/health/detailed?business_date=$BUSINESS_DATE" > "$RUNNER_TEMP/health.json" || { echo "::error::health request failed"; exit 1; }  # no raw curl error in the public log
+          # A 200 with an unusable body (not JSON, wrong date, missing counts) fails here with a fixed line only.
+          red_summary=$(python3 scripts/business_health_daily.py summary "$BUSINESS_DATE" "$RUNNER_TEMP/health.json" 2>/dev/null) || { echo "::error::health reply was not usable"; exit 1; }
           echo "red=${red_summary%%|*}" >> "$GITHUB_OUTPUT"
           echo "summary=${red_summary#*|}" >> "$GITHUB_OUTPUT"
           echo "### Business health: ${red_summary#*|}" >> "$GITHUB_STEP_SUMMARY"
@@ -86,7 +89,7 @@ jobs:
           set -euo pipefail
           title="[ops-alert] Business health check red"
           n="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label area:ops --search "\"$title\" in:title" --json number -q '.[0].number // empty')"
-          msg="${SUMMARY} - ${RUN_URL} (yes/no only, no counts)"
+          msg="${SUMMARY} - ${RUN_URL} (keys and totals only, no ids or names)"
           if [ -n "$n" ]; then
             gh issue comment "$n" --repo "$GITHUB_REPOSITORY" --body "$msg"
           else

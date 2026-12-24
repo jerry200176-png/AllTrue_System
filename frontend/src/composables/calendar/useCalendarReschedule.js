@@ -7,6 +7,7 @@ import {
 } from '../../lib/calendarFormat.js';
 import {
   formatRescheduleSuccessMessage,
+  rescheduleReceipt,
   formatRescheduleFailure,
 } from '../../lib/scheduleDisplay.js';
 import { captureRequestScope } from '../../lib/requestScope.js';
@@ -161,7 +162,7 @@ export function useCalendarReschedule({
       showRescheduleModal.value = false;
       await loadCourses();
       if (!current()) return;
-      alert(receipt);
+      alert(rescheduleReceipt(receipt, result));
       return result.committed;
     } catch (error) {
       if (owns()) rescheduleError.value = formatRescheduleFailure(error);

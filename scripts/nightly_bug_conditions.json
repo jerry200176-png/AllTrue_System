@@ -1,0 +1,33 @@
+{
+  "about": "Mirror of SchedulerEvidence::BUG_CONDITION_CODES / BUG_ENFORCED_CODES for scripts/business_health_daily.py (key: enforced). NightlyBugCountsHealthTest fails when they differ.",
+  "conditions": {
+    "attended_session_without_learning_record": true,
+    "leave_session_with_live_learning_record": true,
+    "stranded_prepaid_course": false,
+    "duplicate_session_same_slot": false,
+    "cross_sc_duplicate_attended_slot": false,
+    "remaining_sessions_diverges_from_derived": false,
+    "package_over_debit": true,
+    "session_debited_twice": true,
+    "shared_pool_member_generation_stopped": false,
+    "unpaid_charge_vs_rate_count": true,
+    "paid_flag_vs_invoice": true,
+    "screen_amount_vs_resolver": false,
+    "lesson_teacher_disagreement": false,
+    "lesson_before_contract_start": false,
+    "seat_held_by_finished_contract": false,
+    "monthly_period_billed_twice": false,
+    "monthly_lessons_without_bill": false,
+    "lesson_before_start_unbilled": false,
+    "lesson_uncovered_in_billed_month": false,
+    "backfilled_past_lesson_unmarked": false,
+    "monthly_package_lessons_without_bill": false,
+    "package_month_bill_line_vs_held_lessons": false,
+    "count_bill_above_charge_paid_in_full": false,
+    "schedule_row_without_course": false,
+    "pool_lesson_taught_by_other_subject_teacher": false,
+    "contract_schedule_occupancy": false,
+    "closed_course_in_reminders": false,
+    "taught_session_end_not_after_start": false
+  }
+}

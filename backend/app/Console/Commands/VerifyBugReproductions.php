@@ -417,6 +417,16 @@ class VerifyBugReproductions extends Command
                 'issue' => '#6187', 'enforced' => false,
                 'census' => ClosedCourseReminderCensus::class,
             ],
+            [
+                'key' => 'taught_session_end_not_after_start',
+                'label' => 'Taught lessons whose end time is not after the start time (payroll hours come out zero or negative)',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM ClassSession cs
+                          WHERE LOWER(cs.Status) IN ('attended','completed','late')
+                            AND cs.StartTime IS NOT NULL AND cs.StartTime <> ''
+                            AND cs.EndTime IS NOT NULL AND cs.EndTime <> ''
+                            AND SUBSTRING(cs.EndTime, 1, 5) <= SUBSTRING(cs.StartTime, 1, 5)",
+            ],
         ];
     }
 
@@ -447,6 +457,9 @@ class VerifyBugReproductions extends Command
         // a condition added here without registering it there must not ship.
         if (array_column($conditions, 'key') !== SchedulerEvidence::BUG_CONDITION_CODES) {
             throw new \LogicException('bugs:verify-reproductions conditions differ from SchedulerEvidence::BUG_CONDITION_CODES');
+        }
+        if (array_column(array_filter($conditions, static fn (array $c): bool => $c['enforced']), 'key') !== SchedulerEvidence::BUG_ENFORCED_CODES) {
+            throw new \LogicException('bugs:verify-reproductions enforced flags differ from SchedulerEvidence::BUG_ENFORCED_CODES');
         }
 
         foreach ($conditions as $cond) {

@@ -6,11 +6,13 @@ use App\Models\ClassSession;
 use App\Models\ExceptionWorkflow;
 use App\Models\ExceptionWorkflowCandidate;
 use App\Models\Schedule;
+use App\Models\StudentClass;
 use App\Services\CourseLeaveCascadeService;
 use App\Services\ExceptionWorkflowCandidateGenerator;
 use App\Services\ExceptionWorkflowService;
 use App\Services\ExceptionWorkflowStageException;
 use App\Services\ScheduleGuardService;
+use App\Services\Scheduling\ClassSessionContractReassigner;
 use App\Support\DeadlockRetry;
 use App\Support\SessionStatus;
 use Carbon\Carbon;
@@ -181,6 +183,15 @@ class ExceptionWorkflowController extends Controller
             $date = Carbon::parse($candidate->candidate_date)->toDateString();
             $startTime = $this->trimToHM($candidate->start_time);
             $endTime = $this->trimToHM($candidate->end_time);
+
+            // #6530: a makeup taught by the shared pool's other teacher is booked on that teacher's course.
+            if (!$schedule && !$classSession) {
+                $poolRule = ClassSessionContractReassigner::ruleForTeacher($course, (int) $candidate->teacher_id);
+                if (is_string($poolRule)) {
+                    throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['message' => $poolRule], 422));
+                }
+                $course = $poolRule === null ? $course : StudentClass::query()->findOrFail($poolRule);
+            }
 
             if (!$schedule) {
                 $schedule = Schedule::firstOrCreate(

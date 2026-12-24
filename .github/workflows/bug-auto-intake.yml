@@ -73,7 +73,7 @@ jobs:
           # Suppress all transport output until the complete, bounded response is valid.
           safe="$(ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 \
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts "${PI_SSH_USER}@${PI_SSH_HOST}" \
-            'cd /home/admin/backend && php artisan bugs:auto-intake --candidates --limit=50' </dev/null 2>/dev/null \
+            'cd "$HOME/backend" && php artisan bugs:auto-intake --candidates --limit=50' </dev/null 2>/dev/null \
             | python3 -ISB scripts/ci/bug-auto-intake-output.py collect)" || {
               echo "::error::Intake read failed or returned an invalid response"
               exit 1
@@ -345,7 +345,7 @@ jobs:
           while read -r id url; do
             ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 \
               -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts "${PI_SSH_USER}@${PI_SSH_HOST}" \
-              "cd /home/admin/backend && php artisan bugs:auto-intake --ack --bug-id=${id} --issue-url=${url}" </dev/null 2>/dev/null \
+              "cd \"\$HOME/backend\" && php artisan bugs:auto-intake --ack --bug-id=${id} --issue-url=${url}" </dev/null 2>/dev/null \
               | python3 -ISB "$helper" receipt "$id" "$url" || {
                 echo "::error::Intake receipt not confirmed, check the existing report before retrying"
                 exit 1

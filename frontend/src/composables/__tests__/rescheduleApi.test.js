@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { commitReschedule, RescheduleApiError } from '../../lib/rescheduleApi';
+import { rescheduleReceipt } from '../../lib/scheduleDisplay';
 
 describe('commitReschedule', () => {
   it('uses one atomic API request and returns only committed responses', async () => {
@@ -43,5 +44,12 @@ describe('commitReschedule', () => {
 
     await expect(commitReschedule({ token: 'token', payload: {}, fetchImpl }))
       .rejects.toMatchObject({ status: 409, code: 'schedule_conflict', conflicts: [{ id: 1 }] });
+  });
+});
+
+describe('rescheduleReceipt', () => {
+  it('adds the server sentence only when the lesson changed subject', () => {
+    expect(rescheduleReceipt('已改期。', { committed: true, message: '調課完成' })).toBe('已改期。');
+    expect(rescheduleReceipt('已改期。', { committed: true, subject_moved: true, message: '已改記為該科' })).toBe('已改期。\n已改記為該科');
   });
 });

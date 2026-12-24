@@ -55,13 +55,14 @@ jobs:
           PI_SSH_HOST: ${{ secrets.PI_SSH_HOST }}
         run: |
           set -euo pipefail
+          python3 scripts/test_probe_session.py 2>/dev/null || { echo "::error::probe session check is broken"; exit 1; }
           session_json="$({
-            ssh -i ~/.ssh/deploy_key \
+            ssh -i ~/.ssh/deploy_key 2>/dev/null \
               -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 \
               -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts \
               "$PI_SSH_USER@$PI_SSH_HOST" bash <<'REMOTE'
           set -euo pipefail
-          cd /home/admin/backend
+          cd "$HOME/backend"
           php artisan tinker --no-ansi --execute='
           $row = \Illuminate\Support\Facades\DB::table("auth_tokens as t")
             ->join("User as u", "u.id", "=", "t.user_id")
@@ -74,8 +75,11 @@ jobs:
           echo json_encode(["access_token" => $row->token, "user_id" => (int) $row->id, "role" => "super_admin"]);
           '
           REMOTE
-          })"
-          test -n "$session_json"
+          })" || { echo "::error::could not fetch the probe session"; exit 1; }
+          # Validate first, alone: a reply that is not a complete super-admin session stops here with a fixed line,
+          # and nothing unverified is masked or handed to the next step.
+          session_token="$(printf '%s' "$session_json" | python3 scripts/probe_session.py 2>/dev/null)" || { echo "::error::could not fetch the probe session"; exit 1; }
+          echo "::add-mask::$session_token"
           session_b64="$(printf '%s' "$session_json" | base64 -w0)"
           echo "::add-mask::$session_b64"
           printf 'BUG_PROBE_SESSION_B64=%s\n' "$session_b64" >> "$GITHUB_ENV"
@@ -96,6 +100,10 @@ jobs:
           from datetime import datetime, timezone
           from urllib.parse import urlencode
           from urllib.request import Request, urlopen
+          import sys
+
+          # Public log: an unexpected error prints its type only, never a traceback with paths or response text.
+          sys.excepthook = lambda kind, value, tb: print("probe failed: " + kind.__name__)
 
           BASE = "https://daan.lifenet.com.tw"
           CANDIDATES = [94, 105, 114, 115, 116, 124, 126, 143, 174]

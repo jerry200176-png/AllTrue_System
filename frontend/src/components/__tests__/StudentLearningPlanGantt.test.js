@@ -683,6 +683,84 @@ describe('student learning plan Gantt (#4970 step 4b)', () => {
     expect(w.find('[data-testid="latest-exam-score"]').exists()).toBe(false);
   });
 
+  it('shows exam-countdown review date, shortfall badge, and recalculates by schedule (#6469)', async () => {
+    const sessionPlan = {
+      ...PLAN,
+      schedule_summary: {
+        mode: 'sessions',
+        total_shortfall_sessions: 2,
+        segments: [
+          {
+            exam_sequence: 2,
+            exam_label: '第二次段考',
+            exam_date: '2026-12-01',
+            review_reserved: true,
+            review_date: '2026-11-28',
+            shortfall_sessions: 2,
+            overflow_units: ['代數', '方程式'],
+          },
+        ],
+      },
+    };
+    plans = [sessionPlan];
+    routes['POST /api/v1/learning-plans/5/recalculate'] = () => json({ data: sessionPlan });
+    const w = mountGantt(); await flushPromises();
+
+    expect(w.get('[data-testid="plan-review-date"]').text()).toBe('第二次段考考前複習 11/28');
+    expect(w.get('[data-testid="plan-shortfall"]').text()).toBe('缺 2 堂（代數、方程式）');
+    const btn = w.get('[data-testid="recalculate-plan-btn"]');
+    expect(btn.text()).toBe('依課表重算');
+
+    await btn.trigger('click'); await flushPromises();
+    expect(calls.filter((c) => c.method === 'POST')).toEqual([
+      { method: 'POST', url: '/api/v1/learning-plans/5/recalculate', body: {} },
+    ]);
+    expect(calls.filter((c) => c.method === 'GET' && c.url.endsWith('/learning-plans'))).toHaveLength(2);
+
+    document.body.appendChild(w.element);
+    const axeRes = await axe.run(w.element, { rules: { 'color-contrast': { enabled: false } } });
+    expect(axeRes.violations).toEqual([]);
+    w.element.remove();
+
+    plans = [{ ...PLAN, schedule_summary: { mode: 'calendar', total_shortfall_sessions: 0, segments: [] } }];
+    await w.setProps({ studentId: 2 }); await flushPromises();
+    expect(w.find('[data-testid="plan-review-date"]').exists()).toBe(false);
+    expect(w.find('[data-testid="plan-shortfall"]').exists()).toBe(false);
+    expect(w.find('[data-testid="recalculate-plan-btn"]').exists()).toBe(false);
+
+    plans = [sessionPlan];
+    routes['POST /api/v1/learning-plans/5/recalculate'] = () => json({ message: 'Forbidden' }, 403);
+    await w.setProps({ studentId: 3 }); await flushPromises();
+    await w.get('[data-testid="recalculate-plan-btn"]').trigger('click'); await flushPromises();
+    expect(w.find('[data-testid="recalculate-plan-btn"]').exists()).toBe(false);
+  });
+
+  it.each([
+    ['normal', [], false, 0, '2026-11-28'],
+    ['one lesson cancelled', [4], false, 1, null],
+    ['both lessons cancelled', [3, 4], true, 2, null],
+  ])('marks only the units without a lesson as estimates: %s (#6469)', async (_name, ids, fallback, shortfall, reviewDate) => {
+    const units = PLAN.units.map((x) => ({ ...x, dates_manual: false }));
+    plans = [{ ...PLAN, units, schedule_summary: { mode: 'sessions', total_shortfall_sessions: shortfall, segments: [{
+      exam_label: '第二次段考', review_reserved: !!reviewDate, review_date: reviewDate, shortfall_sessions: shortfall,
+      used_calendar_fallback: fallback, overflow_unit_ids: ids, overflow_units: units.filter((x) => ids.includes(x.id)).map((x) => x.title),
+    }] } }];
+    const w = mountGantt(); await flushPromises();
+    const bars = w.findAll('[data-testid="gantt-bar"]');
+    const rows = w.findAll('[data-testid="gantt-row"]');
+    const items = w.findAll('[data-testid="unit-item"]');
+    units.forEach((x, i) => {
+      const estimated = ids.includes(x.id);
+      expect(bars[i].attributes('data-state') === 'unplaced').toBe(estimated);
+      for (const el of [rows[i], items[i]]) {
+        expect(el.text().includes('未排到堂')).toBe(estimated);
+        expect(el.text().includes('暫估日期')).toBe(estimated);
+      }
+    });
+    expect(w.find('[data-testid="plan-review-date"]').exists()).toBe(!!reviewDate);
+    expect(w.find('[data-testid="plan-shortfall"]').exists()).toBe(shortfall > 0);
+  });
+
   it('has no axe violations (colour contrast is checked in the browser)', async () => {
     const w = mountGantt(); await flushPromises();
     document.body.appendChild(w.element);

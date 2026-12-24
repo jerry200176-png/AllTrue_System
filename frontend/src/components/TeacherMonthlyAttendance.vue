@@ -70,6 +70,10 @@
               <td class="tma-day-notes"><span class="tma-field" aria-hidden="true">註記</span>
                 <div class="tma-notes">
                   <StatusBadge v-for="(n, i) in notes(d.note)" :key="i" :tone="noteTone(n)" class="tw:min-w-0 tw:whitespace-normal tw:wrap-anywhere">{{ n }}</StatusBadge>
+                  <template v-for="c in corrections(d)" :key="c.swipe.id">
+                    <StatusBadge v-if="c.badge" :tone="c.tone" class="tw:min-w-0 tw:rounded-2xl tw:whitespace-normal tw:wrap-anywhere">{{ c.badge }}</StatusBadge>
+                    <Button v-if="c.canAsk" type="button" variant="outline" :class="[control.row, 'tma-ask']" @click="asking = { day: d, swipe: c.swipe }">申請更正{{ c.which }}</Button>
+                  </template>
                 </div>
               </td>
             </tr>
@@ -77,6 +81,7 @@
         </table>
       </div>
     </template>
+    <TeacherCorrectionDialog v-if="requests" :day="asking?.day" :swipe="asking?.swipe" :same-scope="sameScope" @close="asking = null" @submitted="onAsked" @stale="asking = null; load()" />
     <AlertDialog :open="!!action" @update:open="!$event && !closing && (action = '')">
       <AlertDialogContent class="tw:max-h-[calc(100dvh-2rem)] tw:overflow-y-auto" @close-auto-focus="restoreActionFocus">
         <AlertDialogHeader>
@@ -104,6 +109,7 @@
 <script setup>
 import { trackedFetch as fetch } from '../lib/loadingBar';
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, useId } from 'vue';
+import { captureRequestScope } from '../lib/requestScope.js';
 import { getBranchName } from '../lib/useBranches';
 import { supabase } from '../supabase';
 import {
@@ -113,6 +119,7 @@ import {
 import { Button } from './ui/button';
 import { StatStrip, StatItem, StatusBadge } from './ui/page';
 import { control } from './ui/page/tones.js';
+import TeacherCorrectionDialog from './TeacherCorrectionDialog.vue';
 
 const titleId = useId();
 const errorId = useId();
@@ -165,11 +172,33 @@ const rows = computed(() => (current.value?.days ?? []).filter(d => !onlyAnomaly
 const hours = m => Math.round(m / 60 * 100) / 100;
 const notes = note => (note ? note.split('、') : []);
 const noteTone = n => (n.startsWith('只刷一次') || n.startsWith('跨校未簽退') ? 'warning' : n === '上班中' ? 'success' : 'info');
+
+// The server sends correction_requests only to a teacher reading their own month, so null = no 「申請更正」 here.
+const requests = ref(null);
+const closedCampusIds = ref([]);
+const asking = ref(null); // { day, swipe }
+let sameScope = () => false; // taken when the month is read, so a request never goes out for another account's list
+function corrections(day) {
+  if (!requests.value) return [];
+  const swipes = day.swipes ?? [];
+  return swipes.map(swipe => {
+    const which = swipes.length > 1 ? ` ${swipe.sign_in}` : ''; // several punches that day: say which one
+    const last = requests.value.filter(r => r.teacher_signin_id === swipe.id).pop(); // oldest first
+    const pending = last?.status === 'pending';
+    const badge = pending ? `更正申請中${which}` : last?.status === 'rejected' ? `更正被退回${which}：${last.decision_note}` : '';
+    return { swipe, which, badge, tone: pending ? 'warning' : 'danger', canAsk: !pending && !closedCampusIds.value.includes(swipe.campus_id) };
+  });
+}
+function onAsked(id) {
+  asking.value = null;
+  requests.value.push({ teacher_signin_id: id, status: 'pending' }); // no reload: the teacher keeps their place in the month
+}
 const isWeekend = date => [0, 6].includes(new Date(`${date}T00:00:00`).getDay());
 
 let seq = 0;
 async function load() {
   const my = ++seq;
+  sameScope = captureRequestScope();
   const query = new URLSearchParams({ year_month: month.value });
   if (props.campusId) query.set('campus_id', String(props.campusId));
   closeError.value = '';
@@ -186,6 +215,8 @@ async function load() {
     if (!Array.isArray(data?.teachers) || !('month_close' in data)) throw new Error('Invalid monthly attendance response');
     teachers.value = data.teachers;
     monthClose.value = data.month_close ?? null;
+    requests.value = Array.isArray(data.correction_requests) ? data.correction_requests : null;
+    closedCampusIds.value = data.closed_campus_ids ?? [];
     if (!current.value) teacherId.value = teachers.value[0]?.teacher_id ?? null;
   } catch {
     if (my !== seq) return;
@@ -263,10 +294,12 @@ async function print() {
 watch([month, () => props.campusId], () => {
   returnFocusKey = '';
   action.value = '';
+  asking.value = null;
   load();
 }, { flush: 'sync' });
 watch(() => props.canClose, allowed => { if (!allowed) action.value = ''; }, { flush: 'sync' });
 onMounted(load);
+defineExpose({ load });
 onBeforeUnmount(() => { disposed = true; seq++; });
 </script>
 
@@ -299,6 +332,6 @@ onBeforeUnmount(() => { disposed = true; seq++; });
 .tma-weekend td { background: var(--ds-surface-subtle); }
 .tma-empty td { color: var(--ds-text-tertiary); }
 @media print {
-  .tma-toolbar select, .tma-toolbar input, .tma-toolbar button, .tma-check { display: none; }
+  .tma-toolbar select, .tma-toolbar input, .tma-toolbar button, .tma-check, .tma-ask { display: none; }
 }
 </style>

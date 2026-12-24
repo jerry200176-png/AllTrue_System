@@ -39,6 +39,7 @@ use App\Services\Scheduling\ContractSessionSchedule;
 use App\Services\Scheduling\TeachingCampusScheduleService;
 use App\Services\OccurrenceAssignmentService;
 use App\Services\SubstituteScheduleService;
+use App\Services\Scheduling\ClassSessionContractReassigner;
 use App\Services\Scheduling\ContractTeacherChangeCascade;
 use App\Services\Scheduling\DeductionBasis;
 use App\Services\Scheduling\LessonEntitlementCoverageCalculator;
@@ -4196,8 +4197,8 @@ class StudentClassController extends Controller
             }
             // Resolve the course teacher from the current row on every attempt, including a new slot with no ID.
             $teacherId = (int) ($selectedTeacher ?? $studentClass->TeacherID ?? 0);
-            if (AttendanceSubjectGuard::incompatible($studentClass, $teacherId)) {
-                return response()->json(AttendanceSubjectGuard::response(AttendanceSubjectGuard::MESSAGE), 422);
+            if ($refusal = ClassSessionContractReassigner::refusalForTeacher($studentClass, $teacherId)) { // #6530
+                return response()->json(['code' => AttendanceSubjectGuard::CODE, 'message' => $refusal], 422);
             }
             $authUser = request()->attributes->get('auth_user');
             $authUserId = is_object($authUser) ? (int) ($authUser->id ?? 0) : 0;
@@ -4490,12 +4491,12 @@ class StudentClassController extends Controller
 
         $teacherId = $request->attributes->get('auth_role') === 'teacher'
             ? (int) $studentClass->TeacherID : (int) ($data['teacher_id'] ?? $studentClass->TeacherID);
-        if ($canAdd && AttendanceSubjectGuard::incompatible($studentClass, $teacherId)) {
+        if ($canAdd && ($refusal = ClassSessionContractReassigner::refusalForTeacher($studentClass, $teacherId))) { // #6530
             $canAdd = false;
             $result['conflict_type'] = AttendanceSubjectGuard::CODE;
             $result['error_code'] = AttendanceSubjectGuard::CODE;
-            $result['message'] = AttendanceSubjectGuard::MESSAGE;
-            $result['suggested_actions'] = [AttendanceSubjectGuard::MESSAGE];
+            $result['message'] = $refusal;
+            $result['suggested_actions'] = [$refusal];
         }
 
         if ($canAdd && empty($result['_existing_session'])) {

@@ -4,9 +4,10 @@ namespace App\Services;
 
 use App\Models\ClassSession;
 use App\Models\StudentClass;
+use App\Services\Scheduling\ClassSessionContractReassigner;
 use Illuminate\Support\Facades\DB;
 
-/** A move preserves its subject. A conflict requires review, never an automatic course transfer. */
+/** Finds lessons whose teacher is not set up for their subject. Who may take a lesson, and which course it then belongs to: ClassSessionContractReassigner::ruleForTeacher(). */
 final class AttendanceSubjectGuard
 {
     public const CODE = 'lesson_subject_conflict';
@@ -75,6 +76,35 @@ final class AttendanceSubjectGuard
             if ($source !== '' && isset($wanted[$course][$teacher], $allowed[$teacher][$other])
                 && !isset($allowed[$teacher][$source])) {
                 $out[$course][$teacher] = true;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * The (course, teacher) pairs of a list that a director must sort out before anyone can mark them: those
+     * ruleForTeacher() refuses. A lesson that roll call moves to its teacher's own course (#6530) is not one of them.
+     *
+     * @param iterable<int, array{int,int}> $pairs
+     * @return array<int,array<int,true>>
+     */
+    public static function needingReview(iterable $pairs): array
+    {
+        $wanted = [];
+        foreach ($pairs as [$course, $teacher]) {
+            if ($course > 0 && $teacher > 0) $wanted[$course][$teacher] = true;
+        }
+        if (!$wanted) return [];
+        // One query finds the few pairs where the teacher has a course of their own in the same plan.
+        $peers = DB::table('StudentClass as src')->join('StudentClass as peer', fn ($j) => $j->on('peer.PackageID', '=', 'src.PackageID')
+            ->on('peer.StudentID', '=', 'src.StudentID')->on('peer.SubjectID', '<>', 'src.SubjectID'))
+            ->whereIn('src.ID', array_keys($wanted))->where('src.PackageID', '>', 0)->distinct()->get(['src.ID as course', 'peer.TeacherID as teacher']);
+        $hits = $peers->filter(fn ($r) => isset($wanted[(int) $r->course][(int) $r->teacher]));
+        $courses = $hits->isEmpty() ? collect() : StudentClass::query()->whereIn('ID', $hits->pluck('course')->unique()->all())->get()->keyBy('ID');
+        $out = [];
+        foreach ($hits as $hit) {
+            if (is_string(ClassSessionContractReassigner::ruleForTeacher($courses[$hit->course], (int) $hit->teacher))) {
+                $out[(int) $hit->course][(int) $hit->teacher] = true;
             }
         }
         return $out;
