@@ -51,6 +51,11 @@ final class SchedulerEvidence
         'closed_course_in_reminders',
         'taught_session_end_not_after_start',
     ];
+    /** The conditions that alert (`'enforced' => true`). The command refuses to run with any other set (#6591). */
+    public const BUG_ENFORCED_CODES = [
+        'attended_session_without_learning_record', 'leave_session_with_live_learning_record',
+        'package_over_debit', 'session_debited_twice', 'unpaid_charge_vs_rate_count', 'paid_flag_vs_invoice',
+    ];
     public const BUG_CONDITION_STATES = [
         'FIXED-OK', 'BASELINE-PENDING', 'REGRESSED', 'WITHIN-BASELINE', 'OPEN-CLEARED', 'OPEN', 'INCOMPLETE',
     ];
@@ -444,13 +449,25 @@ final class SchedulerEvidence
      */
     private static function readFailedBugObservation(string $path): ?array
     {
+        $output = self::validatedBugOutput($path, self::FAILED_BUG_OUTPUT_MAX_BYTES);
+        // Validation precedes the existing projector; labels, errors, IDs and
+        // unknown fields are never included in its condition rows.
+        return $output === null ? null : self::summarizeOutput('bugs-verify-reproductions', $output);
+    }
+
+    /**
+     * The file's raw text when it is a complete, consistent `bugs:verify-reproductions --json` result, else null.
+     * $allowMissing: registered keys may be absent (a run stored before a deploy added one); unknown keys never pass.
+     */
+    public static function validatedBugOutput(string $path, int $maxBytes, bool $allowMissing = false): ?string
+    {
         if (is_link($path) || !is_file($path)) {
             return null;
         }
         // Bound the actual read, including if the file grows during observation.
         // Do not print filesystem/JSON errors or any raw command output.
-        $output = @file_get_contents($path, false, null, 0, self::FAILED_BUG_OUTPUT_MAX_BYTES + 1);
-        if ($output === false || strlen($output) > self::FAILED_BUG_OUTPUT_MAX_BYTES) {
+        $output = @file_get_contents($path, false, null, 0, $maxBytes + 1);
+        if ($output === false || strlen($output) > $maxBytes) {
             return null;
         }
         $decoded = json_decode($output, false, 32);
@@ -458,7 +475,7 @@ final class SchedulerEvidence
             || !is_int($decoded->regressed ?? null) || $decoded->regressed < 0
             || $decoded->regressed > count(self::BUG_CONDITION_CODES)
             || !is_array($decoded->conditions ?? null)
-            || count($decoded->conditions) !== count(self::BUG_CONDITION_CODES)) {
+            || (!$allowMissing && count($decoded->conditions) !== count(self::BUG_CONDITION_CODES))) {
             return null;
         }
         $allowed = array_fill_keys(self::BUG_CONDITION_CODES, true);
@@ -482,9 +499,7 @@ final class SchedulerEvidence
         if ($decoded->regressed !== $regressed) {
             return null;
         }
-        // Validation precedes the existing projector; labels, errors, IDs and
-        // unknown fields are never included in its condition rows.
-        return self::summarizeOutput('bugs-verify-reproductions', $output);
+        return $output;
     }
 
     /** Ignore malformed optional details without losing the legacy total or changing run status. */

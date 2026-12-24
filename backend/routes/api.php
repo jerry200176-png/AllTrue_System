@@ -355,6 +355,8 @@ Route::prefix('v1')->group(function () {
                     'sign_ins' => $signIns,
                 ];
             }
+            // #6591: last stored nightly check, system-wide totals only (keys and numbers); read, never recomputed here.
+            $business['nightly_checks'] = \App\Support\NightlyBugCounts::latest();
         }
         return response()->json([
             'status'    => 'ok',
