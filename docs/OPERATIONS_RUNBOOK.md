@@ -15,6 +15,7 @@ This runbook captures the practical SOP to keep AllTrue stable during developmen
 | **§A** | WSL2 本地開發、merge 後驗證 |
 | **§B** | GitHub／Dependabot／PR 衛生／**Solo+AI 週期（§B5）** |
 | **§C** | Incident lessons |
+| **§C2** | 事故處理一頁（分級、指揮、止血、事後檢討） |
 | **§D** | Recovery（站看起來舊／API 異常） |
 | **§E–F** | Pre-merge checklist、高風險區 |
 | **§G–H** | 分校選單異常、全站 500 緊急恢復 |
@@ -314,6 +315,54 @@ From previous incidents:
 - 堂數制須含：`unpaid`、**`low_sessions`（`RemainingSessions <= 2`，含 0 堂）**；**不可只查 `ScheduleMode=count` 而漏掉月結 `date` + `settlement_day`**。
 - `frontend/src/pages/DirectorDashboard.vue` 的「繳費提醒」依賴上述 API；縮減契約會讓畫面誤顯「無需催繳」。
 - 修改 `AlertController` 或 `NotificationSyncService` 的提醒條件後，務必跑 `tests/Feature/TuitionAlertsApiTest.php` 並手動抽樣月結／堂數制。
+
+## C2. 事故處理一頁
+
+出事時照這頁分工；分級與復原動作的正式依據仍是 [嚴重度表](SEVERITY_MATRIX.md) 與 [事故入口](INCIDENT_START_HERE.md)，有出入以它們為準。
+
+### 1. 分級與接手時間
+
+| 等級 | 例子 | 多久內要有人接 |
+|---|---|---|
+| P0 | 全站不能用、登入／刷卡／今日課表壞掉、帳務或堂數正在寫錯、資料有外洩或遺失風險 | 立刻。T0+15 分鐘仍不穩定，或根因仍未明，就必須退版（唯一例外見下方） |
+| P1 | 降級但有替代做法，或修正、部署被卡住（含單一分校的主要功能） | 當天 |
+| P2 | 影響有限、全站健康（例如單一頁面壞掉） | 排程處理 |
+
+拿不準就先列高一級。
+
+**升級通知（LINE 通知負責人）**：P0 立即通知；P1 超過 4 小時未解就通知。依 [嚴重度表](SEVERITY_MATRIX.md)。
+
+**退版例外**：只有退版會造成更嚴重且無法回復的損害時（[Rollback Safety Exception](INCIDENT_START_HERE.md#rollback-safety-exception)）才不退版；改走復原模式，先備份，任何破壞性復原前先以 LINE 通知負責人。
+
+### 2. 第一個發現的 AI 就是指揮
+
+1. 在私有工作區開一張工單，當這次事故的**唯一紀錄**，第一行寫「指揮：<名字>」與 T0（台北時間）。事故細節、個資、主機資訊不寫在公開庫。
+2. **先止血再查因**：依事故入口選復原動作，能回頭的做法優先；正式變更只走 [控制面契約](CONTROL_PLANE_CONTRACT.md) 的既有入口。
+3. 同時只有一個 AI 動手改正式環境；其他人查證、覆核，結果回到同一張工單。
+4. 交棒要在工單寫明目前狀態、下一步、接手者；接手者回覆確認前，原指揮不離開。
+
+### 3. 事實與推測分開寫
+
+工單固定兩欄：**已知事實**（附時間、版本 SHA、證據連結）與**待確認原因**。沒有證據的說法只能放後者。先用時間與指標排除誤報。
+
+### 4. 只有負責人能做的步驟
+
+主機操作、金鑰建立或輪替、正式資料修復與備份還原、需要本人按的上線核准。範圍以 [常設決定](governance/FOUNDER_STANDING_DECISIONS.md) 為準。要請他做時一次講清楚，等待期間其他工作照做：
+
+- 影響：誰、哪個功能、從何時起
+- 要他做的事：確切步驟與目標版本
+- 做完怎麼驗證、失敗怎麼退回
+- 不做的後果、最晚何時要做
+
+### 5. 事後檢討（不究責）
+
+P0、P1 都寫，用 [`docs/incidents/TEMPLATE.md`](incidents/TEMPLATE.md)。至少回答：經過、影響、為什麼沒有更早發現、改成哪一條自動檢查（測試、CI 或夜間計數）。每個行動項都要有 issue 與日期。
+
+### 6. 相關章節
+
+[D 復原](#d-recovery-sop-website-looks-old--api-broken)、[H 全 API 500](#h-sop全-api-500-緊急恢復)、[O 金鑰輪替](#o-secret-rotation-policy2026-04-25)。
+
+---
 
 ## D. Recovery SOP (website looks old / API broken)
 
