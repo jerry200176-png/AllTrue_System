@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Exports\TeacherMonthlyAttendanceExport;
 use App\Models\TeacherSignIn;
 use App\Models\TeacherSignInAdjustment;
+use App\Models\TeacherSignInCorrectionRequest;
 use App\Services\TeacherAttendanceMonth;
 use App\Services\TeacherClassCalendar;
 use App\Services\TeacherClock;
@@ -286,45 +287,17 @@ class TeacherAttendanceController extends Controller
             return response()->json(['message' => 'Forbidden'], 403);
         }
 
-        foreach ([$signin->SignInDT, $request->input('new_signin_dt')] as $dt) {
-            if ($this->activeMonthClose((int) $signin->CampusID, Carbon::parse($dt)->format('Y-m'))) {
-                return response()->json(['message' => '這個月的出勤已確認，要修改請先重新開啟'], 423);
-            }
+        if ($closed = $this->closedMonthResponse((int) $signin->CampusID, [$signin->SignInDT, $request->input('new_signin_dt')])) {
+            return $closed;
         }
 
-        [$adjustment, $signin] = DB::transaction(function () use ($request, $signin, $authUser) {
-            // #4144: a retried identical 補卡 (double click, flaky network) must not stack a second audit row. It is a retry only
-            // when the latest row is the same actor, reason and times within 2 minutes; anything else is its own audit entry.
-            // ponytail: no client Idempotency-Key on this endpoint; add one if the window proves too loose.
-            $signin = TeacherSignIn::query()->whereKey($signin->id)->lockForUpdate()->first();
-            $same = fn ($a, $b) => ($a === null && $b === null) || ($a !== null && $b !== null && Carbon::parse($a)->equalTo(Carbon::parse($b)));
-            $last = TeacherSignInAdjustment::query()->where('teacher_signin_id', $signin->id)->orderByDesc('id')->first();
-            $recent = $last && TeacherSignInAdjustment::query()->whereKey($last->id)->whereRaw('created_at >= NOW() - INTERVAL 2 MINUTE')->exists(); // DB clock, as created_at uses
-            if ($last && (int) $last->adjusted_by_user_id === (int) $authUser->id
-                && (string) $last->adjust_reason === (string) $request->input('adjust_reason')
-                && $same($last->new_signin_dt, $request->input('new_signin_dt')) && $same($last->new_signout_dt, $request->input('new_signout_dt'))
-                && $recent) {
-                return [$last, $signin];
-            }
-            $adj = TeacherSignInAdjustment::create([
-                'teacher_signin_id'   => $signin->id,
-                'adjusted_by_user_id' => $authUser->id,
-                'adjust_reason'       => $request->input('adjust_reason'),
-                'original_signin_dt'  => $signin->SignInDT,
-                'original_signout_dt' => $signin->SignOutDT,
-                'new_signin_dt'       => $request->input('new_signin_dt'),
-                'new_signout_dt'      => $request->input('new_signout_dt'),
-            ]);
-
-            // 原始值已保存至 audit 表；主表改為補卡後的有效時間，前端才能正確顯示。
-            // Status（刷卡當下的判斷）不蓋掉，「已補卡」由 audit 表判斷。
-            $signin->SignInDT  = $request->input('new_signin_dt');
-            $signin->SignOutDT = $request->input('new_signout_dt'); // null 代表未補簽退
-            $signin->MDT       = now();
-            $signin->save();
-
-            return [$adj, $signin];
-        });
+        [$adjustment, $signin] = DB::transaction(fn () => $this->applyAdjustment(
+            (int) $signin->id,
+            (int) $authUser->id,
+            (string) $request->input('adjust_reason'),
+            (string) $request->input('new_signin_dt'),
+            $request->input('new_signout_dt'),
+        ));
 
         return response()->json([
             'ok'            => true,
@@ -332,6 +305,224 @@ class TeacherAttendanceController extends Controller
             'adjustment_id' => $adjustment->id,
             'new_status'    => $signin->Status,
         ]);
+    }
+
+    /** 423 when any of these times falls in a month the director has already confirmed. */
+    private function closedMonthResponse(int $campusId, array $times): ?\Illuminate\Http\JsonResponse
+    {
+        foreach ($times as $dt) {
+            if ($this->activeMonthClose($campusId, Carbon::parse($dt)->format('Y-m'))) {
+                return response()->json(['message' => '這個月的出勤已確認，要修改請先重新開啟'], 423);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The only code that changes a punch time: writes the audit row, then the punch. Call it inside a transaction.
+     *
+     * @return array{0:TeacherSignInAdjustment,1:TeacherSignIn}
+     */
+    private function applyAdjustment(int $signinId, int $userId, string $reason, string $newIn, ?string $newOut): array
+    {
+        // #4144: a retried identical 補卡 (double click, flaky network) must not stack a second audit row. It is a retry only
+        // when the latest row is the same actor, reason and times within 2 minutes; anything else is its own audit entry.
+        // ponytail: no client Idempotency-Key on this endpoint; add one if the window proves too loose.
+        $signin = TeacherSignIn::query()->whereKey($signinId)->lockForUpdate()->firstOrFail();
+        $same = fn ($a, $b) => ($a === null && $b === null) || ($a !== null && $b !== null && Carbon::parse($a)->equalTo(Carbon::parse($b)));
+        $last = TeacherSignInAdjustment::query()->where('teacher_signin_id', $signin->id)->orderByDesc('id')->first();
+        $recent = $last && TeacherSignInAdjustment::query()->whereKey($last->id)->whereRaw('created_at >= NOW() - INTERVAL 2 MINUTE')->exists(); // DB clock, as created_at uses
+        if ($last && (int) $last->adjusted_by_user_id === $userId
+            && (string) $last->adjust_reason === $reason
+            && $same($last->new_signin_dt, $newIn) && $same($last->new_signout_dt, $newOut)
+            && $recent) {
+            return [$last, $signin];
+        }
+        $adj = TeacherSignInAdjustment::create([
+            'teacher_signin_id'   => $signin->id,
+            'adjusted_by_user_id' => $userId,
+            'adjust_reason'       => $reason,
+            'original_signin_dt'  => $signin->SignInDT,
+            'original_signout_dt' => $signin->SignOutDT,
+            'new_signin_dt'       => $newIn,
+            'new_signout_dt'      => $newOut,
+        ]);
+
+        // 原始值已保存至 audit 表；主表改為補卡後的有效時間，前端才能正確顯示。
+        // Status（刷卡當下的判斷）不蓋掉，「已補卡」由 audit 表判斷。
+        $signin->SignInDT  = $newIn;
+        $signin->SignOutDT = $newOut; // null 代表未補簽退
+        $signin->MDT       = now();
+        $signin->save();
+
+        return [$adj, $signin];
+    }
+
+    /**
+     * POST /api/v1/teacher-attendance/{id}/correction-request
+     * 老師對自己的打卡申請更正（#6558）。只留申請，不動打卡時間；主任核准才改。
+     */
+    public function requestCorrection(Request $request, int $id)
+    {
+        $data = $request->validate([
+            'requested_signin_dt'  => 'required|date',
+            'requested_signout_dt' => 'nullable|date|after:requested_signin_dt',
+            'reason'               => 'required|string|min:2|max:500',
+        ], [
+            'requested_signin_dt.required' => '請填寫正確的上班時間',
+            'requested_signin_dt.date'     => '上班時間格式不正確',
+            'requested_signout_dt.date'    => '下班時間格式不正確',
+            'requested_signout_dt.after'   => '下班時間必須晚於上班時間',
+            'reason.required'              => '請填寫更正原因',
+            'reason.min'                   => '更正原因至少要寫兩個字',
+            'reason.max'                   => '更正原因最多 500 字',
+        ]);
+        $teacherId = (int) $request->attributes->get('auth_teacher_id');
+        $newIn  = Carbon::parse($data['requested_signin_dt']);
+        $newOut = isset($data['requested_signout_dt']) ? Carbon::parse($data['requested_signout_dt']) : null;
+
+        // The lock on the punch makes a double tap wait, so the second one sees the pending request.
+        return DB::transaction(function () use ($id, $teacherId, $newIn, $newOut, $data) {
+            $signin = TeacherSignIn::query()->lockForUpdate()->findOrFail($id);
+            if (! $teacherId || (int) $signin->TeacherID !== $teacherId) {
+                return response()->json(['message' => '只能申請更正自己的打卡紀錄'], 403);
+            }
+            $day = Carbon::parse($signin->SignInDT);
+            if (! $newIn->isSameDay($day) || ($newOut && ! $newOut->isSameDay($day))) {
+                return response()->json(['message' => '更正後的時間要跟原本的打卡是同一天'], 422);
+            }
+            // Leaving it out is only for a teacher still at work; otherwise nobody could tell "keep it" from "remove it".
+            if ($signin->SignOutDT && ! $newOut) {
+                return response()->json(['message' => '請填寫正確的下班時間'], 422);
+            }
+            if ($closed = $this->closedMonthResponse((int) $signin->CampusID, [$signin->SignInDT, $newIn])) {
+                return $closed;
+            }
+            if (TeacherSignInCorrectionRequest::query()->where('teacher_signin_id', $signin->id)->where('status', 'pending')->exists()) {
+                return response()->json(['message' => '這筆打卡已經送出更正申請，請等主任處理'], 409);
+            }
+
+            $correction = TeacherSignInCorrectionRequest::create([
+                'teacher_signin_id'    => $signin->id,
+                'teacher_id'           => $teacherId,
+                'campus_id'            => $signin->CampusID,
+                'original_signin_dt'   => $signin->SignInDT,
+                'original_signout_dt'  => $signin->SignOutDT,
+                'requested_signin_dt'  => $newIn->toDateTimeString(),
+                'requested_signout_dt' => $newOut?->toDateTimeString(),
+                'reason'               => $data['reason'],
+                'status'               => 'pending',
+            ]);
+
+            return response()->json(['ok' => true, 'id' => $correction->id, 'status' => 'pending'], 201);
+        });
+    }
+
+    /**
+     * GET /api/v1/teacher-attendance/correction-requests
+     * 主任看自己分校還沒處理的更正申請。
+     */
+    public function correctionRequests(Request $request)
+    {
+        $campusIds = $this->resolveEffectiveCampusIds($request);
+        if ($campusIds instanceof \Illuminate\Http\JsonResponse) {
+            return $campusIds;
+        }
+
+        $query = DB::table('teacher_signin_correction_requests as r')
+            ->join('TeacherSingIn as ts', 'ts.id', '=', 'r.teacher_signin_id')
+            ->leftJoin('User as u', 'u.id', '=', 'r.teacher_id')
+            ->where('r.status', 'pending')
+            ->orderBy('r.id')
+            ->select([
+                'r.id', 'r.teacher_signin_id', 'r.teacher_id', 'r.campus_id',
+                DB::raw("COALESCE(u.Name, '') as teacher_name"),
+                DB::raw('DATE(ts.SignInDT) as date'),
+                'ts.SignInDT as sign_in_dt', 'ts.SignOutDT as sign_out_dt',
+                'r.requested_signin_dt', 'r.requested_signout_dt', 'r.reason', 'r.created_at',
+            ]);
+        if ($campusIds !== null) {
+            $query->whereIn('r.campus_id', $campusIds);
+        }
+
+        return response()->json(['data' => $query->get()]);
+    }
+
+    /**
+     * POST /api/v1/teacher-attendance/correction-requests/{id}/decide  {decision: approve|reject, note?}
+     * 核准＝走主任補卡同一段程式；退回＝要寫原因，打卡時間不變。
+     */
+    public function decideCorrection(Request $request, int $id)
+    {
+        $data = $request->validate([
+            'decision' => 'required|in:approve,reject',
+            'note'     => 'required_if:decision,reject|nullable|string|min:2|max:500',
+        ], [
+            'note.required_if' => '請填寫退回原因',
+            'note.min'         => '退回原因至少要寫兩個字',
+            'note.max'         => '退回原因最多 500 字',
+        ]);
+        $campusIds = $this->resolveEffectiveCampusIds($request);
+        if ($campusIds instanceof \Illuminate\Http\JsonResponse) {
+            return $campusIds;
+        }
+        $userId = (int) $request->attributes->get('auth_user')->id;
+
+        return DB::transaction(function () use ($id, $data, $campusIds, $userId) {
+            $correction = TeacherSignInCorrectionRequest::query()->lockForUpdate()->findOrFail($id);
+            if ($campusIds !== null && ! in_array((int) $correction->campus_id, $campusIds, true)) {
+                return response()->json(['message' => 'Forbidden'], 403);
+            }
+            if ($correction->status !== 'pending') {
+                return response()->json(['message' => '這張更正申請已經處理過了'], 409);
+            }
+
+            $approve = $data['decision'] === 'approve';
+            if ($approve) {
+                $signin = TeacherSignIn::query()->lockForUpdate()->findOrFail($correction->teacher_signin_id);
+                if ($closed = $this->closedMonthResponse((int) $signin->CampusID, [$signin->SignInDT, $correction->requested_signin_dt])) {
+                    return $closed;
+                }
+                if ($this->punchChangedSince($correction, $signin)) {
+                    return response()->json(['message' => '這筆打卡在申請之後改過了，請退回並請老師重新申請'], 409);
+                }
+                [$adjustment] = $this->applyAdjustment(
+                    (int) $signin->id,
+                    $userId,
+                    '老師申請更正：' . $correction->reason,
+                    $correction->requested_signin_dt,
+                    // The teacher asked while still at work and has punched out since: keep that real punch.
+                    $correction->requested_signout_dt ?? $signin->SignOutDT,
+                );
+                $correction->adjustment_id = $adjustment->id;
+            }
+            $correction->status = $approve ? 'approved' : 'rejected';
+            $correction->decided_by_user_id = $userId;
+            $correction->decided_at = now()->toDateTimeString();
+            $correction->decision_note = $data['note'] ?? null;
+            $correction->save();
+
+            return response()->json(['ok' => true, 'id' => $correction->id, 'status' => $correction->status, 'adjustment_id' => $correction->adjustment_id]);
+        });
+    }
+
+    /** True when approving would overwrite a time that neither the teacher nor the request knew about. */
+    private function punchChangedSince(TeacherSignInCorrectionRequest $correction, TeacherSignIn $signin): bool
+    {
+        if (! Carbon::parse($signin->SignInDT)->equalTo(Carbon::parse($correction->original_signin_dt))) {
+            return true;
+        }
+        if ($correction->original_signout_dt !== null) {
+            return ! $signin->SignOutDT || ! Carbon::parse($signin->SignOutDT)->equalTo(Carbon::parse($correction->original_signout_dt));
+        }
+        if ($correction->requested_signout_dt !== null || ! $signin->SignOutDT) {
+            return false;
+        }
+
+        // Asked while at work, no sign-out given: a sign-out the system filled in (23:59) must not become paid hours.
+        return in_array($signin->Memo, [TeacherAttendanceMonth::AUTO_CLOSE_MEMO, TeacherAttendanceMonth::CROSS_CAMPUS_MEMO], true)
+            || Carbon::parse($signin->SignOutDT)->lte(Carbon::parse($correction->requested_signin_dt));
     }
 
     /**
@@ -561,6 +752,7 @@ class TeacherAttendanceController extends Controller
         }
 
         $month = $this->loadMonth($yearMonth, $campusIds, $teacherId);
+        $isTeacher = $request->attributes->get('auth_role') === 'teacher';
 
         return response()->json([
             'year_month' => $yearMonth,
@@ -572,7 +764,31 @@ class TeacherAttendanceController extends Controller
             ], $month['teachers']),
             'adjustments' => $month['adjustments'],
             'month_close' => is_array($campusIds) && count($campusIds) === 1 ? $this->monthCloseInfo((int) $campusIds[0], $yearMonth) : null,
-        ]);
+        ] + ($isTeacher ? $this->ownCorrections($month['teachers'], $yearMonth) : []));
+    }
+
+    /**
+     * Only sent to a teacher reading their own month; the screen offers 「申請更正」 because these keys are there.
+     *
+     * @return array{correction_requests:Collection,closed_campus_ids:Collection}
+     */
+    private function ownCorrections(array $teachers, string $yearMonth): array
+    {
+        $swipes = collect($teachers)->flatMap(fn ($t) => $t['swipes']);
+
+        return [
+            'correction_requests' => DB::table('teacher_signin_correction_requests')
+                ->whereIn('teacher_signin_id', $swipes->pluck('id')->all())
+                ->orderBy('id')
+                ->get(['teacher_signin_id', 'status', 'requested_signin_dt', 'requested_signout_dt', 'decision_note', 'created_at']),
+            // One teacher can punch at several campuses, and each campus confirms its month separately.
+            'closed_campus_ids' => DB::table('teacher_attendance_month_closes')
+                ->whereIn('campus_id', $swipes->pluck('campus_id')->unique()->values()->all())
+                ->where('year_month', $yearMonth)
+                ->whereNull('reopened_at')
+                ->distinct()
+                ->pluck('campus_id'),
+        ];
     }
 
     /**

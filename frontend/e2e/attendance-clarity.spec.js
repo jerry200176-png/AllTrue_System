@@ -576,6 +576,76 @@ test.describe('Attendance clarity — real Director workflow', () => {
     await expect(report.getByLabel('選擇老師')).toHaveCount(0);
   });
 
+  test('teacher asks for a punch correction on a 375px phone and director answers it (#6558)', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    await installAttendanceMocks(page, 'empty');
+    const swipe = { id: 31, campus_id: 1, sign_in: '09:30', sign_out: '12:00', open: false };
+    const day = { date: '2026-09-14', label: '09/14（一）', sign_in: '09:30', sign_out: '21:00', minutes: 270, status: 'admin' };
+    await page.route('**/api/v1/teacher-attendance/monthly?**', route => route.fulfill({ json: {
+      month_close: null, closed_campus_ids: [],
+      correction_requests: [{ teacher_signin_id: 32, status: 'rejected', decision_note: '監視器看到的時間跟打卡一樣，請再確認。'.repeat(4) }],
+      teachers: [{ teacher_id: 13, teacher_name: '許老師', days: [{ ...day, swipes: [swipe, { ...swipe, id: 32, sign_in: '19:00', sign_out: '21:00' }] }], totals: {
+        days_present: 1, minutes: 270, late_days: 0, missed_days: 0, anomaly_days: 0, corrected_days: 0,
+      } }],
+    } }));
+    const writes = [];
+    await page.route('**/teacher-attendance/**', route => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      writes.push([new URL(route.request().url()).pathname, route.request().postDataJSON()]);
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.goto('/pilot-mount.html?page=teacher&role=teacher');
+    await page.locator('summary').filter({ hasText: '我的本月打卡紀錄' }).click();
+    const report = page.getByRole('region', { name: /許老師.*我的月出勤表/ });
+    await expect(report.getByText('更正被退回 19:00', { exact: false })).toBeVisible();
+    for (const ask of await report.getByRole('button', { name: /^申請更正/ }).all()) {
+      expect((await ask.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    }
+    await expectNoOverflow(page);
+    await report.getByRole('table').screenshot({ path: path.join(outDir, 'teacher-correction-row-375.png') });
+    await report.getByRole('button', { name: '申請更正 09:30' }).click();
+    const dialog = page.getByRole('dialog', { name: '申請更正' });
+    await dialog.getByLabel('正確的上班時間').fill('09:00');
+    await dialog.getByLabel('原因').fill('到了忘記按');
+    expect((await new AxeBuilder({ page }).include('[role="dialog"]').analyze()).violations).toEqual([]);
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await dialog.screenshot({ path: path.join(outDir, 'teacher-correction-dialog-375.png') });
+    await dialog.getByRole('button', { name: '送出申請' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(report.getByText('更正申請中 09:30')).toBeVisible();
+
+    const waiting = [5, 6].map(id => ({
+      id, teacher_name: 'InternationalTeacher'.repeat(3), date: '2026-09-14', reason: '到了以後忘記按上班，十分鐘後才想起來。'.repeat(3),
+      sign_in_dt: '2026-09-14 09:30:00', sign_out_dt: null, requested_signin_dt: '2026-09-14 09:00:00', requested_signout_dt: '2026-09-14 18:00:00',
+    }));
+    await page.route('**/teacher-attendance/correction-requests?**', route => route.fulfill({ json: { data: waiting.slice(writes.length - 1) } }));
+    await page.goto('/pilot-mount.html?page=attendance');
+    await page.getByRole('tab', { name: '老師打卡' }).click();
+    const section = page.getByRole('region', { name: /老師的更正申請/ });
+    await expect(section.getByRole('listitem')).toHaveCount(2);
+    await expect(section).toContainText('上班 09:30 → 09:00');
+    await expect(section).toContainText('下班 未打卡 → 18:00');
+    await expectTouchTargets(page);
+    await expectNoOverflow(page);
+    await section.screenshot({ path: path.join(outDir, 'director-correction-list-375.png') });
+    await section.getByRole('button', { name: '核准' }).first().click();
+    await expect(section.getByRole('listitem')).toHaveCount(1);
+    await section.getByRole('button', { name: '退回' }).click();
+    const reject = page.getByRole('dialog', { name: '退回更正申請' });
+    await reject.getByLabel('退回原因').fill('監視器看是九點半');
+    await reject.getByRole('button', { name: '退回' }).click();
+    await expect(section).toHaveCount(0);
+    // The section goes away with its dialog: the page behind must stay usable.
+    await page.getByRole('tab', { name: '學生點名' }).click();
+    await expect(page.getByRole('tabpanel', { name: '學生點名' })).toBeVisible();
+    expect(writes).toEqual([
+      ['/api/v1/teacher-attendance/31/correction-request', { requested_signin_dt: '2026-09-14 09:00', requested_signout_dt: '2026-09-14 12:00', reason: '到了忘記按' }],
+      ['/api/v1/teacher-attendance/correction-requests/5/decide', { decision: 'approve' }],
+      ['/api/v1/teacher-attendance/correction-requests/6/decide', { decision: 'reject', note: '監視器看是九點半' }],
+    ]);
+  });
+
   test('manual entry can select the last search result below the queue card', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await installAttendanceMocks(page, 'empty');

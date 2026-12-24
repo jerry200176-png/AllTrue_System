@@ -20,6 +20,7 @@
 
     <!-- ═══ Teacher Attendance Tab ═══ -->
     <TabsContent v-if="!isTeacher && activeTab === 'teacher'" value="teacher" tabindex="0">
+      <TeacherCorrectionRequests v-if="isDirectorOrAdmin" :campus-id="props.branchId" @decided="onCorrectionDecided" />
       <SectionCard title="課表異常待處理" :count="teacherAnomalies.length || null">
         <div class="tw:px-5 tw:pb-4">
           <p v-if="!branchId" role="status">請先選擇分校。</p>
@@ -88,7 +89,7 @@
       <details class="att-records-disclosure" :class="disclosureCard">
         <AttendanceDisclosureSummary title="查看月出勤表">每天上下班、工時、只刷一次</AttendanceDisclosureSummary>
         <div class="card att-checkin-card">
-          <TeacherMonthlyAttendance :campus-id="props.branchId" :can-close="isDirectorOrAdmin" />
+          <TeacherMonthlyAttendance ref="teacherMonth" :campus-id="props.branchId" :can-close="isDirectorOrAdmin" />
         </div>
       </details>
 
@@ -1084,6 +1085,7 @@ import SearchableSelect from '../components/SearchableSelect.vue';
 import ReportDiscrepancyModal from '../components/ReportDiscrepancyModal.vue';
 import TeacherAdjustModal from '../components/TeacherAdjustModal.vue';
 import TeacherMonthlyAttendance from '../components/TeacherMonthlyAttendance.vue';
+import TeacherCorrectionRequests from '../components/TeacherCorrectionRequests.vue';
 import { ArrowRight, CircleCheck, Flag, RefreshCw, Trash2 } from 'lucide-vue-next';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { Label } from '../components/ui/label';
@@ -1263,6 +1265,13 @@ async function onAdjustSubmitted() {
   const key = trigger?.dataset.punchAdjust;
   const replacement = key && history.closest('[role="tabpanel"]')?.querySelector(`[data-punch-adjust="${CSS.escape(key)}"]`);
   (replacement && !replacement.disabled ? replacement : history.querySelector('summary'))?.focus();
+}
+
+const teacherMonth = ref(null);
+function onCorrectionDecided(text) {
+  showTeacherToast(text);
+  fetchTeacherRecords({ throughPage: teacherLoadedPage });
+  teacherMonth.value?.load?.();
 }
 
 const teacherToast = reactive({ visible: false, text: '' });

@@ -38,7 +38,7 @@ class TeacherAttendanceMonth
      * @param array      $runDates    'Y-m-d' => true：當天在 2 間以上分校刷卡
      * @param string|null $now       現在時間（測試用），null = now()
      * @param array      $classes     'Y-m-d' => list<{start:'H:i', campus_id:int}>（TeacherClassCalendar::load）
-     * @return list<array{date:string,label:string,run_school:bool,sign_in:?string,sign_out:?string,minutes:?int,note:string,anomaly:bool,corrected:bool,status:?string,late_minutes:?int,first_class:?string}>
+     * @return list<array{date:string,label:string,run_school:bool,sign_in:?string,sign_out:?string,minutes:?int,note:string,anomaly:bool,corrected:bool,status:?string,late_minutes:?int,first_class:?string,swipes:list<array{id:int,campus_id:int,sign_in:string,sign_out:?string,open:bool}>}>
      */
     public static function days(Collection $records, string $yearMonth, array $adjustedIds = [], array $runDates = [], ?string $now = null, array $classes = []): array
     {
@@ -58,6 +58,7 @@ class TeacherAttendanceMonth
             $corrected = false;
             $firstIn = [];
             $originalIn = [];
+            $swipes = [];
             foreach ($byDate->get($date, collect())->sortBy('sign_in_dt') as $rec) {
                 $corrected = $corrected || isset($adjustedIds[$rec->id]);
                 $in = Carbon::parse($rec->sign_in_dt)->startOfMinute();
@@ -66,6 +67,13 @@ class TeacherAttendanceMonth
                 $memo = $rec->memo ?? null;
                 $autoClosed = in_array($memo, [self::AUTO_CLOSE_MEMO, self::CROSS_CAMPUS_MEMO], true) && ! isset($adjustedIds[$rec->id]);
                 $out = $rec->sign_out_dt && ! $autoClosed ? Carbon::parse($rec->sign_out_dt)->startOfMinute() : null;
+                $swipes[] = [
+                    'id'        => (int) $rec->id,
+                    'campus_id' => (int) ($rec->campus_id ?? 0),
+                    'sign_in'   => $in->format('H:i'),
+                    'sign_out'  => $out?->format('H:i'), // null for a sign-out the system filled in
+                    'open'      => ! $rec->sign_out_dt,
+                ];
                 if ($out && $out->gte($in)) {
                     $pairs[] = [$in, $out];
                 } elseif (! $rec->sign_out_dt && $date === $today) {
@@ -102,6 +110,7 @@ class TeacherAttendanceMonth
                 'late_minutes' => $late,
                 'first_class'  => $firstClass,
                 'original_late_minutes' => $originalLate,
+                'swipes'       => $swipes,
             ];
         }
 
