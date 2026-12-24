@@ -537,7 +537,7 @@ export async function fetchClassSessionsProjection({
   });
 
   if (!res.ok) {
-    throw new Error(`class-sessions projection failed (${res.status})`);
+    throw Object.assign(new Error(`class-sessions projection failed (${res.status})`), { status: res.status });
   }
 
   const json = await res.json().catch(() => ({}));

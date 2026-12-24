@@ -800,6 +800,9 @@ Route::prefix('v1')->group(function () {
         Route::post('teacher-attendance/month-close', [\App\Http\Controllers\TeacherAttendanceController::class, 'closeMonth'])->middleware('role:director,super_admin');
         Route::post('teacher-attendance/month-reopen', [\App\Http\Controllers\TeacherAttendanceController::class, 'reopenMonth'])->middleware('role:director,super_admin');
         Route::post('teacher-attendance/{id}/adjust', [\App\Http\Controllers\TeacherAttendanceController::class, 'adjust'])->middleware('role:director,super_admin')->whereNumber('id');
+        Route::post('teacher-attendance/{id}/correction-request', [\App\Http\Controllers\TeacherAttendanceController::class, 'requestCorrection'])->middleware(['role:teacher,director', 'throttle:20,1'])->whereNumber('id');
+        Route::get('teacher-attendance/correction-requests', [\App\Http\Controllers\TeacherAttendanceController::class, 'correctionRequests'])->middleware('role:director,super_admin');
+        Route::post('teacher-attendance/correction-requests/{id}/decide', [\App\Http\Controllers\TeacherAttendanceController::class, 'decideCorrection'])->middleware('role:director,super_admin')->whereNumber('id');
         Route::get('finance/subject-units', [FinanceController::class, 'subjectUnits']);
         Route::get('finance/subject-units/timeline', [FinanceController::class, 'subjectUnitsTimeline']);
 
@@ -911,6 +914,7 @@ Route::prefix('v1')->group(function () {
         Route::get('students/{student}/learning-plans', [StudentLearningPlanController::class, 'index'])->whereNumber('student');
         Route::post('students/{student}/learning-plans', [StudentLearningPlanController::class, 'store'])->whereNumber('student');
         Route::patch('learning-plans/{plan}', [StudentLearningPlanController::class, 'update'])->whereNumber('plan');
+        Route::post('learning-plans/{plan}/recalculate', [StudentLearningPlanController::class, 'recalculate'])->whereNumber('plan');
         Route::patch('learning-plans/{plan}/units/{unit}', [StudentLearningPlanController::class, 'updateUnit'])->whereNumber(['plan', 'unit']);
         // #5269 step 1: 讀書任務. Same campus / teacher rules as the learning plans (checked in the controller).
         Route::get('students/{student}/study-tasks', [StudentStudyTaskController::class, 'index'])->whereNumber('student');

@@ -178,6 +178,7 @@ POST api/v1/invoices
 POST api/v1/invoices/{invoice}/exception-void
 POST api/v1/invoices/{invoice}/payments
 POST api/v1/invoices/{invoice}/void
+POST api/v1/learning-plans/{plan}/recalculate => PATCH api/v1/learning-plans/{plan}/units/{unit}
 POST api/v1/learning-record-feedbacks/{feedback}/dismiss-awaiting
 POST api/v1/learning-record-feedbacks/{feedback}/read
 POST api/v1/learning-record-feedbacks/{feedback}/reply
@@ -314,9 +315,11 @@ POST api/v1/subjects
 POST api/v1/swipe-photo
 POST api/v1/swipe-rfid
 POST api/v1/teacher-attendance/clock => POST api/v1/teacher-attendance/{id}/adjust
+POST api/v1/teacher-attendance/correction-requests/{id}/decide => POST api/v1/teacher-attendance/{id}/adjust
 POST api/v1/teacher-attendance/month-close
 POST api/v1/teacher-attendance/month-reopen
 POST api/v1/teacher-attendance/{id}/adjust
+POST api/v1/teacher-attendance/{id}/correction-request => POST api/v1/teacher-attendance/correction-requests/{id}/decide
 POST api/v1/teacher-leaves/batch-substitute
 POST api/v1/teacher-leaves/preview
 POST api/v1/teacher_branches
