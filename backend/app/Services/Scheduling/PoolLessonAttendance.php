@@ -6,16 +6,19 @@ use App\Models\ClassSession;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Services\AttendanceSubjectGuard;
+use App\Services\SubstituteScheduleService;
+use App\Support\LearningRecordMutableOwnership;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
 
 /** Roll call for a shared pool's lesson: which course it must move to first. */
 final class PoolLessonAttendance
 {
     /**
      * #6530 S2: a shared pool's lesson that the timetable gives to the pool's other teacher is that teacher's lesson.
-     * Only finds the course to move it to; the roll call itself still does every permission, campus and time check, and a refusal
-     * there undoes the move. Fills in ClassSessionID when the caller named the lesson by its slot.
+     * Finds the course to move it to; the roll call itself still does every permission, campus and time check, and a
+     * refusal there undoes the move (record()). Fills in ClassSessionID when the caller named the lesson by its slot.
      *
      * @param array<string, mixed> $data validated roll call input
      *
@@ -40,21 +43,68 @@ final class PoolLessonAttendance
         if (!$session && !empty($data['ClassSessionID'])) {
             return null;
         }
-        $target = ClassSessionContractReassigner::attendanceTarget($course,
-            substr((string) ($session->SessionDate ?? $data['SessionDate']), 0, 10), (string) ($session->StartTime ?? $data['StartTime']),
-            $role === 'teacher' ? (int) $request->attributes->get('auth_teacher_id') : 0);
-        // Refused: no lesson to move yet (creating it here would file it under the wrong subject), or a director names the
-        // pool's other teacher for a lesson the timetable does not give them.
-        $refusal = $target !== null ? ($session ? null : ClassSessionContractReassigner::USE_SUBSTITUTE)
-            : ($role === 'teacher' ? null : ClassSessionContractReassigner::refusalForTeacher($course, (int) ($data['TeacherID'] ?? 0)));
+        $date = substr((string) ($session->SessionDate ?? $data['SessionDate']), 0, 10);
+        $start = (string) ($session->StartTime ?? $data['StartTime']);
+        if ($role === 'teacher' && (int) $request->attributes->get('auth_teacher_id') !== SubstituteScheduleService::teacherForOccurrence(
+            (int) $course->ID, $date, (int) $course->TeacherID, $start)) {
+            return null; // not this teacher's lesson: the roll call answers 403
+        }
+        $target = ClassSessionContractReassigner::attendanceTarget($course, $date, $start);
+        // Refused: nobody can tell which course it is; no lesson to move yet (creating it here would file it under the wrong
+        // subject); or a director names the pool's other teacher for a lesson the timetable does not give them.
+        $refusal = match (true) {
+            is_string($target) => $target,
+            $target !== null => $session ? null : ClassSessionContractReassigner::USE_SUBSTITUTE,
+            $role === 'teacher' => null,
+            default => ClassSessionContractReassigner::refusalForTeacher($course, (int) ($data['TeacherID'] ?? 0)),
+        };
         if ($refusal !== null) {
-            throw new HttpResponseException(response()->json(
-                ['code' => AttendanceSubjectGuard::CODE, 'message' => $refusal], 422));
+            throw self::refuse($refusal);
         }
         if ($target !== null) {
             $data['ClassSessionID'] = (int) $session->id;
         }
 
         return $target;
+    }
+
+    /**
+     * Inside the write transaction, before anything else in it: move the lesson to its teacher's course if it must, then
+     * run $write; all or nothing. $target was read before the locks, so both answers are checked again: a move only
+     * follows who teaches the lesson now, and a lesson recorded as it is must still not need one.
+     *
+     * @param array{int,int}|null $target from target() or ClassSessionContractReassigner::attendanceTarget()
+     * @param callable(): Response $write
+     */
+    public static function record(?array $target, ?int $sessionId, ?int $actorId, callable $write): Response
+    {
+        if ($target !== null) {
+            $moved = app(ClassSessionContractReassigner::class)->reassign((int) $sessionId, $target[0],
+                '點名的老師是同方案另一科的老師，改記為該科', $actorId, false, $target[1], true);
+            if (isset($moved['locked'])) {
+                throw new HttpResponseException(LearningRecordMutableOwnership::lockedResponse());
+            }
+            if (isset($moved['error'])) {
+                throw self::refuse($moved['error']);
+            }
+        }
+        $response = $write();
+        if ($target !== null && $response->getStatusCode() >= 400) {
+            throw new HttpResponseException($response);
+        }
+        if ($target === null && $sessionId && $response->getStatusCode() < 400) {
+            $session = ClassSession::query()->findOrFail($sessionId);
+            $course = StudentClass::query()->find((int) $session->StudentClassID);
+            if ($course && ClassSessionContractReassigner::attendanceTarget($course, substr((string) $session->SessionDate, 0, 10), (string) $session->StartTime) !== null) {
+                throw self::refuse('這堂課的老師剛剛有變動，請重新整理後再點名。', 409);
+            }
+        }
+
+        return $response;
+    }
+
+    private static function refuse(string $message, int $status = 422): HttpResponseException
+    {
+        return new HttpResponseException(response()->json(['code' => AttendanceSubjectGuard::CODE, 'message' => $message], $status));
     }
 }

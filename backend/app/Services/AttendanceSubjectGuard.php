@@ -82,20 +82,29 @@ final class AttendanceSubjectGuard
     }
 
     /**
-     * conflicts() that still need a director: a lesson that marking attendance moves to its teacher's own course (#6530)
-     * is not one of them.
+     * The (course, teacher) pairs of a list that a director must sort out before anyone can mark them: those
+     * ruleForTeacher() refuses. A lesson that roll call moves to its teacher's own course (#6530) is not one of them.
      *
      * @param iterable<int, array{int,int}> $pairs
      * @return array<int,array<int,true>>
      */
     public static function needingReview(iterable $pairs): array
     {
-        $out = self::conflicts($pairs);
-        if ($out === []) return [];
-        foreach (StudentClass::query()->whereIn('ID', array_keys($out))->get() as $course) {
-            $id = (int) $course->getKey();
-            foreach (array_keys($out[$id]) as $teacher) {
-                if (is_int(ClassSessionContractReassigner::ruleForTeacher($course, $teacher))) unset($out[$id][$teacher]);
+        $wanted = [];
+        foreach ($pairs as [$course, $teacher]) {
+            if ($course > 0 && $teacher > 0) $wanted[$course][$teacher] = true;
+        }
+        if (!$wanted) return [];
+        // One query finds the few pairs where the teacher has a course of their own in the same plan.
+        $peers = DB::table('StudentClass as src')->join('StudentClass as peer', fn ($j) => $j->on('peer.PackageID', '=', 'src.PackageID')
+            ->on('peer.StudentID', '=', 'src.StudentID')->on('peer.SubjectID', '<>', 'src.SubjectID'))
+            ->whereIn('src.ID', array_keys($wanted))->where('src.PackageID', '>', 0)->distinct()->get(['src.ID as course', 'peer.TeacherID as teacher']);
+        $hits = $peers->filter(fn ($r) => isset($wanted[(int) $r->course][(int) $r->teacher]));
+        $courses = $hits->isEmpty() ? collect() : StudentClass::query()->whereIn('ID', $hits->pluck('course')->unique()->all())->get()->keyBy('ID');
+        $out = [];
+        foreach ($hits as $hit) {
+            if (is_string(ClassSessionContractReassigner::ruleForTeacher($courses[$hit->course], (int) $hit->teacher))) {
+                $out[(int) $hit->course][(int) $hit->teacher] = true;
             }
         }
         return $out;

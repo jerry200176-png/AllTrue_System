@@ -353,6 +353,84 @@ class AttendanceEndedSessionsSubstituteTest extends TestCase
             'status change to leave' => ['status', 'leave', false]];
     }
 
+    /** Review of d8d234b23: an unclear target must refuse, not fall back to recording the old subject. */
+    #[\PHPUnit\Framework\Attributes\DataProvider('unclearRollCalls')]
+    public function test_roll_call_is_refused_when_the_course_is_unclear_even_without_subject_settings(string $case, string $by): void
+    {
+        [$original, $token, $to, $session, $target, $course] = $this->sharedConflict();
+        DB::table('teacher_subject_levels')->where('teacher_id', $to)->delete();
+        $case === 'ended' ? $target->forceFill(['Stop' => 1])->save() : $this->secondPoolCourse($target);
+        $by = $by === 'director' ? $this->directorToken() : $token;
+        $item = ['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID, 'ClassSessionID' => $session->id, 'Status' => 'present', 'mark_mode' => 'ended'];
+
+        $this->withToken($by)->postJson('/api/v1/attendance', $item)->assertUnprocessable()->assertJsonPath('code', 'lesson_subject_conflict');
+        $this->withToken($by)->postJson('/api/v1/attendance/batch-mark', ['items' => [$item]])->assertUnprocessable()->assertJsonPath('success_count', 0);
+        foreach (['attended', 'absent', 'leave'] as $status) {
+            $this->withToken($by)->patchJson("/api/v1/class-sessions/{$session->id}", ['status' => $status])->assertUnprocessable()->assertJsonPath('code', 'lesson_subject_conflict');
+        }
+        $this->assertDatabaseMissing('StudentSingIn', ['ClassSessionID' => $session->id]);
+        $this->assertDatabaseMissing('session_deduction_ledger', ['class_session_id' => $session->id]);
+        $this->assertDatabaseMissing('package_session_ledger', ['package_id' => $course->PackageID]);
+        self::assertSame('scheduled', $session->fresh()->Status);
+        // The list says so before the teacher tries.
+        self::assertTrue(collect($this->callEndedSessions($token)->assertOk()->json('data'))->firstWhere('id', $session->id)['subject_review_required']);
+    }
+
+    public static function unclearRollCalls(): array
+    {
+        return [['two courses', 'teacher'], ['two courses', 'director'], ['ended', 'teacher'], ['ended', 'director']];
+    }
+
+    /** The course's own teacher cannot mark, by any door, a lesson the timetable gives to the other teacher. */
+    public function test_the_first_teacher_cannot_record_a_lesson_given_to_the_other_teacher(): void
+    {
+        [$original, , , $session, , $course] = $this->sharedConflict();
+        $this->withToken($original)->patchJson("/api/v1/class-sessions/{$session->id}", ['status' => 'attended'])->assertForbidden();
+        self::assertSame([(int) $course->ID, 'scheduled'], [(int) $session->fresh()->StudentClassID, $session->fresh()->Status]);
+    }
+
+    /** Review of d8d234b23: the timetable changes between the decision and the locks. Roll call never undoes that change. */
+    #[\PHPUnit\Framework\Attributes\DataProvider('changesBeforeTheLock')]
+    public function test_roll_call_follows_the_timetable_as_it_is_under_the_locks(string $change): void
+    {
+        [$original, $token, $to, $session, $target, $course] = $this->sharedConflict();
+        DB::table('teacher_subject_levels')->where('teacher_id', $to)->delete();
+        $rows = DB::table('schedules')->where('student_course_id', $course->ID)->where('status', 'scheduled');
+        $given = $change !== 'given to the other teacher';
+        if (!$given) {
+            (clone $rows)->update(['teacher_id' => $course->TeacherID]);
+        }
+        $before = DB::transactionLevel();
+        $done = false;
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Database\Events\TransactionBeginning::class,
+            function ($event) use (&$done, $before, $change, $rows, $target, $to, $course) {
+                if ($done || $event->connection->transactionLevel() !== $before + 1) {
+                    return;
+                }
+                $done = true;
+                match ($change) {
+                    'taken back' => (clone $rows)->update(['teacher_id' => $course->TeacherID]),
+                    'second course' => $this->secondPoolCourse($target),
+                    default => (clone $rows)->update(['teacher_id' => $to]),
+                };
+            });
+
+        $by = $given ? $token : $this->directorToken();
+        $res = $this->withToken($by)->postJson('/api/v1/attendance', ['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID,
+            'ClassSessionID' => $session->id, 'Status' => 'present', 'mark_mode' => 'ended']);
+
+        self::assertTrue($done);
+        $res->assertStatus($given ? 422 : 409)->assertJsonPath('code', 'lesson_subject_conflict');
+        self::assertSame((int) $course->ID, (int) $session->fresh()->StudentClassID);
+        $this->assertDatabaseCount('class_session_reassignments', 0);
+        $this->assertDatabaseMissing('StudentSingIn', ['ClassSessionID' => $session->id]);
+    }
+
+    public static function changesBeforeTheLock(): array
+    {
+        return [['taken back'], ['second course'], ['given to the other teacher']];
+    }
+
     /** All or nothing: roll call that is refused after the move leaves the lesson where it was. */
     public function test_a_refused_roll_call_undoes_the_move(): void
     {

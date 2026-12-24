@@ -32,6 +32,7 @@ use App\Services\SessionDeductionService;
 use App\Services\SessionProjectionReadService;
 use App\Services\SubstituteService;
 use App\Services\Scheduling\ClassSessionContractReassigner;
+use App\Services\Scheduling\PoolLessonAttendance;
 use App\Services\Scheduling\MonthlyClassSessionPlan;
 use App\Support\TeacherProfileDirectory;
 use App\Support\TeachingCampus;
@@ -1046,10 +1047,15 @@ class ClassSessionController extends Controller
         }
 
         // #6530 S2: marking a shared pool's lesson that the pool's other teacher teaches moves it to that teacher's course first.
-        $poolTarget = $currentStatus === 'scheduled' && in_array($newStatus, [...self::ATTENDED_STATUSES, 'leave'], true)
-            ? ClassSessionContractReassigner::attendanceTarget($studentClass, substr((string) $session->SessionDate, 0, 10),
-                (string) $session->StartTime, $role === 'teacher' ? (int) $request->attributes->get('auth_teacher_id') : 0)
-            : null;
+        $marking = $currentStatus === 'scheduled' && in_array($newStatus, [...self::ATTENDED_STATUSES, 'leave'], true);
+        $poolTarget = $marking ? ClassSessionContractReassigner::attendanceTarget($studentClass, substr((string) $session->SessionDate, 0, 10),
+            (string) $session->StartTime) : null;
+        if (is_string($poolTarget)) {
+            return response()->json(['code' => AttendanceSubjectGuard::CODE, 'message' => $poolTarget], 422);
+        }
+        if ($poolTarget !== null && $role === 'teacher' && $poolTarget[1] !== (int) $request->attributes->get('auth_teacher_id')) {
+            return response()->json(['message' => '非該堂的授課老師，無法操作'], 403);
+        }
 
         try {
             $change = function (StudentClass $studentClass) use ($session, $currentStatus, $newStatus, $data, $authUserId, $role) {
@@ -1190,9 +1196,8 @@ class ClassSessionController extends Controller
                 return $this->sessionUpdateResponse($session, $msg);
             };
 
-            return DB::transaction(fn () => $poolTarget === null ? $change($studentClass)
-                : app(ClassSessionContractReassigner::class)->moveThen((int) $session->id, $poolTarget, $authUserId ?: null,
-                    fn () => $change(StudentClass::query()->findOrFail($poolTarget[0]))),
+            return DB::transaction(fn () => PoolLessonAttendance::record($poolTarget, $marking ? (int) $session->id : null, $authUserId ?: null,
+                fn () => $change($poolTarget === null ? $studentClass : StudentClass::query()->findOrFail($poolTarget[0]))),
                 DeadlockRetry::ATTEMPTS); // a deadlocked deduction re-runs the whole status change (#4470)
         } catch (\InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);

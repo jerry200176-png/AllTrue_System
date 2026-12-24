@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Services\AttendanceSubjectGuard;
-use App\Services\Scheduling\ClassSessionContractReassigner;
 use App\Services\Scheduling\PoolLessonAttendance;
 use App\Models\Campus;
 use App\Models\ClassSession;
@@ -681,10 +680,9 @@ class AttendanceController extends Controller
         try {
             $poolTarget = PoolLessonAttendance::target($request, $data);
 
-            return DB::transaction(fn () => $poolTarget === null ? $mark($data)
-                : app(ClassSessionContractReassigner::class)->moveThen((int) $data['ClassSessionID'], $poolTarget,
-                    (int) ($request->attributes->get('auth_user')->id ?? 0) ?: null,
-                    fn () => $mark(['StudentClassID' => $poolTarget[0], 'TeacherID' => $poolTarget[1]] + $data)),
+            return DB::transaction(fn () => PoolLessonAttendance::record($poolTarget, (int) ($data['ClassSessionID'] ?? 0) ?: null,
+                (int) ($request->attributes->get('auth_user')->id ?? 0) ?: null,
+                fn () => $mark(($poolTarget ? ['StudentClassID' => $poolTarget[0], 'TeacherID' => $poolTarget[1]] : []) + $data)),
                 DeadlockRetry::ATTEMPTS); // re-reads its rows; batchMark calls it per item
         } catch (\InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);

@@ -507,6 +507,28 @@ class ClassSessionReassignPackageSyncTest extends TestCase
         $this->assertSame(0, (int) DB::selectOne(\App\Services\SubstituteScheduleService::POOL_OTHER_SUBJECT_SUBSTITUTE_SQL)->c);
     }
 
+    /** Locked pay: never changed as a side effect; the administrator's own correction leaves the locked line and the bill as they are. */
+    public function test_locked_pay_stops_the_automatic_move_and_a_correction_touches_neither_pay_line_nor_bill(): void
+    {
+        [$session, $from, $to] = $this->poolLessonTakenByTheOtherTeacher('attended');
+        $run = DB::table('payroll_runs')->insertGetId(['branch_id' => 17, 'month' => '2026-12', 'status' => 'locked', 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('payroll_run_lines')->insert(['run_id' => $run, 'class_session_id' => $session->id, 'teacher_id' => $to->TeacherID, 'hours' => 2,
+            'base_rate' => 400, 'session_salary' => 800, 'payload' => '{}', 'created_at' => now(), 'updated_at' => now()]);
+        \App\Models\Invoice::query()->create(['StudentID' => $from->StudentID, 'StudentClassID' => $from->ID, 'TotalAmount' => 26400, 'PaidAmount' => 26400,
+            'Status' => 'paid', 'IssueDate' => '2026-12-01', 'DueDate' => '2026-12-10', 'InvoiceNo' => 'T-6530']);
+        $money = fn () => [DB::table('payroll_run_lines')->get()->toJson(), DB::table('Invoice')->get()->toJson()];
+        $before = $money();
+        $reassigner = app(ClassSessionContractReassigner::class);
+
+        $auto = $reassigner->reassign((int) $session->id, (int) $to->ID, 'auto', null, false, (int) $to->TeacherID);
+        $this->assertStringContainsString('鐘點已經結算', $auto['error'] ?? '');
+        $this->assertSame((int) $from->ID, (int) $session->fresh()->StudentClassID);
+
+        $this->assertArrayNotHasKey('error', $reassigner->reassign((int) $session->id, (int) $to->ID, 'by an administrator', null, false));
+        $this->assertSame((int) $to->ID, (int) $session->fresh()->StudentClassID);
+        $this->assertSame($before, $money());
+    }
+
     public static function redatedLessons(): array
     {
         return ['not yet marked' => ['scheduled', false, false], 'already marked' => ['attended', false, false],
