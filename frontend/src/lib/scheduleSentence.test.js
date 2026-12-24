@@ -20,6 +20,27 @@ const LESSONS = [
 ];
 const parse = (text, lessons = LESSONS) => parseScheduleSentence(text, lessons, TODAY);
 
+describe('fail closed (#6579 review)', () => {
+  const rows = [{ id: 7, studentClassId: 70, studentId: 1, studentName: '王小明', date: '2026-12-30', startTime: '16:00', status: 'scheduled' }];
+  const read = (text) => parseScheduleSentence(text, rows, '2026-12-24');
+
+  it.each(['王曉明 下週三 不請假', '王曉明不 下週三 請假', '不王明 下週三 請假', '王曉明 每 下週三 請假', '王曉明 不要 下週三 請假'])(
+    'offers no one-tap name that would drop a word: %s', (text) => {
+      expect(read(text)).toMatchObject({ ok: false });
+      expect(read(text).choices ?? []).toEqual([]);
+    });
+
+  it('a name choice changes only the name', () => {
+    expect(read('王曉明 下週三 請假').choices).toEqual([{ name: '王小明', sentence: '王小明 下週三 請假' }]);
+  });
+
+  it.each(['王小明 下週三 改 改 週五 18:00', '王小明 下週三 改 週五 改 18:00', '王小明 下週三 請假 請假',
+    '王小明 下週三 改 週五 晚上16:00', '王小明 下週三 改 週五 晚上4點', '王小明 下週三 改 週五 傍晚21:00'])(
+    'refuses a repeated action or a contradicting time: %s', (text) => {
+      expect(read(text).ok).toBe(false);
+    });
+});
+
 describe('parseScheduleSentence (#6468)', () => {
   it.each([
     ['王小明 下週三 改 週五 18:00', 11, '2027-01-01', '18:00'], // a bare new weekday: the lesson's own week
@@ -96,7 +117,7 @@ describe('parseScheduleSentence (#6468)', () => {
 
   it.each([
     ['王曉明 下週三 改 週五 18:00', '王曉明', [['王小明', '王小明 下週三 改 週五 18:00'], ['王小', '王小 下週三 改 週五 18:00']]],
-    ['幫我把 小明 下週三 請假', '小明', [['王小明', '王小明 下週三 請假'], ['王小', '王小 下週三 請假']]],
+    ['幫我把 小明 下週三 請假', '小明', [['王小明', '幫我把 王小明 下週三 請假'], ['王小', '幫我把 王小 下週三 請假']]],
   ])('offers the closest students for a wrong name: %s', (text, typed, choices) => {
     const result = parse(text);
     expect(result).toMatchObject({ ok: false, message: `本分校找不到「${typed}」，請點正確的學生。` });

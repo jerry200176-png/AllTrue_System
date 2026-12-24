@@ -34,7 +34,7 @@
 </template>
 
 <script setup>
-import { onActivated, onBeforeUnmount, ref, watch } from 'vue';
+import { onActivated, onBeforeUnmount, onDeactivated, ref, watch } from 'vue';
 import { MessageCircle } from 'lucide-vue-next';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
@@ -61,6 +61,7 @@ const answers = ref([]); // newest first, right under the box
 let visit = 0;
 let sameAccount = () => false;
 let answerId = 0;
+let lookups = 0; // leaving the home page drops the lookup in flight
 
 async function start() {
   const campus = Number(props.branchId) || 0;
@@ -84,6 +85,12 @@ async function start() {
 watch(() => Number(props.branchId) || 0, start, { immediate: true });
 // The campus can change and change back while another page is open: same branchId, but a new visit.
 onActivated(() => { if (!sameAccount()) start(); });
+onDeactivated(() => {
+  if (!busy.value) return;
+  lookups += 1;
+  busy.value = false;
+  answers.value = answers.value.map((item) => (item.answer ? item : { ...item, answer: '你離開了首頁，沒有打開那堂課，請再送出一次。' }));
+});
 onBeforeUnmount(() => { visit += 1; });
 
 /** Shows the sentence at once; the returned function fills in its one answer. */
@@ -121,13 +128,15 @@ async function send(sentence) {
     return;
   }
   const mine = visit;
+  const lookup = ++lookups;
+  const dropped = () => mine !== visit || lookup !== lookups;
   const isCurrent = captureRequestScope();
   const branchId = Number(props.branchId);
   const today = ymdInTaipei();
   busy.value = true;
   try {
     const lessons = await lookUp(branchId, today);
-    if (mine !== visit) return; // another campus: the list was cleared
+    if (dropped()) return; // another campus or page
     if (!isCurrent()) return say('帳號或分校剛換過，請再送出一次。');
     if (request.maybeName) {
       const name = onlyName(asked, lessons);
@@ -136,16 +145,16 @@ async function send(sentence) {
     const result = parseScheduleSentence(asked, lessons, today);
     if (!result.ok) return say(result.message, { choices: result.choices });
     const { intent, lesson, newDate, newStart } = result;
-    const { studentId, studentClassId: courseId, date, startTime } = lesson;
+    const { id: sessionId, studentId, studentClassId: courseId, date, startTime } = lesson;
     say(`帶你去看${lesson.studentName} ${spokenDate(date)}的課，按確認才會存。`, { done: true });
     emit('navigate', { target: 'calendar', studentId, courseId, date,
-      action: { intent, branchId, courseId, date, startTime, newDate, newStart, isCurrent } });
+      action: { intent, branchId, courseId, sessionId, date, startTime, newDate, newStart, isCurrent } });
   } catch (error) {
-    if (mine !== visit) return;
+    if (dropped()) return;
     if (error?.status === 403) say('這不是你的分校，什麼都沒有改。');
     else say('課表讀不到，什麼都沒有改，請再試一次。');
   } finally {
-    if (mine === visit) busy.value = false;
+    if (!dropped()) busy.value = false;
   }
 }
 </script>

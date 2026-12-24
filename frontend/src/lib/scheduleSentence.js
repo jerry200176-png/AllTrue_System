@@ -16,6 +16,7 @@ const TOKEN = /(?:(?<week>上|這|本|下下|下)\s*個?\s*)?(?:週|周|星期|�
 const FILLER = /同學|學生|幫我|麻煩|謝謝|上課|時間|[請把將從要想的課那這堂節\s,、。.!]/g;
 const WEEKS = { 上: -1, 這: 0, 本: 0, 下: 1, 下下: 2 };
 const DAYS = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 7, 天: 7 };
+const NOT_IN_A_NAME = /[不別沒勿未免取消每都改換調]/;
 const FIRST_START = 8 * 60; // the start times the reschedule dialog offers: 08:00 to 22:30
 const LAST_START = 22 * 60 + 30;
 
@@ -65,8 +66,10 @@ function readTime({ part, hour, minute, past }) {
     else if (h < 11 || h > 14) return { error: 'time' };
   } else if (h === 0 || (h === 12 && part !== '下午')) {
     return { error: 'time' };
-  } else if (h < 12) {
-    h += 12;
+  } else {
+    if (h < 12) h += 12;
+    // 晚上4點 and 傍晚21:00 say two different times.
+    if ((part === '晚上' && h < 17) || (part === '傍晚' && (h < 16 || h > 19))) return { error: 'time' };
   }
   const total = h * 60 + min;
   if (min > 59 || total % 30 || total < FIRST_START || total > LAST_START) return { error: 'time' };
@@ -127,12 +130,16 @@ export function parseScheduleSentence(text, sessions, today) {
 
   const { found, rest } = takeNames(sentence, lessons);
   if (!found.length) {
-    const said = [];
-    const typed = letters(sentence.replace(TOKEN, (raw) => { said.push(raw.trim()); return ' '; }).replace(FILLER, ''));
+    const parts = sentence.replace(TOKEN, ' ').split(FILLER).filter(Boolean);
+    const typed = letters(parts.join(''));
     if (!typed) return refuse('沒寫是哪位學生。');
     const names = closestNames(typed, lessons);
     if (!names.length) return refuse('本分校這五週的課表找不到這位學生，請寫全名。');
-    return { ok: false, message: `本分校找不到「${typed}」，請點正確的學生。`, choices: names.map((name) => ({ name, sentence: [name, ...said].join(' ') })) };
+    // One tap may only swap the misspelled name: every other word stays, so 「不」 is never lost.
+    const swappable = (name) => parts.length === 1 && !NOT_IN_A_NAME.test(typed) && typed.length <= letters(name).length + 1 && sentence.includes(parts[0]);
+    const choices = names.filter(swappable).map((name) => ({ name, sentence: sentence.replace(parts[0], name) }));
+    if (!choices.length) return refuse(`本分校找不到「${typed}」，請寫全名。`);
+    return { ok: false, message: `本分校找不到「${typed}」，請點正確的學生。`, choices };
   }
   if (found.length > 1) return refuse('一次只能處理一位學生。');
   const { key, name } = found[0];
@@ -156,6 +163,7 @@ export function parseScheduleSentence(text, sessions, today) {
   const example = leaving ? `${name} 下週三 請假` : moveExample;
   if (!leaving && moveAt < 0) return refuse('沒寫要調課還是請假。', moveExample);
   if (leaving && moveAt >= 0) return refuse('調課和請假一次只能做一件。', example);
+  if (only('move').length > 1 || only('leave').length > 1) return refuse('「改」或「請假」只要寫一次。', example);
 
   const before = leaving ? tokens : tokens.slice(0, moveAt);
   const after = leaving ? [] : tokens.slice(moveAt + 1);
