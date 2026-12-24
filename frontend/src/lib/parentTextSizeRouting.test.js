@@ -14,6 +14,7 @@ test('real default smoke collection excludes the dedicated fake-data preview for
   for (const baseURL of ['http://localhost:5173', 'https://smoke-target.example.invalid']) {
     const list = collect('playwright.config.js', baseURL);
     assert.doesNotMatch(list, /parent-text-size\.spec\.js:/);
+    assert.doesNotMatch(list, /parent-staff-entry\.spec\.js:/);
     assert.match(list, /Total: [1-9]\d* tests/); // smoke collection itself remains active
   }
 });
@@ -21,5 +22,6 @@ test('real default smoke collection excludes the dedicated fake-data preview for
 test('the dedicated built preview config collects every parent case', () => {
   const list = collect('e2e/parent-text-size-playwright.config.js', 'https://smoke-target.example.invalid');
   assert.equal((list.match(/parent-text-size\.spec\.js:/g) || []).length, 7);
-  assert.match(list, /Total: 7 tests in 1 file/);
+  assert.equal((list.match(/parent-staff-entry\.spec\.js:/g) || []).length, 1); // #6584
+  assert.match(list, /Total: 8 tests in 2 files/);
 });
