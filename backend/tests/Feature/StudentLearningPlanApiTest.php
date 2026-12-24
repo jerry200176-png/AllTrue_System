@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\AuthToken;
+use App\Models\ClassSession;
 use App\Models\CurriculumTemplate;
 use App\Models\CurriculumTemplateUnit;
 use App\Models\ExamRound;
@@ -17,11 +18,13 @@ use Database\Factories\CampusFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Tests\Concerns\AssertsQueryBudget;
 use Tests\TestCase;
 
 /** 學生學習計畫 API (#4970 step 4a). Fake data only; "today" is frozen at 2026-11-13 (ROC 115, semester 1). */
 class StudentLearningPlanApiTest extends TestCase
 {
+    use AssertsQueryBudget;
     use RefreshDatabase;
 
     protected function setUp(): void
@@ -575,5 +578,337 @@ class StudentLearningPlanApiTest extends TestCase
         $res->assertJsonPath('data.0.latest_exam_score.delta', -12);
         $res->assertJsonPath('data.0.latest_exam_score.needs_check', true);
         $res->assertJsonPath('data.0.latest_exam_score.is_absent', false);
+    }
+
+    public function test_plan_uses_scheduled_sessions_reserves_review_and_recalculates_after_leave_preserving_done_and_manual(): void
+    {
+        Carbon::setTestNow('2026-09-01 10:00:00'); // every lesson below is still ahead
+        $campus = (int) CampusFactory::new()->create()->id;
+        $otherCampus = (int) CampusFactory::new()->create()->id;
+        $dir = $this->staff('A', $campus);
+        $otherDir = $this->staff('A', $otherCampus);
+        $teacher = $this->staff('T', $campus);
+        $otherTeacher = $this->staff('T', $campus);
+        $student = $this->student($campus);
+        $course = $this->course($student, $teacher['id']);
+        $tpl = $this->template($campus); // A,B -> exam 1 (10-20), C -> exam 2 (12-01), D -> exam 3 (01-04)
+        $this->exams($campus);
+
+        // Seed actual scheduled sessions:
+        // Before exam 1 (09-01..10-19): 3 scheduled lessons -> A on 09-25, B on 10-02, review reserved on 10-09.
+        // Plus 1 cancelled lesson and 1 leave lesson that MUST NOT be counted as teachable slots.
+        $seedSession = function (string $date, string $status = 'scheduled') use ($course): ClassSession {
+            return ClassSession::create([
+                'StudentClassID' => $course->ID,
+                'SessionDate' => $date,
+                'StartTime' => '18:00:00',
+                'EndTime' => '19:00:00',
+                'Status' => $status,
+                'Note' => '',
+            ]);
+        };
+        $s1 = $seedSession('2026-09-25');
+        $s2 = $seedSession('2026-10-02');
+        $s3 = $seedSession('2026-10-09');
+        $seedSession('2026-10-14', 'leave');
+        $seedSession('2026-10-16', 'cancelled');
+        // Before exam 2 (10-20..11-30): 2 scheduled lessons -> C on 11-05, review on 11-19.
+        $s4 = $seedSession('2026-11-05');
+        $s5 = $seedSession('2026-11-19');
+        // Before exam 3 (12-01..01-03): 1 scheduled lesson -> D on 12-15 (exact fit, no review).
+        $s6 = $seedSession('2026-12-15');
+
+        $created = $this->create($dir, $student, $course, $tpl, ['plan_end' => '2027-01-15'])->assertCreated();
+        $plan = $created->json('data');
+        $this->assertSame([
+            'A 2026-09-25..2026-09-25',
+            'B 2026-10-02..2026-10-02',
+            'C 2026-11-05..2026-11-05',
+            'D 2026-12-15..2026-12-15',
+        ], $this->ranges($plan['units']));
+        $this->assertSame('sessions', $plan['schedule_summary']['mode']);
+        $this->assertSame(0, $plan['schedule_summary']['total_shortfall_sessions']);
+        $this->assertTrue($plan['schedule_summary']['segments'][0]['review_reserved']);
+        $this->assertSame('2026-10-09', $plan['schedule_summary']['segments'][0]['review_date']);
+        $this->assertTrue($plan['schedule_summary']['segments'][1]['review_reserved']);
+        $this->assertSame('2026-11-19', $plan['schedule_summary']['segments'][1]['review_date']);
+        $this->assertFalse($plan['schedule_summary']['segments'][2]['review_reserved']);
+
+        // Mark unit A completed (on its original date) and manually lock unit C to 2026-11-12.
+        $unitA = $plan['units'][0]['id'];
+        $unitC = $plan['units'][2]['id'];
+        $this->as($teacher)->patchJson("/api/v1/learning-plans/{$plan['id']}/units/{$unitA}", ['completed' => true])->assertOk();
+        $this->as($teacher)->patchJson("/api/v1/learning-plans/{$plan['id']}/units/{$unitC}", [
+            'planned_start' => '2026-11-12', 'planned_end' => '2026-11-12',
+        ])->assertOk();
+
+        // Now s1 was held (attended), s2 was leave_requested, leaving only s3 (10-09) before exam 1;
+        // and s4 & s5 both cancelled, leaving 0 sessions before exam 2 (manual C still untouched).
+        $s1->update(['Status' => 'attended']);
+        $s2->update(['Status' => 'leave_requested']);
+        $s4->update(['Status' => 'cancelled']);
+        $s5->update(['Status' => 'leave']);
+
+        // Unauthorized callers cannot trigger recalculate.
+        $this->as($otherDir)->postJson("/api/v1/learning-plans/{$plan['id']}/recalculate")->assertForbidden();
+        $this->as($otherTeacher)->postJson("/api/v1/learning-plans/{$plan['id']}/recalculate")->assertForbidden();
+
+        // Teacher triggers recalculate: A stays 09-25 (completed), B moves to remaining lesson 10-09 (no review left),
+        // C stays 11-12 (dates_manual), D stays 12-15.
+        $recalc = $this->as($teacher)->postJson("/api/v1/learning-plans/{$plan['id']}/recalculate")->assertOk()->json('data');
+        $this->assertSame([
+            'A 2026-09-25..2026-09-25',
+            'B 2026-10-09..2026-10-09',
+            'C 2026-11-12..2026-11-12',
+            'D 2026-12-15..2026-12-15',
+        ], $this->ranges($recalc['units']));
+        $this->assertFalse($recalc['schedule_summary']['segments'][0]['review_reserved']);
+        $this->assertSame(0, $recalc['schedule_summary']['total_shortfall_sessions']);
+
+        // If s3 also takes leave, B has 0 sessions before exam 1 -> honest shortfall = 1 and overflow_units = ['B'].
+        $s3->update(['Status' => 'leave']);
+        $short = $this->as($dir)->postJson("/api/v1/learning-plans/{$plan['id']}/recalculate")->assertOk()->json('data');
+        $this->assertSame(1, $short['schedule_summary']['total_shortfall_sessions']);
+        $this->assertSame(['B'], $short['schedule_summary']['segments'][0]['overflow_units']);
+        // Completed A and manual C remain completely untouched.
+        $this->assertSame('2026-09-25', $short['units'][0]['planned_start']);
+        $this->assertSame('2026-11-12', $short['units'][2]['planned_start']);
+
+        // Cancelling the very last scheduled session (s6) across the entire plan MUST preserve shortfall reporting
+        // instead of dropping back to total_shortfall_sessions = 0.
+        $s6->update(['Status' => 'cancelled']);
+        $allGone = $this->as($dir)->postJson("/api/v1/learning-plans/{$plan['id']}/recalculate")->assertOk()->json('data');
+        $this->assertSame('sessions', $allGone['schedule_summary']['mode']);
+        $this->assertSame(2, $allGone['schedule_summary']['total_shortfall_sessions']);
+        $this->assertSame(['B'], $allGone['schedule_summary']['segments'][0]['overflow_units']);
+        $this->assertSame(['D'], $allGone['schedule_summary']['segments'][1]['overflow_units']);
+
+        // Archived plan refuses recalculate.
+        $this->as($dir)->patchJson("/api/v1/learning-plans/{$plan['id']}", ['status' => 'archived'])->assertOk();
+        $this->as($dir)->postJson("/api/v1/learning-plans/{$plan['id']}/recalculate")->assertUnprocessable();
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('changedOwnership')]
+    public function test_recalculation_rechecks_the_student_course_and_owner_under_lock(string $change): void
+    {
+        $campus = (int) CampusFactory::new()->create()->id;
+        $other = (int) CampusFactory::new()->create()->id;
+        $student = $this->student($campus);
+        $teacher = $this->staff('T', $campus);
+        $course = $this->course($student, $teacher['id']);
+        $plan = $this->create($teacher, $student, $course, $this->template($campus))->assertCreated()->json('data');
+        $next = $this->staff('T', $campus);
+        $second = $this->student($campus);
+        $changed = false;
+        DB::connection()->beforeExecuting(
+            static function (string $sql) use (&$changed, $student, $course, $change, $other, $second, $next): void {
+                if ($changed || !str_contains($sql, 'Student')
+                    || !(str_contains(strtolower($sql), 'for update') || str_contains(strtolower($sql), 'lock in share mode'))) return;
+                $changed = true;
+                match ($change) {
+                    'other-campus' => Student::whereKey($student->id)->update(['CampusID' => $other]),
+                    'different-student' => StudentClass::whereKey($course->ID)->update(['StudentID' => $second->id]),
+                    'new-teacher' => StudentClass::whereKey($course->ID)->update(['TeacherID' => $next['id']]),
+                };
+            });
+        $this->as($teacher)->postJson("/api/v1/learning-plans/{$plan['id']}/recalculate")->assertForbidden();
+        self::assertTrue($changed);
+        $this->assertDatabaseHas('student_plan_units', [
+            'id' => $plan['units'][0]['id'], 'planned_start' => $plan['units'][0]['planned_start'],
+        ]);
+    }
+
+    public function test_transferred_student_cannot_be_recalculated_or_edited_from_the_old_campus(): void
+    {
+        $campus = (int) CampusFactory::new()->create()->id;
+        $other = (int) CampusFactory::new()->create()->id;
+        $student = $this->student($campus);
+        $teacher = $this->staff('T', $campus);
+        $director = $this->staff('A', $campus);
+        $course = $this->course($student, $teacher['id']);
+        $plan = $this->create($teacher, $student, $course, $this->template($campus))->assertCreated()->json('data');
+        $student->update(['CampusID' => $other]);
+        $path = "/api/v1/learning-plans/{$plan['id']}";
+        $u = $plan['units'][0]['id'];
+        $this->as($director)->postJson("$path/recalculate")->assertForbidden();
+        $this->as($director)->patchJson($path, ['title' => 'other'])->assertForbidden();
+        $this->as($teacher)->patchJson("$path/units/$u", ['completed' => true])->assertForbidden();
+        $this->assertDatabaseHas('student_learning_plans', ['id' => $plan['id'], 'title' => $plan['title']]);
+        $this->assertDatabaseHas('student_plan_units', ['id' => $u, 'completed_at' => null]);
+    }
+
+    public function test_plan_list_has_a_fixed_query_budget_and_keeps_course_windows_separate(): void
+    {
+        Carbon::setTestNow('2026-10-01 10:00:00');
+        $campus = (int) CampusFactory::new()->create()->id;
+        $student = $this->student($campus);
+        $dir = $this->staff('A', $campus);
+        $teacher = $this->staff('T', $campus);
+        $template = $this->template($campus);
+        $this->exams($campus);
+        $path = "/api/v1/students/{$student->id}/learning-plans";
+        $seed = function (int $i) use ($student, $teacher, $dir, $template): int {
+            $course = $this->course($student, $teacher['id']);
+            $row = $this->create($dir, $student, $course, $template, [
+                'plan_start' => $i === 1 ? '2026-10-22' : '2026-09-01',
+                'plan_end' => $i === 2 ? '2026-10-15' : '2026-12-10',
+            ])->assertCreated()->json('data');
+            if ($i < 5) {
+                ClassSession::create([
+                    'StudentClassID' => $course->ID, 'SessionDate' => '2026-10-05',
+                    'StartTime' => (12 + $i) . ':00:00', 'EndTime' => (13 + $i) . ':00:00',
+                    'Status' => $i === 3 ? 'cancelled' : 'scheduled', 'Note' => '',
+                ]);
+            }
+
+            return $row['id'];
+        };
+        $ids = [$seed(0)];
+        $this->as($dir)->getJson($path)->assertOk();
+        $one = $this->assertQueryCountAtMost(25, fn () => $this->as($dir)->getJson($path)->assertOk()->assertJsonCount(1, 'data'));
+        for ($i = 1; $i < 8; $i++) {
+            $ids[] = $seed($i);
+        }
+        $eight = $this->assertQueryCountAtMost($one + 1, function () use ($path, $dir, $ids): void {
+            $plans = collect($this->as($dir)->getJson($path)->assertOk()->assertJsonCount(8, 'data')->json('data'))->keyBy('id');
+            $this->assertSame(1, $plans[$ids[0]]['schedule_summary']['segments'][0]['sessions_available']);
+            $this->assertSame('calendar', $plans[$ids[1]]['schedule_summary']['mode']);
+            $this->assertSame('2026-12-01', $plans[$ids[1]]['next_exam']['start_date']);
+            $this->assertNull($plans[$ids[2]]['schedule_summary']['segments'][0]['exam_date']);
+            $this->assertNull($plans[$ids[2]]['next_exam']);
+            $this->assertSame('sessions', $plans[$ids[3]]['schedule_summary']['mode']);
+            $this->assertSame(0, $plans[$ids[3]]['schedule_summary']['segments'][0]['sessions_available']);
+            $this->assertSame('calendar', $plans[$ids[7]]['schedule_summary']['mode']);
+        });
+        $this->assertSame($one, $eight, 'Batch queries must be independent of plan count.');
+    }
+
+    public function test_director_never_gets_dates_from_a_reassigned_course(): void
+    {
+        $campus = (int) CampusFactory::new()->create()->id;
+        $student = $this->student($campus);
+        $dir = $this->staff('A', $campus);
+        $course = $this->course($student, $this->staff('T', $campus)['id']);
+        $plan = $this->create($dir, $student, $course, $this->template($campus))->assertCreated()->json('data');
+        $other = $this->student($campus);
+        StudentClass::whereKey($course->ID)->update(['StudentID' => $other->id]);
+        $this->as($dir)->getJson("/api/v1/students/{$student->id}/learning-plans")->assertOk()->assertJsonCount(0, 'data');
+        $this->as($dir)->getJson("/api/v1/students/{$other->id}/learning-plans")->assertOk()->assertJsonCount(0, 'data');
+        $this->as($dir)->postJson("/api/v1/learning-plans/{$plan['id']}/recalculate")->assertForbidden();
+    }
+
+    public function test_only_sessions_belonging_to_the_subject_and_active_course_count_towards_review(): void
+    {
+        Carbon::setTestNow('2026-09-20 10:00:00');
+        $campus = (int) CampusFactory::new()->create()->id;
+        $student = $this->student($campus);
+        $dir = $this->staff('A', $campus);
+        $course = $this->course($student, $this->staff('T', $campus)['id']);
+        $math = DB::table('Subject')->insertGetId(['Subject_Name' => '數學', 'School_id' => 1, 'Grade_no' => 0]);
+        $english = DB::table('Subject')->insertGetId(['Subject_Name' => '英文', 'School_id' => 1, 'Grade_no' => 0]);
+        $course->update(['SubjectID' => $math]);
+        $this->exams($campus);
+        foreach (['2026-10-01' => null, '2026-10-02' => $english, '2026-10-03' => $math] as $day => $subject) {
+            ClassSession::create([
+                'StudentClassID' => $course->ID, 'SessionDate' => $day, 'SubjectID' => $subject,
+                'StartTime' => '17:00:00', 'EndTime' => '18:00:00', 'Status' => 'scheduled', 'Note' => '',
+            ]);
+        }
+        $plan = $this->create($dir, $student, $course, $this->template($campus))->assertCreated()->json('data');
+        $this->assertSame(2, $plan['schedule_summary']['segments'][0]['sessions_available']);
+        $this->assertFalse($plan['schedule_summary']['segments'][0]['review_reserved']);
+        $this->assertSame('2026-10-03', $plan['units'][1]['planned_start']);
+
+        $course->update(['Stop' => 1]);
+        $this->as($dir)->getJson("/api/v1/students/{$student->id}/learning-plans")
+            ->assertOk()->assertJsonPath('data.0.schedule_summary.segments.0.sessions_available', 0)
+            ->assertJsonPath('data.0.schedule_summary.segments.0.review_reserved', false);
+        $this->as($dir)->postJson("/api/v1/learning-plans/{$plan['id']}/recalculate")->assertUnprocessable();
+        $this->as($dir)->patchJson("/api/v1/learning-plans/{$plan['id']}", ['plan_start' => '2026-10-01'])->assertUnprocessable();
+        $unitId = $plan['units'][1]['id'];
+        $this->as($dir)->patchJson("/api/v1/learning-plans/{$plan['id']}/units/$unitId", ['dates_manual' => false])->assertUnprocessable();
+        $this->assertDatabaseHas('student_plan_units', [
+            'id' => $plan['units'][1]['id'], 'planned_start' => '2026-10-03',
+        ]);
+    }
+
+    public function test_recalculate_never_uses_a_past_unconfirmed_lesson_and_keeps_done_and_manual_dates(): void
+    {
+        Carbon::setTestNow('2026-09-20 10:00:00');
+        $campus = (int) CampusFactory::new()->create()->id;
+        $dir = $this->staff('A', $campus);
+        $teacher = $this->staff('T', $campus);
+        $student = $this->student($campus);
+        $course = $this->course($student, $teacher['id']);
+        $this->exams($campus);
+        $tpl = $this->template($campus); // A, B before exam 1 (10-20); C before exam 2
+        $session = fn (string $date, string $start = '18:00:00', string $end = '19:00:00'): ClassSession => ClassSession::create([
+            'StudentClassID' => $course->ID, 'SessionDate' => $date, 'StartTime' => $start, 'EndTime' => $end,
+            'Status' => 'scheduled', 'Note' => '',
+        ]);
+        $signIn = fn (ClassSession $s, string $status, bool $deducted, ?string $voidedAt = null) => DB::table('StudentSingIn')->insert([
+            'StudentClassID' => $course->ID, 'StudentID' => $student->id, 'TeacherID' => $teacher['id'],
+            'RecordedByUserID' => $teacher['id'], 'GradeID' => 1, 'SubjectID' => 1, 'Get1byID' => 0, 'Hours' => 1, 'Memo' => '',
+            'SignInDT' => $s->SessionDate . ' 18:00:00', 'SignOutDT' => $s->SessionDate . ' 19:00:00', 'MDT' => '2026-10-05 20:00:00',
+            'ClassSessionID' => $s->id, 'Status' => $status, 'PersonType' => 'student', 'CampusID' => $campus,
+            'SessionDeducted' => $deducted ? 1 : 0, 'VoidedAt' => $voidedAt,
+        ]);
+        $unconfirmed = $session('2026-10-02');
+        $sameDay = $session('2026-10-05');
+        $future = $session('2026-10-12');
+        $signIn($future, 'present', true); // residue on a future lesson: still scheduled
+        $signIn($session('2026-10-16'), 'leave', false); // effectively leave: not a slot
+
+        $plan = $this->create($dir, $student, $course, $tpl, ['plan_end' => '2026-10-31'])->assertCreated()->json('data');
+        $this->assertSame(['A 2026-10-02..2026-10-02', 'B 2026-10-05..2026-10-05'], array_slice($this->ranges($plan['units']), 0, 2));
+        $this->assertSame('2026-10-12', $plan['schedule_summary']['segments'][0]['review_date']);
+
+        // The reviewer's case: 10-02 is over and its only sign-in was voided, 10-05 ended an hour ago.
+        Carbon::setTestNow('2026-10-05 20:00:00');
+        AuthToken::query()->update(['expires_at' => now()->addDay()]);
+        $signIn($unconfirmed, 'present', true, '2026-10-03 10:00:00');
+        $path = "/api/v1/learning-plans/{$plan['id']}";
+        $short = $this->as($dir)->postJson("$path/recalculate")->assertOk()->json('data');
+        $this->assertSame(['A 2026-10-12..2026-10-12', 'B 2026-10-12..2026-10-12'], array_slice($this->ranges($short['units']), 0, 2));
+        $segment = $short['schedule_summary']['segments'][0];
+        $this->assertSame([1, 1, false, null, ['B'], [$plan['units'][1]['id']]], [
+            $segment['sessions_available'], $segment['shortfall_sessions'], $segment['review_reserved'],
+            $segment['review_date'], $segment['overflow_units'], $segment['overflow_unit_ids'],
+        ]);
+        $this->assertSame(['scheduled', 'scheduled'], [$unconfirmed->fresh()->Status, $sameDay->fresh()->Status]);
+
+        // A is done and B is pinned by hand, both on past days: neither moves.
+        [$a, $b] = [$plan['units'][0]['id'], $plan['units'][1]['id']];
+        $this->as($dir)->patchJson("$path/units/$a", ['planned_start' => '2026-10-02', 'planned_end' => '2026-10-02'])->assertOk();
+        $this->as($dir)->patchJson("$path/units/$a", ['completed' => true])->assertOk();
+        $this->as($dir)->patchJson("$path/units/$b", ['planned_start' => '2026-10-05', 'planned_end' => '2026-10-05'])->assertOk();
+        $kept = $this->as($dir)->postJson("$path/recalculate")->assertOk()->json('data');
+        $this->assertSame(['A 2026-10-02..2026-10-02', 'B 2026-10-05..2026-10-05'], array_slice($this->ranges($kept['units']), 0, 2));
+
+        // B goes back to automatic: it takes the only future lesson, so there is still no review lesson.
+        $auto = $this->as($dir)->patchJson("$path/units/$b", ['dates_manual' => false])->assertOk()->json('data');
+        $this->assertSame('2026-10-12', $auto['units'][1]['planned_start']);
+        $this->assertFalse($auto['schedule_summary']['segments'][0]['review_reserved']);
+
+        // Two distinct lessons on one day: the first teaches B, the second stays as review.
+        $evening = $session('2026-10-12', '19:30:00', '20:30:00');
+        $two = $this->as($dir)->postJson("$path/recalculate")->assertOk()->json('data');
+        $this->assertSame('2026-10-12', $two['units'][1]['planned_end']);
+        $this->assertSame('2026-10-12', $two['schedule_summary']['segments'][0]['review_date']);
+
+        // An unfinished unit still stored on a later lesson hides that review until the plan is recalculated.
+        $evening->update(['Status' => 'cancelled']);
+        $extra = $session('2026-10-09');
+        $stale = $this->as($dir)->patchJson($path, ['title' => 'x'])->assertOk()->json('data');
+        $this->assertSame('2026-10-12', $stale['units'][1]['planned_start']);
+        $this->assertNull($stale['schedule_summary']['segments'][0]['review_date']);
+
+        // No lesson left: the estimate starts today, never on a day that is already over.
+        $extra->update(['Status' => 'cancelled']);
+        $future->update(['Status' => 'cancelled']);
+        $none = $this->as($dir)->postJson("$path/recalculate")->assertOk()->json('data');
+        $this->assertSame('B 2026-10-05..2026-10-19', $this->ranges($none['units'])[1]);
+        $this->assertTrue($none['schedule_summary']['segments'][0]['used_calendar_fallback']);
+        $this->assertSame([$b], $none['schedule_summary']['segments'][0]['overflow_unit_ids']);
     }
 }

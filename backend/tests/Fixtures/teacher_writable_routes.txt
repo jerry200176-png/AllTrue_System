@@ -32,6 +32,7 @@ POST api/v1/chat/threads/{threadId}/transfer-owner
 POST api/v1/chat/threads/{threadId}/typing
 POST api/v1/class-sessions/batch
 POST api/v1/exam-rounds/{examRound}/scores
+POST api/v1/learning-plans/{plan}/recalculate
 POST api/v1/learning-record-feedbacks/{feedback}/dismiss-awaiting
 POST api/v1/learning-record-feedbacks/{feedback}/read
 POST api/v1/learning-record-feedbacks/{feedback}/reply
@@ -55,6 +56,7 @@ POST api/v1/students/{student}/study-tasks
 POST api/v1/students/{student}/study-tasks/copy-week
 POST api/v1/study-tasks/{task}/apply-to-students
 POST api/v1/teacher-attendance/clock
+POST api/v1/teacher-attendance/{id}/correction-request
 POST api/v1/truefit/diagnoses
 POST api/v1/truefit/lesson-preps/generate
 POST api/v1/truefit/mastery-evidence

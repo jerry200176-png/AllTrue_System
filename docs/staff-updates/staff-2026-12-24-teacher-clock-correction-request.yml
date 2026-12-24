@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-24-teacher-clock-correction-request
+    published_at: "2026-12-24"
+    audiences:
+      - teacher
+      - director
+    importance: digest
+    title: 打卡時間不對可以申請更正
+    summary: 老師在自己的打卡紀錄送出申請，主任核准後才會改時間。
+    items:
+      - category: added
+        text: 老師：首頁「我的本月打卡紀錄」按「申請更正」，填正確時間和原因。
+      - category: added
+        text: 主任：「出缺勤管理」最上面會列出申請，可以核准或寫原因退回。
+    source_refs:
+      - "changelog:2026-12-24:teacher-clock-correction-request"

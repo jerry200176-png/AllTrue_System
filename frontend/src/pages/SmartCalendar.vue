@@ -736,6 +736,7 @@ import { useCalendarLeaveExtra } from '../composables/calendar/useCalendarLeaveE
 import { useCalendarSubstitute } from '../composables/calendar/useCalendarSubstitute.js';
 import { useCalendarReschedule } from '../composables/calendar/useCalendarReschedule.js';
 import { useRescheduleChain } from '../composables/calendar/useRescheduleChain.js';
+import { useScheduleSentence } from '../composables/calendar/useScheduleSentence.js';
 import { useSessionRecovery } from '../composables/useSessionRecovery.js';
 import { usePartnerCampuses } from '../composables/usePartnerCampuses';
 import { courseIdOf, normalizeNavigationId, resolveCalendarFocusCourse } from '../lib/workflowNavigationContext.js';
@@ -752,8 +753,9 @@ const props = defineProps({
   initialDate: String,
   resetWeekToken: [String, Number],
   initialIntent: String,
+  initialAction: { type: Object, default: null },
 });
-const emit = defineEmits(['clear-initial-teacher', 'clear-initial-intent', 'clear-initial-context', 'navigate']);
+const emit = defineEmits(['clear-initial-teacher', 'clear-initial-intent', 'clear-initial-context', 'clear-initial-action', 'navigate']);
 
 const isTeacher = computed(() => props.userRole === 'teacher');
 const { partnerCampuses, currentBranchName, loadPartnerCampuses } = usePartnerCampuses(
@@ -2942,6 +2944,13 @@ const restoreCancelledSession = async () => {
   }
 };
 
+// #6468: a sentence typed on the home page opens the same dialogs as a card click.
+useScheduleSentence({
+  action: computed(() => props.initialAction), branchId: computed(() => props.branchId), clearAction: () => emit('clear-initial-action'),
+  calendarLoading, lastCalendarFetch, filterTeacherId, filteredCourses, dateOfDow: getDisplayDateFull, isCancelled: isSessionCancelledOnDate,
+  tell: (message) => calendarToast.warning(message), showModal,
+  findSessionRow: findSessionRowForCell, selectLesson: onCourseClick, openLeaveModal, openRescheduleModal, rescheduleForm, onRescheduleNewStartChange });
+
 // ===== Right-click context menu =====
 const onCourseRightClick = (course, date, event) => {
   event.preventDefault();
@@ -3076,7 +3085,7 @@ watch(
   },
 );
 
-watch(() => props.resetWeekToken, () => { focusCalendarToday(); }, { immediate: true });
+watch(() => props.resetWeekToken, () => { focusCalendarToday(); if (props.initialDate) jumpToDateWeek(props.initialDate); }, { immediate: true }); // kept alive, this runs after the focus watcher: keep the asked-for date
 watch(
   [selectedDateStr, dayViewTeacherColumns, () => props.branchId, isWeekOverview, isTeacher],
   loadCrossCampusBusySlots,
