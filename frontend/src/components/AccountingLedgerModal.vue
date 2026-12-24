@@ -16,15 +16,13 @@
         @keydown.tab="trapTab"
         @keydown="onStepKey"
       >
-        <div class="ledger-header">
-          <div>
-            <h3 id="ledger-modal-title">{{ panelTitle }}</h3>
+        <div class="tw:mb-4 tw:flex tw:items-start tw:justify-between tw:gap-3">
+          <h3 id="ledger-modal-title" class="tw:m-0 tw:min-w-0 tw:flex-1 tw:pt-2 tw:text-tpl-list tw:font-bold tw:text-balance">{{ panelTitle }}</h3>
+          <div v-if="canStep" class="tw:ml-auto tw:flex tw:shrink-0 tw:gap-1" role="group" aria-label="切換學生">
+            <Button variant="outline" size="icon" class="ledger-step tw:size-11" type="button" aria-label="上一位學生" data-testid="ledger-step-prev" @click="$emit('step', -1)"><ChevronUp aria-hidden="true" class="tw:size-5" /></Button>
+            <Button variant="outline" size="icon" class="ledger-step tw:size-11" type="button" aria-label="下一位學生" data-testid="ledger-step-next" @click="$emit('step', 1)"><ChevronDown aria-hidden="true" class="tw:size-5" /></Button>
           </div>
-          <div v-if="canStep" class="ledger-steps" role="group" aria-label="切換學生">
-            <button class="ledger-step" type="button" aria-label="上一位學生" data-testid="ledger-step-prev" @click="$emit('step', -1)"><span aria-hidden="true">↑</span></button>
-            <button class="ledger-step" type="button" aria-label="下一位學生" data-testid="ledger-step-next" @click="$emit('step', 1)"><span aria-hidden="true">↓</span></button>
-          </div>
-          <button class="ledger-close" type="button" @click="$emit('close')" aria-label="關閉學生帳務"><span aria-hidden="true">×</span></button>
+          <Button variant="ghost" size="icon" class="ledger-close tw:size-11 tw:shrink-0" type="button" aria-label="關閉學生帳務" @click="$emit('close')"><X aria-hidden="true" class="tw:size-5" /></Button>
         </div>
 
         <div v-if="loading" class="tw:grid tw:gap-3 tw:py-2" role="status" aria-label="載入中" data-testid="ledger-loading">
@@ -58,8 +56,8 @@
           <div v-show="!allocating">
           <p v-if="initialActionNote" class="ledger-empty" role="status" data-testid="ledger-initial-action-note">{{ initialActionNote }}</p>
           <!-- PRD v2 D8: owed-by-today first, same rule as the student list. -->
-          <div class="ledger-owed" data-testid="ledger-owed">
-            <p class="ledger-conclusion" data-testid="ledger-conclusion">
+          <div class="ledger-owed tw:mb-4 tw:grid tw:gap-1" data-testid="ledger-owed">
+            <p class="ledger-conclusion tw:m-0 tw:mb-2 tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-tpl-body tw:text-pretty" data-testid="ledger-conclusion">
               <strong>{{ conclusion }}</strong>
               <AtHelpDisclosure label="為什麼？">
                 <p>「未繳」是到今天已到期、還沒收到的金額；之後才到期的另列在下面。</p>
@@ -67,55 +65,62 @@
                 <p v-if="overpaidTotal > 0">多收記在同一張帳單上，不會自動抵上面的未繳金額。</p>
               </AtHelpDisclosure>
             </p>
-            <p class="ledger-owed__label">{{ owedLabel }}</p>
-            <p class="ledger-owed__now" :class="{ due: owedSplit.now > 0 }" data-testid="ledger-owed-now">{{ formatCurrency(owedSplit.now) }}</p>
-            <p v-if="owedSplit.later > 0" class="ledger-owed__later" data-testid="ledger-owed-later">之後還會到期 {{ formatCurrency(owedSplit.later) }}</p>
-            <p v-if="overpaidTotal > 0" class="ledger-owed__over" role="status" data-testid="ledger-overpaid">多收 {{ formatCurrency(overpaidTotal) }}（舊資料）。{{ ledgerExceptions.some((x) => x.can_void) ? '詳情在「要先處理」。' : '這筆多收目前無法在這裡直接處理，請按「回報給總部」核對。' }}</p>
+            <p class="ledger-owed__label tw:m-0 tw:text-tpl-body tw:text-tpl-secondary">{{ owedLabel }}</p>
+            <p class="ledger-owed__now tw:m-0 tw:text-tpl-page tw:font-bold tw:tabular-nums" :class="owedSplit.now > 0 ? ['due', toneText.danger] : toneText.neutral" data-testid="ledger-owed-now">{{ formatCurrency(owedSplit.now) }}</p>
+            <p v-if="owedSplit.later > 0" class="ledger-owed__later tw:m-0 tw:text-tpl-body tw:text-tpl-secondary tw:tabular-nums" data-testid="ledger-owed-later">之後還會到期 {{ formatCurrency(owedSplit.later) }}</p>
+            <Alert v-if="overpaidTotal > 0" tone="warning" class="ledger-owed__over tw:mt-2 tw:text-tpl-body" role="status" data-testid="ledger-overpaid"><span class="tw:text-pretty">多收 {{ formatCurrency(overpaidTotal) }}（舊資料）。{{ ledgerExceptions.some((x) => x.can_void) ? '詳情在「要先處理」。' : '這筆多收目前無法在這裡直接處理，請按「回報給總部」核對。' }}</span></Alert>
           </div>
 
-          <section v-if="ledgerExceptions.length" class="ledger-section">
-            <h4>要先處理</h4>
-            <div class="ledger-receipts">
-              <div v-for="x in visibleExceptions" :key="x.key" class="ledger-receipt">
-                <strong>{{ x.title }}</strong>
-                <span>{{ x.message }}</span>
-                <small v-if="x.detail">{{ x.detail }}</small>
-                <small v-if="x.refused_message" class="ledger-muted" data-testid="ledger-void-refused">{{ x.refused_message }}</small>
-                <small v-else-if="x.hint" class="ledger-muted" data-testid="ledger-exception-hint">{{ x.hint }}</small>
-                <!-- 收據移到正確帳單 (#5113): only where the server says the move is on for this campus. -->
-                <template v-if="canMoveException(x)">
-                  <small :data-testid="`ledger-move-hint-${x.report_id}`">這張收據還沒對到這位學生的帳單。如果是收錯帳單，可以移到正確的帳單。</small>
-                  <button class="ledger-action" type="button" :data-testid="`ledger-move-${x.report_id}`" @click="openMove(x.report_id)">移到正確帳單</button>
-                </template>
-                <button
-                  v-if="x.can_void"
-                  class="ledger-action ledger-action--danger"
-                  type="button"
-                  :disabled="busyReportId === x.report_id"
-                  @click="voidReport(x.report_id)"
-                >{{ x.action_label || '撤銷收款' }}</button>
-                <span v-if="!x.can_void && !x.report_id && !x.self_service" class="ledger-muted" data-testid="ledger-exception-drift">{{ x.drift_line }}</span>
-                <!-- 帳務重整 §3: a step that needs HQ is a button here, never just 「請聯絡總部」. -->
-                <button v-if="x.ask_hq || (!x.can_void && !x.report_id && !x.self_service)" class="ledger-action" type="button" data-testid="ledger-exception-report" @click="reportToAdmin(x)">回報給總部</button>
-              </div>
-            </div>
-            <button
+          <section v-if="ledgerExceptions.length" class="tw:mt-6">
+            <h4 class="tw:m-0 tw:mb-3 tw:text-tpl-list tw:font-bold tw:text-balance">要先處理</h4>
+            <ul class="tw:m-0 tw:list-none tw:divide-y tw:divide-border tw:rounded-2xl tw:border tw:border-solid tw:border-border tw:p-0">
+              <li v-for="x in visibleExceptions" :key="x.key" class="tw:grid tw:gap-2 tw:p-4 tw:text-tpl-body">
+                <strong class="tw:font-semibold tw:text-pretty">{{ x.title }}</strong>
+                <span class="tw:text-pretty">{{ x.message }}</span>
+                <div v-if="x.detail || x.refused_message || x.hint || canMoveException(x) || (!x.can_void && !x.report_id && !x.self_service)" class="tw:grid tw:gap-1 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty">
+                  <small v-if="x.detail">{{ x.detail }}</small>
+                  <small v-if="x.refused_message" class="ledger-muted" data-testid="ledger-void-refused">{{ x.refused_message }}</small>
+                  <small v-else-if="x.hint" class="ledger-muted" data-testid="ledger-exception-hint">{{ x.hint }}</small>
+                  <!-- 收據移到正確帳單 (#5113): only where the server says the move is on for this campus. -->
+                  <small v-if="canMoveException(x)" :data-testid="`ledger-move-hint-${x.report_id}`">這張收據還沒對到這位學生的帳單。如果是收錯帳單，可以移到正確的帳單。</small>
+                  <span v-if="!x.can_void && !x.report_id && !x.self_service" class="ledger-muted" data-testid="ledger-exception-drift">{{ x.drift_line }}</span>
+                </div>
+                <div v-if="canMoveException(x) || x.can_void || x.ask_hq || (!x.can_void && !x.report_id && !x.self_service)" class="tw:flex tw:flex-wrap tw:gap-2">
+                  <Button v-if="canMoveException(x)" variant="outline" :class="control.row" type="button" :data-testid="`ledger-move-${x.report_id}`" @click="openMove(x.report_id)">移到正確帳單</Button>
+                  <Button
+                    v-if="x.can_void"
+                    variant="outline"
+                    :class="[control.row, 'tw:border-[var(--ds-danger)] tw:text-[var(--ds-danger-text)]']"
+                    type="button"
+                    data-ledger-action="danger"
+                    :disabled="busyReportId === x.report_id"
+                    @click="voidReport(x.report_id)"
+                  >{{ x.action_label || '撤銷收款' }}</Button>
+                  <!-- 帳務重整 §3: a step that needs HQ is a button here, never just 「請聯絡總部」. -->
+                  <Button v-if="x.ask_hq || (!x.can_void && !x.report_id && !x.self_service)" variant="outline" :class="control.row" type="button" data-testid="ledger-exception-report" @click="reportToAdmin(x)">回報給總部</Button>
+                </div>
+              </li>
+            </ul>
+            <Button
               v-if="ledgerExceptions.length > EXCEPTION_PREVIEW"
-              class="ledger-more"
+              variant="ghost"
+              :class="[control.row, 'tw:mt-2']"
               type="button"
+              data-testid="ledger-exceptions-more"
+              :aria-expanded="showAllExceptions"
               @click="showAllExceptions = !showAllExceptions"
             >
               {{ showAllExceptions ? '收起' : `還有 ${ledgerExceptions.length - EXCEPTION_PREVIEW} 項` }}
-            </button>
+            </Button>
           </section>
 
 
-          <section v-if="contractCourses.length" class="ledger-section" data-testid="ledger-contracts">
-            <h4>合約（每一堂課與付款）</h4>
-            <p class="ledger-muted">待確認入帳、未繳及待開帳單優先；同科依開課日由新到舊</p>
+          <section v-if="contractCourses.length" class="tw:mt-6 tw:border-t tw:border-solid tw:border-border tw:pt-4" data-testid="ledger-contracts">
+            <h4 class="tw:m-0 tw:mb-1 tw:text-tpl-list tw:font-bold tw:text-balance">合約（每一堂課與付款）</h4>
+            <p class="ledger-muted tw:m-0 tw:mb-3 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty">待確認入帳、未繳及待開帳單優先；同科依開課日由新到舊</p>
             <AtHelpDisclosure v-if="contractCourses.some(hasMultiplePackageBills)" label="共用方案" data-testid="ledger-package-batch-note"><p>共用方案有多門課的帳單待收，請從要處理的課程卡「登記這筆」；不加入下方批次收款。</p></AtHelpDisclosure>
-            <p v-for="[reason, noticeId] in sharedPackageCloseNotices" :id="noticeId" :key="noticeId" class="ledger-muted" data-testid="ledger-shared-package-close">{{ reason }}</p>
-            <div class="ledger-contracts">
+            <p v-for="[reason, noticeId] in sharedPackageCloseNotices" :id="noticeId" :key="noticeId" class="ledger-muted tw:m-0 tw:mb-3 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty" data-testid="ledger-shared-package-close">{{ reason }}</p>
+            <div class="ledger-contracts tw:grid tw:gap-3">
               <ContractCard
                 v-for="c in shownContractCourses"
                 :key="c.id"
@@ -151,10 +156,10 @@
                 @slip="openSlip"
               />
             </div>
-            <button v-if="doneContractCourses.length" class="ledger-more" type="button" :aria-expanded="showDoneContracts" data-testid="ledger-done-contracts-toggle" @click="showDoneContracts = !showDoneContracts">{{ showDoneContracts ? '收合已結清的舊合約' : `已結清的舊合約（${doneContractCourses.length}）` }}</button>
+            <Button v-if="doneContractCourses.length" variant="ghost" :class="[control.row, 'tw:mt-2']" type="button" :aria-expanded="showDoneContracts" data-testid="ledger-done-contracts-toggle" @click="showDoneContracts = !showDoneContracts">{{ showDoneContracts ? '收合已結清的舊合約' : `已結清的舊合約（${doneContractCourses.length}）` }}</Button>
           </section>
 
-          <section v-if="payload.invoices?.length || ledgerBothEmpty" class="ledger-section">
+          <section v-if="payload.invoices?.length || ledgerBothEmpty" class="ledger-section tw:border-t tw:border-solid tw:border-border">
             <h4>
               <button v-if="payload.invoices?.length" type="button" class="ledger-fold" :aria-expanded="fold.inv" :aria-controls="fold.inv ? 'ledger-sec-invoices' : undefined" data-testid="ledger-fold-invoices" @click="fold.inv = !fold.inv">帳單（{{ payload.invoices.length }}）<span v-if="invoiceWarnCount" class="ledger-fold__warn" data-testid="ledger-fold-warn">需留意 {{ invoiceWarnCount }}</span><span aria-hidden="true">{{ fold.inv ? '▾' : '▸' }}</span></button>
               <span v-else tabindex="-1" data-testid="ledger-fold-invoices">帳單與收款</span>
@@ -469,7 +474,8 @@ import { Alert } from '@/components/ui/alert';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { FormDialog } from '@/components/app-overlay';
-import { control } from '@/components/ui/page';
+import { control, toneText } from '@/components/ui/page';
+import { ChevronDown, ChevronUp, X } from '@lucide/vue';
 import {
   formatAccountingLedgerInvoiceLabel,
   formatLedgerCourseLabel,
@@ -1689,25 +1695,11 @@ const anomalyLabel = (code) => labelMap({
 <style scoped>
 .ledger-overlay{position:fixed;inset:0;z-index:1200;background:rgba(15,23,42,.28);display:flex;justify-content:flex-end}
 .ledger-modal{width:min(720px,100vw);height:100vh;overflow:auto;background:var(--surface,var(--ds-canvas));color:var(--text,var(--ds-ink));box-shadow:-16px 0 44px rgba(15,23,42,.22);padding:20px 22px 32px}
-.ledger-header{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;margin-bottom:14px}
-.ledger-header h3{margin:0;font-size:22px}
 .ledger-modal:focus{outline:none}
-.ledger-steps{display:flex;gap:4px;margin-left:auto}
-.ledger-step{min-width:44px;min-height:44px;border:1px solid var(--ds-border);border-radius:8px;background:var(--ds-canvas);color:var(--ds-ink);font-size:18px;cursor:pointer}
-.ledger-step:focus-visible{outline:2px solid var(--ds-cta);outline-offset:2px}
-.ledger-close{border:0;background:transparent;font-size:28px;cursor:pointer;min-width:44px;min-height:44px;color:var(--text-light,var(--ds-ink-mute))}
 .ledger-empty{padding:24px;border:1px dashed var(--ds-canvas-soft);border-radius:12px;color:var(--text-light,var(--ds-ink-mute));text-align:center}
 
-.ledger-owed{display:grid;gap:2px;margin-bottom:14px}
-.ledger-owed p{margin:0}
-.ledger-owed__label{font-size:12px;color:var(--ds-ink-mute)}
-.ledger-owed__now{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
-.ledger-conclusion{position:relative;display:flex;align-items:center;gap:6px;margin:0 0 6px;font-size:var(--ds-font-size-md)}
-.ledger-owed__later{font-size:12px;color:var(--ds-ink-mute)}
-.ledger-owed__over{margin-top:8px !important;padding:8px 10px;border-radius:8px;background:var(--ds-warning-wash);color:var(--ds-ink);font-size:13px}
 
 .ledger-section{margin-top:20px}
-.ledger-contracts{display:grid;gap:10px}
 .ledger-section h4{margin:0 0 12px;font-size:var(--ds-font-size-xl);font-weight:var(--ds-font-weight-bold);line-height:var(--ds-line-tight);letter-spacing:.02em}
 .ledger-section+.ledger-section{padding-top:16px;border-top:1px solid var(--ds-border)}
 .ledger-fold__warn{margin-left:8px;font-size:var(--ds-font-size-sm);font-weight:600;color:var(--ds-warning)}
