@@ -568,7 +568,7 @@
         @navigate="onNavigateFromNotifications"
         @unread-change="onUnreadChange"
       />
-      <KeepAlive :key="'calendar:' + pageCacheRevision"><SmartCalendar v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && active === 'calendar'" :branch-id="currentBranch" :branch-name="currentBranchName" :user-role="role" :user-id="session.user.id" :initial-teacher-id="initialTeacherIdForNav" :initial-student-id="calendarInitialStudentId" :initial-course-id="calendarInitialCourseId" :initial-date="calendarInitialDate" :reset-week-token="calendarResetToken" :initial-intent="calendarInitialIntent" @clear-initial-teacher="initialTeacherIdForNav = null" @clear-initial-intent="calendarInitialIntent = ''" @clear-initial-context="clearCalendarNavigationContext" @navigate="onNavigateFromNotifications" /></KeepAlive>
+      <KeepAlive :key="'calendar:' + pageCacheRevision"><SmartCalendar v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && active === 'calendar'" :branch-id="currentBranch" :branch-name="currentBranchName" :user-role="role" :user-id="session.user.id" :initial-teacher-id="initialTeacherIdForNav" :initial-student-id="calendarInitialStudentId" :initial-course-id="calendarInitialCourseId" :initial-date="calendarInitialDate" :reset-week-token="calendarResetToken" :initial-intent="calendarInitialIntent" :initial-action="calendarInitialAction" @clear-initial-action="calendarInitialAction = null" @clear-initial-teacher="initialTeacherIdForNav = null" @clear-initial-intent="calendarInitialIntent = ''" @clear-initial-context="clearCalendarNavigationContext" @navigate="onNavigateFromNotifications" /></KeepAlive>
       <KeepAlive :key="'students:' + pageCacheRevision"><StudentsList v-if="!isPasswordChangeLocked && directorBranchReady && active === 'students'" :branch-id="currentBranch" :initial-student-id="studentFocusIdForNav" :initial-course-id="studentFocusCourseIdForNav" :initial-student-intent="studentFocusIntentForNav" :user-role="role" :can-open-course-sessions="canOpenStudentCourseSessions" @clear-initial-student="clearStudentNavigationContext" @navigate="onNavigateFromNotifications" /></KeepAlive>
       <KeepAlive><TuitionCollectionPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'tuition-collect'" :branch-id="currentBranch" :initial-tab="tuitionInitialTab" :initial-student-id="tuitionInitialStudentId" :initial-course-id="tuitionInitialCourseId" @clear-initial-tab="tuitionInitialTab = ''" @clear-initial-context="clearTuitionNavigationContext" @navigate="onNavigateFromCourseManagement" /></KeepAlive>
       <ParttimePayrollPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'parttime-payroll' && !pinModalActive" :branch-id="currentBranch" :branch-name="currentBranchName" :user-role="role" />
@@ -876,7 +876,7 @@
 <script setup>
 import { getActiveSpan, getRootSpan } from '@sentry/vue';
 import { ArrowLeft, CalendarDays, ChevronDown, ClipboardCheck, ClipboardList, Grip, Inbox, LayoutDashboard, MessageSquareText, MessagesSquare, Users } from 'lucide-vue-next';
-import { computed, nextTick, ref, watch, onMounted, onBeforeUnmount } from 'vue';
+import { computed, nextTick, ref, shallowRef, watch, onMounted, onBeforeUnmount } from 'vue';
 import { isDirectorRole } from './lib/roleCapabilities.js';
 import TextSizeToggle from './components/TextSizeToggle.vue';
 import { defineAsyncControl, defineAsyncPage } from './components/defineAsyncPage.js';
@@ -1528,6 +1528,7 @@ const calendarInitialIntent = ref('');
 const calendarInitialStudentId = ref(null);
 const calendarInitialCourseId = ref(null);
 const calendarInitialDate = ref('');
+const calendarInitialAction = shallowRef(null); // #6468: one lesson to open once, from the home-page assistant
 const tuitionInitialTab = ref('');
 const tuitionInitialStudentId = ref(null);
 const tuitionInitialCourseId = ref(null);
@@ -1890,6 +1891,7 @@ function onNavigateFromNotifications(payload = {}) {
     calendarInitialStudentId.value = normalizeNavigationId(studentId);
     calendarInitialCourseId.value = normalizeNavigationId(courseId);
     calendarInitialDate.value = typeof date === 'string' ? date.slice(0, 10) : '';
+    calendarInitialAction.value = payload.action || null;
   } else {
     calendarInitialIntent.value = '';
     initialTeacherIdForNav.value = null;
@@ -2078,7 +2080,7 @@ function setActivePage(page, { history = 'push', preserveInboxContext = false } 
   closeMoreMenu(false);
   dashboardReturnContext.value = null;
   if (page !== 'students') clearStudentNavigationContext();
-  if (page !== 'calendar') clearCalendarNavigationContext();
+  if (page !== 'calendar') { clearCalendarNavigationContext(); calendarInitialAction.value = null; }
   if (page !== 'tuition-collect') clearTuitionNavigationContext();
   if (page !== 'course-mgmt') clearCourseMgmtNavigationContext();
   if (page !== 'bugs') clearBugNavigationContext();

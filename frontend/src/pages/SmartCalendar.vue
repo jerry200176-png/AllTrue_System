@@ -83,7 +83,6 @@
             <Button type="button" :aria-pressed="isWeekOverview" :variant="isWeekOverview ? 'default' : 'outline'" :class="control.row" @click="isWeekOverview = true">週檢視</Button>
           </div>
         </div>
-        <ScheduleSentenceInput v-if="schedulePilot && !isTeacher" :lessons="sentenceLessons" :loading="calendarLoading" @open="openFromSentence" />
         <details v-if="!isTeacher" class="calendar-secondary-controls-disclosure">
           <summary class="calendar-secondary-controls-summary">
             <span class="material-symbols-outlined" aria-hidden="true">tune</span>
@@ -147,7 +146,7 @@
                 <Button type="button" variant="outline" :class="control.row" @click="showRoomManager = !showRoomManager" title="管理教室">教室</Button>
                 <Button type="button" :class="control.row" data-guide="calendar-quick-add" @click="openQuickAdd">快速排課</Button>
                 <Button v-if="canHoldTrials" type="button" variant="outline" :class="control.row" data-testid="calendar-trial-hold" @click="openHoldDialog({ hold_date: ymdOfDow(selectedDow) })">試聽暫留</Button>
-                <SchedulingNotesDialog v-if="!isTeacher" :branch-id="props.branchId" :get-token="getToken" :button-class="control.row" @pilot="schedulePilot = $event" />
+                <SchedulingNotesDialog v-if="!isTeacher" :branch-id="props.branchId" :get-token="getToken" :button-class="control.row" />
               </div>
             </div>
           </div>
@@ -695,7 +694,6 @@ import CalendarLeaveModal from '../components/calendar/modals/CalendarLeaveModal
 import CalendarRescheduleModal from '../components/calendar/modals/CalendarRescheduleModal.vue';
 import RescheduleChainPanel from '../components/calendar/RescheduleChainPanel.vue';
 import SchedulingNotesDialog from '../components/calendar/SchedulingNotesDialog.vue';
-import ScheduleSentenceInput from '../components/calendar/ScheduleSentenceInput.vue';
 import CalendarSubstituteLegacyModal from '../components/calendar/modals/CalendarSubstituteLegacyModal.vue';
 import CalendarExtraLessonModal from '../components/calendar/modals/CalendarExtraLessonModal.vue';
 import CalendarPrintDialog from '../components/calendar/CalendarPrintDialog.vue';
@@ -755,8 +753,9 @@ const props = defineProps({
   initialDate: String,
   resetWeekToken: [String, Number],
   initialIntent: String,
+  initialAction: { type: Object, default: null },
 });
-const emit = defineEmits(['clear-initial-teacher', 'clear-initial-intent', 'clear-initial-context', 'navigate']);
+const emit = defineEmits(['clear-initial-teacher', 'clear-initial-intent', 'clear-initial-context', 'clear-initial-action', 'navigate']);
 
 const isTeacher = computed(() => props.userRole === 'teacher');
 const { partnerCampuses, currentBranchName, loadPartnerCampuses } = usePartnerCampuses(
@@ -2945,9 +2944,11 @@ const restoreCancelledSession = async () => {
   }
 };
 
-// #6468: one typed sentence opens the same dialogs as a card click.
-const { schedulePilot, sentenceLessons, openFromSentence } = useScheduleSentence({
-  filteredCourses, dateOfDow: getDisplayDateFull, isCancelled: isSessionCancelledOnDate, showModal,
+// #6468: a sentence typed on the home page opens the same dialogs as a card click.
+useScheduleSentence({
+  action: computed(() => props.initialAction), branchId: computed(() => props.branchId), clearAction: () => emit('clear-initial-action'),
+  calendarLoading, lastCalendarFetch, filterTeacherId, filteredCourses, dateOfDow: getDisplayDateFull, isCancelled: isSessionCancelledOnDate,
+  notFound: () => calendarToast.warning('課表上找不到那堂課，請直接點課表上的課。'), showModal,
   selectLesson: onCourseClick, openLeaveModal, openRescheduleModal, rescheduleForm, onRescheduleNewStartChange });
 
 // ===== Right-click context menu =====
@@ -3084,7 +3085,7 @@ watch(
   },
 );
 
-watch(() => props.resetWeekToken, () => { focusCalendarToday(); }, { immediate: true });
+watch(() => props.resetWeekToken, () => { focusCalendarToday(); if (props.initialDate) jumpToDateWeek(props.initialDate); }, { immediate: true }); // kept alive, this runs after the focus watcher: keep the asked-for date
 watch(
   [selectedDateStr, dayViewTeacherColumns, () => props.branchId, isWeekOverview, isTeacher],
   loadCrossCampusBusySlots,

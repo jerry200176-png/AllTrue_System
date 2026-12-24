@@ -2,10 +2,11 @@
 // In-app #528 / #5145: real SmartCalendar, committed mock API and full projection.
 // Synthetic loopback data only; no credentials, production requests or replica DOM.
 import { test, expect } from '@playwright/test';
+import { dismissOverlays } from './fixtures/dismissOverlays.js';
 
 test.use({ viewport: { width: 390, height: 844 }, timezoneId: 'Asia/Taipei', serviceWorkers: 'block' });
 
-async function installCalendar(page, context, { today = '2026-11-09', lessonDate = today, legacyException = false, blockedDeleteId = null, originalSlotKnown = true, otherTeacherId = 6, notesPilot = false } = {}) {
+async function installCalendar(page, context, { today = '2026-11-09', lessonDate = today, legacyException = false, blockedDeleteId = null, originalSlotKnown = true, otherTeacherId = 6, notesPilot = false, home = false } = {}) {
   await page.clock.install({ time: new Date(today + 'T11:00:00Z') });
   await context.route(url => !['127.0.0.1', 'localhost'].includes(url.hostname), route => route.abort());
   const course = {
@@ -15,9 +16,9 @@ async function installCalendar(page, context, { today = '2026-11-09', lessonDate
     first_class_date: '2026-11-02', status: 'active', payment_type: 'monthly', weeks: [1, 2, 3, 4, 5],
   };
   const other = { ...course, id: 100, student_id: 2, student_name: 'Synthetic Other', teacher_id: otherTeacherId, start_time: '17:00', end_time: '19:00' };
-  let session = { id: 7001, student_class_id: 99, student_id: 1, teacher_id: 5,
+  let session = { id: 7001, student_class_id: 99, student_id: 1, student_name: 'Synthetic Move', teacher_id: 5,
     session_date: lessonDate, start_time: '20:00', end_time: '22:00', status: 'scheduled' };
-  const otherSession = { ...session, id: 7002, student_class_id: 100, student_id: 2, teacher_id: otherTeacherId, start_time: '17:00', end_time: '19:00' };
+  const otherSession = { ...session, id: 7002, student_class_id: 100, student_id: 2, student_name: 'Synthetic Other', teacher_id: otherTeacherId, start_time: '17:00', end_time: '19:00' };
   const writes = [];
   const projections = [];
   const deletions = [];
@@ -45,6 +46,9 @@ async function installCalendar(page, context, { today = '2026-11-09', lessonDate
       deletions.push(url.searchParams.get('branch_id'));
       return json({ removed: deletions.length > 1 });
     }
+    if (home && url.pathname === '/api/v1/schedules/leave-cascade-preview') return json({ applicable: false }); // a read sent as POST
+    if (home && url.pathname === '/api/v1/me') return json({ id: 9001, role: 'director', name: 'E2E Director', campuses: [1], must_change_password: false });
+    if (home && url.pathname === '/api/v1/campuses') return json([{ id: 1, name: 'Synthetic Campus' }]);
     if (request.method() === 'POST' && url.pathname === '/api/v1/learning-records/reschedule-session') {
       const payload = request.postDataJSON();
       writes.push(payload);
@@ -77,7 +81,7 @@ async function installCalendar(page, context, { today = '2026-11-09', lessonDate
       expect(url.searchParams.get('branch_id')).toBe('1');
       const start = url.searchParams.get('start');
       const end = url.searchParams.get('end');
-      const rows = (legacyException ? [otherSession] : [session, otherSession]).filter(row => row.session_date >= start && row.session_date <= end);
+      const rows = (legacyException ? [otherSession] : [session, otherSession, ...(home ? [{ ...otherSession, id: 7003, session_date: '2026-11-16' }] : [])]).filter(row => row.session_date >= start && row.session_date <= end);
       projections.push(rows.map(row => ({ ...row })));
       return json({ api_kind: 'projection', completeness: 'full', data: rows,
         by_class: Object.fromEntries([99, 100].map(id => [id, rows.filter(row => row.student_class_id === id)])) });
@@ -88,6 +92,11 @@ async function installCalendar(page, context, { today = '2026-11-09', lessonDate
     if (url.pathname === '/api/v1/branches') return json([{ id: 1, name: 'Synthetic Campus' }]);
     return json({ data: [], total: 0, last_page: 1 });
   });
+  if (home) { // the whole app, on the director's home page
+    await page.goto('/pilot-mount.html?page=app');
+    await dismissOverlays(page);
+    return { writes, projections, deletions };
+  }
   await page.goto('/pilot-mount.html?page=calendar&role=director');
   await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
   await page.getByRole('button', { name: '週檢視', exact: true }).click();
@@ -135,19 +144,26 @@ test('6468: the real calendar drops notes when another tab switches the account'
 });
 
 for (const width of [390, 1280]) {
-  test(`6468: one typed sentence fills in the usual dialogs and saves nothing, at ${width}px`, async ({ page, context }, info) => {
+  test(`6468: one sentence on the home page fills in the usual dialogs and saves nothing, at ${width}px`, async ({ page, context }, info) => {
     await page.setViewportSize({ width, height: 900 });
-    const { writes } = await installCalendar(page, context, { notesPilot: true });
-    // The leave dialog asks for a preview (a read sent as POST); its answer does not matter here.
-    await page.route(/\/api\/v1\/schedules\/leave-/, route => route.fulfill({ status: 422, json: { message: '測試不提供預覽' } }));
-    const box = page.getByRole('textbox', { name: '打一句話排課' });
+    const { writes } = await installCalendar(page, context, { notesPilot: true, home: true });
+    const assistant = page.getByTestId('director-assistant');
+    const box = assistant.getByRole('textbox', { name: '跟主任助理說要做什麼' });
     await expect(box).toBeVisible();
-    expect((await box.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    for (const control of await assistant.locator('input, button').all()) {
+      expect((await control.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath('home.png') });
 
     await box.fill('Synthetic Move 週二 請假');
     await box.press('Enter');
-    await expect(page.getByTestId('schedule-sentence').getByRole('status')).toContainText('11/10（週二）沒有課');
-    await page.screenshot({ path: info.outputPath('refused.png') });
+    await expect(assistant.getByRole('log')).toContainText('11/10（週二）找不到課');
+    await expect(assistant.getByRole('button')).toHaveCount(1);
+
+    await box.fill('請假');
+    await box.press('Enter');
+    await expect(page.getByRole('heading', { name: '家長請假', exact: true })).toBeInViewport();
 
     await box.fill('Synthetic Move 週一 改 週五 18:00');
     await box.press('Enter');
@@ -159,18 +175,21 @@ for (const width of [390, 1280]) {
     await move.getByRole('button', { name: '取消', exact: true }).click();
     await expect(move).toBeHidden();
 
-    await box.fill('Synthetic Other 週一 17:00 請假');
+    // Back home and again: the kept-alive calendar goes to another week and opens that lesson.
+    await page.goBack();
+    await box.fill('Synthetic Other 下週一 17:00 請假');
     await box.press('Enter');
     const leave = page.getByRole('dialog').filter({ hasText: 'Synthetic Other' });
-    await expect(leave).toBeVisible();
     await expect(leave).toContainText('請假');
+    await expect(leave.locator('input[type="date"]')).toHaveValue('2026-11-16');
     expect(writes).toHaveLength(0);
   });
 }
 
-test('6468: a campus that is not a pilot has no sentence box', async ({ page, context }) => {
-  await installCalendar(page, context);
-  await expect(page.getByRole('textbox', { name: '打一句話排課' })).toHaveCount(0);
+test('6468: a campus that is not a pilot has no assistant', async ({ page, context }) => {
+  await installCalendar(page, context, { home: true });
+  await expect(page.getByRole('heading', { name: '今天', exact: true })).toBeVisible();
+  await expect(page.getByTestId('director-assistant')).toHaveCount(0);
 });
 
 test.describe('Calendar reschedule controls in portrait', () => {

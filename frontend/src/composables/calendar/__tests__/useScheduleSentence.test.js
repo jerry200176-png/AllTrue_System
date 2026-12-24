@@ -1,53 +1,85 @@
-import { describe, expect, it, vi } from 'vitest';
-import { ref } from 'vue';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { effectScope, nextTick, ref, shallowRef } from 'vue';
+import { addDays } from '../../../lib/calendarDateUtils.js';
 import { useScheduleSentence } from '../useScheduleSentence.js';
 
-function setup({ opens = true } = {}) {
+const move = { intent: 'reschedule', branchId: 3, courseId: 70, date: '2026-12-30', startTime: '16:00', newDate: '2027-01-01', newStart: '18:00', isCurrent: () => true };
+const card = { id: 70, day_of_week: 3, start_time: '16:00:00' };
+let scope;
+afterEach(() => scope?.stop());
+
+function setup({ action = move, cards = [card], opens = true, loading = false, monday = '2026-12-28' } = {}) {
   const showModal = ref(false);
   const rescheduleForm = ref({});
+  const shownMonday = ref(monday);
   const deps = {
-    filteredCourses: ref([{ id: 1, day_of_week: 3 }, { id: 2, day_of_week: 5 }]),
-    dateOfDow: (dow) => `2026-12-${20 + dow}`,
-    isCancelled: (lesson) => lesson.id === 2,
-    showModal,
+    action: shallowRef(action), branchId: ref(3), calendarLoading: ref(loading), lastCalendarFetch: shallowRef({}),
+    filterTeacherId: ref('9'), filteredCourses: ref(cards),
+    dateOfDow: (dow) => addDays(shownMonday.value, dow - 1),
+    isCancelled: (lesson) => lesson.cancelled === true,
+    notFound: vi.fn(),
+    showModal, rescheduleForm,
     selectLesson: vi.fn(() => { showModal.value = opens; }),
     openLeaveModal: vi.fn(),
-    openRescheduleModal: vi.fn(() => { rescheduleForm.value = { course_id: 1, new_date: '2026-12-23', new_start: '16:00' }; }),
-    rescheduleForm,
+    openRescheduleModal: vi.fn(() => { rescheduleForm.value = { course_id: 70, new_date: '2026-12-30', new_start: '16:00' }; }),
     onRescheduleNewStartChange: vi.fn(),
   };
-  return { deps, ...useScheduleSentence(deps) };
+  deps.clearAction = vi.fn(() => { deps.action.value = null; });
+  scope = effectScope();
+  scope.run(() => useScheduleSentence(deps));
+  return { deps, shownMonday };
 }
-const move = { intent: 'reschedule', lesson: { id: 1, date: '2026-12-23' }, newDate: '2026-12-25', newStart: '18:00' };
 
 describe('useScheduleSentence (#6468)', () => {
-  it('offers the dated lessons of the shown week without cancelled ones, only for a pilot campus', () => {
-    const { schedulePilot, sentenceLessons } = setup();
-    expect(sentenceLessons.value).toEqual([]);
-    schedulePilot.value = true;
-    expect(sentenceLessons.value).toEqual([{ id: 1, day_of_week: 3, date: '2026-12-23' }]);
-  });
-
-  it('selects the lesson like a card click, then fills in the new slot', () => {
-    const { deps, openFromSentence } = setup();
-    openFromSentence(move);
-    expect(deps.selectLesson).toHaveBeenCalledWith(move.lesson, '2026-12-23');
-    expect(deps.rescheduleForm.value).toEqual({ course_id: 1, new_date: '2026-12-25', new_start: '18:00' });
+  it('selects the lesson like a card click, fills in the new slot, and does it once', async () => {
+    const { deps } = setup();
+    expect(deps.selectLesson).toHaveBeenCalledWith(card, '2026-12-30');
+    expect(deps.rescheduleForm.value).toEqual({ course_id: 70, new_date: '2027-01-01', new_start: '18:00' });
     expect(deps.onRescheduleNewStartChange).toHaveBeenCalledTimes(1);
     expect(deps.openLeaveModal).not.toHaveBeenCalled();
+    expect(deps.filterTeacherId.value).toBe('');
+    deps.lastCalendarFetch.value = {};
+    await nextTick();
+    expect(deps.selectLesson).toHaveBeenCalledTimes(1);
   });
 
-  it('opens the leave dialog for a leave', () => {
-    const { deps, openFromSentence } = setup();
-    openFromSentence({ intent: 'leave', lesson: move.lesson });
+  it('opens the leave dialog, also for a moved lesson', () => {
+    const moved = { id: 'x1', is_exception: true, student_course_id: 70, day_of_week: 3, start_time: '16:00' };
+    const { deps } = setup({ action: { ...move, intent: 'leave' }, cards: [moved] });
+    expect(deps.selectLesson).toHaveBeenCalledWith(moved, '2026-12-30');
     expect(deps.openLeaveModal).toHaveBeenCalledTimes(1);
     expect(deps.openRescheduleModal).not.toHaveBeenCalled();
   });
 
-  it('opens nothing when the card click refuses the lesson', () => {
-    const { deps, openFromSentence } = setup({ opens: false });
-    openFromSentence(move);
+  it('waits for the load and for the week', async () => {
+    const { deps, shownMonday } = setup({ loading: true, monday: '2026-12-21' });
+    deps.calendarLoading.value = false;
+    await nextTick();
+    expect(deps.selectLesson).not.toHaveBeenCalled();
+    shownMonday.value = '2026-12-28';
+    await nextTick();
+    expect(deps.selectLesson).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets the background refresh finish before saying the lesson is not there', async () => {
+    const { deps } = setup({ cards: [] });
+    expect(deps.notFound).not.toHaveBeenCalled();
+    deps.lastCalendarFetch.value = {};
+    await nextTick();
+    expect(deps.notFound).toHaveBeenCalledTimes(1);
+    expect(deps.action.value).toBeNull();
+  });
+
+  it.each([
+    ['two cards match', { cards: [card, { ...card }] }, 1],
+    ['the campus is another one', { action: { ...move, branchId: 4 } }, 0],
+    ['the account or campus changed', { action: { ...move, isCurrent: () => false } }, 0],
+    ['the card click refuses the lesson', { opens: false }, 0],
+  ])('opens no dialog when %s', (_name, options, told) => {
+    const { deps } = setup(options);
     expect(deps.openRescheduleModal).not.toHaveBeenCalled();
     expect(deps.openLeaveModal).not.toHaveBeenCalled();
+    expect(deps.notFound).toHaveBeenCalledTimes(told);
+    expect(deps.action.value).toBeNull();
   });
 });

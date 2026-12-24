@@ -36,6 +36,8 @@
           </div>
         </header>
 
+        <DirectorAssistant :branch-id="branchId" :get-token="getToken" @navigate="emit('navigate', $event)" @show-leaves="openDashboardTask({ target: { section: 'exception-workflows' } })" />
+
         <TabsList aria-label="總覽檢視模式" class="tw:h-auto tw:max-w-full">
           <TabsTrigger
             value="focus"
@@ -403,6 +405,7 @@ import { pageShell } from '@/components/ui/page';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { BlurFade, NumberTicker, ShineBorder } from '@/components/motion';
 import { owedCard, renewalCount, oldestEvaluationAge, plainTaskTitle, sevenDayEvalCounts } from '../lib/directorHomeCards.js';
+import DirectorAssistant from '../components/DirectorAssistant.vue';
 import TextSizeToggle from '../components/TextSizeToggle.vue';
 import RecentSubstitutesCard from '../components/substitute/RecentSubstitutesCard.vue';
 import TeacherAssessmentFillRateCard from '../components/TeacherAssessmentFillRateCard.vue';
@@ -1472,6 +1475,8 @@ const openDashboardTask = async (task) => {
   if (task.target?.section) {
     if (dashboardViewMode.value !== 'full') setDashboardViewMode('full');
     await nextTick();
+    // 完整營運 mounts a few frames after the switch; scrolling before that goes nowhere.
+    for (let frame = 0; frame < 10 && !document.getElementById(`${task.target.section}-sec`); frame += 1) await new Promise(requestAnimationFrame);
     scrollTo(task.target.section);
   }
 };

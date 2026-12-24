@@ -54,16 +54,6 @@ describe('SchedulingNotesDialog (#6468)', () => {
     return { w, fetchImpl };
   }
 
-  it('tells the calendar whether this campus is a pilot, and takes it back when the campus changes', async () => {
-    const fetchImpl = vi.fn(async (url) => ok({ enabled: url.endsWith('branch_id=3'), notes_count: 0 }));
-    const w = mountDialog(fetchImpl);
-    await flushPromises();
-    expect(w.emitted('pilot')).toEqual([[true]]);
-    await w.setProps({ branchId: 4 });
-    await flushPromises();
-    expect(w.emitted('pilot')).toEqual([[true], [false]]);
-  });
-
   it.each([
     ['a missing result', () => ok({})],
     ['a negative result', () => ok({ removed: false })],

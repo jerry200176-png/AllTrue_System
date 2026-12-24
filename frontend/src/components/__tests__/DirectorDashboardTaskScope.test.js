@@ -23,6 +23,7 @@ function atRest(branch) {
     'learning-records': { data: [], total: 0 },
     'ended-sessions': { data: [], meta: { total: 0 } },
     summary: { pending: 0 },
+    'schedule-chain': { enabled: false },
     'p2-review': { data: { groups: [], total: 0 } },
   };
 }

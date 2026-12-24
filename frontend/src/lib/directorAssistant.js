@@ -1,0 +1,27 @@
+import { mentionsLesson } from './scheduleSentence.js';
+
+/**
+ * #6468: what one sentence typed to the home-page assistant asks for. Rules only, no model.
+ * `lesson` means the sentence is about one lesson: read the timetable, then parseScheduleSentence().
+ */
+export const ASSISTANT_EXAMPLES = ['王小明 下週三 請假', '王小明 下週三 改 週五 18:00', '點名'];
+
+const PAGES = [
+  { word: /點名/, answer: '已打開點名。', open: { target: 'attendance' } },
+  { word: /排課|課表/, answer: '已打開課表。', open: { target: 'calendar' } },
+  { word: /帳單|繳費/, answer: '已打開帳單。', open: { target: 'tuition-collect' } },
+];
+const LEAVE_ONLY = /請假|家長|學生|有沒有|有人|誰|今天|明天|幫我|[請我要想看查的有嗎了\s?!,，。？！]/g;
+
+export function readAssistantSentence(text) {
+  const sentence = String(text ?? '').normalize('NFKC').trim();
+  const { leave, move, day } = mentionsLesson(sentence);
+  if (leave && !sentence.replace(LEAVE_ONLY, '')) return { kind: 'leave-list', answer: '家長請假都在這裡。' };
+  if (!leave && !(move && day)) {
+    const pages = PAGES.filter(({ word }) => word.test(sentence));
+    if (pages.length > 1) return { kind: 'unknown', answer: `一次只能做一件事。例如：${ASSISTANT_EXAMPLES[2]}` };
+    if (pages.length) return { kind: 'open', answer: pages[0].answer, open: pages[0].open };
+  }
+  if (leave || move || day) return { kind: 'lesson' };
+  return { kind: 'unknown', answer: `我會調課、請假、點名、開課表、開帳單。例如：${ASSISTANT_EXAMPLES[0]}` };
+}
