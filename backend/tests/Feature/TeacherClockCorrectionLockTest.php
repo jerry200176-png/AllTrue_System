@@ -30,14 +30,10 @@ class TeacherClockCorrectionLockTest extends TestCase
     private const OTHER = 'other_director_6558';
 
     private int $campusId;
-
-    private TeacherSignIn $punch;
-
     private int $requestId;
-
+    private TeacherSignIn $punch;
     /** @var array<string,string> */
     private array $teacher;
-
     /** @var array<string,string> */
     private array $director;
 
@@ -59,10 +55,7 @@ class TeacherClockCorrectionLockTest extends TestCase
 
     protected function tearDown(): void
     {
-        while (DB::connection(self::OTHER)->transactionLevel() > 0) {
-            DB::connection(self::OTHER)->rollBack();
-        }
-        DB::disconnect(self::OTHER);
+        DB::purge(self::OTHER); // closing the connection drops its open transaction
         DB::statement('SET SESSION innodb_lock_wait_timeout = 50');
         parent::tearDown();
     }
@@ -147,12 +140,8 @@ class TeacherClockCorrectionLockTest extends TestCase
         return ['ask' => ['ask', 423], 'approve' => ['approve', 423], 'adjust' => ['adjust', 423], 'close' => ['close', 409]];
     }
 
-    /**
-     * The other director's close commits after this request's transaction began and before it gets the lock. A check made
-     * before the lock, or on a snapshot older than the lock, would miss it.
-     *
-     * @dataProvider pathsThatCheckTheMonth
-     */
+    // The close commits after this transaction began and before it gets the lock: a check before the lock, or on an older snapshot, would miss it.
+    /** @dataProvider pathsThatCheckTheMonth */
     public function test_a_close_committed_while_it_waits_is_seen(string $action, int $status): void
     {
         $closed = false;
@@ -169,5 +158,7 @@ class TeacherClockCorrectionLockTest extends TestCase
         $this->assertTrue($closed);
         $this->assertNothingChanged();
         $this->assertSame(1, DB::table('teacher_attendance_month_closes')->where('campus_id', $this->campusId)->count());
+        $this->withHeaders($this->teacher)->getJson('/api/v1/teacher-attendance/monthly?year_month=2026-08')
+            ->assertOk()->assertJsonPath('closed_campus_ids', [$this->campusId]);
     }
 }

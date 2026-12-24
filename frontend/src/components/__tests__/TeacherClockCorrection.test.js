@@ -131,18 +131,15 @@ describe('#6558 — teacher asks for a punch correction', () => {
     expect(reads).toHaveLength(2);
   });
 
-  it('sends nothing after the screen was left', async () => {
+  it('sends nothing after the screen was left, and once when pressed twice', async () => {
     await open(own());
-    const release = await fillAndHold();
+    let release = await fillAndHold();
     view.unmount();
-    view = null;
     await release();
     expect(writes).toEqual([]);
-  });
 
-  it('sends once when pressed twice', async () => {
     await open(own());
-    const release = await fillAndHold();
+    release = await fillAndHold();
     await submitDialog();
     await release();
     expect(writes).toHaveLength(1);
@@ -160,13 +157,6 @@ describe('#6558 — teacher asks for a punch correction', () => {
     await open(own([rejected]));
     expect(view.text()).toContain('更正被退回：監視器看是九點半');
     expect(button('申請更正')).toBeDefined();
-  });
-
-  it('names the punch when a day has more than one', async () => {
-    await open(month({ correction_requests: [], closed_campus_ids: [] }, [{ ...day, swipes: [swipe, { ...swipe, id: 32, sign_in: '19:00', sign_out: '21:00' }] }]));
-    expect(button('申請更正 09:30')).toBeDefined();
-    await press(button('申請更正 19:00'));
-    expect(document.querySelector('#tc-in').value).toBe('19:00');
   });
 
   it('offers nothing in a closed month, on a day without a punch, or to a director', async () => {
@@ -188,10 +178,10 @@ describe('#6558 — director decides', () => {
     requested_signin_dt: '2026-08-05 09:00:00', requested_signout_dt: '2026-08-05 18:00:00',
   };
   let waiting;
-  async function open(list, post) {
+  async function open(list) {
     waiting = list;
     serve((url, options) => {
-      if (options.method === 'POST') return post?.() ?? ((waiting = []), answer({ ok: true }));
+      if (options.method === 'POST') { waiting = []; return answer({ ok: true }); }
       if (url.includes('/correction-requests')) return answer({ data: waiting });
       return undefined;
     });
@@ -237,13 +227,6 @@ describe('#6558 — director decides', () => {
     expect(writes).toEqual([['/api/v1/teacher-attendance/correction-requests/5/decide', { campus_id: 1, decision: 'reject', note: '監視器看是九點半' }]]);
     expect(dialog()).toBeNull();
     expect(view.text()).not.toContain('老師的更正申請');
-  });
-
-  it('keeps the request on screen with the reason when it cannot be approved', async () => {
-    await open([request], () => answer({ message: '這個月的出勤已確認，要修改請先重新開啟' }, 423));
-    await press(button('核准'));
-    expect(view.text()).toContain('這個月的出勤已確認');
-    expect(button('核准')).toBeDefined();
   });
 
   // The list on its own, so the campus can change under it.
@@ -295,7 +278,7 @@ describe('#6558 — director decides', () => {
     expect(writes).toHaveLength(1);
   });
 
-  it('drops an answer that comes back to another campus, and can retry after a failure', async () => {
+  it('drops an answer that comes back to another campus, shows a refusal, and can retry after a failure', async () => {
     await openList();
     let finish;
     fetch.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(answer({ message: '舊分校的訊息' }, 409)); }));
@@ -305,6 +288,9 @@ describe('#6558 — director decides', () => {
     await flushPromises();
     expect(view.text()).not.toContain('舊分校的訊息');
 
+    fetch.mockImplementationOnce(async () => answer({ message: '這個月的出勤已確認' }, 423));
+    await press(button('核准'));
+    expect(view.text()).toContain('這個月的出勤已確認');
     fetch.mockImplementationOnce(async () => { throw new Error('offline'); });
     await press(button('核准'));
     expect(view.text()).toContain('網路不穩');

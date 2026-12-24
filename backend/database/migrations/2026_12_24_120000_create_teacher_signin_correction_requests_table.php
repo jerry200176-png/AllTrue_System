@@ -4,10 +4,7 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
-/**
- * #6558: a teacher asks for a correction on their own punch; a director approves or rejects it.
- * A request never changes TeacherSingIn. An approved one points at the audit row that did (adjustment_id).
- */
+/** #6558: a request never changes TeacherSingIn; an approved one points at the audit row that did (adjustment_id). */
 return new class extends Migration
 {
     public function up(): void

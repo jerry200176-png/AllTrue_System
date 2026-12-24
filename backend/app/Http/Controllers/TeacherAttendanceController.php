@@ -292,13 +292,8 @@ class TeacherAttendanceController extends Controller
             if ($closed = $this->closedMonthResponse((int) $signin->CampusID, [$signin->SignInDT, $request->input('new_signin_dt')])) {
                 return $closed;
             }
-            $adjustment = $this->applyAdjustment(
-                $signin,
-                (int) $authUser->id,
-                (string) $request->input('adjust_reason'),
-                (string) $request->input('new_signin_dt'),
-                $request->input('new_signout_dt'),
-            );
+            $adjustment = $this->applyAdjustment($signin, (int) $authUser->id, (string) $request->input('adjust_reason'),
+                (string) $request->input('new_signin_dt'), $request->input('new_signout_dt'));
 
             return response()->json([
                 'ok'            => true,
@@ -341,42 +336,41 @@ class TeacherAttendanceController extends Controller
         return null;
     }
 
-    /**
-     * The only code that changes a punch time: writes the audit row, then the punch.
-     * Call it inside a transaction with $signin already locked and the month checked.
-     */
+    /** The only code that changes a punch time: writes the audit row, then the punch. The caller has locked $signin and checked the month. */
     private function applyAdjustment(TeacherSignIn $signin, int $userId, string $reason, string $newIn, ?string $newOut): TeacherSignInAdjustment
     {
-        // #4144: a retried identical 補卡 (double click, flaky network) must not stack a second audit row. It is a retry only
-        // when the latest row is the same actor, reason and times within 2 minutes; anything else is its own audit entry.
-        // ponytail: no client Idempotency-Key on this endpoint; add one if the window proves too loose.
-        $same = fn ($a, $b) => ($a === null && $b === null) || ($a !== null && $b !== null && Carbon::parse($a)->equalTo(Carbon::parse($b)));
-        $last = TeacherSignInAdjustment::query()->where('teacher_signin_id', $signin->id)->orderByDesc('id')->first();
-        $recent = $last && TeacherSignInAdjustment::query()->whereKey($last->id)->whereRaw('created_at >= NOW() - INTERVAL 2 MINUTE')->exists(); // DB clock, as created_at uses
-        if ($last && (int) $last->adjusted_by_user_id === $userId
-            && (string) $last->adjust_reason === $reason
-            && $same($last->new_signin_dt, $newIn) && $same($last->new_signout_dt, $newOut)
-            && $recent) {
-            return $last;
-        }
-        $adj = TeacherSignInAdjustment::create([
-            'teacher_signin_id'   => $signin->id,
-            'adjusted_by_user_id' => $userId,
-            'adjust_reason'       => $reason,
-            'original_signin_dt'  => $signin->SignInDT,
-            'original_signout_dt' => $signin->SignOutDT,
-            'new_signin_dt'       => $newIn,
-            'new_signout_dt'      => $newOut,
-        ]);
+        return DB::transaction(function () use ($signin, $userId, $reason, $newIn, $newOut) {
+            // #4144: a retried identical 補卡 (double click, flaky network) must not stack a second audit row. It is a retry only
+            // when the latest row is the same actor, reason and times within 2 minutes; anything else is its own audit entry.
+            // ponytail: no client Idempotency-Key on this endpoint; add one if the window proves too loose.
+            $same = fn ($a, $b) => ($a === null && $b === null) || ($a !== null && $b !== null && Carbon::parse($a)->equalTo(Carbon::parse($b)));
+            $last = TeacherSignInAdjustment::query()->where('teacher_signin_id', $signin->id)->orderByDesc('id')->first();
+            $recent = $last && TeacherSignInAdjustment::query()->whereKey($last->id)->whereRaw('created_at >= NOW() - INTERVAL 2 MINUTE')->exists(); // DB clock, as created_at uses
+            if ($last && (int) $last->adjusted_by_user_id === $userId
+                && (string) $last->adjust_reason === $reason
+                && $same($last->new_signin_dt, $newIn) && $same($last->new_signout_dt, $newOut)
+                && $recent) {
+                return $last;
+            }
+            $adj = TeacherSignInAdjustment::create([
+                'teacher_signin_id'   => $signin->id,
+                'adjusted_by_user_id' => $userId,
+                'adjust_reason'       => $reason,
+                'original_signin_dt'  => $signin->SignInDT,
+                'original_signout_dt' => $signin->SignOutDT,
+                'new_signin_dt'       => $newIn,
+                'new_signout_dt'      => $newOut,
+            ]);
 
-        // 原始值已保存至 audit 表；主表改為補卡後的有效時間，前端才能正確顯示。
-        // Status（刷卡當下的判斷）不蓋掉，「已補卡」由 audit 表判斷。
-        $signin->SignInDT  = $newIn;
-        $signin->SignOutDT = $newOut; // null 代表未補簽退
-        $signin->MDT       = now();
-        $signin->save();
+            // 原始值已保存至 audit 表；主表改為補卡後的有效時間，前端才能正確顯示。
+            // Status（刷卡當下的判斷）不蓋掉，「已補卡」由 audit 表判斷。
+            $signin->SignInDT  = $newIn;
+            $signin->SignOutDT = $newOut; // null 代表未補簽退
+            $signin->MDT       = now();
+            $signin->save();
 
-        return $adj;
+            return $adj;
+        });
     }
 
     /**
@@ -390,14 +384,6 @@ class TeacherAttendanceController extends Controller
             'requested_signin_dt'  => 'required|date_format:Y-m-d H:i',
             'requested_signout_dt' => 'required|date_format:Y-m-d H:i',
             'reason'               => 'required|string|min:2|max:500',
-        ], [
-            'requested_signin_dt.required'     => '請填寫正確的上班時間',
-            'requested_signin_dt.date_format'  => '上班時間格式不正確',
-            'requested_signout_dt.required'    => '請填寫正確的下班時間',
-            'requested_signout_dt.date_format' => '下班時間格式不正確',
-            'reason.required'                  => '請填寫更正原因',
-            'reason.min'                       => '更正原因至少要寫兩個字',
-            'reason.max'                       => '更正原因最多 500 字',
         ]);
         $newIn  = $data['requested_signin_dt'] . ':00';
         $newOut = $data['requested_signout_dt'] . ':00';
@@ -460,17 +446,13 @@ class TeacherAttendanceController extends Controller
             ->join('TeacherSingIn as ts', 'ts.id', '=', 'r.teacher_signin_id')
             ->leftJoin('User as u', 'u.id', '=', 'r.teacher_id')
             ->where('r.status', 'pending')
+            ->when($campusIds !== null, fn ($q) => $q->whereIn('r.campus_id', $campusIds))
             ->orderBy('r.id')
             ->select([
-                'r.id', 'r.teacher_signin_id', 'r.teacher_id', 'r.campus_id',
-                DB::raw("COALESCE(u.Name, '') as teacher_name"),
-                DB::raw('DATE(ts.SignInDT) as date'),
+                'r.id', DB::raw("COALESCE(u.Name, '') as teacher_name"), DB::raw('DATE(ts.SignInDT) as date'),
                 'ts.SignInDT as sign_in_dt', 'ts.SignOutDT as sign_out_dt',
                 'r.requested_signin_dt', 'r.requested_signout_dt', 'r.reason', 'r.created_at',
             ]);
-        if ($campusIds !== null) {
-            $query->whereIn('r.campus_id', $campusIds);
-        }
 
         return response()->json(['data' => $query->get()]);
     }
@@ -485,10 +467,6 @@ class TeacherAttendanceController extends Controller
             'campus_id' => 'required|integer',
             'decision'  => 'required|in:approve,reject',
             'note'      => 'required_if:decision,reject|nullable|string|min:2|max:500',
-        ], [
-            'note.required_if' => '請填寫退回原因',
-            'note.min'         => '退回原因至少要寫兩個字',
-            'note.max'         => '退回原因最多 500 字',
         ]);
         $campusIds = $this->resolveEffectiveCampusIds($request);
         if ($campusIds instanceof \Illuminate\Http\JsonResponse) {
@@ -525,13 +503,8 @@ class TeacherAttendanceController extends Controller
                 if (! $this->correctionTimesFit($signin, $correction->requested_signin_dt, $correction->requested_signout_dt)) {
                     return response()->json(['message' => '申請的時間不正確，請退回並請老師重新申請'], 422);
                 }
-                $correction->adjustment_id = $this->applyAdjustment(
-                    $signin,
-                    $userId,
-                    '老師申請更正：' . $correction->reason,
-                    $correction->requested_signin_dt,
-                    $correction->requested_signout_dt,
-                )->id;
+                $correction->adjustment_id = $this->applyAdjustment($signin, $userId, '老師申請更正：' . $correction->reason,
+                    $correction->requested_signin_dt, $correction->requested_signout_dt)->id;
             }
             $correction->status = $approve ? 'approved' : 'rejected';
             $correction->decided_by_user_id = $userId;

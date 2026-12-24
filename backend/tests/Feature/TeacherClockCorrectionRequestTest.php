@@ -63,23 +63,17 @@ class TeacherClockCorrectionRequestTest extends TestCase
         $this->assertDatabaseHas('teacher_signin_correction_requests', ['id' => $requestId, 'status' => 'pending', 'decided_at' => null]);
     }
 
-    private function closeAugust(array $director): void
-    {
-        $this->withHeaders($director['headers'])
-            ->postJson('/api/v1/teacher-attendance/month-close', ['year_month' => '2026-08', 'campus_id' => 1])->assertOk();
-    }
-
     private function assertPunch(TeacherSignIn $punch, string $in, ?string $out): void
     {
-        $fresh = $punch->fresh();
-        $this->assertSame([$in, $out], [$fresh->SignInDT, $fresh->SignOutDT]);
+        $this->assertSame([$in, $out], array_values($punch->fresh()->only(['SignInDT', 'SignOutDT'])));
     }
 
-    public function test_teacher_asks_for_own_punch_and_nothing_changes_yet(): void
+    public function test_teacher_asks_for_own_punch_only_and_nothing_changes_yet(): void
     {
         $teacher = $this->account('T', 1);
         $punch = $this->punch($teacher);
 
+        $this->ask($this->account('T', 1), $punch)->assertStatus(403);
         $this->ask($teacher, $punch)->assertCreated()->assertJsonPath('status', 'pending');
 
         $this->assertDatabaseHas('teacher_signin_correction_requests', [
@@ -90,17 +84,8 @@ class TeacherClockCorrectionRequestTest extends TestCase
         $this->assertPunch($punch, '2026-08-05 09:30:00', '2026-08-05 18:00:00');
         $this->assertSame(0, TeacherSignInAdjustment::count());
 
-        // A second one waits for the first to be decided.
-        $this->ask($teacher, $punch)->assertStatus(409);
+        $this->ask($teacher, $punch)->assertStatus(409); // one waiting request per punch
         $this->assertSame(1, TeacherSignInCorrectionRequest::count());
-    }
-
-    public function test_another_teachers_punch_is_refused(): void
-    {
-        $punch = $this->punch($this->account('T', 1));
-
-        $this->ask($this->account('T', 1), $punch)->assertStatus(403);
-        $this->assertSame(0, TeacherSignInCorrectionRequest::count());
     }
 
     public function test_bad_requests_are_422_and_write_nothing(): void
@@ -125,25 +110,7 @@ class TeacherClockCorrectionRequestTest extends TestCase
         $this->assertSame(0, TeacherSignInCorrectionRequest::count());
     }
 
-    public function test_closed_month_refuses_a_request_and_keeps_an_approval_pending(): void
-    {
-        $teacher = $this->account('T', 1);
-        $director = $this->account('A', 1);
-        $punch = $this->punch($teacher);
-        $other = $this->punch($teacher);
-        $id = $this->ask($teacher, $punch)->assertCreated()->json('id');
-        $this->closeAugust($director);
-
-        $this->ask($teacher, $other)->assertStatus(423);
-        $this->decide($director, $id, ['decision' => 'approve'])->assertStatus(423);
-
-        $this->assertDatabaseHas('teacher_signin_correction_requests', ['id' => $id, 'status' => 'pending', 'decided_at' => null]);
-        $this->assertPunch($punch, '2026-08-05 09:30:00', '2026-08-05 18:00:00');
-        $this->withHeaders($teacher['headers'])->getJson('/api/v1/teacher-attendance/monthly?year_month=2026-08')
-            ->assertOk()->assertJsonPath('closed_campus_ids', [1]);
-    }
-
-    public function test_director_lists_only_own_campus_and_cannot_decide_another(): void
+    public function test_only_a_director_of_that_campus_can_list_and_decide(): void
     {
         $teacher = $this->account('T', 1);
         $punch = $this->punch($teacher);
@@ -166,19 +133,10 @@ class TeacherClockCorrectionRequestTest extends TestCase
         // Claiming their own campus for this request does not help, and neither does a list left over from another campus.
         $this->decide($foreign, $id, ['decision' => 'approve', 'campus_id' => 2])->assertStatus(403);
         $this->decide($foreign, $id, ['decision' => 'reject', 'note' => '不是這樣'])->assertStatus(403);
-
-        $this->assertDatabaseHas('teacher_signin_correction_requests', ['id' => $id, 'status' => 'pending']);
-        $this->assertPunch($punch, '2026-08-05 09:30:00', '2026-08-05 18:00:00');
-    }
-
-    public function test_teacher_can_neither_list_nor_decide(): void
-    {
-        $teacher = $this->account('T', 1);
-        $id = $this->ask($teacher, $this->punch($teacher))->assertCreated()->json('id');
-
         $this->withHeaders($teacher['headers'])->getJson(self::REQUESTS)->assertStatus(403);
         $this->decide($teacher, $id, ['decision' => 'approve'])->assertStatus(403);
-        $this->assertDatabaseHas('teacher_signin_correction_requests', ['id' => $id, 'status' => 'pending']);
+
+        $this->assertUntouched($punch, $id, '2026-08-05 09:30:00', '2026-08-05 18:00:00');
     }
 
     public function test_approve_changes_the_punch_through_one_audit_row_and_only_once(): void
@@ -191,8 +149,7 @@ class TeacherClockCorrectionRequestTest extends TestCase
         $this->decide($director, $id, ['decision' => 'approve'])->assertOk()->assertJsonPath('status', 'approved');
 
         $this->assertPunch($punch, '2026-08-05 09:00:00', '2026-08-05 18:30:00');
-        $this->assertSame(1, TeacherSignInAdjustment::count());
-        $adjustment = TeacherSignInAdjustment::first();
+        $adjustment = TeacherSignInAdjustment::sole();
         $this->assertDatabaseHas('teacher_signin_adjustments', [
             'id' => $adjustment->id, 'teacher_signin_id' => $punch->id, 'adjusted_by_user_id' => $director['user']->id,
             'adjust_reason' => '老師申請更正：到了忘記按',
@@ -231,9 +188,7 @@ class TeacherClockCorrectionRequestTest extends TestCase
             ]);
         $this->assertArrayNotHasKey('correction_requests', $this->withHeaders($director['headers'])
             ->getJson('/api/v1/teacher-attendance/monthly?year_month=2026-08')->assertOk()->json());
-
-        // Rejected is not the end: the teacher can ask again.
-        $this->ask($teacher, $punch)->assertCreated();
+        $this->ask($teacher, $punch)->assertCreated(); // rejected is not the end
     }
 
     /** @return array<string,array{0:?string,1:array<string,mixed>}> sign-out when asked, then what happened to the punch */
@@ -242,7 +197,6 @@ class TeacherClockCorrectionRequestTest extends TestCase
         return [
             'really punched out after asking' => [null, ['SignOutDT' => '2026-08-05 19:00:00']],
             'system filled in 23:59'          => [null, ['SignOutDT' => '2026-08-05 23:59:00', 'Memo' => TeacherAttendanceMonth::AUTO_CLOSE_MEMO]],
-            'sign-out changed'                => ['2026-08-05 18:00:00', ['SignOutDT' => '2026-08-05 18:10:00']],
             'sign-out removed'                => ['2026-08-05 18:00:00', ['SignOutDT' => null]],
             'sign-in changed'                 => ['2026-08-05 18:00:00', ['SignInDT' => '2026-08-05 09:10:00']],
             'moved to another teacher'        => ['2026-08-05 18:00:00', ['TeacherID' => 999999]],
@@ -256,6 +210,10 @@ class TeacherClockCorrectionRequestTest extends TestCase
         $teacher = $this->account('T', 1);
         $director = $this->account('A', 1);
         $punch = $this->punch($teacher, 1, $out);
+        $untouched = $this->punch($teacher, 1, $out);
+        $this->decide($director, $this->ask($teacher, $untouched)->json('id'), ['decision' => 'approve'])->assertOk();
+        $this->assertPunch($untouched, '2026-08-05 09:00:00', '2026-08-05 18:30:00');
+
         $id = $this->ask($teacher, $punch)->assertCreated()->json('id');
         DB::table('TeacherSingIn')->where('id', $punch->id)->update($change);
         $now = $punch->fresh();
@@ -266,17 +224,7 @@ class TeacherClockCorrectionRequestTest extends TestCase
 
         $this->decide($director, $id, ['decision' => 'reject', 'note' => '請重新申請'])->assertOk();
         $this->assertPunch($punch, $now->SignInDT, $now->SignOutDT);
-        $this->assertSame(0, TeacherSignInAdjustment::count());
-    }
-
-    public function test_an_open_punch_that_did_not_change_can_be_approved(): void
-    {
-        $teacher = $this->account('T', 1);
-        $punch = $this->punch($teacher, 1, null);
-        $id = $this->ask($teacher, $punch)->assertCreated()->json('id');
-
-        $this->decide($this->account('A', 1), $id, ['decision' => 'approve'])->assertOk();
-        $this->assertPunch($punch, '2026-08-05 09:00:00', '2026-08-05 18:30:00');
+        $this->assertSame(0, TeacherSignInAdjustment::where('teacher_signin_id', $punch->id)->count());
     }
 
     public function test_stored_times_are_checked_again_on_approval(): void

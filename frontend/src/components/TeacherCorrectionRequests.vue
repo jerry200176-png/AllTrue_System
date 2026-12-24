@@ -77,7 +77,6 @@ function start() {
   items.value = [];
   rejecting.value = null;
   actionError.value = '';
-  loadError.value = false;
   busy.value = false;
   load();
 }
