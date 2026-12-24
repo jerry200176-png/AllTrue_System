@@ -137,16 +137,21 @@ describe('useRescheduleChain', () => {
     expect(chain.panel.value.loading).toBe(false);
   });
 
-  it('saves a refusal as a note then asks again; a one-off no is only hidden', async () => {
-    const { chain, calls } = await setup({ 'POST scheduling-notes': ok({ id: 1 }) });
-    await chain.on.plan();
+  it('saves a refusal as a note then asks again; a one-off no is hidden and only counted', async () => {
+    const { chain, calls } = await setup({ 'POST scheduling-notes': ok({ id: 1 }), 'POST schedule-chain/refuse': ok({ recorded: true }) });
+    await chain.on.plan({ type: 'click' }); // the button passes its event: still a first ask
+    expect(calls.at(-1)[2].replan).toBeUndefined();
     await chain.on.refuse({ student_id: 2, student_name: '乙', kind: 'fixed' });
     expect(calls.slice(-2).map(c => c[1])).toEqual(['scheduling-notes', 'schedule-chain/plan']);
     expect(calls.at(-2)[2]).toEqual({ branch_id: 9, student_id: 2, kind: 'fixed' });
+    expect(calls.at(-1)[2].replan).toBe(true); // asking again is not a new proposal (#6468 numbers)
     const before = calls.length;
+    const first = chain.panel.value.options[0];
+    chain.on.dismiss(first);
     chain.on.dismiss(chain.panel.value.options[0]);
-    chain.on.dismiss(chain.panel.value.options[0]);
-    expect(calls.length).toBe(before);
+    chain.on.dismiss(first); // already gone: not counted twice
+    await flushPromises();
+    expect(calls.slice(before)).toEqual([['POST', 'schedule-chain/refuse', { branch_id: 9 }], ['POST', 'schedule-chain/refuse', { branch_id: 9 }]]);
     expect(chain.panel.value).toMatchObject({ options: [], emptyReason: '沒有別的排法了。請換一個新時間。' });
   });
 

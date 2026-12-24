@@ -98,6 +98,7 @@ POST api/v1/bugs/{id}/status
 POST api/v1/me/teacher-link => DELETE api/v1/me/teacher-link
 POST api/v1/schedule-chain/apply => POST api/v1/learning-records/reschedule-session (move each lesson back)
 POST api/v1/schedule-chain/plan => none: writes nothing, every trial is rolled back
+POST api/v1/schedule-chain/refuse => none: writes one usage count, no schedule or note changes (#6468)
 POST api/v1/scheduling-notes => DELETE api/v1/scheduling-notes/{id}
 POST mcp => none: read-only tools, changes no data (writes one audit row)
 POST oauth/authorize => none: sign-in form; an issued code is single use and expires in 60 seconds

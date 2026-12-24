@@ -39,6 +39,7 @@ class RescheduleChainController extends Controller
         return response()->json([
             'enabled' => $enabled,
             'notes_count' => $enabled ? $this->activeNotesQuery($campusId)->count() : 0,
+            'usage' => $enabled ? $this->usage($campusId) : null,
         ]);
     }
 
@@ -66,18 +67,20 @@ class RescheduleChainController extends Controller
 
     public function plan(Request $request): JsonResponse
     {
-        $wanted = $request->validate(self::WANTED);
+        // `replan`: the screen asks again after a "no" was saved or a note removed. Still the same proposal, not a new one.
+        $wanted = $request->validate(self::WANTED + ['replan' => 'sometimes|boolean']);
+        $replan = (bool) ($wanted['replan'] ?? false);
         $campus = $this->courseCampus($request, (int) $wanted['student_class_id'], $wanted['branch_id'] ?? null, $wanted);
         if ($campus instanceof JsonResponse) {
             return $campus;
         }
-        unset($wanted['branch_id']);
+        unset($wanted['branch_id'], $wanted['replan']);
         try {
             $result = $this->planner->plan($wanted, $campus, $this->userId($request));
         } catch (RescheduleSessionException $e) {
             return $this->failed($e);
         }
-        $this->record($request, 'schedule.chain.plan', $result['options'] ? 'proposed' : ($result['fits'] ? 'fits' : 'none'), count($result['options']));
+        $this->record($request, $campus, 'schedule.chain.plan', $result['options'] ? ($replan ? 'replanned' : 'proposed') : ($result['fits'] ? 'fits' : 'none'), count($result['options']));
 
         return response()->json($result);
     }
@@ -119,9 +122,21 @@ class RescheduleChainController extends Controller
         } catch (RescheduleSessionException $e) {
             return $this->failed($e);
         }
-        $this->record($request, 'schedule.chain.apply', 'applied', 1);
+        $this->record($request, $campus, 'schedule.chain.apply', 'applied', 1);
 
         return response()->json(['committed' => true]);
+    }
+
+    /** 「只有這次不行，不用記」: nothing to remember, but the phase-1 numbers need to know a proposal was turned down. */
+    public function refuseOnce(Request $request): JsonResponse
+    {
+        $campusId = (int) $request->validate(['branch_id' => 'required|integer|min:1'])['branch_id'];
+        if (!$this->mayUse($request, $campusId)) {
+            return response()->json(['message' => 'Forbidden'], 403);
+        }
+        $this->record($request, $campusId, 'schedule.chain.refuse', 'one_off', 1);
+
+        return response()->json(['recorded' => true]);
     }
 
     public function storeNote(Request $request): JsonResponse
@@ -144,7 +159,7 @@ class RescheduleChainController extends Controller
             $note = SchedulingNote::query()->whereNull('removed_at')->firstOrCreate($fact, [
                 'campus_id' => (int) $student->CampusID, 'created_by' => $this->userId($request),
             ]);
-            $this->record($request, 'schedule.chain.note', $data['kind'], 1);
+            $this->record($request, (int) $student->CampusID, 'schedule.chain.note', $data['kind'], 1);
 
             return response()->json($this->planner->presentNote($note, (string) $student->name), 201);
         });
@@ -222,11 +237,39 @@ class RescheduleChainController extends Controller
         return response()->json(['message' => $e->getMessage(), 'code' => $e->errorCode()] + $e->context(), $e->httpStatus());
     }
 
-    /** Counts only (how many plans were shown, applied, refused): the phase-1 exit test. */
-    private function record(Request $request, string $event, string $reason, int $rows): void
+    /**
+     * The phase-1 exit test, per campus, last 28 days: proposals shown, applied, turned down with a note, turned down once.
+     * Events written before 2026-12-24 carry no campus and are not counted.
+     *
+     * @return array{days: int, proposed: int, applied: int, refused_note: int, refused_once: int}
+     */
+    private function usage(int $campusId): array
+    {
+        $counts = ['days' => 28, 'proposed' => 0, 'applied' => 0, 'refused_note' => 0, 'refused_once' => 0];
+        $events = DB::table('security_audit_events')->where('campus_id', $campusId)
+            ->whereIn('event_type', ['schedule.chain.plan', 'schedule.chain.apply', 'schedule.chain.note', 'schedule.chain.refuse'])
+            ->where('occurred_at', '>=', now()->subDays(28))->get(['event_type', 'metadata']);
+        foreach ($events as $event) {
+            $reason = json_decode((string) $event->metadata, true)['reason_code'] ?? null;
+            $key = match ($event->event_type) {
+                'schedule.chain.plan' => $reason === 'proposed' ? 'proposed' : null,
+                'schedule.chain.apply' => 'applied',
+                'schedule.chain.note' => 'refused_note',
+                default => 'refused_once',
+            };
+            if ($key !== null) {
+                $counts[$key]++;
+            }
+        }
+
+        return $counts;
+    }
+
+    /** Counts only (how many plans were shown, applied, refused), each with its campus: the phase-1 exit test. */
+    private function record(Request $request, int $campusId, string $event, string $reason, int $rows): void
     {
         SecurityAuditEvent::append($event, 'success', [
-            'actor_type' => 'user', 'actor_id' => $this->userId($request), 'correlation_id' => $request->attributes->get('request_id'),
+            'campus_id' => $campusId, 'actor_type' => 'user', 'actor_id' => $this->userId($request), 'correlation_id' => $request->attributes->get('request_id'),
         ], ['reason_code' => $reason, 'row_count' => $rows]);
     }
 }

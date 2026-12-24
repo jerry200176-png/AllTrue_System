@@ -66,6 +66,28 @@ class RescheduleChainTest extends TestCase
         $this->assertSame(['scheduled', 'scheduled'], [$a->fresh()->Status, $b->fresh()->Status]);
     }
 
+    /** #6468 phase 1 exit test: each campus can see how many proposals it got, took and turned down. */
+    public function test_proposals_and_their_outcomes_are_counted_per_campus(): void
+    {
+        [$a, $b] = $this->clash();
+        $usage = fn () => $this->api()->getJson("/api/v1/schedule-chain?branch_id={$this->campus}")->assertOk()->json('usage');
+        $this->assertSame(['days' => 28, 'proposed' => 0, 'applied' => 0, 'refused_note' => 0, 'refused_once' => 0], $usage());
+
+        $this->plan($a)->assertOk();
+        // Asking again after a "no" is the same proposal, not a second one.
+        $this->api()->postJson('/api/v1/schedule-chain/plan', $this->wanted($a) + ['replan' => true])->assertOk();
+        $this->api()->postJson('/api/v1/schedule-chain/refuse', ['branch_id' => $this->campus])->assertOk()->assertJsonPath('recorded', true);
+        $this->api()->postJson('/api/v1/scheduling-notes', ['student_id' => StudentClass::whereKey($b->StudentClassID)->value('StudentID'), 'kind' => 'unavailable', 'weekday' => 7])->assertStatus(201);
+        $this->apply($a, $b, ['date' => '2026-09-02', 'start' => '18:00'])->assertOk();
+
+        $this->assertSame(['days' => 28, 'proposed' => 1, 'applied' => 1, 'refused_note' => 1, 'refused_once' => 1], $usage());
+        $this->assertSame(0, DB::table('security_audit_events')->where('event_type', 'like', 'schedule.chain.%')->whereNull('campus_id')->count());
+        // Another campus's director cannot add to this campus's numbers, and events older than 28 days drop out.
+        $this->api($this->director($this->secondCampus()))->postJson('/api/v1/schedule-chain/refuse', ['branch_id' => $this->campus])->assertForbidden();
+        DB::table('security_audit_events')->where('event_type', 'schedule.chain.apply')->update(['occurred_at' => now()->subDays(29)]);
+        $this->assertSame(0, $usage()['applied']);
+    }
+
     /** Real contracts have a weekly slot: the seat a student gives up for one date must really be free, and stay theirs next week. */
     public function test_swap_and_plan_work_for_weekly_contracts(): void
     {
