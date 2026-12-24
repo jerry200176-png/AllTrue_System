@@ -15,4 +15,9 @@ describe('httpFailureMessage', () => {
     expect(httpFailureMessage(502, {})).toContain('HTTP 502');
     expect(httpFailureMessage(500, null)).toContain('HTTP 500');
   });
+  it('turns known attendance / learning-record English messages into Chinese (TD-082)', () => {
+    expect(httpFailureMessage(409, { message: 'Attendance already recorded' })).toBe('這堂課已經有出缺勤紀錄');
+    expect(httpFailureMessage(422, { message: 'Session does not match class' })).toBe('這堂課不屬於所選的課程');
+    expect(httpFailureMessage(409, { message: 'Record already approved' })).toBe('這筆紀錄已經核准過了');
+  });
 });
