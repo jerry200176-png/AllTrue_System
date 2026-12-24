@@ -74,15 +74,14 @@ export function useRescheduleChain({ branchId, show, form, preview, error, getTo
   }, { immediate: true, flush: 'sync' });
   watch([form, () => form.value.new_date, () => form.value.new_start, () => form.value.duration_hours, () => form.value.subject], reset, { flush: 'sync' });
 
-  // `replan`: asked again after a "no" was saved or a note removed. The server counts it as the same proposal.
-  async function ask(replan) {
+  async function plan() {
     if (!enabled.value || !inScope(visitId)) return;
     reset();
     const mine = turn;
     error.value = '';
     loading.value = true;
     try {
-      const data = await call('POST', 'schedule-chain/plan', replan ? { ...wanted(), replan: true } : wanted());
+      const data = await call('POST', 'schedule-chain/plan', wanted());
       if (mine !== turn) return;
       options.value = data.options || [];
       notes.value = data.notes || [];
@@ -94,7 +93,6 @@ export function useRescheduleChain({ branchId, show, form, preview, error, getTo
       if (mine === turn) loading.value = false;
     }
   }
-  const plan = () => ask(false); // also a click handler: never pass the event on as `replan`
   /** Writes are never repeated on their own: one tap, one request, and the server's words on failure. */
   async function write(run) {
     if (submitting.value || !enabled.value || !inScope(visitId)) return;
@@ -120,23 +118,15 @@ export function useRescheduleChain({ branchId, show, form, preview, error, getTo
     if (await write(async () => {
       const data = await call('POST', 'scheduling-notes', { branch_id: Number(branchId.value), student_id, kind, weekday, start_time, end_time });
       if (!Number.isSafeInteger(data?.id) || data.id < 1) lost();
-    })) await ask(true);
+    })) await plan();
   }
   async function forget(note) {
     if (await write(async () => {
       const data = await call('DELETE', `scheduling-notes/${note.id}?branch_id=${Number(branchId.value)}`);
       if (data?.removed !== true) lost();
-    })) await ask(true);
+    })) await plan();
   }
   function dismiss(option) {
-    if (!options.value.some(o => o.key === option.key)) return;
-    // Only a count for the campus's numbers (#6468 phase 1). Nothing on screen depends on it, so a failure is silent.
-    const campus = Number(branchId.value);
-    Promise.resolve().then(getToken).then(token => fetchImpl('/api/v1/schedule-chain/refuse', {
-      method: 'POST', credentials: 'include',
-      headers: { Accept: 'application/json', Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ branch_id: campus }),
-    })).catch(() => {});
     options.value = options.value.filter(o => o.key !== option.key);
     if (!options.value.length) emptyReason.value = '沒有別的排法了。請換一個新時間。';
   }

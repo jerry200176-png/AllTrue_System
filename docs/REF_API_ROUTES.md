@@ -750,7 +750,6 @@
 | GET | `api/v1/schedule-chain` | `RescheduleChainController@show` | role+campus |
 | POST | `api/v1/schedule-chain/apply` | `RescheduleChainController@apply` | role+campus |
 | POST | `api/v1/schedule-chain/plan` | `RescheduleChainController@plan` | role+campus |
-| POST | `api/v1/schedule-chain/refuse` | `RescheduleChainController@refuseOnce` | role+campus |
 
 ## /api/v1/schedule-discrepancies
 

@@ -73,21 +73,6 @@ describe('SchedulingNotesDialog (#6468)', () => {
     expect(w.get(remove).attributes('disabled')).toBeUndefined();
   });
 
-  it('#6468 phase 1: shows the campus its own numbers, and nothing while there is nothing to count', async () => {
-    const answer = usage => vi.fn(async (url) => (url.includes('/schedule-chain?') ? ok({ enabled: true, notes_count: 0, usage }) : ok({ data: [] })));
-    const some = mountDialog(answer({ days: 28, proposed: 5, applied: 3, refused_note: 1, refused_once: 1 }));
-    await flushPromises();
-    await some.get(trigger).trigger('click');
-    await flushPromises();
-    expect(some.get('[data-testid="scheduling-usage"]').text()).toBe('近 4 週：系統提了 5 次排法，採用 3 次。');
-
-    const none = mountDialog(answer({ days: 28, proposed: 0, applied: 0, refused_note: 0, refused_once: 0 }));
-    await flushPromises();
-    await none.get(trigger).trigger('click');
-    await flushPromises();
-    expect(none.find('[data-testid="scheduling-usage"]').exists()).toBe(false);
-  });
-
   it('does not report an empty list for a malformed success response', async () => {
     const { w } = await openFixture(() => ok({}));
     expect(w.find('[role="alert"]').exists()).toBe(true);

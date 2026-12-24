@@ -20,11 +20,6 @@
           <DialogDescription>試排調課時會遵守這些紀錄，刪除後就不再限制。</DialogDescription>
         </DialogHeader>
 
-        <!-- #6468 phase 1: the campus sees its own numbers; shown only once there is something to count. -->
-        <p v-if="usage?.proposed > 0" class="tw:m-0 tw:text-sm tw:text-muted-foreground" data-testid="scheduling-usage">
-          近 4 週：系統提了 {{ usage.proposed }} 次排法，採用 {{ usage.applied }} 次。
-        </p>
-
         <div class="tw:space-y-3">
           <div v-if="error" role="alert" class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2 tw:rounded-md tw:border tw:border-destructive/40 tw:bg-destructive/10 tw:p-3 tw:text-sm tw:text-destructive">
             <span>{{ error }}</span>
@@ -100,7 +95,6 @@ const props = defineProps({
 
 const enabled = ref(false);
 const notesCount = ref(0);
-const usage = ref(null);
 const open = ref(false);
 const loading = ref(false);
 const deletingId = ref(null);
@@ -125,7 +119,7 @@ function clearVisit() {
   scopeSeq += 1;
   listSeq += 1;
   enabled.value = false;
-  notesCount.value = 0; usage.value = null;
+  notesCount.value = 0;
   open.value = false;
   loading.value = false;
   deletingId.value = null;
@@ -159,7 +153,7 @@ async function apiCall(visit, method, path) {
   if (!response.ok) {
     if (response.status === 403 || response.status === 401) {
       notes.value = [];
-      notesCount.value = 0; usage.value = null;
+      notesCount.value = 0;
     }
     if (method === 'DELETE' && response.status >= 500) throw uncertain();
     throw new Error(/[\u4e00-\u9fff]/.test(data?.message || '') ? data.message : '操作未完成，請重新整理後再試。');
@@ -178,7 +172,6 @@ watch(() => Number(props.branchId) || 0, async (campus) => {
     if (!current(my)) return;
     enabled.value = answer?.enabled === true;
     notesCount.value = enabled.value ? Number(answer?.notes_count) || 0 : 0;
-    usage.value = enabled.value ? answer?.usage ?? null : null;
   } catch {
     if (current(my)) enabled.value = false;
   }
