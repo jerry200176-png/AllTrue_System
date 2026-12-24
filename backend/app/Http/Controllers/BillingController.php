@@ -770,7 +770,7 @@ class BillingController extends Controller
             'campus_id' => $invoice->student->CampusID ?? null,
         ]);
 
-        return response()->json([
+        $payload = [
             'invoice_id'   => $invoice->id,
             // #6573: the send button is always there; the screen says up front when no parent can receive it.
             'parent_line_bound' => app(\App\Services\Line\ParentLinePush::class)->bindings((int) $invoice->student->getKey(), (int) $invoice->student->CampusID)->count(),
@@ -797,7 +797,27 @@ class BillingController extends Controller
             (int) $invoice->student->id,
             (int) $invoice->student->CampusID,
             $invoice->billing_period ?: substr((string) $invoice->IssueDate, 0, 7),
+        );
+
+        // #6573: the picture is drawn from this payload; a send must come back with the same snapshot.
+        return response()->json($payload + ['send_snapshot' => self::slipSnapshot($payload, (int) ($payload['remaining'] ?? 0))]);
+    }
+
+    /**
+     * What a parent is asked for: which bill or course, which period, how much, by when, and the unpaid 代收款.
+     * The slip payload carries it and the send compares it, so a picture never goes out beside newer amounts (#6573).
+     */
+    public static function slipSnapshot(array $slip, int $amount): string
+    {
+        $fees = array_values(array_map(
+            fn ($fee) => [(string) ($fee['title'] ?? ''), (int) ($fee['amount'] ?? 0)],
+            array_filter($slip['pass_through'] ?? [], fn ($fee) => ($fee['status'] ?? '') !== 'paid'),
         ));
+
+        return md5(json_encode([
+            (int) ($slip['invoice_id'] ?? 0), (int) ($slip['student_class_id'] ?? 0), (int) ($slip['payable_invoice_id'] ?? 0),
+            (string) ($slip['billing_period'] ?? ''), $amount, substr((string) ($slip['due_date'] ?? ''), 0, 10), $fees,
+        ]));
     }
 
     /**
@@ -807,6 +827,17 @@ class BillingController extends Controller
      * re-decided; the client never supplies text.
      */
     public function sendToParents(Request $request, Invoice $invoice)
+    {
+        $request->validate(['snapshot' => 'sometimes|string|max:64']);
+
+        return $this->sendInvoiceSlip($request, $invoice, $request->input('snapshot'), null);
+    }
+
+    /**
+     * @param  ?string  $snapshot  the slipData() snapshot the picture was drawn from; null when the caller compared its own
+     * @param  ?int  $mustOwe  the amount a course slip showed for this bill (#6573); the bill must still owe exactly that
+     */
+    public function sendInvoiceSlip(Request $request, Invoice $invoice, ?string $snapshot, ?int $mustOwe)
     {
         // The slip picture the director is looking at (Founder 2026-12-23: parents get the picture). LINE's preview
         // limit is 1MB and one file serves both fields, as for swipe photos. The amounts in the text stay the server's.
@@ -823,6 +854,10 @@ class BillingController extends Controller
             return response()->json(['message' => '這張帳單現在不需要請家長繳費（已收清、已作廢，或金額還沒確認），所以沒有傳送。'], 422);
         }
 
+        if (($snapshot !== null && $snapshot !== ($slip['send_snapshot'] ?? null)) || ($mustOwe !== null && $mustOwe !== (int) $remaining)) {
+            return self::slipChanged();
+        }
+
         $lines = ['親愛的家長您好，', '', "{$slip['student_name']} 同學的繳費單："];
         foreach ($slip['items'] as $item) {
             $lines[] = '．' . $item['description'] . ($item['amount'] !== null ? '　NT$ ' . number_format((int) $item['amount']) : '');
@@ -834,7 +869,23 @@ class BillingController extends Controller
         $lines[] = '待繳金額：NT$ ' . number_format((int) $remaining);
         array_push($lines, ...self::slipClosingLines($slip));
 
-        return $this->pushSlipToParents($request, (int) $invoice->student->getKey(), (int) $invoice->student->CampusID, implode("\n", $lines), 'invoice', (int) $invoice->id);
+        // One debt, one send: the bill's own key, and each course on it at this amount, so the same money cannot go out
+        // again through the course's slip (#6573). A changed amount is a new key and may be sent after a new confirm.
+        $text = implode("\n", $lines);
+        $courseIds = collect([$invoice->StudentClassID])->merge($invoice->items()->pluck('StudentClassID'))->filter()->map(fn ($id) => (int) $id)->unique();
+        $keys = $courseIds->map(fn ($id) => self::courseDebtKey($id, (int) $remaining))->prepend('invoice_send_parents:' . $invoice->id . ':' . md5($text))->all();
+
+        return $this->pushSlipToParents($request, (int) $invoice->student->getKey(), (int) $invoice->student->CampusID, $text, 'invoice', (int) $invoice->id, $keys);
+    }
+
+    public static function courseDebtKey(int $studentClassId, int $amount): string
+    {
+        return "slip_debt_sent:class:{$studentClassId}:{$amount}";
+    }
+
+    public static function slipChanged()
+    {
+        return response()->json(['message' => '這張繳費單的金額剛剛有變動，沒有傳送。請看更新後的金額再按一次。', 'code' => 'slip_changed'], 409);
     }
 
     /** The end of every parent slip message: unpaid 代收款 listed apart, the due date, the closing line. */
@@ -862,7 +913,7 @@ class BillingController extends Controller
      * #6573: one delivery path for a slip sent by its bill and a slip sent by its course (no bill yet): same binding
      * check, replay guard, picture store and audit record. The caller has authorized the campus and built the text.
      */
-    public function pushSlipToParents(Request $request, int $studentId, int $campusId, string $text, string $subjectType, int $subjectId)
+    public function pushSlipToParents(Request $request, int $studentId, int $campusId, string $text, string $subjectType, int $subjectId, array $replayKeys)
     {
         $parents = app(\App\Services\Line\ParentLinePush::class);
         $bindings = $parents->bindings($studentId, $campusId);
@@ -872,11 +923,17 @@ class BillingController extends Controller
         }
 
         // Same replay guard as ParentPortalController::sendPaymentMessage(): a lost response or a second director
-        // must not message parents twice. Released below when nothing was delivered, so a retry can go out.
-        $replayKey = $subjectType . '_send_parents:' . $subjectId . ':' . md5($text);
-        if (!\Illuminate\Support\Facades\Cache::add($replayKey, 1, now()->addMinutes(10))) {
-            return response()->json(['message' => '這張繳費單正在傳送或剛傳過，10 分鐘內不會重複傳。'], 409);
+        // must not message parents twice. Every key is taken or none; released below when nothing was delivered.
+        $taken = [];
+        foreach ($replayKeys as $key) {
+            if (!\Illuminate\Support\Facades\Cache::add($key, 1, now()->addMinutes(10))) {
+                array_map(fn ($k) => \Illuminate\Support\Facades\Cache::forget($k), $taken);
+
+                return response()->json(['message' => '這張繳費單正在傳送或剛傳過，10 分鐘內不會重複傳。'], 409);
+            }
+            $taken[] = $key;
         }
+        $release = fn () => array_map(fn ($k) => \Illuminate\Support\Facades\Cache::forget($k), $taken);
 
         $messages = [['type' => 'text', 'text' => $text]];
         if ($request->hasFile('image')) {
@@ -891,7 +948,7 @@ class BillingController extends Controller
                 $stored = false;
             }
             if ($stored === false) {
-                \Illuminate\Support\Facades\Cache::forget($replayKey); // nothing went out: a retry must be possible
+                $release(); // nothing went out: a retry must be possible
 
                 return response()->json(['message' => '繳費單圖片存不起來，沒有傳送。請稍後再試，或改用下載圖片。'], 500);
             }
@@ -917,7 +974,7 @@ class BillingController extends Controller
         ], ['row_count' => $sent, 'method' => $request->hasFile('image') ? 'text_and_image' : 'text']);
 
         if ($sent === 0) {
-            \Illuminate\Support\Facades\Cache::forget($replayKey);
+            $release();
 
             return response()->json(['message' => '傳送失敗，LINE 沒有收到。請稍後再試，或改用「複製文字」。', 'sent' => 0, 'total' => $bindings->count()], 502);
         }

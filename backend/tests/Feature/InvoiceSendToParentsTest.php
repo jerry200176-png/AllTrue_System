@@ -131,43 +131,69 @@ class InvoiceSendToParentsTest extends TestCase
             && !str_contains($r['messages'][0]['text'], '已繳教材費'));
     }
 
-    /** #6573 (Founder 2026-12-24): nobody has to issue a bill first, and the slip says up front whether a parent is bound. */
+    /** #6573 (Founder 2026-12-24): nobody has to issue a bill first; only a confirmed amount goes out, once per debt. */
     public function test_a_slip_is_sent_by_its_course_with_or_without_a_bill(): void
     {
         Http::fake(['api.line.me/*' => Http::response([], 200)]);
         $headers = ['Authorization' => 'Bearer ' . $this->directorToken()];
         DB::table('Campus')->updateOrInsert(['id' => 1], ['name' => '測試校', 'messaging_channel_token' => 'tok']);
         $student = Student::create(['name' => '課程寄送', 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
-        $course = fn (int $charge) => \App\Models\StudentClass::create([
+        $course = fn (int $charge, array $o = []) => \App\Models\StudentClass::create($o + [
             'StudentID' => $student->id, 'GradeID' => 1, 'SubjectID' => 1, 'TeacherID' => 99, 'by1' => 1, 'Period' => 4,
             'StartDate' => '2026-04-01', 'TotalHours' => 20, 'Charge' => $charge, 'Paid' => 0, 'Rate' => 0, 'MDate' => now(),
             'Stop' => 0, 'ScheduleMode' => 'count', 'SessionCount' => 8, 'SessionDuration' => 60, 'RemainingSessions' => 4,
             'ClassType' => 'one_on_one', 'UsedSessions' => 0,
         ]);
+        $slipUrl = fn ($c) => "/api/v1/alerts/tuition-slip/{$c->ID}";
+        $snapshot = fn ($c) => $this->getJson($slipUrl($c), $headers)->assertOk()->json('send_snapshot');
+        $send = fn ($c, $snap) => $this->postJson($slipUrl($c) . '/send-to-parents', array_filter(['snapshot' => $snap]), $headers);
         $unbilled = $course(8800);
         $billed = $course(6600);
-        Invoice::create(['StudentID' => $student->id, 'StudentClassID' => $billed->ID, 'IssueDate' => '2026-12-01', 'DueDate' => '2026-12-15',
+        $bill = Invoice::create(['StudentID' => $student->id, 'StudentClassID' => $billed->ID, 'IssueDate' => '2026-12-01', 'DueDate' => '2026-12-15',
             'TotalAmount' => 6600, 'PaidAmount' => 0, 'Status' => 'unpaid']);
+        InvoiceItem::create(['InvoiceID' => $bill->id, 'Description' => '學費', 'Amount' => 6600]);
 
         // No bound parent: the slip says so, and a send is refused with nothing pushed.
-        $this->getJson("/api/v1/alerts/tuition-slip/{$unbilled->ID}", $headers)->assertOk()->assertJsonPath('parent_line_bound', 0);
-        $this->postJson("/api/v1/alerts/tuition-slip/{$unbilled->ID}/send-to-parents", [], $headers)->assertStatus(422);
-        Http::assertNothingSent();
-
+        $this->getJson($slipUrl($unbilled), $headers)->assertOk()->assertJsonPath('parent_line_bound', 0);
+        $send($unbilled, $snapshot($unbilled))->assertStatus(422);
         StudentLineBinding::create([
             'student_id' => $student->id, 'line_user_id' => 'Uparent1', 'campus_id' => 1,
             'bound_at' => now(), 'verified_at' => now(), 'verification_method' => 'contact_phone',
         ]);
-        $this->getJson("/api/v1/alerts/tuition-slip/{$unbilled->ID}", $headers)->assertOk()->assertJsonPath('parent_line_bound', 1);
+        $this->getJson($slipUrl($unbilled), $headers)->assertOk()->assertJsonPath('parent_line_bound', 1);
 
-        // No bill yet: the amount on the slip goes out, recorded against the course.
-        $this->postJson("/api/v1/alerts/tuition-slip/{$unbilled->ID}/send-to-parents", [], $headers)->assertOk()->assertJson(['sent' => 1, 'total' => 1]);
-        Http::assertSent(fn ($r) => str_contains($r['messages'][0]['text'], '待繳金額：NT$ 8,800') && $r['to'] === 'Uparent1');
-        $this->postJson("/api/v1/alerts/tuition-slip/{$unbilled->ID}/send-to-parents", [], $headers)->assertStatus(409);
+        // The picture's snapshot is required, and one drawn before the fee changed sends nothing.
+        $send($unbilled, null)->assertStatus(422);
+        $old = $snapshot($unbilled);
+        $unbilled->forceFill(['Charge' => 9900])->save();
+        $send($unbilled, $old)->assertStatus(409)->assertJsonPath('code', 'slip_changed');
+        // Not a confirmed amount: a package member, a waived contract, another campus's director.
+        $member = $course(5000, ['PackageID' => 77]);
+        $this->assertNotSame(200, $this->postJson($slipUrl($member) . '/send-to-parents', ['snapshot' => 'x'], $headers)->status());
+        $waived = $course(5000, ['closed_reason' => 'waived']);
+        $send($waived, 'x')->assertStatus(422);
+        $other = User::create(['LoginName' => 'director-other@example.com', 'Name' => '他校主任', 'PSW' => 'secret', 'type' => 'A', 'phone' => 912345679]);
+        UserCampus::create(['CampusID' => 2, 'UserID' => $other->id, 'Admin' => 1, 'Approved' => 1]);
+        AuthToken::create(['user_id' => $other->id, 'token' => 'othercampustoken0000000000000000', 'expires_at' => now()->addDay()]);
+        $this->postJson($slipUrl($unbilled) . '/send-to-parents', ['snapshot' => 'x'], ['Authorization' => 'Bearer othercampustoken0000000000000000'])->assertStatus(403);
+        Http::assertNothingSent();
 
-        // A course that already has a bill goes out as that bill (same text and record as the bill's own button).
-        $this->postJson("/api/v1/alerts/tuition-slip/{$billed->ID}/send-to-parents", [], $headers)->assertOk();
+        // After looking again the same button sends exactly once, at the amount now on the slip.
+        $send($unbilled, $snapshot($unbilled))->assertOk()->assertJson(['sent' => 1, 'total' => 1]);
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($r) => str_contains($r['messages'][0]['text'], '待繳金額：NT$ 9,900') && $r['to'] === 'Uparent1');
+        $send($unbilled, $snapshot($unbilled))->assertStatus(409);
+        // The same debt through the other door: a bill issued for that course at that amount is not sent again.
+        $issued = Invoice::create(['StudentID' => $student->id, 'StudentClassID' => $unbilled->ID, 'IssueDate' => '2026-12-01', 'DueDate' => '2026-12-15',
+            'TotalAmount' => 9900, 'PaidAmount' => 0, 'Status' => 'unpaid']);
+        InvoiceItem::create(['InvoiceID' => $issued->id, 'Description' => '學費', 'Amount' => 9900]);
+        $this->postJson("/api/v1/invoices/{$issued->id}/send-to-parents", [], $headers)->assertStatus(409);
+        Http::assertSentCount(1);
+
+        // A course that already has a bill goes out as that bill, and that bill's own button is then refused too.
+        $send($billed, $snapshot($billed))->assertOk();
         Http::assertSent(fn ($r) => str_contains($r['messages'][0]['text'], '待繳金額：NT$ 6,600'));
+        Http::assertSentCount(2);
         $this->assertSame(2, DB::table('security_audit_events')->where(['event_type' => 'invoice_slip.manual_send', 'outcome' => 'success'])->count());
     }
 

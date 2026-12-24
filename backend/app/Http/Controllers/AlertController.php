@@ -1006,34 +1006,46 @@ class AlertController extends Controller
      * Only allowed for Paid != 1 (unpaid).
      */
     /**
-     * #6573 (Founder 2026-12-24): a slip can be sent without anyone issuing a bill first. tuitionSlipData() authorizes
-     * and refuses everything that cannot be collected yet; a course that already has a bill goes out as that bill.
+     * #6573 (Founder 2026-12-24): the send button is on every slip. A course whose bill exists goes out as that bill.
+     * With no bill, only a confirmed amount is asked for: a count contract outside any package, at its own stored fee.
+     * Every other shape (package member, monthly month with no bill, estimate) is still an estimate and sends nothing.
      */
     public function sendTuitionSlip(Request $request, int $studentClassId)
     {
-        $request->validate(['image' => 'sometimes|file|mimes:jpeg,png|max:1024']);
-        $response = $this->tuitionSlipData($request, $studentClassId);
+        $request->validate(['image' => 'sometimes|file|mimes:jpeg,png|max:1024', 'snapshot' => 'required|string|max:64']);
+        $response = $this->tuitionSlipData($request, $studentClassId); // authorizes first; refuses what has no slip at all
         if ($response->getStatusCode() !== 200) {
             return $response;
         }
         $slip = $response->getData(true);
+        if ($request->input('snapshot') !== ($slip['send_snapshot'] ?? null)) {
+            return BillingController::slipChanged();
+        }
+        $amount = self::slipShownAmount($slip);
         $billing = app(BillingController::class);
         $invoice = (int) ($slip['payable_invoice_id'] ?? 0) > 0 ? Invoice::find((int) $slip['payable_invoice_id']) : null;
-        if ($invoice) {
-            return $billing->sendToParents($request, $invoice);
+        if ($invoice && ($slip['payable_status'] ?? null) === 'invoiced') {
+            return $billing->sendInvoiceSlip($request, $invoice, null, $amount); // the bill's own rules decide; it must owe what the picture shows
         }
-        // The amount the slip picture shows (billingDocumentView.js paymentSlipView).
-        $amount = ($slip['payable_status'] ?? null) === 'invoiced' && ($slip['payable_amount'] ?? null) !== null
-            ? (int) ($slip['payable_outstanding'] ?? $slip['payable_amount'])
-            : (int) ($slip['estimated_amount'] ?? 0);
-        if ($amount <= 0) {
-            return response()->json(['message' => '這張繳費單沒有待繳金額，所以沒有傳送。'], 422);
+        $sc = StudentClass::with('student')->findOrFail($studentClassId);
+        $status = $this->payableResolver->courseStatusesByStudentClassIds([$studentClassId], [$sc])[$studentClassId]['status'] ?? null;
+        $fee = (int) ($sc->getAttribute('Charge') ?? 0);
+        if ($invoice || $status !== 'unbilled' || ($sc->ScheduleMode ?? 'count') !== 'count' || $sc->isPartOfPackage() || $fee <= 0 || $amount !== $fee) {
+            return response()->json(['message' => '這張繳費單的金額還是預估，系統不能代為向家長請款，所以沒有傳送。請先用「複製文字」或「下載圖片」。', 'code' => 'slip_not_confirmed'], 422);
         }
-        $student = StudentClass::with('student')->findOrFail($studentClassId)->student;
         $lines = ['親愛的家長您好，', '', "{$slip['student_name']} 同學的繳費單：", "．{$slip['subject']}　NT$ " . number_format($amount), '待繳金額：NT$ ' . number_format($amount)];
         array_push($lines, ...BillingController::slipClosingLines($slip));
 
-        return $billing->pushSlipToParents($request, (int) $student->id, (int) $student->CampusID, implode("\n", $lines), 'student_class', $studentClassId);
+        return $billing->pushSlipToParents($request, (int) $sc->student->id, (int) $sc->student->CampusID, implode("\n", $lines), 'student_class', $studentClassId,
+            [BillingController::courseDebtKey($studentClassId, $amount)]);
+    }
+
+    /** The amount the slip picture shows (billingDocumentView.js paymentSlipView). */
+    private static function slipShownAmount(array $slip): int
+    {
+        return ($slip['payable_status'] ?? null) === 'invoiced' && ($slip['payable_amount'] ?? null) !== null
+            ? (int) ($slip['payable_outstanding'] ?? $slip['payable_amount'])
+            : (int) ($slip['estimated_amount'] ?? 0);
     }
 
     public function tuitionSlipData(Request $request, int $studentClassId)
@@ -1221,7 +1233,7 @@ class AlertController extends Controller
             'campus_id' => $student->CampusID,
         ]);
 
-        return response()->json([
+        $payload = [
             'student_class_id' => $sc->ID,
             'student_name'     => $student->name ?? '—',
             'parent_line_bound' => app(\App\Services\Line\ParentLinePush::class)->bindings((int) $student->id, (int) $student->CampusID)->count(), // #6573
@@ -1258,7 +1270,10 @@ class AlertController extends Controller
                 $mode === 'date' => $this->monthlyBilling->slipSessionDetailsForPeriod($sc, $billingPeriod, $priceFrom, $priceTo),
                 default => ClassSession::sessionsForPaymentSlip($slipCourseIds, $billing['period_start'], $billing['period_end']),
             },
-        ] + FeeCharge::slipBlock((int) $student->id, (int) $student->CampusID, $billingPeriod)); // #439: beside tuition, never in it
+        ] + FeeCharge::slipBlock((int) $student->id, (int) $student->CampusID, $billingPeriod); // #439: beside tuition, never in it
+
+        // #6573: the picture is drawn from this payload; a send must come back with the same snapshot.
+        return response()->json($payload + ['send_snapshot' => BillingController::slipSnapshot($payload, self::slipShownAmount($payload))]);
     }
 
     /**

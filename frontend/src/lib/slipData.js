@@ -33,6 +33,7 @@ export async function loadSlipData({ invoiceId = null, studentClassId = null } =
 export async function sendSlipToParents(slip, image) {
   const form = new FormData();
   form.append('image', image, 'slip.jpg');
+  if (slip.send_snapshot) form.append('snapshot', slip.send_snapshot); // the server refuses a slip that changed since it was drawn
   const path = slip.invoice_id ? `invoices/${slip.invoice_id}` : `alerts/tuition-slip/${slip.student_class_id}`;
   const resp = await trackedFetch(`/api/v1/${path}/send-to-parents`, {
     method: 'POST', headers: { Accept: 'application/json', Authorization: `Bearer ${getToken()}` }, body: form,
