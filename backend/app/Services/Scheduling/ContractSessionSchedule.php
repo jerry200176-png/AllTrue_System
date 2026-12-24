@@ -148,6 +148,57 @@ class ContractSessionSchedule
     }
 
     /**
+     * #6582: dates whose lesson was moved to another day, per class (any date, one query). The lesson row keeps its
+     * original slot, so that day has no row and must not be planned again. A day with a second contract time stays
+     * until every time was moved. Remove these after the contract walk: the moved lesson still uses one of the N.
+     *
+     * @param  iterable<StudentClass>  $classes
+     * @return array<int, array<string, bool>>
+     */
+    public static function movedAwayDatesByClass(iterable $classes): array
+    {
+        $byId = [];
+        foreach ($classes as $class) {
+            $byId[(int) $class->ID] = $class;
+        }
+        if ($byId === []) {
+            return [];
+        }
+        $rows = ClassSession::query()
+            ->whereIn('StudentClassID', array_keys($byId))
+            ->whereNotNull('OriginalSessionDate')
+            ->whereColumn('OriginalSessionDate', '!=', 'SessionDate')
+            ->toBase()
+            ->get(['StudentClassID', 'OriginalSessionDate', 'OriginalStartTimeHM', 'Status']);
+
+        $movedTimes = [];
+        foreach ($rows as $row) {
+            if (in_array(strtolower((string) $row->Status), [SessionStatus::CANCELLED, SessionStatus::VOIDED], true)) {
+                continue;
+            }
+            $movedTimes[(int) $row->StudentClassID][substr((string) $row->OriginalSessionDate, 0, 10)][substr((string) $row->OriginalStartTimeHM, 0, 5)] = true;
+        }
+
+        $out = [];
+        foreach ($movedTimes as $classId => $dates) {
+            foreach ($dates as $date => $times) {
+                $contractTimes = [];
+                foreach (['', '1', '2', '3', '4', '5', '6'] as $n) {
+                    $time = substr(trim((string) ($byId[$classId]->{'time' . $n} ?? '')), 0, 5);
+                    if ($time !== '' && (int) ($byId[$classId]->{'week' . $n} ?? 0) === Carbon::parse($date)->dayOfWeekIso) {
+                        $contractTimes[$time] = true;
+                    }
+                }
+                if (count($times) >= count($contractTimes)) {
+                    $out[$classId][$date] = true;
+                }
+            }
+        }
+
+        return $out;
+    }
+
+    /**
      * 堂數制：從第一堂日開始，依排課星期與請假/調課/加課，算出恰好 N 堂的有效日期（請假會讓結束日往後推）。
      */
     public static function computeEffectiveSessionDates(string $startDate, int $n, array $daysOfWeek, array $leaveSet, array $scheduledSet, array $cancelledSet = []): array

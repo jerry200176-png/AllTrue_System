@@ -117,6 +117,7 @@ class ClassSessionIndexProjectionService
         // Contract-wide cancelled ClassSession dates (any date, one batched query) are skipped by the
         // count-mode walk, matching /student-classes/session-dates.
         $cancelledByClass = ContractSessionSchedule::cancelledDatesByClass(array_map('intval', $classIds));
+        $movedByClass = ContractSessionSchedule::movedAwayDatesByClass($classes); // #6582: same rule as session-dates
 
         $reader = app(SessionProjectionReadService::class);
         /** @var array<string, list<array<string, mixed>>> $projectedByClass */
@@ -210,7 +211,7 @@ class ClassSessionIndexProjectionService
 
             $projected = $reader->buildProjectedFromEffectiveDates(
                 $classId,
-                $effectiveDates,
+                array_values(array_diff($effectiveDates, array_keys($movedByClass[$classId] ?? []))),
                 $materialized,
                 $class
             );

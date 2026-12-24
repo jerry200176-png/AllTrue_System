@@ -531,7 +531,7 @@
                               :title="projectedChipTitle(c, u)"
                               @click="openSessionEdit(c, (u.date || '').slice(0,10), u.id, u)"
                             >
-                              <template v-if="getSessionNumber(c, (u.date || '').slice(0,10), u.id)"><span class="chip-seq">第{{ getSessionNumber(c, (u.date || '').slice(0,10), u.id) }}堂</span></template><span class="chip-date">{{ formatSessionChipDate(u) }}</span><template v-if="u.isProjected"><span class="chip-state chip-state--projected">預排</span></template><template v-else-if="getSessionStateLabel(c, (u.date || '').slice(0,10), u.id)"><span class="chip-state">{{ getSessionStateLabel(c, (u.date || '').slice(0,10), u.id) }}</span></template><template v-if="u.isContractException"><span class="chip-state">例外</span></template><template v-if="u.beforeContractStart"><span class="chip-state chip-state--outside" title="這堂課的日期早於合約開始日，已歸到這份合約">合約期間外</span></template><template v-if="showSessionNotes && isUserNote(u.note)"><span class="chip-note-text">{{ u.note }}</span></template>
+                              <template v-if="getSessionNumber(c, (u.date || '').slice(0,10), u.id)"><span class="chip-seq">第{{ getSessionNumber(c, (u.date || '').slice(0,10), u.id) }}堂</span></template><span class="chip-date">{{ formatSessionChipDate(u) }}</span><template v-if="u.isProjected"><span class="chip-state chip-state--projected">{{ projectedSessionLabel(u.date) }}</span></template><template v-else-if="getSessionStateLabel(c, (u.date || '').slice(0,10), u.id)"><span class="chip-state">{{ getSessionStateLabel(c, (u.date || '').slice(0,10), u.id) }}</span></template><template v-if="u.isContractException"><span class="chip-state">例外</span></template><template v-if="u.beforeContractStart"><span class="chip-state chip-state--outside" title="這堂課的日期早於合約開始日，已歸到這份合約">合約期間外</span></template><template v-if="showSessionNotes && isUserNote(u.note)"><span class="chip-note-text">{{ u.note }}</span></template>
                             </button>
                           </div>
                           <div v-if="showCancelledSessions.has(c.id) && movedOrCancelledUnits(c).length > 0" class="dates-chip-grid cancelled-sessions-grid" style="margin-top:8px">
@@ -1564,7 +1564,7 @@ import {
 } from '../lib/courseEditability';
 import { useCourseSessionsDisplay, SESSION_CHIP_FILTERS } from '../composables/course-management/useCourseSessionsDisplay';
 import { useMonthlyAttendanceSummary } from '../composables/course-management/useMonthlyAttendanceSummary';
-import { isSessionModeCourse } from '../lib/sessionPlanningStatus';
+import { isSessionModeCourse, projectedSessionLabel } from '../lib/sessionPlanningStatus';
 import { useRescheduleAndMakeup } from '../composables/course-management/useRescheduleAndMakeup';
 import { useSessionEditFlow } from '../composables/course-management/useSessionEditFlow';
 import { lessonPickerKey, useCourseRowActions } from '../composables/course-management/useCourseRowActions';
@@ -1995,9 +1995,9 @@ function projectedChipTitle(course, unit) {
     return getSessionTooltip(course, String(unit?.date || '').slice(0, 10), unit?.id);
   }
   if (canMaterializeProjectedSession(course)) {
-    return '預排日期（月結固定時段）；點擊後建立正式堂次並開啟編輯';
+    return `${projectedSessionLabel(unit.date)}日期（月結固定時段）；點擊後建立正式堂次並開啟編輯`;
   }
-  return '預排日期（尚未建立正式堂次）；點擊後可手動補排';
+  return `${projectedSessionLabel(unit.date)}日期（尚未建立正式堂次）；點擊後可手動補排`;
 }
 
 async function retryLoadCourseSessions(course) {

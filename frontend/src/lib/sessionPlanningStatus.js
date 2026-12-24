@@ -5,6 +5,7 @@
  * package_remaining / pool leftover as member-course scheduling capacity.
  */
 import { isPackageMember } from './courseMoneyState.js';
+import { ymdInTaipei } from './sessionDates.js';
 
 export function isSessionModeCourse(course) {
   const paymentType = String(course?.payment_type || '').trim();
@@ -17,6 +18,11 @@ export function isSessionModeCourse(course) {
 
 export function getCoursePurchasedSessions(course) {
   return Math.max(0, Number(course?.sessions_purchased ?? course?.SessionCount ?? 0) || 0);
+}
+
+/** A slot date with no lesson row: 預排 from today on, 未點名 once the day has passed (#6582). */
+export function projectedSessionLabel(date, todayYmd = ymdInTaipei()) {
+  return String(date || '').slice(0, 10) < todayYmd ? '未點名' : '預排';
 }
 
 /**

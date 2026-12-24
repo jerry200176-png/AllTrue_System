@@ -1,0 +1,172 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AuthToken;
+use App\Models\ClassSession;
+use App\Models\Student;
+use App\Models\StudentClass;
+use App\Models\User;
+use App\Models\UserCampus;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+/**
+ * #6582: a lesson moved to another day leaves no row on its original day. That day must not be planned again,
+ * and the planned total must stay the purchased count.
+ */
+class MovedLessonOriginProjectionTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const FROM = '2026-04-01';
+
+    private const TO = '2026-04-30';
+
+    private array $headers = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->travelTo('2026-04-22 09:00:00');
+        $user = User::create([
+            'LoginName' => 'dir-6582@example.com', 'Name' => '測試主任', 'PSW' => 'secret', 'type' => 'A', 'phone' => '0912345678',
+        ]);
+        UserCampus::create(['CampusID' => 1, 'UserID' => $user->id, 'Admin' => 1, 'Approved' => 1]);
+        $token = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $user->id, 'token' => $token, 'expires_at' => now()->addDay()]);
+        $this->headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+    }
+
+    /** Mondays 10:00: 04-06, 04-13, 04-20, 04-27. */
+    private function course(string $mode, array $extra = []): StudentClass
+    {
+        $student = Student::create(['name' => '調課測試', 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+
+        return StudentClass::create($extra + [
+            'StudentID' => $student->id, 'GradeID' => 1, 'SubjectID' => 1, 'TeacherID' => 99, 'by1' => 1, 'Period' => 4,
+            'StartDate' => '2026-04-06', 'EndDate' => $mode === 'date' ? self::TO : null, 'TotalHours' => 8, 'Charge' => 0, 'Paid' => 0, 'Rate' => 0,
+            'MDate' => now(), 'Stop' => 0, 'ScheduleMode' => $mode, 'SessionCount' => $mode === 'count' ? 4 : 0, 'SessionDuration' => 120,
+            'RemainingSessions' => 0, 'ClassType' => 'one_on_one', 'UsedSessions' => 0, 'week' => 1, 'time' => '10:00:00',
+        ]);
+    }
+
+    private function lesson(StudentClass $course, string $date, ?string $original, string $status = 'attended', string $originalTime = '10:00'): ClassSession
+    {
+        return ClassSession::create([
+            'StudentClassID' => $course->ID, 'SubjectID' => 1, 'SessionDate' => $date, 'StartTime' => '10:00:00', 'EndTime' => '12:00:00',
+            'Status' => $status, 'Note' => '', 'OriginalSessionDate' => $original, 'OriginalStartTimeHM' => $original ? $originalTime : null,
+        ]);
+    }
+
+    /** @return list<string> */
+    private function listed(StudentClass $course, string $kind = 'projected', string $from = self::FROM): array
+    {
+        $json = $this->withHeaders($this->headers)
+            ->getJson("/api/v1/student-classes/session-dates?branch_id=1&class_ids={$course->ID}&range_start={$from}&range_end=" . self::TO)
+            ->assertOk()->json("{$course->ID}.{$kind}");
+
+        return array_column($json ?? [], 'session_date');
+    }
+
+    /** The request the course-management page sends. @return list<string> */
+    private function posted(StudentClass $course, string $kind = 'projected', string $from = self::FROM): array
+    {
+        $json = $this->withHeaders($this->headers)->postJson('/api/v1/student-classes/session-dates', [
+            'branch_id' => 1, 'range_start' => $from, 'range_end' => self::TO,
+            'courses' => [['id' => $course->ID, 'first_class_date' => '2026-04-06', 'sessions_purchased' => (int) $course->SessionCount, 'days_of_week' => [1]]],
+        ])->assertOk()->json("{$course->ID}.{$kind}");
+
+        return array_column($json ?? [], 'session_date');
+    }
+
+    /** @return list<string> */
+    private function indexed(StudentClass $course): array
+    {
+        $json = $this->withHeaders($this->headers)
+            ->getJson("/api/v1/class-sessions?branch_id=1&start=" . self::FROM . '&end=' . self::TO . "&student_class_id={$course->ID}")
+            ->assertOk()->json("projected.by_class.{$course->ID}");
+
+        return array_column($json ?? [], 'session_date');
+    }
+
+    /** @return list<string> */
+    private function rosterPlanned(StudentClass $course): array
+    {
+        $courses = collect($this->withHeaders($this->headers)->getJson('/api/v1/accounting/monthly-roster?year=2026&month=4&branch_id=1')
+            ->assertOk()->json('data'))->flatMap(fn ($s) => $s['courses']);
+
+        return collect($courses->firstWhere('course_id', (int) $course->ID)['lessons'] ?? [])
+            ->where('status', 'projected')->pluck('date')->values()->all();
+    }
+
+    public function test_untouched_courses_keep_every_planned_date(): void
+    {
+        $all = ['2026-04-06', '2026-04-13', '2026-04-20', '2026-04-27'];
+        foreach (['count', 'date'] as $mode) {
+            $course = $this->course($mode);
+            $this->assertSame($all, $this->listed($course), $mode);
+            $this->assertSame($all, $this->posted($course), $mode);
+            $this->assertSame($all, $this->rosterPlanned($course), $mode);
+        }
+        $this->assertSame($all, $this->indexed($course)); // monthly: the index projects only these
+    }
+
+    public function test_monthly_course_does_not_plan_the_day_a_lesson_was_moved_from(): void
+    {
+        $course = $this->course('date');
+        $this->lesson($course, '2026-04-06', '2026-04-06');
+        $this->lesson($course, '2026-04-15', '2026-04-13');
+
+        foreach ([$this->listed($course), $this->posted($course), $this->indexed($course), $this->rosterPlanned($course)] as $dates) {
+            $this->assertSame(['2026-04-20', '2026-04-27'], $dates);
+        }
+    }
+
+    public function test_count_course_keeps_its_purchased_total(): void
+    {
+        $course = $this->course('count');
+        $this->lesson($course, '2026-04-06', '2026-04-06');
+        $this->lesson($course, '2026-04-15', '2026-04-13');
+
+        foreach ([$this->listed($course), $this->posted($course), $this->rosterPlanned($course)] as $dates) {
+            $this->assertSame(['2026-04-20', '2026-04-27'], $dates); // 2 real + 2 planned = 4 bought
+        }
+        // The moved lesson lies outside the window: its original day stays free and no fifth lesson appears.
+        $this->assertSame(['2026-04-20', '2026-04-27'], $this->posted($course, 'projected', '2026-04-16'));
+        $early = $this->course('count');
+        $this->lesson($early, '2026-04-07', '2026-04-20');
+        $this->assertSame(['2026-04-27'], $this->posted($early, 'projected', '2026-04-14'));
+    }
+
+    public function test_cancelled_or_same_day_changes_keep_the_date(): void
+    {
+        $course = $this->course('date');
+        $this->lesson($course, '2026-04-15', '2026-04-13', 'cancelled'); // moved, then cancelled
+        $this->assertContains('2026-04-13', $this->listed($course));
+        $this->assertContains('2026-04-13', $this->indexed($course));
+
+        $timeOnly = $this->course('date');
+        $this->lesson($timeOnly, '2026-04-13', '2026-04-13', 'attended', '08:00');
+        $this->assertSame(['2026-04-13'], $this->listed($timeOnly, 'materialized'));
+        $this->assertSame(['2026-04-06', '2026-04-20', '2026-04-27'], $this->listed($timeOnly));
+    }
+
+    public function test_second_lesson_of_the_same_day_is_still_planned(): void
+    {
+        $course = $this->course('date', ['week1' => 1, 'time1' => '15:00:00']);
+        $this->lesson($course, '2026-04-15', '2026-04-13', 'attended', '15:00');
+        $this->assertContains('2026-04-13', $this->listed($course));
+
+        $this->lesson($course, '2026-04-16', '2026-04-13');
+        $this->assertNotContains('2026-04-13', $this->listed($course));
+        $this->assertNotContains('2026-04-13', $this->indexed($course));
+    }
+
+    public function test_another_courses_move_does_not_hide_this_courses_date(): void
+    {
+        $moved = $this->course('date');
+        $this->lesson($moved, '2026-04-15', '2026-04-13');
+        $this->assertContains('2026-04-13', $this->listed($this->course('date')));
+    }
+}

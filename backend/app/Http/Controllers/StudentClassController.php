@@ -943,6 +943,7 @@ class StudentClassController extends Controller
                 }
                 // Body rows are window-bounded; the contract walk needs cancellations on any date.
                 $cancelledByClass = ContractSessionSchedule::cancelledDatesByClass($courseIds);
+                $movedByClass = ContractSessionSchedule::movedAwayDatesByClass($bodyClasses);
                 $leaveByClass = [];
                 $scheduledByClass = [];
                 $sessionDatesByClass = [];
@@ -1051,6 +1052,7 @@ class StudentClassController extends Controller
                         $leaveSet = $leaveByClass[$cid] ?? [];
                         $scheduledSet = $scheduledByClass[$cid] ?? [];
                         $contractList = ContractSessionSchedule::computeEffectiveSessionDates($startDate, $n, $daysOfWeek, $leaveSet, $scheduledSet, $cancelledByClass[(int) $cid] ?? []);
+                        $contractList = array_diff($contractList, array_keys($movedByClass[(int) $cid] ?? []));
                         $mergedSet = [];
                         foreach ($contractList as $date) {
                             $mergedSet[$date] = true;
@@ -1174,6 +1176,7 @@ class StudentClassController extends Controller
                 ->get()
                 ->keyBy('ID');
             $packageFallbackDaysByClassId = $this->buildPackageFallbackDaysMap($classes);
+            $movedByClass = ContractSessionSchedule::movedAwayDatesByClass($classes);
 
             $schedules = Schedule::where('branch_id', $branchId)
                 ->whereNotNull('student_course_id')
@@ -1301,6 +1304,7 @@ class StudentClassController extends Controller
                     $leaveSet = $leaveByClass[$id] ?? [];
                     $scheduledSet = $scheduledByClass[$id] ?? [];
                     $contractList = ContractSessionSchedule::computeEffectiveSessionDates($startDate, $n, $daysOfWeek, $leaveSet, $scheduledSet, ContractSessionSchedule::cancelledDateSet($sessionsByClass[$id] ?? []));
+                    $contractList = array_diff($contractList, array_keys($movedByClass[$id] ?? []));
 
                     // Regression guard (#440): when a count-mode course already has historical
                     // ClassSession rows but future scheduled rows are missing, we must not return
@@ -1359,6 +1363,7 @@ class StudentClassController extends Controller
                     $leaveSet = $leaveByClass[$id] ?? [];
                     $scheduledSet = $scheduledByClass[$id] ?? [];
                     $list = ContractSessionSchedule::computeMonthlyEffectiveSessionDates($class, $rangeStart, $classRangeEnd, $leaveSet, $scheduledSet, $set);
+                    $list = array_values(array_diff($list, array_keys($movedByClass[$id] ?? [])));
                     $result[(string) $id] = $this->buildSessionDatesSplit(
                         $projectionReader,
                         $id,

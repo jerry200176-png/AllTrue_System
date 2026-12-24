@@ -5,7 +5,13 @@ import {
   canCancelPausedProjectedSession,
   isSessionModeCourse,
   planningStatusToLegacyWarning,
+  projectedSessionLabel,
 } from './sessionPlanningStatus.js';
+
+// #6582: 預排 means today or later; a passed slot date without a lesson row is 未點名.
+assert.equal(projectedSessionLabel('2026-08-19', '2026-08-20'), '未點名');
+assert.equal(projectedSessionLabel('2026-08-20', '2026-08-20'), '預排');
+assert.equal(projectedSessionLabel('2026-08-21T00:00:00', '2026-08-20'), '預排');
 
 function assertNoPackagePoolCopy(status, forbiddenDigits = []) {
   const text = `${status?.title || ''}${status?.message || ''}`;
