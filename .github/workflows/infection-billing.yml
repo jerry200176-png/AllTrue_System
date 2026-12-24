@@ -62,7 +62,7 @@ jobs:
           echo "run=$([ -n "$r3$bill" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           # Billing-only PRs keep the fast billing test filter; other R3 paths run the suite Infection selects from coverage.
           echo "only_billing=$([ -z "$r3" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         if: ${{ steps.scope.outputs.run != 'false' }}
         with:
           php-version: "8.2"
