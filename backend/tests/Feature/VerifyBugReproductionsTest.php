@@ -135,6 +135,23 @@ class VerifyBugReproductionsTest extends TestCase
         $this->assertFalse($result['enforced']);
     }
 
+    public function test_6590_session_with_duplicate_sign_in_counts_only_live_duplicates(): void
+    {
+        $key = 'session_with_duplicate_sign_in';
+        $sc = $this->course();
+        $row = ['StudentClassID' => $sc, 'StudentID' => 1, 'SignInDT' => '2026-12-01 10:00:00'];
+        DB::table('StudentSingIn')->insert($row + ['ClassSessionID' => 9001]);
+        $this->assertSame(0, $this->condition($key)['count'], 'one record per lesson is clean');
+
+        DB::table('StudentSingIn')->insert($row + ['ClassSessionID' => 9001]);
+        // A voided second record does not count.
+        DB::table('StudentSingIn')->insert($row + ['ClassSessionID' => 9002]);
+        DB::table('StudentSingIn')->insert($row + ['ClassSessionID' => 9002, 'VoidedAt' => '2026-12-02 00:00:00']);
+        $result = $this->condition($key);
+        $this->assertSame(1, $result['count']);
+        $this->assertFalse($result['enforced']);
+    }
+
     private function course(array $over = []): int
     {
         static $n = 0;

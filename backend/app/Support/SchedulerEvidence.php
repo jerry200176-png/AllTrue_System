@@ -50,6 +50,7 @@ final class SchedulerEvidence
         'contract_schedule_occupancy',
         'closed_course_in_reminders',
         'taught_session_end_not_after_start',
+        'session_with_duplicate_sign_in',
     ];
     /** The conditions that alert (`'enforced' => true`). The command refuses to run with any other set (#6591). */
     public const BUG_ENFORCED_CODES = [

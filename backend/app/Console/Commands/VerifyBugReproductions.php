@@ -427,6 +427,16 @@ class VerifyBugReproductions extends Command
                             AND cs.EndTime IS NOT NULL AND cs.EndTime <> ''
                             AND SUBSTRING(cs.EndTime, 1, 5) <= SUBSTRING(cs.StartTime, 1, 5)",
             ],
+            [
+                'key' => 'session_with_duplicate_sign_in',
+                'label' => 'Lessons that carry two or more live (non-voided) sign-in records',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => 'SELECT COUNT(*) AS c FROM (
+                            SELECT si.ClassSessionID FROM StudentSingIn si
+                            WHERE si.ClassSessionID IS NOT NULL AND si.VoidedAt IS NULL
+                            GROUP BY si.ClassSessionID HAVING COUNT(*) > 1
+                          ) dup',
+            ],
         ];
     }
 
