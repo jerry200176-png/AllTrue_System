@@ -69,7 +69,7 @@ class NightlyBugCountsHealthTest extends TestCase
     public function test_the_workflow_copy_of_the_registry_matches(): void
     {
         $copy = json_decode((string) file_get_contents(base_path('../scripts/nightly_bug_conditions.json')), true)['conditions'];
-        $this->assertSame(SchedulerEvidence::BUG_CONDITION_CODES, array_keys($copy));
+        $this->assertSame(SchedulerEvidence::BUG_CONDITION_CODES, array_keys($copy), 'add or remove the key in scripts/nightly_bug_conditions.json too');
         $this->assertSame(SchedulerEvidence::BUG_ENFORCED_CODES, array_keys(array_filter($copy)));
     }
 

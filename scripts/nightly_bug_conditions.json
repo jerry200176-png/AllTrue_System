@@ -27,6 +27,7 @@
     "schedule_row_without_course": false,
     "pool_lesson_taught_by_other_subject_teacher": false,
     "contract_schedule_occupancy": false,
-    "closed_course_in_reminders": false
+    "closed_course_in_reminders": false,
+    "taught_session_end_not_after_start": false
   }
 }
