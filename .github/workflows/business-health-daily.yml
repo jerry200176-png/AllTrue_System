@@ -30,6 +30,7 @@ jobs:
           sparse-checkout: |
             scripts/smoke-auth-lib.sh
             scripts/business_health_daily.py
+            scripts/nightly_bug_conditions.json
             scripts/test_business_health_daily.py
           sparse-checkout-cone-mode: false
           persist-credentials: false

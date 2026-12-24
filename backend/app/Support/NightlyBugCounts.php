@@ -69,36 +69,31 @@ final class NightlyBugCounts
         }
     }
 
-    /** @return list<array{key:string,count:int|null,enforced:bool}>|null */
+    /**
+     * One row per registered condition, in registry order; null when the stored result cannot be trusted.
+     * count null = not measured: the run predates the condition, or its census crashed or was cut short at zero.
+     *
+     * @return list<array{key:string,count:int|null,enforced:bool}>|null
+     */
     private static function conditions(string $path): ?array
     {
-        if (is_link($path) || !is_file($path)) {
+        $output = SchedulerEvidence::validatedBugOutput($path, self::MAX_BYTES, true);
+        if ($output === null) {
             return null;
         }
-        $output = @file_get_contents($path, false, null, 0, self::MAX_BYTES + 1);
-        if ($output === false || strlen($output) > self::MAX_BYTES) {
-            return null;
-        }
-        $decoded = json_decode($output, true);
-        $rows = is_array($decoded) ? ($decoded['conditions'] ?? null) : null;
-        if (!is_array($rows) || $rows === []) {
-            return null;
-        }
-        $result = [];
-        foreach ($rows as $row) {
-            $row = is_array($row) ? $row : [];
-            $key = $row['key'] ?? null;
-            $count = $row['count'] ?? null;
-            $enforced = $row['enforced'] ?? null;
-            if (!is_string($key) || preg_match('/\A[a-z0-9_]{1,80}\z/', $key) !== 1 || isset($result[$key])
-                || !is_int($count) || $count < 0 || !is_bool($enforced)) {
+        $enforced = array_fill_keys(SchedulerEvidence::BUG_ENFORCED_CODES, true);
+        $counts = [];
+        foreach (json_decode($output, true)['conditions'] as $row) {
+            // The run's own flag must agree with the registry, so a downgraded condition cannot go quiet.
+            if (($row['enforced'] ?? null) !== isset($enforced[$row['key']])) {
                 return null;
             }
-            // A census that crashed is stored as count 0; null keeps "not measured" apart from "none found".
-            $measured = ($row['census_error'] ?? 0) === 0;
-            $result[$key] = ['key' => $key, 'count' => $measured ? $count : null, 'enforced' => $enforced];
+            $incomplete = ($row['census_error'] ?? 0) > 0 || ($row['truncated'] ?? false) || ($row['unevaluated'] ?? 0) > 0;
+            $counts[$row['key']] = $row['count'] === 0 && $incomplete ? null : $row['count'];
         }
 
-        return array_values($result);
+        return array_map(static fn (string $key): array => [
+            'key' => $key, 'count' => $counts[$key] ?? null, 'enforced' => isset($enforced[$key]),
+        ], SchedulerEvidence::BUG_CONDITION_CODES);
     }
 }

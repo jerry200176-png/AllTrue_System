@@ -2,13 +2,14 @@
 
 import argparse
 import json
-import re
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 MAX_AGE = timedelta(hours=26)
 CLOCK_SKEW = timedelta(minutes=10)
+# Known condition keys -> enforced. Only these keys can ever be printed.
+REGISTRY = json.loads(Path(__file__).with_name("nightly_bug_conditions.json").read_text())["conditions"]
 
 
 def teaching_date(created_at: str) -> date:
@@ -33,26 +34,27 @@ def nightly_checks(block: object, now: datetime) -> tuple[bool, str]:
         return malformed
     if age < -CLOCK_SKEW or not isinstance(rows, list):
         return malformed
-    seen, enforced = set(), {}
+    counts = {}
     for row in rows:
-        if not isinstance(row, dict) or type(row.get("enforced")) is not bool or "count" not in row:
+        if not isinstance(row, dict) or "count" not in row:
             return malformed
         key, count = row.get("key"), row["count"]
-        if not isinstance(key, str) or not re.fullmatch(r"[a-z0-9_]{1,80}", key) or key in seen:
+        if not isinstance(key, str) or key not in REGISTRY or key in counts or row.get("enforced") is not REGISTRY[key]:
             return malformed
         if count is not None and (type(count) is not int or count < 0):
             return malformed
-        seen.add(key)
-        if row["enforced"]:
-            enforced[key] = count
-    if not enforced:
+        counts[key] = count
+    if not counts:
         return malformed
     if age > MAX_AGE:
         return True, "nightly checks: result older than 26 hours"
-    bad = [f"{key}={'unmeasured' if count is None else count}" for key, count in enforced.items() if count != 0]
+    # A key the reply lacks counts as unmeasured: red when enforced. An open one only happens while main is ahead of the release.
+    enforced = [key for key, on in REGISTRY.items() if on]
+    bad = [f"{key}={'unmeasured' if counts.get(key) is None else counts[key]}" for key in enforced if counts.get(key) != 0]
     if bad:
         return True, f"nightly checks: enforced above zero or unmeasured ({', '.join(bad)})"
-    return False, f"nightly checks: ok ({len(enforced)} enforced at zero)"
+    unmeasured = sum(counts.get(key) is None for key in REGISTRY)
+    return False, f"nightly checks: ok ({len(enforced)} enforced at zero, {unmeasured} open unmeasured)"
 
 
 def report(expected: date, response: dict, now: datetime) -> str:
