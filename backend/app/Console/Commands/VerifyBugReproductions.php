@@ -417,6 +417,16 @@ class VerifyBugReproductions extends Command
                 'issue' => '#6187', 'enforced' => false,
                 'census' => ClosedCourseReminderCensus::class,
             ],
+            [
+                'key' => 'taught_session_end_not_after_start',
+                'label' => 'Taught lessons whose end time is not after the start time (payroll hours come out zero or negative)',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM ClassSession cs
+                          WHERE LOWER(cs.Status) IN ('attended','completed','late')
+                            AND cs.StartTime IS NOT NULL AND cs.StartTime <> ''
+                            AND cs.EndTime IS NOT NULL AND cs.EndTime <> ''
+                            AND SUBSTRING(cs.EndTime, 1, 5) <= SUBSTRING(cs.StartTime, 1, 5)",
+            ],
         ];
     }
 
