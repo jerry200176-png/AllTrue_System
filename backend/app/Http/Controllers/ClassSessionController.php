@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\AttendanceSubjectGuard;
 use App\Exceptions\SlotOccupiedException;
 use App\Models\ClassSession;
 use App\Models\CourseContractGroupMember;
@@ -140,6 +141,12 @@ class ClassSessionController extends Controller
             ->paginate($perPage);
 
         $rows->getCollection()->transform(fn ($row) => $this->transformClassSessionIndexRow($row));
+        $review = AttendanceSubjectGuard::conflicts($rows->getCollection()
+            ->filter(fn ($row) => $row->status === 'scheduled' && $row->teacher_id !== $row->contract_teacher_id)
+            ->map(fn ($row) => [(int) $row->student_class_id, (int) $row->teacher_id]));
+        foreach ($rows->items() as $row) {
+            $row->subject_review_required = $row->status === 'scheduled' && isset($review[$row->student_class_id][$row->teacher_id]);
+        }
 
         $byClass = $this->buildByClassMapFromItems($rows->items());
 
@@ -1043,6 +1050,12 @@ class ClassSessionController extends Controller
                 $session = ClassSession::where('id', $session->id)->lockForUpdate()->first();
                 $reason = trim((string) ($data['reason'] ?? ''));
 
+                // A direct status change must not bypass the attendance form, even if it does not debit.
+                if ($currentStatus === 'scheduled' && in_array($newStatus, ['absent', 'leave'], true)
+                    && AttendanceSubjectGuard::blocked($studentClass, (int) $session->id)) {
+                    return response()->json(AttendanceSubjectGuard::response(AttendanceSubjectGuard::MESSAGE), 422);
+                }
+
                 // Founder 2026-12-03: a shared lesson plan that has used everything it bought takes no new taught lesson until
                 // renewed. Checked under the package lock, before any write. The course row is locked first, the order the
                 // attendance and swipe writers use (course, then package).
@@ -1053,7 +1066,7 @@ class ClassSessionController extends Controller
                         // A time change in the same request moves the lesson: its group slot is judged at the new time.
                         !empty($data['start_time']) && substr((string) $data['start_time'], 0, 5) !== substr((string) $session->StartTime, 0, 5)
                             ? substr((string) $data['start_time'], 0, 5) : null))) {
-                    return response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422);
+                    return response()->json(AttendanceSubjectGuard::response($refusal), 422);
                 }
 
                 $wasAttended = in_array($currentStatus, self::ATTENDED_STATUSES, true);
@@ -2045,7 +2058,8 @@ class ClassSessionController extends Controller
     /**
      * GET /api/v1/class-sessions/{id}/reassign-contract-targets
      *
-     * Same-student + same-subject contracts (closed ones flagged `closed`) this session can move onto.
+     * Same-student + same-subject contracts (closed ones flagged `closed`) this session can move onto,
+     * plus the other subjects of the same shared count plan (`other_subject`).
      */
     public function reassignContractTargets(Request $request, int $id)
     {
@@ -2059,9 +2073,12 @@ class ClassSessionController extends Controller
             ->where('ID', '!=', $old->getKey())
             ->orderBy('StartDate')
             ->get();
+        // Shared count plan: the plan's other subject is a target too (the server rechecks the lesson's teacher).
+        $peers = ClassSessionContractReassigner::poolPeers($old);
 
         return response()->json([
-            'data' => $targets->map(fn (StudentClass $t) => ClassSessionContractReassigner::summary($t))->values(),
+            'data' => $targets->map(fn (StudentClass $t) => ClassSessionContractReassigner::summary($t))
+                ->concat($peers->map(fn (StudentClass $t) => ClassSessionContractReassigner::summary($t) + ['other_subject' => true]))->values(),
         ]);
     }
 
@@ -2565,6 +2582,11 @@ class ClassSessionController extends Controller
                 }
             }
             $currentCourse = StudentClass::query()->whereKey($courseId)->lockForUpdate()->firstOrFail();
+            // #6530: a pool lesson may be moved to a sibling course below. The reassigner needs the package lock taken
+            // before this transaction's first plain read (TD-102/TD-104), so take it now.
+            if ((int) $currentCourse->PackageID > 0) {
+                \App\Models\CoursePackage::query()->whereKey((int) $currentCourse->PackageID)->lockForUpdate()->get(['id']);
+            }
             $currentSession = ClassSession::query()->whereKey($session->id)->lockForUpdate()->first();
             if (!$currentSession || (int) $currentSession->StudentClassID !== $courseId
                 || Carbon::parse($currentSession->SessionDate)->toDateString() !== $origSessionDate
@@ -2576,6 +2598,32 @@ class ClassSessionController extends Controller
             $session = $currentSession;
             if ($currentCourse->teachingCampusId() !== $teachingCampusId || (int) $currentCourse->TeacherID !== $oldTeacherId) {
                 return response()->json(['code' => 'course_schedule_changed', 'message' => '課程的老師或上課分校剛剛異動，請重新整理後再試。'], 409);
+            }
+            if (AttendanceSubjectGuard::incompatible($currentCourse, $newTeacherId)) {
+                // #6530 (Founder 2026-12-23): a shared pool's lesson is not bound to a subject. This teacher cannot be
+                // covering the lesson's subject and teaches one other course of the same pool, so the lesson becomes
+                // that course's lesson, taught by its own teacher. No substitute rows, pool balance unchanged.
+                $targetId = $hasReschedule ? null : ClassSessionContractReassigner::substituteTarget($currentCourse, $newTeacherId);
+                if ($targetId === null) {
+                    return response()->json(['code' => AttendanceSubjectGuard::CODE, 'message' => AttendanceSubjectGuard::MOVE], 422);
+                }
+                $actorId = optional($request->attributes->get('auth_user'))->id;
+                $moved = app(ClassSessionContractReassigner::class)->reassign((int) $session->id, $targetId,
+                    '指定的老師是同方案另一科的老師，改記為該科', $actorId === null ? null : (int) $actorId, false, $newTeacherId);
+                if (isset($moved['locked'])) {
+                    return LearningRecordMutableOwnership::lockedResponse();
+                }
+                if (isset($moved['error'])) {
+                    return response()->json(['code' => AttendanceSubjectGuard::CODE, 'message' => $moved['error']], 422);
+                }
+
+                return response()->json([
+                    'message' => '這位老師教的是同方案的另一科，這堂已改記為該科並由他上課，堂數不變。',
+                    'subject_moved' => true,
+                    'class_session_id' => (int) $session->id,
+                    'new_student_class_id' => $targetId,
+                    'substitute_teacher_id' => $newTeacherId,
+                ]);
             }
             if ($capacityPayload !== null) {
                 if ((int) $currentCourse->room_id !== (int) $roomId || (string) $currentCourse->ClassType !== $classType) {

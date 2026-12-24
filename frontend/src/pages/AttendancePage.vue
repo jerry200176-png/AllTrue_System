@@ -194,6 +194,7 @@
           <p>還有 <strong>{{ pendingSessions.length }}</strong> 堂待處理。</p>
           <Button type="button" :class="control.row" @click="focusPendingList">開始點名</Button>
         </template>
+        <p v-else-if="!pendingLoading && reviewSessions.length">還有 {{ reviewSessions.length }} 堂需主任核對科目。</p>
         <template v-else-if="!pendingLoading && !pendingLoadError">
           <template v-if="makeupHint">
             <p>{{ makeupHint }}</p>
@@ -238,7 +239,7 @@
       </template>
       <div v-if="!isTeacher && !branchId" class="att-empty enterprise-empty">請先選擇分校</div>
       <div v-else-if="pendingLoading" class="att-empty enterprise-empty enterprise-loading" role="status" aria-live="polite">載入中…</div>
-      <div v-else-if="!pendingLoadError && pendingSessions.length === 0" class="tw:my-2 tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3 tw:rounded-2xl tw:bg-muted tw:p-4" role="status" data-test="attendance-next-action">
+      <div v-else-if="!pendingLoadError && !reviewSessions.length && pendingSessions.length === 0" class="tw:my-2 tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3 tw:rounded-2xl tw:bg-muted tw:p-4" role="status" data-test="attendance-next-action">
         <template v-if="makeupHint">
           <strong>{{ makeupHint }}</strong>
           <Button v-if="!isTeacher" type="button" :class="control.row" @click="focusMakeupList">查看待補點名<ArrowRight aria-hidden="true" /></Button>
@@ -415,6 +416,18 @@
         </div>
 
       </template>
+
+      <section v-if="!pendingLoading && reviewSessions.length" data-test="subject-review" class="tw:my-3 tw:grid tw:gap-2 tw:rounded-xl tw:border tw:p-4" aria-labelledby="att-review-title">
+        <h3 id="att-review-title" class="tw:font-semibold">科目待核對</h3>
+        <p>{{ isTeacher ? '請主任核對當天的課程，確認後再點名。' : '請核對調課後的科目與老師，確認後再點名。' }}</p>
+        <ul class="tw:m-0 tw:list-none tw:divide-y tw:divide-border tw:p-0">
+          <li v-for="s in reviewSessions" :key="s.class_session_id" class="tw:flex tw:flex-wrap tw:gap-x-3 tw:py-2">
+            <span class="tw:tabular-nums">{{ s.start_time }}–{{ s.end_time }}</span>
+            <strong class="tw:wrap-anywhere">{{ s.student_name }}</strong>
+            <span class="tw:wrap-anywhere">{{ s.subject_name }} · {{ s.teacher_name }}</span>
+          </li>
+        </ul>
+      </section>
 
       <section v-if="!pendingLoading && sessionStatusRows.length" aria-labelledby="att-marked-title" class="tw:mt-4 tw:border-t tw:border-border tw:pt-4">
         <h3 id="att-marked-title" class="tw:text-tpl-body tw:font-semibold">今日已標記狀態堂次</h3>
@@ -868,7 +881,8 @@
                 <span v-if="taughtSessionStatuses.has(s.session_status)"
                   :id="`makeup-reason-${s.class_session_id}`"
                   class="tw:mb-1 tw:block tw:w-0 tw:min-w-full tw:text-tpl-caption tw:text-tpl-secondary">課程已上，缺點名紀錄</span>
-                <select :aria-describedby="taughtSessionStatuses.has(s.session_status) ? `makeup-reason-${s.class_session_id}` : undefined"
+                <span v-if="s.subject_review_required" class="tw:font-semibold">科目待核對</span>
+                <select v-else :aria-describedby="taughtSessionStatuses.has(s.session_status) ? `makeup-reason-${s.class_session_id}` : undefined"
                   v-model="makeupMarkStatus[s.class_session_id]" :disabled="marking(s.class_session_id)" class="tw:min-h-11 tw:lg:min-w-[6.5em] tw:max-w-full tw:text-tpl-body" :aria-label="`${s.student_name || ''} 補登點名狀態`.trim()">
                   <option value="" disabled>請選擇</option>
                   <option value="present">到班</option>
@@ -878,7 +892,8 @@
                 </select>
               </td>
               <td :class="[dataTable.cell, dataTable.stackCell, 'tw:text-right tw:max-lg:self-end']">
-                <Button
+                <span v-if="s.subject_review_required">請主任核對</span>
+                <Button v-else
                   type="button" :class="control.row"
                   :disabled="makeupLoading || marking(s.class_session_id) || !makeupMarkStatus[s.class_session_id]"
                   @click="submitMakeupMark(s)"
@@ -1602,6 +1617,7 @@ const manualMsg = ref('');
 const manualMsgType = ref('');
 
 const pendingSessions = ref([]);
+const reviewSessions = ref([]);
 const sessionStatusRows = ref([]);
 // 已標記狀態的色調：只有缺席用紅色，到班不該看起來像錯誤。
 const markedStatusTone = { 到班: 'success', 遲到: 'warning', '請假(待審)': 'warning', 缺席: 'danger' };
@@ -2093,6 +2109,7 @@ const fetchPendingSessions = async () => {
   if (!isTeacher.value && !props.branchId) {
     pendingSessions.value = [];
     sessionStatusRows.value = [];
+    reviewSessions.value = [];
     todaySessionTotal.value = 0;
     pendingLoading.value = false;
     return;
@@ -2135,7 +2152,8 @@ const fetchPendingSessions = async () => {
       pendingLoadError.value = '部分待點名資料不完整，請另核對今日課表。';
     }
     todaySessionTotal.value = classified.totalCount;
-    const pending = classified.pending.map((r) => ({
+    reviewSessions.value = classified.pending.filter(r => r.subject_review_required);
+    const pending = classified.pending.filter(r => !r.subject_review_required).map((r) => ({
       ...r,
       teacher_id: Number(r.teacher_id || (isTeacher.value ? props.userId : 0) || 0),
     }));
@@ -2151,6 +2169,7 @@ const fetchPendingSessions = async () => {
     todaySessionTotal.value = 0;
     pendingSessions.value = [];
     sessionStatusRows.value = [];
+    reviewSessions.value = [];
   } finally {
     if (request === pendingRequest) pendingLoading.value = false;
   }
@@ -2158,6 +2177,7 @@ const fetchPendingSessions = async () => {
 
 // Single-item submit with confirmation for non-present
 const submitPendingMark = async (s, trigger) => {
+  if (s.subject_review_required) return;
   const status = pendingMarkStatus.value[s.class_session_id] ?? 'present';
 
   if (status !== 'present' && status !== 'late') {
@@ -2490,6 +2510,7 @@ const fetchMakeupSessions = async ({ append = false, keepNotice = false } = {}) 
 };
 
 const submitMakeupMark = async (s) => {
+  if (s.subject_review_required) return;
   makeupMsg.value = '';
   const status = makeupMarkStatus.value[s.class_session_id];
   if (!status) { makeupMsg.value = '請先選擇點名狀態'; makeupMsgType.value = 'error'; return; }
@@ -3185,6 +3206,7 @@ watch([() => props.branchId, () => props.userRole, () => props.userId], () => {
   records.value = [];
   pendingSessions.value = [];
   sessionStatusRows.value = [];
+  reviewSessions.value = [];
   pendingMarkStatus.value = {};
   pendingMarkMsg.value = '';
   batchResults.value = [];

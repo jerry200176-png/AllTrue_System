@@ -66,6 +66,18 @@ class RescheduleChainTest extends TestCase
         $this->assertSame(['scheduled', 'scheduled'], [$a->fresh()->Status, $b->fresh()->Status]);
     }
 
+    /** #6468: every count line names its campus, so a campus's raw request counts can be read later. */
+    public function test_plan_apply_and_note_events_carry_their_campus(): void
+    {
+        [$a, $b] = $this->clash();
+        $this->plan($a)->assertOk();
+        $this->api()->postJson('/api/v1/scheduling-notes', ['student_id' => StudentClass::whereKey($b->StudentClassID)->value('StudentID'), 'kind' => 'unavailable', 'weekday' => 7])->assertStatus(201);
+        $this->apply($a, $b, ['date' => '2026-09-02', 'start' => '18:00'])->assertOk();
+
+        $events = DB::table('security_audit_events')->where('event_type', 'like', 'schedule.chain.%')->pluck('campus_id', 'event_type')->all();
+        $this->assertEquals(['schedule.chain.apply' => $this->campus, 'schedule.chain.note' => $this->campus, 'schedule.chain.plan' => $this->campus], array_map('intval', $events));
+    }
+
     /** Real contracts have a weekly slot: the seat a student gives up for one date must really be free, and stay theirs next week. */
     public function test_swap_and_plan_work_for_weekly_contracts(): void
     {
@@ -169,7 +181,8 @@ class RescheduleChainTest extends TestCase
             app(\App\Services\RescheduleChainPlanner::class)->apply(
                 [['session' => $seenByOther, 'date' => '2026-09-03', 'start' => '18:00', 'end' => '20:00']],
                 ['old_date' => '2026-09-03', 'student_class_id' => $c->StudentClassID] + $this->wanted($a),
-                1
+                1,
+                $this->campus
             );
             $this->fail('the older plan must be refused');
         } catch (\App\Exceptions\RescheduleSessionException $e) {
@@ -321,8 +334,323 @@ class RescheduleChainTest extends TestCase
 
         config(["feature_flags.values.FEATURE_SCHEDULE_CHAIN_CAMPUS_{$this->campus}" => false]);
         $this->plan($a)->assertStatus(403);
-        $this->api()->getJson("/api/v1/schedule-chain?branch_id={$this->campus}")->assertOk()->assertJsonPath('enabled', false);
+        $this->api()->getJson("/api/v1/scheduling-notes?branch_id={$this->campus}")->assertStatus(403);
+        $this->api()->getJson("/api/v1/schedule-chain?branch_id={$this->campus}")->assertOk()
+            ->assertJsonPath('enabled', false)
+            ->assertJsonPath('notes_count', 0);
         $this->assertSame($before, $this->snapshot());
+    }
+
+    private function secondCampus(): int
+    {
+        $other = (int) Campus::factory()->create()->id;
+        config(["feature_flags.values.FEATURE_SCHEDULE_CHAIN_CAMPUS_{$other}" => true]);
+        $directorId = AuthToken::query()->where('token', $this->token)->value('user_id');
+        UserCampus::create(['CampusID' => $other, 'UserID' => $directorId, 'Admin' => 1, 'Approved' => 1]);
+
+        return $other;
+    }
+
+    public function test_even_an_authorized_second_campus_cannot_supply_notes_or_proposals_in_this_pilot(): void
+    {
+        [$a, $b] = $this->clash();
+        $other = $this->secondCampus();
+        $student = (int) StudentClass::findOrFail($b->StudentClassID)->StudentID;
+        Student::whereKey($student)->update(['CampusID' => $other]);
+        $before = $this->snapshot();
+        $this->plan($a)->assertOk()->assertJsonPath('options', []);
+        SchedulingNote::create(['student_id' => $student, 'campus_id' => $other, 'kind' => 'fixed']);
+        $this->plan($a)->assertOk()->assertJsonPath('notes', []);
+        $this->assertSame($before, $this->snapshot());
+    }
+
+    public function test_a_confirmed_proposal_cannot_move_a_lesson_that_changed_campus(): void
+    {
+        [$a, $b] = $this->clash();
+        $other = $this->secondCampus();
+        $to = $this->plan($a)->assertOk()->json('options.0.moves.1.to');
+        $student = (int) StudentClass::findOrFail($b->StudentClassID)->StudentID;
+        Student::whereKey($student)->update(['CampusID' => $other]);
+        $before = $this->snapshot();
+        $this->apply($a, $b, $to)->assertForbidden();
+        $this->assertSame($before, $this->snapshot());
+    }
+
+    public function test_transaction_rechecks_the_confirmed_students_when_the_campus_changed_after_validation(): void
+    {
+        [$a, $b] = $this->clash();
+        $student = (int) StudentClass::findOrFail($b->StudentClassID)->StudentID;
+        Student::whereKey($student)->update(['CampusID' => $this->secondCampus()]);
+        $before = $this->snapshot();
+        try {
+            app(\App\Services\RescheduleChainPlanner::class)->apply(
+                [['session' => $b, 'date' => '2026-09-02', 'start' => '18:00', 'end' => '20:00']],
+                $this->wanted($a),
+                1,
+                $this->campus
+            );
+            $this->fail('a transferred student must invalidate the whole change');
+        } catch (\App\Exceptions\RescheduleSessionException $e) {
+            $this->assertSame('plan_stale', $e->errorCode());
+        }
+        $this->assertSame($before, $this->snapshot());
+    }
+
+    public function test_the_open_campus_must_match_the_current_student_for_a_new_note(): void
+    {
+        [$a] = $this->clash();
+        $other = $this->secondCampus();
+        $student = (int) StudentClass::findOrFail($a->StudentClassID)->StudentID;
+        $fact = ['student_id' => $student, 'kind' => 'fixed'];
+        $this->api()->postJson('/api/v1/scheduling-notes', $fact + ['branch_id' => $other])->assertForbidden();
+        $this->assertSame(0, SchedulingNote::count());
+        $this->api()->postJson('/api/v1/scheduling-notes', $fact + ['branch_id' => $this->campus])->assertCreated();
+        $this->api()->postJson('/api/v1/scheduling-notes', $fact + ['branch_id' => $this->campus])->assertCreated();
+        $this->assertSame(1, SchedulingNote::count());
+    }
+
+    public function test_an_open_form_cannot_switch_to_another_authorized_campus_on_transfer(): void
+    {
+        [$a, $b] = $this->clash();
+        $other = $this->secondCampus();
+        $wrong = $this->wanted($a) + ['branch_id' => $other];
+        $before = $this->snapshot();
+        $this->api()->postJson('/api/v1/schedule-chain/plan', $wrong)->assertForbidden();
+        $this->api()->postJson('/api/v1/schedule-chain/apply', $wrong + ['moves' => [
+            ['session_id' => $b->id, 'from' => ['date' => '2026-09-04', 'start' => '18:00', 'end' => '20:00'],
+                'to' => ['date' => '2026-09-02', 'start' => '18:00']],
+        ]])->assertForbidden();
+        $this->assertSame($before, $this->snapshot());
+    }
+
+    public function test_delete_is_tied_to_the_list_campus_even_for_a_director_of_both_campuses(): void
+    {
+        $other = $this->secondCampus();
+        $directorId = AuthToken::query()->where('token', $this->token)->value('user_id');
+        $student = Student::create(['name' => '測試學生', 'CampusID' => $this->campus, 'ClassID' => 1,
+            'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        $note = SchedulingNote::create(['campus_id' => $this->campus, 'student_id' => $student->id, 'kind' => 'fixed']);
+        $path = "/api/v1/scheduling-notes/{$note->id}";
+
+        $this->api()->getJson("/api/v1/scheduling-notes?branch_id={$this->campus}")
+            ->assertOk()->assertJsonPath('data.0.id', $note->id);
+        $student->update(['CampusID' => $other]);
+        $this->api()->deleteJson("{$path}?branch_id={$this->campus}")->assertStatus(404);
+        $this->assertNull($note->fresh()->removed_at);
+        $this->api()->deleteJson("{$path}?branch_id=bad")->assertStatus(422);
+        $this->assertNull($note->fresh()->removed_at);
+        $this->api()->deleteJson("{$path}?branch_id={$other}")->assertOk()->assertJsonPath('removed', true);
+        $removed = $note->fresh();
+        $this->assertNotNull($removed->removed_at);
+        $this->assertSame((int) $directorId, (int) $removed->removed_by);
+        $this->api()->deleteJson("{$path}?branch_id={$other}")->assertStatus(404);
+        $this->assertSame($removed->getRawOriginal('removed_at'), $note->fresh()->getRawOriginal('removed_at'));
+    }
+
+    public function test_campus_scheduling_notes_list_is_visible_scoped_and_excludes_removed_or_transferred_students(): void
+    {
+        $far = (int) Campus::factory()->create()->id;
+        config(["feature_flags.values.FEATURE_SCHEDULE_CHAIN_CAMPUS_{$far}" => true]);
+        $stranger = $this->director($far);
+
+        $s1 = Student::create(['name' => '乙學生', 'CampusID' => $this->campus, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        $s2 = Student::create(['name' => '甲學生', 'CampusID' => $this->campus, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        $moved = Student::create(['name' => '轉校生', 'CampusID' => $far, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+
+        $n1 = SchedulingNote::create(['campus_id' => $this->campus, 'student_id' => $s1->id, 'kind' => 'fixed']);
+        $n2 = SchedulingNote::create([
+            'campus_id' => $this->campus,
+            'student_id' => $s2->id,
+            'kind' => 'unavailable',
+            'weekday' => 3,
+            'start_time' => '18:00:00',
+            'end_time' => '20:00:00',
+        ]);
+        SchedulingNote::create(['campus_id' => $this->campus, 'student_id' => $s1->id, 'kind' => 'unavailable', 'weekday' => 5, 'removed_at' => now()]);
+        // Note created at this campus before the student transferred to $far: hidden from this campus, visible & deletable at $far.
+        $transferredOriginNote = SchedulingNote::create(['campus_id' => $this->campus, 'student_id' => $moved->id, 'kind' => 'fixed']);
+        $farNativeNote = SchedulingNote::create(['campus_id' => $far, 'student_id' => $moved->id, 'kind' => 'unavailable', 'weekday' => 2]);
+
+        $this->api()->getJson("/api/v1/schedule-chain?branch_id={$this->campus}")
+            ->assertOk()
+            ->assertJsonPath('enabled', true)
+            ->assertJsonPath('notes_count', 2);
+
+        $rows = $this->api()->getJson("/api/v1/scheduling-notes?branch_id={$this->campus}")
+            ->assertOk()
+            ->json('data');
+        $this->assertSame([$n1->id, $n2->id], array_column($rows, 'id'));
+        $this->assertSame(['乙學生', '甲學生'], array_column($rows, 'student_name'));
+
+        // At the destination campus ($far), BOTH active notes enforced by the planner are visible (no hidden memory).
+        $this->api($stranger)->getJson("/api/v1/schedule-chain?branch_id={$far}")
+            ->assertOk()
+            ->assertJsonPath('notes_count', 2);
+        $farRows = $this->api($stranger)->getJson("/api/v1/scheduling-notes?branch_id={$far}")
+            ->assertOk()
+            ->json('data');
+        $this->assertSame([$transferredOriginNote->id, $farNativeNote->id], array_column($farRows, 'id'));
+
+        $filtered = $this->api()->getJson("/api/v1/scheduling-notes?branch_id={$this->campus}&student_id={$s2->id}")
+            ->assertOk()
+            ->json('data');
+        $this->assertCount(1, $filtered);
+        $this->assertSame($n2->id, $filtered[0]['id']);
+
+        $this->api($stranger)->getJson("/api/v1/scheduling-notes?branch_id={$this->campus}")->assertStatus(403);
+
+        $teacherToken = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $this->teacher, 'token' => $teacherToken, 'expires_at' => now()->addDay()]);
+        $this->api($teacherToken)->getJson("/api/v1/scheduling-notes?branch_id={$this->campus}")->assertStatus(403);
+    }
+
+    /** #6424: multi-date busy window matches per-day readers identically across all occupancy rules while issuing a single ClassSession read. */
+    public function test_busy_slots_by_date_range_matches_single_day_readers_with_constant_queries(): void
+    {
+        config(["feature_flags.values.FEATURE_SCHEDULE_OCCURRENCE_V2_CAMPUS_{$this->campus}" => true]);
+
+        $courseA = $this->course();
+        $courseB = $this->course();
+        $stoppedCourse = $this->course();
+        $otherTeacher = (int) $this->user('T')->id;
+        $otherTeacherCourse = $this->course(null, $otherTeacher);
+        $studentA = (int) StudentClass::findOrFail($courseA)->StudentID;
+        $studentB = (int) StudentClass::findOrFail($courseB)->StudentID;
+        $studentStopped = (int) StudentClass::findOrFail($stoppedCourse)->StudentID;
+        $studentOther = (int) StudentClass::findOrFail($otherTeacherCourse)->StudentID;
+        StudentClass::whereKey($courseB)->update(['ClassType' => 'one_on_two']);
+        StudentClass::whereKey($stoppedCourse)->update(['Stop' => 1]);
+
+        $schedRow = fn (int $teacherId, int $courseId, int $studentId, string $date, string $start, string $end, array $extra = []) => array_merge([
+            'teacher_id' => $teacherId, 'student_course_id' => $courseId, 'student_id' => $studentId,
+            'branch_id' => $this->campus, 'day_of_week' => Carbon::parse($date)->dayOfWeekIso, 'subject' => 'synthetic',
+            'schedule_date' => $date, 'start_time' => $start, 'end_time' => $end,
+            'duration_hours' => 2, 'class_type' => 'one_on_one', 'status' => 'scheduled', 'type' => 'regular',
+            'original_schedule_id' => null, 'created_at' => now(), 'updated_at' => now(),
+        ], $extra);
+
+        // Day 1 (09-02): only excluded student's lesson (has_any=true, slots=[])
+        $this->lesson($courseA, '2026-09-02', '18:00', '20:00');
+        // Day 2 (09-03): another student's group lesson
+        $this->lesson($courseB, '2026-09-03', '16:00', '18:00');
+        // Day 3 (09-04): regular scheduled row for another student
+        // Day 4 (09-05): excluded student's own scheduled row
+        DB::table('schedules')->insert([
+            $schedRow($this->teacher, $courseB, $studentB, '2026-09-04', '14:00:00', '16:00:00', ['class_type' => 'one_on_two']),
+            $schedRow($this->teacher, $courseA, $studentA, '2026-09-05', '10:00:00', '12:00:00'),
+        ]);
+        // Day 5 (09-06): held trial hold only
+        \App\Models\TrialHold::create([
+            'campus_id' => $this->campus, 'teacher_id' => $this->teacher,
+            'hold_date' => '2026-09-06', 'start_time' => '13:00', 'end_time' => '14:30',
+            'status' => \App\Models\TrialHold::HELD, 'prospect_name' => '試聽生',
+        ]);
+        // Day 6 (09-07): empty day
+
+        // Day 7 (09-08): leave + rescheduled anchor rows free both ClassSessions
+        $this->lesson($courseB, '2026-09-08', '14:00', '16:00');
+        $this->lesson($courseB, '2026-09-08', '16:00', '18:00');
+        DB::table('schedules')->insert([
+            $schedRow($this->teacher, $courseB, $studentB, '2026-09-08', '14:00:00', '16:00:00', ['status' => 'leave', 'class_type' => 'one_on_two']),
+            $schedRow($this->teacher, $courseB, $studentB, '2026-09-08', '16:00:00', '18:00:00', ['status' => 'rescheduled', 'class_type' => 'one_on_two']),
+        ]);
+
+        // Day 8 (09-09): stopped course (Stop=1) with both ClassSession and scheduled row must not occupy teacher
+        $this->lesson($stoppedCourse, '2026-09-09', '10:00', '12:00');
+        DB::table('schedules')->insert([
+            $schedRow($this->teacher, $stoppedCourse, $studentStopped, '2026-09-09', '10:00:00', '12:00:00'),
+        ]);
+
+        // Day 9 (09-10): another teacher substitutes for this teacher (original_schedule_id set) -> frees this teacher
+        $this->lesson($courseB, '2026-09-10', '15:00', '17:00');
+        $subOutAnchor = DB::table('schedules')->insertGetId(
+            $schedRow($this->teacher, $courseB, $studentB, '2026-09-10', '15:00:00', '17:00:00', ['status' => 'rescheduled', 'class_type' => 'one_on_two'])
+        );
+        DB::table('schedules')->insert([
+            $schedRow($otherTeacher, $courseB, $studentB, '2026-09-10', '15:00:00', '17:00:00', ['original_schedule_id' => $subOutAnchor, 'class_type' => 'one_on_two']),
+        ]);
+
+        // Day 10 (09-11): this teacher substitutes for another teacher (original_schedule_id set) -> occupies this teacher
+        $this->lesson($otherTeacherCourse, '2026-09-11', '15:00', '17:00');
+        $subInAnchor = DB::table('schedules')->insertGetId(
+            $schedRow($otherTeacher, $otherTeacherCourse, $studentOther, '2026-09-11', '15:00:00', '17:00:00', ['status' => 'rescheduled'])
+        );
+        DB::table('schedules')->insert([
+            $schedRow($this->teacher, $otherTeacherCourse, $studentOther, '2026-09-11', '15:00:00', '17:00:00', ['original_schedule_id' => $subInAnchor]),
+        ]);
+
+        // Day 11 (09-12): cancelled ClassSession with leftover scheduled row -> stale filter rejects it
+        ClassSession::create([
+            'StudentClassID' => $courseB, 'SessionDate' => '2026-09-12',
+            'StartTime' => '13:00', 'EndTime' => '15:00', 'Status' => 'cancelled',
+        ]);
+        DB::table('schedules')->insert([
+            $schedRow($this->teacher, $courseB, $studentB, '2026-09-12', '13:00:00', '15:00:00', ['class_type' => 'one_on_two']),
+        ]);
+
+        // Day 12 (09-13): flagged occurrence-v2 makeup (extra schedule under contract teacher + LearningRecord under this teacher)
+        $makeupSession = $this->lesson($otherTeacherCourse, '2026-09-13', '19:00', '21:00');
+        DB::table('LearningRecord')->insert([
+            'StudentID' => $studentOther, 'StudentClassID' => $otherTeacherCourse, 'ClassSessionID' => $makeupSession->id,
+            'TeacherID' => $this->teacher, 'Status' => 'pending', 'Content' => '合成補課',
+            'SessionDate' => '2026-09-13', 'StartTime' => '19:00:00', 'EndTime' => '21:00:00',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('schedules')->insert([
+            $schedRow($otherTeacher, $otherTeacherCourse, $studentOther, '2026-09-13', '19:00:00', '21:00:00', ['type' => 'extra']),
+        ]);
+
+        $svc = app(\App\Services\SubstituteService::class);
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $window = $svc->busySlotsWithCapacityByDateRange($this->teacher, '2026-09-02', '2026-09-13', [], $studentA);
+        $queries = DB::getQueryLog();
+        DB::disableQueryLog();
+
+        $sessionQueries = array_filter($queries, fn (array $q) => (bool) preg_match('/select\s+[`"]?cs[`"]?\.[`"]?StartTime[`"]?\s+as\s+[`"]?start_time[`"]?/i', (string) ($q['query'] ?? '')));
+        $this->assertCount(1, $sessionQueries, '12-day window must run the ClassSession capacity query once, not per day');
+
+        // Sanity checks confirming each edge-case day actually exercised its rule (not silently empty/matching)
+        $this->assertFalse($window['2026-09-08']['has_any'], 'leave/rescheduled anchors must free ClassSessions');
+        $this->assertFalse($window['2026-09-09']['has_any'], 'stopped course must not occupy teacher');
+        $this->assertFalse($window['2026-09-10']['has_any'], 'subbed-out lesson must free original teacher');
+        $this->assertCount(1, $window['2026-09-11']['slots'], 'subbed-in lesson must occupy substitute teacher');
+        $this->assertFalse($window['2026-09-12']['has_any'], 'cancelled session with leftover schedule row must be filtered out');
+        $this->assertCount(1, $window['2026-09-13']['slots'], 'occurrence-v2 makeup taught by this teacher must occupy teacher');
+
+        for ($cursor = Carbon::parse('2026-09-02'); $cursor->lte(Carbon::parse('2026-09-13')); $cursor->addDay()) {
+            $ymd = $cursor->toDateString();
+            $this->assertArrayHasKey($ymd, $window);
+            $this->assertSame(
+                $svc->collectTeacherBusySlots($this->teacher, $ymd) !== [],
+                $window[$ymd]['has_any'],
+                "has_any mismatch on {$ymd}"
+            );
+            $this->assertSame(
+                $svc->collectTeacherBusySlotsWithCapacity($this->teacher, $ymd, [], $studentA),
+                $window[$ymd]['slots'],
+                "slots mismatch on {$ymd}"
+            );
+        }
+    }
+
+    /** #6424 (Sentry PHP-LARAVEL-5K): /schedule-chain/plan must not issue per-day busy-slot N+1 queries. */
+    public function test_plan_scans_candidate_window_without_per_day_busy_slot_n_plus_1(): void
+    {
+        [$a, $b] = $this->clash();
+        foreach (['2026-09-01', '2026-09-03', '2026-09-05', '2026-09-06', '2026-09-07', '2026-09-08', '2026-09-09', '2026-09-10'] as $d) {
+            $this->lesson($this->course(), $d, '14:00', '16:00');
+        }
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $res = $this->plan($a)->assertOk()->assertJsonPath('fits', false);
+        $queries = DB::getQueryLog();
+        DB::disableQueryLog();
+
+        $this->assertNotEmpty($res->json('options'));
+        $offending = array_filter($queries, fn (array $q) => (bool) preg_match('/select\s+[`"]?cs[`"]?\.[`"]?StartTime[`"]?\s+as\s+[`"]?start_time[`"]?/i', (string) ($q['query'] ?? '')));
+        $this->assertLessThanOrEqual(1, count($offending), 'expected <=1 capacity ClassSession scan for the full candidate window');
     }
 
     /** A wants Friday 18:00, which B holds. Both have the same one-to-one teacher. @return array{0: ClassSession, 1: ClassSession} */

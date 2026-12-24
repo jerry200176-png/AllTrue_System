@@ -92,6 +92,7 @@
 @source "./components/learning-records/LearningRecordExportModal.vue";
 @source "./pages/LearningRecordsPage.vue";
 @source "./components/calendar/RescheduleChainPanel.vue";
+@source "./components/calendar/SchedulingNotesDialog.vue";
 @source "./pages/MyPayPage.vue";
 @source "./components/motion/NumberTicker.vue";
 @source "./components/motion/TextReveal.vue";
@@ -100,6 +101,7 @@
 @source "./pages/ParentPortal.vue";
 @source "./components/BillingDataQualityCard.vue";
 @source "./components/AiActivityCard.vue";
+@source "./components/AboutDevTeamDialog.vue";
 @source "./components/calendar/SessionHistorySheet.vue";
 @source "./components/calendar/DayTabsBar.vue";
 @source "./components/calendar/TeacherColumnHeader.vue";
@@ -119,6 +121,7 @@
 @source "./components/PaymentEntryModal.vue";
 @source "./components/PaymentSlipModal.vue";
 @source "./components/ReceiptModal.vue";
+@source "./components/AccountingLedgerModal.vue";
 @source "./components/exams/ExamTranscript.vue";
 
 /* Light theme only. Dark comes later: add a `.dark { ... }` block remapping these to dark --ds-* tokens. */

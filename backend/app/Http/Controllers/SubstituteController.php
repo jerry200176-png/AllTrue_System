@@ -311,6 +311,13 @@ class SubstituteController extends Controller
             ], 410);
         }
 
+        // #6530: that substitution moved the lesson to the teacher's own subject in the same shared pool. Restoring
+        // the old teacher here would leave them on the other subject's course, so this is not a plain undo any more.
+        if ($createdAt && DB::table('class_session_reassignments')->where('class_session_id', $classSessionId)
+            ->where('created_at', '>=', $createdAt->copy()->startOfSecond())->exists()) {
+            return response()->json(['message' => '這堂的科目已被調整過，不能直接回復代課。請回報由系統管理員處理。'], 409);
+        }
+
         $payload = is_array($lastNotification->Payload) ? $lastNotification->Payload : [];
         $operatorOfCreate = (int) ($payload['operator_id'] ?? 0);
         $authUser = $request->attributes->get('auth_user');

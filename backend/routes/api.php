@@ -487,6 +487,7 @@ Route::prefix('v1')->group(function () {
         Route::get('invoices', [BillingController::class, 'index']);
         Route::post('invoices', [BillingController::class, 'store']);
         Route::get('invoices/{invoice}/slip-data', [BillingController::class, 'slipData']);
+        Route::post('invoices/{invoice}/send-to-parents', [BillingController::class, 'sendToParents'])->whereNumber('invoice');
         Route::post('invoices/{invoice}/payments', [BillingController::class, 'recordPayment']);
         Route::post('invoices/{invoice}/void', [BillingController::class, 'voidInvoice']);
         Route::post('invoices/{invoice}/exception-void', [BillingController::class, 'exceptionVoidInvoice']);
@@ -516,6 +517,7 @@ Route::prefix('v1')->group(function () {
         Route::get('schedule-chain', [\App\Http\Controllers\RescheduleChainController::class, 'show']);
         Route::post('schedule-chain/plan', [\App\Http\Controllers\RescheduleChainController::class, 'plan'])->middleware('throttle:30,1');
         Route::post('schedule-chain/apply', [\App\Http\Controllers\RescheduleChainController::class, 'apply'])->middleware('throttle:30,1');
+        Route::get('scheduling-notes', [\App\Http\Controllers\RescheduleChainController::class, 'indexNotes']);
         Route::post('scheduling-notes', [\App\Http\Controllers\RescheduleChainController::class, 'storeNote']);
         Route::delete('scheduling-notes/{id}', [\App\Http\Controllers\RescheduleChainController::class, 'destroyNote'])->whereNumber('id');
         Route::post('learning-records/ensure-past', [LearningRecordController::class, 'ensurePastRecords']);
@@ -596,6 +598,7 @@ Route::prefix('v1')->group(function () {
         Route::get('alerts/tuition', [AlertController::class, 'tuition']);
         Route::post('accounting/bills/export', [\App\Http\Controllers\BillExportController::class, 'export']);
         Route::get('alerts/tuition-slip/{studentClassId}', [AlertController::class, 'tuitionSlipData']);
+        Route::post('alerts/tuition-slip/{studentClassId}/send-to-parents', [AlertController::class, 'sendTuitionSlip'])->whereNumber('studentClassId');
 
         // ── Payment Reports (學收核銷) ──────────────────────────────
         Route::get('accounting/ledger', [AccountingController::class, 'ledger']);

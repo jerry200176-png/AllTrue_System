@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-23-delete-refusal-end-course
+    published_at: "2026-12-23"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 刪課被擋時可以直接結束課程
+    summary: 課程有收款紀錄不能刪除時，視窗多一顆「結束課程（保留紀錄）」，不用再回選單找。
+    items:
+      - category: improved
+        text: 結束課程會取消未來排課，已上課與收款紀錄都保留；「查看帳務與紀錄」仍在旁邊。
+    source_refs:
+      - "changelog:2026-12-23:delete-refusal-end-course"

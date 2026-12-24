@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\Invoice;
 use App\Models\StudentClass;
+use App\Services\Communication\ClosedCourseReminderCensus;
 use App\Services\Billing\InvoiceAmountParityCensus;
 use App\Services\Billing\PackageMonthBillLineCensus;
 use App\Services\Billing\PaidFlagInvoiceMismatch;
@@ -11,6 +12,7 @@ use App\Services\CrossContractSubjects;
 use App\Services\Scheduling\ContractScheduleCensus;
 use App\Services\Scheduling\ScheduleTeacherParityCensus;
 use App\Services\ScheduleGuardService;
+use App\Services\SubstituteScheduleService;
 use App\Support\AppClockSql;
 use App\Support\AttendanceStatus;
 use App\Support\ContractPeriod;
@@ -397,10 +399,23 @@ class VerifyBugReproductions extends Command
                 'sql' => ScheduleGuardService::ORPHAN_SCHEDULE_ROWS_SQL,
             ],
             [
+                // Third teacher report at one campus before anyone counted: 60 lessons in 13 plans (2026-12-23).
+                'key' => 'pool_lesson_taught_by_other_subject_teacher',
+                'label' => 'Shared-plan lessons the other subject\'s teacher stands in for (still filed under the first subject)',
+                'issue' => '#6525', 'enforced' => false,
+                'sql' => SubstituteScheduleService::POOL_OTHER_SUBJECT_SUBSTITUTE_SQL,
+            ],
+            [
                 'key' => 'contract_schedule_occupancy',
                 'label' => 'Standalone count contracts above or below purchased lessons (includes unfilled capacity)',
                 'issue' => '#6188/#4991', 'enforced' => false,
                 'census' => ContractScheduleCensus::class,
+            ],
+            [
+                'key' => 'closed_course_in_reminders',
+                'label' => 'Terminally closed courses improperly remaining in renewal packages or director inbox (owed debt tracked separately)',
+                'issue' => '#6187', 'enforced' => false,
+                'census' => ClosedCourseReminderCensus::class,
             ],
         ];
     }

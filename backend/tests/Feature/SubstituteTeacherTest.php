@@ -770,6 +770,97 @@ class SubstituteTeacherTest extends TestCase
      *
      * @return array{0: string, 1: int, 2: int, 3: int}  [dirToken, regularTeacherId, subTeacherId, targetStudentClassId]
      */
+    /** #6530: [dirToken, regularTeacherId, poolTeacherId, session, targetCourse] — a count pool whose other teacher teaches physics only. */
+    private function seedPoolWithAnotherSubjectsTeacher(): array
+    {
+        [$dirToken, $regularTeacherId, $subTeacherId, $session] = $this->seedSubstituteScenario();
+        $course = StudentClass::findOrFail($session->StudentClassID);
+        foreach ([[8301, '國文'], [8302, '物理']] as [$id, $name]) {
+            DB::table('Subject')->updateOrInsert(['id' => $id], ['Subject_Name' => $name, 'School_id' => 1, 'Grade_no' => 1]);
+        }
+        $pool = DB::table('course_packages')->insertGetId([
+            'student_id' => $course->StudentID, 'campus_id' => 1, 'name' => 'Two subjects',
+            'total_sessions' => 10, 'remaining_sessions' => 10, 'used_sessions' => 0,
+            'class_type' => $course->ClassType, 'billing_mode' => 'count', 'enabled' => 1, 'stop' => 0,
+        ]);
+        $course->forceFill(['PackageID' => $pool, 'SubjectID' => 8301, 'Paid' => 1])->save();
+        $target = $course->replicate()->forceFill(['SubjectID' => 8302, 'TeacherID' => $subTeacherId]);
+        $target->save();
+        DB::table('teacher_subject_levels')->insert(['teacher_id' => $subTeacherId, 'subject_id' => 8302, 'level' => 'elementary']);
+
+        return [$dirToken, $regularTeacherId, $subTeacherId, $session, $target];
+    }
+
+    public function test_assigning_the_pools_other_subject_teacher_makes_the_lesson_that_subjects_own_lesson(): void
+    {
+        [$dirToken, , $poolTeacherId, $session, $target] = $this->seedPoolWithAnotherSubjectsTeacher();
+        $headers = ['Authorization' => "Bearer {$dirToken}", 'Accept' => 'application/json'];
+
+        $this->withHeaders($headers)->postJson("/api/v1/class-sessions/{$session->id}/substitute", ['substitute_teacher_id' => $poolTeacherId])
+            ->assertOk()->assertJson(['subject_moved' => true, 'new_student_class_id' => (int) $target->ID]);
+
+        $this->assertSame((int) $target->ID, (int) $session->fresh()->StudentClassID);
+        $this->assertSame(0, DB::table('schedules')->where('schedule_date', '2026-04-19')->whereNotNull('original_schedule_id')->count(), 'no substitute rows: it is their own lesson now');
+        $this->assertDatabaseMissing('Notifications', ['Type' => 'substitute', 'SourceID' => (string) $session->id]);
+        $this->assertSame($poolTeacherId, (int) LearningRecord::query()->where('ClassSessionID', $session->id)->value('TeacherID'));
+        $this->assertDatabaseHas('class_session_reassignments', ['class_session_id' => $session->id, 'new_student_class_id' => $target->ID]);
+        // Nothing to undo as a substitution.
+        $this->withHeaders($headers)->postJson("/api/v1/class-sessions/{$session->id}/substitute/undo")->assertStatus(404);
+    }
+
+    /** #6534: the refusal is also hit when two contracts were switched by hand, so it must not claim "the other subject". */
+    public function test_undo_refused_after_a_contract_move_uses_neutral_wording(): void
+    {
+        [$dirToken, , $subId, $session] = $this->seedSubstituteScenario();
+        $headers = ['Authorization' => "Bearer {$dirToken}", 'Accept' => 'application/json'];
+
+        $this->withHeaders($headers)->postJson("/api/v1/class-sessions/{$session->id}/substitute", ['substitute_teacher_id' => $subId])->assertOk();
+        DB::table('class_session_reassignments')->insert([
+            'class_session_id' => $session->id, 'old_student_class_id' => $session->StudentClassID,
+            'new_student_class_id' => $session->StudentClassID, 'reason' => 'test', 'created_at' => now()->addSecond(),
+        ]);
+
+        $res = $this->withHeaders($headers)->postJson("/api/v1/class-sessions/{$session->id}/substitute/undo")->assertStatus(409);
+        $this->assertStringNotContainsString('另一科', (string) $res->json('message'));
+        $this->assertStringContainsString('科目已被調整過', (string) $res->json('message'));
+    }
+
+    public function test_a_pool_teacher_with_two_courses_or_a_time_change_is_still_refused_and_nothing_is_written(): void
+    {
+        [$dirToken, , $poolTeacherId, $session, $target] = $this->seedPoolWithAnotherSubjectsTeacher();
+        $headers = ['Authorization' => "Bearer {$dirToken}", 'Accept' => 'application/json'];
+
+        $this->withHeaders($headers)->postJson("/api/v1/class-sessions/{$session->id}/substitute", [
+            'substitute_teacher_id' => $poolTeacherId, 'new_date' => '2026-04-20', 'new_start_time' => '13:00', 'new_end_time' => '15:00',
+        ])->assertStatus(422)->assertJsonPath('code', 'lesson_subject_conflict');
+
+        DB::table('Subject')->updateOrInsert(['id' => 8303], ['Subject_Name' => '化學', 'School_id' => 1, 'Grade_no' => 1]);
+        $target->replicate()->forceFill(['SubjectID' => 8303])->save();
+        $this->withHeaders($headers)->postJson("/api/v1/class-sessions/{$session->id}/substitute", ['substitute_teacher_id' => $poolTeacherId])
+            ->assertStatus(422)->assertJsonPath('code', 'lesson_subject_conflict');
+
+        $this->assertNotSame((int) $target->ID, (int) $session->fresh()->StudentClassID);
+        $this->assertSame(0, DB::table('class_session_reassignments')->where('class_session_id', $session->id)->count());
+    }
+
+    public function test_a_pool_lesson_that_was_moved_or_is_on_leave_is_not_auto_changed_to_the_other_subject(): void
+    {
+        [$dirToken, , $poolTeacherId, $session, $target] = $this->seedPoolWithAnotherSubjectsTeacher();
+        $course = StudentClass::findOrFail($session->StudentClassID);
+        // A lesson dragged onto this slot leaves a live timetable row on the old course.
+        Schedule::create([
+            'student_id' => $course->StudentID, 'teacher_id' => $course->TeacherID, 'student_course_id' => $course->ID,
+            'day_of_week' => 7, 'schedule_date' => '2026-04-19', 'start_time' => '13:00', 'end_time' => '15:00',
+            'duration_hours' => 2, 'subject' => '國文', 'class_type' => '1對1', 'branch_id' => 1, 'status' => 'scheduled', 'type' => 'normal',
+        ]);
+
+        $this->withHeaders(['Authorization' => "Bearer {$dirToken}", 'Accept' => 'application/json'])
+            ->postJson("/api/v1/class-sessions/{$session->id}/substitute", ['substitute_teacher_id' => $poolTeacherId])
+            ->assertStatus(422)->assertJsonPath('code', 'lesson_subject_conflict');
+        $this->assertSame((int) $course->ID, (int) $session->fresh()->StudentClassID);
+        $this->assertSame(1, DB::table('schedules')->count());
+    }
+
     private function seedCapacityConflictScenario(): array
     {
         $campusId = 1;

@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\CoursePackage;
 use App\Operations\Strategies\BackfilledPastLessonsRemovalStrategy;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -21,6 +22,8 @@ final class BackfilledPastLessonsRemovalStrategyTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // #6533: every row is built from now(); a fixed clock (mid-day, so no second/midnight edge) keeps the age rules deterministic.
+        Carbon::setTestNow(Carbon::parse('2026-12-10 12:00:00', config('app.timezone')));
         DB::table('Student')->insert(['id' => 1, 'name' => 's1', 'CampusID' => 2, 'ClassID' => 1, 'enable' => 1]);
         $package = (int) CoursePackage::create(['student_id' => 1, 'campus_id' => 2, 'name' => 'pool', 'total_sessions' => 8, 'remaining_sessions' => 7,
             'used_sessions' => 1, 'rate' => 500, 'rate_unit' => 'session', 'class_type' => 'one_on_one', 'paid' => false, 'stop' => false, 'enabled' => true])->id;
@@ -32,6 +35,12 @@ final class BackfilledPastLessonsRemovalStrategyTest extends TestCase
         $this->lesson(100, 40, now()->subDays(40), 'attended', '');           // the course's real history
         $this->phantom = $this->lesson(100, 14, now());                          // raised count back-filled a past slot
         $this->newCourseFill = $this->lesson(101, 21, now());                    // #4757: a new course's create-time back-fill
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
     }
 
     private function lesson(int $course, int $daysAgo, $createdAt, string $status = 'completed', string $note = '系統補建堂次（增加已購堂數）'): int

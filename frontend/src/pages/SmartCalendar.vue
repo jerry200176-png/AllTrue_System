@@ -146,6 +146,7 @@
                 <Button type="button" variant="outline" :class="control.row" @click="showRoomManager = !showRoomManager" title="管理教室">教室</Button>
                 <Button type="button" :class="control.row" data-guide="calendar-quick-add" @click="openQuickAdd">快速排課</Button>
                 <Button v-if="canHoldTrials" type="button" variant="outline" :class="control.row" data-testid="calendar-trial-hold" @click="openHoldDialog({ hold_date: ymdOfDow(selectedDow) })">試聽暫留</Button>
+                <SchedulingNotesDialog v-if="!isTeacher" :branch-id="props.branchId" :get-token="getToken" :button-class="control.row" />
               </div>
             </div>
           </div>
@@ -692,6 +693,7 @@ import SessionHistorySheet from '../components/calendar/SessionHistorySheet.vue'
 import CalendarLeaveModal from '../components/calendar/modals/CalendarLeaveModal.vue';
 import CalendarRescheduleModal from '../components/calendar/modals/CalendarRescheduleModal.vue';
 import RescheduleChainPanel from '../components/calendar/RescheduleChainPanel.vue';
+import SchedulingNotesDialog from '../components/calendar/SchedulingNotesDialog.vue';
 import CalendarSubstituteLegacyModal from '../components/calendar/modals/CalendarSubstituteLegacyModal.vue';
 import CalendarExtraLessonModal from '../components/calendar/modals/CalendarExtraLessonModal.vue';
 import CalendarPrintDialog from '../components/calendar/CalendarPrintDialog.vue';
@@ -2903,7 +2905,10 @@ const submitMoveContract = async () => {
       + ' → ' + preview.after[k].remaining_sessions;
     const warn = preview.warnings.length ? '\n\n注意：' + preview.warnings.join('；') : '';
     if (!confirm('確定把本堂從合約 #' + preview.old_student_class_id + ' 改到 #' + preview.new_student_class_id + '？\n\n'
-      + line('old', '原合約') + '\n' + line('new', '目標合約') + warn + '\n\n如需還原，再改回原合約即可。')) {
+      + line('old', '原合約') + '\n' + line('new', '目標合約') + warn + '\n\n'
+      + (mc.targets.find((t) => Number(t.id) === body.new_student_class_id)?.other_subject
+        ? '這堂會改成另一科的課，當天的代課紀錄會一併收掉，共用堂數不變。如需還原請回報。'
+        : '如需還原，再改回原合約即可。'))) {
       mc.submitting = false;
       return;
     }

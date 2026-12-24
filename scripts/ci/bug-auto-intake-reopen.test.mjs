@@ -26,8 +26,8 @@ else if (a[0] === 'issue' && a[1] === 'comment') {}
 else process.exit(2);
 `, { mode: 0o755 });
     const r = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TEST_DIR: dir,
-      GITHUB_OUTPUT: join(dir, 'out'), GITHUB_REPOSITORY_OWNER: 'owner', GITHUB_REPOSITORY: repo, GH_REPO: repo, CANDIDATES: '[]',
-      REOPENED: JSON.stringify([{ bug_id: 410, log_id: 77, at: '2026-10-30T09:00:00+08:00' }]), DRY_RUN: dry ? 'true' : 'false', ...(reopenFails ? { REOPEN_FAILS: '1' } : {}) } });
+      GITHUB_OUTPUT: join(dir, 'out'), GITHUB_REPOSITORY_OWNER: 'owner', GITHUB_REPOSITORY: repo, GH_REPO: repo, CANDIDATES: '[]', CANDIDATE_COUNT: '0', REOPENED_COUNT: '1',
+      REOPENED: JSON.stringify([{ bug_id: 410, log_id: 77 }]), DRY_RUN: dry ? 'true' : 'false', ...(reopenFails ? { REOPEN_FAILS: '1' } : {}) } });
     let calls = [];
     try { calls = readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n').map(JSON.parse); } catch {}
     assert.equal(r.status, reopenFails ? 1 : 0, r.stderr);

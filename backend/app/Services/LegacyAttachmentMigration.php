@@ -67,6 +67,9 @@ final class LegacyAttachmentMigration
             if (!$this->unchanged($this->public, $path, $source, $digest)) {
                 return 'source_changed';
             }
+            if (!PrivateAttachmentFolders::sharedCopy($this->local, $path)) {
+                return 'destination_mismatch';
+            }
             if (!$this->deleteAndConfirm($this->public, $path)) {
                 return 'remove_source';
             }
@@ -267,7 +270,8 @@ final class LegacyAttachmentMigration
         try {
             if (!$this->local->put($temporary, $bytes)
                 || ($candidate = $this->identity($this->local, $temporary)) === null
-                || !$this->matches($this->local, $temporary, $digest)) {
+                || !$this->matches($this->local, $temporary, $digest)
+                || !PrivateAttachmentFolders::finishNewFile($this->local, $temporary, $path)) {
                 $failure = 'write_copy';
             } elseif (!$this->matches($this->public, $path, $digest)) {
                 $failure = 'source_changed';

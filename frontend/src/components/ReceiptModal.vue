@@ -43,7 +43,7 @@
           </Alert>
 
           <!-- Receipt document preview: exactly what the image export captures. -->
-          <div class="receipt-preview-wrap tw:flex tw:justify-start tw:overflow-x-auto tw:rounded-2xl tw:bg-muted tw:p-4" :class="{ 'tw:opacity-70': receipt.status === 'voided' }">
+          <div class="receipt-preview-wrap tw:flex tw:shrink-0 tw:justify-start tw:overflow-x-auto tw:rounded-2xl tw:bg-muted tw:p-4" :class="{ 'tw:opacity-70': receipt.status === 'voided' }">
             <BillingDocument ref="docRef" :doc="doc" class="receipt-document" />
           </div>
 

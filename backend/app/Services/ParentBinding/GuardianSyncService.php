@@ -130,8 +130,14 @@ final class GuardianSyncService
             throw new \InvalidArgumentException('guardian requires phone or line_user_id');
         }
 
-        return DB::transaction(function () use ($student, $studentId, $attrs, $source, $phone, $normalized, $lineUserId, $name) {
+        $initialLineIds = $this->candidateLineIds($lineUserId, $normalized, null);
+
+        return $this->runWithDiscoveredLineLocks($initialLineIds, fn (array $lockedLineIds) => DB::transaction(function () use ($lockedLineIds, $student, $studentId, $attrs, $source, $phone, $normalized, $lineUserId, $name) {
             $guardian = $this->findOrCreateGuardian($name, $phone !== '' ? $phone : null, $normalized, $lineUserId);
+            $actualLineId = trim((string) ($guardian->line_user_id ?? ''));
+            if ($actualLineId !== '' && !in_array($actualLineId, $lockedLineIds, true)) {
+                return ['__retry_line_id' => $actualLineId];
+            }
 
             $makePrimary = (bool) ($attrs['is_primary'] ?? false);
             if ($makePrimary) {
@@ -168,7 +174,7 @@ final class GuardianSyncService
             }
 
             return $link->fresh(['guardian']);
-        });
+        }));
     }
 
     /**
@@ -196,7 +202,9 @@ final class GuardianSyncService
             throw new \InvalidArgumentException('guardian requires phone or line_user_id');
         }
 
-        return DB::transaction(function () use ($student, $studentId, $link, $attrs, $source, $phone, $normalized, $lineUserId, $name) {
+        $initialLineIds = $this->candidateLineIds($lineUserId, $normalized, $link);
+
+        return $this->runWithDiscoveredLineLocks($initialLineIds, fn (array $lockedLineIds) => DB::transaction(function () use ($lockedLineIds, $student, $studentId, $link, $attrs, $source, $phone, $normalized, $lineUserId, $name) {
             /** @var StudentGuardian|null $currentLink */
             $currentLink = StudentGuardian::query()
                 ->whereKey((int) $link->getKey())
@@ -208,6 +216,10 @@ final class GuardianSyncService
             $currentLink->load('guardian');
 
             $currentGuardian = $currentLink->guardian;
+            $currentActualLineId = trim((string) ($currentGuardian->line_user_id ?? ''));
+            if ($currentActualLineId !== '' && !in_array($currentActualLineId, $lockedLineIds, true)) {
+                return ['__retry_line_id' => $currentActualLineId];
+            }
             $targetGuardian = $currentGuardian;
 
             if (!$currentGuardian) {
@@ -253,6 +265,11 @@ final class GuardianSyncService
                 }
             }
 
+            $targetActualLineId = trim((string) ($targetGuardian->line_user_id ?? ''));
+            if ($targetActualLineId !== '' && !in_array($targetActualLineId, $lockedLineIds, true)) {
+                throw new \RuntimeException('__retry_line_id:' . $targetActualLineId);
+            }
+
             $targetLink = $currentLink;
             if ($targetGuardian && (int) $targetGuardian->getKey() !== (int) $currentLink->guardian_id) {
                 /** @var StudentGuardian|null $existingLink */
@@ -271,7 +288,12 @@ final class GuardianSyncService
                     $targetLink = $existingLink;
                 } else {
                     $currentLink->guardian_id = (int) $targetGuardian->getKey();
-                    $targetLink = $currentLink;
+                    $targetActualLineId = trim((string) ($targetGuardian->line_user_id ?? ''));
+            if ($targetActualLineId !== '' && !in_array($targetActualLineId, $lockedLineIds, true)) {
+                throw new \RuntimeException('__retry_line_id:' . $targetActualLineId);
+            }
+
+            $targetLink = $currentLink;
                 }
             }
 
@@ -318,7 +340,7 @@ final class GuardianSyncService
             }
 
             return $targetLink->fresh(['guardian']);
-        });
+        }));
     }
 
     public function revoke(StudentGuardian $link): void
@@ -327,12 +349,16 @@ final class GuardianSyncService
             return;
         }
 
-        DB::transaction(function () use ($link) {
-            // #3988: binding row, then link row, the order LINE login and
-            // BindingService::revokeGuardianAccess() use, so login cannot
-            // create a session for this link while the revoke is in flight.
-            $link->loadMissing('guardian');
+        $initialLineIds = $this->candidateLineIds(null, '', $link);
+
+        $this->runWithDiscoveredLineLocks($initialLineIds, fn (array $lockedLineIds) => DB::transaction(function () use ($lockedLineIds, $link) {
+            // #3988 + #4335: per-LINE advisory lock is held outside DB::transaction();
+            // keep the binding-then-link InnoDB lock order inside as well.
+            $link->load('guardian');
             $lineUserId = trim((string) ($link->guardian->line_user_id ?? ''));
+            if ($lineUserId !== '' && !in_array($lineUserId, $lockedLineIds, true)) {
+                return ['__retry_line_id' => $lineUserId];
+            }
             if ($lineUserId !== '') {
                 StudentLineBinding::query()
                     ->where('student_id', (int) $link->student_id)
@@ -340,7 +366,15 @@ final class GuardianSyncService
                     ->lockForUpdate()
                     ->get();
             }
-            StudentGuardian::query()->whereKey((int) $link->getKey())->lockForUpdate()->first();
+            /** @var StudentGuardian|null $lockedLink */
+            $lockedLink = StudentGuardian::query()->whereKey((int) $link->getKey())->lockForUpdate()->first();
+            if ($lockedLink) {
+                $lockedLink->load('guardian');
+                $lockedLineId = trim((string) ($lockedLink->guardian->line_user_id ?? ''));
+                if ($lockedLineId !== '' && !in_array($lockedLineId, $lockedLineIds, true)) {
+                    return ['__retry_line_id' => $lockedLineId];
+                }
+            }
 
             $wasPrimary = (bool) $link->is_primary;
             $studentId = (int) $link->student_id;
@@ -372,7 +406,9 @@ final class GuardianSyncService
                     }
                 }
             }
-        });
+
+            return null;
+        }));
     }
 
     /**
@@ -398,7 +434,7 @@ final class GuardianSyncService
         }
         $studentId = (int) $student->getKey();
 
-        return DB::transaction(function () use ($student, $studentId, $lineUserId, $bindingId, $phone, $name, $contactProven) {
+        return app(LineSubjectAccessLock::class)->withLock($lineUserId, fn () => DB::transaction(function () use ($student, $studentId, $lineUserId, $bindingId, $phone, $name, $contactProven) {
             $guardian = $this->findOrCreateGuardian(
                 $name !== '' ? $name : null,
                 $phone !== '' ? $phone : null,
@@ -434,7 +470,7 @@ final class GuardianSyncService
             $link->save();
 
             return $link->fresh(['guardian']);
-        });
+        }));
     }
 
     /** @return list<StudentGuardian> */
@@ -510,6 +546,79 @@ final class GuardianSyncService
         $guardian->save();
 
         return $guardian;
+    }
+
+    /**
+     * Collect initial LINE user IDs likely touched by this mutation so GET_LOCK
+     * can be acquired before DB::transaction().
+     *
+     * @return list<string>
+     */
+    private function candidateLineIds(?string $requestedLineUserId, string $normalizedPhone, ?StudentGuardian $link): array
+    {
+        $ids = [];
+        if ($requestedLineUserId !== null && trim($requestedLineUserId) !== '') {
+            $ids[] = trim($requestedLineUserId);
+        }
+        if ($link !== null) {
+            $fresh = StudentGuardian::query()->with('guardian')->whereKey((int) $link->getKey())->first();
+            $currentLine = trim((string) ($fresh->guardian->line_user_id ?? $link->guardian->line_user_id ?? ''));
+            if ($currentLine !== '') {
+                $ids[] = $currentLine;
+            }
+        }
+        if ($normalizedPhone !== '') {
+            $byPhoneLine = trim((string) (Guardian::query()->where('phone_normalized', $normalizedPhone)->value('line_user_id') ?? ''));
+            if ($byPhoneLine !== '') {
+                $ids[] = $byPhoneLine;
+            }
+        }
+
+        return array_values(array_unique($ids));
+    }
+
+    /**
+     * Run $callback holding sorted per-LINE advisory locks. If a concurrent write
+     * attached a previously unseen LINE user ID before our row lock landed, the
+     * transaction exits/rolls back without persisting and retries with the
+     * expanded sorted lock set.
+     *
+     * @template T
+     * @param  list<string>  $lineIds
+     * @param  callable(list<string>): (T|array{__retry_line_id: string})  $callback
+     * @return T
+     */
+    private function runWithDiscoveredLineLocks(array $lineIds, callable $callback): mixed
+    {
+        $lock = app(LineSubjectAccessLock::class);
+        $ids = array_values(array_unique($lineIds));
+
+        for ($attempt = 0; $attempt < 3; $attempt++) {
+            try {
+                $result = $lock->withLocks($ids, fn () => $callback($ids));
+            } catch (\RuntimeException $e) {
+                if (str_starts_with($e->getMessage(), '__retry_line_id:')) {
+                    $discovered = substr($e->getMessage(), strlen('__retry_line_id:'));
+                    if ($discovered !== '' && !in_array($discovered, $ids, true)) {
+                        $ids[] = $discovered;
+                        continue;
+                    }
+                }
+                throw $e;
+            }
+
+            if (is_array($result) && isset($result['__retry_line_id']) && is_string($result['__retry_line_id'])) {
+                $discovered = $result['__retry_line_id'];
+                if ($discovered !== '' && !in_array($discovered, $ids, true)) {
+                    $ids[] = $discovered;
+                    continue;
+                }
+            }
+
+            return $result;
+        }
+
+        throw new LineSubjectLockTimeoutException('LINE subject changed repeatedly while acquiring lock');
     }
 
     private function mirrorPrimaryToLegacyStudent(Student $student, ?Guardian $guardian): void

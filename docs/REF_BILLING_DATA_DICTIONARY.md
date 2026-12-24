@@ -37,3 +37,24 @@
 ## 怎麼知道資料乾不乾淨
 
 **規劃中（#5395，合併並上線後才有）**：超級管理員的「個人資料 › 安全性」會有「帳務資料品質」表（`GET /api/v1/admin/billing-data-quality`）：每個分校六種問題各幾筆。數字往下走才算有改善。在那之前，用每晚的檢查結果（`bugs:verify-reproductions`）看。
+
+## 最常問的 5 個數字（指標字典第一批，2026-12-24）
+
+回答「這個數字是多少／怎麼算」時以本節為準。「未繳」的金額定義仍看上面的表。
+本節是照 2026-12-24 `main` 的程式整理的現況，不是新規則；定義要改由負責人決定，改程式的 PR 同時改這裡。維護：值班 AI。
+範例都是假設數字。
+
+| 指標 | 定義（分子／分母、排除） | 範例 | 來源與更新時間 |
+|---|---|---|---|
+| **剩餘堂數**（堂數制） | 購買堂數 − 已上堂數，最小 0。已上堂數取四種紀錄的最大值且不超過購買數：有扣堂的點名、狀態為 `attended`／`late`／`completed` 的堂次、沒掛堂次的已核准評量、扣堂帳淨額。**日期**：掛在堂次上的紀錄只算到今天（含）；沒掛堂次的扣堂點名、評量、扣堂帳，程式沒有用日期排除。有「部分時數」時改以扣堂帳分鐘計，再四捨五入成堂。共用方案看方案的剩餘（總堂數＋方案扣堂帳淨額，不分日期） | 買 8 堂、已上 6 堂、另有 1 堂請假未扣堂 → 剩 2 | `SessionDeductionService::recomputeCounters()`，寫入 `StudentClass.RemainingSessions`；方案為 `CoursePackage::recomputeCounters()`。點名、扣堂等動作發生時重算 |
+| **未繳**（狀態與金額） | 依收款紀錄判定還有欠款；沒有帳單的舊合約才看 `StudentClass.Paid`。判定為 `review_required`（需核對）時**不能當成已繳或已排除**，要講明「需核對」（提醒清單此時沿用舊算法）。只有舊「已收」標記、沒有付款紀錄的，畫面標「需核對」，不算欠款。**輔導課（`ClassType = tutoring`）一律不列催繳**。這不等於「繳費提醒清單筆數」：清單另看 `Paid != 1` 或未結帳單，月結制未逾期者只在繳費日前 0～4 天列入 | 應收 4,000、已收 1,000 → 未繳 3,000 | `ContractMoneyVerdict`；[`DIRECTOR_PAYMENT_ALERT_RULES.md`](DIRECTOR_PAYMENT_ALERT_RULES.md) §一頁摘要（含輔導課例外）、§單科合約的 payment_status、§只有舊「已收」標記。開頁時即時算 |
+| **續課提醒**（常被叫「續班」） | 堂數制、進行中、剩餘 ≤ 2 堂；**輔導課不列**。同一列同時未繳時以「未繳」呈現。單科：同一學生同科已有另一門進行中且剩餘 > 2 的課程，不再提醒。共用方案以整包一列、看方案剩餘。成員帳務判定需核對時，方案列保留不排除。**系統目前沒有「續班率」**，不可自行推算後當成正式數字回答 | 國文剩 1 堂、已另開新一期 8 堂 → 不提醒 | `AlertController::tuition`（`suppressRenewedLowSessionAlerts`）；[`DIRECTOR_PAYMENT_ALERT_RULES.md`](DIRECTOR_PAYMENT_ALERT_RULES.md) §一頁摘要、§多科共用堂數方案。開頁時算；通知由 `NotificationSyncService` 同步 |
+| **出席**（算一堂有上） | 扣堂看點名狀態：到班、遲到、補課扣堂；缺席、請假、停課、試聽、輔導、值班不扣。**系統目前沒有正式的「出席率」** | 到班 1、遲到 1、缺席 1 → 算上了 2 堂 | `App\Support\AttendanceStatus::META`、`ClassSession::HELD_STATUSES`。點名當下 |
+| **老師時數** | 本週已上、兼職薪資：有效點名且狀態可計薪（到班、遲到、試聽有到、值班、補課）、堂次未取消；一堂長度以合約約定時長優先。科目數統計（全職）：已核准評量（排除不計科目數的補登），輔導另看堂次狀態。兩者基礎不同，**不可互相對帳** | 老師本週 3 堂點名有效、每堂 2 小時 → 6 小時 | `FinanceController`：`myWeekHours`／`parttimeBaseQuery`、`subjectUnits`。開頁時算；鎖帳月份讀鎖帳快照 |
+
+### 已知不一致（兩處算法不同，回答時要講明是哪一個）
+
+1. **營運摘要的 `unpaid_active_courses` 不等於「未繳」**：它用 `Paid` 標記，且把剩餘 ≤ 2 堂的課程也算進去（`BusinessDigestService::unpaidActiveCourses`）；主任簡報卻描述成「尚未確認入帳」。
+2. **哪些堂次狀態算「有上」不一致**：扣堂含 `attended`／`late`／`completed`；評量完成率的分母只含 `attended`／`late`（`AdoptionInsightsController`）；科目數的輔導時數只含 `attended`／`completed`，不含遲到（`FinanceController::subjectUnits`）。
+3. **剩餘 0 堂**：繳費提醒清單會列，低堂數通知只發 1–2 堂（程式註明是刻意的）。
+4. **剩餘堂數的顯示**：課程管理列表開頁時用實際上課紀錄重算（`StudentClassActivity::selfHealedUsage`），提醒清單讀存下來的 `RemainingSessions`；兩邊不同時視為需核對。

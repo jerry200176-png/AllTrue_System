@@ -115,6 +115,7 @@
 |--------|-----|--------|------|
 | GET | `api/v1/alerts/tuition` | `AlertController@tuition` | role+campus |
 | GET | `api/v1/alerts/tuition-slip/{studentClassId}` | `AlertController@tuitionSlipData` | role+campus |
+| POST | `api/v1/alerts/tuition-slip/{studentClassId}/send-to-parents` | `AlertController@sendTuitionSlip` | role+campus |
 
 ## /api/v1/announcements
 
@@ -489,6 +490,7 @@
 | POST | `api/v1/invoices/{invoice}/correction/preview` | `BillCorrectionController@preview` | role+campus |
 | POST | `api/v1/invoices/{invoice}/exception-void` | `BillingController@exceptionVoidInvoice` | role+campus |
 | POST | `api/v1/invoices/{invoice}/payments` | `BillingController@recordPayment` | role+campus |
+| POST | `api/v1/invoices/{invoice}/send-to-parents` | `BillingController@sendToParents` | role+campus |
 | GET | `api/v1/invoices/{invoice}/slip-data` | `BillingController@slipData` | role+campus |
 | POST | `api/v1/invoices/{invoice}/void` | `BillingController@voidInvoice` | role+campus |
 
@@ -790,6 +792,7 @@
 
 | Method | URI | Action | Auth |
 |--------|-----|--------|------|
+| GET | `api/v1/scheduling-notes` | `RescheduleChainController@indexNotes` | role+campus |
 | POST | `api/v1/scheduling-notes` | `RescheduleChainController@storeNote` | role+campus |
 | DELETE | `api/v1/scheduling-notes/{id}` | `RescheduleChainController@destroyNote` | role+campus |
 

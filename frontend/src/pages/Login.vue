@@ -68,6 +68,8 @@
           <button type="button" class="login-footer-btn" @click="mode = 'director-register'">主任申請</button>
           <button type="button" class="login-footer-btn" @click="openForgotPassword">忘記密碼</button>
       </div>
+      <button type="button" class="login-about-btn" data-testid="about-dev-team-open" @click="aboutOpen = true">關於開發團隊</button>
+      <AboutDevTeamDialog v-model:open="aboutOpen" />
     </div>
     </BlurFade>
   </div>
@@ -139,12 +141,14 @@ import { supabase } from '../supabase';
 import { defineAsyncPage } from '../components/defineAsyncPage';
 import { trackLoader } from '../lib/loadingBar';
 import logoUrl from '../assets/logo.png';
+import AboutDevTeamDialog from '../components/AboutDevTeamDialog.vue';
 import { AuroraBackground, BlurFade, LoginFx, LogoReveal, ShineBorder, TextReveal } from '../components/motion';
 
 const Register = defineAsyncPage(trackLoader(() => import('./Register.vue')));
 const DirectorRegister = defineAsyncPage(trackLoader(() => import('./DirectorRegister.vue')));
 
 const mode = ref('login');
+const aboutOpen = ref(false);
 const account = ref('');
 const password = ref('');
 const choice = ref(null); // { token, choices } in memory only; never persisted
@@ -571,6 +575,20 @@ onBeforeUnmount(() => {
   transition: background-color 0.2s ease-out, color 0.2s ease-out;
 }
 
+.login-about-btn {
+  display: block;
+  margin: 0 auto 16px;
+  padding: 0 12px;
+  min-height: 44px;
+  font: inherit;
+  color: var(--ds-ink-mute);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.login-about-btn:hover { color: var(--ds-ink); }
 .login-footer-btn:hover {
   background: var(--ds-canvas-soft);
   color: var(--ds-ink);

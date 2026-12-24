@@ -296,13 +296,18 @@ class SwipeRfidController extends Controller
     }
 
     /** 照片只留到簽章網址過期為止。ponytail: 每次上傳順手掃該分校目錄；量大再改排程。 */
-    private function prunePhotos(string $dir): void
+    public static function prunePhotos(string $dir): void
     {
         $cutoff = now()->subDays(self::PHOTO_TTL_DAYS)->getTimestamp();
         $disk = Storage::disk('local');
         foreach ($disk->files($dir) as $old) {
-            if ($disk->lastModified($old) < $cutoff) {
-                $disk->delete($old);
+            // Another request may prune the same file at the same moment; a vanished file is not a failure of ours.
+            try {
+                if ($disk->lastModified($old) < $cutoff) {
+                    $disk->delete($old);
+                }
+            } catch (\Throwable $e) {
+                continue;
             }
         }
     }

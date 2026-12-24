@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-22-slip-image-whole
+    published_at: "2026-12-22"
+    audiences:
+      - director
+    importance: digest
+    title: 繳費單和收據的圖片不再被切掉
+    summary: 複製或下載的圖片，會完整列出上課日期和時間。
+    items:
+      - category: fixed
+        text: 先前傳給家長的圖片如果少了下半部，請重新複製或下載一次。金額沒有受影響。
+    source_refs:
+      - "changelog:2026-12-22:slip-image-whole"

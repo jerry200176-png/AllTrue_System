@@ -150,6 +150,19 @@ describe('#4150 both pages use the shared badge helper', () => {
     expect(source.match(/closedPaymentState\((c|hc)\) === 'unknown'/g)).toHaveLength(3);
     expect(source).toContain(`v-else-if="closedPaymentState(hc) === 'unknown'" tone="neutral">{{ PAYMENT_STATUS_LOADING_LABEL }}</StatusBadge>`);
   });
+  it('CourseManagement hides 確認不收 on month_open courses before month end (#6456)', () => {
+    const source = pageSource('CourseManagement');
+    expect(source).toContain('canWaiveClosed = (c) => isDirectorRole(props.userRole) && canWaiveClosedCourse(c);');
+  });
+  it.each([
+    ['single month_open course', { closed_reason: 'settled_pending', payment_status: 'month_open', monthly_payment: { payment_status: 'month_open', periods: [{ billing_period: '2026-12', payment_status: 'month_open', month_open: true }] } }, false],
+    ['mixed older unpaid + current month_open periods (Codex P2)', { closed_reason: 'settled_pending', payment_status: 'unpaid', monthly_payment: { payment_status: 'unpaid', periods: [{ billing_period: '2026-11', payment_status: 'unpaid', month_open: false }, { billing_period: '2026-12', payment_status: 'month_open', month_open: true }] } }, false],
+    ['mixed period flagged only via period payment_status', { closed_reason: 'settled_pending', payment_status: 'unpaid', monthly_payment: { payment_status: 'unpaid', periods: [{ billing_period: '2026-11', payment_status: 'unpaid' }, { billing_period: '2026-12', payment_status: 'month_open' }] } }, false],
+    ['older unpaid + ended unpaid periods (all months closed)', { closed_reason: 'settled_pending', payment_status: 'unpaid', monthly_payment: { payment_status: 'unpaid', periods: [{ billing_period: '2026-11', payment_status: 'unpaid', month_open: false }, { billing_period: '2026-12', payment_status: 'unpaid', month_open: false }] } }, true],
+    ['package member stays hidden', { closed_reason: 'settled_pending', payment_status: 'unpaid', package_id: 9 }, false],
+  ])('canWaiveClosedCourse: %s -> %s', (_name, row, expected) => {
+    expect(M.canWaiveClosedCourse(course(row))).toBe(expected);
+  });
   it('StudentsList attention uses the shared notice statuses', () => {
     const source = pageSource('StudentsList');
     expect(source).not.toContain("['overdue', 'unpaid', 'pending']");

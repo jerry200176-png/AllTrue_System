@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\AttendanceSubjectGuard;
 use App\Models\ClassSession;
 use App\Models\CoursePackage;
 use App\Models\PendingSwipe;
@@ -113,7 +114,7 @@ class PendingSwipeController extends Controller
                 : $this->pickClosestSession(ClassSession::where('StudentClassID', $studentClass->ID)->whereDate('SessionDate', $swipeAt->toDateString())->get(), $swipeAt)?->id;
             // A lesson made up from the swipe itself is never debited, so only an existing lesson is checked.
             if ($knownSessionId && ($refusal = app(\App\Services\SharedPackagePlanningService::class)->lessonRefusal($studentClass, (int) $knownSessionId))) {
-                return response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422);
+                return response()->json(AttendanceSubjectGuard::response($refusal), 422);
             }
 
             if (!empty($data['ClassSessionID'])) {

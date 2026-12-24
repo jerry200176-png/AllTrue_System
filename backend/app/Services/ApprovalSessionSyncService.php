@@ -56,6 +56,14 @@ class ApprovalSessionSyncService
             return;
         }
 
+        // An evaluation can name a cover even if the slot is already "completed".
+        // Throw so the caller also rolls back the approval (including a batch).
+        if (AttendanceSubjectGuard::incompatible($sc, (int) $lr->TeacherID)
+            || AttendanceSubjectGuard::blocked($sc, (int) $cs->id)) {
+            throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(
+                AttendanceSubjectGuard::response(AttendanceSubjectGuard::MESSAGE), 422));
+        }
+
         // 6. Founder 2026-12-03: a used-up shared lesson plan takes no new lesson; the lesson waits for the renewal.
         //    Lesson, course, then package: the calendar status change's lock order.
         if (StudentClass::query()->whereKey($sc->getKey())->lockForUpdate()->exists()

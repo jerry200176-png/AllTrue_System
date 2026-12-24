@@ -92,7 +92,7 @@
           >↪ 改到其他合約</Button>
         </div>
         <div v-if="!session.isTeacher && session.moveContract?.open" class="session-recovery" data-testid="calendar-move-contract-panel">
-          <strong>把本堂改到同學生、同科目的其他合約</strong>
+          <strong>把本堂改到同學生的其他合約</strong>
           <span v-if="session.moveContract.loading">載入合約中…</span>
           <span v-else-if="!session.moveContract.targets.length">沒有其他可選的合約</span>
           <template v-else>
@@ -100,7 +100,7 @@
             <select id="move-contract-target" v-model="session.moveContract.targetId">
               <option value="">請選擇</option>
               <option v-for="t in session.moveContract.targets" :key="t.id" :value="t.id">
-                #{{ t.id }}｜{{ t.start_date || '—' }} ~ {{ t.end_date || '—' }}｜已用 {{ t.used_sessions }}／{{ t.session_count }}｜剩 {{ t.remaining_sessions }}{{ t.closed ? '（已結束）' : '' }}
+                {{ t.other_subject ? '改成' + (t.subject_name || '另一科') + '課（共用堂數）｜' : '' }}#{{ t.id }}｜{{ t.start_date || '—' }} ~ {{ t.end_date || '—' }}｜已用 {{ t.used_sessions }}／{{ t.session_count }}｜剩 {{ t.remaining_sessions }}{{ t.closed ? '（已結束）' : '' }}
               </option>
             </select>
             <label for="move-contract-reason">改派原因（必填）</label>

@@ -287,6 +287,163 @@ class SubstituteService
         return $result;
     }
 
+    /**
+     * Read one teacher's busy slots across a closed date window in constant queries (fixes #6424 N+1).
+     *
+     * Each date entry returns:
+     * - `has_any`: whether the teacher has any busy slot on that day (including $excludeStudentId),
+     *   matching `collectTeacherBusySlots($teacherId, $date, $excludeScheduleIds) !== []`.
+     * - `slots`: capacity-aware slots excluding $excludeStudentId, matching
+     *   `collectTeacherBusySlotsWithCapacity($teacherId, $date, $excludeScheduleIds, $excludeStudentId)`.
+     *
+     * @param  int[]  $excludeScheduleIds
+     * @return array<string, array{has_any: bool, slots: list<array<string, mixed>>}>
+     */
+    public function busySlotsWithCapacityByDateRange(
+        int $teacherId,
+        string $startDate,
+        string $endDate,
+        array $excludeScheduleIds = [],
+        ?int $excludeStudentId = null,
+    ): array {
+        if ($teacherId <= 0) {
+            return [];
+        }
+        $start = Carbon::parse($startDate)->startOfDay();
+        $end = Carbon::parse($endDate)->startOfDay();
+        if ($start->gt($end)) {
+            return [];
+        }
+        $startYmd = $start->toDateString();
+        $endYmd = $end->toDateString();
+        $excludeScheduleIds = array_values(array_unique(array_filter(array_map('intval', $excludeScheduleIds))));
+        $excludeStudentId = $excludeStudentId && $excludeStudentId > 0 ? (int) $excludeStudentId : null;
+
+        $dates = [];
+        for ($cursor = $start->copy(); $cursor->lte($end); $cursor->addDay()) {
+            $dates[] = $cursor->toDateString();
+        }
+
+        // Source 1: ClassSession across the entire window (one query; student exclusion applied in memory
+        // so the same read also answers whether the teacher comes in at all on each day).
+        $sessionRows = DB::table('ClassSession as cs')
+            ->join('StudentClass as sc', 'cs.StudentClassID', '=', 'sc.ID')
+            ->leftJoin('Student as st', 'sc.StudentID', '=', 'st.id')
+            ->where('sc.TeacherID', $teacherId)
+            ->whereDate('cs.SessionDate', '>=', $startYmd)
+            ->whereDate('cs.SessionDate', '<=', $endYmd)
+            ->where(fn ($q) => $q->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
+            ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses())
+            ->whereNotExists(function ($sub) use ($teacherId) {
+                $sub->select(DB::raw(1))
+                    ->from('schedules as sub_sched')
+                    ->whereColumn('sub_sched.student_course_id', 'cs.StudentClassID')
+                    ->whereRaw('DATE(sub_sched.schedule_date) = DATE(cs.SessionDate)')
+                    ->whereRaw('SUBSTRING(sub_sched.start_time, 1, 5) = SUBSTRING(cs.StartTime, 1, 5)')
+                    ->where('sub_sched.status', 'scheduled')
+                    ->whereNotNull('sub_sched.original_schedule_id')
+                    ->where('sub_sched.teacher_id', '!=', $teacherId);
+            })
+            ->orderBy('cs.SessionDate')->orderBy('sc.ID')->orderBy('cs.id')
+            ->select(
+                'cs.StartTime as start_time',
+                'cs.EndTime as end_time',
+                'cs.id as class_session_id',
+                'sc.ID as course_id',
+                'sc.TeacherID as teacher_id',
+                'cs.SessionDate as d',
+                'st.id as joined_student_id',
+                'st.CampusID as enrollment_campus_id',
+                'sc.StudentID as student_id',
+                'sc.ClassType as class_type',
+                DB::raw(StudentClass::teachingCampusSql().' as campus_id')
+            )
+            ->get();
+        $sessionRows = $this->keepContractTeacherSessions($sessionRows);
+
+        // Source 2: schedules (status=scheduled) across the entire window, filtered in one batch.
+        $scheduleQuery = DB::table('schedules')
+            ->where('schedules.teacher_id', $teacherId)
+            ->whereDate('schedules.schedule_date', '>=', $startYmd)
+            ->whereDate('schedules.schedule_date', '<=', $endYmd)
+            ->where('schedules.status', 'scheduled')
+            ->leftJoin('StudentClass as sc2', 'sc2.ID', '=', 'schedules.student_course_id')
+            ->orderBy('schedules.schedule_date')->orderBy('schedules.id')
+            ->select(
+                'schedules.id',
+                'schedules.teacher_id',
+                'schedules.schedule_date',
+                'schedules.start_time',
+                'schedules.end_time',
+                DB::raw('COALESCE(sc2.teaching_campus_id, schedules.branch_id) as branch_id'),
+                'schedules.student_course_id',
+                'schedules.student_id as raw_schedule_student_id',
+                DB::raw('COALESCE(schedules.student_id, sc2.StudentID) as student_id'),
+                DB::raw("COALESCE(sc2.ClassType, 'one_on_one') as class_type")
+            );
+        if (!empty($excludeScheduleIds)) {
+            $scheduleQuery->whereNotIn('schedules.id', $excludeScheduleIds);
+        }
+        SubstituteScheduleService::excludeLeaveAnchors($scheduleQuery);
+        $rawSchedulesByYmd = $scheduleQuery->get()
+            ->groupBy(fn ($r) => substr((string) $r->schedule_date, 0, 10))
+            ->map(fn ($group) => $group->values()->all())
+            ->all();
+        $schedulesByYmd = $rawSchedulesByYmd === []
+            ? []
+            : app(StaleScheduleExceptionFilter::class)->rejectStaleBatch($rawSchedulesByYmd);
+
+        $sessionsByYmd = $sessionRows->groupBy(fn ($r) => substr((string) $r->d, 0, 10));
+        $guardRowsByYmd = $this->guardRowsInRange($teacherId, $startYmd, $endYmd, $excludeScheduleIds)
+            ->groupBy(fn ($r) => substr((string) $r->schedule_date, 0, 10));
+        $makeupsByYmd = collect(SubstituteScheduleService::makeupOccurrencesInRange($teacherId, $startYmd, $endYmd, $excludeScheduleIds))
+            ->groupBy(fn ($r) => substr((string) $r->schedule_date, 0, 10));
+        $holdsByYmd = ScheduleGuardService::heldTrialHolds($teacherId, null, $startYmd, $endYmd)
+            ->groupBy(fn ($h) => substr((string) $h->hold_date, 0, 10));
+
+        $hasAnyByYmd = [];
+        $entries = [];
+        foreach ($dates as $ymd) {
+            $dayGuard = $guardRowsByYmd->get($ymd, collect());
+            $daySessionsAll = $sessionsByYmd->get($ymd, collect());
+            $daySchedulesAll = collect($schedulesByYmd[$ymd] ?? []);
+            $dayMakeupsAll = $makeupsByYmd->get($ymd, collect());
+            $dayHolds = $holdsByYmd->get($ymd, collect());
+
+            [$liveAll, $plannedAll] = $this->applyGuardLiveRowRules($ymd, $dayGuard, $daySessionsAll, $daySchedulesAll);
+            $hasAnyByYmd[$ymd] = $this->capacityEntries($liveAll, $plannedAll->concat($dayMakeupsAll), $dayHolds) !== [];
+
+            if ($excludeStudentId !== null) {
+                $daySessions = $daySessionsAll->filter(fn ($r) => (int) ($r->student_id ?? 0) !== $excludeStudentId)->values();
+                $daySchedules = $daySchedulesAll->filter(
+                    fn ($r) => $r->raw_schedule_student_id === null || (int) $r->raw_schedule_student_id !== $excludeStudentId
+                )->values();
+                $dayMakeups = $dayMakeupsAll->filter(fn ($r) => (int) ($r->student_id ?? 0) !== $excludeStudentId)->values();
+                [$live, $planned] = $this->applyGuardLiveRowRules($ymd, $dayGuard, $daySessions, $daySchedules);
+            } else {
+                $live = $liveAll;
+                $planned = $plannedAll;
+                $dayMakeups = $dayMakeupsAll;
+            }
+
+            foreach ($this->capacityEntries($live, $planned->concat($dayMakeups), $dayHolds) as $entry) {
+                $entries[] = ['slot_date' => $ymd] + $entry;
+            }
+        }
+
+        $guard = app(ScheduleGuardService::class);
+        $byDate = collect($guard->withTrialTargets($entries))->groupBy('slot_date');
+        $result = [];
+        foreach ($dates as $ymd) {
+            $result[$ymd] = [
+                'has_any' => $hasAnyByYmd[$ymd],
+                'slots' => $this->calculateCapacity($byDate->get($ymd)?->all() ?? [], $guard),
+            ];
+        }
+
+        return $result;
+    }
+
     private function capacityEntries(iterable $sessionRows, iterable $scheduleRows, iterable $holds): array
     {
         // 彙整原始 slots（每個 slot = 1 位學生的 1 堂課）
@@ -427,6 +584,22 @@ class SubstituteService
         }
 
         return $rowsQuery->get(['schedules.id', 'schedules.teacher_id', 'schedules.student_course_id', 'schedules.start_time', 'schedules.status', 'sc_stop.Stop']);
+    }
+
+    /** One query for planned rows and their course's Stop flag across a closed date window. */
+    private function guardRowsInRange(int $teacherId, string $startYmd, string $endYmd, array $excludeScheduleIds): Collection
+    {
+        $rowsQuery = DB::table('schedules')
+            ->leftJoin('StudentClass as sc_stop', 'sc_stop.ID', '=', 'schedules.student_course_id')
+            ->where('schedules.teacher_id', $teacherId)
+            ->whereDate('schedules.schedule_date', '>=', $startYmd)
+            ->whereDate('schedules.schedule_date', '<=', $endYmd)
+            ->where('schedules.student_course_id', '>', 0);
+        if (!empty($excludeScheduleIds)) {
+            $rowsQuery->whereNotIn('schedules.id', $excludeScheduleIds);
+        }
+
+        return $rowsQuery->get(['schedules.id', 'schedules.teacher_id', 'schedules.schedule_date', 'schedules.student_course_id', 'schedules.start_time', 'schedules.status', 'sc_stop.Stop']);
     }
 
     /**

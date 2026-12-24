@@ -195,6 +195,31 @@ export const isCourseManagementHistory = (course) => {
   return reason !== null && reason !== 'settled_pending';
 };
 
+/**
+ * #6456 / in-app #680: true when the course or any of its monthly billing periods is still
+ * `month_open` (stopped mid-month, awaiting month-end settlement). Mirrors WaiveGate: even when
+ * an older unpaid period drives the top-level summary `payment_status`, WaiveGate refuses waiving
+ * until every open month has finished.
+ */
+export const hasMonthOpenPeriod = (course) => {
+  if (String(course?.payment_status ?? '').toLowerCase() === 'month_open') return true;
+  const summary = course?.monthly_payment;
+  if (!summary) return false;
+  if (String(summary.payment_status ?? '').toLowerCase() === 'month_open') return true;
+  return Array.isArray(summary.periods) && summary.periods.some(
+    (p) => p?.month_open === true || String(p?.payment_status ?? '').toLowerCase() === 'month_open',
+  );
+};
+
+/**
+ * #6456 / in-app #610: whether CourseManagement offers 改成「不收了」 for a closed course row.
+ * Mirrors WaiveGate's client-known preconditions: pending closed course, not in a shared package,
+ * and no monthly period still `month_open`. The server WaiveGate still enforces the write path.
+ */
+export const canWaiveClosedCourse = (course) => closedPaymentState(course) === 'pending'
+  && !isPackageMember(course)
+  && !hasMonthOpenPeriod(course);
+
 // ── payment-status labels (display only; the server owns the status itself) ──
 export const TUITION_STATUS_CONFIG = {
   unpaid: { label: '未繳', cls: 'st-unpaid' },

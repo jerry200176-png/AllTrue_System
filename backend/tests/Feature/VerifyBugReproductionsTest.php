@@ -598,4 +598,27 @@ class VerifyBugReproductionsTest extends TestCase
 
         $this->assertSame(1, $this->condition('schedule_row_without_course')['count']);
     }
+
+    public function test_counts_shared_plan_lessons_the_other_subjects_teacher_stands_in_for(): void
+    {
+        $pkg = $this->package();
+        DB::table('course_packages')->where('id', $pkg)->update(['billing_mode' => 'count']);
+        $english = $this->course(['PackageID' => $pkg, 'SubjectID' => 65, 'TeacherID' => 11]);
+        $student = DB::table('StudentClass')->where('ID', $english)->value('StudentID');
+        DB::table('StudentClass')->insert(['StudentID' => $student, 'PackageID' => $pkg, 'SubjectID' => 66, 'TeacherID' => 12]
+            + (array) DB::table('StudentClass')->where('ID', $english)->first(['GradeID', 'by1', 'Period', 'StartDate', 'TotalHours', 'MDate', 'Stop', 'ScheduleMode']));
+        $this->classSession($english, 'scheduled', '2026-12-22');
+        $this->classSession($english, 'cancelled', '2026-12-23');
+        $row = fn (string $date, int $teacher, ?int $anchor) => ['student_id' => $student, 'day_of_week' => 2, 'branch_id' => 1, 'start_time' => '10:00',
+            'end_time' => '12:00', 'student_course_id' => $english, 'schedule_date' => $date, 'teacher_id' => $teacher, 'status' => 'scheduled', 'original_schedule_id' => $anchor];
+        $anchor = DB::table('schedules')->insertGetId(['status' => 'rescheduled'] + $row('2026-12-22', 11, null));
+        DB::table('schedules')->insert([
+            $row('2026-12-22', 12, $anchor),  // the plan's maths teacher takes an English lesson: counted
+            $row('2026-12-23', 12, $anchor),  // cancelled lesson: not counted
+            $row('2026-12-22', 13, $anchor),  // an ordinary substitute from outside the plan: not counted
+        ]);
+
+        $row = $this->condition('pool_lesson_taught_by_other_subject_teacher');
+        $this->assertSame([1, false], [$row['count'], $row['enforced']]);
+    }
 }

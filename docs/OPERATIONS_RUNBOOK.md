@@ -15,6 +15,7 @@ This runbook captures the practical SOP to keep AllTrue stable during developmen
 | **§A** | WSL2 本地開發、merge 後驗證 |
 | **§B** | GitHub／Dependabot／PR 衛生／**Solo+AI 週期（§B5）** |
 | **§C** | Incident lessons |
+| **§C2** | 事故處理一頁（分級、指揮、止血、事後檢討） |
 | **§D** | Recovery（站看起來舊／API 異常） |
 | **§E–F** | Pre-merge checklist、高風險區 |
 | **§G–H** | 分校選單異常、全站 500 緊急恢復 |
@@ -315,6 +316,54 @@ From previous incidents:
 - `frontend/src/pages/DirectorDashboard.vue` 的「繳費提醒」依賴上述 API；縮減契約會讓畫面誤顯「無需催繳」。
 - 修改 `AlertController` 或 `NotificationSyncService` 的提醒條件後，務必跑 `tests/Feature/TuitionAlertsApiTest.php` 並手動抽樣月結／堂數制。
 
+## C2. 事故處理一頁
+
+出事時照這頁分工；分級與復原動作的正式依據仍是 [嚴重度表](SEVERITY_MATRIX.md) 與 [事故入口](INCIDENT_START_HERE.md)，有出入以它們為準。
+
+### 1. 分級與接手時間
+
+| 等級 | 例子 | 多久內要有人接 |
+|---|---|---|
+| P0 | 全站不能用、登入／刷卡／今日課表壞掉、帳務或堂數正在寫錯、資料有外洩或遺失風險 | 立刻。T0+15 分鐘仍不穩定，或根因仍未明，就必須退版（唯一例外見下方） |
+| P1 | 降級但有替代做法，或修正、部署被卡住（含單一分校的主要功能） | 當天 |
+| P2 | 影響有限、全站健康（例如單一頁面壞掉） | 排程處理 |
+
+拿不準就先列高一級。
+
+**升級通知（LINE 通知負責人）**：P0 立即通知；P1 超過 4 小時未解就通知。依 [嚴重度表](SEVERITY_MATRIX.md)。
+
+**退版例外**：只有退版會造成更嚴重且無法回復的損害時（[Rollback Safety Exception](INCIDENT_START_HERE.md#rollback-safety-exception)）才不退版；改走復原模式，先備份，任何破壞性復原前先以 LINE 通知負責人。
+
+### 2. 第一個發現的 AI 就是指揮
+
+1. 在私有工作區開一張工單，當這次事故的**唯一紀錄**，第一行寫「指揮：<名字>」與 T0（台北時間）。事故細節、個資、主機資訊不寫在公開庫。
+2. **先止血再查因**：依事故入口選復原動作，能回頭的做法優先；正式變更只走 [控制面契約](CONTROL_PLANE_CONTRACT.md) 的既有入口。
+3. 同時只有一個 AI 動手改正式環境；其他人查證、覆核，結果回到同一張工單。
+4. 交棒要在工單寫明目前狀態、下一步、接手者；接手者回覆確認前，原指揮不離開。
+
+### 3. 事實與推測分開寫
+
+工單固定兩欄：**已知事實**（附時間、版本 SHA、證據連結）與**待確認原因**。沒有證據的說法只能放後者。先用時間與指標排除誤報。
+
+### 4. 只有負責人能做的步驟
+
+主機操作、金鑰建立或輪替、正式資料修復與備份還原、需要本人按的上線核准。範圍以 [常設決定](governance/FOUNDER_STANDING_DECISIONS.md) 為準。要請他做時一次講清楚，等待期間其他工作照做：
+
+- 影響：誰、哪個功能、從何時起
+- 要他做的事：確切步驟與目標版本
+- 做完怎麼驗證、失敗怎麼退回
+- 不做的後果、最晚何時要做
+
+### 5. 事後檢討（不究責）
+
+P0、P1 都寫，用 [`docs/incidents/TEMPLATE.md`](incidents/TEMPLATE.md)。至少回答：經過、影響、為什麼沒有更早發現、改成哪一條自動檢查（測試、CI 或夜間計數）。每個行動項都要有 issue 與日期。
+
+### 6. 相關章節
+
+[D 復原](#d-recovery-sop-website-looks-old--api-broken)、[H 全 API 500](#h-sop全-api-500-緊急恢復)、[O 金鑰輪替](#o-secret-rotation-policy2026-04-25)。
+
+---
+
 ## D. Recovery SOP (website looks old / API broken)
 
 用 [事故入口](INCIDENT_START_HERE.md) 蒐集公開 health、部署 manifest 與 CI 訊號，確認目標 SHA，依事故規則選擇復原動作。正式部署或復原只經 [控制面契約](CONTROL_PLANE_CONTRACT.md) 的既有入口。
@@ -385,7 +434,7 @@ WSL2 feature branch → git push → PR → CI pass → merge main → deploy.ym
    ```bash
    gh secret set PI_HOST_KEY --body "<Founder-approved known_hosts entries>"
    ```
-4. 變更後以 `pi-health.yml`、`backup-restore-test.yml`、`slow-query-report.yml`
+4. 變更後以 `pi-health.yml`、`slow-query-report.yml`
    的 read-only path 驗證連線；任何 host-key mismatch 都必須維持 failure，
    不得 fallback 到動態接受新 key。
 
@@ -728,6 +777,13 @@ DB password 輪換屬高風險操作。執行前需先讀 `docs/DANGEROUS_OPERAT
 
 ## P. 工程成熟度現況（2026-04-25 評估）
 
+### 隔離還原月檢
+
+- 每月下旬由復原保管人在獨立環境完成一次異地讀回與還原。以同批基準核對核心表筆數、帳務合計與附件。演練未完成、缺件、核對不符或無法清理時不可簽發通過證明。
+- 沿用保管人端的 `alltrue-reconciled-restore-v2` 格式與專用簽章。私鑰、資料庫、附件、筆數和執行紀錄都留在私下。負責人先從獨立管道核對驗章公鑰，保護設定的變更權限。工作只需 `DRILL_VERIFY_KEY`（驗章公鑰）與 `DRILL_RECEIPT`（已簽章的單行證明）。兩者都能被同一人替換時，仍要由另一人比對公鑰和私下演練紀錄。
+- 每月 1 日台北時間 10 時，`main` 上的工作只驗證上個曆月。演練完成距今至多 31 天，資料截點至完成至多 6 小時。手動重查也沿用同一判準。證明只涵蓋該次演練，四小時備份與逾時告警要另外驗收。
+- 首次啟用先以假資料比對保管人端與驗章工具，再由負責人核實真實演練、設定和核准。任一設定缺少、簽章或時間不符都會失敗。值班人員先查私人紀錄，缺做的月份保留缺口，不回填日期。回退時保持此工作暫停，改由保管人私下核對。
+
 > 對標業界標準（中小型 SaaS，非 FAANG 規模），excluding staging 環境。
 
 ### ✅ 已達標
@@ -757,7 +813,7 @@ DB password 輪換屬高風險操作。執行前需先讀 `docs/DANGEROUS_OPERAT
 
 | 項目 | 實作方式 |
 |---|---|
-| 備份還原驗證 | `backup-restore-test.yml` 每月 1 日自動還原驗資料表筆數 |
+| 備份還原驗證 | `backup-restore-test.yml` 每月 1 日驗證上個月的隔離還原證明，核對方式見下方月檢 |
 | 備份 manifest | `gdrive-backup-sync.sh` 每次同步產生檔名 / 大小 / sha256 manifest 並同步到 Google Drive |
 | Migration dry-run | CI `migrate --pretend` 在 merge 前捕捉 SQL 錯誤 |
 | JSON 結構化 logging | `logging.json` channel（warning+），為 ELK/Loki 預留 |

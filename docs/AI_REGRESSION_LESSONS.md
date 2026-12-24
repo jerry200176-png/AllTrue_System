@@ -289,6 +289,8 @@ last_reviewed: 2026-12-05
 
 ## 紅線（⛔ 違反 = P0 故障，零容忍）
 
+**共用堂數不代表科目可互換。** 調課與代課要用該堂的實際老師檢查原課程科目。固定週課表只能協助核對，不可據此自動改科。驗收請同時檢查單筆、批次與直接改狀態，確認被攔的堂次沒有簽到、評量或扣堂，且同方案的正確堂次重送只扣一次。主任直接指定的老師及正式代課安排都要驗證。補登既有堂次與評量核准依堂次、課程、方案順序鎖定，避免交叉等待。見 `AttendanceEndedSessionsSubstituteTest` 與 `AddSessionConflictTest`。
+
 ### R0b. Artifact 已產生 ≠ 已交付給真人（2026-07-22）
 
 - 需要主任／家長／真人接收的 workflow：啟用前必須過 [`OUTBOUND_READINESS_GATE.md`](governance/OUTBOUND_READINESS_GATE.md)（recipient／channel health／test delivery／ack path／PII）。
@@ -1402,6 +1404,8 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 - **測試必補**：成功時四類資料一起提交；晚期 slot conflict 時 schedules 必須為 0 且 ClassSession 原位；相同 payload retry 仍只有一組；前端收到 2xx 但無 `committed=true` 仍視為失敗。
 
 - **延伸（2026-11-18／#5404 前置）**：一般新增／沿用 `scheduled` 也不可先提交 Schedule 才補 ClassSession。原生 student／metadata／occupancy 鎖與整個寫入投影須在同一個有界重試交易；投影或沿用更新失敗時，全部回復。afterCommit 觀察點必須已看見投影，不可把已移除的中間缺口當測試契約。保留跨日 anchor 的既有例外；測試見 `ScheduleStoreAtomicProjectionTest`、`SubjectCreditConcurrencyTest`。
+
+- **延伸（#6468）** 調課提案與筆記只屬於打開畫面時的帳號和分校。切換後拒絕晚到回覆及舊操作。確認時在交易內重核每堂課的學生現屬分校，任一不合就整組不動。刪除要等伺服器明確確認，結果不明只重讀。以 `RescheduleChainTest` 和 `calendar-reschedule-cache-528.spec.js` 守住跨校及切換帳號案例。
 
 ### R72. 已取消 ClassSession 不得讓 schedules.scheduled 例外繼續佔用代課老師
 

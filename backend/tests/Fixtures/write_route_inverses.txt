@@ -370,3 +370,5 @@ POST api/v1/invoices/{invoice}/correction/apply => none: no direct undo; the old
 POST api/v1/invoices/{invoice}/correction/preview => none: computes a plan and a state hash, writes nothing
 POST api/v1/course-packages/{id}/month-bill => POST api/v1/invoices/{invoice}/void (the unpaid package month bill is voided like any bill; a second call before that returns the same bill)
 POST api/v1/course-packages/{id}/rebalance => none: dry_run writes nothing; a confirmed run only re-plans future lessons that never happened (each deleted row is kept in the schedule audit log); undo by moving lessons in the course manager
+POST api/v1/invoices/{invoice}/send-to-parents => none: a LINE push cannot be recalled; it writes no billing data and is only pressed by a director, one bill at a time (#6425)
+POST api/v1/alerts/tuition-slip/{studentClassId}/send-to-parents => none: a LINE push cannot be recalled; it writes no billing data and is only pressed by a director, one slip at a time (#6573)

@@ -849,10 +849,12 @@ class StudentController extends Controller
         }
 
         $lineUserId = $binding->line_user_id;
-        // #3933: unbinding also revokes guardian access (same path as the binding list).
-        DB::transaction(function () use ($binding, $student, $lineUserId) {
-            app(BindingService::class)->revokeGuardianAccess((int) $student->id, (string) $lineUserId);
-            $binding->delete();
+        // #3933 + #4335: acquire per-LINE lock outside DB::transaction() before revoking & deleting.
+        app(\App\Services\ParentBinding\LineSubjectAccessLock::class)->withLock((string) $lineUserId, function () use ($binding, $student, $lineUserId) {
+            DB::transaction(function () use ($binding, $student, $lineUserId) {
+                app(BindingService::class)->revokeGuardianAccess((int) $student->id, (string) $lineUserId);
+                $binding->delete();
+            });
         });
 
         SecurityAuditEvent::append('line.binding.revoked', 'success', [

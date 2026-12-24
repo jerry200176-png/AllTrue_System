@@ -111,12 +111,15 @@ final class BindingConflictService
             ->whereNotNull('campus_id')
             ->get();
 
-        DB::transaction(function () use ($studentId, $removed) {
-            // #3933: unbinding also revokes guardian access (revoke first, then delete).
-            foreach ($removed->pluck('line_user_id')->unique() as $lineUserId) {
-                $this->bindings->revokeGuardianAccess($studentId, (string) $lineUserId);
-            }
-            $removed->each(fn (StudentLineBinding $b) => $b->delete());
+        $lineUserIds = $removed->pluck('line_user_id')->map(fn ($id) => (string) $id)->unique()->values()->all();
+        app(LineSubjectAccessLock::class)->withLocks($lineUserIds, function () use ($studentId, $removed, $lineUserIds) {
+            DB::transaction(function () use ($studentId, $removed, $lineUserIds) {
+                // #3933 + #4335: per-LINE advisory locks held outside DB::transaction() in sorted order.
+                foreach ($lineUserIds as $lineUserId) {
+                    $this->bindings->revokeGuardianAccess($studentId, $lineUserId);
+                }
+                $removed->each(fn (StudentLineBinding $b) => $b->delete());
+            });
         });
 
         return [
@@ -136,10 +139,13 @@ final class BindingConflictService
     public function resolveDelete(int $studentId, int $bindingId, ?array $allowedCampusIds = null): array
     {
         $binding = $this->bindingOf($studentId, $bindingId, $allowedCampusIds);
-        DB::transaction(function () use ($studentId, $binding) {
-            // #3933: unbinding also revokes guardian access (revoke first, then delete).
-            $this->bindings->revokeGuardianAccess($studentId, (string) $binding->getAttribute('line_user_id'));
-            $binding->delete();
+        $lineUserId = (string) $binding->getAttribute('line_user_id');
+        app(LineSubjectAccessLock::class)->withLock($lineUserId, function () use ($studentId, $binding, $lineUserId) {
+            DB::transaction(function () use ($studentId, $binding, $lineUserId) {
+                // #3933 + #4335: per-LINE advisory lock held outside DB::transaction().
+                $this->bindings->revokeGuardianAccess($studentId, $lineUserId);
+                $binding->delete();
+            });
         });
 
         return ['removed_binding_id' => $binding->id];

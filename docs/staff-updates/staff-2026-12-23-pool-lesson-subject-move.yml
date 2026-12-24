@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-23-pool-lesson-subject-move
+    published_at: "2026-12-23"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 共用堂數的堂次可以改成另一科
+    summary: 數學老師看到英文堂次時，主任可在行事曆把那堂改成數學課，堂數不變。
+    items:
+      - category: fixed
+        text: 「改到其他合約」新增共用堂數方案內的另一科課程。
+    source_refs:
+      - "changelog:2026-12-23:pool-lesson-subject-move"

@@ -1476,6 +1476,7 @@
         </template>
         <DialogFooter>
           <Button ref="deleteCancelBtn" type="button" variant="secondary" :class="control.page" :disabled="deleteCourseSubmitting" @click="confirmDeleteTarget = null">取消</Button>
+          <Button v-if="deleteCourseError?.code === 'course_has_payment_history' && canCloseCourse(confirmDeleteTarget)" type="button" variant="secondary" :class="control.page" :disabled="deleteCourseSubmitting" @click="closeAfterDeleteRefusal">結束課程（保留紀錄）</Button>
           <Button v-if="deleteCourseError?.code === 'course_has_history' && canCloseCourse(confirmDeleteTarget)" type="button" :class="control.page" :disabled="deleteCourseSubmitting" @click="closeAfterDeleteRefusal">結束課程（保留紀錄）</Button>
           <Button v-else-if="deleteHistoryBlocked" type="button" :class="control.page" :disabled="deleteCourseSubmitting" @click="openDeleteRefusalLedger">查看帳務與紀錄</Button>
           <Button v-else type="button" variant="destructive" :class="control.page" :disabled="deleteCourseSubmitting" @click="executeDeleteCourse">
@@ -1591,7 +1592,7 @@ import { useMonthlyCorrectionPreview } from '../composables/course-management/us
 import { loadNextMonthlyContract } from '../lib/nextMonthlyContract.js';
 import {
   REPORT_STATUS_LABELS, closedReason as effectiveClosedReason, classificationUnknown, isClosedReason, courseHistoryReason, isActiveCourse, isCourseManagementHistory, isLowRemaining, isMonthlyPaymentType, isPackageMember, TUITION_STATUS_CONFIG, ENDED_PENDING_LABEL, WAIVED_LABEL, coursePaymentBadge, coursePaymentStatusTone, shortPaymentLabel, isLegacyPaidFlagOnly, LEGACY_FLAG_ACTION_HELP,
-  ownRemainingSessions, poolTotalSessions, poolUsedSessions, closedPaymentState, PAYMENT_STATUS_LOADING_LABEL, sharedMonthlyBillForRow, sharedPackageBillingLead,
+  ownRemainingSessions, poolTotalSessions, poolUsedSessions, closedPaymentState, canWaiveClosedCourse, PAYMENT_STATUS_LOADING_LABEL, sharedMonthlyBillForRow, sharedPackageBillingLead,
 } from '../lib/courseMoneyState.js';
 import { nextManualSessionDate } from '../lib/manualSessionDate.js';
 import {
@@ -4945,7 +4946,7 @@ const reloadCoursesQuietly = () => { quietRefreshNext = true; return loadCourses
 // in-app #610: an ended contract that still owes can be waived right here (same dialog and request as 帳務中心).
 // Package members are waived as a whole in 帳務中心; the server still decides (WaiveGate) and its refusal shows in the dialog.
 const waiveTarget = ref(null);
-const canWaiveClosed = (c) => isDirectorRole(props.userRole) && closedPaymentState(c) === 'pending' && !isPackageMember(c);
+const canWaiveClosed = (c) => isDirectorRole(props.userRole) && canWaiveClosedCourse(c);
 const openWaive = (c, group) => { waiveTarget.value = { id: c.id, student_name: c.student_name || group?.student_name || '', subject: getSubjectLabel(c.subject) }; };
 function onCourseWaived() {
   waiveTarget.value = null;
@@ -5330,8 +5331,9 @@ const onSubstituteV2Submit = async (submitPayload) => {
       if (patch) updateLocalSessionRow(courseKey, patch);
     }
 
-    if (json.restored_teacher_id != null) {
+    if (json.restored_teacher_id != null || json.subject_moved === true) {
       // #3780: a restore is not a new substitute -- confirm it, no substitute-undo (it would 409).
+      // #6530: neither is a shared-pool lesson that became the other subject's own lesson.
       toastRef.value?.show?.({ title: json.message || '已回復正班老師', description: ctx.student_name || '', variant: 'success', durationMs: 5000 });
       await loadCourses();
       return;
@@ -6335,6 +6337,7 @@ let wasHidden = false;
 onDeactivated(() => {
   wasHidden = true;
   showPurchaseModal.value = false;
+  restoreCancelledUnit.value = null;
   document.removeEventListener('click', closeActionMenu);
   pageVisible = false;
   syncScrollLock();
