@@ -89,6 +89,8 @@ const emit = defineEmits(['update:name', 'update:phone', 'login', 'login-line'])
           {{ loginError }}
         </p>
       </form>
+      <!-- #6584: staff who open the site inside LINE land here; this is their way out (staff=1 is honoured by lib/lineEntry.js). -->
+      <a href="/?staff=1" data-testid="parent-login-staff-link" class="tw:mt-3 tw:flex tw:min-h-11 tw:items-center tw:justify-center tw:text-tpl-caption tw:text-tpl-secondary tw:underline">老師／職員登入</a>
     </CardContent>
   </Card>
 </template>

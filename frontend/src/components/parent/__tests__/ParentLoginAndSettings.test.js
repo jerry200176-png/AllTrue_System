@@ -16,6 +16,13 @@ describe('ParentLoginCard (Apple-style login, #4986)', () => {
     await loginBtn.trigger('click');
     expect(w.emitted('login')).toHaveLength(1);
   });
+
+  it('gives staff a way out to the staff sign-in (#6584)', () => {
+    const w = mount(ParentLoginCard, { props: { name: '', phone: '', liffAvailable: false, loginError: '' } });
+    const link = w.get('[data-testid="parent-login-staff-link"]');
+    expect(link.text()).toBe('老師／職員登入');
+    expect(link.attributes('href')).toBe('/?staff=1');
+  });
 });
 
 describe('ParentSettingsTab (Apple-style settings, #4986)', () => {
