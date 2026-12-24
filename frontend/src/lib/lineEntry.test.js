@@ -1,33 +1,32 @@
-import { describe, expect, it } from 'vitest';
+import test from 'node:test';
+import assert from 'node:assert/strict';
 import { shouldForceParent } from './lineEntry.js';
 
 const line = 'Mozilla/5.0 (iPhone) Mobile/15E148 Line/14.1.0';
 const safari = 'Mozilla/5.0 (iPhone) Version/17.0 Mobile/15E148 Safari/604.1';
 
-describe('shouldForceParent (#6584)', () => {
-  it('sends a bare visit inside LINE, and any LIFF visit, to the parent portal', () => {
-    expect(shouldForceParent({ userAgent: line })).toBe(true);
-    expect(shouldForceParent({ userAgent: line, search: '?campus_id=3' })).toBe(true);
-    expect(shouldForceParent({ userAgent: safari, search: '?liff.state=%2F' })).toBe(true);
-    expect(shouldForceParent({ userAgent: line, search: '?staff=1&liff.state=%2F' })).toBe(true);
-  });
+test('#6584: a bare visit inside LINE, and any LIFF visit, goes to the parent portal', () => {
+  assert.equal(shouldForceParent({ userAgent: line }), true);
+  assert.equal(shouldForceParent({ userAgent: line, search: '?campus_id=3' }), true);
+  assert.equal(shouldForceParent({ userAgent: safari, search: '?liff.state=%2F' }), true);
+  assert.equal(shouldForceParent({ userAgent: line, search: '?staff=1&liff.state=%2F' }), true);
+});
 
-  it('leaves the public admissions form alone inside LINE', () => {
-    expect(shouldForceParent({ userAgent: line, hash: '#/admissions?branch=16' })).toBe(false);
-    expect(shouldForceParent({ userAgent: line, hash: '#/admissions' })).toBe(false);
-    expect(shouldForceParent({ userAgent: line, search: '?admissions=1' })).toBe(false);
-  });
+test('#6584: the public admissions form is left alone inside LINE', () => {
+  assert.equal(shouldForceParent({ userAgent: line, hash: '#/admissions?branch=16' }), false);
+  assert.equal(shouldForceParent({ userAgent: line, hash: '#/admissions' }), false);
+  assert.equal(shouldForceParent({ userAgent: line, search: '?admissions=1' }), false);
+});
 
-  it('leaves staff alone inside LINE: explicit staff visit or an existing staff sign-in', () => {
-    expect(shouldForceParent({ userAgent: line, search: '?staff=1' })).toBe(false);
-    expect(shouldForceParent({ userAgent: line, hasStaffSession: true })).toBe(false);
-    expect(shouldForceParent({ userAgent: line, search: '?staff=0' })).toBe(true);
-  });
+test('#6584: staff are left alone inside LINE (explicit staff visit or an existing staff sign-in)', () => {
+  assert.equal(shouldForceParent({ userAgent: line, search: '?staff=1' }), false);
+  assert.equal(shouldForceParent({ userAgent: line, hasStaffSession: true }), false);
+  assert.equal(shouldForceParent({ userAgent: line, search: '?staff=0' }), true);
+});
 
-  it('does nothing outside LINE or when already on the parent portal', () => {
-    expect(shouldForceParent({ userAgent: safari })).toBe(false);
-    expect(shouldForceParent({ userAgent: line, hash: '#/parent' })).toBe(false);
-    expect(shouldForceParent({ userAgent: line, search: '?parent=1' })).toBe(false);
-    expect(shouldForceParent()).toBe(false);
-  });
+test('#6584: nothing happens outside LINE or when already on the parent portal', () => {
+  assert.equal(shouldForceParent({ userAgent: safari }), false);
+  assert.equal(shouldForceParent({ userAgent: line, hash: '#/parent' }), false);
+  assert.equal(shouldForceParent({ userAgent: line, search: '?parent=1' }), false);
+  assert.equal(shouldForceParent(), false);
 });
