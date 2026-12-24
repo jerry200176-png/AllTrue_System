@@ -4,6 +4,7 @@ import { trackAdoptionEvent } from '../../lib/adoptionTelemetry';
 import { sessionViewModelFromEnsureProjected, sessionViewModelPatchFromApi } from '../../lib/classSessionsApi';
 import {
   formatRescheduleSuccessMessage,
+  rescheduleReceipt,
   formatRescheduleConflictStudents,
   humanizeRescheduleFailure,
   uniqueScheduleBlockers,
@@ -541,7 +542,7 @@ export function useSessionEditFlow({
 
       const bid = Number(typeof branchId === 'object' ? branchId.value : branchId) || 0;
       const course = form.course;
-      await commitReschedule({
+      const result = await commitReschedule({
         token,
         payload: {
           student_class_id: form.student_class_id || course.id,
@@ -555,7 +556,7 @@ export function useSessionEditFlow({
       });
 
       closeSessionEdit();
-      alert(formatRescheduleSuccessMessage({
+      alert(rescheduleReceipt(formatRescheduleSuccessMessage({
         studentName: course.student_name || form.student_name,
         subject: getSubjectLabel(form.subject) || form.subject,
         originalDate: form.session_date,
@@ -564,7 +565,7 @@ export function useSessionEditFlow({
         newDate,
         newStart: slot.start,
         newEnd: slot.end,
-      }));
+      }), result));
       trackAdoptionEvent('flow_submitted', bid, { flow: 'reschedule', source: 'session-edit-atomic' });
       await loadCourses();
     } catch (error) {

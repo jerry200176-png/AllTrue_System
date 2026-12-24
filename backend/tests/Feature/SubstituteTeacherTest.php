@@ -825,17 +825,16 @@ class SubstituteTeacherTest extends TestCase
         $this->assertStringContainsString('科目已被調整過', (string) $res->json('message'));
     }
 
-    public function test_a_pool_teacher_with_two_courses_or_a_time_change_is_still_refused_and_nothing_is_written(): void
+    public function test_a_pool_teacher_with_two_courses_is_refused_with_or_without_a_time_change_and_nothing_is_written(): void
     {
         [$dirToken, , $poolTeacherId, $session, $target] = $this->seedPoolWithAnotherSubjectsTeacher();
         $headers = ['Authorization' => "Bearer {$dirToken}", 'Accept' => 'application/json'];
 
+        DB::table('Subject')->updateOrInsert(['id' => 8303], ['Subject_Name' => '化學', 'School_id' => 1, 'Grade_no' => 1]);
+        $target->replicate()->forceFill(['SubjectID' => 8303])->save();
         $this->withHeaders($headers)->postJson("/api/v1/class-sessions/{$session->id}/substitute", [
             'substitute_teacher_id' => $poolTeacherId, 'new_date' => '2026-04-20', 'new_start_time' => '13:00', 'new_end_time' => '15:00',
         ])->assertStatus(422)->assertJsonPath('code', 'lesson_subject_conflict');
-
-        DB::table('Subject')->updateOrInsert(['id' => 8303], ['Subject_Name' => '化學', 'School_id' => 1, 'Grade_no' => 1]);
-        $target->replicate()->forceFill(['SubjectID' => 8303])->save();
         $this->withHeaders($headers)->postJson("/api/v1/class-sessions/{$session->id}/substitute", ['substitute_teacher_id' => $poolTeacherId])
             ->assertStatus(422)->assertJsonPath('code', 'lesson_subject_conflict');
 

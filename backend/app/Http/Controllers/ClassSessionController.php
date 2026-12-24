@@ -32,6 +32,7 @@ use App\Services\SessionDeductionService;
 use App\Services\SessionProjectionReadService;
 use App\Services\SubstituteService;
 use App\Services\Scheduling\ClassSessionContractReassigner;
+use App\Services\Scheduling\PoolLessonAttendance;
 use App\Services\Scheduling\MonthlyClassSessionPlan;
 use App\Support\TeacherProfileDirectory;
 use App\Support\TeachingCampus;
@@ -141,7 +142,7 @@ class ClassSessionController extends Controller
             ->paginate($perPage);
 
         $rows->getCollection()->transform(fn ($row) => $this->transformClassSessionIndexRow($row));
-        $review = AttendanceSubjectGuard::conflicts($rows->getCollection()
+        $review = AttendanceSubjectGuard::needingReview($rows->getCollection()
             ->filter(fn ($row) => $row->status === 'scheduled' && $row->teacher_id !== $row->contract_teacher_id)
             ->map(fn ($row) => [(int) $row->student_class_id, (int) $row->teacher_id]));
         foreach ($rows->items() as $row) {
@@ -1045,8 +1046,19 @@ class ClassSessionController extends Controller
             }
         }
 
+        // #6530 S2: marking a shared pool's lesson that the pool's other teacher teaches moves it to that teacher's course first.
+        $marking = $currentStatus === 'scheduled' && in_array($newStatus, [...self::ATTENDED_STATUSES, 'leave'], true);
+        $poolTarget = $marking ? ClassSessionContractReassigner::attendanceTarget($studentClass, substr((string) $session->SessionDate, 0, 10),
+            (string) $session->StartTime) : null;
+        if (is_string($poolTarget)) {
+            return response()->json(['code' => AttendanceSubjectGuard::CODE, 'message' => $poolTarget], 422);
+        }
+        if ($poolTarget !== null && $role === 'teacher' && $poolTarget[1] !== (int) $request->attributes->get('auth_teacher_id')) {
+            return response()->json(['message' => '非該堂的授課老師，無法操作'], 403);
+        }
+
         try {
-            return DB::transaction(function () use ($session, $studentClass, $currentStatus, $newStatus, $data, $authUserId, $role) {
+            $change = function (StudentClass $studentClass) use ($session, $currentStatus, $newStatus, $data, $authUserId, $role) {
                 $session = ClassSession::where('id', $session->id)->lockForUpdate()->first();
                 $reason = trim((string) ($data['reason'] ?? ''));
 
@@ -1182,9 +1194,15 @@ class ClassSessionController extends Controller
                     }
                 }
                 return $this->sessionUpdateResponse($session, $msg);
-            }, DeadlockRetry::ATTEMPTS); // a deadlocked deduction re-runs the whole status change (#4470)
+            };
+
+            return DB::transaction(fn () => PoolLessonAttendance::record($poolTarget, $marking ? (int) $session->id : null, $authUserId ?: null,
+                fn () => $change($poolTarget === null ? $studentClass : StudentClass::query()->findOrFail($poolTarget[0]))),
+                DeadlockRetry::ATTEMPTS); // a deadlocked deduction re-runs the whole status change (#4470)
         } catch (\InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
+        } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
+            return $e->getResponse(); // rolled back
         }
     }
 
@@ -2599,15 +2617,36 @@ class ClassSessionController extends Controller
             if ($currentCourse->teachingCampusId() !== $teachingCampusId || (int) $currentCourse->TeacherID !== $oldTeacherId) {
                 return response()->json(['code' => 'course_schedule_changed', 'message' => '課程的老師或上課分校剛剛異動，請重新整理後再試。'], 409);
             }
-            if (AttendanceSubjectGuard::incompatible($currentCourse, $newTeacherId)) {
-                // #6530 (Founder 2026-12-23): a shared pool's lesson is not bound to a subject. This teacher cannot be
-                // covering the lesson's subject and teaches one other course of the same pool, so the lesson becomes
-                // that course's lesson, taught by its own teacher. No substitute rows, pool balance unchanged.
-                $targetId = $hasReschedule ? null : ClassSessionContractReassigner::substituteTarget($currentCourse, $newTeacherId);
-                if ($targetId === null) {
-                    return response()->json(['code' => AttendanceSubjectGuard::CODE, 'message' => AttendanceSubjectGuard::MOVE], 422);
+            $poolRule = ClassSessionContractReassigner::ruleForTeacher($currentCourse, $newTeacherId);
+            if ($poolRule !== null) {
+                // #6530 (Founder 2026-12-23): a shared pool's lesson is not bound to a subject. This teacher teaches one
+                // other course of the same pool, so the lesson becomes that course's lesson, taught by its own teacher.
+                // No substitute rows, pool balance unchanged.
+                if (is_string($poolRule)) {
+                    return response()->json(['code' => AttendanceSubjectGuard::CODE, 'message' => $poolRule], 422);
                 }
+                $targetId = $poolRule;
                 $actorId = optional($request->attributes->get('auth_user'))->id;
+                if ($hasReschedule) {
+                    // A new time as well: the one reschedule path moves it, keeps the old slot marked as moved, and changes the course.
+                    try {
+                        $done = app(\App\Services\RescheduleSessionService::class)->execute([
+                            'student_class_id' => $courseId, 'teacher_id' => $newTeacherId, 'subject' => $subject,
+                            'old_date' => $origSessionDate, 'old_start_time' => $origStartTime,
+                            'new_date' => $sessionDate, 'start_time' => $startTime, 'end_time' => $endTime,
+                            'ensure_schedule_exception' => true,
+                        ], (int) $actorId);
+                    } catch (\App\Exceptions\RescheduleSessionException $e) {
+                        return response()->json(['code' => $e->errorCode(), 'message' => $e->getMessage()] + $e->context(), $e->httpStatus());
+                    }
+                    if ((int) $done['session_id'] !== (int) $session->id) {
+                        throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(
+                            ['code' => 'course_schedule_changed', 'message' => '同一時段有兩堂課，請重新整理後再試。'], 409));
+                    }
+
+                    return response()->json(['class_session_id' => (int) $session->id, 'substitute_teacher_id' => $newTeacherId,
+                        'rescheduled' => true, 'session_date' => $sessionDate, 'start_time' => $startTime, 'end_time' => $endTime] + $done);
+                }
                 $moved = app(ClassSessionContractReassigner::class)->reassign((int) $session->id, $targetId,
                     '指定的老師是同方案另一科的老師，改記為該科', $actorId === null ? null : (int) $actorId, false, $newTeacherId);
                 if (isset($moved['locked'])) {
