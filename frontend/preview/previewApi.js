@@ -100,6 +100,7 @@ export async function previewResponse(url, req) {
   }
   if (/^\/students\/\d+\/learning-timeline$/.test(p)) return ok({ items: STUDENT_TIMELINE, coverage: { limit_per_source: 300, capped_sources: [] } });
   if (/^\/students\/\d+\/(learning-plans|exam-periods)$/.test(p)) return ok({ data: [] });
+  if (p === '/schedule-chain') return ok({ enabled: true, notes_count: 0 });
   if (p === '/exam-rounds') return ok({ data: [EXAM_ROUND] });
   if (p === `/exam-rounds/${EXAM_ROUND.id}/students`) {
     return ok({ data: [{

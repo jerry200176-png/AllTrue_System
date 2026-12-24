@@ -93,6 +93,7 @@
 @source "./pages/LearningRecordsPage.vue";
 @source "./components/calendar/RescheduleChainPanel.vue";
 @source "./components/calendar/SchedulingNotesDialog.vue";
+@source "./components/calendar/ScheduleSentenceInput.vue";
 @source "./pages/MyPayPage.vue";
 @source "./components/motion/NumberTicker.vue";
 @source "./components/motion/TextReveal.vue";

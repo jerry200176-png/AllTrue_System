@@ -134,6 +134,45 @@ test('6468: the real calendar drops notes when another tab switches the account'
   expect(deletions).toHaveLength(0);
 });
 
+for (const width of [390, 1280]) {
+  test(`6468: one typed sentence fills in the usual dialogs and saves nothing, at ${width}px`, async ({ page, context }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    const { writes } = await installCalendar(page, context, { notesPilot: true });
+    // The leave dialog asks for a preview (a read sent as POST); its answer does not matter here.
+    await page.route(/\/api\/v1\/schedules\/leave-/, route => route.fulfill({ status: 422, json: { message: '測試不提供預覽' } }));
+    const box = page.getByRole('textbox', { name: '打一句話排課' });
+    await expect(box).toBeVisible();
+    expect((await box.boundingBox()).height).toBeGreaterThanOrEqual(44);
+
+    await box.fill('Synthetic Move 週二 請假');
+    await box.press('Enter');
+    await expect(page.getByTestId('schedule-sentence').getByRole('status')).toContainText('11/10（週二）沒有課');
+    await page.screenshot({ path: info.outputPath('refused.png') });
+
+    await box.fill('Synthetic Move 週一 改 週五 18:00');
+    await box.press('Enter');
+    const move = page.getByRole('dialog', { name: '調課', exact: true });
+    await expect(move.getByLabel('新日期')).toHaveValue('2026-11-13');
+    await expect(move.getByLabel('新開始時間')).toHaveValue('18:00');
+    await expect(move).toContainText('Synthetic Move');
+    await page.screenshot({ path: info.outputPath('filled.png') });
+    await move.getByRole('button', { name: '取消', exact: true }).click();
+    await expect(move).toBeHidden();
+
+    await box.fill('Synthetic Other 週一 17:00 請假');
+    await box.press('Enter');
+    const leave = page.getByRole('dialog').filter({ hasText: 'Synthetic Other' });
+    await expect(leave).toBeVisible();
+    await expect(leave).toContainText('請假');
+    expect(writes).toHaveLength(0);
+  });
+}
+
+test('6468: a campus that is not a pilot has no sentence box', async ({ page, context }) => {
+  await installCalendar(page, context);
+  await expect(page.getByRole('textbox', { name: '打一句話排課' })).toHaveCount(0);
+});
+
 test.describe('Calendar reschedule controls in portrait', () => {
   test.use({ hasTouch: true, isMobile: true });
 

@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-24-schedule-by-sentence
+    published_at: "2026-12-24"
+    audiences:
+      - director
+    importance: digest
+    title: 課表打一句話就能調課請假
+    summary: 試點分校在課表打一句話，系統會開好調課或請假視窗，確認後才存。
+    items:
+      - category: added
+        text: 例如打「王小明 週三 改 週五 18:00」再按 Enter，看過視窗內容後按確認。
+    source_refs:
+      - "changelog:2026-12-24:schedule-by-sentence"

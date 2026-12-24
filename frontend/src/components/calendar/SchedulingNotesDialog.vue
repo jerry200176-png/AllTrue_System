@@ -93,7 +93,9 @@ const props = defineProps({
   fetchImpl: { type: Function, default: (...args) => fetch(...args) },
 });
 
+const emit = defineEmits(['pilot']);
 const enabled = ref(false);
+watch(enabled, (on) => emit('pilot', on), { flush: 'sync' }); // the calendar shows its sentence box on the same answer
 const notesCount = ref(0);
 const open = ref(false);
 const loading = ref(false);

@@ -83,6 +83,7 @@
             <Button type="button" :aria-pressed="isWeekOverview" :variant="isWeekOverview ? 'default' : 'outline'" :class="control.row" @click="isWeekOverview = true">週檢視</Button>
           </div>
         </div>
+        <ScheduleSentenceInput v-if="schedulePilot && !isTeacher" :lessons="sentenceLessons" :loading="calendarLoading" @open="openFromSentence" />
         <details v-if="!isTeacher" class="calendar-secondary-controls-disclosure">
           <summary class="calendar-secondary-controls-summary">
             <span class="material-symbols-outlined" aria-hidden="true">tune</span>
@@ -146,7 +147,7 @@
                 <Button type="button" variant="outline" :class="control.row" @click="showRoomManager = !showRoomManager" title="管理教室">教室</Button>
                 <Button type="button" :class="control.row" data-guide="calendar-quick-add" @click="openQuickAdd">快速排課</Button>
                 <Button v-if="canHoldTrials" type="button" variant="outline" :class="control.row" data-testid="calendar-trial-hold" @click="openHoldDialog({ hold_date: ymdOfDow(selectedDow) })">試聽暫留</Button>
-                <SchedulingNotesDialog v-if="!isTeacher" :branch-id="props.branchId" :get-token="getToken" :button-class="control.row" />
+                <SchedulingNotesDialog v-if="!isTeacher" :branch-id="props.branchId" :get-token="getToken" :button-class="control.row" @pilot="schedulePilot = $event" />
               </div>
             </div>
           </div>
@@ -694,6 +695,7 @@ import CalendarLeaveModal from '../components/calendar/modals/CalendarLeaveModal
 import CalendarRescheduleModal from '../components/calendar/modals/CalendarRescheduleModal.vue';
 import RescheduleChainPanel from '../components/calendar/RescheduleChainPanel.vue';
 import SchedulingNotesDialog from '../components/calendar/SchedulingNotesDialog.vue';
+import ScheduleSentenceInput from '../components/calendar/ScheduleSentenceInput.vue';
 import CalendarSubstituteLegacyModal from '../components/calendar/modals/CalendarSubstituteLegacyModal.vue';
 import CalendarExtraLessonModal from '../components/calendar/modals/CalendarExtraLessonModal.vue';
 import CalendarPrintDialog from '../components/calendar/CalendarPrintDialog.vue';
@@ -736,6 +738,7 @@ import { useCalendarLeaveExtra } from '../composables/calendar/useCalendarLeaveE
 import { useCalendarSubstitute } from '../composables/calendar/useCalendarSubstitute.js';
 import { useCalendarReschedule } from '../composables/calendar/useCalendarReschedule.js';
 import { useRescheduleChain } from '../composables/calendar/useRescheduleChain.js';
+import { useScheduleSentence } from '../composables/calendar/useScheduleSentence.js';
 import { useSessionRecovery } from '../composables/useSessionRecovery.js';
 import { usePartnerCampuses } from '../composables/usePartnerCampuses';
 import { courseIdOf, normalizeNavigationId, resolveCalendarFocusCourse } from '../lib/workflowNavigationContext.js';
@@ -2941,6 +2944,11 @@ const restoreCancelledSession = async () => {
     alert(e.message || '復原失敗，請重新整理後再試');
   }
 };
+
+// #6468: one typed sentence opens the same dialogs as a card click.
+const { schedulePilot, sentenceLessons, openFromSentence } = useScheduleSentence({
+  filteredCourses, dateOfDow: getDisplayDateFull, isCancelled: isSessionCancelledOnDate, showModal,
+  selectLesson: onCourseClick, openLeaveModal, openRescheduleModal, rescheduleForm, onRescheduleNewStartChange });
 
 // ===== Right-click context menu =====
 const onCourseRightClick = (course, date, event) => {
