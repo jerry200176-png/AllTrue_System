@@ -189,7 +189,7 @@ function onCellClick(cell) {
 .csc-day-num { display: grid; place-items: center; min-width: 2rem; height: 2rem; border-radius: 999px; font-weight: 700; line-height: 1; }
 .csc-cell--today .csc-day-num { background: var(--ds-ink); color: var(--ds-canvas); }
 .csc-label { font-size: .8125rem; font-weight: 700; line-height: 1.2; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--ds-ink); }
-.csc-label--proj { font-size: .75rem; white-space: normal; } /* 未點名 fits a phone cell, never cut */
+.csc-label--proj { max-width: calc(100% + 4px); margin: 0 -2px; white-space: normal; } /* uses the cell padding: 未點名 fits a phone cell */
 .csc-label--warn { color: var(--ds-warning); }
 .csc-label--add { color: var(--ds-ink-secondary); font-size: 1.25rem; }
 .csc-legend { display: flex; flex-wrap: wrap; gap: 8px 16px; color: var(--ds-ink-secondary); }
