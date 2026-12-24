@@ -223,6 +223,33 @@ class RescheduleKeepsSubstituteTest extends TestCase
         self::assertSame(1, DB::table('class_session_reassignments')->count());
     }
 
+    /** Not the same request: another length, another teacher, or a lesson that has moved on since. Never answered as done. */
+    #[\PHPUnit\Framework\Attributes\DataProvider('notReplays')]
+    public function test_a_different_request_after_the_move_is_refused_not_answered_as_done(string $case): void
+    {
+        $this->sharedPlan();
+        $this->moveTo('2026-04-22', $this->bId)->assertOk();
+        if ($case === 'lesson changed since') {
+            DB::table('ClassSession')->where('id', $this->session->id)->update(['EndTime' => '16:30:00']);
+        } elseif ($case === 'lesson reassigned since') {
+            DB::table('class_session_reassignments')->insert(['class_session_id' => $this->session->id, 'old_student_class_id' => $this->poolCourse()->ID,
+                'new_student_class_id' => $this->poolCourse()->ID, 'reason' => 'test', 'created_at' => now()]);
+        }
+        $state = fn () => [DB::table('schedules')->orderBy('id')->get()->toJson(), DB::table('ClassSession')->orderBy('id')->get()->toJson(), DB::table('class_session_reassignments')->count()];
+        $before = $state();
+        $this->api()->postJson('/api/v1/learning-records/reschedule-session', [
+            'student_class_id' => $this->sc->ID, 'old_date' => '2026-04-19', 'old_start_time' => '13:00', 'new_date' => '2026-04-22', 'start_time' => '15:00',
+            'end_time' => $case === 'another length' ? '18:00' : '17:00', 'teacher_id' => $case === 'another teacher' ? $this->aId : $this->bId,
+            'ensure_schedule_exception' => true,
+        ])->assertUnprocessable()->assertJsonPath('code', 'session_not_found')->assertJsonMissing(['committed' => true]);
+        self::assertSame($before, $state());
+    }
+
+    public static function notReplays(): array
+    {
+        return [['another length'], ['another teacher'], ['lesson changed since'], ['lesson reassigned since']];
+    }
+
     /** Two courses, or one that has ended: nobody can tell which subject it is. Refused, and nothing is written. */
     #[\PHPUnit\Framework\Attributes\DataProvider('unclearTargets')]
     public function test_a_move_to_the_other_teacher_is_refused_when_the_course_is_unclear(string $case): void
