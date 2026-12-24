@@ -350,6 +350,7 @@ class TeacherAttendanceController extends Controller
             if ($last && (int) $last->adjusted_by_user_id === $userId
                 && (string) $last->adjust_reason === $reason
                 && $same($last->new_signin_dt, $newIn) && $same($last->new_signout_dt, $newOut)
+                && $same($signin->SignInDT, $newIn) && $same($signin->SignOutDT, $newOut) // still those times, not changed since
                 && $recent) {
                 return $last;
             }
@@ -404,6 +405,10 @@ class TeacherAttendanceController extends Controller
             if ($closed = $this->closedMonthResponse((int) $signin->CampusID, [$signin->SignInDT])) {
                 return $closed;
             }
+            // Phone punch, card swipe and the nightly close read an open punch and save it later, so only a closed one is safe to correct.
+            if ($signin->SignOutDT === null) {
+                return response()->json(['message' => '這筆打卡還沒有下班時間，請先打下班卡，或明天再申請更正'], 409);
+            }
             if (TeacherSignInCorrectionRequest::query()->where('teacher_signin_id', $signin->id)->where('status', 'pending')->exists()) {
                 return response()->json(['message' => '這筆打卡已經送出更正申請，請等主任處理'], 409);
             }
@@ -428,7 +433,6 @@ class TeacherAttendanceController extends Controller
     private function correctionTimesFit(TeacherSignIn $signin, string $newIn, string $newOut): bool
     {
         $day = substr($signin->SignInDT, 0, 10);
-
         return substr($newIn, 0, 10) === $day && substr($newOut, 0, 10) === $day && $newOut > $newIn;
     }
 
@@ -496,10 +500,10 @@ class TeacherAttendanceController extends Controller
                 if ($closed = $this->closedMonthResponse($campusId, [$signin->SignInDT, $correction->requested_signin_dt])) {
                     return $closed;
                 }
-                // Approve only what the teacher was looking at: same owner, same campus, same two times.
-                if ([(int) $signin->TeacherID, (int) $signin->CampusID, $signin->SignInDT, $signin->SignOutDT]
+                // Approve only a closed punch (see requestCorrection) that is what the teacher was looking at: same owner, campus and two times.
+                if ($signin->SignOutDT === null || [(int) $signin->TeacherID, (int) $signin->CampusID, $signin->SignInDT, $signin->SignOutDT]
                     !== [(int) $correction->teacher_id, $campusId, $correction->original_signin_dt, $correction->original_signout_dt]) {
-                    return response()->json(['message' => '這筆打卡在申請之後改過了，請退回並請老師重新申請'], 409);
+                    return response()->json(['message' => '這筆打卡還沒有下班時間，或在申請之後改過了，請退回並請老師重新申請'], 409);
                 }
                 if (! $this->correctionTimesFit($signin, $correction->requested_signin_dt, $correction->requested_signout_dt)) {
                     return response()->json(['message' => '申請的時間不正確，請退回並請老師重新申請'], 422);

@@ -585,9 +585,7 @@ test.describe('Attendance clarity — real Director workflow', () => {
     await page.route('**/api/v1/teacher-attendance/monthly?**', route => route.fulfill({ json: {
       month_close: null, closed_campus_ids: [],
       correction_requests: [{ teacher_signin_id: 32, status: 'rejected', decision_note: '監視器看到的時間跟打卡一樣，請再確認。'.repeat(4) }],
-      teachers: [{ teacher_id: 13, teacher_name: '許老師', days: [{ ...day, swipes: [swipe, { ...swipe, id: 32, sign_in: '19:00', sign_out: '21:00' }] }], totals: {
-        days_present: 1, minutes: 270, late_days: 0, missed_days: 0, anomaly_days: 0, corrected_days: 0,
-      } }],
+      teachers: [{ teacher_id: 13, teacher_name: '許老師', days: [{ ...day, swipes: [swipe, { ...swipe, id: 32, sign_in: '19:00', sign_out: '21:00' }] }], totals: { days_present: 1, minutes: 270, late_days: 0, missed_days: 0, anomaly_days: 0, corrected_days: 0 } }],
     } }));
     const writes = [];
     await page.route('**/teacher-attendance/**', route => {

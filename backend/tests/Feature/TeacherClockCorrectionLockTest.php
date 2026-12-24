@@ -29,11 +29,9 @@ class TeacherClockCorrectionLockTest extends TestCase
 
     private const OTHER = 'other_director_6558';
 
-    private int $campusId;
-    private int $requestId;
+    private int $campusId, $requestId;
     private TeacherSignIn $punch;
-    private array $teacher; // request headers
-    private array $director;
+    private array $teacher, $director; // request headers
 
     protected function setUp(): void
     {
@@ -61,10 +59,8 @@ class TeacherClockCorrectionLockTest extends TestCase
     /** @return array{0:int,1:array<string,string>} */
     private function account(string $type): array
     {
-        $user = User::create([
-            'LoginName' => "lock-6558-{$type}@test.com", 'Name' => "鎖{$type}", 'PSW' => 'secret',
-            'type' => $type, 'phone' => '0911000001', 'MustChangePassword' => false,
-        ]);
+        $user = User::create(['LoginName' => "lock-6558-{$type}@test.com", 'Name' => "鎖{$type}", 'PSW' => 'secret',
+            'type' => $type, 'phone' => '0911000001', 'MustChangePassword' => false]);
         UserCampus::create(['CampusID' => $this->campusId, 'UserID' => $user->id, 'Admin' => $type === 'A' ? 1 : 0, 'Approved' => 1]);
         $raw = bin2hex(random_bytes(16));
         AuthToken::create(['user_id' => $user->id, 'token' => $raw, 'expires_at' => now()->addDay()]);
@@ -77,13 +73,11 @@ class TeacherClockCorrectionLockTest extends TestCase
         $base = '/api/v1/teacher-attendance';
         $month = ['year_month' => '2026-08', 'campus_id' => $this->campusId];
         [$who, $url, $body] = match ($action) {
-            'ask' => [$this->teacher, "{$base}/{$this->punch->id}/correction-request", [
-                'requested_signin_dt' => '2026-08-05 09:00', 'requested_signout_dt' => '2026-08-05 18:30', 'reason' => '到了忘記按',
-            ]],
+            'ask' => [$this->teacher, "{$base}/{$this->punch->id}/correction-request",
+                ['requested_signin_dt' => '2026-08-05 09:00', 'requested_signout_dt' => '2026-08-05 18:30', 'reason' => '到了忘記按']],
             'approve' => [$this->director, "{$base}/correction-requests/{$this->requestId}/decide", ['campus_id' => $this->campusId, 'decision' => 'approve']],
-            'adjust' => [$this->director, "{$base}/{$this->punch->id}/adjust", [
-                'new_signin_dt' => '2026-08-05 09:10:00', 'new_signout_dt' => '2026-08-05 18:00:00', 'adjust_reason' => '忘記刷卡',
-            ]],
+            'adjust' => [$this->director, "{$base}/{$this->punch->id}/adjust",
+                ['new_signin_dt' => '2026-08-05 09:10:00', 'new_signout_dt' => '2026-08-05 18:00:00', 'adjust_reason' => '忘記刷卡']],
             'close' => [$this->director, "{$base}/month-close", $month],
             'reopen' => [$this->director, "{$base}/month-reopen", $month + ['reason' => '還要補登']],
         };
