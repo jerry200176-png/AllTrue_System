@@ -1738,6 +1738,61 @@ const PAGES = [
     },
   },
   {
+    // 帳務中心 sub-panel: 學生帳務 (AccountingLedgerModal), slice 2: the ledger itself (header with step buttons, owed total, 要先處理 list, 合約 cards), nothing opened on top.
+    key: 'tuition-ledger-overview',
+    url: '/ledger-issue-pilot-mount.html?plain=1',
+    names: ['歐陽子安的帳務'],
+    rows: [],
+    touch: ['[data-testid="ledger-step-prev"]', '[data-testid="ledger-step-next"]', '[data-testid="ledger-exception-report"]', '[data-testid="ledger-exceptions-more"]', '[role="dialog"] > div > button[aria-label="關閉學生帳務"]'],
+    mock: async (page) => {
+      const course = (id, subject) => ({ id, subject, schedule_mode: 'count', charge: 12345678, paid: false, stop: false, package_id: null });
+      const anomaly = (code, message) => ({ code, invoice_id: 1, severity: 'warning', message, action: { type: 'manual_review' } });
+      await page.route('**/api/v1/accounting/ledger*', (r) => json(r, {
+        student: { id: 5, name: '歐陽子安', campus_id: 1 }, summary: {}, scope: { student_class_id: 11 },
+        anomalies: [
+          anomaly('paid_amount_mismatch', '這張帳單的已收金額和收款紀錄加總不一樣，請總部核對。'),
+          anomaly('duplicate_effective_payments', '同一天收了兩筆相同金額，可能是重複登記。'),
+          anomaly('payment_without_receipt', '有一筆收款沒有對應的收據。'),
+        ],
+        courses: [course(11, '國中理化與生物綜合複習衝刺班'), course(12, '高一英文閱讀')],
+        invoices: [{ id: 1, student_class_id: 12, status: 'unpaid', outstanding_amount: 12345678, total_amount: 12345678, due_date: '2026-10-01', payments: [] }],
+        receipts: [],
+      }));
+      await page.route('**/api/v1/accounting/monthly-drafts*', (r) => json(r, { data: [] }));
+    },
+    setup: async (page) => {
+      await expect(page.getByTestId('ledger-owed-now')).toBeVisible();
+      await page.waitForTimeout(400); // open animation
+    },
+    extra: {
+      run: () => {
+        const dialog = document.querySelector('[role="dialog"]');
+        const box = dialog.getBoundingClientRect();
+        const section = dialog.querySelector('[data-testid="ledger-exception-report"]')?.closest('li');
+        const owed = dialog.querySelector('[data-testid="ledger-owed-now"]');
+        const ps = [...dialog.querySelectorAll('button')].filter((b) => /還有 \d+ 項/.test(b.textContent));
+        return {
+          inView: box.left >= 0 && box.right <= window.innerWidth,
+          dialogOverflowX: dialog.scrollWidth - dialog.clientWidth,
+          bodyOverflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          money: owed.textContent.includes('12,345,678'),
+          moreButton: ps.length,
+          rowInsideList: !!section,
+          oldChrome: !!dialog.querySelector('.ledger-header, .ledger-close, .ledger-step:not(button)'),
+        };
+      },
+      assert: (r) => {
+        expect(r.inView, 'the ledger sits inside the viewport').toBe(true);
+        expect(r.dialogOverflowX, 'the ledger does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.bodyOverflowX, 'the page does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.money, 'the owed total reads in full').toBe(true);
+        expect(r.moreButton, 'three exceptions fold behind a 還有 N 項 button').toBe(1);
+        expect(r.rowInsideList, 'exceptions render as hairline list rows').toBe(true);
+        expect(r.oldChrome, 'the old header / close / step chrome is gone').toBe(false);
+      },
+    },
+  },
+  {
     // 帳務中心 sub-panel: 改成未繳 dialog (FormDialog) opened from the 需核對 card's two actions. Every control is 44px, the footer stays on screen.
     key: 'tuition-legacy-flag-dialog',
     url: '/legacy-flag-pilot-mount.html',
