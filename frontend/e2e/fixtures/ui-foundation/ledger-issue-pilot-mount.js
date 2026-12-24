@@ -5,5 +5,7 @@ const [{ createApp, h }, , , { initTextSize }, { default: AccountingLedgerModal 
 ]);
 initTextSize();
 // 學生帳務 with a ready draft: initialAction='issue' opens the 開立這期帳單 question over the ledger.
-createApp({ render: () => h(AccountingLedgerModal, { show: true, studentClassId: 11, branchId: 1, initialAction: 'issue' }) }).mount('#app');
+// `?plain` shows the ledger itself (header, step buttons, 要先處理, 合約) with nothing opened on top.
+const plain = new URLSearchParams(location.search).has('plain');
+createApp({ render: () => h(AccountingLedgerModal, plain ? { show: true, studentClassId: 11, branchId: 1, canStep: true } : { show: true, studentClassId: 11, branchId: 1, initialAction: 'issue' }) }).mount('#app');
 document.documentElement.dataset.pilotReady = '1';
