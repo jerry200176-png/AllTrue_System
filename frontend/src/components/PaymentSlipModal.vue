@@ -197,6 +197,7 @@ async function downloadPng() {
   }
 }
 
+const SLIP_MONEY_FIELDS = ['status', 'total_amount', 'paid_amount', 'remaining'];
 async function sendToParents() {
   // The bill on screen now. If the dialog moves to another bill while we ask, draw or send, stop: the picture of one
   // student's slip must never go out under another bill's id, and a late reply must not be shown on the next bill.
@@ -209,6 +210,15 @@ async function sendToParents() {
   actionError.value = '';
   sentNotice.value = '';
   try {
+    // The picture shows the bill as loaded when the dialog opened; the server writes the text from the bill as it is now.
+    // A part-payment registered in between would make the two disagree, so look again and stop if the amounts moved (#6537).
+    const fresh = await loadSlipData({ invoiceId });
+    if (raw.value !== slip) return;
+    if (SLIP_MONEY_FIELDS.some((key) => fresh?.[key] !== slip[key])) {
+      raw.value = fresh;
+      actionError.value = '這張帳單的金額剛剛有變動，畫面已更新。請確認後再按一次傳送。';
+      return;
+    }
     const image = await renderLineImage();
     if (raw.value !== slip) return;
     const body = await sendSlipToParents(invoiceId, image);
