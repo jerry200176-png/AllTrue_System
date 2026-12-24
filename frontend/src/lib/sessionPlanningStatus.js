@@ -164,6 +164,19 @@ export function buildSessionPlanningStatus({
     return { code: 'healthy', severity: 'none', title: '', message: '', action: null, counts };
   }
 
+  // #6582: the shared-plan aggregate is known, so say how many lessons the current schedule leaves unplanned.
+  if (isPackage && packageFuturePlanned !== null && poolRemaining > packageFuturePlanned) {
+    const unscheduled = poolRemaining - packageFuturePlanned;
+    return {
+      code: 'package_unplanned_remaining',
+      severity: 'info',
+      title: `照現在的排法會剩 ${unscheduled} 堂`,
+      message: `共用方案還剩 ${poolRemaining} 堂，已排 ${packageFuturePlanned} 堂。要上完請再加排。`,
+      action: 'quick_add',
+      counts: { ...counts, unscheduled },
+    };
+  }
+
   if (isPackage) {
     return {
       code: 'package_partially_scheduled',
@@ -194,6 +207,7 @@ export function planningStatusToLegacyWarning(status) {
     over_quota: 'over',
     pending_makeup: 'under_leave',
     package_partially_scheduled: 'under_other',
+    package_unplanned_remaining: 'under_other',
     package_overplanned: 'over',
     package_overused: 'over',
     course_partially_scheduled: 'under_other',

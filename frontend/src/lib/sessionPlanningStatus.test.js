@@ -56,6 +56,17 @@ assert.equal(canMaterializeProjectedSession({ ScheduleMode: 'unknown', payment_t
   assert.equal(s.counts.poolRemaining, 56); // internal diagnostic only
 }
 
+// #6582: shared plan with known aggregate → say how many lessons the schedule leaves over
+{
+  const s = buildSessionPlanningStatus({
+    course: { payment_type: 'session', PackageID: 124, package_total_sessions: 56, package_remaining_sessions: 20, package_future_planned_sessions: 6 },
+    effectiveCount: 6, leaveCount: 0, hasAnySessionRows: true,
+  });
+  assert.equal(s.code, 'package_unplanned_remaining');
+  assert.equal(s.title, '照現在的排法會剩 14 堂');
+  assert.equal(s.action, 'quick_add');
+}
+
 // package empty → info; no pool remaining digits
 {
   const s = buildSessionPlanningStatus({
