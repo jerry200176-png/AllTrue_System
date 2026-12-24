@@ -173,6 +173,11 @@ export function formatRescheduleSuccessMessage(opts = {}) {
   return '調課完成。';
 }
 
+/** The usual receipt, or the server's sentence as well when the lesson moved to the other subject of a shared plan (#6530). */
+export function rescheduleReceipt(receipt, result) {
+  return result?.subject_moved === true && result.message ? `${receipt}\n${result.message}` : receipt;
+}
+
 /** Conflict list — never「#student_id」. */
 export function formatRescheduleConflictStudents(details) {
   const list = Array.isArray(details) ? details : [];

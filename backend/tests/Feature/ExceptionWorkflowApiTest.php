@@ -868,6 +868,44 @@ class ExceptionWorkflowApiTest extends TestCase
     }
 
     /** @return array{0: Student, 1: StudentClass, 2: ClassSession, 3: ExceptionWorkflow} */
+    /** #6530: a makeup taught by the shared pool's other teacher is booked on that teacher's course, or refused when unclear. */
+    #[\PHPUnit\Framework\Attributes\DataProvider('poolMakeups')]
+    public function test_a_makeup_with_the_pools_other_teacher_is_booked_on_their_course(bool $clear): void
+    {
+        [$student, $course, $session, $workflow] = $this->openLeaveCase('共用方案補課學生', '0912000653');
+        foreach ([[8301, '國文'], [8302, '物理'], [8303, '化學']] as [$id, $name]) {
+            DB::table('Subject')->updateOrInsert(['id' => $id], ['Subject_Name' => $name, 'School_id' => 1, 'Grade_no' => 1]);
+        }
+        $pool = DB::table('course_packages')->insertGetId(['student_id' => $student->id, 'campus_id' => 1, 'name' => 'Two subjects',
+            'total_sessions' => 10, 'remaining_sessions' => 10, 'used_sessions' => 0, 'class_type' => 'one_on_one', 'billing_mode' => 'count', 'enabled' => 1, 'stop' => 0]);
+        DB::table('StudentClass')->where('ID', $course->ID)->update(['PackageID' => $pool, 'SubjectID' => 8301, 'ScheduleMode' => 'count']);
+        $other = $course->fresh()->replicate()->forceFill(['SubjectID' => 8302, 'TeacherID' => 777]);
+        $other->save();
+        if (!$clear) {
+            $other->replicate()->forceFill(['SubjectID' => 8303])->save();
+        }
+        $candidate = \App\Models\ExceptionWorkflowCandidate::create(['workflow_id' => $workflow->id, 'rank' => 1, 'candidate_date' => '2026-05-20',
+            'start_time' => '10:00', 'end_time' => '12:00', 'teacher_id' => 777, 'status' => 'available', 'reasons' => [], 'expires_at' => '2026-05-20 09:00:00']);
+
+        $res = $this->withHeaders(['Authorization' => 'Bearer ' . $this->createDirectorToken([1]), 'Accept' => 'application/json'])
+            ->postJson("/api/v1/exception-workflows/{$workflow->id}/confirm-candidate", ['candidate_id' => $candidate->id]);
+
+        if ($clear) {
+            $res->assertOk();
+            $this->assertDatabaseHas('ClassSession', ['StudentClassID' => $other->ID, 'SessionDate' => '2026-05-20', 'SubjectID' => 8302]);
+            $this->assertDatabaseHas('schedules', ['student_course_id' => $other->ID, 'teacher_id' => 777, 'type' => 'extra']);
+        } else {
+            $res->assertUnprocessable();
+            $this->assertDatabaseMissing('ClassSession', ['id' => $session->id, 'Status' => 'leave']);
+        }
+        $this->assertDatabaseMissing('ClassSession', ['StudentClassID' => $course->ID, 'SessionDate' => '2026-05-20']);
+    }
+
+    public static function poolMakeups(): array
+    {
+        return ['one course' => [true], 'two courses' => [false]];
+    }
+
     private function openLeaveCase(string $name, string $phone): array
     {
         [$student, $course, $session] = $this->makeStudentCourseSession(1, $name, $phone);

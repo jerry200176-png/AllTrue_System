@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\AttendanceSubjectGuard;
+use App\Services\Scheduling\PoolLessonAttendance;
 use App\Models\Campus;
 use App\Models\ClassSession;
 use App\Models\LearningRecord;
@@ -377,7 +378,7 @@ class AttendanceController extends Controller
             $teacherNames = DB::table('User')->whereIn('id', $teacherIds)->pluck('Name', 'id')->all();
         }
 
-        $review = AttendanceSubjectGuard::conflicts($items
+        $review = AttendanceSubjectGuard::needingReview($items
             // endedUnmarked() already selects every eligible state, including taught lessons awaiting backfill.
             ->filter(fn ($cs) => (int) $cs->getAttribute('effective_teacher') !== (int) $cs->studentClass?->TeacherID)
             ->map(fn ($cs) => [(int) $cs->StudentClassID, (int) $cs->getAttribute('effective_teacher')]));
@@ -429,7 +430,7 @@ class AttendanceController extends Controller
             'mark_mode' => 'nullable|in:arrival,ended',
         ]);
 
-        $transaction = function () use ($data) {
+        $mark = function (array $data) {
             $studentClass = StudentClass::where('ID', (int) $data['StudentClassID'])
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -677,7 +678,12 @@ class AttendanceController extends Controller
         // The facade's generic PHPDoc does not expose exceptions propagated
         // from its callback, but this boundary must map them after rollback.
         try {
-            return DB::transaction($transaction, DeadlockRetry::ATTEMPTS); // re-reads its rows; batchMark calls it per item
+            $poolTarget = PoolLessonAttendance::target($request, $data);
+
+            return DB::transaction(fn () => PoolLessonAttendance::record($poolTarget, (int) ($data['ClassSessionID'] ?? 0) ?: null,
+                (int) ($request->attributes->get('auth_user')->id ?? 0) ?: null,
+                fn () => $mark(($poolTarget ? ['StudentClassID' => $poolTarget[0], 'TeacherID' => $poolTarget[1]] : []) + $data)),
+                DeadlockRetry::ATTEMPTS); // re-reads its rows; batchMark calls it per item
         } catch (\InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {

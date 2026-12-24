@@ -58,30 +58,55 @@ class SubstituteScheduleService
 
     /**
      * The one clean substitute pair (rescheduled anchor + scheduled substitute) of this occurrence, locked; null
-     * when there is none or more than one. Input for supersedePair().
+     * when there is none or more than one. `moved` (#6530): the lesson was also re-dated, so its anchor marks another
+     * slot. Input for retireForCorrection().
      *
-     * @return array{campus:int,anchor:int,substitute:int}|null
+     * @return array{campus:int,anchor:int,substitute:int,moved:bool}|null
      */
     public static function livePairForCorrection(int $courseId, string $date, string $startTime, int $teacherId): ?array
     {
         if (DB::transactionLevel() < 1) {
             throw new \LogicException('Locking substitute records requires a transaction.');
         }
-        // Every row of this course at the slot, plus anything hanging off them. A lesson that was also re-dated
-        // (anchor on another day) or has extra links is not a simple substitution: retiring it would revive the old slot.
+        // Every row of this course at the slot, plus anything hanging off them. Extra rows or links are not a simple substitution.
         $hm = substr($startTime, 0, 5);
         $slot = DB::table('schedules')->where('student_course_id', $courseId)->where('schedule_date', $date)
             ->whereRaw('LEFT(start_time, 5) = ?', [$hm])->where('status', '<>', Schedule::STATUS_SUPERSEDED)
             ->lockForUpdate()->get(['id', 'original_schedule_id', 'branch_id', 'status', 'type', 'teacher_id']);
         $sub = $slot->first(fn ($r) => $r->status === 'scheduled' && $r->type === 'normal' && (int) $r->teacher_id === $teacherId && $r->original_schedule_id !== null);
-        $anchor = $sub ? $slot->first(fn ($r) => (int) $r->id === (int) $sub->original_schedule_id && $r->status === 'rescheduled'
-            && $r->type === 'normal' && $r->original_schedule_id === null && (int) $r->branch_id === (int) $sub->branch_id) : null;
-        if (!$anchor || $slot->count() !== 2 || DB::table('schedules')->whereIn('original_schedule_id', [$anchor->id, $sub->id])
+        $anchor = $sub ? DB::table('schedules')->where('id', $sub->original_schedule_id)->where('student_course_id', $courseId)
+            ->where('branch_id', $sub->branch_id)->where('status', 'rescheduled')->where('type', 'normal')
+            ->lockForUpdate()->first(['id', 'original_schedule_id']) : null;
+        $moved = $anchor && !$slot->contains(fn ($r) => (int) $r->id === (int) $anchor->id);
+        // Moved: nothing else may be live here; another lesson's "moved away" marker at this slot is not ours and stays.
+        $clean = $anchor && ($moved ? $slot->where('status', '<>', 'rescheduled')->count() === 1
+            : $slot->count() === 2 && $anchor->original_schedule_id === null);
+        if (!$clean || DB::table('schedules')->whereIn('original_schedule_id', [$anchor->id, $sub->id])
             ->where('id', '<>', $sub->id)->where('status', '<>', Schedule::STATUS_SUPERSEDED)->lockForUpdate()->exists()) {
             return null;
         }
 
-        return ['campus' => (int) $sub->branch_id, 'anchor' => (int) $anchor->id, 'substitute' => (int) $sub->id];
+        return ['campus' => (int) $sub->branch_id, 'anchor' => (int) $anchor->id, 'substitute' => (int) $sub->id, 'moved' => $moved];
+    }
+
+    /**
+     * Retire what livePairForCorrection() found. A re-dated lesson keeps its anchor: that row is what says the original
+     * slot was moved away, so retiring it would let the timetable fill that slot again.
+     *
+     * @param array{campus:int,anchor:int,substitute:int,moved:bool} $pair
+     */
+    public static function retireForCorrection(array $pair, int $courseId, string $at): void
+    {
+        if (!$pair['moved']) {
+            self::supersedePair($pair['campus'], $courseId, $pair['anchor'], $pair['substitute'], $at);
+
+            return;
+        }
+        if (DB::table('schedules')->where('id', $pair['substitute'])->where('student_course_id', $courseId)
+            ->where('original_schedule_id', $pair['anchor'])->where('status', 'scheduled')
+            ->update(['status' => Schedule::STATUS_SUPERSEDED, 'deduction' => 0, 'updated_at' => $at]) !== 1) {
+            throw new \RuntimeException('Substitution changed during correction.');
+        }
     }
 
     /** Any live timetable row of this course at the slot (moved here, leave, make-up, substitute), locked. */
