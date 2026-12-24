@@ -72,18 +72,22 @@ final class LearningPlanCalendar
             ->where('p.student_id', $student->id)->whereColumn('sc.StudentID', 'p.student_id')
             ->whereColumn('cs.SessionDate', '>=', 'p.plan_start')
             ->whereColumn('cs.SessionDate', '<=', 'p.plan_end')
-            ->select(['p.id as plan_id', 'cs.SessionDate'])
+            ->select(['p.id as plan_id', 'cs.SessionDate', 'cs.EndTime'])
             ->selectRaw($effectiveSql, $bindings)
             ->selectRaw('('.ClassSessionIndexReadService::HIDE_STOPPED_SCHEDULED_SQL
                 .' AND (cs.SubjectID IS NULL OR cs.SubjectID = sc.SubjectID)) AS eligible')
             ->orderBy('cs.SessionDate')->orderBy('cs.StartTime')->get();
 
+        $now = now()->format('Y-m-d H:i:s');
         foreach ($rows as $row) {
             $id = (int) $row->plan_id;
             $calendars[$id]['has_sessions'] = true;
-            if ($row->eligible && strtolower((string) $row->effective_status) === SessionStatus::SCHEDULED) {
+            $date = substr((string) $row->SessionDate, 0, 10);
+            // An ended lesson nobody confirmed is still to be checked. It is never a slot for unfinished units.
+            if ($row->eligible && $date.' '.$row->EndTime > $now
+                && strtolower((string) $row->effective_status) === SessionStatus::SCHEDULED) {
                 // Two distinct sessions on the same day are two slots.
-                $calendars[$id]['dates'][] = substr((string) $row->SessionDate, 0, 10);
+                $calendars[$id]['dates'][] = $date;
             }
         }
 

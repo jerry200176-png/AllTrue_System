@@ -1,12 +1,12 @@
 <script setup>
 // #4970 step 4b: per-student learning-plan Gantt (pure CSS grid). Read-only bars + a list with the controls.
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
-import { ArrowDown, Check, CircleDashed, Clock, TriangleAlert } from '@lucide/vue';
+import { ArrowDown, CalendarOff, Check, CircleDashed, Clock, TriangleAlert } from '@lucide/vue';
 import { studentProfileApi as api } from '../../lib/studentProfileApi';
 import { getSubjectLabel, GRADES, SUBJECTS } from '../../lib/constants';
 import { ymdInTaipei } from '../../lib/sessionDates';
 import {
-  STATE_LABELS, activeCourses, barSpan, buildTimeline, currentPlans, dateRangeText, examMarkers, latestExamScoreText, lessonDoneText, markerPercent, scheduleSummaryBadges, summaryText, unitAriaText, unitState,
+  STATE_LABELS, activeCourses, barSpan, buildTimeline, currentPlans, dateRangeText, examMarkers, latestExamScoreText, lessonDoneText, markerPercent, scheduleSummaryBadges, summaryText, unitAriaText, unitState, unplacedUnitIds,
 } from '../../lib/learningPlanGantt';
 import CurriculumTemplatesPanel from '../CurriculumTemplatesPanel.vue';
 import ConfirmDialog from '../app-overlay/ConfirmDialog.vue';
@@ -33,8 +33,9 @@ const BAR = {
   behind: 'tw:bg-destructive/15 tw:border-destructive tw:border-dashed tw:text-destructive',
   in_progress: 'tw:bg-primary tw:border-primary tw:text-primary-foreground',
   upcoming: 'tw:bg-background tw:border-border tw:text-muted-foreground',
+  unplaced: 'tw:bg-background tw:border-dashed tw:border-(--ds-warning-text) tw:text-(--ds-warning-text)',
 };
-const ICON = { done: Check, behind: TriangleAlert, in_progress: Clock, upcoming: CircleDashed };
+const ICON = { done: Check, behind: TriangleAlert, in_progress: Clock, upcoming: CircleDashed, unplaced: CalendarOff };
 
 const courses = ref([]);
 const plans = ref([]);
@@ -74,7 +75,9 @@ const chart = (plan) => {
   const units = [...(plan.units || [])].sort((a, b) => a.sort_order - b.sort_order);
   const late = units.filter(u => unitState(u, today.value) === 'behind');
   const agrees = late.length === plan.units_behind;
-  return { timeline, units, agrees, firstBehind: agrees ? late[0] : null, markers: examMarkers(timeline, plan), todayPercent: markerPercent(timeline, today.value), scheduleBadges: scheduleSummaryBadges(plan.schedule_summary, today.value) };
+  const unplaced = unplacedUnitIds(plan);
+  const state = u => unitState(u, today.value, unplaced.has(u.id));
+  return { timeline, units, unplaced, state, agrees, firstBehind: agrees ? late[0] : null, markers: examMarkers(timeline, plan), todayPercent: markerPercent(timeline, today.value), scheduleBadges: scheduleSummaryBadges(plan.schedule_summary, today.value) };
 };
 
 // Open the chart with the today line about a third from the left of the visible track (start if today is before the plan, end if after).
@@ -389,16 +392,16 @@ onBeforeUnmount(() => { scope += 1; loadSeq += 1; templateSeq += 1; });
                     <div class="tw:sticky tw:left-0 tw:z-10 tw:flex tw:h-full tw:min-w-0 tw:flex-col tw:justify-center tw:gap-0.5 tw:border-r tw:border-border tw:bg-card tw:px-2 tw:text-[0.8125rem] tw:sm:text-sm">
                       <p class="tw:line-clamp-2 tw:break-all tw:leading-tight" data-testid="gantt-title" aria-hidden="true" :title="u.title"><span class="tw:tabular-nums tw:text-muted-foreground">{{ i + 1 }}.</span> {{ u.title }}</p>
                       <p class="tw:flex tw:items-center tw:gap-1 tw:whitespace-nowrap tw:text-xs" aria-hidden="true">
-                        <component :is="ICON[unitState(u, today)]" class="tw:size-3 tw:shrink-0" />{{ STATE_LABELS[unitState(u, today)] }}
+                        <component :is="ICON[c.state(u)]" class="tw:size-3 tw:shrink-0" />{{ STATE_LABELS[c.state(u)] }}
                         <Badge v-if="u.dates_manual" variant="outline" class="tw:px-1.5 tw:py-0">手動</Badge>
                       </p>
-                      <span class="tw:sr-only">{{ unitAriaText(u, i, today) }}</span>
+                      <span class="tw:sr-only">{{ unitAriaText(u, i, today, c.unplaced.has(u.id)) }}</span>
                     </div>
                     <div class="tw:grid tw:h-full tw:items-center" aria-hidden="true" :style="{ gridTemplateColumns: `repeat(${c.timeline.weeks}, minmax(0, 1fr))`, backgroundImage: `repeating-linear-gradient(to right, var(--ds-border) 0 1px, transparent 1px calc(100% / ${c.timeline.weeks}))` }">
                       <span class="tw:flex tw:h-7 tw:items-center tw:gap-1 tw:overflow-hidden tw:rounded-md tw:border tw:px-1.5 tw:text-xs tw:tabular-nums"
-                        :class="BAR[unitState(u, today)]" :data-state="unitState(u, today)" data-testid="gantt-bar"
+                        :class="BAR[c.state(u)]" :data-state="c.state(u)" data-testid="gantt-bar"
                         :style="{ gridColumn: `${barSpan(c.timeline, u).colStart} / ${barSpan(c.timeline, u).colEnd}` }"
-                        :title="`${u.title} ${dateRangeText(u)}`"><component :is="ICON[unitState(u, today)]" class="tw:size-3.5 tw:shrink-0" /><span v-if="barSpan(c.timeline, u).colEnd - barSpan(c.timeline, u).colStart >= 3" class="tw:truncate">{{ dateRangeText(u) }}</span></span>
+                        :title="`${u.title} ${dateRangeText(u, c.unplaced.has(u.id))}`"><component :is="ICON[c.state(u)]" class="tw:size-3.5 tw:shrink-0" /><span v-if="barSpan(c.timeline, u).colEnd - barSpan(c.timeline, u).colStart >= 3" class="tw:truncate">{{ dateRangeText(u, c.unplaced.has(u.id)) }}</span></span>
                     </div>
                   </div>
                 </div>
@@ -414,8 +417,8 @@ onBeforeUnmount(() => { scope += 1; loadSeq += 1; templateSeq += 1; });
                     <Badge v-if="u.dates_manual" variant="outline">手動</Badge>
                   </div>
                   <p class="tw:flex tw:items-center tw:gap-1 tw:text-sm">
-                    <component :is="ICON[unitState(u, today)]" class="tw:size-4" aria-hidden="true" />
-                    <span>{{ dateRangeText(u) }}・{{ STATE_LABELS[unitState(u, today)] }}<template v-if="lessonDoneText(u)">・{{ lessonDoneText(u) }}</template></span>
+                    <component :is="ICON[c.state(u)]" class="tw:size-4" aria-hidden="true" />
+                    <span>{{ dateRangeText(u, c.unplaced.has(u.id)) }}・{{ STATE_LABELS[c.state(u)] }}<template v-if="lessonDoneText(u)">・{{ lessonDoneText(u) }}</template></span>
                   </p>
                   <p v-if="unitNotice?.planId === s.plan.id && unitNotice?.unitId === u.id" role="alert" class="tw:text-sm tw:text-(--ds-danger-text)">{{ unitNotice.text }}</p>
                   <fieldset v-if="!readOnly" :disabled="saving" class="tw:m-0 tw:flex tw:flex-wrap tw:items-center tw:gap-3 tw:border-0 tw:p-0">

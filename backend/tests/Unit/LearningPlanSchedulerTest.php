@@ -360,5 +360,12 @@ class LearningPlanSchedulerTest extends TestCase
         $this->assertFalse($res['segments'][1]['used_calendar_fallback']);
         $this->assertTrue($res['segments'][1]['review_reserved']);
         $this->assertSame('2026-11-19', $res['segments'][1]['review_date']);
+
+        // Estimates never start before the given day; a segment that is already over collapses onto it.
+        $from = fn (string $day): array => $this->ranges(
+            LearningPlanScheduler::scheduleBySessions($units, '2026-09-01', '2026-12-31', $exams, $sessions, $day)['dates'],
+        );
+        $this->assertSame('2026-10-05..2026-10-19', $from('2026-10-05')[0]);
+        $this->assertSame('2026-10-25..2026-10-25', $from('2026-10-25')[0]);
     }
 }

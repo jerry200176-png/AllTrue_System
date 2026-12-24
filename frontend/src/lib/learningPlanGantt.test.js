@@ -90,7 +90,7 @@ describe('scheduleSummaryBadges (#6469)', () => {
       .toEqual({ reviewText: '', shortfallText: '' });
   });
 
-  it('picks the next upcoming review date when today is supplied and falls back to the first reserved segment', () => {
+  it('picks the next upcoming review date when today is supplied and shows none once every review is over', () => {
     const summary = {
       mode: 'sessions',
       total_shortfall_sessions: 0,
@@ -104,7 +104,7 @@ describe('scheduleSummaryBadges (#6469)', () => {
       shortfallText: '',
     });
     expect(scheduleSummaryBadges(summary, '2026-12-20')).toEqual({
-      reviewText: '第一次段考考前複習 10/12',
+      reviewText: '',
       shortfallText: '',
     });
   });

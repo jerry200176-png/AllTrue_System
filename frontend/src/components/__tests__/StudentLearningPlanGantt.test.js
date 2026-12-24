@@ -735,6 +735,32 @@ describe('student learning plan Gantt (#4970 step 4b)', () => {
     expect(w.find('[data-testid="recalculate-plan-btn"]').exists()).toBe(false);
   });
 
+  it.each([
+    ['normal', [], false, 0, '2026-11-28'],
+    ['one lesson cancelled', [4], false, 1, null],
+    ['both lessons cancelled', [3, 4], true, 2, null],
+  ])('marks only the units without a lesson as estimates: %s (#6469)', async (_name, ids, fallback, shortfall, reviewDate) => {
+    const units = PLAN.units.map((x) => ({ ...x, dates_manual: false }));
+    plans = [{ ...PLAN, units, schedule_summary: { mode: 'sessions', total_shortfall_sessions: shortfall, segments: [{
+      exam_label: '第二次段考', review_reserved: !!reviewDate, review_date: reviewDate, shortfall_sessions: shortfall,
+      used_calendar_fallback: fallback, overflow_unit_ids: ids, overflow_units: units.filter((x) => ids.includes(x.id)).map((x) => x.title),
+    }] } }];
+    const w = mountGantt(); await flushPromises();
+    const bars = w.findAll('[data-testid="gantt-bar"]');
+    const rows = w.findAll('[data-testid="gantt-row"]');
+    const items = w.findAll('[data-testid="unit-item"]');
+    units.forEach((x, i) => {
+      const estimated = ids.includes(x.id);
+      expect(bars[i].attributes('data-state') === 'unplaced').toBe(estimated);
+      for (const el of [rows[i], items[i]]) {
+        expect(el.text().includes('未排到堂')).toBe(estimated);
+        expect(el.text().includes('暫估日期')).toBe(estimated);
+      }
+    });
+    expect(w.find('[data-testid="plan-review-date"]').exists()).toBe(!!reviewDate);
+    expect(w.find('[data-testid="plan-shortfall"]').exists()).toBe(shortfall > 0);
+  });
+
   it('has no axe violations (colour contrast is checked in the browser)', async () => {
     const w = mountGantt(); await flushPromises();
     document.body.appendChild(w.element);

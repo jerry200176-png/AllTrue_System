@@ -98,19 +98,30 @@ export function markerPercent(timeline, ymd) {
   return ((off + 0.5) / (timeline.weeks * 7)) * 100;
 }
 
-export const STATE_LABELS = { done: '已完成', behind: '落後', in_progress: '進行中', upcoming: '未開始' };
+export const STATE_LABELS = { done: '已完成', behind: '落後', in_progress: '進行中', upcoming: '未開始', unplaced: '未排到堂' };
 
 /** done wins over behind: a unit ticked after its planned end is done, not behind. */
-export function unitState(unit, today) {
+export function unitState(unit, today, unplaced = false) {
   if (unit.completed_at) return 'done';
+  if (unplaced) return 'unplaced';
   const t = dayNumber(today);
   if (dayNumber(unit.planned_end) < t) return 'behind';
   if (dayNumber(unit.planned_start) <= t) return 'in_progress';
   return 'upcoming';
 }
 
-export function dateRangeText(unit) {
-  return `${formatMd(unit.planned_start)}–${formatMd(unit.planned_end)}`;
+export function dateRangeText(unit, unplaced = false) {
+  return `${unplaced ? '暫估日期 ' : ''}${formatMd(unit.planned_start)}–${formatMd(unit.planned_end)}`;
+}
+
+/** #6469: ids of unfinished automatic units with no lesson of their own (calendar fallback or overflow). */
+export function unplacedUnitIds(plan) {
+  const summary = plan?.schedule_summary;
+  if (summary?.mode !== 'sessions' || !Array.isArray(summary.segments)) return new Set();
+  const ids = new Set(summary.segments
+    .filter((s) => s?.used_calendar_fallback || s?.shortfall_sessions > 0)
+    .flatMap((s) => (Array.isArray(s.overflow_unit_ids) ? s.overflow_unit_ids.map(Number) : [])));
+  return new Set((plan.units || []).filter((u) => ids.has(Number(u.id)) && !u.completed_at && !u.dates_manual).map((u) => u.id));
 }
 
 /** 「於 11/09 的課完成」 when the unit was ticked from a lesson evaluation (#4970 step 5); '' otherwise. */
@@ -120,8 +131,8 @@ export function lessonDoneText(unit) {
 }
 
 /** Screen-reader sentence: 第 3 單元 xx：12/01–12/14，落後 */
-export function unitAriaText(unit, index, today) {
-  return `第 ${index + 1} 單元 ${unit.title}：${dateRangeText(unit)}，${STATE_LABELS[unitState(unit, today)]}${unit.dates_manual ? '，手動排程' : ''}`;
+export function unitAriaText(unit, index, today, unplaced = false) {
+  return `第 ${index + 1} 單元 ${unit.title}：${dateRangeText(unit, unplaced)}，${STATE_LABELS[unitState(unit, today, unplaced)]}${unit.dates_manual ? '，手動排程' : ''}`;
 }
 
 export function summaryText(plan) {
@@ -159,8 +170,7 @@ export function scheduleSummaryBadges(summary, today = '') {
   if (!summary || summary.mode !== 'sessions' || !Array.isArray(summary.segments)) {
     return { reviewText: '', shortfallText: '' };
   }
-  const reviewSegs = summary.segments.filter((s) => s?.review_reserved && formatMd(s.review_date));
-  const reviewSeg = (today && reviewSegs.find((s) => s.review_date >= today)) || reviewSegs[0] || null;
+  const reviewSeg = summary.segments.find((s) => s?.review_reserved && formatMd(s.review_date) && s.review_date >= today);
   const reviewLabel = reviewSeg?.exam_label ? `${reviewSeg.exam_label}考前複習` : '考前複習';
   const reviewText = reviewSeg ? `${reviewLabel} ${formatMd(reviewSeg.review_date)}` : '';
 

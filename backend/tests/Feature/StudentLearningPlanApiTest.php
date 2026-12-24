@@ -582,6 +582,7 @@ class StudentLearningPlanApiTest extends TestCase
 
     public function test_plan_uses_scheduled_sessions_reserves_review_and_recalculates_after_leave_preserving_done_and_manual(): void
     {
+        Carbon::setTestNow('2026-09-01 10:00:00'); // every lesson below is still ahead
         $campus = (int) CampusFactory::new()->create()->id;
         $otherCampus = (int) CampusFactory::new()->create()->id;
         $dir = $this->staff('A', $campus);
@@ -738,6 +739,7 @@ class StudentLearningPlanApiTest extends TestCase
 
     public function test_plan_list_has_a_fixed_query_budget_and_keeps_course_windows_separate(): void
     {
+        Carbon::setTestNow('2026-10-01 10:00:00');
         $campus = (int) CampusFactory::new()->create()->id;
         $student = $this->student($campus);
         $dir = $this->staff('A', $campus);
@@ -754,7 +756,7 @@ class StudentLearningPlanApiTest extends TestCase
             if ($i < 5) {
                 ClassSession::create([
                     'StudentClassID' => $course->ID, 'SessionDate' => '2026-10-05',
-                    'StartTime' => '16:00:00', 'EndTime' => '17:00:00',
+                    'StartTime' => (12 + $i) . ':00:00', 'EndTime' => (13 + $i) . ':00:00',
                     'Status' => $i === 3 ? 'cancelled' : 'scheduled', 'Note' => '',
                 ]);
             }
@@ -797,6 +799,7 @@ class StudentLearningPlanApiTest extends TestCase
 
     public function test_only_sessions_belonging_to_the_subject_and_active_course_count_towards_review(): void
     {
+        Carbon::setTestNow('2026-09-20 10:00:00');
         $campus = (int) CampusFactory::new()->create()->id;
         $student = $this->student($campus);
         $dir = $this->staff('A', $campus);
@@ -829,118 +832,83 @@ class StudentLearningPlanApiTest extends TestCase
         ]);
     }
 
-    public function test_recalculate_excludes_ended_scheduled_sessions_with_active_signin_while_keeping_voided_and_future_residue(): void
+    public function test_recalculate_never_uses_a_past_unconfirmed_lesson_and_keeps_done_and_manual_dates(): void
     {
-        Carbon::setTestNow(Carbon::parse('2026-10-05 20:00:00', 'Asia/Taipei'));
-        try {
-            $campus = (int) CampusFactory::new()->create()->id;
-            $dir = $this->staff('A', $campus);
-            $teacher = $this->staff('T', $campus);
-            $student = $this->student($campus);
-            $course = $this->course($student, $teacher['id']);
-            $this->exams($campus);
-            $tpl = $this->template($campus); // A, B before exam 1 (10-20)
+        Carbon::setTestNow('2026-09-20 10:00:00');
+        $campus = (int) CampusFactory::new()->create()->id;
+        $dir = $this->staff('A', $campus);
+        $teacher = $this->staff('T', $campus);
+        $student = $this->student($campus);
+        $course = $this->course($student, $teacher['id']);
+        $this->exams($campus);
+        $tpl = $this->template($campus); // A, B before exam 1 (10-20); C before exam 2
+        $session = fn (string $date, string $start = '18:00:00', string $end = '19:00:00'): ClassSession => ClassSession::create([
+            'StudentClassID' => $course->ID, 'SessionDate' => $date, 'StartTime' => $start, 'EndTime' => $end,
+            'Status' => 'scheduled', 'Note' => '',
+        ]);
+        $signIn = fn (ClassSession $s, string $status, bool $deducted, ?string $voidedAt = null) => DB::table('StudentSingIn')->insert([
+            'StudentClassID' => $course->ID, 'StudentID' => $student->id, 'TeacherID' => $teacher['id'],
+            'RecordedByUserID' => $teacher['id'], 'GradeID' => 1, 'SubjectID' => 1, 'Get1byID' => 0, 'Hours' => 1, 'Memo' => '',
+            'SignInDT' => $s->SessionDate . ' 18:00:00', 'SignOutDT' => $s->SessionDate . ' 19:00:00', 'MDT' => '2026-10-05 20:00:00',
+            'ClassSessionID' => $s->id, 'Status' => $status, 'PersonType' => 'student', 'CampusID' => $campus,
+            'SessionDeducted' => $deducted ? 1 : 0, 'VoidedAt' => $voidedAt,
+        ]);
+        $unconfirmed = $session('2026-10-02');
+        $sameDay = $session('2026-10-05');
+        $future = $session('2026-10-12');
+        $signIn($future, 'present', true); // residue on a future lesson: still scheduled
+        $signIn($session('2026-10-16'), 'leave', false); // effectively leave: not a slot
 
-            $mkSession = fn (string $date): ClassSession => ClassSession::create([
-                'StudentClassID' => $course->ID,
-                'SessionDate' => $date,
-                'StartTime' => '18:00:00',
-                'EndTime' => '19:00:00',
-                'Status' => 'scheduled',
-                'Note' => '',
-            ]);
-            $mkSignIn = function (ClassSession $session, string $status, bool $deducted = true, ?string $voidedAt = null) use ($course, $student, $teacher, $campus): void {
-                \Illuminate\Support\Facades\DB::table('StudentSingIn')->insert([
-                    'StudentClassID' => $course->ID,
-                    'StudentID' => $student->id,
-                    'TeacherID' => $teacher['id'],
-                    'RecordedByUserID' => $teacher['id'],
-                    'GradeID' => 1,
-                    'SubjectID' => 1,
-                    'Get1byID' => 0,
-                    'Hours' => 1,
-                    'Memo' => '',
-                    'SignInDT' => $session->SessionDate . ' 18:00:00',
-                    'SignOutDT' => $session->SessionDate . ' 19:00:00',
-                    'MDT' => '2026-10-05 20:00:00',
-                    'ClassSessionID' => $session->id,
-                    'Status' => $status,
-                    'PersonType' => 'student',
-                    'CampusID' => $campus,
-                    'SessionDeducted' => $deducted ? 1 : 0,
-                    'VoidedAt' => $voidedAt,
-                ]);
-            };
+        $plan = $this->create($dir, $student, $course, $tpl, ['plan_end' => '2026-10-31'])->assertCreated()->json('data');
+        $this->assertSame(['A 2026-10-02..2026-10-02', 'B 2026-10-05..2026-10-05'], array_slice($this->ranges($plan['units']), 0, 2));
+        $this->assertSame('2026-10-12', $plan['schedule_summary']['segments'][0]['review_date']);
 
-            // Ended scheduled lesson with active present sign-in -> effectively attended -> MUST be excluded.
-            $endedAttended = $mkSession('2026-09-25');
-            $mkSignIn($endedAttended, 'present', true);
+        // The reviewer's case: 10-02 is over and its only sign-in was voided, 10-05 ended an hour ago.
+        Carbon::setTestNow('2026-10-05 20:00:00');
+        AuthToken::query()->update(['expires_at' => now()->addDay()]);
+        $signIn($unconfirmed, 'present', true, '2026-10-03 10:00:00');
+        $path = "/api/v1/learning-plans/{$plan['id']}";
+        $short = $this->as($dir)->postJson("$path/recalculate")->assertOk()->json('data');
+        $this->assertSame(['A 2026-10-12..2026-10-12', 'B 2026-10-12..2026-10-12'], array_slice($this->ranges($short['units']), 0, 2));
+        $segment = $short['schedule_summary']['segments'][0];
+        $this->assertSame([1, 1, false, null, ['B'], [$plan['units'][1]['id']]], [
+            $segment['sessions_available'], $segment['shortfall_sessions'], $segment['review_reserved'],
+            $segment['review_date'], $segment['overflow_units'], $segment['overflow_unit_ids'],
+        ]);
+        $this->assertSame(['scheduled', 'scheduled'], [$unconfirmed->fresh()->Status, $sameDay->fresh()->Status]);
 
-            // Ended scheduled lesson whose only sign-in was voided -> still available -> MUST be kept.
-            $endedVoided = $mkSession('2026-10-02');
-            $mkSignIn($endedVoided, 'present', true, '2026-10-03 10:00:00');
+        // A is done and B is pinned by hand, both on past days: neither moves.
+        [$a, $b] = [$plan['units'][0]['id'], $plan['units'][1]['id']];
+        $this->as($dir)->patchJson("$path/units/$a", ['planned_start' => '2026-10-02', 'planned_end' => '2026-10-02'])->assertOk();
+        $this->as($dir)->patchJson("$path/units/$a", ['completed' => true])->assertOk();
+        $this->as($dir)->patchJson("$path/units/$b", ['planned_start' => '2026-10-05', 'planned_end' => '2026-10-05'])->assertOk();
+        $kept = $this->as($dir)->postJson("$path/recalculate")->assertOk()->json('data');
+        $this->assertSame(['A 2026-10-02..2026-10-02', 'B 2026-10-05..2026-10-05'], array_slice($this->ranges($kept['units']), 0, 2));
 
-            // Future scheduled lesson with deducted sign-in residue -> still scheduled -> MUST be kept.
-            $futureResidue = $mkSession('2026-10-12');
-            $mkSignIn($futureResidue, 'present', true);
+        // B goes back to automatic: it takes the only future lesson, so there is still no review lesson.
+        $auto = $this->as($dir)->patchJson("$path/units/$b", ['dates_manual' => false])->assertOk()->json('data');
+        $this->assertSame('2026-10-12', $auto['units'][1]['planned_start']);
+        $this->assertFalse($auto['schedule_summary']['segments'][0]['review_reserved']);
 
-            // Future scheduled lesson with non-deducted active leave sign-in -> effectively leave -> MUST be excluded.
-            $futureLeave = $mkSession('2026-10-16');
-            $mkSignIn($futureLeave, 'leave', false);
+        // Two distinct lessons on one day: the first teaches B, the second stays as review.
+        $evening = $session('2026-10-12', '19:30:00', '20:30:00');
+        $two = $this->as($dir)->postJson("$path/recalculate")->assertOk()->json('data');
+        $this->assertSame('2026-10-12', $two['units'][1]['planned_end']);
+        $this->assertSame('2026-10-12', $two['schedule_summary']['segments'][0]['review_date']);
 
-            $plan = $this->create($dir, $student, $course, $tpl, ['plan_end' => '2026-10-31'])->assertCreated()->json('data');
+        // An unfinished unit still stored on a later lesson hides that review until the plan is recalculated.
+        $evening->update(['Status' => 'cancelled']);
+        $extra = $session('2026-10-09');
+        $stale = $this->as($dir)->patchJson($path, ['title' => 'x'])->assertOk()->json('data');
+        $this->assertSame('2026-10-12', $stale['units'][1]['planned_start']);
+        $this->assertNull($stale['schedule_summary']['segments'][0]['review_date']);
 
-            // Only 2026-10-02 and 2026-10-12 remain available for A & B (exact fit, no review reserved).
-            $this->assertSame('A 2026-10-02..2026-10-02', $this->ranges($plan['units'])[0]);
-            $this->assertSame('B 2026-10-12..2026-10-12', $this->ranges($plan['units'])[1]);
-            $this->assertSame(2, $plan['schedule_summary']['segments'][0]['sessions_available']);
-            $this->assertFalse($plan['schedule_summary']['segments'][0]['review_reserved']);
-
-            // Pinning B manually to 2026-10-12 consumes that lesson, so A uses 2026-10-02 and 2026-10-12 is NOT
-            // falsely advertised as a review slot.
-            $unitA = $plan['units'][0]['id'];
-            $unitB = $plan['units'][1]['id'];
-            $manual = $this->as($dir)->patchJson("/api/v1/learning-plans/{$plan['id']}/units/{$unitB}", [
-                'planned_start' => '2026-10-12', 'planned_end' => '2026-10-12',
-            ])->assertOk()->json('data');
-            $this->assertSame(1, $manual['schedule_summary']['segments'][0]['sessions_available']);
-            $this->assertFalse($manual['schedule_summary']['segments'][0]['review_reserved']);
-            $this->assertNull($manual['schedule_summary']['segments'][0]['review_date']);
-
-            // Restore B to automatic (still stored on 2026-10-12), then check A complete WITHOUT recalculating:
-            // B still occupies 2026-10-12 in the persisted Gantt, so 2026-10-12 must NOT be advertised as review
-            // until recalculate persists B onto 2026-10-02.
-            $this->as($dir)->patchJson("/api/v1/learning-plans/{$plan['id']}/units/{$unitB}", ['dates_manual' => false])->assertOk();
-            $afterComplete = $this->as($dir)->patchJson("/api/v1/learning-plans/{$plan['id']}/units/{$unitA}", ['completed' => true])->assertOk()->json('data');
-            $this->assertSame('2026-10-12', $afterComplete['units'][1]['planned_start']);
-            $this->assertFalse($afterComplete['schedule_summary']['segments'][0]['review_reserved']);
-            $this->assertNull($afterComplete['schedule_summary']['segments'][0]['review_date']);
-
-            $afterRecalc = $this->as($dir)->postJson("/api/v1/learning-plans/{$plan['id']}/recalculate")->assertOk()->json('data');
-            $this->assertSame('2026-10-02', $afterRecalc['units'][1]['planned_start']);
-            $this->assertTrue($afterRecalc['schedule_summary']['segments'][0]['review_reserved']);
-            $this->assertSame('2026-10-12', $afterRecalc['schedule_summary']['segments'][0]['review_date']);
-
-            // Two distinct lessons on the same date (2026-10-12) for 1 unfinished automatic unit (B):
-            // 1st lesson teaches B on 2026-10-12, 2nd lesson on 2026-10-12 stays reserved as exam review.
-            $endedVoided->update(['Status' => 'cancelled']);
-            ClassSession::create([
-                'StudentClassID' => $course->ID,
-                'SessionDate' => '2026-10-12',
-                'StartTime' => '19:30:00',
-                'EndTime' => '20:30:00',
-                'Status' => 'scheduled',
-                'Note' => '',
-            ]);
-            $sameDay = $this->as($dir)->postJson("/api/v1/learning-plans/{$plan['id']}/recalculate")->assertOk()->json('data');
-            $this->assertSame('2026-10-12', $sameDay['units'][1]['planned_start']);
-            $this->assertSame('2026-10-12', $sameDay['units'][1]['planned_end']);
-            $this->assertSame(2, $sameDay['schedule_summary']['segments'][0]['sessions_available']);
-            $this->assertSame(1, $sameDay['schedule_summary']['segments'][0]['teaching_sessions']);
-            $this->assertTrue($sameDay['schedule_summary']['segments'][0]['review_reserved']);
-            $this->assertSame('2026-10-12', $sameDay['schedule_summary']['segments'][0]['review_date']);
-        } finally {
-            Carbon::setTestNow();
-        }
+        // No lesson left: the estimate starts today, never on a day that is already over.
+        $extra->update(['Status' => 'cancelled']);
+        $future->update(['Status' => 'cancelled']);
+        $none = $this->as($dir)->postJson("$path/recalculate")->assertOk()->json('data');
+        $this->assertSame('B 2026-10-05..2026-10-19', $this->ranges($none['units'])[1]);
+        $this->assertTrue($none['schedule_summary']['segments'][0]['used_calendar_fallback']);
+        $this->assertSame([$b], $none['schedule_summary']['segments'][0]['overflow_unit_ids']);
     }
 }

@@ -60,6 +60,7 @@ final class LearningPlanScheduler
      *     - Collect sorted active session dates falling inside [segStart, segEnd] (multiple sessions on the same
      *       day count as separate slots).
      *     - If there are no sessions in the segment, fall back to calendar-day dates and report shortfall = count(units).
+     *       These estimates start on `$notBefore` at the earliest (a segment already over puts them on that day).
      *     - If the segment ends in an exam (`$examMeta !== null`) and `sessions_available >= units_count + 1`,
      *       reserve the last session before the exam as a review session (`review_reserved = true`, `review_date`)
      *       and split the remaining teaching slots evenly across units. Segments without a closing exam use all
@@ -71,6 +72,7 @@ final class LearningPlanScheduler
      * @param  list<array{exam_sequence?: int|null, dates_manual?: bool, completed?: bool, planned_start?: string|null, planned_end?: string|null}>  $units  in plan order
      * @param  list<array{sequence: int, start_date: string, label?: string, academic_year?: int, semester?: int}>  $exams
      * @param  list<string>  $sessionDates  Y-m-d dates of active (scheduled, non-leave) lessons; duplicates allowed
+     * @param  string|null  $notBefore  Y-m-d; earliest day for calendar-fallback estimates (null: no limit)
      * @return array{
      *   dates: array<int, array{start: string, end: string}>,
      *   segments: list<array{
@@ -96,6 +98,7 @@ final class LearningPlanScheduler
         string $planEnd,
         array $exams,
         array $sessionDates,
+        ?string $notBefore = null,
     ): array {
         $first = self::dayNumber($planStart);
         $last = self::dayNumber($planEnd);
@@ -159,7 +162,8 @@ final class LearningPlanScheduler
                 $usedFallback = true;
                 $shortfall = $unitCount;
                 $overflow = $indexes;
-                $out += self::splitCalendarSegment($indexes, $segStart, $segEnd, $first, $last);
+                $from = $notBefore === null ? $segStart : max($segStart, self::dayNumber($notBefore));
+                $out += self::splitCalendarSegment($indexes, $from, $segEnd, $first, $last);
             } else {
                 if ($examMeta !== null && $available >= $unitCount + 1) {
                     $reviewReserved = true;
