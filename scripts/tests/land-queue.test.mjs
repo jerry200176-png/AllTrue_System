@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { toRollup } from '../ci/pr-digest.mjs';
 import { BATCH_BASE_MESSAGE, BATCH_MAX, batchSerial, guardedSquash, isBatchBase, TRUSTED_AUTHORS, contextRuns, fromPinned, readCheckPages, rollupFor, suiteRuns, memberOf, staleReason, batchVerdict, canRetryStartup, checkStates, decide, marker, memberMessage, neutral, orderQueue, parseMember, planBatch, queuedAtHead, retryStartup, serialDecision, unresolvedCount, waitingNotice } from '../../.github/scripts/land-queue.mjs';
-import { CODEX_LOGIN, REVIEW_CHECK, automaticMerge, carryChecks, carryRepo, sharedCarryRepo, trivialRebase, withCarryRepo, classifyScope, decodeEntities, gateMarker, onlyMainMerged, patchId, reviewGate, reviewMarker, sameDiff, samePatchFor, verdictText } from '../../.github/scripts/review-gate.mjs';
+import { CODEX_LOGIN, REVIEW_CHECK, automaticMerge, carryChecks, carryRepo, sharedCarryRepo, trivialRebase, withCarryRepo, classifyScope, decodeEntities, gateMarker, onlyMainMerged, patchId, reviewGate, reviewMarker, bindEdits, sameDiff, samePatchFor, verdictText } from '../../.github/scripts/review-gate.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
@@ -465,7 +465,9 @@ const OLD = 'b'.repeat(40);
 const OWNER = 'jerry200176-png';
 const codex = (cr, o = {}) => ({ user: { login: CODEX_LOGIN }, updated_at: '2026-10-21T05:00:00Z', body: `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 ${JSON.stringify({ code_review: cr, security_review: { commit_sha: null, status: null } })} -->\n## Codex Review Summary`, ...o });
 const clean = (sha = H, o = {}) => ({ commit_sha: sha, has_any_findings: false, has_unresolved_findings: false, status: 'completed', ...o });
-const fallback = (sha, login = OWNER) => ({ user: { login }, body: `independent /code-review: no findings\n${reviewMarker(sha)}` });
+// Owner comments in these fixtures arrive through another vendor's connector, as a real review does.
+const VIA = { unedited: true, performed_via_github_app: { slug: 'chatgpt-codex-connector' }, created_at: '2026-10-21T04:00:00Z', updated_at: '2026-10-21T04:00:00Z' };
+const fallback = (sha, login = OWNER) => ({ ...VIA, user: { login }, body: `independent /code-review: no findings\n${reviewMarker(sha)}` });
 const gateOf = (comments, scope = 'lower') => reviewGate(comments, H, OWNER, scope);
 const decideWith = (comments) => decide(pr({ sha: H, review: gateOf(comments) }), req);
 
@@ -545,7 +547,7 @@ test('review gate: fallback marker with a mismatched SHA or another author -> wa
   assert.equal(gateOf([fallback(H.slice(0, 39) + 'b')]).ok, false);
   assert.equal(gateOf([fallback(H, 'someone-else')]).ok, false);
   assert.equal(gateOf([fallback(H, 'github-actions[bot]')]).ok, false);
-  assert.equal(gateOf([{ user: { login: OWNER }, body: `<!-- independent-review:v1 sha=${H} verdict=fail -->` }]).ok, false);
+  assert.equal(gateOf([{ ...VIA, user: { login: OWNER }, body: `<!-- independent-review:v1 sha=${H} verdict=fail -->` }]).ok, false);
   // A Codex-looking state from a non-Codex author is ignored.
   assert.equal(gateOf([{ ...codex(clean()), user: { login: OWNER } }]).ok, false);
 });
@@ -730,7 +732,7 @@ test('merge SOP is the one owner of the final-head review gate; policy keeps app
 });
 
 test('review gate: R3 needs an owner security marker on the exact head; fail marker vetoes; unknown tier is R3', () => {
-  const owner = (b) => ({ user: { login: OWNER }, body: b });
+  const owner = (b) => ({ ...VIA, user: { login: OWNER }, body: b });
   const R3 = 'r3';
   const sec = (sha, v = 'pass') => owner(gateMarker('security-data-reviewer', sha, v));
   assert.equal(gateOf([codex(clean())], R3).ok, false);
@@ -754,7 +756,7 @@ test('guardedSquash re-reads the review (PR body/tier included) at merge time an
 });
 
 test('review gate: R3 marker carries across update-branch only when samePatch', () => {
-  const owner = (body) => ({ user: { login: OWNER }, body });
+  const owner = (body) => ({ ...VIA, user: { login: OWNER }, body });
   const sec = (sha, v = 'pass') => owner(gateMarker('security-data-reviewer', sha, v));
   const R3 = (cs, same) => reviewGate(cs, H, OWNER, 'r3', same);
   const seenShas = [];
@@ -802,7 +804,7 @@ test('TRIVIAL_REBASE: only merges from main may sit between old and head', () =>
 });
 
 test('TRIVIAL_REBASE: Codex state and independent-review marker carry only through samePatch', () => {
-  const owner = (body) => ({ user: { login: OWNER }, body });
+  const owner = (body) => ({ ...VIA, user: { login: OWNER }, body });
   const G = (cs, same) => reviewGate(cs, H, OWNER, 'lower', same);
   assert.deepEqual(G([codex(clean(OLD))], () => true), { ok: true, via: `codex-carried:${OLD.slice(0, 7)}`, from: OLD });
   assert.equal(G([codex(clean(OLD))], () => false).ok, false);
@@ -856,7 +858,7 @@ test('TRIVIAL_REBASE: conflicting equal-timestamp Codex records on the carried S
 });
 
 test('TRIVIAL_REBASE: Codex findings on the old SHA veto every carry of its marker (lower tier and R3)', () => {
-  const owner = (body) => ({ user: { login: OWNER }, body });
+  const owner = (body) => ({ ...VIA, user: { login: OWNER }, body });
   const MID = 'c'.repeat(40);
   const found = (sha) => codex(clean(sha, { has_unresolved_findings: true }));
   for (const scope of ['lower', 'r3']) {
@@ -877,7 +879,7 @@ test('TRIVIAL_REBASE: a tie between different SHAs fails closed whatever the SHA
 });
 
 test('TRIVIAL_REBASE: the head\'s failed sticky Codex state keeps the old findings flag and still vetoes the marker carry', () => {
-  const owner = (body) => ({ user: { login: OWNER }, body });
+  const owner = (body) => ({ ...VIA, user: { login: OWNER }, body });
   for (const scope of ['lower', 'r3']) {
     const G = (cs) => reviewGate(cs, H, OWNER, scope, () => true);
     const sticky = codex(clean(H, { status: 'failed', has_any_findings: true, has_unresolved_findings: true }));
@@ -887,7 +889,7 @@ test('TRIVIAL_REBASE: the head\'s failed sticky Codex state keeps the old findin
 });
 
 test('TRIVIAL_REBASE: a null, missing or non-boolean findings flag vetoes the marker carry (fail closed)', () => {
-  const owner = (body) => ({ user: { login: OWNER }, body });
+  const owner = (body) => ({ ...VIA, user: { login: OWNER }, body });
   for (const scope of ['lower', 'r3']) {
     const G = (cs) => reviewGate(cs, H, OWNER, scope, () => true);
     const rec = (flag) => { const cr = clean(OLD); if (flag === undefined) delete cr.has_unresolved_findings; else cr.has_unresolved_findings = flag; return codex(cr); };
@@ -1020,7 +1022,7 @@ test('sharedCarryRepo (#5051): one repo per run, each PR fetched once, kept by w
 });
 
 test('TRIVIAL_REBASE: an owner fail marker on the old head or any in-between head blocks the Codex carry', () => {
-  const owner = (body) => ({ user: { login: OWNER }, body });
+  const owner = (body) => ({ ...VIA, user: { login: OWNER }, body });
   const MID = 'c'.repeat(40);
   const G = (cs) => reviewGate(cs, H, OWNER, 'lower', () => true);
   assert.equal(G([codex(clean(OLD))]).ok, true);
@@ -1034,7 +1036,7 @@ test('TRIVIAL_REBASE: an owner fail marker on the old head or any in-between hea
 // --- #5201: the independent-review marker survives a base merge when Codex could not run ---
 // The literal state a usage-limited Codex writes without reviewing anything (#5208: one commit, no PR review).
 const limited = (sha, o = {}, cr = {}) => codex(clean(sha, { status: 'failed', has_any_findings: true, has_unresolved_findings: true, ...cr }), o);
-const markerAt = (sha, created_at = '2026-10-21T06:00:00Z', login = OWNER) => ({ user: { login }, created_at, body: `independent review: pass\n${reviewMarker(sha)}` });
+const markerAt = (sha, created_at = '2026-10-21T06:00:00Z', login = OWNER) => ({ ...VIA, user: { login }, created_at, updated_at: created_at, body: `independent review: pass\n${reviewMarker(sha)}` });
 
 test('marker carry: a Codex could-not-run state on or before the reviewed SHA no longer stops it (#5210)', () => {
   const ANC = 'c'.repeat(40);
@@ -1062,7 +1064,7 @@ test('marker carry: the could-not-run exception is exact; everything else still 
     assert.equal(G([limited(ANC), markerAt(OLD, '2026-10-21T04:59:59Z')]).ok, false);
     assert.equal(G([limited(ANC), markerAt(OLD, '2026-10-21T05:00:00Z')]).ok, false);
     for (const t of [null, '', 'yesterday', '2026-10-21 06:00:00', 1792562400000]) assert.equal(G([limited(ANC), markerAt(OLD, t)]).ok, false, `created_at ${String(t)}`);
-    assert.equal(G([limited(ANC), { user: { login: OWNER }, body: reviewMarker(OLD) }]).ok, false); // no created_at at all
+    assert.equal(G([limited(ANC), { ...VIA, user: { login: OWNER }, body: reviewMarker(OLD) }]).ok, false); // no created_at at all
     assert.equal(G([limited(ANC, { updated_at: '2026-10-21T07:00:00Z' }), markerAt(OLD)]).ok, false); // Codex state rewritten after the marker
     // Only the literal {failed, true} state: any other flag on a failed record, or any other status, keeps vetoing.
     for (const flag of [null, 'true', 1]) assert.equal(G([limited(ANC, {}, { has_unresolved_findings: flag }), markerAt(OLD)]).ok, false, `flag ${String(flag)}`);
@@ -1078,8 +1080,8 @@ test('marker carry: the could-not-run exception is exact; everything else still 
     assert.equal(G([limited(ANC), limited(OLD, { updated_at: '2026-10-21T07:00:00Z' }), markerAt(OLD)]).ok, false);
     // Marker rules unchanged: owner only, exact pass marker, fail markers veto.
     assert.equal(G([limited(ANC), markerAt(OLD, undefined, 'someone')]).ok, false);
-    assert.equal(G([limited(ANC), markerAt(OLD), { user: { login: OWNER }, created_at: '2026-10-21T06:01:00Z', body: `<!-- independent-review:v1 sha=${OLD} verdict=fail -->` }]).ok, false);
-    assert.equal(G([limited(ANC), markerAt(OLD), { user: { login: OWNER }, created_at: '2026-10-21T06:01:00Z', body: 'verdict=fail' }]).ok, false);
+    assert.equal(G([limited(ANC), markerAt(OLD), { ...VIA, user: { login: OWNER }, created_at: '2026-10-21T06:01:00Z', body: `<!-- independent-review:v1 sha=${OLD} verdict=fail -->` }]).ok, false);
+    assert.equal(G([limited(ANC), markerAt(OLD), { ...VIA, user: { login: OWNER }, created_at: '2026-10-21T06:01:00Z', body: 'verdict=fail' }]).ok, false);
     assert.equal(G([limited(ANC), { ...markerAt(OLD), body: `<!-- independent-review:v1 sha=${OLD} verdict=Pass -->` }]).ok, false);
   }
 });
@@ -1226,4 +1228,65 @@ test('serialDecision: batchable PRs are never updated; ready ones wait for the b
   ] });
   assert.equal(serialDecision(failed('STARTUP_FAILURE'), req, true).action, 'rerun');
   assert.equal(serialDecision(failed('FAILURE'), req, true).action, 'reject');
+});
+
+// --- cross-vendor review: the pass must come through another vendor's connector, not the shared owner token ---
+const T0 = '2026-12-24T01:00:00Z';
+const posted = (body, app, o = {}) => ({ user: { login: OWNER }, body, unedited: true, created_at: T0, updated_at: T0, ...(app ? { performed_via_github_app: { slug: app } } : {}), ...o });
+
+test('review gate: a pass marker counts only when another vendor connector posted it', () => {
+  for (const app of ['chatgpt-codex-connector', 'meta-muse-ai']) assert.equal(gateOf([posted(reviewMarker(H), app)]).ok, true, app);
+  // typed with the owner token (gh CLI), posted through the author's own app, or through an unknown app: never passes
+  for (const app of [null, 'claude', 'some-other-app']) assert.equal(gateOf([posted(reviewMarker(H), app)]).ok, false, String(app));
+  // R3: the security marker follows the same rule
+  const r3 = (app) => [posted(reviewMarker(H), 'chatgpt-codex-connector'), posted(gateMarker('security-data-reviewer', H), app)];
+  assert.equal(reviewGate([posted(reviewMarker(H)), posted(gateMarker('security-data-reviewer', H))], H, OWNER, 'r3').ok, false);
+  assert.equal(reviewGate(r3('meta-muse-ai'), H, OWNER, 'r3').ok, true);
+  // a fail typed with the owner token still blocks a connector pass (blocking is always allowed)
+  assert.equal(gateOf([posted(reviewMarker(H), 'chatgpt-codex-connector'), posted(`<!-- independent-review:v1 sha=${H} verdict=fail -->`)]).ok, false);
+  // an old-head marker typed with the owner token is not carried either
+  assert.equal(reviewGate([posted(reviewMarker('b'.repeat(40)))], H, OWNER, 'lower', () => true).ok, false);
+});
+
+test('review gate: an edited connector comment is never pass evidence (the owner token can edit it)', () => {
+  const edited = { updated_at: '2026-12-24T01:05:00Z' };
+  const OLDH = 'b'.repeat(40);
+  assert.equal(gateOf([posted(reviewMarker(H), 'meta-muse-ai', edited)]).ok, false); // head marker
+  const r3 = (o) => reviewGate([codex(clean()), posted(gateMarker('security-data-reviewer', H), 'meta-muse-ai', o)], H, OWNER, 'r3').ok; // Codex clean, R3 marker
+  assert.equal(r3(edited), false);
+  assert.equal(r3({}), true);
+  assert.equal(reviewGate([posted(reviewMarker(OLDH), 'meta-muse-ai', edited)], H, OWNER, 'lower', () => true).ok, false); // carry
+  assert.equal(reviewGate([posted(reviewMarker(OLDH), 'meta-muse-ai')], H, OWNER, 'lower', () => true).ok, true); // unedited carry still works
+  // unreadable or missing times fail closed
+  // GitHub's own edit record wins over equal timestamps (a same-second edit); missing record = edited
+  for (const o of [{ unedited: false }, { unedited: undefined }, { created_at: undefined }, { updated_at: undefined }, { created_at: 'yesterday', updated_at: 'yesterday' }]) assert.equal(gateOf([posted(reviewMarker(H), 'meta-muse-ai', o)]).ok, false);
+});
+
+test('review gate: a vendor cannot pass a PR opened through its own connector', () => {
+  const by = (app, authorApp) => reviewGate([posted(reviewMarker(H), app)], H, OWNER, 'lower', () => false, authorApp);
+  assert.equal(by('chatgpt-codex-connector', 'chatgpt-codex-connector').ok, false);
+  assert.equal(by('meta-muse-ai', 'chatgpt-codex-connector').ok, true);
+  assert.equal(by('chatgpt-codex-connector', null).ok, true); // opened with the gh CLI (Claude)
+  // the Codex lane is the same vendor: its clean review, fresh or carried, cannot pass its own connector's PR
+  const OLDH = 'b'.repeat(40);
+  const viaCodex = (comments, authorApp) => reviewGate(comments, H, OWNER, 'lower', () => true, authorApp);
+  assert.equal(viaCodex([codex(clean())], 'chatgpt-codex-connector').ok, false);
+  assert.equal(viaCodex([codex(clean(OLDH))], 'chatgpt-codex-connector').ok, false);
+  assert.equal(viaCodex([codex(clean()), posted(reviewMarker(H), 'meta-muse-ai')], 'chatgpt-codex-connector').ok, true); // another vendor passes it
+  assert.equal(viaCodex([codex(clean())], null).ok, true);
+});
+
+test('review gate: the edit record is bound to the comment body (two reads are not one snapshot)', () => {
+  const rest = (body) => ({ id: 7, user: { login: OWNER }, body, created_at: T0, updated_at: T0, performed_via_github_app: { slug: 'meta-muse-ai' } });
+  const node = (o = {}) => ({ databaseId: 7, body: `ok\n${reviewMarker(H)}`, lastEditedAt: null, includesCreatedEdit: false, ...o });
+  const pass = (comments, nodes) => gateOf(bindEdits(comments, nodes)).ok;
+  assert.equal(pass([rest(`ok\n${reviewMarker(H)}`)], [node()]), true);
+  // same-second edit between the reads: the record still says unedited, but for a different body
+  assert.equal(pass([rest(`ok\n${reviewMarker(H)}`)], [node({ body: 'ok' })]), false);
+  assert.equal(pass([rest(`ok\n${reviewMarker(H)}`)], [node({ lastEditedAt: '2026-12-24T01:00:00Z' })]), false);
+  assert.equal(pass([rest(`ok\n${reviewMarker(H)}`)], [node({ includesCreatedEdit: true })]), false);
+  // missing node, missing fields, wrong id, unreadable record: all fail closed
+  for (const nodes of [[], null, undefined, [node({ databaseId: 8 })], [node({ lastEditedAt: undefined })], [node({ includesCreatedEdit: undefined })], [node({ body: undefined })], [null]]) {
+    assert.equal(pass([rest(`ok\n${reviewMarker(H)}`)], nodes), false);
+  }
 });
