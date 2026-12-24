@@ -170,10 +170,27 @@
       :class="control.row"
       class="tw:mb-3 tw:w-full"
       :disabled="clockinPunching"
-      @click="webClock"
+      @click="askClock"
     >
       {{ clockinOpen ? '下班打卡' : '上班打卡' }}
     </Button>
+    <!-- #6558：按下先確認，免得手滑就打卡。取消不送出任何東西。 -->
+    <AlertDialog :open="Boolean(clockConfirm)" @update:open="open => { if (!open) clockConfirm = null; }">
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle class="tw:text-tpl-unit">確認{{ clockConfirm?.intent === 'out' ? '下班' : '上班' }}打卡？</AlertDialogTitle>
+        </AlertDialogHeader>
+        <AlertDialogDescription class="tw:text-tpl-body">
+          現在 {{ clockConfirm?.at }}，會記在你目前選的分校。實際時間以系統收到的時間為準。
+        </AlertDialogDescription>
+        <AlertDialogFooter class="tw:flex-row tw:flex-wrap tw:justify-end tw:gap-2">
+          <AlertDialogCancel :class="control.row">取消</AlertDialogCancel>
+          <Button type="button" :class="control.row" data-testid="clock-confirm" @click="confirmClock">
+            確認{{ clockConfirm?.intent === 'out' ? '下班' : '上班' }}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
     </div>
 
     <details :class="surface.card" class="tw:group tw:mb-3 tw:min-w-0">
@@ -371,6 +388,10 @@ import TeacherLeaveConfirmCard from '../components/TeacherLeaveConfirmCard.vue';
 import TeacherMonthlyAttendance from '../components/TeacherMonthlyAttendance.vue';
 import AttendanceDisclosureSummary from '../components/AttendanceDisclosureSummary.vue';
 import { Alert } from '@/components/ui/alert';
+import {
+  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { PageHeader, control, surface } from '@/components/ui/page';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -462,7 +483,29 @@ const canWebClock = computed(() => !clockinLoading.value && !clockinError.value
 const clockinOpen = computed(() => !!clockinRecord.value.sign_in_dt && !clockinRecord.value.sign_out_dt
   && Number(clockinRecord.value.sign_in_campus_id ?? props.branchId) === Number(props.branchId));
 
-async function webClock() {
+// #6558：確認視窗。按下時就把「做什麼、哪個分校」定住；送出用定住的值，不再讀當下畫面。
+const clockConfirm = ref(null); // { intent: 'in' | 'out', campusId, at: 'HH:MM' } | null
+function askClock() {
+  if (clockinPunching.value || !canWebClock.value) return;
+  const now = new Date();
+  clockConfirm.value = {
+    intent: clockinOpen.value ? 'out' : 'in',
+    campusId: Number(props.branchId),
+    at: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
+  };
+}
+function confirmClock() {
+  const confirmed = clockConfirm.value;
+  clockConfirm.value = null;
+  if (confirmed) webClock(confirmed.intent, confirmed.campusId);
+}
+// 視窗開著時，分校、上下班狀態、日期或可不可以打卡只要變了，就關掉重新確認，不送出舊的意思。
+watch(
+  [() => props.branchId, clockinOpen, canWebClock, () => clockinRecord.value.date],
+  () => { clockConfirm.value = null; },
+);
+
+async function webClock(intent, campusId) {
   if (clockinPunching.value) return;
   clockinPunching.value = true;
   clockinPunchError.value = '';
@@ -471,7 +514,7 @@ async function webClock() {
     const res = await fetch('/api/v1/teacher-attendance/clock', {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ campus_id: Number(props.branchId), intent: clockinOpen.value ? 'out' : 'in' }),
+      body: JSON.stringify({ campus_id: campusId, intent }),
     });
     if (res.status === 409) {
       // 卡片是舊的（例如剛在別的分校刷卡）：再按也沒用，顯示原因並重新讀狀態。
