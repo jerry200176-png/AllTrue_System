@@ -77,7 +77,7 @@ class RescheduleChainController extends Controller
         } catch (RescheduleSessionException $e) {
             return $this->failed($e);
         }
-        $this->record($request, 'schedule.chain.plan', $result['options'] ? 'proposed' : ($result['fits'] ? 'fits' : 'none'), count($result['options']));
+        $this->record($request, $campus, 'schedule.chain.plan', $result['options'] ? 'proposed' : ($result['fits'] ? 'fits' : 'none'), count($result['options']));
 
         return response()->json($result);
     }
@@ -119,7 +119,7 @@ class RescheduleChainController extends Controller
         } catch (RescheduleSessionException $e) {
             return $this->failed($e);
         }
-        $this->record($request, 'schedule.chain.apply', 'applied', 1);
+        $this->record($request, $campus, 'schedule.chain.apply', 'applied', 1);
 
         return response()->json(['committed' => true]);
     }
@@ -144,7 +144,7 @@ class RescheduleChainController extends Controller
             $note = SchedulingNote::query()->whereNull('removed_at')->firstOrCreate($fact, [
                 'campus_id' => (int) $student->CampusID, 'created_by' => $this->userId($request),
             ]);
-            $this->record($request, 'schedule.chain.note', $data['kind'], 1);
+            $this->record($request, (int) $student->CampusID, 'schedule.chain.note', $data['kind'], 1);
 
             return response()->json($this->planner->presentNote($note, (string) $student->name), 201);
         });
@@ -222,11 +222,11 @@ class RescheduleChainController extends Controller
         return response()->json(['message' => $e->getMessage(), 'code' => $e->errorCode()] + $e->context(), $e->httpStatus());
     }
 
-    /** Counts only (how many plans were shown, applied, refused): the phase-1 exit test. */
-    private function record(Request $request, string $event, string $reason, int $rows): void
+    /** Raw request counts (plans asked, applied, notes saved), each with its campus. Not proof of use: one proposal can be asked for more than once. */
+    private function record(Request $request, int $campusId, string $event, string $reason, int $rows): void
     {
         SecurityAuditEvent::append($event, 'success', [
-            'actor_type' => 'user', 'actor_id' => $this->userId($request), 'correlation_id' => $request->attributes->get('request_id'),
+            'campus_id' => $campusId, 'actor_type' => 'user', 'actor_id' => $this->userId($request), 'correlation_id' => $request->attributes->get('request_id'),
         ], ['reason_code' => $reason, 'row_count' => $rows]);
     }
 }

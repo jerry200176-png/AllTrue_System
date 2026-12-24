@@ -66,6 +66,18 @@ class RescheduleChainTest extends TestCase
         $this->assertSame(['scheduled', 'scheduled'], [$a->fresh()->Status, $b->fresh()->Status]);
     }
 
+    /** #6468: every count line names its campus, so a campus's raw request counts can be read later. */
+    public function test_plan_apply_and_note_events_carry_their_campus(): void
+    {
+        [$a, $b] = $this->clash();
+        $this->plan($a)->assertOk();
+        $this->api()->postJson('/api/v1/scheduling-notes', ['student_id' => StudentClass::whereKey($b->StudentClassID)->value('StudentID'), 'kind' => 'unavailable', 'weekday' => 7])->assertStatus(201);
+        $this->apply($a, $b, ['date' => '2026-09-02', 'start' => '18:00'])->assertOk();
+
+        $events = DB::table('security_audit_events')->where('event_type', 'like', 'schedule.chain.%')->pluck('campus_id', 'event_type')->all();
+        $this->assertEquals(['schedule.chain.apply' => $this->campus, 'schedule.chain.note' => $this->campus, 'schedule.chain.plan' => $this->campus], array_map('intval', $events));
+    }
+
     /** Real contracts have a weekly slot: the seat a student gives up for one date must really be free, and stay theirs next week. */
     public function test_swap_and_plan_work_for_weekly_contracts(): void
     {
