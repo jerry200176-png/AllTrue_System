@@ -458,6 +458,9 @@ class VerifyBugReproductions extends Command
         if (array_column($conditions, 'key') !== SchedulerEvidence::BUG_CONDITION_CODES) {
             throw new \LogicException('bugs:verify-reproductions conditions differ from SchedulerEvidence::BUG_CONDITION_CODES');
         }
+        if (array_column(array_filter($conditions, static fn (array $c): bool => $c['enforced']), 'key') !== SchedulerEvidence::BUG_ENFORCED_CODES) {
+            throw new \LogicException('bugs:verify-reproductions enforced flags differ from SchedulerEvidence::BUG_ENFORCED_CODES');
+        }
 
         foreach ($conditions as $cond) {
             $detail = isset($cond['sql']) ? null : $this->census($cond['census']);
