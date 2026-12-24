@@ -1165,7 +1165,8 @@ class MonthlyBillingSlipTest extends TestCase
             $this->withHeaders($headers)->getJson("/api/v1/alerts/tuition-slip/{$course->ID}")->assertOk()->json(),
             $this->withHeaders($headers)->getJson("/api/v1/invoices/{$invoice->id}/slip-data")->assertOk()->json(),
         ];
-        $tuitionOnly = fn (array $slip) => array_diff_key($slip, array_flip(['pass_through', 'pass_through_unpaid_total']));
+        $tuitionOnly = fn (array $slip) => array_diff_key($slip, array_flip(['pass_through', 'pass_through_unpaid_total', 'send_snapshot']));
+        // send_snapshot covers the unpaid 代收款 on purpose (#6573): a slip drawn before a fee was added must not be sent.
 
         [$tuitionBefore, $invoiceBefore] = $slips();
         $this->assertSame([], $tuitionBefore['pass_through']);
