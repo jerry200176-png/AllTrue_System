@@ -14,7 +14,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property string $original_signin_dt
  * @property string|null $original_signout_dt
  * @property string $requested_signin_dt
- * @property string|null $requested_signout_dt
+ * @property string $requested_signout_dt
  * @property string $reason
  * @property string $status pending|approved|rejected
  * @property int|null $decided_by_user_id

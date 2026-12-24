@@ -38,7 +38,7 @@ class TeacherAttendanceMonth
      * @param array      $runDates    'Y-m-d' => true：當天在 2 間以上分校刷卡
      * @param string|null $now       現在時間（測試用），null = now()
      * @param array      $classes     'Y-m-d' => list<{start:'H:i', campus_id:int}>（TeacherClassCalendar::load）
-     * @return list<array{date:string,label:string,run_school:bool,sign_in:?string,sign_out:?string,minutes:?int,note:string,anomaly:bool,corrected:bool,status:?string,late_minutes:?int,first_class:?string,swipes:list<array{id:int,campus_id:int,sign_in:string,sign_out:?string,open:bool}>}>
+     * @return list<array{date:string,label:string,run_school:bool,sign_in:?string,sign_out:?string,minutes:?int,note:string,anomaly:bool,corrected:bool,status:?string,late_minutes:?int,first_class:?string,swipes:list<array{id:int,campus_id:int,sign_in:string,sign_out:?string}>}>
      */
     public static function days(Collection $records, string $yearMonth, array $adjustedIds = [], array $runDates = [], ?string $now = null, array $classes = []): array
     {
@@ -72,7 +72,6 @@ class TeacherAttendanceMonth
                     'campus_id' => (int) ($rec->campus_id ?? 0),
                     'sign_in'   => $in->format('H:i'),
                     'sign_out'  => $out?->format('H:i'), // null for a sign-out the system filled in
-                    'open'      => ! $rec->sign_out_dt,
                 ];
                 if ($out && $out->gte($in)) {
                     $pairs[] = [$in, $out];

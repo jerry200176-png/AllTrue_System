@@ -1,9 +1,11 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import AttendancePage from '../../pages/AttendancePage.vue';
+import TeacherCorrectionRequests from '../TeacherCorrectionRequests.vue';
 import TeacherMonthlyAttendance from '../TeacherMonthlyAttendance.vue';
 
-vi.mock('../../supabase', () => ({ supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 'local-only' } } }) } } }));
+const { getSession } = vi.hoisted(() => ({ getSession: vi.fn() }));
+vi.mock('../../supabase', () => ({ supabase: { auth: { getSession } } }));
 vi.mock('../../lib/adoptionTelemetry', () => ({ trackAdoptionEvent: vi.fn() }));
 
 const answer = (json, status = 200) => ({ ok: status < 300, status, json: async () => json });
@@ -18,6 +20,16 @@ const fill = async (selector, value) => {
 };
 const press = async (el) => { el.click(); await flushPromises(); };
 const submitDialog = async () => { dialog().querySelector('form').dispatchEvent(new Event('submit', { cancelable: true })); await flushPromises(); };
+
+const session = { data: { session: { access_token: 'local-only' } } };
+beforeEach(() => { getSession.mockReset().mockResolvedValue(session); });
+const signIn = (id, role = 'director') => localStorage.setItem('alltrue_session', JSON.stringify({ user: { id, role } }));
+// The next token read waits until the returned function is called.
+function holdToken() {
+  let release;
+  getSession.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(session); }));
+  return async () => { release(); await flushPromises(); };
+}
 
 let view;
 let writes;
@@ -35,11 +47,12 @@ afterEach(() => {
   view?.unmount();
   view = null;
   document.body.innerHTML = '';
+  localStorage.clear();
   vi.unstubAllGlobals();
 });
 
 describe('#6558 — teacher asks for a punch correction', () => {
-  const swipe = { id: 31, campus_id: 17, sign_in: '09:30', sign_out: '18:00', open: false };
+  const swipe = { id: 31, campus_id: 17, sign_in: '09:30', sign_out: '18:00' };
   const day = { date: '2026-08-05', label: '2026-08-05(三)', sign_in: '09:30', sign_out: '18:00', minutes: 510, note: '', status: 'on_time', swipes: [swipe] };
   const month = (extra = {}, days = [day]) => ({
     month_close: null, ...extra,
@@ -85,22 +98,54 @@ describe('#6558 — teacher asks for a punch correction', () => {
     expect(view.text()).not.toContain('更正申請中');
   });
 
-  it('may leave the sign-out empty only while still at work', async () => {
-    const at = open => month({ correction_requests: [], closed_campus_ids: [] }, [{ ...day, swipes: [{ ...swipe, sign_out: null, open }] }]);
-    await open(at(false));
+  it('always asks for both times, also when there is no sign-out yet', async () => {
+    await open(month({ correction_requests: [], closed_campus_ids: [] }, [{ ...day, swipes: [{ ...swipe, sign_out: null }] }]));
     await press(button('申請更正'));
     await fill('#tc-in', '09:00');
     await fill('#tc-reason', '到了忘記按');
     await submitDialog();
+    expect(dialog().textContent).toContain('請填寫正確的下班時間');
+    await fill('#tc-out', '09:00');
+    await submitDialog();
+    expect(dialog().textContent).toContain('下班時間必須晚於上班時間');
     expect(writes).toEqual([]);
-    view.unmount();
+  });
 
-    await open(at(true));
+  async function fillAndHold() {
     await press(button('申請更正'));
     await fill('#tc-in', '09:00');
     await fill('#tc-reason', '到了忘記按');
+    const release = holdToken();
     await submitDialog();
-    expect(writes[0][1].requested_signout_dt).toBeNull();
+    return release;
+  }
+
+  it('sends nothing for another account that signed in meanwhile, and reads the month again', async () => {
+    signIn(7, 'teacher');
+    await open(own());
+    const release = await fillAndHold();
+    signIn(8, 'teacher');
+    await release();
+    expect(writes).toEqual([]);
+    expect(dialog()).toBeNull();
+    expect(reads).toHaveLength(2);
+  });
+
+  it('sends nothing after the screen was left', async () => {
+    await open(own());
+    const release = await fillAndHold();
+    view.unmount();
+    view = null;
+    await release();
+    expect(writes).toEqual([]);
+  });
+
+  it('sends once when pressed twice', async () => {
+    await open(own());
+    const release = await fillAndHold();
+    await submitDialog();
+    await release();
+    expect(writes).toHaveLength(1);
   });
 
   it('shows pending without a button, and a rejection with the reason and a way to ask again', async () => {
@@ -177,7 +222,7 @@ describe('#6558 — director decides', () => {
     expect(view.text()).toContain('到了忘記按');
     const before = attendanceReads();
     await press(button('核准'));
-    expect(writes).toEqual([['/api/v1/teacher-attendance/correction-requests/5/decide', { decision: 'approve' }]]);
+    expect(writes).toEqual([['/api/v1/teacher-attendance/correction-requests/5/decide', { campus_id: 1, decision: 'approve' }]]);
     expect(view.text()).not.toContain('老師的更正申請');
     expect(attendanceReads()).toBe(before + 1);
   });
@@ -189,7 +234,7 @@ describe('#6558 — director decides', () => {
     expect(writes).toEqual([]);
     await fill('#tcr-note', '監視器看是九點半');
     await submitDialog();
-    expect(writes).toEqual([['/api/v1/teacher-attendance/correction-requests/5/decide', { decision: 'reject', note: '監視器看是九點半' }]]);
+    expect(writes).toEqual([['/api/v1/teacher-attendance/correction-requests/5/decide', { campus_id: 1, decision: 'reject', note: '監視器看是九點半' }]]);
     expect(dialog()).toBeNull();
     expect(view.text()).not.toContain('老師的更正申請');
   });
@@ -199,5 +244,71 @@ describe('#6558 — director decides', () => {
     await press(button('核准'));
     expect(view.text()).toContain('這個月的出勤已確認');
     expect(button('核准')).toBeDefined();
+  });
+
+  // The list on its own, so the campus can change under it.
+  async function openList(campusId = 1) {
+    serve((url, options) => (options.method === 'POST' ? answer({ ok: true }) : answer({ data: [{ ...request, id: url.includes('campus_id=2') ? 6 : 5 }] })));
+    view = mount(TeacherCorrectionRequests, { attachTo: document.body, props: { campusId } });
+    await flushPromises();
+  }
+
+  it('sends nothing when the campus went A → B → A while waiting for the token', async () => {
+    await openList();
+    const release = holdToken();
+    await press(button('核准'));
+    await view.setProps({ campusId: 2 });
+    await view.setProps({ campusId: 1 });
+    await release();
+    expect(writes).toEqual([]);
+    expect(view.emitted('decided')).toBeUndefined();
+    await press(button('核准')); // the fresh list works
+    expect(writes).toEqual([['/api/v1/teacher-attendance/correction-requests/5/decide', { campus_id: 1, decision: 'approve' }]]);
+  });
+
+  it('sends nothing for another director who signed in meanwhile, and reads the list again', async () => {
+    signIn(8);
+    await openList();
+    const release = holdToken();
+    await press(button('核准'));
+    signIn(9);
+    await release();
+    expect(writes).toEqual([]);
+    expect(reads).toHaveLength(2);
+    expect(button('核准').disabled).toBe(false);
+  });
+
+  it('sends nothing after leaving, and once when pressed twice', async () => {
+    await openList();
+    let release = holdToken();
+    await press(button('核准'));
+    view.unmount();
+    await release();
+    expect(writes).toEqual([]);
+
+    await openList();
+    release = holdToken();
+    const approve = button('核准');
+    approve.click();
+    approve.click();
+    await release();
+    expect(writes).toHaveLength(1);
+  });
+
+  it('drops an answer that comes back to another campus, and can retry after a failure', async () => {
+    await openList();
+    let finish;
+    fetch.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(answer({ message: '舊分校的訊息' }, 409)); }));
+    await press(button('核准'));
+    await view.setProps({ campusId: 2 });
+    finish();
+    await flushPromises();
+    expect(view.text()).not.toContain('舊分校的訊息');
+
+    fetch.mockImplementationOnce(async () => { throw new Error('offline'); });
+    await press(button('核准'));
+    expect(view.text()).toContain('網路不穩');
+    await press(button('核准'));
+    expect(writes).toEqual([['/api/v1/teacher-attendance/correction-requests/6/decide', { campus_id: 2, decision: 'approve' }]]);
   });
 });

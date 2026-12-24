@@ -81,7 +81,7 @@
         </table>
       </div>
     </template>
-    <TeacherCorrectionDialog v-if="requests" :day="asking?.day" :swipe="asking?.swipe" @close="asking = null" @submitted="onAsked" />
+    <TeacherCorrectionDialog v-if="requests" :day="asking?.day" :swipe="asking?.swipe" :same-scope="sameScope" @close="asking = null" @submitted="onAsked" @stale="asking = null; load()" />
     <AlertDialog :open="!!action" @update:open="!$event && !closing && (action = '')">
       <AlertDialogContent class="tw:max-h-[calc(100dvh-2rem)] tw:overflow-y-auto" @close-auto-focus="restoreActionFocus">
         <AlertDialogHeader>
@@ -109,6 +109,7 @@
 <script setup>
 import { trackedFetch as fetch } from '../lib/loadingBar';
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, useId } from 'vue';
+import { captureRequestScope } from '../lib/requestScope.js';
 import { getBranchName } from '../lib/useBranches';
 import { supabase } from '../supabase';
 import {
@@ -176,6 +177,7 @@ const noteTone = n => (n.startsWith('只刷一次') || n.startsWith('跨校未�
 const requests = ref(null);
 const closedCampusIds = ref([]);
 const asking = ref(null); // { day, swipe }
+let sameScope = () => false; // taken when the month is read, so a request never goes out for another account's list
 function corrections(day) {
   if (!requests.value) return [];
   const swipes = day.swipes ?? [];
@@ -196,6 +198,7 @@ const isWeekend = date => [0, 6].includes(new Date(`${date}T00:00:00`).getDay())
 let seq = 0;
 async function load() {
   const my = ++seq;
+  sameScope = captureRequestScope();
   const query = new URLSearchParams({ year_month: month.value });
   if (props.campusId) query.set('campus_id', String(props.campusId));
   closeError.value = '';

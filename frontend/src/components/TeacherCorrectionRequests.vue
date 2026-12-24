@@ -39,6 +39,7 @@
 <script setup>
 import { onBeforeUnmount, ref, watch } from 'vue';
 import { trackedFetch as fetch } from '../lib/loadingBar';
+import { captureRequestScope } from '../lib/requestScope.js';
 import { supabase } from '../supabase';
 import { FormDialog } from './app-overlay';
 import { Button } from './ui/button';
@@ -59,33 +60,57 @@ const note = ref('');
 const noteError = ref('');
 
 const hm = dt => dt?.slice(11, 16);
-// No requested time, or the same one, means that side of the punch stays as it is.
+// The same time on one side means that side stays as it is.
 const change = (now, next) => {
   const current = hm(now) ?? '未打卡';
-  return next && hm(next) !== current ? `${current} → ${hm(next)}` : current;
+  return hm(next) !== current ? `${current} → ${hm(next)}` : current;
 };
 
-async function api(path, options = {}) {
+// One visit = one campus opened by one account. Anything that comes back to another visit is dropped.
+let visit = 0;
+let sameScope = () => false;
+const current = my => my === visit && sameScope();
+
+function start() {
+  visit++;
+  sameScope = captureRequestScope();
+  items.value = [];
+  rejecting.value = null;
+  actionError.value = '';
+  loadError.value = false;
+  busy.value = false;
+  load();
+}
+// Same screen but another account or campus revision: this list is not theirs, read it again.
+function restartIfStale(my) {
+  if (my === visit && !sameScope()) start();
+}
+
+// Returns null, and sends nothing, when the visit ended while waiting.
+async function api(my, path, options = {}) {
   const { data: { session } } = await supabase.auth.getSession();
-  return fetch(`/api/v1/teacher-attendance/correction-requests${path}`, {
+  if (!current(my)) return null;
+  const res = await fetch(`/api/v1/teacher-attendance/correction-requests${path}`, {
     ...options,
     headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${session?.access_token}` },
   });
+  const json = await res.json().catch(() => null);
+  return current(my) ? { ok: res.ok, status: res.status, json } : null;
 }
 
-let seq = 0;
 async function load() {
-  const my = ++seq;
+  const my = visit;
   loadError.value = false;
   if (!props.campusId) return;
   try {
-    const res = await api(`?campus_id=${encodeURIComponent(props.campusId)}`);
-    const json = res.ok ? await res.json() : null;
-    if (my !== seq) return;
-    if (!Array.isArray(json?.data)) throw new Error('Unexpected correction requests');
-    items.value = json.data;
+    const res = await api(my, `?campus_id=${encodeURIComponent(props.campusId)}`);
+    if (!res) return;
+    if (!res.ok || !Array.isArray(res.json?.data)) throw new Error('Unexpected correction requests');
+    items.value = res.json.data;
   } catch {
-    if (my === seq) loadError.value = true;
+    if (current(my)) loadError.value = true;
+  } finally {
+    restartIfStale(my);
   }
 }
 
@@ -105,17 +130,16 @@ function reject() {
 
 async function decide(request, body) {
   if (busy.value || !request) return;
-  const campus = props.campusId;
+  const my = visit;
   const fail = (text) => { if (rejecting.value) noteError.value = text; else actionError.value = text; };
   busy.value = true;
   actionError.value = '';
   noteError.value = '';
   try {
-    const res = await api(`/${request.id}/decide`, { method: 'POST', body: JSON.stringify(body) });
-    if (campus !== props.campusId) return;
+    const res = await api(my, `/${request.id}/decide`, { method: 'POST', body: JSON.stringify({ campus_id: Number(props.campusId), ...body }) });
+    if (!res) return;
     if (!res.ok) {
-      const json = await res.json().catch(() => null);
-      fail(([403, 409, 422, 423].includes(res.status) && json?.message) || '處理失敗，請稍後再試');
+      fail(([403, 409, 422, 423].includes(res.status) && res.json?.message) || '處理失敗，請稍後再試');
       return;
     }
     rejecting.value = null;
@@ -123,17 +147,13 @@ async function decide(request, body) {
     emit('decided', body.decision === 'approve' ? '已核准，打卡時間已更正' : '已退回');
     await load();
   } catch {
-    if (campus === props.campusId) fail('網路不穩，請重新整理確認結果');
+    if (current(my)) fail('網路不穩，請重新整理確認結果');
   } finally {
-    busy.value = false;
+    if (my === visit) busy.value = false;
+    restartIfStale(my);
   }
 }
 
-watch(() => props.campusId, () => {
-  items.value = [];
-  rejecting.value = null;
-  actionError.value = '';
-  load();
-}, { immediate: true });
-onBeforeUnmount(() => { seq++; });
+watch(() => props.campusId, start, { immediate: true, flush: 'sync' });
+onBeforeUnmount(() => { visit++; });
 </script>

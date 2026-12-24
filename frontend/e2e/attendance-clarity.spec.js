@@ -580,7 +580,7 @@ test.describe('Attendance clarity — real Director workflow', () => {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
     await installAttendanceMocks(page, 'empty');
-    const swipe = { id: 31, campus_id: 1, sign_in: '09:30', sign_out: '12:00', open: false };
+    const swipe = { id: 31, campus_id: 1, sign_in: '09:30', sign_out: '12:00' };
     const day = { date: '2026-09-14', label: '09/14（一）', sign_in: '09:30', sign_out: '21:00', minutes: 270, status: 'admin' };
     await page.route('**/api/v1/teacher-attendance/monthly?**', route => route.fulfill({ json: {
       month_close: null, closed_campus_ids: [],
@@ -641,8 +641,8 @@ test.describe('Attendance clarity — real Director workflow', () => {
     await expect(page.getByRole('tabpanel', { name: '學生點名' })).toBeVisible();
     expect(writes).toEqual([
       ['/api/v1/teacher-attendance/31/correction-request', { requested_signin_dt: '2026-09-14 09:00', requested_signout_dt: '2026-09-14 12:00', reason: '到了忘記按' }],
-      ['/api/v1/teacher-attendance/correction-requests/5/decide', { decision: 'approve' }],
-      ['/api/v1/teacher-attendance/correction-requests/6/decide', { decision: 'reject', note: '監視器看是九點半' }],
+      ['/api/v1/teacher-attendance/correction-requests/5/decide', { campus_id: 1, decision: 'approve' }],
+      ['/api/v1/teacher-attendance/correction-requests/6/decide', { campus_id: 1, decision: 'reject', note: '監視器看是九點半' }],
     ]);
   });
 

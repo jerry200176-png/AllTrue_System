@@ -11,6 +11,6 @@ updates:
       - category: added
         text: 老師：首頁「我的本月打卡紀錄」按「申請更正」，填正確時間和原因。
       - category: added
-        text: 主任：「出缺勤管理」的「老師打卡」會列出申請，可以核准或寫原因退回。
+        text: 主任：「出缺勤管理」最上面會列出申請，可以核准或寫原因退回。
     source_refs:
       - "changelog:2026-12-24:teacher-clock-correction-request"

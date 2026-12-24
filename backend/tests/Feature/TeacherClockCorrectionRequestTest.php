@@ -53,7 +53,14 @@ class TeacherClockCorrectionRequestTest extends TestCase
 
     private function decide(array $who, int $id, array $body): TestResponse
     {
-        return $this->withHeaders($who['headers'])->postJson(self::REQUESTS . "/{$id}/decide", $body);
+        return $this->withHeaders($who['headers'])->postJson(self::REQUESTS . "/{$id}/decide", $body + ['campus_id' => 1]);
+    }
+
+    private function assertUntouched(TeacherSignIn $punch, int $requestId, string $in, ?string $out): void
+    {
+        $this->assertPunch($punch, $in, $out);
+        $this->assertSame(0, TeacherSignInAdjustment::where('teacher_signin_id', $punch->id)->count());
+        $this->assertDatabaseHas('teacher_signin_correction_requests', ['id' => $requestId, 'status' => 'pending', 'decided_at' => null]);
     }
 
     private function closeAugust(array $director): void
@@ -106,6 +113,10 @@ class TeacherClockCorrectionRequestTest extends TestCase
             'sign-out on another day'  => ['requested_signout_dt' => '2026-08-06 09:00'],
             'sign-out before sign-in'  => ['requested_signout_dt' => '2026-08-05 08:00'],
             'sign-out left out'        => ['requested_signout_dt' => null],
+            'sign-out equals sign-in'  => ['requested_signout_dt' => '2026-08-05 09:00'],
+            'time with an offset'      => ['requested_signin_dt' => '2026-08-05T09:00:00+08:00', 'requested_signout_dt' => '2026-08-05T18:30:00-05:00'],
+            'time in UTC'              => ['requested_signout_dt' => '2026-08-05T18:30:00Z'],
+            'a day that does not exist' => ['requested_signin_dt' => '2026-08-32 09:00'],
             'reason too short'         => ['reason' => '忘'],
             'no sign-in'               => ['requested_signin_dt' => null],
         ] as $case => $body) {
@@ -152,6 +163,8 @@ class TeacherClockCorrectionRequestTest extends TestCase
         $this->withHeaders($foreign['headers'])->getJson(self::REQUESTS)->assertOk()->assertExactJson(['data' => []]);
         $this->withHeaders($foreign['headers'])->getJson(self::REQUESTS . '?campus_id=1')->assertStatus(403);
         $this->decide($foreign, $id, ['decision' => 'approve'])->assertStatus(403)->assertExactJson(['message' => 'Forbidden']);
+        // Claiming their own campus for this request does not help, and neither does a list left over from another campus.
+        $this->decide($foreign, $id, ['decision' => 'approve', 'campus_id' => 2])->assertStatus(403);
         $this->decide($foreign, $id, ['decision' => 'reject', 'note' => '不是這樣'])->assertStatus(403);
 
         $this->assertDatabaseHas('teacher_signin_correction_requests', ['id' => $id, 'status' => 'pending']);
@@ -214,7 +227,7 @@ class TeacherClockCorrectionRequestTest extends TestCase
             ->assertJsonPath('correction_requests.0.decision_note', '監視器看是九點半')
             ->assertJsonPath('closed_campus_ids', [])
             ->assertJsonPath('teachers.0.days.4.swipes.0', [
-                'id' => $punch->id, 'campus_id' => 1, 'sign_in' => '09:30', 'sign_out' => '18:00', 'open' => false,
+                'id' => $punch->id, 'campus_id' => 1, 'sign_in' => '09:30', 'sign_out' => '18:00',
             ]);
         $this->assertArrayNotHasKey('correction_requests', $this->withHeaders($director['headers'])
             ->getJson('/api/v1/teacher-attendance/monthly?year_month=2026-08')->assertOk()->json());
@@ -223,38 +236,60 @@ class TeacherClockCorrectionRequestTest extends TestCase
         $this->ask($teacher, $punch)->assertCreated();
     }
 
-    public function test_approving_after_the_punch_was_changed_is_refused(): void
+    /** @return array<string,array{0:?string,1:array<string,mixed>}> sign-out when asked, then what happened to the punch */
+    public static function laterChanges(): array
+    {
+        return [
+            'really punched out after asking' => [null, ['SignOutDT' => '2026-08-05 19:00:00']],
+            'system filled in 23:59'          => [null, ['SignOutDT' => '2026-08-05 23:59:00', 'Memo' => TeacherAttendanceMonth::AUTO_CLOSE_MEMO]],
+            'sign-out changed'                => ['2026-08-05 18:00:00', ['SignOutDT' => '2026-08-05 18:10:00']],
+            'sign-out removed'                => ['2026-08-05 18:00:00', ['SignOutDT' => null]],
+            'sign-in changed'                 => ['2026-08-05 18:00:00', ['SignInDT' => '2026-08-05 09:10:00']],
+            'moved to another teacher'        => ['2026-08-05 18:00:00', ['TeacherID' => 999999]],
+            'moved to another campus'         => ['2026-08-05 18:00:00', ['CampusID' => 2]],
+        ];
+    }
+
+    /** @dataProvider laterChanges */
+    public function test_a_punch_that_changed_after_asking_cannot_be_approved_only_rejected(?string $out, array $change): void
+    {
+        $teacher = $this->account('T', 1);
+        $director = $this->account('A', 1);
+        $punch = $this->punch($teacher, 1, $out);
+        $id = $this->ask($teacher, $punch)->assertCreated()->json('id');
+        DB::table('TeacherSingIn')->where('id', $punch->id)->update($change);
+        $now = $punch->fresh();
+
+        $this->decide($director, $id, ['decision' => 'approve'])->assertStatus(409)
+            ->assertJsonPath('message', '這筆打卡在申請之後改過了，請退回並請老師重新申請');
+        $this->assertUntouched($punch, $id, $now->SignInDT, $now->SignOutDT);
+
+        $this->decide($director, $id, ['decision' => 'reject', 'note' => '請重新申請'])->assertOk();
+        $this->assertPunch($punch, $now->SignInDT, $now->SignOutDT);
+        $this->assertSame(0, TeacherSignInAdjustment::count());
+    }
+
+    public function test_an_open_punch_that_did_not_change_can_be_approved(): void
+    {
+        $teacher = $this->account('T', 1);
+        $punch = $this->punch($teacher, 1, null);
+        $id = $this->ask($teacher, $punch)->assertCreated()->json('id');
+
+        $this->decide($this->account('A', 1), $id, ['decision' => 'approve'])->assertOk();
+        $this->assertPunch($punch, '2026-08-05 09:00:00', '2026-08-05 18:30:00');
+    }
+
+    public function test_stored_times_are_checked_again_on_approval(): void
     {
         $teacher = $this->account('T', 1);
         $director = $this->account('A', 1);
         $punch = $this->punch($teacher);
         $id = $this->ask($teacher, $punch)->assertCreated()->json('id');
-        $this->withHeaders($director['headers'])->postJson("/api/v1/teacher-attendance/{$punch->id}/adjust", [
-            'new_signin_dt' => '2026-08-05 09:10:00', 'new_signout_dt' => '2026-08-05 18:00:00', 'adjust_reason' => '主任先改了',
-        ])->assertOk();
 
-        $this->decide($director, $id, ['decision' => 'approve'])->assertStatus(409);
-
-        $this->assertPunch($punch, '2026-08-05 09:10:00', '2026-08-05 18:00:00');
-        $this->assertDatabaseHas('teacher_signin_correction_requests', ['id' => $id, 'status' => 'pending']);
-    }
-
-    public function test_asked_while_at_work_keeps_the_real_sign_out_but_not_one_the_system_filled_in(): void
-    {
-        $teacher = $this->account('T', 1);
-        $director = $this->account('A', 1);
-
-        $punch = $this->punch($teacher, 1, null);
-        $id = $this->ask($teacher, $punch, ['requested_signout_dt' => null])->assertCreated()->json('id');
-        DB::table('TeacherSingIn')->where('id', $punch->id)->update(['SignOutDT' => '2026-08-05 18:05:00']);
-        $this->decide($director, $id, ['decision' => 'approve'])->assertOk();
-        $this->assertPunch($punch, '2026-08-05 09:00:00', '2026-08-05 18:05:00');
-
-        $forgot = $this->punch($teacher, 1, null);
-        $id = $this->ask($teacher, $forgot, ['requested_signout_dt' => null])->assertCreated()->json('id');
-        DB::table('TeacherSingIn')->where('id', $forgot->id)
-            ->update(['SignOutDT' => '2026-08-05 23:59:00', 'Memo' => TeacherAttendanceMonth::AUTO_CLOSE_MEMO]);
-        $this->decide($director, $id, ['decision' => 'approve'])->assertStatus(409);
-        $this->assertPunch($forgot, '2026-08-05 09:30:00', '2026-08-05 23:59:00');
+        foreach (['2026-08-05 09:00:00', '2026-08-06 18:30:00'] as $badOut) {
+            DB::table('teacher_signin_correction_requests')->where('id', $id)->update(['requested_signout_dt' => $badOut]);
+            $this->decide($director, $id, ['decision' => 'approve'])->assertStatus(422);
+            $this->assertUntouched($punch, $id, '2026-08-05 09:30:00', '2026-08-05 18:00:00');
+        }
     }
 }

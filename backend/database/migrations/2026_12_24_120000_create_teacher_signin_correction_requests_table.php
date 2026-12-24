@@ -20,11 +20,11 @@ return new class extends Migration
             $table->unsignedBigInteger('teacher_signin_id');
             $table->unsignedBigInteger('teacher_id');
             $table->unsignedBigInteger('campus_id');
-            // The punch as it was when the teacher asked: lets approval notice that it changed in between.
+            // The punch as it was when the teacher asked: approval requires it to be unchanged.
             $table->dateTime('original_signin_dt');
             $table->dateTime('original_signout_dt')->nullable();
             $table->dateTime('requested_signin_dt');
-            $table->dateTime('requested_signout_dt')->nullable(); // null = still at work, sign-out not asked about
+            $table->dateTime('requested_signout_dt');
             $table->string('reason', 500);
             $table->string('status', 16)->default('pending'); // pending | approved | rejected
             $table->unsignedBigInteger('decided_by_user_id')->nullable();
@@ -39,6 +39,6 @@ return new class extends Migration
 
     public function down(): void
     {
-        Schema::dropIfExists('teacher_signin_correction_requests');
+        // Intentionally empty: up() may adopt an existing table, and a rollback must not delete what teachers asked and directors decided.
     }
 };
