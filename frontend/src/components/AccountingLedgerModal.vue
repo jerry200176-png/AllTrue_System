@@ -27,20 +27,24 @@
           <button class="ledger-close" type="button" @click="$emit('close')" aria-label="關閉學生帳務"><span aria-hidden="true">×</span></button>
         </div>
 
-        <div v-if="loading" class="ledger-state">載入中…</div>
-        <div v-else-if="error" class="ledger-state ledger-error">{{ error }}</div>
+        <div v-if="loading" class="tw:grid tw:gap-3 tw:py-2" role="status" aria-label="載入中" data-testid="ledger-loading">
+          <Skeleton class="tw:h-8 tw:w-2/3" />
+          <Skeleton class="tw:h-20 tw:w-full" />
+          <Skeleton class="tw:h-20 tw:w-full" />
+        </div>
+        <Alert v-else-if="error" tone="danger" class="tw:text-tpl-body">{{ error }}</Alert>
         <template v-else-if="payload">
-          <div v-if="actionError" class="ledger-state ledger-error" role="alert" data-testid="ledger-action-error">
-            {{ actionError }} 下方是已重新讀取的最新帳務，確認後再操作。
-            <button type="button" data-testid="ledger-action-reload" @click="loadLedger()">重新整理</button>
-          </div>
+          <Alert v-if="actionError" tone="danger" class="tw:mb-4 tw:flex tw:flex-wrap tw:items-center tw:gap-3 tw:text-tpl-body" data-testid="ledger-action-error">
+            <span class="tw:min-w-0 tw:flex-1 tw:text-pretty">{{ actionError }} 下方是已重新讀取的最新帳務，確認後再操作。</span>
+            <Button variant="outline" :class="control.row" data-testid="ledger-action-reload" @click="loadLedger()">重新整理</Button>
+          </Alert>
           <!-- 帳務重整 §3: the reason is typed on the drawer itself, not in a browser prompt. -->
-          <div v-if="reasonAsk" class="ledger-reason" role="group" aria-labelledby="ledger-reason-title" data-testid="ledger-reason">
-            <label id="ledger-reason-title" for="ledger-reason-input">{{ reasonAsk.title }}</label>
+          <div v-if="reasonAsk" class="tw:mb-4 tw:grid tw:gap-2 tw:rounded-2xl tw:border tw:border-border tw:p-4" role="group" aria-labelledby="ledger-reason-title" data-testid="ledger-reason">
+            <Label id="ledger-reason-title" for="ledger-reason-input" class="tw:text-tpl-body">{{ reasonAsk.title }}</Label>
             <Textarea id="ledger-reason-input" v-model="reasonAsk.text" rows="2" data-testid="ledger-reason-input" @keydown.esc.stop.prevent="closeReason(false)" />
             <div class="ledger-actions">
-              <Button variant="outline" size="sm" data-testid="ledger-reason-cancel" @click="closeReason(false)">取消</Button>
-              <Button size="sm" :disabled="reasonAsk.text.trim().length < reasonAsk.min" data-testid="ledger-reason-submit" @click="closeReason(true)">{{ reasonAsk.action }}</Button>
+              <Button variant="outline" :class="control.row" data-testid="ledger-reason-cancel" @click="closeReason(false)">取消</Button>
+              <Button :class="control.row" :disabled="reasonAsk.text.trim().length < reasonAsk.min" data-testid="ledger-reason-submit" @click="closeReason(true)">{{ reasonAsk.action }}</Button>
             </div>
           </div>
           <PaymentAllocation
@@ -376,38 +380,62 @@
           <!-- PRD v2 D5/D18: one 登記收款 for every open contract (allocation step); each card keeps 登記這筆. -->
           <div v-if="allocContracts.length" class="ledger-sticky-pay" data-testid="ledger-sticky-pay">
             <p id="ledger-pay-scope" class="ledger-muted ledger-sticky-pay__scope" data-testid="ledger-pay-scope">{{ payScopeText }}</p>
-            <button type="button" class="ledger-sticky-pay__btn" data-testid="ledger-sticky-pay-btn" aria-describedby="ledger-pay-scope" @click="allocating = true">
-              登記收款<small>{{ allocContracts.length > 1 ? `${allocContracts.length} 份合約` : allocContracts[0].subject }}</small>
-            </button>
+            <Button type="button" :class="[control.page, 'tw:w-full']" data-testid="ledger-sticky-pay-btn" aria-describedby="ledger-pay-scope" @click="allocating = true">
+              登記收款<span class="tw:ml-2 tw:font-normal tw:opacity-85">{{ allocContracts.length > 1 ? `${allocContracts.length} 份合約` : allocContracts[0].subject }}</span>
+            </Button>
           </div>
           </div>
         </template>
       </div>
       <!-- F-2 (Founder A): step 2 right after step 1, same person, but its own button and its own request. -->
-      <AtDialog :open="!!justRecorded" title="已登記，待確認入帳" size="sm" title-id="ledger-recorded-title" :placement="sheetOnly ? 'right' : 'center'" @close="dismissRecorded">
-        <p v-if="justRecorded" class="ledger-issue" data-testid="ledger-recorded-text">
-          <template v-if="sheetOnly">已登記{{ justRecordedAmount != null ? ` ${formatCurrency(justRecordedAmount)}` : '' }}，待確認入帳。確認收到款項後按「現在確認入帳」才算已收。</template>
-          <template v-else>{{ payload?.student?.name || '這位學生' }}已登記{{ justRecordedAmount != null ? ` ${formatCurrency(justRecordedAmount)}` : '' }}，現在是「待確認入帳」。確認收到款項後，按「現在確認入帳」才算已收；也可以稍後在課程卡確認。</template>
-        </p>
-        <p v-if="justRecorded?.error" class="ledger-error-text" role="alert" data-testid="ledger-recorded-error">{{ justRecorded.error }}</p>
-        <template #actions>
-          <AtButton variant="secondary" size="sm" shape="rect" data-testid="ledger-recorded-later" :disabled="justRecorded?.busy === true" @click="dismissRecorded">{{ sheetOnly ? '稍後' : '稍後再確認' }}</AtButton>
-          <AtButton size="sm" shape="rect" :loading="justRecorded?.busy === true" data-testid="ledger-recorded-confirm" @click="confirmJustRecorded">現在確認入帳</AtButton>
-        </template>
-      </AtDialog>
-      <AtDialog :open="!!issueDraft" title="開立這期帳單？" size="sm" title-id="ledger-issue-title" @close="closeIssue">
-        <p v-if="issueDraft" class="ledger-issue" data-testid="ledger-issue-text">
-          {{ issueDraft.subject }}・{{ fmtDate(issueDraft.proposed_start_date) }}–{{ fmtDate(issueDraft.proposed_end_date) }}・{{ issueDraft.period_sessions }} 堂・{{ formatCurrency(issueDraft.amount) }}<template v-if="issueDraft.due_date">・繳費期限 {{ fmtDate(issueDraft.due_date) }}</template>
-        </p>
-        <p v-if="issueError" class="ledger-error-text" role="alert">{{ issueError }}</p>
-        <template #actions>
-          <AtButton variant="secondary" size="sm" shape="rect" @click="closeIssue">取消</AtButton>
-          <AtButton size="sm" shape="rect" :loading="issueBusy" data-testid="ledger-issue-submit" @click="submitIssue">開立帳單</AtButton>
-        </template>
-      </AtDialog>
-      <AtDialog :open="sheetWaiting" placement="right" title="載入中…" title-id="ledger-sheet-loading-title" @close="$emit('close')">
-        <p class="ledger-state" data-testid="ledger-sheet-loading">正在讀取帳務…</p>
-      </AtDialog>
+      <FormDialog
+        :open="!!justRecorded"
+        title="已登記，待確認入帳"
+        description="確認收到款項後，才算已收。"
+        size="sm"
+        :cancel-label="sheetOnly ? '稍後' : '稍後再確認'"
+        cancel-testid="ledger-recorded-later"
+        submit-label="現在確認入帳"
+        submit-testid="ledger-recorded-confirm"
+        :loading="justRecorded?.busy === true"
+        @update:open="(o) => { if (!o) dismissRecorded(); }"
+        @submit="confirmJustRecorded"
+      >
+        <div class="tw:grid tw:gap-3">
+          <p v-if="justRecorded" class="tw:m-0 tw:text-tpl-body tw:text-pretty" data-testid="ledger-recorded-text">
+            <template v-if="sheetOnly">已登記{{ justRecordedAmount != null ? ` ${formatCurrency(justRecordedAmount)}` : '' }}，待確認入帳。確認收到款項後按「現在確認入帳」才算已收。</template>
+            <template v-else>{{ payload?.student?.name || '這位學生' }}已登記{{ justRecordedAmount != null ? ` ${formatCurrency(justRecordedAmount)}` : '' }}，現在是「待確認入帳」。確認收到款項後，按「現在確認入帳」才算已收；也可以稍後在課程卡確認。</template>
+          </p>
+          <Alert v-if="justRecorded?.error" tone="danger" data-testid="ledger-recorded-error">{{ justRecorded.error }}</Alert>
+        </div>
+      </FormDialog>
+      <FormDialog
+        :open="!!issueDraft"
+        title="開立這期帳單？"
+        description="確認這一期的內容後開立。"
+        size="sm"
+        submit-label="開立帳單"
+        submit-testid="ledger-issue-submit"
+        :loading="issueBusy"
+        @update:open="(o) => { if (!o) closeIssue(); }"
+        @submit="submitIssue"
+      >
+        <div class="tw:grid tw:gap-3">
+          <p v-if="issueDraft" class="tw:m-0 tw:text-tpl-body tw:text-pretty" data-testid="ledger-issue-text">
+            {{ issueDraft.subject }}・{{ fmtDate(issueDraft.proposed_start_date) }}–{{ fmtDate(issueDraft.proposed_end_date) }}・{{ issueDraft.period_sessions }} 堂・{{ formatCurrency(issueDraft.amount) }}<template v-if="issueDraft.due_date">・繳費期限 {{ fmtDate(issueDraft.due_date) }}</template>
+          </p>
+          <Alert v-if="issueError" tone="danger">{{ issueError }}</Alert>
+        </div>
+      </FormDialog>
+      <Dialog :open="sheetWaiting" @update:open="(o) => { if (!o) $emit('close'); }">
+        <DialogContent class="tw:sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>載入中…</DialogTitle>
+            <DialogDescription data-testid="ledger-sheet-loading">正在讀取帳務…</DialogDescription>
+          </DialogHeader>
+          <Skeleton class="tw:h-16 tw:w-full" />
+        </DialogContent>
+      </Dialog>
       <PaymentEntryModal :show="entryOpen" :row="entryRow" :mode="entryMode" :placement="sheetOnly ? 'right' : 'center'" :next-offer="sheetOnly && nextOffer" @close="onEntryClose" @confirmed="onEntryRecorded" @pending="onPanelChanged" @conflict="onEntryConflict" />
       <BillCorrectionDialog :open="correctingInvoiceId != null" :invoice-id="correctingInvoiceId" @update:open="(o) => { if (!o) correctingInvoiceId = null; }" @corrected="onBillCorrected" @changed="onBillCorrected" />
       <ReceiptMoveDialog
@@ -436,6 +464,11 @@ import { splitOwed } from '../lib/studentBillingRows.js';
 import { isDirectorRole } from '../lib/roleCapabilities.js';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
+import { Label } from '@/components/ui/label';
+import { Alert } from '@/components/ui/alert';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { FormDialog } from '@/components/app-overlay';
 import { control } from '@/components/ui/page';
 import {
   formatAccountingLedgerInvoiceLabel,
@@ -457,8 +490,6 @@ import ReceiptModal from './ReceiptModal.vue';
 import BillCorrectionDialog from './BillCorrectionDialog.vue';
 import ReceiptMoveDialog from './ReceiptMoveDialog.vue';
 import PaymentSlipModal from './PaymentSlipModal.vue';
-import AtButton from './design-system/AtButton.vue';
-import AtDialog from './design-system/AtDialog.vue';
 import AtHelpDisclosure from './design-system/AtHelpDisclosure.vue';
 import { useMonthlyRenewal } from '../composables/course-management/useMonthlyRenewal';
 import PaymentEntryModal from './PaymentEntryModal.vue';
@@ -1665,12 +1696,8 @@ const anomalyLabel = (code) => labelMap({
 .ledger-step{min-width:44px;min-height:44px;border:1px solid var(--ds-border);border-radius:8px;background:var(--ds-canvas);color:var(--ds-ink);font-size:18px;cursor:pointer}
 .ledger-step:focus-visible{outline:2px solid var(--ds-cta);outline-offset:2px}
 .ledger-close{border:0;background:transparent;font-size:28px;cursor:pointer;min-width:44px;min-height:44px;color:var(--text-light,var(--ds-ink-mute))}
-.ledger-state,.ledger-empty{padding:24px;border:1px dashed var(--ds-canvas-soft);border-radius:12px;color:var(--text-light,var(--ds-ink-mute));text-align:center}
-.ledger-error{color:var(--ds-danger);background:var(--ds-danger-wash);border-color:var(--ds-danger-wash)}
+.ledger-empty{padding:24px;border:1px dashed var(--ds-canvas-soft);border-radius:12px;color:var(--text-light,var(--ds-ink-mute));text-align:center}
 
-.ledger-issue{margin:0;font-size:14px;line-height:1.6}
-.ledger-error-text{margin:8px 0 0;color:var(--ds-danger);font-size:13px}
-.ledger-reason{display:grid;gap:8px;margin:0 0 12px;padding:12px;border:1px solid var(--ds-border);border-radius:var(--ds-radius-lg)}
 .ledger-owed{display:grid;gap:2px;margin-bottom:14px}
 .ledger-owed p{margin:0}
 .ledger-owed__label{font-size:12px;color:var(--ds-ink-mute)}
@@ -1743,8 +1770,6 @@ const anomalyLabel = (code) => labelMap({
 .ledger-fade-enter-active,.ledger-fade-leave-active{transition:opacity .16s ease}
 .ledger-fade-enter-from,.ledger-fade-leave-to{opacity:0}
 .ledger-sticky-pay{position:sticky;bottom:-32px;margin:16px -22px -32px;padding:10px 22px calc(10px + env(safe-area-inset-bottom,0px));background:var(--surface,var(--ds-canvas));border-top:1px solid var(--ds-border);z-index:2}
-.ledger-sticky-pay__btn{width:100%;min-height:48px;border:0;border-radius:10px;background:var(--ds-cta);color:var(--ds-on-cta);font:inherit;font-size:16px;font-weight:700;cursor:pointer}
-.ledger-sticky-pay__btn small{margin-left:8px;font-weight:400;opacity:.85}
 .ledger-sticky-pay__scope{margin:0 0 6px}
 .ledger-table-wrap{overflow-x:visible}
 .ledger-table,.ledger-table tbody,.ledger-table tr,.ledger-table td{display:block;width:100%;box-sizing:border-box}
