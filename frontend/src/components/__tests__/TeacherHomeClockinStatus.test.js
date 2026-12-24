@@ -183,6 +183,83 @@ describe('teacher clock-in status reflects verified data', () => {
 
 describe('teacher phone clock button', () => {
   const clockBtn = (w) => w.findAll('button').find((b) => /上班打卡|下班打卡/.test(b.text()));
+  // #6558：按鈕只開確認視窗；按「確認」才送出。
+  const punch = async (w) => {
+    await clockBtn(w).trigger('click');
+    await flushPromises();
+    document.body.querySelector('[data-testid="clock-confirm"]').click();
+  };
+
+  it('asks first: nothing is sent until confirmed, and cancel sends nothing', async () => {
+    today.mockResolvedValueOnce(ok({ status: 'no_record', web_clock_campus_ids: [9] }));
+    const w = render();
+    await flushPromises();
+    await clockBtn(w).trigger('click');
+    await flushPromises();
+    expect(document.body.textContent).toContain('確認上班打卡？');
+    expect(clock).not.toHaveBeenCalled();
+    [...document.body.querySelectorAll('button')].find((b) => b.textContent.trim() === '取消').click();
+    await flushPromises();
+    expect(clock).not.toHaveBeenCalled();
+    expect(document.body.querySelector('[data-testid="clock-confirm"]')).toBeNull();
+  });
+
+  const confirmBtn = () => document.body.querySelector('[data-testid="clock-confirm"]');
+
+  it('closes the confirmation without sending when the campus changes while it is open', async () => {
+    today.mockResolvedValue(ok({ status: 'no_record', web_clock_campus_ids: [9, 15] }));
+    const w = render();
+    await flushPromises();
+    await clockBtn(w).trigger('click');
+    await flushPromises();
+    expect(confirmBtn()).not.toBeNull();
+    await w.setProps({ branchId: 15 });
+    await flushPromises();
+    expect(confirmBtn()).toBeNull();
+    expect(clock).not.toHaveBeenCalled();
+  });
+
+  it('closes the confirmation when the open sign-in changes under it (stale 上班 is not sent)', async () => {
+    today.mockResolvedValueOnce(ok({ status: 'no_record', web_clock_campus_ids: [9] }));
+    today.mockResolvedValue(ok({ status: 'normal', sign_in_dt: '2026-10-27 09:01:00', web_clock_campus_ids: [9] }));
+    const w = render();
+    await flushPromises();
+    await clockBtn(w).trigger('click');
+    await flushPromises();
+    expect(document.body.textContent).toContain('確認上班打卡？');
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(confirmBtn()).toBeNull();
+    expect(clock).not.toHaveBeenCalled();
+    expect(clockBtn(w).text()).toBe('下班打卡');
+  });
+
+  it('sends once even when confirm is pressed twice', async () => {
+    today.mockResolvedValueOnce(ok({ status: 'no_record', web_clock_campus_ids: [9] }));
+    clock.mockResolvedValue(ok({ action: 'sign_in', status: 'normal', sign_in_dt: '2026-10-27 09:01:00', web_clock_campus_ids: [9] }));
+    const w = render();
+    await flushPromises();
+    await clockBtn(w).trigger('click');
+    await flushPromises();
+    const btn = confirmBtn();
+    btn.click();
+    btn.click();
+    await flushPromises();
+    expect(clock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(clock.mock.calls[0][1].body)).toEqual({ campus_id: 9, intent: 'in' });
+  });
+
+  it('Escape closes the confirmation without sending', async () => {
+    today.mockResolvedValueOnce(ok({ status: 'no_record', web_clock_campus_ids: [9] }));
+    const w = render();
+    await flushPromises();
+    await clockBtn(w).trigger('click');
+    await flushPromises();
+    document.body.querySelector('[role="alertdialog"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await flushPromises();
+    expect(confirmBtn()).toBeNull();
+    expect(clock).not.toHaveBeenCalled();
+  });
 
   it('shows only when the branch is allow-listed, and flips with the open sign-in', async () => {
     today.mockResolvedValueOnce(ok({ status: 'no_record', web_clock_campus_ids: [3] }));
@@ -210,7 +287,7 @@ describe('teacher phone clock button', () => {
     clock.mockResolvedValue({ ok: false, status: 409, json: async () => ({ message: '你在其他分校上班中，請在那邊下班' }) });
     const w = render();
     await flushPromises();
-    await clockBtn(w).trigger('click');
+    await punch(w);
     await flushPromises();
     expect(w.text()).toContain('你在其他分校上班中');
     expect(w.text()).not.toContain('請再按一次');
@@ -230,7 +307,7 @@ describe('teacher phone clock button', () => {
     clock.mockResolvedValue(ok({ action: 'sign_in', status: 'normal', sign_in_dt: '2026-10-27 09:01:00', web_clock_campus_ids: [9] }));
     const w = render();
     await flushPromises();
-    await clockBtn(w).trigger('click');
+    await punch(w);
     await flushPromises();
     const [url, init] = clock.mock.calls[0];
     expect(url).toBe('/api/v1/teacher-attendance/clock');
@@ -247,7 +324,7 @@ describe('teacher phone clock button', () => {
     clock.mockResolvedValue(ok({ action: 'already_in', status: 'normal', sign_in_dt: '2026-10-27 09:01:00', web_clock_campus_ids: [9] }));
     const w = render();
     await flushPromises();
-    await clockBtn(w).trigger('click');
+    await punch(w);
     await flushPromises();
     expect(w.text()).not.toContain('打卡沒有成功');
     expect(badge(w)).toBe('上班中');
@@ -260,7 +337,7 @@ describe('teacher phone clock button', () => {
     clock.mockReturnValue(pending.promise);
     const w = render();
     await flushPromises();
-    await clockBtn(w).trigger('click');
+    await punch(w);
     expect(clockBtn(w).attributes('disabled')).toBeDefined();
     pending.reject(new Error('offline'));
     await flushPromises();

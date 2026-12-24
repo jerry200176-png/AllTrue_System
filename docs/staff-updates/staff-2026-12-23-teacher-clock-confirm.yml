@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-23-teacher-clock-confirm
+    published_at: "2026-12-23"
+    audiences:
+      - teacher
+      - director
+    importance: digest
+    title: 手機上下班打卡會先問一次
+    summary: 按「上班打卡」或「下班打卡」後會先跳出確認，按「確認」才算打卡，不怕手滑。
+    items:
+      - category: improved
+        text: 按「取消」不會留下任何打卡紀錄；打錯時間的更正功能接著做。
+    source_refs:
+      - "changelog:2026-12-23:teacher-clock-confirm"
