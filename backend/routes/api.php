@@ -598,6 +598,7 @@ Route::prefix('v1')->group(function () {
         Route::get('alerts/tuition', [AlertController::class, 'tuition']);
         Route::post('accounting/bills/export', [\App\Http\Controllers\BillExportController::class, 'export']);
         Route::get('alerts/tuition-slip/{studentClassId}', [AlertController::class, 'tuitionSlipData']);
+        Route::post('alerts/tuition-slip/{studentClassId}/send-to-parents', [AlertController::class, 'sendTuitionSlip'])->whereNumber('studentClassId');
 
         // ── Payment Reports (學收核銷) ──────────────────────────────
         Route::get('accounting/ledger', [AccountingController::class, 'ledger']);

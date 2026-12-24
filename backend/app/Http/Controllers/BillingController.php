@@ -772,6 +772,8 @@ class BillingController extends Controller
 
         return response()->json([
             'invoice_id'   => $invoice->id,
+            // #6573: the send button is always there; the screen says up front when no parent can receive it.
+            'parent_line_bound' => app(\App\Services\Line\ParentLinePush::class)->bindings((int) $invoice->student->getKey(), (int) $invoice->student->CampusID)->count(),
             'student_name' => $invoice->student->name ?? '—',
             'campus_name'  => $campus->name ?? '',
             'issue_date'   => $invoice->IssueDate,
@@ -821,15 +823,6 @@ class BillingController extends Controller
             return response()->json(['message' => '這張帳單現在不需要請家長繳費（已收清、已作廢，或金額還沒確認），所以沒有傳送。'], 422);
         }
 
-        $studentId = (int) $invoice->student->getKey();
-        $campusId = (int) $invoice->student->CampusID;
-        $parents = app(\App\Services\Line\ParentLinePush::class);
-        $bindings = $parents->bindings($studentId, $campusId);
-        $token = (string) DB::table('Campus')->where('id', $campusId)->value('messaging_channel_token');
-        if ($bindings->isEmpty() || $token === '') {
-            return response()->json(['message' => '這位學生還沒有綁定家長的 LINE，請改用「複製文字」。'], 422);
-        }
-
         $lines = ['親愛的家長您好，', '', "{$slip['student_name']} 同學的繳費單："];
         foreach ($slip['items'] as $item) {
             $lines[] = '．' . $item['description'] . ($item['amount'] !== null ? '　NT$ ' . number_format((int) $item['amount']) : '');
@@ -839,6 +832,15 @@ class BillingController extends Controller
             $lines[] = '應繳總額 NT$ ' . number_format((int) $slip['total_amount']) . '，已繳 NT$ ' . number_format((int) $slip['paid_amount']);
         }
         $lines[] = '待繳金額：NT$ ' . number_format((int) $remaining);
+        array_push($lines, ...self::slipClosingLines($slip));
+
+        return $this->pushSlipToParents($request, (int) $invoice->student->getKey(), (int) $invoice->student->CampusID, implode("\n", $lines), 'invoice', (int) $invoice->id);
+    }
+
+    /** The end of every parent slip message: unpaid 代收款 listed apart, the due date, the closing line. */
+    public static function slipClosingLines(array $slip): array
+    {
+        $lines = [];
         $unpaidFees = array_filter($slip['pass_through'] ?? [], fn ($fee) => ($fee['status'] ?? '') !== 'paid');
         if ($unpaidFees !== []) {
             $lines[] = '';
@@ -852,11 +854,26 @@ class BillingController extends Controller
         }
         $lines[] = '';
         $lines[] = '如已繳費請忽略此訊息，謝謝！';
-        $text = implode("\n", $lines);
+
+        return $lines;
+    }
+
+    /**
+     * #6573: one delivery path for a slip sent by its bill and a slip sent by its course (no bill yet): same binding
+     * check, replay guard, picture store and audit record. The caller has authorized the campus and built the text.
+     */
+    public function pushSlipToParents(Request $request, int $studentId, int $campusId, string $text, string $subjectType, int $subjectId)
+    {
+        $parents = app(\App\Services\Line\ParentLinePush::class);
+        $bindings = $parents->bindings($studentId, $campusId);
+        $token = (string) DB::table('Campus')->where('id', $campusId)->value('messaging_channel_token');
+        if ($bindings->isEmpty() || $token === '') {
+            return response()->json(['message' => '這位學生還沒有綁定家長的 LINE，請改用「複製文字」。'], 422);
+        }
 
         // Same replay guard as ParentPortalController::sendPaymentMessage(): a lost response or a second director
         // must not message parents twice. Released below when nothing was delivered, so a retry can go out.
-        $replayKey = 'invoice_send_parents:' . $invoice->id . ':' . md5($text);
+        $replayKey = $subjectType . '_send_parents:' . $subjectId . ':' . md5($text);
         if (!\Illuminate\Support\Facades\Cache::add($replayKey, 1, now()->addMinutes(10))) {
             return response()->json(['message' => '這張繳費單正在傳送或剛傳過，10 分鐘內不會重複傳。'], 409);
         }
@@ -892,10 +909,10 @@ class BillingController extends Controller
             }
         });
         $actorId = (int) ($request->attributes->get('auth_user')->id ?? 0);
-        Log::info('[InvoiceSendToParents]', ['invoice_id' => $invoice->id, 'user_id' => $actorId, 'bindings' => $bindings->count(), 'sent' => $sent]);
+        Log::info('[InvoiceSendToParents]', ['subject' => $subjectType, 'subject_id' => $subjectId, 'user_id' => $actorId, 'bindings' => $bindings->count(), 'sent' => $sent]);
         // Who pressed it, for which bill: same durable record as ParentPortalController::sendPaymentMessage().
         \App\Models\SecurityAuditEvent::append('invoice_slip.manual_send', $sent > 0 ? 'success' : 'failure', [
-            'campus_id' => $campusId, 'subject_type' => 'invoice', 'subject_id' => (int) $invoice->id,
+            'campus_id' => $campusId, 'subject_type' => $subjectType, 'subject_id' => $subjectId,
             'actor_type' => 'user', 'actor_id' => $actorId,
         ], ['row_count' => $sent, 'method' => $request->hasFile('image') ? 'text_and_image' : 'text']);
 

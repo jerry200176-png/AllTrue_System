@@ -1005,6 +1005,37 @@ class AlertController extends Controller
      * Returns slip-ready DTO from StudentClass (no Invoice required).
      * Only allowed for Paid != 1 (unpaid).
      */
+    /**
+     * #6573 (Founder 2026-12-24): a slip can be sent without anyone issuing a bill first. tuitionSlipData() authorizes
+     * and refuses everything that cannot be collected yet; a course that already has a bill goes out as that bill.
+     */
+    public function sendTuitionSlip(Request $request, int $studentClassId)
+    {
+        $request->validate(['image' => 'sometimes|file|mimes:jpeg,png|max:1024']);
+        $response = $this->tuitionSlipData($request, $studentClassId);
+        if ($response->getStatusCode() !== 200) {
+            return $response;
+        }
+        $slip = $response->getData(true);
+        $billing = app(BillingController::class);
+        $invoice = (int) ($slip['payable_invoice_id'] ?? 0) > 0 ? Invoice::find((int) $slip['payable_invoice_id']) : null;
+        if ($invoice) {
+            return $billing->sendToParents($request, $invoice);
+        }
+        // The amount the slip picture shows (billingDocumentView.js paymentSlipView).
+        $amount = ($slip['payable_status'] ?? null) === 'invoiced' && ($slip['payable_amount'] ?? null) !== null
+            ? (int) ($slip['payable_outstanding'] ?? $slip['payable_amount'])
+            : (int) ($slip['estimated_amount'] ?? 0);
+        if ($amount <= 0) {
+            return response()->json(['message' => '這張繳費單沒有待繳金額，所以沒有傳送。'], 422);
+        }
+        $student = StudentClass::with('student')->findOrFail($studentClassId)->student;
+        $lines = ['親愛的家長您好，', '', "{$slip['student_name']} 同學的繳費單：", "．{$slip['subject']}　NT$ " . number_format($amount), '待繳金額：NT$ ' . number_format($amount)];
+        array_push($lines, ...BillingController::slipClosingLines($slip));
+
+        return $billing->pushSlipToParents($request, (int) $student->id, (int) $student->CampusID, implode("\n", $lines), 'student_class', $studentClassId);
+    }
+
     public function tuitionSlipData(Request $request, int $studentClassId)
     {
         // Authorize first: a missing record, a record without a student and another campus's record all answer the same
@@ -1193,6 +1224,7 @@ class AlertController extends Controller
         return response()->json([
             'student_class_id' => $sc->ID,
             'student_name'     => $student->name ?? '—',
+            'parent_line_bound' => app(\App\Services\Line\ParentLinePush::class)->bindings((int) $student->id, (int) $student->CampusID)->count(), // #6573
             'campus_name'      => $campus->name ?? '',
             'subject'          => $subject,
             'schedule_mode'    => $mode,
