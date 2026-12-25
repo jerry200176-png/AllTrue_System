@@ -444,6 +444,34 @@ class McpConnectorTest extends TestCase
             ->assertSee('未驗證的應用程式')->assertSee('claude.ai');
     }
 
+    public function test_the_sign_in_page_lists_every_read_the_server_really_gives_each_role(): void
+    {
+        $lines = array_column((new \ReflectionClassConstant(\App\Mcp\StaffReadProduct::class, 'READS'))->getValue(), 5, 0);
+        [$client, , $challenge] = $this->newClient();
+        $html = $this->get('/oauth/authorize?' . http_build_query($this->authParams($client, $challenge)))->assertOk()->getContent();
+        [$everyone, $directors] = explode('<h2>主任和管理員另外可以查', explode('<h2>每個帳號', $html)[1]);
+        $campus = CampusFactory::new()->create();
+        // Ask the running server, not the registry, what each role can call.
+        $listed = [];
+        foreach (['T', 'D', 'S'] as $type) {
+            $access = $this->connect($this->allowedUser($type, [$campus->id]))['access_token'];
+            $listed[$type] = array_column($this->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'], $this->bearer($access))
+                ->assertOk()->json('result.tools'), 'name');
+        }
+        $this->assertNotSame([], $listed['T']);
+        foreach ($listed as $type => $names) {
+            $shown = $type === 'T' ? $everyone : $everyone . $directors;
+            $this->assertSame(count($names), substr_count($shown, '<li>'), $type);
+            foreach ($names as $name) {
+                $line = trim((string) ($lines[$name] ?? ''));
+                $this->assertNotSame('', $line, "$name needs a line on the sign-in page");
+                $this->assertStringContainsString('<li>' . e($line) . '</li>', $shown, "$type $name");
+                $this->assertStringNotContainsString($name, $html);
+            }
+        }
+        $this->assertCount(count($lines), array_unique($lines));
+    }
+
     public function test_whoami_is_scoped_to_the_users_campuses(): void
     {
         $mine = CampusFactory::new()->create();

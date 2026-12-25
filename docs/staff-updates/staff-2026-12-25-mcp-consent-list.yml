@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-25-mcp-consent-list
+    published_at: "2026-12-25"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 連接 AI 前會列出它查得到的資料
+    summary: 連接 ChatGPT 或 Claude 時，「允許」頁會逐項列出 AI 查得到什麼。
+    items:
+      - category: improved
+        text: 清單包含學生現況、請假與待補課、老師空檔和每月帳單。AI 能查的範圍沒有變，也不能改資料。
+    source_refs:
+      - "changelog:2026-12-25:mcp-consent-lists-real-reads"
