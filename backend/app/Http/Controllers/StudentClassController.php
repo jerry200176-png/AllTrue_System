@@ -1838,6 +1838,12 @@ class StudentClassController extends Controller
         }
 
         $mapped = $this->mapFrontendPayload($request);
+        // #6627: only a monthly course shows an end-date field, so an empty end_date on a course that is and stays
+        // lesson-count is a form default, not staff clearing the date. Keep the stored one.
+        if (array_key_exists('end_date', $rawInput) && ($mapped['EndDate'] ?? null) === null
+            && $oldScheduleMode === 'count' && ($mapped['ScheduleMode'] ?? 'count') === 'count') {
+            unset($mapped['EndDate']);
+        }
         // A committed close is reopened only through 恢復 (togglePause), which holds the rules for who may undo it; and an
         // ended course keeps its billing mode, or its close would read as an old monthly pause.
         if ($refusal = $this->closedCourseEditRefusal($studentClass, $mapped)) {
