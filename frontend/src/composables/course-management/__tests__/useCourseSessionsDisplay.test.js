@@ -311,6 +311,14 @@ describe('useCourseSessionsDisplay', () => {
     expect(display.getUsedSessions(unsent)).toBeNull();
     expect(display.displayRemainingSessions(unsent)).toBeNull();
     expect(display.displayRemainingSessions({ ...unsent, PackageID: 11 })).toBeNull();
+    // An explicit null is not sent either; a real 0 is 0.
+    const nulls = { ...unsent, remaining_sessions: null, RemainingSessions: null, sessions_used: null, package_remaining_sessions: null, package_used_sessions: null };
+    for (const course of [nulls, { ...nulls, PackageID: 11 }]) {
+      expect(display.getUsedSessions(course)).toBeNull();
+      expect(display.displayRemainingSessions(course)).toBeNull();
+    }
+    expect(display.displayRemainingSessions({ ...nulls, PackageID: 11, package_remaining_sessions: 0 })).toBe(0);
+    expect(display.displayRemainingSessions({ ...nulls, remaining_sessions: 0 })).toBe(0);
   });
 
   it('keeps the shared package overuse warning when a member has only a projected date', () => {

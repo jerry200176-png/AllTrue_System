@@ -36,6 +36,30 @@ import { computePackageNextTotal, packageMemberSessionSummary } from './packageS
   assert.equal(computePackageNextTotal({ mode: 'set', currentTotal: 8, value: 1.5 }).ok, false);
 }
 
+// #6612: 'set' needs the used count. Not sent (missing or null) is refused, a real 0 is allowed, 18 taught of 16 blocks 17.
+{
+  for (const usedSessions of [undefined, null]) {
+    const r = computePackageNextTotal({ mode: 'set', currentTotal: 16, value: 17, usedSessions });
+    assert.equal(r.ok, false);
+    assert.equal(r.nextTotal, null);
+    assert.match(r.error, /已用堂數/);
+  }
+  assert.equal(computePackageNextTotal({ mode: 'set', currentTotal: 16, value: 17, usedSessions: 0 }).nextTotal, 17);
+  assert.equal(computePackageNextTotal({ mode: 'set', currentTotal: 16, value: 17, usedSessions: 18 }).ok, false);
+  assert.equal(computePackageNextTotal({ mode: 'set', currentTotal: 16, value: 18, usedSessions: 18 }).nextTotal, 18);
+  // 加購 does not compare with the used count
+  assert.equal(computePackageNextTotal({ mode: 'add', currentTotal: 16, value: 4, usedSessions: null }).nextTotal, 20);
+}
+
+// #6612: a shared plan whose counts were not sent reads —, a real 0 reads 0
+{
+  const text = (c) => packageMemberSessionSummary({ PackageID: 9, ...c }, { completed: 1 }).text;
+  const unknown = '本科已上 1 堂｜方案共用 — 堂（已用 — / 剩 —）';
+  assert.equal(text({}), unknown);
+  assert.equal(text({ package_total_sessions: null, package_used_sessions: null, package_remaining_sessions: null }), unknown);
+  assert.equal(text({ package_total_sessions: 16, package_used_sessions: 0, package_remaining_sessions: 0 }), '本科已上 1 堂｜方案共用 16 堂（已用 0 / 剩 0）');
+}
+
 // add mode rejects non-positive
 {
   assert.equal(computePackageNextTotal({ mode: 'add', currentTotal: 8, value: 0 }).ok, false);

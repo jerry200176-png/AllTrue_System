@@ -362,7 +362,7 @@
                         @click.stop="openCourseManager(c, 'sessions')"
                       >查看上課日期</button>
                     </div>
-                    <div data-col="remaining" :class="['cell-remaining', contractGrid.fact, { 'low': isSessionMode(c) && isLowRemaining(Number(displayRemainingSessions(c) ?? 0)) }]">
+                    <div data-col="remaining" :class="['cell-remaining', contractGrid.fact, { 'low': isSessionMode(c) && isLowRemaining(displayRemainingSessions(c)) }]">
                       <span class="contract-field-label tw:mb-1 tw:block tw:text-tpl-caption tw:font-medium tw:text-tpl-secondary tw:lg:sr-only">堂數</span>
                       <span :class="['remaining-value tw:text-tpl-body tw:font-semibold tw:tabular-nums', remainingValueTone(c)]">{{ listLessonLabel(c) }}</span><span v-if="isSessionMode(c) && isPackageMember(c)" class="tag-package-hint tw:ml-1 tw:text-tpl-caption tw:font-normal tw:whitespace-nowrap tw:text-tpl-secondary">（方案共用）</span>
                       <small v-if="isSessionMode(c)" :class="['contract-count-source', factRow.sub, 'tw:tabular-nums']"><template v-if="isPackageMember(c)">方案共用 {{ getPackageTotalSessions(c) }} 堂</template><template v-else>購買 {{ getPurchasedSessions(c) }} 堂</template></small>
@@ -3386,7 +3386,7 @@ function purchaseActionLabel(c) {
 }
 function purchaseActionIsRenew(c) {
   if (!isSessionMode(c)) return true;
-  return isLowRemaining(Number(displayRemainingSessions(c) ?? 0));
+  return isLowRemaining(displayRemainingSessions(c));
 }
 function purchaseActionTitle(c) {
   if (c?.class_type === 'trial') return '保留試聽紀錄並建立正式堂數課程';
@@ -4876,7 +4876,7 @@ const runBillingMenu = (id, row) => (id === 'payment-slip' ? openPaymentSlip(row
 const HISTORY_FACT_GRID = 'tw:grid tw:grid-cols-2 tw:gap-x-4 tw:gap-y-3 tw:m-0 tw:md:grid-cols-[repeat(auto-fit,minmax(10.5rem,1fr))]';
 // 堂數: low = danger, but a paused course's low count is muted, not red (it is not being used).
 const remainingValueTone = (course) => {
-  if (!(isSessionMode(course) && isLowRemaining(Number(displayRemainingSessions(course) ?? 0)))) return 'tw:text-foreground';
+  if (!(isSessionMode(course) && isLowRemaining(displayRemainingSessions(course)))) return 'tw:text-foreground';
   return courseRowClass(course)['course-paused'] ? 'tw:text-tpl-secondary' : toneText.danger;
 };
 const currentInvoiceForBillingRow = (row) => {

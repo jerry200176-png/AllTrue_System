@@ -75,9 +75,11 @@ const F = {
 
 for (const [name, c] of Object.entries(F)) {
   const at = (label) => `${name}: ${label}`;
-  assert.equal(M.ownRemainingSessions(c), legacy.slRemaining(c), at('own remaining == StudentsList'));
-  assert.equal(M.ownRemainingSessions(c), legacy.cmRaw(c), at('own remaining == CourseManagement raw'));
-  assert.equal(M.ownRemainingSessions(c), legacy.cmCloseRemaining(c), at('own remaining == close helper'));
+  if (name !== 'bothRemainingNull') { // D9 below: explicit null is "not sent", the legacy copies said 0
+    assert.equal(M.ownRemainingSessions(c), legacy.slRemaining(c), at('own remaining == StudentsList'));
+    assert.equal(M.ownRemainingSessions(c), legacy.cmRaw(c), at('own remaining == CourseManagement raw'));
+    assert.equal(M.ownRemainingSessions(c), legacy.cmCloseRemaining(c), at('own remaining == close helper'));
+  }
   assert.equal(M.isPackageMember(c), legacy.slPkgMember(c), at('isPackageMember'));
   assert.equal(M.poolTotalSessions(c, { fallbackToPurchased: true }), legacy.slPkgTotal(c), at('pool total (SL)'));
   assert.equal(M.poolTotalSessions(c, { fallbackToPurchased: true }), legacy.cmPkgTotal(c), at('pool total (CM)'));
@@ -89,7 +91,7 @@ for (const [name, c] of Object.entries(F)) {
     assert.equal(M.poolUsedSessions(sent), legacy.cmPkgUsed(sent), at('pool used'));
   }
   assert.equal(M.poolUsedSessions(c), null, at('pool used not sent -> unknown, never total - remaining'));
-  if (name !== 'packageLowercaseIdOnly') { // unified below: package_id alone now counts as a package everywhere
+  if (!['packageLowercaseIdOnly', 'bothRemainingNull'].includes(name)) { // unified below: package_id alone now counts as a package everywhere
     const sent = { ...c, used_sessions: M.purchasedSessions(c) - (M.ownRemainingSessions(c) ?? 0) };
     assert.deepEqual(M.courseProgress(sent), legacy.slProgress(sent), at('courseProgress'));
     assert.equal(M.isSessionPaymentLow(c), legacy.slLow(c), at('list low badge'));
@@ -106,7 +108,7 @@ assert.deepEqual(packageMemberSessionSummary({ ...F.packageMember, package_used_
   text: '本科已上 3 堂｜方案共用 12 堂（已用 10 / 剩 2），1 堂已取消',
 });
 assert.equal(packageMemberSessionSummary(F.packagePascalPool).remaining, 1);
-assert.equal(packageMemberSessionSummary(F.packageNoPool).total, 0, 'summary does NOT fall back to sessions_purchased');
+assert.equal(packageMemberSessionSummary(F.packageNoPool).total, null, 'summary does NOT fall back to sessions_purchased');
 assert.equal(packageMemberSessionSummary(F.sessionCourse, { completed: 3 }).text, '已上 3 / 購買 10 堂');
 assert.equal(packageMemberSessionSummary(F.monthly, { completed: 2 }).text, '已上 2 堂');
 
@@ -143,8 +145,16 @@ assert.equal(M.poolRemainingSessions(F.packagePascalPool), 1);
 for (const [name, c] of Object.entries(F)) {
   assert.equal(Math.max(0, M.poolRemainingSessions(c, { pascalAlias: false }) ?? 0), legacy.cmPkgDisplay(c), `${name}: CM display ignores Pascal pool alias`);
 }
-// D9 explicit null coerces to 0 in every legacy copy (parseCourseNumber / Number(null))
-assert.equal(M.ownRemainingSessions(F.bothRemainingNull), 0);
+// D9: the legacy copies read an explicit null as 0; since #6612 null means "not sent" and a real 0 stays 0.
+assert.equal(M.ownRemainingSessions(F.bothRemainingNull), null);
+assert.equal(M.ownRemainingSessions(F.sessionEmpty), 0);
+assert.equal(M.isSessionPaymentLow(F.bothRemainingNull), false, 'unknown is not low');
+assert.equal(M.courseProgress({ ...F.bothRemainingNull, sessions_used: 3 }), null);
+assert.equal(M.poolRemainingSessions(F.packageNullPool), null);
+assert.equal(M.poolRemainingSessions(F.packageNullPool, { pascalAlias: false }), null);
+assert.equal(M.poolRemainingSessions({ package_remaining_sessions: 0 }), 0);
+assert.equal(M.poolUsedSessions({ package_used_sessions: null }), null);
+assert.equal(M.poolUsedSessions({ package_used_sessions: 0 }), 0);
 assert.equal(M.ownRemainingSessions(F.nullRemaining), null, 'null ?? undefined -> undefined -> no value');
 assert.equal(M.courseProgress(F.sessionsUsedNull), null, '#6612: used not sent -> no progress bar, neither 0 nor total - remaining');
 assert.equal(M.courseProgress(F.sessionNoRemaining), null);

@@ -40,11 +40,11 @@ export const remainingTone = (remaining, { watchAt = 4 } = {}) => {
 export const isPackageMember = (course) => Number(course?.PackageID ?? course?.package_id ?? 0) > 0;
 
 /** own-course remaining (`remaining_sessions` ?? `RemainingSessions`), null when absent */
-export const ownRemainingSessions = (course) => finiteOrNull(course?.remaining_sessions ?? course?.RemainingSessions);
+export const ownRemainingSessions = (course) => sentNumber(course?.remaining_sessions ?? course?.RemainingSessions);
 
 /** pool remaining, null when absent. pascalAlias:false = CourseManagement display, which never honored PackageRemainingSessions */
 export const poolRemainingSessions = (course, { pascalAlias = true } = {}) => (
-  finiteOrNull(pascalAlias
+  sentNumber(pascalAlias
     ? (course?.package_remaining_sessions ?? course?.PackageRemainingSessions)
     : course?.package_remaining_sessions)
 );
@@ -52,7 +52,7 @@ export const poolRemainingSessions = (course, { pascalAlias = true } = {}) => (
 /** pool total, null when absent. fallbackToPurchased: StudentsList/CourseManagement fall back to sessions_purchased and clamp to >= 0. */
 export const poolTotalSessions = (course, { fallbackToPurchased = false } = {}) => {
   const base = course?.package_total_sessions ?? course?.PackageTotalSessions;
-  if (!fallbackToPurchased) return finiteOrNull(base);
+  if (!fallbackToPurchased) return sentNumber(base);
   const total = Number(base ?? course?.sessions_purchased ?? 0);
   return Number.isFinite(total) && total > 0 ? total : 0;
 };
