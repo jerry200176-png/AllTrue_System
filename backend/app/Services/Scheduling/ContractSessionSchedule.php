@@ -798,7 +798,7 @@ class ContractSessionSchedule
         }
         // Shared pool: auto-fill never pre-plans past what was bought; a director can still add by hand.
         // A standalone contract gets no future lesson past what its usage evidence leaves: usage without a lesson row (a
-        // sign-in only) is missing from the row count above (#6576). The preview (TodayClassSessionPreviews) applies the same limit in one batch.
+        // sign-in only) is missing from the row count above (#6576). TodayClassSessionPreviews applies this limit itself, in one batch.
         $futureCap ??= self::sharedPoolUnplanned($studentClass)
             ?? ($preview || $newSessions === [] ? null : ContractScheduleQuota::lessonsLeft($studentClass, $newCount));
         if ($futureCap !== null) {
