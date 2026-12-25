@@ -28,6 +28,9 @@ describe('AiConnectRows (#6223)', () => {
     expect(row.get('input').element.value).toBe(endpoint);
     expect(row.findAll('li').length).toBeLessThanOrEqual(3);
     expect(row.text()).toContain('請用電腦設定一次');
+    // OpenAI's two pages disagree on Plus and Pro: never promise them until a real account has done it.
+    expect(row.text()).toContain('Plus、Pro 還不確定能不能接');
+    expect(row.text()).toContain('由公司的管理者新增');
     expect(row.text()).not.toContain('手機'); // no source says a phone works afterwards
     expect(row.get('a').attributes('href')).toBe('https://chatgpt.com/plugins');
     await row.get('button').trigger('click');

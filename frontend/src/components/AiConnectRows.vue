@@ -15,7 +15,7 @@
       <li :class="row" data-testid="ai-row-chatgpt">
         <div class="tw:min-w-0">
           <h4 :class="name">ChatGPT</h4>
-          <p :class="fact">Plus 以上才能接，免費版和 Go 不行。請用電腦設定一次。</p>
+          <p :class="fact">Business、Enterprise 可以接，由公司的管理者新增。Plus、Pro 還不確定能不能接，免費版和 Go 不行。請用電腦設定一次。</p>
         </div>
         <Button type="button" variant="outline" class="tw:min-h-12 tw:px-6 tw:text-tpl-body tw:max-md:w-full" data-testid="mcp-copy-btn" @click="$emit('copy')">
           <span role="status">{{ copied ? '已複製網址' : '複製網址' }}</span>
