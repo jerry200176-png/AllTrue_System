@@ -1345,6 +1345,7 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 - **補課非標準時長**（短於**或長於**契約每堂分鐘）走實際分鐘；正常課堂一律整堂。**禁止**擴大到非 `extra`；**禁止** clamp 回 perSession。
 - 任何讀取端**不可**用 count-based observed 值覆寫 fractional 餘額；精確值用 `remaining_minutes`。
 - 新的讀取端要顯示剩餘／已用堂數，一律讀 `LessonBalance::forCourses()`（共用方案回方案餘額，加總時同 `package_id` 只算一次）；自己讀欄位或相減會被 FIT-23 擋下（#6612）。
+- `LessonBalance` 的 `remaining` 是 null＝不明，**不可** `?? 0` 或 `(int)` 當成剩 0 堂；低堂數提醒對同一 `package_id` 只發一次、冷卻期跟著方案算（#6612，`ReminderLessonBalanceTest`）。
 - `reverseForSession` 必須沖回對應 deduct 的 `minutes`。
 - ⚠️ `PackageDeductionService` 尚未分鐘感知（TD-059）。預付包堂加長補課扣 entitlement 分鐘 ≠ 自動加收現金（Charge 見 §R76）。
 
