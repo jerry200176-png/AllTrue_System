@@ -3,7 +3,9 @@
 namespace App\Services\Scheduling;
 
 use App\Models\ClassSession;
+use App\Models\StudentClass;
 use App\Models\StudentSignIn;
+use App\Services\SessionDeductionService;
 use App\Support\SessionStatus;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -55,6 +57,22 @@ final class ContractScheduleQuota
                 && !isset($usedIds[(int) $session->getKey()]));
 
         return ['recorded' => $recorded->values(), 'unrecorded' => $unrecorded->values()];
+    }
+
+    /**
+     * Lessons a standalone count contract may still be auto-planned, out of $bought: what the usage evidence leaves (the
+     * recount behind UsedSessions), never the stored counter, which can lag behind it (#6576). Null = this rule does not
+     * apply: monthly contracts, package members (the pool decides) and contracts without a lesson count.
+     */
+    public static function lessonsLeft(StudentClass $course, int $bought): ?int
+    {
+        if ((string) ($course->ScheduleMode ?? 'count') !== 'count' || (int) $course->PackageID > 0 || $bought <= 0) {
+            return null;
+        }
+        $id = (int) $course->ID;
+        $usage = SessionDeductionService::batchExpectedUsedSessionDiagnostics([$id])[$id] ?? null;
+
+        return $usage === null ? null : max(0, $bought - $usage[$usage['has_partial'] ? 'expected_used' : 'uncapped_used']);
     }
 
     /** Attendance, sign-ins and the ledger can all describe the same lesson. */

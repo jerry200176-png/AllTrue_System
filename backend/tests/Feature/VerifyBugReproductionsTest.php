@@ -135,6 +135,27 @@ class VerifyBugReproductionsTest extends TestCase
         $this->assertFalse($result['enforced']);
     }
 
+    public function test_6576_used_up_contract_with_future_lesson_counts_open_standalone_count_contracts_only(): void
+    {
+        $key = 'used_up_contract_with_future_lesson';
+        $usedUp = ['SessionCount' => 12, 'UsedSessions' => 12, 'RemainingSessions' => 0];
+        $future = now()->addDays(3)->toDateString();
+        $this->classSession($this->course(['UsedSessions' => 11, 'RemainingSessions' => 1] + $usedUp), 'scheduled', $future);
+        $this->classSession($this->course($usedUp), 'scheduled'); // a past lesson nobody marked
+        $this->classSession($this->course($usedUp), 'cancelled', $future);
+        $this->classSession($this->course(['Stop' => 1] + $usedUp), 'scheduled', $future);
+        $this->classSession($this->course(['ScheduleMode' => 'date'] + $usedUp), 'scheduled', $future);
+        $this->classSession($this->course(['PackageID' => $this->package()] + $usedUp), 'scheduled', $future);
+        $this->assertSame(0, $this->condition($key)['count']);
+
+        $hit = $this->course($usedUp);
+        $this->classSession($hit, 'scheduled', $future);
+        $this->classSession($hit, 'scheduled', now()->addDays(10)->toDateString());
+        $result = $this->condition($key);
+        $this->assertSame(1, $result['count'], 'one contract, however many extra lessons');
+        $this->assertFalse($result['enforced']);
+    }
+
     public function test_6590_cancelled_session_with_net_debit_counts_distinct_cancelled_lessons_still_debited(): void
     {
         $key = 'cancelled_session_with_net_debit';

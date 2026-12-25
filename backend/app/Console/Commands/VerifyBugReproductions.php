@@ -455,6 +455,18 @@ class VerifyBugReproductions extends Command
                                       SUM(CASE l.event_type WHEN 'deduct' THEN l.minutes WHEN 'reverse' THEN -l.minutes ELSE 0 END),
                                       SUM(CASE l.event_type WHEN 'deduct' THEN 1 WHEN 'reverse' THEN -1 ELSE 0 END)) > 0) u",
             ],
+            [
+                // in-app #685: that extra lesson kept the student's new contract out of the slot (student_slot_conflict).
+                // contract_schedule_occupancy sums it with contracts below their count, and reads one-on-one only.
+                'key' => 'used_up_contract_with_future_lesson',
+                'label' => 'Open standalone count contracts with no lessons left that still hold a scheduled lesson from today on',
+                'issue' => '#6576', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM StudentClass sc
+                          WHERE sc.ScheduleMode = 'count' AND COALESCE(sc.PackageID, 0) = 0 AND COALESCE(sc.Stop, 0) = 0
+                            AND sc.SessionCount > 0 AND sc.UsedSessions >= sc.SessionCount AND COALESCE(sc.RemainingSessions, 0) <= 0
+                            AND EXISTS (SELECT 1 FROM ClassSession cs WHERE cs.StudentClassID = sc.ID
+                                        AND LOWER(cs.Status) = 'scheduled' AND cs.SessionDate >= CAST(:app_today AS DATE))",
+            ],
         ];
     }
 

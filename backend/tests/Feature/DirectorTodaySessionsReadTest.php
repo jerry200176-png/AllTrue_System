@@ -259,6 +259,16 @@ class DirectorTodaySessionsReadTest extends TestCase
             ->assertJsonPath('data.0.start_time', '10:00');
     }
 
+    /** #6576: the preview follows the writer, so a contract used up by sign-ins without a lesson row shows no lesson today. */
+    public function test_a_used_up_contract_previews_no_weekly_lesson(): void
+    {
+        $this->course->forceFill(['SessionCount' => 1, 'RemainingSessions' => 1])->save();
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(1, 'data');
+        \App\Models\StudentSignIn::create(['StudentID' => $this->course->StudentID, 'StudentClassID' => $this->course->ID,
+            'SignInDT' => now()->subDay(), 'Status' => 'attended', 'SessionDeducted' => true]);
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(0, 'data');
+    }
+
     public function test_unmaterialized_weekly_lessons_are_loaded_in_batches(): void
     {
         $read = fn (int $size) => $this->assertQueryCountAtMost(35, function () use ($size) {

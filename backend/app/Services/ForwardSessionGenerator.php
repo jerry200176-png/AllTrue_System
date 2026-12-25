@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\ClassSession;
 use App\Models\StudentClass;
+use App\Services\Scheduling\ContractScheduleQuota;
 use App\Services\Scheduling\ContractSessionSchedule;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -58,6 +59,10 @@ class ForwardSessionGenerator
         // it joined, and more than the pool has for its sibling (in-app #530).
         $poolUnplanned = $course ? ContractSessionSchedule::sharedPoolUnplanned($course) : null;
         $remaining = $poolUnplanned ?? (int) ($sc->RemainingSessions ?? 0);
+        // The stored counter can lag behind the lessons already used; a used-up contract gets no lesson (#6576).
+        if ($poolUnplanned === null && $remaining > 0 && $course) {
+            $remaining = min($remaining, ContractScheduleQuota::lessonsLeft($course, (int) $course->SessionCount) ?? $remaining);
+        }
         if ($remaining <= 0) {
             return ['student_class_id' => $studentClassId, 'status' => 'skip', 'reason' => $poolUnplanned === null
                 ? 'not an active count-mode course with remaining sessions'

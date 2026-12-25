@@ -54,6 +54,24 @@ class ExtendSessionsEndedUnmarkedLessonsTest extends TestCase
         $this->assertSame(['scheduled', 'scheduled'], $rows->pluck('Status')->all());
     }
 
+    /** #6576: a lesson used through a sign-in without a lesson row is missing from the row count, so the fill saw a free lesson. */
+    public function test_a_contract_used_up_by_a_sign_in_without_a_lesson_row_gets_no_future_lesson(): void
+    {
+        foreach ([[1, 0], [0, 1]] as [$looseSignIns, $expectedFuture]) {
+            $course = $this->course('2026-10-28', ['2026-10-28']);
+            ClassSession::where('StudentClassID', $course->ID)->update(['Status' => 'attended']);
+            for ($i = 0; $i < 2 * $looseSignIns; $i++) {
+                \App\Models\StudentSignIn::create(['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID,
+                    'SignInDT' => '2026-11-0' . (4 + $i) . ' 19:00:00', 'Status' => 'attended', 'SessionDeducted' => true]);
+            }
+
+            app(ContractSessionSchedule::class)->extendSessionsIfNeeded($course, 2);
+
+            $this->assertSame($expectedFuture, ClassSession::where('StudentClassID', $course->ID)
+                ->where('SessionDate', '>=', '2026-11-08')->count(), "loose sign-ins: {$looseSignIns}");
+        }
+    }
+
     public function test_one_future_lesson_off_the_new_start_date_is_replaced_by_exactly_one(): void
     {
         $course = $this->course('2026-12-02', ['2026-11-18', '2026-11-25']);
