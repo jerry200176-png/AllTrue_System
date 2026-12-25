@@ -72,6 +72,7 @@ POST api/v1/admission-inquiries/{admissionInquiry}/lost
 POST api/v1/admission-inquiries/{admissionInquiry}/trial
 POST api/v1/admission-inquiries/{admissionInquiry}/trial-result
 POST api/v1/adoption/events
+POST api/v1/alerts/tuition-slip/{studentClassId}/send-to-parents => none: a LINE push cannot be recalled; it writes no billing data and is only pressed by a director, one slip at a time (#6573)
 POST api/v1/announcements => POST api/v1/announcements/{announcement}/deactivate
 POST api/v1/announcements/{announcement}/activate => POST api/v1/announcements/{announcement}/deactivate
 POST api/v1/announcements/{announcement}/deactivate => POST api/v1/announcements/{announcement}/activate
@@ -95,15 +96,6 @@ POST api/v1/bugs/mark-inbox-seen
 POST api/v1/bugs/{id}/comments
 POST api/v1/bugs/{id}/reporter-verify
 POST api/v1/bugs/{id}/status
-POST api/v1/me/teacher-link => DELETE api/v1/me/teacher-link
-POST api/v1/schedule-chain/apply => POST api/v1/learning-records/reschedule-session (move each lesson back)
-POST api/v1/schedule-chain/plan => none: writes nothing, every trial is rolled back
-POST api/v1/scheduling-notes => DELETE api/v1/scheduling-notes/{id}
-POST mcp => none: read-only tools, changes no data (writes one audit row)
-POST oauth/authorize => none: sign-in form; an issued code is single use and expires in 60 seconds
-POST oauth/register => none: registers an AI client; unused clients change nothing
-POST oauth/token => none: swaps a code or refresh token for a new token pair; the user can revoke it from their session list
-PUT api/v1/calendar/teacher-colors/{teacherId} => PUT api/v1/calendar/teacher-colors/{teacherId}
 POST api/v1/chat/threads/dm
 POST api/v1/chat/threads/group
 POST api/v1/chat/threads/{threadId}/attachments
@@ -126,6 +118,8 @@ POST api/v1/course-packages/create-multi-subject
 POST api/v1/course-packages/{id}/bind-courses
 POST api/v1/course-packages/{id}/manual-sessions/batch => PATCH api/v1/class-sessions/{id} (cancel each newly planned lesson with status cancelled)
 POST api/v1/course-packages/{id}/manual-sessions/batch-check => none: previews concrete dates and writes no lessons or ledger entries
+POST api/v1/course-packages/{id}/month-bill => POST api/v1/invoices/{invoice}/void (the unpaid package month bill is voided like any bill; a second call before that returns the same bill)
+POST api/v1/course-packages/{id}/rebalance => none: dry_run writes nothing; a confirmed run only re-plans future lessons that never happened (each deleted row is kept in the schedule audit log); undo by moving lessons in the course manager
 POST api/v1/course-packages/{id}/rebuild-ledger
 POST api/v1/course-packages/{id}/recompute
 POST api/v1/curriculum-templates
@@ -175,8 +169,11 @@ POST api/v1/finance/teacher-eligibility/lock
 POST api/v1/finance/teacher-eligibility/reopen
 POST api/v1/grade-promotions/confirm
 POST api/v1/invoices
+POST api/v1/invoices/{invoice}/correction/apply => none: no direct undo; the old bill stays voided and linked. A wrong correction is fixed on the replacement bill (correct or void it), RFC_MONTHLY_BILL_LIFECYCLE 3.6
+POST api/v1/invoices/{invoice}/correction/preview => none: computes a plan and a state hash, writes nothing
 POST api/v1/invoices/{invoice}/exception-void
 POST api/v1/invoices/{invoice}/payments
+POST api/v1/invoices/{invoice}/send-to-parents => none: a LINE push cannot be recalled; it writes no billing data and is only pressed by a director, one bill at a time (#6425)
 POST api/v1/invoices/{invoice}/void
 POST api/v1/learning-plans/{plan}/recalculate => PATCH api/v1/learning-plans/{plan}/units/{unit}
 POST api/v1/learning-record-feedbacks/{feedback}/dismiss-awaiting
@@ -206,6 +203,7 @@ POST api/v1/me/pin/reset
 POST api/v1/me/pin/set
 POST api/v1/me/pin/verify
 POST api/v1/me/security/logout-others
+POST api/v1/me/teacher-link => DELETE api/v1/me/teacher-link
 POST api/v1/notifications/read-all
 POST api/v1/notifications/sync
 POST api/v1/notifications/{notificationId}/read
@@ -248,6 +246,8 @@ POST api/v1/profiles/{id}/campus-links/{campusId}/approve
 POST api/v1/profiles/{id}/campus-links/{campusId}/reject
 POST api/v1/profiles/{id}/reset-password
 POST api/v1/rooms
+POST api/v1/schedule-chain/apply => POST api/v1/learning-records/reschedule-session (move each lesson back)
+POST api/v1/schedule-chain/plan => none: writes nothing, every trial is rolled back
 POST api/v1/schedule-discrepancies
 POST api/v1/schedule-discrepancies/{id}/withdraw
 POST api/v1/schedule-import/preview
@@ -261,6 +261,7 @@ POST api/v1/schedules/retro-leave
 POST api/v1/schedules/undo-leave-by-session
 POST api/v1/schedules/{schedule}/cancel-makeup
 POST api/v1/schedules/{schedule}/undo-leave
+POST api/v1/scheduling-notes => DELETE api/v1/scheduling-notes/{id}
 POST api/v1/school-merge
 POST api/v1/school-merge/{requestId}/undo
 POST api/v1/student-classes
@@ -333,8 +334,13 @@ POST api/v1/truefit/lesson-preps/generate
 POST api/v1/truefit/mastery-evidence
 POST api/v1/truefit/observations
 POST api/v1/truefit/remediations
+POST mcp => none: read-only tools, changes no data (writes one audit row)
+POST oauth/authorize => none: sign-in form; an issued code is single use and expires in 60 seconds
+POST oauth/register => none: registers an AI client; unused clients change nothing
+POST oauth/token => none: swaps a code or refresh token for a new token pair; the user can revoke it from their session list
 PUT api/v1/admin/campuses/{id}
 PUT api/v1/announcements/{announcement} => PUT api/v1/announcements/{announcement} with the earlier text
+PUT api/v1/calendar/teacher-colors/{teacherId} => PUT api/v1/calendar/teacher-colors/{teacherId}
 PUT api/v1/course-packages/{id}
 PUT api/v1/curriculum-templates/{template}/units
 PUT api/v1/directors/{id}/campuses
@@ -368,9 +374,3 @@ PUT api/v1/students/{student}/guardians/{studentGuardian}
 PUT api/v1/subjects/{id}
 PUT api/v1/system/settings/campus-partners => PUT api/v1/system/settings/campus-partners
 PUT api/v1/system/settings/substitute-undo
-POST api/v1/invoices/{invoice}/correction/apply => none: no direct undo; the old bill stays voided and linked. A wrong correction is fixed on the replacement bill (correct or void it), RFC_MONTHLY_BILL_LIFECYCLE 3.6
-POST api/v1/invoices/{invoice}/correction/preview => none: computes a plan and a state hash, writes nothing
-POST api/v1/course-packages/{id}/month-bill => POST api/v1/invoices/{invoice}/void (the unpaid package month bill is voided like any bill; a second call before that returns the same bill)
-POST api/v1/course-packages/{id}/rebalance => none: dry_run writes nothing; a confirmed run only re-plans future lessons that never happened (each deleted row is kept in the schedule audit log); undo by moving lessons in the course manager
-POST api/v1/invoices/{invoice}/send-to-parents => none: a LINE push cannot be recalled; it writes no billing data and is only pressed by a director, one bill at a time (#6425)
-POST api/v1/alerts/tuition-slip/{studentClassId}/send-to-parents => none: a LINE push cannot be recalled; it writes no billing data and is only pressed by a director, one slip at a time (#6573)
