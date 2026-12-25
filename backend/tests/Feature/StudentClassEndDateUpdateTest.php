@@ -68,6 +68,59 @@ class StudentClassEndDateUpdateTest extends TestCase
         $this->assertStringStartsWith('2026-07-31', (string) $course->EndDate);
     }
 
+    /** #6627: the lesson-count form has no end-date field, yet it sent end_date: null with every schedule save. */
+    public function test_a_count_course_keeps_its_end_date_when_only_the_start_date_changes(): void
+    {
+        $course = $this->courseWithEndDate('count');
+        $token = $this->createDirectorToken();
+
+        foreach (['2026-12-04' => ['end_date' => null], '2026-12-05' => ['end_date' => ''], '2026-12-06' => []] as $start => $sent) {
+            $this->withHeaders(['Authorization' => "Bearer {$token}"])
+                ->putJson("/api/v1/student-classes/{$course->ID}", ['payment_type' => 'session', 'first_class_date' => $start] + $sent)
+                ->assertOk();
+
+            $course->refresh();
+            $this->assertStringStartsWith($start, (string) $course->StartDate);
+            $this->assertStringStartsWith('2027-02-19', (string) $course->EndDate);
+        }
+    }
+
+    public function test_a_count_course_end_date_can_still_be_set_to_a_date(): void
+    {
+        $course = $this->courseWithEndDate('count');
+
+        $this->withHeaders(['Authorization' => 'Bearer ' . $this->createDirectorToken()])
+            ->putJson("/api/v1/student-classes/{$course->ID}", ['end_date' => '2027-03-05'])->assertOk();
+
+        $this->assertStringStartsWith('2027-03-05', (string) $course->refresh()->EndDate);
+    }
+
+    /** The monthly form shows the field, so an empty value there is a real clear; so is leaving monthly billing. */
+    public function test_an_end_date_is_still_cleared_where_the_form_shows_the_field(): void
+    {
+        $token = $this->createDirectorToken();
+        foreach (['monthly', 'session'] as $paymentType) {
+            $course = $this->courseWithEndDate('date');
+
+            $this->withHeaders(['Authorization' => "Bearer {$token}"])
+                ->putJson("/api/v1/student-classes/{$course->ID}", ['payment_type' => $paymentType, 'end_date' => null])->assertOk();
+
+            $this->assertNull($course->refresh()->EndDate, $paymentType);
+        }
+    }
+
+    private function courseWithEndDate(string $mode): StudentClass
+    {
+        $student = Student::create(['name' => '結束日保留測試學生', 'CampusID' => 1, 'ClassID' => 1]);
+
+        return StudentClass::create([
+            'StudentID' => $student->id, 'GradeID' => 1, 'SubjectID' => 66, 'TeacherID' => 1, 'by1' => 1, 'Period' => 2,
+            'ClassType' => 'one_on_one', 'ScheduleMode' => $mode, 'StartDate' => '2026-12-11', 'EndDate' => '2027-02-19',
+            'TotalHours' => 2, 'Charge' => 0, 'Paid' => 0, 'Rate' => 0, 'week' => 5, 'time' => '13:00:00', 'SessionCount' => 2,
+            'SessionDuration' => 120, 'RemainingSessions' => 2, 'UsedSessions' => 0, 'Stop' => 0,
+        ]);
+    }
+
     private function createDirectorToken(): string
     {
         $director = User::create([
