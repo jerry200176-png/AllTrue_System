@@ -439,7 +439,7 @@ class VerifyBugReproductions extends Command
             ],
             [
                 'key' => 'cancelled_session_with_net_debit',
-                'label' => 'Distinct cancelled lessons that still carry a net debit on a shared-package ledger (delta sum below zero) or a course deduction ledger (net minutes above zero; plain deduct/reverse event count when any event has no minutes)',
+                'label' => 'Distinct cancelled lessons that still carry a net debit on a shared-package ledger (delta sum below zero) or a course deduction ledger (net minutes above zero when every event records minutes; otherwise only the deduct/reverse event count, so a NULL-minutes event, which means a whole lesson, is not converted: a minute difference mixed with NULL is NOT covered, follow-up in #6590)',
                 'issue' => '#6590', 'enforced' => false,
                 'sql' => "SELECT COUNT(*) AS c FROM (
                             SELECT l.class_session_id FROM package_session_ledger l

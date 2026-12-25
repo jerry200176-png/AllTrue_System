@@ -179,8 +179,14 @@ class VerifyBugReproductionsTest extends TestCase
         $partial = $this->classSession($sc, 'cancelled');
         $course($partial, 'deduct', 90);
         $course($partial, 'reverse', 30);
+        $this->assertSame(4, $this->condition($key)['count'], 'a partly reversed deduction (60 minutes left) still counts');
+
+        // Known gap (#6590): NULL minutes = whole lesson is not converted, so a mixed NULL deduct + minutes reverse nets to 0 events.
+        $mixed = $this->classSession($sc, 'cancelled');
+        $course($mixed, 'deduct');
+        $course($mixed, 'reverse', 30);
         $result = $this->condition($key);
-        $this->assertSame(4, $result['count'], 'a partly reversed deduction (60 minutes left) still counts');
+        $this->assertSame(4, $result['count'], 'mixed NULL/minutes falls back to event count (0 net): documented gap');
         $this->assertFalse($result['enforced']);
     }
 
