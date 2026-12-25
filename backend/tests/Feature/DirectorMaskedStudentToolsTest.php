@@ -85,6 +85,16 @@ final class DirectorMaskedStudentToolsTest extends TestCase
             'EndTime' => '20:00:00',
             'Status' => 'leave',
         ]);
+        // 2 of the 8 bought lessons were held, so 6 are left (#6612: recounted, not copied from the column).
+        foreach ([3, 4] as $daysAgo) {
+            ClassSession::create([
+                'StudentClassID' => $course->ID,
+                'SessionDate' => $today->copy()->subDays($daysAgo)->toDateString(),
+                'StartTime' => '18:00:00',
+                'EndTime' => '20:00:00',
+                'Status' => 'completed',
+            ]);
+        }
 
         $invoice = Invoice::create([
             'StudentID' => $student->id,

@@ -3,6 +3,8 @@
 namespace App\Exports;
 
 use App\Models\StudentClass;
+use App\Services\LessonBalance;
+use Illuminate\Support\Facades\DB;
 use Maatwebsite\Excel\Concerns\FromCollection;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 
@@ -10,7 +12,9 @@ class StudentClassesExport implements FromCollection, WithHeadings
 {
     public function collection()
     {
-        return StudentClass::all([
+        // #6612: the lesson balance is not a column to copy; a shared-plan member shows its plan's. package_id tells which
+        // rows share one plan, so the same balance is not added up once per subject.
+        $rows = StudentClass::query()->get([
             'ID',
             'StudentID',
             'GradeID',
@@ -46,10 +50,18 @@ class StudentClassesExport implements FromCollection, WithHeadings
             'room_id',
             'ScheduleMode',
             'SessionCount',
-            'RemainingSessions',
+            DB::raw('NULL as remaining_sessions'),
             'MDate',
             'Stop',
+            'PackageID',
         ]);
+        $balances = app(LessonBalance::class)->forCourses($rows->modelKeys());
+
+        return $rows->each(static function (StudentClass $row) use ($balances): void {
+            $balance = $balances[(int) $row->ID] ?? null;
+            $row->setAttribute('remaining_sessions', $balance['remaining'] ?? null);
+            $row->setAttribute('PackageID', $balance['package_id'] ?? null);
+        });
     }
 
     public function headings(): array
@@ -93,6 +105,7 @@ class StudentClassesExport implements FromCollection, WithHeadings
             'remaining_sessions',
             'mdate',
             'stop',
+            'package_id',
         ];
     }
 }

@@ -5,6 +5,7 @@ namespace App\Services\StaffReads;
 use App\Models\Invoice;
 use App\Models\PaymentReport;
 use App\Models\Student;
+use App\Services\LessonBalance;
 use App\Support\SessionStatus;
 use Carbon\Carbon;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
@@ -66,10 +67,11 @@ final class StudentSnapshot implements ReadOperation
             ->orderBy('sc.ID')
             ->get([
                 'sc.ID as course_id', 'sc.StudentID as student_id', 'sc.ClassType as class_type',
-                'sc.ScheduleMode as schedule_mode', 'sc.RemainingSessions as remaining_sessions',
+                'sc.ScheduleMode as schedule_mode',
                 'sc.Paid as paid', 'sub.Subject_Name as subject_name', 'u.id as teacher_id', 'u.Name as teacher_name',
             ])
             ->groupBy('student_id');
+        $balances = app(LessonBalance::class)->forCourses($coursesByStudent->flatten(1)->pluck('course_id')->all());
 
         $pendingReportsByStudent = PaymentReport::query()
             ->whereIn('StudentID', $studentIds)
@@ -117,7 +119,8 @@ final class StudentSnapshot implements ReadOperation
                     'teacher_name' => PersonNameMasker::teacher($c->teacher_name, $c->teacher_id, '未指定老師'),
                     'class_type' => (string) ($c->class_type ?? 'one_on_one'),
                     'schedule_mode' => (string) ($c->schedule_mode ?? 'count'),
-                    'remaining_sessions' => max(0, (int) ($c->remaining_sessions ?? 0)),
+                    'remaining_sessions' => max(0, (int) ($balances[$cid]['remaining'] ?? 0)),
+                    'shared_plan_id' => $balances[$cid]['package_id'] ?? null,
                     'paid_confirmed' => (int) ($c->paid ?? 0) === 1,
                     'has_pending_payment_report' => in_array($cid, $pendingCourseIds, true),
                 ];
@@ -219,6 +222,7 @@ final class StudentSnapshot implements ReadOperation
                     'class_type' => $schema->string()->required(),
                     'schedule_mode' => $schema->string()->required(),
                     'remaining_sessions' => $schema->integer()->min(0)->required(),
+                    'shared_plan_id' => $schema->integer()->nullable()->description('共用方案編號。同編號的課程共用同一個剩餘堂數，不能相加')->required(),
                     'paid_confirmed' => $schema->boolean()->required(),
                     'has_pending_payment_report' => $schema->boolean()->required(),
                 ])->withoutAdditionalProperties())->required(),
