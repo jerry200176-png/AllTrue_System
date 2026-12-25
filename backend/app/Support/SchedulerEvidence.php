@@ -50,6 +50,7 @@ final class SchedulerEvidence
         'contract_schedule_occupancy',
         'closed_course_in_reminders',
         'taught_session_end_not_after_start',
+        'taught_session_without_sign_in',
         'invoice_net_payment_out_of_range',
         'cancelled_session_with_net_debit',
         'used_up_contract_with_future_lesson',
