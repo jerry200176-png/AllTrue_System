@@ -286,7 +286,7 @@ Events：無。
 | `useCalendarSubstitute` | 代課 legacy/V2/batch | `useCalendarSubstitute.test.js` |
 | `useCalendarReschedule` | 調課 modal + submit | `useCalendarReschedule.test.js` |
 
-**仍留父層**：拖曳調課（`onCourseDragStart` / `onSlotDrop`）、單堂編輯 `submitModal`、週 occurrence 合併（G-007）、toolbar 篩選。
+**仍留父層**：拖曳調課（`onCourseDragStart` / `onSlotDrop`）、週 occurrence 合併（G-007）、toolbar 篩選。
 
 行數：**5260 → 3308**（2026-06-07 main）。
 

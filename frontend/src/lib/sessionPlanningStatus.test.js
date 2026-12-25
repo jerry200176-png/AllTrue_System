@@ -56,6 +56,41 @@ assert.equal(canMaterializeProjectedSession({ ScheduleMode: 'unknown', payment_t
   assert.equal(s.counts.poolRemaining, 56); // internal diagnostic only
 }
 
+// #6582: shared plan with known aggregate → say how many lessons the schedule leaves over
+{
+  const pkg = { payment_type: 'session', PackageID: 124, package_total_sessions: 56, package_remaining_sessions: 20, package_future_planned_sessions: 6 };
+  const s = buildSessionPlanningStatus({ course: pkg, effectiveCount: 6, leaveCount: 0, hasAnySessionRows: true });
+  assert.equal(s.code, 'package_unplanned_remaining');
+  assert.equal(s.title, '照現在的排法會剩 14 堂');
+  assert.equal(s.action, 'quick_add');
+  // unknown aggregate (null / '' / missing) is not 0
+  for (const v of [null, '', undefined]) {
+    const u = buildSessionPlanningStatus({ course: { ...pkg, package_future_planned_sessions: v }, effectiveCount: 6, hasAnySessionRows: true });
+    assert.equal(u.code, 'package_partially_scheduled');
+  }
+  // a real 0 is known: nothing future is booked
+  const z = buildSessionPlanningStatus({ course: { ...pkg, package_future_planned_sessions: 0 }, effectiveCount: 6, hasAnySessionRows: true });
+  assert.equal(z.title, '照現在的排法會剩 20 堂');
+  // this course's rows equal the pool total (past rows included) yet the plan still leaves lessons over
+  const eq = buildSessionPlanningStatus({
+    course: { ...pkg, package_total_sessions: 8, package_remaining_sessions: 3, package_future_planned_sessions: 1 },
+    effectiveCount: 8, hasAnySessionRows: true,
+  });
+  assert.equal(eq.title, '照現在的排法會剩 2 堂');
+  // empty schedule for this course, but other member courses booked some
+  const empty = buildSessionPlanningStatus({ course: pkg, effectiveCount: 0, hasAnySessionRows: false });
+  assert.equal(empty.code, 'package_unplanned_remaining');
+  // pending makeups are listed alongside
+  const mk = buildSessionPlanningStatus({ course: pkg, effectiveCount: 6, leaveCount: 2, hasAnySessionRows: true });
+  assert.match(mk.message, /2 堂請假待補/);
+  // exactly enough booked → no leftover hint
+  const enough = buildSessionPlanningStatus({ course: { ...pkg, package_future_planned_sessions: 20 }, effectiveCount: 6, hasAnySessionRows: true });
+  assert.notEqual(enough.code, 'package_unplanned_remaining');
+  // overplanned keeps priority
+  const over = buildSessionPlanningStatus({ course: { ...pkg, package_overage_sessions: 2 }, effectiveCount: 6, hasAnySessionRows: true });
+  assert.equal(over.code, 'package_overplanned');
+}
+
 // package empty → info; no pool remaining digits
 {
   const s = buildSessionPlanningStatus({
@@ -109,6 +144,7 @@ assert.equal(canMaterializeProjectedSession({ ScheduleMode: 'unknown', payment_t
   assert.equal(s.severity, 'danger');
   assert.match(s.title, /超出購買 2 堂/);
   assert.equal(s.counts.overBy, 2);
+  assert.equal(s.counts.poolUsed, 18, '#6612: used is the number the server sent, not total - remaining (16)');
 }
 
 // single course partial (non-package may show course remaining)

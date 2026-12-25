@@ -138,6 +138,30 @@ class ForwardSessionGenerationTest extends TestCase
         $this->assertCount(2, $this->gen->planCourse($sc2, 4, $this->today)['slots']);
     }
 
+    /** #6576 (in-app #685): the stored counter still said 1 left after all 3 lessons were used; the nightly run added a 4th. */
+    public function test_nightly_run_adds_no_lesson_to_a_used_up_contract_with_a_stale_counter(): void
+    {
+        Carbon::setTestNow($this->today);
+        try {
+            [$usedUp, $oneLeft] = [$this->course(remaining: 1), $this->course(remaining: 2)];
+            DB::table('StudentClass')->where('ID', $usedUp)->update(['SessionCount' => 3, 'UsedSessions' => 2]);
+            DB::table('StudentClass')->where('ID', $oneLeft)->update(['SessionCount' => 4, 'UsedSessions' => 2]);
+            foreach ([$usedUp, $oneLeft] as $sc) {
+                foreach (['2026-06-22', '2026-06-29', '2026-07-06'] as $d) {
+                    $this->sess($sc, $d, '16:00:00', '18:00:00', 'attended');
+                }
+            }
+
+            $this->assertSame(0, Artisan::call('sessions:generate-forward', ['--execute' => true, '--scheduled' => true]));
+
+            $future = fn (int $sc) => DB::table('ClassSession')->where('StudentClassID', $sc)->where('SessionDate', '>=', '2026-07-13')->count();
+            $this->assertSame(0, $future($usedUp), 'all bought lessons are used');
+            $this->assertSame(1, $future($oneLeft), 'the one lesson really left is still planned, not the 2 the counter says');
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
     public function test_past_scheduled_row_already_deducted_does_not_hold_twice(): void
     {
         // #4552 review: a legacy `scheduled` row with a positive ledger net is already in RemainingSessions.

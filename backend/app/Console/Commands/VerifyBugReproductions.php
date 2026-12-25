@@ -10,6 +10,7 @@ use App\Services\Billing\PackageMonthBillLineCensus;
 use App\Services\Billing\PaidFlagInvoiceMismatch;
 use App\Services\CrossContractSubjects;
 use App\Services\Scheduling\ContractScheduleCensus;
+use App\Services\Scheduling\ContractScheduleUsedUpCensus;
 use App\Services\Scheduling\ScheduleTeacherParityCensus;
 use App\Services\ScheduleGuardService;
 use App\Services\SubstituteScheduleService;
@@ -426,6 +427,53 @@ class VerifyBugReproductions extends Command
                             AND cs.StartTime IS NOT NULL AND cs.StartTime <> ''
                             AND cs.EndTime IS NOT NULL AND cs.EndTime <> ''
                             AND SUBSTRING(cs.EndTime, 1, 5) <= SUBSTRING(cs.StartTime, 1, 5)",
+            ],
+            [
+                'key' => 'taught_session_without_sign_in',
+                'label' => 'Taught lessons (since 2026-12-01, older than 2 days) with no live sign-in record (part-time hours may be missed; not a full payroll audit)',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM ClassSession cs
+                          WHERE LOWER(cs.Status) IN ('attended','completed','late')
+                            AND cs.SessionDate >= '2026-12-01'
+                            AND cs.SessionDate < DATE_SUB(CAST(:app_today AS DATE), INTERVAL 2 DAY)
+                            AND NOT EXISTS (SELECT 1 FROM StudentSingIn si
+                                            WHERE si.ClassSessionID = cs.id AND si.VoidedAt IS NULL)",
+            ],
+            [
+                'key' => 'invoice_net_payment_out_of_range',
+                'label' => 'Live invoices whose applied balance (positive non-void rows minus every reversal, same rule as Invoice::netPaidSql but not clamped at zero) is below zero or above the bill total',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM Invoice i
+                          JOIN (SELECT p.InvoiceID, SUM(CASE WHEN p.Amount > 0 AND COALESCE(p.Method, '') <> 'void' THEN p.Amount
+                                                           WHEN p.Amount < 0 OR p.Method = 'void' THEN -ABS(p.Amount) ELSE 0 END) AS net
+                                     FROM Payment p GROUP BY p.InvoiceID) np ON np.InvoiceID = i.id
+                          WHERE {$liveBill} AND (np.net < 0 OR np.net > i.TotalAmount)",
+            ],
+            [
+                'key' => 'cancelled_session_with_net_debit',
+                'label' => 'Distinct cancelled lessons that still carry a net debit on a shared-package ledger (delta sum below zero) or a course deduction ledger (net minutes above zero when every event records minutes; otherwise only the deduct/reverse event count, so a NULL-minutes event, which means a whole lesson, is not converted: a minute difference mixed with NULL is NOT covered, follow-up in #6590)',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM (
+                            SELECT l.class_session_id FROM package_session_ledger l
+                            JOIN ClassSession cs ON cs.id = l.class_session_id
+                            WHERE LOWER(cs.Status) = 'cancelled'
+                            GROUP BY l.package_id, l.class_session_id HAVING SUM(l.delta) < 0
+                            UNION
+                            SELECT l.class_session_id FROM session_deduction_ledger l
+                            JOIN ClassSession cs ON cs.id = l.class_session_id
+                            WHERE LOWER(cs.Status) = 'cancelled'
+                            GROUP BY l.student_class_id, l.class_session_id
+                            HAVING IF(SUM(l.minutes IS NULL) = 0,
+                                      SUM(CASE l.event_type WHEN 'deduct' THEN l.minutes WHEN 'reverse' THEN -l.minutes ELSE 0 END),
+                                      SUM(CASE l.event_type WHEN 'deduct' THEN 1 WHEN 'reverse' THEN -1 ELSE 0 END)) > 0) u",
+            ],
+            [
+                // in-app #685: that extra lesson kept the student's new contract out of the slot (student_slot_conflict).
+                // contract_schedule_occupancy sums it with contracts below their count, and reads one-on-one only.
+                'key' => 'used_up_contract_with_future_lesson',
+                'label' => 'Open standalone count contracts with no lessons left that still hold a scheduled lesson from today on',
+                'issue' => '#6576', 'enforced' => false,
+                'census' => ContractScheduleUsedUpCensus::class,
             ],
         ];
     }

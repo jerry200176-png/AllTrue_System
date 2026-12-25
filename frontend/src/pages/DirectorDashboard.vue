@@ -37,6 +37,7 @@
         </header>
 
         <DirectorAssistant :branch-id="branchId" :get-token="getToken" @navigate="emit('navigate', $event)" @show-leaves="openDashboardTask({ target: { section: 'exception-workflows' } })" />
+        <AiConnectEntry :get-token="getToken" @open="emit('navigate', { target: 'profile', section: 'ai' })" />
 
         <TabsList aria-label="總覽檢視模式" class="tw:h-auto tw:max-w-full">
           <TabsTrigger
@@ -405,6 +406,7 @@ import { pageShell } from '@/components/ui/page';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { BlurFade, NumberTicker, ShineBorder } from '@/components/motion';
 import { owedCard, renewalCount, oldestEvaluationAge, plainTaskTitle, sevenDayEvalCounts } from '../lib/directorHomeCards.js';
+import AiConnectEntry from '../components/AiConnectEntry.vue';
 import DirectorAssistant from '../components/DirectorAssistant.vue';
 import TextSizeToggle from '../components/TextSizeToggle.vue';
 import RecentSubstitutesCard from '../components/substitute/RecentSubstitutesCard.vue';

@@ -135,6 +135,187 @@ class VerifyBugReproductionsTest extends TestCase
         $this->assertFalse($result['enforced']);
     }
 
+    public function test_6576_used_up_contract_with_future_lesson_counts_open_standalone_count_contracts_only(): void
+    {
+        $key = 'used_up_contract_with_future_lesson';
+        $usedUp = ['SessionCount' => 12, 'UsedSessions' => 12, 'RemainingSessions' => 0];
+        $future = now()->addDays(3)->toDateString();
+        $this->classSession($this->course(['UsedSessions' => 11, 'RemainingSessions' => 1] + $usedUp), 'scheduled', $future);
+        $this->classSession($this->course($usedUp), 'scheduled'); // a past lesson nobody marked
+        $this->classSession($this->course($usedUp), 'cancelled', $future);
+        $this->classSession($this->course(['Stop' => 1] + $usedUp), 'scheduled', $future);
+        $this->classSession($this->course(['ScheduleMode' => 'date'] + $usedUp), 'scheduled', $future);
+        $this->classSession($this->course(['PackageID' => $this->package()] + $usedUp), 'scheduled', $future);
+        $this->assertSame(0, $this->condition($key)['count']);
+
+        $hit = $this->course($usedUp);
+        $this->classSession($hit, 'scheduled', $future);
+        $this->classSession($hit, 'scheduled', now()->addDays(10)->toDateString());
+        $result = $this->condition($key);
+        $this->assertSame(1, $result['count'], 'one contract, however many extra lessons');
+
+        // All 3 lessons taught, but the stored counter still says 1 left: the state that got the lesson planned.
+        $behind = $this->course(['SessionCount' => 3, 'UsedSessions' => 2, 'RemainingSessions' => 1]);
+        foreach (['2020-01-01', '2020-01-08', '2020-01-15'] as $taught) {
+            $this->classSession($behind, 'attended', $taught);
+        }
+        $this->classSession($behind, 'scheduled', $future);
+        $result = $this->condition($key);
+        $this->assertSame([2, 1], [$result['count'], $result['detail']['counter_behind']]);
+
+        // 2 bought: one taught lesson without a sign-in, one debit without a lesson, and a third lesson still coming.
+        foreach (['sign-in', 'ledger'] as $i => $source) {
+            $mixed = $this->course(['SessionCount' => 2, 'UsedSessions' => 1, 'RemainingSessions' => 1]);
+            $this->classSession($mixed, 'attended');
+            $this->classSession($mixed, 'scheduled', $future);
+            $source === 'ledger'
+                ? DB::table('session_deduction_ledger')->insert(['student_class_id' => $mixed, 'event_type' => 'deduct',
+                    'source' => 'attendance', 'created_at' => now(), 'updated_at' => now()])
+                : \App\Models\StudentSignIn::create(['StudentID' => DB::table('StudentClass')->where('ID', $mixed)->value('StudentID'),
+                    'StudentClassID' => $mixed, 'SignInDT' => '2020-01-09 10:00:00', 'Status' => 'attended', 'SessionDeducted' => true]);
+            $result = $this->condition($key);
+            $this->assertSame([3 + $i, 2 + $i], [$result['count'], $result['detail']['counter_behind']], $source);
+        }
+        $this->assertFalse($result['enforced']);
+    }
+
+    public function test_6590_cancelled_session_with_net_debit_counts_distinct_cancelled_lessons_still_debited(): void
+    {
+        $key = 'cancelled_session_with_net_debit';
+        $pkg = $this->package();
+        $sc = $this->course(['PackageID' => $pkg]);
+        $course = fn (int $s, string $type, ?int $minutes = null) => DB::table('session_deduction_ledger')->insert([
+            'student_class_id' => $sc, 'class_session_id' => $s, 'event_type' => $type, 'source' => 'attendance',
+            'minutes' => $minutes, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $attended = $this->classSession($sc, 'attended');
+        $this->packageDebit($pkg, $sc, $attended, 'attendance');
+        $course($attended, 'deduct');
+        $leave = $this->classSession($sc, 'leave');
+        $this->packageDebit($pkg, $sc, $leave, 'attendance');
+        $course($leave, 'deduct');
+        $this->assertSame(0, $this->condition($key)['count'], 'taught and leave lessons are not counted');
+
+        $reversed = $this->classSession($sc, 'cancelled');
+        $this->packageDebit($pkg, $sc, $reversed, 'attendance');
+        DB::table('package_session_ledger')->insert([
+            'package_id' => $pkg, 'student_class_id' => $sc, 'class_session_id' => $reversed, 'delta' => 1,
+            'reason' => 'reverse', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $course($reversed, 'deduct', 90);
+        $course($reversed, 'reverse', 90);
+        $this->assertSame(0, $this->condition($key)['count'], 'fully reversed on both ledgers is clean');
+
+        $packageOnly = $this->classSession($sc, 'cancelled');
+        $this->packageDebit($pkg, $sc, $packageOnly, 'attendance');
+        $this->assertSame(1, $this->condition($key)['count'], 'package-only debit');
+
+        $courseOnly = $this->classSession($sc, 'cancelled');
+        $course($courseOnly, 'deduct');
+        $this->assertSame(2, $this->condition($key)['count'], 'course-only debit (no minutes, event count)');
+
+        $both = $this->classSession($sc, 'cancelled');
+        $this->packageDebit($pkg, $sc, $both, 'attendance');
+        $course($both, 'deduct');
+        $this->assertSame(3, $this->condition($key)['count'], 'one lesson debited on both ledgers counts once');
+
+        $partial = $this->classSession($sc, 'cancelled');
+        $course($partial, 'deduct', 90);
+        $course($partial, 'reverse', 30);
+        $this->assertSame(4, $this->condition($key)['count'], 'a partly reversed deduction (60 minutes left) still counts');
+
+        // Known gap (#6590): NULL minutes = whole lesson is not converted, so a mixed NULL deduct + minutes reverse nets to 0 events.
+        $mixed = $this->classSession($sc, 'cancelled');
+        $course($mixed, 'deduct');
+        $course($mixed, 'reverse', 30);
+        $result = $this->condition($key);
+        $this->assertSame(4, $result['count'], 'mixed NULL/minutes falls back to event count (0 net): documented gap');
+        $this->assertFalse($result['enforced']);
+    }
+
+    public function test_6590_invoice_net_payment_out_of_range_flags_overpaid_and_negative_live_bills_only(): void
+    {
+        $key = 'invoice_net_payment_out_of_range';
+        $sc = $this->course();
+        $studentId = (int) DB::table('StudentClass')->where('ID', $sc)->value('StudentID');
+        $bill = fn (string $status = 'unpaid'): int => DB::table('Invoice')->insertGetId([
+            'StudentID' => $studentId, 'StudentClassID' => $sc, 'IssueDate' => '2026-12-01', 'TotalAmount' => 1000,
+            'PaidAmount' => 0, 'Status' => $status, 'Note' => '', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $pay = fn (int $inv, int $amount, string $method = 'cash') => DB::table('Payment')->insert([
+            'InvoiceID' => $inv, 'Amount' => $amount, 'Method' => $method, 'PaidAt' => now(), 'Note' => '',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $ok = $bill();
+        $pay($ok, 1000);
+        $pay($bill(), 600);
+        $pay($bill(), 1000);
+        $reversed = $bill();
+        $pay($reversed, 1000);
+        $pay($reversed, -1000);
+        $this->assertSame(0, $this->condition($key)['count'], 'exact, partial, reversed-to-zero-or-above-zero are clean');
+
+        $over = $bill();
+        $pay($over, 1000);
+        $pay($over, 500);
+        $neg = $bill();
+        $pay($neg, 200);
+        $pay($neg, -700);
+        // Legacy positive row with Method=void is a reversal: +1000 cash, +1000 void nets to 0 (clean, not 2000).
+        $legacyVoid = $bill();
+        $pay($legacyVoid, 1000);
+        $pay($legacyVoid, 1000, 'void');
+        // A lone positive void row is -500 (flagged, not +500); transfer_out negative is a reversal too.
+        $loneVoid = $bill();
+        $pay($loneVoid, 500, 'void');
+        $transfer = $bill();
+        $pay($transfer, 1000, 'transfer_in');
+        $pay($transfer, -400, 'transfer_out');
+        $void = $bill('void');
+        $pay($void, 5000);
+        $result = $this->condition($key);
+        $this->assertSame(3, $result['count'], 'overpaid, negative and lone void-method row count; a void bill and a legacy void pair are not');
+        $this->assertFalse($result['enforced']);
+    }
+
+    public function test_6590_taught_session_without_sign_in_ignores_voided_recent_and_untaught(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-10 00:30:00', 'Asia/Taipei')); // today = 12-10, cut-off: before 12-08
+        $key = 'taught_session_without_sign_in';
+        $sc = $this->course();
+        $row = ['StudentClassID' => $sc, 'StartTime' => '10:00', 'EndTime' => '11:00'];
+        $session = fn (string $date, string $status) => DB::table('ClassSession')->insertGetId($row + ['SessionDate' => $date, 'Status' => $status]);
+        $signIn = fn (int $sessionId, ?string $voided) => DB::table('StudentSingIn')->insert([
+            'StudentID' => 1, 'ClassSessionID' => $sessionId, 'SignInDT' => '2026-12-05 10:00:00', 'VoidedAt' => $voided,
+        ]);
+
+        $signIn($session('2026-12-05', 'attended'), null);
+        $this->assertSame(0, $this->condition($key)['count'], 'a lesson with a live sign-in is clean');
+
+        $session('2026-12-06', 'attended');                        // no sign-in
+        $signIn($session('2026-12-07', 'completed'), '2026-12-08 00:00:00'); // only a voided sign-in
+        $this->assertSame(2, $this->condition($key)['count']);
+
+        $session('2026-12-07', 'late');                            // late is a taught status
+        $session('2026-12-01', 'attended');                        // lower date boundary is inclusive
+        $this->assertSame(4, $this->condition($key)['count']);
+
+        // Ignored: cancelled, before 12-01, exactly 2 days ago (12-08), 1 day ago, today.
+        $session('2026-12-05', 'cancelled');
+        $session('2026-11-30', 'attended');
+        $session('2026-12-08', 'attended');
+        $session('2026-12-09', 'attended');
+        $session('2026-12-10', 'attended');
+        $result = $this->condition($key);
+        $this->assertSame(4, $result['count']);
+        $this->assertFalse($result['enforced']);
+
+        // One day later, the 12-08 lesson is 3 days old and is counted.
+        Carbon::setTestNow(Carbon::parse('2026-12-11 00:30:00', 'Asia/Taipei'));
+        $this->assertSame(5, $this->condition($key)['count']);
+    }
+
     private function course(array $over = []): int
     {
         static $n = 0;

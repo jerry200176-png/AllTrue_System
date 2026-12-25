@@ -31,7 +31,10 @@ class ContractSessionCoverageController extends Controller
         $courseId = (int) $studentClass->getKey();
         $sessions = $this->verdict->lessons($studentClass);
 
-        $purchased = $studentClass->getAttribute('ScheduleMode') === 'date' ? 0 : (int) ($studentClass->SessionCount ?? 0);
+        // in-app #686: a shared-plan member owns no lessons of its own, so "bought minus dated" per course is not a number.
+        // The plan's remaining count comes from the one place every other screen reads (SharedPackagePlanningService).
+        $package = $studentClass->isPartOfPackage() ? $studentClass->coursePackage : null;
+        $purchased = $package || $studentClass->getAttribute('ScheduleMode') === 'date' ? 0 : (int) ($studentClass->SessionCount ?? 0);
 
         return response()->json([
             'student_class_id' => $courseId,
@@ -42,6 +45,8 @@ class ContractSessionCoverageController extends Controller
             'start_date' => $studentClass->StartDate ? substr((string) $studentClass->StartDate, 0, 10) : null,
             'end_date' => $studentClass->EndDate ? substr((string) $studentClass->EndDate, 0, 10) : null,
             'memo' => (string) ($studentClass->Memo ?? ''),
+            'package_remaining_sessions' => $package
+                ? (int) app(\App\Services\SharedPackagePlanningService::class)->summarize($package)['remaining_sessions'] : null,
             'sessions' => $sessions,
             // Count mode: bought lessons that have no date yet (PRD v2 D17). A leave / cancelled row uses no lesson, so it
             // never shrinks this (#4842 review; same counted set as ContractCard.vue HELD + UPCOMING).

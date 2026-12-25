@@ -16,17 +16,30 @@ use App\Services\StaffReads\StudentSnapshot;
 /** The stable operation ID is also the tool name. New routes cannot opt themselves in. */
 final class StaffReadProduct
 {
-    /** @var list<array{0:string,1:class-string,2:string,3:string,4:list<string>|null}> */
+    /**
+     * Last field: what the sign-in page tells the person this read gives the AI. Update it when the output changes.
+     *
+     * @var list<array{0:string,1:class-string,2:string,3:string,4:list<string>|null,5:string}>
+     */
     private const READS = [
-        ['whoami', MyCampuses::class, '身分與分校', '查自己的角色與可見分校，含分校編號和名稱。', null],
-        ['search_help', SearchHelp::class, '操作說明查詢', '查操作說明，依身分回傳更新標題、日期和摘要。無法查即時狀態或代操作。無相符說明請澄清。', null],
-        ['my_reports', MyReports::class, '我的回報進度', '查本人近期回報與最後回覆時間，保留未讀。has_more 表示只列部分。logged_not_done 表示已記錄還沒做，resolved 待驗收，closed 結案未必修好。', null],
-        ['director_day', DirectorDay::class, '今日點名摘要', '查台北今天授課分校的點名與預排，先用 whoami 確認單一分校。待點名含尚未開課及已結束待補登，不能相加。已處理含請假和缺席。', ['director', 'super_admin']],
-        ['director_briefing', DirectorBriefing::class, '分校班務總覽', '查單一分校今日點名、未來 7 天排課覆蓋、未入帳課程數與優先待處理事項（含 AllTrue 直達連結，無學生個資）。先用 whoami 確認分校編號。', ['director', 'super_admin']],
-        ['find_available_slots', FindAvailableSlots::class, '老師排課空檔', '查單一分校某日老師的可排課空檔與跨校忙碌容量，可指定老師姓名、時段與班型（老師姓名遮罩並附編號，無學生個資）。先用 whoami 確認分校編號。', ['director', 'super_admin']],
-        ['student_snapshot', StudentSnapshot::class, '學生現況快覽', '查單一分校指定學生（姓名關鍵字或編號）的在學課程、剩餘堂數、近期排課、近期請假與帳務摘要。師生姓名遮罩並附編號，不含聯絡或銀行個資。', ['director', 'super_admin']],
-        ['leave_and_makeup_list', LeaveAndMakeupList::class, '請假與待補課名單', '查單一分校指定期間的請假申請、待老師回覆與待補課名單（師生姓名遮罩並附編號）。等主任處理的案件，連結會直接打開該案件，主任在畫面上選時段按確認才會排補課。先用 whoami 確認分校編號。', ['director', 'super_admin']],
-        ['billing_status_lookup', BillingStatusLookup::class, '分校帳務繳費狀態', '查單一分校指定月份帳單的已確認入帳、已回報待對帳與未繳狀態（不含預估與作廢帳單，學生姓名固定遮罩，已回報待對帳不得視為已繳）。', ['director', 'super_admin']],
+        ['whoami', MyCampuses::class, '身分與分校', '查自己的角色與可見分校，含分校編號和名稱。', null,
+            '你的身分，和你可以看的分校名稱'],
+        ['search_help', SearchHelp::class, '操作說明查詢', '查操作說明，依身分回傳更新標題、日期和摘要。無法查即時狀態或代操作。無相符說明請澄清。', null,
+            '系統操作說明與更新公告'],
+        ['my_reports', MyReports::class, '我的回報進度', '查本人近期回報與最後回覆時間，保留未讀。has_more 表示只列部分。logged_not_done 表示已記錄還沒做，resolved 待驗收，closed 結案未必修好。', null,
+            '你自己送出的回報：編號、處理進度和回覆時間（不含內容）'],
+        ['director_day', DirectorDay::class, '今日點名摘要', '查台北今天授課分校的點名與預排，先用 whoami 確認單一分校。待點名含尚未開課及已結束待補登，不能相加。已處理含請假和缺席。', ['director', 'super_admin'],
+            '今日點名：已點名、待點名、請假申請、改期與停課的堂數'],
+        ['director_briefing', DirectorBriefing::class, '分校班務總覽', '查單一分校今日點名、未來 7 天排課覆蓋、未入帳課程數與優先待處理事項（含 AllTrue 直達連結，無學生個資）。先用 whoami 確認分校編號。', ['director', 'super_admin'],
+            '分校班務總覽：未來 7 天堂數、還沒入帳的課程數、已繳費未排課的堂數與待處理事項'],
+        ['find_available_slots', FindAvailableSlots::class, '老師排課空檔', '查單一分校某日老師的可排課空檔與跨校忙碌容量，可指定老師姓名、時段與班型（老師姓名遮罩並附編號，無學生個資）。先用 whoami 確認分校編號。', ['director', 'super_admin'],
+            '老師的空檔與忙碌時段，包含在其他分校的忙碌時段（姓名遮字，附編號）'],
+        ['student_snapshot', StudentSnapshot::class, '學生現況快覽', '查單一分校指定學生（姓名關鍵字或編號）的在學課程、剩餘堂數、近期排課、近期請假與帳務摘要。師生姓名遮罩並附編號，不含聯絡或銀行個資。', ['director', 'super_admin'],
+            '學生現況：在學課程、剩餘堂數、任課老師、近期上課與請假、繳費摘要與未繳金額（姓名遮字，附編號）'],
+        ['leave_and_makeup_list', LeaveAndMakeupList::class, '請假與待補課名單', '查單一分校指定期間的請假申請、待老師回覆與待補課名單（師生姓名遮罩並附編號）。等主任處理的案件，連結會直接打開該案件，主任在畫面上選時段按確認才會排補課。先用 whoami 確認分校編號。', ['director', 'super_admin'],
+            '請假與待補課名單：學生、老師、日期時間和處理進度（姓名遮字，附編號）'],
+        ['billing_status_lookup', BillingStatusLookup::class, '分校帳務繳費狀態', '查單一分校指定月份帳單的已確認入帳、已回報待對帳與未繳狀態（不含預估與作廢帳單，學生姓名固定遮罩，已回報待對帳不得視為已繳）。', ['director', 'super_admin'],
+            '每月帳單：每位學生的應繳、已繳金額、期限與繳費狀態，以及分校合計（姓名遮字，附編號）'],
     ];
 
     /** @return list<AuditedTool> */
@@ -56,7 +69,26 @@ final class StaffReadProduct
         );
     }
 
-    /** @return list<array{0:string,1:class-string,2:string,3:string,4:list<string>|null}> */
+    /**
+     * What the sign-in page must tell a person before "allow", grouped by who gets it (nobody is signed in there yet).
+     * Null = every account. Built from the same rows as tools(), so the two cannot differ.
+     *
+     * @return list<array{roles:list<string>|null,lines:list<string>}>
+     */
+    public static function consent(): array
+    {
+        $roles = [];
+        $lines = [];
+        foreach (self::READS as $entry) {
+            $key = implode(',', $entry[4] ?? []);
+            $roles[$key] = $entry[4];
+            $lines[$key][] = $entry[5];
+        }
+
+        return array_map(static fn (string $key): array => ['roles' => $roles[$key], 'lines' => $lines[$key]], array_keys($lines));
+    }
+
+    /** @return list<array{0:string,1:class-string,2:string,3:string,4:list<string>|null,5:string}> */
     private static function visibleReads(?string $role): array
     {
         if ($role === null) {
