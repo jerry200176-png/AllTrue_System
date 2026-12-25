@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-25-course-edit-preserves-end-date
+    published_at: "2026-12-25"
+    audiences:
+      - director
+    importance: digest
+    title: 修正堂數制課程存檔時誤清結束日
+    summary: 在課程管理修改堂數制課程的開課日或其他設定時，系統會保留原本的結束日，不再靜默清空。
+    items:
+      - category: fixed
+        text: 僅月結課程會送出結束日變更，堂數制課程儲存其他欄位時不改動既有結束日。
+    source_refs:
+      - "changelog:2026-12-25:course-edit-preserves-end-date"
