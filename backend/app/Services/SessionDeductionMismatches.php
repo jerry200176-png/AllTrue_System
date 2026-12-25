@@ -60,28 +60,32 @@ final class SessionDeductionMismatches
     }
 
     /**
-     * Sign-ins, evaluations and debits that tie one student's contract to another student's lesson. A recount follows such
-     * a link, so a result shown to one campus would tell the state of the other's lesson. Only ownership is read here,
-     * never a status or date, so this answer does not move with that state either.
+     * Contracts and lessons touched by a sign-in, evaluation or debit whose owners are not one student. A record has up to
+     * three: the student written on it, its contract's and its lesson's; any two that are known and differ make the link
+     * foreign, with or without a lesson. A recount follows such a record, so a result shown to one campus would tell the
+     * other student's state. Only ownership is read here, never a status, void or date, so this answer does not move with it.
      *
      * @return array{contracts: array<int, true>, lessons: array<int, true>} by id; a side is included when it is in the campus
      */
     public static function foreignEvidence(?int $campusId): array
     {
         $out = ['contracts' => [], 'lessons' => []];
-        foreach ([['StudentSingIn', 'StudentClassID', 'ClassSessionID'], ['LearningRecord', 'StudentClassID', 'ClassSessionID'],
-            ['session_deduction_ledger', 'student_class_id', 'class_session_id']] as [$table, $contract, $lesson]) {
+        foreach ([['StudentSingIn', 'StudentClassID', 'ClassSessionID', 'e.StudentID'], ['LearningRecord', 'StudentClassID', 'ClassSessionID', 'e.StudentID'],
+            ['session_deduction_ledger', 'student_class_id', 'class_session_id', 'NULL']] as [$table, $contract, $lesson, $person]) {
             foreach (['record_sc', 'lesson_sc'] as $side) {
-                $links = DB::table("{$table} as e")->join('ClassSession as cs', 'cs.id', '=', "e.{$lesson}")
-                    ->join('StudentClass as record_sc', 'record_sc.ID', '=', "e.{$contract}")
-                    ->join('StudentClass as lesson_sc', 'lesson_sc.ID', '=', 'cs.StudentClassID')
-                    ->whereColumn('record_sc.StudentID', '<>', 'lesson_sc.StudentID')
-                    ->when($campusId !== null && $campusId > 0, static fn ($q) => $q
-                        ->join('Student as s', 's.id', '=', "{$side}.StudentID")->where('s.CampusID', $campusId))
+                // A missing owner is NULL and never "differs"; 0 is no student.
+                $links = DB::table("{$table} as e")->leftJoin('ClassSession as cs', 'cs.id', '=', "e.{$lesson}")
+                    ->leftJoin('StudentClass as record_sc', 'record_sc.ID', '=', "e.{$contract}")
+                    ->leftJoin('StudentClass as lesson_sc', 'lesson_sc.ID', '=', 'cs.StudentClassID')
+                    ->join('Student as s', 's.id', '=', "{$side}.StudentID")
+                    ->whereRaw("(record_sc.StudentID <> lesson_sc.StudentID OR NULLIF({$person}, 0) <> record_sc.StudentID OR NULLIF({$person}, 0) <> lesson_sc.StudentID)")
+                    ->when($campusId !== null && $campusId > 0, static fn ($q) => $q->where('s.CampusID', $campusId))
                     ->distinct()->get(["{$side}.ID as contract_id", 'cs.id as lesson_id']);
                 foreach ($links as $link) {
                     $out['contracts'][(int) $link->contract_id] = true;
-                    $out['lessons'][(int) $link->lesson_id] = true;
+                    if ($link->lesson_id !== null) {
+                        $out['lessons'][(int) $link->lesson_id] = true;
+                    }
                 }
             }
         }

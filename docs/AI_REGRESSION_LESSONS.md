@@ -1490,6 +1490,7 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 - 分校條件只管「列」屬於哪一校。同一列若沿著舊連結（方案、帳單、收據、點名、評量、扣堂）去讀別的學生的紀錄，那一列出不出現、數字是 0 或 1，就等於說出對方的狀態。同一張 PR 因此被退回兩次，接著那張又一次。
 - 規則：給單一分校看的檢查，連到別的學生的紀錄先排除或標不明；判斷只用歸屬（`StudentID`／`CampusID`），不可用對方的狀態或日期。被排除的筆數也不要回傳。
 - 共用的重算（`batchExpectedUsedSessionDiagnostics`）是全域口徑，會跟著連結走；拿來給單一分校看時，要先用 `SessionDeductionMismatches::foreignEvidence()` 擋。
+- 一筆紀錄可能有三個主人：紀錄自己寫的學生、合約的學生、堂次的學生；兩兩都要比，堂次是空的或已不存在也要比（只比合約和堂次又被退回一次）。
 - 測試寫法：翻轉別校紀錄的狀態和日期，斷言本校整份回傳完全相同，再斷言全域數字真的有變（證明比對不是空的）。見 `DataChecksTest::test_the_answer_does_not_change_with_another_campus_*`。
 
 ## 模組對照索引（改特定模組前讀 Archive 對應條目）

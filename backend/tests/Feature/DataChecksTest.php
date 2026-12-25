@@ -327,12 +327,12 @@ final class DataChecksTest extends TestCase
         [$byDebit, $bySignIn, $running] = [$this->course($closed), $this->course($closed), $this->course(['SessionCount' => 1, 'RemainingSessions' => 1])];
         $lessons = [$this->lesson($theirs, -90, 'completed'), $this->lesson($theirs, -91, 'completed'), $this->lesson($theirs, -92, 'completed')];
         $this->debit($byDebit, $lessons[0]);
-        $this->signIn($bySignIn, $lessons[1]);
+        $this->signIn($bySignIn, $lessons[1]->id);
         $this->debit($running, $lessons[2]);
         // The other direction: their sign-in on our past lesson, and on a cancelled lesson of a closed contract.
         $ours = $this->course(['RemainingSessions' => 0, 'UsedSessions' => 8]);
         $cancelled = $this->course($closed);
-        $marks = [$this->signIn($theirs, $this->lesson($ours, -3, 'scheduled')), $this->signIn($theirs, $this->lesson($cancelled, -100, 'cancelled'))];
+        $marks = [$this->signIn($theirs, $this->lesson($ours, -3, 'scheduled')->id), $this->signIn($theirs, $this->lesson($cancelled, -100, 'cancelled')->id)];
         $plain = $this->course(['UsedSessions' => 3] + $closed);
 
         $director = $this->token('A', (int) $this->campus->id);
@@ -386,10 +386,54 @@ final class DataChecksTest extends TestCase
             'event_type' => 'deduct', 'source' => 'attendance', 'created_at' => now(), 'updated_at' => now()]);
     }
 
-    private function signIn(StudentClass $course, ClassSession $lesson): int
+    /** Another campus's student written on a sign-in of ours: without a lesson, with a lesson that is gone, or on our own lesson. */
+    public function test_the_answer_does_not_change_with_another_students_sign_in_on_our_contract(): void
     {
-        return (int) DB::table('StudentSingIn')->insertGetId(['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID, 'TeacherID' => 1,
-            'ClassSessionID' => $lesson->id, 'SignInDT' => now(), 'SessionDeducted' => 1, 'Status' => 'present', 'MDT' => now()]);
+        $other = $this->student((int) Campus::factory()->create()->id);
+        $closed = ['Stop' => 1, 'closed_reason' => 'settled', 'EndDate' => '2026-10-01', 'UsedSessions' => 0];
+        [$noLesson, $goneLesson, $ownLesson, $evaluated] = [$this->course($closed), $this->course($closed), $this->course($closed), $this->course(['UsedSessions' => 1] + $closed)];
+        $running = $this->course(['SessionCount' => 1, 'RemainingSessions' => 1]);
+        $unmarked = $this->lesson($this->course(['RemainingSessions' => 0, 'UsedSessions' => 8]), -3, 'scheduled');
+        $marks = [
+            $this->signIn($noLesson, null, $other->id),
+            $this->signIn($goneLesson, 987654, $other->id),
+            $this->signIn($ownLesson, $this->lesson($ownLesson, -100, 'absent')->id, $other->id),
+            $this->signIn($running, null, $other->id),
+            $this->signIn($unmarked->StudentClassID, $unmarked->id, $other->id),
+        ];
+        // An evaluation of theirs on a cancelled lesson of ours makes our own debit look like a conflict.
+        DB::table('session_deduction_ledger')->insert(['student_class_id' => $evaluated->ID, 'class_session_id' => null, 'event_type' => 'deduct',
+            'source' => 'attendance', 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('LearningRecord')->insert(['StudentID' => $other->id, 'StudentClassID' => $evaluated->ID, 'TeacherID' => 1,
+            'ClassSessionID' => $this->lesson($evaluated, -100, 'cancelled')->id, 'SessionDate' => '2026-09-16', 'Status' => 'approved', 'Content' => '',
+            'created_at' => now(), 'updated_at' => now()]);
+        $plain = $this->course(['UsedSessions' => 3] + $closed);
+        $this->signIn($plain, null, 0); // no student written on it: unknown, not someone else
+
+        $director = $this->token('A', (int) $this->campus->id);
+        $answer = fn (): array => [$this->get2([], $director)->assertOk()->json('data.rules'), $this->directorList()];
+        $nightly = static fn (): array => array_column(app(\App\Services\SessionDeductionMismatches::class)->closed()['settled'], 'student_class_id');
+        [$before, $all] = [$answer(), $nightly()];
+
+        DB::table('StudentSingIn')->whereIn('id', $marks)->update(['VoidedAt' => now(), 'Status' => 'absent']);
+        DB::table('LearningRecord')->update(['VoidedAt' => now()]);
+        $this->assertSame($before, $answer());
+
+        $this->assertSame([$noLesson->ID, $goneLesson->ID, $ownLesson->ID, $evaluated->ID, $plain->ID], $all);
+        $this->assertSame([$plain->ID], $nightly());
+        $rules = collect($before[0])->keyBy('key');
+        $this->assertSame([$plain->ID], array_column($rules['settled_contract_count_mismatch']['rows'], 'student_class_id'));
+        $this->assertSame([[$running->ID, null]], array_map(static fn (array $r): array => [$r['student_class_id'], $r['remaining_sessions']],
+            $rules['balance_left_no_future_lesson']['rows']));
+        $this->assertSame(0, $rules['past_unmarked_lesson']['count']);
+    }
+
+    private function signIn(StudentClass|int $course, ?int $lessonId, ?int $studentId = null): int
+    {
+        $course = is_int($course) ? StudentClass::findOrFail($course) : $course;
+
+        return (int) DB::table('StudentSingIn')->insertGetId(['StudentID' => $studentId ?? $course->StudentID, 'StudentClassID' => $course->ID, 'TeacherID' => 1,
+            'ClassSessionID' => $lessonId, 'SignInDT' => now(), 'SessionDeducted' => 1, 'Status' => 'present', 'MDT' => now()]);
     }
 
     /** A suggestion must be a route that exists today. */
