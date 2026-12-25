@@ -54,6 +54,8 @@ final class SchedulerEvidence
         'invoice_net_payment_out_of_range',
         'cancelled_session_with_net_debit',
         'used_up_contract_with_future_lesson',
+        'single_contract_balance_vs_recount',
+        'plan_member_balance_vs_plan',
     ];
     /** The conditions that alert (`'enforced' => true`). The command refuses to run with any other set (#6591). */
     public const BUG_ENFORCED_CODES = [

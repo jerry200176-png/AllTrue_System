@@ -179,6 +179,78 @@ class VerifyBugReproductionsTest extends TestCase
         $this->assertFalse($result['enforced']);
     }
 
+    public function test_6612_single_contract_balance_vs_recount_counts_known_differences_only(): void
+    {
+        $key = 'single_contract_balance_vs_recount';
+        $taught = function (array $over, int $lessons): int {
+            $sc = $this->course($over + ['SessionCount' => 8]);
+            foreach (range(1, $lessons) as $day) {
+                $this->classSession($sc, 'attended', "2020-01-0{$day}");
+            }
+
+            return $sc;
+        };
+        $taught(['RemainingSessions' => 6], 2);
+        $taught(['SessionCount' => 2, 'RemainingSessions' => 0], 2);      // a true 0 that is right
+        $taught(['RemainingSessions' => 1, 'Stop' => 1], 2);              // closed
+        $taught(['RemainingSessions' => 1, 'ScheduleMode' => 'date'], 2); // monthly: buys no lessons
+        $this->planMember(['SessionCount' => 8, 'RemainingSessions' => 1]);
+        $row = $this->condition($key);
+        $this->assertSame([0, 2, 0, 'OPEN-CLEARED'], [$row['count'], $row['detail']['checked'], $row['unevaluated'], $row['state']]);
+
+        // Explicit null: not known. Were it read as 0, the 6 left by the recount would make it a difference.
+        $taught(['RemainingSessions' => null], 2);
+        $row = $this->condition($key);
+        $this->assertSame([0, 1, 'INCOMPLETE'], [$row['count'], $row['unevaluated'], $row['state']]);
+
+        $taught(['RemainingSessions' => 0], 2);                    // a true 0 that is wrong: 6 left by the records
+        $taught(['RemainingSessions' => 7], 2);                    // one lesson behind
+        // A link to a plan of another student is not followed, so the contract's own number is what screens show.
+        $taught(['RemainingSessions' => 5, 'PackageID' => $this->package()], 2);
+        $row = $this->condition($key);
+        $this->assertSame([3, false, 'OPEN'], [$row['count'], $row['enforced'], $row['state']]);
+        $this->assertSame(
+            ['census_error' => 0, 'mismatch_count' => 3, 'unevaluated' => 1, 'truncated' => false, 'checked' => 6, 'stored_above' => 1, 'stored_below' => 2],
+            $row['detail']
+        );
+    }
+
+    public function test_6612_plan_member_balance_vs_plan_counts_filled_columns_that_differ_only(): void
+    {
+        $key = 'plan_member_balance_vs_plan';
+        $this->planMember(['RemainingSessions' => 9]);                        // 10 bought, 1 used: a copy of the plan
+        $this->planMember(['RemainingSessions' => null]);                     // explicit null: carries no number of its own
+        $this->planMember(['RemainingSessions' => 0], ['total_sessions' => 1]); // a true 0, and the plan has 0 left
+        $this->planMember(['RemainingSessions' => 4, 'Stop' => 1]);           // closed
+        $this->planMember(['RemainingSessions' => 4], ['billing_mode' => 'date']); // a monthly plan shares no lessons
+        $this->course(['SessionCount' => 8, 'RemainingSessions' => 4]);       // in no plan
+        $this->course(['SessionCount' => 8, 'RemainingSessions' => 4, 'PackageID' => $this->package()]); // another student's plan
+        $row = $this->condition($key);
+        $this->assertSame([0, 0, 'OPEN-CLEARED'], [$row['count'], $row['unevaluated'], $row['state']]);
+
+        $this->planMember(['RemainingSessions' => 0]);                 // a true 0 while the plan has 9 left
+        $this->planMember(['RemainingSessions' => 4]);                 // the subject's own number
+        $row = $this->condition($key);
+        $this->assertSame([2, false, 'OPEN'], [$row['count'], $row['enforced'], $row['state']]);
+        $this->assertSame(
+            ['census_error' => 0, 'mismatch_count' => 2, 'unevaluated' => 0, 'truncated' => false, 'checked' => 5, 'empty' => 1, 'same_as_plan' => 2],
+            $row['detail']
+        );
+    }
+
+    /** A contract in its own student's lesson-count plan (10 bought unless given), with one lesson debited from the plan. */
+    private function planMember(array $over, array $plan = []): int
+    {
+        $sc = $this->course($over);
+        $student = Student::findOrFail(DB::table('StudentClass')->where('ID', $sc)->value('StudentID'));
+        $pkg = $this->package();
+        DB::table('course_packages')->where('id', $pkg)->update($plan + ['student_id' => $student->id, 'campus_id' => $student->CampusID, 'billing_mode' => 'count']);
+        DB::table('StudentClass')->where('ID', $sc)->update(['PackageID' => $pkg]);
+        $this->packageDebit($pkg, $sc, null, 'attendance');
+
+        return $sc;
+    }
+
     public function test_6590_cancelled_session_with_net_debit_counts_distinct_cancelled_lessons_still_debited(): void
     {
         $key = 'cancelled_session_with_net_debit';

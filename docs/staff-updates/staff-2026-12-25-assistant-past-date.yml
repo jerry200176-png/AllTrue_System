@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-25-assistant-past-date
+    published_at: "2026-12-25"
+    audiences:
+      - director
+    importance: digest
+    title: 主任助理會說日期已經過了
+    summary: 試點分校打「昨天」或過去的日期，助理會直接說已經過了，不會打開視窗。
+    items:
+      - category: improved
+        text: 請寫今天以後的日期，例如「王小明 下週三 請假」。
+    source_refs:
+      - "changelog:2026-12-25:assistant-past-date"

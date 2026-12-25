@@ -18,6 +18,10 @@ describe('readAssistantSentence (#6468)', () => {
     expect(readAssistantSentence(text)).toEqual({ kind: 'lesson' });
   });
 
+  it.each(['昨天', '昨天 請假', '王小明 前天 請假', '王小明 昨天 不請假'])('sends a past day to the lesson rules, which say it is over: %s', (text) => {
+    expect(readAssistantSentence(text)).toEqual({ kind: 'lesson' });
+  });
+
   it.each(['你好', '王小明', '點名和帳單', ''])('says what it can do instead of guessing: %s', (text) => {
     const result = readAssistantSentence(text);
     expect(result.kind).toBe('unknown');

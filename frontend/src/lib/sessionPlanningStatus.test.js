@@ -144,6 +144,7 @@ assert.equal(canMaterializeProjectedSession({ ScheduleMode: 'unknown', payment_t
   assert.equal(s.severity, 'danger');
   assert.match(s.title, /超出購買 2 堂/);
   assert.equal(s.counts.overBy, 2);
+  assert.equal(s.counts.poolUsed, 18, '#6612: used is the number the server sent, not total - remaining (16)');
 }
 
 // single course partial (non-package may show course remaining)
