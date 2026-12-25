@@ -198,6 +198,77 @@ final class DataChecksTest extends TestCase
         }
     }
 
+    /** The student moved to campus B, the old plan stayed in A: A's director must not read B's contract ids or dates. */
+    public function test_a_transferred_students_plan_is_not_read_by_the_former_campus(): void
+    {
+        [, $member] = $this->sharedPlan(1, 1);
+        $this->lesson($member, 1, 'scheduled');
+        $this->lesson($member, -1, 'scheduled');
+        [$idle] = $this->sharedPlan(5, 1);
+        $new = Campus::factory()->create();
+        Student::whereKey($this->student->id)->update(['CampusID' => $new->id]);
+
+        $rules = collect($this->get2([], $this->token('A', (int) $this->campus->id))->assertOk()->json('data.rules'));
+        $this->assertSame(0, $rules->sum('count'), (string) json_encode($rules->where('count', '>', 0)));
+        // The new campus sees the student's lesson, without the id of the plan left in the old campus.
+        $rows = collect($this->get2(['campus_id' => $new->id])->assertOk()->json('data.rules'))->keyBy('key');
+        $this->assertSame([$member->ID, null], [$rows['past_unmarked_lesson']['rows'][0]['student_class_id'], $rows['past_unmarked_lesson']['rows'][0]['package_id']]);
+        $this->assertNotContains($idle->id, $rows->pluck('rows')->flatten(1)->pluck('package_id')->all());
+    }
+
+    /** Another student's contract (in another campus) still links to this plan: nothing of theirs is shown or changes the answer. */
+    public function test_a_stale_link_from_another_student_neither_shows_nor_hides_anything(): void
+    {
+        $other = $this->student((int) Campus::factory()->create()->id);
+        [$plan, $member, $sibling] = $this->sharedPlan(20, 7);
+        $this->lesson($member, -80, 'completed');
+        $foreign = $this->course(['StudentID' => $other->id, 'PackageID' => $plan->id]);
+        $foreignLesson = $this->lesson($foreign, 3, 'scheduled');
+        $this->lesson($foreign, -5, 'completed');
+        $past = $this->lesson($foreign, -2, 'scheduled');
+
+        $row = $this->only('balance_left_no_future_lesson');
+        $this->assertSame([$plan->id, null, '2026-10-06', [$member->ID, $sibling->ID]],
+            [$row['package_id'], $row['remaining_sessions'], $row['last_attended_date'], $row['student_class_ids']]);
+        $this->assertSame([13, [13]], $this->directorList());
+        $this->assertSame([$plan->id, $this->student->id], array_values(array_intersect_key($this->only('plan_linked_to_other_student'), ['package_id' => 1, 'student_id' => 1])));
+
+        // The same when only an old debit is left, and a used-up or overplanned verdict is not given on mixed numbers.
+        StudentClass::whereKey($foreign->ID)->update(['PackageID' => null]);
+        PackageSessionLedger::create(['package_id' => $plan->id, 'student_class_id' => $foreign->ID, 'delta' => -13, 'reason' => 'attendance']);
+        $this->assertSame(1, $this->check('plan_linked_to_other_student')['count']);
+        $this->assertSame([0, 0], [$this->check('plan_used_up_still_open')['count'], $this->check('plan_overplanned')['count']]);
+        $rules = collect($this->get2()->json('data.rules'));
+        $values = $rules->pluck('rows')->flatten(1);
+        $this->assertNotContains($foreign->ID, $values->pluck('student_class_id')->all());
+        $this->assertNotContains($other->id, $values->pluck('student_id')->all());
+        $this->assertSame([], array_intersect([$foreignLesson->id, $past->id], $values->pluck('class_session_id')->all()));
+    }
+
+    /** Receipts and bills with a stale link to another student's record: the id is null, and a verdict resting on it is only counted. */
+    public function test_billing_rows_do_not_show_another_students_records(): void
+    {
+        $other = $this->student((int) Campus::factory()->create()->id);
+        $foreign = $this->course(['StudentID' => $other->id, 'ScheduleMode' => 'date']);
+        $bill = ['DueDate' => '2026-12-31', 'PaidAmount' => 0, 'TotalAmount' => 6000, 'IssueDate' => '2026-10-01'];
+        $theirs = Invoice::create($bill + ['StudentID' => $other->id, 'StudentClassID' => $foreign->ID, 'Status' => 'void']);
+        $own = Invoice::create($bill + ['StudentID' => $this->student->id, 'StudentClassID' => $foreign->ID, 'Status' => 'unpaid']);
+        $ownVoid = Invoice::create($bill + ['StudentID' => $this->student->id, 'StudentClassID' => null, 'Status' => 'void']);
+        foreach ([$theirs, $ownVoid] as $invoice) {
+            DB::table('payment_reports')->insert(['StudentID' => $this->student->id, 'StudentClassID' => $foreign->ID, 'InvoiceID' => $invoice->id, 'payment_id' => 999999,
+                'reported_by_name' => 'p', 'payment_date' => '2026-11-01', 'payment_method' => 'cash', 'reported_amount' => 6000, 'status' => 'confirmed',
+                'report_token_hash' => bin2hex(random_bytes(32)), 'token_expires_at' => now()->addDay(), 'created_at' => now(), 'updated_at' => now()]);
+        }
+
+        $row = $this->only('unpaid_over_60_days');
+        $this->assertSame([$own->id, null], [$row['invoice_id'], $row['student_class_id']]);
+        $row = $this->only('receipt_on_void_bill');
+        $this->assertSame([$ownVoid->id, null], [$row['invoice_id'], $row['student_class_id']]);
+        $this->assertSame(1, $this->check('receipt_on_void_bill')['excluded_foreign_links']);
+        $this->assertSame([0, 1], array_values(array_intersect_key($this->check('monthly_bill_without_month'), ['count' => 1, 'excluded_foreign_links' => 1])));
+        $this->assertEqualsCanonicalizing([null, $ownVoid->id], array_column($this->check('receipt_payment_missing')['rows'], 'invoice_id'));
+    }
+
     /** A suggestion must be a route that exists today. */
     public function test_every_suggested_action_is_a_registered_route(): void
     {

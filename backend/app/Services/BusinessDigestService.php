@@ -268,11 +268,7 @@ class BusinessDigestService
         ], array_slice($rows, 0, max(1, min(50, $limit))));
     }
 
-    /**
-     * The problem rows of StrandedBalances whose balance is known and above 0: one per shared plan (#6627).
-     *
-     * @return list<array<string,mixed>>
-     */
+    /** @return list<array<string,mixed>> StrandedBalances' problem rows with a known balance above 0: one per shared plan (#6627) */
     private function strandedRows(?int $campusId): array
     {
         return $this->strandedByCampus[(string) $campusId] ??= array_values(array_filter(

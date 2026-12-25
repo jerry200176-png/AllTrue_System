@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * #6627: every data check of one campus with the rows behind its number, for a program to read. Ids, dates and the
  * numbers compared only: no names, phones or emails. Each rule reuses the definition the screens and the nightly job
- * use. Read-only: `suggested_action` names a route that already exists, or `none_yet`; nothing here calls it.
+ * use. A row belongs to the student's current campus, and a link to another student's record is never followed or shown. Read-only: `suggested_action` names a route that already exists, or `none_yet`; nothing here calls it.
  */
 final class DataChecks
 {
@@ -28,6 +28,7 @@ final class DataChecks
         'lesson_before_contract_start' => '日期比合約開課日早的課',
         'plan_overplanned' => '未來排的課比剩餘堂數多的共用方案',
         'plan_used_up_still_open' => '堂數用完、60 天沒有課、科目還沒結束的共用方案',
+        'plan_linked_to_other_student' => '連到別的學生課程的方案，堂數不可靠（不列在其他方案檢查）',
         'balance_left_no_future_lesson' => '還有剩餘堂數（空白代表堂數不明）、沒有排未來的課',
         'balance_left_still_attending' => '還有剩餘堂數、沒有排未來的課，但 30 天內有來上課的共用方案（參考用，不算問題）',
     ];
@@ -58,12 +59,11 @@ final class DataChecks
         return BillingDataQuality::RULES + self::LESSON_RULES;
     }
 
-    /** @return array{as_of: string, campus_id: int, limit: int, rules: list<array{key: string, label: string, informational: bool, count: int, rows: list<array<string, mixed>>}>} */
+    /** @return array{as_of: string, campus_id: int, limit: int, rules: list<array{key: string, label: string, informational: bool, count: int, excluded_foreign_links: int, rows: list<array<string, mixed>>}>} */
     public function run(int $campusId, ?string $only, int $limit): array
     {
         $rules = [];
-        $plans = null;
-        $stranded = null;
+        $plans = $stranded = null;
         foreach (self::labels() as $key => $label) {
             if ($only !== null && $only !== $key) {
                 continue;
@@ -72,7 +72,7 @@ final class DataChecks
                 'past_unmarked_lesson' => $this->lessons(ContractSessionSchedule::pastUnrecordedQuery(), $campusId, $limit),
                 'lesson_before_contract_start' => $this->lessons(DB::table('ClassSession as cs')->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
                     ->whereRaw(ContractPeriod::SQL_BEFORE_START)->whereRaw("LOWER(COALESCE(cs.Status, '')) NOT IN ('cancelled', 'voided')"), $campusId, $limit),
-                'plan_overplanned', 'plan_used_up_still_open' => self::cut(($plans ??= $this->plans($campusId))[$key], $limit),
+                'plan_overplanned', 'plan_used_up_still_open', 'plan_linked_to_other_student' => self::cut(($plans ??= $this->plans($campusId))[$key], $limit),
                 'balance_left_no_future_lesson' => self::cut(($stranded ??= $this->strandedRows($campusId))['no_future'], $limit),
                 'balance_left_still_attending' => self::cut(($stranded ??= $this->strandedRows($campusId))['still_attending'], $limit),
                 default => $this->billing->rows($key, $campusId, $limit),
@@ -82,6 +82,7 @@ final class DataChecks
                 'label' => $label,
                 'informational' => in_array($key, self::INFORMATIONAL, true),
                 'count' => $found['count'],
+                'excluded_foreign_links' => $found['excluded'] ?? 0,
                 'rows' => array_map(static fn (array $row): array => $row + ['suggested_action' => self::action($key, $row)], $found['rows']),
             ];
         }
@@ -107,16 +108,17 @@ final class DataChecks
     /** @return array{count: int, rows: list<array<string, mixed>>} oldest lesson first; `$query` has `cs` and `sc` */
     private function lessons(Builder $query, int $campusId, int $limit): array
     {
-        $query->join('Student as s', 's.id', '=', 'sc.StudentID')->where('s.CampusID', $campusId);
+        $query->join('Student as s', 's.id', '=', 'sc.StudentID')->where('s.CampusID', $campusId)
+            ->leftJoin('course_packages as cp', static fn ($j) => $j->on('cp.id', '=', 'sc.PackageID')->on('cp.student_id', '=', 's.id')->on('cp.campus_id', '=', 's.CampusID'));
         $count = $query->count();
         $rows = [];
         foreach ($query->orderBy('cs.SessionDate')->orderBy('cs.id')->limit($limit)
-            ->get(['cs.id', 'cs.StudentClassID', 'sc.StudentID', 'sc.PackageID', 'cs.SessionDate', 'cs.Status', 'sc.StartDate', 'sc.Stop']) as $row) {
+            ->get(['cs.id', 'cs.StudentClassID', 'sc.StudentID', 'cp.id as plan_id', 'cs.SessionDate', 'cs.Status', 'sc.StartDate', 'sc.Stop']) as $row) {
             $rows[] = [
                 'class_session_id' => (int) $row->id,
                 'student_class_id' => (int) $row->StudentClassID,
                 'student_id' => (int) $row->StudentID,
-                'package_id' => $row->PackageID === null ? null : (int) $row->PackageID,
+                'package_id' => $row->plan_id === null ? null : (int) $row->plan_id,
                 'lesson_date' => substr((string) $row->SessionDate, 0, 10),
                 'lesson_status' => $row->Status,
                 'contract_start_date' => $row->StartDate === null ? null : substr((string) $row->StartDate, 0, 10),
@@ -128,16 +130,16 @@ final class DataChecks
     }
 
     /**
-     * The campus's lesson-count plans with two or more subjects. Only members of the plan's own student are listed.
+     * The campus's lesson-count plans whose student is in that campus now, with two or more subjects of that student.
      *
-     * @return array{plan_overplanned: list<array<string, mixed>>, plan_used_up_still_open: list<array<string, mixed>>}
+     * @return array<string, list<array<string, mixed>>> by rule key
      */
     private function plans(int $campusId): array
     {
-        $out = ['plan_overplanned' => [], 'plan_used_up_still_open' => []];
+        $out = ['plan_overplanned' => [], 'plan_used_up_still_open' => [], 'plan_linked_to_other_student' => []];
         $cutoff = Carbon::today()->subDays(self::IDLE_DAYS)->toDateString();
         $plans = CoursePackage::query()->where('campus_id', $campusId)->where('billing_mode', CoursePackage::BILLING_MODE_SESSION)
-            ->orderBy('id')->get(['id', 'student_id']);
+            ->whereIn('student_id', DB::table('Student')->where('CampusID', $campusId)->select('id'))->orderBy('id')->get(['id', 'student_id']);
         foreach ($plans->chunk(500) as $chunk) {
             $ids = $chunk->pluck('id')->all();
             $members = StudentClass::query()->whereIn('PackageID', $ids)->orderBy('ID')->get(['ID', 'PackageID', 'StudentID', 'Stop'])->groupBy('PackageID');
@@ -145,7 +147,12 @@ final class DataChecks
                 ->whereRaw("LOWER(COALESCE(cs.Status, '')) NOT IN ('cancelled', 'voided')")
                 ->groupBy('sc.PackageID')->selectRaw('sc.PackageID, MAX(cs.SessionDate) as d')->pluck('d', 'PackageID');
             $balances = $this->balances->forPlans($ids);
+            $mixed = StrandedBalances::mixedPlans($ids);
             foreach ($chunk as $plan) {
+                if (isset($mixed[$plan->id])) {
+                    $out['plan_linked_to_other_student'][] = ['package_id' => $plan->id, 'student_id' => $plan->student_id];
+                    continue;
+                }
                 $own = $members->get($plan->id, collect())->where('StudentID', $plan->student_id);
                 $open = $own->filter(static fn (StudentClass $m): bool => (int) $m->Stop === 0);
                 $balance = $balances[$plan->id];
@@ -178,7 +185,7 @@ final class DataChecks
             'student_class_ids' => $row['student_class_ids'],
             'package_id' => $row['package_id'],
             'student_id' => $row['student_id'],
-            'remaining_sessions' => $row['remaining'],
+            'remaining_sessions' => $row['mixed_plan'] ? null : $row['remaining'],
             'last_attended_date' => $row['last_attended_date'],
             'days_since_last_attended' => $row['days_since_last_attended'],
         ], $rows), $this->stranded->rows($campusId));

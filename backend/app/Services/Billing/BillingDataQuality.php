@@ -67,18 +67,28 @@ final class BillingDataQuality
     }
 
     /**
-     * The rows behind one campus's count, from the predicate that counts them.
+     * The rows behind one campus's count, from the predicate that counts them. A match that rests on another student's
+     * record (a stale link) is counted in `excluded`, not listed: that record may belong to another campus.
      *
-     * @return array{count: int, rows: list<array<string, mixed>>}
+     * @return array{count: int, excluded: int, rows: list<array<string, mixed>>}
      */
     public function rows(string $rule, int $campusId, int $limit): array
     {
         [$from, $where, $bindings, $columns] = $this->rules()[$rule];
-        $scope = "{$from} WHERE ({$where}) AND s.CampusID = ?";
+        $own = match ($rule) {
+            'monthly_bill_without_month', 'advance_monthly_bill' => 'sc.StudentID = i.StudentID',
+            'receipt_on_void_bill' => 'EXISTS (SELECT 1 FROM Invoice o WHERE o.id = r.InvoiceID AND o.StudentID = r.StudentID)',
+            default => '1 = 1',
+        };
+        $all = "{$from} WHERE ({$where}) AND s.CampusID = ?";
+        $scope = "{$all} AND {$own}";
         $bindings[] = $campusId;
+        $count = static fn (string $sql): int => (int) DB::selectOne("SELECT COUNT(*) AS c {$sql}", $bindings)->c;
+        $listed = $count($scope);
 
         return [
-            'count' => (int) DB::selectOne("SELECT COUNT(*) AS c {$scope}", $bindings)->c,
+            'count' => $listed,
+            'excluded' => $count($all) - $listed,
             // Column 1 is always the id the rule counts.
             'rows' => array_map(static fn ($row): array => (array) $row, DB::select("SELECT {$columns} {$scope} ORDER BY 1 LIMIT {$limit}", $bindings)),
         ];
@@ -100,11 +110,17 @@ final class BillingDataQuality
         $monthlyBill = $bill . ' JOIN StudentClass sc ON sc.ID = i.StudentClassID';
         // Payment rows are the truth (Founder Q2, R28), never a stored Status or closure flag.
         $owes = "i.TotalAmount > " . Invoice::netPaidSql('i') . " AND COALESCE(i.Status, '') <> 'estimate'"; // a 預估 bill is shown, not owed (Founder 2026-12-06)
-        // What rows() shows beside the predicate: ids, dates and the numbers it compared. Never a name.
-        $billCols = 'i.id AS invoice_id, i.StudentClassID AS student_class_id, i.StudentID AS student_id, i.IssueDate AS issue_date, i.TotalAmount AS total_amount, '
+        // What rows() shows beside the predicate: ids, dates and the numbers it compared. Never a name, and a link to
+        // another student's record shows as null (a link to a record that no longer exists keeps its id).
+        $ownId = static fn (string $link, string $other, string $student): string => "CASE WHEN EXISTS (SELECT 1 FROM {$other} AND o.StudentID <> {$student}) THEN NULL ELSE {$link} END";
+        $courseOf = static fn (string $t): string => $ownId("{$t}.StudentClassID", "StudentClass o WHERE o.ID = {$t}.StudentClassID", "{$t}.StudentID");
+        $ownPlan = '(SELECT cp.id FROM course_packages cp WHERE cp.id = sc.PackageID AND cp.student_id = s.id AND cp.campus_id = s.CampusID)';
+        $billCols = 'i.id AS invoice_id, ' . $courseOf('i') . ' AS student_class_id, i.StudentID AS student_id, i.IssueDate AS issue_date, i.TotalAmount AS total_amount, '
             . Invoice::netPaidSql('i') . ' AS net_paid';
-        $reportCols = 'r.id AS payment_report_id, r.InvoiceID AS invoice_id, r.payment_id, r.StudentClassID AS student_class_id, r.StudentID AS student_id, r.created_at AS reported_at';
-        $contractCols = 'sc.ID AS student_class_id, sc.StudentID AS student_id, sc.PackageID AS package_id, sc.EndDate AS end_date, sc.Paid AS paid_flag';
+        $reportCols = 'r.id AS payment_report_id, ' . $ownId('r.InvoiceID', 'Invoice o WHERE o.id = r.InvoiceID', 'r.StudentID') . ' AS invoice_id, '
+            . $ownId('r.payment_id', 'Payment p JOIN Invoice o ON o.id = p.InvoiceID WHERE p.id = r.payment_id', 'r.StudentID') . ' AS payment_id, '
+            . $courseOf('r') . ' AS student_class_id, r.StudentID AS student_id, r.created_at AS reported_at';
+        $contractCols = 'sc.ID AS student_class_id, sc.StudentID AS student_id, ' . $ownPlan . ' AS package_id, sc.EndDate AS end_date, sc.Paid AS paid_flag';
         $link = PaidFlagInvoiceMismatch::linkSql();
         // The mode the bill was issued under; a course later converted keeps its old bills as they were (#934).
         $monthly = "COALESCE(i.ScheduleModeAtIssue, sc.ScheduleMode) = 'date'";

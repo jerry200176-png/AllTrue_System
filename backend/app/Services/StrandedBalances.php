@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\DB;
  * are one row carrying the plan's balance, and a lesson planned for any running member means the plan is not stranded.
  * It says nothing about whether the money was received. Read-only.
  *
- * @phpstan-type StrandedRow array{student_class_id: int, student_class_ids: list<int>, package_id: ?int, student_id: int, student_name: string, subject_id: int, rate: float, remaining: ?int, last_attended_date: ?string, days_since_last_attended: ?int}
+ * @phpstan-type StrandedRow array{student_class_id: int, student_class_ids: list<int>, package_id: ?int, student_id: int, student_name: string, subject_id: int, rate: float, remaining: ?int, last_attended_date: ?string, days_since_last_attended: ?int, mixed_plan: bool}
  */
 final class StrandedBalances
 {
@@ -55,27 +55,26 @@ final class StrandedBalances
         }
 
         $planIds = array_values(array_filter(array_map(static fn (array $g): ?int => $g['balance']['package_id'], $groups)));
-        $members = [];
-        $planned = [];
+        $members = $planned = $mixed = [];
         foreach (array_chunk($planIds, self::CHUNK) as $ids) {
             foreach (StudentClass::query()->whereIn('PackageID', $ids)->orderBy('ID')->get(['ID', 'PackageID', 'StudentID']) as $member) {
                 $members[(int) $member->PackageID][(int) $member->StudentID][] = (int) $member->ID;
             }
-            $planned += DB::table('StudentClass as sc')->whereIn('sc.PackageID', $ids)
+            $mixed += self::mixedPlans($ids);
+            // Only the plan's own student: a stale link from someone else's contract must not hide the plan.
+            $planned += DB::table('StudentClass as sc')->join('course_packages as cp', 'cp.id', '=', 'sc.PackageID')
+                ->whereColumn('cp.student_id', 'sc.StudentID')->whereIn('cp.id', $ids)
                 ->where(static fn ($w) => $w->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
                 ->whereExists(static fn ($e) => self::futureLesson($e))
-                ->pluck('sc.PackageID', 'sc.PackageID')->all();
+                ->pluck('cp.id', 'cp.id')->all();
         }
         foreach ($groups as $key => $group) {
             $planId = $group['balance']['package_id'];
-            if ($planId === null) {
-                continue;
-            }
-            if (isset($planned[$planId])) {
+            if ($planId !== null && isset($planned[$planId])) {
                 unset($groups[$key]);
-                continue;
+            } elseif ($planId !== null) {
+                $groups[$key]['members'] = $members[$planId][(int) $group['course']->student_id] ?? $group['members'];
             }
-            $groups[$key]['members'] = $members[$planId][(int) $group['course']->student_id] ?? $group['members'];
         }
 
         $lastAttended = self::lastAttended(array_merge([], ...array_column($groups, 'members')));
@@ -95,10 +94,27 @@ final class StrandedBalances
                 'remaining' => $balance['remaining'],
                 'last_attended_date' => $last,
                 'days_since_last_attended' => $days,
+                'mixed_plan' => isset($mixed[$balance['package_id'] ?? 0]),
             ];
         }
 
         return $out;
+    }
+
+    /**
+     * Plans that a contract of another student links to or was debited on: their totals are not one student's.
+     * @param list<int> $planIds
+     * @return array<int, int> plan id by plan id
+     */
+    public static function mixedPlans(array $planIds): array
+    {
+        $foreign = static fn ($q) => $q->whereColumn('sc.StudentID', '<>', 'cp.student_id');
+
+        return DB::table('course_packages as cp')->whereIn('cp.id', $planIds)->where(static fn ($w) => $w
+            ->whereExists(static fn ($q) => $foreign($q->select(DB::raw(1))->from('StudentClass as sc')->whereColumn('sc.PackageID', 'cp.id')))
+            ->orWhereExists(static fn ($q) => $foreign($q->select(DB::raw(1))->from('package_session_ledger as l')
+                ->join('StudentClass as sc', 'sc.ID', '=', 'l.student_class_id')->whereColumn('l.package_id', 'cp.id'))))
+            ->pluck('cp.id', 'cp.id')->all();
     }
 
     /**
@@ -119,10 +135,8 @@ final class StrandedBalances
     }
 
     /**
-     * A single contract whose whole-lesson records already used everything bought: its stored counter drifted, which the
-     * data-quality card reports. `overused` is null for part-length lessons, where minutes are the balance.
-     *
-     * @param array<string, mixed> $balance
+     * A single contract whose whole-lesson records used everything bought: its counter drifted, which another card reports.
+     * @param array<string, mixed> $balance `overused` is null for part-length lessons, where minutes are the balance
      */
     private static function usedUpByRecords(array $balance): bool
     {
