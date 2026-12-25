@@ -36,6 +36,30 @@ import { computePackageNextTotal, packageMemberSessionSummary } from './packageS
   assert.equal(computePackageNextTotal({ mode: 'set', currentTotal: 8, value: 1.5 }).ok, false);
 }
 
+// #6612: 'set' needs the used count. Not sent (missing or null) is refused, a real 0 is allowed, 18 taught of 16 blocks 17.
+{
+  for (const usedSessions of [undefined, null]) {
+    const r = computePackageNextTotal({ mode: 'set', currentTotal: 16, value: 17, usedSessions });
+    assert.equal(r.ok, false);
+    assert.equal(r.nextTotal, null);
+    assert.match(r.error, /已用堂數/);
+  }
+  assert.equal(computePackageNextTotal({ mode: 'set', currentTotal: 16, value: 17, usedSessions: 0 }).nextTotal, 17);
+  assert.equal(computePackageNextTotal({ mode: 'set', currentTotal: 16, value: 17, usedSessions: 18 }).ok, false);
+  assert.equal(computePackageNextTotal({ mode: 'set', currentTotal: 16, value: 18, usedSessions: 18 }).nextTotal, 18);
+  // 加購 does not compare with the used count
+  assert.equal(computePackageNextTotal({ mode: 'add', currentTotal: 16, value: 4, usedSessions: null }).nextTotal, 20);
+}
+
+// #6612: a shared plan whose counts were not sent reads —, a real 0 reads 0
+{
+  const text = (c) => packageMemberSessionSummary({ PackageID: 9, ...c }, { completed: 1 }).text;
+  const unknown = '本科已上 1 堂｜方案共用 — 堂（已用 — / 剩 —）';
+  assert.equal(text({}), unknown);
+  assert.equal(text({ package_total_sessions: null, package_used_sessions: null, package_remaining_sessions: null }), unknown);
+  assert.equal(text({ package_total_sessions: 16, package_used_sessions: 0, package_remaining_sessions: 0 }), '本科已上 1 堂｜方案共用 16 堂（已用 0 / 剩 0）');
+}
+
 // add mode rejects non-positive
 {
   assert.equal(computePackageNextTotal({ mode: 'add', currentTotal: 8, value: 0 }).ok, false);
@@ -51,11 +75,11 @@ import { computePackageNextTotal, packageMemberSessionSummary } from './packageS
 // #806: shared-package member must read off the SHARED pool, never additive.
 // 周宏謙 pkg#115: total 12 / used 4 / remaining 8; two members each SessionCount=12.
 {
-  const math = { PackageID: 115, SessionCount: 12, package_total_sessions: 12, package_remaining_sessions: 8 };
+  const math = { PackageID: 115, SessionCount: 12, package_total_sessions: 12, package_remaining_sessions: 8, package_used_sessions: 4 };
   const r = packageMemberSessionSummary(math, { completed: 1 });
   assert.equal(r.isPackage, true);
   assert.equal(r.total, 12, 'pool total');
-  assert.equal(r.used, 4, 'used = total - remaining (pool), not the member-local 0');
+  assert.equal(r.used, 4, 'used = the pool count the server sent, not the member-local 0');
   assert.equal(r.remaining, 8, 'pool remaining');
   assert.match(r.text, /方案共用 12 堂（已用 4 \/ 剩 8）/);
   assert.doesNotMatch(r.text, /購買 12/, 'must not present per-subject 購買 (additive illusion)');
@@ -63,9 +87,20 @@ import { computePackageNextTotal, packageMemberSessionSummary } from './packageS
 
 // both subjects render the SAME pool numbers — adding them up is meaningless.
 {
-  const physics = { PackageID: 115, SessionCount: 12, package_total_sessions: 12, package_remaining_sessions: 8 };
+  const physics = { PackageID: 115, SessionCount: 12, package_total_sessions: 12, package_remaining_sessions: 8, package_used_sessions: 4 };
   const r = packageMemberSessionSummary(physics, { completed: 3 });
   assert.match(r.text, /本科已上 3 堂｜方案共用 12 堂（已用 4 \/ 剩 8）/);
+}
+
+// #6612: a single contract whose used count was not sent reads —; remaining is the server's, never purchased - used.
+{
+  const solo = { payment_type: 'session', sessions_purchased: 16, remaining_sessions: 4 };
+  const unknown = packageMemberSessionSummary(solo, { completed: null });
+  assert.equal(unknown.text, '已上 — / 購買 16 堂');
+  assert.equal(unknown.used, null);
+  assert.equal(unknown.remaining, 4);
+  assert.equal(packageMemberSessionSummary(solo, { completed: 0 }).text, '已上 0 / 購買 16 堂');
+  assert.equal(packageMemberSessionSummary({ ...solo, remaining_sessions: null }, { completed: 3 }).remaining, null);
 }
 
 // non-package session course keeps the per-course 購買 framing (unchanged).

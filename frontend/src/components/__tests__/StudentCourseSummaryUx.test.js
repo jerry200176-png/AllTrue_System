@@ -127,7 +127,9 @@ describe('StudentsList course summary UX', () => {
     ['role="progressbar"', ':aria-valuemax="courseProgress(course).total"', '堂數未設定，請編輯課程確認。', '月結'].forEach((marker) => expect(activeCourseSlice).toContain(marker));
     expect(source).toMatch(/import \{[^}]*\bcourseProgress\b[^}]*\} from '..\/lib\/courseMoneyState.js'/);
     expect(courseProgress({ payment_type: 'monthly', sessions_purchased: 8, remaining_sessions: 3 })).toBeNull();
-    expect(courseProgress({ payment_type: 'session', sessions_purchased: 8, remaining_sessions: 3 })).toMatchObject({ total: 8, used: 5 });
+    expect(courseProgress({ payment_type: 'session', sessions_purchased: 8, remaining_sessions: 3, sessions_used: 5 })).toMatchObject({ total: 8, used: 5 });
+    // #6612: without the server's used count there is no bar; the page never works it out.
+    expect(courseProgress({ payment_type: 'session', sessions_purchased: 8, remaining_sessions: 3 })).toBeNull();
   });
 
   it('preserves the existing course actions behind the disclosure', () => {

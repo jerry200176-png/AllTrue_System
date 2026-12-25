@@ -6,7 +6,7 @@
     <div class="form-group">
       <label for="purchase-sheet-sessions">{{ sessionsLabel }}</label>
       <input :disabled="submitting" class="tw:text-tpl-body" id="purchase-sheet-sessions" v-model.number="form.sessions" type="number" min="1" step="1" data-testid="purchase-sheet-sessions" />
-      <span v-if="isPackageMode" class="field-hint">目前共用總堂數 {{ currentTotal }} 堂，已使用 {{ usedSessions }} 堂。</span>
+      <span v-if="isPackageMode" class="field-hint">目前共用總堂數 {{ currentTotal }} 堂，已使用 {{ usedSessions ?? '—' }} 堂。</span>
     </div>
     <div v-if="!isPackageMode" class="form-group">
       <label for="purchase-sheet-start">新批次開始日期</label>
@@ -59,7 +59,7 @@
       <div class="form-group">
         <label for="purchase-modal-sessions">{{ sessionsLabel }}</label>
         <input :disabled="submitting" class="tw:text-tpl-body" id="purchase-modal-sessions" v-model.number="form.sessions" type="number" min="1" step="1" />
-        <span v-if="isPackageMode" class="field-hint">目前共用總堂數 {{ currentTotal }} 堂，已使用 {{ usedSessions }} 堂。</span>
+        <span v-if="isPackageMode" class="field-hint">目前共用總堂數 {{ currentTotal }} 堂，已使用 {{ usedSessions ?? '—' }} 堂。</span>
       </div>
       <div v-if="!isPackageMode" class="form-group">
         <label for="purchase-modal-start">新批次開始日期</label>

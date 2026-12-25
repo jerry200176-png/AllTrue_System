@@ -284,6 +284,43 @@ describe('useCourseSessionsDisplay', () => {
     if (scheduledCount) expect(planning.message).toContain('已排 1／購買 8 堂，尚有 7 堂未安排');
   });
 
+  it('shows the used and remaining counts the server sent and never counts lesson rows (#6612)', () => {
+    const rows = ['2026-08-01', '2026-08-08', '2026-08-15'].map((date, i) => sessionViewModelFromClassSessionsRow({
+      id: i + 1, student_class_id: 9601, session_date: date, start_time: '10:00', end_time: '12:00', status: 'attended',
+    }));
+    const display = useCourseSessionsDisplay({
+      sessionsByCourse: ref({ 9601: rows }),
+      completedSessionDatesByCourse: ref({}),
+      fetchClassSessionsFn: vi.fn(),
+      supabase: { auth: { getSession: vi.fn() } },
+      branchId: ref(1),
+    });
+    // Shared plan: the plan's numbers, not this subject's own counters (7 left / 9 used).
+    const member = {
+      id: 9601, ScheduleMode: 'count', payment_type: 'session', PackageID: 11, sessions_purchased: 16, remaining_sessions: 7, sessions_used: 9,
+      package_total_sessions: 16, package_remaining_sessions: 0, package_used_sessions: 18,
+    };
+    expect(display.getUsedSessions(member)).toBe(18);
+    expect(display.displayRemainingSessions(member)).toBe(0);
+    // Single contract: both numbers as sent.
+    const single = { id: 9601, ScheduleMode: 'count', payment_type: 'session', sessions_purchased: 10, remaining_sessions: 4, sessions_used: 5 };
+    expect(display.getUsedSessions(single)).toBe(5);
+    expect(display.displayRemainingSessions(single)).toBe(4);
+    // Not sent: unknown, even though three attended rows are loaded.
+    const unsent = { id: 9601, ScheduleMode: 'count', payment_type: 'session', sessions_purchased: 10 };
+    expect(display.getUsedSessions(unsent)).toBeNull();
+    expect(display.displayRemainingSessions(unsent)).toBeNull();
+    expect(display.displayRemainingSessions({ ...unsent, PackageID: 11 })).toBeNull();
+    // An explicit null is not sent either; a real 0 is 0.
+    const nulls = { ...unsent, remaining_sessions: null, RemainingSessions: null, sessions_used: null, package_remaining_sessions: null, package_used_sessions: null };
+    for (const course of [nulls, { ...nulls, PackageID: 11 }]) {
+      expect(display.getUsedSessions(course)).toBeNull();
+      expect(display.displayRemainingSessions(course)).toBeNull();
+    }
+    expect(display.displayRemainingSessions({ ...nulls, PackageID: 11, package_remaining_sessions: 0 })).toBe(0);
+    expect(display.displayRemainingSessions({ ...nulls, remaining_sessions: 0 })).toBe(0);
+  });
+
   it('keeps the shared package overuse warning when a member has only a projected date', () => {
     const course = {
       id: 9501, ScheduleMode: 'count', payment_type: 'session', package_id: 11,
