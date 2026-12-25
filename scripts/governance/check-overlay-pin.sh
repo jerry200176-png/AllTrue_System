@@ -23,7 +23,7 @@ if [[ -z "$OVERLAY" ]]; then
     OVERLAY=/home/jerry/workspace/sunrise-cafe/docs/governance/OVERLAY.md
   else
     TMP=$(mktemp)
-    if curl -fsSL "https://raw.githubusercontent.com/jerry200176-png/sunrise-cafe/main/docs/governance/OVERLAY.md" -o "$TMP"; then
+    if curl -fsSL --retry 3 --retry-delay 2 --retry-max-time 30 --max-time 20 "https://raw.githubusercontent.com/jerry200176-png/sunrise-cafe/main/docs/governance/OVERLAY.md" -o "$TMP"; then
       OVERLAY="$TMP"
     else
       fail "cannot fetch sunrise OVERLAY.md; refusing unverified cached SUNRISE_OVERLAY_PIN"
