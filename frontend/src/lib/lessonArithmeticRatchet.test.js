@@ -9,7 +9,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 /** Lower this when places go away. Raising it means a screen started counting lessons by itself. */
-const BASELINE = 31;
+const BASELINE = 30;
 
 const NAME = String.raw`(?:[\w$]*(?:[sS]essions?|[lL]essons?|[pP]urchased|[rR]emaining|Used|_used)|\bused|\bpool(?:Total|Taught))\b(?:\.value)?`;
 const TAIL = String.raw`(?:\([^()\n]*\))?(?: \?\? \d+)?\)*`; // call arguments, `?? 0`, closing brackets

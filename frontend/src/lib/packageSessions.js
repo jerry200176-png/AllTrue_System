@@ -1,5 +1,5 @@
 import { isSessionModeCourse } from './sessionPlanningStatus.js';
-import { isPackageMember, poolTotalSessions, poolRemainingSessions, poolUsedSessions, purchasedSessions } from './courseMoneyState.js';
+import { isPackageMember, ownRemainingSessions, poolTotalSessions, poolRemainingSessions, poolUsedSessions, purchasedSessions } from './courseMoneyState.js';
 
 /**
  * Pure helpers for shared-package (共用方案) total-session edits.
@@ -72,7 +72,7 @@ export function computePackageNextTotal({ mode, currentTotal, value, usedSession
  *
  * @param {Object} course   StudentClass row (with package_* fields when pooled)
  * @param {Object} [counts]
- * @param {number} [counts.completed] this course's completed sessions
+ * @param {number|null} [counts.completed] this course's completed sessions; null = the server did not send it
  * @param {number} [counts.cancelled] cancelled sessions to annotate
  * @returns {{ isPackage: boolean, total: number|null, used: number|null, remaining: number|null, purchased: number|null, text: string }}
  */
@@ -112,9 +112,9 @@ export function packageMemberSessionSummary(course, { completed = 0, cancelled =
   return {
     isPackage: false,
     total: purchased,
-    used: done,
-    remaining: Math.max(0, purchased - done),
+    used: completed == null ? null : done,
+    remaining: ownRemainingSessions(course),
     purchased,
-    text: `已上 ${done} / 購買 ${purchased} 堂${cancelledSuffix}`,
+    text: `已上 ${completed == null ? '—' : done} / 購買 ${purchased} 堂${cancelledSuffix}`,
   };
 }

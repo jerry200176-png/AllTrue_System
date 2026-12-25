@@ -29,6 +29,20 @@ async function open(course) {
   return state;
 }
 
+describe('single contract used count on the course page', () => {
+  it.each([
+    ['missing', {}, '上課日期（已上 — / 購買 16 堂）'],
+    ['null', { sessions_used: null }, '上課日期（已上 — / 購買 16 堂）'],
+    ['a real 0', { sessions_used: 0 }, '上課日期（已上 0 / 購買 16 堂）'],
+    ['12', { sessions_used: 12 }, '上課日期（已上 12 / 購買 16 堂）'],
+  ])('expanded title when used is %s', async (_name, counts, title) => {
+    const state = await open({ ...plan({}), PackageID: null, package_total_sessions: null, remaining_sessions: 4, ...counts });
+    state.expandedDates = new Set([7001]);
+    await flushPromises();
+    expect(wrapper.get('.dates-panel-title').text()).toBe(title);
+  });
+});
+
 // #6612: a count the server did not send is unknown, never 0.
 describe('shared plan counts on the course page', () => {
   it.each([

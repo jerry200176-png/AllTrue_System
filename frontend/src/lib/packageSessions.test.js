@@ -92,6 +92,17 @@ import { computePackageNextTotal, packageMemberSessionSummary } from './packageS
   assert.match(r.text, /本科已上 3 堂｜方案共用 12 堂（已用 4 \/ 剩 8）/);
 }
 
+// #6612: a single contract whose used count was not sent reads —; remaining is the server's, never purchased - used.
+{
+  const solo = { payment_type: 'session', sessions_purchased: 16, remaining_sessions: 4 };
+  const unknown = packageMemberSessionSummary(solo, { completed: null });
+  assert.equal(unknown.text, '已上 — / 購買 16 堂');
+  assert.equal(unknown.used, null);
+  assert.equal(unknown.remaining, 4);
+  assert.equal(packageMemberSessionSummary(solo, { completed: 0 }).text, '已上 0 / 購買 16 堂');
+  assert.equal(packageMemberSessionSummary({ ...solo, remaining_sessions: null }, { completed: 3 }).remaining, null);
+}
+
 // non-package session course keeps the per-course 購買 framing (unchanged).
 {
   const solo = { payment_type: 'session', SessionCount: 8, sessions_purchased: 8 };
