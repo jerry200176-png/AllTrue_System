@@ -5,6 +5,7 @@ namespace App\Services\Scheduling;
 use App\Models\ClassSession;
 use App\Models\StudentClass;
 use App\Models\StudentSignIn;
+use App\Services\LessonBalance;
 use App\Services\SessionDeductionService;
 use App\Support\SessionStatus;
 use Illuminate\Support\Collection;
@@ -74,6 +75,24 @@ final class ContractScheduleQuota
         $usage ??= self::usage([(int) $course->ID])[(int) $course->ID] ?? null;
 
         return $usage === null ? null : max(0, $bought - $usage['used']);
+    }
+
+    /**
+     * True only when it is known that no lesson is left: a standalone count contract by lessonsLeft(), a member of a
+     * lesson-count plan by the plan's own balance (#6627). Monthly, no lesson count and an unknown balance are false.
+     */
+    public static function isUsedUp(StudentClass $course): bool
+    {
+        if ((string) ($course->ScheduleMode ?? 'count') !== 'count') {
+            return false;
+        }
+        if ((int) $course->PackageID > 0) {
+            $plan = app(LessonBalance::class)->forCourses([(int) $course->ID])[(int) $course->ID] ?? null;
+
+            return $plan !== null && $plan['package_id'] !== null && $plan['purchased'] > 0 && $plan['remaining'] === 0;
+        }
+
+        return self::lessonsLeft($course, (int) $course->SessionCount) === 0;
     }
 
     /**

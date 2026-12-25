@@ -11,6 +11,7 @@ use App\Models\ScheduleAuditLog;
 use App\Models\StudentClass;
 use App\Models\StudentSignIn;
 use App\Services\Scheduling\ClassSessionDeleteGuard;
+use App\Services\Scheduling\ContractScheduleQuota;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -766,6 +767,11 @@ class CourseLeaveCascadeService
         // is meant to prevent (in-app #219).
         if ($course && (int) ($course->Stop ?? 0) === 1) {
             return [self::fetchCourseSessionRows($courseId), $course->EndDate ? Carbon::parse($course->EndDate)->toDateString() : null, null];
+        }
+        // #6627: a used-up contract is owed no lesson, so cancelling one just cancels it. The tail used to be refused (422)
+        // when the renewal already held that slot, and the leftover lesson could not be removed. Leave is unchanged.
+        if ($course && strtolower((string) $leaveSession->Status) === 'cancelled' && ContractScheduleQuota::isUsedUp($course)) {
+            return [self::fetchCourseSessionRows($courseId), null, null];
         }
         $sessions = ClassSession::query()
             ->where('StudentClassID', $courseId)

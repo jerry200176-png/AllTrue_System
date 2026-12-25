@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-25-used-up-cancel
+    published_at: "2026-12-25"
+    audiences:
+      - director
+    importance: digest
+    title: 堂數用完的課可以直接取消
+    summary: 合約堂數用完後多出來的課，取消時不再往後補一堂，也不會被擋。
+    items:
+      - category: fixed
+        text: 堂數用完的合約取消課，就只取消那一堂；還有堂數的照舊往後補。
+      - category: fixed
+        text: 堂數制課程改開課日或時段後存檔，結束日會保留。
+    source_refs:
+      - "changelog:2026-12-25:used-up-contract-cancel-no-replacement"
