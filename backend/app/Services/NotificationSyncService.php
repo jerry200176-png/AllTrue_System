@@ -51,6 +51,8 @@ class NotificationSyncService
             self::buildLearningNotifications($scopedCampusIds),
             self::buildPendingSwipeNotifications($scopedCampusIds)
         );
+        // Last stop before writing: a student who changed campus while a builder was loading them is left to that campus's own sync.
+        $activeByKey = array_filter($activeByKey, fn (array $row): bool => self::inScope((int) $row['CampusID'], $scopedCampusIds));
 
         // One notice per owed debt: an overdue-Invoice notice (it carries the paid amount, due date and
         // overdue tier) wins over the per-course notice for the same (campus, course); the per-course
@@ -509,6 +511,7 @@ class NotificationSyncService
         if ($onResolver) {
             $estimateOnly = []; // the resolver branch below already skips them
         }
+        $balances = app(LessonBalance::class)->forCourses($classes->modelKeys());
         foreach ($classes->keyBy(fn (StudentClass $c) => (int) $c->getAttribute('ID')) as $classId => $class) {
             $student = $class->student;
             if (!$student || isset($estimateOnly[$classId])) {
@@ -521,7 +524,7 @@ class NotificationSyncService
             }
 
             $campusId = (int) ($student->CampusID ?? 0);
-            $remaining = (int) ($class->RemainingSessions ?? 0);
+            $remaining = $balances[$classId]['remaining'] ?? null; // null = not known: say nothing rather than "0 left"
             $isUnpaid = (int) ($class->Paid ?? 0) === 0;
             $charge = (int) ($class->Charge ?? $class->Pay ?? 0);
             $subject = self::displaySubjectForClass($class);
@@ -530,7 +533,7 @@ class NotificationSyncService
             $label = $partial ? '部分已繳' : '未繳費';
             $title = "{$student->name} {$subject} {$label}";
             // Date-mode courses have no session countdown; the command also reminds those parents.
-            $body = ($class->ScheduleMode ?? null) === 'count' ? "剩餘 {$remaining} 堂，狀態：{$label}" : "狀態：{$label}";
+            $body = ($class->ScheduleMode ?? null) === 'count' && $remaining !== null ? "剩餘 {$remaining} 堂，狀態：{$label}" : "狀態：{$label}";
             if ($partial) {
                 $body .= '，已繳 ' . (int) ($resolved['applied'] ?? 0) . '，尚欠 ' . (int) ($resolved['outstanding'] ?? 0);
             }
@@ -539,7 +542,7 @@ class NotificationSyncService
             $rows[$sourceKey] = [
                 'CampusID' => $campusId,
                 'Type' => 'tuition',
-                'Severity' => ($remaining <= 0 || $isUnpaid) ? 'high' : 'medium',
+                'Severity' => (($remaining !== null && $remaining <= 0) || $isUnpaid) ? 'high' : 'medium',
                 'Title' => $title,
                 'Body' => $body,
                 'SourceType' => 'StudentClass',
@@ -578,15 +581,12 @@ class NotificationSyncService
     {
         // 已繳費但剩 1–2 堂：續課／加購提醒。未繳費者已由 buildTuitionNotifications 處理，避免同一課程兩則通知。
         $query = StudentClass::query()
-            ->with(['student', 'subjectRecord', 'coursePackage'])
             ->where('Stop', 0)
             ->where('ScheduleMode', 'count')
             ->where(function ($q) {
                 $q->whereRaw("LOWER(TRIM(COALESCE(ClassType, ''))) <> ?", ['tutoring']);
             })
-            ->where(fn ($q) => $q->effectivelyPaid())
-            ->where('RemainingSessions', '<=', 2)
-            ->where('RemainingSessions', '>', 0); // 僅提醒 1–2 堂（0 堂不列入低堂數推播）
+            ->where(fn ($q) => $q->effectivelyPaid());
 
         if (!empty($campusIds)) {
             $query->whereHas('student', function ($sub) use ($campusIds) {
@@ -594,16 +594,39 @@ class NotificationSyncService
             });
         }
 
+        // 僅提醒 1–2 堂（0 堂、堂數不明都不列入低堂數推播）；同一共用方案只提醒一次，掛在編號最小的那一科。
+        $read = (clone $query)->get(['ID', 'StudentID', 'PackageID'])->keyBy('ID');
+        $low = array_filter(
+            app(LessonBalance::class)->forCourses($read->modelKeys()),
+            static fn (array $b): bool => $b['remaining'] !== null && $b['remaining'] > 0 && $b['remaining'] <= 2
+        );
+
+        // The rows are read again through the same scope, after the balances: a contract that was stopped, unpaid or moved to
+        // another campus, student or plan in between is dropped, never shown with the old number. The next sync judges it afresh.
         $rows = [];
-        foreach ($query->get() as $class) {
+        $plansSeen = [];
+        foreach ($query->with(['student', 'subjectRecord', 'coursePackage'])->whereIn('ID', array_keys($low))->orderBy('ID')->get() as $class) {
             $student = $class->student;
-            if (!$student) {
+            $before = $read->get((int) $class->ID);
+            // The student is loaded by a query of its own, after the campus filter: check the campus the row would be written to.
+            if (!$student || !self::inScope((int) $student->CampusID, $campusIds) || (int) $class->StudentID !== (int) $before->StudentID || (int) $class->PackageID !== (int) $before->PackageID) {
                 continue;
+            }
+            $planId = $low[(int) $class->ID]['package_id'];
+            if ($planId !== null) {
+                $plan = $class->coursePackage;
+                // A closed plan is not chased for a renewal, as in the director's list, even when its members were left open.
+                if (isset($plansSeen[$planId]) || !$plan || (int) $plan->id !== $planId || $plan->stop
+                    || (int) $plan->student_id !== (int) $student->id || (int) $plan->campus_id !== (int) $student->CampusID) {
+                    continue;
+                }
+                $plansSeen[$planId] = true;
             }
 
             $campusId  = (int) ($student->CampusID ?? 0);
-            $remaining = (int) ($class->RemainingSessions ?? 0);
-            $subject   = self::displaySubjectForClass($class);
+            $remaining = (int) $low[(int) $class->ID]['remaining'];
+            $planName  = $planId !== null ? trim((string) $class->coursePackage->name) : '';
+            $subject   = $planName !== '' ? $planName : self::displaySubjectForClass($class);
             $severity  = $remaining <= 1 ? 'high' : 'medium';
 
             $sourceKey = "low_sessions:{$campusId}:{$class->ID}";
@@ -860,6 +883,12 @@ class NotificationSyncService
         }
 
         return $rows;
+    }
+
+    /** @param array<int> $campusIds empty = every campus (super_admin) */
+    private static function inScope(int $campusId, array $campusIds): bool
+    {
+        return $campusIds === [] || in_array($campusId, array_map('intval', $campusIds), true);
     }
 
     private static function displaySubjectForClass(StudentClass $class): string

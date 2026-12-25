@@ -36,6 +36,7 @@ class WriteRouteInverseRatchetTest extends TestCase
         $actual = array_values(array_unique($actual));
         sort($actual);
 
+        $rawLines = [];
         $listed = [];
         $undeclared = [];
         foreach (file(base_path('tests/Fixtures/write_route_inverses.txt'), FILE_IGNORE_NEW_LINES) ?: [] as $line) {
@@ -43,12 +44,20 @@ class WriteRouteInverseRatchetTest extends TestCase
             if ($line === '' || str_starts_with($line, '#')) {
                 continue;
             }
+            $rawLines[] = $line;
             [$route, $inverse] = array_map('trim', explode('=>', $line, 2) + [1 => '']);
             $listed[] = $route;
             if ($inverse === '') {
                 $undeclared[] = $route;
             }
         }
+        $sortedRawLines = $rawLines;
+        sort($sortedRawLines, SORT_STRING);
+        $this->assertSame(
+            $sortedRawLines,
+            $rawLines,
+            'Keep tests/Fixtures/write_route_inverses.txt sorted alphabetically (SORT_STRING) so concurrent PRs do not collide at EOF (#6617).'
+        );
         sort($listed);
 
         $this->assertSame(

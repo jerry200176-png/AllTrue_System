@@ -8,6 +8,7 @@ use App\Support\DeadlockRetry;
 use App\Support\SessionStatus;
 use App\Models\StudentClass;
 use Carbon\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class ExceptionWorkflowCandidateGenerator
@@ -297,10 +298,7 @@ class ExceptionWorkflowCandidateGenerator
             ->where(function ($query) {
                 $query->where('sc.Stop', 0)
                     ->orWhereNull('sc.Stop')
-                    ->orWhere(function ($stoppedQuery) {
-                        $stoppedQuery->where('sc.Stop', 1)
-                            ->where('sc.RemainingSessions', '>', 0);
-                    });
+                    ->orWhere('sc.Stop', 1); // kept only while it has lessons left: withoutUsedUpContracts()
             })
             ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses())
             ->where(fn ($q) => $q->whereRaw(StudentClass::teachingCampusSql().' <> ?', [$targetCampus])->when(!$trial, fn ($l) => $l->orWhereRaw("LOWER(COALESCE(sc.ClassType, '')) <> ?", ['trial'])))
@@ -314,9 +312,9 @@ class ExceptionWorkflowCandidateGenerator
             ->whereDate('cs.SessionDate', '>=', $start->toDateString())
             ->whereDate('cs.SessionDate', '<=', $end->toDateString())
             ->where('cs.id', '!=', (int) $workflow->getAttribute('class_session_id'))
-            ->get(['cs.SessionDate', 'cs.StartTime', 'cs.EndTime']);
+            ->get(['cs.SessionDate', 'cs.StartTime', 'cs.EndTime', 'sc.ID as contract_id', 'sc.Stop as contract_stop']);
 
-        foreach ($sessions as $session) {
+        foreach ($this->withoutUsedUpContracts($sessions, $courseId) as $session) {
             $this->markBusySlots(
                 $busy,
                 Carbon::parse($session->SessionDate)->toDateString(),
@@ -341,10 +339,7 @@ class ExceptionWorkflowCandidateGenerator
                 $query->whereNull('sc.ID')
                     ->orWhere('sc.Stop', 0)
                     ->orWhereNull('sc.Stop')
-                    ->orWhere(function ($stoppedQuery) {
-                        $stoppedQuery->where('sc.Stop', 1)
-                            ->where('sc.RemainingSessions', '>', 0);
-                    });
+                    ->orWhere('sc.Stop', 1); // as above
             })
             ->where(function ($query) use ($trial, $targetCampus) {
                 $query->whereRaw('COALESCE(sc.teaching_campus_id, st.CampusID, s.branch_id) <> ?', [$targetCampus])
@@ -359,9 +354,9 @@ class ExceptionWorkflowCandidateGenerator
             })
             ->whereDate('s.schedule_date', '>=', $start->toDateString())
             ->whereDate('s.schedule_date', '<=', $end->toDateString())
-            ->get(['s.schedule_date', 's.start_time', 's.end_time']);
+            ->get(['s.schedule_date', 's.start_time', 's.end_time', 'sc.ID as contract_id', 'sc.Stop as contract_stop']);
 
-        foreach ($schedules as $schedule) {
+        foreach ($this->withoutUsedUpContracts($schedules, $courseId) as $schedule) {
             $this->markBusySlots(
                 $busy,
                 Carbon::parse($schedule->schedule_date)->toDateString(),
@@ -371,6 +366,28 @@ class ExceptionWorkflowCandidateGenerator
         }
 
         return $busy;
+    }
+
+    /**
+     * A stopped contract's lessons hold the student's time only while it is known to have lessons left. When the case
+     * belongs to a single contract, every stopped contract keeps its stored number, plan members included, so an ordinary
+     * course is offered the same times as before; reading the plan there too is an open decision on #6612.
+     */
+    private function withoutUsedUpContracts(Collection $rows, int $courseId): Collection
+    {
+        $stoppedIds = $rows->filter(static fn ($row): bool => (int) $row->contract_stop === 1)->pluck('contract_id')->unique()->values()->all();
+        if ($stoppedIds === []) {
+            return $rows;
+        }
+        $lessons = app(LessonBalance::class);
+        $inSharedPlan = ($lessons->forCourses([$courseId])[$courseId]['package_id'] ?? null) !== null;
+        $balances = $inSharedPlan ? $lessons->forCourses($stoppedIds) : $lessons->forContracts($stoppedIds);
+
+        return $rows->filter(static function ($row) use ($balances): bool {
+            $remaining = $balances[(int) $row->contract_id]['remaining'] ?? null;
+
+            return (int) $row->contract_stop !== 1 || ($remaining !== null && $remaining > 0);
+        });
     }
 
     /** @param array<string, array<int, true>> $busy */
