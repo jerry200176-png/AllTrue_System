@@ -35,6 +35,26 @@ describe('ContractCard', () => {
     expect(w.find('[data-testid="contract-unscheduled"]').exists()).toBe(false);
   });
 
+  it('an ordinary course whose API says package_remaining_sessions: null keeps its own count, open and closed', async () => {
+    authedFetch.mockResolvedValueOnce(respond({ ...COVERAGE, package_remaining_sessions: null }));
+    const w = mount(ContractCard, { props: { focused: true, course: { id: 9, subject: '數學' } } });
+    await flushPromises();
+
+    expect(w.find('[data-testid="contract-left"]').text()).toBe('剩 3 堂');
+    expect(w.find('[data-testid="contract-summary"]').text()).toContain('共 4 堂');
+    await w.find('[data-testid="contract-toggle"]').trigger('click');
+    expect(w.find('[data-testid="contract-left-line"]').text()).toBe('剩 3 堂');
+    expect(w.text()).not.toContain('共用方案剩');
+  });
+
+  it('a shared plan with nothing left says 0, not the course\'s own count', async () => {
+    authedFetch.mockResolvedValueOnce(respond({ ...COVERAGE, unscheduled_count: 0, package_remaining_sessions: 0 }));
+    const w = mount(ContractCard, { props: { focused: true, course: { id: 9, subject: '數學', package_id: 3 } } });
+    await flushPromises();
+
+    expect(w.find('[data-testid="contract-left"]').text()).toBe('共用方案剩 0 堂');
+  });
+
   it('shows title, full memo, month groups, payment state and unscheduled count', async () => {
     authedFetch.mockResolvedValueOnce(respond(COVERAGE));
     const w = mount(ContractCard, { props: { focused: true, course: { id: 9, subject: '數學' } } });

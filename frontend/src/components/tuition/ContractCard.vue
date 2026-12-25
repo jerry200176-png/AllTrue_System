@@ -231,7 +231,8 @@ const unscheduled = computed(() => Number(data.value?.unscheduled_count || 0));
 const heldCount = computed(() => sessions.value.filter((s) => HELD.includes(s.status)).length);
 const upcomingCount = computed(() => sessions.value.filter((s) => UPCOMING.includes(s.status)).length + unscheduled.value);
 // in-app #686: a shared-plan course has no count of its own; the server sends the plan's remaining lessons.
-const poolLeft = computed(() => finiteOrNull(data.value?.package_remaining_sessions));
+// null means "not a shared plan" (finiteOrNull would read it as 0); a real 0 means the plan is used up.
+const poolLeft = computed(() => (data.value?.package_remaining_sessions == null ? null : finiteOrNull(data.value.package_remaining_sessions)));
 const leftCount = computed(() => poolLeft.value ?? upcomingCount.value);
 const leftLabel = computed(() => (poolLeft.value != null ? '共用方案剩' : '剩'));
 const notCountedCount = computed(() => sessions.value.filter((s) => !billable(s)).length);
