@@ -100,3 +100,10 @@ assert.equal(
 );
 
 console.log('trustDecisionDisplay.test.js: all assertions passed');
+
+// #6627: this list checks lessons left and the calendar, not whether money was received.
+assert.equal(
+  trustDecisionTitle({ key: 'stranded_paid', title: '3 堂還有剩餘，但沒有排未來的課', people: [{ student_id: 5, student_name: '測試生' }] }),
+  '測試生：還有堂數，沒排未來的課',
+  'stranded title does not claim payment',
+);
