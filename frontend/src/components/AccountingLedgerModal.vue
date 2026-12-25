@@ -1709,5 +1709,10 @@ const anomalyLabel = (code) => labelMap({
   .ledger-modal{width:100vw;padding:16px}
   .ledger-sticky-pay{bottom:-16px;margin:16px -16px -16px;padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px))}
 }
+@media (max-width:640px){
+  /* the phone bottom nav (z-index above this drawer) must not cover the last row: the drawer ends above it */
+  .ledger-overlay{bottom:calc(56px + env(safe-area-inset-bottom,0px))}
+  .ledger-modal{height:100%}
+}
 </style>
 
