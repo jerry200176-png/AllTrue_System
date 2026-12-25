@@ -28,6 +28,10 @@ async function installAdmissionMocks(page, mode = 'normal') {
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
+    if (url.pathname.endsWith('/branches')) {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ id: 1, name: '大安分校' }, { id: 2, name: '木柵分校' }]) });
+      return;
+    }
     if (url.pathname === '/api/v1/admission-inquiries' && request.method() === 'GET') {
       if (mode === 'loading') return new Promise(() => {});
       if (mode === 'error') {
@@ -106,11 +110,11 @@ test.describe('Admissions Director workflow real Vue page', () => {
     await expect(page.getByRole('button', { name: '由我負責' })).toBeVisible();
     await page.getByRole('button', { name: /家長已明確預約/ }).click();
     await expect(page.getByRole('button', { name: '建立試聽（帶入學生資料）' })).toBeVisible();
-    const copy = page.getByRole('button', { name: '複製連結（公開問班）', exact: true });
-    await expect(copy).toContainText('複製連結');
+    const copy = page.getByRole('button', { name: '複製大安分校問班連結', exact: true });
+    await expect(copy).toContainText('複製大安分校問班連結');
     await expect(page.getByRole('button', { name: '查看表單（公開問班）', exact: true })).toContainText('查看表單');
     await copy.click();
-    await expect(page.getByRole('button', { name: '已複製連結' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '已複製大安分校問班連結' })).toBeVisible();
   });
 
   test('makes empty and loading states explicit', async ({ page }) => {
@@ -118,7 +122,7 @@ test.describe('Admissions Director workflow real Vue page', () => {
     await page.setViewportSize({ width: 412, height: 915 });
     await page.goto('/pilot-mount.html?page=admissions&branch=1');
     await expect(page.getByRole('heading', { name: '目前沒有新詢問' })).toBeVisible();
-    await expect(page.getByRole('button', { name: '複製公開問班連結' }).last()).toBeVisible();
+    await expect(page.getByRole('button', { name: '複製大安分校問班連結' }).last()).toBeVisible();
 
     await page.unroute('**/api/v1/**');
     await installAdmissionMocks(page, 'loading');

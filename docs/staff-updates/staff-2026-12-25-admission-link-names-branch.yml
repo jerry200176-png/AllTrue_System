@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-25-admission-link-names-branch
+    published_at: "2026-12-25"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 問班連結按鈕會寫出分校名
+    summary: 複製問班連結的按鈕直接顯示是哪一個分校，貼出去前一眼看得出來。
+    items:
+      - category: fixed
+        text: 按鈕改成「複製○○分校問班連結」，沒選分校時不能複製。
+    source_refs:
+      - "changelog:2026-12-25:admission-link-names-branch"
