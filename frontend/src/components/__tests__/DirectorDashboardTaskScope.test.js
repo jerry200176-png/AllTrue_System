@@ -276,7 +276,7 @@ describe('director home and the work behind each count', () => {
     await open({ security: () => reply({ data: { mcp: { eligible: true } } }) });
     await view.get('[data-testid="ai-connect-entry"]').trigger('click');
     expect(view.emitted('navigate')).toEqual([[{ target: 'profile', section: 'ai' }]]);
-    const app = readFileSync(new URL('../../App.vue', import.meta.url), 'utf8');
+    const app = readFileSync('src/App.vue', 'utf8');
     expect(app).toContain("target === 'profile' && ['notifications', 'ai'].includes(section)"); // the shell honours that section
   });
 
