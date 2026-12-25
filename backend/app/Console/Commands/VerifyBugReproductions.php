@@ -428,6 +428,17 @@ class VerifyBugReproductions extends Command
                             AND SUBSTRING(cs.EndTime, 1, 5) <= SUBSTRING(cs.StartTime, 1, 5)",
             ],
             [
+                'key' => 'taught_session_without_sign_in',
+                'label' => 'Taught lessons (since 2026-12-01, older than 2 days) with no live sign-in record (teacher hours not counted)',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM ClassSession cs
+                          WHERE LOWER(cs.Status) IN ('attended','completed','late')
+                            AND cs.SessionDate >= '2026-12-01'
+                            AND cs.SessionDate < DATE_SUB(CAST(:app_today AS DATE), INTERVAL 2 DAY)
+                            AND NOT EXISTS (SELECT 1 FROM StudentSingIn si
+                                            WHERE si.ClassSessionID = cs.id AND si.VoidedAt IS NULL)",
+            ],
+            [
                 'key' => 'invoice_net_payment_out_of_range',
                 'label' => 'Live invoices whose applied balance (positive non-void rows minus every reversal, same rule as Invoice::netPaidSql but not clamped at zero) is below zero or above the bill total',
                 'issue' => '#6590', 'enforced' => false,

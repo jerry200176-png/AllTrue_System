@@ -235,6 +235,32 @@ class VerifyBugReproductionsTest extends TestCase
         $this->assertFalse($result['enforced']);
     }
 
+    public function test_6590_taught_session_without_sign_in_ignores_voided_recent_and_untaught(): void
+    {
+        $key = 'taught_session_without_sign_in';
+        $sc = $this->course();
+        $row = ['StudentClassID' => $sc, 'StartTime' => '10:00', 'EndTime' => '11:00'];
+        $signIn = fn (int $sessionId, ?string $voided) => DB::table('StudentSingIn')->insert([
+            'StudentID' => 1, 'ClassSessionID' => $sessionId, 'SignInDT' => '2026-12-05 10:00:00', 'VoidedAt' => $voided,
+        ]);
+
+        $ok = DB::table('ClassSession')->insertGetId($row + ['SessionDate' => '2026-12-05', 'Status' => 'attended']);
+        $signIn($ok, null);
+        $this->assertSame(0, $this->condition($key)['count'], 'a lesson with a live sign-in is clean');
+
+        DB::table('ClassSession')->insert($row + ['SessionDate' => '2026-12-06', 'Status' => 'attended']);
+        $voided = DB::table('ClassSession')->insertGetId($row + ['SessionDate' => '2026-12-07', 'Status' => 'completed']);
+        $signIn($voided, '2026-12-08 00:00:00');
+        // Ignored: cancelled, before the cut-off date, and too recent to judge.
+        DB::table('ClassSession')->insert($row + ['SessionDate' => '2026-12-08', 'Status' => 'cancelled']);
+        DB::table('ClassSession')->insert($row + ['SessionDate' => '2026-11-20', 'Status' => 'attended']);
+        DB::table('ClassSession')->insert($row + ['SessionDate' => now()->toDateString(), 'Status' => 'attended']);
+
+        $result = $this->condition($key);
+        $this->assertSame(2, $result['count']);
+        $this->assertFalse($result['enforced']);
+    }
+
     private function course(array $over = []): int
     {
         static $n = 0;
