@@ -5609,7 +5609,8 @@ const persistEdit = async () => {
             .filter((slot) => slot.day >= 1 && slot.day <= 7),
           end_time: endTime,
           first_class_date: form.first_class_date || null,
-          end_date: form.payment_type === 'monthly' ? form.end_date || null : null,
+          // Count-mode CourseEditForm hides the end_date input; omit end_date so saving other fields never wipes EndDate (#6627).
+          ...(form.payment_type === 'monthly' ? { end_date: form.end_date || null } : {}),
           force_rebuild_if_mismatch: true,
         } : {};
         // A paid time-only edit never resubmits pricing or entitlement fields to their writers.
