@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-25-screens-show-server-lesson-counts
+    published_at: "2026-12-25"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 共用方案已用堂數顯示實際數字
+    summary: 方案上課超出購買時，課程管理會顯示實際已用堂數。
+    items:
+      - category: fixed
+        text: 以前已用最多只顯示到總堂數，現在超出的堂數也算進去。
+      - category: improved
+        text: 設定方案總堂數時，不能填得比實際已用堂數少。
+    source_refs:
+      - "changelog:2026-12-25:screens-show-server-lesson-counts"

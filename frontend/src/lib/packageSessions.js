@@ -1,5 +1,5 @@
 import { isSessionModeCourse } from './sessionPlanningStatus.js';
-import { isPackageMember, poolTotalSessions, poolRemainingSessions, purchasedSessions } from './courseMoneyState.js';
+import { isPackageMember, ownRemainingSessions, poolTotalSessions, poolRemainingSessions, poolUsedSessions, purchasedSessions } from './courseMoneyState.js';
 
 /**
  * Pure helpers for shared-package (共用方案) total-session edits.
@@ -21,13 +21,13 @@ import { isPackageMember, poolTotalSessions, poolRemainingSessions, purchasedSes
  * @param {('add'|'set')} args.mode
  * @param {number} args.currentTotal  current pooled total_sessions
  * @param {number} args.value         the user-entered number (delta for add, absolute for set)
- * @param {number} [args.usedSessions] sessions already consumed from the pool
+ * @param {number|null} [args.usedSessions] sessions already consumed from the pool; 'set' is refused while it is unknown
  * @returns {{ ok: boolean, nextTotal: number|null, error: string }}
  */
-export function computePackageNextTotal({ mode, currentTotal, value, usedSessions = 0 } = {}) {
+export function computePackageNextTotal({ mode, currentTotal, value, usedSessions = null } = {}) {
   const cur = Number(currentTotal);
   const val = Number(value);
-  const used = Number(usedSessions) || 0;
+  const used = usedSessions == null ? NaN : Number(usedSessions);
 
   if (!Number.isFinite(val)) {
     return { ok: false, nextTotal: null, error: '請輸入正確的堂數' };
@@ -36,6 +36,9 @@ export function computePackageNextTotal({ mode, currentTotal, value, usedSession
   if (mode === 'set') {
     if (!Number.isInteger(val) || val < 1) {
       return { ok: false, nextTotal: null, error: '請輸入正確的總堂數（需為大於 0 的整數）' };
+    }
+    if (!Number.isFinite(used)) {
+      return { ok: false, nextTotal: null, error: '找不到方案已用堂數，請先重新整理後再試' };
     }
     if (val < used) {
       return {
@@ -69,9 +72,9 @@ export function computePackageNextTotal({ mode, currentTotal, value, usedSession
  *
  * @param {Object} course   StudentClass row (with package_* fields when pooled)
  * @param {Object} [counts]
- * @param {number} [counts.completed] this course's completed sessions
+ * @param {number|null} [counts.completed] this course's completed sessions; null = the server did not send it
  * @param {number} [counts.cancelled] cancelled sessions to annotate
- * @returns {{ isPackage: boolean, total: number, used: number, remaining: number, purchased: number, text: string }}
+ * @returns {{ isPackage: boolean, total: number|null, used: number|null, remaining: number|null, purchased: number|null, text: string }}
  */
 export function packageMemberSessionSummary(course, { completed = 0, cancelled = 0 } = {}) {
   const done = Math.max(0, Number(completed) || 0);
@@ -80,16 +83,18 @@ export function packageMemberSessionSummary(course, { completed = 0, cancelled =
   const isPackage = isPackageMember(course);
 
   if (isPackage) {
-    const total = Math.max(0, poolTotalSessions(course) ?? 0);
-    const remaining = Math.max(0, poolRemainingSessions(course) ?? 0);
-    const used = Math.max(0, total - remaining);
+    // null = the server did not send it; shown as —, never as 0.
+    const atLeastZero = (n) => (n == null ? null : Math.max(0, n));
+    const total = atLeastZero(poolTotalSessions(course));
+    const remaining = atLeastZero(poolRemainingSessions(course));
+    const used = poolUsedSessions(course); // the server's count, same number as the 加購／設定總堂數 dialog (#6612)
     return {
       isPackage: true,
       total,
       used,
       remaining,
       purchased: total,
-      text: `本科已上 ${done} 堂｜方案共用 ${total} 堂（已用 ${used} / 剩 ${remaining}）${cancelledSuffix}`,
+      text: `本科已上 ${done} 堂｜方案共用 ${total ?? '—'} 堂（已用 ${used ?? '—'} / 剩 ${remaining ?? '—'}）${cancelledSuffix}`,
     };
   }
 
@@ -107,9 +112,9 @@ export function packageMemberSessionSummary(course, { completed = 0, cancelled =
   return {
     isPackage: false,
     total: purchased,
-    used: done,
-    remaining: Math.max(0, purchased - done),
+    used: completed == null ? null : done,
+    remaining: ownRemainingSessions(course),
     purchased,
-    text: `已上 ${done} / 購買 ${purchased} 堂${cancelledSuffix}`,
+    text: `已上 ${completed == null ? '—' : done} / 購買 ${purchased} 堂${cancelledSuffix}`,
   };
 }
