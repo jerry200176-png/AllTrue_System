@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Exports\StudentClassesExport;
+use App\Http\Controllers\ExportController;
 use App\Http\Controllers\FinanceController;
 use App\Models\Campus;
 use App\Models\ClassSession;
@@ -14,6 +15,7 @@ use App\Services\LessonBalance;
 use App\Services\StaffReads\StudentSnapshot;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
+use Maatwebsite\Excel\Facades\Excel;
 use Tests\TestCase;
 
 /** #6612 step 2: one read of a lesson balance; the AI tool, the export and the revenue sum return the same number. */
@@ -129,6 +131,42 @@ class LessonBalanceTest extends TestCase
         $this->assertSame(['total_sessions_sold' => 10, 'total_sessions_remaining' => 8, 'total_sessions_used' => 2], $this->revenue());
     }
 
+    /** The student moved campus and the old plan did not: the plan's own page refuses this campus, so these exits do too. */
+    public function test_a_plan_left_in_the_students_former_campus_is_not_read(): void
+    {
+        $former = Campus::factory()->create();
+        $plan = $this->plan(['campus_id' => $former->id, 'total_sessions' => 40]);
+        $course = $this->course(['PackageID' => $plan->id, 'SessionCount' => 5, 'UsedSessions' => 1, 'RemainingSessions' => 4]);
+
+        $export = $this->exportRows()[$course->ID];
+        $snapshot = $this->snapshotCourses()[$course->ID];
+        $this->assertSame([4, null], [$export['remaining_sessions'], $export['package_id']]);
+        $this->assertSame([4, null], [$snapshot['remaining_sessions'], $snapshot['shared_plan_id']]);
+        $this->assertSame(['total_sessions_sold' => 5, 'total_sessions_remaining' => 4, 'total_sessions_used' => 1], $this->revenue());
+    }
+
+    public function test_the_export_route_shows_plan_figures_only_for_the_callers_campuses(): void
+    {
+        [$package, $math] = $this->sharedPlan(20, debits: 6);
+        $director = new Request();
+        $director->attributes->add(['auth_role' => 'director', 'auth_campus_ids' => [(int) Campus::factory()->create()->id]]);
+        $superAdmin = new Request();
+        $superAdmin->attributes->add(['auth_role' => 'super_admin', 'auth_campus_ids' => []]);
+        $noCampus = new Request();
+        $noCampus->attributes->add(['auth_role' => 'director', 'auth_campus_ids' => []]);
+
+        foreach ([[$this->director(), 14, $package->id], [$director, 19, null], [$noCampus, 19, null], [$superAdmin, 14, $package->id]] as [$actor, $remaining, $planId]) {
+            Excel::fake();
+            app(ExportController::class)->studentClasses($actor);
+            Excel::assertDownloaded('student_classes.xlsx', function (StudentClassesExport $export) use ($math, $remaining, $planId): bool {
+                $row = $this->exportRows($export)[$math->ID];
+                $this->assertSame([$remaining, $planId], [$row['remaining_sessions'], $row['package_id']]);
+
+                return true;
+            });
+        }
+    }
+
     /** A monthly plan buys no lessons to share: its members keep their stored numbers, whatever the plan row says. */
     public function test_members_of_a_monthly_plan_keep_their_own_stored_numbers(): void
     {
@@ -189,9 +227,9 @@ class LessonBalanceTest extends TestCase
     }
 
     /** @return array<int, array<string, mixed>> export rows by contract id, keyed by their heading */
-    private function exportRows(): array
+    private function exportRows(?StudentClassesExport $export = null): array
     {
-        $export = new StudentClassesExport();
+        $export ??= new StudentClassesExport([(int) $this->campus->id]);
 
         return $export->collection()->mapWithKeys(static fn (StudentClass $row): array => [
             (int) $row->ID => array_combine($export->headings(), array_values($row->toArray())),
