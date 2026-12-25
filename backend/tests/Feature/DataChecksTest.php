@@ -317,6 +317,57 @@ final class DataChecksTest extends TestCase
         }
     }
 
+    /** Evidence tied to another campus's lesson, in both directions: whatever happens there, this campus's answer stays the same. */
+    public function test_the_answer_does_not_change_with_another_campus_lessons(): void
+    {
+        $other = $this->student((int) Campus::factory()->create()->id);
+        $theirs = $this->course(['StudentID' => $other->id]);
+        $closed = ['Stop' => 1, 'closed_reason' => 'settled', 'EndDate' => '2026-10-01', 'UsedSessions' => 0];
+        // Ours: two closed contracts and one running contract with 1 lesson bought, each debited or signed in on a lesson of theirs.
+        [$byDebit, $bySignIn, $running] = [$this->course($closed), $this->course($closed), $this->course(['SessionCount' => 1, 'RemainingSessions' => 1])];
+        $lessons = [$this->lesson($theirs, -90, 'completed'), $this->lesson($theirs, -91, 'completed'), $this->lesson($theirs, -92, 'completed')];
+        $this->debit($byDebit, $lessons[0]);
+        $this->signIn($bySignIn, $lessons[1]);
+        $this->debit($running, $lessons[2]);
+        // The other direction: their sign-in on our past lesson, and on a cancelled lesson of a closed contract.
+        $ours = $this->course(['RemainingSessions' => 0, 'UsedSessions' => 8]);
+        $cancelled = $this->course($closed);
+        $marks = [$this->signIn($theirs, $this->lesson($ours, -3, 'scheduled')), $this->signIn($theirs, $this->lesson($cancelled, -100, 'cancelled'))];
+        $plain = $this->course(['UsedSessions' => 3] + $closed);
+
+        $director = $this->token('A', (int) $this->campus->id);
+        $answer = fn (): array => [$this->get2([], $director)->assertOk()->json('data.rules'), $this->directorList()];
+        $nightly = static fn (): array => array_column(app(\App\Services\SessionDeductionMismatches::class)->closed()['settled'], 'student_class_id');
+        [$before, $all] = [$answer(), $nightly()];
+
+        DB::table('ClassSession')->whereIn('id', [$lessons[0]->id, $lessons[2]->id])->update(['Status' => 'voided']);
+        DB::table('ClassSession')->where('id', $lessons[1]->id)->update(['SessionDate' => '2027-06-01']);
+        DB::table('StudentSingIn')->whereIn('id', $marks)->update(['VoidedAt' => now()]);
+        $this->assertSame($before, $answer());
+
+        // Not a vacuous comparison: the nightly job, which keeps its own meaning, does move.
+        $this->assertSame([$byDebit->ID, $bySignIn->ID, $plain->ID], array_values(array_intersect($all, [$byDebit->ID, $bySignIn->ID, $plain->ID])));
+        $this->assertSame([$plain->ID], $nightly());
+        // The clean contract is still listed; the running one stays, with an unknown balance; the lesson they marked is left out.
+        $rules = collect($before[0])->keyBy('key');
+        $this->assertSame([$plain->ID], array_column($rules['settled_contract_count_mismatch']['rows'], 'student_class_id'));
+        $this->assertSame([[$running->ID, null]], array_map(static fn (array $r): array => [$r['student_class_id'], $r['remaining_sessions']],
+            $rules['balance_left_no_future_lesson']['rows']));
+        $this->assertSame(0, $rules['past_unmarked_lesson']['count']);
+    }
+
+    private function debit(StudentClass $course, ClassSession $lesson): void
+    {
+        DB::table('session_deduction_ledger')->insert(['student_class_id' => $course->ID, 'class_session_id' => $lesson->id,
+            'event_type' => 'deduct', 'source' => 'attendance', 'created_at' => now(), 'updated_at' => now()]);
+    }
+
+    private function signIn(StudentClass $course, ClassSession $lesson): int
+    {
+        return (int) DB::table('StudentSingIn')->insertGetId(['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID, 'TeacherID' => 1,
+            'ClassSessionID' => $lesson->id, 'SignInDT' => now(), 'SessionDeducted' => 1, 'Status' => 'present', 'MDT' => now()]);
+    }
+
     /** A suggestion must be a route that exists today. */
     public function test_every_suggested_action_is_a_registered_route(): void
     {

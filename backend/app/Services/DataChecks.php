@@ -71,7 +71,9 @@ final class DataChecks
                 continue;
             }
             $found = match ($key) {
-                'past_unmarked_lesson' => $this->lessons(ContractSessionSchedule::pastUnrecordedQuery(), $campusId, $limit),
+                // Whether another student's sign-in or debit marked the lesson is that student's state: such a lesson is left out.
+                'past_unmarked_lesson' => $this->lessons(ContractSessionSchedule::pastUnrecordedQuery()
+                    ->whereNotIn('cs.id', array_keys(SessionDeductionMismatches::foreignEvidence($campusId)['lessons'])), $campusId, $limit),
                 'lesson_before_contract_start' => $this->lessons(DB::table('ClassSession as cs')->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
                     ->whereRaw(ContractPeriod::SQL_BEFORE_START)->whereRaw("LOWER(COALESCE(cs.Status, '')) NOT IN ('cancelled', 'voided')"), $campusId, $limit),
                 'plan_overplanned', 'plan_used_up_still_open', 'plan_linked_to_other_student' => self::cut(($plans ??= $this->plans($campusId))[$key], $limit),
@@ -187,7 +189,7 @@ final class DataChecks
             'student_class_ids' => $row['student_class_ids'],
             'package_id' => $row['package_id'],
             'student_id' => $row['student_id'],
-            'remaining_sessions' => $row['mixed_plan'] ? null : $row['remaining'],
+            'remaining_sessions' => $row['balance_unsure'] ? null : $row['remaining'],
             'last_attended_date' => $row['last_attended_date'],
             'days_since_last_attended' => $row['days_since_last_attended'],
         ], $rows), $this->stranded->rows($campusId));
