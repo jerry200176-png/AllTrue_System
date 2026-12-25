@@ -182,6 +182,34 @@ class ReminderLessonBalanceTest extends TestCase
             'stopped' => ['stop', true], 'became unpaid' => ['unpaid', true]];
     }
 
+    /** The campus filter passed, then the student moved before the student row itself was loaded. */
+    #[DataProvider('noticesOfOneCampus')]
+    public function test_a_student_moving_campus_while_loaded_gets_no_notice_from_the_old_campus_sync(string $kind, string $afterQuery): void
+    {
+        $kind === 'plan'
+            ? $this->sharedPlan(total: 8, debits: 7, stored: 9)
+            : $this->course(['RemainingSessions' => 1, 'Paid' => $kind === 'unpaid' ? 0 : 1]);
+        $otherCampus = Campus::factory()->create();
+        $done = false;
+        DB::listen(function ($query) use (&$done, $afterQuery, $otherCampus): void {
+            if (!$done && str_contains($query->sql, 'from `StudentClass`') && str_contains($query->sql, $afterQuery)) {
+                $done = true;
+                DB::table('Student')->where('id', $this->student->id)->update(['CampusID' => $otherCampus->id]);
+            }
+        });
+
+        NotificationSyncService::sync([$this->campus->id]);
+
+        $this->assertTrue($done);
+        $this->assertSame(0, Notification::count());
+    }
+
+    /** @return array<string, array{string, string}> what is due, and the course query after which the student moves */
+    public static function noticesOfOneCampus(): array
+    {
+        return ['low, single contract' => ['single', 'order by `ID` asc'], 'low, shared plan' => ['plan', 'order by `ID` asc'], 'unpaid' => ['unpaid', '`CampusID` in']];
+    }
+
     public function test_when_the_first_member_is_stopped_during_the_sync_the_other_carries_the_notice(): void
     {
         [, $math, $english] = $this->sharedPlan(total: 8, debits: 7, stored: 9);

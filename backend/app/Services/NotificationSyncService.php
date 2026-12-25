@@ -51,6 +51,8 @@ class NotificationSyncService
             self::buildLearningNotifications($scopedCampusIds),
             self::buildPendingSwipeNotifications($scopedCampusIds)
         );
+        // Last stop before writing: a student who changed campus while a builder was loading them is left to that campus's own sync.
+        $activeByKey = array_filter($activeByKey, fn (array $row): bool => self::inScope((int) $row['CampusID'], $scopedCampusIds));
 
         // One notice per owed debt: an overdue-Invoice notice (it carries the paid amount, due date and
         // overdue tier) wins over the per-course notice for the same (campus, course); the per-course
@@ -606,7 +608,8 @@ class NotificationSyncService
         foreach ($query->with(['student', 'subjectRecord', 'coursePackage'])->whereIn('ID', array_keys($low))->orderBy('ID')->get() as $class) {
             $student = $class->student;
             $before = $read->get((int) $class->ID);
-            if (!$student || (int) $class->StudentID !== (int) $before->StudentID || (int) $class->PackageID !== (int) $before->PackageID) {
+            // The student is loaded by a query of its own, after the campus filter: check the campus the row would be written to.
+            if (!$student || !self::inScope((int) $student->CampusID, $campusIds) || (int) $class->StudentID !== (int) $before->StudentID || (int) $class->PackageID !== (int) $before->PackageID) {
                 continue;
             }
             $planId = $low[(int) $class->ID]['package_id'];
@@ -880,6 +883,12 @@ class NotificationSyncService
         }
 
         return $rows;
+    }
+
+    /** @param array<int> $campusIds empty = every campus (super_admin) */
+    private static function inScope(int $campusId, array $campusIds): bool
+    {
+        return $campusIds === [] || in_array($campusId, array_map('intval', $campusIds), true);
     }
 
     private static function displaySubjectForClass(StudentClass $class): string
