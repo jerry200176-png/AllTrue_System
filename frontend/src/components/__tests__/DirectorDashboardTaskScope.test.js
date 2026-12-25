@@ -24,6 +24,7 @@ function atRest(branch) {
     'ended-sessions': { data: [], meta: { total: 0 } },
     summary: { pending: 0 },
     'schedule-chain': { enabled: false },
+    security: { data: { mcp: { eligible: false } } }, // #6223 the 連接我的 AI button
     'p2-review': { data: { groups: [], total: 0 } },
   };
 }
