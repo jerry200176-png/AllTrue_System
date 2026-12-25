@@ -144,6 +144,17 @@ describe('DirectorAssistant (#6468)', () => {
     expect(view.emitted('navigate')).toBeUndefined();
   });
 
+  it('says a day is over, and opens nothing', async () => {
+    projection = () => reply({ api_kind: 'projection', completeness: 'full', data: [{ ...row, session_date: '2026-12-23' }] });
+    await open();
+    for (const sentence of ['王小明 昨天 請假', '王小明 12/23 請假', '昨天 請假']) {
+      await send(sentence);
+      expect(view.findAll('[role="log"] li')[0].text()).toContain('12/23（週三）已經過了');
+    }
+    expect(log()).not.toContain('看不懂');
+    expect(view.emitted('navigate')).toBeUndefined();
+  });
+
   it('opens a page or the leave list without reading the timetable', async () => {
     await open();
     await send('點名');

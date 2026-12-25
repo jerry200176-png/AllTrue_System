@@ -5,7 +5,7 @@
     { "context": "platform",       "match": "DeploymentManifest|^LegacyAttachmentMigration$" },
     { "context": "support",        "match": "TriageBillingSnapshot|TriageContractLink|TriageDbRead|TriageSchoolNames|StudentClassLookup|AiActivity" },
     { "context": "billing",        "match": "SiblingContractTransfer|PaidContractCreditMovement|SubjectCredit|ExistingCourseCredit|ReceiptReassign|BillCorrection|PackagePaidMarks|PackageMonthBill|MonthlyBillFreeze|FirstBillAutoVoid|CollectionTarget|RecordGate|WaiveGate|MonthlyEstimateFinalizer" },
-    { "context": "billing",        "match": "^LessonBalance$" },
+    { "context": "billing",        "match": "^LessonBalance(SingleCensus|MemberCensus)?$" },
     { "context": "billing",        "match": "OrdinaryCloseEvidence|OrdinaryCloseCapture|OrdinaryCloseActivityCensus" },
     { "context": "billing",        "match": "PopOperationController|MonthlyContract|ContractRenewal|MonthlyRenewalPeriod|ContractSessionCoverage" },
     { "context": "scheduling",     "match": "^(Director|Teacher)TodaySessions(Controller)?$" },

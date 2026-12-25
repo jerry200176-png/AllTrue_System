@@ -21,6 +21,9 @@ export const finiteOrNull = (value) => {
   return Number.isFinite(n) ? n : null;
 };
 
+/** a number the server sent, else null (null means "not sent", not 0) */
+const sentNumber = (value) => (value == null ? null : finiteOrNull(value));
+
 export const isLowRemaining = (remaining) => remaining != null && remaining <= LOW_SESSIONS_THRESHOLD;
 
 /** 'empty' (<=0) | 'low' (<=2) | 'watch' (<=watchAt) | 'ok'. Pages map tone -> their own colour. */
@@ -37,11 +40,11 @@ export const remainingTone = (remaining, { watchAt = 4 } = {}) => {
 export const isPackageMember = (course) => Number(course?.PackageID ?? course?.package_id ?? 0) > 0;
 
 /** own-course remaining (`remaining_sessions` ?? `RemainingSessions`), null when absent */
-export const ownRemainingSessions = (course) => finiteOrNull(course?.remaining_sessions ?? course?.RemainingSessions);
+export const ownRemainingSessions = (course) => sentNumber(course?.remaining_sessions ?? course?.RemainingSessions);
 
 /** pool remaining, null when absent. pascalAlias:false = CourseManagement display, which never honored PackageRemainingSessions */
 export const poolRemainingSessions = (course, { pascalAlias = true } = {}) => (
-  finiteOrNull(pascalAlias
+  sentNumber(pascalAlias
     ? (course?.package_remaining_sessions ?? course?.PackageRemainingSessions)
     : course?.package_remaining_sessions)
 );
@@ -49,17 +52,16 @@ export const poolRemainingSessions = (course, { pascalAlias = true } = {}) => (
 /** pool total, null when absent. fallbackToPurchased: StudentsList/CourseManagement fall back to sessions_purchased and clamp to >= 0. */
 export const poolTotalSessions = (course, { fallbackToPurchased = false } = {}) => {
   const base = course?.package_total_sessions ?? course?.PackageTotalSessions;
-  if (!fallbackToPurchased) return finiteOrNull(base);
+  if (!fallbackToPurchased) return sentNumber(base);
   const total = Number(base ?? course?.sessions_purchased ?? 0);
   return Number.isFinite(total) && total > 0 ? total : 0;
 };
 
-/** pool used = total(with purchased fallback) - remaining(default 0), floored at 0 (CourseManagement getPackageUsedSessions) */
-export const poolUsedSessions = (course) => {
-  const remaining = poolRemainingSessions(course);
-  const used = poolTotalSessions(course, { fallbackToPurchased: true }) - (remaining ?? 0);
-  return used > 0 ? used : 0;
-};
+/** pool used as the server counts it (may exceed the total when overused), null when not sent. Never total - remaining (#6612). */
+export const poolUsedSessions = (course) => sentNumber(course?.package_used_sessions);
+
+/** this contract's used lessons as the server counts them, null when not sent. Never purchased - remaining (#6612). */
+export const ownUsedSessions = (course) => sentNumber(course?.used_sessions ?? course?.sessions_used ?? course?.UsedSessions);
 
 /** purchased sessions of this course (>= 0) */
 export const purchasedSessions = (course) => Math.max(0, Number(course?.sessions_purchased ?? course?.SessionCount ?? 0) || 0);
@@ -101,12 +103,11 @@ export const modalRemainingSessions = (course) => (
 export const courseProgress = (course) => {
   if (isPackageMember(course)) return null;
   if (isMonthlyPaymentType(course)) return null;
-  const total = finiteOrNull(isPackageMember(course) ? course?.package_total_sessions : course?.sessions_purchased);
-  const remaining = finiteOrNull(isPackageMember(course) ? course?.package_remaining_sessions : (course?.remaining_sessions ?? course?.RemainingSessions));
-  if (total == null || total <= 0 || remaining == null || remaining < 0) return null;
-  const reportedUsed = finiteOrNull(isPackageMember(course) ? course?.package_used_sessions : (course?.used_sessions ?? course?.sessions_used));
-  const used = Math.max(0, reportedUsed == null ? total - remaining : reportedUsed);
-  const boundedUsed = Math.min(total, used);
+  const total = finiteOrNull(course?.sessions_purchased);
+  const remaining = ownRemainingSessions(course);
+  const used = ownUsedSessions(course);
+  if (total == null || total <= 0 || remaining == null || remaining < 0 || used == null) return null;
+  const boundedUsed = Math.min(total, Math.max(0, used));
   return {
     total,
     remaining,
