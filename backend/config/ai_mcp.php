@@ -13,7 +13,7 @@ return [
     // Allow super_admin accounts (type = 'S') to connect with the same read-only tools.
     'allow_super_admin' => (bool) env('MCP_ALLOW_SUPER_ADMIN', true),
     // Dynamically registered clients may only redirect to these exact callback URLs (a trailing * = prefix), plus localhost for desktop apps.
-    // Add more with MCP_REDIRECT_URLS (comma-separated). ponytail: ChatGPT paths are from memory of OpenAI's connector docs; check on the pilot.
+    // Add more with MCP_REDIRECT_URLS (comma-separated). ChatGPT: a server that does not send `iss` back gets the per-connection path (developers.openai.com/plugins/build/auth, read 2026-12-25).
     'redirect_urls' => ['https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback',
         'https://chatgpt.com/connector_platform_oauth_redirect', 'https://chatgpt.com/connector/oauth/*',
         ...array_values(array_filter(array_map('trim', explode(',', (string) env('MCP_REDIRECT_URLS', '')))))],
