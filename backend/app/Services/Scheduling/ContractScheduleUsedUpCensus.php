@@ -14,10 +14,6 @@ use Illuminate\Support\Facades\DB;
  */
 final class ContractScheduleUsedUpCensus
 {
-    public function __construct(private readonly LessonBalance $balances)
-    {
-    }
-
     /** @return array{mismatch_count:int, unevaluated:int, truncated:bool, counter_behind:int} */
     public function run(): array
     {
@@ -30,12 +26,11 @@ final class ContractScheduleUsedUpCensus
                 ->whereRaw("LOWER(cs.Status) = 'scheduled'")->where('cs.SessionDate', '>=', $today))
             ->select(['ID', 'ScheduleMode', 'PackageID', 'SessionCount'])
             ->chunkById(500, function ($courses) use (&$found, &$behind): void {
-                $ids = $courses->pluck('ID')->all();
-                $usage = ContractScheduleQuota::usage($ids);
-                $counters = $this->balances->forContracts($ids); // `used` and `remaining` are the stored counters
+                $usage = ContractScheduleQuota::usage($courses->pluck('ID')->all());
+                $balances = app(LessonBalance::class)->forContracts($courses->pluck('ID')->all()); // the stored counters, read in the one place (#6612)
                 foreach ($courses as $course) {
-                    $kept = $counters[(int) $course->ID] ?? null;
-                    $stored = $kept !== null && $kept['used'] >= $kept['purchased'] && (int) $kept['remaining'] <= 0;
+                    $balance = $balances[(int) $course->ID];
+                    $stored = $balance['used'] >= $balance['purchased'] && (int) $balance['remaining'] <= 0;
                     $actual = ContractScheduleQuota::lessonsLeft($course, (int) $course->SessionCount, $usage[(int) $course->ID] ?? null) === 0;
                     $found += $stored || $actual ? 1 : 0;
                     $behind += $actual && !$stored ? 1 : 0;
