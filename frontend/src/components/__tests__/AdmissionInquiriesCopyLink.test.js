@@ -77,6 +77,35 @@ describe('staff copy-link success is bound to the branch it copied', () => {
     expect(copyBtn(w).text()).toBe('已複製木柵分校問班連結');
   });
 
+  it('two slow writes (second would finish first): both buttons stay locked, and the clipboard holds what the screen says', async () => {
+    let clipboard = '';
+    const finish = [];
+    navigator.clipboard.writeText = vi.fn((t) => new Promise((r) => { finish.push(() => { clipboard = t; r(); }); }));
+    const w = await setup(1);
+    const buttons = () => w.findAll('button').filter((b) => /問班連結$/.test(b.text()));
+    const locked = () => buttons().map((b) => b.attributes('disabled') !== undefined);
+    expect(buttons()).toHaveLength(2); // page header and empty state
+    await buttons()[0].trigger('click');
+    expect(locked()).toEqual([true, true]);
+    await w.setProps({ branchId: 2 }); await flushPromises();
+    expect(locked()).toEqual([true, true]);
+    // Skip the disabled attribute: the handler itself must refuse the second write too.
+    void w.vm.$.setupState.copyPublicLink();
+    await buttons()[1].trigger('click');
+    // Second write first, first write last. With the lock there is no second write to finish.
+    finish[1]?.(); await flushPromises();
+    finish[0](); await flushPromises();
+    expect(finish).toHaveLength(1);
+    expect(clipboard).toContain('branch=1');
+    expect(w.text()).not.toContain('已複製');
+    expect(locked()).toEqual([false, false]);
+
+    await buttons()[1].trigger('click');
+    finish[1](); await flushPromises();
+    expect(clipboard).toContain('branch=2');
+    expect(buttons().map((b) => b.text())).toEqual(['已複製木柵分校問班連結', '已複製木柵分校問班連結']);
+  });
+
   it('fallback: execCommand false is a failure and the textarea is removed; a throw also cleans up', async () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
     document.execCommand = vi.fn(() => false);
@@ -87,6 +116,8 @@ describe('staff copy-link success is bound to the branch it copied', () => {
     expect(document.querySelectorAll('textarea[style*="fixed"]')).toHaveLength(0);
     document.execCommand = vi.fn(() => { throw new Error('x'); });
     await copyBtn(w).trigger('click'); await flushPromises();
+    expect(document.execCommand).toHaveBeenCalledTimes(1);
+    expect(copyBtn(w).text()).toBe('複製大安分校問班連結');
     expect(document.querySelectorAll('textarea[style*="fixed"]')).toHaveLength(0);
     expect(copyBtn(w).attributes('disabled')).toBeUndefined();
   });
