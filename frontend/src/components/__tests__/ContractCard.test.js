@@ -25,6 +25,16 @@ const COVERAGE = {
 beforeEach(() => authedFetch.mockReset());
 
 describe('ContractCard', () => {
+  it('in-app #686: a shared-plan course shows the plan remaining count, not a count of its own', async () => {
+    authedFetch.mockResolvedValueOnce(respond({ ...COVERAGE, unscheduled_count: 0, package_remaining_sessions: 7 }));
+    const w = mount(ContractCard, { props: { focused: true, course: { id: 9, subject: '數學', package_id: 3 } } });
+    await flushPromises();
+
+    expect(w.find('[data-testid="contract-left"]').text()).toBe('共用方案剩 7 堂');
+    expect(w.find('[data-testid="contract-summary"]').text()).toBe('這門課已上 1・已排 1・請假／取消 1 次（不算堂數）');
+    expect(w.find('[data-testid="contract-unscheduled"]').exists()).toBe(false);
+  });
+
   it('shows title, full memo, month groups, payment state and unscheduled count', async () => {
     authedFetch.mockResolvedValueOnce(respond(COVERAGE));
     const w = mount(ContractCard, { props: { focused: true, course: { id: 9, subject: '數學' } } });

@@ -34,6 +34,23 @@ class ContractSessionCoverageVerdictTest extends TestCase
         $this->assertSame(['partial', 'partial'], array_column($res->json('sessions'), 'payment'));
     }
 
+    /** in-app #686: a shared-plan member reports the plan's remaining lessons and no per-course unscheduled count. */
+    public function test_shared_plan_member_reports_the_plan_remaining_count(): void
+    {
+        $course = $this->course([], ['SessionCount' => 36], ['2026-08-03']);
+        $package = \App\Models\CoursePackage::create([
+            'student_id' => $course->StudentID, 'campus_id' => 1, 'name' => 'Shared', 'billing_mode' => 'session',
+            'total_sessions' => 36, 'remaining_sessions' => 36, 'used_sessions' => 0, 'rate' => 1500, 'rate_unit' => 'session',
+            'class_type' => 'one_on_one', 'paid' => true, 'paid_at' => '2026-08-01', 'stop' => false, 'enabled' => true,
+        ]);
+        $course->update(['PackageID' => $package->id]);
+        $expected = app(\App\Services\SharedPackagePlanningService::class)->summarize($package)['remaining_sessions'];
+
+        $res = $this->getJson("/api/v1/accounting/contracts/{$course->ID}/sessions", ['Authorization' => 'Bearer ' . $this->token()])->assertOk();
+
+        $res->assertJsonPath('unscheduled_count', 0)->assertJsonPath('package_remaining_sessions', (int) $expected);
+    }
+
     public function test_monthly_coverage_reads_sessions_and_payments_in_bulk(): void
     {
         $course = $this->course([
