@@ -429,10 +429,12 @@ class VerifyBugReproductions extends Command
             ],
             [
                 'key' => 'invoice_net_payment_out_of_range',
-                'label' => 'Live invoices whose net collected money (payments minus reversals) is below zero or above the bill total',
+                'label' => 'Live invoices whose applied balance (positive non-void rows minus every reversal, same rule as Invoice::netPaidSql but not clamped at zero) is below zero or above the bill total',
                 'issue' => '#6590', 'enforced' => false,
                 'sql' => "SELECT COUNT(*) AS c FROM Invoice i
-                          JOIN (SELECT p.InvoiceID, SUM(p.Amount) AS net FROM Payment p GROUP BY p.InvoiceID) np ON np.InvoiceID = i.id
+                          JOIN (SELECT p.InvoiceID, SUM(CASE WHEN p.Amount > 0 AND COALESCE(p.Method, '') <> 'void' THEN p.Amount
+                                                           WHEN p.Amount < 0 OR p.Method = 'void' THEN -ABS(p.Amount) ELSE 0 END) AS net
+                                     FROM Payment p GROUP BY p.InvoiceID) np ON np.InvoiceID = i.id
                           WHERE {$liveBill} AND (np.net < 0 OR np.net > i.TotalAmount)",
             ],
         ];

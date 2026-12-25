@@ -144,8 +144,8 @@ class VerifyBugReproductionsTest extends TestCase
             'StudentID' => $studentId, 'StudentClassID' => $sc, 'IssueDate' => '2026-12-01', 'TotalAmount' => 1000,
             'PaidAmount' => 0, 'Status' => $status, 'Note' => '', 'created_at' => now(), 'updated_at' => now(),
         ]);
-        $pay = fn (int $inv, int $amount) => DB::table('Payment')->insert([
-            'InvoiceID' => $inv, 'Amount' => $amount, 'Method' => 'cash', 'PaidAt' => now(), 'Note' => '',
+        $pay = fn (int $inv, int $amount, string $method = 'cash') => DB::table('Payment')->insert([
+            'InvoiceID' => $inv, 'Amount' => $amount, 'Method' => $method, 'PaidAt' => now(), 'Note' => '',
             'created_at' => now(), 'updated_at' => now(),
         ]);
         $ok = $bill();
@@ -163,10 +163,20 @@ class VerifyBugReproductionsTest extends TestCase
         $neg = $bill();
         $pay($neg, 200);
         $pay($neg, -700);
+        // Legacy positive row with Method=void is a reversal: +1000 cash, +1000 void nets to 0 (clean, not 2000).
+        $legacyVoid = $bill();
+        $pay($legacyVoid, 1000);
+        $pay($legacyVoid, 1000, 'void');
+        // A lone positive void row is -500 (flagged, not +500); transfer_out negative is a reversal too.
+        $loneVoid = $bill();
+        $pay($loneVoid, 500, 'void');
+        $transfer = $bill();
+        $pay($transfer, 1000, 'transfer_in');
+        $pay($transfer, -400, 'transfer_out');
         $void = $bill('void');
         $pay($void, 5000);
         $result = $this->condition($key);
-        $this->assertSame(2, $result['count'], 'overpaid and negative count; a void bill is ignored');
+        $this->assertSame(3, $result['count'], 'overpaid, negative and lone void-method row count; a void bill and a legacy void pair are not');
         $this->assertFalse($result['enforced']);
     }
 
