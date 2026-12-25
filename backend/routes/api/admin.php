@@ -1,6 +1,6 @@
 <?php
 
-// Loaded inside Route::prefix('v1') from backend/routes/api.php (#6617): super-admin, GitHub issues, admissions, announcements.
+// Loaded inside Route::prefix('v1') from backend/routes/api.php (#6617 slice 1): super-admin, GitHub issues, admissions, announcements.
 
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\AdminCampusController;

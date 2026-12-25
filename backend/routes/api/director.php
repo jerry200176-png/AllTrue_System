@@ -1,6 +1,6 @@
 <?php
 
-// Loaded inside Route::prefix('v1') from backend/routes/api.php (#6617): director campus operations (students, courses, billing, finance, exceptions, RFID).
+// Loaded inside Route::prefix('v1') from backend/routes/api.php (#6617 slice 1): director campus operations (students, courses, billing, finance, exceptions, RFID).
 
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\BillingController;
