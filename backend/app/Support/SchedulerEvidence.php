@@ -372,8 +372,10 @@ final class SchedulerEvidence
             return (int) $parsed['sessions_created'];
         }
         if (isset($parsed['mismatch_count'])) {
-            return (int) $parsed['mismatch_count'] + (int) ($parsed['settled_contract_count_mismatch'] ?? 0)
-                + (int) ($parsed['stopped_contract_other_mismatch'] ?? 0);
+            // Closed-contract counts missing (an old, cut or malformed log): the total is unknown, never zero work.
+            return isset($parsed['settled_contract_count_mismatch'], $parsed['stopped_contract_other_mismatch'])
+                ? (int) $parsed['mismatch_count'] + $parsed['settled_contract_count_mismatch'] + $parsed['stopped_contract_other_mismatch']
+                : null;
         }
         if (isset($parsed['stranded_sessions'])) {
             return (int) $parsed['stranded_sessions'];

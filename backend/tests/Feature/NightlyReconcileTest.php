@@ -113,9 +113,22 @@ class NightlyReconcileTest extends TestCase
         $this->assertSame([0, 1, 2], [$job['observed_result']['mismatch_count'], $job['observed_result']['settled_contract_count_mismatch'],
             $job['observed_result']['stopped_contract_other_mismatch']]);
         $this->assertSame(['succeeded', false], [$job['status'], $job['zero_work']]);
-        // Output from before the line existed: unknown, not zero.
-        $old = $this->evidence("Checked: 3 courses | Mismatches: 0 | Report: /x\nCauses: []\n");
-        $this->assertNull($old['observed_result']['settled_contract_count_mismatch']);
+        $this->assertSame(3, $job['processed_count']);
+    }
+
+    /** The closed-contract line is missing (a log from before it existed, or cut short) or malformed: unknown, never zero work. */
+    public function test_scheduler_evidence_without_closed_counts_is_unknown_not_zero(): void
+    {
+        $head = "Checked: 3 courses | Mismatches: 0 | Report: /x\n";
+        foreach (["Causes: []\n", '', "Closed contracts: Historical: 4", "Closed contracts: Historical: x | Recent or undated: 0\nCauses: []\n"] as $rest) {
+            $job = $this->evidence($head . $rest);
+            $this->assertSame(['succeeded', 'succeeded', false, null, 0, null, null], [$job['status'], $job['run_status'], $job['zero_work'], $job['processed_count'],
+                $job['observed_result']['mismatch_count'], $job['observed_result']['settled_contract_count_mismatch'],
+                $job['observed_result']['stopped_contract_other_mismatch']], $rest);
+        }
+        // All three numbers known and 0 is the only zero.
+        $job = $this->evidence($head . "Closed contracts: Historical: 0 | Recent or undated: 0\nCauses: []\n");
+        $this->assertSame(['succeeded_with_zero_work', true, 0], [$job['status'], $job['zero_work'], $job['processed_count']]);
     }
 
     /** @return array<string, mixed> what the scheduler evidence says about this output */
