@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-25-data-checks-with-rows
+    published_at: "2026-12-25"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 沒排課名單改看整個方案
+    summary: 共用方案只列一筆，還在上其他科目的學生不再列進來。
+    items:
+      - category: fixed
+        text: 共用方案的剩餘堂數改讀整個方案，不再每一科各算一次。
+      - category: improved
+        text: 名單改寫「還有剩餘，但沒有排未來的課」，不再寫成已付款。
+    source_refs:
+      - "changelog:2026-12-25:data-checks-with-rows"

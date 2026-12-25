@@ -34,7 +34,7 @@ export function trustDecisionTitle(item) {
   }
   if (item?.key === 'dormant_hold') return `${name}：已付休眠要聯繫`;
   if (item?.key === 'ledger_divergent') return `${name}：剩餘堂數對不起來`;
-  if (item?.key === 'stranded_paid') return `${name}：已付還沒排進課表`;
+  if (item?.key === 'stranded_paid') return `${name}：還有堂數，沒排未來的課`;
   return title;
 }
 

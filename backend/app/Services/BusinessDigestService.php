@@ -15,8 +15,8 @@ use Illuminate\Support\Facades\DB;
  */
 class BusinessDigestService
 {
-    /** @var array<string,list<int>> */
-    private array $canonicallyExhaustedCourseIdsByCampus = [];
+    /** @var array<string,list<array<string,mixed>>> */
+    private array $strandedByCampus = [];
 
     /** @var array<string,list<array{student_id:int,student_name:string,date:string,hm:string,rows:list<\stdClass>}>> */
     private array $duplicateGroupsByCampus = [];
@@ -24,6 +24,7 @@ class BusinessDigestService
     /** @return array<string,mixed> */
     public function metrics(?int $campusId = null): array
     {
+        $this->strandedByCampus = [];
         $this->duplicateGroupsByCampus = []; // fresh per call; reused by count + chips below
         $remainingDivergence = $this->remainingDivergence($campusId);
         $stranded = $this->strandedSummary($campusId);
@@ -98,8 +99,8 @@ class BusinessDigestService
                 'key' => 'stranded_paid',
                 'severity' => 'critical',
                 'risk_kind' => 'system_fault',
-                'title' => "{$stranded} 堂已付還沒排進未來課表",
-                'why' => '家長已付但行事曆看不到課，客訴風險最高。',
+                'title' => "{$stranded} 堂還有剩餘，但沒有排未來的課",
+                'why' => '還有堂數卻看不到下一堂課，家長可能會來問。',
                 'next_step' => '從下方名單選人：補固定時段；暫時不上課就聯繫休眠（勿自動排課）。',
                 'action_label' => '打開名單處理',
                 'target' => 'course-mgmt',
@@ -246,58 +247,34 @@ class BusinessDigestService
     }
 
     /**
-     * Stranded prepaid courses for drill-down (no phone / email).
+     * Lessons left but none planned ahead, for drill-down (no phone / email).
      *
      * @return list<array<string,mixed>>
      */
     public function strandedPeople(?int $campusId, int $limit = 20): array
     {
-        $q = DB::table('StudentClass as sc')
-            ->join('Student as s', 's.id', '=', 'sc.StudentID')
-            ->where(fn ($w) => $w->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
-            ->where('sc.ScheduleMode', 'count')
-            // Same filter as strandedBase() so the chips never name a course the count skips.
-            ->whereRaw("LOWER(TRIM(COALESCE(sc.ClassType, ''))) <> ?", ['tutoring'])
-            ->where('sc.RemainingSessions', '>', 0)
-            ->whereNotExists(function ($e) {
-                $e->select(DB::raw(1))->from('ClassSession as cs')
-                    ->whereColumn('cs.StudentClassID', 'sc.ID')
-                    ->whereRaw(...AppClockSql::bind('cs.SessionDate >= :app_today'))
-                    ->whereRaw("LOWER(cs.Status) NOT IN ('cancelled','voided')");
-            })
-            ->orderByDesc('sc.RemainingSessions')
-            ->limit(max(1, min(50, $limit)))
-            ->select([
-                'sc.ID as student_class_id',
-                'sc.StudentID as student_id',
-                's.name as student_name',
-                'sc.SubjectID as subject_id',
-                'sc.RemainingSessions as remaining_sessions',
-                'sc.Rate as rate',
-            ]);
-        $exhaustedCourseIds = $this->canonicallyExhaustedCourseIds($campusId);
-        if ($exhaustedCourseIds !== []) {
-            $q->whereNotIn('sc.ID', $exhaustedCourseIds);
-        }
-        if ($campusId !== null && $campusId > 0) {
-            $q->where('s.CampusID', $campusId);
-        }
+        $rows = $this->strandedRows($campusId);
+        usort($rows, static fn (array $a, array $b): int => $b['remaining'] <=> $a['remaining']);
 
-        return $q->get()->map(function ($r) {
-            $remaining = (int) $r->remaining_sessions;
-            $rate = (float) ($r->rate ?? 0);
+        return array_map(static fn (array $row): array => [
+            'student_class_id' => $row['student_class_id'],
+            'student_id' => $row['student_id'],
+            'student_name' => $row['student_name'],
+            'subject_id' => $row['subject_id'],
+            'remaining_sessions' => $row['remaining'],
+            'approx_amount' => (int) round($row['remaining'] * $row['rate']),
+            'why' => '還有剩餘堂數，但沒有排未來的課',
+            'next_step' => '補固定上課時段，或改做休眠聯繫',
+        ], array_slice($rows, 0, max(1, min(50, $limit))));
+    }
 
-            return [
-                'student_class_id' => (int) $r->student_class_id,
-                'student_id' => (int) $r->student_id,
-                'student_name' => (string) $r->student_name,
-                'subject_id' => (int) $r->subject_id,
-                'remaining_sessions' => $remaining,
-                'approx_amount' => (int) round($remaining * $rate),
-                'why' => '已付餘額卻沒有未來課表',
-                'next_step' => '補固定上課時段，或改做休眠聯繫',
-            ];
-        })->all();
+    /** @return list<array<string,mixed>> StrandedBalances' problem rows with a known balance above 0: one per shared plan (#6627) */
+    private function strandedRows(?int $campusId): array
+    {
+        return $this->strandedByCampus[(string) $campusId] ??= array_values(array_filter(
+            app(StrandedBalances::class)->rows($campusId)['no_future'],
+            static fn (array $row): bool => (int) $row['remaining'] > 0
+        ));
     }
 
     /**
@@ -362,7 +339,7 @@ class BusinessDigestService
             $out[] = 'attended sessions without a learning record > 0 — evaluation integrity regressed (should be 0).';
         }
         if ($m['revenue']['stranded_sessions'] > 0) {
-            $out[] = "revenue at risk: {$m['revenue']['stranded_sessions']} prepaid sessions (~NT\${$m['revenue']['stranded_amount']}) owed but not scheduled (#1062).";
+            $out[] = "revenue at risk: {$m['revenue']['stranded_sessions']} sessions left (~NT\${$m['revenue']['stranded_amount']}) with no lesson planned ahead (#1062).";
         }
         if ($m['coverage']['sessions_next_7d'] === 0) {
             $out[] = 'ZERO sessions materialized in the next 7 days — forward generation may be stalled.';
@@ -382,90 +359,14 @@ class BusinessDigestService
         return $out;
     }
 
-    private function strandedBase(?int $campusId)
-    {
-        $q = DB::table('StudentClass as sc')
-            ->where(fn ($w) => $w->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
-            ->where('sc.ScheduleMode', 'count')
-            ->whereRaw("LOWER(TRIM(COALESCE(sc.ClassType, ''))) <> ?", ['tutoring'])
-            ->where('sc.RemainingSessions', '>', 0)
-            ->whereNotExists(function ($e) {
-                $e->select(DB::raw(1))->from('ClassSession as cs')
-                    ->whereColumn('cs.StudentClassID', 'sc.ID')
-                    ->whereRaw(...AppClockSql::bind('cs.SessionDate >= :app_today'))
-                    ->whereRaw("LOWER(cs.Status) NOT IN ('cancelled','voided')");
-            });
-        $exhaustedCourseIds = $this->canonicallyExhaustedCourseIds($campusId);
-        if ($exhaustedCourseIds !== []) {
-            $q->whereNotIn('sc.ID', $exhaustedCourseIds);
-        }
-        if ($campusId !== null && $campusId > 0) {
-            $q->join('Student as s', 's.id', '=', 'sc.StudentID')
-                ->where('s.CampusID', $campusId);
-        }
-
-        return $q;
-    }
-
-    /**
-     * Courses whose whole-session evidence has consumed the purchased count.
-     *
-     * This is a read-only exclusion for the revenue-risk projection. Stored
-     * counter drift remains visible in data quality, while partial-minute
-     * balances retain their existing authority and are never filtered here.
-     *
-     * @return list<int>
-     */
-    private function canonicallyExhaustedCourseIds(?int $campusId): array
-    {
-        $cacheKey = ($campusId !== null && $campusId > 0) ? (string) $campusId : 'all';
-        if (array_key_exists($cacheKey, $this->canonicallyExhaustedCourseIdsByCampus)) {
-            return $this->canonicallyExhaustedCourseIdsByCampus[$cacheKey];
-        }
-
-        $candidates = DB::table('StudentClass as sc')
-            ->where(fn ($w) => $w->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
-            ->where('sc.ScheduleMode', 'count')
-            ->where('sc.SessionCount', '>', 0)
-            ->where('sc.RemainingSessions', '>', 0)
-            ->whereNotExists(function ($e) {
-                $e->select(DB::raw(1))->from('ClassSession as cs')
-                    ->whereColumn('cs.StudentClassID', 'sc.ID')
-                    ->whereRaw(...AppClockSql::bind('cs.SessionDate >= :app_today'))
-                    ->whereRaw("LOWER(cs.Status) NOT IN ('cancelled','voided')");
-            });
-        if ($campusId !== null && $campusId > 0) {
-            $candidates->join('Student as s', 's.id', '=', 'sc.StudentID')
-                ->where('s.CampusID', $campusId);
-        }
-
-        $courseIds = $candidates->pluck('sc.ID')->map(fn ($id) => (int) $id)->all();
-        $diagnostics = SessionDeductionService::batchExpectedUsedSessionDiagnostics($courseIds);
-        $exhausted = [];
-        foreach ($diagnostics as $courseId => $diagnostic) {
-            if (
-                !$diagnostic['has_partial']
-                && $diagnostic['session_count'] > 0
-                && $diagnostic['expected_used'] >= $diagnostic['session_count']
-            ) {
-                $exhausted[] = (int) $courseId;
-            }
-        }
-
-        return $this->canonicallyExhaustedCourseIdsByCampus[$cacheKey] = $exhausted;
-    }
-
     /** @return array{sessions:int, amount:float} */
     private function strandedSummary(?int $campusId): array
     {
-        $row = $this->strandedBase($campusId)
-            ->selectRaw('COALESCE(SUM(sc.RemainingSessions), 0) AS sessions')
-            ->selectRaw('COALESCE(SUM(sc.RemainingSessions * COALESCE(sc.Rate, 0)), 0) AS amount')
-            ->first();
+        $rows = $this->strandedRows($campusId);
 
         return [
-            'sessions' => (int) ($row->sessions ?? 0),
-            'amount' => (float) ($row->amount ?? 0),
+            'sessions' => (int) array_sum(array_column($rows, 'remaining')),
+            'amount' => (float) array_sum(array_map(static fn (array $row): float => $row['remaining'] * $row['rate'], $rows)),
         ];
     }
 
@@ -638,7 +539,7 @@ class BusinessDigestService
 
     /**
      * Count and chips share one grouped query per service call (cached per campus like
-     * canonicallyExhaustedCourseIds).
+     * StrandedBalances).
      *
      * @return list<array{student_id:int,student_name:string,date:string,hm:string,rows:list<\stdClass>}>
      */

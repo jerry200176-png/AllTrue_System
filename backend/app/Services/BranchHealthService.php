@@ -176,7 +176,7 @@ class BranchHealthService
         $next7 = (int) ($metrics['coverage']['sessions_next_7d'] ?? 0);
         $divergent = (int) ($quality['remaining_divergent_reviewable'] ?? 0);
         $signals = [
-            $this->signal('stranded_sessions', '已付但未排入未來課表堂數', $stranded),
+            $this->signal('stranded_sessions', '還有剩餘但沒有排未來課的堂數', $stranded),
             $this->signal('remaining_divergent_reviewable', '剩餘堂數待核對課程', $divergent),
             $this->signal('unpaid_active_courses', '未付款或低餘額進行中課程', (int) ($revenue['unpaid_active_courses'] ?? 0)),
             $this->signal('sessions_next_7d', '未來 7 天課堂', $next7),
@@ -187,7 +187,7 @@ class BranchHealthService
             $signals,
             'next_7_days',
             'BusinessDigestService：revenue + coverage + data_quality',
-            $stranded > 0 ? '先處理已付但未排課的課程，避免家長已付款卻看不到課。' : ($next7 === 0 ? '確認向前產生與固定上課日設定，避免整校沒有未來課表。' : ($divergent > 0 ? '先核對剩餘堂數差異，資料修復另走核准流程。' : '目前沒有命中營運訊號。'))
+            $stranded > 0 ? '先處理還有剩餘堂數但沒有排課的課程，避免家長看不到下一堂課。' : ($next7 === 0 ? '確認向前產生與固定上課日設定，避免整校沒有未來課表。' : ($divergent > 0 ? '先核對剩餘堂數差異，資料修復另走核准流程。' : '目前沒有命中營運訊號。'))
         );
     }
 

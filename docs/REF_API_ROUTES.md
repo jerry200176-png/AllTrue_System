@@ -59,6 +59,7 @@
 | POST | `api/v1/admin/campuses` | `AdminCampusController@store` | role |
 | PUT | `api/v1/admin/campuses/{id}` | `AdminCampusController@update` | role |
 | DELETE | `api/v1/admin/campuses/{id}` | `AdminCampusController@destroy` | role |
+| GET | `api/v1/admin/data-checks` | `DataChecksController@index` | role+campus |
 | GET | `api/v1/admin/duplicate-sessions/p2-review` | `AdminDuplicateSessionController@p2Review` | role+campus |
 | PATCH | `api/v1/admin/duplicate-sessions/p2-review/{groupId}` | `AdminDuplicateSessionController@patchP2Review` | role+campus |
 | GET | `api/v1/admin/pop-inapp-agent-clients` | `PopInappApiClientController@index` | role |

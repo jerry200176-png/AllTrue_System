@@ -108,7 +108,7 @@ final class DirectorBriefing implements ReadOperation
             ])->withoutAdditionalProperties()->required(),
             'sessions_next_7d' => $schema->integer()->min(0)->description('未來 7 天已排定堂數')->required(),
             'unpaid_active_courses' => $schema->integer()->min(0)->description('進行中但尚未確認入帳的課程數')->required(),
-            'stranded_sessions' => $schema->integer()->min(0)->description('已付費但尚未排進未來課表的堂數')->required(),
+            'stranded_sessions' => $schema->integer()->min(0)->description('還有剩餘但沒有排未來課的堂數（共用方案只算一次；沒有核對收款）')->required(),
             'trust_score' => $schema->integer()->min(0)->max(100)->required(),
             'trust_status' => $schema->string()->required(),
             'critical_count' => $schema->integer()->min(0)->required(),
