@@ -71,7 +71,7 @@
     <PageShell v-if="!standalone">
       <PageHeader title="新生問班">
         <template #actions>
-          <Button type="button" variant="outline" class="admission-button" :disabled="!linkBranchName" :title="linkBranchName ? publicFormUrl : '請先選擇分校'" @click="copyPublicLink"><Copy :size="16" aria-hidden="true" />{{ copyLabel }}</Button>
+          <Button type="button" variant="outline" class="admission-button" :disabled="!linkBranchName || copyPending" :title="linkBranchName ? publicFormUrl : '請先選擇分校'" @click="copyPublicLink"><Copy :size="16" aria-hidden="true" />{{ copyLabel }}</Button>
           <Button type="button" variant="outline" class="admission-button" aria-label="查看表單（公開問班）" @click="openPublicForm"><ExternalLink :size="16" aria-hidden="true" />查看表單</Button>
           <Button type="button" variant="outline" class="admission-button" :aria-busy="loading || undefined" :disabled="loading || busy" @click="loadQueue()"><RefreshCw aria-hidden="true" />重新整理</Button>
         </template>
@@ -124,7 +124,7 @@
           <div class="admission-flow-step"><div class="admission-flow-num">4</div><strong>試聽轉正報名</strong><small>試聽後沿用資料轉正式課</small></div>
         </div>
         <div class="admission-empty-actions">
-          <Button type="button" class="admission-button" :disabled="!linkBranchName" @click="copyPublicLink"><Copy :size="16" aria-hidden="true" />{{ copyLabel }}</Button>
+          <Button type="button" class="admission-button" :disabled="!linkBranchName || copyPending" @click="copyPublicLink"><Copy :size="16" aria-hidden="true" />{{ copyLabel }}</Button>
           <Button type="button" variant="outline" class="admission-button" @click="openPublicForm"><ExternalLink :size="16" aria-hidden="true" />查看公開問班表單</Button>
           <Button type="button" variant="outline" class="admission-button" :aria-busy="loading || undefined" :disabled="loading" @click="loadQueue()"><RefreshCw v-if="!loading" :size="16" aria-hidden="true" />重新整理</Button>
         </div>
@@ -292,7 +292,7 @@ async function changePage(target) {
   await nextTick();
   queueList.value?.querySelector('[aria-pressed="true"]')?.focus();
 }
-const trialResult = ref('attended'), showDirectTrial = ref(false), copiedBranch = ref(null);
+const trialResult = ref('attended'), showDirectTrial = ref(false), copiedBranch = ref(null), copyPending = ref(false);
 let copyTimer = null, copyGen = 0;
 
 const publicForm = ref({ campus_id: '', parent_name: '', parent_phone: '', student_name: '', grade: '', school_name: '', subject: '', preferred_slots: [''], public_notes: '', consent: false });
@@ -369,19 +369,23 @@ function getStageState(stageKey, currentStatus) {
 }
 
 async function copyPublicLink() {
-  if (!linkBranchName.value) return;
+  if (!linkBranchName.value || copyPending.value) return;
   const branch = props.branchId, url = publicFormUrl.value, gen = ++copyGen;
   clearTimeout(copyTimer);
   copiedBranch.value = null;
+  copyPending.value = true;
   let ok = false;
   try {
     if (navigator?.clipboard?.writeText) { await navigator.clipboard.writeText(url); ok = true; }
     else {
       const ta = document.createElement('textarea');
-      ta.value = url; ta.style.position = 'fixed'; ta.style.opacity = '0';
-      document.body.appendChild(ta); ta.select(); ok = document.execCommand('copy'); document.body.removeChild(ta);
+      try {
+        ta.value = url; ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select(); ok = document.execCommand('copy');
+      } finally { ta.remove(); }
     }
   } catch { ok = false; }
+  finally { copyPending.value = false; }
   if (gen !== copyGen || String(branch) !== String(props.branchId)) return;
   if (!ok) { errorMessage.value = '複製失敗，請再按一次'; return; }
   copiedBranch.value = branch;

@@ -53,7 +53,7 @@ describe('admission inquiry UI contract', () => {
     expect(publicLinkBranchName(branches, null)).toBe('');
     expect(publicLinkBranchName(branches, 99)).toBe('');
     expect(source).toContain('問班連結`');
-    expect(source).toContain(':disabled="!linkBranchName"');
+    expect(source).toContain(':disabled="!linkBranchName || copyPending"');
   });
 
   it('provides visual pipeline stages and follow-up urgency handling', () => {

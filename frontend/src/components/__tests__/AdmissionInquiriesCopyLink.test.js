@@ -60,4 +60,34 @@ describe('staff copy-link success is bound to the branch it copied', () => {
     expect(copyBtn(w).text()).toBe('複製大安分校問班連結');
     expect(w.text()).toContain('複製失敗');
   });
+
+  it('does not start a second clipboard write while one is pending, even after switching branch', async () => {
+    const w = await setup(1);
+    await copyBtn(w).trigger('click');
+    await w.setProps({ branchId: 2 }); await flushPromises();
+    expect(copyBtn(w).attributes('disabled')).toBeDefined();
+    await copyBtn(w).trigger('click');
+    expect(writes).toHaveLength(1);
+    resolveWrite(); await flushPromises();
+    expect(copyBtn(w).attributes('disabled')).toBeUndefined();
+    await copyBtn(w).trigger('click');
+    resolveWrite(); await flushPromises();
+    expect(writes).toHaveLength(2);
+    expect(writes[1]).toContain('branch=2');
+    expect(copyBtn(w).text()).toBe('已複製木柵分校問班連結');
+  });
+
+  it('fallback: execCommand false is a failure and the textarea is removed; a throw also cleans up', async () => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+    document.execCommand = vi.fn(() => false);
+    const w = await setup(1);
+    await copyBtn(w).trigger('click'); await flushPromises();
+    expect(w.text()).toContain('複製失敗');
+    expect(copyBtn(w).text()).toBe('複製大安分校問班連結');
+    expect(document.querySelectorAll('textarea[style*="fixed"]')).toHaveLength(0);
+    document.execCommand = vi.fn(() => { throw new Error('x'); });
+    await copyBtn(w).trigger('click'); await flushPromises();
+    expect(document.querySelectorAll('textarea[style*="fixed"]')).toHaveLength(0);
+    expect(copyBtn(w).attributes('disabled')).toBeUndefined();
+  });
 });
