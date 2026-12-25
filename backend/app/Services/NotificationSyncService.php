@@ -509,6 +509,7 @@ class NotificationSyncService
         if ($onResolver) {
             $estimateOnly = []; // the resolver branch below already skips them
         }
+        $balances = app(LessonBalance::class)->forCourses($classes->modelKeys());
         foreach ($classes->keyBy(fn (StudentClass $c) => (int) $c->getAttribute('ID')) as $classId => $class) {
             $student = $class->student;
             if (!$student || isset($estimateOnly[$classId])) {
@@ -521,7 +522,7 @@ class NotificationSyncService
             }
 
             $campusId = (int) ($student->CampusID ?? 0);
-            $remaining = (int) ($class->RemainingSessions ?? 0);
+            $remaining = $balances[$classId]['remaining'] ?? null; // null = not known: say nothing rather than "0 left"
             $isUnpaid = (int) ($class->Paid ?? 0) === 0;
             $charge = (int) ($class->Charge ?? $class->Pay ?? 0);
             $subject = self::displaySubjectForClass($class);
@@ -530,7 +531,7 @@ class NotificationSyncService
             $label = $partial ? '部分已繳' : '未繳費';
             $title = "{$student->name} {$subject} {$label}";
             // Date-mode courses have no session countdown; the command also reminds those parents.
-            $body = ($class->ScheduleMode ?? null) === 'count' ? "剩餘 {$remaining} 堂，狀態：{$label}" : "狀態：{$label}";
+            $body = ($class->ScheduleMode ?? null) === 'count' && $remaining !== null ? "剩餘 {$remaining} 堂，狀態：{$label}" : "狀態：{$label}";
             if ($partial) {
                 $body .= '，已繳 ' . (int) ($resolved['applied'] ?? 0) . '，尚欠 ' . (int) ($resolved['outstanding'] ?? 0);
             }
@@ -539,7 +540,7 @@ class NotificationSyncService
             $rows[$sourceKey] = [
                 'CampusID' => $campusId,
                 'Type' => 'tuition',
-                'Severity' => ($remaining <= 0 || $isUnpaid) ? 'high' : 'medium',
+                'Severity' => (($remaining !== null && $remaining <= 0) || $isUnpaid) ? 'high' : 'medium',
                 'Title' => $title,
                 'Body' => $body,
                 'SourceType' => 'StudentClass',
@@ -578,15 +579,12 @@ class NotificationSyncService
     {
         // 已繳費但剩 1–2 堂：續課／加購提醒。未繳費者已由 buildTuitionNotifications 處理，避免同一課程兩則通知。
         $query = StudentClass::query()
-            ->with(['student', 'subjectRecord', 'coursePackage'])
             ->where('Stop', 0)
             ->where('ScheduleMode', 'count')
             ->where(function ($q) {
                 $q->whereRaw("LOWER(TRIM(COALESCE(ClassType, ''))) <> ?", ['tutoring']);
             })
-            ->where(fn ($q) => $q->effectivelyPaid())
-            ->where('RemainingSessions', '<=', 2)
-            ->where('RemainingSessions', '>', 0); // 僅提醒 1–2 堂（0 堂不列入低堂數推播）
+            ->where(fn ($q) => $q->effectivelyPaid());
 
         if (!empty($campusIds)) {
             $query->whereHas('student', function ($sub) use ($campusIds) {
@@ -594,16 +592,34 @@ class NotificationSyncService
             });
         }
 
+        // 僅提醒 1–2 堂（0 堂、堂數不明都不列入低堂數推播）；同一共用方案只提醒一次，掛在編號最小的那一科。
+        $low = [];
+        $plansSeen = [];
+        $balances = app(LessonBalance::class)->forCourses($query->pluck('ID')->all());
+        ksort($balances);
+        foreach ($balances as $classId => $balance) {
+            $planId = $balance['package_id'];
+            if ($balance['remaining'] === null || $balance['remaining'] <= 0 || $balance['remaining'] > 2
+                || ($planId !== null && isset($plansSeen[$planId]))) {
+                continue;
+            }
+            $low[$classId] = $balance;
+            if ($planId !== null) {
+                $plansSeen[$planId] = true;
+            }
+        }
+
         $rows = [];
-        foreach ($query->get() as $class) {
+        foreach (StudentClass::query()->with(['student', 'subjectRecord', 'coursePackage'])->whereIn('ID', array_keys($low))->get() as $class) {
             $student = $class->student;
             if (!$student) {
                 continue;
             }
 
             $campusId  = (int) ($student->CampusID ?? 0);
-            $remaining = (int) ($class->RemainingSessions ?? 0);
-            $subject   = self::displaySubjectForClass($class);
+            $remaining = (int) $low[(int) $class->ID]['remaining'];
+            $planName  = $low[(int) $class->ID]['package_id'] !== null ? trim((string) $class->coursePackage?->name) : '';
+            $subject   = $planName !== '' ? $planName : self::displaySubjectForClass($class);
             $severity  = $remaining <= 1 ? 'high' : 'medium';
 
             $sourceKey = "low_sessions:{$campusId}:{$class->ID}";

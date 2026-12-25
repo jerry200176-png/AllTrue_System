@@ -77,6 +77,10 @@ class DunningService
         /** @var \Illuminate\Database\Eloquent\Collection<int, StudentClass> $seen */
         $seen = $query->get();
         $settled = app(BillingPayableResolver::class)->settledCourseIds($seen, 'dunning_count');
+        $balances = app(LessonBalance::class)->forCourses($seen->modelKeys());
+        $isLow = static fn (StudentClass $c): bool => ($left = $balances[(int) $c->ID]['remaining'] ?? null) !== null && $left <= 2; // null = not known, never "none left"
+        $renewed = $this->renewedCourseIds($seen->filter($isLow), $balances);
+        $plansHandled = [];
         foreach ($seen as $course) {
             if (!isset($settled[(int) $course->ID]) && !$course->isEffectivelyPaid()) {
                 $event = $this->tryCreateEvent(
@@ -91,14 +95,19 @@ class DunningService
                 }
             }
 
-            if ((int) ($course->RemainingSessions ?? 99) <= 2) {
-                if (!$this->hasRenewal($course)) {
+            $planId = $balances[(int) $course->ID]['package_id'] ?? null;
+            if ($isLow($course) && ($planId === null || !isset($plansHandled[$planId]))) {
+                if (!isset($renewed[(int) $course->ID])) {
+                    if ($planId !== null) {
+                        $plansHandled[$planId] = true; // one plan, one reminder: the first member without a renewal carries it
+                    }
                     $event = $this->tryCreateEvent(
                         (int) $course->StudentID,
                         (int) $course->ID,
                         (int) ($course->student->CampusID ?? 0),
                         'low_sessions',
-                        $persist
+                        $persist,
+                        $planId === null ? [] : StudentClass::where('PackageID', $planId)->pluck('ID')->all()
                     );
                     if ($event) {
                         $events[] = $event;
@@ -186,12 +195,14 @@ class DunningService
         return $events;
     }
 
+    /** @param array<int> $planMemberIds a shared plan's members: a recent event on any of them is this plan's event */
     private function tryCreateEvent(
         int $studentId,
         int $studentClassId,
         int $campusId,
         string $ruleKey,
-        bool $persist
+        bool $persist,
+        array $planMemberIds = []
     ): ?array
     {
         $rule = self::RULES[$ruleKey] ?? null;
@@ -201,7 +212,7 @@ class DunningService
 
         $cooldown = $rule['cooldown_days'];
         $recentEvent = DunningEvent::query()
-            ->where('student_class_id', $studentClassId)
+            ->whereIn('student_class_id', $planMemberIds ?: [$studentClassId])
             ->where('rule_key', $ruleKey)
             ->where('sent_at', '>=', now()->subDays($cooldown))
             ->exists();
@@ -257,13 +268,36 @@ class DunningService
         ];
     }
 
-    private function hasRenewal(StudentClass $course): bool
+    /**
+     * Of these courses, the ones with another open contract of the same subject that has more than 2 lessons left. For a
+     * single contract every candidate keeps its stored number, plan members included, so no ordinary course is reminded
+     * differently; reading the plan there too is an open decision on #6612.
+     *
+     * @param \Illuminate\Support\Collection<int, StudentClass> $lowCourses
+     * @param array<int, array{package_id: ?int, ...}> $balances
+     * @return array<int, true>
+     */
+    private function renewedCourseIds(\Illuminate\Support\Collection $lowCourses, array $balances): array
     {
-        return StudentClass::where('StudentID', $course->StudentID)
-            ->where('SubjectID', $course->SubjectID)
-            ->where('Stop', 0)
-            ->where('RemainingSessions', '>', 2)
-            ->where('ID', '!=', $course->ID)
-            ->exists();
+        $open = StudentClass::whereIn('StudentID', $lowCourses->pluck('StudentID')->unique()->all())
+            ->where('Stop', 0)->get(['ID', 'StudentID', 'SubjectID']);
+        $subjectOf = static fn (StudentClass $c): string => $c->StudentID . '|' . $c->SubjectID;
+        $openBySubject = $open->groupBy($subjectOf);
+        $stored = app(LessonBalance::class)->forContracts($open->modelKeys());
+        $shown = app(LessonBalance::class)->forCourses($open->modelKeys());
+
+        $renewed = [];
+        foreach ($lowCourses as $course) {
+            $id = (int) $course->ID;
+            $source = ($balances[$id]['package_id'] ?? null) !== null ? $shown : $stored;
+            foreach ($openBySubject->get($subjectOf($course), []) as $other) {
+                $left = $source[(int) $other->ID]['remaining'] ?? null;
+                if ((int) $other->ID !== $id && $left !== null && $left > 2) {
+                    $renewed[$id] = true;
+                }
+            }
+        }
+
+        return $renewed;
     }
 }

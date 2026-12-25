@@ -9,6 +9,7 @@ use App\Models\StudentClass;
 use App\Services\ActionInboxService;
 use App\Services\BillingPayableResolver;
 use App\Services\InvoiceAmountReconciliationService;
+use App\Services\LessonBalance;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -41,7 +42,7 @@ final class ClosedCourseReminderCensus
     /** @var list<string> */
     private const REMINDER_NOTIFICATION_TYPES = ['tuition', 'low_sessions'];
 
-    public function __construct(private BillingPayableResolver $payableResolver) {}
+    public function __construct(private BillingPayableResolver $payableResolver, private LessonBalance $lessons) {}
 
     /**
      * @return array{
@@ -150,14 +151,15 @@ final class ClosedCourseReminderCensus
                 ->unique()
                 ->values()
                 ->all();
+        $lowPlanIds = $this->lowPlanIds($result, $chunk, $deadline);
 
         CoursePackage::query()
             ->where('billing_mode', CoursePackage::BILLING_MODE_SESSION)
             ->where('stop', false)
-            ->where(function ($q) use ($pendingReportPkgIds): void {
+            ->where(function ($q) use ($pendingReportPkgIds, $lowPlanIds): void {
                 $q->where('paid', false)
                     ->orWhereNull('paid')
-                    ->orWhere('remaining_sessions', '<=', 2)
+                    ->orWhereIn('id', $lowPlanIds)
                     ->orWhereExists(fn ($inv) => $inv->select(DB::raw(1))->from('Invoice')
                         ->join('StudentClass as owe_sc', 'owe_sc.ID', '=', 'Invoice.StudentClassID')
                         ->whereColumn('owe_sc.PackageID', 'course_packages.id')
@@ -233,6 +235,7 @@ final class ClosedCourseReminderCensus
                     $allMembers
                 );
 
+                $balances = $this->lessons->forPlans(array_map(static fn (array $row): int => (int) $row[0]->id, $terminalPackages));
                 foreach ($terminalPackages as [$pkg, $members]) {
                     $memberIds = $members->pluck('ID')->map(fn ($id): int => (int) $id)->all();
                     $hasPendingReport = false;
@@ -256,10 +259,10 @@ final class ClosedCourseReminderCensus
                     $billedOwed = $invoiceOutstanding->isNotEmpty() ? (int) $invoiceOutstanding->sum() : null;
                     $hasReviewRequired = collect($memberIds)
                         ->contains(fn (int $id): bool => ($courseStatuses[$id]['status'] ?? null) === 'review_required');
-                    $remainingSessions = max(0, (int) ($pkg->remaining_sessions ?? 0));
+                    $remaining = $balances[(int) $pkg->id]['remaining'] ?? null; // null = not known, which is no sign of running out
 
                     // Mirror AlertController::tuition() retention check.
-                    if ((bool) $pkg->paid && $remainingSessions > 2 && !$hasPendingReport && !($billedOwed > 0) && !$hasReviewRequired) {
+                    if ((bool) $pkg->paid && ($remaining === null || $remaining > 2) && !$hasPendingReport && !($billedOwed > 0) && !$hasReviewRequired) {
                         continue;
                     }
 
@@ -284,6 +287,38 @@ final class ClosedCourseReminderCensus
             });
 
         return $activePkgMemberSet;
+    }
+
+    /**
+     * Paid active session packages with 2 lessons or fewer left; the unpaid ones are selected anyway.
+     *
+     * @param  array<string, int|bool>  $result
+     * @return list<int>
+     */
+    private function lowPlanIds(array &$result, int $chunk, float $deadline): array
+    {
+        $low = [];
+        CoursePackage::query()
+            ->where('billing_mode', CoursePackage::BILLING_MODE_SESSION)
+            ->where('stop', false)
+            ->where('paid', true)
+            ->select('id')
+            ->chunkById($chunk, function (Collection $packages) use (&$low, &$result, $deadline): bool {
+                if (microtime(true) >= $deadline) {
+                    $result['truncated'] = true;
+
+                    return false;
+                }
+                foreach ($this->lessons->forPlans($packages->pluck('id')->all()) as $id => $balance) {
+                    if ($balance['remaining'] !== null && $balance['remaining'] <= 2) {
+                        $low[] = $id;
+                    }
+                }
+
+                return true;
+            });
+
+        return $low;
     }
 
     /**

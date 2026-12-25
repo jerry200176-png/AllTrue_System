@@ -7,6 +7,7 @@ use App\Models\CoursePackage;
 use App\Models\ExceptionWorkflow;
 use App\Models\Invoice;
 use App\Models\Notification;
+use App\Models\PackageSessionLedger;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Services\BillingPayableResolver;
@@ -89,7 +90,8 @@ class ClosedCourseReminderCensusTest extends TestCase
             'stop' => false,
             'enabled' => true,
         ]);
-        $this->makeCourse(['PackageID' => $mixedPkg->id, 'Stop' => 1, 'Paid' => 1, 'closed_reason' => 'completed']);
+        $closedMember = $this->makeCourse(['PackageID' => $mixedPkg->id, 'Stop' => 1, 'Paid' => 1, 'closed_reason' => 'completed']);
+        $this->debitPlan($mixedPkg, $closedMember, 9);
         $this->makeCourse(['PackageID' => $mixedPkg->id, 'Stop' => 0, 'Paid' => 1, 'closed_reason' => null]);
 
         // Resolved notification & closed exception workflow on a closed course are not leaks.
@@ -223,6 +225,7 @@ class ClosedCourseReminderCensusTest extends TestCase
             'enabled' => true,
         ]);
         $pkgMember = $this->makeCourse(['PackageID' => $leakedPkg->id, 'Stop' => 1, 'Paid' => 1, 'closed_reason' => 'completed']);
+        $this->debitPlan($leakedPkg, $pkgMember, 7);
         $this->makeInvoice($pkgMember, ['Status' => 'paid', 'TotalAmount' => 8000, 'PaidAmount' => 8000]);
 
         // 6. Improper leak: open student_leave workflow attached to a terminally closed course.
@@ -582,6 +585,14 @@ class ClosedCourseReminderCensusTest extends TestCase
         ], $overrides));
 
         return StudentClass::findOrFail($id);
+    }
+
+    /** The census reads a plan's ledger, not its cached counter (#6612). */
+    private function debitPlan(CoursePackage $plan, StudentClass $member, int $lessons): void
+    {
+        for ($i = 0; $i < $lessons; $i++) {
+            PackageSessionLedger::create(['package_id' => $plan->id, 'student_class_id' => $member->ID, 'delta' => -1, 'reason' => 'attendance']);
+        }
     }
 
     /** @param array<string, mixed> $overrides */

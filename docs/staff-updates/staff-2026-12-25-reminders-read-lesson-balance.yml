@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-25-reminders-read-lesson-balance
+    published_at: "2026-12-25"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 共用方案低堂數提醒
+    summary: 共用方案改看整個方案剩幾堂，快用完時只提醒一次。
+    items:
+      - category: fixed
+        text: 方案還有很多堂時，不再因為某一科的數字而跳出堂數不足。
+      - category: improved
+        text: 同一個方案有兩科時，堂數不足只出現一則，寫方案名稱。
+    source_refs:
+      - "changelog:2026-12-25:reminders-read-lesson-balance"
