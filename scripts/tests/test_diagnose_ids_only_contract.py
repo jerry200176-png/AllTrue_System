@@ -343,6 +343,11 @@ class WorkflowContractTest(unittest.TestCase):
         self.assertIn("import bug_legacy_probe_artifact", probes)
         self.assertIn("artifact_lib.run_probes(", probes)
         self.assertIn("HAS_STUDENT_INPUT:", probes)
+        # Reject unauthorized student inputs BEFORE any SSH trust/setup/session step (zero host connection)
+        self.assertLess(
+            probes.index("unauthorized student input rejected before SSH"),
+            probes.index("Configure pinned production SSH trust"),
+        )
         for disallowed in (
             '"verified_by"',
             '"target_class_ids"',

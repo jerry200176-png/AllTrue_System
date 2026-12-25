@@ -33,6 +33,18 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Enforce offline fail-closed guards and reject unauthorized inputs
+        env:
+          HAS_STUDENT_INPUT: ${{ inputs.student_id_114 != '' || inputs.student_id_126 != '' }}
+        run: |
+          set -euo pipefail
+          if [ "${HAS_STUDENT_INPUT,,}" != "false" ]; then
+            echo "::error::unauthorized student input rejected before SSH"
+            exit 1
+          fi
+          python3 scripts/test_probe_session.py 2>/dev/null || { echo "::error::probe session check is broken"; exit 1; }
+          python3 scripts/test_bug_legacy_probe_artifact.py 2>/dev/null || { echo "::error::probe artifact allowlist check is broken"; exit 1; }
+
       - name: Configure pinned production SSH trust
         uses: ./.github/actions/production-ssh-trust
         with:
@@ -55,8 +67,6 @@ jobs:
           PI_SSH_HOST: ${{ secrets.PI_SSH_HOST }}
         run: |
           set -euo pipefail
-          python3 scripts/test_probe_session.py 2>/dev/null || { echo "::error::probe session check is broken"; exit 1; }
-          python3 scripts/test_bug_legacy_probe_artifact.py 2>/dev/null || { echo "::error::probe artifact allowlist check is broken"; exit 1; }
           session_json="$({
             ssh -i ~/.ssh/deploy_key 2>/dev/null \
               -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 \
