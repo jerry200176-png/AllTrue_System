@@ -442,6 +442,15 @@ class VerifyBugReproductions extends Command
                                             WHERE si.ClassSessionID = cs.id AND si.VoidedAt IS NULL)",
             ],
             [
+                'key' => 'session_with_duplicate_sign_in',
+                'label' => 'Lessons where the same student has two or more live (not voided) sign-in records',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM (
+                            SELECT si.ClassSessionID FROM StudentSingIn si
+                            WHERE si.ClassSessionID IS NOT NULL AND si.VoidedAt IS NULL
+                            GROUP BY si.ClassSessionID, si.StudentID, COALESCE(si.PersonType, 'student') HAVING COUNT(*) > 1) d",
+            ],
+            [
                 'key' => 'invoice_net_payment_out_of_range',
                 'label' => 'Live invoices whose applied balance (positive non-void rows minus every reversal, same rule as Invoice::netPaidSql but not clamped at zero) is below zero or above the bill total',
                 'issue' => '#6590', 'enforced' => false,

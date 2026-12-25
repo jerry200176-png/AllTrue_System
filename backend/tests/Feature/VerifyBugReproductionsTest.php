@@ -388,6 +388,34 @@ class VerifyBugReproductionsTest extends TestCase
         $this->assertSame(5, $this->condition($key)['count']);
     }
 
+    public function test_6590_session_with_duplicate_sign_in_counts_live_duplicates_per_student_only(): void
+    {
+        $key = 'session_with_duplicate_sign_in';
+        $sc = $this->course();
+        $session = fn () => DB::table('ClassSession')->insertGetId([
+            'StudentClassID' => $sc, 'SessionDate' => '2026-12-05', 'StartTime' => '10:00', 'EndTime' => '11:00', 'Status' => 'attended',
+        ]);
+        $signIn = fn (int $sessionId, int $student, ?string $voided = null) => DB::table('StudentSingIn')->insert([
+            'StudentID' => $student, 'ClassSessionID' => $sessionId, 'SignInDT' => '2026-12-05 10:00:00', 'VoidedAt' => $voided,
+        ]);
+
+        $clean = $session();
+        $signIn($clean, 1);
+        $signIn($clean, 2);                                   // two different students: fine
+        $voided = $session();
+        $signIn($voided, 1);
+        $signIn($voided, 1, '2026-12-06 00:00:00');           // second one voided: fine
+        $this->assertSame(0, $this->condition($key)['count']);
+
+        $dup = $session();
+        $signIn($dup, 1);
+        $signIn($dup, 1);
+        $signIn($dup, 1);                                     // three rows still count the lesson once
+        $result = $this->condition($key);
+        $this->assertSame(1, $result['count']);
+        $this->assertFalse($result['enforced']);
+    }
+
     private function course(array $over = []): int
     {
         static $n = 0;
