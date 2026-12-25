@@ -51,6 +51,16 @@ const EXACT = {
   'Binding not found for this student': '找不到這位學生的綁定資料',
   'Teacher is not assigned to the target campus.': '這位老師未分配到目標分校',
   'Server error': '系統忙碌，請稍後再試',
+  'Invalid request': '資料有誤，請檢查後再試',
+  'Invalid branch_id': '分校資料不正確',
+  'Multi-guardian is not enabled': '尚未開放多位家長綁定',
+  'Package not found': '找不到課程包',
+  'Notification not found': '找不到這則通知',
+  'Guardian link not found': '找不到家長綁定資料',
+  'Round is not open for entry': '這一輪目前不能輸入成績',
+  'Publish the round before entering scores': '請先發布這一輪，再輸入成績',
+  'Only published rounds can be closed': '只有已發布的輪次可以關閉',
+  Deleted: '已刪除',
   ok: '完成',
 };
 
