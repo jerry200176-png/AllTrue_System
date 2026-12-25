@@ -259,6 +259,32 @@ class DirectorTodaySessionsReadTest extends TestCase
             ->assertJsonPath('data.0.start_time', '10:00');
     }
 
+    /** #6576: the preview follows the writer, so a contract used up by sign-ins without a lesson row shows no lesson today. */
+    public function test_a_used_up_contract_previews_no_weekly_lesson(): void
+    {
+        $this->course->forceFill(['SessionCount' => 1, 'RemainingSessions' => 1])->save();
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(1, 'data');
+        \App\Models\StudentSignIn::create(['StudentID' => $this->course->StudentID, 'StudentClassID' => $this->course->ID,
+            'SignInDT' => now()->subDay(), 'Status' => 'attended', 'SessionDeducted' => true]);
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(0, 'data');
+    }
+
+    /** #6576 review: 3 bought, 2 used (one by a sign-in only), the last one held by a coming lesson: nothing extra today. */
+    public function test_a_coming_lesson_that_holds_the_last_one_left_leaves_no_preview(): void
+    {
+        $this->course->forceFill(['SessionCount' => 3, 'RemainingSessions' => 1])->save();
+        $row = ['StudentClassID' => $this->course->ID, 'StartTime' => '10:00:00', 'EndTime' => '12:00:00'];
+        $taught = ClassSession::create($row + ['SessionDate' => now()->subWeek()->toDateString(), 'Status' => 'attended']);
+        $coming = ClassSession::create($row + ['SessionDate' => now()->addWeek()->toDateString(), 'Status' => 'scheduled']);
+        foreach ([7 => $taught->id, 2 => null] as $daysAgo => $sessionId) {
+            \App\Models\StudentSignIn::create(['StudentID' => $this->course->StudentID, 'StudentClassID' => $this->course->ID,
+                'ClassSessionID' => $sessionId, 'SignInDT' => now()->subDays($daysAgo), 'Status' => 'attended', 'SessionDeducted' => true]);
+        }
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(0, 'data');
+        $coming->update(['Status' => 'cancelled']);
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(1, 'data');
+    }
+
     public function test_unmaterialized_weekly_lessons_are_loaded_in_batches(): void
     {
         $read = fn (int $size) => $this->assertQueryCountAtMost(35, function () use ($size) {

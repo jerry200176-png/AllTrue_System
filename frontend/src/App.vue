@@ -1971,7 +1971,7 @@ function onNavigateFromNotifications(payload = {}) {
     directorFocusSection.value = null;
     directorFocusWorkflowId.value = null;
   }
-  profileFocusTab.value = (target === 'profile' && section === 'notifications') ? 'notifications' : null;
+  profileFocusTab.value = (target === 'profile' && ['notifications', 'ai'].includes(section)) ? section : null;
   setActivePage(target, {
     history: target === 'director' ? 'replace' : 'push',
     preserveInboxContext: target === 'director',

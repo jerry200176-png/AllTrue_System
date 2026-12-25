@@ -42,9 +42,12 @@ class ExportController extends Controller
         return Excel::download($export, 'students.xlsx');
     }
 
-    public function studentClasses()
+    public function studentClasses(Request $request)
     {
-        return Excel::download(new StudentClassesExport(), 'student_classes.xlsx');
+        $planCampusIds = $request->attributes->get('auth_role') === 'super_admin'
+            ? null : array_map('intval', (array) $request->attributes->get('auth_campus_ids', []));
+
+        return Excel::download(new StudentClassesExport($planCampusIds), 'student_classes.xlsx');
     }
 
     public function invoices()

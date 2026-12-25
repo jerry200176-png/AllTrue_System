@@ -15,6 +15,7 @@ use App\Models\PayrollTeacherBranchRule;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
+use App\Services\LessonBalance;
 use App\Services\Scheduling\ContractSessionSchedule;
 use App\Services\SubjectUnitsTimelineService;
 use App\Services\SubstituteScheduleService;
@@ -118,12 +119,16 @@ class FinanceController extends Controller
             $query->whereIn('StudentID', $studentIds);
         }
 
-        $classes = $query->select('SubjectID', 'SessionCount', 'RemainingSessions', 'Paid')->get();
+        // #6612: every member of a shared plan carries the plan's balance, so each plan counts once.
+        $balances = collect(app(LessonBalance::class)->forCourses($query->pluck('ID')->all()))
+            ->keyBy(static fn (array $b, int $id): string => $b['package_id'] !== null ? "plan-{$b['package_id']}" : "contract-{$id}");
+        $sold = (int) $balances->sum('purchased');
+        $remaining = (int) $balances->sum('remaining');
 
         $revenue = [
-            'total_sessions_sold'     => $classes->sum('SessionCount'),
-            'total_sessions_remaining' => $classes->sum('RemainingSessions'),
-            'total_sessions_used'     => $classes->sum('SessionCount') - $classes->sum('RemainingSessions'),
+            'total_sessions_sold'     => $sold,
+            'total_sessions_remaining' => $remaining,
+            'total_sessions_used'     => $sold - $remaining,
         ];
 
         return response()->json($revenue);

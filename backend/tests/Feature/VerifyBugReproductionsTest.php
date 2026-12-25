@@ -135,6 +135,50 @@ class VerifyBugReproductionsTest extends TestCase
         $this->assertFalse($result['enforced']);
     }
 
+    public function test_6576_used_up_contract_with_future_lesson_counts_open_standalone_count_contracts_only(): void
+    {
+        $key = 'used_up_contract_with_future_lesson';
+        $usedUp = ['SessionCount' => 12, 'UsedSessions' => 12, 'RemainingSessions' => 0];
+        $future = now()->addDays(3)->toDateString();
+        $this->classSession($this->course(['UsedSessions' => 11, 'RemainingSessions' => 1] + $usedUp), 'scheduled', $future);
+        $this->classSession($this->course($usedUp), 'scheduled'); // a past lesson nobody marked
+        $this->classSession($this->course($usedUp), 'cancelled', $future);
+        $this->classSession($this->course(['Stop' => 1] + $usedUp), 'scheduled', $future);
+        $this->classSession($this->course(['ScheduleMode' => 'date'] + $usedUp), 'scheduled', $future);
+        $this->classSession($this->course(['PackageID' => $this->package()] + $usedUp), 'scheduled', $future);
+        $this->assertSame(0, $this->condition($key)['count']);
+
+        $hit = $this->course($usedUp);
+        $this->classSession($hit, 'scheduled', $future);
+        $this->classSession($hit, 'scheduled', now()->addDays(10)->toDateString());
+        $result = $this->condition($key);
+        $this->assertSame(1, $result['count'], 'one contract, however many extra lessons');
+
+        // All 3 lessons taught, but the stored counter still says 1 left: the state that got the lesson planned.
+        $behind = $this->course(['SessionCount' => 3, 'UsedSessions' => 2, 'RemainingSessions' => 1]);
+        foreach (['2020-01-01', '2020-01-08', '2020-01-15'] as $taught) {
+            $this->classSession($behind, 'attended', $taught);
+        }
+        $this->classSession($behind, 'scheduled', $future);
+        $result = $this->condition($key);
+        $this->assertSame([2, 1], [$result['count'], $result['detail']['counter_behind']]);
+
+        // 2 bought: one taught lesson without a sign-in, one debit without a lesson, and a third lesson still coming.
+        foreach (['sign-in', 'ledger'] as $i => $source) {
+            $mixed = $this->course(['SessionCount' => 2, 'UsedSessions' => 1, 'RemainingSessions' => 1]);
+            $this->classSession($mixed, 'attended');
+            $this->classSession($mixed, 'scheduled', $future);
+            $source === 'ledger'
+                ? DB::table('session_deduction_ledger')->insert(['student_class_id' => $mixed, 'event_type' => 'deduct',
+                    'source' => 'attendance', 'created_at' => now(), 'updated_at' => now()])
+                : \App\Models\StudentSignIn::create(['StudentID' => DB::table('StudentClass')->where('ID', $mixed)->value('StudentID'),
+                    'StudentClassID' => $mixed, 'SignInDT' => '2020-01-09 10:00:00', 'Status' => 'attended', 'SessionDeducted' => true]);
+            $result = $this->condition($key);
+            $this->assertSame([3 + $i, 2 + $i], [$result['count'], $result['detail']['counter_behind']], $source);
+        }
+        $this->assertFalse($result['enforced']);
+    }
+
     public function test_6590_cancelled_session_with_net_debit_counts_distinct_cancelled_lessons_still_debited(): void
     {
         $key = 'cancelled_session_with_net_debit';

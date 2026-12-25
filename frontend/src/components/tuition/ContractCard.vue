@@ -7,7 +7,7 @@
           <span aria-hidden="true">{{ open ? '▾' : '▸' }}</span>{{ title }}
         </button>
       </h5>
-      <span v-if="!open && !isMonthly && state === 'ready'" class="tw:whitespace-nowrap tw:text-tpl-body tw:text-tpl-secondary" data-testid="contract-left-line">剩 {{ upcomingCount }} 堂</span>
+      <span v-if="!open && !isMonthly && state === 'ready'" class="tw:whitespace-nowrap tw:text-tpl-body tw:text-tpl-secondary" data-testid="contract-left-line">{{ leftLabel }} {{ leftCount }} 堂</span>
       <StatusBadge v-if="packageCloseNoticeId && pill?.text !== '共用方案'" class="tw:whitespace-normal" data-testid="contract-shared-close-marker">共用方案</StatusBadge>
       <StatusBadge v-if="pill" :tone="pill.tone" :class="pill.tone === 'success' && QUIET" data-testid="contract-pill">{{ pill.text }}</StatusBadge>
       <Button type="button" v-if="primary === 'confirm'" :class="control.row" :disabled="busy" data-testid="contract-confirm" @click="openConfirm">確認入帳</Button>
@@ -49,7 +49,7 @@
         <p v-if="amountsLine" :class="mutedClass" data-testid="contract-amounts">{{ amountsLine }}</p>
       </div>
       <p v-if="memberLine" :class="mutedClass" data-testid="contract-package-members">{{ memberLine }}</p>
-      <p v-if="!isMonthly && state === 'ready'" class="tw:m-0 tw:whitespace-nowrap tw:text-tpl-body" data-testid="contract-left">剩 <strong class="tw:text-tpl-unit tw:tabular-nums">{{ upcomingCount }}</strong> 堂</p>
+      <p v-if="!isMonthly && state === 'ready'" class="tw:m-0 tw:whitespace-nowrap tw:text-tpl-body" data-testid="contract-left">{{ leftLabel }} <strong class="tw:text-tpl-unit tw:tabular-nums">{{ leftCount }}</strong> 堂</p>
     </div>
 
     <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-1.5 tw:text-tpl-body" data-testid="contract-money">
@@ -98,7 +98,7 @@
     <template v-else>
       <p class="tw:m-0 tw:text-tpl-body tw:font-semibold tw:text-pretty" data-testid="contract-summary">
         <!-- in-app #472: 共 = 已上 + 還沒上; leave / cancelled lessons are listed but never counted as lessons. -->
-        共 {{ heldCount + upcomingCount }} 堂・已上 {{ heldCount }}・還沒上 {{ upcomingCount }}<template v-if="notCountedCount">・請假／取消 {{ notCountedCount }} 次（不算堂數）</template>
+        <template v-if="poolLeft != null">這門課已上 {{ heldCount }}・已排 {{ upcomingCount }}</template><template v-else>共 {{ heldCount + upcomingCount }} 堂・已上 {{ heldCount }}・還沒上 {{ upcomingCount }}</template><template v-if="notCountedCount">・請假／取消 {{ notCountedCount }} 次（不算堂數）</template>
       </p>
       <section v-for="m in months" :key="m.key">
         <h6 class="tw:m-0 tw:mb-1 tw:text-tpl-body tw:font-semibold tw:text-tpl-secondary">{{ m.label }}<span v-if="m.summary" data-testid="contract-month-summary">　{{ m.summary }}</span></h6>
@@ -161,7 +161,7 @@ import { confirmReport, rejectReport } from '../../lib/paymentActions.js';
 import { STATUS_ZH, statusTone, formatSessionDate } from '../../lib/billingDocumentView.js';
 import { formatCourseRef } from '../../lib/studentBillingRows.js';
 import { AMOUNT_PENDING_REASON, slipAvailability } from '../../lib/billingDocState.js';
-import { LEGACY_FLAG_UNVERIFIED_HELP, TUITION_STATUS_CONFIG, WAIVED_LABEL, canResolveLegacyPaidFlag, isWaivedContract } from '../../lib/courseMoneyState.js';
+import { LEGACY_FLAG_UNVERIFIED_HELP, TUITION_STATUS_CONFIG, WAIVED_LABEL, canResolveLegacyPaidFlag, finiteOrNull, isWaivedContract } from '../../lib/courseMoneyState.js';
 
 const props = defineProps({
   course: { type: Object, required: true },
@@ -230,6 +230,11 @@ const sessions = computed(() => data.value?.sessions || []);
 const unscheduled = computed(() => Number(data.value?.unscheduled_count || 0));
 const heldCount = computed(() => sessions.value.filter((s) => HELD.includes(s.status)).length);
 const upcomingCount = computed(() => sessions.value.filter((s) => UPCOMING.includes(s.status)).length + unscheduled.value);
+// in-app #686: a shared-plan course has no count of its own; the server sends the plan's remaining lessons.
+// null means "not a shared plan" (finiteOrNull would read it as 0); a real 0 means the plan is used up.
+const poolLeft = computed(() => (data.value?.package_remaining_sessions == null ? null : finiteOrNull(data.value.package_remaining_sessions)));
+const leftCount = computed(() => poolLeft.value ?? upcomingCount.value);
+const leftLabel = computed(() => (poolLeft.value != null ? '共用方案剩' : '剩'));
 const notCountedCount = computed(() => sessions.value.filter((s) => !billable(s)).length);
 
 // in-app #457: a monthly contract whose bills are all paid (due > 0, nothing owed) and has no billable lesson left
