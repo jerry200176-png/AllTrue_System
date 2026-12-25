@@ -135,6 +135,61 @@ class VerifyBugReproductionsTest extends TestCase
         $this->assertFalse($result['enforced']);
     }
 
+    public function test_6590_cancelled_session_with_net_debit_counts_distinct_cancelled_lessons_still_debited(): void
+    {
+        $key = 'cancelled_session_with_net_debit';
+        $pkg = $this->package();
+        $sc = $this->course(['PackageID' => $pkg]);
+        $course = fn (int $s, string $type, ?int $minutes = null) => DB::table('session_deduction_ledger')->insert([
+            'student_class_id' => $sc, 'class_session_id' => $s, 'event_type' => $type, 'source' => 'attendance',
+            'minutes' => $minutes, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $attended = $this->classSession($sc, 'attended');
+        $this->packageDebit($pkg, $sc, $attended, 'attendance');
+        $course($attended, 'deduct');
+        $leave = $this->classSession($sc, 'leave');
+        $this->packageDebit($pkg, $sc, $leave, 'attendance');
+        $course($leave, 'deduct');
+        $this->assertSame(0, $this->condition($key)['count'], 'taught and leave lessons are not counted');
+
+        $reversed = $this->classSession($sc, 'cancelled');
+        $this->packageDebit($pkg, $sc, $reversed, 'attendance');
+        DB::table('package_session_ledger')->insert([
+            'package_id' => $pkg, 'student_class_id' => $sc, 'class_session_id' => $reversed, 'delta' => 1,
+            'reason' => 'reverse', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $course($reversed, 'deduct', 90);
+        $course($reversed, 'reverse', 90);
+        $this->assertSame(0, $this->condition($key)['count'], 'fully reversed on both ledgers is clean');
+
+        $packageOnly = $this->classSession($sc, 'cancelled');
+        $this->packageDebit($pkg, $sc, $packageOnly, 'attendance');
+        $this->assertSame(1, $this->condition($key)['count'], 'package-only debit');
+
+        $courseOnly = $this->classSession($sc, 'cancelled');
+        $course($courseOnly, 'deduct');
+        $this->assertSame(2, $this->condition($key)['count'], 'course-only debit (no minutes, event count)');
+
+        $both = $this->classSession($sc, 'cancelled');
+        $this->packageDebit($pkg, $sc, $both, 'attendance');
+        $course($both, 'deduct');
+        $this->assertSame(3, $this->condition($key)['count'], 'one lesson debited on both ledgers counts once');
+
+        $partial = $this->classSession($sc, 'cancelled');
+        $course($partial, 'deduct', 90);
+        $course($partial, 'reverse', 30);
+        $this->assertSame(4, $this->condition($key)['count'], 'a partly reversed deduction (60 minutes left) still counts');
+
+        // Known gap (#6590): NULL minutes = whole lesson is not converted, so a mixed NULL deduct + minutes reverse nets to 0 events.
+        $mixed = $this->classSession($sc, 'cancelled');
+        $course($mixed, 'deduct');
+        $course($mixed, 'reverse', 30);
+        $result = $this->condition($key);
+        $this->assertSame(4, $result['count'], 'mixed NULL/minutes falls back to event count (0 net): documented gap');
+        $this->assertFalse($result['enforced']);
+    }
+
     public function test_6590_invoice_net_payment_out_of_range_flags_overpaid_and_negative_live_bills_only(): void
     {
         $key = 'invoice_net_payment_out_of_range';

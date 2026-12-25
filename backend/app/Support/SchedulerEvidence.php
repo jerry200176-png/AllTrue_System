@@ -51,6 +51,7 @@ final class SchedulerEvidence
         'closed_course_in_reminders',
         'taught_session_end_not_after_start',
         'invoice_net_payment_out_of_range',
+        'cancelled_session_with_net_debit',
     ];
     /** The conditions that alert (`'enforced' => true`). The command refuses to run with any other set (#6591). */
     public const BUG_ENFORCED_CODES = [

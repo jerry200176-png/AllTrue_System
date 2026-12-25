@@ -437,6 +437,24 @@ class VerifyBugReproductions extends Command
                                      FROM Payment p GROUP BY p.InvoiceID) np ON np.InvoiceID = i.id
                           WHERE {$liveBill} AND (np.net < 0 OR np.net > i.TotalAmount)",
             ],
+            [
+                'key' => 'cancelled_session_with_net_debit',
+                'label' => 'Distinct cancelled lessons that still carry a net debit on a shared-package ledger (delta sum below zero) or a course deduction ledger (net minutes above zero when every event records minutes; otherwise only the deduct/reverse event count, so a NULL-minutes event, which means a whole lesson, is not converted: a minute difference mixed with NULL is NOT covered, follow-up in #6590)',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM (
+                            SELECT l.class_session_id FROM package_session_ledger l
+                            JOIN ClassSession cs ON cs.id = l.class_session_id
+                            WHERE LOWER(cs.Status) = 'cancelled'
+                            GROUP BY l.package_id, l.class_session_id HAVING SUM(l.delta) < 0
+                            UNION
+                            SELECT l.class_session_id FROM session_deduction_ledger l
+                            JOIN ClassSession cs ON cs.id = l.class_session_id
+                            WHERE LOWER(cs.Status) = 'cancelled'
+                            GROUP BY l.student_class_id, l.class_session_id
+                            HAVING IF(SUM(l.minutes IS NULL) = 0,
+                                      SUM(CASE l.event_type WHEN 'deduct' THEN l.minutes WHEN 'reverse' THEN -l.minutes ELSE 0 END),
+                                      SUM(CASE l.event_type WHEN 'deduct' THEN 1 WHEN 'reverse' THEN -1 ELSE 0 END)) > 0) u",
+            ],
         ];
     }
 
