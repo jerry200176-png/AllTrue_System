@@ -21,7 +21,20 @@
 
 ### 2. 刪除請求
 
-**先確認法定保存義務**：財務紀錄（`payment_reports`、`StudentClass.Charge`/`Pay` 相關）可能有稅務/會計法定保存年限，不可因請求而立即刪除——需先確認保存期限（見 `PII_DATA_INVENTORY.md` §5 未決事項）。
+**先確認法定保存義務**：財務紀錄（`payment_reports`、`Invoice`／`InvoiceItem`／`Payment`、`StudentClass.Charge`/`Pay` 相關）有稅務／會計法定保存年限，不可因請求而立即刪除——已定案與已實作之保存／清理規則對照 [`PII_DATA_INVENTORY.md`](../security/PII_DATA_INVENTORY.md) §3–§4 與 [`REF_PRIVACY_DATA_INVENTORY.md`](../REF_PRIVACY_DATA_INVENTORY.md)（`#889`）。
+
+### 2.1 目前已落地之自動化保存與清除規則（核對 `PII_DATA_INVENTORY.md` §§3–5）
+
+| 資料類別 | 現行實作規則 | 依據 |
+|---|---|---|
+| 待處理刷卡（`PendingSwipe`） | 逾 30 天由 `PrunePendingSwipes` 每日清除 | `#5421` |
+| 軟刪除聊天訊息與附件（`chat_messages`） | 軟刪除逾 30 天由 `privacy:prune-logs` 清除文字與雙磁碟附件 | `#5421`、`#5747` |
+| 密碼重設請求（`password_reset_requests`） | 逾 30 天由 `privacy:prune-logs` 每日清除 | `#5421` |
+| 登入稽核紀錄（`user_login_activities`） | 逾 1 年由 `privacy:prune-logs` 每日清除 | `#5421` |
+| 孤兒頭像（`User.AvatarUrl`） | 替換／清除即時刪原檔；未引用檔由 `privacy:prune-logs` 每日清除 | `#6278` |
+| 錯誤回報與聊天新附件 | 改存私有 `local` disk，僅以 30 分鐘相對簽章 URL 存取 | `#5746`、`#5747` |
+| 學生刪除連帶清除 | `StudentController::purgeStudentRecords()` 同步清 7 張關聯個資表（含評量留言、回饋與 LINE 綁定） | `#5736` |
+| 尚無自動清除／待定項目 | 帳務紀錄法定保存年限（原則保留不刪、可去識別化）；刷卡紀錄／評量文字／問班／員工資料獨立期限；停課滿 2 年去識別化排程（尚未實作）；備份檔案內之留存規則 | `#889`、內部追蹤 |
 
 | 步驟 | 動作 |
 |---|---|
@@ -112,4 +125,5 @@ production 刪除或修改。
 - [x] 查詢/匯出/刪除/封存四類請求的處理流程已定義。
 - [x] 已提供可複製的收件、查詢/匯出、刪除待確認、封存與結案回覆範本。
 - [x] AI 處理界線明確（唯讀撈取可做，寫入刪除需人類確認）。
-- [ ] 實際保存期限數字——依 `PII_DATA_INVENTORY.md` §5，待法務/會計輸入後補上，本 SOP 目前是流程框架，不是最終數字。
+- [x] 已對齊 `PII_DATA_INVENTORY.md` §§3–5 與 `#5421`/`#5736`/`#5746`/`#5747`/`#6278` 之現行自動化保存／清除規則，並修正原失效之 §5 參照。
+- [ ] 尚未實作之期限項目（帳務紀錄正式法定年限、停課滿 2 年去識別化排程、刷卡／評量／問班／員工獨立期限與備份留存規則）仍維持明確標記，待後續實作與負責人／法務確認後更新。
