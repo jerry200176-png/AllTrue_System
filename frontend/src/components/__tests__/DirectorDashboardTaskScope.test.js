@@ -6,7 +6,7 @@ import { useDuplicateReview } from '../../composables/useDuplicateReview.js';
 
 const clearDay = '今天沒有需要主任處理的事';
 const reviews = { groups: [{ id: 'pair-a' }, { id: 'pair-b', manual_review: true }], total: 2 };
-const reply = (data, ok = true) => ({ ok, status: ok ? 200 : 503, json: async () => data });
+const reply = (data, ok = true) => ({ ok, status: ok ? 200 : 503, json: async () => data, text: async () => JSON.stringify(data) });
 const pause = () => {
   let resume;
   const pending = new Promise((resolve) => { resume = resolve; });
