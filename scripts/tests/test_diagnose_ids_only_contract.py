@@ -337,6 +337,19 @@ class WorkflowContractTest(unittest.TestCase):
         self.assertNotIn("urlencode({\"name\"", probes)
         self.assertIn("student_id_114", dispatch_inputs("bug-legacy-production-probes.yml"))
 
+    def test_legacy_probes_public_artifact_uses_allowlist_and_omits_internal_ids(self):
+        probes = (WF / "bug-legacy-production-probes.yml").read_text(encoding="utf-8")
+        self.assertIn("scripts/test_bug_legacy_probe_artifact.py", probes)
+        self.assertIn("import bug_legacy_probe_artifact", probes)
+        self.assertIn("build_public_artifact(", probes)
+        for disallowed in (
+            '"verified_by"',
+            '"target_class_ids"',
+            '"public_resolution_comment_id"',
+            '"production": get("/deployment.json"',
+        ):
+            self.assertNotIn(disallowed, probes)
+
     def test_classsession_duplicate_diagnose_selects_no_person_columns(self):
         run = step_run("classsession-duplicate-diagnose-push.yml", "Run diagnose on Pi")
         sql = "\n".join(re.findall(r'-e "(SELECT.*?;)"', run, re.S))
