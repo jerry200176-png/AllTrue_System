@@ -20,4 +20,11 @@ describe('httpFailureMessage', () => {
     expect(httpFailureMessage(422, { message: 'Session does not match class' })).toBe('這堂課不屬於所選的課程');
     expect(httpFailureMessage(409, { message: 'Record already approved' })).toBe('這筆紀錄已經核准過了');
   });
+  it('maps the next wave of common backend English messages (TD-082)', () => {
+    expect(httpFailureMessage(401, { message: 'Unauthenticated' })).toBe('請重新登入');
+    expect(httpFailureMessage(422, { message: 'Invalid request' })).toBe('資料有誤，請檢查後再試');
+    expect(httpFailureMessage(422, { message: 'Invoice has no linked student' })).toBe('這張帳單沒有對應的學生');
+    expect(httpFailureMessage(404, { message: 'Package not found' })).toBe('找不到課程包');
+    expect(httpFailureMessage(403, { message: 'Only financial-authorized staff may set transaction discounts.' })).toBe('只有有帳務權限的人員可以設定折扣');
+  });
 });
