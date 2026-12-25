@@ -62,7 +62,7 @@ _T3_PREFIXES = (
     "backend/app/Http/Controllers/StudentIdentity",
     "backend/app/Http/Controllers/Auth",
     "backend/app/Http/Middleware/",
-    "backend/routes/api.php",
+    "backend/routes/",
     # The classifier and everything else the review gate, Presubmit and deploy.yml load to decide a
     # tier, an approval or an activation (#5201 row 16a). It must not be able to clear a change to itself.
     "scripts/governance/",
