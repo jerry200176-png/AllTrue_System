@@ -39,3 +39,10 @@ export function matchPresetCampus(branches = [], targetBranch = null) {
     return Boolean(b.code && String(b.code).trim().toLowerCase() === strTarget);
   }) || null;
 }
+
+/** 員工複製問班連結時顯示的分校名；找不到分校回傳空字串（按鈕就不給複製）。 */
+export function publicLinkBranchName(branches, branchId) {
+  if (branchId === null || branchId === undefined || branchId === '') return '';
+  const hit = (Array.isArray(branches) ? branches : []).find((b) => Number(b.id) === Number(branchId));
+  return hit?.name ? String(hit.name) : '';
+}
