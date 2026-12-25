@@ -120,7 +120,7 @@ test.describe('Admissions Workflow Clarity Browser Verification', () => {
     await installAdmissionsMock(page, { empty: true });
     for (const vp of viewports) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
-      await page.goto('http://127.0.0.1:5177/pilot-mount.html?page=admissions&mode=empty');
+      await page.goto('http://127.0.0.1:5177/pilot-mount.html?page=admissions&mode=empty&branch=1');
       await page.waitForSelector('.admission-empty');
 
       await expect(page.getByRole('heading', { name: '新生問班', exact: true })).toBeVisible();
@@ -130,7 +130,7 @@ test.describe('Admissions Workflow Clarity Browser Verification', () => {
       await expect(page.locator('.admission-flow-step').nth(1)).toContainText('主任電訪確認');
       await expect(page.locator('.admission-flow-step').nth(2)).toContainText('安排體驗試聽');
       await expect(page.locator('.admission-flow-step').nth(3)).toContainText('試聽轉正報名');
-      await expect(page.locator('.admission-empty-actions').getByRole('button', { name: '複製公開問班連結' })).toBeVisible();
+      await expect(page.locator('.admission-empty-actions').getByRole('button', { name: '複製大安分校問班連結' })).toBeVisible();
       await expect(page.locator('.admission-empty-actions').getByRole('button', { name: '查看公開問班表單' })).toBeVisible();
       await expect(page.locator('.admission-empty-hint-card')).toContainText('家長若透過 LINE、電話或現場來訪？');
 
@@ -251,9 +251,9 @@ test.describe('Admissions Workflow Clarity Browser Verification', () => {
     await page.goto('http://127.0.0.1:5177/pilot-mount.html?page=admissions&mode=empty&branch=1');
     await page.waitForSelector('.admission-empty');
 
-    const copyBtn = page.locator('.admission-empty-actions').getByRole('button', { name: '複製公開問班連結' });
+    const copyBtn = page.locator('.admission-empty-actions').getByRole('button', { name: '複製大安分校問班連結' });
     await copyBtn.click();
-    await expect(page.locator('.admission-empty-actions').getByRole('button', { name: '已複製問班連結！' })).toBeVisible();
+    await expect(page.locator('.admission-empty-actions').getByRole('button', { name: '已複製大安分校問班連結' })).toBeVisible();
 
     const clipboardText = await page.evaluate(() => navigator.clipboard.readText());
     expect(clipboardText).toContain('#/admissions?branch=1');
