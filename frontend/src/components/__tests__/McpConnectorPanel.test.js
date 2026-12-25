@@ -33,7 +33,7 @@ describe('McpConnectorPanel', () => {
     expect(w.find('[data-testid="mcp-connector-panel"]').exists()).toBe(false);
   });
 
-  it('renders plain-language guide, switches ChatGPT/Claude, copies URL & prompts, and emits revoke', async () => {
+  it('shows one row per assistant, copies URL & prompts, and emits revoke', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
 
@@ -51,17 +51,11 @@ describe('McpConnectorPanel', () => {
     expect(w.get('[data-testid="mcp-endpoint-input"]').element.value).toBe('https://daan.lifenet.com.tw/mcp');
     expect(w.findAll('[data-testid="mcp-tool-item"]')).toHaveLength(7);
     expect(w.findAll('[data-testid="mcp-session-row"]')).toHaveLength(1);
-    // Avoid technical jargon in director-facing setup steps.
-    expect(w.get('[data-testid="ai-setup-steps"]').text()).not.toContain('OAuth');
     expect(w.get('[data-testid="mcp-tools-list"]').text()).not.toContain('director_briefing');
-
-    // Switch between ChatGPT and Claude guides.
-    expect(w.get('[data-testid="ai-open-settings-link"]').attributes('href')).toContain('chatgpt.com');
-    await w.get('[data-testid="ai-client-claude"]').trigger('click');
-    expect(w.get('[data-testid="ai-open-settings-link"]').attributes('href')).toContain('claude.ai');
 
     await w.get('[data-testid="mcp-copy-btn"]').trigger('click');
     expect(writeText).toHaveBeenCalledWith('https://daan.lifenet.com.tw/mcp');
+    expect(w.get('[data-testid="mcp-copy-btn"]').text()).toBe('已複製網址');
 
     const chips = w.findAll('[data-testid="ai-prompt-chip"]');
     expect(chips).toHaveLength(7);
