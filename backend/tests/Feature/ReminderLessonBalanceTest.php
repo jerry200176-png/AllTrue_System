@@ -73,6 +73,16 @@ class ReminderLessonBalanceTest extends TestCase
         $this->assertSame([$math->ID], $this->lowDunning());
     }
 
+    /** The contract was another student's when it was reminded; that old event is not this student's. */
+    public function test_dunning_cooldown_of_a_transferred_member_ignores_the_former_students_event(): void
+    {
+        [, $math] = $this->sharedPlan(total: 8, debits: 6, stored: 9);
+        DunningEvent::create(['student_id' => $this->newStudent()->id, 'student_class_id' => $math->ID, 'campus_id' => $this->campus->id,
+            'rule_key' => 'low_sessions', 'channel' => 'in_app', 'sent_at' => now()->subDays(3)]);
+
+        $this->assertSame([$math->ID], $this->lowDunning());
+    }
+
     public function test_a_closed_plan_with_open_members_gets_no_low_lesson_reminder(): void
     {
         [$plan] = $this->sharedPlan(total: 8, debits: 6, stored: 5);
@@ -129,6 +139,63 @@ class ReminderLessonBalanceTest extends TestCase
         $this->assertSame('⚠️ 測試學生 數英共用方案 剩餘堂數不足', $rows[0]->Title);
         $this->assertSame('剩餘 2 堂，請盡快安排續課。', $rows[0]->Body);
         $this->assertSame(2, $rows[0]->Payload['remaining_sessions']);
+    }
+
+    /**
+     * The course changes after its balance was read and before the notice is written (a hook on the ledger read).
+     */
+    #[DataProvider('changesDuringTheSync')]
+    public function test_a_course_that_changes_during_the_sync_gets_no_notice(string $change, bool $scoped): void
+    {
+        [$plan, $math, $english] = $this->sharedPlan(total: 8, debits: 7, stored: 9); // 1 left
+        $other = $plan->replicate()->fill(['name' => '另一方案', 'total_sessions' => 14]);
+        $other->save();
+        $otherCampus = Campus::factory()->create();
+        $members = fn () => DB::table('StudentClass')->whereIn('ID', [$math->ID, $english->ID]);
+        $apply = [
+            'plan' => fn () => $members()->update(['PackageID' => $other->id]),
+            'campus' => fn () => DB::table('Student')->where('id', $this->student->id)->update(['CampusID' => $otherCampus->id]),
+            'stop' => fn () => $members()->update(['Stop' => 1]),
+            'unpaid' => function () use ($members, $plan): void {
+                $members()->update(['Paid' => 0]);
+                DB::table('course_packages')->where('id', $plan->id)->update(['paid' => 0]);
+            },
+        ][$change];
+        $done = false;
+        DB::listen(function ($query) use (&$done, $apply): void {
+            if (!$done && str_contains($query->sql, 'package_session_ledger')) {
+                $done = true;
+                $apply();
+            }
+        });
+
+        NotificationSyncService::sync($scoped ? [$this->campus->id] : []);
+
+        $this->assertTrue($done);
+        $this->assertCount(0, $this->notices('low_sessions'));
+    }
+
+    /** @return array<string, array{string, bool}> */
+    public static function changesDuringTheSync(): array
+    {
+        return ['moved to another plan' => ['plan', true], 'student moved campus' => ['campus', true], 'student moved campus, all-campus sync' => ['campus', false],
+            'stopped' => ['stop', true], 'became unpaid' => ['unpaid', true]];
+    }
+
+    public function test_when_the_first_member_is_stopped_during_the_sync_the_other_carries_the_notice(): void
+    {
+        [, $math, $english] = $this->sharedPlan(total: 8, debits: 7, stored: 9);
+        $done = false;
+        DB::listen(function ($query) use (&$done, $math): void {
+            if (!$done && str_contains($query->sql, 'package_session_ledger')) {
+                $done = true;
+                DB::table('StudentClass')->where('ID', $math->ID)->update(['Stop' => 1]);
+            }
+        });
+
+        NotificationSyncService::sync([$this->campus->id]);
+
+        $this->assertSame([(string) $english->ID], $this->notices('low_sessions')->pluck('SourceID')->all());
     }
 
     public function test_low_lesson_notice_of_a_single_contract_keeps_its_stored_number(): void

@@ -593,33 +593,36 @@ class NotificationSyncService
         }
 
         // 僅提醒 1–2 堂（0 堂、堂數不明都不列入低堂數推播）；同一共用方案只提醒一次，掛在編號最小的那一科。
-        $low = [];
-        $plansSeen = [];
-        $balances = app(LessonBalance::class)->forCourses($query->pluck('ID')->all());
-        ksort($balances);
-        foreach ($balances as $classId => $balance) {
-            $planId = $balance['package_id'];
-            if ($balance['remaining'] === null || $balance['remaining'] <= 0 || $balance['remaining'] > 2
-                || ($planId !== null && isset($plansSeen[$planId]))) {
-                continue;
-            }
-            $low[$classId] = $balance;
-            if ($planId !== null) {
-                $plansSeen[$planId] = true;
-            }
-        }
+        $read = (clone $query)->get(['ID', 'StudentID', 'PackageID'])->keyBy('ID');
+        $low = array_filter(
+            app(LessonBalance::class)->forCourses($read->modelKeys()),
+            static fn (array $b): bool => $b['remaining'] !== null && $b['remaining'] > 0 && $b['remaining'] <= 2
+        );
 
+        // The rows are read again through the same scope, after the balances: a contract that was stopped, unpaid or moved to
+        // another campus, student or plan in between is dropped, never shown with the old number. The next sync judges it afresh.
         $rows = [];
-        foreach (StudentClass::query()->with(['student', 'subjectRecord', 'coursePackage'])->whereIn('ID', array_keys($low))->get() as $class) {
+        $plansSeen = [];
+        foreach ($query->with(['student', 'subjectRecord', 'coursePackage'])->whereIn('ID', array_keys($low))->orderBy('ID')->get() as $class) {
             $student = $class->student;
-            // A closed plan is not chased for a renewal, as in the director's list, even when its members were left open.
-            if (!$student || ($low[(int) $class->ID]['package_id'] !== null && $class->coursePackage?->stop)) {
+            $before = $read->get((int) $class->ID);
+            if (!$student || (int) $class->StudentID !== (int) $before->StudentID || (int) $class->PackageID !== (int) $before->PackageID) {
                 continue;
+            }
+            $planId = $low[(int) $class->ID]['package_id'];
+            if ($planId !== null) {
+                $plan = $class->coursePackage;
+                // A closed plan is not chased for a renewal, as in the director's list, even when its members were left open.
+                if (isset($plansSeen[$planId]) || !$plan || (int) $plan->id !== $planId || $plan->stop
+                    || (int) $plan->student_id !== (int) $student->id || (int) $plan->campus_id !== (int) $student->CampusID) {
+                    continue;
+                }
+                $plansSeen[$planId] = true;
             }
 
             $campusId  = (int) ($student->CampusID ?? 0);
             $remaining = (int) $low[(int) $class->ID]['remaining'];
-            $planName  = $low[(int) $class->ID]['package_id'] !== null ? trim((string) $class->coursePackage?->name) : '';
+            $planName  = $planId !== null ? trim((string) $class->coursePackage->name) : '';
             $subject   = $planName !== '' ? $planName : self::displaySubjectForClass($class);
             $severity  = $remaining <= 1 ? 'high' : 'medium';
 

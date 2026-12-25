@@ -97,7 +97,7 @@ class DunningService
 
             $planId = $balances[(int) $course->ID]['package_id'] ?? null;
             // A closed plan is not chased for a renewal, as in the director's list, even when its members were left open.
-            if ($isLow($course) && ($planId === null || (!isset($plansHandled[$planId]) && !$course->coursePackage?->stop))) {
+            if ($isLow($course) && ($planId === null || (!isset($plansHandled[$planId]) && (int) $course->PackageID === $planId && !$course->coursePackage?->stop))) {
                 if (!isset($renewed[(int) $course->ID])) {
                     if ($planId !== null) {
                         $plansHandled[$planId] = true; // one plan, one reminder: the first member without a renewal carries it
@@ -214,6 +214,7 @@ class DunningService
         $cooldown = $rule['cooldown_days'];
         $recentEvent = DunningEvent::query()
             ->whereIn('student_class_id', $planMemberIds ?: [$studentClassId])
+            ->when($planMemberIds !== [], fn ($q) => $q->where('student_id', $studentId)) // a member may have been another student's when it was reminded
             ->where('rule_key', $ruleKey)
             ->where('sent_at', '>=', now()->subDays($cooldown))
             ->exists();
