@@ -1,0 +1,152 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\ClassSession;
+use App\Models\StudentClass;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Contracts whose stored used-lesson counter disagrees with SessionDeductionService's recount: the one comparison behind
+ * reconcile:nightly. A contract that is closed and ended more than 60 days ago is history (#6627): settled() reports it
+ * and live() leaves it out. Read-only.
+ */
+final class SessionDeductionMismatches
+{
+    public const HISTORY_DAYS = 60;
+
+    private const CHUNK = 500;
+
+    /** @return array{checked: int, mismatches: list<array<string, mixed>>} running contracts (Stop = 0), history left out */
+    public function live(int $threshold = 0): array
+    {
+        [$checked, $rows] = $this->compare(DB::table('StudentClass as sc')->where('sc.Stop', 0), $threshold);
+        $history = array_column($this->historical($rows), 'student_class_id');
+
+        return ['checked' => $checked, 'mismatches' => array_values(array_filter(
+            $rows,
+            static fn (array $row): bool => !in_array($row['student_class_id'], $history, true)
+        ))];
+    }
+
+    /** @return list<array<string, mixed>> each with `ended_on` */
+    public function settled(?int $campusId = null, int $threshold = 0): array
+    {
+        $query = DB::table('StudentClass as sc')->where(static fn ($q) => $q->where('sc.Stop', 1)
+            ->orWhereNotNull('sc.settlement_locked_at')->orWhereIn('sc.closed_reason', StudentClass::USAGE_LOCK_CLOSURES));
+        if ($campusId !== null) {
+            $query->join('Student as s', 's.id', '=', 'sc.StudentID')->where('s.CampusID', $campusId);
+        }
+
+        return $this->historical($this->compare($query, $threshold)[1]);
+    }
+
+    /**
+     * The rows whose contract is closed (stopped or usage-locked) and whose end, the later of its EndDate and its last
+     * held lesson, is more than HISTORY_DAYS ago. A contract with neither date is not called history.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return list<array<string, mixed>>
+     */
+    private function historical(array $rows): array
+    {
+        $cutoff = Carbon::today()->subDays(self::HISTORY_DAYS)->toDateString();
+        $out = [];
+        foreach (array_chunk($rows, self::CHUNK) as $chunk) {
+            $ids = array_column($chunk, 'student_class_id');
+            $courses = StudentClass::query()->whereIn('ID', $ids)->get(['ID', 'Stop', 'EndDate', 'closed_reason', 'settlement_locked_at'])->keyBy('ID');
+            $lastLesson = ClassSession::query()->whereIn('StudentClassID', $ids)->whereIn('Status', ClassSession::HELD_STATUSES)
+                ->groupBy('StudentClassID')->selectRaw('StudentClassID, MAX(SessionDate) as d')->pluck('d', 'StudentClassID');
+            foreach ($chunk as $row) {
+                $course = $courses->get($row['student_class_id']);
+                $endedOn = max(substr((string) $course?->EndDate, 0, 10), substr((string) ($lastLesson[$row['student_class_id']] ?? ''), 0, 10));
+                if ($course !== null && ((int) $course->Stop === 1 || $course->isUsageSettlementLocked()) && $endedOn !== '' && $endedOn < $cutoff) {
+                    $out[] = $row + ['ended_on' => $endedOn];
+                }
+            }
+        }
+
+        return $out;
+    }
+
+    /** @return array{0: int, 1: list<array<string, mixed>>} contracts compared, and the ones that differ */
+    private function compare(Builder $contracts, int $threshold): array
+    {
+        $checked = 0;
+        $mismatches = [];
+        $contracts->select('sc.ID', 'sc.StudentID', 'sc.SubjectID', 'sc.UsedSessions', 'sc.SessionCount')
+            ->chunkById(self::CHUNK, function ($courses) use (&$checked, &$mismatches, $threshold): void {
+                $checked += $courses->count();
+                $diagnostics = SessionDeductionService::batchExpectedUsedSessionDiagnostics($courses->pluck('ID')->all());
+                foreach ($courses as $c) {
+                    $diagnostic = $diagnostics[$c->ID] ?? [];
+                    // Cancelled/voided lessons are expressed via Status, so the held list already leaves them out.
+                    $actual = (int) ($diagnostic['class_session_used'] ?? 0);
+                    $expected = (int) ($diagnostic['expected_used'] ?? 0);
+                    $recorded = (int) ($c->UsedSessions ?? 0);
+                    $sourceDiff = (int) ($diagnostic['cancelled_usage_artifacts'] ?? 0) > 0
+                        ? abs($actual - (int) ($diagnostic['ledger_used'] ?? 0))
+                        : 0;
+                    $diff = max(abs($expected - $recorded), $sourceDiff);
+                    // A source conflict with no count difference belongs to the non-attendance artifact sweep, not this
+                    // numeric count report: the panel would show a misleading "差異 0" row.
+                    if ($diff > $threshold) {
+                        $mismatches[] = [
+                            'student_class_id' => $c->ID,
+                            'student_id' => $c->StudentID,
+                            'subject_id' => $c->SubjectID,
+                            'session_count' => $c->SessionCount,
+                            'recorded_used' => $recorded,
+                            'expected_used' => $expected,
+                            'actual_attended' => $actual,
+                            'diff' => $diff,
+                            'category' => $this->classifyMismatch($recorded, $diagnostic),
+                        ];
+                    }
+                }
+            }, 'sc.ID', 'ID');
+
+        return [$checked, $mismatches];
+    }
+
+    /** @param array<string,mixed> $diagnostic */
+    private function classifyMismatch(int $recorded, array $diagnostic): string
+    {
+        $expected = (int) ($diagnostic['expected_used'] ?? 0);
+        $sessionCount = (int) ($diagnostic['session_count'] ?? 0);
+
+        if ((int) ($diagnostic['cancelled_usage_artifacts'] ?? 0) > 0) {
+            return 'source_conflict';
+        }
+
+        // SessionDeductionService only converts minutes for count-mode courses
+        // with a purchase cap, so the minute check cannot explain any other row.
+        if (
+            (bool) ($diagnostic['has_partial'] ?? false)
+            && (bool) ($diagnostic['is_session_mode'] ?? false)
+            && $sessionCount > 0
+        ) {
+            return 'partial_minutes';
+        }
+
+        if (
+            (bool) ($diagnostic['is_session_mode'] ?? false)
+            && $sessionCount > 0
+            && (int) ($diagnostic['uncapped_used'] ?? 0) > $sessionCount
+        ) {
+            return 'contract_cap';
+        }
+
+        if ($recorded > $expected) {
+            return 'counter_overstated';
+        }
+
+        if ((int) ($diagnostic['ledger_used'] ?? 0) > (int) ($diagnostic['observed_used'] ?? 0)) {
+            return 'ledger_ahead';
+        }
+
+        return 'attendance_ahead';
+    }
+}

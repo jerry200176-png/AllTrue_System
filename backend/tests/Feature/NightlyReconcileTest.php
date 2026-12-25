@@ -62,6 +62,38 @@ class NightlyReconcileTest extends TestCase
         $this->assertSame(['counter_overstated' => 1], $report['cause_counts']);
     }
 
+    /** #6627: closed and ended more than 60 days ago is history, with its own number; a contract that is still running is not. */
+    public function test_reconcile_keeps_settled_contracts_out_of_the_daily_number(): void
+    {
+        $past = now()->subDays(61)->toDateString();
+        $contract = function (array $state): int {
+            $id = $this->bootstrapCourse(4, 2);
+            StudentClass::whereKey($id)->update($state);
+
+            return $id;
+        };
+        $stopped = $contract(['Stop' => 1, 'closed_reason' => 'settled', 'EndDate' => $past]);
+        // Usage-locked but never stopped: this one used to be in the daily number.
+        $locked = $contract(['closed_reason' => 'usage_settled', 'EndDate' => $past]);
+        $running = $contract(['EndDate' => $past]);
+        $justEnded = $contract(['closed_reason' => 'usage_settled', 'EndDate' => now()->subDays(60)->toDateString()]);
+        $taughtLater = $contract(['EndDate' => $past]);
+        $this->attendedSession($taughtLater, now()->subDays(5)->toDateString()); // before the lock, which refuses new lessons
+        StudentClass::whereKey($taughtLater)->update(['closed_reason' => 'usage_settled']);
+        $noEndDate = $contract(['closed_reason' => 'usage_settled', 'EndDate' => null]);
+
+        $this->artisan('reconcile:nightly', ['--dry-run' => true])->assertExitCode(0);
+
+        $report = $this->readReport();
+        $this->assertSame([$running, $justEnded, $taughtLater, $noEndDate], array_column($report['mismatches'], 'student_class_id'));
+        $this->assertSame([4, 2, 5], [$report['mismatch_count'], $report['settled_contract_count_mismatch'], $report['total_checked']]);
+
+        $service = app(\App\Services\SessionDeductionMismatches::class);
+        $rows = $service->settled(1);
+        $this->assertSame([[$stopped, $locked], [$past, $past]], [array_column($rows, 'student_class_id'), array_column($rows, 'ended_on')]);
+        $this->assertSame([], $service->settled(2));
+    }
+
     public function test_reconcile_reports_no_mismatch_when_counts_align(): void
     {
         $courseId = $this->bootstrapCourse(2, 2);

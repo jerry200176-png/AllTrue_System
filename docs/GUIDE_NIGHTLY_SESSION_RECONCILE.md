@@ -16,6 +16,8 @@
 | `expected_used` | `SessionDeductionService` 權威口徑：出勤觀察值與扣堂帳本取大，再套合約堂數上限／部分時數 |
 | `actual_attended` | 僅 `ClassSession` 狀態為 attended／completed／late 的筆數（診斷輔助，不是判定標準） |
 
+已結束（停課或已結算鎖定）且結束超過 60 天的合約，不算進每天的 `mismatch_count`，另外記在 `settled_contract_count_mismatch`（#6627）。結束日取合約結束日和最後一堂有上的課，較晚的那一天；兩個都沒有就仍算進每天的數字。
+
 不一致才寫入當日 JSON 報告，並通知系統管理員。**命令本身不改任何堂數。** 修復必須另走備份、核准、回滾。
 
 ## 它不是什麼
