@@ -162,6 +162,20 @@ class VerifyBugReproductionsTest extends TestCase
         $this->classSession($behind, 'scheduled', $future);
         $result = $this->condition($key);
         $this->assertSame([2, 1], [$result['count'], $result['detail']['counter_behind']]);
+
+        // 2 bought: one taught lesson without a sign-in, one debit without a lesson, and a third lesson still coming.
+        foreach (['sign-in', 'ledger'] as $i => $source) {
+            $mixed = $this->course(['SessionCount' => 2, 'UsedSessions' => 1, 'RemainingSessions' => 1]);
+            $this->classSession($mixed, 'attended');
+            $this->classSession($mixed, 'scheduled', $future);
+            $source === 'ledger'
+                ? DB::table('session_deduction_ledger')->insert(['student_class_id' => $mixed, 'event_type' => 'deduct',
+                    'source' => 'attendance', 'created_at' => now(), 'updated_at' => now()])
+                : \App\Models\StudentSignIn::create(['StudentID' => DB::table('StudentClass')->where('ID', $mixed)->value('StudentID'),
+                    'StudentClassID' => $mixed, 'SignInDT' => '2020-01-09 10:00:00', 'Status' => 'attended', 'SessionDeducted' => true]);
+            $result = $this->condition($key);
+            $this->assertSame([3 + $i, 2 + $i], [$result['count'], $result['detail']['counter_behind']], $source);
+        }
         $this->assertFalse($result['enforced']);
     }
 

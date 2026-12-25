@@ -60,27 +60,78 @@ final class ContractScheduleQuota
     }
 
     /**
-     * Lessons a standalone count contract may still be auto-planned, out of $bought: what the usage evidence leaves (the
-     * recount behind UsedSessions), never the stored counter, which can lag behind it (#6576). Null = this rule does not
-     * apply: monthly contracts, package members (the pool decides) and contracts without a lesson count.
+     * Lessons a standalone count contract may still be auto-planned, out of $bought: what the usage evidence leaves,
+     * never the stored counter, which can lag behind it (#6576). Null = this rule does not apply: monthly contracts,
+     * package members (the pool decides) and contracts without a lesson count.
      *
-     * @param array<string,mixed>|null $usage This course's usage diagnostic, when the caller read a batch.
+     * @param array{used:int, loose:int}|null $usage This course's row of usage(), when the caller read a batch.
      */
     public static function lessonsLeft(StudentClass $course, int $bought, ?array $usage = null): ?int
     {
         if ((string) ($course->ScheduleMode ?? 'count') !== 'count' || (int) $course->PackageID > 0 || $bought <= 0) {
             return null;
         }
-        $id = (int) $course->ID;
-        $usage ??= SessionDeductionService::batchExpectedUsedSessionDiagnostics([$id])[$id] ?? null;
+        $usage ??= self::usage([(int) $course->ID])[(int) $course->ID] ?? null;
 
-        return $usage === null ? null : max(0, $bought - $usage[$usage['has_partial'] ? 'expected_used' : 'uncapped_used']);
+        return $usage === null ? null : max(0, $bought - $usage['used']);
+    }
+
+    /**
+     * Lessons used, for auto-planning only. The recount behind UsedSessions takes the largest single source, so a taught
+     * lesson without a sign-in plus a sign-in without a lesson read as one. Here usage that belongs to no lesson row
+     * (`loose`) is added to the taught lessons. It is the same lesson only when a row on that date can account for it;
+     * anything unclear counts as used, so the system plans less and a director can still add by hand.
+     *
+     * @param array<int,int> $courseIds
+     * @return array<int,array{used:int, loose:int}>
+     */
+    public static function usage(array $courseIds): array
+    {
+        $diagnostics = SessionDeductionService::batchExpectedUsedSessionDiagnostics($courseIds);
+        if (!$diagnostics) return [];
+        $ids = array_keys($diagnostics);
+        $excluded = self::excludedStatuses();
+        $rows = DB::table('ClassSession as cs')->whereIn('cs.StudentClassID', $ids)
+            ->whereNotIn(DB::raw('LOWER(cs.Status)'), [...$excluded, SessionStatus::VOIDED])
+            ->select('cs.StudentClassID as course')->selectRaw('DATE(cs.SessionDate) as day')
+            ->selectRaw("EXISTS (SELECT 1 FROM StudentSingIn si WHERE si.ClassSessionID = cs.id AND si.VoidedAt IS NULL AND si.SessionDeducted = 1) as signed")
+            ->selectRaw("COALESCE((SELECT SUM(CASE WHEN l.event_type = 'deduct' THEN 1 ELSE -1 END)
+                FROM session_deduction_ledger l WHERE l.class_session_id = cs.id), 0) > 0 as debited")->get()->groupBy('course');
+        // As the recount reads them: no lesson, a deleted one or a cancelled one.
+        $signIns = DB::table('StudentSingIn as si')->leftJoin('ClassSession as cs', 'cs.id', '=', 'si.ClassSessionID')
+            ->whereIn('si.StudentClassID', $ids)->whereNull('si.VoidedAt')->where('si.SessionDeducted', 1)
+            ->where(fn ($q) => $q->whereNull('cs.id')->orWhereRaw('LOWER(cs.Status) = ?', [SessionStatus::CANCELLED]))
+            ->select('si.StudentClassID as course')->selectRaw('DATE(si.SignInDT) as day')->get()->groupBy('course');
+        $records = DB::table('LearningRecord')->whereIn('StudentClassID', $ids)->where('Status', 'approved')
+            ->where(fn ($q) => $q->whereNull('ClassSessionID')->orWhere('ClassSessionID', '<=', 0))->whereNotNull('SessionDate')
+            ->select('StudentClassID as course')->selectRaw("DATE(SessionDate) as day, COALESCE(LEFT(StartTime, 5), '') as start")
+            ->distinct()->get()->groupBy('course');
+
+        $usage = [];
+        foreach ($diagnostics as $id => $d) {
+            $lessons = $rows[$id] ?? collect();
+            $loose = $signIns[$id] ?? collect();
+            $allOn = $lessons->countBy('day');
+            $bareOn = $lessons->filter(fn ($r) => !$r->signed && !$r->debited)->countBy('day');
+            $signedOn = $loose->countBy('day');
+            $recordsOn = ($records[$id] ?? collect())->countBy('day');
+            $extra = 0;
+            foreach ($signedOn->keys()->merge($recordsOn->keys())->unique() as $day) {
+                $extra += max(0, ($signedOn[$day] ?? 0) - ($bareOn[$day] ?? 0), ($recordsOn[$day] ?? 0) - ($allOn[$day] ?? 0));
+            }
+            // Debits that neither a lesson row nor a sign-in explains.
+            $extra += max(0, $d['ledger_used'] - $lessons->filter(fn ($r) => $r->signed || $r->debited)->count() - $loose->count());
+            $used = $d['has_partial'] ? $d['expected_used'] : $d['uncapped_used'];
+            $usage[$id] = ['used' => $extra ? max($used, $d['class_session_used'] + $extra) : $used, 'loose' => $extra];
+        }
+
+        return $usage;
     }
 
     /**
      * New lessons that still fit each standalone count contract: bought, minus used, minus the scheduled lessons that
-     * already hold one (coming, or past and not marked yet). Same occupancy rule as the nightly census. Courses that
-     * lessonsLeft() does not govern are absent. One batch of queries for any number of courses.
+     * already hold one (coming, or past and not marked yet). Courses that lessonsLeft() does not govern are absent.
+     * One batch of queries for any number of courses.
      *
      * @param iterable<StudentClass> $courses
      * @param Collection<int,ClassSession> $sessions Their lesson rows.
@@ -89,16 +140,16 @@ final class ContractScheduleQuota
     public static function roomForNewLessons(iterable $courses, Collection $sessions, ?int $bought = null): array
     {
         $courses = collect($courses)->keyBy('ID');
-        $usage = SessionDeductionService::batchExpectedUsedSessionDiagnostics($courses->keys()->all());
+        $usage = self::usage($courses->keys()->all());
         $split = self::split($sessions);
         $recorded = $split['recorded']->countBy('StudentClassID');
         $held = $split['unrecorded']->countBy('StudentClassID');
         $room = [];
         foreach ($courses as $id => $course) {
             $count = $bought ?? (int) $course->SessionCount;
-            $left = self::lessonsLeft($course, $count, $usage[$id] ?? null);
-            if ($left !== null) {
-                $room[$id] = max(0, $count - self::occupied((int) ($recorded[$id] ?? 0), (int) ($held[$id] ?? 0), $count - $left, 0, 1));
+            if (isset($usage[$id]) && self::lessonsLeft($course, $count, $usage[$id]) !== null) {
+                $room[$id] = max(0, $count - self::occupied(
+                    (int) ($recorded[$id] ?? 0) + $usage[$id]['loose'], (int) ($held[$id] ?? 0), $usage[$id]['used'], 0, 1));
             }
         }
 

@@ -92,6 +92,25 @@ class ExtendSessionsEndedUnmarkedLessonsTest extends TestCase
         }
     }
 
+    /**
+     * #6576 second review: the taught lesson has no sign-in or debit of its own, and a sign-in on another day has no
+     * lesson. The recount reads max(1, 1) = 1 used; with the coming lesson all 3 are taken. Same day = the same lesson.
+     */
+    public function test_a_taught_lesson_and_a_sign_in_on_another_day_are_two_lessons(): void
+    {
+        foreach (['2026-11-05' => 0, '2026-10-28' => 1] as $signedOn => $expectedNew) {
+            $course = $this->course('2026-10-28', ['2026-10-28', '2026-11-18']);
+            $course->update(['SessionCount' => 3]);
+            ClassSession::where('StudentClassID', $course->ID)->where('SessionDate', '2026-10-28')->update(['Status' => 'attended']);
+            \App\Models\StudentSignIn::create(['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID,
+                'SignInDT' => $signedOn . ' 19:00:00', 'Status' => 'attended', 'SessionDeducted' => true]);
+
+            app(ContractSessionSchedule::class)->extendSessionsIfNeeded($course, 3);
+
+            $this->assertSame(2 + $expectedNew, ClassSession::where('StudentClassID', $course->ID)->count(), "signed in on {$signedOn}");
+        }
+    }
+
     public function test_one_future_lesson_off_the_new_start_date_is_replaced_by_exactly_one(): void
     {
         $course = $this->course('2026-12-02', ['2026-11-18', '2026-11-25']);

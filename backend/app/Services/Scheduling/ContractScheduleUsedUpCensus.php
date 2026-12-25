@@ -3,7 +3,6 @@
 namespace App\Services\Scheduling;
 
 use App\Models\StudentClass;
-use App\Services\SessionDeductionService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -26,7 +25,7 @@ final class ContractScheduleUsedUpCensus
                 ->whereRaw("LOWER(cs.Status) = 'scheduled'")->where('cs.SessionDate', '>=', $today))
             ->select(['ID', 'ScheduleMode', 'PackageID', 'SessionCount', 'UsedSessions', 'RemainingSessions'])
             ->chunkById(500, function ($courses) use (&$found, &$behind): void {
-                $usage = SessionDeductionService::batchExpectedUsedSessionDiagnostics($courses->pluck('ID')->all());
+                $usage = ContractScheduleQuota::usage($courses->pluck('ID')->all());
                 foreach ($courses as $course) {
                     $stored = (int) $course->UsedSessions >= (int) $course->SessionCount && (int) $course->RemainingSessions <= 0;
                     $actual = ContractScheduleQuota::lessonsLeft($course, (int) $course->SessionCount, $usage[(int) $course->ID] ?? null) === 0;
