@@ -243,9 +243,11 @@ class BillingInvoiceVoidTest extends TestCase
         $res->assertOk()
             ->assertJsonPath('invoices.0.ledger_status', 'open_status_without_balance')
             ->assertJsonPath('invoices.0.ledger_label', '已收足額 · 狀態待修復')
-            ->assertJsonPath('invoices.0.can_exception_void', true)
             ->assertJsonPath('invoices.0.calculated_paid_amount', 13200)
             ->assertJsonPath('invoices.0.outstanding_amount', 0);
+        // TD-099: the void flags have one home (the accounting ledger); this list must not carry a second, weaker copy.
+        $this->assertArrayNotHasKey('can_direct_void', $res->json('invoices.0'));
+        $this->assertArrayNotHasKey('can_exception_void', $res->json('invoices.0'));
     }
 
     public function test_accounting_ledger_exposes_direct_void_action_for_unpaid_invoice_without_payment(): void
