@@ -95,8 +95,10 @@ final class LessonBalance
     }
 
     /**
-     * What to show for each contract: its plan's balance when it draws on a shared plan, else its own. Members of one plan
-     * all carry the same balance, so a total takes each `package_id` once.
+     * What to show for each contract: its plan's balance when it draws on a lesson-count plan of the same student, else
+     * its own. A link to a plan that is gone or belongs to another student is not followed, so a wrong link never shows
+     * or adds someone else's plan; a monthly plan buys no lessons to share. Members of one plan all carry the same
+     * balance, so a total takes each `package_id` once.
      *
      * @param array<int|string> $studentClassIds
      * @return array<int, array{package_id: ?int, purchased: int, used: int, remaining: ?int, planned: int, overused: ?int, recounted?: array{used: int, remaining: ?int}}>
@@ -105,17 +107,23 @@ final class LessonBalance
     {
         $packageByCourse = [];
         foreach (array_chunk(self::ids($studentClassIds), self::CHUNK) as $ids) {
-            $packageByCourse += StudentClass::query()->whereIn('ID', $ids)->pluck('PackageID', 'ID')->all();
+            $courses = StudentClass::query()->whereIn('ID', $ids)->get(['ID', 'StudentID', 'PackageID']);
+            $studentByPlan = CoursePackage::query()->whereIn('id', self::ids($courses->pluck('PackageID')->all()))
+                ->where('billing_mode', CoursePackage::BILLING_MODE_SESSION)->pluck('student_id', 'id');
+            foreach ($courses as $course) {
+                $packageId = (int) $course->getAttribute('PackageID');
+                $owner = $studentByPlan[$packageId] ?? null;
+                $packageByCourse[(int) $course->ID] = $owner !== null && (int) $owner === (int) $course->StudentID ? $packageId : null;
+            }
         }
         $plans = $this->forPlans(array_values($packageByCourse));
-        // A contract whose plan row is gone has only its own numbers left.
-        $own = $this->forContracts(array_keys(array_filter($packageByCourse, static fn ($pid): bool => !isset($plans[(int) $pid]))));
+        $own = $this->forContracts(array_keys(array_filter($packageByCourse, static fn (?int $id): bool => $id === null)));
 
         $out = [];
         foreach ($packageByCourse as $id => $packageId) {
-            $plan = $plans[(int) $packageId] ?? null;
-            if ($plan !== null || isset($own[$id])) {
-                $out[$id] = ['package_id' => $plan !== null ? (int) $packageId : null] + ($plan ?? $own[$id]);
+            $balance = $packageId !== null ? ($plans[$packageId] ?? null) : ($own[$id] ?? null);
+            if ($balance !== null) {
+                $out[$id] = ['package_id' => $packageId] + $balance;
             }
         }
 

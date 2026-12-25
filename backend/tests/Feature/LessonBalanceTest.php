@@ -109,6 +109,45 @@ class LessonBalanceTest extends TestCase
         $this->assertSame([null, 5], [$balance['package_id'], $balance['remaining']]);
     }
 
+    /** A wrong or outdated link must not show, or add to this campus's sum, a plan that belongs to someone else. */
+    public function test_a_link_to_another_students_plan_is_not_followed(): void
+    {
+        $sameCampus = Student::create(['name' => '同校他生', 'CampusID' => $this->campus->id, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        $otherCampus = Student::create(['name' => '他校學生', 'CampusID' => Campus::factory()->create()->id, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        $linked = [];
+        foreach ([$sameCampus, $otherCampus] as $owner) {
+            $foreign = $this->plan(['student_id' => $owner->id, 'campus_id' => $owner->CampusID, 'total_sessions' => 40]);
+            $linked[] = $this->course(['PackageID' => $foreign->id, 'SessionCount' => 5, 'UsedSessions' => 1, 'RemainingSessions' => 4]);
+        }
+
+        $export = $this->exportRows();
+        $snapshot = $this->snapshotCourses();
+        foreach ($linked as $course) {
+            $this->assertSame([4, null], [$export[$course->ID]['remaining_sessions'], $export[$course->ID]['package_id']]);
+            $this->assertSame([4, null], [$snapshot[$course->ID]['remaining_sessions'], $snapshot[$course->ID]['shared_plan_id']]);
+        }
+        $this->assertSame(['total_sessions_sold' => 10, 'total_sessions_remaining' => 8, 'total_sessions_used' => 2], $this->revenue());
+    }
+
+    /** A monthly plan buys no lessons to share: its members keep their stored numbers, whatever the plan row says. */
+    public function test_members_of_a_monthly_plan_keep_their_own_stored_numbers(): void
+    {
+        $monthly = $this->plan(['billing_mode' => CoursePackage::BILLING_MODE_MONTHLY, 'total_sessions' => 12]);
+        $members = [];
+        foreach ([[1, 4, 0], [2, 8, 3]] as [$subject, $count, $remaining]) {
+            $members[$remaining] = $this->course(['PackageID' => $monthly->id, 'SubjectID' => $subject, 'ScheduleMode' => 'date',
+                'SessionCount' => $count, 'RemainingSessions' => $remaining]);
+        }
+
+        $export = $this->exportRows();
+        $snapshot = $this->snapshotCourses();
+        foreach ($members as $remaining => $course) {
+            $this->assertSame([$remaining, null], [$export[$course->ID]['remaining_sessions'], $export[$course->ID]['package_id']]);
+            $this->assertSame([$remaining, null], [$snapshot[$course->ID]['remaining_sessions'], $snapshot[$course->ID]['shared_plan_id']]);
+        }
+        $this->assertSame(['total_sessions_sold' => 12, 'total_sessions_remaining' => 3, 'total_sessions_used' => 9], $this->revenue());
+    }
+
     /**
      * Two members whose stored counters disagree with the plan and with each other, as found in #6545.
      *
@@ -116,11 +155,7 @@ class LessonBalanceTest extends TestCase
      */
     private function sharedPlan(int $total, int $debits): array
     {
-        $package = CoursePackage::create([
-            'student_id' => $this->student->id, 'campus_id' => $this->campus->id, 'name' => '共用方案', 'billing_mode' => CoursePackage::BILLING_MODE_SESSION,
-            'total_sessions' => $total, 'remaining_sessions' => $total, 'used_sessions' => 0, 'rate' => 500, 'rate_unit' => 'session',
-            'class_type' => 'one_on_one', 'paid' => true, 'stop' => false, 'enabled' => true,
-        ]);
+        $package = $this->plan(['total_sessions' => $total, 'remaining_sessions' => $total]);
         $math = $this->course(['PackageID' => $package->id, 'SubjectID' => 1, 'SessionCount' => $total, 'RemainingSessions' => $total - 1]);
         $english = $this->course(['PackageID' => $package->id, 'SubjectID' => 2, 'SessionCount' => $total, 'RemainingSessions' => $total - 2]);
         for ($i = 0; $i < $debits; $i++) {
@@ -128,6 +163,15 @@ class LessonBalanceTest extends TestCase
         }
 
         return [$package, $math, $english];
+    }
+
+    private function plan(array $overrides): CoursePackage
+    {
+        return CoursePackage::create($overrides + [
+            'student_id' => $this->student->id, 'campus_id' => $this->campus->id, 'name' => '共用方案', 'billing_mode' => CoursePackage::BILLING_MODE_SESSION,
+            'remaining_sessions' => 0, 'used_sessions' => 0, 'rate' => 500, 'rate_unit' => 'session',
+            'class_type' => 'one_on_one', 'paid' => true, 'stop' => false, 'enabled' => true,
+        ]);
     }
 
     private function course(array $overrides): StudentClass
