@@ -9,13 +9,14 @@ import { isLeaveStatus } from './sessionStatus.js';
  *
  * `lessons` are fetchClassSessionsProjection items (`date`, `startTime`, `studentId`, `studentName`, `studentClassId`,
  * `status`) of sentenceRange(today). A bare weekday is this week's for the lesson, and the lesson's own week for the
- * new time; 這週／下週／今天／明天 count from `today`.
+ * new time; 這週／下週／今天／明天 count from `today`. A day that is over is never acted on, and is said first.
  */
 
-const TOKEN = /(?:(?<week>上|這|本|下下|下)\s*個?\s*)?(?:週|周|星期|禮拜)\s*(?<dow>[一二三四五六日天])|(?<rel>今天|明天|後天)|(?<slash>\d+(?:\/\d+)+)|(?<month>\d{1,2})\s*月\s*(?<day>\d{1,2})\s*[日號]?|(?<part>上午|早上|中午|下午|傍晚|晚上)?\s*(?<hour>\d{1,2})\s*(?::\s*(?<minute>\d{2})|點\s*(?<past>半|\d{1,2}(?![\d/:月])\s*分?)?)|(?<leave>請假)|(?<move>(?:改期|改|調課|調|換|移)\s*[到至成為]?)/g;
+const TOKEN = /(?:(?<week>上上|上|這|本|下下|下)\s*個?\s*)?(?:週|周|星期|禮拜)\s*(?<dow>[一二三四五六日天])|(?<rel>大前天|前天|昨[天日晚]|今天|明天|後天)|(?<slash>\d+(?:\/\d+)+)|(?<month>\d{1,2})\s*月\s*(?<day>\d{1,2})\s*[日號]?|(?<part>上午|早上|中午|下午|傍晚|晚上)?\s*(?<hour>\d{1,2})\s*(?::\s*(?<minute>\d{2})|點\s*(?<past>半|\d{1,2}(?![\d/:月])\s*分?)?)|(?<leave>請假)|(?<move>(?:改期|改|調課|調|換|移)\s*[到至成為]?)/g;
 const FILLER = /同學|學生|幫我|麻煩|謝謝|上課|時間|[請把將從要想的課那這堂節\s,、。.!]/g;
-const WEEKS = { 上: -1, 這: 0, 本: 0, 下: 1, 下下: 2 };
+const WEEKS = { 上上: -2, 上: -1, 這: 0, 本: 0, 下: 1, 下下: 2 };
 const DAYS = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 7, 天: 7 };
+const NEAR_DAYS = { 大前天: -3, 前天: -2, 昨天: -1, 昨日: -1, 昨晚: -1, 今天: 0, 明天: 1, 後天: 2 };
 const NOT_IN_A_NAME = /[不別沒勿未免取消每都改換調]/;
 const FIRST_START = 8 * 60; // the start times the reschedule dialog offers: 08:00 to 22:30
 const LAST_START = 22 * 60 + 30;
@@ -88,9 +89,17 @@ function nearestDate(month, day, near) {
 
 function readDay({ week, dow, rel, slash, month, day }, { monday, today }) {
   if (dow) return addDays(week ? addDays(mondayOf(today), WEEKS[week] * 7) : monday, DAYS[dow] - 1);
-  if (rel) return addDays(today, ['今天', '明天', '後天'].indexOf(rel));
+  if (rel) return addDays(today, NEAR_DAYS[rel]);
   const parts = slash ? slash.split('/') : [month, day];
   return parts.length === 2 ? nearestDate(Number(parts[0]), Number(parts[1]), today) : null;
+}
+
+/** The first day in the sentence that is over. A bare weekday is left out: which week it means depends on its place. */
+function passedDay(sentence, today) {
+  return [...sentence.matchAll(TOKEN)]
+    .filter(({ groups }) => groups.rel || groups.slash || groups.month || groups.week)
+    .map(({ groups }) => readDay(groups, { monday: mondayOf(today), today }))
+    .find((ymd) => ymd && ymd < today);
 }
 
 const letters = (value) => plain(value).replace(/\s/g, '');
@@ -129,6 +138,12 @@ export function parseScheduleSentence(text, sessions, today) {
   if (!sentence) return refuse('請先打一句話。');
 
   const { found, rest } = takeNames(sentence, lessons);
+  const passed = passedDay(rest, today);
+  if (passed) {
+    const who = found.length === 1 ? found[0].name : '王小明';
+    return refuse(`${spokenDate(passed)}已經過了，請寫今天以後的日期。`,
+      mentionsLesson(rest).move ? `${who} 下週三 改 週五 18:00` : `${who} 下${dayLabel(dayOfWeekFromDate(passed))} 請假`);
+  }
   if (!found.length) {
     const parts = sentence.replace(TOKEN, ' ').split(FILLER).filter(Boolean);
     const typed = letters(parts.join(''));
