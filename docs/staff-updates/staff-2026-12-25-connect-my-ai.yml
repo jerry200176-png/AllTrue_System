@@ -9,7 +9,9 @@ updates:
     summary: 試點分校主任可從首頁按「連接我的 AI」，接上自己的 Claude 或 ChatGPT。
     items:
       - category: added
-        text: Claude 按一個按鈕就會帶好名稱和網址；ChatGPT 公司方案由管理者用電腦照三步設定，Plus、Pro 還不確定能不能接。
+        text: Claude 按一個按鈕就會帶好名稱和網址。
+      - category: added
+        text: ChatGPT 公司方案由管理者用電腦設定；Plus、Pro 還不確定能不能接。
       - category: improved
         text: Gemini 台灣目前無法連接，畫面會直接寫明。
     source_refs:
