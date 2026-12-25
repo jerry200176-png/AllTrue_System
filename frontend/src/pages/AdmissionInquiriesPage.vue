@@ -292,8 +292,8 @@ async function changePage(target) {
   await nextTick();
   queueList.value?.querySelector('[aria-pressed="true"]')?.focus();
 }
-const trialResult = ref('attended'), showDirectTrial = ref(false), copySuccess = ref(false);
-let copyTimer = null;
+const trialResult = ref('attended'), showDirectTrial = ref(false), copiedBranch = ref(null);
+let copyTimer = null, copyGen = 0;
 
 const publicForm = ref({ campus_id: '', parent_name: '', parent_phone: '', student_name: '', grade: '', school_name: '', subject: '', preferred_slots: [''], public_notes: '', consent: false });
 const newTrial = () => ({ teacher_id: '', trial_date: '', start_time: '16:00', duration_minutes: 120, trial_hold_id: '' });
@@ -344,6 +344,7 @@ const publicFormUrl = computed(() => {
   return buildPublicAdmissionsUrl({ origin: window.location.origin || '', pathname: window.location.pathname || '', branchId: props.branchId });
 });
 const linkBranchName = computed(() => publicLinkBranchName(branches.value, props.branchId));
+const copySuccess = computed(() => copiedBranch.value !== null && String(copiedBranch.value) === String(props.branchId));
 const copyLabel = computed(() => linkBranchName.value ? (copySuccess.value ? `已複製${linkBranchName.value}問班連結` : `複製${linkBranchName.value}問班連結`) : '請先選擇分校');
 const queueItems = computed(() => inquiries.value.map(item => ({
   item, badge: openInquiry(item) ? getFollowUpMeta(item.follow_up_at) : null,
@@ -369,18 +370,22 @@ function getStageState(stageKey, currentStatus) {
 
 async function copyPublicLink() {
   if (!linkBranchName.value) return;
-  const url = publicFormUrl.value;
+  const branch = props.branchId, url = publicFormUrl.value, gen = ++copyGen;
+  clearTimeout(copyTimer);
+  copiedBranch.value = null;
+  let ok = false;
   try {
-    if (navigator?.clipboard?.writeText) await navigator.clipboard.writeText(url);
+    if (navigator?.clipboard?.writeText) { await navigator.clipboard.writeText(url); ok = true; }
     else {
       const ta = document.createElement('textarea');
       ta.value = url; ta.style.position = 'fixed'; ta.style.opacity = '0';
-      document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
+      document.body.appendChild(ta); ta.select(); ok = document.execCommand('copy'); document.body.removeChild(ta);
     }
-    copySuccess.value = true;
-    if (copyTimer) clearTimeout(copyTimer);
-    copyTimer = setTimeout(() => { copySuccess.value = false; }, 2500);
-  } catch { /* copy fallback */ }
+  } catch { ok = false; }
+  if (gen !== copyGen || String(branch) !== String(props.branchId)) return;
+  if (!ok) { errorMessage.value = '複製失敗，請再按一次'; return; }
+  copiedBranch.value = branch;
+  copyTimer = setTimeout(() => { if (gen === copyGen) copiedBranch.value = null; }, 2500);
 }
 function openPublicForm() {
   if (typeof window !== 'undefined') window.open(publicFormUrl.value, '_blank', 'noopener,noreferrer');
@@ -487,6 +492,7 @@ async function loadStaff() {
 }
 
 onMounted(() => standalone.value ? loadPublic() : loadStaff());
+watch(() => props.branchId, () => { copyGen++; clearTimeout(copyTimer); copiedBranch.value = null; });
 watch([() => props.branchId, () => props.token], () => {
   if (standalone.value) applyPresetBranch();
   else loadStaff();
