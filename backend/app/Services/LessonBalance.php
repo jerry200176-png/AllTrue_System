@@ -9,11 +9,12 @@ use Carbon\Carbon;
 
 /**
  * The one place to read how many lessons are bought, used, left, planned and overused (#6612). It computes no balance
- * of its own: a shared plan comes from its ledger (SharedPackagePlanningService), a single contract from the recount in
- * SessionDeductionService. FIT-23 counts the places that still read or derive these numbers themselves.
+ * of its own: a shared plan comes from its ledger (SharedPackagePlanningService); a single contract shows the counters
+ * SessionDeductionService stored, with that service's read-only recount beside them in `recounted`. How many contracts
+ * disagree is not known yet, so showing the recount instead is a later decision, made in forContracts() only. FIT-23 counts the places that still read or derive these numbers themselves.
  * Read-only; the caller has already limited the ids to the campuses it may see.
  *
- * `overused` is null for a contract with part-length lessons, where minutes are the balance and lessons cannot tell.
+ * `overused` comes from the recount; it is null for a contract with part-length lessons, where minutes are the balance and lessons cannot tell.
  *
  * @phpstan-type Balance array{purchased: int, used: int, remaining: ?int, planned: int, overused: ?int}
  */
@@ -55,14 +56,14 @@ final class LessonBalance
      * Each contract on its own, whatever plan it belongs to; forCourses() is what a screen shows.
      *
      * @param array<int|string> $studentClassIds
-     * @return array<int, Balance> keyed by contract id
+     * @return array<int, array{purchased: int, used: int, remaining: ?int, planned: int, overused: ?int, recounted: array{used: int, remaining: ?int}}> keyed by contract id
      */
     public function forContracts(array $studentClassIds): array
     {
         $out = [];
         foreach (array_chunk(self::ids($studentClassIds), self::CHUNK) as $ids) {
             $usage = SessionDeductionService::batchExpectedUsedSessionDiagnostics($ids);
-            $courses = StudentClass::query()->whereIn('ID', $ids)->get(['ID', 'ScheduleMode', 'SessionCount', 'RemainingSessions']);
+            $courses = StudentClass::query()->whereIn('ID', $ids)->get(['ID', 'ScheduleMode', 'SessionCount', 'UsedSessions', 'RemainingSessions']);
             $planned = ClassSession::query()->whereIn('StudentClassID', $ids)
                 ->whereDate('SessionDate', '>=', Carbon::today()->toDateString())
                 ->whereIn('Status', ['scheduled', 'rescheduled', 'leave_requested']) // as summarizeMany() counts a plan
@@ -71,20 +72,21 @@ final class LessonBalance
                 $id = (int) $course->ID;
                 $purchased = (int) $course->SessionCount;
                 $countsLessons = $usage[$id]['is_session_mode'] && $purchased > 0;
-                // A monthly contract buys no lessons to subtract from: its stored counter stands, as on the course card.
-                $remaining = $countsLessons
-                    ? SessionDeductionService::usageBalanceAssessment($course, $usage[$id])['expected_remaining']
-                    : $course->RemainingSessions;
                 $out[$id] = [
                     'purchased' => $purchased,
-                    'used' => $usage[$id]['expected_used'],
-                    'remaining' => $remaining === null ? null : (int) $remaining,
+                    'used' => (int) $course->UsedSessions,
+                    'remaining' => $course->RemainingSessions === null ? null : (int) $course->RemainingSessions,
                     'planned' => (int) ($planned[$id] ?? 0),
                     'overused' => match (true) {
                         !$countsLessons => 0,
                         $usage[$id]['has_partial'] => null,
                         default => max(0, $usage[$id]['uncapped_used'] - $purchased),
                     },
+                    // remaining is null for a monthly contract, which buys no lessons to subtract from.
+                    'recounted' => [
+                        'used' => $usage[$id]['expected_used'],
+                        'remaining' => SessionDeductionService::usageBalanceAssessment($course, $usage[$id])['expected_remaining'],
+                    ],
                 ];
             }
         }
@@ -97,7 +99,7 @@ final class LessonBalance
      * all carry the same balance, so a total takes each `package_id` once.
      *
      * @param array<int|string> $studentClassIds
-     * @return array<int, array{package_id: ?int, purchased: int, used: int, remaining: ?int, planned: int, overused: ?int}>
+     * @return array<int, array{package_id: ?int, purchased: int, used: int, remaining: ?int, planned: int, overused: ?int, recounted?: array{used: int, remaining: ?int}}>
      */
     public function forCourses(array $studentClassIds): array
     {

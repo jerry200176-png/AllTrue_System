@@ -57,11 +57,10 @@ class LessonBalanceTest extends TestCase
         foreach ([2, 9] as $daysAgo) {
             $this->lesson($single, now()->subDays($daysAgo)->toDateString(), 'completed');
         }
-        // A monthly contract has no purchased balance to recount: the stored counter stands.
         $monthly = $this->course(['ScheduleMode' => 'date', 'SessionCount' => 4, 'UsedSessions' => 0, 'RemainingSessions' => 0]);
 
         $this->assertSame(
-            ['package_id' => null, 'purchased' => 8, 'used' => 2, 'remaining' => 6, 'planned' => 0, 'overused' => 0],
+            ['package_id' => null, 'purchased' => 8, 'used' => 2, 'remaining' => 6, 'planned' => 0, 'overused' => 0, 'recounted' => ['used' => 2, 'remaining' => 6]],
             app(LessonBalance::class)->forCourses([$single->ID])[$single->ID]
         );
         $export = $this->exportRows();
@@ -74,6 +73,18 @@ class LessonBalanceTest extends TestCase
             ['total_sessions_sold' => 20 + 8 + 4, 'total_sessions_remaining' => 14 + 6 + 0, 'total_sessions_used' => 6 + 2 + 4],
             $this->revenue()
         );
+    }
+
+    public function test_a_single_contract_whose_counter_disagrees_with_its_records_still_shows_the_stored_number(): void
+    {
+        $drifted = $this->course(['SessionCount' => 8, 'UsedSessions' => 5, 'RemainingSessions' => 3]);
+        $this->lesson($drifted, now()->subDays(2)->toDateString(), 'completed');
+
+        $balance = app(LessonBalance::class)->forContracts([$drifted->ID])[$drifted->ID];
+        $this->assertSame([5, 3, ['used' => 1, 'remaining' => 7]], [$balance['used'], $balance['remaining'], $balance['recounted']]);
+        $this->assertSame(3, $this->exportRows()[$drifted->ID]['remaining_sessions']);
+        $this->assertSame(3, $this->snapshotCourses()[$drifted->ID]['remaining_sessions']);
+        $this->assertSame(['total_sessions_sold' => 8, 'total_sessions_remaining' => 3, 'total_sessions_used' => 5], $this->revenue());
     }
 
     public function test_lessons_past_the_purchase_are_reported_as_overused_not_as_a_negative_balance(): void
