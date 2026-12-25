@@ -968,6 +968,8 @@ Route::prefix('v1')->group(function () {
     });
 
     Route::middleware(['role:director,super_admin', 'require_campus', 'require_password_change'])->group(function () {
+        // #6627: the rows behind each data check (ids only, read-only), for one campus the caller may see.
+        Route::get('admin/data-checks', [\App\Http\Controllers\DataChecksController::class, 'index']);
         Route::get('director/operations-trust', [DirectorOperationsTrustController::class, 'show']);
         Route::get('director/today-sessions', DirectorTodaySessionsController::class);
         // POP control plane: draft/dry-run/approve only; execution remains Pi-local.
