@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import DirectorDashboard from '../../pages/DirectorDashboard.vue';
@@ -269,6 +270,14 @@ describe('director home and the work behind each count', () => {
     expect(view.get('.director-state[role="alert"]').text()).toContain('課表回報');
     expect(view.get('.director-task__action').text()).toContain('重疊的課要審');
     expect(view.get('.director-state[role="alert"] button').element.disabled).toBe(false);
+  });
+
+  it('opens the AI tab of 個人中心 from the home page', async () => {
+    await open({ security: () => reply({ data: { mcp: { eligible: true } } }) });
+    await view.get('[data-testid="ai-connect-entry"]').trigger('click');
+    expect(view.emitted('navigate')).toEqual([[{ target: 'profile', section: 'ai' }]]);
+    const app = readFileSync(new URL('../../App.vue', import.meta.url), 'utf8');
+    expect(app).toContain("target === 'profile' && ['notifications', 'ai'].includes(section)"); // the shell honours that section
   });
 
   it('only confirms an empty day once every task source has answered', async () => {
