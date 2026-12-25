@@ -547,7 +547,7 @@ class ClassifierSelfProtectionTest(unittest.TestCase):
         "backend/app/Console/Commands/Repair", "backend/app/Services/Repair", "backend/app/Services/SessionDeduction",
         "backend/app/Services/SessionEntitlement", "backend/app/Services/ApprovalSessionSync",
         "backend/app/Http/Controllers/StudentIdentity", "backend/app/Http/Controllers/Auth",
-        "backend/app/Http/Middleware/", "backend/routes/api.php", "scripts/ops/", "scripts/production",
+        "backend/app/Http/Middleware/", "backend/routes/", "scripts/ops/", "scripts/production",
         "governance/", "docs/governance/", "AGENTS.md", "CLAUDE.md", "codex.md",
     )
 
@@ -708,7 +708,18 @@ class ClassifierSelfProtectionTest(unittest.TestCase):
             new, old = classify_scope([path], ""), base.classify_scope([path], "")
             if (path in existing or not path.startswith("frontend/e2e/")) and not _is_intended_lowering(path, new["machine_minimum_tier"], old["machine_minimum_tier"]):
                 self.assertGreaterEqual(new["machine_minimum_tier"], old["machine_minimum_tier"], path)
-            self.assertEqual(classify_activation_scope([path], ""), base.classify_activation_scope([path], ""), path)
+            if path.startswith("backend/routes/") and path != "backend/routes/api.php":
+                # #6617 (Founder Option A GO 2026-12-25): expanded route protection from api.php to all backend/routes/.
+                self.assertEqual(classify_activation_scope([path], "")["activation_class"], "founder-required", path)
+            else:
+                self.assertEqual(classify_activation_scope([path], ""), base.classify_activation_scope([path], ""), path)
+
+    def test_split_route_files_keep_t3_and_founder_activation(self):
+        for path in ("backend/routes/api.php", "backend/routes/api/director.php", "backend/routes/api/teaching.php"):
+            with self.subTest(path=path):
+                generated = machine_declaration([path], self.PATCH)
+                self.assertEqual((generated["risk_class"], generated["autonomy_tier"]), ("R3", "T3"))
+                self.assertEqual(classify_activation_scope([path], self.PATCH)["activation_class"], "founder-required")
 
     def test_policy_document_lists_the_same_path_families_as_the_code(self):
         policy = (ROOT / "docs/governance/RISK_BASED_MERGE_POLICY.md").read_text(encoding="utf-8")
@@ -1074,14 +1085,18 @@ class AgentInstructionAndContentPathTest(unittest.TestCase):
             new, old = classify_scope([path], ""), previous.classify_scope([path], "")
             if (path in existing or not path.startswith("frontend/e2e/")) and not _is_intended_lowering(path, new["machine_minimum_tier"], old["machine_minimum_tier"]):
                 self.assertGreaterEqual(new["machine_minimum_tier"], old["machine_minimum_tier"], path)
-            self.assertEqual(classify_activation_scope([path], ""), previous.classify_activation_scope([path], ""), path)
+            if path.startswith("backend/routes/") and path != "backend/routes/api.php":
+                self.assertEqual(classify_activation_scope([path], "")["activation_class"], "founder-required", path)
+            else:
+                self.assertEqual(classify_activation_scope([path], ""), previous.classify_activation_scope([path], ""), path)
             if new["machine_minimum_tier"] != old["machine_minimum_tier"]:
                 key = (old["machine_minimum_tier"], new["machine_minimum_tier"])
                 raised[key] = raised.get(key, 0) + 1
         # (0, 3): the Playwright config the director acceptance job runs against production, and the fake-data
         # mock module that production spec ui-foundation-overlay-gallery imports (both were T0);
+        # (2, 3): backend/routes/* tightened from T2 to T3 per #6617 (Founder Option A GO 2026-12-25);
         # (3, 0) are the intended lowerings above, nothing else.
-        self.assertLessEqual(set(raised), {(0, 1), (0, 2), (1, 3), (0, 3), (3, 0)})
+        self.assertLessEqual(set(raised), {(0, 1), (0, 2), (1, 3), (2, 3), (0, 3), (3, 0)})
 
 
 class DeclarationHelperPathListTest(unittest.TestCase):

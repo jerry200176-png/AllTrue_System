@@ -11,14 +11,15 @@ class LoggingFacadeNamespaceTest extends TestCase
     public function test_application_code_does_not_call_the_global_log_class(): void
     {
         $root = dirname(__DIR__, 2);
-        $paths = [$root . '/routes/api.php'];
-        $files = new RecursiveIteratorIterator(
-            new RecursiveDirectoryIterator($root . '/app', \FilesystemIterator::SKIP_DOTS)
-        );
-
-        foreach ($files as $file) {
-            if ($file->isFile() && $file->getExtension() === 'php') {
-                $paths[] = $file->getPathname();
+        $paths = [];
+        foreach ([$root . '/routes', $root . '/app'] as $dir) {
+            $files = new RecursiveIteratorIterator(
+                new RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS)
+            );
+            foreach ($files as $file) {
+                if ($file->isFile() && $file->getExtension() === 'php') {
+                    $paths[] = $file->getPathname();
+                }
             }
         }
 

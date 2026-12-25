@@ -191,7 +191,7 @@ function checkRouteRegistration(errors, warnings) {
   let docsDiff;
   try {
     const range = `${resolveBase()}...HEAD`;
-    diff = git(['diff', '-U0', range, '--', 'backend/routes/api.php']);
+    diff = git(['diff', '-U0', range, '--', 'backend/routes/']);
     if (!diff) return;
     docsDiff = git(['diff', '--name-only', range, '--', 'docs/REF_API_ROUTES.md']);
   } catch { return; }
