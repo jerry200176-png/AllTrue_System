@@ -10,6 +10,7 @@ use App\Services\Billing\PackageMonthBillLineCensus;
 use App\Services\Billing\PaidFlagInvoiceMismatch;
 use App\Services\CrossContractSubjects;
 use App\Services\Scheduling\ContractScheduleCensus;
+use App\Services\Scheduling\ContractScheduleUsedUpCensus;
 use App\Services\Scheduling\ScheduleTeacherParityCensus;
 use App\Services\ScheduleGuardService;
 use App\Services\SubstituteScheduleService;
@@ -465,6 +466,14 @@ class VerifyBugReproductions extends Command
                             HAVING IF(SUM(l.minutes IS NULL) = 0,
                                       SUM(CASE l.event_type WHEN 'deduct' THEN l.minutes WHEN 'reverse' THEN -l.minutes ELSE 0 END),
                                       SUM(CASE l.event_type WHEN 'deduct' THEN 1 WHEN 'reverse' THEN -1 ELSE 0 END)) > 0) u",
+            ],
+            [
+                // in-app #685: that extra lesson kept the student's new contract out of the slot (student_slot_conflict).
+                // contract_schedule_occupancy sums it with contracts below their count, and reads one-on-one only.
+                'key' => 'used_up_contract_with_future_lesson',
+                'label' => 'Open standalone count contracts with no lessons left that still hold a scheduled lesson from today on',
+                'issue' => '#6576', 'enforced' => false,
+                'census' => ContractScheduleUsedUpCensus::class,
             ],
         ];
     }
