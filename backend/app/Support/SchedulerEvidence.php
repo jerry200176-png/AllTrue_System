@@ -50,6 +50,7 @@ final class SchedulerEvidence
         'contract_schedule_occupancy',
         'closed_course_in_reminders',
         'taught_session_end_not_after_start',
+        'invoice_net_payment_out_of_range',
     ];
     /** The conditions that alert (`'enforced' => true`). The command refuses to run with any other set (#6591). */
     public const BUG_ENFORCED_CODES = [
