@@ -135,6 +135,38 @@ class VerifyBugReproductionsTest extends TestCase
         $this->assertFalse($result['enforced']);
     }
 
+    public function test_6590_cancelled_session_with_net_debit_counts_only_cancelled_lessons_still_debited(): void
+    {
+        $key = 'cancelled_session_with_net_debit';
+        $pkg = $this->package();
+        $sc = $this->course(['PackageID' => $pkg]);
+        $ledger = fn (int $s, string $type) => DB::table('session_deduction_ledger')->insert([
+            'student_class_id' => $sc, 'class_session_id' => $s, 'event_type' => $type, 'source' => 'attendance',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $attended = $this->classSession($sc, 'attended');
+        $this->packageDebit($pkg, $sc, $attended, 'attendance');
+        $ledger($attended, 'deduct');
+        $this->assertSame(0, $this->condition($key)['count'], 'a debit on a taught lesson is normal');
+
+        $reversed = $this->classSession($sc, 'cancelled');
+        $this->packageDebit($pkg, $sc, $reversed, 'attendance');
+        DB::table('package_session_ledger')->insert([
+            'package_id' => $pkg, 'student_class_id' => $sc, 'class_session_id' => $reversed, 'delta' => 1,
+            'reason' => 'reverse', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $ledger($reversed, 'deduct');
+        $ledger($reversed, 'reverse');
+        $this->assertSame(0, $this->condition($key)['count'], 'a cancelled lesson whose debit was reversed is clean');
+
+        $stuck = $this->classSession($sc, 'cancelled');
+        $this->packageDebit($pkg, $sc, $stuck, 'attendance');
+        $ledger($stuck, 'deduct');
+        $result = $this->condition($key);
+        $this->assertSame(2, $result['count'], 'one package ledger hit plus one course ledger hit');
+        $this->assertFalse($result['enforced']);
+    }
+
     public function test_6590_invoice_net_payment_out_of_range_flags_overpaid_and_negative_live_bills_only(): void
     {
         $key = 'invoice_net_payment_out_of_range';

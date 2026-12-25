@@ -437,6 +437,22 @@ class VerifyBugReproductions extends Command
                                      FROM Payment p GROUP BY p.InvoiceID) np ON np.InvoiceID = i.id
                           WHERE {$liveBill} AND (np.net < 0 OR np.net > i.TotalAmount)",
             ],
+            [
+                'key' => 'cancelled_session_with_net_debit',
+                'label' => 'Cancelled lessons that still carry a net debit on a shared-package ledger or a course deduction ledger',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT (SELECT COUNT(*) FROM (
+                                    SELECT l.package_id, l.class_session_id FROM package_session_ledger l
+                                    JOIN ClassSession cs ON cs.id = l.class_session_id
+                                    WHERE LOWER(cs.Status) = 'cancelled'
+                                    GROUP BY l.package_id, l.class_session_id HAVING SUM(l.delta) < 0) a)
+                               + (SELECT COUNT(*) FROM (
+                                    SELECT l.student_class_id, l.class_session_id FROM session_deduction_ledger l
+                                    JOIN ClassSession cs ON cs.id = l.class_session_id
+                                    WHERE LOWER(cs.Status) = 'cancelled'
+                                    GROUP BY l.student_class_id, l.class_session_id
+                                    HAVING SUM(CASE l.event_type WHEN 'deduct' THEN 1 WHEN 'reverse' THEN -1 ELSE 0 END) > 0) b) AS c",
+            ],
         ];
     }
 
