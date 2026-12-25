@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Campus;
 use App\Models\ClassSession;
 use App\Models\CoursePackage;
+use App\Models\DunningEvent;
 use App\Models\ExceptionWorkflow;
 use App\Models\Notification;
 use App\Models\PackageSessionLedger;
@@ -58,6 +59,28 @@ class ReminderLessonBalanceTest extends TestCase
         $this->assertSame([], $this->lowDunning());
         $this->travel(12)->days(); // past the 14-day cooldown
         $this->assertSame([$english->ID], $this->lowDunning());
+    }
+
+    /** A stale link must not let another student's event silence this plan. */
+    public function test_dunning_cooldown_ignores_another_student_linked_to_the_plan(): void
+    {
+        [$plan, $math] = $this->sharedPlan(total: 8, debits: 6, stored: 9);
+        $other = $this->newStudent();
+        $stale = $this->course(['StudentID' => $other->id, 'PackageID' => $plan->id, 'RemainingSessions' => 5]);
+        DunningEvent::create(['student_id' => $other->id, 'student_class_id' => $stale->ID, 'campus_id' => $this->campus->id,
+            'rule_key' => 'low_sessions', 'channel' => 'in_app', 'sent_at' => now()->subDays(3)]);
+
+        $this->assertSame([$math->ID], $this->lowDunning());
+    }
+
+    public function test_a_closed_plan_with_open_members_gets_no_low_lesson_reminder(): void
+    {
+        [$plan] = $this->sharedPlan(total: 8, debits: 6, stored: 5);
+        $plan->update(['stop' => true]);
+
+        $this->assertSame([], $this->lowDunning());
+        NotificationSyncService::sync([$this->campus->id]);
+        $this->assertCount(0, $this->notices('low_sessions'));
     }
 
     public function test_dunning_moves_to_the_member_that_has_no_renewal_yet(): void

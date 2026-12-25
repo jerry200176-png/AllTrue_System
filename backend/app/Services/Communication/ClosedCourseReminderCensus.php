@@ -261,7 +261,7 @@ final class ClosedCourseReminderCensus
                         ->contains(fn (int $id): bool => ($courseStatuses[$id]['status'] ?? null) === 'review_required');
                     $remaining = $balances[(int) $pkg->id]['remaining'] ?? null; // null = not known, which is no sign of running out
 
-                    // Mirror AlertController::tuition() retention check.
+                    // AlertController::tuition()'s retention check, on the plan's ledger; that list still reads the cached counter (#6612).
                     if ((bool) $pkg->paid && ($remaining === null || $remaining > 2) && !$hasPendingReport && !($billedOwed > 0) && !$hasReviewRequired) {
                         continue;
                     }

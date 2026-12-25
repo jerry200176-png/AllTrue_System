@@ -612,7 +612,8 @@ class NotificationSyncService
         $rows = [];
         foreach (StudentClass::query()->with(['student', 'subjectRecord', 'coursePackage'])->whereIn('ID', array_keys($low))->get() as $class) {
             $student = $class->student;
-            if (!$student) {
+            // A closed plan is not chased for a renewal, as in the director's list, even when its members were left open.
+            if (!$student || ($low[(int) $class->ID]['package_id'] !== null && $class->coursePackage?->stop)) {
                 continue;
             }
 

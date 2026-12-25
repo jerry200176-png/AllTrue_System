@@ -2,7 +2,7 @@
 <!-- release-notes: staff_update=staff-2026-12-25-reminders-read-lesson-balance -->
 
 - 四個服務不再自己讀堂數欄位，改讀 `LessonBalance`：`DunningService`、`NotificationSyncService`、`ClosedCourseReminderCensus`、`ExceptionWorkflowCandidateGenerator`。沒有新公式、沒有 migration、不改資料。
-- 共用方案：低堂數催繳與站內低堂數通知看方案剩餘，同一方案只發一則；冷卻期跟著方案算，換一科掛名不會重發。
+- 共用方案：低堂數催繳與站內低堂數通知看方案剩餘，同一方案只發一則；冷卻期跟著方案算，換一科掛名不會重發。已停用的方案不提醒。
 - 未繳費通知仍是每科一則（各科金額不同），裡面的剩餘堂數改成方案的數字。
 - 堂數不明（欄位是空的）不再寫成「剩餘 0 堂」，改成不寫堂數。
 - 單科合約的堂數來源不變，仍是欄位值；名單與補課時段不變。

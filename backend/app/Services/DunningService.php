@@ -96,7 +96,8 @@ class DunningService
             }
 
             $planId = $balances[(int) $course->ID]['package_id'] ?? null;
-            if ($isLow($course) && ($planId === null || !isset($plansHandled[$planId]))) {
+            // A closed plan is not chased for a renewal, as in the director's list, even when its members were left open.
+            if ($isLow($course) && ($planId === null || (!isset($plansHandled[$planId]) && !$course->coursePackage?->stop))) {
                 if (!isset($renewed[(int) $course->ID])) {
                     if ($planId !== null) {
                         $plansHandled[$planId] = true; // one plan, one reminder: the first member without a renewal carries it
@@ -107,7 +108,7 @@ class DunningService
                         (int) ($course->student->CampusID ?? 0),
                         'low_sessions',
                         $persist,
-                        $planId === null ? [] : StudentClass::where('PackageID', $planId)->pluck('ID')->all()
+                        $planId === null ? [] : StudentClass::where('PackageID', $planId)->where('StudentID', $course->StudentID)->pluck('ID')->all()
                     );
                     if ($event) {
                         $events[] = $event;
