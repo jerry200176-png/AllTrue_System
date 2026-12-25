@@ -135,19 +135,23 @@ class VerifyBugReproductionsTest extends TestCase
         $this->assertFalse($result['enforced']);
     }
 
-    public function test_6590_cancelled_session_with_net_debit_counts_only_cancelled_lessons_still_debited(): void
+    public function test_6590_cancelled_session_with_net_debit_counts_distinct_cancelled_lessons_still_debited(): void
     {
         $key = 'cancelled_session_with_net_debit';
         $pkg = $this->package();
         $sc = $this->course(['PackageID' => $pkg]);
-        $ledger = fn (int $s, string $type) => DB::table('session_deduction_ledger')->insert([
+        $course = fn (int $s, string $type, ?int $minutes = null) => DB::table('session_deduction_ledger')->insert([
             'student_class_id' => $sc, 'class_session_id' => $s, 'event_type' => $type, 'source' => 'attendance',
-            'created_at' => now(), 'updated_at' => now(),
+            'minutes' => $minutes, 'created_at' => now(), 'updated_at' => now(),
         ]);
+
         $attended = $this->classSession($sc, 'attended');
         $this->packageDebit($pkg, $sc, $attended, 'attendance');
-        $ledger($attended, 'deduct');
-        $this->assertSame(0, $this->condition($key)['count'], 'a debit on a taught lesson is normal');
+        $course($attended, 'deduct');
+        $leave = $this->classSession($sc, 'leave');
+        $this->packageDebit($pkg, $sc, $leave, 'attendance');
+        $course($leave, 'deduct');
+        $this->assertSame(0, $this->condition($key)['count'], 'taught and leave lessons are not counted');
 
         $reversed = $this->classSession($sc, 'cancelled');
         $this->packageDebit($pkg, $sc, $reversed, 'attendance');
@@ -155,15 +159,28 @@ class VerifyBugReproductionsTest extends TestCase
             'package_id' => $pkg, 'student_class_id' => $sc, 'class_session_id' => $reversed, 'delta' => 1,
             'reason' => 'reverse', 'created_at' => now(), 'updated_at' => now(),
         ]);
-        $ledger($reversed, 'deduct');
-        $ledger($reversed, 'reverse');
-        $this->assertSame(0, $this->condition($key)['count'], 'a cancelled lesson whose debit was reversed is clean');
+        $course($reversed, 'deduct', 90);
+        $course($reversed, 'reverse', 90);
+        $this->assertSame(0, $this->condition($key)['count'], 'fully reversed on both ledgers is clean');
 
-        $stuck = $this->classSession($sc, 'cancelled');
-        $this->packageDebit($pkg, $sc, $stuck, 'attendance');
-        $ledger($stuck, 'deduct');
+        $packageOnly = $this->classSession($sc, 'cancelled');
+        $this->packageDebit($pkg, $sc, $packageOnly, 'attendance');
+        $this->assertSame(1, $this->condition($key)['count'], 'package-only debit');
+
+        $courseOnly = $this->classSession($sc, 'cancelled');
+        $course($courseOnly, 'deduct');
+        $this->assertSame(2, $this->condition($key)['count'], 'course-only debit (no minutes, event count)');
+
+        $both = $this->classSession($sc, 'cancelled');
+        $this->packageDebit($pkg, $sc, $both, 'attendance');
+        $course($both, 'deduct');
+        $this->assertSame(3, $this->condition($key)['count'], 'one lesson debited on both ledgers counts once');
+
+        $partial = $this->classSession($sc, 'cancelled');
+        $course($partial, 'deduct', 90);
+        $course($partial, 'reverse', 30);
         $result = $this->condition($key);
-        $this->assertSame(2, $result['count'], 'one package ledger hit plus one course ledger hit');
+        $this->assertSame(4, $result['count'], 'a partly reversed deduction (60 minutes left) still counts');
         $this->assertFalse($result['enforced']);
     }
 
