@@ -158,6 +158,21 @@ final class DataChecksTest extends TestCase
         $this->assertSame([0, []], $this->directorList());
     }
 
+    public function test_settled_contract_count_mismatch(): void
+    {
+        $closed = ['UsedSessions' => 3, 'Stop' => 1, 'closed_reason' => 'settled'];
+        $hit = $this->course($closed + ['EndDate' => '2026-10-25']); // 61 days
+        $this->course($closed + ['EndDate' => '2026-10-26']);
+        $this->course(['UsedSessions' => 0] + $closed + ['EndDate' => '2026-10-01']); // counter agrees with the records
+        $this->course(['UsedSessions' => 3, 'EndDate' => '2026-10-01']); // still running: the nightly number's job
+        $elsewhere = $this->student((int) Campus::factory()->create()->id);
+        $this->course($closed + ['EndDate' => '2026-10-01', 'StudentID' => $elsewhere->id]);
+
+        $row = $this->only('settled_contract_count_mismatch');
+        $this->assertSame([$hit->ID, $this->student->id, 3, 0, '2026-10-25', DataChecks::NO_ACTION],
+            [$row['student_class_id'], $row['student_id'], $row['recorded_used'], $row['expected_used'], $row['ended_on'], $row['suggested_action']]);
+    }
+
     public function test_billing_rows_come_from_the_predicate_that_counts_them(): void
     {
         $course = $this->course();
@@ -300,6 +315,125 @@ final class DataChecksTest extends TestCase
         foreach (['receipt_on_void_bill', 'monthly_bill_without_month', 'paid_flag_vs_bill'] as $key) {
             $this->assertContains($key, $moved);
         }
+    }
+
+    /** Evidence tied to another campus's lesson, in both directions: whatever happens there, this campus's answer stays the same. */
+    public function test_the_answer_does_not_change_with_another_campus_lessons(): void
+    {
+        $other = $this->student((int) Campus::factory()->create()->id);
+        $theirs = $this->course(['StudentID' => $other->id]);
+        $closed = ['Stop' => 1, 'closed_reason' => 'settled', 'EndDate' => '2026-10-01', 'UsedSessions' => 0];
+        // Ours: two closed contracts and one running contract with 1 lesson bought, each debited or signed in on a lesson of theirs.
+        [$byDebit, $bySignIn, $running] = [$this->course($closed), $this->course($closed), $this->course(['SessionCount' => 1, 'RemainingSessions' => 1])];
+        $lessons = [$this->lesson($theirs, -90, 'completed'), $this->lesson($theirs, -91, 'completed'), $this->lesson($theirs, -92, 'completed')];
+        $this->debit($byDebit, $lessons[0]);
+        $this->signIn($bySignIn, $lessons[1]->id);
+        $this->debit($running, $lessons[2]);
+        // The other direction: their sign-in on our past lesson, and on a cancelled lesson of a closed contract.
+        $ours = $this->course(['RemainingSessions' => 0, 'UsedSessions' => 8]);
+        $cancelled = $this->course($closed);
+        $marks = [$this->signIn($theirs, $this->lesson($ours, -3, 'scheduled')->id), $this->signIn($theirs, $this->lesson($cancelled, -100, 'cancelled')->id)];
+        $plain = $this->course(['UsedSessions' => 3] + $closed);
+
+        $director = $this->token('A', (int) $this->campus->id);
+        $answer = fn (): array => [$this->get2([], $director)->assertOk()->json('data.rules'), $this->directorList()];
+        $nightly = static fn (): array => array_column(app(\App\Services\SessionDeductionMismatches::class)->closed()['settled'], 'student_class_id');
+        [$before, $all] = [$answer(), $nightly()];
+
+        DB::table('ClassSession')->whereIn('id', [$lessons[0]->id, $lessons[2]->id])->update(['Status' => 'voided']);
+        DB::table('ClassSession')->where('id', $lessons[1]->id)->update(['SessionDate' => '2027-06-01']);
+        DB::table('StudentSingIn')->whereIn('id', $marks)->update(['VoidedAt' => now()]);
+        $this->assertSame($before, $answer());
+
+        // Not a vacuous comparison: the nightly job, which keeps its own meaning, does move.
+        $this->assertSame([$byDebit->ID, $bySignIn->ID, $plain->ID], array_values(array_intersect($all, [$byDebit->ID, $bySignIn->ID, $plain->ID])));
+        $this->assertSame([$plain->ID], $nightly());
+        // The clean contract is still listed; the running one stays, with an unknown balance; the lesson they marked is left out.
+        $rules = collect($before[0])->keyBy('key');
+        $this->assertSame([$plain->ID], array_column($rules['settled_contract_count_mismatch']['rows'], 'student_class_id'));
+        $this->assertSame([[$running->ID, null]], array_map(static fn (array $r): array => [$r['student_class_id'], $r['remaining_sessions']],
+            $rules['balance_left_no_future_lesson']['rows']));
+        $this->assertSame(0, $rules['past_unmarked_lesson']['count']);
+    }
+
+    /** The ownership guard itself: each campus gets the links that touch it, the whole-company reads (null, 0) get all of them. */
+    public function test_foreign_evidence_is_scoped_to_the_campus(): void
+    {
+        [$b, $c] = [Campus::factory()->create(), Campus::factory()->create()];
+        [$ours, $theirs, $third] = [$this->course(), $this->course(['StudentID' => $this->student((int) $b->id)->id]), $this->course(['StudentID' => $this->student((int) $c->id)->id])];
+        [$lessonB, $lessonC, $own] = [$this->lesson($theirs, -9, 'completed'), $this->lesson($third, -8, 'completed'), $this->lesson($ours, -7, 'completed')];
+        $this->debit($ours, $lessonB); // A's contract, B's lesson
+        $this->debit($theirs, $lessonC); // B's contract, C's lesson: nothing to do with A
+        $this->debit($ours, $own);
+        $links = static fn (?int $campusId): array => array_map(static function (array $ids): array {
+            $ids = array_keys($ids);
+            sort($ids);
+
+            return $ids;
+        }, \App\Services\SessionDeductionMismatches::foreignEvidence($campusId));
+
+        $this->assertSame(['contracts' => [$ours->ID], 'lessons' => [$lessonB->id]], $links((int) $this->campus->id));
+        $this->assertSame(['contracts' => [$theirs->ID], 'lessons' => [$lessonB->id, $lessonC->id]], $links((int) $b->id));
+        $this->assertSame(['contracts' => [$third->ID], 'lessons' => [$lessonC->id]], $links((int) $c->id));
+        foreach ([null, 0] as $all) {
+            $this->assertSame(['contracts' => [$ours->ID, $theirs->ID, $third->ID], 'lessons' => [$lessonB->id, $lessonC->id]], $links($all));
+        }
+    }
+
+    private function debit(StudentClass $course, ClassSession $lesson): void
+    {
+        DB::table('session_deduction_ledger')->insert(['student_class_id' => $course->ID, 'class_session_id' => $lesson->id,
+            'event_type' => 'deduct', 'source' => 'attendance', 'created_at' => now(), 'updated_at' => now()]);
+    }
+
+    /** Another campus's student written on a sign-in of ours: without a lesson, with a lesson that is gone, or on our own lesson. */
+    public function test_the_answer_does_not_change_with_another_students_sign_in_on_our_contract(): void
+    {
+        $other = $this->student((int) Campus::factory()->create()->id);
+        $closed = ['Stop' => 1, 'closed_reason' => 'settled', 'EndDate' => '2026-10-01', 'UsedSessions' => 0];
+        [$noLesson, $goneLesson, $ownLesson, $evaluated] = [$this->course($closed), $this->course($closed), $this->course($closed), $this->course(['UsedSessions' => 1] + $closed)];
+        $running = $this->course(['SessionCount' => 1, 'RemainingSessions' => 1]);
+        $unmarked = $this->lesson($this->course(['RemainingSessions' => 0, 'UsedSessions' => 8]), -3, 'scheduled');
+        $marks = [
+            $this->signIn($noLesson, null, $other->id),
+            $this->signIn($goneLesson, 987654, $other->id),
+            $this->signIn($ownLesson, $this->lesson($ownLesson, -100, 'absent')->id, $other->id),
+            $this->signIn($running, null, $other->id),
+            $this->signIn($unmarked->StudentClassID, $unmarked->id, $other->id),
+        ];
+        // An evaluation of theirs on a cancelled lesson of ours makes our own debit look like a conflict.
+        DB::table('session_deduction_ledger')->insert(['student_class_id' => $evaluated->ID, 'class_session_id' => null, 'event_type' => 'deduct',
+            'source' => 'attendance', 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('LearningRecord')->insert(['StudentID' => $other->id, 'StudentClassID' => $evaluated->ID, 'TeacherID' => 1,
+            'ClassSessionID' => $this->lesson($evaluated, -100, 'cancelled')->id, 'SessionDate' => '2026-09-16', 'Status' => 'approved', 'Content' => '',
+            'created_at' => now(), 'updated_at' => now()]);
+        $plain = $this->course(['UsedSessions' => 3] + $closed);
+        $this->signIn($plain, null, 0); // no student written on it: unknown, not someone else
+
+        $director = $this->token('A', (int) $this->campus->id);
+        $answer = fn (): array => [$this->get2([], $director)->assertOk()->json('data.rules'), $this->directorList()];
+        $nightly = static fn (): array => array_column(app(\App\Services\SessionDeductionMismatches::class)->closed()['settled'], 'student_class_id');
+        [$before, $all] = [$answer(), $nightly()];
+
+        DB::table('StudentSingIn')->whereIn('id', $marks)->update(['VoidedAt' => now(), 'Status' => 'absent']);
+        DB::table('LearningRecord')->update(['VoidedAt' => now()]);
+        $this->assertSame($before, $answer());
+
+        $this->assertSame([$noLesson->ID, $goneLesson->ID, $ownLesson->ID, $evaluated->ID, $plain->ID], $all);
+        $this->assertSame([$plain->ID], $nightly());
+        $rules = collect($before[0])->keyBy('key');
+        $this->assertSame([$plain->ID], array_column($rules['settled_contract_count_mismatch']['rows'], 'student_class_id'));
+        $this->assertSame([[$running->ID, null]], array_map(static fn (array $r): array => [$r['student_class_id'], $r['remaining_sessions']],
+            $rules['balance_left_no_future_lesson']['rows']));
+        $this->assertSame(0, $rules['past_unmarked_lesson']['count']);
+    }
+
+    private function signIn(StudentClass|int $course, ?int $lessonId, ?int $studentId = null): int
+    {
+        $course = is_int($course) ? StudentClass::findOrFail($course) : $course;
+
+        return (int) DB::table('StudentSingIn')->insertGetId(['StudentID' => $studentId ?? $course->StudentID, 'StudentClassID' => $course->ID, 'TeacherID' => 1,
+            'ClassSessionID' => $lessonId, 'SignInDT' => now(), 'SessionDeducted' => 1, 'Status' => 'present', 'MDT' => now()]);
     }
 
     /** A suggestion must be a route that exists today. */

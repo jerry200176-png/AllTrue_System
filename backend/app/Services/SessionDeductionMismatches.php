@@ -34,7 +34,8 @@ final class SessionDeductionMismatches
     /**
      * Closed contracts that differ: `settled` is history (each row with `ended_on`); `stopped_other` counts the stopped
      * ones that are not, because they ended within HISTORY_DAYS or have no end date. live() leaves those out as well
-     * (it never read stopped contracts), so they are counted here and not lost.
+     * (it never read stopped contracts), so they are counted here and not lost. For one campus, a contract with another
+     * student's evidence is left out: its recount moves with that student's lesson. The nightly job (null) keeps it.
      *
      * @return array{settled: list<array<string, mixed>>, stopped_other: int}
      */
@@ -47,11 +48,49 @@ final class SessionDeductionMismatches
         }
 
         $rows = $this->compare($query, $threshold)[1];
+        if ($campusId !== null) {
+            $foreign = self::foreignEvidence($campusId)['contracts'];
+            $rows = array_values(array_filter($rows, static fn (array $row): bool => !isset($foreign[(int) $row['student_class_id']])));
+        }
         $settled = $this->historical($rows);
         $stopped = StudentClass::query()->whereIn('ID', array_diff(array_column($rows, 'student_class_id'), array_column($settled, 'student_class_id')))
             ->where('Stop', 1)->count();
 
         return ['settled' => $settled, 'stopped_other' => $stopped];
+    }
+
+    /**
+     * Contracts and lessons touched by a sign-in, evaluation or debit whose owners are not one student. A record has up to
+     * three: the student written on it, its contract's and its lesson's; any two that are known and differ make the link
+     * foreign, with or without a lesson. A recount follows such a record, so a result shown to one campus would tell the
+     * other student's state. Only ownership is read here, never a status, void or date, so this answer does not move with it.
+     *
+     * @return array{contracts: array<int, true>, lessons: array<int, true>} by id; a side is included when it is in the campus
+     */
+    public static function foreignEvidence(?int $campusId): array
+    {
+        $out = ['contracts' => [], 'lessons' => []];
+        foreach ([['StudentSingIn', 'StudentClassID', 'ClassSessionID', 'e.StudentID'], ['LearningRecord', 'StudentClassID', 'ClassSessionID', 'e.StudentID'],
+            ['session_deduction_ledger', 'student_class_id', 'class_session_id', 'NULL']] as [$table, $contract, $lesson, $person]) {
+            foreach (['record_sc', 'lesson_sc'] as $side) {
+                // A missing owner is NULL and never "differs"; 0 is no student.
+                $links = DB::table("{$table} as e")->leftJoin('ClassSession as cs', 'cs.id', '=', "e.{$lesson}")
+                    ->leftJoin('StudentClass as record_sc', 'record_sc.ID', '=', "e.{$contract}")
+                    ->leftJoin('StudentClass as lesson_sc', 'lesson_sc.ID', '=', 'cs.StudentClassID')
+                    ->join('Student as s', 's.id', '=', "{$side}.StudentID")
+                    ->whereRaw("(record_sc.StudentID <> lesson_sc.StudentID OR NULLIF({$person}, 0) <> record_sc.StudentID OR NULLIF({$person}, 0) <> lesson_sc.StudentID)")
+                    ->when($campusId !== null && $campusId > 0, static fn ($q) => $q->where('s.CampusID', $campusId))
+                    ->distinct()->get(["{$side}.ID as contract_id", 'cs.id as lesson_id']);
+                foreach ($links as $link) {
+                    $out['contracts'][(int) $link->contract_id] = true;
+                    if ($link->lesson_id !== null) {
+                        $out['lessons'][(int) $link->lesson_id] = true;
+                    }
+                }
+            }
+        }
+
+        return $out;
     }
 
     /**

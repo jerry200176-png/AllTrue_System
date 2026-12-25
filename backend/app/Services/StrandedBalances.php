@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\DB;
  * are one row carrying the plan's balance, and a lesson planned for any running member means the plan is not stranded.
  * It says nothing about whether the money was received. Read-only.
  *
- * @phpstan-type StrandedRow array{student_class_id: int, student_class_ids: list<int>, package_id: ?int, student_id: int, student_name: string, subject_id: int, rate: float, remaining: ?int, last_attended_date: ?string, days_since_last_attended: ?int, mixed_plan: bool}
+ * @phpstan-type StrandedRow array{student_class_id: int, student_class_ids: list<int>, package_id: ?int, student_id: int, student_name: string, subject_id: int, rate: float, remaining: ?int, last_attended_date: ?string, days_since_last_attended: ?int, balance_unsure: bool}
  */
 final class StrandedBalances
 {
@@ -45,9 +45,12 @@ final class StrandedBalances
 
         $groups = [];
         $balances = $this->balances->forCourses($courses->pluck('id')->all());
+        $foreign = SessionDeductionMismatches::foreignEvidence($campusId)['contracts'];
         foreach ($courses as $course) {
             $balance = $balances[(int) $course->id] ?? null;
-            if ($balance === null || ($balance['remaining'] === 0 && $balance['package_id'] === null) || self::usedUpByRecords($balance)) {
+            // The recount of a contract with another student's evidence moves with that student's lesson: not used.
+            if ($balance === null || ($balance['remaining'] === 0 && $balance['package_id'] === null)
+                || (!isset($foreign[(int) $course->id]) && self::usedUpByRecords($balance))) {
                 continue;
             }
             $key = $balance['package_id'] !== null ? 'plan' . $balance['package_id'] : 'course' . $course->id;
@@ -95,7 +98,7 @@ final class StrandedBalances
                 'remaining' => $balance['remaining'],
                 'last_attended_date' => $last,
                 'days_since_last_attended' => $days,
-                'mixed_plan' => isset($mixed[$balance['package_id'] ?? 0]),
+                'balance_unsure' => $balance['package_id'] === null ? isset($foreign[(int) $course->id]) : isset($mixed[$balance['package_id']]),
             ];
         }
 

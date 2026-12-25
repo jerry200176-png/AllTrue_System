@@ -31,6 +31,7 @@ final class DataChecks
         'plan_linked_to_other_student' => '連到別的學生課程的方案，堂數不可靠（不列在其他方案檢查）',
         'balance_left_no_future_lesson' => '還有剩餘堂數（空白代表堂數不明）、沒有排未來的課',
         'balance_left_still_attending' => '還有剩餘堂數、沒有排未來的課，但 30 天內有來上課的共用方案（參考用，不算問題）',
+        'settled_contract_count_mismatch' => '已結束超過 60 天、已用堂數和紀錄對不上的舊合約',
     ];
 
     /** `{column}` is filled from the row. A rule that is not here has no route that fixes it by itself. */
@@ -50,6 +51,7 @@ final class DataChecks
         private readonly BillingDataQuality $billing,
         private readonly LessonBalance $balances,
         private readonly StrandedBalances $stranded,
+        private readonly SessionDeductionMismatches $mismatches,
     ) {
     }
 
@@ -69,12 +71,15 @@ final class DataChecks
                 continue;
             }
             $found = match ($key) {
-                'past_unmarked_lesson' => $this->lessons(ContractSessionSchedule::pastUnrecordedQuery(), $campusId, $limit),
+                // Whether another student's sign-in or debit marked the lesson is that student's state: such a lesson is left out.
+                'past_unmarked_lesson' => $this->lessons(ContractSessionSchedule::pastUnrecordedQuery()
+                    ->whereNotIn('cs.id', array_keys(SessionDeductionMismatches::foreignEvidence($campusId)['lessons'])), $campusId, $limit),
                 'lesson_before_contract_start' => $this->lessons(DB::table('ClassSession as cs')->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
                     ->whereRaw(ContractPeriod::SQL_BEFORE_START)->whereRaw("LOWER(COALESCE(cs.Status, '')) NOT IN ('cancelled', 'voided')"), $campusId, $limit),
                 'plan_overplanned', 'plan_used_up_still_open', 'plan_linked_to_other_student' => self::cut(($plans ??= $this->plans($campusId))[$key], $limit),
                 'balance_left_no_future_lesson' => self::cut(($stranded ??= $this->strandedRows($campusId))['no_future'], $limit),
                 'balance_left_still_attending' => self::cut(($stranded ??= $this->strandedRows($campusId))['still_attending'], $limit),
+                'settled_contract_count_mismatch' => self::cut($this->mismatches->closed($campusId)['settled'], $limit),
                 default => $this->billing->rows($key, $campusId, $limit),
             };
             $rules[] = [
@@ -184,7 +189,7 @@ final class DataChecks
             'student_class_ids' => $row['student_class_ids'],
             'package_id' => $row['package_id'],
             'student_id' => $row['student_id'],
-            'remaining_sessions' => $row['mixed_plan'] ? null : $row['remaining'],
+            'remaining_sessions' => $row['balance_unsure'] ? null : $row['remaining'],
             'last_attended_date' => $row['last_attended_date'],
             'days_since_last_attended' => $row['days_since_last_attended'],
         ], $rows), $this->stranded->rows($campusId));
