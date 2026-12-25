@@ -429,7 +429,7 @@ class VerifyBugReproductions extends Command
             ],
             [
                 'key' => 'taught_session_without_sign_in',
-                'label' => 'Taught lessons (since 2026-12-01, older than 2 days) with no live sign-in record (teacher hours not counted)',
+                'label' => 'Taught lessons (since 2026-12-01, older than 2 days) with no live sign-in record (part-time hours may be missed; not a full payroll audit)',
                 'issue' => '#6590', 'enforced' => false,
                 'sql' => "SELECT COUNT(*) AS c FROM ClassSession cs
                           WHERE LOWER(cs.Status) IN ('attended','completed','late')

@@ -237,28 +237,39 @@ class VerifyBugReproductionsTest extends TestCase
 
     public function test_6590_taught_session_without_sign_in_ignores_voided_recent_and_untaught(): void
     {
+        Carbon::setTestNow(Carbon::parse('2026-12-10 00:30:00', 'Asia/Taipei')); // today = 12-10, cut-off: before 12-08
         $key = 'taught_session_without_sign_in';
         $sc = $this->course();
         $row = ['StudentClassID' => $sc, 'StartTime' => '10:00', 'EndTime' => '11:00'];
+        $session = fn (string $date, string $status) => DB::table('ClassSession')->insertGetId($row + ['SessionDate' => $date, 'Status' => $status]);
         $signIn = fn (int $sessionId, ?string $voided) => DB::table('StudentSingIn')->insert([
             'StudentID' => 1, 'ClassSessionID' => $sessionId, 'SignInDT' => '2026-12-05 10:00:00', 'VoidedAt' => $voided,
         ]);
 
-        $ok = DB::table('ClassSession')->insertGetId($row + ['SessionDate' => '2026-12-05', 'Status' => 'attended']);
-        $signIn($ok, null);
+        $signIn($session('2026-12-05', 'attended'), null);
         $this->assertSame(0, $this->condition($key)['count'], 'a lesson with a live sign-in is clean');
 
-        DB::table('ClassSession')->insert($row + ['SessionDate' => '2026-12-06', 'Status' => 'attended']);
-        $voided = DB::table('ClassSession')->insertGetId($row + ['SessionDate' => '2026-12-07', 'Status' => 'completed']);
-        $signIn($voided, '2026-12-08 00:00:00');
-        // Ignored: cancelled, before the cut-off date, and too recent to judge.
-        DB::table('ClassSession')->insert($row + ['SessionDate' => '2026-12-08', 'Status' => 'cancelled']);
-        DB::table('ClassSession')->insert($row + ['SessionDate' => '2026-11-20', 'Status' => 'attended']);
-        DB::table('ClassSession')->insert($row + ['SessionDate' => now()->toDateString(), 'Status' => 'attended']);
+        $session('2026-12-06', 'attended');                        // no sign-in
+        $signIn($session('2026-12-07', 'completed'), '2026-12-08 00:00:00'); // only a voided sign-in
+        $this->assertSame(2, $this->condition($key)['count']);
 
+        $session('2026-12-07', 'late');                            // late is a taught status
+        $session('2026-12-01', 'attended');                        // lower date boundary is inclusive
+        $this->assertSame(4, $this->condition($key)['count']);
+
+        // Ignored: cancelled, before 12-01, exactly 2 days ago (12-08), 1 day ago, today.
+        $session('2026-12-05', 'cancelled');
+        $session('2026-11-30', 'attended');
+        $session('2026-12-08', 'attended');
+        $session('2026-12-09', 'attended');
+        $session('2026-12-10', 'attended');
         $result = $this->condition($key);
-        $this->assertSame(2, $result['count']);
+        $this->assertSame(4, $result['count']);
         $this->assertFalse($result['enforced']);
+
+        // One day later, the 12-08 lesson is 3 days old and is counted.
+        Carbon::setTestNow(Carbon::parse('2026-12-11 00:30:00', 'Asia/Taipei'));
+        $this->assertSame(5, $this->condition($key)['count']);
     }
 
     private function course(array $over = []): int
