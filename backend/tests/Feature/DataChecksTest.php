@@ -158,6 +158,21 @@ final class DataChecksTest extends TestCase
         $this->assertSame([0, []], $this->directorList());
     }
 
+    public function test_settled_contract_count_mismatch(): void
+    {
+        $closed = ['UsedSessions' => 3, 'Stop' => 1, 'closed_reason' => 'settled'];
+        $hit = $this->course($closed + ['EndDate' => '2026-10-25']); // 61 days
+        $this->course($closed + ['EndDate' => '2026-10-26']);
+        $this->course(['UsedSessions' => 0] + $closed + ['EndDate' => '2026-10-01']); // counter agrees with the records
+        $this->course(['UsedSessions' => 3, 'EndDate' => '2026-10-01']); // still running: the nightly number's job
+        $elsewhere = $this->student((int) Campus::factory()->create()->id);
+        $this->course($closed + ['EndDate' => '2026-10-01', 'StudentID' => $elsewhere->id]);
+
+        $row = $this->only('settled_contract_count_mismatch');
+        $this->assertSame([$hit->ID, $this->student->id, 3, 0, '2026-10-25', DataChecks::NO_ACTION],
+            [$row['student_class_id'], $row['student_id'], $row['recorded_used'], $row['expected_used'], $row['ended_on'], $row['suggested_action']]);
+    }
+
     public function test_billing_rows_come_from_the_predicate_that_counts_them(): void
     {
         $course = $this->course();
