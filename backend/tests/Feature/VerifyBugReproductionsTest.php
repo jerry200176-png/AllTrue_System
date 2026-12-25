@@ -153,6 +153,15 @@ class VerifyBugReproductionsTest extends TestCase
         $this->classSession($hit, 'scheduled', now()->addDays(10)->toDateString());
         $result = $this->condition($key);
         $this->assertSame(1, $result['count'], 'one contract, however many extra lessons');
+
+        // All 3 lessons taught, but the stored counter still says 1 left: the state that got the lesson planned.
+        $behind = $this->course(['SessionCount' => 3, 'UsedSessions' => 2, 'RemainingSessions' => 1]);
+        foreach (['2020-01-01', '2020-01-08', '2020-01-15'] as $taught) {
+            $this->classSession($behind, 'attended', $taught);
+        }
+        $this->classSession($behind, 'scheduled', $future);
+        $result = $this->condition($key);
+        $this->assertSame([2, 1], [$result['count'], $result['detail']['counter_behind']]);
         $this->assertFalse($result['enforced']);
     }
 

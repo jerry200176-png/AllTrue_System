@@ -72,6 +72,26 @@ class ExtendSessionsEndedUnmarkedLessonsTest extends TestCase
         }
     }
 
+    /** #6576 review: 3 bought, 1 taught, 1 used by a sign-in only; the lesson already on the calendar holds the last one. */
+    public function test_a_lesson_already_on_the_calendar_holds_the_last_one_left(): void
+    {
+        foreach (['2026-11-18' => 0, '2026-11-04' => 0, null => 1] as $held => $expectedNew) { // coming; past and unmarked; none
+            $course = $this->course('2026-10-28', array_filter(['2026-10-28', $held]));
+            $course->update(['SessionCount' => 3]);
+            ClassSession::where('StudentClassID', $course->ID)->where('SessionDate', '2026-10-28')->update(['Status' => 'attended']);
+            $taught = ClassSession::where('StudentClassID', $course->ID)->where('SessionDate', '2026-10-28')->value('id');
+            foreach (['2026-10-28 19:00:00' => $taught, '2026-11-05 19:00:00' => null] as $at => $sessionId) {
+                \App\Models\StudentSignIn::create(['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID,
+                    'ClassSessionID' => $sessionId, 'SignInDT' => $at, 'Status' => 'attended', 'SessionDeducted' => true]);
+            }
+            $before = ClassSession::where('StudentClassID', $course->ID)->count();
+
+            app(ContractSessionSchedule::class)->extendSessionsIfNeeded($course, 3);
+
+            $this->assertSame($expectedNew, ClassSession::where('StudentClassID', $course->ID)->count() - $before, "held: {$held}");
+        }
+    }
+
     public function test_one_future_lesson_off_the_new_start_date_is_replaced_by_exactly_one(): void
     {
         $course = $this->course('2026-12-02', ['2026-11-18', '2026-11-25']);

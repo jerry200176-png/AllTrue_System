@@ -63,16 +63,46 @@ final class ContractScheduleQuota
      * Lessons a standalone count contract may still be auto-planned, out of $bought: what the usage evidence leaves (the
      * recount behind UsedSessions), never the stored counter, which can lag behind it (#6576). Null = this rule does not
      * apply: monthly contracts, package members (the pool decides) and contracts without a lesson count.
+     *
+     * @param array<string,mixed>|null $usage This course's usage diagnostic, when the caller read a batch.
      */
-    public static function lessonsLeft(StudentClass $course, int $bought): ?int
+    public static function lessonsLeft(StudentClass $course, int $bought, ?array $usage = null): ?int
     {
         if ((string) ($course->ScheduleMode ?? 'count') !== 'count' || (int) $course->PackageID > 0 || $bought <= 0) {
             return null;
         }
         $id = (int) $course->ID;
-        $usage = SessionDeductionService::batchExpectedUsedSessionDiagnostics([$id])[$id] ?? null;
+        $usage ??= SessionDeductionService::batchExpectedUsedSessionDiagnostics([$id])[$id] ?? null;
 
         return $usage === null ? null : max(0, $bought - $usage[$usage['has_partial'] ? 'expected_used' : 'uncapped_used']);
+    }
+
+    /**
+     * New lessons that still fit each standalone count contract: bought, minus used, minus the scheduled lessons that
+     * already hold one (coming, or past and not marked yet). Same occupancy rule as the nightly census. Courses that
+     * lessonsLeft() does not govern are absent. One batch of queries for any number of courses.
+     *
+     * @param iterable<StudentClass> $courses
+     * @param Collection<int,ClassSession> $sessions Their lesson rows.
+     * @return array<int,int>
+     */
+    public static function roomForNewLessons(iterable $courses, Collection $sessions, ?int $bought = null): array
+    {
+        $courses = collect($courses)->keyBy('ID');
+        $usage = SessionDeductionService::batchExpectedUsedSessionDiagnostics($courses->keys()->all());
+        $split = self::split($sessions);
+        $recorded = $split['recorded']->countBy('StudentClassID');
+        $held = $split['unrecorded']->countBy('StudentClassID');
+        $room = [];
+        foreach ($courses as $id => $course) {
+            $count = $bought ?? (int) $course->SessionCount;
+            $left = self::lessonsLeft($course, $count, $usage[$id] ?? null);
+            if ($left !== null) {
+                $room[$id] = max(0, $count - self::occupied((int) ($recorded[$id] ?? 0), (int) ($held[$id] ?? 0), $count - $left, 0, 1));
+            }
+        }
+
+        return $room;
     }
 
     /** Attendance, sign-ins and the ledger can all describe the same lesson. */

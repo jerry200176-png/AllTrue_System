@@ -626,9 +626,9 @@ class ContractSessionSchedule
      * @param \Illuminate\Support\Collection<int, ClassSession> $history All rows, including cancellations.
      * @return array{sessions:list<array<string,mixed>>, check:array}
      */
-    public static function previewAttendanceExtension(StudentClass $course, \Illuminate\Support\Collection $history, array $attendanceBookings): array
+    public static function previewAttendanceExtension(StudentClass $course, \Illuminate\Support\Collection $history, array $attendanceBookings, ?int $room = null): array
     {
-        $plan = self::extensionPlan($course, (int) $course->SessionCount, $history, null, true, $attendanceBookings);
+        $plan = self::extensionPlan($course, (int) $course->SessionCount, $history, null, true, $attendanceBookings, $room);
 
         return ['sessions' => $plan['newSessions'] ?? [], 'check' => $plan['check'] ?? []];
     }
@@ -639,7 +639,7 @@ class ContractSessionSchedule
      * @param int|array<string, true>|null $futureCap
      * @return array{newSessions: list<array<string, mixed>>, expectedKeys: array<string, true>, nonQuotaStatuses: list<string>, now: Carbon, check:array}|array{}|null
      */
-    private static function extensionPlan(StudentClass $studentClass, int $newCount, ?\Illuminate\Support\Collection $preloadedExistingSessions, int|array|null $futureCap, bool $preview = false, ?array $attendanceBookings = null): ?array
+    private static function extensionPlan(StudentClass $studentClass, int $newCount, ?\Illuminate\Support\Collection $preloadedExistingSessions, int|array|null $futureCap, bool $preview = false, ?array $attendanceBookings = null, ?int $room = null): ?array
     {
         if ((string) ($studentClass->scheduling_policy ?? 'auto_recurrence') === ManualSessionBookingService::POLICY) {
             return null;
@@ -797,10 +797,13 @@ class ContractSessionSchedule
             }
         }
         // Shared pool: auto-fill never pre-plans past what was bought; a director can still add by hand.
-        // A standalone contract gets no future lesson past what its usage evidence leaves: usage without a lesson row (a
-        // sign-in only) is missing from the row count above (#6576). TodayClassSessionPreviews applies this limit itself, in one batch.
-        $futureCap ??= self::sharedPoolUnplanned($studentClass)
-            ?? ($preview || $newSessions === [] ? null : ContractScheduleQuota::lessonsLeft($studentClass, $newCount));
+        $futureCap ??= self::sharedPoolUnplanned($studentClass);
+        // A standalone contract: usage without a lesson row (a sign-in only) is missing from the row count above (#6576).
+        if ($futureCap === null && $newSessions !== []) {
+            $room ??= ContractScheduleQuota::roomForNewLessons([$studentClass], $existingSessions, $newCount)[$classId] ?? null;
+            // A swap (nothing short) gives back the future rows it replaces.
+            $futureCap = $room === null ? null : $room + ($quotaShortfall > 0 ? 0 : $replaceableOutside);
+        }
         if ($futureCap !== null) {
             $newSessions = array_values(array_filter($newSessions, static function (array $s) use (&$futureCap, $now): bool {
                 if (self::sessionEndedByEndTime((string) ($s['SessionDate'] ?? ''), (string) ($s['EndTime'] ?? '18:00:00'), $now)) {
@@ -822,7 +825,7 @@ class ContractSessionSchedule
                 $held[self::normalizeDateString($booking->SessionDate).'|'.substr($booking->StartTime, 0, 5)] = $booking;
             }
             if ($held) {
-                $free = max(0, $quotaShortfall - count($held));
+                $free = max(0, min($quotaShortfall, $room ?? $quotaShortfall) - count($held));
                 $newSessions = array_values(array_filter($newSessions, static function (array $slot) use ($held, &$free): bool {
                     $key = $slot['SessionDate'].'|'.substr($slot['StartTime'], 0, 5);
                     // A changed duration belongs to the dated repair. Never restore the weekly end over it.
