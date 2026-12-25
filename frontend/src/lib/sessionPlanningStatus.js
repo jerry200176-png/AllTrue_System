@@ -75,8 +75,10 @@ export function buildSessionPlanningStatus({
   const poolRemaining = isPackage ? Math.max(0, Number(course?.package_remaining_sessions ?? 0) || 0) : 0;
   const poolUsed = isPackage ? Math.max(0, poolTotal - poolRemaining) : 0;
   const purchased = isPackage ? poolTotal : getCoursePurchasedSessions(course);
-  const packageFuturePlanned = isPackage && Number.isFinite(Number(course?.package_future_planned_sessions))
-    ? Math.max(0, Number(course.package_future_planned_sessions))
+  const rawFuturePlanned = course?.package_future_planned_sessions;
+  const packageFuturePlanned = isPackage && rawFuturePlanned !== null && rawFuturePlanned !== undefined
+    && String(rawFuturePlanned).trim() !== '' && Number.isFinite(Number(rawFuturePlanned))
+    ? Math.max(0, Number(rawFuturePlanned))
     : null;
   const packageOverage = isPackage && Number.isFinite(Number(course?.package_overage_sessions))
     ? Math.max(0, Number(course.package_overage_sessions))
@@ -93,6 +95,24 @@ export function buildSessionPlanningStatus({
   const projectedDatesNote = hasProjectedDates
     ? '標記「預排」的日期依固定時段推算，完成排課後才會計入已排堂數。'
     : '';
+
+  // #6582: the shared-plan aggregate (whole plan, today onward) says how many lessons the schedule leaves over.
+  // It outranks the per-course "healthy" / empty checks, which only see this course's rows; overuse and
+  // over-planning warnings keep priority.
+  const taughtPast = isPackage ? Number(course?.package_used_sessions) : NaN;
+  const poolBlocked = isPackage && ((Number.isFinite(taughtPast) && taughtPast > poolTotal)
+    || (packageOverage !== null && packageOverage > 0));
+  if (isPackage && !poolBlocked && packageFuturePlanned !== null && poolRemaining > packageFuturePlanned) {
+    const unscheduled = poolRemaining - packageFuturePlanned;
+    return {
+      code: 'package_unplanned_remaining',
+      severity: 'info',
+      title: `照現在的排法會剩 ${unscheduled} 堂`,
+      message: `共用方案還剩 ${poolRemaining} 堂，已排 ${packageFuturePlanned} 堂。要上完請再加排。${leaves > 0 ? `另有 ${leaves} 堂請假待補。` : ''}`,
+      action: 'quick_add',
+      counts: { ...counts, unscheduled },
+    };
+  }
 
   if (!hasAnySessionRows && effective === 0) {
     return {
@@ -194,6 +214,7 @@ export function planningStatusToLegacyWarning(status) {
     over_quota: 'over',
     pending_makeup: 'under_leave',
     package_partially_scheduled: 'under_other',
+    package_unplanned_remaining: 'under_other',
     package_overplanned: 'over',
     package_overused: 'over',
     course_partially_scheduled: 'under_other',
