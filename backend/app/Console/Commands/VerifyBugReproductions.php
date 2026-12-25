@@ -9,6 +9,8 @@ use App\Services\Billing\InvoiceAmountParityCensus;
 use App\Services\Billing\PackageMonthBillLineCensus;
 use App\Services\Billing\PaidFlagInvoiceMismatch;
 use App\Services\CrossContractSubjects;
+use App\Services\LessonBalanceMemberCensus;
+use App\Services\LessonBalanceSingleCensus;
 use App\Services\Scheduling\ContractScheduleCensus;
 use App\Services\Scheduling\ContractScheduleUsedUpCensus;
 use App\Services\Scheduling\ScheduleTeacherParityCensus;
@@ -474,6 +476,19 @@ class VerifyBugReproductions extends Command
                 'label' => 'Open standalone count contracts with no lessons left that still hold a scheduled lesson from today on',
                 'issue' => '#6576', 'enforced' => false,
                 'census' => ContractScheduleUsedUpCensus::class,
+            ],
+            [
+                // remaining_sessions_diverges_from_derived compares two stored columns; this one compares with the lesson records.
+                'key' => 'single_contract_balance_vs_recount',
+                'label' => 'Active standalone count contracts whose stored lessons left differ from the recount of their records',
+                'issue' => '#6612', 'enforced' => false,
+                'census' => LessonBalanceSingleCensus::class,
+            ],
+            [
+                'key' => 'plan_member_balance_vs_plan',
+                'label' => 'Active shared-plan members whose own stored lessons left are filled and differ from the plan (misleads a screen that reads the column)',
+                'issue' => '#6612', 'enforced' => false,
+                'census' => LessonBalanceMemberCensus::class,
             ],
         ];
     }

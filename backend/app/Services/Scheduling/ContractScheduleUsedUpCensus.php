@@ -3,6 +3,7 @@
 namespace App\Services\Scheduling;
 
 use App\Models\StudentClass;
+use App\Services\LessonBalance;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -13,6 +14,10 @@ use Illuminate\Support\Facades\DB;
  */
 final class ContractScheduleUsedUpCensus
 {
+    public function __construct(private readonly LessonBalance $balances)
+    {
+    }
+
     /** @return array{mismatch_count:int, unevaluated:int, truncated:bool, counter_behind:int} */
     public function run(): array
     {
@@ -23,11 +28,14 @@ final class ContractScheduleUsedUpCensus
             ->where(fn ($q) => $q->whereNull('Stop')->orWhere('Stop', 0))
             ->whereExists(fn ($q) => $q->select(DB::raw(1))->from('ClassSession as cs')->whereColumn('cs.StudentClassID', 'StudentClass.ID')
                 ->whereRaw("LOWER(cs.Status) = 'scheduled'")->where('cs.SessionDate', '>=', $today))
-            ->select(['ID', 'ScheduleMode', 'PackageID', 'SessionCount', 'UsedSessions', 'RemainingSessions'])
+            ->select(['ID', 'ScheduleMode', 'PackageID', 'SessionCount'])
             ->chunkById(500, function ($courses) use (&$found, &$behind): void {
-                $usage = ContractScheduleQuota::usage($courses->pluck('ID')->all());
+                $ids = $courses->pluck('ID')->all();
+                $usage = ContractScheduleQuota::usage($ids);
+                $counters = $this->balances->forContracts($ids); // `used` and `remaining` are the stored counters
                 foreach ($courses as $course) {
-                    $stored = (int) $course->UsedSessions >= (int) $course->SessionCount && (int) $course->RemainingSessions <= 0;
+                    $kept = $counters[(int) $course->ID] ?? null;
+                    $stored = $kept !== null && $kept['used'] >= $kept['purchased'] && (int) $kept['remaining'] <= 0;
                     $actual = ContractScheduleQuota::lessonsLeft($course, (int) $course->SessionCount, $usage[(int) $course->ID] ?? null) === 0;
                     $found += $stored || $actual ? 1 : 0;
                     $behind += $actual && !$stored ? 1 : 0;
