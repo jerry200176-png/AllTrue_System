@@ -427,6 +427,14 @@ class VerifyBugReproductions extends Command
                             AND cs.EndTime IS NOT NULL AND cs.EndTime <> ''
                             AND SUBSTRING(cs.EndTime, 1, 5) <= SUBSTRING(cs.StartTime, 1, 5)",
             ],
+            [
+                'key' => 'invoice_net_payment_out_of_range',
+                'label' => 'Live invoices whose net collected money (payments minus reversals) is below zero or above the bill total',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM Invoice i
+                          JOIN (SELECT p.InvoiceID, SUM(p.Amount) AS net FROM Payment p GROUP BY p.InvoiceID) np ON np.InvoiceID = i.id
+                          WHERE {$liveBill} AND (np.net < 0 OR np.net > i.TotalAmount)",
+            ],
         ];
     }
 

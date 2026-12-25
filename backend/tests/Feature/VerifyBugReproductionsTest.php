@@ -135,6 +135,41 @@ class VerifyBugReproductionsTest extends TestCase
         $this->assertFalse($result['enforced']);
     }
 
+    public function test_6590_invoice_net_payment_out_of_range_flags_overpaid_and_negative_live_bills_only(): void
+    {
+        $key = 'invoice_net_payment_out_of_range';
+        $sc = $this->course();
+        $studentId = (int) DB::table('StudentClass')->where('ID', $sc)->value('StudentID');
+        $bill = fn (string $status = 'unpaid'): int => DB::table('Invoice')->insertGetId([
+            'StudentID' => $studentId, 'StudentClassID' => $sc, 'IssueDate' => '2026-12-01', 'TotalAmount' => 1000,
+            'PaidAmount' => 0, 'Status' => $status, 'Note' => '', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $pay = fn (int $inv, int $amount) => DB::table('Payment')->insert([
+            'InvoiceID' => $inv, 'Amount' => $amount, 'Method' => 'cash', 'PaidAt' => now(), 'Note' => '',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $ok = $bill();
+        $pay($ok, 1000);
+        $pay($bill(), 600);
+        $pay($bill(), 1000);
+        $reversed = $bill();
+        $pay($reversed, 1000);
+        $pay($reversed, -1000);
+        $this->assertSame(0, $this->condition($key)['count'], 'exact, partial, reversed-to-zero-or-above-zero are clean');
+
+        $over = $bill();
+        $pay($over, 1000);
+        $pay($over, 500);
+        $neg = $bill();
+        $pay($neg, 200);
+        $pay($neg, -700);
+        $void = $bill('void');
+        $pay($void, 5000);
+        $result = $this->condition($key);
+        $this->assertSame(2, $result['count'], 'overpaid and negative count; a void bill is ignored');
+        $this->assertFalse($result['enforced']);
+    }
+
     private function course(array $over = []): int
     {
         static $n = 0;
