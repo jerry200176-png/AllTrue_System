@@ -5,6 +5,6 @@
 - 每晚 03:45 的向前排課只看合約上存的剩餘堂數，這個數字可能比實際上課紀錄慢；當日課表的自動補排只數堂次列，漏算「有扣堂簽到、沒有堂次」的用量。兩處現在共用同一條上限 `ContractScheduleQuota::lessonsLeft()`：購買堂數減去實際用量。
 - 只管堂數制、不在方案內的合約；共用方案與月結規則不變。主任手動排課、調課、請假順延不變。
 - 夜間檢查多一個只觀察的數字 `used_up_contract_with_future_lesson`：堂數用完、未結案、今天起仍有「已排」堂次的合約數。`contract_schedule_occupancy` 只看一對一，而且把多排與少排加在一起，看不出這一種。
-- 沒有涵蓋：先排好未來的課，之後才補登一堂而用完的情況，那堂不會自動取消，由上面的夜間數字顯示。既有 3 堂不在這次更動，另行更正。
+- 沒有涵蓋：先排好未來的課，之後才補登一堂而用完的情況，那堂不會自動取消，由上面的夜間數字顯示。這次不改既有資料（既有的堂次已另外人工處理，見 #6576）。
 - 驗證：`ForwardSessionGenerationTest`、`ExtendSessionsEndedUnmarkedLessonsTest`、`DirectorTodaySessionsReadTest`、`VerifyBugReproductionsTest`。
 - 回滾：還原這個 PR；沒有資料庫變更。
