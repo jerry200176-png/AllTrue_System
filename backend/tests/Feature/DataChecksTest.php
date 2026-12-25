@@ -356,6 +356,30 @@ final class DataChecksTest extends TestCase
         $this->assertSame(0, $rules['past_unmarked_lesson']['count']);
     }
 
+    /** The ownership guard itself: each campus gets the links that touch it, the whole-company reads (null, 0) get all of them. */
+    public function test_foreign_evidence_is_scoped_to_the_campus(): void
+    {
+        [$b, $c] = [Campus::factory()->create(), Campus::factory()->create()];
+        [$ours, $theirs, $third] = [$this->course(), $this->course(['StudentID' => $this->student((int) $b->id)->id]), $this->course(['StudentID' => $this->student((int) $c->id)->id])];
+        [$lessonB, $lessonC, $own] = [$this->lesson($theirs, -9, 'completed'), $this->lesson($third, -8, 'completed'), $this->lesson($ours, -7, 'completed')];
+        $this->debit($ours, $lessonB); // A's contract, B's lesson
+        $this->debit($theirs, $lessonC); // B's contract, C's lesson: nothing to do with A
+        $this->debit($ours, $own);
+        $links = static fn (?int $campusId): array => array_map(static function (array $ids): array {
+            $ids = array_keys($ids);
+            sort($ids);
+
+            return $ids;
+        }, \App\Services\SessionDeductionMismatches::foreignEvidence($campusId));
+
+        $this->assertSame(['contracts' => [$ours->ID], 'lessons' => [$lessonB->id]], $links((int) $this->campus->id));
+        $this->assertSame(['contracts' => [$theirs->ID], 'lessons' => [$lessonB->id, $lessonC->id]], $links((int) $b->id));
+        $this->assertSame(['contracts' => [$third->ID], 'lessons' => [$lessonC->id]], $links((int) $c->id));
+        foreach ([null, 0] as $all) {
+            $this->assertSame(['contracts' => [$ours->ID, $theirs->ID, $third->ID], 'lessons' => [$lessonB->id, $lessonC->id]], $links($all));
+        }
+    }
+
     private function debit(StudentClass $course, ClassSession $lesson): void
     {
         DB::table('session_deduction_ledger')->insert(['student_class_id' => $course->ID, 'class_session_id' => $lesson->id,
