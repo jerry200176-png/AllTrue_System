@@ -62,6 +62,92 @@ class NightlyReconcileTest extends TestCase
         $this->assertSame(['counter_overstated' => 1], $report['cause_counts']);
     }
 
+    /** #6627: closed and ended more than 60 days ago is history, with its own number; a contract that is still running is not. */
+    public function test_reconcile_keeps_settled_contracts_out_of_the_daily_number(): void
+    {
+        $past = now()->subDays(61)->toDateString();
+        $contract = function (array $state): int {
+            $id = $this->bootstrapCourse(4, 2);
+            StudentClass::whereKey($id)->update($state);
+
+            return $id;
+        };
+        $stopped = $contract(['Stop' => 1, 'closed_reason' => 'settled', 'EndDate' => $past]);
+        // Usage-locked but never stopped: this one used to be in the daily number.
+        $locked = $contract(['closed_reason' => 'usage_settled', 'EndDate' => $past]);
+        $running = $contract(['EndDate' => $past]);
+        $justEnded = $contract(['closed_reason' => 'usage_settled', 'EndDate' => now()->subDays(60)->toDateString()]);
+        $taughtLater = $contract(['EndDate' => $past]);
+        $this->attendedSession($taughtLater, now()->subDays(5)->toDateString()); // before the lock, which refuses new lessons
+        StudentClass::whereKey($taughtLater)->update(['closed_reason' => 'usage_settled']);
+        $noEndDate = $contract(['closed_reason' => 'usage_settled', 'EndDate' => null]);
+
+        $this->artisan('reconcile:nightly', ['--dry-run' => true])->assertExitCode(0);
+
+        $report = $this->readReport();
+        $this->assertSame([$running, $justEnded, $taughtLater, $noEndDate], array_column($report['mismatches'], 'student_class_id'));
+        $this->assertSame([4, 2, 5], [$report['mismatch_count'], $report['settled_contract_count_mismatch'], $report['total_checked']]);
+
+        $service = app(\App\Services\SessionDeductionMismatches::class);
+        $rows = $service->closed(1)['settled'];
+        $this->assertSame([[$stopped, $locked], [$past, $past]], [array_column($rows, 'student_class_id'), array_column($rows, 'ended_on')]);
+        $this->assertSame(['settled' => [], 'stopped_other' => 0], $service->closed(2));
+    }
+
+    /** Only closed contracts differ: the live number is 0, and neither the console nor the scheduler evidence may read as all clear. */
+    public function test_reconcile_with_only_closed_mismatches_does_not_look_all_clear(): void
+    {
+        foreach ([now()->subDays(61)->toDateString(), now()->subDays(60)->toDateString(), null] as $endDate) {
+            StudentClass::whereKey($this->bootstrapCourse(4, 2))->update(['Stop' => 1, 'closed_reason' => 'settled', 'EndDate' => $endDate]);
+        }
+
+        \Illuminate\Support\Facades\Artisan::call('reconcile:nightly', ['--dry-run' => true]);
+        $output = \Illuminate\Support\Facades\Artisan::output();
+
+        $report = $this->readReport();
+        $this->assertSame([0, 1, 2], [$report['mismatch_count'], $report['settled_contract_count_mismatch'], $report['stopped_contract_other_mismatch']]);
+        $this->assertStringNotContainsString('All UsedSessions match', $output);
+        $this->assertStringContainsString('Live contracts match', $output);
+
+        $job = $this->evidence($output);
+        $this->assertSame([0, 1, 2], [$job['observed_result']['mismatch_count'], $job['observed_result']['settled_contract_count_mismatch'],
+            $job['observed_result']['stopped_contract_other_mismatch']]);
+        $this->assertSame(['succeeded', false], [$job['status'], $job['zero_work']]);
+        $this->assertSame(3, $job['processed_count']);
+    }
+
+    /** The closed-contract line is missing (a log from before it existed, or cut short) or malformed: unknown, never zero work. */
+    public function test_scheduler_evidence_without_closed_counts_is_unknown_not_zero(): void
+    {
+        $head = "Checked: 3 courses | Mismatches: 0 | Report: /x\n";
+        foreach (["Causes: []\n", '', "Closed contracts: Historical: 4", "Closed contracts: Historical: x | Recent or undated: 0\nCauses: []\n"] as $rest) {
+            $job = $this->evidence($head . $rest);
+            $this->assertSame(['succeeded', 'succeeded', false, null, 0, null, null], [$job['status'], $job['run_status'], $job['zero_work'], $job['processed_count'],
+                $job['observed_result']['mismatch_count'], $job['observed_result']['settled_contract_count_mismatch'],
+                $job['observed_result']['stopped_contract_other_mismatch']], $rest);
+        }
+        // All three numbers known and 0 is the only zero.
+        $job = $this->evidence($head . "Closed contracts: Historical: 0 | Recent or undated: 0\nCauses: []\n");
+        $this->assertSame(['succeeded_with_zero_work', true, 0], [$job['status'], $job['zero_work'], $job['processed_count']]);
+    }
+
+    /** @return array<string, mixed> what the scheduler evidence says about this output */
+    private function evidence(string $output): array
+    {
+        $date = \Carbon\CarbonImmutable::parse('2037-02-03 04:30:00', 'Asia/Taipei');
+        $path = \App\Support\SchedulerEvidence::outputPath('reconcile-nightly', $date);
+        @mkdir(dirname($path), 0775, true);
+        try {
+            file_put_contents($path, $output);
+            \App\Support\SchedulerEvidence::recordCompletion('reconcile-nightly', 'success', $date);
+
+            return \App\Support\SchedulerEvidence::summarize($date->toDateString())['jobs']['reconcile-nightly'];
+        } finally {
+            @unlink($path);
+            @unlink(\App\Support\SchedulerEvidence::ledgerPath($date));
+        }
+    }
+
     public function test_reconcile_reports_no_mismatch_when_counts_align(): void
     {
         $courseId = $this->bootstrapCourse(2, 2);
