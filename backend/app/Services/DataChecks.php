@@ -59,7 +59,7 @@ final class DataChecks
         return BillingDataQuality::RULES + self::LESSON_RULES;
     }
 
-    /** @return array{as_of: string, campus_id: int, limit: int, rules: list<array{key: string, label: string, informational: bool, count: int, excluded_foreign_links: int, rows: list<array<string, mixed>>}>} */
+    /** @return array{as_of: string, campus_id: int, limit: int, rules: list<array{key: string, label: string, informational: bool, count: int, rows: list<array<string, mixed>>}>} */
     public function run(int $campusId, ?string $only, int $limit): array
     {
         $rules = [];
@@ -82,7 +82,6 @@ final class DataChecks
                 'label' => $label,
                 'informational' => in_array($key, self::INFORMATIONAL, true),
                 'count' => $found['count'],
-                'excluded_foreign_links' => $found['excluded'] ?? 0,
                 'rows' => array_map(static fn (array $row): array => $row + ['suggested_action' => self::action($key, $row)], $found['rows']),
             ];
         }

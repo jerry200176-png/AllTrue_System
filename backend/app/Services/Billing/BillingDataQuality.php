@@ -67,28 +67,28 @@ final class BillingDataQuality
     }
 
     /**
-     * The rows behind one campus's count, from the predicate that counts them. A match that rests on another student's
-     * record (a stale link) is counted in `excluded`, not listed: that record may belong to another campus.
+     * The rows behind one campus's count, from the predicate that counts them. A match that rests on a record of
+     * another student or campus (a stale link) is left out and not even counted: the number alone would tell its state.
+     * The super admin's scoreboard, run(), still counts it.
      *
-     * @return array{count: int, excluded: int, rows: list<array<string, mixed>>}
+     * @return array{count: int, rows: list<array<string, mixed>>}
      */
     public function rows(string $rule, int $campusId, int $limit): array
     {
         [$from, $where, $bindings, $columns] = $this->rules()[$rule];
         $own = match ($rule) {
             'monthly_bill_without_month', 'advance_monthly_bill' => 'sc.StudentID = i.StudentID',
+            // Whatever the linked bill's status: a guard that read it would leak it.
+            'ended_money_pending', 'paid_flag_vs_bill' => 'NOT EXISTS (SELECT 1 FROM Invoice o JOIN Student os ON os.id = o.StudentID WHERE os.CampusID <> s.CampusID'
+                . ' AND (o.StudentClassID = sc.ID OR EXISTS (SELECT 1 FROM InvoiceItem oi WHERE oi.InvoiceID = o.id AND oi.StudentClassID = sc.ID)))',
             'receipt_on_void_bill' => 'EXISTS (SELECT 1 FROM Invoice o WHERE o.id = r.InvoiceID AND o.StudentID = r.StudentID)',
             default => '1 = 1',
         };
-        $all = "{$from} WHERE ({$where}) AND s.CampusID = ?";
-        $scope = "{$all} AND {$own}";
+        $scope = "{$from} WHERE ({$where}) AND s.CampusID = ? AND {$own}";
         $bindings[] = $campusId;
-        $count = static fn (string $sql): int => (int) DB::selectOne("SELECT COUNT(*) AS c {$sql}", $bindings)->c;
-        $listed = $count($scope);
 
         return [
-            'count' => $listed,
-            'excluded' => $count($all) - $listed,
+            'count' => (int) DB::selectOne("SELECT COUNT(*) AS c {$scope}", $bindings)->c,
             // Column 1 is always the id the rule counts.
             'rows' => array_map(static fn ($row): array => (array) $row, DB::select("SELECT {$columns} {$scope} ORDER BY 1 LIMIT {$limit}", $bindings)),
         ];

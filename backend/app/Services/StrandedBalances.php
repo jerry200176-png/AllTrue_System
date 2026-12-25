@@ -47,7 +47,7 @@ final class StrandedBalances
         $balances = $this->balances->forCourses($courses->pluck('id')->all());
         foreach ($courses as $course) {
             $balance = $balances[(int) $course->id] ?? null;
-            if ($balance === null || $balance['remaining'] === 0 || self::usedUpByRecords($balance)) {
+            if ($balance === null || ($balance['remaining'] === 0 && $balance['package_id'] === null) || self::usedUpByRecords($balance)) {
                 continue;
             }
             $key = $balance['package_id'] !== null ? 'plan' . $balance['package_id'] : 'course' . $course->id;
@@ -70,7 +70,8 @@ final class StrandedBalances
         }
         foreach ($groups as $key => $group) {
             $planId = $group['balance']['package_id'];
-            if ($planId !== null && isset($planned[$planId])) {
+            // A mixed plan's 0 may be someone else's debits: unknown, so the row stays.
+            if ($planId !== null && (isset($planned[$planId]) || ($group['balance']['remaining'] === 0 && !isset($mixed[$planId])))) {
                 unset($groups[$key]);
             } elseif ($planId !== null) {
                 $groups[$key]['members'] = $members[$planId][(int) $group['course']->student_id] ?? $group['members'];

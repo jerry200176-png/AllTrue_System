@@ -237,6 +237,10 @@ final class DataChecksTest extends TestCase
         StudentClass::whereKey($foreign->ID)->update(['PackageID' => null]);
         PackageSessionLedger::create(['package_id' => $plan->id, 'student_class_id' => $foreign->ID, 'delta' => -13, 'reason' => 'attendance']);
         $this->assertSame(1, $this->check('plan_linked_to_other_student')['count']);
+        // The foreign debits brought the total to 0: the balance is unknown, so the plan stays listed.
+        $row = $this->only('balance_left_no_future_lesson');
+        $this->assertSame([$plan->id, null], [$row['package_id'], $row['remaining_sessions']]);
+        $this->assertSame([0, []], $this->directorList());
         $this->assertSame([0, 0], [$this->check('plan_used_up_still_open')['count'], $this->check('plan_overplanned')['count']]);
         $rules = collect($this->get2()->json('data.rules'));
         $values = $rules->pluck('rows')->flatten(1);
@@ -245,7 +249,7 @@ final class DataChecksTest extends TestCase
         $this->assertSame([], array_intersect([$foreignLesson->id, $past->id], $values->pluck('class_session_id')->all()));
     }
 
-    /** Receipts and bills with a stale link to another student's record: the id is null, and a verdict resting on it is only counted. */
+    /** Receipts and bills with a stale link to another student's record: the id is null, and a verdict resting on it is left out. */
     public function test_billing_rows_do_not_show_another_students_records(): void
     {
         $other = $this->student((int) Campus::factory()->create()->id);
@@ -264,9 +268,38 @@ final class DataChecksTest extends TestCase
         $this->assertSame([$own->id, null], [$row['invoice_id'], $row['student_class_id']]);
         $row = $this->only('receipt_on_void_bill');
         $this->assertSame([$ownVoid->id, null], [$row['invoice_id'], $row['student_class_id']]);
-        $this->assertSame(1, $this->check('receipt_on_void_bill')['excluded_foreign_links']);
-        $this->assertSame([0, 1], array_values(array_intersect_key($this->check('monthly_bill_without_month'), ['count' => 1, 'excluded_foreign_links' => 1])));
+        $this->assertSame(0, $this->check('monthly_bill_without_month')['count']);
         $this->assertEqualsCanonicalizing([null, $ownVoid->id], array_column($this->check('receipt_payment_missing')['rows'], 'invoice_id'));
+    }
+
+    /** Whatever happens to another campus's bill or contract, this campus's whole answer stays the same: no count may tell its state. */
+    public function test_the_answer_does_not_change_with_another_campus_records(): void
+    {
+        $other = $this->student((int) Campus::factory()->create()->id);
+        $foreign = $this->course(['StudentID' => $other->id, 'ScheduleMode' => 'count']);
+        $bill = ['DueDate' => '2026-12-31', 'PaidAmount' => 0, 'TotalAmount' => 6000, 'IssueDate' => '2026-12-01', 'Status' => 'unpaid'];
+        $theirs = Invoice::create($bill + ['StudentID' => $other->id, 'StudentClassID' => $foreign->ID]);
+        // Three stale links from this campus: a receipt on their bill, a bill on their contract, their bill on two of our contracts.
+        DB::table('payment_reports')->insert(['StudentID' => $this->student->id, 'StudentClassID' => $foreign->ID, 'InvoiceID' => $theirs->id, 'payment_id' => 999999,
+            'reported_by_name' => 'p', 'payment_date' => '2026-11-01', 'payment_method' => 'cash', 'reported_amount' => 6000, 'status' => 'confirmed',
+            'report_token_hash' => bin2hex(random_bytes(32)), 'token_expires_at' => now()->addDay(), 'created_at' => now(), 'updated_at' => now()]);
+        Invoice::create($bill + ['StudentID' => $this->student->id, 'StudentClassID' => $foreign->ID]);
+        foreach ([$this->course(['Paid' => 1]), $this->course(['Stop' => 1, 'closed_reason' => 'settled_pending'])] as $course) {
+            DB::table('InvoiceItem')->insert(['InvoiceID' => $theirs->id, 'StudentClassID' => $course->ID, 'Description' => 'x', 'Amount' => 3000]);
+        }
+        $director = $this->token('A', (int) $this->campus->id);
+        $answer = fn (): array => $this->get2([], $director)->assertOk()->json('data.rules');
+        $scoreboard = fn (): array => collect(app(BillingDataQuality::class)->run()['campuses'])->keyBy('campus_id')[$this->campus->id]['counts'];
+
+        [$before, $all] = [$answer(), $scoreboard()];
+        DB::table('Invoice')->where('id', $theirs->id)->update(['Status' => 'void']);
+        DB::table('StudentClass')->where('ID', $foreign->ID)->update(['ScheduleMode' => 'date']);
+        $this->assertSame($before, $answer());
+        // The links do matter to the super admin's scoreboard, so the comparison above is a real one.
+        $moved = array_keys(array_diff_assoc($scoreboard(), $all));
+        foreach (['receipt_on_void_bill', 'monthly_bill_without_month', 'paid_flag_vs_bill'] as $key) {
+            $this->assertContains($key, $moved);
+        }
     }
 
     /** A suggestion must be a route that exists today. */
