@@ -168,23 +168,23 @@
             <div v-else-if="ledgerBothEmpty && (payload.invoices?.length || payload.receipts?.length)" class="tw:rounded-2xl tw:border tw:border-dashed tw:border-border tw:p-6 tw:text-center tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty" data-testid="ledger-target-empty">這門課沒有帳單和收款。下面是這位學生的其他紀錄。</div>
             <div v-else-if="ledgerBothEmpty" class="tw:rounded-2xl tw:border tw:border-dashed tw:border-border tw:p-6 tw:text-center tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty">還沒開帳單，也沒收款。登記收款後會出現在這裡。</div>
             <div v-if="payload.invoices?.length && fold.inv" id="ledger-sec-invoices">
-              <Table class="ledger-table tw:block tw:text-tpl-body">
-                <thead class="tw:sr-only">
-                  <tr>
-                    <th class="ledger-col-expand" scope="col"><span class="sr-only">展開上課日與收款</span></th>
-                    <th>帳單（科目）</th>
-                    <th>應繳日</th>
-                    <th>應收</th>
-                    <th>已收</th>
-                    <th>未繳</th>
-                    <th>狀態</th>
-                    <th>操作</th>
+              <Table class="ledger-table tw:block tw:text-tpl-body" role="table">
+                <thead class="tw:sr-only" role="rowgroup">
+                  <tr role="row">
+                    <th role="columnheader" class="ledger-col-expand" scope="col"><span class="sr-only">展開上課日與收款</span></th>
+                    <th role="columnheader" scope="col">帳單（科目）</th>
+                    <th role="columnheader" scope="col">應繳日</th>
+                    <th role="columnheader" scope="col">應收</th>
+                    <th role="columnheader" scope="col">已收</th>
+                    <th role="columnheader" scope="col">未繳</th>
+                    <th role="columnheader" scope="col">狀態</th>
+                    <th role="columnheader" scope="col">操作</th>
                   </tr>
                 </thead>
-                <tbody class="tw:block">
+                <tbody class="tw:block" role="rowgroup">
                   <template v-for="inv in displayedInvoices" :key="inv.id">
-                    <TableRow :data-testid="`ledger-invoice-${inv.id}`" class="tw:relative tw:grid tw:grid-cols-2 tw:gap-x-4 tw:gap-y-3 tw:border-b tw:border-border tw:py-4 tw:hover:bg-transparent tw:min-[560px]:grid-cols-4">
-                      <TableCell class="tw:absolute tw:top-2 tw:right-0 tw:z-1 tw:h-auto tw:border-0 tw:bg-transparent! tw:p-0">
+                    <TableRow role="row" :data-testid="`ledger-invoice-${inv.id}`" class="tw:relative tw:grid tw:grid-cols-2 tw:gap-x-4 tw:gap-y-3 tw:border-b tw:border-border tw:py-4 tw:hover:bg-transparent tw:min-[560px]:grid-cols-4">
+                      <TableCell role="cell" class="tw:absolute tw:top-2 tw:right-0 tw:z-1 tw:h-auto tw:border-0 tw:bg-transparent! tw:p-0">
                         <Button
                           variant="ghost"
                           class="tw:h-11 tw:min-w-11 tw:gap-1 tw:px-2 tw:text-tpl-body tw:font-semibold tw:text-tpl-secondary"
@@ -200,7 +200,7 @@
                           <span v-if="inv.payments?.length" class="tw:tabular-nums">{{ inv.payments.length }}</span>
                         </Button>
                       </TableCell>
-                      <TableCell class="ledger-cell-title tw:block tw:h-auto tw:min-w-0 tw:border-0 tw:bg-transparent! tw:p-0 tw:text-tpl-body tw:whitespace-normal tw:col-span-full tw:pr-14">
+                      <TableCell role="cell" class="ledger-cell-title tw:[overflow-wrap:anywhere] tw:block tw:h-auto tw:min-w-0 tw:border-0 tw:bg-transparent! tw:p-0 tw:text-tpl-body tw:whitespace-normal tw:col-span-full tw:pr-14">
                         <strong class="tw:block tw:font-semibold tw:text-pretty">{{ formatAccountingLedgerInvoiceLabel(inv) }}</strong>
                         <small v-if="inv.historical_course_missing" class="tw:mt-0.5 tw:block tw:text-tpl-body tw:font-normal tw:text-tpl-secondary tw:text-pretty" :data-testid="`ledger-historical-${inv.id}`">原課程已移除，帳單與收款保留供核對；如需更正，請回報給總部。</small>
                         <small v-if="isOtherCourseInvoice(inv)" class="tw:mt-0.5 tw:block tw:text-tpl-body tw:font-semibold tw:text-tpl-secondary tw:text-pretty" data-testid="ledger-other-course">其他課程</small>
@@ -210,15 +210,15 @@
                         <small v-if="(inv.overpaid_amount || 0) > 0" class="tw:mt-0.5 tw:block tw:text-tpl-body tw:font-semibold tw:text-[var(--ds-danger-text)] tw:text-pretty">多收 {{ formatCurrency(inv.overpaid_amount) }}</small>
                         <small v-if="(inv.transferred_amount || 0) > 0" class="tw:mt-0.5 tw:block tw:text-tpl-body tw:font-normal tw:text-tpl-secondary tw:text-pretty">已轉出 {{ formatCurrency(inv.transferred_amount) }}；原收據保留</small>
                       </TableCell>
-                      <TableCell data-label="應繳日" class="tw:block tw:h-auto tw:min-w-0 tw:border-0 tw:bg-transparent! tw:p-0 tw:text-tpl-body tw:tabular-nums tw:whitespace-nowrap tw:before:mb-1 tw:before:block tw:before:text-tpl-body tw:before:font-medium tw:before:text-tpl-secondary tw:before:content-[attr(data-label)]">{{ fmtDate(inv.due_date) }}</TableCell>
-                      <TableCell data-label="應收" class="tw:block tw:h-auto tw:min-w-0 tw:border-0 tw:bg-transparent! tw:p-0 tw:text-tpl-body tw:tabular-nums tw:whitespace-nowrap tw:before:mb-1 tw:before:block tw:before:text-tpl-body tw:before:font-medium tw:before:text-tpl-secondary tw:before:content-[attr(data-label)]">{{ formatCurrency(inv.total_amount) }}</TableCell>
-                      <TableCell data-label="已收" class="tw:block tw:h-auto tw:min-w-0 tw:border-0 tw:bg-transparent! tw:p-0 tw:text-tpl-body tw:tabular-nums tw:whitespace-nowrap tw:before:mb-1 tw:before:block tw:before:text-tpl-body tw:before:font-medium tw:before:text-tpl-secondary tw:before:content-[attr(data-label)]">{{ formatCurrency(inv.calculated_applied_amount) }}</TableCell>
-                      <TableCell data-label="未繳" class="tw:block tw:h-auto tw:min-w-0 tw:border-0 tw:bg-transparent! tw:p-0 tw:text-tpl-body tw:tabular-nums tw:whitespace-nowrap tw:before:mb-1 tw:before:block tw:before:text-tpl-body tw:before:font-medium tw:before:text-tpl-secondary tw:before:content-[attr(data-label)]" :class="(inv.outstanding_amount || 0) > 0 ? ['due', toneText.danger, 'tw:font-bold'] : ''">{{ formatCurrency(inv.outstanding_amount) }}</TableCell>
-                      <TableCell data-label="狀態" class="tw:block tw:h-auto tw:min-w-0 tw:border-0 tw:bg-transparent! tw:p-0 tw:text-tpl-body tw:whitespace-normal tw:col-span-full tw:flex tw:flex-wrap tw:gap-2">
+                      <TableCell role="cell" data-label="應繳日" class="tw:block tw:h-auto tw:min-w-0 tw:border-0 tw:bg-transparent! tw:p-0 tw:text-tpl-body tw:tabular-nums tw:whitespace-nowrap tw:before:mb-1 tw:before:block tw:before:text-tpl-body tw:before:font-medium tw:before:text-tpl-secondary tw:before:content-[attr(data-label)]">{{ fmtDate(inv.due_date) }}</TableCell>
+                      <TableCell role="cell" data-label="應收" class="tw:block tw:h-auto tw:min-w-0 tw:border-0 tw:bg-transparent! tw:p-0 tw:text-tpl-body tw:tabular-nums tw:whitespace-nowrap tw:before:mb-1 tw:before:block tw:before:text-tpl-body tw:before:font-medium tw:before:text-tpl-secondary tw:before:content-[attr(data-label)]">{{ formatCurrency(inv.total_amount) }}</TableCell>
+                      <TableCell role="cell" data-label="已收" class="tw:block tw:h-auto tw:min-w-0 tw:border-0 tw:bg-transparent! tw:p-0 tw:text-tpl-body tw:tabular-nums tw:whitespace-nowrap tw:before:mb-1 tw:before:block tw:before:text-tpl-body tw:before:font-medium tw:before:text-tpl-secondary tw:before:content-[attr(data-label)]">{{ formatCurrency(inv.calculated_applied_amount) }}</TableCell>
+                      <TableCell role="cell" data-label="未繳" class="tw:block tw:h-auto tw:min-w-0 tw:border-0 tw:bg-transparent! tw:p-0 tw:text-tpl-body tw:tabular-nums tw:whitespace-nowrap tw:before:mb-1 tw:before:block tw:before:text-tpl-body tw:before:font-medium tw:before:text-tpl-secondary tw:before:content-[attr(data-label)]" :class="(inv.outstanding_amount || 0) > 0 ? ['due', toneText.danger, 'tw:font-bold'] : ''">{{ formatCurrency(inv.outstanding_amount) }}</TableCell>
+                      <TableCell role="cell" data-label="狀態" class="tw:h-auto tw:min-w-0 tw:border-0 tw:bg-transparent! tw:p-0 tw:text-tpl-body tw:whitespace-normal tw:col-span-full tw:flex tw:flex-wrap tw:gap-2">
                         <StatusBadge :tone="invoiceStatusClass(inv.status)">{{ invoiceStatusLabel(inv.status) }}</StatusBadge>
                         <StatusBadge v-if="inv.zero_amount_reason === ZERO_REASON_FREE_GIFT" tone="neutral" :data-testid="`ledger-free-gift-${inv.id}`">{{ FREE_GIFT_LABEL }}</StatusBadge>
                       </TableCell>
-                      <TableCell class="ledger-cell-actions tw:block tw:h-auto tw:min-w-0 tw:border-0 tw:bg-transparent! tw:p-0 tw:text-tpl-body tw:whitespace-normal tw:col-span-full tw:has-[.ledger-actions:empty]:hidden">
+                      <TableCell role="cell" class="ledger-cell-actions tw:block tw:h-auto tw:min-w-0 tw:border-0 tw:bg-transparent! tw:p-0 tw:text-tpl-body tw:whitespace-normal tw:col-span-full tw:has-[.ledger-actions:empty]:hidden">
                         <div class="ledger-actions tw:flex tw:flex-wrap tw:gap-2">
                           <Button
                             v-if="canCorrectInvoice(inv)"
@@ -249,8 +249,8 @@
                         </div>
                       </TableCell>
                     </TableRow>
-                    <TableRow v-if="isExpanded(inv.id) || (documentsView && inv.payments?.length)" class="ledger-detail-row tw:block tw:border-b tw:border-border tw:hover:bg-transparent">
-                      <TableCell colspan="8" class="tw:block tw:h-auto tw:border-0 tw:bg-transparent! tw:px-0 tw:pt-0 tw:pb-4 tw:whitespace-normal">
+                    <TableRow role="row" v-if="isExpanded(inv.id) || (documentsView && inv.payments?.length)" class="ledger-detail-row tw:block tw:border-b tw:border-border tw:hover:bg-transparent">
+                      <TableCell role="cell" colspan="8" class="tw:block tw:h-auto tw:border-0 tw:bg-transparent! tw:px-0 tw:pt-0 tw:pb-4 tw:whitespace-normal">
                         <LedgerCoverageDates
                           v-if="isExpanded(inv.id)"
                           :coverage-key="`inv-${inv.id}`"
@@ -258,9 +258,9 @@
                           @retry="loadCoverage('inv', inv.id)"
                           @toggle-all="toggleCoverageAll(`inv-${inv.id}`)"
                         />
-                        <div class="ledger-timeline" aria-label="收款時間線" :data-testid="`ledger-invoice-payments-${inv.id}`">
+                        <div class="ledger-timeline" role="group" aria-label="收款時間線" :data-testid="`ledger-invoice-payments-${inv.id}`">
                           <p v-if="!inv.payments?.length" class="tw:text-tpl-secondary">尚無收款紀錄</p>
-                          <ol v-else class="ledger-timeline__list tw:m-0 tw:grid tw:list-none tw:gap-0 tw:divide-y tw:divide-border tw:p-0 tw:pt-2">
+                          <ol v-else role="list" class="ledger-timeline__list tw:m-0 tw:grid tw:list-none tw:gap-0 tw:divide-y tw:divide-border tw:p-0 tw:pt-2">
                             <li
                               v-for="p in inv.payments"
                               :key="p.id"
@@ -278,7 +278,7 @@
                                   <span v-if="p.note">備註：{{ p.note }}</span>
                                 </div>
                                 <template v-if="canManageInvoices()">
-                                  <Button v-if="paymentHasReceipt(p)" variant="link" :class="control.row" :data-testid="`ledger-payment-receipt-${p.id}`" @click="viewReceipt(Number(p.report_id))">查看收據<span v-if="p.receipt_no"> {{ p.receipt_no }}</span></Button>
+                                  <Button v-if="paymentHasReceipt(p)" type="button" variant="link" :class="control.row" :data-testid="`ledger-payment-receipt-${p.id}`" @click="viewReceipt(Number(p.report_id))">查看收據<span v-if="p.receipt_no"> {{ p.receipt_no }}</span></Button>
                                   <p v-else class="tw:text-tpl-secondary">{{ paymentReceiptReason(p) }}</p>
                                 </template>
                                 <BillingNotesPanel v-if="isExpanded(inv.id)" subject-type="payment" :subject-id="p.id" />
