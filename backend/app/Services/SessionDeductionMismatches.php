@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Contracts whose stored used-lesson counter disagrees with SessionDeductionService's recount: the one comparison behind
- * reconcile:nightly. A contract that is closed and ended more than 60 days ago is history (#6627): settled() reports it
+ * reconcile:nightly. A contract that is closed and ended more than 60 days ago is history (#6627): closed() reports it
  * and live() leaves it out. Read-only.
  */
 final class SessionDeductionMismatches
@@ -31,8 +31,14 @@ final class SessionDeductionMismatches
         ))];
     }
 
-    /** @return list<array<string, mixed>> each with `ended_on` */
-    public function settled(?int $campusId = null, int $threshold = 0): array
+    /**
+     * Closed contracts that differ: `settled` is history (each row with `ended_on`); `stopped_other` counts the stopped
+     * ones that are not, because they ended within HISTORY_DAYS or have no end date. live() leaves those out as well
+     * (it never read stopped contracts), so they are counted here and not lost.
+     *
+     * @return array{settled: list<array<string, mixed>>, stopped_other: int}
+     */
+    public function closed(?int $campusId = null, int $threshold = 0): array
     {
         $query = DB::table('StudentClass as sc')->where(static fn ($q) => $q->where('sc.Stop', 1)
             ->orWhereNotNull('sc.settlement_locked_at')->orWhereIn('sc.closed_reason', StudentClass::USAGE_LOCK_CLOSURES));
@@ -40,7 +46,12 @@ final class SessionDeductionMismatches
             $query->join('Student as s', 's.id', '=', 'sc.StudentID')->where('s.CampusID', $campusId);
         }
 
-        return $this->historical($this->compare($query, $threshold)[1]);
+        $rows = $this->compare($query, $threshold)[1];
+        $settled = $this->historical($rows);
+        $stopped = StudentClass::query()->whereIn('ID', array_diff(array_column($rows, 'student_class_id'), array_column($settled, 'student_class_id')))
+            ->where('Stop', 1)->count();
+
+        return ['settled' => $settled, 'stopped_other' => $stopped];
     }
 
     /**

@@ -88,7 +88,8 @@ class NightlyReconcile extends Command
         $service = app(SessionDeductionMismatches::class);
         ['checked' => $checked, 'mismatches' => $mismatches] = $service->live($threshold);
         // Closed and ended more than 60 days ago: history, kept out of the daily number (#6627).
-        $settledCount = count($service->settled(null, $threshold));
+        ['settled' => $settled, 'stopped_other' => $stoppedOther] = $service->closed(null, $threshold);
+        $settledCount = count($settled);
         $causeCounts = array_count_values(array_column($mismatches, 'category'));
         ksort($causeCounts);
 
@@ -102,6 +103,7 @@ class NightlyReconcile extends Command
             'total_checked' => $checked,
             'mismatch_count' => $total,
             'settled_contract_count_mismatch' => $settledCount,
+            'stopped_contract_other_mismatch' => $stoppedOther,
             'cause_counts' => $causeCounts,
             'mismatches'  => array_slice($mismatches, 0, 200),
         ];
@@ -142,15 +144,20 @@ class NightlyReconcile extends Command
             'total_checked'  => $checked,
             'mismatch_count' => $total,
             'settled_contract_count_mismatch' => $settledCount,
+            'stopped_contract_other_mismatch' => $stoppedOther,
             'cause_counts'   => $causeCounts,
             'report_path'    => $reportPath,
         ]);
 
         $this->line("Checked: {$checked} courses | Mismatches: {$total} | Report: {$reportPath}");
+        // SchedulerEvidence reads this line; without it a run with only closed-contract mismatches would look all clear.
+        $this->line("Closed contracts: Historical: {$settledCount} | Recent or undated: {$stoppedOther}");
         $this->line('Causes: ' . json_encode($causeCounts, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
 
         if ($total === 0) {
-            $this->info('All UsedSessions match canonical expected_used.');
+            $this->info($settledCount + $stoppedOther === 0
+                ? 'All UsedSessions match canonical expected_used.'
+                : "Live contracts match canonical expected_used; {$settledCount} historical and {$stoppedOther} other closed contract(s) do not.");
             return $rowsWritten ? self::SUCCESS : self::FAILURE;
         }
 

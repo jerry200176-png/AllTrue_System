@@ -372,7 +372,8 @@ final class SchedulerEvidence
             return (int) $parsed['sessions_created'];
         }
         if (isset($parsed['mismatch_count'])) {
-            return (int) $parsed['mismatch_count'];
+            return (int) $parsed['mismatch_count'] + (int) ($parsed['settled_contract_count_mismatch'] ?? 0)
+                + (int) ($parsed['stopped_contract_other_mismatch'] ?? 0);
         }
         if (isset($parsed['stranded_sessions'])) {
             return (int) $parsed['stranded_sessions'];
@@ -669,9 +670,14 @@ final class SchedulerEvidence
                 }
             }
 
+            // Null for output written before the line existed: unknown, not zero.
+            $closed = preg_match('/^Closed contracts: Historical: (\d+) \| Recent or undated: (\d+)\s*$/m', $output, $closedMatches) === 1;
+
             return [
                 'checked_courses' => (int) $matches[1],
                 'mismatch_count' => (int) $matches[2],
+                'settled_contract_count_mismatch' => $closed ? (int) $closedMatches[1] : null,
+                'stopped_contract_other_mismatch' => $closed ? (int) $closedMatches[2] : null,
                 'cause_counts' => $causeCounts,
             ];
         }
