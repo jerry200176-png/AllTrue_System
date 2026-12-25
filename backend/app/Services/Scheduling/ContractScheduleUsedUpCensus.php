@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\DB;
  * lesson keeps the student's next contract out of the slot. Used up = by the usage evidence, or by the stored counters:
  * the stored ones alone can lag behind, which is how the lesson got planned. Read-only; counts only.
  */
-final class UsedUpContractFutureLessonCensus
+final class ContractScheduleUsedUpCensus
 {
     /** @return array{mismatch_count:int, unevaluated:int, truncated:bool, counter_behind:int} */
     public function run(): array

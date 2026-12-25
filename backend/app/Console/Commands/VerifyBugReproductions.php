@@ -10,8 +10,8 @@ use App\Services\Billing\PackageMonthBillLineCensus;
 use App\Services\Billing\PaidFlagInvoiceMismatch;
 use App\Services\CrossContractSubjects;
 use App\Services\Scheduling\ContractScheduleCensus;
+use App\Services\Scheduling\ContractScheduleUsedUpCensus;
 use App\Services\Scheduling\ScheduleTeacherParityCensus;
-use App\Services\Scheduling\UsedUpContractFutureLessonCensus;
 use App\Services\ScheduleGuardService;
 use App\Services\SubstituteScheduleService;
 use App\Support\AppClockSql;
@@ -473,7 +473,7 @@ class VerifyBugReproductions extends Command
                 'key' => 'used_up_contract_with_future_lesson',
                 'label' => 'Open standalone count contracts with no lessons left that still hold a scheduled lesson from today on',
                 'issue' => '#6576', 'enforced' => false,
-                'census' => UsedUpContractFutureLessonCensus::class,
+                'census' => ContractScheduleUsedUpCensus::class,
             ],
         ];
     }
