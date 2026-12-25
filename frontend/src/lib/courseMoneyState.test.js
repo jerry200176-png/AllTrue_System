@@ -81,9 +81,17 @@ for (const [name, c] of Object.entries(F)) {
   assert.equal(M.isPackageMember(c), legacy.slPkgMember(c), at('isPackageMember'));
   assert.equal(M.poolTotalSessions(c, { fallbackToPurchased: true }), legacy.slPkgTotal(c), at('pool total (SL)'));
   assert.equal(M.poolTotalSessions(c, { fallbackToPurchased: true }), legacy.cmPkgTotal(c), at('pool total (CM)'));
-  assert.equal(M.poolUsedSessions(c), legacy.cmPkgUsed(c), at('pool used'));
+  // #6612: used is the server's number. The old page formula (total - remaining) agrees with it unless the plan is overused.
+  const remaining = M.poolRemainingSessions(c);
+  const total = M.poolTotalSessions(c);
+  if (M.isPackageMember(c) && total != null && remaining != null) {
+    const sent = { ...c, package_used_sessions: total - remaining };
+    assert.equal(M.poolUsedSessions(sent), legacy.cmPkgUsed(sent), at('pool used'));
+  }
+  assert.equal(M.poolUsedSessions(c), null, at('pool used not sent -> unknown, never total - remaining'));
   if (name !== 'packageLowercaseIdOnly') { // unified below: package_id alone now counts as a package everywhere
-    assert.deepEqual(M.courseProgress(c), legacy.slProgress(c), at('courseProgress'));
+    const sent = { ...c, used_sessions: M.purchasedSessions(c) - (M.ownRemainingSessions(c) ?? 0) };
+    assert.deepEqual(M.courseProgress(sent), legacy.slProgress(sent), at('courseProgress'));
     assert.equal(M.isSessionPaymentLow(c), legacy.slLow(c), at('list low badge'));
     assert.equal(M.modalRemainingSessions(c), legacy.slModalRemaining(c), at('加購 modal remaining'));
   }
@@ -93,7 +101,7 @@ for (const [name, c] of Object.entries(F)) {
 }
 
 // packageMemberSessionSummary keeps its exact outputs after switching to the shared normalizers
-assert.deepEqual(packageMemberSessionSummary(F.packageMember, { completed: 3, cancelled: 1 }), {
+assert.deepEqual(packageMemberSessionSummary({ ...F.packageMember, package_used_sessions: 10 }, { completed: 3, cancelled: 1 }), {
   isPackage: true, total: 12, used: 10, remaining: 2, purchased: 12,
   text: '本科已上 3 堂｜方案共用 12 堂（已用 10 / 剩 2），1 堂已取消',
 });
@@ -138,7 +146,16 @@ for (const [name, c] of Object.entries(F)) {
 // D9 explicit null coerces to 0 in every legacy copy (parseCourseNumber / Number(null))
 assert.equal(M.ownRemainingSessions(F.bothRemainingNull), 0);
 assert.equal(M.ownRemainingSessions(F.nullRemaining), null, 'null ?? undefined -> undefined -> no value');
-assert.equal(M.courseProgress(F.sessionsUsedNull).used, 0, 'sessions_used:null -> reported used 0, not total-remaining');
+assert.equal(M.courseProgress(F.sessionsUsedNull), null, '#6612: used not sent -> no progress bar, neither 0 nor total - remaining');
+assert.equal(M.courseProgress(F.sessionNoRemaining), null);
+// #6612 shared plan taught past its total: 18 taught of 16, remaining floored at 0. total - remaining said 16.
+const overusedPlan = { payment_type: 'session', PackageID: 9, package_total_sessions: 16, package_remaining_sessions: 0, package_used_sessions: 18, sessions_purchased: 16, remaining_sessions: 7, sessions_used: 9 };
+assert.equal(M.poolUsedSessions(overusedPlan), 18);
+assert.match(packageMemberSessionSummary(overusedPlan, { completed: 9 }).text, /已用 18 \/ 剩 0/);
+assert.equal(M.courseProgress(overusedPlan), null, 'a shared plan shows no per-course bar from its own counters');
+// single contract: the server's used wins over purchased - remaining
+assert.equal(M.ownUsedSessions({ sessions_purchased: 10, remaining_sessions: 4, sessions_used: 5 }), 5);
+assert.equal(M.courseProgress({ payment_type: 'session', sessions_purchased: 10, remaining_sessions: 4, sessions_used: 5 }).used, 5);
 assert.equal(M.isSessionPaymentLow(F.packagePascalPool), false);
 assert.equal(legacy.cmPkgDisplay(F.packagePascalPool), 0);
 

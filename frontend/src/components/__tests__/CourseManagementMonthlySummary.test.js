@@ -139,7 +139,7 @@ describe('monthly attendance on the real course page', () => {
     await flushPromises();
     const state = wrapper.vm.$.setupState;
     const countContract = { id: countId, student_id: 7, student_name: '測試學生', status: 'active', subject: 'math', payment_type: 'session', ScheduleMode: 'count', SessionCount: 8, sessions_purchased: 8, remaining_sessions: 6 };
-    const packageContract = { id: packageId, student_id: 7, student_name: '測試學生', teacher_name: `共用方案合約${packageId}`, status: 'inactive', history_reason: 'completed', subject: 'math', payment_type: 'session', PackageID: 9, package_total_sessions: 12, package_remaining_sessions: 8 };
+    const packageContract = { id: packageId, student_id: 7, student_name: '測試學生', teacher_name: `共用方案合約${packageId}`, status: 'inactive', history_reason: 'completed', subject: 'math', payment_type: 'session', PackageID: 9, package_total_sessions: 12, package_remaining_sessions: 8, package_used_sessions: 4 };
     state.courses = [countContract, packageContract];
     state.expandedStudentGroups = new Set(['sid:7']);
     state.expandedDates = new Set([countContract.id, packageContract.id]); await flushPromises();

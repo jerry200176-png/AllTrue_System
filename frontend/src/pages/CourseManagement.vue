@@ -1262,8 +1262,8 @@
           <div class="tw:grid tw:gap-1 tw:rounded-2xl tw:bg-[var(--ds-info-wash)] tw:p-4 tw:text-tpl-caption tw:text-foreground">
             <strong>{{ packageConversionCourse?.student_name || '學生' }}／{{ packageConversionCourse?.subject_name || packageConversionCourse?.subject || '目前科目' }}</strong>
             <span class="tw:text-tpl-secondary tw:tabular-nums">總堂數 {{ getPurchasedSessions(packageConversionCourse) }} 堂</span>
-            <span class="tw:text-tpl-secondary tw:tabular-nums">已上 {{ getUsedSessions(packageConversionCourse) }} 堂</span>
-            <span class="tw:text-tpl-secondary tw:tabular-nums">可共用 {{ Math.max(0, getPurchasedSessions(packageConversionCourse) - getUsedSessions(packageConversionCourse)) }} 堂</span>
+            <span class="tw:text-tpl-secondary tw:tabular-nums">已上 {{ getUsedSessions(packageConversionCourse) ?? '—' }} 堂</span>
+            <span class="tw:text-tpl-secondary tw:tabular-nums">可共用 {{ displayRemainingSessions(packageConversionCourse) ?? '—' }} 堂</span>
           </div>
           <label :class="dialogField.label">方案名稱
             <input v-model="packageConversionForm.name" type="text" maxlength="128" placeholder="例如：學生多科共用方案" :class="dialogField.control" />

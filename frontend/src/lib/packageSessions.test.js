@@ -51,11 +51,11 @@ import { computePackageNextTotal, packageMemberSessionSummary } from './packageS
 // #806: shared-package member must read off the SHARED pool, never additive.
 // 周宏謙 pkg#115: total 12 / used 4 / remaining 8; two members each SessionCount=12.
 {
-  const math = { PackageID: 115, SessionCount: 12, package_total_sessions: 12, package_remaining_sessions: 8 };
+  const math = { PackageID: 115, SessionCount: 12, package_total_sessions: 12, package_remaining_sessions: 8, package_used_sessions: 4 };
   const r = packageMemberSessionSummary(math, { completed: 1 });
   assert.equal(r.isPackage, true);
   assert.equal(r.total, 12, 'pool total');
-  assert.equal(r.used, 4, 'used = total - remaining (pool), not the member-local 0');
+  assert.equal(r.used, 4, 'used = the pool count the server sent, not the member-local 0');
   assert.equal(r.remaining, 8, 'pool remaining');
   assert.match(r.text, /方案共用 12 堂（已用 4 \/ 剩 8）/);
   assert.doesNotMatch(r.text, /購買 12/, 'must not present per-subject 購買 (additive illusion)');
@@ -63,7 +63,7 @@ import { computePackageNextTotal, packageMemberSessionSummary } from './packageS
 
 // both subjects render the SAME pool numbers — adding them up is meaningless.
 {
-  const physics = { PackageID: 115, SessionCount: 12, package_total_sessions: 12, package_remaining_sessions: 8 };
+  const physics = { PackageID: 115, SessionCount: 12, package_total_sessions: 12, package_remaining_sessions: 8, package_used_sessions: 4 };
   const r = packageMemberSessionSummary(physics, { completed: 3 });
   assert.match(r.text, /本科已上 3 堂｜方案共用 12 堂（已用 4 \/ 剩 8）/);
 }

@@ -25,9 +25,8 @@ import {
   planningStatusToLegacyWarning,
 } from '../../lib/sessionPlanningStatus';
 import { FINAL_LEAVE_STATUSES, LEAVE_STATUSES } from '../../lib/sessionStatus';
-import { isPackageMember, isSessionPayment, ownRemainingSessions, poolRemainingSessions, purchasedSessions } from '../../lib/courseMoneyState.js';
+import { isPackageMember, isSessionPayment, ownRemainingSessions, ownUsedSessions, poolRemainingSessions, poolUsedSessions, purchasedSessions } from '../../lib/courseMoneyState.js';
 const ATTENDED_SESSION_STATUSES = new Set(['completed', 'attended', 'late']);
-const SESSION_DISPLAY_CONSUMED = new Set(['completed', 'absent']);
 const UPCOMING_NON_LESSON_STATUSES = new Set(['leave', 'leave_adjusted', 'excused']);
 
 // In-app #571: lesson chip filter. Groups come from the chip's own state class, so a chip and its filter never disagree.
@@ -518,19 +517,6 @@ export function useCourseSessionsDisplay({
     return planningStatusToLegacyWarning(status);
   };
 
-  const countUpcomingNonLeaveSessions = (course) => {
-    let count = 0;
-    for (const u of sessionUnits(course)) {
-      const row = u.id ? getSessionRowById(course, u.id) || u : u;
-      const state = getSessionState(course, u.date, u.id || undefined);
-      if (state && LEAVE_STATUSES.has(state.className)) continue;
-      if (isContractException(row) || isOverQuotaSession(course, row)) continue;
-      if (state && SESSION_DISPLAY_CONSUMED.has(state.className)) continue;
-      count++;
-    }
-    return count;
-  };
-
   const getSessionStateLabel = (course, dateYmd, sessionId) => getSessionState(course, dateYmd, sessionId, stateContext(course))?.label || '';
   const getSessionStateClass = (course, dateYmd, sessionId) => getSessionState(course, dateYmd, sessionId, stateContext(course))?.className || '';
 
@@ -563,30 +549,15 @@ export function useCourseSessionsDisplay({
 
   const getRawRemainingSessions = ownRemainingSessions;
 
-  const getUsedSessions = (course) => {
-    const purchased = getPurchasedSessions(course);
-    const remaining = getRawRemainingSessions(course);
-    if (remaining != null) return Math.max(0, purchased - remaining);
-    const used = course?.sessions_used ?? course?.UsedSessions;
-    if (Number.isFinite(Number(used))) return Math.max(0, Number(used));
-    return Math.max(0, getCompletedSessionCount(course));
-  };
+  // #6612: used and remaining are the server's numbers; null when not sent, never worked out from lesson rows here.
+  const getUsedSessions = (course) => (isPackageMember(course) ? poolUsedSessions(course) : ownUsedSessions(course));
 
   const displayRemainingSessions = (course) => {
     if (!isSessionMode(course)) return null;
-    if (isPackageMember(course)) {
-      return Math.max(0, poolRemainingSessions(course, { pascalAlias: false }) ?? 0);
-    }
-    const purchased = getPurchasedSessions(course);
-    const rows = getCourseSessionRows(course);
-    const apiRem = getRawRemainingSessions(course);
-    if (apiRem != null && Number.isFinite(Number(apiRem))) return Math.max(0, Number(apiRem));
-    if (rows.length > 0) {
-      const fromList = Math.max(0, countUpcomingNonLeaveSessions(course));
-      return Math.min(purchased, fromList);
-    }
-    const fromRows = getCompletedSessionCount(course);
-    return Math.max(0, purchased - Math.min(purchased, fromRows));
+    const remaining = isPackageMember(course)
+      ? poolRemainingSessions(course, { pascalAlias: false })
+      : getRawRemainingSessions(course);
+    return remaining == null ? null : Math.max(0, remaining);
   };
 
   function replaceSessionsForCourse(courseId, rows = []) {

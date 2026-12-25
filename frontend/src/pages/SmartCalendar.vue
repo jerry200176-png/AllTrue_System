@@ -1055,15 +1055,8 @@ watch(() => modalForm.value.duration_hours, (newVal) => {
 });
 
 const ratePer2h = ref(2000);
-function syncRatePer2hToModel() {
-  if (!modalForm.value) return;
-  modalForm.value.rate_per_30min = Math.max(0, Math.round(Number(ratePer2h.value) || 0));
-}
 function syncRatePer2hFromModel() {
   ratePer2h.value = modalForm.value?.rate_per_30min ?? 0;
-}
-function syncRatePer2hBeforeSubmitModal() {
-  syncRatePer2hToModel();
 }
 
 // #740 Step 3：getTeacherColor（含 memo 快取 palette/teacherColorMap）已剝離至
@@ -2554,87 +2547,6 @@ const loadCourseEvalRecords = async (courseId) => {
   if (request !== latestEvalRecordsRequest) return;
   courseEvalRecords.value = records;
   evalRecordsStatus.value = status;
-};
-
-const submitModal = async () => {
-  syncRatePer2hBeforeSubmitModal();
-  if (!modalForm.value.student_id) { alert('請選擇學生'); return; }
-  if (!modalForm.value.teacher_id) { alert('請選擇老師'); return; }
-  if (modalForm.value.payment_type === 'monthly') {
-    if (!modalForm.value.settlement_day) { alert('月結課請選擇結算日'); return; }
-    if ((Number(modalForm.value.monthly_sessions) || 0) <= 0) { alert('月結課請輸入本月預排堂數'); return; }
-  }
-  if (!editingCourseId.value && (modalForm.value.days_of_week || []).length === 0) {
-    alert('請至少選擇一個排課日（一～日）'); return;
-  }
-  if (conflictWarning.value) { alert('衝堂！無法儲存，請調整老師或時段。'); return; }
-  const endTime = computeEndTime(modalForm.value.start_time, modalForm.value.duration_hours);
-
-  const norm = (t) => (t ? String(t).trim().slice(0, 5) : '');
-  const payload = {
-    student_id: modalForm.value.student_id,
-    branch_id: props.branchId,
-    subject: modalForm.value.subject,
-    teacher_id: modalForm.value.teacher_id || null,
-    class_type: modalForm.value.class_type,
-    start_time: normalizeTimeTo30(modalForm.value.start_time),
-    end_time: endTime,
-    duration_hours: modalForm.value.duration_hours,
-    rate_per_30min: modalForm.value.rate_per_30min,
-    payment_type: modalForm.value.payment_type || 'session',
-    settlement_day: modalForm.value.payment_type === 'monthly' ? modalForm.value.settlement_day || null : null,
-    monthly_sessions: modalForm.value.payment_type === 'monthly' ? Math.max(1, Number(modalForm.value.monthly_sessions) || 1) : null,
-    first_class_date: modalForm.value.first_class_date || null,
-    weeks: modalForm.value.weeks || [1, 2, 3, 4, 5]
-  };
-
-  if (editingCourseId.value) {
-    if (modalForm.value.payment_type === 'session') {
-      payload.remaining_sessions = modalForm.value.remaining_sessions;
-    }
-    const current = courses.value.find((c) => c.id === editingCourseId.value);
-    const siblingIds = current
-      ? courses.value
-          .filter(
-            (c) =>
-              c.student_id === current.student_id &&
-              c.subject === current.subject &&
-              String(c.teacher_id ?? '') === String(current.teacher_id ?? '') &&
-              norm(c.start_time) === norm(current.start_time) &&
-              norm(c.end_time) === norm(current.end_time)
-          )
-          .map((c) => c.id)
-      : [editingCourseId.value];
-    for (const id of siblingIds) {
-      const res = await supabase.from('student-classes').update(payload).eq('id', id);
-      if (res.error) {
-        alert(res.error.message || '儲存失敗，請稍後再試');
-        return;
-      }
-    }
-  } else {
-    const days = (modalForm.value.days_of_week || []).length > 0 ? modalForm.value.days_of_week : [modalForm.value.day_of_week || 1];
-
-    payload.day_of_week = days[0];
-    payload.days_of_week = days;
-    if (modalForm.value.payment_type === 'session') {
-      const purchased = modalForm.value.sessions_purchased || 8;
-      payload.sessions_purchased = purchased;
-      const usedSessions = Math.max(0, modalForm.value.sessions_used || 0);
-      payload.sessions_used = usedSessions;
-      payload.remaining_sessions = Math.max(0, purchased - usedSessions);
-    }
-    const res = await supabase.from('student-classes').insert(payload);
-    if (res.error) {
-      alert(res.error.message || '儲存失敗，請稍後再試');
-      return;
-    }
-  }
-
-  editingActionDate.value = '';
-  showModal.value = false;
-  await loadCourses();
-  alert('已儲存');
 };
 
 const deleteException = async () => {

@@ -4,7 +4,7 @@
  * Without package-level scheduled allocation aggregate: never surface
  * package_remaining / pool leftover as member-course scheduling capacity.
  */
-import { isPackageMember } from './courseMoneyState.js';
+import { isPackageMember, poolUsedSessions } from './courseMoneyState.js';
 import { ymdInTaipei } from './sessionDates.js';
 
 export function isSessionModeCourse(course) {
@@ -73,7 +73,7 @@ export function buildSessionPlanningStatus({
   const isPackage = isPackageMember(course);
   const poolTotal = isPackage ? Math.max(0, Number(course?.package_total_sessions ?? 0) || 0) : 0;
   const poolRemaining = isPackage ? Math.max(0, Number(course?.package_remaining_sessions ?? 0) || 0) : 0;
-  const poolUsed = isPackage ? Math.max(0, poolTotal - poolRemaining) : 0;
+  const poolUsed = isPackage ? poolUsedSessions(course) : 0;
   const purchased = isPackage ? poolTotal : getCoursePurchasedSessions(course);
   const rawFuturePlanned = course?.package_future_planned_sessions;
   const packageFuturePlanned = isPackage && rawFuturePlanned !== null && rawFuturePlanned !== undefined
@@ -103,6 +103,7 @@ export function buildSessionPlanningStatus({
   const poolBlocked = isPackage && ((Number.isFinite(taughtPast) && taughtPast > poolTotal)
     || (packageOverage !== null && packageOverage > 0));
   if (isPackage && !poolBlocked && packageFuturePlanned !== null && poolRemaining > packageFuturePlanned) {
+    // #6612: the server does not send "left over after what is booked" yet.
     const unscheduled = poolRemaining - packageFuturePlanned;
     return {
       code: 'package_unplanned_remaining',
@@ -130,6 +131,7 @@ export function buildSessionPlanningStatus({
   // Founder 2026-12-04: lessons taught past what the shared plan bought are said out loud (the remaining count stops at 0).
   const poolTaught = isPackage ? Number(course?.package_used_sessions) : NaN;
   if (isPackage && Number.isFinite(poolTaught) && poolTaught > poolTotal) {
+    // #6612: the server does not send "lessons taught past the plan" yet.
     const overBy = poolTaught - poolTotal;
     return {
       code: 'package_overused',
