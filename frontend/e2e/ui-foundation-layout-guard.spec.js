@@ -1793,6 +1793,72 @@ const PAGES = [
     },
   },
   {
+    // 帳務中心 sub-panel: 學生帳務 (AccountingLedgerModal), slice 3: 帳單 (stacked rows with an opened 收款時間線), 已刪除課程的帳單備註 and 收款紀錄.
+    key: 'tuition-ledger-invoices',
+    url: '/ledger-issue-pilot-mount.html?plain=1',
+    names: ['歐陽子安的帳務'],
+    rows: ['tr[data-testid^="ledger-invoice-"]'],
+    touch: ['[data-testid="ledger-invoice-toggle-1"]', '[data-testid="ledger-correct-1"]', '[data-testid="ledger-fold-receipts"]'],
+    mock: async (page) => {
+      const course = (id, subject) => ({ id, subject, schedule_mode: 'count', charge: 12345678, paid: true, stop: false, package_id: null });
+      await page.route('**/api/v1/accounting/ledger*', (r) => json(r, {
+        student: { id: 5, name: '歐陽子安', campus_id: 1 }, summary: {}, scope: { student_class_id: 11 }, anomalies: [],
+        courses: [course(11, '國中數學')],
+        invoices: [
+          { id: 1, student_class_id: 11, status: 'partial', outstanding_amount: 12345678, total_amount: 23456789, calculated_applied_amount: 11111111, due_date: '2026-10-01', period_start: '2026-09-01', period_end: '2026-09-30',
+            payments: [
+              { id: 71, paid_at: '2026-09-05', method: 'transfer', amount: 11111111, applied_amount: 11111111, application_status: 'applied', report_id: 81, receipt_no: 'R-2026-0001' },
+              { id: 72, paid_at: '2026-09-20', method: 'cash', amount: 2000, applied_amount: 0, unapplied_amount: 2000, application_status: 'overpayment_pending_review', note: '家長多給的一筆' },
+            ] },
+          { id: 2, student_class_id: 11, status: 'paid', outstanding_amount: 0, total_amount: 4000, calculated_applied_amount: 4000, due_date: '2026-08-01', billing_period: '2026-07', payments: [] },
+        ],
+        receipts: [{ report_id: 81, amount: 11111111, payment_date: '2026-09-05', payment_method: 'transfer', status: 'confirmed', student_class_id: 11, account_last5: '12345', note: '一筆很長很長很長很長很長很長很長很長很長很長很長很長很長很長很長很長的備註' }],
+        voided_invoice_notes: [{ invoice_id: 9, invoice_no: 'INV-9', course_ref: '已刪除課程', label: '', notes: [{ id: 1, author_name: '王主任', created_at: '2026-09-01', body: '帳單已作廢前留下的備註' }] }],
+      }));
+      await page.route('**/api/v1/accounting/monthly-drafts*', (r) => json(r, { data: [] }));
+    },
+    setup: async (page) => {
+      await expect(page.getByTestId('ledger-invoice-1')).toBeVisible();
+      const toggle = page.getByTestId('ledger-invoice-toggle-1');
+      if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click(); // a bill that needs attention opens by itself
+      await page.getByTestId('ledger-fold-receipts').click();
+      await expect(page.getByTestId('ledger-invoice-payments-1')).toBeVisible();
+      await page.waitForTimeout(400); // open animation
+      if (process.env.LEDGER_INVOICES_SHOT_DIR) await page.screenshot({ path: `${process.env.LEDGER_INVOICES_SHOT_DIR}/ledger-invoices-${page.viewportSize().width}.png`, fullPage: false });
+    },
+    extra: {
+      run: () => {
+        const dialog = document.querySelector('[role="dialog"]');
+        const row = dialog.querySelector('[data-testid="ledger-invoice-1"]');
+        const cells = [...row.querySelectorAll('td[data-label]')].map((td) => ({ label: td.getAttribute('data-label'), top: Math.round(td.getBoundingClientRect().top), wraps: td.scrollWidth > td.clientWidth + 1 }));
+        const nums = [...row.querySelectorAll('td[data-label]')].filter((td) => ['應收', '已收', '未繳'].includes(td.getAttribute('data-label')));
+        return {
+          dialogOverflowX: dialog.scrollWidth - dialog.clientWidth,
+          bodyOverflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          labels: cells.map((c) => c.label),
+          numbersFit: nums.every((td) => td.scrollWidth <= td.clientWidth + 1),
+          moneyRead: row.textContent.includes('23,456,789') && row.textContent.includes('12,345,678'),
+          timelineRows: dialog.querySelectorAll('.ledger-timeline__list > li').length,
+          badges: dialog.querySelectorAll('[data-slot="status-badge"]').length,
+          oldChrome: !!dialog.querySelector('.ledger-chip, .ledger-expand, .ledger-action:not(button), .ledger-timeline__item'),
+          toggleBox: (() => { const b = dialog.querySelector('[data-testid="ledger-invoice-toggle-1"]').getBoundingClientRect(); return [b.width, b.height]; })(),
+        };
+      },
+      assert: (r) => {
+        expect(r.dialogOverflowX, 'the ledger does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.bodyOverflowX, 'the page does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.labels, 'the facts keep their order').toEqual(['應繳日', '應收', '已收', '未繳', '狀態']);
+        expect(r.numbersFit, 'long amounts fit their cell').toBe(true);
+        expect(r.moneyRead, 'the amounts read in full').toBe(true);
+        expect(r.timelineRows, 'both payments are listed').toBe(2);
+        expect(r.badges, 'statuses are badges').toBeGreaterThanOrEqual(4);
+        expect(r.oldChrome, 'the old chips, glyph toggle and timeline cards are gone').toBe(false);
+        expect(r.toggleBox[0], 'toggle is at least 44px wide').toBeGreaterThanOrEqual(43);
+        expect(r.toggleBox[1], 'toggle is at least 44px tall').toBeGreaterThanOrEqual(43);
+      },
+    },
+  },
+  {
     // 帳務中心 sub-panel: 改成未繳 dialog (FormDialog) opened from the 需核對 card's two actions. Every control is 44px, the footer stays on screen.
     key: 'tuition-legacy-flag-dialog',
     url: '/legacy-flag-pilot-mount.html',
