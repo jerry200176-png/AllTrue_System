@@ -168,7 +168,7 @@
             <div v-else-if="ledgerBothEmpty && (payload.invoices?.length || payload.receipts?.length)" class="tw:rounded-2xl tw:border tw:border-dashed tw:border-border tw:p-6 tw:text-center tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty" data-testid="ledger-target-empty">這門課沒有帳單和收款。下面是這位學生的其他紀錄。</div>
             <div v-else-if="ledgerBothEmpty" class="tw:rounded-2xl tw:border tw:border-dashed tw:border-border tw:p-6 tw:text-center tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty">還沒開帳單，也沒收款。登記收款後會出現在這裡。</div>
             <div v-if="payload.invoices?.length && fold.inv" id="ledger-sec-invoices">
-              <Table class="ledger-table tw:block tw:text-tpl-body" role="table">
+              <table class="ledger-table tw:block tw:w-full tw:text-tpl-body" role="table" data-slot="table">
                 <thead class="tw:sr-only" role="rowgroup">
                   <tr role="row">
                     <th role="columnheader" class="ledger-col-expand" scope="col"><span class="sr-only">展開上課日與收款</span></th>
@@ -291,7 +291,7 @@
                     </TableRow>
                   </template>
                 </tbody>
-              </Table>
+              </table>
             </div>
           </section>
 
@@ -475,7 +475,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { Alert } from '@/components/ui/alert';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Table, TableCell, TableRow } from '@/components/ui/table';
+import { TableCell, TableRow } from '@/components/ui/table';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { FormDialog } from '@/components/app-overlay';
 import { StatusBadge, control, toneText } from '@/components/ui/page';
