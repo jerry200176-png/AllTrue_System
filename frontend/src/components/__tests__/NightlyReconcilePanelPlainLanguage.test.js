@@ -212,8 +212,8 @@ describe('NightlyReconcilePanel plain-language summary (#3900)', () => {
   });
 
   it('has a meaning and a next step for every category the nightly command can emit', () => {
-    const command = readFileSync(resolve(__dirname, '../../../../backend/app/Console/Commands/NightlyReconcile.php'), 'utf8');
-    const classify = command.slice(command.indexOf('function classifyMismatch'), command.indexOf('function causeLabel'));
+    const source = readFileSync(resolve(__dirname, '../../../../backend/app/Services/SessionDeductionMismatches.php'), 'utf8');
+    const classify = source.slice(source.indexOf('function classifyMismatch')); // the last method of the file
     const emitted = [...classify.matchAll(/return '([a-z_]+)';/g)].map((m) => m[1]);
     expect(emitted.length).toBeGreaterThan(0);
     for (const category of [...emitted, 'unknown']) {
