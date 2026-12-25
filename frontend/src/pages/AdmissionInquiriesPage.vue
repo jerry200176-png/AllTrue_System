@@ -261,6 +261,7 @@ import { ymdInTaipei } from '../lib/sessionDates.js';
 import { holdDurationMinutes } from '../lib/trialHolds.js';
 import { GRADES, SUBJECTS } from '../lib/constants';
 import { buildPublicAdmissionsUrl, parsePublicAdmissionsContext, matchPresetCampus, publicLinkBranchName } from '../lib/admissionsUrl';
+import { clipboardBusy, copyTextExclusive } from '../lib/clipboardLock.js';
 import perfFlags from '../lib/perfFlags';
 import { Check, CircleCheck, CircleHelp, CirclePlay, Clock, Copy, ExternalLink, Inbox, Phone, RefreshCw, UserRoundCheck, UserRoundSearch } from 'lucide-vue-next';
 import { PageHeader, PageShell } from '../components/ui/page';
@@ -292,7 +293,7 @@ async function changePage(target) {
   await nextTick();
   queueList.value?.querySelector('[aria-pressed="true"]')?.focus();
 }
-const trialResult = ref('attended'), showDirectTrial = ref(false), copiedBranch = ref(null), copyPending = ref(false);
+const trialResult = ref('attended'), showDirectTrial = ref(false), copiedBranch = ref(null), copyPending = clipboardBusy;
 let copyTimer = null, copyGen = 0;
 
 const publicForm = ref({ campus_id: '', parent_name: '', parent_phone: '', student_name: '', grade: '', school_name: '', subject: '', preferred_slots: [''], public_notes: '', consent: false });
@@ -373,20 +374,8 @@ async function copyPublicLink() {
   const branch = props.branchId, url = publicFormUrl.value, gen = ++copyGen;
   clearTimeout(copyTimer);
   copiedBranch.value = null;
-  copyPending.value = true;
-  let ok = false;
-  try {
-    if (navigator?.clipboard?.writeText) { await navigator.clipboard.writeText(url); ok = true; }
-    else {
-      const ta = document.createElement('textarea');
-      try {
-        ta.value = url; ta.style.position = 'fixed'; ta.style.opacity = '0';
-        document.body.appendChild(ta); ta.select(); ok = document.execCommand('copy');
-      } finally { ta.remove(); }
-    }
-  } catch { ok = false; }
-  finally { copyPending.value = false; }
-  if (gen !== copyGen || String(branch) !== String(props.branchId)) return;
+  const ok = await copyTextExclusive(url);
+  if (ok === null || gen !== copyGen || String(branch) !== String(props.branchId)) return;
   if (!ok) { errorMessage.value = '複製失敗，請再按一次'; return; }
   copiedBranch.value = branch;
   copyTimer = setTimeout(() => { if (gen === copyGen) copiedBranch.value = null; }, 2500);
@@ -501,7 +490,7 @@ watch([() => props.branchId, () => props.token], () => {
   if (standalone.value) applyPresetBranch();
   else loadStaff();
 });
-onBeforeUnmount(() => { staffView++; clearTimeout(copyTimer); });
+onBeforeUnmount(() => { staffView++; copyGen++; clearTimeout(copyTimer); });
 </script>
 
 <style scoped>

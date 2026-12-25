@@ -121,4 +121,22 @@ describe('staff copy-link success is bound to the branch it copied', () => {
     expect(document.querySelectorAll('textarea[style*="fixed"]')).toHaveLength(0);
     expect(copyBtn(w).attributes('disabled')).toBeUndefined();
   });
+
+  it('a write still pending from a page that was left blocks the new page instance and cannot be overwritten', async () => {
+    const a = await setup(1);
+    await copyBtn(a).trigger('click');
+    a.unmount();
+    const b = await setup(2);
+    expect(copyBtn(b).attributes('disabled')).toBeDefined();
+    await copyBtn(b).trigger('click');
+    expect(writes).toHaveLength(1);
+    resolveWrite(); await flushPromises();
+    expect(copyBtn(b).attributes('disabled')).toBeUndefined();
+    expect(copyBtn(b).text()).toBe('複製木柵分校問班連結');
+    await copyBtn(b).trigger('click');
+    resolveWrite(); await flushPromises();
+    expect(writes).toHaveLength(2);
+    expect(writes[1]).toContain('branch=2');
+    expect(copyBtn(b).text()).toBe('已複製木柵分校問班連結');
+  });
 });
