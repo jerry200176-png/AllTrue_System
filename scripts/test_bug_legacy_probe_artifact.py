@@ -1,4 +1,12 @@
-"""Offline synthetic fail-closed tests for scripts/bug_legacy_probe_artifact.py (no host/network access)."""
+"""Offline synthetic end-to-end and fail-closed tests for scripts/bug_legacy_probe_artifact.py.
+
+Runs with zero host/network access. Verifies:
+1. Full aggregate-only probe execution strips deployment manifest, host details, and case/operator IDs.
+2. Unauthorized student inputs fail closed before querying case endpoints.
+3. Missing calendar keys / missing materialized or projected lists fail closed (never fake 'verified').
+4. Broken or non-dict upstream responses fail closed.
+5. Artifact validator rejects per-case arrays, bug IDs, forbidden keys, forbidden substrings, and count mismatches.
+"""
 from __future__ import annotations
 
 import copy
@@ -21,135 +29,184 @@ SYNTHETIC_TIME = "2026-12-25T14:00:00+00:00"
 SYNTHETIC_RUN_URL = "https://github.com/jerry200176-png/AllTrue_System/actions/runs/51799999999"
 
 
-def _build_synthetic_cases() -> list[dict]:
-    cases = []
-    for bug_id in mod.CANDIDATES:
-        if bug_id == 114:
-            cases.append(
-                mod.build_case_record(
-                    bug_id=bug_id,
-                    raw_status="resolved",
-                    has_public_resolution_comment=True,
-                    verdict="verified",
-                    reason_code="verified_no_occurrence",
-                    probe_summary={
-                        "type": "targeted_current_production",
-                        "health_only": False,
-                        "target_student_count": 1,
-                        "target_class_count": 2,
-                        "target_occurrence_count": 0,
-                    },
-                )
-            )
-        elif bug_id == 126:
-            cases.append(
-                mod.build_case_record(
-                    bug_id=bug_id,
-                    raw_status="resolved",
-                    has_public_resolution_comment=True,
-                    verdict="inconclusive",
-                    reason_code="ambiguous_historical_target",
-                    probe_summary={
-                        "type": "targeted_current_production",
-                        "health_only": False,
-                        "target_student_count": 0,
-                    },
-                )
-            )
-        else:
-            cases.append(
-                mod.build_case_record(
-                    bug_id=bug_id,
-                    raw_status="resolved",
-                    has_public_resolution_comment=False,
-                    verdict="inconclusive",
-                    reason_code="no_safe_repro_target",
-                )
-            )
-    return cases
+def _synthetic_fetch(path: str, authenticated: bool = True):
+    if path == "/deployment.json":
+        return copy.deepcopy(SYNTHETIC_MANIFEST)
+    if path == "/api/v1/health":
+        return copy.deepcopy(SYNTHETIC_HEALTH)
+    if path.startswith("/api/v1/bugs/"):
+        bug_id = int(path.rsplit("/", 1)[1])
+        return {
+            "id": bug_id,
+            "status": "resolved",
+            "status_logs": [{"to_status": "resolved", "created_at": "2026-10-01T00:00:00Z"}],
+            "comments": [
+                {
+                    "id": 99000 + bug_id,
+                    "is_internal_note": False,
+                    "created_at": "2026-10-02T00:00:00Z",
+                    "body": "synthetic public resolution",
+                }
+            ],
+            "reporter_name": "synthetic-private-name",
+        }
+    raise AssertionError(f"unexpected path: {path}")
 
 
 class BugLegacyProbeArtifactTest(unittest.TestCase):
-    def test_synthetic_artifact_strips_full_manifest_host_details_and_ids(self):
-        artifact = mod.build_public_artifact(
-            deployment_manifest=SYNTHETIC_MANIFEST,
-            health_payload=SYNTHETIC_HEALTH,
-            verified_at=SYNTHETIC_TIME,
+    def test_end_to_end_synthetic_run_emits_aggregate_only_artifact_and_log(self):
+        artifact = mod.run_probes(
+            fetch_json=_synthetic_fetch,
             probe_run_url=SYNTHETIC_RUN_URL,
-            cases=_build_synthetic_cases(),
+            verified_at=SYNTHETIC_TIME,
+            has_student_input=False,
         )
         serialized = json.dumps(artifact, ensure_ascii=False)
+        summary_text = mod.public_log_summary(artifact)
+        summary_line = json.loads(summary_text)
 
-        self.assertEqual(artifact["schema"], 2)
+        self.assertEqual(artifact["schema"], 3)
         self.assertEqual(artifact["production_backend_sha"], SYNTHETIC_MANIFEST["backend_sha"])
         self.assertEqual(artifact["health_observed"], "ok")
         self.assertEqual(
             artifact["summary"],
-            {"total_candidates": 9, "verified_count": 1, "inconclusive_count": 8},
+            {
+                "total_candidates": 9,
+                "resolved_status_count": 9,
+                "with_public_resolution_count": 9,
+                "verified_count": 0,
+                "inconclusive_count": 9,
+            },
         )
+        self.assertEqual(
+            summary_line,
+            {
+                "kind": "bug_legacy_targeted_production_probe",
+                "production_backend_sha": SYNTHETIC_MANIFEST["backend_sha"],
+                "total_candidates": 9,
+                "verified_count": 0,
+                "inconclusive_count": 9,
+                "read_only": True,
+            },
+        )
+
+        # Neither artifact JSON nor stdout summary may contain host details, manifest fields,
+        # per-case arrays, bug_ids, operator IDs, or reporter names.
+        combined = serialized + "\n" + summary_text
         for forbidden in (
             "pi-internal",
             "/var/www",
             "internal-admin-user",
             "10.0.0.5",
             "extra_host_metadata",
+            "synthetic-private-name",
             "verified_by",
             "target_class_ids",
             "public_resolution_comment_id",
-            "\"production\"",
+            '"production"',
+            '"cases"',
+            '"bug_id"',
+            "114",
+            "126",
+            "99114",
         ):
-            self.assertNotIn(forbidden, serialized)
+            self.assertNotIn(forbidden, combined)
 
-        summary_line = json.loads(mod.public_log_summary(artifact))
-        self.assertEqual(summary_line["verified"], [114])
-        self.assertEqual(len(summary_line["inconclusive"]), 8)
-        self.assertTrue(summary_line["read_only"])
+    def test_unauthorized_student_input_fails_closed_before_fetching(self):
+        called = []
 
-    def test_extract_production_backend_sha_fails_closed(self):
+        def fail_if_called(path: str, authenticated: bool = True):
+            called.append(path)
+            return {}
+
+        for bad_flag in (True, "114", 1, None):
+            with self.subTest(bad_flag=bad_flag):
+                with self.assertRaises(ValueError):
+                    mod.run_probes(
+                        fetch_json=fail_if_called,
+                        probe_run_url=SYNTHETIC_RUN_URL,
+                        verified_at=SYNTHETIC_TIME,
+                        has_student_input=bad_flag,  # type: ignore[arg-type]
+                    )
+        self.assertEqual(called, [])
+
+    def test_evaluate_calendar_occurrences_rejects_missing_keys_and_empty_defaults(self):
+        # Valid explicit empty lists return 0
+        self.assertEqual(
+            mod.evaluate_calendar_occurrences(
+                {"101": {"materialized": [], "projected": []}},
+                [101],
+            ),
+            0,
+        )
+        self.assertEqual(
+            mod.evaluate_calendar_occurrences(
+                {"101": {"materialized": ["2026-07-01"], "projected": ["2026-07-08"]}},
+                [101],
+            ),
+            2,
+        )
+
+        # Missing dates/key/lists/non-dict MUST fail closed (never fake 0 / verified)
+        bad_cases = [
+            (None, [101]),
+            ([], [101]),
+            ({}, [101]),  # missing class key "101"
+            ({"999": {"materialized": [], "projected": []}}, [101]),  # wrong key
+            ({"101": {}}, [101]),  # missing materialized & projected
+            ({"101": {"materialized": []}}, [101]),  # missing projected
+            ({"101": {"projected": []}}, [101]),  # missing materialized
+            ({"101": {"materialized": None, "projected": []}}, [101]),  # None list
+            ({"101": {"materialized": [], "projected": "none"}}, [101]),  # non-list
+            ({"101": {"materialized": [], "projected": []}}, []),  # empty class_ids
+            ({"101": {"materialized": [], "projected": []}}, [True]),  # bool class_id
+            ({"101": {"materialized": [], "projected": []}}, [0]),  # non-positive class_id
+        ]
+        for payload, cids in bad_cases:
+            with self.subTest(payload=payload, cids=cids):
+                with self.assertRaises(ValueError):
+                    mod.evaluate_calendar_occurrences(payload, cids)
+
+    def test_run_probes_fails_closed_on_malformed_bug_detail(self):
+        def broken_fetch(path: str, authenticated: bool = True):
+            if path == "/deployment.json":
+                return SYNTHETIC_MANIFEST
+            if path == "/api/v1/health":
+                return SYNTHETIC_HEALTH
+            return "not-a-dict"
+
+        with self.assertRaises(ValueError):
+            mod.run_probes(
+                fetch_json=broken_fetch,
+                probe_run_url=SYNTHETIC_RUN_URL,
+                verified_at=SYNTHETIC_TIME,
+                has_student_input=False,
+            )
+
+    def test_extract_production_backend_sha_and_health_fail_closed(self):
         for bad in (None, [], "abc1234", {}, {"backend_sha": ""}, {"backend_sha": "not-a-sha!"}, {"backend_sha": "12345"}):
-            with self.subTest(bad=bad):
+            with self.subTest(bad_sha=bad):
                 with self.assertRaises(ValueError):
                     mod.extract_production_backend_sha(bad)
 
-    def test_extract_health_status_fails_closed(self):
         for bad in (None, [], "ok", {}, {"status": ""}, {"status": "SQLSTATE error"}, {"status": 200}):
-            with self.subTest(bad=bad):
+            with self.subTest(bad_health=bad):
                 with self.assertRaises(ValueError):
                     mod.extract_health_status(bad)
 
-    def test_disallowed_case_or_probe_keys_fail_closed(self):
-        with self.assertRaises(ValueError):
-            mod.build_case_record(
-                bug_id=114,
-                raw_status="resolved",
-                has_public_resolution_comment=True,
-                verdict="verified",
-                reason_code="verified_no_occurrence",
-                probe_summary={
-                    "type": "targeted_current_production",
-                    "health_only": False,
-                    "target_student_count": 1,
-                    "target_class_ids": [9001],
-                },
-            )
-
-        with self.assertRaises(ValueError):
-            mod.build_case_record(
-                bug_id=114,
-                raw_status="resolved",
-                has_public_resolution_comment=True,
-                verdict="verified",
-                reason_code="raw_unlisted_reason",
-            )
-
-    def test_assert_public_artifact_safe_rejects_leaked_fields_and_paths(self):
-        base = mod.build_public_artifact(
-            deployment_manifest=SYNTHETIC_MANIFEST,
-            health_payload=SYNTHETIC_HEALTH,
-            verified_at=SYNTHETIC_TIME,
+    def test_assert_public_artifact_safe_rejects_cases_lists_ids_and_tampering(self):
+        base = mod.run_probes(
+            fetch_json=_synthetic_fetch,
             probe_run_url=SYNTHETIC_RUN_URL,
-            cases=_build_synthetic_cases(),
+            verified_at=SYNTHETIC_TIME,
+            has_student_input=False,
         )
+
+        # Adding per-case array fails closed
+        with_cases = copy.deepcopy(base)
+        with_cases["cases"] = [{"bug_id": 114}]
+        with self.assertRaises(ValueError):
+            mod.assert_public_artifact_safe(with_cases)
 
         # Adding verified_by fails closed
         with_operator = copy.deepcopy(base)
@@ -163,17 +220,12 @@ class BugLegacyProbeArtifactTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             mod.assert_public_artifact_safe(with_manifest)
 
-        # Adding public_resolution_comment_id inside a case fails closed
-        with_comment_id = copy.deepcopy(base)
-        with_comment_id["cases"][0]["public_resolution_comment_id"] = 777
+        # Tampering with summary counts fails closed
+        bad_summary = copy.deepcopy(base)
+        bad_summary["summary"]["verified_count"] = 2
+        bad_summary["summary"]["inconclusive_count"] = 8
         with self.assertRaises(ValueError):
-            mod.assert_public_artifact_safe(with_comment_id)
-
-        # Tampering with reason to leak a host path fails closed
-        with_path = copy.deepcopy(base)
-        with_path["cases"][0]["reason"] = "error in /var/www/backend"
-        with self.assertRaises(ValueError):
-            mod.assert_public_artifact_safe(with_path)
+            mod.assert_public_artifact_safe(bad_summary)
 
         # Tampering with run URL fails closed
         bad_url = copy.deepcopy(base)
@@ -181,28 +233,11 @@ class BugLegacyProbeArtifactTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             mod.assert_public_artifact_safe(bad_url)
 
-        # Tampering with summary counts vs cases fails closed
-        bad_summary = copy.deepcopy(base)
-        bad_summary["summary"]["verified_count"] = 2
-        bad_summary["summary"]["inconclusive_count"] = 7
-        with self.assertRaises(ValueError):
-            mod.assert_public_artifact_safe(bad_summary)
-
-        # Non-int schema fails closed (e.g. float 2.0)
+        # Float schema fails closed
         bad_schema = copy.deepcopy(base)
-        bad_schema["schema"] = 2.0
+        bad_schema["schema"] = 3.0
         with self.assertRaises(ValueError):
             mod.assert_public_artifact_safe(bad_schema)
-
-    def test_unknown_bug_status_normalizes_safely(self):
-        rec = mod.build_case_record(
-            bug_id=94,
-            raw_status="arbitrary raw text /var/www",
-            has_public_resolution_comment=False,
-            verdict="inconclusive",
-            reason_code="no_safe_repro_target",
-        )
-        self.assertEqual(rec["status"], "unknown")
 
 
 if __name__ == "__main__":

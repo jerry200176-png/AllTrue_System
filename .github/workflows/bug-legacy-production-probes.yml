@@ -7,11 +7,11 @@ on:
   workflow_dispatch:
     inputs:
       student_id_114:
-        description: "Student id for bug 114 (blank = skip the student/class probe; ids only, never a name)"
+        description: "Reserved legacy input (must stay blank; non-blank values fail closed in public workflow)"
         required: false
         type: string
       student_id_126:
-        description: "Student id for bug 126 (blank = skip the student probe; ids only, never a name)"
+        description: "Reserved legacy input (must stay blank; non-blank values fail closed in public workflow)"
         required: false
         type: string
 
@@ -89,8 +89,7 @@ jobs:
         env:
           BUG_PROBE_SESSION_B64: ${{ env.BUG_PROBE_SESSION_B64 }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          STUDENT_ID_114: ${{ inputs.student_id_114 }}
-          STUDENT_ID_126: ${{ inputs.student_id_126 }}
+          HAS_STUDENT_INPUT: ${{ inputs.student_id_114 != '' || inputs.student_id_126 != '' }}
         run: |
           set -euo pipefail
           mkdir -p out
@@ -98,10 +97,9 @@ jobs:
           import base64
           import json
           import os
-          from datetime import datetime, timezone
-          from urllib.parse import urlencode
-          from urllib.request import Request, urlopen
           import sys
+          from datetime import datetime, timezone
+          from urllib.request import Request, urlopen
 
           # Public log: an unexpected error prints its type only, never a traceback with paths or response text.
           sys.excepthook = lambda kind, value, tb: print("probe failed: " + kind.__name__)
@@ -109,6 +107,10 @@ jobs:
           import bug_legacy_probe_artifact as artifact_lib
 
           BASE = "https://daan.lifenet.com.tw"
+          has_student_input = os.environ.get("HAS_STUDENT_INPUT", "false").lower() != "false"
+          if has_student_input:
+              raise ValueError("unauthorized student input rejected")
+
           session = json.loads(base64.b64decode(os.environ["BUG_PROBE_SESSION_B64"]))
           token = session["access_token"]
           run_url = os.environ["RUN_URL"]
@@ -124,89 +126,11 @@ jobs:
               with urlopen(req, timeout=25) as response:
                   return json.loads(response.read().decode("utf-8"))
 
-          def rows(payload):
-              if isinstance(payload, list):
-                  return payload
-              return payload.get("data", []) if isinstance(payload, dict) else []
-
-          def has_public_resolution_comment(detail):
-              if not isinstance(detail, dict):
-                  return False
-              logs = [x for x in detail.get("status_logs", []) if isinstance(x, dict) and x.get("to_status") == "resolved"]
-              latest = max((x.get("created_at") or "" for x in logs), default="")
-              comments = [
-                  x for x in detail.get("comments", [])
-                  if isinstance(x, dict) and not x.get("is_internal_note") and (x.get("created_at") or "") >= latest
-              ]
-              return bool(comments)
-
-          deployment_manifest = get("/deployment.json", authenticated=False)
-          health_payload = get("/api/v1/health")
-          cases = []
-
-          for bug_id in artifact_lib.CANDIDATES:
-              detail = get(f"/api/v1/bugs/{bug_id}")
-              has_comment = has_public_resolution_comment(detail)
-              raw_status = detail.get("status") if isinstance(detail, dict) else None
-              verdict = "inconclusive"
-              reason_code = "no_safe_repro_target"
-              probe_summary = None
-
-              if bug_id == 114:
-                  sid = os.environ.get("STUDENT_ID_114", "").strip()
-                  target_ids = [int(sid)] if sid.isascii() and sid.isdigit() and int(sid) > 0 else []
-                  class_ids = []
-                  for target_sid in target_ids:
-                      class_ids += [
-                          int(x.get("ID") or x.get("id"))
-                          for x in rows(get("/api/v1/student-classes?" + urlencode({"student_id": target_sid, "per_page": "all"})))
-                          if isinstance(x, dict) and (x.get("ID") or x.get("id"))
-                      ]
-                  dates = get("/api/v1/student-classes/session-dates?" + urlencode({
-                      "branch_id": 9, "range_start": "2026-06-01", "range_end": "2026-09-30",
-                  }))
-                  target_dates = []
-                  for cid in class_ids:
-                      payload = dates.get(str(cid), {}) if isinstance(dates, dict) else {}
-                      target_dates += payload.get("materialized", []) + payload.get("projected", [])
-                  probe_summary = {
-                      "type": "targeted_current_production",
-                      "health_only": False,
-                      "target_student_count": len(target_ids),
-                      "target_class_count": len(class_ids),
-                      "target_occurrence_count": len(target_dates),
-                  }
-                  if has_comment and target_ids and class_ids and not target_dates:
-                      verdict = "verified"
-                      reason_code = "verified_no_occurrence"
-
-              elif bug_id == 126:
-                  sid = os.environ.get("STUDENT_ID_126", "").strip()
-                  target_ids = [int(sid)] if sid.isascii() and sid.isdigit() and int(sid) > 0 else []
-                  probe_summary = {
-                      "type": "targeted_current_production",
-                      "health_only": False,
-                      "target_student_count": len(target_ids),
-                  }
-                  reason_code = "ambiguous_historical_target"
-
-              cases.append(
-                  artifact_lib.build_case_record(
-                      bug_id=bug_id,
-                      raw_status=raw_status,
-                      has_public_resolution_comment=has_comment,
-                      verdict=verdict,
-                      reason_code=reason_code,
-                      probe_summary=probe_summary,
-                  )
-              )
-
-          result = artifact_lib.build_public_artifact(
-              deployment_manifest=deployment_manifest,
-              health_payload=health_payload,
-              verified_at=datetime.now(timezone.utc).isoformat(),
+          result = artifact_lib.run_probes(
+              fetch_json=get,
               probe_run_url=run_url,
-              cases=cases,
+              verified_at=datetime.now(timezone.utc).isoformat(),
+              has_student_input=has_student_input,
           )
           with open("out/bug-legacy-probe-results.json", "w", encoding="utf-8") as stream:
               json.dump(result, stream, ensure_ascii=False, indent=2)

@@ -341,12 +341,15 @@ class WorkflowContractTest(unittest.TestCase):
         probes = (WF / "bug-legacy-production-probes.yml").read_text(encoding="utf-8")
         self.assertIn("scripts/test_bug_legacy_probe_artifact.py", probes)
         self.assertIn("import bug_legacy_probe_artifact", probes)
-        self.assertIn("build_public_artifact(", probes)
+        self.assertIn("artifact_lib.run_probes(", probes)
+        self.assertIn("HAS_STUDENT_INPUT:", probes)
         for disallowed in (
             '"verified_by"',
             '"target_class_ids"',
             '"public_resolution_comment_id"',
             '"production": get("/deployment.json"',
+            "STUDENT_ID_114:",
+            "STUDENT_ID_126:",
         ):
             self.assertNotIn(disallowed, probes)
 
