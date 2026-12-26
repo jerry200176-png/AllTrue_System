@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Models\AssistantSentence;
 use App\Models\ChatMessage;
 use App\Models\ParentBindingAttempt;
 use App\Models\PasswordResetRequest;
@@ -17,7 +18,7 @@ use League\Flysystem\FilesystemException;
 
 /**
  * 資料保存期限 (Founder 2026-11-17, #889 option A; extended #6278): system logs are kept only while useful.
- * Money, students and lessons are never touched here. Windows: login history 1 year; password-reset
+ * Money, students and lessons are never touched here. Windows: login history and assistant sentences 1 year; password-reset
  * requests 30 days; parent binding attempts 90 days (parent-binding:report reads up to 90); deleted chat
  * messages >30 days lose text and attachments while keeping their 「已刪除」 placeholder; legacy public-disk
  * bug/chat attachments migrate to private local disk with SHA-256 verification before removing the public copy;
@@ -33,6 +34,7 @@ class PruneSystemLogs extends Command
     {
         $counts = [
             'login' => UserLoginActivity::query()->where('created_at', '<', now()->subYear())->delete(),
+            'assistant' => AssistantSentence::query()->where('created_at', '<', now()->subYear())->delete(),
             'reset' => PasswordResetRequest::query()->where('created_at', '<', now()->subDays(30))->delete(),
             'binding' => ParentBindingAttempt::query()->where('occurred_at', '<', now()->subDays(90))->delete(),
         ];

@@ -133,7 +133,8 @@ describe('parseScheduleSentence (#6468)', () => {
     ['王曉明 昨天 請假', '12/23（週三）', '王小明 下週三 請假'],
     ['昨天 請假', '12/23（週三）', '王小明 下週三 請假'],
   ])('says the day is over: %s', (text, day, example) => {
-    expect(parse(text)).toEqual({ ok: false, message: `${day}已經過了，請寫今天以後的日期。例如：${example}` });
+    expect(parse(text)).toEqual({ ok: false, message: `${day}已經過了，請寫今天以後的日期。例如：${example}`,
+      ...(/請假|改|調/.test(text) && { understood: true }) }); // a name and a day alone still lack what to do
   });
 
   it('today and later days are not over', () => {

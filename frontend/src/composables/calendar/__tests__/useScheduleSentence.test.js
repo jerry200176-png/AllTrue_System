@@ -12,6 +12,9 @@ afterEach(() => scope?.stop());
 function setup({ action = move, cards = [card], opens = true, loading = false, monday = '2026-12-28', row = { id: 7 }, refresh = true } = {}) {
   const showModal = ref(false);
   const rescheduleForm = ref({});
+  const showLeaveModal = ref(false);
+  const leaveForm = ref({});
+  const showRescheduleModal = ref(false);
   const shownMonday = ref(monday);
   const deps = {
     action: shallowRef(action), branchId: ref(3), calendarLoading: ref(loading), lastCalendarFetch: shallowRef(fresh([])), findSessionRow: () => row,
@@ -19,17 +22,17 @@ function setup({ action = move, cards = [card], opens = true, loading = false, m
     dateOfDow: (dow) => addDays(shownMonday.value, dow - 1),
     isCancelled: (lesson) => lesson.cancelled === true,
     tell: vi.fn(),
-    showModal, rescheduleForm,
+    showModal, rescheduleForm, showLeaveModal, leaveForm, showRescheduleModal,
     selectLesson: vi.fn(() => { showModal.value = opens; }),
-    openLeaveModal: vi.fn(),
-    openRescheduleModal: vi.fn(() => { rescheduleForm.value = { course_id: 70, new_date: '2026-12-30', new_start: '16:00' }; }),
+    openLeaveModal: vi.fn(() => { leaveForm.value = { schedule_date: '2026-12-30' }; showLeaveModal.value = true; }),
+    openRescheduleModal: vi.fn(() => { rescheduleForm.value = { course_id: 70, new_date: '2026-12-30', new_start: '16:00' }; showRescheduleModal.value = true; }),
     onRescheduleNewStartChange: vi.fn(),
   };
   deps.clearAction = vi.fn(() => { deps.action.value = null; });
   scope = effectScope();
-  scope.run(() => useScheduleSentence(deps));
+  const { committed } = scope.run(() => useScheduleSentence(deps));
   if (refresh) deps.lastCalendarFetch.value = fresh(); // the calendar reloads on return
-  return { deps, shownMonday };
+  return { deps, shownMonday, committed };
 }
 
 describe('useScheduleSentence (#6468)', () => {
@@ -115,5 +118,50 @@ describe('useScheduleSentence (#6468)', () => {
     expect(deps.openLeaveModal).not.toHaveBeenCalled();
     expect(deps.tell).toHaveBeenCalledTimes(told);
     expect(deps.action.value).toBeNull();
+  });
+
+  describe('says how it ended', () => {
+    const begin = async (intent, options = {}) => {
+      const report = vi.fn();
+      const made = setup({ ...options, action: { ...move, intent, report } });
+      await nextTick();
+      const [show, form] = intent === 'leave' ? [made.deps.showLeaveModal, made.deps.leaveForm] : [made.deps.showRescheduleModal, made.deps.rescheduleForm];
+      return { ...made, report, show, form };
+    };
+
+    it.each([
+      ['leave', {}, 'confirmed'], ['leave', { schedule_date: '2026-12-31' }, 'changed'],
+      ['reschedule', {}, 'confirmed'], ['reschedule', { new_date: '2027-01-02' }, 'changed'], ['reschedule', { new_start: '19:00' }, 'changed'],
+    ])('%s saved with %o is %s, once', async (intent, edits, outcome) => {
+      const { committed, report, show, form } = await begin(intent);
+      expect(report).not.toHaveBeenCalled();
+      Object.assign(form.value, edits);
+      committed(form.value);
+      show.value = false;
+      committed(form.value);
+      expect(report.mock.calls).toEqual([[outcome]]);
+    });
+
+    it.each(['leave', 'reschedule'])('%s closed without saving is cancelled, and a dialog opened by hand later is not ours', async (intent) => {
+      const { committed, report, show, form } = await begin(intent);
+      show.value = false;
+      form.value = { ...form.value };
+      show.value = true;
+      committed(form.value);
+      show.value = false;
+      expect(report.mock.calls).toEqual([['cancelled']]);
+    });
+
+    it('a save that answers after the dialog closed still counts', async () => {
+      const { committed, report, show, form } = await begin('reschedule');
+      show.value = false;
+      committed(form.value);
+      expect(report.mock.calls).toEqual([['cancelled'], ['confirmed']]);
+    });
+
+    it.each([['the lesson is not there', { cards: [] }], ['the card click refuses it', { opens: false }]])('%s: nothing was opened', async (_name, options) => {
+      const { report } = await begin('leave', options);
+      expect(report.mock.calls).toEqual([['not_opened']]);
+    });
   });
 });

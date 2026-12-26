@@ -1,4 +1,4 @@
-<!-- #6468: 主任助理. One sentence in, one answer out, by rules only (no model). It opens screens and saves nothing. -->
+<!-- #6468: 主任助理. One sentence in, one answer out, by rules only (no model). It opens screens and changes no lesson; each sentence and how it ended is kept for the campus. -->
 <template>
   <Card v-if="enabled" class="tpl-card tw:gap-3 tw:rounded-3xl tw:p-5 tw:shadow-tpl-card" data-testid="director-assistant">
     <h2 class="tw:flex tw:items-center tw:gap-3 tw:text-tpl-body tw:font-bold">
@@ -39,6 +39,7 @@ import { MessageCircle } from 'lucide-vue-next';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
 import { Input } from './ui/input';
+import { recordSentence } from '../lib/assistantLog.js';
 import { fetchClassSessionsProjection } from '../lib/classSessionsApi.js';
 import { ASSISTANT_EXAMPLES, askWhatFor, readAssistantSentence } from '../lib/directorAssistant.js';
 import { captureRequestScope } from '../lib/requestScope.js';
@@ -121,8 +122,12 @@ async function send(sentence) {
   text.value = asked; // stays in the box until it is understood, so it can be corrected
   const say = echo(asked);
   const request = readAssistantSentence(asked);
+  const branchId = Number(props.branchId);
+  const token = props.getToken(); // the account that typed it, also when another one signs in while it looks
+  const record = (understood, action) => recordSentence({ token, branchId, sentence: asked, understood, action });
   if (request.kind !== 'lesson' && !request.maybeName) {
     say(request.answer, { done: request.kind !== 'unknown' });
+    record(request.kind !== 'unknown', request.open?.target ?? (request.kind === 'leave-list' ? request.kind : null));
     if (request.kind === 'open') emit('navigate', request.open);
     if (request.kind === 'leave-list') emit('show-leaves');
     return;
@@ -131,25 +136,31 @@ async function send(sentence) {
   const lookup = ++lookups;
   const dropped = () => mine !== visit || lookup !== lookups;
   const isCurrent = captureRequestScope();
-  const branchId = Number(props.branchId);
   const today = ymdInTaipei();
   busy.value = true;
   try {
     const lessons = await lookUp(branchId, today);
-    if (dropped()) return; // another campus or page
-    if (!isCurrent()) return say('帳號或分校剛換過，請再送出一次。');
+    if (dropped() || !isCurrent()) {
+      record(null);
+      return dropped() ? undefined : say('帳號或分校剛換過，請再送出一次。'); // dropped: another campus or page
+    }
     if (request.maybeName) {
       const name = onlyName(asked, lessons);
+      record(Boolean(name));
       return say(name ? askWhatFor(name) : request.answer);
     }
     const result = parseScheduleSentence(asked, lessons, today);
-    if (!result.ok) return say(result.message, { choices: result.choices });
+    if (!result.ok) {
+      record(result.understood === true);
+      return say(result.message, { choices: result.choices });
+    }
     const { intent, lesson, newDate, newStart } = result;
     const { id: sessionId, studentId, studentClassId: courseId, date, startTime } = lesson;
     say(`帶你去看${lesson.studentName} ${spokenDate(date)}的課，按確認才會存。`, { done: true });
     emit('navigate', { target: 'calendar', studentId, courseId, date,
-      action: { intent, branchId, courseId, sessionId, date, startTime, newDate, newStart, isCurrent } });
+      action: { intent, branchId, courseId, sessionId, date, startTime, newDate, newStart, isCurrent, report: record(true, intent) } });
   } catch (error) {
+    record(null);
     if (dropped()) return;
     if (error?.status === 403) say('這不是你的分校，什麼都沒有改。');
     else say('課表讀不到，什麼都沒有改，請再試一次。');

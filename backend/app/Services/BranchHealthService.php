@@ -31,7 +31,9 @@ class BranchHealthService
         }
 
         $campuses = $query->get(['id', 'name', 'code']);
-        $rows = $campuses->map(fn (Campus $campus) => $this->summarize($campus))->values()->all();
+        $assistant = $this->assistantWeeks();
+        $rows = $campuses->map(fn (Campus $campus) => $this->summarize($campus)
+            + ['assistant_weeks' => $assistant[(int) $campus->id] ?? []])->values()->all();
 
         return [
             'data' => $rows,
@@ -231,6 +233,30 @@ class BranchHealthService
             ->count('cs.id');
 
         return ['active_teachers' => (int) $activeTeachers, 'unassigned_sessions_next_7d' => (int) $unassigned];
+    }
+
+    /**
+     * #6468: sentences typed to the assistant in each of the last four weeks, and the share it understood. Counts only.
+     *
+     * @return array<int, list<array{week_start: string, sentences: int, understood_percent: int|null}>>
+     */
+    private function assistantWeeks(): array
+    {
+        $byCampus = [];
+        for ($ago = 0; $ago < 4; $ago++) {
+            $monday = now()->startOfWeek(\Carbon\Carbon::MONDAY)->subWeeks($ago);
+            $counts = DB::table('assistant_sentences')->where('created_at', '>=', $monday)->where('created_at', '<', $monday->copy()->addWeek())
+                ->groupBy('campus_id')->selectRaw('campus_id, COUNT(*) AS sentences, COUNT(understood) AS judged, SUM(understood) AS understood')->get();
+            foreach ($counts as $row) {
+                $byCampus[(int) $row->campus_id][] = [
+                    'week_start' => $monday->toDateString(),
+                    'sentences' => (int) $row->sentences,
+                    'understood_percent' => (int) $row->judged ? (int) round(100 * (int) $row->understood / (int) $row->judged) : null,
+                ];
+            }
+        }
+
+        return $byCampus;
     }
 
     private function activeStudents(int $branchId): int

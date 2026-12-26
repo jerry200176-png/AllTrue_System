@@ -39,6 +39,7 @@
 |---|---|---|
 | `StudentSingIn` / `TeacherSingIn` | RFID 刷卡時間戳、`Memo` 自由文字 | 僅隨學生/老師刪除清除，無獨立保存期限 |
 | `teacher_signin_correction_requests` | 老師申請更正打卡的原時間、申請時間、原因、主任退回原因（自由文字） | 無獨立保存期限，與補卡紀錄同樣留作出勤更正依據（#6558） |
+| `assistant_sentences` | 主任在首頁「主任助理」打的句子（自由文字，常含學生姓名）、分校、角色、結果 | ✅ 保存 1 年，`privacy:prune-logs` 每日清除；刪除學生時一併刪掉同分校含該姓名的句子。沒有任何端點回傳句子內容，總部只看得到句數與聽懂比例；不傳給外部服務或模型（#6468） |
 | `PendingSwipe` | `RFID`、`Payload` | ✅ **有保存機制**：`PrunePendingSwipes` command 清除 30 天以上舊資料（`#5421` 後與 `privacy:prune-logs` 同為排程式資料保存清除機制） |
 | `chat_messages` | `body`、`media_url` | 全庫**唯一**有 soft-delete 的表（手動維護的 `deleted_at`，非 Eloquent `SoftDeletes`）；✅ `#5421` 起軟刪除逾 30 天由 `privacy:prune-logs` 清除文字與附件檔（`#5747` 擴充為同時清除 `local` 與 `public` 雙磁碟附件） |
 | `LearningRecord.Content`/`Progress`/`Comment` 等 | 老師對特定學生的自由文字備註 | 僅隨學生刪除清除 |
@@ -71,6 +72,7 @@
 | 帳單、收款、收據 | 10 年（商業會計法：帳簿 10 年、憑證 5 年） | 不刪 | — |
 | 學生姓名、電話、家長、LINE | 停課滿 2 年 | 去識別化，帳務紀錄留著 | 2026-11-17 試跑 0 人符合（最早 2027-10），2027-09 前實作並先送試跑名單給 Founder 核准 |
 | 登入紀錄 `user_login_activities` | 1 年 | 刪除 | `privacy:prune-logs` 每天 03:05 |
+| 主任助理的句子 `assistant_sentences`（#6468；比照登入紀錄，待 Founder 確認） | 1 年 | 刪除 | 同上 |
 | 密碼重設 `password_reset_requests` | 30 天 | 刪除 | 同上 |
 | 家長綁定嘗試 `parent_binding_attempts` | 90 天（`parent-binding:report` 最多查 90 天） | 刪除 | 同上 |
 | 已刪除的聊天訊息 `chat_messages` | 刪除後 30 天 | 清掉文字與附件檔，留「已刪除」那一列 | 同上 |

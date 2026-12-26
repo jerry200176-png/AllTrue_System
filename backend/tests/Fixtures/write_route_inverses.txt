@@ -36,6 +36,7 @@ DELETE api/v1/subjects/{id}
 DELETE api/v1/teacher_branches
 DELETE mcp => none: answers 405, changes nothing
 PATCH api/v1/admin/duplicate-sessions/p2-review/{groupId}
+PATCH api/v1/assistant-sentences/{id} => none: notes how a typed sentence ended; it changes no lesson, bill or student (#6468)
 PATCH api/v1/attendance/{id}
 PATCH api/v1/bugs/{id}/comments/{commentId}/visibility
 PATCH api/v1/chat/threads/{threadId}
@@ -78,6 +79,7 @@ POST api/v1/announcements/{announcement}/activate => POST api/v1/announcements/{
 POST api/v1/announcements/{announcement}/deactivate => POST api/v1/announcements/{announcement}/activate
 POST api/v1/api-clients
 POST api/v1/api-clients/{apiClient}/revoke
+POST api/v1/assistant-sentences => none: keeps one typed sentence, deleted after a year by privacy:prune-logs; it changes no lesson, bill or student (#6468)
 POST api/v1/attendance
 POST api/v1/attendance/batch-mark
 POST api/v1/attendance/swipe

@@ -23,6 +23,9 @@ final class PruneSystemLogsTest extends TestCase
         foreach ([400, 300] as $days) {
             DB::table('user_login_activities')->insert(['user_id' => 1, 'created_at' => $old($days), 'updated_at' => $old($days)]);
         }
+        foreach ([400, 300] as $days) {
+            DB::table('assistant_sentences')->insert(['campus_id' => 1, 'created_by' => 1, 'role' => 'director', 'sentence' => 'x', 'created_at' => $old($days)]);
+        }
         foreach ([31, 29] as $days) {
             DB::table('password_reset_requests')->insert(['account_input' => 'x', 'created_at' => $old($days), 'updated_at' => $old($days)]);
         }
@@ -38,9 +41,10 @@ final class PruneSystemLogsTest extends TestCase
         $recent = $message(['deleted_at' => $old(10)]);
         $live = $message([]);
 
-        $this->artisan('privacy:prune-logs')->expectsOutput('Pruned 4 rows (login=1, reset=1, binding=1, chat=1).')->assertSuccessful();
+        $this->artisan('privacy:prune-logs')->expectsOutput('Pruned 5 rows (login=1, assistant=1, reset=1, binding=1, chat=1).')->assertSuccessful();
 
         $this->assertSame(1, DB::table('user_login_activities')->count());
+        $this->assertSame(1, DB::table('assistant_sentences')->count());
         $this->assertSame(1, DB::table('password_reset_requests')->count());
         $this->assertSame(1, DB::table('parent_binding_attempts')->count());
         $this->assertSame(['', null, null], array_values((array) DB::table('chat_messages')->where('id', $gone)->first(['body', 'media_url', 'media_name'])));
@@ -49,7 +53,7 @@ final class PruneSystemLogsTest extends TestCase
         $this->assertSame(3, DB::table('chat_messages')->count(), 'the 已刪除 placeholder row stays');
 
         // Second run: nothing left to do.
-        $this->artisan('privacy:prune-logs')->expectsOutput('Pruned 0 rows (login=0, reset=0, binding=0, chat=0).')->assertSuccessful();
+        $this->artisan('privacy:prune-logs')->expectsOutput('Pruned 0 rows (login=0, assistant=0, reset=0, binding=0, chat=0).')->assertSuccessful();
         Carbon::setTestNow();
     }
 
@@ -69,7 +73,7 @@ final class PruneSystemLogsTest extends TestCase
         $id = DB::table('chat_messages')->insertGetId(['thread_id' => $thread, 'sender_user_id' => 1, 'sender_name_snapshot' => 'A',
             'body' => 'a.jpg', 'created_at' => now()->subDays(60), 'deleted_at' => now()->subDays(31), 'media_url' => 'chat-attachments/1/a.jpg']);
 
-        $this->artisan('privacy:prune-logs')->expectsOutput('Pruned 0 rows (login=0, reset=0, binding=0, chat=0).')->assertFailed();
+        $this->artisan('privacy:prune-logs')->expectsOutput('Pruned 0 rows (login=0, assistant=0, reset=0, binding=0, chat=0).')->assertFailed();
 
         $this->assertSame(['a.jpg', 'chat-attachments/1/a.jpg'], array_values((array) DB::table('chat_messages')->where('id', $id)->first(['body', 'media_url'])));
     }

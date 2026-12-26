@@ -8,36 +8,63 @@ const DAYS = [1, 2, 3, 4, 5, 6, 7];
 
 /**
  * #6468: the home-page assistant hands over one action ({ intent, branchId, courseId, date, startTime, newDate, newStart,
- * isCurrent }). Once the calendar shows that week, open the lesson the way a card click does, with the usual dialog
+ * isCurrent, report }). Once the calendar shows that week, open the lesson the way a card click does, with the usual dialog
  * filled in. Only rows read after the hand-off count, and only the exact lesson that was asked about. Used once (App drops it when the calendar is left first); nothing is saved here.
- * It always ends in a dialog or in one sentence from `tell`.
+ * It always ends in a dialog or in one sentence from `tell`. `report` hears how it ended; call `committed(form)` when a
+ * dialog's change is saved.
  */
 export function useScheduleSentence({
   action, branchId, clearAction, calendarLoading, lastCalendarFetch, filterTeacherId, filteredCourses, dateOfDow, isCancelled, tell,
   showModal, findSessionRow, selectLesson, openLeaveModal, openRescheduleModal, rescheduleForm, onRescheduleNewStartChange,
+  showLeaveModal, leaveForm, showRescheduleModal,
 }) {
   let waiting = null; // the action being placed
   let timer = null;
   let staleFetch = null; // what the kept-alive page already had when the action arrived
+  let opened = null; // the dialog this opened: { wanted, form, show, closed }
+
+  const follow = (wanted, show, form) => { opened = { wanted, form, show, closed: false }; };
+  const noteClosed = () => {
+    if (!opened || opened.closed || opened.show.value) return;
+    opened.closed = true; // kept: a save already on its way may still come back
+    opened.wanted.report?.('cancelled');
+  };
+  watch([showLeaveModal, showRescheduleModal], noteClosed, { flush: 'sync' });
+  /** The form object tells this dialog from one the director opened by hand later. */
+  const committed = (form) => {
+    if (!opened || opened.form !== form) return;
+    const { wanted } = opened;
+    opened = null;
+    const asAsked = wanted.intent === 'leave' ? form.schedule_date === wanted.date
+      : form.new_date === wanted.newDate && normalizeTimeTo30(form.new_start) === wanted.newStart;
+    wanted.report?.(asAsked ? 'confirmed' : 'changed');
+  };
 
   const finish = (message) => {
     clearTimeout(timer);
+    if (message) action.value?.report?.('not_opened');
     clearAction();
     if (message) tell(message);
   };
   onScopeDispose(() => clearTimeout(timer));
   if (getCurrentInstance()) onDeactivated(() => clearTimeout(timer)); // they left the calendar: say nothing later
 
-  const openFromSentence = ({ intent, date, newDate, newStart }, lesson) => {
+  const openFromSentence = (wanted, lesson) => {
+    const { intent, date, newDate, newStart, report } = wanted;
     selectLesson(lesson, date);
-    if (!showModal.value) return; // the card click refused this lesson and has said why
+    if (!showModal.value) { // the card click refused this lesson and has said why
+      report?.('not_opened');
+      return;
+    }
     if (intent === 'leave') {
       openLeaveModal();
+      follow(wanted, showLeaveModal, leaveForm.value);
       return;
     }
     openRescheduleModal();
     Object.assign(rescheduleForm.value, { new_date: newDate, new_start: newStart });
     onRescheduleNewStartChange();
+    follow(wanted, showRescheduleModal, rescheduleForm.value);
   };
 
   watch([action, branchId, calendarLoading, lastCalendarFetch, filteredCourses, () => dateOfDow(1)], () => {
@@ -71,4 +98,6 @@ export function useScheduleSentence({
     finish(same ? '' : '課表上找不到那堂課，請直接點課表上的課。');
     if (same) openFromSentence(wanted, cards[0]);
   }, { immediate: true, flush: 'post' });
+
+  return { committed };
 }

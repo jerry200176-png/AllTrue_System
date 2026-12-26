@@ -364,6 +364,7 @@ class StudentController extends Controller
             'InvoiceItem' => 0,
             'Payment' => 0,
             'ParentSession' => 0,
+            'assistant_sentences' => 0,
             'Student' => 0,
         ];
 
@@ -387,6 +388,7 @@ class StudentController extends Controller
                 'InvoiceItem',
                 'Payment',
                 'ParentSession',
+                'assistant_sentences',
                 'Student',
             ] as $table) {
                 $tableExists[$table] = Schema::hasTable($table);
@@ -395,7 +397,7 @@ class StudentController extends Controller
 
         DB::transaction(function () use ($studentId, &$deleted, $tableExists) {
             // Student row first (same order as invoice creation) so a concurrent invoice cannot orphan (#3593).
-            DB::table('Student')->where('id', $studentId)->lockForUpdate()->first(['id']);
+            $student = DB::table('Student')->where('id', $studentId)->lockForUpdate()->first(['id', 'name', 'CampusID']);
             // A 確認不收 contract keeps its void invoices and audit trail; purging the student would strand them.
             if ($tableExists['StudentClass'] && DB::table('StudentClass')->where('StudentID', $studentId)
                 ->where('closed_reason', 'waived')->lockForUpdate()->exists()) {
@@ -555,6 +557,14 @@ class StudentController extends Controller
                     ->delete();
             }
 
+            // #6468: sentences typed to the assistant hold the name as free text; a one-letter name would match everything.
+            $name = preg_replace('/\s+/u', '', (string) ($student->name ?? ''));
+            if ($tableExists['assistant_sentences'] && mb_strlen($name) > 1) {
+                $deleted['assistant_sentences'] = DB::table('assistant_sentences')->where('campus_id', (int) $student->CampusID)
+                    ->whereRaw("REPLACE(sentence, ' ', '') LIKE ?", ['%' . addcslashes($name, '%_\\') . '%'])
+                    ->delete();
+            }
+
             if ($tableExists['ParentSession']) {
                 $deleted['ParentSession'] = DB::table('ParentSession')
                     ->where('StudentID', $studentId)
@@ -640,6 +650,7 @@ class StudentController extends Controller
             'InvoiceItem' => 0,
             'Payment' => 0,
             'ParentSession' => 0,
+            'assistant_sentences' => 0,
             'Student' => 0,
         ];
 

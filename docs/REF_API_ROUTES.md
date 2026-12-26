@@ -9,6 +9,12 @@
 > (X-Deploy-Secret, LINE channel signature, ParentSession bearer). Verify the route
 > closure/controller before treating a `public` row as exposed (R60 checks belong in CI).
 
+## /api/fix-db
+
+| Method | URI | Action | Auth |
+|--------|-----|--------|------|
+| GET | `api/fix-db` | `Closure` | public |
+
 ## /api/health
 
 | Method | URI | Action | Auth |
@@ -136,6 +142,13 @@
 | GET | `api/v1/api-clients` | `ApiClientController@index` | role+campus |
 | POST | `api/v1/api-clients` | `ApiClientController@store` | role+campus |
 | POST | `api/v1/api-clients/{apiClient}/revoke` | `ApiClientController@revoke` | role+campus |
+
+## /api/v1/assistant-sentences
+
+| Method | URI | Action | Auth |
+|--------|-----|--------|------|
+| POST | `api/v1/assistant-sentences` | `AssistantSentenceController@store` | role+campus |
+| PATCH | `api/v1/assistant-sentences/{id}` | `AssistantSentenceController@update` | role+campus |
 
 ## /api/v1/attendance
 
