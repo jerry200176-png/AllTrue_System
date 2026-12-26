@@ -8,6 +8,7 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
 use App\Services\ScheduleGuardService;
+use App\Services\Scheduling\ContractSlotGuard;
 use App\Services\SubstituteService;
 use App\Services\SubstituteScheduleService;
 use Carbon\Carbon;
@@ -66,6 +67,29 @@ class MakeupSubstituteBusyV2Test extends TestCase
     private function flag(bool $on): void
     {
         config(['feature_flags.values' => ['FEATURE_SCHEDULE_OCCURRENCE_V2' => false, 'FEATURE_SCHEDULE_OCCURRENCE_V2_CAMPUS_1' => $on]]);
+    }
+
+    public function test_attendance_preview_checks_the_actual_makeup_span_even_when_the_live_session_is_shorter(): void
+    {
+        $this->flag(true);
+        DB::table('UserCampus')->insert(['UserID' => $this->bId, 'CampusID' => 1, 'Approved' => 1, 'Admin' => 0]);
+        $student = Student::create(['name' => 'T', 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        $course = StudentClass::create([
+            'StudentID' => $student->id, 'GradeID' => 1, 'SubjectID' => 1, 'TeacherID' => $this->bId, 'ClassType' => 'one_on_one',
+            'by1' => 1, 'Period' => 4, 'StartDate' => now(), 'TotalHours' => 8, 'MDate' => now(), 'Stop' => 0, 'ScheduleMode' => 'count',
+        ]);
+        $course->setAttribute('enrollment_campus', 1);
+        $slot = [['session_date' => self::DATE, 'start_time' => '11:00', 'end_time' => '12:00']];
+        $preview = static fn () => ContractSlotGuard::blockedPreviews(collect([$course->ID => $course]), [$course->ID => $slot]);
+        $this->assertNull(ContractSlotGuard::obstacle($course, $slot, false));
+        $this->assertSame([], $preview());
+
+        DB::table('schedules')->where('id', 9)->update(['end_time' => '12:00']);
+        $this->assertSame('conflict', ContractSlotGuard::obstacle($course, $slot, false));
+        $this->assertSame([$course->ID => true], $preview());
+        DB::table('LearningRecord')->update(['VoidedAt' => now()]);
+        $this->assertNull(ContractSlotGuard::obstacle($course, $slot, false));
+        $this->assertSame([], $preview());
     }
 
     private function guard(): array

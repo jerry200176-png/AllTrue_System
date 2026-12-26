@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-27-teacher-next-day-capacity
+    published_at: "2026-12-27"
+    audiences:
+      - teacher
+      - director
+    importance: digest
+    title: 點名前先核對完整的補課時間
+    summary: 老師代補課時，待點名預覽會檢查整段補課時間，避免列出稍後會因衝堂而無法補排的課。
+    items:
+      - category: fixed
+        text: 例如補課排到下午五點，即使堂次只記到四點，也會檢查四點到五點是否已被占用。
+    source_refs:
+      - "changelog:2026-12-27:teacher-next-day-capacity"

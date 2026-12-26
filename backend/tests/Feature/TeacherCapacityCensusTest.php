@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Campus;
+use App\Models\LearningRecord;
 use App\Models\Student;
 use App\Services\Scheduling\TeacherCapacityCensus;
 use Carbon\CarbonImmutable;
@@ -120,6 +121,27 @@ class TeacherCapacityCensusTest extends TestCase
         $this->countClashes(1);
     }
 
+    public function test_makeup_uses_the_booking_duration_for_the_teacher_on_the_evaluation(): void
+    {
+        config(['feature_flags.values' => ['FEATURE_SCHEDULE_OCCURRENCE_V2' => true]]);
+        DB::table('UserCampus')->insert(['CampusID' => $this->home, 'UserID' => 72, 'Admin' => 0, 'Approved' => 1]);
+        $course = $this->lesson('15:00', '16:00');
+        $makeup = $this->exception($course, 71);
+        DB::table('schedules')->where('id', $makeup)->update(['type' => 'extra', 'end_time' => '17:00', 'duration_hours' => 2]);
+        $record = LearningRecord::create([
+            'StudentClassID' => $course, 'ClassSessionID' => DB::table('ClassSession')->where('StudentClassID', $course)->value('id'),
+            'TeacherID' => 72, 'Status' => 'pending', 'Content' => '', 'SessionDate' => $this->tomorrow,
+            'StartTime' => '15:00', 'EndTime' => '16:00',
+        ]);
+        $this->lesson('16:00', '17:00', teacher: 72);
+        $this->countClashes(1);
+        DB::table('schedules')->where('id', $makeup)->update(['end_time' => '16:00', 'duration_hours' => 1]);
+        $this->countClashes(0);
+        DB::table('schedules')->where('id', $makeup)->update(['end_time' => '17:00', 'duration_hours' => 2]);
+        DB::table('LearningRecord')->where('id', $record->id)->update(['VoidedAt' => now()]);
+        $this->countClashes(0);
+    }
+
     public function test_independent_schedule_only_and_stale_override_of_concrete_lesson(): void
     {
         $first = $this->lesson('10:00', '12:00');
@@ -209,7 +231,9 @@ class TeacherCapacityCensusTest extends TestCase
         try {
             $result = app(TeacherCapacityCensus::class)->run();
             foreach (DB::getQueryLog() as $row) {
-                $this->assertMatchesRegularExpression('/^\s*select\b/i', $row['query']);
+                // Laravel wraps each SELECT in parentheses when compiling UNION ALL.
+                $this->assertMatchesRegularExpression('/^\s*\(?\s*select\b/i', $row['query']);
+                $this->assertDoesNotMatchRegularExpression('/\b(?:insert|replace|update|delete|truncate|alter|drop|call|lock)\b/i', $row['query']);
             }
         } finally {
             DB::disableQueryLog();
