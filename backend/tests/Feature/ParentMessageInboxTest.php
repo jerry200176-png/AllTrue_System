@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\AuthToken;
 use App\Models\Campus;
 use App\Models\ClassSession;
+use App\Models\CoursePackage;
 use App\Models\LineParentMessage;
 use App\Models\Student;
 use App\Models\StudentClass;
@@ -172,6 +173,31 @@ class ParentMessageInboxTest extends TestCase
         $fresh = $this->list()->json('items.0.draft');
         $this->assertStringContainsString('還有 5 堂', $fresh);
         $this->reply($message, $fresh, $fresh)->assertOk(); // the refusal does not block the retry
+    }
+
+    public function test_a_new_stopped_monthly_member_after_preview_requires_a_fresh_review(): void
+    {
+        $plan = CoursePackage::create(['student_id' => $this->child->id, 'campus_id' => $this->campus->id, 'name' => '合成方案', 'billing_mode' => CoursePackage::BILLING_MODE_SESSION,
+            'total_sessions' => 20, 'remaining_sessions' => 20, 'used_sessions' => 0, 'rate' => 500, 'rate_unit' => 'session', 'class_type' => 'one_on_one', 'paid' => true, 'stop' => false, 'enabled' => true]);
+        $this->course->forceFill(['PackageID' => $plan->id])->save();
+        $message = $this->message('還剩幾堂');
+        $text = $this->list()->assertOk()->json('items.0.draft');
+        $this->assertStringContainsString('還有 20 堂', $text);
+        $member = $this->course->replicate()->forceFill(['SubjectID' => 2, 'ScheduleMode' => 'date', 'Stop' => 1]);
+        $member->save();
+
+        foreach ([$text, '我再幫您查一下'] as $reply) {
+            $this->reply($message, $reply, $text)->assertStatus(409);
+            $this->assertNull($message->fresh()->handled_as);
+            $this->assertNull($message->fresh()->reply_body);
+        }
+        $this->list()->assertOk()->assertJsonPath('items.0.draft', null);
+        Http::assertNothingSent();
+        $member->forceFill(['ScheduleMode' => 'count'])->save();
+        $fresh = $this->list()->assertOk()->json('items.0.draft');
+        $this->assertSame($text, $fresh);
+        $this->reply($message, $fresh, $fresh)->assertOk();
+        Http::assertSentCount(1);
     }
 
     private function line(callable $answer): void
