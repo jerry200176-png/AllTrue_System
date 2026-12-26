@@ -44,6 +44,9 @@ final class CoursePackageCloseService
             $pkgStudentId = (int) $pkg->student_id;
             $pkgCampusId = (int) $pkg->campus_id;
             $studentCampus = Student::withoutGlobalScope(OperationalTenantScope::class)->whereKey($pkgStudentId)->sharedLock()->value('CampusID');
+            if ($campusIds !== null && ($studentCampus === null || !in_array((int) $studentCampus, $campusIds, true))) {
+                return ['status' => 403, 'body' => ['message' => 'Forbidden']];
+            }
 
             $refusals = [];
             $addRefusal = static function (string $code, string $message, array $extra = []) use (&$refusals): void {
@@ -97,8 +100,12 @@ final class CoursePackageCloseService
             if ($ownMemberIds !== []) {
                 $today = Carbon::today()->toDateString();
                 $futureCount = ClassSession::query()->whereIn('StudentClassID', $ownMemberIds)
-                    ->whereDate('SessionDate', '>=', $today)
-                    ->whereRaw("LOWER(TRIM(COALESCE(Status, ''))) NOT IN ('cancelled', 'voided')")
+                    ->where(static function ($q) use ($today): void {
+                        $q->where(static fn ($w) => $w->whereDate('SessionDate', '>', $today)
+                            ->whereRaw("LOWER(TRIM(COALESCE(Status, ''))) NOT IN ('cancelled', 'voided')"))
+                            ->orWhere(static fn ($w) => $w->whereDate('SessionDate', '=', $today)
+                                ->whereRaw("LOWER(TRIM(COALESCE(Status, ''))) NOT IN ('cancelled', 'voided', 'completed', 'attended', 'late')"));
+                    })
                     ->sharedLock()->count();
                 if ($futureCount > 0) {
                     $addRefusal('has_future_sessions', "仍有 {$futureCount} 堂未來排課，請先處理後再結束", ['count' => $futureCount]);

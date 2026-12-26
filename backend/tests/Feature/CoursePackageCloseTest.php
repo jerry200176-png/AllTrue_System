@@ -421,12 +421,51 @@ final class CoursePackageCloseTest extends TestCase
         $this->assertContains('foreign_ledger_evidence', array_column($ledgerRefusal->json('refusals'), 'code'));
         $this->assertSame(0, (int) $cleanMember->fresh()->Stop);
 
+        // Transferred student (campus mismatch): campus A director gets 403 without reading student evidence; super_admin gets 422 campus_mismatch.
         [$movedPkg] = $this->exhaustedPlan(4);
         Student::whereKey($this->student->id)->update(['CampusID' => $otherCampus->id]);
-        $moved = $this->withToken($this->directorToken)
+        $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$movedPkg->id}/close", ['dry_run' => false])
+            ->assertForbidden();
+        $moved = $this->withToken($this->superToken)
             ->postJson("/api/v1/course-packages/{$movedPkg->id}/close", ['dry_run' => false])
             ->assertStatus(422);
         $this->assertContains('campus_mismatch', array_column($moved->json('refusals'), 'code'));
+    }
+
+    public function test_allows_closing_when_final_lesson_finished_today_with_live_sign_in(): void
+    {
+        [$pkg, $math] = $this->exhaustedPlan(2, used: 1);
+        $todaySession = $this->lesson($math, Carbon::today()->toDateString(), 'completed');
+        DB::table('StudentSingIn')->insert([
+            'StudentID' => $this->student->id,
+            'StudentClassID' => $math->ID,
+            'ClassSessionID' => $todaySession->id,
+            'TeacherID' => 1,
+            'SignInDT' => Carbon::today()->toDateString() . ' 09:00:00',
+            'Status' => 'present',
+            'SessionDeducted' => true,
+        ]);
+        PackageSessionLedger::create([
+            'package_id' => $pkg->id,
+            'student_class_id' => $math->ID,
+            'class_session_id' => $todaySession->id,
+            'delta' => -1,
+            'reason' => 'attendance',
+        ]);
+        $pkg->update(['used_sessions' => 2, 'remaining_sessions' => 0]);
+
+        $preview = $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close")
+            ->assertOk()
+            ->assertJson(['dry_run' => true, 'eligible' => true, 'refusals' => []]);
+        $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close", [
+                'dry_run' => false,
+                'preview_token' => $preview->json('preview_token'),
+            ])
+            ->assertOk()
+            ->assertJson(['eligible' => true]);
     }
 
     /** @return array{0: CoursePackage, 1: StudentClass, 2: StudentClass} */
