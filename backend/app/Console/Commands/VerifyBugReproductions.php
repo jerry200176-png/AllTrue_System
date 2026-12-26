@@ -541,7 +541,7 @@ class VerifyBugReproductions extends Command
                             FROM StudentSingIn si
                             JOIN ClassSession cs ON cs.id = si.ClassSessionID
                             WHERE si.VoidedAt IS NULL
-                              AND LOWER(TRIM(COALESCE(NULLIF(si.PersonType, ''), 'student'))) = 'student'
+                              AND LOWER(TRIM(COALESCE(NULLIF(si.PersonType, ''), 'student'))) IN ('student', 's')
                             GROUP BY si.ClassSessionID
                             HAVING COUNT(*) > 1
                           ) d",
