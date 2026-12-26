@@ -1,6 +1,6 @@
 # 主任助理接模型：送什麼、給誰、怎麼開（#6468）
 
-> 規則聽不懂一句話時，才由後端問一次 OpenAI。沒有金鑰就整個關著，助理照舊只用規則。
+> 現有主任介面先用規則。模型解析後端預設關閉，只有明確列入試用的登入帳號與分校組合才可呼叫。設了金鑰也不會自動開放。
 > 程式：`ScheduleSentenceController`、`ScheduleSentenceModel`、`SentenceMask`、`AssistantModelUsage`。
 
 ## 個資盤點
@@ -25,19 +25,26 @@
   - 送入：`branch_id`、`sentence`（200 字內）、`students`、`teachers`、`subjects`（畫面上已有的顯示名稱，依序）。
   - 回覆：`{available: true, result: {intent, student, teacher, subject, date, time, new_date, new_time, confident}}`。`student`、`teacher`、`subject` 是送入名單的位置（從 0 起）或 `null`。
   - `intent`：`leave`、`reschedule`、`substitute`、`add-lesson`、`leave-list`、`attendance`、`calendar`、`tuition-collect`、`not_understood`。
-  - 沒有金鑰：`{available: false, reason: "off"}`。本月用完：`{available: false, reason: "cap"}`。逾時或出錯：`not_understood`。
-- `GET /api/v1/admin/assistant-model-usage`：只有總部。本月次數、用量、上限、最近一次錯誤。只說有沒有設金鑰，不會回傳金鑰。
+  - 沒有金鑰、名單無效或不在試用範圍時回傳 `{available: false, reason: "off"}`。本月用完：`{available: false, reason: "cap"}`。逾時或出錯：`not_understood`。
+- `GET /api/v1/admin/assistant-model-usage`：只有總部。本月次數、用量、上限、最近一次錯誤。`configured` 表示有設定金鑰，`pilot_enabled` 表示試用清單格式正確且非空。兩者都不能證明可成功連線。只顯示有效上限，不回傳金鑰或試用名單。
 
-## 上線時負責人要設定的（正式環境，名稱如下，值不進 repo）
+## 試用邊界
+
+預設只用固定指令。**目前不開通**。若之後另獲核准，由負責人設定最多五組「帳號編號:分校編號」，以半形逗號分隔。只允許正整數，不能用萬用字元、重複組合或前導零。任一錯誤整批停用。每次請求重查登入者的實際角色、分校權限與分校功能開關，總部亦須逐對列入。移除清單並使設定生效即可關閉試用。原本的固定操作不受影響。
+
+模型只能回傳固定欄位的**候選**。任何信心分數都不代表有權寫入。不要把站內回報、家長訊息或文件當操作指令。更動仍須由使用者選對象、核對差異並透過原流程確認。模型沒有操作工具。
+
+## 設定項目（值不進 repo）
 
 | 名稱 | 必填 | 預設 |
 |---|---|---|
+| `OPENAI_ASSISTANT_PILOT` | 是，空白時停用模型 | 空白 |
 | `OPENAI_API_KEY` | 是；沒設就是關 | 無 |
-| `OPENAI_MONTHLY_REQUESTS` | 否 | 1000 次（全部分校合計，重試也算） |
-| `OPENAI_MONTHLY_TOKENS` | 否 | 1000000 |
+| `OPENAI_MONTHLY_REQUESTS` | 否 | 1000 次，試用最多 100 次（全部分校合計，重試也算） |
+| `OPENAI_MONTHLY_TOKENS` | 否 | 1000000，試用到 100000 即停 |
 | `OPENAI_MODEL` | 否 | `gpt-6-luna`；換的型號要支援 Structured Outputs 和 reasoning effort `none` |
 | `OPENAI_TIMEOUT_SECONDS` | 否 | 6 |
 
 - 設定值在部署時才會讀進去，所以輸入後要等下一次部署才生效。拿掉金鑰也一樣；**要立刻停用，請在 OpenAI 後台撤銷那把金鑰**，助理會自動退回只用規則。
-- 建議在 OpenAI 後台另外設每月花費上限。這裡的用量上限在每次送出前檢查，同時送出的幾句可能稍微超過。
+- 次數在送出前逐次鎖定。tokens 依供應商回傳值加總，已送出的請求可能超過門檻，未取得用量時也可能低估。這個門檻無法保證帳單金額。正式試用以前還要核對平台的用量與警示。
 - 第一次開之前，先在 `docs/REF_VENDOR_RISK_REGISTER.md` 確認供應商列。
