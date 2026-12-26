@@ -346,7 +346,7 @@
                     class="tw:flex tw:flex-wrap tw:gap-1"
                     :student="s.student_name"
                     :options="statusOptions"
-                    :selected="pendingMarkTouched[s.class_session_id] ? pendingMarkStatus[s.class_session_id] : undefined"
+                    :selected="pendingMarkStatus[s.class_session_id]"
                     @choose="setStatus(s.class_session_id, $event)"
                   />
                 </td>
@@ -415,7 +415,7 @@
                 class="tw:grid tw:grid-cols-4 tw:gap-2"
                 :student="s.student_name"
                 :options="statusOptions"
-                :selected="pendingMarkTouched[s.class_session_id] ? pendingMarkStatus[s.class_session_id] : undefined"
+                :selected="pendingMarkStatus[s.class_session_id]"
                 @choose="setStatus(s.class_session_id, $event)"
               />
               <div class="tw:flex tw:flex-wrap tw:justify-end tw:gap-2">
@@ -1126,8 +1126,8 @@ import AttendanceDisclosureSummary from '../components/AttendanceDisclosureSumma
 import { control, dataTable, pageShell, surface } from '../components/ui/page/tones.js';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/tabs';
 import { useTimeoutFn } from '@vueuse/core';
-import { findAttendanceLessons } from '../lib/findAttendanceLessons';
-import { useSelection } from '../composables/useSelection';
+import { statusOptions, allStatusOptions, statusLabelMap } from '../lib/attendanceStatusChoices';
+import { useTodayAttendance } from '../composables/useTodayAttendance';
 import { fetchMyDiscrepancies, STATUS_LABELS as DISCREPANCY_STATUS_LABELS } from '../lib/scheduleDiscrepanciesApi';
 import { classifyAttendanceSessionRows, matchesAttendanceReceipt } from '../lib/sessionConsistency';
 import { makeupPageSize, nextMakeupPage, readMakeupPage, recordPageComplete, reviewPageMatches } from '../lib/attendancePages';
@@ -1619,31 +1619,6 @@ async function exportTeacherCsv() {
   URL.revokeObjectURL(a.href);
 }
 
-const statusOptions = [
-  { value: 'present', label: '到班', short: '到' },
-  { value: 'late', label: '遲到', short: '遲' },
-  { value: 'leave', label: '請假', short: '假' },
-];
-
-// issue 765 完整出缺席狀態（鏡像後端 AttendanceStatus registry）。快捷按鈕只列常用狀態，缺席保留在「更多點名狀態」；
-// 補登/詳細選單提供全部，含試聽 / 輔導 / 值班 / 補課 / 停課。
-const allStatusOptions = [
-  ...statusOptions,
-  { value: 'absent', label: '缺席', short: '缺' },
-  { value: 'trial', label: '試聽有到' },
-  { value: 'trial_absent', label: '試聽未到' },
-  { value: 'tutoring', label: '輔導有到' },
-  { value: 'tutoring_absent', label: '輔導未到' },
-  { value: 'duty', label: '值班' },
-  { value: 'makeup', label: '補課' },
-  { value: 'suspended', label: '停課' },
-];
-const statusLabelMap = {
-  present: '到班', late: '遲到', leave: '請假', excused: '請假', absent: '缺席',
-  trial: '試聽有到', trial_absent: '試聽未到', tutoring: '輔導有到', tutoring_absent: '輔導未到',
-  duty: '值班', makeup: '補課', suspended: '停課',
-};
-
 const records = ref([]);
 const pendingSwipes = ref([]);
 const studentList = ref([]);
@@ -1661,36 +1636,17 @@ const markedStatusTone = { 到班: 'success', 遲到: 'warning', '請假(待審)
 const pendingLoading = ref(true);
 const pendingLoadError = ref('');
 let pendingRequest = 0;
-const pendingMarkStatus = ref({});
 const pendingMarkSubmitting = ref({});
 const pendingMarkMsg = ref('');
 const pendingMarkMsgType = ref('');
 const todaySessionTotal = ref(0);
 const fetchError = ref('');
 
-// Batch selection
-const findToday = ref(false);
-const findTodayButton = ref(null);
-const findTodayField = ref(null);
-const todayQuery = ref('');
-const searchingToday = computed(() => !!todayQuery.value.trim());
-const visiblePending = computed(() => findAttendanceLessons(pendingSessions.value, todayQuery.value));
-const visibleReview = computed(() => findAttendanceLessons(reviewSessions.value, todayQuery.value));
-const visibleMarked = computed(() => findAttendanceLessons(sessionStatusRows.value, todayQuery.value));
-const matchesToday = computed(() => visiblePending.value.length + visibleReview.value.length + visibleMarked.value.length);
-
-async function toggleTodaySearch() {
-  findToday.value = !findToday.value;
-  todayQuery.value = '';
-  await nextTick();
-  (findToday.value ? findTodayField : findTodayButton).value?.$el?.focus();
-}
-
-// Batch actions must never submit a hidden student. Dropped selections are not restored on clear.
-function canMarkPresent(row) {
-  return (pendingMarkStatus.value[row.class_session_id] ?? 'present') === 'present';
-}
-const selection = useSelection(visiblePending, { key: 'class_session_id', canSelect: canMarkPresent });
+const {
+  todayQuery, findToday, findTodayButton, findTodayField, searchingToday, toggleTodaySearch,
+  visiblePending, visibleReview, visibleMarked, matchesToday, pendingMarkStatus, setStatus,
+  canMarkPresent, selection, retainChoices, resetChoices,
+} = useTodayAttendance(pendingSessions, reviewSessions, sessionStatusRows);
 const batchResults = ref([]);
 let attendanceScope = 0;
 
@@ -2075,14 +2031,6 @@ const filteredRecords = computed(() => {
   return list;
 });
 
-// 預設「到班」只用於送出，未點選前畫面不顯示為已記錄（避免像已完成）。
-const pendingMarkTouched = ref({});
-
-function setStatus(sessionId, status) {
-  pendingMarkStatus.value = { ...pendingMarkStatus.value, [sessionId]: status };
-  pendingMarkTouched.value = { ...pendingMarkTouched.value, [sessionId]: true };
-}
-
 function focusPendingList() {
   todayQuery.value = '';
   const list = document.querySelector('[data-guide="attendance-pending-list"]');
@@ -2216,12 +2164,7 @@ const fetchPendingSessions = async () => {
     sessionStatusRows.value = classified.statusRows;
 
     pendingSessions.value = pending;
-    const next = {};
-    pending.forEach(r => { next[r.class_session_id] = pendingMarkStatus.value[r.class_session_id] || 'present'; });
-    pendingMarkStatus.value = next;
-    pendingMarkTouched.value = Object.fromEntries(
-      Object.entries(pendingMarkTouched.value).filter(([id]) => Object.hasOwn(next, id)),
-    );
+    retainChoices(pending);
   } catch {
     if (request !== pendingRequest) return;
     pendingLoadError.value = failureMessage;
@@ -3261,15 +3204,11 @@ watch([() => props.branchId, () => props.userRole, () => props.userId], () => {
   feedbackTimeout.stop();
   batchFeedback.value = '';
   submittedSessions.value = new Set();
-  findToday.value = false;
-  todayQuery.value = '';
-  selection.clear();
+  resetChoices();
   records.value = [];
   pendingSessions.value = [];
   sessionStatusRows.value = [];
   reviewSessions.value = [];
-  pendingMarkStatus.value = {};
-  pendingMarkTouched.value = {};
   pendingMarkMsg.value = '';
   batchResults.value = [];
   dirForm.value.studentId = '';

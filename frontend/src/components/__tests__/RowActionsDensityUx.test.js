@@ -1,3 +1,6 @@
+import { mount } from '@vue/test-utils';
+import PendingAttendanceStatus from '../PendingAttendanceStatus.vue';
+import { statusOptions } from '../../lib/attendanceStatusChoices';
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 
@@ -7,10 +10,19 @@ const notifications = read('../../pages/NotificationsCenter.vue');
 const students = read('../../pages/StudentsList.vue');
 
 describe('row actions density', () => {
-  it('attendance: unrecorded status renders neutral (defaults only count once touched)', () => {
-    expect(attendance).toContain('isStatusChosen(s.class_session_id, opt.value)');
-    expect(attendance).toContain('pendingMarkTouched');
-    expect(attendance).not.toMatch(/active: pendingMarkStatus\[/);
+  it('attendance: unrecorded status renders neutral until explicitly chosen', async () => {
+    const group = mount(PendingAttendanceStatus, { props: { student: '測試學生', options: statusOptions } });
+    try {
+      expect(group.findAll('[aria-pressed="true"]')).toHaveLength(0);
+      await group.get('button').trigger('click');
+      expect(group.emitted('choose')).toEqual([['present']]);
+      await group.setProps({ selected: 'present' });
+      expect(group.get('[aria-pressed="true"]').text()).toBe('到班');
+      await group.setProps({ selected: undefined });
+      expect(group.findAll('[aria-pressed="true"]')).toHaveLength(0);
+    } finally {
+      group.unmount();
+    }
     expect(attendance).toContain('tw:flex tw:flex-row tw:flex-nowrap tw:justify-end');
   });
   it('notifications: one primary action, rest in menu, no duplicated summary', () => {

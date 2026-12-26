@@ -24,8 +24,13 @@ describe('AttendancePage workspace accessibility', () => {
   });
 
   it('announces pending attendance status controls as pressed buttons', () => {
-    expect(source).toContain('type="button"');
-    expect(source).toContain(':aria-pressed="isStatusChosen(s.class_session_id, opt.value)"');
+    const choices = readFileSync(resolve(__dirname, '../PendingAttendanceStatus.vue'), 'utf8');
+    expect(source.match(/<PendingAttendanceStatus\s/g)).toHaveLength(2);
+    expect(source.match(/:selected="pendingMarkStatus\[s.class_session_id\]"/g)).toHaveLength(2);
+    expect(choices).toContain('role="group"');
+    expect(choices).toContain('type="button"');
+    expect(choices).toContain(':aria-pressed="selected === opt.value"');
+    expect(choices).toContain(":aria-pressed=\"selected === 'absent'\"");
   });
 
   it('names the high-frequency records date and filter controls', () => {
