@@ -351,6 +351,64 @@ class VerifyBugReproductionsTest extends TestCase
         $this->assertFalse($result['enforced']);
     }
 
+    public function test_6590_count_bill_total_vs_contract_charge_flags_only_single_live_header_only_underpaid_mismatches(): void
+    {
+        $key = 'count_bill_total_vs_contract_charge';
+        $bill = function (int $sc, float $total, string $status = 'unpaid', float $cachedPaid = 0): int {
+            return DB::table('Invoice')->insertGetId([
+                'StudentID' => (int) DB::table('StudentClass')->where('ID', $sc)->value('StudentID'),
+                'StudentClassID' => $sc, 'IssueDate' => '2026-12-01', 'TotalAmount' => $total,
+                'PaidAmount' => $cachedPaid, 'Status' => $status, 'ScheduleModeAtIssue' => 'count',
+                'Note' => '', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        };
+        $pay = fn (int $inv, float $amount, string $method = 'cash') => DB::table('Payment')->insert([
+            'InvoiceID' => $inv, 'Amount' => $amount, 'Method' => $method, 'PaidAt' => now(),
+            'Note' => '', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        // 1. Clean: matching amount, fully paid mismatch, monthly, package, tutoring, waived, refunded, void/cancelled/estimate.
+        $bill($this->course(['Charge' => 8000]), 8000);
+        $paidMismatch = $bill($this->course(['Charge' => 8000]), 9600, 'paid', 9600);
+        $pay($paidMismatch, 9600);
+        $bill($this->course(['Charge' => 8000, 'ScheduleMode' => 'date']), 9600);
+        $bill($this->course(['Charge' => 8000, 'PackageID' => $this->package()]), 9600);
+        $bill($this->course(['Charge' => 8000, 'ClassType' => 'tutoring']), 9600);
+        $bill($this->course(['Charge' => 8000, 'closed_reason' => 'waived']), 9600);
+        $bill($this->course(['Charge' => 8000, 'closed_reason' => 'refunded']), 9600);
+        $bill($this->course(['Charge' => 8000]), 9600, 'void');
+        $bill($this->course(['Charge' => 8000]), 9600, 'cancelled');
+        $bill($this->course(['Charge' => 8000]), 9600, 'estimate');
+        $bill($this->course(['Charge' => 0]), 9600);
+        $bill($this->course(['Charge' => 8000]), 0);
+
+        // 2. Clean: invoice has line items, or course has a second live bill (header or line item).
+        $withLines = $bill($this->course(['Charge' => 8000]), 9600);
+        DB::table('InvoiceItem')->insert(['InvoiceID' => $withLines, 'StudentClassID' => null, 'Description' => 'line', 'Amount' => 9600, 'created_at' => now(), 'updated_at' => now()]);
+        $splitHeader = $this->course(['Charge' => 8000]);
+        $bill($splitHeader, 4000);
+        $bill($splitHeader, 4000);
+        $splitByLine = $this->course(['Charge' => 8000]);
+        $bill($splitByLine, 4000);
+        $otherBill = $bill($this->course(['Charge' => 5000]), 5000);
+        DB::table('InvoiceItem')->insert(['InvoiceID' => $otherBill, 'StudentClassID' => $splitByLine, 'Description' => 'shared', 'Amount' => 4000, 'created_at' => now(), 'updated_at' => now()]);
+        $this->assertSame(0, $this->condition($key)['count'], 'non-qualifying bills and multi-bill courses must not count');
+
+        // 3. Flagged: higher unpaid, lower partial, reversed payment (despite cached paid status), and 1 live + 1 voided sibling.
+        $bill($this->course(['Charge' => 8000]), 9600);
+        $lower = $bill($this->course(['Charge' => 8000]), 6000, 'partial', 2000);
+        $pay($lower, 2000);
+        $reversed = $bill($this->course(['Charge' => 8000]), 9600, 'paid', 9600);
+        $pay($reversed, 9600);
+        $pay($reversed, -9600);
+        $withVoidSibling = $this->course(['Charge' => 8000]);
+        $bill($withVoidSibling, 8000, 'void');
+        $bill($withVoidSibling, 9000, 'unpaid');
+
+        $result = $this->condition($key);
+        $this->assertSame([4, false, 'OPEN'], [$result['count'], $result['enforced'], $result['state']]);
+    }
+
     public function test_6590_taught_session_without_sign_in_ignores_voided_recent_and_untaught(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-12-10 00:30:00', 'Asia/Taipei')); // today = 12-10, cut-off: before 12-08

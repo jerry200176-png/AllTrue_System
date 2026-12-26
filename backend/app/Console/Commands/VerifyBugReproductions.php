@@ -490,6 +490,33 @@ class VerifyBugReproductions extends Command
                 'issue' => '#6612', 'enforced' => false,
                 'census' => LessonBalanceMemberCensus::class,
             ],
+            [
+                // #6590 item 2: broader than count_bill_above_charge_paid_in_full (which only catches bill > charge when the fee
+                // itself is fully paid). Catches any standalone count course whose lone live, header-only, underpaid positive bill
+                // differs from StudentClass.Charge (either higher or lower). Observe-only.
+                'key' => 'count_bill_total_vs_contract_charge',
+                'label' => 'Standalone count courses with a single live, header-only, not-yet-fully-paid positive bill whose total differs from the contract fee (payment rows are truth; overlaps count_bill_above_charge_paid_in_full)',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM Invoice i
+                          JOIN StudentClass sc ON sc.ID = i.StudentClassID
+                          WHERE COALESCE(sc.ScheduleMode, 'count') <> 'date'
+                            AND COALESCE(sc.PackageID, 0) = 0
+                            AND LOWER(TRIM(COALESCE(sc.ClassType, ''))) <> 'tutoring'
+                            AND COALESCE(sc.closed_reason, '') NOT IN ('waived', 'refunded')
+                            AND COALESCE(sc.Charge, 0) > 0
+                            AND LOWER(TRIM(COALESCE(i.Status, ''))) NOT IN ('void', 'cancelled', 'estimate')
+                            AND COALESCE(i.TotalAmount, 0) > 0
+                            AND ABS(i.TotalAmount - sc.Charge) >= 0.01
+                            AND " . Invoice::netPaidSql('i') . " < i.TotalAmount
+                            AND NOT EXISTS (SELECT 1 FROM InvoiceItem it WHERE it.InvoiceID = i.id)
+                            AND NOT EXISTS (
+                                SELECT 1 FROM Invoice i2
+                                WHERE i2.id <> i.id
+                                  AND LOWER(TRIM(COALESCE(i2.Status, ''))) NOT IN ('void', 'cancelled', 'estimate')
+                                  AND (i2.StudentClassID = sc.ID
+                                       OR EXISTS (SELECT 1 FROM InvoiceItem ii2 WHERE ii2.InvoiceID = i2.id AND ii2.StudentClassID = sc.ID))
+                            )",
+            ],
         ];
     }
 
