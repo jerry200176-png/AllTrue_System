@@ -242,6 +242,9 @@ class BranchHealthService
      */
     private function assistantWeeks(): array
     {
+        if (!Schema::hasTable('assistant_sentences')) {
+            return []; // a deploy serves the new code shortly before it migrates
+        }
         $byCampus = [];
         for ($ago = 0; $ago < 4; $ago++) {
             $monday = now()->startOfWeek(\Carbon\Carbon::MONDAY)->subWeeks($ago);

@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Models\UserCampus;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 /** #6468: each sentence typed to the assistant is kept for its own campus; HQ sees counts, never the words. */
@@ -105,6 +106,16 @@ class AssistantSentenceTest extends TestCase
         $this->assertSame([], $weeks[$this->other]);
         $this->assertStringNotContainsString('王小明', json_encode($board->json(), JSON_UNESCAPED_UNICODE));
         $this->api($this->director)->getJson('/api/v1/admin/branch-health')->assertForbidden();
+    }
+
+    public function test_the_hq_board_still_opens_before_the_table_is_migrated(): void
+    {
+        AssistantSentence::create(['campus_id' => $this->campus, 'created_by' => 1, 'role' => 'director', 'sentence' => '點名', 'understood' => true]);
+        $schema = \Mockery::mock(Schema::getFacadeRoot())->makePartial();
+        $schema->shouldReceive('hasTable')->with('assistant_sentences')->andReturnFalse();
+        Schema::swap($schema);
+        $board = $this->api($this->tokenFor('S'))->getJson('/api/v1/admin/branch-health')->assertOk();
+        $this->assertSame([], collect($board->json('data'))->firstWhere('branch_id', $this->campus)['assistant_weeks']);
     }
 
     private function keep(array $with = [], ?string $token = null)
