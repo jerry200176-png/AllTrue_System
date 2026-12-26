@@ -1067,10 +1067,32 @@ class VerifyBugReproductionsTest extends TestCase
         $session($b, '10:00', '12:00', '2020-01-01');
         $this->assertSame(0, $this->condition($key)['count']);
 
-        // Two scheduled lessons of one student overlapping on two contracts: one pair.
+        // A lesson overlapping two others counts once per pair: 10:00-12:00 and 12:00-14:00 against 11:00-13:00.
         $session($b, '11:00', '13:00', $future);
         $row = $this->condition($key);
         $this->assertSame([2, false], [$row['count'], $row['enforced']]);
+    }
+
+    public function test_student_two_scheduled_lessons_overlap_ignores_group_plan_subjects_starting_together(): void
+    {
+        $key = 'student_two_scheduled_lessons_overlap';
+        $future = now()->addDays(10)->toDateString();
+        $plan = DB::table('course_packages')->insertGetId([
+            'student_id' => 1, 'campus_id' => 1, 'name' => 'g', 'total_sessions' => 10, 'class_type' => 'one_on_two',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $a = $this->course(['PackageID' => $plan]);
+        $studentId = (int) DB::table('StudentClass')->where('ID', $a)->value('StudentID');
+        $b = $this->course(['StudentID' => $studentId, 'SubjectID' => 67, 'PackageID' => $plan]);
+        $insert = static fn (int $sc, string $start) => DB::table('ClassSession')->insert([
+            'StudentClassID' => $sc, 'SessionDate' => $future, 'StartTime' => $start, 'EndTime' => '12:00', 'Status' => 'scheduled',
+        ]);
+        $insert($a, '10:00');
+        $insert($b, '10:00');
+        $this->assertSame(0, $this->condition($key)['count'], 'same-start subjects of one group plan are one lesson');
+
+        $insert($b, '11:00');
+        $this->assertSame(1, $this->condition($key)['count'], 'a different start inside the plan is a real overlap');
     }
 
     /** #6590 item 8: shared count-package held lessons/group slots since 2026-04-15 without a net ledger debit (observe-only). */

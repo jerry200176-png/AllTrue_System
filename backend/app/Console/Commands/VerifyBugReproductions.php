@@ -575,7 +575,7 @@ class VerifyBugReproductions extends Command
                                      AND COALESCE(bc.PackageID, 0) = COALESCE(ac.PackageID, 0)
                                      AND SUBSTRING(a.StartTime, 1, 5) = SUBSTRING(b.StartTime, 1, 5)
                                      AND EXISTS (SELECT 1 FROM course_packages gp WHERE gp.id = ac.PackageID
-                                                 AND gp.class_type IN ('" . implode("','", SharedPackagePlanningService::GROUP_CLASS_TYPES) . "')))",
+                                                 AND LOWER(TRIM(COALESCE(gp.class_type, ''))) IN ('" . implode("','", SharedPackagePlanningService::GROUP_CLASS_TYPES) . "')))",
             ],
             [
                 // #6590 item 8: shared count-package held lessons (on or after the 2026-04-15 package ledger launch)
