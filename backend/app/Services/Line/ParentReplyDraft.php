@@ -8,6 +8,7 @@ use App\Models\LineParentMessage;
 use App\Models\PaymentReport;
 use App\Models\Student;
 use App\Models\StudentClass;
+use App\Models\StudentSignIn;
 use App\Services\BillingPayableResolver;
 use App\Services\ClassSessionIndexReadService;
 use App\Services\LessonBalance;
@@ -140,7 +141,9 @@ final class ParentReplyDraft
             }
             foreach ($started as $row) {
                 // Where a child is matters more than a fast reply: anything but a sign-in goes to a person.
-                if (!in_array($row->status, ClassSession::HELD_STATUSES, true) || $row->attendance_sign_in_at === null) {
+                // The record itself, too: correcting it to absent does not change a lesson already marked as taught.
+                $record = StudentSignIn::query()->where('ClassSessionID', $row->id)->whereNull('VoidedAt')->orderByDesc('id')->value('Status');
+                if (!in_array($row->status, ClassSession::HELD_STATUSES, true) || !in_array(strtolower((string) $record), ['present', 'late'], true)) {
                     return [null, '今天有課還沒看到簽到，請先確認學生在哪裡'];
                 }
                 $lines[] = self::name($student) . " 今天 {$row->start_time} 的{$row->subject_name}課已經簽到了。";

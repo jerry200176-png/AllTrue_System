@@ -212,6 +212,12 @@ class ParentReplyDraftTest extends TestCase
 
         StudentSignIn::query()->update(['Status' => 'leave']);
         $this->assertHuman('請問到了嗎', '確認學生在哪裡');
+        // Corrected to absent after the lesson was marked: the lesson still reads as taught.
+        DB::table('ClassSession')->where('id', $lesson->id)->update(['Status' => 'attended']);
+        StudentSignIn::query()->update(['Status' => 'absent']);
+        $this->assertHuman('請問到了嗎', '確認學生在哪裡');
+        StudentSignIn::query()->update(['Status' => 'present', 'VoidedAt' => now()]);
+        $this->assertHuman('請問到了嗎', '確認學生在哪裡');
         StudentSignIn::query()->delete();
         DB::table('ClassSession')->where('id', $lesson->id)->update(['Status' => 'completed']); // marked taught, nobody signed in
         $this->assertHuman('請問到了嗎', '確認學生在哪裡');
