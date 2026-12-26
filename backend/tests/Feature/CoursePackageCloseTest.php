@@ -144,6 +144,48 @@ final class CoursePackageCloseTest extends TestCase
         $this->assertSame('completed', $pkg->fresh()->closed_reason);
     }
 
+    public function test_marks_exhausted_unpaid_members_as_settled_pending_in_preview_confirm_and_audit(): void
+    {
+        [$pkg, $math, $sci] = $this->exhaustedPlan(2);
+        $pkg->update(['paid' => false]);
+
+        $preview = $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close")
+            ->assertOk()
+            ->assertJson([
+                'dry_run' => true,
+                'eligible' => true,
+                'package' => ['after' => ['stop' => true, 'closed_reason' => 'settled_pending']],
+            ]);
+        foreach ($preview->json('members') as $memberRow) {
+            $this->assertSame('settled_pending', $memberRow['after']['closed_reason']);
+        }
+
+        $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close", ['dry_run' => false, 'reason' => '堂數用完但待收尾款'])
+            ->assertOk()
+            ->assertJson(['eligible' => true]);
+
+        $this->assertSame('settled_pending', $pkg->fresh()->closed_reason);
+        $this->assertSame([1, 'settled_pending'], [(int) $math->fresh()->Stop, $math->fresh()->closed_reason]);
+        $this->assertSame([1, 'settled_pending'], [(int) $sci->fresh()->Stop, $sci->fresh()->closed_reason]);
+
+        $pkgAudit = DB::table('security_audit_events')
+            ->where('event_type', 'course_package.closed')
+            ->latest('id')
+            ->first();
+        $this->assertNotNull($pkgAudit);
+        $memberAudits = DB::table('security_audit_events')
+            ->where('event_type', 'student_class.closed')
+            ->where('correlation_id', $pkgAudit->correlation_id)
+            ->get();
+        $this->assertCount(2, $memberAudits);
+        foreach ($memberAudits as $audit) {
+            $meta = json_decode((string) $audit->metadata, true, 512, JSON_THROW_ON_ERROR);
+            $this->assertSame('settled_pending', $meta['reason_code'] ?? null);
+        }
+    }
+
     public function test_refuses_nonzero_balance_future_lesson_past_unmarked_monthly_and_overused_with_exact_codes(): void
     {
         // Remaining > 0 + future scheduled lesson + past unmarked lesson all reported together.

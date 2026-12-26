@@ -9,6 +9,7 @@ use App\Models\Scopes\OperationalTenantScope;
 use App\Models\SecurityAuditEvent;
 use App\Models\Student;
 use App\Models\StudentClass;
+use App\Services\Billing\ContractRenewal;
 use App\Services\Scheduling\ContractSessionSchedule;
 use App\Support\DeadlockRetry;
 use Carbon\Carbon;
@@ -25,6 +26,7 @@ final class CoursePackageCloseService
 {
     public function __construct(
         private readonly LessonBalance $balances,
+        private readonly ContractRenewal $renewals,
     ) {
     }
 
@@ -154,15 +156,20 @@ final class CoursePackageCloseService
                 'remaining_sessions' => $balance['remaining'] ?? null,
             ];
             $packageWillChange = !$pkg->stop || $pkg->closed_reason === null;
-            $targetPkgClosedReason = $pkg->closed_reason ?? 'completed';
-
             $memberPayloads = [];
             $toCloseMembers = [];
+            $anyPendingReconciliation = false;
             foreach ($ownMembers as $m) {
                 $isAlreadyClosed = (int) $m->Stop === 1 && $m->closed_reason !== null && trim((string) $m->closed_reason) !== '';
                 $willChange = !$isAlreadyClosed;
+                $memberTargetReason = null;
                 if ($willChange) {
-                    $toCloseMembers[] = $m;
+                    $needsReconciliation = $this->renewals->courseNeedsPaymentReconciliation($m);
+                    $memberTargetReason = $needsReconciliation ? 'settled_pending' : 'completed';
+                    $anyPendingReconciliation = $anyPendingReconciliation || $needsReconciliation;
+                    $toCloseMembers[] = ['member' => $m, 'closed_reason' => $memberTargetReason];
+                } elseif ($m->closed_reason === 'settled_pending') {
+                    $anyPendingReconciliation = true;
                 }
                 $memberPayloads[] = [
                     'student_class_id' => (int) $m->ID,
@@ -174,10 +181,12 @@ final class CoursePackageCloseService
                     ],
                     'after' => [
                         'stop' => $willChange ? true : (bool) $m->Stop,
-                        'closed_reason' => $willChange ? 'completed' : $m->closed_reason,
+                        'closed_reason' => $willChange ? $memberTargetReason : $m->closed_reason,
                     ],
                 ];
             }
+
+            $targetPkgClosedReason = $pkg->closed_reason ?? ($anyPendingReconciliation ? 'settled_pending' : 'completed');
 
             if (!$packageWillChange && $toCloseMembers === []) {
                 $addRefusal('already_closed', '方案與所有成員合約皆已結束，無須重複操作');
@@ -210,7 +219,7 @@ final class CoursePackageCloseService
                 if ($packageWillChange) {
                     $pkg->stop = true;
                     if ($pkg->closed_reason === null) {
-                        $pkg->closed_reason = 'completed';
+                        $pkg->closed_reason = $targetPkgClosedReason;
                     }
                     $pkg->save();
                 }
@@ -218,10 +227,12 @@ final class CoursePackageCloseService
                 $closedCount = 0;
                 $correlationId = (string) Str::uuid();
                 $reasonMeta = $reason !== '' ? ['reason_hash' => sha1($reason)] : [];
-                foreach ($toCloseMembers as $m) {
+                foreach ($toCloseMembers as $item) {
+                    $m = $item['member'];
+                    $memberCloseReason = $item['closed_reason'];
                     $wasPaused = (int) $m->Stop === 1;
                     $m->setAttribute('Stop', 1);
-                    $m->closed_reason = 'completed';
+                    $m->closed_reason = $memberCloseReason;
                     $m->save();
                     $closedCount++;
 
@@ -233,7 +244,7 @@ final class CoursePackageCloseService
                         'subject_id' => $m->getKey(),
                         'campus_id' => $pkgCampusId,
                     ], [
-                        'reason_code' => 'completed',
+                        'reason_code' => $memberCloseReason,
                         'source' => StudentClass::END_SOURCE_STAFF,
                         'was_paused' => $wasPaused,
                     ] + $reasonMeta, true);
