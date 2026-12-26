@@ -80,7 +80,8 @@ class AuthController extends Controller
             ->get();
 
         if ($users->isEmpty()) {
-            password_verify($password, self::DUMMY_PASSWORD_HASH);
+            // Keep the comparison cost even when there is no account. Its result must never grant access.
+            $discarded = password_verify($password, self::DUMMY_PASSWORD_HASH);
 
             return $this->invalidLoginResponse($throttleKey);
         }

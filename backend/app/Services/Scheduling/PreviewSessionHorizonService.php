@@ -111,7 +111,7 @@ final class PreviewSessionHorizonService
         $memberRemaining = (int) ($course->RemainingSessions ?? 0);
 
         $coverBudget = $pkgId > 0
-            ? (int) ($poolRemaining ?? 0)
+            ? $poolRemaining
             : max(0, $memberRemaining);
 
         $occurrences = [];

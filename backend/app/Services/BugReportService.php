@@ -1695,8 +1695,8 @@ class BugReportService
             return [
                 'ok' => false,
                 'action' => 'failed',
-                'code' => isset($result['code']) ? $result['code'] : 'close_failed',
-                'message' => isset($result['message']) ? $result['message'] : 'close failed',
+                'code' => $result['code'],
+                'message' => $result['message'],
             ];
         }
 

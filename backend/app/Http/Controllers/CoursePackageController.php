@@ -503,9 +503,9 @@ class CoursePackageController extends Controller
                                 $rejectCrossCampus($first->toDateString(), $prior['campus']);
                             }
                         }
+                        // Only count contracts add an off-pattern first lesson below.
                         foreach ($packageOpenings as $openDate => $priors) {
-                            if ($openDate < $startDate || Carbon::parse($openDate)->dayOfWeekIso !== $slot['day_of_week']
-                                || ($isMonthly && $pkgEndDate && $openDate > $pkgEndDate)) {
+                            if ($openDate < $startDate || Carbon::parse($openDate)->dayOfWeekIso !== $slot['day_of_week']) {
                                 continue;
                             }
                             foreach ($priors as $prior) {
@@ -1157,7 +1157,7 @@ class CoursePackageController extends Controller
                     'used_sessions_seeded' => $used,
                     'by_user' => $operatorId,
                 ]);
-                return ['package' => $package->fresh(), 'member' => $member, 'idempotent' => false];
+                return ['package' => $package->refresh(), 'member' => $member, 'idempotent' => false];
             }, DeadlockRetry::ATTEMPTS);
         } catch (\Throwable $e) {
             if ($e instanceof \InvalidArgumentException) {
