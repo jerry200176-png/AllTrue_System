@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Exceptions\SuccessorShiftRefused;
+use App\Services\AttendanceSubjectGuard;
 use App\Services\CourseLeaveCascadeSuccessorShiftService;
 
 use App\Models\ClassSession;
@@ -15,6 +16,7 @@ use App\Services\ClassSessionMaterializationService;
 use App\Services\CourseLeaveCascadeService;
 use App\Services\LeaveAttendanceService;
 use App\Services\ScheduleGuardService;
+use App\Services\Scheduling\ClassSessionContractReassigner;
 use App\Services\Scheduling\ContractSlotParser;
 use App\Services\SessionDeductionService;
 use App\Services\StaleScheduleExceptionFilter;
@@ -412,6 +414,13 @@ class ScheduleController extends Controller
         if ($effectiveTeacherId > 0 && $courseMeta?->teaching_campus_id
             && ($refusal = self::assignmentRefusal($courseMeta, $effectiveTeacherId, $campusIds))) {
             return response()->json($refusal, 422);
+        }
+
+        // #6530: a timetable row must not give a shared pool's lesson to the pool's other teacher. Checked after every
+        // teacher redirect above. The lesson itself is moved by 指定代課 / reschedule-session, not here.
+        if (strtolower((string) $data['status']) === 'scheduled' && ($refusal = ClassSessionContractReassigner::refusalForTeacher(
+            $courseId > 0 ? StudentClass::find($courseId) : null, $effectiveTeacherId))) {
+            return response()->json(['message' => $refusal, 'code' => AttendanceSubjectGuard::CODE], 422);
         }
 
         // #3824: a filled+approved occurrence keeps its teacher and its live row. Checked after the campus check and
@@ -1022,7 +1031,7 @@ class ScheduleController extends Controller
                     'extended_end_date'   => $extendedEndDate,
                     'class_sessions'      => $rows,
                 ]);
-            });
+            }, \App\Support\DeadlockRetry::ATTEMPTS);
         } catch (\InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
@@ -1345,6 +1354,14 @@ class ScheduleController extends Controller
             && ($role !== 'teacher' || $courseMeta?->teaching_campus_id)
             && ($refusal = self::assignmentRefusal($courseMeta, (int) $data['teacher_id'], $campusIds))) {
             return response()->json($refusal, 422);
+        }
+
+        // #6530: same rule as store(), for an edit that puts the pool's other teacher on a live row. Other edits of an
+        // existing row are not refused.
+        if (strtolower((string) ($merged['status'] ?? 'scheduled')) === 'scheduled'
+            && ($effectiveTeacherId !== (int) $schedule->teacher_id || strtolower((string) $schedule->status) !== 'scheduled')
+            && ($refusal = ClassSessionContractReassigner::refusalForTeacher($courseId > 0 ? StudentClass::find($courseId) : null, $effectiveTeacherId))) {
+            return response()->json(['message' => $refusal, 'code' => AttendanceSubjectGuard::CODE], 422);
         }
 
         $boundaryResponse = $this->validateDateModeScheduleBoundary(
@@ -1679,7 +1696,7 @@ class ScheduleController extends Controller
                 $session = ClassSession::where('StudentClassID', $schedule->student_course_id)
                     ->whereDate('SessionDate', $schedule->schedule_date)
                     ->where('StartTime', $schedule->start_time)
-                    ->whereNotIn('Status', ['attended', 'leave', 'leave_adjusted'])
+                    ->whereNotIn('Status', ['attended', 'completed', 'late', 'absent', 'leave', 'leave_adjusted'])
                     ->first();
 
                 if ($session) {

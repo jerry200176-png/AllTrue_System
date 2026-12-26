@@ -113,6 +113,12 @@ class SchedulerEvidenceTest extends TestCase
             return SchedulerEvidence::summarize($this->date->toDateString())['jobs'][$job];
         };
         $this->assertSame(['affected_rows' => 0], $read($rows)['observed_result']);
+        // #6468, #6440: the same lines PruneSystemLogsTest pins as the command's real output; older logs lack one count or both.
+        $this->assertSame(['affected_rows' => 0], $read("Pruned 0 rows (login=0, assistant=0, reset=0, binding=0, line=0, chat=0).\n")['observed_result']);
+        $this->assertSame(['affected_rows' => 7], $read("Pruned 7 rows (login=1, assistant=1, reset=1, binding=1, line=2, chat=1).\n")['observed_result']);
+        $this->assertSame(['affected_rows' => 6], $read("Pruned 6 rows (login=1, reset=1, binding=1, line=2, chat=1).\n")['observed_result']);
+        $this->assertSame('unknown', $read("Pruned 6 rows (login=1, assistant=1, reset=1, binding=1, line=2, chat=1).\n")['status']);
+        $this->assertSame('unknown', $read("Pruned 4 rows (login=1, reset=1, binding=1, line=2, chat=1).\n")['status']);
         $result = $read($rows."Storage privacy cleanup: migrated_attachments=2, orphan_avatars=1.\n");
         $this->assertSame('succeeded', $result['status']);
         $this->assertSame(3, $result['processed_count']);
@@ -279,7 +285,7 @@ class SchedulerEvidenceTest extends TestCase
             'reconcile-nightly' => "Checked: 3 courses | Mismatches: 3 | Report: /private/path\nCauses: {\"attendance_ahead\":2,\"ledger_ahead\":1}\n",
             'student-signin-close-orphans' => "Closed 0 orphan StudentSignIn record(s).\n",
             'rfid-prune-pending' => "Deleted 0 pending swipes.\n",
-            'privacy-prune-logs' => "Pruned 0 rows (login=0, reset=0, binding=0, chat=0).\n",
+            'privacy-prune-logs' => "Pruned 0 rows (login=0, reset=0, binding=0, line=0, chat=0).\n",
             'learning-records-drift-check' => "Drift counts: {\"null_class_session_id\":0}\n",
             'sessions-audit-stranded' => "{\"as_of\":\"2037-01-02\",\"stranded_courses\":0,\"stranded_sessions\":0}\n",
             'sessions-generate-forward' => "=== EXECUTE sessions:generate-forward (horizon=4w, courses=2) ===\n---\ncourses_planned=1 courses_skipped=1 slots_planned=3 sessions_created=3\n",
@@ -299,7 +305,8 @@ class SchedulerEvidenceTest extends TestCase
                 +----------------------------+-------+-----------------------------------------+
                 | revenue_at_risk_sessions   | 12    | prepaid sessions owed                   |
                 | revenue_at_risk_amount     | 24000 | estimated NT$ owed                      |
-                | unpaid_active_courses      | 2     | active courses flagged unpaid           |
+                | unpaid_bills               | 2     | same count as the billing screen        |
+                | awaiting_confirmation_bills | 1    | reported paid, not confirmed            |
                 | retention_risk_students    | 5     | active students with no upcoming class  |
                 | dq_attended_no_LR          | 0     | attended sessions with no record        |
                 | dq_cross_sc_dup            | 1     | cross-contract duplicates               |

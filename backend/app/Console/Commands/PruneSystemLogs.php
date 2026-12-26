@@ -2,12 +2,15 @@
 
 namespace App\Console\Commands;
 
+use App\Models\AssistantSentence;
 use App\Models\ChatMessage;
+use App\Models\LineParentMessage;
 use App\Models\ParentBindingAttempt;
 use App\Models\PasswordResetRequest;
 use App\Models\User;
 use App\Models\UserLoginActivity;
 use App\Services\LegacyAttachmentMigration;
+use App\Services\Line\ParentMessageLog;
 use App\Support\PublicAvatarUrl;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
@@ -17,8 +20,9 @@ use League\Flysystem\FilesystemException;
 
 /**
  * 資料保存期限 (Founder 2026-11-17, #889 option A; extended #6278): system logs are kept only while useful.
- * Money, students and lessons are never touched here. Windows: login history 1 year; password-reset
- * requests 30 days; parent binding attempts 90 days (parent-binding:report reads up to 90); deleted chat
+ * Money, students and lessons are never touched here. Windows: login history 1 year; assistant sentence shapes
+ * 180 days (#6468); password-reset requests 30 days; parent binding attempts 90 days (parent-binding:report
+ * reads up to 90); parents' LINE messages 90 days (#6440); deleted chat
  * messages >30 days lose text and attachments while keeping their 「已刪除」 placeholder; legacy public-disk
  * bug/chat attachments migrate to private local disk with SHA-256 verification before removing the public copy;
  * unreferenced orphan avatar files under public/avatars/ are swept nightly.
@@ -33,8 +37,14 @@ class PruneSystemLogs extends Command
     {
         $counts = [
             'login' => UserLoginActivity::query()->where('created_at', '<', now()->subYear())->delete(),
+            // A deploy serves the new code shortly before it migrates; the other logs must still be pruned then.
+            'assistant' => Schema::hasTable('assistant_sentences')
+                ? AssistantSentence::query()->where('created_on', '<', now()->subDays(AssistantSentence::KEEP_DAYS)->toDateString())->delete() : 0,
             'reset' => PasswordResetRequest::query()->where('created_at', '<', now()->subDays(30))->delete(),
             'binding' => ParentBindingAttempt::query()->where('occurred_at', '<', now()->subDays(90))->delete(),
+            // A deploy serves the new code shortly before it migrates; the other logs must still be pruned then.
+            'line' => Schema::hasTable('line_parent_messages')
+                ? LineParentMessage::query()->where('sent_at', '<', now()->subDays(ParentMessageLog::RETENTION_DAYS))->delete() : 0,
         ];
         $migration = new LegacyAttachmentMigration(Storage::disk('public'), Storage::disk('local'));
         $stale = $migration->retryCleanup();

@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\AuthToken;
 use App\Models\Campus;
 use App\Models\ClassSession;
+use App\Models\Invoice;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
@@ -32,6 +33,9 @@ final class DirectorBriefingAndSlotsToolTest extends TestCase
         $teacher = $this->createUser('T', 'briefing_teacher', $campusId, name: '林老師');
         $student = $this->createStudent($campusId, '敏感學生全名測試');
         $course = $this->createCourse($teacher->id, $student->id, paid: 0);
+        Invoice::create(['StudentID' => $student->id, 'StudentClassID' => $course->ID, 'IssueDate' => now()->toDateString(),
+            'TotalAmount' => 500, 'PaidAmount' => 0, 'Status' => 'unpaid', 'Note' => '']);
+        $this->createCourse($teacher->id, $student->id, paid: 1); // paid by the old flag only: 需核對, not 未繳
 
         $today = Carbon::today('Asia/Taipei')->toDateString();
         ClassSession::create([
@@ -52,7 +56,9 @@ final class DirectorBriefingAndSlotsToolTest extends TestCase
         $this->assertSame(1, $data['today_roll_call']['roll_call_total']);
         $this->assertSame(1, $data['today_roll_call']['pending']);
         $this->assertGreaterThanOrEqual(1, $data['sessions_next_7d']);
-        $this->assertGreaterThanOrEqual(1, $data['unpaid_active_courses']);
+        $this->assertSame(1, $data['unpaid_bills']);
+        $this->assertSame(0, $data['awaiting_confirmation_bills']);
+        $this->assertArrayNotHasKey('unpaid_active_courses', $data);
         $this->assertStringEndsWith('/?app_page=attendance', $data['links']['attendance']);
         $this->assertStringEndsWith('/?app_page=calendar', $data['links']['calendar']);
         $this->assertStringEndsWith('/?app_page=tuition-collect', $data['links']['billing']);

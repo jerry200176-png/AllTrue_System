@@ -20,6 +20,7 @@
 | `Student.parent_name` / `parent_phone` | 監護人識別資料 | 沒有獨立的緊急聯絡人表；隨學生刪除一起清除。 |
 | `student_line_bindings` | `line_user_id`、`student_id`、`campus_id`、`verified_at` | 家長 LINE 帳號綁定學生，用於通知。✅ `#5736`（`8dc07bbba`）起已納入 `StudentController::purgeStudentRecords()` 隨學生刪除一併清除。 |
 | `parent_binding_attempts` | `phone_fingerprint`、`student_id`、`campus_id` 等 | 家長綁定嘗試的 append-only 觀察紀錄（migration 註解明確標示「非驗證真相」）。✅ `#5421` 起由 `privacy:prune-logs` 每日清除逾 90 天紀錄。 |
+| `line_parent_messages` | `line_user_id`、`student_ids`、`body`（家長傳來的文字，自由文字） | 家長在分校 LINE 官方帳號一對一傳來的文字（`#6440`），用途：主任回覆、找出看不懂的說法。各分校開關預設關閉；`privacy:prune-logs` 沒排程時，開關打開也不會存。**存什麼、為什麼**：分校＋LINE 訊息 ID（去重、收回）、傳送時間（算 90 天）、遮過的文字（主任看懂家長在問什麼）；已綁定的人另存 LINE 識別碼和本分校學生 ID（主任回覆給對的人）。沒綁定的人只存遮過的文字，不存 LINE 識別碼，文字裡本分校學生的姓名也換成〔姓名〕。存之前把電話、驗證碼、6 位以上數字、16 碼代碼、信箱換成〔號碼〕〔代碼〕〔信箱〕；綁定指令、群組、貼圖和圖片不存。**認不出來的會留著**：已綁定的人寫的姓名、不在本分校名單上的姓名或小名、用中文字寫的號碼、句子裡沒標明是驗證碼的 4～5 位數字、看起來像時段的 8 碼市話（例如 2311-2222）、其他自由敘述。✅ 全部列（含沒綁定的人）90 天由 `privacy:prune-logs` 清除；家長收回訊息時立即清空，只留訊息 ID 和時間（開關關閉時收到的收回也留，之後開啟再重送也存不回來）；刪除學生時，寄件人名下含該生的訊息由 `StudentController::purgeStudentRecords()` 同樣清空，避免 LINE 重送又存回來。**開啟任何分校前，要先告知家長。** |
 | `ParentSession` | `StudentID`、`TokenHash`、`ExpiresAt` | 家長入口 session token。已包含在 purge 流程內；`2026_07_24_130000` migration 也已全域過期未驗證的 session（已修復的 P0 隱私事故先例）。 |
 
 ## 3. 上傳檔案（頭像／bug 附件／聊天附件）
@@ -38,6 +39,8 @@
 | 資料表 | 內容 | 保存機制 |
 |---|---|---|
 | `StudentSingIn` / `TeacherSingIn` | RFID 刷卡時間戳、`Memo` 自由文字 | 僅隨學生/老師刪除清除，無獨立保存期限 |
+| `teacher_signin_correction_requests` | 老師申請更正打卡的原時間、申請時間、原因、主任退回原因（自由文字） | 無獨立保存期限，與補卡紀錄同樣留作出勤更正依據（#6558） |
+| `assistant_sentences` | **不存句子，也不存誰打的。** 只有固定選項與是／否：要做什麼（請假、調課、開哪一頁、聽不懂…）、有沒有認出學生、日期寫法、有沒有寫時間、有沒有提到老師或科目、聽懂了沒、打開什麼、結果，加上分校、角色、日期（只到日）。用途：算句數與聽懂比例、看哪一類要加規則 | ✅ 保存 180 天，`privacy:prune-logs` 每日清除（表還沒建好時跳過）。句子不離開瀏覽器，伺服器只收固定選項，所以刪除學生時沒有東西要清。分校只有一位主任時，看得出那位主任哪天用過幾次（#6468） |
 | `PendingSwipe` | `RFID`、`Payload` | ✅ **有保存機制**：`PrunePendingSwipes` command 清除 30 天以上舊資料（`#5421` 後與 `privacy:prune-logs` 同為排程式資料保存清除機制） |
 | `chat_messages` | `body`、`media_url` | 全庫**唯一**有 soft-delete 的表（手動維護的 `deleted_at`，非 Eloquent `SoftDeletes`）；✅ `#5421` 起軟刪除逾 30 天由 `privacy:prune-logs` 清除文字與附件檔（`#5747` 擴充為同時清除 `local` 與 `public` 雙磁碟附件） |
 | `LearningRecord.Content`/`Progress`/`Comment` 等 | 老師對特定學生的自由文字備註 | 僅隨學生刪除清除 |
@@ -70,8 +73,10 @@
 | 帳單、收款、收據 | 10 年（商業會計法：帳簿 10 年、憑證 5 年） | 不刪 | — |
 | 學生姓名、電話、家長、LINE | 停課滿 2 年 | 去識別化，帳務紀錄留著 | 2026-11-17 試跑 0 人符合（最早 2027-10），2027-09 前實作並先送試跑名單給 Founder 核准 |
 | 登入紀錄 `user_login_activities` | 1 年 | 刪除 | `privacy:prune-logs` 每天 03:05 |
+| 主任助理的句型 `assistant_sentences`（#6468；不含句子與姓名） | 180 天 | 刪除 | 同上 |
 | 密碼重設 `password_reset_requests` | 30 天 | 刪除 | 同上 |
 | 家長綁定嘗試 `parent_binding_attempts` | 90 天（`parent-binding:report` 最多查 90 天） | 刪除 | 同上 |
+| 家長的 LINE 訊息 `line_parent_messages`（`#6440`，2026-12-26 選項 A） | 90 天 | 刪除 | 同上 |
 | 已刪除的聊天訊息 `chat_messages` | 刪除後 30 天 | 清掉文字與附件檔，留「已刪除」那一列 | 同上 |
 | 舊公開磁碟附件（`bug-reports/*`、`chat-attachments/*`） | 遷移至私有 `local` disk | SHA-256 核對後刪除 `public` 副本（跳過既有 `/storage/` 絕對路徑） | `privacy:prune-logs` 每天 03:05（`#6278`） |
 | 孤兒頭像檔（`public/avatars/*`） | 不再被任何 `User.AvatarUrl` 引用即清除 | 清除或替換時即時刪原檔；孤兒檔每日清除 | `AuthController`＋`privacy:prune-logs`（`#6278`） |

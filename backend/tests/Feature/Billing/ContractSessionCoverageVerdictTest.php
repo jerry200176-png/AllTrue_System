@@ -34,6 +34,41 @@ class ContractSessionCoverageVerdictTest extends TestCase
         $this->assertSame(['partial', 'partial'], array_column($res->json('sessions'), 'payment'));
     }
 
+    /** in-app #686: a shared-plan member reports the plan's remaining lessons and no per-course unscheduled count. */
+    public function test_shared_plan_member_reports_the_plan_remaining_count(): void
+    {
+        $course = $this->course([], ['SessionCount' => 0], ['2026-08-03']);
+        $sibling = $this->course([], ['SessionCount' => 0, 'SubjectID' => 2], [], \App\Models\Student::findOrFail($course->StudentID));
+        $package = \App\Models\CoursePackage::create([
+            'student_id' => $course->StudentID, 'campus_id' => 1, 'name' => 'Shared', 'billing_mode' => 'session',
+            'total_sessions' => 20, 'remaining_sessions' => 20, 'used_sessions' => 0, 'rate' => 1500, 'rate_unit' => 'session',
+            'class_type' => 'one_on_one', 'paid' => true, 'paid_at' => '2026-08-01', 'stop' => false, 'enabled' => true,
+        ]);
+        foreach ([$course, $sibling] as $member) {
+            $member->update(['PackageID' => $package->id]);
+        }
+        // One lesson used by this course, five by the other subject of the same plan: 20 - 6 = 14 for both.
+        foreach ([[$course, 1], [$sibling, 5]] as [$member, $used]) {
+            for ($i = 0; $i < $used; $i++) {
+                \App\Models\PackageSessionLedger::create(['package_id' => $package->id, 'student_class_id' => $member->ID, 'delta' => -1, 'reason' => "attendance_{$member->ID}_{$i}"]);
+            }
+        }
+        $token = $this->token();
+
+        foreach ([$course, $sibling] as $member) {
+            $this->getJson("/api/v1/accounting/contracts/{$member->ID}/sessions", ['Authorization' => 'Bearer ' . $token])->assertOk()
+                ->assertJsonPath('unscheduled_count', 0)->assertJsonPath('package_remaining_sessions', 14);
+        }
+    }
+
+    public function test_ordinary_course_reports_no_plan_remaining_count(): void
+    {
+        $course = $this->course([], ['SessionCount' => 10], ['2026-08-03']);
+
+        $this->getJson("/api/v1/accounting/contracts/{$course->ID}/sessions", ['Authorization' => 'Bearer ' . $this->token()])->assertOk()
+            ->assertJsonPath('package_remaining_sessions', null)->assertJsonPath('unscheduled_count', 9);
+    }
+
     public function test_monthly_coverage_reads_sessions_and_payments_in_bulk(): void
     {
         $course = $this->course([

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Helpers\FeatureFlag;
 use App\Models\Student;
 use App\Services\Line\LinePush;
+use App\Services\Line\ParentMessageLog;
 use App\Models\StudentLineBinding;
 use App\Models\SecurityAuditEvent;
 use App\Models\SystemSetting;
@@ -114,6 +115,10 @@ class LineWebhookController extends Controller
                 $text        = $event['message']['text'] ?? '';
                 $replyToken  = $event['replyToken'] ?? null;
                 $this->handleMessage($lineUserId, $text, $replyToken, $campus);
+                app(ParentMessageLog::class)->record($event, (int) $campus->id);
+                break;
+            case 'unsend':
+                app(ParentMessageLog::class)->forget($event, (int) $campus->id);
                 break;
         }
     }
@@ -302,12 +307,16 @@ class LineWebhookController extends Controller
             return;
         }
         try {
-            // Bind and consume commit together: a lost race on the code rolls the binding back.
-            DB::transaction(function () use ($student, $lineUserId, $pairing, $credential) {
-                $binding = $this->bindStudent($student, $lineUserId, 'pairing_code');
-                if (!$pairing->consume($credential, (int) $binding->getKey())) {
-                    throw new \RuntimeException('pairing code already consumed');
-                }
+            // #4335: acquire per-LINE lock outside DB::transaction() so pairing-code bind
+            // and login/revoke always follow the same GET_LOCK -> InnoDB lock order.
+            app(\App\Services\ParentBinding\LineSubjectAccessLock::class)->withLock($lineUserId, function () use ($student, $lineUserId, $pairing, $credential) {
+                // Bind and consume commit together: a lost race on the code rolls the binding back.
+                DB::transaction(function () use ($student, $lineUserId, $pairing, $credential) {
+                    $binding = $this->bindStudent($student, $lineUserId, 'pairing_code');
+                    if (!$pairing->consume($credential, (int) $binding->getKey())) {
+                        throw new \RuntimeException('pairing code already consumed');
+                    }
+                });
             });
         } catch (\Throwable $e) {
             Log::warning('line.pairing_code.bind_failed', ['campus_id' => $campusId, 'error_class' => $e::class]);

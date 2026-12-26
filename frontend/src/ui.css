@@ -5,10 +5,9 @@
  *   Drop the prefix only after the legacy CSS is retired.
  * - `important`: styles.css has unlayered resets (`* { margin:0; padding:0 }`, `button { ... }`) that would
  *   beat layered utilities; important utilities win over them.
- * - `source(none)` + @source: only classes used under components/ui are generated, so legacy class names
- *   (.flex, .border ...) are not hijacked. Widen @source when a page migrates to the template.
- * - Every file that uses a `tw:` class must be listed here: an unlisted file gets no utilities and renders unstyled with no error.
- *   components/ui/__tests__/ui-css-source-coverage.test.js fails when one is missing.
+ * - `source(none)` + directory-level `@source`: only `tw:` utilities used under App.vue, components/, and pages/ are generated, so legacy class names
+ *   (.flex, .border ...) are never hijacked and parallel PRs adding new components/pages stop colliding on this file (#6617).
+ *   components/ui/__tests__/ui-css-source-coverage.test.js fails if a `tw:` class appears outside covered `@source` paths.
  * - Variables are namespaced `--ui-*` because styles.css already owns --primary/--accent/--border/--bg (legacy meaning).
  * - Colors: every shadcn variable below references a --ds-* token in styles.css. Never copy hex here.
  */
@@ -16,110 +15,8 @@
 @import "tailwindcss/utilities.css" layer(utilities) prefix(tw) important source(none);
 @import "tw-animate-css";
 @source "./App.vue";
-@source "./components/LinePairingDialog.vue";
-@source "./components/McpConnectorPanel.vue";
-@source "./components/DirectorTeacherLinkCard.vue";
-@source "./components/defineAsyncPage.js";
-@source "./components/ui";
-@source "./components/BugReportAttachment.vue";
-@source "./components/BugReportLoggedReview.vue";
-@source "./components/BugReportLauncher.vue";
-@source "./components/AmbientMusicPlayer.vue";
-@source "./components/HubTabBar.vue";
-@source "./components/app-overlay";
-@source "./components/parent";
-@source "./pages/DirectorDashboard.vue";
-@source "./pages/AdmissionInquiriesPage.vue";
-@source "./components/TextSizeToggle.vue";
-@source "./components/course-management";
-@source "./pages/CourseManagement.vue";
-@source "./pages/StudentsList.vue";
-@source "./components/StudentCourseSessionRow.vue";
-@source "./pages/TeachersList.vue";
-@source "./pages/SmartCalendar.vue";
-@source "./pages/AttendancePage.vue";
-@source "./pages/TeacherHomePage.vue";
-@source "./pages/TrueFitWorkspacePage.vue";
-@source "./components/AttendanceDisclosureSummary.vue";
-@source "./components/TeacherAdjustModal.vue";
-@source "./components/ReportDiscrepancyModal.vue";
-@source "./components/TeacherLeaveConfirmCard.vue";
-@source "./components/TeacherMonthlyAttendance.vue";
-@source "./components/SchoolNameInput.vue";
-@source "./components/CourseEditForm.vue";
-@source "./components/CourseEditStatus.vue";
-@source "./components/CoursePaymentDateField.vue";
-@source "./components/students/StudentLearningTimeline.vue";
-@source "./components/students/StudentDiagnosisReport.vue";
-@source "./components/students/StudentLearningPlanGantt.vue";
-@source "./components/students/StudentStudyWeek.vue";
-@source "./components/students/StudyProgressStrip.vue";
-@source "./components/students/ScoreTrendChart.vue";
-@source "./components/release-notes";
-@source "./pages/ReleaseNotesPage.vue";
-@source "./components/schedule-discrepancy";
-@source "./pages/ScheduleDiscrepancyPage.vue";
-@source "./pages/BranchHealthBoard.vue";
-@source "./pages/SubjectSettingsPage.vue";
-@source "./pages/ClassroomManagement.vue";
-@source "./pages/BindingConflictReviewPage.vue";
-@source "./pages/BindingManagementPage.vue";
-@source "./pages/BindingHealthDashboard.vue";
-@source "./pages/LineIntegration.vue";
-@source "./pages/AnnouncementsPage.vue";
-@source "./pages/TuitionCollectionPage.vue";
-@source "./components/tuition/BillList.vue";
-@source "./components/tuition/BillingGuide.vue";
-@source "./components/tuition/ContractCard.vue";
-@source "./components/truefit/TrueFitStageForm.vue";
-@source "./components/tuition/FeeLedgerPanel.vue";
-@source "./components/tuition/LegacyPaidFlagActions.vue";
-@source "./components/tuition/MonthlyDraftsPanel.vue";
-@source "./components/tuition/MonthlyRosterPanel.vue";
-@source "./components/tuition/PaymentAllocation.vue";
-@source "./components/tuition/RefundDialog.vue";
-@source "./components/tuition/WaiveCourseDialog.vue";
-@source "./pages/TeacherEligibilityPage.vue";
-@source "./components/TeacherEligibilityInputPanel.vue";
-@source "./pages/SubjectUnitsTimelinePage.vue";
-@source "./pages/ParttimePayrollPage.vue";
-@source "./components/CurriculumTemplatesPanel.vue";
-@source "./components/ParentTelegramBind.vue";
-@source "./components/SchoolExamPeriodsPanel.vue";
-@source "./components/SchoolMergePanel.vue";
-@source "./components/learning-records/LessonPlanUnits.vue";
-@source "./components/learning-records/LearningScheduleLesson.vue";
-@source "./components/learning-records/LearningRecordExportModal.vue";
-@source "./pages/LearningRecordsPage.vue";
-@source "./components/calendar/RescheduleChainPanel.vue";
-@source "./pages/MyPayPage.vue";
-@source "./components/motion/NumberTicker.vue";
-@source "./components/motion/TextReveal.vue";
-@source "./pages/ExamGradesPage.vue";
-@source "./components/exams/ExamScoreCell.vue";
-@source "./pages/ParentPortal.vue";
-@source "./components/BillingDataQualityCard.vue";
-@source "./components/AiActivityCard.vue";
-@source "./components/calendar/SessionHistorySheet.vue";
-@source "./components/calendar/DayTabsBar.vue";
-@source "./components/calendar/TeacherColumnHeader.vue";
-@source "./components/calendar/CalendarPrintDialog.vue";
-@source "./components/calendar/CalendarCoursePreview.vue";
-@source "./components/calendar/modals/CalendarSessionEditModal.vue";
-@source "./components/calendar/modals/CalendarLeaveModal.vue";
-@source "./components/calendar/modals/CalendarSubstituteLegacyModal.vue";
-@source "./components/calendar/modals/CalendarExtraLessonModal.vue";
-@source "./components/calendar/modals/CalendarRescheduleModal.vue";
-@source "./components/calendar/TrialHoldDialog.vue";
-@source "./components/BillCorrectionDialog.vue";
-@source "./components/ReceiptMoveDialog.vue";
-@source "./components/MonthlyBillingReview.vue";
-@source "./pages/BillCorrectionLogPage.vue";
-@source "./pages/BugReportsPage.vue";
-@source "./components/PaymentEntryModal.vue";
-@source "./components/PaymentSlipModal.vue";
-@source "./components/ReceiptModal.vue";
-@source "./components/exams/ExamTranscript.vue";
+@source "./components";
+@source "./pages";
 
 /* Light theme only. Dark comes later: add a `.dark { ... }` block remapping these to dark --ds-* tokens. */
 :root {

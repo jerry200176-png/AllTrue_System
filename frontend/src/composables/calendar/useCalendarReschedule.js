@@ -7,6 +7,7 @@ import {
 } from '../../lib/calendarFormat.js';
 import {
   formatRescheduleSuccessMessage,
+  rescheduleReceipt,
   formatRescheduleFailure,
 } from '../../lib/scheduleDisplay.js';
 import { captureRequestScope } from '../../lib/requestScope.js';
@@ -37,6 +38,7 @@ export function useCalendarReschedule({
   courses,
   sessionDatesByCourseId,
   exceptions,
+  onCommitted,
 }) {
   const showRescheduleModal = ref(false);
   const rescheduleSubmitting = ref(false);
@@ -157,11 +159,12 @@ export function useCalendarReschedule({
       const token = await getToken();
       if (!owns()) return;
       const result = await commitReschedule({ token, payload });
+      onCommitted?.(submitted);
       if (!owns()) return;
       showRescheduleModal.value = false;
       await loadCourses();
       if (!current()) return;
-      alert(receipt);
+      alert(rescheduleReceipt(receipt, result));
       return result.committed;
     } catch (error) {
       if (owns()) rescheduleError.value = formatRescheduleFailure(error);

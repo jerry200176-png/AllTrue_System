@@ -4,13 +4,14 @@ import { trackAdoptionEvent } from '../../lib/adoptionTelemetry';
 import { sessionViewModelFromEnsureProjected, sessionViewModelPatchFromApi } from '../../lib/classSessionsApi';
 import {
   formatRescheduleSuccessMessage,
+  rescheduleReceipt,
   formatRescheduleConflictStudents,
   humanizeRescheduleFailure,
   uniqueScheduleBlockers,
 } from '../../lib/scheduleDisplay';
 import { getSubjectLabel } from '../../lib/constants';
 import { commitReschedule } from '../../lib/rescheduleApi';
-import { canMaterializeProjectedSession, canCancelPausedProjectedSession } from '../../lib/sessionPlanningStatus';
+import { canMaterializeProjectedSession, canCancelPausedProjectedSession, projectedSessionLabel } from '../../lib/sessionPlanningStatus';
 import { SESSION_STATUS_LABELS, SESSION_STATUS_TRANSITIONS } from '../../lib/sessionStatus';
 import { undoLeaveWithPreview } from '../../lib/leaveUndo';
 import { askConfirm } from '../useConfirmDialog';
@@ -74,7 +75,7 @@ export function useSessionEditFlow({
       || String(course?.status || '').toLowerCase() === 'inactive';
     chipActionDialog.value = {
       kind: paused ? 'projected_paused_info' : 'projected_quick_add',
-      title: paused ? '課程暫停中' : '這是預排日期，尚未建立正式堂次',
+      title: paused ? '課程暫停中' : `這是${projectedSessionLabel(dateYmdNorm)}日期，尚未建立正式堂次`,
       message: paused
         ? '課程暫停中，恢復後才會排課；這個日期不會上課。'
         : '堂數制不會自動產生可編輯堂次。請確認後手動補排；直接推算建立僅適用月結固定時段。',
@@ -541,7 +542,7 @@ export function useSessionEditFlow({
 
       const bid = Number(typeof branchId === 'object' ? branchId.value : branchId) || 0;
       const course = form.course;
-      await commitReschedule({
+      const result = await commitReschedule({
         token,
         payload: {
           student_class_id: form.student_class_id || course.id,
@@ -555,7 +556,7 @@ export function useSessionEditFlow({
       });
 
       closeSessionEdit();
-      alert(formatRescheduleSuccessMessage({
+      alert(rescheduleReceipt(formatRescheduleSuccessMessage({
         studentName: course.student_name || form.student_name,
         subject: getSubjectLabel(form.subject) || form.subject,
         originalDate: form.session_date,
@@ -564,7 +565,7 @@ export function useSessionEditFlow({
         newDate,
         newStart: slot.start,
         newEnd: slot.end,
-      }));
+      }), result));
       trackAdoptionEvent('flow_submitted', bid, { flow: 'reschedule', source: 'session-edit-atomic' });
       await loadCourses();
     } catch (error) {

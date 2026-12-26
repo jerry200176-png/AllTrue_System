@@ -33,10 +33,10 @@ describe('學生帳務 · 撤銷收據被拒絕後', () => {
     const { mountIt } = setup({ ok: false, status: 422, json: async () => ({ message: REFUSAL, code: 'void_invoice_mismatch', reason: 'invoice_other_owner' }) });
     const w = mountIt();
     await flushPromises();
-    expect(w.findAll('button.ledger-action--danger').length).toBe(1); // offered before the first try
+    expect(w.findAll('button.ledger-action--danger, button[data-ledger-action="danger"]').length).toBe(1); // offered before the first try
     await withReason(w, () => w.vm.voidReport(9), '收據開錯');
     await flushPromises();
-    expect(w.findAll('button.ledger-action--danger').length).toBe(0); // no second dead-end click
+    expect(w.findAll('button.ledger-action--danger, button[data-ledger-action="danger"]').length).toBe(0); // no second dead-end click
     const refused = w.find('[data-testid="ledger-void-refused"]');
     expect(refused.exists()).toBe(true);
     expect(refused.text()).toContain('這裡不能撤銷');
@@ -50,7 +50,7 @@ describe('學生帳務 · 撤銷收據被拒絕後', () => {
     await flushPromises();
     await withReason(w, () => w.vm.voidReport(9), '收據開錯');
     await flushPromises();
-    expect(w.findAll('button.ledger-action--danger').length).toBe(1);
+    expect(w.findAll('button.ledger-action--danger, button[data-ledger-action="danger"]').length).toBe(1);
     expect(w.find('[data-testid="ledger-void-refused"]').exists()).toBe(false);
     expect(w.find('[data-testid="ledger-action-error"]').text()).toContain('系統管理員');
   });
@@ -61,7 +61,7 @@ describe('學生帳務 · 撤銷收據被拒絕後', () => {
     await flushPromises();
     await withReason(w, () => w.vm.voidReport(9), '收據開錯');
     await flushPromises();
-    expect(w.findAll('button.ledger-action--danger').length).toBe(1);
+    expect(w.findAll('button.ledger-action--danger, button[data-ledger-action="danger"]').length).toBe(1);
     expect(w.find('[data-testid="ledger-void-refused"]').exists()).toBe(false);
   });
 

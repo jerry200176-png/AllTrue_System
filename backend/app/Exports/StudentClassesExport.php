@@ -2,15 +2,28 @@
 
 namespace App\Exports;
 
+use App\Models\Student;
 use App\Models\StudentClass;
+use App\Services\LessonBalance;
+use Illuminate\Support\Facades\DB;
 use Maatwebsite\Excel\Concerns\FromCollection;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 
 class StudentClassesExport implements FromCollection, WithHeadings
 {
+    /**
+     * @param int[]|null $planCampusIds campuses whose shared-plan figures the caller may read; null = every campus
+     * (super_admin). The rows themselves are not limited by this.
+     */
+    public function __construct(private ?array $planCampusIds = [])
+    {
+    }
+
     public function collection()
     {
-        return StudentClass::all([
+        // #6612: the lesson balance is not a column to copy; a shared-plan member shows its plan's. package_id tells which
+        // rows share one plan, so the same balance is not added up once per subject.
+        $rows = StudentClass::query()->get([
             'ID',
             'StudentID',
             'GradeID',
@@ -46,10 +59,23 @@ class StudentClassesExport implements FromCollection, WithHeadings
             'room_id',
             'ScheduleMode',
             'SessionCount',
-            'RemainingSessions',
+            DB::raw('NULL as remaining_sessions'),
             'MDate',
             'Stop',
+            'PackageID',
         ]);
+        // Outside those campuses a course shows only its own stored counter, as before, never a plan's figure or id.
+        $students = $this->planCampusIds === null ? null
+            : Student::query()->whereIn('CampusID', $this->planCampusIds)->pluck('id')->flip();
+        [$inScope, $outside] = $rows->partition(static fn (StudentClass $row): bool => $students === null || $students->has((int) $row->StudentID));
+        $balances = app(LessonBalance::class)->forCourses($inScope->modelKeys())
+            + app(LessonBalance::class)->forContracts($outside->modelKeys());
+
+        return $rows->each(static function (StudentClass $row) use ($balances): void {
+            $balance = $balances[(int) $row->ID] ?? null;
+            $row->setAttribute('remaining_sessions', $balance['remaining'] ?? null);
+            $row->setAttribute('PackageID', $balance['package_id'] ?? null);
+        });
     }
 
     public function headings(): array
@@ -93,6 +119,7 @@ class StudentClassesExport implements FromCollection, WithHeadings
             'remaining_sessions',
             'mdate',
             'stop',
+            'package_id',
         ];
     }
 }

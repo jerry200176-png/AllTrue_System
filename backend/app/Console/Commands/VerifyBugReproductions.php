@@ -4,13 +4,20 @@ namespace App\Console\Commands;
 
 use App\Models\Invoice;
 use App\Models\StudentClass;
+use App\Services\Communication\ClosedCourseReminderCensus;
 use App\Services\Billing\InvoiceAmountParityCensus;
 use App\Services\Billing\PackageMonthBillLineCensus;
 use App\Services\Billing\PaidFlagInvoiceMismatch;
 use App\Services\CrossContractSubjects;
+use App\Services\HeldClassSessionOverlap;
+use App\Services\LessonBalanceMemberCensus;
+use App\Services\LessonBalanceSingleCensus;
 use App\Services\Scheduling\ContractScheduleCensus;
+use App\Services\Scheduling\ContractScheduleUsedUpCensus;
 use App\Services\Scheduling\ScheduleTeacherParityCensus;
 use App\Services\ScheduleGuardService;
+use App\Services\SharedPackagePlanningService;
+use App\Services\SubstituteScheduleService;
 use App\Support\AppClockSql;
 use App\Support\AttendanceStatus;
 use App\Support\ContractPeriod;
@@ -397,10 +404,241 @@ class VerifyBugReproductions extends Command
                 'sql' => ScheduleGuardService::ORPHAN_SCHEDULE_ROWS_SQL,
             ],
             [
+                // Third teacher report at one campus before anyone counted: 60 lessons in 13 plans (2026-12-23).
+                'key' => 'pool_lesson_taught_by_other_subject_teacher',
+                'label' => 'Shared-plan lessons the other subject\'s teacher stands in for (still filed under the first subject)',
+                'issue' => '#6525', 'enforced' => false,
+                'sql' => SubstituteScheduleService::POOL_OTHER_SUBJECT_SUBSTITUTE_SQL,
+            ],
+            [
                 'key' => 'contract_schedule_occupancy',
                 'label' => 'Standalone count contracts above or below purchased lessons (includes unfilled capacity)',
                 'issue' => '#6188/#4991', 'enforced' => false,
                 'census' => ContractScheduleCensus::class,
+            ],
+            [
+                'key' => 'closed_course_in_reminders',
+                'label' => 'Terminally closed courses improperly remaining in renewal packages or director inbox (owed debt tracked separately)',
+                'issue' => '#6187', 'enforced' => false,
+                'census' => ClosedCourseReminderCensus::class,
+            ],
+            [
+                'key' => 'taught_session_end_not_after_start',
+                'label' => 'Taught lessons whose end time is not after the start time (payroll hours come out zero or negative)',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM ClassSession cs
+                          WHERE LOWER(cs.Status) IN ('attended','completed','late')
+                            AND cs.StartTime IS NOT NULL AND cs.StartTime <> ''
+                            AND cs.EndTime IS NOT NULL AND cs.EndTime <> ''
+                            AND SUBSTRING(cs.EndTime, 1, 5) <= SUBSTRING(cs.StartTime, 1, 5)",
+            ],
+            [
+                // #6590 item 4 (other half): end after start but implausibly long, the usual typo for a wrong end time.
+                'key' => 'taught_session_over_five_hours',
+                'label' => 'Taught lessons longer than 5 hours (end after start; a mistyped end time inflates payroll hours)',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM ClassSession cs
+                          WHERE LOWER(cs.Status) IN ('attended','completed','late')
+                            AND cs.StartTime IS NOT NULL AND cs.StartTime <> ''
+                            AND cs.EndTime IS NOT NULL AND cs.EndTime <> ''
+                            AND SUBSTRING(cs.EndTime, 1, 5) > SUBSTRING(cs.StartTime, 1, 5)
+                            AND TIME_TO_SEC(SUBSTRING(cs.EndTime, 1, 5)) - TIME_TO_SEC(SUBSTRING(cs.StartTime, 1, 5)) > 18000",
+            ],
+            [
+                'key' => 'taught_session_without_sign_in',
+                'label' => 'Taught lessons (since 2026-12-01, older than 2 days) with no live sign-in record (part-time hours may be missed; not a full payroll audit)',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM ClassSession cs
+                          WHERE LOWER(cs.Status) IN ('attended','completed','late')
+                            AND cs.SessionDate >= '2026-12-01'
+                            AND cs.SessionDate < DATE_SUB(CAST(:app_today AS DATE), INTERVAL 2 DAY)
+                            AND NOT EXISTS (SELECT 1 FROM StudentSingIn si
+                                            WHERE si.ClassSessionID = cs.id AND si.VoidedAt IS NULL)",
+            ],
+            [
+                'key' => 'invoice_net_payment_out_of_range',
+                'label' => 'Live invoices whose applied balance (positive non-void rows minus every reversal, same rule as Invoice::netPaidSql but not clamped at zero) is below zero or above the bill total',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM Invoice i
+                          JOIN (SELECT p.InvoiceID, SUM(CASE WHEN p.Amount > 0 AND COALESCE(p.Method, '') <> 'void' THEN p.Amount
+                                                           WHEN p.Amount < 0 OR p.Method = 'void' THEN -ABS(p.Amount) ELSE 0 END) AS net
+                                     FROM Payment p GROUP BY p.InvoiceID) np ON np.InvoiceID = i.id
+                          WHERE {$liveBill} AND (np.net < 0 OR np.net > i.TotalAmount)",
+            ],
+            [
+                'key' => 'cancelled_session_with_net_debit',
+                'label' => 'Distinct cancelled lessons that still carry a net debit on a shared-package ledger (delta sum below zero) or a course deduction ledger (net minutes above zero when every event records minutes; otherwise only the deduct/reverse event count, so a NULL-minutes event, which means a whole lesson, is not converted: a minute difference mixed with NULL is NOT covered, follow-up in #6590)',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM (
+                            SELECT l.class_session_id FROM package_session_ledger l
+                            JOIN ClassSession cs ON cs.id = l.class_session_id
+                            WHERE LOWER(cs.Status) = 'cancelled'
+                            GROUP BY l.package_id, l.class_session_id HAVING SUM(l.delta) < 0
+                            UNION
+                            SELECT l.class_session_id FROM session_deduction_ledger l
+                            JOIN ClassSession cs ON cs.id = l.class_session_id
+                            WHERE LOWER(cs.Status) = 'cancelled'
+                            GROUP BY l.student_class_id, l.class_session_id
+                            HAVING IF(SUM(l.minutes IS NULL) = 0,
+                                      SUM(CASE l.event_type WHEN 'deduct' THEN l.minutes WHEN 'reverse' THEN -l.minutes ELSE 0 END),
+                                      SUM(CASE l.event_type WHEN 'deduct' THEN 1 WHEN 'reverse' THEN -1 ELSE 0 END)) > 0) u",
+            ],
+            [
+                // in-app #685: that extra lesson kept the student's new contract out of the slot (student_slot_conflict).
+                // contract_schedule_occupancy sums it with contracts below their count, and reads one-on-one only.
+                'key' => 'used_up_contract_with_future_lesson',
+                'label' => 'Open standalone count contracts, and shared lesson-count plans by the plan balance (`shared_plans` in detail), with no lessons left that still hold a scheduled lesson from today on',
+                'issue' => '#6576', 'enforced' => false,
+                'census' => ContractScheduleUsedUpCensus::class,
+            ],
+            [
+                // remaining_sessions_diverges_from_derived compares two stored columns; this one compares with the lesson records.
+                'key' => 'single_contract_balance_vs_recount',
+                'label' => 'Active standalone count contracts whose stored lessons left differ from the recount of their records',
+                'issue' => '#6612', 'enforced' => false,
+                'census' => LessonBalanceSingleCensus::class,
+            ],
+            [
+                'key' => 'plan_member_balance_vs_plan',
+                'label' => 'Active shared-plan members whose own stored lessons left are filled and differ from the plan (misleads a screen that reads the column)',
+                'issue' => '#6612', 'enforced' => false,
+                'census' => LessonBalanceMemberCensus::class,
+            ],
+            [
+                // #6590 item 2: broader than count_bill_above_charge_paid_in_full (which only catches bill > charge when the fee
+                // itself is fully paid). Catches any standalone count course whose lone live, header-only, underpaid positive bill
+                // belonging to the same student differs from StudentClass.Charge (either higher or lower). Observe-only.
+                'key' => 'count_bill_total_vs_contract_charge',
+                'label' => 'Standalone count courses with a single same-student live, header-only, not-yet-fully-paid positive bill whose total differs from the contract fee (payment rows are truth; overlaps count_bill_above_charge_paid_in_full)',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM Invoice i
+                          JOIN StudentClass sc ON sc.ID = i.StudentClassID AND i.StudentID = sc.StudentID
+                          WHERE COALESCE(sc.ScheduleMode, 'count') <> 'date'
+                            AND COALESCE(sc.PackageID, 0) = 0
+                            AND LOWER(TRIM(COALESCE(sc.ClassType, ''))) <> 'tutoring'
+                            AND COALESCE(sc.closed_reason, '') NOT IN ('waived', 'refunded')
+                            AND COALESCE(sc.Charge, 0) > 0
+                            AND LOWER(TRIM(COALESCE(i.Status, ''))) NOT IN ('void', 'cancelled', 'estimate')
+                            AND COALESCE(i.TotalAmount, 0) > 0
+                            AND ABS(i.TotalAmount - sc.Charge) >= 0.01
+                            AND " . Invoice::netPaidSql('i') . " < i.TotalAmount
+                            AND NOT EXISTS (SELECT 1 FROM InvoiceItem it WHERE it.InvoiceID = i.id)
+                            AND NOT EXISTS (
+                                SELECT 1 FROM Invoice i2
+                                WHERE i2.id <> i.id
+                                  AND i2.StudentID = sc.StudentID
+                                  AND LOWER(TRIM(COALESCE(i2.Status, ''))) NOT IN ('void', 'cancelled', 'estimate')
+                                  AND (i2.StudentClassID = sc.ID
+                                       OR EXISTS (SELECT 1 FROM InvoiceItem ii2 WHERE ii2.InvoiceID = i2.id AND ii2.StudentClassID = sc.ID))
+                            )",
+            ],
+            [
+                // #6590 item 5: distinct lessons carrying more than one live student sign-in row.
+                // Observe-only; voided rows and non-student PersonType rows are excluded.
+                'key' => 'session_signed_in_twice',
+                'label' => 'Distinct lessons with more than one live (non-voided) student sign-in record',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM (
+                            SELECT si.ClassSessionID
+                            FROM StudentSingIn si
+                            JOIN ClassSession cs ON cs.id = si.ClassSessionID
+                            WHERE si.VoidedAt IS NULL
+                              AND LOWER(TRIM(COALESCE(NULLIF(si.PersonType, ''), 'student'))) IN ('student', 's')
+                            GROUP BY si.ClassSessionID
+                            HAVING COUNT(*) > 1
+                          ) d",
+            ],
+            [
+                // #6665: the same query ClassSession's save guard refuses by, so this counts what predates or bypassed it.
+                'key' => 'student_two_held_lessons_same_slot',
+                'label' => 'Pairs of held lessons of one student that overlap in time, on any contracts (same-start subjects of one group plan excluded)',
+                'issue' => '#6665', 'enforced' => false,
+                'census' => HeldClassSessionOverlap::class,
+            ],
+            [
+                // #6590 item 9: the future half of student_two_held_lessons_same_slot. One student booked into two scheduled
+                // lessons that overlap from today on (any contracts). Two subjects of one group plan that start together are one
+                // lesson (FR-003) and are not counted. Observe-only; a count of pairs.
+                'key' => 'student_two_scheduled_lessons_overlap',
+                'label' => 'Pairs of scheduled lessons from today on that one student has at overlapping times, on any contracts (same-start subjects of one group plan excluded)',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM ClassSession a
+                          JOIN StudentClass ac ON ac.ID = a.StudentClassID
+                          JOIN StudentClass bc ON bc.StudentID = ac.StudentID
+                          JOIN ClassSession b ON b.StudentClassID = bc.ID AND b.SessionDate = a.SessionDate AND b.id > a.id
+                          WHERE a.SessionDate >= CAST(:app_today AS DATE)
+                            AND LOWER(TRIM(COALESCE(a.Status, ''))) = 'scheduled'
+                            AND LOWER(TRIM(COALESCE(b.Status, ''))) = 'scheduled'
+                            AND SUBSTRING(b.StartTime, 1, 5) < SUBSTRING(a.EndTime, 1, 5)
+                            AND SUBSTRING(b.EndTime, 1, 5) > SUBSTRING(a.StartTime, 1, 5)
+                            AND NOT (COALESCE(ac.PackageID, 0) > 0
+                                     AND COALESCE(bc.PackageID, 0) = COALESCE(ac.PackageID, 0)
+                                     AND SUBSTRING(a.StartTime, 1, 5) = SUBSTRING(b.StartTime, 1, 5)
+                                     AND EXISTS (SELECT 1 FROM course_packages gp WHERE gp.id = ac.PackageID
+                                                 AND LOWER(TRIM(COALESCE(gp.class_type, ''))) IN ('" . implode("','", SharedPackagePlanningService::GROUP_CLASS_TYPES) . "')))",
+            ],
+            [
+                // #6590 item 8: shared count-package held lessons (on or after the 2026-04-15 package ledger launch)
+                // carrying no net package_session_ledger debit. Group packages debit once per (SessionDate, HH:MM) slot
+                // (FR-003), matching PackageDeductionService::slotNet (including ledger entries whose original member
+                // later left the package); non-group packages debit per lesson. Monthly and disabled packages are excluded.
+                // An attended or late lesson must be debited, except one a matched swipe made up on a day without a lesson
+                // (Note 'manual-match', PendingSwipeController::createSessionFromSwipe): that is self-study. A `completed` one
+                // may be left uncharged on purpose too (a matched swipe, or a lesson moved into the package; whether `completed`
+                // debits is an open billing decision). Both count only when the course ledger still carries their debit:
+                // charged on the course, missing on the package. That debit must be the lesson's own contract's
+                // (PackageDeductionService::chargedLessons); it is net minutes when every event records them, else the event count
+                // (a NULL means a whole lesson), so a part-lesson give-back mixed with NULL minutes is NOT covered.
+                'key' => 'package_under_debit',
+                'label' => 'Shared count-package attended/late (or course-debited completed) lessons/group slots since 2026-04-15 with no net package_session_ledger debit',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM (
+                            SELECT
+                              p.id AS package_id,
+                              CASE WHEN LOWER(TRIM(COALESCE(p.class_type, ''))) IN ('one_on_two','one_on_three','one_on_many','tutoring')
+                                   THEN CONCAT('g:', cs.SessionDate, ' ', COALESCE(SUBSTRING(cs.StartTime, 1, 5), ''))
+                                   ELSE CONCAT('s:', cs.id)
+                              END AS charge_unit,
+                              CASE WHEN LOWER(TRIM(COALESCE(p.class_type, ''))) IN ('one_on_two','one_on_three','one_on_many','tutoring')
+                                   THEN 1 ELSE 0
+                              END AS is_group,
+                              cs.SessionDate AS session_date,
+                              COALESCE(SUBSTRING(cs.StartTime, 1, 5), '') AS start_hm,
+                              MIN(cs.id) AS sample_session_id
+                            FROM course_packages p
+                            JOIN StudentClass sc ON sc.PackageID = p.id
+                            JOIN ClassSession cs ON cs.StudentClassID = sc.ID
+                            WHERE COALESCE(p.enabled, 1) = 1
+                              AND LOWER(TRIM(COALESCE(NULLIF(p.billing_mode, ''), 'count'))) = 'count'
+                              AND cs.SessionDate >= '2026-04-15'
+                              AND ((LOWER(TRIM(COALESCE(cs.Status, ''))) IN ('attended', 'late') AND TRIM(COALESCE(cs.Note, '')) <> 'manual-match')
+                                   OR (LOWER(TRIM(COALESCE(cs.Status, ''))) IN ('attended', 'late', 'completed')
+                                       AND (SELECT IF(SUM(d.minutes IS NULL) = 0,
+                                                       SUM(CASE d.event_type WHEN 'deduct' THEN d.minutes WHEN 'reverse' THEN -d.minutes ELSE 0 END),
+                                                       SUM(CASE d.event_type WHEN 'deduct' THEN 1 WHEN 'reverse' THEN -1 ELSE 0 END))
+                                            FROM session_deduction_ledger d
+                                            WHERE d.class_session_id = cs.id AND d.student_class_id = cs.StudentClassID) > 0))
+                            GROUP BY p.id, charge_unit, is_group, cs.SessionDate, start_hm
+                          ) u
+                          WHERE (
+                            u.is_group = 0
+                            AND COALESCE((
+                              SELECT SUM(l.delta)
+                              FROM package_session_ledger l
+                              WHERE l.package_id = u.package_id
+                                AND l.class_session_id = u.sample_session_id
+                            ), 0) >= 0
+                          ) OR (
+                            u.is_group = 1
+                            AND COALESCE((
+                              SELECT SUM(l.delta)
+                              FROM package_session_ledger l
+                              JOIN ClassSession cs2 ON cs2.id = l.class_session_id
+                              WHERE l.package_id = u.package_id
+                                AND cs2.SessionDate = u.session_date
+                                AND COALESCE(SUBSTRING(cs2.StartTime, 1, 5), '') = u.start_hm
+                            ), 0) >= 0
+                          )",
             ],
         ];
     }
@@ -432,6 +670,9 @@ class VerifyBugReproductions extends Command
         // a condition added here without registering it there must not ship.
         if (array_column($conditions, 'key') !== SchedulerEvidence::BUG_CONDITION_CODES) {
             throw new \LogicException('bugs:verify-reproductions conditions differ from SchedulerEvidence::BUG_CONDITION_CODES');
+        }
+        if (array_column(array_filter($conditions, static fn (array $c): bool => $c['enforced']), 'key') !== SchedulerEvidence::BUG_ENFORCED_CODES) {
+            throw new \LogicException('bugs:verify-reproductions enforced flags differ from SchedulerEvidence::BUG_ENFORCED_CODES');
         }
 
         foreach ($conditions as $cond) {

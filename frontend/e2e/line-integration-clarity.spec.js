@@ -287,7 +287,7 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
     const parentGuide = page.getByRole('region', { name: '家長綁定說明' });
     await parentGuide.getByRole('button', { name: '複製家長簡版' }).click();
     await expect(parentGuide.getByRole('button', { name: '已複製家長簡版' })).toBeVisible();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('綁定 學生姓名');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('綁定 學生姓名 家長手機\n例：綁定 王小明 0912345678'); // the format the LINE webhook really accepts
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
     expect(savedBodies).toEqual([]);
     expect(notifyBodies).toEqual([]);

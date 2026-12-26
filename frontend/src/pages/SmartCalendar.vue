@@ -146,6 +146,7 @@
                 <Button type="button" variant="outline" :class="control.row" @click="showRoomManager = !showRoomManager" title="管理教室">教室</Button>
                 <Button type="button" :class="control.row" data-guide="calendar-quick-add" @click="openQuickAdd">快速排課</Button>
                 <Button v-if="canHoldTrials" type="button" variant="outline" :class="control.row" data-testid="calendar-trial-hold" @click="openHoldDialog({ hold_date: ymdOfDow(selectedDow) })">試聽暫留</Button>
+                <SchedulingNotesDialog v-if="!isTeacher" :branch-id="props.branchId" :get-token="getToken" :button-class="control.row" />
               </div>
             </div>
           </div>
@@ -692,6 +693,7 @@ import SessionHistorySheet from '../components/calendar/SessionHistorySheet.vue'
 import CalendarLeaveModal from '../components/calendar/modals/CalendarLeaveModal.vue';
 import CalendarRescheduleModal from '../components/calendar/modals/CalendarRescheduleModal.vue';
 import RescheduleChainPanel from '../components/calendar/RescheduleChainPanel.vue';
+import SchedulingNotesDialog from '../components/calendar/SchedulingNotesDialog.vue';
 import CalendarSubstituteLegacyModal from '../components/calendar/modals/CalendarSubstituteLegacyModal.vue';
 import CalendarExtraLessonModal from '../components/calendar/modals/CalendarExtraLessonModal.vue';
 import CalendarPrintDialog from '../components/calendar/CalendarPrintDialog.vue';
@@ -734,6 +736,7 @@ import { useCalendarLeaveExtra } from '../composables/calendar/useCalendarLeaveE
 import { useCalendarSubstitute } from '../composables/calendar/useCalendarSubstitute.js';
 import { useCalendarReschedule } from '../composables/calendar/useCalendarReschedule.js';
 import { useRescheduleChain } from '../composables/calendar/useRescheduleChain.js';
+import { useScheduleSentence } from '../composables/calendar/useScheduleSentence.js';
 import { useSessionRecovery } from '../composables/useSessionRecovery.js';
 import { usePartnerCampuses } from '../composables/usePartnerCampuses';
 import { courseIdOf, normalizeNavigationId, resolveCalendarFocusCourse } from '../lib/workflowNavigationContext.js';
@@ -750,8 +753,9 @@ const props = defineProps({
   initialDate: String,
   resetWeekToken: [String, Number],
   initialIntent: String,
+  initialAction: { type: Object, default: null },
 });
-const emit = defineEmits(['clear-initial-teacher', 'clear-initial-intent', 'clear-initial-context', 'navigate']);
+const emit = defineEmits(['clear-initial-teacher', 'clear-initial-intent', 'clear-initial-context', 'clear-initial-action', 'navigate']);
 
 const isTeacher = computed(() => props.userRole === 'teacher');
 const { partnerCampuses, currentBranchName, loadPartnerCampuses } = usePartnerCampuses(
@@ -1051,15 +1055,8 @@ watch(() => modalForm.value.duration_hours, (newVal) => {
 });
 
 const ratePer2h = ref(2000);
-function syncRatePer2hToModel() {
-  if (!modalForm.value) return;
-  modalForm.value.rate_per_30min = Math.max(0, Math.round(Number(ratePer2h.value) || 0));
-}
 function syncRatePer2hFromModel() {
   ratePer2h.value = modalForm.value?.rate_per_30min ?? 0;
-}
-function syncRatePer2hBeforeSubmitModal() {
-  syncRatePer2hToModel();
 }
 
 // #740 Step 3：getTeacherColor（含 memo 快取 palette/teacherColorMap）已剝離至
@@ -1168,6 +1165,7 @@ const {
   supabase,
   branchId: computed(() => props.branchId),
   userRole: computed(() => props.userRole),
+  onLeaveCommitted: (form) => sentenceCommitted(form),
   onLeaveShiftSuccess: () => toastRef.value?.show?.({ title: '請假與續約順延已完成', variant: 'success', durationMs: 4000 }),
   showModal,
   modalForm,
@@ -1219,11 +1217,13 @@ const {
   exceptions,
   getSubjectLabel,
   lessonDisplay,
+  onCommitted: (form) => sentenceCommitted(form),
 });
 
 // #6468: when the new slot is taken, propose which other lesson to move.
 const { visible: chainVisible, choosing: chainChoosing, submitting: chainSubmitting, panel: chainPanel, on: chainOn } = useRescheduleChain({
   branchId: computed(() => props.branchId), show: showRescheduleModal, form: rescheduleForm, preview: reschedulePreview, error: rescheduleError, getToken,
+  onCommitted: (form) => sentenceCommitted(form),
   onApplied: async () => { showRescheduleModal.value = false; await loadCourses(); toastRef.value?.show?.({ title: '兩堂都調好了，之後每週照舊', variant: 'success', durationMs: 4000 }); },
 });
 
@@ -2552,87 +2552,6 @@ const loadCourseEvalRecords = async (courseId) => {
   evalRecordsStatus.value = status;
 };
 
-const submitModal = async () => {
-  syncRatePer2hBeforeSubmitModal();
-  if (!modalForm.value.student_id) { alert('請選擇學生'); return; }
-  if (!modalForm.value.teacher_id) { alert('請選擇老師'); return; }
-  if (modalForm.value.payment_type === 'monthly') {
-    if (!modalForm.value.settlement_day) { alert('月結課請選擇結算日'); return; }
-    if ((Number(modalForm.value.monthly_sessions) || 0) <= 0) { alert('月結課請輸入本月預排堂數'); return; }
-  }
-  if (!editingCourseId.value && (modalForm.value.days_of_week || []).length === 0) {
-    alert('請至少選擇一個排課日（一～日）'); return;
-  }
-  if (conflictWarning.value) { alert('衝堂！無法儲存，請調整老師或時段。'); return; }
-  const endTime = computeEndTime(modalForm.value.start_time, modalForm.value.duration_hours);
-
-  const norm = (t) => (t ? String(t).trim().slice(0, 5) : '');
-  const payload = {
-    student_id: modalForm.value.student_id,
-    branch_id: props.branchId,
-    subject: modalForm.value.subject,
-    teacher_id: modalForm.value.teacher_id || null,
-    class_type: modalForm.value.class_type,
-    start_time: normalizeTimeTo30(modalForm.value.start_time),
-    end_time: endTime,
-    duration_hours: modalForm.value.duration_hours,
-    rate_per_30min: modalForm.value.rate_per_30min,
-    payment_type: modalForm.value.payment_type || 'session',
-    settlement_day: modalForm.value.payment_type === 'monthly' ? modalForm.value.settlement_day || null : null,
-    monthly_sessions: modalForm.value.payment_type === 'monthly' ? Math.max(1, Number(modalForm.value.monthly_sessions) || 1) : null,
-    first_class_date: modalForm.value.first_class_date || null,
-    weeks: modalForm.value.weeks || [1, 2, 3, 4, 5]
-  };
-
-  if (editingCourseId.value) {
-    if (modalForm.value.payment_type === 'session') {
-      payload.remaining_sessions = modalForm.value.remaining_sessions;
-    }
-    const current = courses.value.find((c) => c.id === editingCourseId.value);
-    const siblingIds = current
-      ? courses.value
-          .filter(
-            (c) =>
-              c.student_id === current.student_id &&
-              c.subject === current.subject &&
-              String(c.teacher_id ?? '') === String(current.teacher_id ?? '') &&
-              norm(c.start_time) === norm(current.start_time) &&
-              norm(c.end_time) === norm(current.end_time)
-          )
-          .map((c) => c.id)
-      : [editingCourseId.value];
-    for (const id of siblingIds) {
-      const res = await supabase.from('student-classes').update(payload).eq('id', id);
-      if (res.error) {
-        alert(res.error.message || '儲存失敗，請稍後再試');
-        return;
-      }
-    }
-  } else {
-    const days = (modalForm.value.days_of_week || []).length > 0 ? modalForm.value.days_of_week : [modalForm.value.day_of_week || 1];
-
-    payload.day_of_week = days[0];
-    payload.days_of_week = days;
-    if (modalForm.value.payment_type === 'session') {
-      const purchased = modalForm.value.sessions_purchased || 8;
-      payload.sessions_purchased = purchased;
-      const usedSessions = Math.max(0, modalForm.value.sessions_used || 0);
-      payload.sessions_used = usedSessions;
-      payload.remaining_sessions = Math.max(0, purchased - usedSessions);
-    }
-    const res = await supabase.from('student-classes').insert(payload);
-    if (res.error) {
-      alert(res.error.message || '儲存失敗，請稍後再試');
-      return;
-    }
-  }
-
-  editingActionDate.value = '';
-  showModal.value = false;
-  await loadCourses();
-  alert('已儲存');
-};
-
 const deleteException = async () => {
   const exc = editingException.value;
   if (!exc || deletingException.value) return;
@@ -2903,7 +2822,10 @@ const submitMoveContract = async () => {
       + ' → ' + preview.after[k].remaining_sessions;
     const warn = preview.warnings.length ? '\n\n注意：' + preview.warnings.join('；') : '';
     if (!confirm('確定把本堂從合約 #' + preview.old_student_class_id + ' 改到 #' + preview.new_student_class_id + '？\n\n'
-      + line('old', '原合約') + '\n' + line('new', '目標合約') + warn + '\n\n如需還原，再改回原合約即可。')) {
+      + line('old', '原合約') + '\n' + line('new', '目標合約') + warn + '\n\n'
+      + (mc.targets.find((t) => Number(t.id) === body.new_student_class_id)?.other_subject
+        ? '這堂會改成另一科的課，當天的代課紀錄會一併收掉，共用堂數不變。如需還原請回報。'
+        : '如需還原，再改回原合約即可。'))) {
       mc.submitting = false;
       return;
     }
@@ -2936,6 +2858,14 @@ const restoreCancelledSession = async () => {
     alert(e.message || '復原失敗，請重新整理後再試');
   }
 };
+
+// #6468: a sentence typed on the home page opens the same dialogs as a card click.
+const { committed: sentenceCommitted } = useScheduleSentence({
+  action: computed(() => props.initialAction), branchId: computed(() => props.branchId), clearAction: () => emit('clear-initial-action'),
+  calendarLoading, lastCalendarFetch, filterTeacherId, filteredCourses, dateOfDow: getDisplayDateFull, isCancelled: isSessionCancelledOnDate,
+  tell: (message) => calendarToast.warning(message), showModal,
+  findSessionRow: findSessionRowForCell, selectLesson: onCourseClick, openLeaveModal, openRescheduleModal, rescheduleForm, onRescheduleNewStartChange,
+  showLeaveModal, leaveForm, showRescheduleModal });
 
 // ===== Right-click context menu =====
 const onCourseRightClick = (course, date, event) => {
@@ -3071,7 +3001,7 @@ watch(
   },
 );
 
-watch(() => props.resetWeekToken, () => { focusCalendarToday(); }, { immediate: true });
+watch(() => props.resetWeekToken, () => { focusCalendarToday(); if (props.initialDate) jumpToDateWeek(props.initialDate); }, { immediate: true }); // kept alive, this runs after the focus watcher: keep the asked-for date
 watch(
   [selectedDateStr, dayViewTeacherColumns, () => props.branchId, isWeekOverview, isTeacher],
   loadCrossCampusBusySlots,

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\AttendanceSubjectGuard;
 use App\Exceptions\SlotOccupiedException;
 use App\Models\ClassSession;
 use App\Models\CourseContractGroupMember;
@@ -31,6 +32,8 @@ use App\Services\SessionDeductionService;
 use App\Services\SessionProjectionReadService;
 use App\Services\SubstituteService;
 use App\Services\Scheduling\ClassSessionContractReassigner;
+use App\Services\Scheduling\LessonNotHeld;
+use App\Services\Scheduling\PoolLessonAttendance;
 use App\Services\Scheduling\MonthlyClassSessionPlan;
 use App\Support\TeacherProfileDirectory;
 use App\Support\TeachingCampus;
@@ -140,6 +143,12 @@ class ClassSessionController extends Controller
             ->paginate($perPage);
 
         $rows->getCollection()->transform(fn ($row) => $this->transformClassSessionIndexRow($row));
+        $review = AttendanceSubjectGuard::needingReview($rows->getCollection()
+            ->filter(fn ($row) => $row->status === 'scheduled' && $row->teacher_id !== $row->contract_teacher_id)
+            ->map(fn ($row) => [(int) $row->student_class_id, (int) $row->teacher_id]));
+        foreach ($rows->items() as $row) {
+            $row->subject_review_required = $row->status === 'scheduled' && isset($review[$row->student_class_id][$row->teacher_id]);
+        }
 
         $byClass = $this->buildByClassMapFromItems($rows->items());
 
@@ -523,14 +532,15 @@ class ClassSessionController extends Controller
         $classIds = $classes->pluck('ID')->map(fn ($v) => (int) $v)->all();
         $existingSessionsByClass = [];
         if (!empty($classIds)) {
-            ClassSession::whereIn('StudentClassID', $classIds)
+            $rows = ClassSession::whereIn('StudentClassID', $classIds)
                 ->orderBy('SessionDate')
                 ->orderBy('StartTime')
                 ->orderBy('id')
-                ->get()
-                ->each(function ($row) use (&$existingSessionsByClass) {
-                    $existingSessionsByClass[(int) $row->StudentClassID][] = $row;
-                });
+                ->get();
+            LessonNotHeld::flag($rows);
+            foreach ($rows as $row) {
+                $existingSessionsByClass[(int) $row->StudentClassID][] = $row;
+            }
         }
 
         $contractSchedule = app(\App\Services\Scheduling\ContractSessionSchedule::class);
@@ -969,23 +979,18 @@ class ClassSessionController extends Controller
         $newStatus = strtolower(trim((string) $data['status']));
 
         if ($currentStatus === $newStatus) {
-            if (in_array($newStatus, ['cancelled', 'leave', 'leave_adjusted', 'excused'], true)) {
-                $sameStatusReason = trim((string) ($data['reason'] ?? ''))
-                    ?: ($newStatus === 'cancelled'
-                        ? CourseLeaveCascadeService::VOID_REASON_CANCELLED
-                        : '單堂標記請假');
-                $this->voidAttendanceArtifacts(
-                    $session,
-                    $authUserId,
-                    $sameStatusReason
-                );
-            }
             // One transaction: a retimed package lesson's ledger fix commits or rolls back with its new time (#4455). Decide
             // against the row locked here (lesson first, a locking read), not the model loaded before an overlapping edit.
-            $session = DB::transaction(function () use ($session, $data) {
+            $session = DB::transaction(function () use ($session, $data, $newStatus, $authUserId) {
                 /** @var ClassSession|null $locked */
                 $locked = ClassSession::query()->whereKey($session->id)->lockForUpdate()->first();
                 abort_if($locked === null, 404, '找不到該堂次');
+                if (in_array($newStatus, ['cancelled', 'leave', 'leave_adjusted', 'excused'], true)) {
+                    // #6627: a restore that committed after the read above brought the attendance back; do not void it again.
+                    abort_if(strtolower(trim((string) $locked->Status)) !== $newStatus, 409, '這堂課已有新變更，請重新整理後再確認。');
+                    $this->voidAttendanceArtifacts($locked, $authUserId, trim((string) ($data['reason'] ?? ''))
+                        ?: ($newStatus === 'cancelled' ? CourseLeaveCascadeService::VOID_REASON_CANCELLED : '單堂標記請假'));
+                }
                 $this->applyTimeAndNoteUpdates($locked, $data);
 
                 return $locked;
@@ -1038,10 +1043,32 @@ class ClassSessionController extends Controller
             }
         }
 
+        // #6530 S2: marking a shared pool's lesson that the pool's other teacher teaches moves it to that teacher's course first.
+        $marking = $currentStatus === 'scheduled' && in_array($newStatus, [...self::ATTENDED_STATUSES, 'leave'], true);
+        $poolTarget = $marking ? ClassSessionContractReassigner::attendanceTarget($studentClass, substr((string) $session->SessionDate, 0, 10),
+            (string) $session->StartTime) : null;
+        if (is_string($poolTarget)) {
+            return response()->json(['code' => AttendanceSubjectGuard::CODE, 'message' => $poolTarget], 422);
+        }
+        if ($poolTarget !== null && $role === 'teacher' && $poolTarget[1] !== (int) $request->attributes->get('auth_teacher_id')) {
+            return response()->json(['message' => '非該堂的授課老師，無法操作'], 403);
+        }
+
         try {
-            return DB::transaction(function () use ($session, $studentClass, $currentStatus, $newStatus, $data, $authUserId, $role) {
+            $change = function (StudentClass $studentClass) use ($session, $currentStatus, $newStatus, $data, $authUserId, $role) {
                 $session = ClassSession::where('id', $session->id)->lockForUpdate()->first();
+                // Every rule above read the status before this lock; a cancel or a mark that committed since then wins (#6627).
+                if (strtolower(trim((string) ($session->Status ?? 'scheduled'))) !== $currentStatus) {
+                    throw new \Illuminate\Http\Exceptions\HttpResponseException(
+                        response()->json(['message' => '這堂課已有新變更，請重新整理後再確認。'], 409));
+                }
                 $reason = trim((string) ($data['reason'] ?? ''));
+
+                // A direct status change must not bypass the attendance form, even if it does not debit.
+                if ($currentStatus === 'scheduled' && in_array($newStatus, ['absent', 'leave'], true)
+                    && AttendanceSubjectGuard::blocked($studentClass, (int) $session->id)) {
+                    return response()->json(AttendanceSubjectGuard::response(AttendanceSubjectGuard::MESSAGE), 422);
+                }
 
                 // Founder 2026-12-03: a shared lesson plan that has used everything it bought takes no new taught lesson until
                 // renewed. Checked under the package lock, before any write. The course row is locked first, the order the
@@ -1053,7 +1080,7 @@ class ClassSessionController extends Controller
                         // A time change in the same request moves the lesson: its group slot is judged at the new time.
                         !empty($data['start_time']) && substr((string) $data['start_time'], 0, 5) !== substr((string) $session->StartTime, 0, 5)
                             ? substr((string) $data['start_time'], 0, 5) : null))) {
-                    return response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422);
+                    return response()->json(AttendanceSubjectGuard::response($refusal), 422);
                 }
 
                 $wasAttended = in_array($currentStatus, self::ATTENDED_STATUSES, true);
@@ -1083,6 +1110,17 @@ class ClassSessionController extends Controller
 
                 // --- Transition: attended swap (e.g. attended → late) ---
                 if ($wasAttended && $willAttend) {
+                    if (in_array($currentStatus, ['attended', 'late'], true)
+                        && in_array($newStatus, ['absent', 'completed'], true)
+                        && $studentClass->isPartOfPackage()
+                        && trim((string) ($session->Note ?? '')) !== 'manual-match') {
+                        PackageDeductionService::preserveDeduplicatedSeedCharge(
+                            (int) $studentClass->PackageID,
+                            (int) $studentClass->ID,
+                            (int) $session->id,
+                            $authUserId
+                        );
+                    }
                     $session->Status = $newStatus;
                     $this->applyTimeAndNoteUpdates($session, $data);
                     $session->save();
@@ -1146,17 +1184,11 @@ class ClassSessionController extends Controller
 
                 // --- Generic safe transitions ---
                 if ($newStatus === 'cancelled') {
-                    $this->voidAttendanceArtifacts(
-                        $session,
-                        $authUserId,
-                        $reason ?: CourseLeaveCascadeService::VOID_REASON_CANCELLED
-                    );
-                }
-                $session->Status = $newStatus;
-                $this->applyTimeAndNoteUpdates($session, $data);
-                $session->save();
-                if ($newStatus === 'cancelled') {
-                    $this->cancelLinkedScheduleExceptions($session);
+                    $this->cancelLesson($session, $authUserId, $reason ?: CourseLeaveCascadeService::VOID_REASON_CANCELLED, $data);
+                } else {
+                    $session->Status = $newStatus;
+                    $this->applyTimeAndNoteUpdates($session, $data);
+                    $session->save();
                 }
 
                 SessionDeductionService::syncCounters($studentClass);
@@ -1169,10 +1201,60 @@ class ClassSessionController extends Controller
                     }
                 }
                 return $this->sessionUpdateResponse($session, $msg);
-            }, DeadlockRetry::ATTEMPTS); // a deadlocked deduction re-runs the whole status change (#4470)
+            };
+
+            return DB::transaction(fn () => PoolLessonAttendance::record($poolTarget, $marking ? (int) $session->id : null, $authUserId ?: null,
+                fn () => $change($poolTarget === null ? $studentClass : StudentClass::query()->findOrFail($poolTarget[0]))),
+                DeadlockRetry::ATTEMPTS); // a deadlocked deduction re-runs the whole status change (#4470)
         } catch (\InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
+        } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
+            return $e->getResponse(); // rolled back
         }
+    }
+
+    /** #6627: past lessons that were not held. A preview unless dry_run is false; LessonNotHeld has the rules. */
+    public function markNotHeld(Request $request, LessonNotHeld $lessons)
+    {
+        $input = $request->validate([
+            'class_session_ids' => ['required', 'array', 'min:1', 'max:200'],
+            'class_session_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
+            'reason' => ['required', 'string', 'max:200'],
+            'dry_run' => ['sometimes', 'required', 'boolean'],
+            'preview_token' => ['nullable', 'string', 'max:60000'],
+            // The preview lists candidates; a lesson is written only when someone names the basis for that lesson.
+            'confirmations' => ['nullable', 'array', 'max:200'],
+            'confirmations.*.class_session_id' => ['required', 'integer', 'distinct', 'in_array:class_session_ids.*'],
+            'confirmations.*.basis' => ['required', 'string', \Illuminate\Validation\Rule::in(LessonNotHeld::BASES)],
+            'confirmations.*.basis_note' => ['nullable', 'required_unless:confirmations.*.basis,' . LessonNotHeld::BASIS_CONTRACT_CLOSED, 'string', 'max:200'],
+        ]);
+        $ids = array_values(array_map('intval', $input['class_session_ids']));
+        // Only an explicit false writes.
+        $dryRun = !in_array($input['dry_run'] ?? true, [false, 0, '0'], true);
+        $campusIds = $request->attributes->get('auth_role') === 'super_admin' ? null
+            : array_values(array_map('intval', (array) $request->attributes->get('auth_campus_ids', [])));
+        $reason = trim((string) $input['reason']);
+        $actorId = (int) ($request->attributes->get('auth_user')->id ?? 0);
+        $previewed = $dryRun ? null : LessonNotHeld::openToken((string) ($input['preview_token'] ?? ''), $ids);
+        if (!$dryRun && $previewed === null) {
+            return response()->json(['message' => '請先預覽同一批課，再用那次預覽的 preview_token 寫入。', 'code' => 'preview_token_invalid'], 422);
+        }
+        $rows = $lessons->run($ids, $campusIds, $reason, $previewed, array_column($input['confirmations'] ?? [], null, 'class_session_id'),
+            fn (ClassSession $session) => $this->cancelLesson($session, $actorId, $reason),
+            fn (ClassSession $session): bool => $this->linkedScheduleExceptionIds($session) !== []);
+
+        return response()->json(['dry_run' => $dryRun, 'data' => array_map(static fn (array $row): array => array_diff_key($row, ['version' => 0]), $rows)]
+            + ($dryRun ? ['preview_token' => LessonNotHeld::token($rows)] : []));
+    }
+
+    /** One lesson becomes cancelled. A make-up lesson and the counters are the caller's decision. */
+    private function cancelLesson(ClassSession $session, int $authUserId, string $reason, array $data = []): void
+    {
+        $this->voidAttendanceArtifacts($session, $authUserId, $reason);
+        $session->Status = 'cancelled';
+        $this->applyTimeAndNoteUpdates($session, $data);
+        $session->save();
+        $this->cancelLinkedScheduleExceptions($session);
     }
 
     public function recovery(Request $request, int $id)
@@ -1517,19 +1599,28 @@ class ClassSessionController extends Controller
      */
     private function cancelLinkedScheduleExceptions(ClassSession $session): void
     {
+        $ids = $this->linkedScheduleExceptionIds($session);
+        if ($ids !== []) {
+            Schedule::query()->whereIn('id', $ids)->update(['status' => 'cancelled', 'updated_at' => now()]);
+        }
+    }
+
+    /** @return list<int> the schedule rows a cancel of this lesson cancels too; restore does not bring them back */
+    private function linkedScheduleExceptionIds(ClassSession $session): array
+    {
         // This hook is reached for every ClassSession cancellation. Only a
         // projected monthly exception owns an unmaterialized schedule row;
         // ordinary contract sessions and manually-created substitute sessions
         // must not cancel their same-day schedule assignments.
         if (!$this->isProjectedMonthlyExceptionSession($session)) {
-            return;
+            return [];
         }
 
         $date = $session->SessionDate ? substr((string) $session->SessionDate, 0, 10) : null;
         $start = substr((string) $session->StartTime, 0, 5);
         $end = substr((string) $session->EndTime, 0, 5);
         if (!$date || $start === '') {
-            return;
+            return [];
         }
 
         $query = Schedule::query()
@@ -1542,16 +1633,9 @@ class ClassSessionController extends Controller
             $query->where('end_time', 'like', $end . '%');
         }
 
-        $schedules = $query->get()
+        return $query->get()
             ->filter(fn (Schedule $schedule): bool => $this->isCancelableProjectedExceptionSchedule($schedule, $date, $session))
-            ->values();
-        if ($schedules->isEmpty()) {
-            return;
-        }
-
-        Schedule::query()
-            ->whereIn('id', $schedules->pluck('id')->all())
-            ->update(['status' => 'cancelled', 'updated_at' => now()]);
+            ->map(fn (Schedule $schedule): int => (int) $schedule->getKey())->values()->all();
     }
 
     private function isProjectedMonthlyExceptionSession(ClassSession $session): bool
@@ -2045,7 +2129,8 @@ class ClassSessionController extends Controller
     /**
      * GET /api/v1/class-sessions/{id}/reassign-contract-targets
      *
-     * Same-student + same-subject contracts (closed ones flagged `closed`) this session can move onto.
+     * Same-student + same-subject contracts (closed ones flagged `closed`) this session can move onto,
+     * plus the other subjects of the same shared count plan (`other_subject`).
      */
     public function reassignContractTargets(Request $request, int $id)
     {
@@ -2059,9 +2144,12 @@ class ClassSessionController extends Controller
             ->where('ID', '!=', $old->getKey())
             ->orderBy('StartDate')
             ->get();
+        // Shared count plan: the plan's other subject is a target too (the server rechecks the lesson's teacher).
+        $peers = ClassSessionContractReassigner::poolPeers($old);
 
         return response()->json([
-            'data' => $targets->map(fn (StudentClass $t) => ClassSessionContractReassigner::summary($t))->values(),
+            'data' => $targets->map(fn (StudentClass $t) => ClassSessionContractReassigner::summary($t))
+                ->concat($peers->map(fn (StudentClass $t) => ClassSessionContractReassigner::summary($t) + ['other_subject' => true]))->values(),
         ]);
     }
 
@@ -2097,7 +2185,7 @@ class ClassSessionController extends Controller
             return LearningRecordMutableOwnership::lockedResponse(); // #3824
         }
         if (isset($result['error'])) {
-            return response()->json(['message' => $result['error']], 422);
+            return response()->json($result['conflict'] ?? ['message' => $result['error']], 422);
         }
 
         return response()->json([
@@ -2565,6 +2653,11 @@ class ClassSessionController extends Controller
                 }
             }
             $currentCourse = StudentClass::query()->whereKey($courseId)->lockForUpdate()->firstOrFail();
+            // #6530: a pool lesson may be moved to a sibling course below. The reassigner needs the package lock taken
+            // before this transaction's first plain read (TD-102/TD-104), so take it now.
+            if ((int) $currentCourse->PackageID > 0) {
+                \App\Models\CoursePackage::query()->whereKey((int) $currentCourse->PackageID)->lockForUpdate()->get(['id']);
+            }
             $currentSession = ClassSession::query()->whereKey($session->id)->lockForUpdate()->first();
             if (!$currentSession || (int) $currentSession->StudentClassID !== $courseId
                 || Carbon::parse($currentSession->SessionDate)->toDateString() !== $origSessionDate
@@ -2576,6 +2669,53 @@ class ClassSessionController extends Controller
             $session = $currentSession;
             if ($currentCourse->teachingCampusId() !== $teachingCampusId || (int) $currentCourse->TeacherID !== $oldTeacherId) {
                 return response()->json(['code' => 'course_schedule_changed', 'message' => '課程的老師或上課分校剛剛異動，請重新整理後再試。'], 409);
+            }
+            $poolRule = ClassSessionContractReassigner::ruleForTeacher($currentCourse, $newTeacherId);
+            if ($poolRule !== null) {
+                // #6530 (Founder 2026-12-23): a shared pool's lesson is not bound to a subject. This teacher teaches one
+                // other course of the same pool, so the lesson becomes that course's lesson, taught by its own teacher.
+                // No substitute rows, pool balance unchanged.
+                if (is_string($poolRule)) {
+                    return response()->json(['code' => AttendanceSubjectGuard::CODE, 'message' => $poolRule], 422);
+                }
+                $targetId = $poolRule;
+                $actorId = optional($request->attributes->get('auth_user'))->id;
+                if ($hasReschedule) {
+                    // A new time as well: the one reschedule path moves it, keeps the old slot marked as moved, and changes the course.
+                    try {
+                        $done = app(\App\Services\RescheduleSessionService::class)->execute([
+                            'student_class_id' => $courseId, 'teacher_id' => $newTeacherId, 'subject' => $subject,
+                            'old_date' => $origSessionDate, 'old_start_time' => $origStartTime,
+                            'new_date' => $sessionDate, 'start_time' => $startTime, 'end_time' => $endTime,
+                            'ensure_schedule_exception' => true,
+                        ], (int) $actorId);
+                    } catch (\App\Exceptions\RescheduleSessionException $e) {
+                        return response()->json(['code' => $e->errorCode(), 'message' => $e->getMessage()] + $e->context(), $e->httpStatus());
+                    }
+                    if ((int) $done['session_id'] !== (int) $session->id) {
+                        throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(
+                            ['code' => 'course_schedule_changed', 'message' => '同一時段有兩堂課，請重新整理後再試。'], 409));
+                    }
+
+                    return response()->json(['class_session_id' => (int) $session->id, 'substitute_teacher_id' => $newTeacherId,
+                        'rescheduled' => true, 'session_date' => $sessionDate, 'start_time' => $startTime, 'end_time' => $endTime] + $done);
+                }
+                $moved = app(ClassSessionContractReassigner::class)->reassign((int) $session->id, $targetId,
+                    '指定的老師是同方案另一科的老師，改記為該科', $actorId === null ? null : (int) $actorId, false, $newTeacherId);
+                if (isset($moved['locked'])) {
+                    return LearningRecordMutableOwnership::lockedResponse();
+                }
+                if (isset($moved['error'])) {
+                    return response()->json(['code' => AttendanceSubjectGuard::CODE, 'message' => $moved['error']], 422);
+                }
+
+                return response()->json([
+                    'message' => '這位老師教的是同方案的另一科，這堂已改記為該科並由他上課，堂數不變。',
+                    'subject_moved' => true,
+                    'class_session_id' => (int) $session->id,
+                    'new_student_class_id' => $targetId,
+                    'substitute_teacher_id' => $newTeacherId,
+                ]);
             }
             if ($capacityPayload !== null) {
                 if ((int) $currentCourse->room_id !== (int) $roomId || (string) $currentCourse->ClassType !== $classType) {

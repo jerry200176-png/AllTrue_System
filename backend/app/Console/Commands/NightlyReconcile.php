@@ -2,9 +2,8 @@
 
 namespace App\Console\Commands;
 
-use App\Models\ClassSession;
 use App\Models\Notification;
-use App\Services\SessionDeductionService;
+use App\Services\SessionDeductionMismatches;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Contracts\Cache\LockTimeoutException;
@@ -86,54 +85,12 @@ class NightlyReconcile extends Command
             return self::SUCCESS;
         }
 
-        // Compute actual attended session counts per StudentClass.
-        // ClassSession has no VoidedAt column; cancellation/voiding is expressed
-        // via Status, so the attended/completed/late filter already excludes them.
-        $actualCounts = DB::table('ClassSession')
-            ->whereIn('Status', ClassSession::HELD_STATUSES)
-            ->select('StudentClassID', DB::raw('COUNT(*) as actual_count'))
-            ->groupBy('StudentClassID')
-            ->pluck('actual_count', 'StudentClassID');
-
-        // Load all active courses with their recorded UsedSessions
-        $courses = DB::table('StudentClass')
-            ->where('Stop', 0)
-            ->select('ID', 'StudentID', 'SubjectID', 'UsedSessions', 'SessionCount')
-            ->get();
-        $diagnostics = SessionDeductionService::batchExpectedUsedSessionDiagnostics($courses->pluck('ID')->all());
-
-        $mismatches = [];
-        $causeCounts = [];
-        foreach ($courses as $c) {
-            $diagnostic = $diagnostics[$c->ID] ?? [];
-            $actual   = (int) ($actualCounts[$c->ID] ?? 0);
-            $expected = (int) ($diagnostic['expected_used'] ?? 0);
-            $recorded = (int) ($c->UsedSessions ?? 0);
-            $sourceConflict = (int) ($diagnostic['cancelled_usage_artifacts'] ?? 0) > 0;
-            $sourceDiff = $sourceConflict
-                ? abs($actual - (int) ($diagnostic['ledger_used'] ?? 0))
-                : 0;
-            $diff       = max(abs($expected - $recorded), $sourceDiff);
-            // A source conflict with no count difference belongs to the
-            // non-attendance artifact sweep, not this numeric count report.
-            // Otherwise the panel shows a misleading "差異 0" row after the
-            // actual counter values are already aligned.
-            if ($diff > $threshold) {
-                $category = $this->classifyMismatch($recorded, $diagnostic);
-                $causeCounts[$category] = ($causeCounts[$category] ?? 0) + 1;
-                $mismatches[] = [
-                    'student_class_id' => $c->ID,
-                    'student_id'       => $c->StudentID,
-                    'subject_id'       => $c->SubjectID,
-                    'session_count'    => $c->SessionCount,
-                    'recorded_used'    => $recorded,
-                    'expected_used'    => $expected,
-                    'actual_attended'  => $actual,
-                    'diff'             => $diff,
-                    'category'         => $category,
-                ];
-            }
-        }
+        $service = app(SessionDeductionMismatches::class);
+        ['checked' => $checked, 'mismatches' => $mismatches] = $service->live($threshold);
+        // Closed and ended more than 60 days ago: history, kept out of the daily number (#6627).
+        ['settled' => $settled, 'stopped_other' => $stoppedOther] = $service->closed(null, $threshold);
+        $settledCount = count($settled);
+        $causeCounts = array_count_values(array_column($mismatches, 'category'));
         ksort($causeCounts);
 
         $total      = count($mismatches);
@@ -143,8 +100,10 @@ class NightlyReconcile extends Command
             'checked_at'  => $checkedAt,
             'mode'        => $dryRun ? 'dry-run' : 'live',
             'threshold'   => $threshold,
-            'total_checked' => $courses->count(),
+            'total_checked' => $checked,
             'mismatch_count' => $total,
+            'settled_contract_count_mismatch' => $settledCount,
+            'stopped_contract_other_mismatch' => $stoppedOther,
             'cause_counts' => $causeCounts,
             'mismatches'  => array_slice($mismatches, 0, 200),
         ];
@@ -182,17 +141,23 @@ class NightlyReconcile extends Command
 
         Log::info('nightly_reconcile', [
             'checked_at'     => $checkedAt,
-            'total_checked'  => $courses->count(),
+            'total_checked'  => $checked,
             'mismatch_count' => $total,
+            'settled_contract_count_mismatch' => $settledCount,
+            'stopped_contract_other_mismatch' => $stoppedOther,
             'cause_counts'   => $causeCounts,
             'report_path'    => $reportPath,
         ]);
 
-        $this->line("Checked: {$courses->count()} courses | Mismatches: {$total} | Report: {$reportPath}");
+        $this->line("Checked: {$checked} courses | Mismatches: {$total} | Report: {$reportPath}");
+        // SchedulerEvidence reads this line; without it a run with only closed-contract mismatches would look all clear.
+        $this->line("Closed contracts: Historical: {$settledCount} | Recent or undated: {$stoppedOther}");
         $this->line('Causes: ' . json_encode($causeCounts, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
 
         if ($total === 0) {
-            $this->info('All UsedSessions match canonical expected_used.');
+            $this->info($settledCount + $stoppedOther === 0
+                ? 'All UsedSessions match canonical expected_used.'
+                : "Live contracts match canonical expected_used; {$settledCount} historical and {$stoppedOther} other closed contract(s) do not.");
             return $rowsWritten ? self::SUCCESS : self::FAILURE;
         }
 
@@ -203,45 +168,6 @@ class NightlyReconcile extends Command
         }
 
         return $rowsWritten ? self::SUCCESS : self::FAILURE;
-    }
-
-    /** @param array<string,mixed> $diagnostic */
-    private function classifyMismatch(int $recorded, array $diagnostic): string
-    {
-        $expected = (int) ($diagnostic['expected_used'] ?? 0);
-        $sessionCount = (int) ($diagnostic['session_count'] ?? 0);
-
-        if ((int) ($diagnostic['cancelled_usage_artifacts'] ?? 0) > 0) {
-            return 'source_conflict';
-        }
-
-        // SessionDeductionService only converts minutes for count-mode courses
-        // with a purchase cap, so the minute check cannot explain any other row.
-        if (
-            (bool) ($diagnostic['has_partial'] ?? false)
-            && (bool) ($diagnostic['is_session_mode'] ?? false)
-            && $sessionCount > 0
-        ) {
-            return 'partial_minutes';
-        }
-
-        if (
-            (bool) ($diagnostic['is_session_mode'] ?? false)
-            && $sessionCount > 0
-            && (int) ($diagnostic['uncapped_used'] ?? 0) > $sessionCount
-        ) {
-            return 'contract_cap';
-        }
-
-        if ($recorded > $expected) {
-            return 'counter_overstated';
-        }
-
-        if ((int) ($diagnostic['ledger_used'] ?? 0) > (int) ($diagnostic['observed_used'] ?? 0)) {
-            return 'ledger_ahead';
-        }
-
-        return 'attendance_ahead';
     }
 
     private function causeLabel(string $category): string

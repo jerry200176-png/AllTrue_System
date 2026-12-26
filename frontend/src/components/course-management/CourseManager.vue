@@ -5,6 +5,7 @@ import { RENEW_LESSONS_LABEL } from '../../lib/courseIntent.js';
 import { monthlyPaymentLabel, periodPaymentLabel } from '../../lib/courseMoneyState.js';
 import CourseSessionCalendar from './CourseSessionCalendar.vue';
 import ActionMenu from '../ActionMenu.vue';
+import { projectedSessionLabel } from '../../lib/sessionPlanningStatus.js';
 import { buildCourseFocusUrl } from '../../lib/appNavigationHistory.js';
 import { ArrowLeft, X, CalendarClock, Wallet, Repeat, Hash, ChevronRight } from 'lucide-vue-next';
 import { Button } from '@/components/ui/button';
@@ -210,7 +211,7 @@ export default {
       courseLink, copyLinkFailed, copyLinkSucceeded, copyLinkBusy, copyCourseLink,
       cls, badgeCls, cat, CalendarClock, Wallet, Repeat, Hash, panelRef, titleRef, attendanceRef, focusAttendance, onKeydown, onTabKey, tabs: TABS, activeTab, act, billingType, statusTone,
       sessionsView, focusedSessionId, clearSessionFocus, visibleCancelledUnits,
-      dangerOpen, listUnits, sessionNo, onSelectDay, onMoveSession, monthlySummary, gapMonths, selectedPeriod, effectivePaymentLabel, periodPaymentLabel,
+      dangerOpen, listUnits, sessionNo, projectedSessionLabel, onSelectDay, onMoveSession, monthlySummary, gapMonths, selectedPeriod, effectivePaymentLabel, periodPaymentLabel,
     };
   },
 };
@@ -415,7 +416,7 @@ export default {
                     <span class="cmw__session-seq tw:text-tpl-secondary">{{ sessionNo(u) ? `第${sessionNo(u)}堂` : '' }}</span>
                     <span v-if="showSessionNotes && isUserNote(u.note)" class="cmw__session-note tw:block tw:text-tpl-secondary">{{ u.note }}</span>
                   </span>
-                  <span class="cmw__session-state tw:text-tpl-secondary">{{ u.isProjected ? '預排' : (getSessionStateLabel(course, (u.date || '').slice(0,10), u.id) || '已建立') }}</span>
+                  <span class="cmw__session-state tw:text-tpl-secondary">{{ u.isProjected ? projectedSessionLabel(u.date) : (getSessionStateLabel(course, (u.date || '').slice(0,10), u.id) || '已建立') }}</span>
                   <ChevronRight :size="22" class="tw:text-tpl-secondary" aria-hidden="true" />
                 </button>
                 <span v-if="canMoveLesson(u)" class="cmw__session-moves">

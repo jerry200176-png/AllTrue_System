@@ -3,6 +3,7 @@
 namespace Tests\Feature\Billing;
 
 use App\Models\AuthToken;
+use App\Models\ClassSession;
 use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\PaymentReport;
@@ -11,6 +12,7 @@ use App\Models\StudentClass;
 use App\Models\User;
 use App\Models\UserCampus;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
@@ -179,5 +181,74 @@ class WaiveGateAgreesTest extends TestCase
         $this->postJson("/api/v1/accounting/courses/{$c->ID}/waive", ['reason' => '不收了', 'expected_amount' => 8800], $this->headers)->assertOk();
         $this->assertSame('waived', $c->fresh()->closed_reason);
         $this->assertSame('void', $invoice->fresh()->Status);
+    }
+
+    /** #6452 / #6456: a monthly course stopped mid-month waits for month end — 確認不收 is refused both on its own and alongside an older unpaid month, then allowed once the month ends. */
+    public function test_month_open_bill_refuses_waive_until_month_end_and_agrees_with_tuition_list(): void
+    {
+        Carbon::setTestNow('2026-08-19 12:00:00');
+        try {
+            $message = '這個月還沒結束，月底照實際上課堂數結算後才能確認不收';
+
+            // Case 1: single running month (Aug) stopped mid-month (1 attended, 3 cancelled, full-month bill unpaid).
+            $single = $this->course([
+                'ScheduleMode' => 'date', 'StartDate' => '2026-08-01', 'EndDate' => '2026-08-31',
+                'Rate' => 1650, 'Charge' => 6600, 'SessionCount' => 0, 'RemainingSessions' => 0,
+            ]);
+            foreach ([['2026-08-05', 'attended'], ['2026-08-12', 'cancelled'], ['2026-08-19', 'cancelled'], ['2026-08-26', 'cancelled']] as [$date, $status]) {
+                ClassSession::create(['StudentClassID' => $single->ID, 'SessionDate' => $date, 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => $status, 'Note' => '']);
+            }
+            $augBill = Invoice::create([
+                'StudentID' => $single->StudentID, 'StudentClassID' => $single->ID, 'billing_period' => '2026-08',
+                'IssueDate' => '2026-08-01', 'DueDate' => '2026-08-10', 'TotalAmount' => 6600, 'PaidAmount' => 0, 'Status' => 'unpaid',
+            ]);
+            DB::table('InvoiceItem')->insert([
+                'InvoiceID' => $augBill->id, 'StudentClassID' => $single->ID, 'Description' => '2026-08',
+                'Amount' => 6600, 'PeriodStart' => '2026-08-01', 'PeriodEnd' => '2026-08-31',
+            ]);
+
+            $this->postJson("/api/v1/accounting/courses/{$single->ID}/waive", ['reason' => '不收了', 'expected_amount' => 6600], $this->headers)
+                ->assertStatus(422)
+                ->assertJsonPath('message', $message);
+            $this->assertSame('settled_pending', $single->fresh()->closed_reason);
+            $this->assertSame('unpaid', $augBill->fresh()->Status);
+            $this->assertSame(0, DB::table('security_audit_events')->where('event_type', 'accounting.course_waived')->count());
+
+            // Case 2: older unpaid month (July) + current stopped month_open month (Aug): listed in 帳務中心 with exact waive_block parity.
+            $multi = $this->course([
+                'ScheduleMode' => 'date', 'StartDate' => '2026-07-01', 'EndDate' => '2026-08-31',
+                'Rate' => 1650, 'Charge' => 13200, 'SessionCount' => 0, 'RemainingSessions' => 0,
+            ]);
+            foreach ([['2026-07-08', 'attended'], ['2026-07-15', 'attended'], ['2026-08-05', 'attended'], ['2026-08-12', 'cancelled'], ['2026-08-19', 'cancelled'], ['2026-08-26', 'cancelled']] as [$date, $status]) {
+                ClassSession::create(['StudentClassID' => $multi->ID, 'SessionDate' => $date, 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => $status, 'Note' => '']);
+            }
+            $julyBill = Invoice::create([
+                'StudentID' => $multi->StudentID, 'StudentClassID' => $multi->ID, 'billing_period' => '2026-07',
+                'IssueDate' => '2026-07-01', 'DueDate' => '2026-07-10', 'TotalAmount' => 3300, 'PaidAmount' => 0, 'Status' => 'unpaid',
+            ]);
+            DB::table('InvoiceItem')->insert([
+                'InvoiceID' => $julyBill->id, 'StudentClassID' => $multi->ID, 'Description' => '2026-07',
+                'Amount' => 3300, 'PeriodStart' => '2026-07-01', 'PeriodEnd' => '2026-07-31',
+            ]);
+            $multiAugBill = Invoice::create([
+                'StudentID' => $multi->StudentID, 'StudentClassID' => $multi->ID, 'billing_period' => '2026-08',
+                'IssueDate' => '2026-08-01', 'DueDate' => '2026-08-10', 'TotalAmount' => 6600, 'PaidAmount' => 0, 'Status' => 'unpaid',
+            ]);
+            DB::table('InvoiceItem')->insert([
+                'InvoiceID' => $multiAugBill->id, 'StudentClassID' => $multi->ID, 'Description' => '2026-08',
+                'Amount' => 6600, 'PeriodStart' => '2026-08-01', 'PeriodEnd' => '2026-08-31',
+            ]);
+            $this->assertRefusedTheSameWay($multi, $message);
+
+            // Once August ends (Sept 1), month_open clears and 確認不收 succeeds at the repriced held-lesson amount (1650).
+            Carbon::setTestNow('2026-09-01 09:00:00');
+            $this->assertNull($this->tuitionRow($single)['waive_block']);
+            $this->postJson("/api/v1/accounting/courses/{$single->ID}/waive", ['reason' => '月底結算不收', 'expected_amount' => 1650], $this->headers)
+                ->assertOk();
+            $this->assertSame('waived', $single->fresh()->closed_reason);
+            $this->assertSame('void', $augBill->fresh()->Status);
+        } finally {
+            Carbon::setTestNow();
+        }
     }
 }

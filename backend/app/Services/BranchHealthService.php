@@ -31,7 +31,9 @@ class BranchHealthService
         }
 
         $campuses = $query->get(['id', 'name', 'code']);
-        $rows = $campuses->map(fn (Campus $campus) => $this->summarize($campus))->values()->all();
+        $assistant = $this->assistantWeeks();
+        $rows = $campuses->map(fn (Campus $campus) => $this->summarize($campus)
+            + ['assistant_weeks' => $assistant[(int) $campus->id] ?? []])->values()->all();
 
         return [
             'data' => $rows,
@@ -176,9 +178,10 @@ class BranchHealthService
         $next7 = (int) ($metrics['coverage']['sessions_next_7d'] ?? 0);
         $divergent = (int) ($quality['remaining_divergent_reviewable'] ?? 0);
         $signals = [
-            $this->signal('stranded_sessions', '已付但未排入未來課表堂數', $stranded),
+            $this->signal('stranded_sessions', '還有剩餘但沒有排未來課的堂數', $stranded),
             $this->signal('remaining_divergent_reviewable', '剩餘堂數待核對課程', $divergent),
-            $this->signal('unpaid_active_courses', '未付款或低餘額進行中課程', (int) ($revenue['unpaid_active_courses'] ?? 0)),
+            $this->signal('unpaid_bills', '未繳帳單', (int) ($revenue['unpaid_bills'] ?? 0)),
+            $this->signal('awaiting_confirmation_bills', '待確認入帳', (int) ($revenue['awaiting_confirmation_bills'] ?? 0)),
             $this->signal('sessions_next_7d', '未來 7 天課堂', $next7),
         ];
 
@@ -187,7 +190,7 @@ class BranchHealthService
             $signals,
             'next_7_days',
             'BusinessDigestService：revenue + coverage + data_quality',
-            $stranded > 0 ? '先處理已付但未排課的課程，避免家長已付款卻看不到課。' : ($next7 === 0 ? '確認向前產生與固定上課日設定，避免整校沒有未來課表。' : ($divergent > 0 ? '先核對剩餘堂數差異，資料修復另走核准流程。' : '目前沒有命中營運訊號。'))
+            $stranded > 0 ? '先處理還有剩餘堂數但沒有排課的課程，避免家長看不到下一堂課。' : ($next7 === 0 ? '確認向前產生與固定上課日設定，避免整校沒有未來課表。' : ($divergent > 0 ? '先核對剩餘堂數差異，資料修復另走核准流程。' : '目前沒有命中營運訊號。'))
         );
     }
 
@@ -231,6 +234,34 @@ class BranchHealthService
             ->count('cs.id');
 
         return ['active_teachers' => (int) $activeTeachers, 'unassigned_sessions_next_7d' => (int) $unassigned];
+    }
+
+    /**
+     * #6468: sentences typed to the assistant in each of the last four weeks, and the share it understood. Counts only.
+     *
+     * @return array<int, list<array{week_start: string, sentences: int, understood_percent: int|null}>>
+     */
+    private function assistantWeeks(): array
+    {
+        if (!Schema::hasTable('assistant_sentences')) {
+            return []; // a deploy serves the new code shortly before it migrates
+        }
+        $byCampus = [];
+        for ($ago = 0; $ago < 4; $ago++) {
+            $monday = now()->startOfWeek(\Carbon\Carbon::MONDAY)->subWeeks($ago);
+            $counts = DB::table('assistant_sentences')
+                ->where('created_on', '>=', $monday->toDateString())->where('created_on', '<', $monday->copy()->addWeek()->toDateString())
+                ->groupBy('campus_id')->selectRaw('campus_id, COUNT(*) AS sentences, COUNT(understood) AS judged, SUM(understood) AS understood')->get();
+            foreach ($counts as $row) {
+                $byCampus[(int) $row->campus_id][] = [
+                    'week_start' => $monday->toDateString(),
+                    'sentences' => (int) $row->sentences,
+                    'understood_percent' => (int) $row->judged ? (int) round(100 * (int) $row->understood / (int) $row->judged) : null,
+                ];
+            }
+        }
+
+        return $byCampus;
     }
 
     private function activeStudents(int $branchId): int

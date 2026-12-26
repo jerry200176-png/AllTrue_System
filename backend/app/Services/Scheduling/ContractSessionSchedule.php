@@ -148,10 +148,94 @@ class ContractSessionSchedule
     }
 
     /**
-     * 堂數制：從第一堂日開始，依排課星期與請假/調課/加課，算出恰好 N 堂的有效日期（請假會讓結束日往後推）。
+     * #6582: original day => new day of lessons moved off the weekly schedule, per class (any date, one query). The
+     * lesson row keeps its original slot, so that day has no row and must not be planned again. Anything uncertain
+     * keeps the day, because hiding a real planned lesson is worse than one extra date:
+     * - now on a contract weekday: a weekday edit re-dates lessons in place and looks the same (R165), and one date
+     *   cannot show both that day's own lesson and the moved one;
+     * - not every fixed time of the original day was moved away, or the course has no fixed time there;
+     * - a schedules row plans something on the original day.
+     *
+     * @param  iterable<StudentClass>  $classes
+     * @param  array<int|string, array<string, bool>>  $scheduledByClass  course id => dates with a scheduled schedules row
+     * @return array<int, array<string, string>>
      */
-    public static function computeEffectiveSessionDates(string $startDate, int $n, array $daysOfWeek, array $leaveSet, array $scheduledSet, array $cancelledSet = []): array
+    public static function movedAwayDatesByClass(iterable $classes, array $scheduledByClass): array
     {
+        $slotsById = []; // course id => contract weekday => fixed times
+        foreach ($classes as $class) {
+            $slots = [];
+            foreach (['', '1', '2', '3', '4', '5', '6'] as $n) {
+                $time = substr(trim((string) ($class->{'time' . $n} ?? '')), 0, 5);
+                $slots[(int) ($class->{'week' . $n} ?? 0)] ??= [];
+                if ($time !== '') {
+                    $slots[(int) ($class->{'week' . $n} ?? 0)][$time] = true;
+                }
+            }
+            $slotsById[(int) $class->ID] = $slots;
+        }
+        if ($slotsById === []) {
+            return [];
+        }
+        $rows = ClassSession::query()
+            ->whereIn('StudentClassID', array_keys($slotsById))
+            ->whereNotNull('OriginalSessionDate')
+            ->whereColumn('OriginalSessionDate', '!=', 'SessionDate')
+            ->toBase()
+            ->get(['StudentClassID', 'SessionDate', 'OriginalSessionDate', 'OriginalStartTimeHM', 'Status']);
+
+        $movedTimes = [];
+        $newDays = [];
+        foreach ($rows as $row) {
+            if (in_array(strtolower((string) $row->Status), [SessionStatus::CANCELLED, SessionStatus::VOIDED], true)) {
+                continue;
+            }
+            $classId = (int) $row->StudentClassID;
+            $newDay = substr((string) $row->SessionDate, 0, 10);
+            if (isset($slotsById[$classId][Carbon::parse($newDay)->dayOfWeekIso])) {
+                continue;
+            }
+            $original = substr((string) $row->OriginalSessionDate, 0, 10);
+            $movedTimes[$classId][$original][substr((string) $row->OriginalStartTimeHM, 0, 5)] = true;
+            // Two lessons can share one original day, which stands for one of them. Pair it with a new day no
+            // schedules row plans, so the walk still counts the other one.
+            if (!isset($newDays[$classId][$original]) || !isset($scheduledByClass[$classId][$newDay])) {
+                $newDays[$classId][$original] = $newDay;
+            }
+        }
+
+        $out = [];
+        foreach ($movedTimes as $classId => $dates) {
+            foreach ($dates as $date => $times) {
+                $slots = $slotsById[$classId][Carbon::parse($date)->dayOfWeekIso] ?? [];
+                if ($slots !== [] && array_diff_key($slots, $times) === [] && !isset($scheduledByClass[$classId][$date])) {
+                    $out[$classId][$date] = $newDays[$classId][$date];
+                }
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * 堂數制：從第一堂日開始，依排課星期與請假/調課/加課，算出恰好 N 堂的有效日期（請假會讓結束日往後推）。
+     *
+     * @param  array<string, string>  $moved  one class of movedAwayDatesByClass(). A moved lesson is one of the N once:
+     *                                        its original day is walked, its new day is not, then the original day is
+     *                                        left out (the lesson's own row shows the new day).
+     */
+    public static function computeEffectiveSessionDates(string $startDate, int $n, array $daysOfWeek, array $leaveSet, array $scheduledSet, array $cancelledSet = [], array $moved = []): array
+    {
+        if ($moved !== []) {
+            $dates = self::computeEffectiveSessionDates($startDate, $n, $daysOfWeek, $leaveSet, array_diff_key($scheduledSet, array_flip($moved)), $cancelledSet);
+            // An original day outside the walk uses none of the N, so its new day must count as before.
+            $walked = array_intersect_key($moved, array_flip($dates));
+
+            return count($walked) === count($moved)
+                ? array_values(array_diff($dates, array_keys($moved)))
+                : self::computeEffectiveSessionDates($startDate, $n, $daysOfWeek, $leaveSet, $scheduledSet, $cancelledSet, $walked);
+        }
+
         $list = [];
         $d = Carbon::parse($startDate . ' 12:00:00');
         $end = $d->copy()->addYears(2);
@@ -542,9 +626,9 @@ class ContractSessionSchedule
      * @param \Illuminate\Support\Collection<int, ClassSession> $history All rows, including cancellations.
      * @return array{sessions:list<array<string,mixed>>, check:array}
      */
-    public static function previewAttendanceExtension(StudentClass $course, \Illuminate\Support\Collection $history, array $attendanceBookings): array
+    public static function previewAttendanceExtension(StudentClass $course, \Illuminate\Support\Collection $history, array $attendanceBookings, ?int $room = null): array
     {
-        $plan = self::extensionPlan($course, (int) $course->SessionCount, $history, null, true, $attendanceBookings);
+        $plan = self::extensionPlan($course, (int) $course->SessionCount, $history, null, true, $attendanceBookings, $room);
 
         return ['sessions' => $plan['newSessions'] ?? [], 'check' => $plan['check'] ?? []];
     }
@@ -553,9 +637,9 @@ class ContractSessionSchedule
      * Read only. Null means no operation, an empty plan means only the counters need syncing.
      * @param \Illuminate\Support\Collection<int, ClassSession>|null $preloadedExistingSessions
      * @param int|array<string, true>|null $futureCap
-     * @return array{newSessions: list<array<string, mixed>>, expectedKeys: array<string, true>, nonQuotaStatuses: list<string>, now: Carbon, check:array}|array{}|null
+     * @return array{newSessions: list<array<string, mixed>>, expectedKeys: array<string, true>, nonQuotaStatuses: list<string>, now: Carbon, check:array, poolCap: ?int}|array{}|null
      */
-    private static function extensionPlan(StudentClass $studentClass, int $newCount, ?\Illuminate\Support\Collection $preloadedExistingSessions, int|array|null $futureCap, bool $preview = false, ?array $attendanceBookings = null): ?array
+    private static function extensionPlan(StudentClass $studentClass, int $newCount, ?\Illuminate\Support\Collection $preloadedExistingSessions, int|array|null $futureCap, bool $preview = false, ?array $attendanceBookings = null, ?int $room = null): ?array
     {
         if ((string) ($studentClass->scheduling_policy ?? 'auto_recurrence') === ManualSessionBookingService::POLICY) {
             return null;
@@ -592,6 +676,7 @@ class ContractSessionSchedule
             ->orderBy('StartTime')
             ->orderBy('id')
             ->get();
+        LessonNotHeld::flag($existingSessions);
         $existingQuotaKeys = [];
         $occupiedKeys = [];
         $currentCount = 0;
@@ -611,6 +696,10 @@ class ContractSessionSchedule
             // treat the slot as empty and refill from the contract sequence —
             // recreating the same date/time (classic "取消了又補回" on count-mode courses).
             $occupiedKeys[$key] = true;
+            // #6627: "not held" gets no make-up lesson. fillSharedPool (futureCap) takes them off its budget.
+            if ($futureCap === null && $session->notHeld === true) {
+                $currentCount++;
+            }
             if (!in_array($status, $nonQuotaStatuses, true)) {
                 $existingQuotaKeys[$key] = true;
                 $currentCount++;
@@ -634,13 +723,16 @@ class ContractSessionSchedule
             }
         }
 
-        if ($currentCount >= $newCount
+        // #6673: $newCount is what the whole pool bought, so a pool member is short of what the pool has unplanned, whatever its own row count.
+        $poolCap = $futureCap === null ? self::sharedPoolUnplanned($studentClass) : null;
+        $futureCap ??= $poolCap; // auto-fill never pre-plans past what was bought; a director can still add by hand
+        $quotaShortfall = max(0, $newCount - $currentCount, $poolCap ?? 0);
+        if ($quotaShortfall === 0
             && ($attendanceBookings !== null || $preview || $hasLockedQuotaSession || $hasLockedQuotaOutsideContract || !$hasScheduledOutsideContract)) {
             return [];
         }
 
         $newSessions = [];
-        $quotaShortfall = max(0, $newCount - $currentCount);
         // In-app #619 (#5803): a course that already has lessons never gets an ended slot filled in. An empty weekly
         // slot in its past is a lesson that was moved or skipped, not one that was taught; filling it as `completed`
         // used up bought lessons nobody took. Only a course with no rows yet (created with a past start date) backfills.
@@ -668,7 +760,7 @@ class ContractSessionSchedule
 
         // With the ended gaps skipped, the contract dates may hold fewer free slots than were bought: the rest goes on the tail.
         $missing = $quotaShortfall - count($newSessions);
-        if ($currentCount < $newCount && (empty($newSessions) || ($hasHistory && $missing > 0))) {
+        if ($quotaShortfall > 0 && (empty($newSessions) || ($hasHistory && $missing > 0))) {
             // No contract gap was found; append after the last row as the legacy extension path.
             // The first item in buildSessionsForCount is intentionally allowed to be the
             // supplied start date (that is required for a course's首堂日).  That behaviour
@@ -712,8 +804,12 @@ class ContractSessionSchedule
                 $newSessions = array_slice($newSessions, 0, $quotaShortfall);
             }
         }
-        // Shared pool: auto-fill never pre-plans past what was bought; a director can still add by hand.
-        $futureCap ??= self::sharedPoolUnplanned($studentClass);
+        // A standalone contract: usage without a lesson row (a sign-in only) is missing from the row count above (#6576).
+        if ($futureCap === null && $newSessions !== []) {
+            $room ??= ContractScheduleQuota::roomForNewLessons([$studentClass], $existingSessions, $newCount)[$classId] ?? null;
+            // A swap (nothing short) gives back the future rows it replaces.
+            $futureCap = $room === null ? null : $room + ($quotaShortfall > 0 ? 0 : $replaceableOutside);
+        }
         if ($futureCap !== null) {
             $newSessions = array_values(array_filter($newSessions, static function (array $s) use (&$futureCap, $now): bool {
                 if (self::sessionEndedByEndTime((string) ($s['SessionDate'] ?? ''), (string) ($s['EndTime'] ?? '18:00:00'), $now)) {
@@ -735,7 +831,7 @@ class ContractSessionSchedule
                 $held[self::normalizeDateString($booking->SessionDate).'|'.substr($booking->StartTime, 0, 5)] = $booking;
             }
             if ($held) {
-                $free = max(0, $quotaShortfall - count($held));
+                $free = max(0, min($quotaShortfall, $room ?? $quotaShortfall) - count($held));
                 $newSessions = array_values(array_filter($newSessions, static function (array $slot) use ($held, &$free): bool {
                     $key = $slot['SessionDate'].'|'.substr($slot['StartTime'], 0, 5);
                     // A changed duration belongs to the dated repair. Never restore the weekly end over it.
@@ -751,10 +847,10 @@ class ContractSessionSchedule
             }
         }
 
-        return compact('newSessions', 'expectedKeys', 'nonQuotaStatuses', 'now', 'check');
+        return compact('newSessions', 'expectedKeys', 'nonQuotaStatuses', 'now', 'check', 'poolCap');
     }
 
-    /** @param array{newSessions: list<array<string, mixed>>, expectedKeys: array<string, true>, nonQuotaStatuses: list<string>, now: Carbon} $plan */
+    /** @param array{newSessions: list<array<string, mixed>>, expectedKeys: array<string, true>, nonQuotaStatuses: list<string>, now: Carbon, poolCap: ?int} $plan */
     private function applyExtension(StudentClass $studentClass, int $newCount, array $plan): void
     {
         $classId = (int) $studentClass->ID;
@@ -797,7 +893,7 @@ class ContractSessionSchedule
         $activeCount = ClassSession::where('StudentClassID', $classId)
             ->whereNotIn('Status', $nonQuotaStatuses)
             ->count();
-        if ($activeCount > $newCount) {
+        if ($plan['poolCap'] === null && $activeCount > $newCount) { // a pool is trimmed pool-wide (sharedPoolExcess), never per subject (#6673)
             $excess = $activeCount - $newCount;
             $extraScheduled = ClassSession::where('StudentClassID', $classId)
                 ->where('Status', 'scheduled')
@@ -838,7 +934,8 @@ class ContractSessionSchedule
     public function fillSharedPool(CoursePackage $package, array $members, int $count): void
     {
         $planning = app(SharedPackagePlanningService::class)->summarize($package);
-        $budget = max(0, $planning['remaining_sessions'] - $planning['future_planned_sessions']);
+        $budget = max(0, $planning['remaining_sessions'] - $planning['future_planned_sessions'] - LessonNotHeld::inPool($package));
+        $shared = app(SharedPackagePlanningService::class)->isSharedPackage($package);
         $isGroup = in_array((string) ($package->class_type ?? ''), SharedPackagePlanningService::GROUP_CLASS_TYPES, true);
         $now = Carbon::now();
         $candidates = [];
@@ -870,7 +967,7 @@ class ContractSessionSchedule
             }
             $startFrom = self::normalizeDateString($member->StartDate ?? null) ?: Carbon::today()->toDateString();
             // Longer than $count so a member whose contract dates are taken still offers the next weekly dates.
-            $sequence = self::buildSessionsForCount($classId, $startFrom, $count + count($taken), $slots, max(30, (int) ($member->SessionDuration ?? 120)));
+            $sequence = self::buildSessionsForCount($classId, SharedPoolFill::candidateStart($slots, $startFrom, $taken !== []), $count + count($taken), $slots, max(30, (int) ($member->SessionDuration ?? 120)));
             // #4757: extendSessionsIfNeeded() backfills a new member's contract dates that already ended as completed
             // lessons, whatever the pool says. They use bought lessons too, so they come out of the budget first.
             // ponytail: only a member with no lessons yet (package create); a later raise appends after its last lesson.
@@ -926,18 +1023,14 @@ class ContractSessionSchedule
         }
         foreach ($members as $member) {
             $classId = (int) $member->ID;
-            // The selected slots themselves, not a count: a member with a moved lesson would fill different dates (#4730).
-            $this->extendSessionsIfNeeded($member, $count, null, $picked = $share[$classId] ?? []);
+            $picked = $share[$classId] ?? [];
+            // #6673: a shared pool member with lessons gets its picked slots only; the pool's budget is the cap and nothing is cancelled.
+            $isRunning = $shared && $takenBy[$classId] !== [];
+            if (!$isRunning) { // The selected slots themselves, not a count: a member with a moved lesson would fill different dates (#4730).
+                $this->extendSessionsIfNeeded($member, $count, null, $picked);
+            }
             // That walks only the first $count contract dates; a selected slot past them (a member missing rows) is added here.
-            $have = [];
-            $room = $count; // never past the member's own count, as extendSessionsIfNeeded keeps it
-            foreach (ClassSession::where('StudentClassID', $classId)->get(['SessionDate', 'StartTime', 'Status']) as $row) {
-                $have[self::normalizeDateString($row->SessionDate) . '|' . substr((string) $row->StartTime, 0, 5)] = true;
-                $room -= in_array(strtolower((string) $row->Status), ContractScheduleQuota::excludedStatuses(), true) ? 0 : 1;
-            }
-            foreach (array_slice(array_keys(array_diff_key($picked, $have)), 0, max(0, $room)) as $key) {
-                app(ClassSessionMaterializationService::class)->upsertSlot(['Status' => 'scheduled'] + $rowsByKey[$classId][$key]);
-            }
+            SharedPoolFill::place($member, array_intersect_key($rowsByKey[$classId] ?? [], $picked), $isRunning ? null : $count);
         }
     }
 
@@ -960,7 +1053,7 @@ class ContractSessionSchedule
         $pastUnrecorded = self::countPoolPastUnrecorded($packageId);
 
         // ponytail: a group slot a sibling already planned (or left unmarked) still costs 1 here (under-fills, never over-fills); fillSharedPool is exact.
-        return max(0, $p['remaining_sessions'] - $p['future_planned_sessions'] - $pastUnrecorded);
+        return max(0, $p['remaining_sessions'] - $p['future_planned_sessions'] - $pastUnrecorded - LessonNotHeld::inPool($package));
     }
 
     /**
@@ -975,10 +1068,15 @@ class ContractSessionSchedule
 
     public static function poolPastUnrecordedQuery(int $packageId): \Illuminate\Database\Query\Builder
     {
+        return self::pastUnrecordedQuery()->where('sc.PackageID', $packageId)
+            ->where(static fn ($q) => $q->where('sc.Stop', 0)->orWhereNull('sc.Stop'));
+    }
+
+    /** Every past lesson nobody marked yet (`cs`, `sc`); the caller limits it to a plan or a campus. */
+    public static function pastUnrecordedQuery(): \Illuminate\Database\Query\Builder
+    {
         return DB::table('ClassSession as cs')
             ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
-            ->where('sc.PackageID', $packageId)
-            ->where(static fn ($q) => $q->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
             ->whereRaw("LOWER(cs.Status) = 'scheduled'")
             ->whereRaw('cs.SessionDate < ?', [Carbon::today()->toDateString()])
             ->whereNotExists(static function ($q): void {

@@ -58,7 +58,7 @@ describe('WaiveCourseDialog (改成不收), shared by 帳務中心 and 課程管
 
   it('in-app #610: 課程管理 offers it on an ended contract that still owes, to directors, not for package members', () => {
     const page = readFileSync('src/pages/CourseManagement.vue', 'utf8');
-    expect(page).toContain("const canWaiveClosed = (c) => isDirectorRole(props.userRole) && closedPaymentState(c) === 'pending' && !isPackageMember(c);");
+    expect(page).toContain('const canWaiveClosed = (c) => isDirectorRole(props.userRole) && canWaiveClosedCourse(c);');
     expect(page).toContain('<button v-if="canWaiveClosed(c)"');
     expect(page).toContain('<button v-if="canWaiveClosed(hc)"'); // the history list, where an ended contract sits
     expect(page).toContain('<WaiveCourseDialog :course="waiveTarget" @close="waiveTarget = null" @waived="onCourseWaived" />');

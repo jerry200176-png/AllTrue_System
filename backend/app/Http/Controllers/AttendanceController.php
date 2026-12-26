@@ -2,6 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\SlotOccupiedException;
+use App\Services\AttendanceSubjectGuard;
+use App\Services\Scheduling\PoolLessonAttendance;
 use App\Models\Campus;
 use App\Models\ClassSession;
 use App\Models\LearningRecord;
@@ -376,7 +379,11 @@ class AttendanceController extends Controller
             $teacherNames = DB::table('User')->whereIn('id', $teacherIds)->pluck('Name', 'id')->all();
         }
 
-        $sessions->getCollection()->transform(function (ClassSession $cs) use ($subjectNames, $teacherNames) {
+        $review = AttendanceSubjectGuard::needingReview($items
+            // endedUnmarked() already selects every eligible state, including taught lessons awaiting backfill.
+            ->filter(fn ($cs) => (int) $cs->getAttribute('effective_teacher') !== (int) $cs->studentClass?->TeacherID)
+            ->map(fn ($cs) => [(int) $cs->StudentClassID, (int) $cs->getAttribute('effective_teacher')]));
+        $sessions->getCollection()->transform(function (ClassSession $cs) use ($subjectNames, $teacherNames, $review) {
             $sc = $cs->studentClass;
             $student = $sc ? $sc->student : null;
             $subjectId = $sc ? ($sc->SubjectID ?? 0) : 0;
@@ -395,6 +402,7 @@ class AttendanceController extends Controller
                 'subject_name' => $subjectNames[$subjectId] ?? '—',
                 'teacher_name' => $teacherNames[$teacherId] ?? '—',
                 'session_status' => $sessionStatus,
+                'subject_review_required' => isset($review[$cs->StudentClassID][$teacherId]),
             ];
         });
 
@@ -423,7 +431,7 @@ class AttendanceController extends Controller
             'mark_mode' => 'nullable|in:arrival,ended',
         ]);
 
-        $transaction = function () use ($data) {
+        $mark = function (array $data) {
             $studentClass = StudentClass::where('ID', (int) $data['StudentClassID'])
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -524,11 +532,17 @@ class AttendanceController extends Controller
                 $status = 'leave';
             }
 
-            // Founder 2026-12-03: a shared lesson plan that has used everything it bought takes no new lesson until renewed.
-            if (in_array($status, AttendanceStatus::deductibleCodes(), true)
-                && ($refusal = app(SharedPackagePlanningService::class)->lessonRefusal($studentClass, (int) $classSession->id ?: null))) {
+            // The authenticated teacher takes precedence. A director can also select a teacher
+            // without creating a substitution row. Validate both that selection and the occurrence.
+            $deductible = in_array($status, AttendanceStatus::deductibleCodes(), true);
+            if (($authTeacherId <= 0 && AttendanceSubjectGuard::incompatible($studentClass, $effectiveTeacherId))
+                || (!$deductible && AttendanceSubjectGuard::blocked($studentClass, (int) $classSession->id))) {
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(
+                    AttendanceSubjectGuard::response(AttendanceSubjectGuard::MESSAGE), 422));
+            }
+            if ($deductible && ($refusal = app(SharedPackagePlanningService::class)->lessonRefusal($studentClass, (int) $classSession->id ?: null))) {
                 // Thrown, not returned: a lesson slot created above for this check-in must roll back with it.
-                throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422));
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(AttendanceSubjectGuard::response($refusal), 422));
             }
 
             // Attendance writes must not revive a leave/cancelled occurrence
@@ -665,7 +679,12 @@ class AttendanceController extends Controller
         // The facade's generic PHPDoc does not expose exceptions propagated
         // from its callback, but this boundary must map them after rollback.
         try {
-            return DB::transaction($transaction, DeadlockRetry::ATTEMPTS); // re-reads its rows; batchMark calls it per item
+            $poolTarget = PoolLessonAttendance::target($request, $data);
+
+            return DB::transaction(fn () => PoolLessonAttendance::record($poolTarget, (int) ($data['ClassSessionID'] ?? 0) ?: null,
+                (int) ($request->attributes->get('auth_user')->id ?? 0) ?: null,
+                fn () => $mark(($poolTarget ? ['StudentClassID' => $poolTarget[0], 'TeacherID' => $poolTarget[1]] : []) + $data)),
+                DeadlockRetry::ATTEMPTS); // re-reads its rows; batchMark calls it per item
         } catch (\InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
@@ -712,6 +731,10 @@ class AttendanceController extends Controller
                     'data' => $body,
                 ];
             } catch (\Throwable $e) {
+                if ($e instanceof SlotOccupiedException) {
+                    $results[] = ['class_session_id' => $item['ClassSessionID'], 'success' => false, 'status_code' => 422, 'data' => $e->toResponseArray()];
+                    continue;
+                }
                 $statusCode = 500;
                 $message = $e->getMessage();
                 if ($e instanceof \Illuminate\Validation\ValidationException) {
@@ -1231,6 +1254,8 @@ class AttendanceController extends Controller
             if ($voided === 'evaluation_approved') {
                 return response()->json(['message' => '這堂的評量已審核通過，請洽主任處理。', 'code' => 'own_undo_evaluation_approved'], 403);
             }
+        } catch (SlotOccupiedException $e) {
+            return response()->json($e->toResponseArray(), 422); // rolled back
         } catch (\Throwable $e) {
             Log::error('[attendance-void] transaction failed', ['id' => $id, 'error' => $e->getMessage()]);
             return response()->json(['message' => '刪除失敗，請稍後再試'], 500);
@@ -1387,7 +1412,7 @@ class AttendanceController extends Controller
                 // Founder 2026-12-03: a used-up shared lesson plan takes no new lesson. Checked here, under the package lock
                 // held until the debit below, against the lesson this conversion lands on (its group slot may be paid).
                 if ($refusal = app(SharedPackagePlanningService::class)->lessonRefusal($studentClass, $existing?->id)) {
-                    throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422));
+                    throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(AttendanceSubjectGuard::response($refusal), 422));
                 }
 
                 if ($existing) {
@@ -1427,6 +1452,8 @@ class AttendanceController extends Controller
             });
         } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
             return $e->getResponse(); // a refusal, rolled back
+        } catch (SlotOccupiedException $e) {
+            return response()->json($e->toResponseArray(), 422); // rolled back
         } catch (\Throwable $e) {
             Log::error('[attendance-convert] transaction failed', ['id' => $id, 'error' => $e->getMessage()]);
             return response()->json(['message' => '轉換失敗，請稍後再試'], 500);

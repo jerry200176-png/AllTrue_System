@@ -318,7 +318,14 @@ final class BindingService
 
     public function deleteBinding(int $bindingId): bool
     {
-        return DB::transaction(function () use ($bindingId) {
+        // Discover the LINE subject inside a lock-free read transaction (#3954), then acquire the
+        // per-LINE advisory lock OUTSIDE the revoking transaction (#4335) so GET_LOCK always
+        // precedes InnoDB row locks and stays held until after COMMIT.
+        $lineUserId = DB::transaction(
+            static fn (): string => (string) (DB::table('student_line_bindings')->where('id', $bindingId)->value('line_user_id') ?? '')
+        );
+
+        return app(LineSubjectAccessLock::class)->withLock($lineUserId, fn () => DB::transaction(function () use ($bindingId) {
             // #3954: read the exact row under lock in the revoking transaction. A pair
             // deleted and re-bound since the caller looked is a new row and must not be revoked.
             $binding = DB::table('student_line_bindings')->where('id', $bindingId)->lockForUpdate()->first();
@@ -341,7 +348,7 @@ final class BindingService
             ]);
 
             return true;
-        });
+        }));
     }
 
     /**
@@ -362,7 +369,7 @@ final class BindingService
             return $result;
         }
 
-        return DB::transaction(function () use ($studentId, $lineUserId, $result) {
+        return app(LineSubjectAccessLock::class)->withLock($lineUserId, fn () => DB::transaction(function () use ($studentId, $lineUserId, $result) {
             // #3988: lock the binding first. LINE login holds a shared lock on
             // the same rows while it creates its session, so the two serialize
             // at any isolation level: either this waits and then expires the
@@ -402,7 +409,7 @@ final class BindingService
             $this->guardianAccess->invalidateSessionsForLineUser($studentId, $lineUserId);
 
             return $result;
-        });
+        }));
     }
 
     public function unbindStudent(int $studentId, string $lineUserId): int

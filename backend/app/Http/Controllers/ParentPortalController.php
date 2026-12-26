@@ -7,6 +7,8 @@ use App\Models\LearningRecord;
 use App\Models\LearningRecordFeedback;
 use App\Models\ParentSession;
 use App\Services\ParentBinding\ParentBindingObservability;
+use App\Services\ParentBinding\LineSubjectAccessLock;
+use App\Services\ParentBinding\LineSubjectLockTimeoutException;
 use App\Services\ParentBinding\ParentGuardianAccessService;
 use App\Support\ParentBinding\ParentBindingCodes;
 use App\Models\ParentCrossCampusAccess;
@@ -28,6 +30,7 @@ use App\Models\Subject;
 use App\Models\User;
 use App\Http\Controllers\LearningRecordController;
 use App\Services\Billing\ContractMoneyState;
+use App\Services\LessonBalance;
 use App\Services\Line\LinePush;
 use App\Services\Line\ParentLinePush;
 use App\Services\BillingPayableResolver;
@@ -374,20 +377,13 @@ class ParentPortalController extends Controller
         }
 
         $preferredCampusId = !empty($data['campus_id']) ? (int) $data['campus_id'] : null;
-        // #3988: look up access and create the session while holding a shared
-        // lock on this LINE subject's bindings. Every unbind path locks its
-        // binding row first (BindingService::revokeGuardianAccess()), so an
-        // in-flight unbind makes this wait and then see the binding gone, and
-        // an unbind that starts now waits and then expires this session. The
-        // lock selects whole rows so it lands on the clustered rows the unbind
-        // locks too (an id-only read would lock a different index entry).
-        // Not covered: guardian links without a binding row under the
-        // multi-guardian dual-read flag (#4335).
-        // Under READ COMMITTED an empty or partial lock read takes no gap lock,
-        // so a binding committed right after it could authorize this login
-        // unlocked: re-lock after reading access and recompute until the
-        // locked set is stable.
-        $login = DB::transaction(function () use ($lineUserId, $preferredCampusId) {
+        // #3988 + #4335: serialize LINE login against every binding unbind and
+        // multi-guardian create/update/revoke on one per-LINE advisory key held
+        // outside DB::transaction() until after COMMIT/ROLLBACK, while keeping
+        // the existing student_line_bindings sharedLock() inside the transaction
+        // for defence in depth across legacy binding-only paths.
+        try {
+            $login = app(LineSubjectAccessLock::class)->withLock($lineUserId, fn () => DB::transaction(function () use ($lineUserId, $preferredCampusId) {
             $lockBindings = fn () => DB::table('student_line_bindings')
                 ->where('line_user_id', $lineUserId)
                 ->orderBy('id')
@@ -436,7 +432,13 @@ class ParentPortalController extends Controller
             }
 
             return ['revoked' => false, 'first' => $firstStudent, 'students' => $students, 'result' => $result];
-        });
+        }));
+        } catch (LineSubjectLockTimeoutException) {
+            SecurityAuditEvent::append('parent.auth', 'failure', [
+                'campus_id' => (int) ($data['campus_id'] ?? 0),
+            ], ['method' => 'line', 'reason_code' => 'lock_wait_timeout']);
+            return response()->json(['message' => 'LINE authentication unavailable'], 503);
+        }
         if ($login['retry'] ?? false) {
             SecurityAuditEvent::append('parent.auth', 'failure', [
                 'campus_id' => (int) ($data['campus_id'] ?? 0),
@@ -611,8 +613,14 @@ class ParentPortalController extends Controller
 
         // 共用方案（course_packages）：同一池的多科課程，每筆 StudentClass.SessionCount 都 = 池總堂數。
         // 若用 per-member 計算，家長端會看到「每科都顯示總堂數」且總數被重複加總（in-app #158/#162 家族）。
-        // 池子（remaining/total/used）才是單一真相，這裡載入供 sessionMetrics 與顯示聚合使用。
-        $packageIds = $classes->pluck('PackageID')->filter(fn ($id) => (int) $id > 0)->unique()->values()->all();
+        // 堂數一律讀 LessonBalance（方案帳本，#6612）；連到別的學生或別校方案的課不跟隨，當單科顯示。
+        $planBalances = array_filter(
+            app(LessonBalance::class)->forCourses($classes
+                ->filter(fn ($c) => (string) ($c->ScheduleMode ?? 'count') === 'count' && (int) $c->PackageID > 0)
+                ->pluck('ID')->all()),
+            static fn (array $balance): bool => $balance['package_id'] !== null
+        );
+        $packageIds = array_values(array_unique(array_column($planBalances, 'package_id')));
         $packageMap = !empty($packageIds)
             ? CoursePackage::query()->whereIn('id', $packageIds)->get()->keyBy('id')
             : collect();
@@ -670,18 +678,14 @@ class ParentPortalController extends Controller
                 ->toArray();
         }
 
-        $sessionMetrics = static function (StudentClass $c) use ($observedUsedByClass, $packageMap): array {
+        $sessionMetrics = static function (StudentClass $c) use ($observedUsedByClass, $planBalances): array {
             $mode = (string) ($c->ScheduleMode ?? 'count');
 
             // 共用方案成員（堂數制）：已用/剩餘一律以「池子」為準，避免每科各算造成
             // 顯示與總計重複（每科 = 總堂數）。月結制共用方案不走堂數池，維持原邏輯。
-            $pkgId = (int) ($c->PackageID ?? 0);
-            if ($mode === 'count' && $pkgId > 0 && isset($packageMap[$pkgId])) {
-                $pkg = $packageMap[$pkgId];
-                return [
-                    'used' => max(0, (int) $pkg->used_sessions),
-                    'remaining' => max(0, (int) $pkg->remaining_sessions),
-                ];
+            $plan = $planBalances[(int) $c->ID] ?? null;
+            if ($plan !== null) {
+                return ['used' => $plan['used'], 'remaining' => (int) $plan['remaining']]; // a plan's remaining is never null
             }
 
             $purchased = max(0, (int) ($c->SessionCount ?? 0));
@@ -863,7 +867,7 @@ class ParentPortalController extends Controller
                 // monthly mode：持續進行，不受 RemainingSessions 影響
                 return true;
             })
-            ->map(function ($c) use ($sessionMetrics, $attendedThisMonth, $monthlyBillingPeriods, $monthlyDisplayLabels, $currentMonthLabel, $courseStatuses, $packageMap, $studentCampusMap, $sharedBillHeaders) {
+            ->map(function ($c) use ($sessionMetrics, $attendedThisMonth, $monthlyBillingPeriods, $monthlyDisplayLabels, $currentMonthLabel, $courseStatuses, $planBalances, $packageMap, $studentCampusMap, $sharedBillHeaders) {
                 $metrics   = $sessionMetrics($c);
                 $isMonthly = (string) ($c->ScheduleMode ?? 'count') !== 'count';
                 $isTutoring = strtolower(trim((string) ($c->ClassType ?? ''))) === 'tutoring';
@@ -895,9 +899,9 @@ class ParentPortalController extends Controller
 
                 // 共用方案成員：附帶池子資訊，讓前端把每張卡標記為「共用方案」並用同一池數字，
                 // 避免家長誤以為每科各有一份總堂數。
-                $pkgId   = (int) ($c->PackageID ?? 0);
-                $pkg     = ($pkgId > 0 && isset($packageMap[$pkgId])) ? $packageMap[$pkgId] : null;
-                $isPkg   = $pkg !== null && !$isMonthly;
+                $plan    = $planBalances[(int) $c->ID] ?? null;
+                $isPkg   = $plan !== null;
+                $pkg     = $isPkg ? $packageMap->get($plan['package_id']) : null;
 
                 $campus = $studentCampusMap->get((int) $c->StudentID, []);
                 return [
@@ -909,7 +913,7 @@ class ParentPortalController extends Controller
                     'schedule_mode'        => $c->ScheduleMode,
                     // Same rule as StudentClassController::index: only ScheduleMode=count is a session course.
                     'payment_type'         => $isMonthly ? 'monthly' : 'session',
-                    'sessions_purchased'   => $c->SessionCount,
+                    'sessions_purchased'   => $isPkg ? $plan['purchased'] : $c->SessionCount,
                     'remaining_sessions'   => $metrics['remaining'],
                     'used_sessions'        => $metrics['used'],
                     'is_stopped'           => $stopped,
@@ -921,11 +925,11 @@ class ParentPortalController extends Controller
                     'lifecycle_status_label' => $stopped ? '課程已結束' : '進行中',
                     // 共用方案池（堂數制）：null 代表非共用方案，前端維持原本 per-course 顯示。
                     'is_package'                 => $isPkg,
-                    'package_id'                 => $isPkg ? (int) $pkgId : null,
+                    'package_id'                 => $isPkg ? $plan['package_id'] : null,
                     'package_name'               => $isPkg ? ((string) ($pkg->name ?? '') ?: null) : null,
-                    'package_total_sessions'     => $isPkg ? max(0, (int) $pkg->total_sessions) : null,
-                    'package_remaining_sessions' => $isPkg ? max(0, (int) $pkg->remaining_sessions) : null,
-                    'package_used_sessions'      => $isPkg ? max(0, (int) $pkg->used_sessions) : null,
+                    'package_total_sessions'     => $isPkg ? $plan['purchased'] : null,
+                    'package_remaining_sessions' => $isPkg ? $plan['remaining'] : null,
+                    'package_used_sessions'      => $isPkg ? $plan['used'] : null,
                     'billing_period'       => $isMonthly ? ($monthlyBillingPeriods[(int) $c->ID] ?? null) : null,
                     'display_month_label'  => $isMonthly ? ($monthlyDisplayLabels[(int) $c->ID] ?? $currentMonthLabel) : null,
                     'settlement_day'       => $isMonthly ? ((int) ($c->settlement_day ?? 0) ?: null) : null,
@@ -953,12 +957,10 @@ class ParentPortalController extends Controller
             ->filter(fn ($row) => (string) $row['schedule_mode'] === 'count')
             ->filter(fn ($row) => (int) ($row['package_id'] ?? 0) <= 0)
             ->sum(fn ($row) => (int) $row['remaining_sessions']);
-        $visiblePackageIds = $perCourse
+        $visiblePlanRemaining = $perCourse
             ->filter(fn ($row) => (int) ($row['package_id'] ?? 0) > 0)
-            ->pluck('package_id')->unique()->values();
-        $packageRemaining = $visiblePackageIds
-            ->sum(fn ($pid) => isset($packageMap[$pid]) ? max(0, (int) $packageMap[$pid]->remaining_sessions) : 0);
-        $remainingTotal = $nonPackageRemaining + $packageRemaining;
+            ->pluck('package_remaining_sessions', 'package_id');
+        $remainingTotal = $nonPackageRemaining + $visiblePlanRemaining->sum();
 
         // 科目剩餘明細：非共用方案照科目分組；共用方案以「池子」為單位顯示一筆（合併科目名 + 共用標記），
         // 不再每科都掛上池總堂數。
@@ -977,12 +979,11 @@ class ParentPortalController extends Controller
             $subj = (string) $row['subject'];
             $remainingBySubject[$subj] = ($remainingBySubject[$subj] ?? 0) + $rem;
         }
-        foreach ($visiblePackageIds as $pid) {
+        foreach ($visiblePlanRemaining as $pid => $rem) {
             $pkg = $packageMap[$pid] ?? null;
             if (!$pkg) {
                 continue;
             }
-            $rem = max(0, (int) $pkg->remaining_sessions);
             if ($rem <= 0) {
                 continue;
             }

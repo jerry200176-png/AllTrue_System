@@ -126,6 +126,7 @@ function normalizeSessionRow(row) {
     end_time: String(row?.end_time || row?.EndTime || '').slice(0, 5),
     student_name: row?.student_name || '',
     subject_name: row?.subject_name || '',
+    subject_review_required: row?.subject_review_required === true,
     teacher_name: row?.teacher_name || '',
     status,
     status_label: attendanceSessionStatusLabel(status),

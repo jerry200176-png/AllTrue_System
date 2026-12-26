@@ -23,6 +23,8 @@
  * FIT-19 #4991 M       frontend files multiplying a price by a count ratchet (screens display, they do not compute)
  * FIT-20 #4991 item 9  nightly reproduction allowances (reproduction_baselines.php) only shrink
  * FIT-21 #4991 item 9  nightly conditions verified fixed stay enforced (VerifyBugReproductions.php)
+ * FIT-23 #6612         lines reading, writing or re-deriving a lesson balance outside LessonBalance ratchet
+ * FIT-24 #6686         files calling an automatic lesson-refill entry ratchet (lessons appear by a person's action or the nightly job)
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -93,6 +95,39 @@ let svcGraph = { svcFiles: [], edges: new Map(), ctxRule: null };
 
 // FIT-6 DI-2 RemainingSessions direct writes
 { let n = 0; for (const f of appPhp) n += (read(f).match(/->RemainingSessions\s*=[^=]/g) || []).length; ratchet('FIT-6', 'DI-2 units owned by Billing ledger', n, 'remainingSessionsDirectWrites'); }
+
+// FIT-23 (#6612) every screen that works out "lessons left" itself shows its own number. New code reads
+// LessonBalance; this count only shrinks. One hit = one code line (comments are skipped) that names the contract
+// columns, touches a plan's cached counters, or subtracts used from bought. The ledger services that maintain the
+// numbers are counted too, so they cannot grow a second formula. Operations/ is left out, as in FIT-18.
+// `ARCH_FIT_LIST=1 node scripts/arch-fitness-check.mjs` prints the lines.
+// ponytail: line-based and name-based; a plan counter as an array key of a write, or a sum under other names, is missed.
+{
+  const re = new RegExp([
+    String.raw`\b(?:Remaining|Used)Sessions\b`,
+    String.raw`->(?:remaining|used)_sessions\b`,
+    String.raw`(?:[wW]here\w*|value|pluck|sum|increment|decrement|[gs]etAttribute)\(\s*'(?:\w+\.)?(?:remaining|used)_sessions'`,
+    String.raw`(?:SessionCount|total_sessions)\b[^;,=]{0,30} - [^;]{0,40}(?:[uU]sed|[rR]emaining)`,
+    String.raw`total_sessions\b[^;,=]{0,20} \+ `,
+    String.raw`\$purchased\w* - \$\w*[uU]sed`,
+  ].join('|'));
+  const hit = ['$sc->RemainingSessions = 3;', "'sc.UsedSessions as used',", '$pkg->remaining_sessions', "->where('cp.remaining_sessions', '>', 0)", "$pkg->getAttribute('used_sessions')",
+    "max(0, (int) $pkg->total_sessions - $used)", '$this->total_sessions + $netDelta', "'remaining' => max(0, $purchased - $used),"];
+  const miss = ["'remaining_sessions' => $balance['remaining'],", "$planning['remaining_sessions']", "'observed_used_sessions' => $n,", '$source->SessionCount - $moved', '$purchasedMinutes = $n * 60;'];
+  for (const form of hit) if (!re.test(form)) failures.push(`FIT-23 self-check: pattern must match ${form}`);
+  for (const form of miss) if (re.test(form)) failures.push(`FIT-23 self-check: pattern must not match ${form}`);
+  let n = 0;
+  for (const f of appPhp) {
+    const rel = path.relative(ROOT, f).split(path.sep).join('/');
+    if (rel === 'backend/app/Services/LessonBalance.php' || rel.startsWith('backend/app/Operations/')) continue;
+    read(f).split('\n').forEach((line, i) => {
+      if (/^\s*(?:\*|\/\/|\/\*|#(?!\[))/.test(line) || !re.test(line.replace(/\s\/\/ .*$/, ''))) return;
+      n++;
+      if (process.env.ARCH_FIT_LIST) console.log(`FIT-23 ${rel}:${i + 1}: ${line.trim()}`);
+    });
+  }
+  ratchet('FIT-23', 'lesson balances read or worked out outside App\\Services\\LessonBalance; read forCourses() instead', n, 'lessonBalanceSitesOutsideService');
+}
 
 // FIT-7 DI-3 PaidAmount direct writes
 { let n = 0; for (const f of appPhp) n += (read(f).match(/->PaidAmount\s*=[^=]/g) || []).length; ratchet('FIT-7', 'DI-3 paid owned by Billing', n, 'paidAmountDirectWrites'); }
@@ -170,6 +205,17 @@ let svcGraph = { svcFiles: [], edges: new Map(), ctxRule: null };
   for (const form of miss) if (re.test(form)) failures.push(`FIT-17 self-check: pattern must not match ${form}`);
   const n = appPhp.filter((f) => re.test(read(f))).length;
   ratchet('FIT-17', 'files touching the schedules table directly; read lessons through TeacherClassCalendar', n, 'scheduleTableReaderFiles');
+}
+
+// FIT-24 (#6686, in-app 688/691): lessons that the system adds by itself are why a cancelled lesson grew back and why
+// one subject took a whole shared plan. Four entries do it; a new file calling one adds another moment at which
+// lessons appear without anyone asking. Counted per file, definitions included, so the list can only shrink.
+{
+  const re = /\b(?:extendSessionsIfNeeded|fillSharedPool|appendTailAfterLeave|tryExtendOnLeave)\(/;
+  for (const form of ['$schedule->extendSessionsIfNeeded($sc, 4)', 'CourseLeaveCascadeService::appendTailAfterLeave(', '$this->tryExtendOnLeave($row)', 'function fillSharedPool(']) if (!re.test(form)) failures.push(`FIT-24 self-check: pattern must match ${form}`);
+  for (const form of ['extendSessionsIfNeeded: see below', '$this->extensionPlan(']) if (re.test(form)) failures.push(`FIT-24 self-check: pattern must not match ${form}`);
+  const files = appPhp.filter((f) => re.test(read(f)));
+  ratchet('FIT-24', `files calling an automatic lesson refill (${files.map((f) => path.basename(f, '.php')).join(', ')}); add lessons from a person's action or the nightly job`, files.length, 'autoRefillCallerFiles');
 }
 
 // FIT-18 (#4991 family M): "paid" and the contract fee drifted because many files set them. New writes go through

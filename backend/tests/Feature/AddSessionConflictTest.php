@@ -163,7 +163,7 @@ class AddSessionConflictTest extends TestCase
         $this->assertNull(LearningRecord::where('ClassSessionID', $session->id)->value('VoidedAt'));
     }
 
-    /** @dataProvider originalSessionStates */
+    #[DataProvider('originalSessionStates')]
     public function test_backfill_preserves_leave_and_director_cancellation(string $status, bool $cancel, bool $editNote): void
     {
         $token = $this->createDirectorToken([1]);
@@ -435,7 +435,7 @@ class AddSessionConflictTest extends TestCase
             ->assertJsonPath('student_class_id', $sc->ID);
     }
 
-    /** @dataProvider monthlyBackfillApprovals */
+    #[DataProvider('monthlyBackfillApprovals')]
     public function test_monthly_precheck_and_submission_ignore_a_full_legacy_count(bool $approve, string $message): void
     {
         $token = $this->createDirectorToken([1]);
@@ -462,6 +462,104 @@ class AddSessionConflictTest extends TestCase
             [false, '已補登月結堂次，待老師填寫評量'],
             [true, '已補登月結堂次，評量已核准'],
         ];
+    }
+
+    private function sharedSubjectFixture(): array
+    {
+        $token = $this->createDirectorToken([1]);
+        $student = $this->createStudent(1);
+        $package = CoursePackage::create([
+            'student_id' => $student->id, 'campus_id' => 1, 'name' => 'Test plan',
+            'billing_mode' => 'count', 'total_sessions' => 4, 'remaining_sessions' => 4,
+            'used_sessions' => 0, 'rate' => 500, 'rate_unit' => 'session',
+            'class_type' => 'one_on_one', 'paid' => true, 'stop' => false, 'enabled' => true,
+        ]);
+        foreach ([[9201, '自然'], [9202, '地理']] as [$id, $subject]) {
+            DB::table('Subject')->updateOrInsert(['id' => $id], ['Subject_Name' => $subject, 'School_id' => 1, 'Grade_no' => 1]);
+        }
+        $member = ['PackageID' => $package->id, 'StartDate' => now()->subMonth()->toDateString()];
+        $course = $this->createStudentClass($student->id, $member + ['TeacherID' => 94, 'SubjectID' => 9201]);
+        $this->createStudentClass($student->id, $member + ['TeacherID' => 95, 'SubjectID' => 9202]);
+        DB::table('teacher_subject_levels')->insert(['teacher_id' => 95, 'subject_id' => 9202, 'level' => 'elementary']);
+        return [$token, $course, $package];
+    }
+
+    public function test_director_cannot_assign_an_incompatible_teacher_when_marking_an_ordinary_slot(): void
+    {
+        [$token, $course, $package] = $this->sharedSubjectFixture();
+        $slot = ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => now()->subDays(2)->toDateString(),
+            'StartTime' => '10:00', 'EndTime' => '12:00', 'Status' => 'scheduled', 'SubjectID' => $course->SubjectID]);
+        $body = ['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID, 'ClassSessionID' => $slot->id];
+        foreach (['present', 'absent'] as $status) {
+            $this->withToken($token)->postJson('/api/v1/attendance', $body + ['TeacherID' => 95, 'Status' => $status])
+                ->assertUnprocessable()->assertJsonPath('code', 'lesson_subject_conflict');
+        }
+        self::assertSame('scheduled', $slot->fresh()->Status);
+        foreach (['StudentSingIn', 'LearningRecord'] as $table) {
+            $this->assertDatabaseMissing($table, ['ClassSessionID' => $slot->id]);
+        }
+        $this->assertDatabaseMissing('session_deduction_ledger', ['class_session_id' => $slot->id]);
+        $this->assertDatabaseMissing('package_session_ledger', ['package_id' => $package->id]);
+        $this->withToken($token)->postJson('/api/v1/attendance', $body + ['TeacherID' => 94, 'Status' => 'present'])
+            ->assertCreated();
+        self::assertSame(3, (int) $package->fresh()->remaining_sessions);
+    }
+
+    public function test_shared_makeup_locks_the_existing_lesson_before_the_course_and_plan_like_approval(): void
+    {
+        [$token, $course, $package] = $this->sharedSubjectFixture();
+        $date = now()->subDays(2)->toDateString();
+        $slot = ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => $date,
+            'StartTime' => '10:00', 'EndTime' => '12:00', 'Status' => 'scheduled']);
+        $order = [];
+        // Exclude middleware reads before the write transaction begins.
+        $outer = DB::transactionLevel();
+        DB::listen(static function ($event) use (&$order, $outer) {
+            if ($event->connection->transactionLevel() <= $outer) return;
+            $sql = strtolower(str_replace(['`', '"'], '', $event->sql));
+            if (str_contains($sql, 'for update') && preg_match('/ from (classsession|studentclass|course_packages)\b/', $sql, $m)) {
+                $order[$m[1]] = true;
+            }
+        });
+        $this->withToken($token)->postJson("/api/v1/student-classes/{$course->ID}/add-session", [
+            'session_date' => $date, 'start_time' => '10:00', 'teacher_id' => 94, 'auto_approve' => true,
+        ])->assertCreated();
+        self::assertSame(['classsession', 'studentclass', 'course_packages'], array_keys($order));
+        $this->assertDatabaseHas('LearningRecord', ['ClassSessionID' => $slot->id, 'Status' => 'approved']);
+        self::assertSame(3, (int) $package->fresh()->remaining_sessions);
+    }
+
+    public function test_new_shared_makeup_checks_selected_teacher_before_creating_a_lesson_or_approving_it(): void
+    {
+        [$token, $course, $package] = $this->sharedSubjectFixture();
+        $path = "/api/v1/student-classes/{$course->ID}/add-session";
+        $data = ['session_date' => now()->subDays(2)->toDateString(), 'start_time' => '10:00', 'end_time' => '12:00'];
+        $this->withToken($token)->postJson($path.'/check', $data + ['teacher_id' => 95])->assertOk()
+            ->assertJsonPath('can_add', false)->assertJsonPath('conflict_type', 'lesson_subject_conflict');
+        foreach ([true, false] as $approve) {
+            $this->withToken($token)->postJson($path, $data + ['teacher_id' => 95, 'auto_approve' => $approve])
+                ->assertUnprocessable()->assertJsonPath('code', 'lesson_subject_conflict');
+        }
+        foreach (['ClassSession', 'StudentSingIn', 'LearningRecord'] as $table) {
+            $this->assertDatabaseMissing($table, ['StudentClassID' => $course->ID]);
+        }
+        $this->assertDatabaseMissing('package_session_ledger', ['package_id' => $package->id]);
+        self::assertSame(4, (int) $package->fresh()->remaining_sessions);
+        // A pending evaluation created before a scope change must not bypass the same rule on approval.
+        $past = ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => now()->subDays(3)->toDateString(),
+            'StartTime' => '10:00', 'EndTime' => '12:00', 'Status' => 'completed']);
+        $draft = LearningRecord::create(['StudentClassID' => $course->ID, 'ClassSessionID' => $past->id,
+            'TeacherID' => 95, 'SessionDate' => $past->SessionDate, 'StartTime' => $past->StartTime, 'EndTime' => $past->EndTime,
+            'Content' => 'Example', 'Status' => 'pending']);
+        $this->withToken($token)->postJson("/api/v1/learning-records/{$draft->id}/approve", [])
+            ->assertUnprocessable()->assertJsonPath('code', 'lesson_subject_conflict');
+        self::assertSame('pending', $draft->fresh()->Status);
+        $this->assertDatabaseMissing('StudentSingIn', ['ClassSessionID' => $past->id]);
+        $this->assertDatabaseMissing('session_deduction_ledger', ['class_session_id' => $past->id]);
+        self::assertSame(4, (int) $package->fresh()->remaining_sessions);
+        $this->withToken($token)->postJson($path, $data + ['teacher_id' => 94, 'auto_approve' => true])->assertCreated();
+        $this->assertDatabaseHas('LearningRecord', ['StudentClassID' => $course->ID, 'TeacherID' => 94, 'Status' => 'approved']);
+        self::assertSame(3, (int) $package->fresh()->remaining_sessions);
     }
 
     public function test_shared_package_quick_add_uses_pool_capacity_when_member_is_full(): void
@@ -964,7 +1062,7 @@ class AddSessionConflictTest extends TestCase
         $token = $this->createDirectorToken([1]);
         $student = $this->createStudent(1);
         $start = Carbon::today()->subDays(10)->toDateString();
-        $taught = fn (StudentClass $c) => ClassSession::create(['StudentClassID' => $c->ID, 'SessionDate' => Carbon::today()->subDays(5)->toDateString(),
+        $taught = fn (StudentClass $c) => $this->lessonFromBeforeHeldGuard(['StudentClassID' => $c->ID, 'SessionDate' => Carbon::today()->subDays(5)->toDateString(),
             'StartTime' => '18:00:00', 'EndTime' => '20:00:00', 'Status' => 'attended']);
         $post = fn (StudentClass $c) => $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
             ->postJson("/api/v1/student-classes/{$c->ID}/add-session", ['session_date' => Carbon::today()->subDay()->toDateString(), 'start_time' => '10:00']);

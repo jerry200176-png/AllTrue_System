@@ -289,6 +289,8 @@ last_reviewed: 2026-12-05
 
 ## 紅線（⛔ 違反 = P0 故障，零容忍）
 
+**共用堂數的科目跟著實際上課的老師走（Founder 2026-12-23，#6530）。** 任何把堂次交給某位老師的寫入，都要先問 `ClassSessionContractReassigner::ruleForTeacher()`：同方案另一科的老師 → 在同一筆交易改記到他那一科；無法確定是哪一門（兩門課、已結束）→ 擋下並說明。不可只用 `AttendanceSubjectGuard::incompatible()`：老師沒設定授課科目時它一律放行，2026-12-23 的漏網堂次就是這樣來的。固定週課表只能協助核對，不可據此自動改科。改過日期的堂次改科時，只收掉新日期的代課列，原日期的 `rescheduled` 列要留著，否則原格會再長出一堂。驗收請同時檢查單筆、批次與直接改狀態，確認被攔的堂次沒有簽到、評量或扣堂，且同方案的正確堂次重送只扣一次。主任直接指定的老師及正式代課安排都要驗證。補登既有堂次與評量核准依堂次、課程、方案順序鎖定，避免交叉等待。見 `AttendanceEndedSessionsSubstituteTest` 與 `AddSessionConflictTest`。
+
 ### R0b. Artifact 已產生 ≠ 已交付給真人（2026-07-22）
 
 - 需要主任／家長／真人接收的 workflow：啟用前必須過 [`OUTBOUND_READINESS_GATE.md`](governance/OUTBOUND_READINESS_GATE.md)（recipient／channel health／test delivery／ack path／PII）。
@@ -1342,6 +1344,8 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 - **唯一權威扣堂路徑**＝`SessionDeductionService::recomputeCounters()`；分鐘換算 chokepoint＝`deductOnAttendance` → `resolvePartialMakeupMinutes`（`type=extra` 且時長 ≠ perSession 記實際分鐘；剛好完整時長傳 `null`＝整堂）。
 - **補課非標準時長**（短於**或長於**契約每堂分鐘）走實際分鐘；正常課堂一律整堂。**禁止**擴大到非 `extra`；**禁止** clamp 回 perSession。
 - 任何讀取端**不可**用 count-based observed 值覆寫 fractional 餘額；精確值用 `remaining_minutes`。
+- 新的讀取端要顯示剩餘／已用堂數，一律讀 `LessonBalance::forCourses()`（共用方案回方案餘額，加總時同 `package_id` 只算一次）；自己讀欄位或相減會被 FIT-23 擋下（#6612）。
+- `LessonBalance` 的 `remaining` 是 null＝不明，**不可** `?? 0` 或 `(int)` 當成剩 0 堂；低堂數提醒對同一 `package_id` 只發一次、冷卻期跟著方案算（#6612，`ReminderLessonBalanceTest`）。
 - `reverseForSession` 必須沖回對應 deduct 的 `minutes`。
 - ⚠️ `PackageDeductionService` 尚未分鐘感知（TD-059）。預付包堂加長補課扣 entitlement 分鐘 ≠ 自動加收現金（Charge 見 §R76）。
 
@@ -1402,6 +1406,8 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 - **測試必補**：成功時四類資料一起提交；晚期 slot conflict 時 schedules 必須為 0 且 ClassSession 原位；相同 payload retry 仍只有一組；前端收到 2xx 但無 `committed=true` 仍視為失敗。
 
 - **延伸（2026-11-18／#5404 前置）**：一般新增／沿用 `scheduled` 也不可先提交 Schedule 才補 ClassSession。原生 student／metadata／occupancy 鎖與整個寫入投影須在同一個有界重試交易；投影或沿用更新失敗時，全部回復。afterCommit 觀察點必須已看見投影，不可把已移除的中間缺口當測試契約。保留跨日 anchor 的既有例外；測試見 `ScheduleStoreAtomicProjectionTest`、`SubjectCreditConcurrencyTest`。
+
+- **延伸（#6468）** 調課提案與筆記只屬於打開畫面時的帳號和分校。切換後拒絕晚到回覆及舊操作。確認時在交易內重核每堂課的學生現屬分校，任一不合就整組不動。刪除要等伺服器明確確認，結果不明只重讀。以 `RescheduleChainTest` 和 `calendar-reschedule-cache-528.spec.js` 守住跨校及切換帳號案例。
 
 ### R72. 已取消 ClassSession 不得讓 schedules.scheduled 例外繼續佔用代課老師
 
@@ -1479,6 +1485,13 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 - **決策**：`docs/archive/cursor-plans/action-inbox-b-lite-d_2026-07-22.md`
 
 ---
+
+### R167. 只列編號、只給數字，也會透出別校的狀態：關聯先看「是誰的」，不看對方狀態（#6634／#6642，2026-12-25）
+- 分校條件只管「列」屬於哪一校。同一列若沿著舊連結（方案、帳單、收據、點名、評量、扣堂）去讀別的學生的紀錄，那一列出不出現、數字是 0 或 1，就等於說出對方的狀態。同一張 PR 因此被退回兩次，接著那張又一次。
+- 規則：給單一分校看的檢查，連到別的學生的紀錄先排除或標不明；判斷只用歸屬（`StudentID`／`CampusID`），不可用對方的狀態或日期。被排除的筆數也不要回傳。
+- 共用的重算（`batchExpectedUsedSessionDiagnostics`）是全域口徑，會跟著連結走；拿來給單一分校看時，要先用 `SessionDeductionMismatches::foreignEvidence()` 擋。
+- 一筆紀錄可能有三個主人：紀錄自己寫的學生、合約的學生、堂次的學生；兩兩都要比，堂次是空的或已不存在也要比（只比合約和堂次又被退回一次）。
+- 測試寫法：翻轉別校紀錄的狀態和日期，斷言本校整份回傳完全相同，再斷言全域數字真的有變（證明比對不是空的）。見 `DataChecksTest::test_the_answer_does_not_change_with_another_campus_*`。
 
 ## 模組對照索引（改特定模組前讀 Archive 對應條目）
 
@@ -2005,3 +2018,21 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 - **禁止**：不要用 `OriginalSessionDate`（出生日）判斷「人排過」。改上課星期、加減星期或改開始日時，系統會原地重排堂次而出生日不變，會把沒人碰過的堂當成人排過，補排變成誤擋並叫人續課（審查兩次退回）。
 - **已知缺口**：行事曆「調課」挪到固定時段的堂次沒有標記，補排仍可能挪它（#6442 之前就如此），見 TECH_DEBT TD-106。
 - **測試**：`AddSessionConflictTest::test_second_makeup_never_moves_*`（依回報順序重現；日期都在合約星期上；含主任填備註的新增與挪動）、`test_makeup_still_moves_a_lesson_a_weekday_edit_re_dated`（改星期、加星期）、`QuickAddSessionModal.test.js`、`CalendarExtraLessonModal.test.js`。
+
+### R166. 每週時段投影要扣掉「已調到別天」的原訂日，而且調走的那堂剛好算一堂（#6582，2026-12-25，F5）
+- 調走的堂次只留 `OriginalSessionDate`，原訂日沒有列；投影只看「那天有沒有列」就會再排一次，還會把後面真正的一堂擠出購買堂數。
+- 唯一規則：`ContractSessionSchedule::movedAwayDatesByClass`，`session-dates` 與 `ClassSessionIndexProjectionService` 都用它；堂數制把結果交給 `computeEffectiveSessionDates` 的 `$moved`，不要在外面自己扣日期。外面扣會多算或少算：新日期若也有 `schedules` 列，走訪會把同一堂算兩次（#6589 第二次覆核退回）。
+- 不確定就保留日期：現在排在固定上課星期（改上課星期會原地重排、出生日不變，R165）、那天有固定時段沒被調走、課程沒有自己的時段、那天另有 `schedules` 排課。比個數或整天刪會藏掉真課（第一次覆核退回）。代價見 TECH_DEBT TD-107。
+- 沒有列的過去日期是「未點名」，不是「預排」：畫面一律用 `projectedSessionLabel()`。`MovedLessonOriginProjectionTest` 鎖住，含所有調課組合的總堂數。
+
+### R168. 先預覽再寫入的批次動作：判斷依據要在鎖內讀，也要全部算進預覽版本（#6627／#6650，2026-12-26）
+- 進交易前算好的名單，鎖定後已經過期。先鎖完所有列，再做第一次一般讀取，之後才判斷。
+- 預覽版本只含那一列本身不夠：點名被作廢、扣堂被沖銷後，原本被拒絕的會變成可寫。版本要包含所有依據（含已作廢）和判斷結果。
+- 「合約已結案」的時間要連時刻一起比；只比日期，會把早上上課、傍晚才結案當成課前已結案。
+- 碰共用方案前，用 `CoursePackage::isOwnedBy()` 確認方案屬於這位學生和他目前的分校。`LessonNotHeldTest` 鎖住以上各點。
+
+### R169. 共用方案的上限只看方案剩餘預算，不可拿單科列數去比方案總堂數（#6673，2026-12-26）
+- `SessionCount` 在共用方案成員上是「整個方案買幾堂」。續課後單科列數會超過它；用它截斷會補 0，用它「取消多的」會把剛補好的未來課取消掉。兩邊都要改：只改補排、沒改 `applyExtension` 的收尾，第一版就這樣被退回。
+- 共用方案要收課只走 `SharedPackagePlanningService::sharedPoolExcess`（從整個方案的尾端收）；已取消的時段不復活、不拿來湊數。
+- `buildSessionsForCount()` 一定會排「給它的那一天」，不論星期。只有合約真正的首堂日可以直接給；用今天當起點時先移到固定星期（`SharedPoolFill::candidateStart`）。
+- 測試要凍結時間並逐堂比對日期與時間，只比堂數會漏掉排錯星期。`SharedPoolRebalanceTest` 鎖住。

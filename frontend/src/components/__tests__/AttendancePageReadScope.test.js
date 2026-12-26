@@ -396,6 +396,42 @@ describe('#6223 — handoff from the director day to attendance', () => {
     expect(writes).toEqual([]);
   });
 
+  it.each(['attended', 'completed'])('holds an already taught %s lesson that still lacks a mark', async state => {
+    const held = { ...lesson, status: state, session_status: state, subject_review_required: true };
+    await open({ role: 'teacher', ended: () => list([held]) });
+    expect(makeup().text()).toContain('課程已上，缺點名紀錄');
+    expect(makeup().text()).toContain('科目待核對');
+    expect(makeup().find('select').exists()).toBe(false);
+    expect(action(makeup(), '補登')).toBeUndefined();
+    expect(writes).toEqual([]);
+  });
+
+  it.each(['director', 'teacher'])('keeps a conflicting subject out of single, deferred and batch marks for %s', async role => {
+    const hold = { ...scheduled, subject_review_required: true };
+    const ok = { ...scheduled, id: 49, class_session_id: 49, student_id: 27, student_name: '另一堂' };
+    await open({ role, today: () => list([hold, ok]), ended: () => list([hold]) });
+    expect(pending().text()).toContain('科目待核對');
+    expect(pending().get('[data-test="subject-review"]').text()).toContain(hold.student_name);
+    expect(pending().get('[data-test="subject-review"]').find('button').exists()).toBe(false);
+    expect(makeup().text()).toContain('科目待核對');
+    expect(makeup().find('select').exists()).toBe(false);
+    expect(action(makeup(), '補登')).toBeUndefined();
+    await pending().get('input[type="checkbox"]').setValue(true);
+    expect(action(pending(), '全部到班（1）')).toBeDefined();
+    expect(action(pending(), '全部到班（2）')).toBeUndefined();
+    expect(writes).toHaveLength(0);
+  });
+
+  it('does not tell a teacher the day is done with a subject waiting for review', async () => {
+    await open({ role: 'teacher', today: () => list([{ ...scheduled, subject_review_required: true }]) });
+    expect(view.text()).not.toContain(complete);
+    expect(view.text()).not.toContain('今日沒有待點名堂次');
+    expect(pending().text()).toContain('科目待核對');
+    expect(pending().find('input[type="checkbox"]').exists()).toBe(false);
+    expect(action(pending(), '點名')).toBeUndefined();
+    expect(writes).toHaveLength(0);
+  });
+
   async function twoLists(write) {
     await open({
       today: () => list(writes.length ? [] : [scheduled]),

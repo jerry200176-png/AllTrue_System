@@ -31,8 +31,30 @@ printf 'pop_machine_x\n' > "$P/pop-machine.key"; chmod 775 "$P/pop-machine.key" 
 printf '{}' > "$P/pop/reviewed-financial-cases.json"; chmod 640 "$P/pop/reviewed-financial-cases.json"
 printf '{}' > "$P/pop/legacy.json"; chmod 775 "$P/pop/legacy.json"
 
+# Storage writers set these modes for the web worker and background jobs.
+# Keep the real disk layout and both the old and new attachment roots.
+trees=(bug-reports chat-attachments public/bug-reports public/chat-attachments .legacy-attachment-migration)
+for tree in "${trees[@]}"; do
+  root="$APP/storage/app/$tree"
+  mkdir -p "$root/10/sub"
+  printf 'fixture' > "$root/10/sub/sample"
+  chmod 2770 "$root"
+  chmod 771 "$root/10"
+  chmod 750 "$root/10/sub"
+  chmod 640 "$root/10/sub/sample"
+done
+# An entry outside the two attachment trees keeps the regular writable
+# directory behavior, even if its name begins with a protected prefix.
+mkdir "$APP/storage/app/bug-reports-archive"
+chmod 750 "$APP/storage/app/bug-reports-archive"
+# A second name outside the protected tree still refers to the same inode.
+ln "$APP/storage/app/chat-attachments/10/sub/sample" "$APP/storage/logs/copy-name"
+mkdir "$APP/storage/app/public/avatars"
+chmod 755 "$APP/storage/app/public/avatars"
+
 ACL=0
 if command -v setfacl >/dev/null && setfacl -m u:nobody:r-- "$P/pop/reviewed-financial-cases.json" 2>/dev/null; then
+  setfacl -m u:nobody:r--,m::r-- "$APP/storage/app/bug-reports/10/sub/sample"
   ACL=1
 fi
 
@@ -42,6 +64,16 @@ expect() { [ "$(mode "$1")" = "$2" ] || fail "$1 mode $(mode "$1") != $2"; }
 
 for pass in 1 2; do   # second pass proves idempotence
   run_step
+  for tree in "${trees[@]}"; do
+    root="$APP/storage/app/$tree"
+    expect "$root" 2770
+    expect "$root/10" 771
+    expect "$root/10/sub" 750
+    expect "$root/10/sub/sample" 640
+  done
+  expect "$APP/storage/logs/copy-name" 640
+  expect "$APP/storage/app/public/avatars" 775
+  expect "$APP/storage/app/bug-reports-archive" 775
   expect "$APP/storage/logs" 775
   expect "$APP/storage/logs/laravel.log" 775
   expect "$APP/bootstrap/cache/packages.php" 775
@@ -51,6 +83,8 @@ for pass in 1 2; do   # second pass proves idempotence
   expect "$P/pop/reviewed-financial-cases.json" 640
   expect "$P/pop/legacy.json" 770
   if [ "$ACL" = 1 ]; then
+    getfacl -cp "$APP/storage/app/bug-reports/10/sub/sample" | grep -qx 'mask::r--' \
+      || fail "attachment ACL mask changed (pass $pass)"
     getfacl -cp "$P/pop/reviewed-financial-cases.json" | grep -qx 'user:nobody:r--' \
       || fail "named-user ACL lost (pass $pass)"
     getfacl -cp "$P/pop/reviewed-financial-cases.json" | grep -qx 'mask::r--' \

@@ -105,7 +105,9 @@ final class BillingDataQualityTest extends TestCase
         Invoice::create(['StudentID' => $ok->StudentID, 'StudentClassID' => null, 'DueDate' => '2026-11-30', 'PaidAmount' => 0,
             'TotalAmount' => 3000, 'Status' => 'unpaid', 'IssueDate' => '2026-11-10']);
         // Receipts: one whose payment row is gone, one on a void bill, one pending for 47 days; healthy twins beside them.
-        $voided = $this->bill($ok, ['TotalAmount' => 6000, 'Status' => 'void', 'IssueDate' => '2026-10-01']);
+        // The void bill sits on its own contract: $ok's paid bill would be its replacement (#6627).
+        $unreplaced = $this->course(3, ['StudentID' => $ok->StudentID]);
+        $voided = $this->bill($unreplaced, ['TotalAmount' => 6000, 'Status' => 'void', 'IssueDate' => '2026-10-01']);
         $this->report($ok, ['status' => 'confirmed', 'InvoiceID' => $okBill->id, 'payment_id' => 999999]);
         $this->report($ok, ['status' => 'confirmed', 'InvoiceID' => $voided->id, 'payment_id' => $okPay->id]);
         $this->report($ok, ['status' => 'confirmed', 'InvoiceID' => $okBill->id, 'payment_id' => $okPay->id]);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { buildPublicAdmissionsUrl, parsePublicAdmissionsContext, matchPresetCampus } from '../../lib/admissionsUrl';
+import { buildPublicAdmissionsUrl, parsePublicAdmissionsContext, matchPresetCampus, publicLinkBranchName } from '../../lib/admissionsUrl';
 
 const source = readFileSync(resolve(__dirname, '../../pages/AdmissionInquiriesPage.vue'), 'utf8');
 
@@ -42,9 +42,18 @@ describe('admission inquiry UI contract', () => {
   it('provides a guided empty state with public form actions and offline guidance', () => {
     expect(source).toContain('目前沒有新詢問');
     expect(source).toContain('查看公開問班表單');
-    expect(source).toContain('複製公開問班連結');
-    expect(source).toContain('招生處理流程');
+        expect(source).toContain('招生處理流程');
     expect(source).toContain('家長若透過 LINE、電話或現場來訪？');
+  });
+
+  it('names the branch on the staff copy-link button and refuses to copy without one', () => {
+    const branches = [{ id: 15, name: '大安分校' }, { id: 16, name: '木柵分校' }];
+    expect(publicLinkBranchName(branches, 15)).toBe('大安分校');
+    expect(publicLinkBranchName(branches, '16')).toBe('木柵分校');
+    expect(publicLinkBranchName(branches, null)).toBe('');
+    expect(publicLinkBranchName(branches, 99)).toBe('');
+    expect(source).toContain('問班連結`');
+    expect(source).toContain(':disabled="!linkBranchName || copyPending"');
   });
 
   it('provides visual pipeline stages and follow-up urgency handling', () => {

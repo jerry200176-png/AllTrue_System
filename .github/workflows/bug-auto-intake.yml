@@ -1,8 +1,8 @@
 name: Bug auto-intake (hourly)
 
 # Founder GO "6A" (Jerry, 2026-10-07): every `new` in-app report gets an IDs-only
-# GitHub issue, an acknowledgement reply and status `triaged`, without waiting
-# for a human dispatch. Idempotent: an existing issue (matched by SourceRef) is
+# GitHub issue and an acknowledgement reply, without waiting
+# for a human dispatch. Phase A handles triage later. Idempotent: an existing issue (matched by SourceRef) is
 # reused, and `bugs:auto-intake --ack` skips any report that is no longer `new`.
 # Each issue also gets an area:<family> label and an advisory cross-link (config/bug_families.php).
 # L4 safety screen (#4957): the backend flags sensitive or AI-directed report text (codes only, BugSafetyScreen). A flagged
@@ -46,6 +46,7 @@ jobs:
         with:
           sparse-checkout: |
             .github/actions/production-ssh-trust
+            scripts/ci/bug-auto-intake-output.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Configure pinned production SSH trust
@@ -69,26 +70,22 @@ jobs:
           PI_SSH_HOST: ${{ secrets.PI_SSH_HOST }}
         run: |
           set -euo pipefail
-          raw="$(ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 \
+          # Suppress all transport output until the complete, bounded response is valid.
+          safe="$(ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 \
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts "${PI_SSH_USER}@${PI_SSH_HOST}" \
-            'cd /home/admin/backend && php artisan bugs:auto-intake --candidates --limit=50')"
-          json="$(printf '%s\n' "$raw" | grep -m1 '^{"candidates"' || true)"
-          [ -n "$json" ] || { echo "::error::bugs:auto-intake --candidates returned no JSON (command not deployed yet?)"; exit 1; }
-          # Keep only the whitelisted ID fields before anything is printed or passed on.
-          json="$(printf '%s' "$json" | jq -c '[.candidates[] | {bug_id: (.bug_id|tonumber), campus_id: (.campus_id|tonumber), severity: (.severity|tostring|ascii_downcase|gsub("[^a-z]";"")), family: ((.family // "")|tostring|ascii_downcase|gsub("[^a-z-]";"")), safety: (if (.safety_reasons | type) == "array" then [.safety_reasons[] | tostring | ascii_downcase | gsub("[^a-z_]";"") | if . == "" then "unscreened" else . end] else ["unscreened"] end)}]')"
-          echo "json=$json" >> "$GITHUB_OUTPUT"
-          echo "count=$(printf '%s' "$json" | jq 'length')" >> "$GITHUB_OUTPUT"
-          echo "candidates: $(printf '%s' "$json" | jq -c '[.[].bug_id]')"
-          # #4721: reports whose latest change is the reporter's 「問題仍存在」 (IDs and time only; absent on older backends).
-          reopened="$(printf '%s\n' "$raw" | grep -m1 '^{"candidates"' | jq -c '[.reopened[]? | {bug_id: (.bug_id|tonumber), log_id: (.log_id|tonumber), at: (.at|tostring|gsub("[^0-9T:+-]";""))}]')"
-          echo "reopened=$reopened" >> "$GITHUB_OUTPUT"
-          echo "reopened_count=$(printf '%s' "$reopened" | jq 'length')" >> "$GITHUB_OUTPUT"
-          echo "reopened: $(printf '%s' "$reopened" | jq -c '[.[].bug_id]')"
-          [ "$(printf '%s' "$reopened" | jq 'length')" -lt 200 ] || echo "::warning::200 reopened reports (BugAutoIntakeCommand::REOPEN_CAP); later ones wait for the next run"
+            'cd "$HOME/backend" && php artisan bugs:auto-intake --candidates --limit=50' </dev/null 2>/dev/null \
+            | python3 -ISB scripts/ci/bug-auto-intake-output.py collect)" || {
+              echo "::error::Intake read failed or returned an invalid response"
+              exit 1
+            }
+          printf '%s\n' "$safe" >> "$GITHUB_OUTPUT"
+          if grep -Fxq 'reopened_count=200' <<<"$safe"; then
+            echo "::warning::200 reopened reports, check for further reports before resuming"
+          fi
 
   issues:
     needs: candidates
-    if: github.ref == 'refs/heads/main' && (needs.candidates.outputs.count != '0' || (needs.candidates.outputs.reopened_count != '0' && needs.candidates.outputs.reopened_count != ''))
+    if: github.ref == 'refs/heads/main' && (needs.candidates.outputs.count != '0' || needs.candidates.outputs.reopened_count != '0')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -103,25 +100,51 @@ jobs:
           GH_REPO: ${{ github.repository }}
           CANDIDATES: ${{ needs.candidates.outputs.json }}
           REOPENED: ${{ needs.candidates.outputs.reopened }}
+          CANDIDATE_COUNT: ${{ needs.candidates.outputs.count }}
+          REOPENED_COUNT: ${{ needs.candidates.outputs.reopened_count }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
         run: |
           set -euo pipefail
+          # A missing job output must never turn into an empty queue. Check both before calling GitHub.
+          checked_rows() {
+            jq -cs --arg count "$1" --argjson cap "$2" '
+              if length == 1 and (.[0] | type == "array" and length <= $cap and
+                  (length | tostring) == $count and all(.[]; type == "object"))
+              then .[0][] else error("invalid batch") end' 2>/dev/null || {
+                echo "::error::Incomplete intake output" >&2
+                return 1
+              }
+          }
+          [[ "$DRY_RUN" == true || "$DRY_RUN" == false ]] || exit 1
+          new_rows="$(checked_rows "$CANDIDATE_COUNT" 50 <<<"$CANDIDATES")"
+          reopened_rows="$(checked_rows "$REOPENED_COUNT" 200 <<<"$REOPENED")"
+          valid_issue_url() {
+            local n="${1##*/}"
+            [[ "$n" =~ ^[1-9][0-9]*$ && "$1" == "https://github.com/$GITHUB_REPOSITORY/issues/$n" ]]
+          }
+          # Only query results and the new issue URL are consumed. Never log API diagnostics or mutation output.
+          intake_gh() {
+            case "$1 $2" in
+              "issue list"|"issue view"|"issue create"|"label list") gh "$@" 2>/dev/null ;;
+              *) gh "$@" >/dev/null 2>&1 ;;
+            esac
+          }
           # Same-kind clustering (Founder 2A): label the issue area:<family> and leave ONE advisory comment on the newest
           # open issue of the same family, linking to this one so they can be fixed together. Never closes anything.
           # Numbers and fixed text only; only owner/bot-authored issues are considered (public repo).
           cluster() {
             local id="$1" fam="$2" url="$3" label="area:$2" num="${3##*/}" other="" n labels comments
-            labels="$(gh label list --limit 200 --json name -q '.[].name')" || return 1
-            grep -qxF "$label" <<<"$labels" || gh label create "$label" --description "In-app report family (auto-intake)" || return 1
-            gh issue edit "$url" --add-label "$label" || return 1
+            labels="$(intake_gh label list --limit 200 --json name -q '.[].name')" || return 1
+            grep -qxF "$label" <<<"$labels" || intake_gh label create "$label" --description "In-app report family (auto-intake)" || return 1
+            intake_gh issue edit "$url" --add-label "$label" || return 1
             for who in "${GITHUB_REPOSITORY_OWNER}" app/github-actions; do
-              n="$(gh issue list --state open --label "$label" --author "$who" --search "in-app in:title" --limit 30 --json number -q "[.[].number | select(. != ${num})] | max // empty")" || return 1
+              n="$(intake_gh issue list --state open --label "$label" --author "$who" --search "in-app in:title" --limit 30 --json number -q "[.[].number | select(. != ${num})] | max // empty")" || return 1
               if [ -n "$n" ] && { [ -z "$other" ] || [ "$n" -gt "$other" ]; }; then other="$n"; fi
             done
             [ -n "$other" ] || return 0
-            comments="$(gh issue view "$other" --json comments -q '.comments[].body')" || return 1
+            comments="$(intake_gh issue view "$other" --json comments -q '.comments[].body')" || return 1
             grep -qF "<!-- family-link:${num} -->" <<<"$comments" && return 0
-            gh issue comment "$other" --body "<!-- family-link:${num} -->同類型提醒：新回報 #${num}（in-app #${id}）與這張同屬 ${label}，建議一起修。僅提醒，不會自動關單。"
+            intake_gh issue comment "$other" --body "<!-- family-link:${num} -->同類型提醒：新回報 #${num}（in-app #${id}）與這張同屬 ${label}，建議一起修。僅提醒，不會自動關單。"
           }
           # Lookup helpers read the current report id from $id (set per row below; reopened rows use them too, #4721).
           # Reuse only an issue whose SourceRef was written by the repository owner or this workflow's bot,
@@ -142,7 +165,7 @@ jobs:
           }
           read_issue() {
             local raw
-            raw="$(gh issue view "$1" --repo "$GITHUB_REPOSITORY" --json url,state,body,author,comments)" || return 2
+            raw="$(intake_gh issue view "$1" --repo "$GITHUB_REPOSITORY" --json url,state,body,author,comments)" || return 2
             # Check before any reopen/close/link. The target is a same-repo issue, not a PR or URL redirect.
             jq -e --arg url "https://github.com/${GITHUB_REPOSITORY}/issues/$1" \
               '.url == $url and (.state == "OPEN" or .state == "CLOSED")' <<<"$raw" >/dev/null || return 2
@@ -152,7 +175,7 @@ jobs:
           search_ids() {
             local list item
             local -a found
-            list="$(gh issue list --state all --limit 21 --search "$1" --json number -q '.[].number')" || return 2
+            list="$(intake_gh issue list --state all --limit 21 --search "$1" --json number -q '.[].number')" || return 2
             [ -n "$list" ] || return 0
             mapfile -t found <<<"$list"
             (( ${#found[@]} <= 20 )) || return 2
@@ -201,7 +224,8 @@ jobs:
             fi
           }
           pairs='[]'
-          while read -r row; do
+          while IFS= read -r row; do
+            [ -n "$row" ] || continue
             id="$(jq -r '.bug_id' <<<"$row")"; [[ "$id" =~ ^[0-9]+$ ]] || exit 1
             ref="SourceRef: alltrue:bug_report:${id}"
             url=""
@@ -210,18 +234,18 @@ jobs:
             if [ -n "$hit" ]; then
               url="${hit#* }"
               # A still-new report belongs on the open backlog: reopen a closed canonical issue before linking it.
-              if [ "${hit%% *}" = "CLOSED" ] && [ "$DRY_RUN" != "true" ]; then gh issue reopen "$url" --comment "Reopened by bug-auto-intake: in-app #${id} is still new."; fi
+              if [ "${hit%% *}" = "CLOSED" ] && [ "$DRY_RUN" != "true" ]; then intake_gh issue reopen "$url" --comment "Reopened by bug-auto-intake: in-app #${id} is still new."; fi
             fi
             if [ -z "$url" ]; then
               if [ "$DRY_RUN" = "true" ]; then echo "would create issue for in-app #$id"; continue; fi
               safety_line=""
               [ "$(jq '(.safety // []) | length' <<<"$row")" = 0 ] || safety_line="- Safety screen: HELD for human review (codes: $(jq -r '(.safety // []) | join(", ")' <<<"$row")). No automatic action."
               body="$(printf '%s\n\n%s\n%s\n%s\n%s\n\n%s' "$ref" \
-                "- In-app ID: ${id}" "- Campus ID: $(jq -r '.campus_id' <<<"$row") (opaque) · severity $(jq -r '.severity' <<<"$row")" \
+                "- In-app ID: ${id}" "- Severity: $(jq -r '.severity' <<<"$row")" \
                 "- Opened by bug-auto-intake.yml. The ack job then posts the reporter acknowledgement (status stays new until Phase-A triages it)." "$safety_line" \
                 "Auto-intake only: no root cause yet. Report text stays in production (read it via bug-detail-dump). Next: investigate, fix the cause, reply in plain language (see docs/CHAT_BUG_SYSTEM.md §3.6–3.7).")"
-              url="$(gh issue create --title "[in-app #${id}][auto-intake] report" --body "$body")"
-              [[ "$url" =~ ^https://github\.com/${GITHUB_REPOSITORY}/issues/[0-9]+$ ]] || { echo "bad issue url"; exit 1; }
+              url="$(intake_gh issue create --title "[in-app #${id}][auto-intake] report" --body "$body")"
+              valid_issue_url "$url" || { echo "bad issue url"; exit 1; }
               # Race with Phase-A/consolidation: resolve trusted canonical ownership again before
               # closing ours. An explicit canonical target may be newer than the duplicate.
               sleep 5
@@ -231,20 +255,21 @@ jobs:
               oldest="${oldest#* }"
               if [ -n "$oldest" ] && [ "$oldest" != "$url" ]; then
                 if [ "$canonical_state" = "CLOSED" ]; then
-                  gh issue reopen "$oldest" --comment "Reopened by bug-auto-intake: in-app #${id} is still new."
+                  intake_gh issue reopen "$oldest" --comment "Reopened by bug-auto-intake: in-app #${id} is still new."
                 fi
-                gh issue close "$url" --reason "not planned" --comment "Duplicate of ${oldest} (created concurrently for in-app #${id})."
+                intake_gh issue close "$url" --reason "not planned" --comment "Duplicate of ${oldest} (created concurrently for in-app #${id})."
                 url="$oldest"
               fi
             fi
-            [[ "$url" =~ ^https://github\.com/${GITHUB_REPOSITORY}/issues/[0-9]+$ ]] || { echo "bad issue url"; exit 1; }
+            valid_issue_url "$url" || { echo "bad issue url"; exit 1; }
             fam="$(jq -r '.family // ""' <<<"$row")"
             if [ "$(jq '(.safety // []) | length' <<<"$row")" != 0 ]; then
               # Fail closed: without the label the run stops and the report is retried (no ack goes out).
               if [ "$DRY_RUN" != "true" ]; then
-                gh label list --limit 200 --json name -q '.[].name' | grep -qxF "safety:review" \
-                  || gh label create "safety:review" --description "In-app report held for human review (safety screen)" --color B60205
-                gh issue edit "$url" --add-label "safety:review"
+                labels="$(intake_gh label list --limit 200 --json name -q '.[].name')"
+                grep -qxF "safety:review" <<<"$labels" \
+                  || intake_gh label create "safety:review" --description "In-app report held for human review (safety screen)" --color B60205
+                intake_gh issue edit "$url" --add-label "safety:review"
               fi
               fam=""
             fi
@@ -253,12 +278,13 @@ jobs:
             fi
             echo "in-app #$id -> $url"
             pairs="$(jq -c --argjson id "$id" --arg url "$url" '. + [{bug_id: $id, url: $url}]' <<<"$pairs")"
-          done < <(jq -c '.[]' <<<"$CANDIDATES")
+          done <<<"$new_rows"
           # #4721: the reporter pressed 「問題仍存在」 (resolved → in_progress). Reopen its closed canonical issue once per
-          # reopen (marker = report + status-log id, trusted authors only). IDs and time only; no ack, no production write.
-          while read -r row; do
-            id="$(jq -r '.bug_id' <<<"$row")"; log="$(jq -r '.log_id' <<<"$row")"; at="$(jq -r '.at' <<<"$row")"
-            [[ "$id" =~ ^[0-9]+$ && "$log" =~ ^[0-9]+$ && "$at" =~ ^[0-9T:+-]+$ ]] || exit 1
+          # reopen (marker = report + status-log id, trusted authors only). IDs only; no ack, no production write.
+          while IFS= read -r row; do
+            [ -n "$row" ] || continue
+            id="$(jq -r '.bug_id' <<<"$row")"; log="$(jq -r '.log_id' <<<"$row")"
+            [[ "$id" =~ ^[0-9]+$ && "$log" =~ ^[0-9]+$ ]] || exit 1
             rc=0; hit="$(find_trusted)" || rc=$?
             [ "$rc" -le 1 ] || { echo "::error::canonical issue lookup failed for reopened in-app #$id"; exit 1; }
             [ -n "$hit" ] || { echo "::warning::reopened in-app #$id has no trusted issue"; continue; }
@@ -269,16 +295,16 @@ jobs:
               if [ "$DRY_RUN" = "true" ]; then echo "would reopen $url for in-app #$id"; continue; fi
               # Reopen first: `gh issue reopen --comment` posts the comment before the reopen, so a failed reopen would
               # leave the marker and never be retried.
-              gh issue reopen "$url"
-              gh issue comment "$url" --body "${mark}Reopened by bug-auto-intake: the reporter of in-app #${id} pressed 「問題仍存在」 at ${at} (resolved → in_progress)."
+              intake_gh issue reopen "$url"
+              intake_gh issue comment "$url" --body "${mark}Reopened by bug-auto-intake: the reporter of in-app #${id} pressed 「問題仍存在」 (resolved → in_progress)."
               echo "reopened in-app #$id -> $url"
             fi
-          done < <(jq -c '.[]' <<<"${REOPENED:-[]}")
+          done <<<"$reopened_rows"
           echo "pairs=$pairs" >> "$GITHUB_OUTPUT"
 
   ack:
-    needs: issues
-    if: github.ref == 'refs/heads/main' && needs.issues.outputs.pairs != '[]' && needs.issues.outputs.pairs != '' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
+    needs: [candidates, issues]
+    if: github.ref == 'refs/heads/main' && needs.candidates.outputs.count != '0' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
     runs-on: ubuntu-latest
     environment: production-ssh
     timeout-minutes: 15
@@ -288,6 +314,7 @@ jobs:
         with:
           sparse-checkout: |
             .github/actions/production-ssh-trust
+            scripts/ci/bug-auto-intake-output.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Configure pinned production SSH trust
@@ -309,14 +336,18 @@ jobs:
           PI_SSH_USER: ${{ secrets.PI_SSH_USER }}
           PI_SSH_HOST: ${{ secrets.PI_SSH_HOST }}
           PAIRS: ${{ needs.issues.outputs.pairs }}
+          EXPECTED_COUNT: ${{ needs.candidates.outputs.count }}
         run: |
           set -euo pipefail
-          while read -r row; do
-            id="$(jq -r '.bug_id' <<<"$row")"; url="$(jq -r '.url' <<<"$row")"
-            [[ "$id" =~ ^[0-9]+$ ]] || exit 1
-            [[ "$url" =~ ^https://github\.com/${GITHUB_REPOSITORY}/issues/[0-9]+$ ]] || exit 1
-            # Preserve the remaining report rows for read.
+          # Validate every mapping before writing the first receipt. Forward no stdin, response or diagnostic.
+          helper=scripts/ci/bug-auto-intake-output.py
+          rows="$(python3 -ISB "$helper" pairs <<<"$PAIRS")"
+          while read -r id url; do
             ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 \
               -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts "${PI_SSH_USER}@${PI_SSH_HOST}" \
-              "cd /home/admin/backend && php artisan bugs:auto-intake --ack --bug-id=${id} --issue-url=${url}" </dev/null
-          done < <(jq -c '.[]' <<<"$PAIRS")
+              "cd \"\$HOME/backend\" && php artisan bugs:auto-intake --ack --bug-id=${id} --issue-url=${url}" </dev/null 2>/dev/null \
+              | python3 -ISB "$helper" receipt "$id" "$url" || {
+                echo "::error::Intake receipt not confirmed, check the existing report before retrying"
+                exit 1
+              }
+          done <<<"$rows"

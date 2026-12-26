@@ -63,7 +63,7 @@ describe('學生帳務 · 要總部處理的項目', () => {
       expect(w.text()).toContain('4,400');
       expect(w.text()).toContain('多收');
       expect(w.text()).not.toContain('沒有對應的收款');
-      expect(w.findAll('button.ledger-action--danger')).toHaveLength(0);
+      expect(w.findAll('button.ledger-action--danger, button[data-ledger-action="danger"]')).toHaveLength(0);
       expect(w.findAll('button.ledger-action--warning')).toHaveLength(0);
       expect(w.find('[data-testid="ledger-correct-8"]').exists()).toBe(false);
       expect(w.find('[data-testid="ledger-correct-10"]').exists()).toBe(false);
@@ -91,7 +91,7 @@ describe('學生帳務 · 要總部處理的項目', () => {
     const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 }, global: { stubs: { Transition: false } } });
     try {
       await flushPromises();
-      expect(w.findAll('button.ledger-action--danger')).toHaveLength(0);
+      expect(w.findAll('button.ledger-action--danger, button[data-ledger-action="danger"]')).toHaveLength(0);
       expect(w.findAll('[data-testid="ledger-exception-report"]')).toHaveLength(1);
       expect(w.text()).not.toContain('按「撤銷收據」');
       expect(w.text()).not.toContain('相關收據可撤銷');
@@ -114,7 +114,7 @@ describe('學生帳務 · 要總部處理的項目', () => {
     const w = mount(AccountingLedgerModal, { props: { show: true, studentClassId: 1, branchId: 1 }, global: { stubs: { Transition: false } } });
     try {
       await flushPromises();
-      expect(w.findAll('button.ledger-action--danger')).toHaveLength(0);
+      expect(w.findAll('button.ledger-action--danger, button[data-ledger-action="danger"]')).toHaveLength(0);
       expect(w.text()).toContain(manual.message);
       expect(w.text()).not.toContain('按「撤銷收據」');
       expect(w.text()).not.toContain('相關收據可撤銷');
@@ -144,7 +144,7 @@ describe('學生帳務 · 要總部處理的項目', () => {
       await flushPromises();
       expect(w.find('[data-testid="ledger-exception-hint"]').text()).toContain('按「回報給總部」');
       expect(w.text()).not.toContain('請聯絡總部');
-      expect(w.findAll('button.ledger-action--danger')).toHaveLength(1); // 撤銷收據 stays
+      expect(w.findAll('button.ledger-action--danger, button[data-ledger-action="danger"]')).toHaveLength(1); // 撤銷收據 stays
       await w.get('[data-testid="ledger-exception-report"]').trigger('click');
       expect(sent).toHaveLength(1);
       expect(sent[0].relatedReference).toContain('收據ID 9');
@@ -205,8 +205,8 @@ describe('學生帳務 · 要總部處理的項目', () => {
     try {
       await flushPromises();
       expect(w.text()).not.toContain('撤銷或轉到其他帳單');
-      expect(w.findAll('button.ledger-action--danger')).toHaveLength(0);
-      await w.get('button.ledger-more').trigger('click');
+      expect(w.findAll('button.ledger-action--danger, button[data-ledger-action="danger"]')).toHaveLength(0);
+      await w.get('[data-testid="ledger-exceptions-more"]').trigger('click');
       const buttons = w.findAll('[data-testid="ledger-exception-report"]');
       expect(buttons).toHaveLength(3); // exactly one per invoice, never duplicated for full overpay
       await buttons[0].trigger('click');

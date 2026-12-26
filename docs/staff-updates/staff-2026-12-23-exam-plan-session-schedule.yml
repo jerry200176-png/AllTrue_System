@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-23-exam-plan-session-schedule
+    published_at: "2026-12-23"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 學習計畫依實際課表倒排段考進度
+    summary: 學習計畫可依學校段考日與實際排課自動排單元，並顯示考前複習日與缺堂提醒。
+    items:
+      - category: added
+        text: 有排課時會預留考前一堂作複習；堂數不足會在摘要提示缺堂數與擠壓單元，並可按「依課表重算」同步課表異動。
+    source_refs:
+      - "changelog:2026-12-23:exam-plan-session-schedule"

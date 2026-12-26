@@ -103,7 +103,7 @@ flowchart TD
 ### 5.3 非學生亦非老師
 
 - 以 `TempRfid::updateOrCreate(['CampusID' => $campusId], ['RFID' => $rfid])` 暫存（每分校一筆會被覆寫）。
-- **HTTP 404**，`error: rfid_not_found`；回應內仍可能帶 `campus.TelegramToken` 供前端／通知整合使用（見下方範例）。
+- **HTTP 404**，`error: rfid_not_found`；為相容舊讀卡機 JSON 結構仍保留 `campus.TelegramToken` 欄位，但自 #6491 起一律回傳 `null`（不再交出任何通知憑證）。
 
 ---
 
@@ -120,9 +120,9 @@ flowchart TD
 | `type` | `"student"` |
 | `action` | `"sign_in"` |
 | `record` | 新建的 `StudentSignIn` 模型序列化 |
-| `student` | `id`, `name`, `TelegramID`, `TelegramID1`, `TelegramID2`, `LineIDs`（已驗證綁定的家長 LINE userId 陣列，可能為 `[]`） |
+| `student` | `id`, `name`, `TelegramID`, `TelegramID1`, `TelegramID2`（#6491 起保留欄位名稱但一律 `null`）, `LineIDs`（本分校啟用刷卡通知時回傳該分校已驗證綁定的家長 LINE userId 陣列，否則為 `[]`） |
 | `class` | 若有對應課程：`id`（`StudentClass.ID`）、`teacher_id`；否則 `null` |
-| `campus` | `TelegramToken`（可能為 `null`） |
+| `campus` | `TelegramToken`（#6491 起一律 `null`，不再傳送 Bot Token 給讀卡機） |
 
 ### 6.2 學生離班
 
@@ -134,7 +134,7 @@ flowchart TD
 - **HTTP 201**
 - `type`: `"teacher"`，`action`: `"sign_in"`  
 - `teacher`: `id`, `name`（`T_Name`）  
-- `campus`: `TelegramChatID`, `TelegramToken`
+- `campus`: `TelegramChatID`、`TelegramToken`（#6491 起均保留欄位但一律 `null`）
 
 ### 6.4 老師離班
 
@@ -180,7 +180,7 @@ flowchart TD
   "error": "rfid_not_found",
   "message": "RFID 未綁定學生或老師（已暫存，請於 5 分鐘內綁定）",
   "campus": {
-    "TelegramToken": "<可能為 null 或實際 Bot Token>"
+    "TelegramToken": null
   }
 }
 ```
@@ -199,7 +199,7 @@ flowchart TD
 2. **`rfid` 格式一致**：讀卡程式輸出的字串（例如大寫十六進位、長度）須與後台為學生／老師綁定的 `RFID` 欄位一致。
 3. **`branch_code` 建議**：優先使用分校的 **`code`**（如 `daan`），避免依賴名稱模糊比對造成誤判。
 4. **HTTP 狀態**：客戶端應同時判斷 **status code** 與 body 的 `ok` / `error`；成功到班為 **201**、離班為 **200**。
-5. **Telegram**：學生成功刷卡時，客戶端可依 `student.TelegramID*` 與 `campus.TelegramToken` 自行發送通知（專案內 `GetRFID.py` 即為一例）。
+5. **通知憑證邊界（#6491）**：API 不再回傳 Telegram Bot Token、ChatID 或學生 Telegram 收件人（對應欄位僅為舊讀卡機相容保留並固定為 `null`）。家長刷卡通知改由分校官方 LINE 帳號處理，老師出缺勤則直接以系統紀錄為準。
 
 ---
 

@@ -6,6 +6,8 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 use App\Services\ClassSessionMaterializationService;
+use App\Services\HeldClassSessionOverlap;
+use Illuminate\Support\Facades\DB;
 
 /**
  * @property int $id
@@ -48,6 +50,9 @@ class ClassSession extends Model
     public const HELD_STATUSES = ['attended', 'completed', 'late'];
 
     public const PAUSED_PROJECTION_CANCEL_NOTE = 'projected-paused-cancelled';
+
+    /** #6627, transient, set by LessonNotHeld::flag(): cancelled as "not held, no make-up lesson". Null = not looked up. */
+    public ?bool $notHeld = null;
 
     protected $table = 'ClassSession';
 
@@ -101,6 +106,7 @@ class ClassSession extends Model
             $session->assertCourseIsMutable();
             if (!$session->allowsStudentOverlap()) {
                 app(ClassSessionMaterializationService::class)->assertStudentSlotAvailableForSession($session);
+                app(HeldClassSessionOverlap::class)->assertFree($session);
             }
         });
         static::updating(function (ClassSession $session) {
@@ -108,9 +114,18 @@ class ClassSession extends Model
                 $session->assertCourseIsMutable();
                 if (!$session->allowsStudentOverlap()) {
                     app(ClassSessionMaterializationService::class)->assertStudentSlotAvailableForSession($session);
+                    app(HeldClassSessionOverlap::class)->assertFree($session);
                 }
             }
         });
+    }
+
+    /** #6665: a held lesson's slot check locks the student row; the lock must last until the lesson is written. */
+    public function save(array $options = [])
+    {
+        return in_array(strtolower(trim((string) $this->getAttribute('Status'))), self::HELD_STATUSES, true)
+            ? DB::transaction(fn (): bool => parent::save($options))
+            : parent::save($options);
     }
 
     public function setAllowStudentOverlap(bool $allow = true): self

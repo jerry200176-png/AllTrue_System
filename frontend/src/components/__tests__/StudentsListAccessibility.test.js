@@ -102,8 +102,8 @@ describe('StudentsList header actions (mounted)', () => {
     wrapper.unmount();
   });
 
-  it('generates the page-only utility classes: ui.css lists StudentsList.vue as a Tailwind source', () => {
+  it('generates the page-only utility classes: ui.css covers StudentsList.vue as a Tailwind source', () => {
     const css = readFileSync(resolve(__dirname, '../../ui.css'), 'utf8');
-    expect(css).toContain('@source "./pages/StudentsList.vue";');
+    expect(css).toMatch(/@source "\.\/pages(?:\/StudentsList\.vue)?";/);
   });
 });

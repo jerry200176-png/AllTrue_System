@@ -277,8 +277,9 @@ export function useCalendarSubstitute({
         throw new Error(json.message || res.statusText || '代課設定失敗');
       }
       showSubstituteV2Modal.value = false;
-      if (json.restored_teacher_id != null) {
+      if (json.restored_teacher_id != null || json.subject_moved === true) {
         // #3780: a restore is not a new substitute -- confirm it, and offer no substitute-undo (it would 409).
+        // #6530: neither is a shared-pool lesson that became the other subject's own lesson.
         toastRef.value?.show?.({
           title: json.message || '已回復正班老師',
           description: substituteV2Context.value.student_name || '',

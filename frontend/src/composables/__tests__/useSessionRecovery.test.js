@@ -67,4 +67,30 @@ describe('RestoreCancelledSessionDialog', () => {
     w.unmount();
     vi.unstubAllGlobals();
   });
+
+  it('shows unavailable message and hides restore button when recovery is unavailable', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(json({ available: false, message: '這堂課已超過復原期限' }));
+    vi.stubGlobal('fetch', fetchMock);
+    const w = mount(RestoreCancelledSessionDialog, { props: { unit: { id: 9, status: 'cancelled' } }, attachTo: document.body });
+    await flushPromises(); await flushPromises();
+    expect(document.body.querySelector('[data-testid="restore-unavailable"]').textContent).toContain('這堂課已超過復原期限');
+    expect(document.body.querySelector('[data-testid="restore-submit"]')).toBeNull();
+    w.unmount();
+    vi.unstubAllGlobals();
+  });
+
+  it('disables submit when reason is blank and keeps dialog title accessible', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(json({ available: true, audit_id: 4, previous_status: 'scheduled' }));
+    vi.stubGlobal('fetch', fetchMock);
+    const w = mount(RestoreCancelledSessionDialog, { props: { unit: { id: 10, status: 'cancelled' } }, attachTo: document.body });
+    await flushPromises(); await flushPromises();
+    const input = document.body.querySelector('#restore-cancelled-reason');
+    input.value = '   ';
+    input.dispatchEvent(new Event('input'));
+    await flushPromises();
+    expect(document.body.querySelector('[data-testid="restore-submit"]').disabled).toBe(true);
+    expect(document.body.querySelector('#restore-cancelled-title').textContent).toBe('復原已取消的課');
+    w.unmount();
+    vi.unstubAllGlobals();
+  });
 });

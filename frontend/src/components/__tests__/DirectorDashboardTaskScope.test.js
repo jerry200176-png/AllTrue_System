@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import DirectorDashboard from '../../pages/DirectorDashboard.vue';
@@ -5,7 +6,7 @@ import { useDuplicateReview } from '../../composables/useDuplicateReview.js';
 
 const clearDay = '今天沒有需要主任處理的事';
 const reviews = { groups: [{ id: 'pair-a' }, { id: 'pair-b', manual_review: true }], total: 2 };
-const reply = (data, ok = true) => ({ ok, status: ok ? 200 : 503, json: async () => data });
+const reply = (data, ok = true) => ({ ok, status: ok ? 200 : 503, json: async () => data, text: async () => JSON.stringify(data) });
 const pause = () => {
   let resume;
   const pending = new Promise((resolve) => { resume = resolve; });
@@ -23,6 +24,8 @@ function atRest(branch) {
     'learning-records': { data: [], total: 0 },
     'ended-sessions': { data: [], meta: { total: 0 } },
     summary: { pending: 0 },
+    'schedule-chain': { enabled: false },
+    security: { data: { mcp: { eligible: false } } }, // #6223 the 連接我的 AI button
     'p2-review': { data: { groups: [], total: 0 } },
   };
 }
@@ -267,6 +270,14 @@ describe('director home and the work behind each count', () => {
     expect(view.get('.director-state[role="alert"]').text()).toContain('課表回報');
     expect(view.get('.director-task__action').text()).toContain('重疊的課要審');
     expect(view.get('.director-state[role="alert"] button').element.disabled).toBe(false);
+  });
+
+  it('opens the AI tab of 個人中心 from the home page', async () => {
+    await open({ security: () => reply({ data: { mcp: { eligible: true } } }) });
+    await view.get('[data-testid="ai-connect-entry"]').trigger('click');
+    expect(view.emitted('navigate')).toEqual([[{ target: 'profile', section: 'ai' }]]);
+    const app = readFileSync('src/App.vue', 'utf8');
+    expect(app).toContain("target === 'profile' && ['notifications', 'ai'].includes(section)"); // the shell honours that section
   });
 
   it('only confirms an empty day once every task source has answered', async () => {

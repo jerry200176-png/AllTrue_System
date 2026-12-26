@@ -8,8 +8,10 @@ use App\Support\SchedulerEvidence;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -116,6 +118,370 @@ class VerifyBugReproductionsTest extends TestCase
         $json = json_decode(Artisan::output(), true);
 
         return collect($json['conditions'])->firstWhere('key', $key);
+    }
+
+    public function test_6590_taught_session_end_not_after_start_counts_only_taught_lessons_with_bad_times(): void
+    {
+        $key = 'taught_session_end_not_after_start';
+        $sc = $this->course();
+        $row = ['StudentClassID' => $sc, 'SessionDate' => '2026-12-01'];
+        DB::table('ClassSession')->insert($row + ['StartTime' => '10:00', 'EndTime' => '12:00', 'Status' => 'attended']);
+        $this->assertSame(0, $this->condition($key)['count'], 'a normal lesson is clean');
+
+        DB::table('ClassSession')->insert($row + ['StartTime' => '10:00:00', 'EndTime' => '09:00:00', 'Status' => 'attended']);
+        DB::table('ClassSession')->insert($row + ['StartTime' => '14:00', 'EndTime' => '14:00', 'Status' => 'completed']);
+        // Not taught: a cancelled lesson with the same bad times is ignored.
+        DB::table('ClassSession')->insert($row + ['StartTime' => '16:00', 'EndTime' => '15:00', 'Status' => 'cancelled']);
+        $result = $this->condition($key);
+        $this->assertSame(2, $result['count']);
+        $this->assertFalse($result['enforced']);
+    }
+
+    public function test_6590_taught_session_over_five_hours_counts_only_taught_long_lessons(): void
+    {
+        $key = 'taught_session_over_five_hours';
+        $row = ['StudentClassID' => $this->course(), 'SessionDate' => '2026-12-01'];
+        DB::table('ClassSession')->insert($row + ['StartTime' => '10:00', 'EndTime' => '15:00', 'Status' => 'attended']); // exactly 5h is fine
+        DB::table('ClassSession')->insert($row + ['StartTime' => '10:00', 'EndTime' => '09:00', 'Status' => 'attended']); // other check's case
+        DB::table('ClassSession')->insert($row + ['StartTime' => '10:00', 'EndTime' => '16:00', 'Status' => 'scheduled']); // not taught
+        $this->assertSame(0, $this->condition($key)['count']);
+
+        DB::table('ClassSession')->insert($row + ['StartTime' => '09:00:00', 'EndTime' => '15:30:00', 'Status' => 'completed']);
+        DB::table('ClassSession')->insert($row + ['StartTime' => '08:00', 'EndTime' => '20:00', 'Status' => 'late']);
+        $result = $this->condition($key);
+        $this->assertSame(2, $result['count']);
+        $this->assertFalse($result['enforced']);
+    }
+
+    public function test_6576_used_up_contract_with_future_lesson_counts_open_count_contracts_and_used_up_plans(): void
+    {
+        $key = 'used_up_contract_with_future_lesson';
+        $usedUp = ['SessionCount' => 12, 'UsedSessions' => 12, 'RemainingSessions' => 0];
+        $future = now()->addDays(3)->toDateString();
+        $this->classSession($this->course(['UsedSessions' => 11, 'RemainingSessions' => 1] + $usedUp), 'scheduled', $future);
+        $this->classSession($this->course($usedUp), 'scheduled'); // a past lesson nobody marked
+        $this->classSession($this->course($usedUp), 'cancelled', $future);
+        $this->classSession($this->course(['Stop' => 1] + $usedUp), 'scheduled', $future);
+        $this->classSession($this->course(['ScheduleMode' => 'date'] + $usedUp), 'scheduled', $future);
+        $this->classSession($this->course(['PackageID' => $this->package()] + $usedUp), 'scheduled', $future);
+        $this->assertSame(0, $this->condition($key)['count']);
+
+        $hit = $this->course($usedUp);
+        $this->classSession($hit, 'scheduled', $future);
+        $this->classSession($hit, 'scheduled', now()->addDays(10)->toDateString());
+        $result = $this->condition($key);
+        $this->assertSame(1, $result['count'], 'one contract, however many extra lessons');
+
+        // All 3 lessons taught, but the stored counter still says 1 left: the state that got the lesson planned.
+        $behind = $this->course(['SessionCount' => 3, 'UsedSessions' => 2, 'RemainingSessions' => 1]);
+        foreach (['2020-01-01', '2020-01-08', '2020-01-15'] as $taught) {
+            $this->classSession($behind, 'attended', $taught);
+        }
+        $this->classSession($behind, 'scheduled', $future);
+        $result = $this->condition($key);
+        $this->assertSame([2, 1], [$result['count'], $result['detail']['counter_behind']]);
+
+        // 2 bought: one taught lesson without a sign-in, one debit without a lesson, and a third lesson still coming.
+        foreach (['sign-in', 'ledger'] as $i => $source) {
+            $mixed = $this->course(['SessionCount' => 2, 'UsedSessions' => 1, 'RemainingSessions' => 1]);
+            $this->classSession($mixed, 'attended');
+            $this->classSession($mixed, 'scheduled', $future);
+            $source === 'ledger'
+                ? DB::table('session_deduction_ledger')->insert(['student_class_id' => $mixed, 'event_type' => 'deduct',
+                    'source' => 'attendance', 'created_at' => now(), 'updated_at' => now()])
+                : \App\Models\StudentSignIn::create(['StudentID' => DB::table('StudentClass')->where('ID', $mixed)->value('StudentID'),
+                    'StudentClassID' => $mixed, 'SignInDT' => '2020-01-09 10:00:00', 'Status' => 'attended', 'SessionDeducted' => true]);
+            $result = $this->condition($key);
+            $this->assertSame([3 + $i, 2 + $i], [$result['count'], $result['detail']['counter_behind']], $source);
+        }
+
+        // #6627: a shared plan by its own balance. planMember() debits one lesson, so a plan of 1 is used up and a plan of 2 is not.
+        $this->classSession($this->planMember($usedUp, ['total_sessions' => 2]), 'scheduled', $future);
+        $this->assertSame([4, 0], [$this->condition($key)['count'], $this->condition($key)['detail']['shared_plans']]);
+        $this->classSession($this->planMember(['SessionCount' => 12, 'UsedSessions' => 0, 'RemainingSessions' => 12], ['total_sessions' => 1]), 'scheduled', $future);
+        $result = $this->condition($key);
+        $this->assertSame([5, 1], [$result['count'], $result['detail']['shared_plans']]);
+        $this->assertFalse($result['enforced']);
+    }
+
+    public function test_6612_single_contract_balance_vs_recount_counts_known_differences_only(): void
+    {
+        $key = 'single_contract_balance_vs_recount';
+        $taught = function (array $over, int $lessons): int {
+            $sc = $this->course($over + ['SessionCount' => 8]);
+            foreach (range(1, $lessons) as $day) {
+                $this->classSession($sc, 'attended', "2020-01-0{$day}");
+            }
+
+            return $sc;
+        };
+        $taught(['RemainingSessions' => 6], 2);
+        $taught(['SessionCount' => 2, 'RemainingSessions' => 0], 2);      // a true 0 that is right
+        $taught(['RemainingSessions' => 1, 'Stop' => 1], 2);              // closed
+        $taught(['RemainingSessions' => 1, 'ScheduleMode' => 'date'], 2); // monthly: buys no lessons
+        $this->planMember(['SessionCount' => 8, 'RemainingSessions' => 1]);
+        $row = $this->condition($key);
+        $this->assertSame([0, 2, 0, 'OPEN-CLEARED'], [$row['count'], $row['detail']['checked'], $row['unevaluated'], $row['state']]);
+
+        // Explicit null: not known. Were it read as 0, the 6 left by the recount would make it a difference.
+        $taught(['RemainingSessions' => null], 2);
+        $row = $this->condition($key);
+        $this->assertSame([0, 1, 'INCOMPLETE'], [$row['count'], $row['unevaluated'], $row['state']]);
+
+        $taught(['RemainingSessions' => 0], 2);                    // a true 0 that is wrong: 6 left by the records
+        $taught(['RemainingSessions' => 7], 2);                    // one lesson behind
+        // A link to a plan of another student is not followed, so the contract's own number is what screens show.
+        $taught(['RemainingSessions' => 5, 'PackageID' => $this->package()], 2);
+        $row = $this->condition($key);
+        $this->assertSame([3, false, 'OPEN'], [$row['count'], $row['enforced'], $row['state']]);
+        $this->assertSame(
+            ['census_error' => 0, 'mismatch_count' => 3, 'unevaluated' => 1, 'truncated' => false, 'checked' => 6, 'stored_above' => 1, 'stored_below' => 2],
+            $row['detail']
+        );
+    }
+
+    public function test_6612_plan_member_balance_vs_plan_counts_filled_columns_that_differ_only(): void
+    {
+        $key = 'plan_member_balance_vs_plan';
+        $this->planMember(['RemainingSessions' => 9]);                        // 10 bought, 1 used: a copy of the plan
+        $this->planMember(['RemainingSessions' => null]);                     // explicit null: carries no number of its own
+        $this->planMember(['RemainingSessions' => 0], ['total_sessions' => 1]); // a true 0, and the plan has 0 left
+        $this->planMember(['RemainingSessions' => 4, 'Stop' => 1]);           // closed
+        $this->planMember(['RemainingSessions' => 4], ['billing_mode' => 'date']); // a monthly plan shares no lessons
+        $this->course(['SessionCount' => 8, 'RemainingSessions' => 4]);       // in no plan
+        $this->course(['SessionCount' => 8, 'RemainingSessions' => 4, 'PackageID' => $this->package()]); // another student's plan
+        $row = $this->condition($key);
+        $this->assertSame([0, 0, 'OPEN-CLEARED'], [$row['count'], $row['unevaluated'], $row['state']]);
+
+        $this->planMember(['RemainingSessions' => 0]);                 // a true 0 while the plan has 9 left
+        $this->planMember(['RemainingSessions' => 4]);                 // the subject's own number
+        $row = $this->condition($key);
+        $this->assertSame([2, false, 'OPEN'], [$row['count'], $row['enforced'], $row['state']]);
+        $this->assertSame(
+            ['census_error' => 0, 'mismatch_count' => 2, 'unevaluated' => 0, 'truncated' => false, 'checked' => 5, 'empty' => 1, 'same_as_plan' => 2],
+            $row['detail']
+        );
+    }
+
+    /** A contract in its own student's lesson-count plan (10 bought unless given), with one lesson debited from the plan. */
+    private function planMember(array $over, array $plan = []): int
+    {
+        $sc = $this->course($over);
+        $student = Student::findOrFail(DB::table('StudentClass')->where('ID', $sc)->value('StudentID'));
+        $pkg = $this->package();
+        DB::table('course_packages')->where('id', $pkg)->update($plan + ['student_id' => $student->id, 'campus_id' => $student->CampusID, 'billing_mode' => 'count']);
+        DB::table('StudentClass')->where('ID', $sc)->update(['PackageID' => $pkg]);
+        $this->packageDebit($pkg, $sc, null, 'attendance');
+
+        return $sc;
+    }
+
+    public function test_6590_cancelled_session_with_net_debit_counts_distinct_cancelled_lessons_still_debited(): void
+    {
+        $key = 'cancelled_session_with_net_debit';
+        $pkg = $this->package();
+        $sc = $this->course(['PackageID' => $pkg]);
+        $course = fn (int $s, string $type, ?int $minutes = null) => DB::table('session_deduction_ledger')->insert([
+            'student_class_id' => $sc, 'class_session_id' => $s, 'event_type' => $type, 'source' => 'attendance',
+            'minutes' => $minutes, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $attended = $this->classSession($sc, 'attended');
+        $this->packageDebit($pkg, $sc, $attended, 'attendance');
+        $course($attended, 'deduct');
+        $leave = $this->classSession($sc, 'leave');
+        $this->packageDebit($pkg, $sc, $leave, 'attendance');
+        $course($leave, 'deduct');
+        $this->assertSame(0, $this->condition($key)['count'], 'taught and leave lessons are not counted');
+
+        $reversed = $this->classSession($sc, 'cancelled');
+        $this->packageDebit($pkg, $sc, $reversed, 'attendance');
+        DB::table('package_session_ledger')->insert([
+            'package_id' => $pkg, 'student_class_id' => $sc, 'class_session_id' => $reversed, 'delta' => 1,
+            'reason' => 'reverse', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $course($reversed, 'deduct', 90);
+        $course($reversed, 'reverse', 90);
+        $this->assertSame(0, $this->condition($key)['count'], 'fully reversed on both ledgers is clean');
+
+        $packageOnly = $this->classSession($sc, 'cancelled');
+        $this->packageDebit($pkg, $sc, $packageOnly, 'attendance');
+        $this->assertSame(1, $this->condition($key)['count'], 'package-only debit');
+
+        $courseOnly = $this->classSession($sc, 'cancelled');
+        $course($courseOnly, 'deduct');
+        $this->assertSame(2, $this->condition($key)['count'], 'course-only debit (no minutes, event count)');
+
+        $both = $this->classSession($sc, 'cancelled');
+        $this->packageDebit($pkg, $sc, $both, 'attendance');
+        $course($both, 'deduct');
+        $this->assertSame(3, $this->condition($key)['count'], 'one lesson debited on both ledgers counts once');
+
+        $partial = $this->classSession($sc, 'cancelled');
+        $course($partial, 'deduct', 90);
+        $course($partial, 'reverse', 30);
+        $this->assertSame(4, $this->condition($key)['count'], 'a partly reversed deduction (60 minutes left) still counts');
+
+        // Known gap (#6590): NULL minutes = whole lesson is not converted, so a mixed NULL deduct + minutes reverse nets to 0 events.
+        $mixed = $this->classSession($sc, 'cancelled');
+        $course($mixed, 'deduct');
+        $course($mixed, 'reverse', 30);
+        $result = $this->condition($key);
+        $this->assertSame(4, $result['count'], 'mixed NULL/minutes falls back to event count (0 net): documented gap');
+        $this->assertFalse($result['enforced']);
+    }
+
+    public function test_6590_invoice_net_payment_out_of_range_flags_overpaid_and_negative_live_bills_only(): void
+    {
+        $key = 'invoice_net_payment_out_of_range';
+        $sc = $this->course();
+        $studentId = (int) DB::table('StudentClass')->where('ID', $sc)->value('StudentID');
+        $bill = fn (string $status = 'unpaid'): int => DB::table('Invoice')->insertGetId([
+            'StudentID' => $studentId, 'StudentClassID' => $sc, 'IssueDate' => '2026-12-01', 'TotalAmount' => 1000,
+            'PaidAmount' => 0, 'Status' => $status, 'Note' => '', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $pay = fn (int $inv, int $amount, string $method = 'cash') => DB::table('Payment')->insert([
+            'InvoiceID' => $inv, 'Amount' => $amount, 'Method' => $method, 'PaidAt' => now(), 'Note' => '',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $ok = $bill();
+        $pay($ok, 1000);
+        $pay($bill(), 600);
+        $pay($bill(), 1000);
+        $reversed = $bill();
+        $pay($reversed, 1000);
+        $pay($reversed, -1000);
+        $this->assertSame(0, $this->condition($key)['count'], 'exact, partial, reversed-to-zero-or-above-zero are clean');
+
+        $over = $bill();
+        $pay($over, 1000);
+        $pay($over, 500);
+        $neg = $bill();
+        $pay($neg, 200);
+        $pay($neg, -700);
+        // Legacy positive row with Method=void is a reversal: +1000 cash, +1000 void nets to 0 (clean, not 2000).
+        $legacyVoid = $bill();
+        $pay($legacyVoid, 1000);
+        $pay($legacyVoid, 1000, 'void');
+        // A lone positive void row is -500 (flagged, not +500); transfer_out negative is a reversal too.
+        $loneVoid = $bill();
+        $pay($loneVoid, 500, 'void');
+        $transfer = $bill();
+        $pay($transfer, 1000, 'transfer_in');
+        $pay($transfer, -400, 'transfer_out');
+        $void = $bill('void');
+        $pay($void, 5000);
+        $result = $this->condition($key);
+        $this->assertSame(3, $result['count'], 'overpaid, negative and lone void-method row count; a void bill and a legacy void pair are not');
+        $this->assertFalse($result['enforced']);
+    }
+
+    public function test_6590_count_bill_total_vs_contract_charge_flags_only_single_live_header_only_underpaid_mismatches(): void
+    {
+        $key = 'count_bill_total_vs_contract_charge';
+        $bill = function (int $sc, float $total, string $status = 'unpaid', float $cachedPaid = 0, ?int $studentId = null): int {
+            return DB::table('Invoice')->insertGetId([
+                'StudentID' => $studentId ?? (int) DB::table('StudentClass')->where('ID', $sc)->value('StudentID'),
+                'StudentClassID' => $sc, 'IssueDate' => '2026-12-01', 'TotalAmount' => $total,
+                'PaidAmount' => $cachedPaid, 'Status' => $status, 'ScheduleModeAtIssue' => 'count',
+                'Note' => '', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        };
+        $pay = fn (int $inv, float $amount, string $method = 'cash') => DB::table('Payment')->insert([
+            'InvoiceID' => $inv, 'Amount' => $amount, 'Method' => $method, 'PaidAt' => now(),
+            'Note' => '', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        // 1. Clean: matching amount, fully paid mismatch, monthly, package, tutoring, waived, refunded, void/cancelled/estimate.
+        $bill($this->course(['Charge' => 8000]), 8000);
+        $paidMismatch = $bill($this->course(['Charge' => 8000]), 9600, 'paid', 9600);
+        $pay($paidMismatch, 9600);
+        $bill($this->course(['Charge' => 8000, 'ScheduleMode' => 'date']), 9600);
+        $bill($this->course(['Charge' => 8000, 'PackageID' => $this->package()]), 9600);
+        $bill($this->course(['Charge' => 8000, 'ClassType' => 'tutoring']), 9600);
+        $bill($this->course(['Charge' => 8000, 'closed_reason' => 'waived']), 9600);
+        $bill($this->course(['Charge' => 8000, 'closed_reason' => 'refunded']), 9600);
+        $bill($this->course(['Charge' => 8000]), 9600, 'void');
+        $bill($this->course(['Charge' => 8000]), 9600, 'cancelled');
+        $bill($this->course(['Charge' => 8000]), 9600, 'estimate');
+        $bill($this->course(['Charge' => 0]), 9600);
+        $bill($this->course(['Charge' => 8000]), 0);
+
+        // 2. Clean: invoice has line items, or SAME student has a second live bill (header or line item).
+        $withLines = $bill($this->course(['Charge' => 8000]), 9600);
+        DB::table('InvoiceItem')->insert(['InvoiceID' => $withLines, 'StudentClassID' => null, 'Description' => 'line', 'Amount' => 9600, 'created_at' => now(), 'updated_at' => now()]);
+        $splitHeader = $this->course(['Charge' => 8000]);
+        $bill($splitHeader, 4000);
+        $bill($splitHeader, 4000);
+        $splitByLine = $this->course(['Charge' => 8000]);
+        $sameStudentId = (int) DB::table('StudentClass')->where('ID', $splitByLine)->value('StudentID');
+        $bill($splitByLine, 4000);
+        $sameStudentOtherBill = $bill($this->course(['StudentID' => $sameStudentId, 'Charge' => 5000]), 5000);
+        DB::table('InvoiceItem')->insert(['InvoiceID' => $sameStudentOtherBill, 'StudentClassID' => $splitByLine, 'Description' => 'shared', 'Amount' => 4000, 'created_at' => now(), 'updated_at' => now()]);
+        // Foreign student's mislinked header bill on our course must NOT fabricate a mismatch for our course.
+        $foreignStudentCourse = $this->course(['Charge' => 5000]);
+        $foreignStudentId = (int) DB::table('StudentClass')->where('ID', $foreignStudentCourse)->value('StudentID');
+        $bill($this->course(['Charge' => 8000]), 9600, 'unpaid', 0, $foreignStudentId);
+        $this->assertSame(0, $this->condition($key)['count'], 'non-qualifying bills, same-student multi-bill courses, and foreign-owner headers must not count');
+
+        // 3. Flagged: higher unpaid, lower partial, reversed payment (despite cached paid status), 1 live + 1 voided sibling,
+        //    and real mismatches that a foreign student's mislinked header or line bill must NOT suppress.
+        $bill($this->course(['Charge' => 8000]), 9600);
+        $lower = $bill($this->course(['Charge' => 8000]), 6000, 'partial', 2000);
+        $pay($lower, 2000);
+        $reversed = $bill($this->course(['Charge' => 8000]), 9600, 'paid', 9600);
+        $pay($reversed, 9600);
+        $pay($reversed, -9600);
+        $withVoidSibling = $this->course(['Charge' => 8000]);
+        $bill($withVoidSibling, 8000, 'void');
+        $bill($withVoidSibling, 9000, 'unpaid');
+        $withForeignHeader = $this->course(['Charge' => 8000]);
+        $bill($withForeignHeader, 9000, 'unpaid');
+        $bill($withForeignHeader, 8000, 'unpaid', 0, $foreignStudentId);
+        $withForeignLine = $this->course(['Charge' => 8000]);
+        $bill($withForeignLine, 4000, 'unpaid');
+        $foreignLineBill = $bill($foreignStudentCourse, 5000, 'unpaid');
+        DB::table('InvoiceItem')->insert(['InvoiceID' => $foreignLineBill, 'StudentClassID' => $withForeignLine, 'Description' => 'foreign-line', 'Amount' => 4000, 'created_at' => now(), 'updated_at' => now()]);
+
+        $result = $this->condition($key);
+        $this->assertSame([6, false, 'OPEN'], [$result['count'], $result['enforced'], $result['state']]);
+    }
+
+    public function test_6590_taught_session_without_sign_in_ignores_voided_recent_and_untaught(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-10 00:30:00', 'Asia/Taipei')); // today = 12-10, cut-off: before 12-08
+        $key = 'taught_session_without_sign_in';
+        $sc = $this->course();
+        $row = ['StudentClassID' => $sc, 'StartTime' => '10:00', 'EndTime' => '11:00'];
+        $session = fn (string $date, string $status) => DB::table('ClassSession')->insertGetId($row + ['SessionDate' => $date, 'Status' => $status]);
+        $signIn = fn (int $sessionId, ?string $voided) => DB::table('StudentSingIn')->insert([
+            'StudentID' => 1, 'ClassSessionID' => $sessionId, 'SignInDT' => '2026-12-05 10:00:00', 'VoidedAt' => $voided,
+        ]);
+
+        $signIn($session('2026-12-05', 'attended'), null);
+        $this->assertSame(0, $this->condition($key)['count'], 'a lesson with a live sign-in is clean');
+
+        $session('2026-12-06', 'attended');                        // no sign-in
+        $signIn($session('2026-12-07', 'completed'), '2026-12-08 00:00:00'); // only a voided sign-in
+        $this->assertSame(2, $this->condition($key)['count']);
+
+        $session('2026-12-07', 'late');                            // late is a taught status
+        $session('2026-12-01', 'attended');                        // lower date boundary is inclusive
+        $this->assertSame(4, $this->condition($key)['count']);
+
+        // Ignored: cancelled, before 12-01, exactly 2 days ago (12-08), 1 day ago, today.
+        $session('2026-12-05', 'cancelled');
+        $session('2026-11-30', 'attended');
+        $session('2026-12-08', 'attended');
+        $session('2026-12-09', 'attended');
+        $session('2026-12-10', 'attended');
+        $result = $this->condition($key);
+        $this->assertSame(4, $result['count']);
+        $this->assertFalse($result['enforced']);
+
+        // One day later, the 12-08 lesson is 3 days old and is counted.
+        Carbon::setTestNow(Carbon::parse('2026-12-11 00:30:00', 'Asia/Taipei'));
+        $this->assertSame(5, $this->condition($key)['count']);
     }
 
     private function course(array $over = []): int
@@ -597,5 +963,271 @@ class VerifyBugReproductionsTest extends TestCase
         DB::table('schedules')->insert([$row($live), $row($live + 1000), $row(null), $row(0)]); // null and 0 are standalone rows
 
         $this->assertSame(1, $this->condition('schedule_row_without_course')['count']);
+    }
+
+    public function test_counts_shared_plan_lessons_the_other_subjects_teacher_stands_in_for(): void
+    {
+        $pkg = $this->package();
+        DB::table('course_packages')->where('id', $pkg)->update(['billing_mode' => 'count']);
+        $english = $this->course(['PackageID' => $pkg, 'SubjectID' => 65, 'TeacherID' => 11]);
+        $student = DB::table('StudentClass')->where('ID', $english)->value('StudentID');
+        DB::table('StudentClass')->insert(['StudentID' => $student, 'PackageID' => $pkg, 'SubjectID' => 66, 'TeacherID' => 12]
+            + (array) DB::table('StudentClass')->where('ID', $english)->first(['GradeID', 'by1', 'Period', 'StartDate', 'TotalHours', 'MDate', 'Stop', 'ScheduleMode']));
+        $this->classSession($english, 'scheduled', '2026-12-22');
+        $this->classSession($english, 'cancelled', '2026-12-23');
+        $row = fn (string $date, int $teacher, ?int $anchor) => ['student_id' => $student, 'day_of_week' => 2, 'branch_id' => 1, 'start_time' => '10:00',
+            'end_time' => '12:00', 'student_course_id' => $english, 'schedule_date' => $date, 'teacher_id' => $teacher, 'status' => 'scheduled', 'original_schedule_id' => $anchor];
+        $anchor = DB::table('schedules')->insertGetId(['status' => 'rescheduled'] + $row('2026-12-22', 11, null));
+        DB::table('schedules')->insert([
+            $row('2026-12-22', 12, $anchor),  // the plan's maths teacher takes an English lesson: counted
+            $row('2026-12-23', 12, $anchor),  // cancelled lesson: not counted
+            $row('2026-12-22', 13, $anchor),  // an ordinary substitute from outside the plan: not counted
+        ]);
+
+        $row = $this->condition('pool_lesson_taught_by_other_subject_teacher');
+        $this->assertSame([1, false], [$row['count'], $row['enforced']]);
+    }
+
+    /** #6590 item 5: distinct lessons carrying more than one live student sign-in row (observe-only). */
+    public function test_session_signed_in_twice_counts_only_lessons_with_multiple_live_student_sign_ins(): void
+    {
+        $this->assertSame('testing', app()->environment());
+        $this->assertStringContainsString('test', strtolower(DB::connection()->getDatabaseName()));
+        // Legacy production StudentSingIn lacks the test-schema unique index on ClassSessionID (#804 / #4937).
+        while (DB::connection()->transactionLevel() > 0) {
+            DB::rollBack();
+        }
+        try {
+            Schema::table('StudentSingIn', fn ($table) => $table->dropUnique(['ClassSessionID']));
+
+            $sc = $this->course();
+            $studentId = (int) DB::table('StudentClass')->where('ID', $sc)->value('StudentID');
+            $signIn = static function (?int $sessionId, array $overrides = []) use ($sc, $studentId): void {
+                DB::table('StudentSingIn')->insert(array_merge([
+                    'StudentID' => $studentId,
+                    'StudentClassID' => $sc,
+                    'ClassSessionID' => $sessionId,
+                    'TeacherID' => 1,
+                    'SignInDT' => '2026-12-20 14:00:00',
+                    'Status' => 'present',
+                    'PersonType' => 'student',
+                    'SessionDeducted' => true,
+                    'VoidedAt' => null,
+                ], $overrides));
+            };
+
+            // 1. Clean: single live student sign-in + one voided retry + one non-student row -> NOT counted.
+            $clean = $this->classSession($sc, 'attended', '2026-12-20');
+            $signIn($clean);
+            $signIn($clean, ['VoidedAt' => '2026-12-20 14:05:00']);
+            $signIn($clean, ['PersonType' => 'teacher']);
+
+            // 2. Standalone sign-ins without ClassSessionID -> NOT counted.
+            $signIn(null);
+            $signIn(null);
+
+            $this->assertSame(0, $this->condition('session_signed_in_twice')['count']);
+
+            // 3. Duplicate live student sign-ins (including legacy 'S' and empty PersonType) count as 1 distinct lesson.
+            $dup = $this->classSession($sc, 'attended', '2026-12-21');
+            $signIn($dup);
+            $signIn($dup, ['SignInDT' => '2026-12-21 14:01:00', 'PersonType' => 'S']);
+            $signIn($dup, ['SignInDT' => '2026-12-21 14:02:00', 'PersonType' => '']);
+
+            $row = $this->condition('session_signed_in_twice');
+            $this->assertSame([1, false, 'OPEN'], [$row['count'], $row['enforced'], $row['state']]);
+        } finally {
+            $this->artisan('migrate:fresh', $this->migrateFreshUsing());
+            $this->app[\Illuminate\Contracts\Console\Kernel::class]->setArtisan(null);
+            RefreshDatabaseState::$migrated = true;
+            $this->beginDatabaseTransaction();
+        }
+    }
+
+    /** #6590 item 9: one student with two scheduled lessons at overlapping times from today on (observe-only). */
+    public function test_student_two_scheduled_lessons_overlap_counts_only_real_future_overlaps(): void
+    {
+        $key = 'student_two_scheduled_lessons_overlap';
+        $future = now()->addDays(10)->toDateString();
+        $a = $this->course();
+        $studentId = (int) DB::table('StudentClass')->where('ID', $a)->value('StudentID');
+        $b = $this->course(['StudentID' => $studentId, 'SubjectID' => 67]);
+        $other = $this->course();
+        $session = static fn (int $sc, string $start, string $end, string $date, string $status = 'scheduled') => DB::table('ClassSession')->insert([
+            'StudentClassID' => $sc, 'SessionDate' => $date, 'StartTime' => $start, 'EndTime' => $end, 'Status' => $status,
+        ]);
+
+        // Clean: touching times, another day, another student, a cancelled lesson, and a past overlap.
+        $session($a, '10:00', '12:00', $future);
+        $session($b, '12:00', '14:00', $future);
+        $session($b, '10:00', '12:00', now()->addDays(11)->toDateString());
+        $session($other, '10:00', '12:00', $future);
+        $session($b, '10:30', '11:30', $future, 'cancelled');
+        $session($a, '10:00', '12:00', '2020-01-01');
+        $session($b, '10:00', '12:00', '2020-01-01');
+        $this->assertSame(0, $this->condition($key)['count']);
+
+        // A lesson overlapping two others counts once per pair: 10:00-12:00 and 12:00-14:00 against 11:00-13:00.
+        $session($b, '11:00', '13:00', $future);
+        $row = $this->condition($key);
+        $this->assertSame([2, false], [$row['count'], $row['enforced']]);
+    }
+
+    public function test_student_two_scheduled_lessons_overlap_ignores_group_plan_subjects_starting_together(): void
+    {
+        $key = 'student_two_scheduled_lessons_overlap';
+        $future = now()->addDays(10)->toDateString();
+        $plan = DB::table('course_packages')->insertGetId([
+            'student_id' => 1, 'campus_id' => 1, 'name' => 'g', 'total_sessions' => 10, 'class_type' => 'one_on_two',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $a = $this->course(['PackageID' => $plan]);
+        $studentId = (int) DB::table('StudentClass')->where('ID', $a)->value('StudentID');
+        $b = $this->course(['StudentID' => $studentId, 'SubjectID' => 67, 'PackageID' => $plan]);
+        $insert = static fn (int $sc, string $start) => DB::table('ClassSession')->insert([
+            'StudentClassID' => $sc, 'SessionDate' => $future, 'StartTime' => $start, 'EndTime' => '12:00', 'Status' => 'scheduled',
+        ]);
+        $insert($a, '10:00');
+        $insert($b, '10:00');
+        $this->assertSame(0, $this->condition($key)['count'], 'same-start subjects of one group plan are one lesson');
+
+        $insert($b, '11:00');
+        $this->assertSame(2, $this->condition($key)['count'], 'a different start inside the plan overlaps both lessons that start at 10:00');
+    }
+
+    /** #6590 item 8: shared count-package held lessons/group slots since 2026-04-15 without a net ledger debit (observe-only). */
+    public function test_package_under_debit_counts_uncredited_post_ledger_lessons_with_group_slot_dedup(): void
+    {
+        $sessionAt = static function (int $scId, string $status, string $date, string $start = '10:00:00'): int {
+            return DB::table('ClassSession')->insertGetId([
+                'StudentClassID' => $scId,
+                'SessionDate' => $date,
+                'StartTime' => $start,
+                'EndTime' => '12:00:00',
+                'Status' => $status,
+            ]);
+        };
+        $ledger = static function (int $pkg, int $scId, int $sessionId, int $delta, string $reason): void {
+            DB::table('package_session_ledger')->insert([
+                'package_id' => $pkg,
+                'student_class_id' => $scId,
+                'class_session_id' => $sessionId,
+                'delta' => $delta,
+                'reason' => $reason,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        };
+
+        // 1. Clean 1:1 package: debited lesson, cycle-#2 re-debited lesson, pre-ledger lesson, and non-held statuses -> 0.
+        $oneOnOne = $this->package();
+        $sc1 = $this->course(['PackageID' => $oneOnOne]);
+        $debited = $sessionAt($sc1, 'attended', '2026-12-01');
+        $ledger($oneOnOne, $sc1, $debited, -1, 'attendance');
+
+        $redebited = $sessionAt($sc1, 'completed', '2026-12-02');
+        $ledger($oneOnOne, $sc1, $redebited, -1, 'attendance');
+        $ledger($oneOnOne, $sc1, $redebited, 1, 'retro_leave');
+        $ledger($oneOnOne, $sc1, $redebited, -1, 'attendance#2');
+
+        $sessionAt($sc1, 'attended', '2026-04-14'); // pre-ledger cutoff -> excluded
+        foreach (['scheduled', 'leave', 'cancelled', 'absent'] as $i => $st) {
+            $sessionAt($sc1, $st, '2026-12-0' . (3 + $i));
+        }
+
+        // 2. Monthly package & disabled package -> excluded even without ledger rows.
+        $monthly = $this->package();
+        DB::table('course_packages')->where('id', $monthly)->update(['billing_mode' => 'date']);
+        $sessionAt($this->course(['PackageID' => $monthly]), 'attended', '2026-12-10');
+
+        $disabled = $this->package();
+        DB::table('course_packages')->where('id', $disabled)->update(['enabled' => 0]);
+        $sessionAt($this->course(['PackageID' => $disabled]), 'attended', '2026-12-10');
+
+        // 3. Group package (FR-003): two members at 10:00 with one debit covers the slot -> 0.
+        $group = $this->package();
+        DB::table('course_packages')->where('id', $group)->update(['class_type' => 'one_on_three']);
+        $gA = $this->course(['PackageID' => $group]);
+        $gB = $this->course(['PackageID' => $group]);
+        $gSlotOkA = $sessionAt($gA, 'attended', '2026-12-11', '10:00:00');
+        $sessionAt($gB, 'late', '2026-12-11', '10:00:30'); // same HH:MM slot -> covered by gSlotOkA
+        $ledger($group, $gA, $gSlotOkA, -1, 'attendance');
+
+        // 3b. Group slot debited on a member who later detached from the package still covers the slot (PackageDeductionService::slotNet).
+        $gFormer = $this->course(['PackageID' => $group]);
+        $gDetachedDebit = $sessionAt($gFormer, 'attended', '2026-12-11', '14:00:00');
+        $sessionAt($gB, 'attended', '2026-12-11', '14:00:00');
+        $ledger($group, $gFormer, $gDetachedDebit, -1, 'attendance');
+        DB::table('StudentClass')->where('ID', $gFormer)->update(['PackageID' => null]);
+
+        $this->assertSame(0, $this->condition('package_under_debit')['count']);
+
+        // 4. Four real under-debit cases:
+        //    (a) 1:1 attended lesson with no ledger row (+1)
+        $sessionAt($sc1, 'attended', '2026-12-12');
+        //    (b) 1:1 late lesson whose debit was reversed (+1)
+        $reversed = $sessionAt($sc1, 'late', '2026-12-13');
+        $ledger($oneOnOne, $sc1, $reversed, -1, 'attendance');
+        $ledger($oneOnOne, $sc1, $reversed, 1, 'retro_leave');
+        //    (c) Group slot with two held members and zero debits -> counts as 1 slot, not 2 (+1)
+        $sessionAt($gA, 'attended', '2026-12-14', '14:00:00');
+        $sessionAt($gB, 'completed', '2026-12-14', '14:00:00');
+        //    (d) Group slot whose debit carrier was reversed to leave while sibling stayed attended (+1)
+        $carrier = $sessionAt($gA, 'leave', '2026-12-15', '16:00:00');
+        $sessionAt($gB, 'attended', '2026-12-15', '16:00:00');
+        $ledger($group, $gA, $carrier, -1, 'attendance');
+        $ledger($group, $gA, $carrier, 1, 'retro_leave');
+
+        $row = $this->condition('package_under_debit');
+        $this->assertSame([4, false, 'OPEN'], [$row['count'], $row['enforced'], $row['state']]);
+    }
+
+    /** #6590 item 8: a `completed` lesson left uncharged on purpose is no under-debit; one its course ledger charged is. */
+    public function test_package_under_debit_counts_a_completed_lesson_only_when_its_course_was_debited(): void
+    {
+        $lesson = static fn (int $course, string $date, string $status = 'completed'): int => DB::table('ClassSession')->insertGetId([
+            'StudentClassID' => $course, 'SessionDate' => $date, 'StartTime' => '10:00:00', 'EndTime' => '12:00:00', 'Status' => $status]);
+        $courseLedger = static fn (int $course, int $session, string $event, ?int $minutes = null) => DB::table('session_deduction_ledger')->insert(['student_class_id' => $course,
+            'class_session_id' => $session, 'event_type' => $event, 'minutes' => $minutes, 'source' => 'attendance', 'created_at' => now(), 'updated_at' => now()]);
+        $count = fn (): int => $this->condition('package_under_debit')['count'];
+        $single = $this->package();
+        $course = $this->course(['PackageID' => $single]);
+        $group = $this->package();
+        DB::table('course_packages')->where('id', $group)->update(['class_type' => 'one_on_three']);
+        [$first, $second] = [$this->course(['PackageID' => $group]), $this->course(['PackageID' => $group])];
+
+        // Never charged anywhere (ClassSessionReassignPackageSyncTest, PendingSwipeController::match), or charged and given back.
+        $lesson($course, '2026-12-01');
+        $returned = $lesson($course, '2026-12-02');
+        $courseLedger($course, $returned, 'deduct');
+        $courseLedger($course, $returned, 'reverse');
+        $lesson($first, '2026-12-03');
+        $lesson($second, '2026-12-03');
+        // Another contract's debit on the lesson is not this contract's; all minutes given back leaves nothing charged.
+        $courseLedger($this->course(), $lesson($course, '2026-12-06'), 'deduct');
+        $allBack = $lesson($course, '2026-12-07');
+        $courseLedger($course, $allBack, 'deduct', 90);
+        $courseLedger($course, $allBack, 'reverse', 30);
+        $courseLedger($course, $allBack, 'reverse', 60);
+        $this->assertSame(0, $count());
+
+        // The course paid for it and the package did not.
+        $courseLedger($course, $lesson($course, '2026-12-04'), 'deduct');
+        $this->assertSame(1, $count());
+        // An uncharged completed sibling does not hide an attended member's missing debit, and the slot still counts once.
+        $lesson($first, '2026-12-05');
+        $lesson($second, '2026-12-05', 'attended');
+        $this->assertSame(2, $count());
+        // 90 minutes charged and 30 given back: one event each way, but 60 minutes are still charged.
+        $partly = $lesson($course, '2026-12-08');
+        $courseLedger($course, $partly, 'deduct', 90);
+        $courseLedger($course, $partly, 'reverse', 30);
+        $this->assertSame(3, $count());
+
+        $tables = ['ClassSession', 'package_session_ledger', 'session_deduction_ledger', 'course_packages', 'StudentClass'];
+        $state = static fn (): array => array_map(static fn (string $table): string => DB::table($table)->get()->toJson(), $tables);
+        $before = $state();
+        $this->assertSame(3, $count());
+        $this->assertSame($before, $state(), 'the check only reads');
     }
 }

@@ -445,10 +445,15 @@ class ChatService
         $ext      = $file->extension();
         $filename = time() . '_' . Str::random(8) . ($ext ? '.' . $ext : '');
         $path     = $file->storeAs("chat-attachments/{$threadId}", $filename, 'local');
-        if ($path === false) {
+        if ($path !== "chat-attachments/{$threadId}/{$filename}") {
             throw new \RuntimeException('檔案沒有存成功，請再傳一次。'); // never save a message that points at nothing
         }
-        \App\Support\PrivateAttachmentFolders::openToGroup('chat-attachments');
+        $disk = Storage::disk('local');
+        if (!\App\Support\PrivateAttachmentFolders::finishNewFile($disk, $path)) {
+            // Do not follow a substituted path or remove another uploader's file.
+            throw new \RuntimeException('檔案沒有存成功，請再傳一次。');
+        }
+        \App\Support\PrivateAttachmentFolders::openAll();
 
         $mime        = $file->getMimeType() ?? '';
         $messageType = str_starts_with($mime, 'image/') ? 'image' : 'file';
