@@ -1112,7 +1112,7 @@ class VerifyBugReproductionsTest extends TestCase
         $session($this->course($onSlot), '19:00', $day);
         $session($this->course($onSlot + ['week1' => $week % 7 + 1, 'time1' => '8:30']), '08:30', $date->copy()->addDay()->toDateString());
         $session($this->course(['ClassType' => 'one_on_one']), '19:00', $day);
-        $session($this->course(['ClassType' => 'one_on_one', 'week' => $week, 'time' => '']), '18:00', $day);
+        $session($this->course(['ClassType' => 'one_on_one', 'week' => $week, 'time' => null]), '18:00', $day);
         $session($this->course($onSlot), '18:00', $day, 'scheduled', ['IsContractException' => 1]);
         $session($this->course($onSlot), '18:00', $day, 'scheduled', ['OriginalSessionDate' => $date->copy()->subDay()->toDateString()]);
         $session($this->course($onSlot), '18:00', '2020-01-01');
