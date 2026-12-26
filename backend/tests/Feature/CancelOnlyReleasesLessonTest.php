@@ -549,6 +549,55 @@ final class CancelOnlyReleasesLessonTest extends TestCase
         $this->assertSame([], $this->held($course));
     }
 
+    /**
+     * A cancelled group lesson that a subject got back is a lesson again: the other subject's mark holds nothing back.
+     * With none back, or in a plan whose subjects have lessons of their own, each cancelled lesson stays released.
+     *
+     * @return array<string, array{0: string, 1: list<int>, 2: int}> class type, subjects restored, plan lessons planned
+     */
+    public static function restoredGroupSlots(): array
+    {
+        return ['none' => ['one_on_three', [], 5], 'the first' => ['one_on_three', [0], 6], 'the second' => ['one_on_three', [1], 6],
+            'both' => ['one_on_three', [0, 1], 6], 'not a group: none' => ['one_on_one', [], 8], 'not a group: one' => ['one_on_one', [0], 9]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('restoredGroupSlots')]
+    public function test_a_restored_group_slot_holds_nothing_back(string $classType, array $restored, int $planned): void
+    {
+        $isGroup = $classType !== 'one_on_one';
+        [$plan, $members, $rows] = $this->groupPlan($isGroup ? 6 : 10);
+        $plan->update(['class_type' => $classType]);
+        foreach ($rows['2027-01-01'] as $lesson) {
+            $this->cancel($lesson)->assertOk();
+        }
+        foreach ($restored as $i) {
+            $this->restore($rows['2027-01-01'][$i]);
+        }
+
+        app(ContractSessionSchedule::class)->fillSharedPool($plan->fresh(), array_map(static fn (StudentClass $c) => $c->fresh(), $members), 10);
+        $lessons = ClassSession::whereIn('StudentClassID', array_column($members, 'ID'))->where('Status', 'scheduled')->get();
+        $slots = $lessons->map(static fn (ClassSession $row): string => $row->SessionDate . $row->StartTime);
+        $this->assertCount($planned, $isGroup ? $slots->unique() : $slots);
+
+        if ($restored !== []) {
+            $this->cancel($rows['2027-01-01'][$restored[0]])->assertOk();
+            $this->assertSame($isGroup && count($restored) === 2 ? 0 : ($isGroup ? 1 : 2), LessonNotHeld::inPool($plan->fresh()), 'cancelled again');
+        }
+    }
+
+    /** The restored subject has its lesson, so in a full plan 補排 moves one as usual instead of answering "full" for the other's mark. */
+    public function test_a_restored_group_lesson_leaves_nothing_to_book_again(): void
+    {
+        [, $members, $rows] = $this->groupPlan(4);
+        foreach ($rows['2027-01-01'] as $lesson) {
+            $this->cancel($lesson)->assertOk();
+        }
+        $this->restore($rows['2027-01-01'][0]);
+        $this->assertCount(1, $this->held($members[1]));
+        $this->book($members[0], '2026-12-30');
+        $this->assertSame(['12-30', '01-01', '01-08', '01-15'], $this->planned($members[0]));
+    }
+
     /** @return array<string, array{0: bool}> */
     public static function manualEntrances(): array
     {
@@ -599,6 +648,12 @@ final class CancelOnlyReleasesLessonTest extends TestCase
     private function cancel(ClassSession $lesson): TestResponse
     {
         return $this->http()->patchJson("/api/v1/class-sessions/{$lesson->id}", ['status' => 'cancelled']);
+    }
+
+    private function restore(ClassSession $lesson): void
+    {
+        $audit = $this->http()->getJson("/api/v1/class-sessions/{$lesson->id}/recovery")->assertOk()->json('audit_id');
+        $this->http()->postJson("/api/v1/class-sessions/{$lesson->id}/restore", ['expected_audit_id' => $audit, 'reason' => '按錯'])->assertOk();
     }
 
     private function book(StudentClass $course, string $date): void

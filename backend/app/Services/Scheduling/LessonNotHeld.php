@@ -357,20 +357,27 @@ final class LessonNotHeld
      * Plan lessons held back by the marked lessons of its running members, so none is re-planned. In a group plan one date
      * and time is one lesson for all members, held back unless the plan's ledger was already charged for it. Another
      * member's row proves nothing by itself: while one is still unmarked this plans less, never more, as the callers do.
+     * A released lesson (#6686) is different: one that a member still has, or got back, is planned already.
      * A course of another student or campus that is linked to the plan holds nothing back.
      */
     public static function inPool(CoursePackage $package): int
     {
         // CoursePackage::isOwnedBy() in one query.
-        $marked = self::rowsOf(StudentClass::query()->where('PackageID', $package->getKey())
+        $members = array_values(StudentClass::query()->where('PackageID', $package->getKey())
             ->whereIn('StudentID', Student::query()->whereKey($package->student_id)->where('CampusID', $package->campus_id)->select('id'))
             ->where(static fn ($q) => $q->where('Stop', 0)->orWhereNull('Stop'))->pluck('ID')->map(static fn ($id): int => (int) $id)->all());
+        $marked = self::rowsOf($members);
         if (!in_array((string) $package->class_type, SharedPackagePlanningService::GROUP_CLASS_TYPES, true)) {
             return $marked->count();
         }
 
-        return $marked->map(static fn (ClassSession $row): array => [substr((string) $row->SessionDate, 0, 10), substr((string) $row->StartTime, 0, 5)])
-            ->unique()->reject(static fn (array $slot): bool => PackageDeductionService::slotNet((int) $package->getKey(), $slot) < 0)->count();
+        $slot = static fn (ClassSession $row): array => [substr((string) $row->SessionDate, 0, 10), substr((string) $row->StartTime, 0, 5)];
+        $released = $marked->whereNotNull('releaseMark');
+        $live = $released->isEmpty() ? [] : ClassSession::query()->whereIn('StudentClassID', $members)->whereIn('SessionDate', $released->pluck('SessionDate')->unique()->all())
+            ->whereNotIn('Status', ContractScheduleQuota::excludedStatuses())->get(['id', 'SessionDate', 'StartTime'])->toBase()->map($slot)->all();
+
+        return $marked->reject(static fn (ClassSession $row): bool => $row->releaseMark !== null && in_array($slot($row), $live, true))
+            ->map($slot)->unique()->reject(static fn (array $slot): bool => PackageDeductionService::slotNet((int) $package->getKey(), $slot) < 0)->count();
     }
 
     /** @return array{class_session_id: int, eligible: bool, refusal: ?string, before: array{status: ?string}, after: array{status: ?string}, version: ?string} */

@@ -78,10 +78,12 @@ final class ReleasedClassSession
     /**
      * Whether a person still has a released lesson of this contract, or of its plan, to book. A contract that was reduced
      * since, so that its lessons (leave aside) fill it, has none; a plan's own budget is checked where the lesson is added.
+     * Another subject's release does not count while its group slot still has a lesson, or got one back.
      */
     public static function awaitsBooking(StudentClass $course): bool
     {
-        if (!self::releasedRows($course)->contains('notHeld', true)) {
+        if (!self::releasedRows($course)->where('notHeld', true)->contains(static fn (ClassSession $row): bool =>
+            (int) $row->StudentClassID === (int) $course->getKey() || self::othersInGroupSlot($course, $row) === [])) {
             return false;
         }
 
