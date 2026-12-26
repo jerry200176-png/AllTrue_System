@@ -643,7 +643,8 @@ final class SchedulerEvidence
             foreach ([
                 'revenue_at_risk_sessions',
                 'revenue_at_risk_amount',
-                'unpaid_active_courses',
+                'unpaid_bills',
+                'awaiting_confirmation_bills',
                 'retention_risk_students',
                 'dq_attended_no_LR',
                 'dq_cross_sc_dup',
