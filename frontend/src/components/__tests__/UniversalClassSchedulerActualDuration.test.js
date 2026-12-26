@@ -122,7 +122,14 @@ describe('UniversalClassScheduler — 依實際時長扣堂', () => {
     const vm = wrapper.vm;
     vm.packageMode = true;
     await flushPromises();
-    expect(wrapper.text()).toContain('固定星期／時間預排');
+    const controls = wrapper.findAll('[aria-label="第 1 科排課方式"] [data-slot=button]');
+    expect(controls.map(c => c.text())).toEqual(['逐堂選日期', '每週固定']);
+    await controls[1].trigger('click');
+    expect(controls[1].attributes('aria-pressed')).toBe('true');
+    expect(wrapper.text()).toContain('每週 1 堂');
+    await controls[0].trigger('click');
+    expect(controls[0].attributes('aria-pressed')).toBe('true');
+    expect(wrapper.find('.pkg-fixed-schedule-fields').exists()).toBe(false);
     vm.pkgForm.student_id = 1;
     vm.pkgForm.name = '多科共用方案 #320';
     vm.pkgForm.payment_type = 'session';

@@ -141,3 +141,32 @@ describe('in-app #535 subject-credit workflow', () => {
     await w.setProps({ show: true }); await flushPromises(); expect(w.text()).toContain('無法完整載入'); expect(w.findAll('#credit-target option')).toHaveLength(1);
   });
 });
+
+describe('shared-package timetable guidance #6671', () => {
+  it('explains a package source and keeps history while preventing another doomed transfer', async () => {
+    records = [transfer];
+    const w = await open({ ...course, PackageID: '41' });
+    expect(w.get('[data-testid="credit-hint"]').text()).toContain('不必均分');
+    expect(w.text()).toContain('上課時段');
+    expect(w.get('#credit-target').attributes('disabled')).toBeDefined();
+    expect(button(w, '還原這筆轉用')).toBeTruthy();
+    await preview(w);
+    expect(bodies()).toEqual([]);
+  });
+  it('blocks only the selected package target and allows a different standalone target', async () => {
+    fetcher.mockImplementation(async (url, init) => {
+      if (init?.method === 'POST') return response(plan);
+      if (url.includes('?student_id=')) return response({ data: [course, { ...target, package_id: 12 }, { ...target, id: 21, PackageID: 0 }], last_page: 1 });
+      return response({ data: [], current_page: 1, last_page: 1 });
+    });
+    const w = await open();
+    await w.get('#credit-target').setValue('20');
+    expect(w.text()).toContain('不能轉入');
+    await preview(w);
+    expect(bodies()).toEqual([]);
+    await w.get('#credit-target').setValue('21');
+    await w.get('#credit-reason').setValue('跨科使用');
+    await preview(w);
+    expect(bodies()).toEqual([{ target_course_id: 21, sessions: 1 }]);
+  });
+});

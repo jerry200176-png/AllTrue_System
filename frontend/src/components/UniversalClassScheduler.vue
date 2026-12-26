@@ -149,21 +149,18 @@
                 >✕</button>
               </div>
               <div class="pkg-card-schedule" @click.stop>
-                <label v-if="pkgForm.payment_type === 'session'" class="pkg-fixed-toggle">
-                  <input
-                    type="checkbox"
-                    :checked="subj.fixed_schedule === true"
-                    @change="togglePkgSubjectFixed(idx, $event.target.checked)"
-                  />
-                  <span>固定星期／時間預排</span>
-                </label>
+                <div v-if="pkgForm.payment_type === 'session'" role="group" :aria-label="'第 ' + (idx + 1) + ' 科排課方式'" class="tw:flex tw:flex-wrap tw:gap-1">
+                  <Button v-for="fixed in [false, true]" :key="String(fixed)" type="button"
+                    class="tw:min-h-11 tw:px-3" :aria-pressed="(subj.fixed_schedule === true) === fixed"
+                    :variant="(subj.fixed_schedule === true) === fixed ? 'default' : 'outline'"
+                    @click="(subj.fixed_schedule === true) !== fixed && togglePkgSubjectFixed(idx, fixed)">
+                    {{ fixed ? '每週固定' : '逐堂選日期' }}
+                  </Button>
+                </div>
                 <div v-if="pkgForm.payment_type === 'session' && subj.fixed_schedule !== true" class="pkg-manual-schedule-row">
                   <select v-model="subj.start_time" class="pkg-inline-time" title="逐堂預設上課時間" aria-label="逐堂預設上課時間" @click.stop>
                     <option v-for="t in halfHourTimeOptions" :key="'pkg-mt-' + idx + '-' + t" :value="t">{{ t }}</option>
                   </select>
-                  <span class="pkg-flexible-hint">
-                    在月曆點日期排課，或先留空之後再排
-                  </span>
                 </div>
                 <div v-if="pkgForm.payment_type === 'monthly' || subj.fixed_schedule === true" class="pkg-fixed-schedule-fields">
                   <div class="pkg-weekday-row">
@@ -185,6 +182,11 @@
                     <option v-for="t in halfHourTimeOptions" :key="'pkg-t-' + idx + '-' + t" :value="t">{{ t }}</option>
                   </select>
                 </div>
+                <p v-if="pkgForm.payment_type === 'session' && subj.fixed_schedule" class="field-note" aria-live="polite">
+                  <template v-if="subj.days_of_week?.length">每週 {{ subj.days_of_week.length }} 堂</template>
+                  <span v-else class="warning-text">請勾選固定上課的星期。</span>
+                  <span v-if="offPatternStart(subj)" class="warning-text">開始日期也會排入第一堂，與固定星期不同，請確認日期。</span>
+                </p>
               </div>
               <div v-if="subj.confirmed_dates.length > 0 || (subj.planned_dates && subj.planned_dates.length > 0)" class="pkg-card-dates">
                 <template v-if="subj.confirmed_dates.length > 0">
@@ -871,6 +873,7 @@
 </template>
 
 <script setup>
+import { Button } from './ui/button';
 import { useToast } from '../composables/useToast';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue';
 import { changedPageOwner, storedPageOwner } from '../lib/requestScope.js';
@@ -1081,6 +1084,12 @@ const pkgForm = reactive({
     { subject: 'Math', teacher_id: '', duration_hours: 2, start_date: '', confirmed_dates: [], planned_dates: [], days_of_week: [], start_time: '16:00' },
   ],
 });
+
+function offPatternStart(subj) {
+  if (!subj.start_date || !subj.days_of_week?.length) return false;
+  const start = new Date(`${subj.start_date}T12:00:00`);
+  return !subj.days_of_week.includes(weekdayOneToSeven(start));
+}
 
 function togglePkgSubjectDay(subjectIdx, dayValue) {
   const subj = pkgForm.subjects[subjectIdx];
@@ -2253,6 +2262,10 @@ async function submitPackage() {
     const s = pkgForm.subjects[i];
     if (!s.subject) { alert(`第 ${i + 1} 科目未選擇科目`); return; }
     if (!s.teacher_id) { alert(`第 ${i + 1} 科目未選擇老師`); return; }
+    if (!isMonthly && s.fixed_schedule && !s.days_of_week?.length) {
+      showPkgToast(`第 ${i + 1} 科請勾選固定上課的星期，或改為逐堂排課。`, 'error');
+      return;
+    }
     if (!s.start_date && !s.planned_dates?.length) { alert(`第 ${i + 1} 科目未填寫開始日期`); return; }
   }
   const subjectNames = pkgForm.subjects.map((s) => s.subject);
@@ -3797,17 +3810,8 @@ async function submit() {
   padding: 6px 0;
   flex-wrap: wrap;
 }
-.pkg-fixed-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  color: var(--ds-ink);
-  white-space: nowrap;
-}
-.pkg-flexible-hint {
-  color: var(--ds-ink-mute);
-  font-size: 12px;
+.pkg-card-schedule > .field-note {
+  flex-basis: 100%;
 }
 .pkg-fixed-schedule-fields {
   display: inline-flex;
