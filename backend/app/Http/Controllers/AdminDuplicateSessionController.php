@@ -400,7 +400,7 @@ class AdminDuplicateSessionController extends Controller
         $shownIds = $request->has('session_ids')
             ? collect((array) $input['session_ids'])->map(static fn ($id): int => (int) $id)->unique()->sort()->values()->all()
             : null;
-        $actorId = (int) ($request->attributes->get('auth_user')?->id ?? 0);
+        $actorId = (int) ($request->attributes->get('auth_user')->id ?? 0);
 
         $result = $resolver->run(
             $groupId,
