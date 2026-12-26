@@ -72,13 +72,16 @@ final class ParentReplyDraft
         if ($intent === ParentIntent::INTENT_OTHER || $confidence !== ParentIntent::CONFIDENCE_HIGH) {
             return $human('看不出家長要問什麼', $allowed);
         }
+        if (in_array($intent, [ParentIntent::INTENT_BALANCE, ParentIntent::INTENT_UNPAID], true) && preg_match(self::MONEY_DOUBT, $body) === 1) {
+            return $human('家長對費用或堂數有疑問，或說已經繳了，請您親自回覆', $allowed);
+        }
 
         $students = $this->meant(Student::query()->whereIn('id', $allowed)->orderBy('id')->get(['id', 'name'])->toBase(), $body);
         $ids = $students->map(self::id(...))->all();
         [$text, $reason] = match ($intent) {
             ParentIntent::INTENT_SCHEDULE => $this->schedule($students, $message),
             ParentIntent::INTENT_ATTENDANCE => $this->arrival($students, $message, $body),
-            ParentIntent::INTENT_BALANCE => $this->lessonsLeft($students, $body),
+            ParentIntent::INTENT_BALANCE => $this->lessonsLeft($students),
             ParentIntent::INTENT_UNPAID => $this->owed($students, $body),
             ParentIntent::INTENT_LEAVE => $this->leave($students, $message, $body),
             default => [self::letter(['收到您想補課或調課的訊息。', '請告訴我們幾個方便上課的日期和時間，我們確認老師的時段後再回覆您。']), null],
@@ -130,10 +133,8 @@ final class ParentReplyDraft
         }
         $lines = [];
         foreach ($students as $student) {
-            $started = array_filter(
-                $this->rows($student, $message->campus_id, $now, $now),
-                fn (object $row): bool => $row->start_time <= $now->format('H:i') && !in_array($row->status, ['cancelled', 'voided'], true),
-            );
+            $started = array_filter($this->rows($student, $message->campus_id, $now, $now),
+                fn (object $row): bool => $row->start_time <= $now->format('H:i') && !in_array($row->status, ['cancelled', 'voided'], true));
             if ($started === []) {
                 return [null, '今天還沒有開始的課，請直接回覆家長'];
             }
@@ -152,11 +153,8 @@ final class ParentReplyDraft
     }
 
     /** @param Collection<int, Student> $students @return array{0: ?string, 1: ?string} */
-    private function lessonsLeft(Collection $students, string $body): array
+    private function lessonsLeft(Collection $students): array
     {
-        if (preg_match(self::MONEY_DOUBT, $body) === 1) {
-            return [null, '家長對堂數有疑問，請您親自回覆'];
-        }
         $lines = [];
         foreach ($students as $student) {
             $courses = $this->courses($student)->where('Stop', 0);
@@ -194,9 +192,6 @@ final class ParentReplyDraft
     /** @param Collection<int, Student> $students @return array{0: ?string, 1: ?string} */
     private function owed(Collection $students, string $body): array
     {
-        if (preg_match(self::MONEY_DOUBT, $body) === 1) {
-            return [null, '家長對費用有疑問，或說已經繳了，請您親自回覆'];
-        }
         if (preg_match(self::NOT_AMOUNT, $body) === 1) {
             return [null, '問的是匯款或收據，請您親自回覆'];
         }
