@@ -120,8 +120,7 @@ class ParentReplyDraftTest extends TestCase
 
     public function test_lessons_left_come_from_the_shared_plan_once_and_a_monthly_course_has_none(): void
     {
-        $plan = CoursePackage::create(['student_id' => $this->child->id, 'campus_id' => $this->campus->id, 'name' => '共用方案', 'billing_mode' => CoursePackage::BILLING_MODE_SESSION,
-            'total_sessions' => 20, 'remaining_sessions' => 20, 'used_sessions' => 0, 'rate' => 500, 'rate_unit' => 'session', 'class_type' => 'one_on_one', 'paid' => true, 'stop' => false, 'enabled' => true]);
+        $plan = $this->sharedPlan();
         $english = $this->course(['PackageID' => $plan->id, 'RemainingSessions' => 3]);
         $this->course(['PackageID' => $plan->id, 'SubjectID' => 2, 'RemainingSessions' => 9]);
         PackageSessionLedger::create(['package_id' => $plan->id, 'student_class_id' => $english->ID, 'delta' => -1, 'reason' => 'attendance']);
@@ -386,8 +385,7 @@ class ParentReplyDraftTest extends TestCase
 
     public function test_a_draft_needs_its_plan_and_usage_to_agree(): void
     {
-        $plan = CoursePackage::create(['student_id' => $this->child->id, 'campus_id' => $this->campus->id, 'name' => '共用方案', 'billing_mode' => CoursePackage::BILLING_MODE_SESSION,
-            'total_sessions' => 20, 'remaining_sessions' => 20, 'used_sessions' => 0, 'rate' => 500, 'rate_unit' => 'session', 'class_type' => 'one_on_one', 'paid' => true, 'stop' => false, 'enabled' => true]);
+        $plan = $this->sharedPlan();
         $english = $this->course(['PackageID' => $plan->id, 'RemainingSessions' => 3]);
         $other = StudentFactory::new()->create(['CampusID' => $this->campus->id, 'enable' => 1, 'name' => '測試乙']);
         $otherCourse = $this->course([], $other);
@@ -402,5 +400,47 @@ class ParentReplyDraftTest extends TestCase
         $this->assertStringContainsString('19 堂', (string) $this->draft('還剩幾堂')['text']);
         $plan->forceFill(['campus_id' => CampusFactory::new()->create()->id])->save();
         $this->assertHuman('還剩幾堂', '核對');
+    }
+
+    private function sharedPlan(): CoursePackage
+    {
+        return CoursePackage::create(['student_id' => $this->child->id, 'campus_id' => $this->campus->id, 'name' => '共用方案', 'billing_mode' => CoursePackage::BILLING_MODE_SESSION,
+            'total_sessions' => 20, 'remaining_sessions' => 20, 'used_sessions' => 0, 'rate' => 500, 'rate_unit' => 'session', 'class_type' => 'one_on_one', 'paid' => true, 'stop' => false, 'enabled' => true]);
+    }
+
+    public static function invalidPlanMembers(): array
+    {
+        return [
+            'active monthly' => ['date', 0, false],
+            'stopped monthly' => ['date', 1, false],
+            'active foreign' => ['count', 0, true],
+            'stopped foreign' => ['count', 1, true],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('invalidPlanMembers')]
+    public function test_check_all_linked_members_before_quoting_a_plan(string $mode, int $stopped, bool $foreign): void
+    {
+        $plan = $this->sharedPlan();
+        $this->course(['PackageID' => $plan->id]);
+        // The member has never been charged and may not appear in this child's active course list.
+        $other = $foreign ? StudentFactory::new()->create(['CampusID' => $this->campus->id, 'enable' => 1]) : $this->child;
+        $member = $this->course(['SubjectID' => 2, 'PackageID' => $plan->id, 'ScheduleMode' => $mode, 'Stop' => $stopped], $other);
+        $before = $member->fresh()->getAttributes();
+        $this->assertHuman('還剩幾堂', '核對');
+        $this->assertSame($before, $member->fresh()->getAttributes());
+        $this->assertSame(20, (int) $plan->fresh()->remaining_sessions);
+        $this->assertSame(0, PackageSessionLedger::where('package_id', $plan->id)->count());
+    }
+
+    public function test_stopped_compatible_members_and_an_unrelated_monthly_course_do_not_block_a_valid_plan(): void
+    {
+        $plan = $this->sharedPlan();
+        $this->course(['PackageID' => $plan->id]);
+        $this->course(['SubjectID' => 2, 'PackageID' => $plan->id, 'Stop' => 1]);
+        $this->course(['SubjectID' => 2, 'ScheduleMode' => 'date', 'Stop' => 1]);
+        $text = (string) $this->draft('還剩幾堂')['text'];
+        $this->assertStringContainsString('還有 20 堂', $text);
+        $this->assertStringNotContainsString('數學', $text);
     }
 }

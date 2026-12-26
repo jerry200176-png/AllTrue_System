@@ -171,6 +171,20 @@ final class ParentReplyDraft
     /** @param list<int|string> $planIds */
     private static function usageNeedsReview(int $studentId, array $planIds): bool
     {
+        // A member does not need a debit to affect what this plan means. A stopped course
+        // or a course linked to the wrong student is absent from the child's active list.
+        $seen = [];
+        foreach (DB::table('StudentClass')->whereIn('PackageID', $planIds)
+            ->get(['PackageID', 'StudentID', 'ScheduleMode']) as $member) {
+            if ((int) $member->StudentID !== $studentId || $member->ScheduleMode !== 'count') {
+                return true;
+            }
+            $seen[(int) $member->PackageID] = true;
+        }
+        if (count($seen) !== count($planIds)) {
+            return true;
+        }
+
         // Check every referenced course, including a lesson that moved. No guesses for missing historical links.
         return DB::table('package_session_ledger as l')
             ->leftJoin('StudentClass as owner', 'owner.ID', '=', 'l.student_class_id')
