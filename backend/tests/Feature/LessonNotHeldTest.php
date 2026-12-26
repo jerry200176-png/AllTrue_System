@@ -407,6 +407,78 @@ final class LessonNotHeldTest extends TestCase
         $this->assertSame([0, $all], [$budget()[0], $rows()]);
     }
 
+    public function test_preview_checks_a_requested_closure_basis_per_lesson_without_writing(): void
+    {
+        $closed = ['Stop' => 1, 'closed_reason' => 'completed', 'EndDate' => '2026-12-01'];
+        $course = $this->course($closed);
+        $beforeClose = $this->lesson($course, -6);
+        $atClose = $this->lesson($course, -5);
+        $afterClose = $this->lesson($course, -4);
+        Carbon::setTestNow(Carbon::parse('2026-12-20 23:00:00', 'Asia/Taipei'));
+        SecurityAuditEvent::append('student_class.closed', 'success', ['subject_type' => 'student_class', 'subject_id' => $course->ID], ['reason_code' => 'completed'], true);
+        Carbon::setTestNow(Carbon::parse('2026-12-25 09:00:00', 'Asia/Taipei'));
+
+        $noProof = $this->lesson($this->course($closed), -4);
+        $manual = $this->lesson($this->course(), -2);
+        $ordinary = $this->lesson($this->course(), -3);
+        $ids = [$noProof->id, $beforeClose->id, $atClose->id, $afterClose->id, $manual->id, $ordinary->id];
+        $proof = array_map(static fn ($id) => ['class_session_id' => $id, 'basis' => LessonNotHeld::BASIS_CONTRACT_CLOSED], array_reverse(array_slice($ids, 0, 4)));
+        $before = $this->state();
+        $this->mark($ids)->assertOk()->assertJsonPath('data.0.eligible', true);
+        $preview = $this->mark($ids, ['confirmations' => [$this->confirmation($manual->id), ...$proof]])
+            ->assertOk()->assertJsonPath('dry_run', true)->json();
+        $this->assertSame([false, false, false, true, true, true], array_column($preview['data'], 'eligible'));
+        $this->assertSame([LessonNotHeld::NOT_CLOSED, LessonNotHeld::NOT_CLOSED, LessonNotHeld::NOT_CLOSED, null, null, null],
+            array_column($preview['data'], 'refusal'));
+        $this->assertSame(['scheduled', 'scheduled', 'scheduled', 'cancelled', 'cancelled', 'cancelled'],
+            array_column(array_column($preview['data'], 'after'), 'status'));
+        $this->assertSame($before, $this->state());
+        $this->assertSame('scheduled', $this->statusOf($afterClose));
+
+        // A row the preview declined cannot be written by just changing the basis. An eligible sibling still works.
+        $this->mark($ids, ['dry_run' => false, 'preview_token' => $preview['preview_token'],
+            'confirmations' => [$this->confirmation($noProof->id), $proof[0]]])
+            ->assertOk()->assertJsonPath('data.0.refusal', LessonNotHeld::CHANGED)->assertJsonPath('data.3.eligible', true);
+        $this->assertSame('scheduled', $this->statusOf($noProof));
+        $this->assertSame('cancelled', $this->statusOf($afterClose));
+    }
+
+    public function test_a_positive_closure_preview_does_not_replace_the_locked_proof_check(): void
+    {
+        $course = $this->course(['Stop' => 1, 'closed_reason' => 'completed']);
+        $lesson = $this->lesson($course, -3);
+        $subject = ['subject_type' => 'student_class', 'subject_id' => $course->ID];
+        Carbon::setTestNow(Carbon::parse('2026-12-21 18:00:00', 'Asia/Taipei'));
+        SecurityAuditEvent::append('student_class.closed', 'success', $subject, ['reason_code' => 'completed'], true);
+        Carbon::setTestNow(Carbon::parse('2026-12-25 09:00:00', 'Asia/Taipei'));
+        $basis = ['confirmations' => [['class_session_id' => $lesson->id, 'basis' => LessonNotHeld::BASIS_CONTRACT_CLOSED]]];
+        $token = $this->mark([$lesson->id], $basis)->assertOk()->assertJsonPath('data.0.eligible', true)->json('preview_token');
+        SecurityAuditEvent::append('student_class.close_reopened', 'success', $subject, [], true);
+        $this->mark([$lesson->id], $basis + ['dry_run' => false, 'preview_token' => $token])
+            ->assertOk()->assertJsonPath('data.0.refusal', LessonNotHeld::NOT_CLOSED);
+        $this->assertSame('scheduled', $this->statusOf($lesson));
+    }
+
+    public function test_closure_preview_respects_the_initial_refusals_and_campus_scope(): void
+    {
+        $other = $this->student((int) Campus::factory()->create()->id);
+        $hidden = $this->lesson($this->course(['StudentID' => $other->id]), -3);
+        $locked = $this->lesson($this->course(), -3);
+        DB::table('StudentClass')->where('ID', $locked->StudentClassID)->update(['settlement_locked_at' => now()]);
+        $recorded = $this->lesson($course = $this->course(), -3);
+        $this->learningRecord($course, $recorded, $this->student->id, null);
+        $ids = [$hidden->id, 987654, $locked->id, $recorded->id];
+        $before = $this->state();
+        $rows = $this->mark($ids, ['dry_run' => true, 'confirmations' => array_map(static fn ($id) => [
+            'class_session_id' => $id, 'basis' => LessonNotHeld::BASIS_CONTRACT_CLOSED,
+        ], $ids)])->assertOk()->json('data');
+        $this->assertSame([LessonNotHeld::NOT_FOUND, LessonNotHeld::NOT_FOUND, LessonNotHeld::LOCKED, LessonNotHeld::LEARNING_RECORD],
+            array_column($rows, 'refusal'));
+        $this->assertSame(array_diff_key($rows[0], ['class_session_id' => 0]), array_diff_key($rows[1], ['class_session_id' => 0]));
+        $this->assertSame($before, $this->state());
+    }
+
+
     /** "The contract had closed by then" is checked against the time of the close on record, not taken from the caller or from EndDate. */
     public function test_a_closed_contract_basis_is_verified(): void
     {

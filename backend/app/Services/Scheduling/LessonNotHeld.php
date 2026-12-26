@@ -85,8 +85,21 @@ final class LessonNotHeld
         $rows = [];
         foreach ($ids as $id) {
             $judge = fn (bool $lock): array => $this->judge($id, $campusIds, $linkedSchedule, $lock);
-            $rows[] = $previewed === null ? self::row($id, ...$judge(false))
-                : $this->mark($id, $judge, $previewed[$id] ?? null, $confirmations[$id] ?? null, $reason, $cancel);
+            $confirmation = $confirmations[$id] ?? null;
+            if ($previewed !== null) {
+                $rows[] = $this->mark($id, $judge, $previewed[$id] ?? null, $confirmation, $reason, $cancel);
+                continue;
+            }
+
+            [$refusal, $session, $version] = $judge(false);
+            // Without a requested basis this is still a list of candidates. Check automatic proof only for an
+            // otherwise eligible lesson. A declined row gets no writable version, even if the caller swaps the basis.
+            if ($refusal === null && $session !== null && ($confirmation['basis'] ?? null) === self::BASIS_CONTRACT_CLOSED
+                && !self::closedBefore(StudentClass::recordedCloseTime((int) $session->StudentClassID), $session)) {
+                $refusal = self::NOT_CLOSED;
+                $version = null;
+            }
+            $rows[] = self::row($id, $refusal, $session, $version);
         }
 
         return $rows;
