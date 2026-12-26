@@ -9,6 +9,7 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
 use App\Models\UserCampus;
+use App\Services\StudentClassStartDateCorrection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
@@ -33,12 +34,15 @@ class StudentClassStartDateCorrectionTest extends TestCase
         $audits = DB::table('security_audit_events')->count();
 
         foreach ([[], ['dry_run' => true]] as $extra) {
-            $this->correct($course, self::FIRST, $extra)->assertOk()->assertExactJson([
+            $res = $this->correct($course, self::FIRST, $extra)->assertOk();
+            $res->assertExactJson([
                 'dry_run' => true,
                 'before' => ['start_date' => self::OLD],
                 'after' => ['start_date' => self::FIRST],
                 'lessons_before_new_start' => 0,
                 'lessons_unchanged' => true,
+                'version' => $res->json('version'),
+                'correction_id' => null,
             ]);
         }
         $this->correct($course, self::FIRST, ['dry_run' => null])->assertStatus(422);
@@ -194,6 +198,114 @@ class StudentClassStartDateCorrectionTest extends TestCase
         $this->assertSame($siblingBefore, $this->contract($sibling));
     }
 
+    public function test_a_write_needs_the_version_of_a_current_preview(): void
+    {
+        $course = $this->courseWithHistory();
+        $stale = $this->correct($course, self::FIRST)->json('version');
+        $write = fn (array $extra, string $date = self::FIRST) => $this->correct($course, $date, ['dry_run' => false] + $extra);
+
+        $this->assertOutdated($course, $write(['version' => str_repeat('0', 64)]));
+        $this->assertOutdated($course, $write(['version' => $stale], '2026-09-19')); // previewed another date
+        $this->postJson("/api/v1/student-classes/{$course->ID}/start-date", ['start_date' => self::FIRST, 'reason' => 'x', 'dry_run' => false],
+            ['Authorization' => 'Bearer ' . $this->token(1)])->assertStatus(409)->assertJson(['code' => 'start_date_preview_outdated']);
+
+        // Someone else moved the date, to another date the old preview would still be earlier than.
+        DB::table('StudentClass')->where('ID', $course->ID)->update(['StartDate' => '2026-10-01']);
+        $this->assertOutdated($course, $write(['version' => $stale]));
+        DB::table('StudentClass')->where('ID', $course->ID)->update(['StartDate' => self::OLD]);
+
+        // The first lesson's record changed, with its date the same.
+        $first = DB::table('ClassSession')->where('StudentClassID', $course->ID)->orderBy('SessionDate')->value('id');
+        DB::table('ClassSession')->where('id', $first)->update(['Status' => 'leave']);
+        $this->assertOutdated($course, $write(['version' => $stale]));
+        DB::table('ClassSession')->where('id', $first)->update(['Status' => 'attended']);
+
+        $write(['version' => $stale])->assertOk();
+    }
+
+    public function test_the_campus_is_checked_again_on_the_locked_student(): void
+    {
+        $course = $this->courseWithHistory();
+        $contract = $this->contract($course);
+        $service = app(StudentClassStartDateCorrection::class);
+        $course->load('student'); // what the controller saw: campus 1
+        DB::table('Student')->where('id', $course->StudentID)->update(['CampusID' => 2]); // the transfer lands in between
+
+        $data = ['start_date' => self::FIRST, 'reason' => 'x'];
+        $this->assertSame(403, $service->correct($course, $data, [1], 1)['status']);
+        $this->assertSame(403, $service->correct($course, $data, [], 1)['status'], 'no campus grants none');
+        $this->assertSame(403, $service->undo($course, ['reason' => 'x'], [1], 1)['status']);
+        $this->assertSame(200, $service->correct($course, $data, [2], 1)['status']);
+        $this->assertSame($contract, $this->contract($course));
+    }
+
+    public function test_monthly_contract_only_moves_to_its_first_held_lesson(): void
+    {
+        $course = $this->monthlyCourse();
+        $this->assertRefused($course, '2026-09-19', 422, 'start_date_monthly_needs_first_held_lesson');
+
+        $this->lesson($course->ID, '2026-09-13', 'scheduled');
+        $this->assertRefused($course, '2026-09-13', 422, 'start_date_monthly_needs_first_held_lesson');
+
+        $count = $this->courseWithHistory();
+        $this->correct($count, '2026-09-19')->assertOk();
+    }
+
+    public function test_undo_puts_the_recorded_date_back_and_changes_nothing_else(): void
+    {
+        $course = $this->courseWithHistory();
+        $contract = $this->contract($course);
+        $before = $this->snapshot();
+        $this->undo($course)->assertStatus(409)->assertJson(['code' => 'start_date_nothing_to_undo']);
+
+        $id = $this->correct($course, self::FIRST, ['dry_run' => false])->assertOk()->json('correction_id');
+        $this->undo($course, [], $this->token(1))->assertStatus(403); // a director cannot
+        $preview = $this->undo($course)->assertOk()->assertJson(['dry_run' => true, 'before' => ['start_date' => self::FIRST],
+            'after' => ['start_date' => self::OLD], 'lessons_before_new_start' => 2, 'correction_id' => $id]);
+        $this->assertNotEmpty($preview->json('correction_id'));
+        $this->undo($course, ['dry_run' => false])->assertStatus(409)->assertJson(['code' => 'start_date_correction_mismatch']);
+        $this->assertStringStartsWith(self::FIRST, (string) $this->contract($course)['StartDate']);
+
+        $this->undo($course, ['dry_run' => false, 'correction_id' => $id])->assertOk();
+
+        $this->assertSame($contract, $this->contract($course));
+        $this->assertSame($before, $this->snapshot());
+        $meta = json_decode((string) DB::table('security_audit_events')->where('event_type', 'student_class.start_date_correction_undone')->sole()->metadata, true);
+        $this->assertSame([self::FIRST, self::OLD], [$meta['previous_start_date'], $meta['new_start_date']]);
+        $this->undo($course, ['dry_run' => false, 'correction_id' => $id])->assertStatus(409)->assertJson(['code' => 'start_date_nothing_to_undo']);
+    }
+
+    public function test_undo_is_refused_after_a_later_change_a_lock_or_a_monthly_bill(): void
+    {
+        $changed = $this->courseWithHistory();
+        $id = $this->correct($changed, self::FIRST, ['dry_run' => false])->json('correction_id');
+        DB::table('StudentClass')->where('ID', $changed->ID)->update(['StartDate' => '2026-09-01']);
+        $this->undo($changed, ['dry_run' => false, 'correction_id' => $id])->assertStatus(409)->assertJson(['code' => 'start_date_nothing_to_undo']);
+
+        $locked = $this->courseWithHistory();
+        $id = $this->correct($locked, self::FIRST, ['dry_run' => false])->json('correction_id');
+        DB::table('StudentClass')->where('ID', $locked->ID)->update(['settlement_locked_at' => now()]);
+        $this->undo($locked, ['dry_run' => false, 'correction_id' => $id])->assertStatus(409)->assertJson(['code' => 'start_date_settlement_locked']);
+
+        $billed = $this->monthlyCourse();
+        $id = $this->correct($billed, self::FIRST, ['dry_run' => false])->assertOk()->json('correction_id');
+        $this->invoice($billed, (int) $billed->ID);
+        $this->undo($billed, ['dry_run' => false, 'correction_id' => $id])->assertStatus(409)->assertJson(['code' => 'start_date_monthly_billed']);
+        $this->assertStringStartsWith(self::FIRST, (string) $this->contract($billed)['StartDate']);
+    }
+
+    private function undo(StudentClass $course, array $extra = [], ?string $token = null): TestResponse
+    {
+        return $this->postJson("/api/v1/student-classes/{$course->ID}/start-date/undo", $extra + ['reason' => '合成還原原因'],
+            ['Authorization' => 'Bearer ' . ($token ?? $this->token(1, 'S'))]);
+    }
+
+    private function assertOutdated(StudentClass $course, TestResponse $response): void
+    {
+        $response->assertStatus(409)->assertJson(['code' => 'start_date_preview_outdated']);
+        $this->assertStringStartsNotWith(self::FIRST, (string) $this->contract($course)['StartDate']);
+    }
+
     private function assertRefused(StudentClass $course, string $date, int $status, string $code): void
     {
         $contract = $this->contract($course);
@@ -202,8 +314,13 @@ class StudentClassStartDateCorrectionTest extends TestCase
         $this->assertSame($contract, $this->contract($course));
     }
 
+    /** A write sends the version of a fresh preview unless the test passes its own. */
     private function correct(StudentClass $course, string $date, array $extra = [], ?string $token = null): TestResponse
     {
+        if (($extra['dry_run'] ?? null) === false && !array_key_exists('version', $extra)) {
+            $extra += array_filter(['version' => $this->correct($course, $date)->json('version')]);
+        }
+
         return $this->postJson("/api/v1/student-classes/{$course->ID}/start-date", $extra + ['start_date' => $date, 'reason' => '合成測試原因'],
             ['Authorization' => 'Bearer ' . ($token ?? $this->token(1))]);
     }

@@ -2854,16 +2854,6 @@ class StudentClassController extends Controller
         return response()->json($result['body'], $result['status']);
     }
 
-    /** #6627: move only StartDate, only earlier (StudentClassStartDateCorrection); lessons are never rebuilt. */
-    public function correctStartDate(Request $request, StudentClass $studentClass, \App\Services\StudentClassStartDateCorrection $correction)
-    {
-        if ($accessError = $this->authorizeStudentClassAccess($studentClass)) {
-            return $accessError;
-        }
-        $result = $correction->correct($studentClass, $request->validate($correction::RULES), $request->attributes->get('auth_user')?->id);
-        return response()->json($result['body'], $result['status']);
-    }
-
     /** #4798: a director marks a 待核對 course 已核對 when nothing is owed and every lesson month has a bill. */
     public function paymentReviewCheck(Request $request, StudentClass $studentClass)
     {

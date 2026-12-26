@@ -16,7 +16,8 @@ Route::middleware(['role:director,super_admin', 'require_campus', 'require_passw
     Route::post('invoices/{invoice}/correction/preview', [\App\Http\Controllers\BillCorrectionController::class, 'preview'])->whereNumber('invoice');
     Route::post('invoices/{invoice}/correction/apply', [\App\Http\Controllers\BillCorrectionController::class, 'apply'])->whereNumber('invoice');
     Route::post('student-classes/{studentClass}/billing-correction', [StudentClassController::class, 'billingCorrection']);
-    Route::post('student-classes/{studentClass}/start-date', [StudentClassController::class, 'correctStartDate']);
+    Route::post('student-classes/{studentClass}/start-date', [\App\Http\Controllers\StudentClassStartDateController::class, 'correct']);
+    Route::post('student-classes/{studentClass}/start-date/undo', [\App\Http\Controllers\StudentClassStartDateController::class, 'undo'])->middleware('super_admin');
     Route::post('student-classes/{studentClass}/payment-review/check', [StudentClassController::class, 'paymentReviewCheck']);
     Route::get('student-classes/{studentClass}/refund/preview', [\App\Http\Controllers\BillingRefundController::class, 'preview']);
     Route::post('student-classes/{studentClass}/refund', [\App\Http\Controllers\BillingRefundController::class, 'refund']);
