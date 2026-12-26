@@ -179,6 +179,27 @@ class ParentReplyDraftTest extends TestCase
         $this->assertHuman('這期繳了嗎', '核對'); // an old debt on an ended course
     }
 
+    public function test_a_bill_whose_columns_and_payments_disagree_is_never_asked_for_again(): void
+    {
+        $bill = $this->bill($this->course(), 4000);
+        $this->assertSame('draft', $this->draft('這期要繳多少錢')['state']);
+        foreach ([['PaidAmount' => 2000, 'Status' => 'partial'], ['PaidAmount' => 0, 'Status' => 'paid']] as $old) {
+            DB::table('Invoice')->where('id', $bill->id)->update($old);
+            $this->assertHuman('這期要繳多少錢', '核對');
+        }
+    }
+
+    public function test_weekly_lessons_not_written_as_rows_yet_are_listed_with_the_ones_that_are(): void
+    {
+        $course = $this->course(['StartDate' => '2027-01-06', 'SessionCount' => 4, 'UsedSessions' => 0, 'RemainingSessions' => 4, 'week' => 5, 'time' => '18:00']);
+        $this->lesson($course, '2027-01-08');
+
+        $text = (string) $this->draft('請問課表')['text'];
+        $this->assertSame(1, substr_count($text, '1/8（五）'));
+        $this->assertStringContainsString('1/15（五）', $text);
+        $this->assertStringContainsString('1/15（五）', (string) $this->draft('想請假')['text']);
+    }
+
     public function test_an_old_paid_mark_with_no_receipt_is_not_reported_as_settled(): void
     {
         $this->course(['Paid' => 1]);
@@ -211,6 +232,12 @@ class ParentReplyDraftTest extends TestCase
         $this->assertHuman('請問到了嗎', null, ['sent_at' => now()->subDay()]);
 
         StudentSignIn::query()->update(['Status' => 'leave']);
+        $this->assertHuman('請問到了嗎', '確認學生在哪裡');
+        // Corrected to absent after the lesson was marked: the lesson still reads as taught.
+        DB::table('ClassSession')->where('id', $lesson->id)->update(['Status' => 'attended']);
+        StudentSignIn::query()->update(['Status' => 'absent']);
+        $this->assertHuman('請問到了嗎', '確認學生在哪裡');
+        StudentSignIn::query()->update(['Status' => 'present', 'VoidedAt' => now()]);
         $this->assertHuman('請問到了嗎', '確認學生在哪裡');
         StudentSignIn::query()->delete();
         DB::table('ClassSession')->where('id', $lesson->id)->update(['Status' => 'completed']); // marked taught, nobody signed in
