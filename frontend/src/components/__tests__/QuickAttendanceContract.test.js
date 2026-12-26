@@ -24,7 +24,10 @@ describe('補建並點名 — AttendanceAdHocSessionTest', () => {
     }
     expect(quickAttendanceRecorded({}, expected)).toBe(false);
     const leave = { ...expected, Status: 'leave' };
-    expect(quickAttendanceRecorded({ status_label: '請假', leave_session_date: form.date }, leave)).toBe(true);
+    expect(quickAttendanceRecorded({ ...ok, Status: 'leave' }, leave)).toBe(true);
+    expect(quickAttendanceRecorded({ ...ok, StudentID: 19, Status: 'leave' }, leave)).toBe(false);
+    // A cascade receipt from marking an existing lesson cannot confirm an ad-hoc request.
+    expect(quickAttendanceRecorded({ status_label: '請假', leave_session_date: form.date }, leave)).toBe(false);
     expect(quickAttendanceRecorded({ status_label: '請假', leave_session_date: '2026-10-19' }, leave)).toBe(false);
   });
 });

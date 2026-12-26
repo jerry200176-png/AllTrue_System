@@ -20,7 +20,6 @@ export function quickAttendance(form, studentId) {
 }
 
 export function quickAttendanceRecorded(data, body) {
-  if (body.Status === 'leave') return data?.status_label === '請假' && data.leave_session_date === body.SessionDate;
   const id = Number(data?.ClassSessionID);
   return Number.isSafeInteger(id) && id > 0 && data.Status === body.Status
     && Number(data.StudentID) === body.StudentID && Number(data.StudentClassID) === body.StudentClassID;

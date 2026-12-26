@@ -10,6 +10,7 @@ use App\Models\StudentSignIn;
 use App\Models\User;
 use App\Models\UserCampus;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 /**
@@ -91,6 +92,29 @@ class AttendanceAdHocSessionTest extends TestCase
             'StudentClassID' => $courseId,
             'SessionDate' => $yesterday,
         ]);
+    }
+
+    public function test_quick_leave_for_both_forms_returns_the_recorded_student_course_and_lesson(): void
+    {
+        $teacher = $this->createTeacher(1);
+        foreach ([$this->createTeacherToken($teacher), $this->createDirectorToken([1])] as $index => $token) {
+            $student = $this->createStudent(1, '補建請假' . $index);
+            $course = $this->bootstrapCourse($student->id, $teacher, 8);
+            $payload = [
+                'StudentID' => $student->id, 'StudentClassID' => $course, 'SessionDate' => now()->subDay()->toDateString(),
+                'StartTime' => '10:00', 'EndTime' => '11:00', 'Status' => 'leave', 'mark_mode' => 'arrival',
+            ];
+            $response = $this->withToken($token)->postJson('/api/v1/attendance', $payload)->assertCreated()
+                ->assertJsonPath('Status', 'leave')->assertJsonPath('StudentID', $student->id)
+                ->assertJsonPath('StudentClassID', $course)->assertJsonMissingPath('leave_session_date');
+            $lesson = $response->json('ClassSessionID');
+            $this->assertGreaterThan(0, $lesson);
+            $this->assertDatabaseHas('StudentSingIn', [
+                'ClassSessionID' => $lesson, 'StudentID' => $student->id, 'Status' => 'leave', 'SessionDeducted' => false,
+            ]);
+            $this->withToken($token)->postJson('/api/v1/attendance', $payload)->assertConflict();
+            $this->assertSame(1, DB::table('StudentSingIn')->where('ClassSessionID', $lesson)->count());
+        }
     }
 
     public function test_teacher_rejected_for_another_teachers_course(): void

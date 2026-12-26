@@ -919,11 +919,13 @@ test.describe('Attendance clarity — real Director workflow', () => {
       await form.locator('#att-dir-date').fill('2026-09-14');
       await form.locator('#att-dir-start').fill('10:00');
       await form.locator('#att-dir-end').fill('11:00');
+      const status = width === 390 ? 'leave' : 'present';
+      await form.locator('#att-dir-status').selectOption(status);
       await form.getByRole('button', { name: '補建並點名' }).click();
       await expect(form.getByRole('status')).toContainText('已補建堂次並完成點名');
       expect(mutations).toEqual([{ path: '/api/v1/attendance', method: 'POST', body: {
         StudentID: 22, StudentClassID: 82, SessionDate: '2026-09-14', StartTime: '10:00', EndTime: '11:00',
-        Status: 'present', Memo: '', mark_mode: 'arrival',
+        Status: status, Memo: '', mark_mode: 'arrival',
       } }]);
     });
   }
@@ -2227,6 +2229,8 @@ test.describe('Attendance clarity — real Director workflow', () => {
       await toggle.click();
       await form.getByLabel(/結束時間/).fill('11:00');
       const date = await form.getByLabel(/上課日期/).inputValue();
+      const status = width === 402 ? 'leave' : 'present';
+      await form.locator('#att-quick-status').selectOption(status);
       let release;
       const held = new Promise(resolve => { release = resolve; });
       await page.route('**/api/v1/attendance', async route => {
@@ -2246,7 +2250,7 @@ test.describe('Attendance clarity — real Director workflow', () => {
       await expect(toggle).toBeFocused();
       expect(mutations).toEqual([{ path: '/api/v1/attendance', method: 'POST', body: {
         StudentID: 25, StudentClassID: 18, SessionDate: date, StartTime: '10:00', EndTime: '11:00',
-        Status: 'present', mark_mode: 'arrival',
+        Status: status, mark_mode: 'arrival',
       } }]);
     });
   }
