@@ -2030,3 +2030,9 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 - 預覽版本只含那一列本身不夠：點名被作廢、扣堂被沖銷後，原本被拒絕的會變成可寫。版本要包含所有依據（含已作廢）和判斷結果。
 - 「合約已結案」的時間要連時刻一起比；只比日期，會把早上上課、傍晚才結案當成課前已結案。
 - 碰共用方案前，用 `CoursePackage::isOwnedBy()` 確認方案屬於這位學生和他目前的分校。`LessonNotHeldTest` 鎖住以上各點。
+
+### R169. 共用方案的上限只看方案剩餘預算，不可拿單科列數去比方案總堂數（#6673，2026-12-26）
+- `SessionCount` 在共用方案成員上是「整個方案買幾堂」。續課後單科列數會超過它；用它截斷會補 0，用它「取消多的」會把剛補好的未來課取消掉。兩邊都要改：只改補排、沒改 `applyExtension` 的收尾，第一版就這樣被退回。
+- 共用方案要收課只走 `SharedPackagePlanningService::sharedPoolExcess`（從整個方案的尾端收）；已取消的時段不復活、不拿來湊數。
+- `buildSessionsForCount()` 一定會排「給它的那一天」，不論星期。只有合約真正的首堂日可以直接給；用今天當起點時先移到固定星期（`SharedPoolFill::candidateStart`）。
+- 測試要凍結時間並逐堂比對日期與時間，只比堂數會漏掉排錯星期。`SharedPoolRebalanceTest` 鎖住。

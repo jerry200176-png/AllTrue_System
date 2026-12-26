@@ -659,7 +659,7 @@ final class CoursePackageCloseTest extends TestCase
 
     private function lesson(StudentClass $course, string $date, string $status): ClassSession
     {
-        return ClassSession::create([
+        return $this->lessonFromBeforeHeldGuard([
             'StudentClassID' => $course->ID,
             'SessionDate' => $date,
             'StartTime' => '14:00',

@@ -2174,7 +2174,7 @@ class ClassSessionController extends Controller
             return LearningRecordMutableOwnership::lockedResponse(); // #3824
         }
         if (isset($result['error'])) {
-            return response()->json(['message' => $result['error']], 422);
+            return response()->json($result['conflict'] ?? ['message' => $result['error']], 422);
         }
 
         return response()->json([

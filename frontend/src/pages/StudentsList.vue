@@ -847,6 +847,7 @@
       :rooms="rooms"
       :initial-student-id="selectedStudentSchedulerId"
       :allow-package-mode="true"
+      :reload-courses="loadAllStudentCourses"
       mode="create"
       @cancel="closeCourseModal"
       @success="handleUniversalSchedulerSuccess"
