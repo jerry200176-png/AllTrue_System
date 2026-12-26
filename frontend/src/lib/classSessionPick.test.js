@@ -5,6 +5,7 @@ import {
   resolveSessionIdForSubstitute,
   resolveSessionRowForCell,
   resolveClickedSessionRow,
+  exactSessionIdForCell,
   cancelTargetLabel,
   sameLessonAsConfirmed,
   lessonSnapshot,
@@ -203,3 +204,10 @@ assert.equal(sameLessonAsConfirmed({ ...twoADay[1], start_time: '17:00:00', end_
 assert.equal(lessonSnapshot(twoADay[1], 88).student_class_id, 88, 'falls back to the editing contract id when row omits it');
 assert.equal(sameLessonAsConfirmed({ ...twoADay[1], student_class_id: 99 }, lessonSnapshot(twoADay[1], 88), 88), false, 'reassigned to another contract since the confirm opened');
 assert.equal(sameLessonAsConfirmed({ ...twoADay[1], start_time: '17:00' }, lessonSnapshot({ ...twoADay[1], start_time: '' }, 88), 88), false, 'blank start_time filled since the confirm opened');
+// Day-view teacher columns populate exact non-cancelled class_session_id before fromCell=true click handling.
+assert.equal(exactSessionIdForCell(twoADay, '2026-12-26', '17:00'), 54874, 'day-view cell gets exact materialized session id');
+assert.equal(exactSessionIdForCell(twoADay, '2026-12-26', '16:00'), null, 'day-view projected time without exact session stays null (never guesses 15:00 or 17:00)');
+assert.equal(exactSessionIdForCell([
+  { id: 90, session_date: '2026-12-26', start_time: '17:00', status: 'cancelled' },
+  { id: 91, session_date: '2026-12-26', start_time: '17:00', status: 'scheduled' },
+], '2026-12-26', '17:00'), 91, 'day-view exact match skips cancelled rows');

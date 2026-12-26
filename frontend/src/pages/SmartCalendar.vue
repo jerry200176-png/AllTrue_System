@@ -703,7 +703,7 @@ import {
   previewTeacherLeaves,
   batchSubstitute as batchSubstituteApi,
 } from '../lib/substituteApi.js';
-import { resolveSessionRowForCell, resolveClickedSessionRow, cancelTargetLabel, sameLessonAsConfirmed, lessonSnapshot } from '../lib/classSessionPick.js';
+import { resolveSessionRowForCell, resolveClickedSessionRow, exactSessionIdForCell, cancelTargetLabel, sameLessonAsConfirmed, lessonSnapshot } from '../lib/classSessionPick.js';
 import { weeklyTemplateOccupiesHour } from '../lib/sessionOccurrenceFilter.js';
 import { occupancyBadge, incomingClassConflict, TEACHER_SLOT_ABSOLUTE_MAX } from '../lib/slotOccupancy.js';
 // #740 Step 1：純日期工具已剝離至 lib（Leaf-First / Pure Move），測試見 calendarDateUtils.test.js
@@ -1633,7 +1633,11 @@ const getCoursesForAliasSetAt = (aliasSet, hour) => {
     if (isSessionCancelledOnDate(c, selectedDateStr.value)) return false;
     if (!courseOccupiesHourOnDate(c, selectedDateStr.value, hour)) return false;
     return true;
-  });
+  }).map((c) => (
+    c.class_session_id != null
+      ? c
+      : { ...c, class_session_id: exactSessionIdForCell(sessionDatesByCourseId.value[rollCallSessionKey(c)], selectedDateStr.value, c.start_time) }
+  ));
 };
 
 const getTeacherCourseBlockStyle = (course, teacherId, hour, idx) => {

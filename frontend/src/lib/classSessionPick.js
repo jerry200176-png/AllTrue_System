@@ -132,6 +132,22 @@ export function resolveClickedSessionRow(sessions, clickedId, dateYmd, startTime
     && String(r.session_date || r.SessionDate || '').slice(0, 10) === targetYmd) ?? null;
 }
 
+/**
+ * Exact non-cancelled lesson id for a calendar cell (same date + normalized start time); null when unmaterialized.
+ * Used by day-view teacher columns where raw courses do not go through mergeWeekCalendarOccurrences().
+ */
+export function exactSessionIdForCell(sessions, dateYmd, startTime) {
+  const targetYmd = String(dateYmd || '').slice(0, 10);
+  const targetTime = normalizeTimeTo30(startTime || '');
+  if (!targetYmd || !targetTime || !Array.isArray(sessions) || !sessions.length) return null;
+  const exact = sessions.filter((r) =>
+    String(r.session_date || r.SessionDate || '').slice(0, 10) === targetYmd
+    && normalizeTimeTo30(r.start_time || r.StartTime || '') === targetTime
+    && !['cancelled', 'voided'].includes(String(r.status || r.Status || '').toLowerCase())
+  );
+  return exact.length ? pickBestSessionRow(exact)?.id ?? null : null;
+}
+
 /** What the confirm showed about a lesson: enough to see it was moved, retimed, reassigned or marked since. */
 export function lessonSnapshot(row, fallbackCourseId = null) {
   if (!row?.id) return null;
