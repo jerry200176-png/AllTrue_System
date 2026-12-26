@@ -97,6 +97,45 @@ class OccurrenceSlotKeyCharacterizationTest extends TestCase
         }
     }
 
+    /** R165: weekly series changes preserve frozen dates even when no one moved a single lesson. */
+    public function test_ct1_adding_a_weekday_keeps_the_remaining_weekly_dates_available(): void
+    {
+        $course = $this->seedSeries()['course'];
+        DB::table('StudentClass')->where('ID', $course)->update(['week1' => 3, 'time1' => '16:30:00']);
+        foreach ([self::WED => '2026-07-21', '2026-07-21' => '2026-07-28', '2026-07-22' => '2026-08-04'] as $day => $old) {
+            $lesson = $this->mkSession($course, $day, 'scheduled');
+            DB::table('ClassSession')->where('id', $lesson->id)->update([
+                'OriginalSessionDate' => $old, 'OriginalStartTimeHM' => '16:30',
+            ]);
+        }
+        $states = $this->previewStates($course);
+        foreach ([self::TUE, self::WED, '2026-07-21', '2026-07-22'] as $day) {
+            $this->assertSame('exists', $states[$day.'|16:30']);
+        }
+        foreach (['2026-07-28', '2026-07-29', '2026-08-04'] as $day) {
+            $this->assertSame('planned_covered', $states[$day.'|16:30'], $day);
+        }
+    }
+
+    public function test_ct1_a_move_onto_another_weekly_day_needs_matching_current_decisions(): void
+    {
+        $ctx = $this->seedSeries();
+        $course = $ctx['course'];
+        $key = self::TUE.'|16:30';
+        DB::table('StudentClass')->where('ID', $course)->update(['week1' => 3, 'time1' => '16:30:00']);
+        $row = DB::table('ClassSession')->where('id', $ctx['tue']->id);
+        $row->update(['SessionDate' => self::WED, 'OriginalSessionDate' => self::TUE, 'OriginalStartTimeHM' => '16:30']);
+        $root = DB::table('schedules')->insertGetId($this->scheduleRow($course, self::TUE, '16:30', 'rescheduled'));
+        $this->assertSame('planned_covered', $this->previewStates($course)[$key], 'a marker alone is inconclusive');
+        DB::table('schedules')->insert($this->scheduleRow($course, self::WED, '16:30', 'scheduled') + ['original_schedule_id' => $root]);
+        $this->assertSame('exists', $this->previewStates($course)[$key]);
+        $row->update(['OriginalStartTimeHM' => '16:31']);
+        $this->assertSame('planned_covered', $this->previewStates($course)[$key], 'different frozen lesson');
+        $row->update(['OriginalStartTimeHM' => '16:30']);
+        DB::table('schedules')->insert($this->scheduleRow($course, self::WED, '16:30', 'cancelled'));
+        $this->assertSame('planned_covered', $this->previewStates($course)[$key]);
+    }
+
     public function test_ct1_only_a_live_lesson_with_matching_origin_covers_the_slot(): void
     {
         $ctx = $this->seedSeries();
@@ -280,6 +319,25 @@ class OccurrenceSlotKeyCharacterizationTest extends TestCase
         $this->assertSame(0, $this->sessionsAt($ctx['course'], self::TUE, '16:30'));
         DB::table('ClassSession')->where('id', $ctx['tue']->id)->update(['Status' => 'cancelled']);
         $this->assertSame('planned_covered', $this->previewStates($ctx['course'])[$key]);
+    }
+
+    public function test_ct5_a_weekly_rebuild_then_transfer_only_reserves_the_actual_source_slot(): void
+    {
+        $ctx = $this->seedSeries();
+        $course = $ctx['course'];
+        $new = $this->makeCourse($ctx['student'], $ctx['teacher']);
+        DB::table('StudentClass')->where('ID', $course)->update(['week1' => 3, 'time1' => '16:30:00']);
+        DB::table('ClassSession')->where('id', $ctx['tue']->id)->update([
+            'StudentClassID' => $new, 'SessionDate' => self::WED,
+            'OriginalSessionDate' => '2026-07-21', 'OriginalStartTimeHM' => '16:30',
+        ]);
+        DB::table('class_session_reassignments')->insert([
+            'class_session_id' => $ctx['tue']->id, 'old_student_class_id' => $course,
+            'new_student_class_id' => $new, 'reason' => 'new term', 'created_at' => now(),
+        ]);
+        $states = $this->previewStates($course);
+        $this->assertSame('exists', $states[self::WED.'|16:30']);
+        $this->assertSame('planned_covered', $states['2026-07-21|16:30']);
     }
 
     public function test_ct5_a_different_contract_or_stale_transfer_log_cannot_hide_a_lesson(): void

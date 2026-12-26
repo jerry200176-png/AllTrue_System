@@ -105,7 +105,8 @@ final class PreviewSessionHorizonService
         $cStart = $course->StartDate ? Carbon::parse((string) $course->StartDate) : null;
         $cEnd = $course->EndDate ? Carbon::parse((string) $course->EndDate) : null;
         $planned = $this->expander->expand($classified['contract_slots'], $today, $through, $cStart, $cEnd);
-        $existingKeys = $this->loadExistingKeys($studentClassId, $today, $through);
+        $weekdays = array_map('intval', array_column($classified['contract_slots'], 'iso_weekday'));
+        $existingKeys = $this->loadExistingKeys($studentClassId, $today, $through, $weekdays);
 
         $pkgId = (int) ($course->PackageID ?? 0);
         $poolRemaining = $pkgId > 0 ? $this->loadPackageRemaining($pkgId) : null;
@@ -262,11 +263,14 @@ final class PreviewSessionHorizonService
             ->all();
     }
 
-    /** @return array<string,true> */
-    private function loadExistingKeys(int $studentClassId, Carbon $today, Carbon $through): array
+    /**
+     * @param list<int> $weekdays
+     * @return array<string,true>
+     */
+    private function loadExistingKeys(int $studentClassId, Carbon $today, Carbon $through, array $weekdays): array
     {
         $range = [$today->toDateString(), $through->toDateString()];
-        // A move can finish beyond the horizon. Keep both the actual minute and its frozen series slot.
+        // A move can finish beyond the horizon. Check both dates, but do not count a weekly edit twice.
         $rows = DB::table('ClassSession as cs')
             ->where('cs.StudentClassID', $studentClassId)
             ->where(self::liveLesson(...))
@@ -275,12 +279,27 @@ final class PreviewSessionHorizonService
         $keys = [];
         foreach ($rows as $r) {
             $keys[self::minute($r->SessionDate, $r->StartTime)] = true;
-            if ($r->OriginalSessionDate && $r->OriginalStartTimeHM) {
-                $keys[self::minute($r->OriginalSessionDate, $r->OriginalStartTimeHM)] = true;
-            }
+            $origin = self::frozenOrigin($r, $weekdays);
+            if ($origin !== null) $keys[$origin] = true;
         }
 
-        return $keys + $this->legacyOrigins($studentClassId, $range) + $this->transferredOrigins($studentClassId, $range);
+        return $keys + $this->linkedOrigins($studentClassId, $range) + $this->transferredOrigins($studentClassId, $range, $weekdays);
+    }
+
+    /**
+     * R165: rebuilding a weekly series re-dates rows without changing the original slot.
+     * As in ContractSessionSchedule::movedAwayDatesByClass, a destination on a current
+     * contract day needs independent evidence of an individual move (linkedOrigins).
+     * @param list<int> $weekdays
+     */
+    private static function frozenOrigin(object $row, array $weekdays): ?string
+    {
+        if (!$row->OriginalSessionDate || !$row->OriginalStartTimeHM
+            || in_array(Carbon::parse($row->SessionDate)->dayOfWeekIso, $weekdays, true)) {
+            return null;
+        }
+
+        return self::minute($row->OriginalSessionDate, $row->OriginalStartTimeHM);
     }
 
     private static function minute(string $date, ?string $time): string
@@ -295,13 +314,13 @@ final class PreviewSessionHorizonService
     }
 
     /**
-     * Before frozen slots, only a connected move ending in a real lesson establishes its origin.
+     * A connected move ending in a real lesson establishes its origin, including on a contract day.
      * A rescheduled marker by itself could be a stale decision. Never count a makeup as a series lesson.
      *
      * @param  array{string,string}  $range
      * @return array<string,true>
      */
-    private function legacyOrigins(int $course, array $range): array
+    private function linkedOrigins(int $course, array $range): array
     {
         $anchors = TeacherClassCalendar::latestDatedDecisions()
             ->where('d.student_course_id', $course)->where('d.status', 'rescheduled')
@@ -311,21 +330,28 @@ final class PreviewSessionHorizonService
         $destinations = TeacherClassCalendar::latestDatedDecisions()
             ->where('d.student_course_id', $course)
             ->whereIn('d.status', ['scheduled', 'leave'])->whereNotNull('d.original_schedule_id')
-            ->whereExists(fn ($q) => $q->selectRaw('1')->from('ClassSession as cs')
-                ->whereColumn('cs.StudentClassID', 'd.student_course_id')->whereColumn('cs.SessionDate', 'd.schedule_date')
-                ->whereRaw('SUBSTRING(cs.StartTime,1,5) = SUBSTRING(d.start_time,1,5)')
-                ->where(self::liveLesson(...))
-                ->whereNull('cs.OriginalSessionDate')->whereNull('cs.OriginalStartTimeHM'))
-            ->pluck('d.original_schedule_id');
+            ->join('ClassSession as cs', function ($join) {
+                $join->on('cs.StudentClassID', '=', 'd.student_course_id')
+                    ->on('cs.SessionDate', '=', 'd.schedule_date')
+                    ->whereRaw('SUBSTRING(cs.StartTime,1,5) = SUBSTRING(d.start_time,1,5)');
+            })
+            ->where(self::liveLesson(...))
+            ->get(['d.original_schedule_id', 'cs.OriginalSessionDate', 'cs.OriginalStartTimeHM']);
         $keys = [];
-        foreach ($destinations as $parent) {
+        foreach ($destinations as $dest) {
+            $parent = $dest->original_schedule_id;
             for ($hop = 0; $hop < BackfillScheduleOccurrenceIdentityService::MAX_HOPS; $hop++) {
                 $anchor = $anchors->get((int) $parent);
                 if (!$anchor) break;
                 $parent = $anchor->original_schedule_id;
                 if (!$parent) {
                     if ($anchor->schedule_date >= $range[0] && $anchor->schedule_date <= $range[1]) {
-                        $keys[self::minute($anchor->schedule_date, $anchor->start_time)] = true;
+                        $key = self::minute($anchor->schedule_date, $anchor->start_time);
+                        if ((!$dest->OriginalSessionDate && !$dest->OriginalStartTimeHM)
+                            || ($dest->OriginalSessionDate && $dest->OriginalStartTimeHM
+                                && self::minute($dest->OriginalSessionDate, $dest->OriginalStartTimeHM) === $key)) {
+                            $keys[$key] = true;
+                        }
                     }
                     break;
                 }
@@ -340,9 +366,10 @@ final class PreviewSessionHorizonService
      * Seeing another course at the same time alone is not evidence of that transfer.
      *
      * @param  array{string,string}  $range
+     * @param  list<int>  $weekdays
      * @return array<string,true>
      */
-    private function transferredOrigins(int $course, array $range): array
+    private function transferredOrigins(int $course, array $range, array $weekdays): array
     {
         $rows = DB::table('class_session_reassignments as a')
             ->join('ClassSession as cs', 'cs.id', '=', 'a.class_session_id')
@@ -358,11 +385,11 @@ final class PreviewSessionHorizonService
             ->get(['cs.SessionDate', 'cs.StartTime', 'cs.OriginalSessionDate', 'cs.OriginalStartTimeHM']);
         $keys = [];
         foreach ($rows as $row) {
-            if ($row->OriginalSessionDate && $row->OriginalStartTimeHM) {
-                $keys[self::minute($row->OriginalSessionDate, $row->OriginalStartTimeHM)] = true;
-            } elseif (!$row->OriginalSessionDate && !$row->OriginalStartTimeHM) {
-                $keys[self::minute($row->SessionDate, $row->StartTime)] = true;
-            }
+            // A transfer proves which lesson changed owner. A routine weekly edit before
+            // that transfer does not prove a move away from a different, still available slot.
+            if ((bool) $row->OriginalSessionDate !== (bool) $row->OriginalStartTimeHM) continue;
+            $key = self::frozenOrigin($row, $weekdays) ?? self::minute($row->SessionDate, $row->StartTime);
+            $keys[$key] = true;
         }
 
         return $keys;
