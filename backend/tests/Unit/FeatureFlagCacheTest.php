@@ -47,7 +47,7 @@ class FeatureFlagCacheTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_line_pairing_is_on_for_campus_9_only_and_the_environment_can_turn_it_off(): void
+    public function test_line_pairing_is_on_for_the_four_trial_campuses_only_and_the_environment_can_turn_it_off(): void
     {
         $name = 'FEATURE_PARENT_BINDING_PAIRING_CAMPUS_9';
         $load = static function (): void {
@@ -55,7 +55,8 @@ class FeatureFlagCacheTest extends TestCase
         };
         $load();
         self::assertTrue(FeatureFlag::enabled('parent_binding_pairing', 9));
-        self::assertFalse(FeatureFlag::enabled('parent_binding_pairing', 17));
+        $on = array_filter(range(1, 40), fn (int $campus): bool => FeatureFlag::enabled('parent_binding_pairing', $campus));
+        self::assertSame([9, 15, 16, 17], array_values($on));
         self::assertFalse(FeatureFlag::enabled('parent_binding_pairing'));
         $_SERVER[$name] = 'false';
         $load();

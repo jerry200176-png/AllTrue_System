@@ -1,0 +1,312 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Campus;
+use App\Models\Student;
+use App\Models\StudentLineBinding;
+use App\Services\Line\ParentLinePush;
+use App\Services\ParentBinding\BindingService;
+use App\Services\ParentBinding\GuardianSyncService;
+use App\Services\ParentBinding\LinePairingService;
+use App\Services\ParentBinding\ParentGuardianAccessService;
+use Database\Factories\CampusFactory;
+use Database\Factories\StudentFactory;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+/** #6695: a contact phone proven for one child binds the campus's other enabled children with that phone. */
+class LineSiblingBindingTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const PHONE = '0912345678';
+
+    private Campus $campus;
+
+    private string $line;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['feature_flags.values' => ['FEATURE_PARENT_BINDING_PAIRING' => true]]);
+        Http::fake(['https://api.line.me/v2/bot/message/reply' => Http::response(['ok' => true], 200)]);
+        $this->campus = CampusFactory::new()->create();
+        $this->line = 'U' . str_repeat('a', 32);
+    }
+
+    /** @param array<string, mixed> $attrs */
+    private function student(string $name, array $attrs = []): Student
+    {
+        return StudentFactory::new()->create($attrs + [
+            'name' => $name, 'CampusID' => $this->campus->id, 'enable' => 1, 'Phone' => '', 'parent_phone' => self::PHONE,
+        ]);
+    }
+
+    private function send(string $text): void
+    {
+        DB::table('Campus')->where('id', $this->campus->id)->update(['messaging_channel_secret' => 's', 'messaging_channel_token' => 't']);
+        $body = json_encode(['events' => [[
+            'type' => 'message', 'source' => ['userId' => $this->line], 'message' => ['type' => 'text', 'text' => $text], 'replyToken' => 'r',
+        ]]]);
+        $this->call('POST', "/api/v1/line/webhook/{$this->campus->id}", [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_X_LINE_SIGNATURE' => base64_encode(hash_hmac('sha256', $body, 's', true)),
+        ], $body)->assertOk();
+    }
+
+    private function lastReply(): string
+    {
+        $replies = Http::recorded(fn (Request $r) => str_ends_with($r->url(), '/message/reply'));
+
+        return json_encode($replies->last()[0]->data()['messages'][0], JSON_UNESCAPED_UNICODE);
+    }
+
+    private function bound(Student $student, string $method = 'contact_phone', ?string $line = null): void
+    {
+        StudentLineBinding::create([
+            'student_id' => $student->id, 'line_user_id' => $line ?? $this->line, 'campus_id' => $student->CampusID,
+            'bound_at' => now(), 'verified_at' => now(), 'verification_method' => $method,
+        ]);
+    }
+
+    /** @param Student ...$expected exactly the students verified-bound to this LINE user */
+    private function assertBoundExactly(Student ...$expected): void
+    {
+        $this->assertEqualsCanonicalizing(
+            array_map(fn (Student $s) => (int) $s->id, $expected),
+            StudentLineBinding::where('line_user_id', $this->line)->verified()->pluck('student_id')->map(fn ($id) => (int) $id)->all()
+        );
+    }
+
+    /** @param array<string, bool> $options */
+    private function command(array $options = []): string
+    {
+        $this->assertSame(0, Artisan::call('line:bind-siblings', $options));
+
+        return Artisan::output();
+    }
+
+    public function test_one_message_binds_all_three_siblings_and_the_reply_names_them(): void
+    {
+        $kids = [$this->student('手足甲'), $this->student('手足乙', ['parent_phone' => '0912-345-678']), $this->student('手足丙', ['parent_phone' => '', 'Phone' => self::PHONE])];
+
+        $this->send('綁定 手足甲 ' . self::PHONE);
+
+        $this->assertBoundExactly(...$kids);
+        $this->assertStringContainsString('手足甲、手足乙、手足丙 的帳號已連結至', $this->lastReply());
+        $this->assertSame(3, DB::table('security_audit_events')->where('event_type', 'line.binding.created')->count());
+        $this->assertSame(3, StudentLineBinding::where('verification_method', 'contact_phone')->count());
+        foreach ($kids as $kid) {
+            $this->assertCount(1, app(ParentLinePush::class)->bindings((int) $kid->id, (int) $this->campus->id));
+        }
+    }
+
+    public function test_binding_by_student_id_binds_the_siblings_too(): void
+    {
+        $named = $this->student('手足甲');
+        $sibling = $this->student('手足乙');
+
+        $this->send("綁定 {$named->id} " . self::PHONE);
+
+        $this->assertBoundExactly($named, $sibling);
+        $this->assertStringContainsString('手足甲、手足乙', $this->lastReply());
+    }
+
+    public function test_siblings_are_bound_and_reachable_when_guardian_records_are_in_use(): void
+    {
+        config(['perfflags.multi_guardian_enabled' => true]);
+        $kids = [$this->student('手足甲'), $this->student('手足乙')];
+        // This child's own phone columns say something else; the shared phone is on the guardian record only.
+        $viaGuardian = $this->student('手足丙');
+        foreach ([...$kids, $viaGuardian] as $kid) {
+            app(GuardianSyncService::class)->syncPrimaryFromStudent($kid);
+        }
+        DB::table('Student')->where('id', $viaGuardian->id)->update(['parent_phone' => '0999000111']);
+
+        $this->send('綁定 手足甲 ' . self::PHONE);
+
+        $this->assertBoundExactly($viaGuardian, ...$kids);
+        $this->assertCount(3, app(ParentGuardianAccessService::class)->studentsForLineUser($this->line));
+    }
+
+    public function test_another_campus_a_disabled_child_and_a_different_phone_are_not_bound(): void
+    {
+        $named = $this->student('手足甲');
+        $sibling = $this->student('手足乙');
+        $this->student('他校生', ['CampusID' => CampusFactory::new()->create()->id]);
+        $this->student('停用生', ['enable' => 0]);
+        $this->student('別家生', ['parent_phone' => '0987654321']);
+        $this->student('無號生', ['parent_phone' => '']);
+
+        $this->send('綁定 手足甲 ' . self::PHONE);
+
+        $this->assertBoundExactly($named, $sibling);
+        foreach (['他校生', '停用生', '別家生', '無號生'] as $name) {
+            $this->assertStringNotContainsString($name, $this->lastReply());
+        }
+    }
+
+    public function test_a_stale_phone_column_does_not_bind_a_child_whose_guardian_has_another_phone(): void
+    {
+        config(['perfflags.multi_guardian_enabled' => true]);
+        $named = $this->student('手足甲');
+        $other = $this->student('別家生', ['parent_phone' => '0987654321']);
+        foreach ([$named, $other] as $kid) {
+            app(GuardianSyncService::class)->syncPrimaryFromStudent($kid);
+        }
+        DB::table('Student')->where('id', $other->id)->update(['parent_phone' => self::PHONE]);
+
+        $this->send('綁定 手足甲 ' . self::PHONE);
+
+        $this->assertBoundExactly($named);
+    }
+
+    public function test_a_child_this_parent_was_removed_from_comes_back_only_when_named(): void
+    {
+        $named = $this->student('手足甲');
+        $removed = $this->student('手足乙');
+        $this->send('綁定 手足甲 ' . self::PHONE);
+        $this->assertBoundExactly($named, $removed);
+        $row = StudentLineBinding::where('student_id', $removed->id)->sole();
+        $this->assertTrue(app(BindingService::class)->deleteBinding((int) $row->id));
+
+        $this->assertStringContainsString('mode=apply bindings=0', $this->command(['--apply' => true]));
+        $this->send('綁定 手足甲 ' . self::PHONE);
+        $this->assertBoundExactly($named);
+        $this->assertStringNotContainsString('手足乙', $this->lastReply());
+
+        $this->send('綁定 手足乙 ' . self::PHONE);
+        $this->assertBoundExactly($named, $removed);
+    }
+
+    public function test_a_child_whose_phone_only_guardian_was_removed_is_not_bound(): void
+    {
+        $named = $this->student('手足甲');
+        $removed = $this->student('手足乙');
+        $sync = app(GuardianSyncService::class);
+        $sync->revoke($sync->syncPrimaryFromStudent($removed));
+        // This LINE user already has a guardian record of its own, so the removed one stays without a LINE ID.
+        $this->send('綁定碼 ' . app(LinePairingService::class)->issue($named, (int) $this->campus->id, null, 168)['code']);
+
+        $this->send('綁定 手足甲 ' . self::PHONE);
+
+        $this->assertBoundExactly($named);
+    }
+
+    public function test_a_failed_match_binds_no_one(): void
+    {
+        $this->student('手足甲');
+        $this->student('別家生', ['parent_phone' => '0987654321']);
+
+        // The phone is a real family's phone, but not the named child's.
+        $this->send('綁定 手足甲 0987654321');
+        $this->send('綁定 手足甲 +++');
+
+        $this->assertBoundExactly();
+    }
+
+    public function test_a_qr_scan_binds_only_its_own_child(): void
+    {
+        $child = $this->student('手足甲');
+        $sibling = $this->student('手足乙');
+
+        $this->send('綁定碼 ' . app(LinePairingService::class)->issue($child, (int) $this->campus->id, null, 168)['code']);
+        $this->assertBoundExactly($child);
+
+        // The same scan is no phone proof for the command either.
+        $this->command(['--apply' => true]);
+        $this->assertBoundExactly($child);
+
+        // Typing the phone afterwards is.
+        $this->send('綁定 手足甲 ' . self::PHONE);
+        $this->assertBoundExactly($child, $sibling);
+    }
+
+    public function test_retyping_a_bound_child_binds_the_missing_siblings(): void
+    {
+        $named = $this->student('手足甲');
+        $sibling = $this->student('手足乙');
+        $this->bound($named);
+
+        $this->send('綁定 手足甲 ' . self::PHONE);
+
+        $this->assertBoundExactly($named, $sibling);
+        $this->assertStringContainsString('手足乙 的帳號已連結至', $this->lastReply());
+
+        $this->send('綁定 手足甲 ' . self::PHONE);
+        $this->assertStringContainsString('「手足甲」已經綁定過了', $this->lastReply());
+    }
+
+    public function test_the_command_previews_then_binds_then_has_nothing_left(): void
+    {
+        $source = $this->student('手足甲');
+        $siblings = [$this->student('手足乙'), $this->student('手足丙')];
+        $this->student('停用生', ['enable' => 0]);
+        $this->student('別家生', ['parent_phone' => '0987654321']);
+        $otherCampus = CampusFactory::new()->create();
+        $this->student('他校生', ['CampusID' => $otherCampus->id]);
+        $this->bound($source);
+        // Two bound children without a phone are no family.
+        $this->bound($this->student('無號甲', ['parent_phone' => '']), 'contact_phone', 'U' . str_repeat('b', 32));
+        $this->student('無號乙', ['parent_phone' => '']);
+        $line = "campus_id={$this->campus->id} line_users=1 bindings=2";
+
+        $preview = $this->command();
+        $this->assertStringContainsString($line, $preview);
+        $this->assertStringContainsString('mode=preview bindings=2', $preview);
+        $this->assertStringNotContainsString('手足', $preview);
+        $this->assertStringNotContainsString(self::PHONE, $preview);
+        $this->assertStringNotContainsString($this->line, $preview);
+        $this->assertBoundExactly($source);
+        $this->assertSame(0, DB::table('security_audit_events')->where('event_type', 'like', 'line.binding.%')->count());
+
+        $this->assertStringContainsString('mode=apply bindings=2', $this->command(['--apply' => true]));
+        $this->assertBoundExactly($source, ...$siblings);
+        $this->assertSame(2, DB::table('security_audit_events')->where('event_type', 'line.binding.created')->count());
+
+        $this->assertStringContainsString('mode=apply bindings=0', $this->command(['--apply' => true]));
+        $this->assertSame(3, StudentLineBinding::where('line_user_id', $this->line)->count());
+    }
+
+    public function test_the_command_skips_a_binding_left_at_a_campus_the_child_has_moved_from(): void
+    {
+        $moved = $this->student('手足甲');
+        $this->student('手足乙');
+        $this->bound($moved);
+        $moved->update(['CampusID' => CampusFactory::new()->create()->id]);
+
+        $this->assertStringContainsString('mode=apply bindings=0', $this->command(['--apply' => true]));
+    }
+
+    public function test_the_command_does_not_spread_through_another_guardians_phone(): void
+    {
+        config(['perfflags.multi_guardian_enabled' => true]);
+        $source = $this->student('手足甲');
+        $other = $this->student('別家生', ['parent_phone' => '0987654321']);
+        foreach ([$source, $other] as $kid) {
+            app(GuardianSyncService::class)->syncPrimaryFromStudent($kid);
+        }
+        // The other child's second guardian shares the phone; its own contact phone is a different one.
+        app(GuardianSyncService::class)->upsertRelationship($other, ['phone' => self::PHONE]);
+        $this->bound($source);
+
+        $this->assertStringContainsString('mode=apply bindings=0', $this->command(['--apply' => true]));
+        $this->assertBoundExactly($source);
+    }
+
+    public function test_apply_outside_local_needs_force_and_the_repair_switch(): void
+    {
+        $this->bound($this->student('手足甲'));
+        $this->student('手足乙');
+        config(['app.env' => 'production']);
+
+        $this->assertSame(1, Artisan::call('line:bind-siblings', ['--apply' => true]));
+        $this->assertSame(1, Artisan::call('line:bind-siblings', ['--apply' => true, '--force' => true]));
+        $this->assertSame(1, StudentLineBinding::count());
+    }
+}

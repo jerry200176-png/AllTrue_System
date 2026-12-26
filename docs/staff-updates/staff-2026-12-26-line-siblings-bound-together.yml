@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-26-line-siblings-bound-together
+    published_at: "2026-12-26"
+    audiences:
+      - director
+    importance: digest
+    title: 兄弟姊妹 LINE 一次綁好
+    summary: 家長用手機綁定一個孩子，同分校同手機的其他孩子會一起綁好。
+    items:
+      - category: improved
+        text: 家長傳一次「綁定 學生姓名 家長手機」就好，回覆會列出綁了哪幾位。
+      - category: improved
+        text: 以前只綁一個孩子的家長，重傳一次同樣的訊息就會補齊。
+      - category: added
+        text: 新店、大安、木柵、興隆可在學生資料產生綁定 QR，一張只綁一個孩子。
+    source_refs:
+      - "changelog:2026-12-26:line-siblings-bound-together"

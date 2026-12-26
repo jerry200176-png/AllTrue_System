@@ -1,0 +1,103 @@
+<?php
+
+namespace App\Services\ParentBinding;
+
+use App\Models\SecurityAuditEvent;
+use App\Models\Student;
+use App\Models\StudentGuardian;
+use App\Models\StudentLineBinding;
+use App\Support\StudentContactPhone;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+
+/** The one write path for a verified student ↔ LINE binding: LINE webhook and line:bind-siblings (#6695). */
+final class LineBindingWriter
+{
+    /**
+     * Enabled students of this campus whose contact phone is $phone and who are not verified-bound to this LINE user here.
+     * A child this parent was removed from (guardian link revoked, e.g. unbound by a director) is left out: only naming
+     * that child again, as before, can restore it.
+     *
+     * @return Collection<int, Student>
+     */
+    public function unboundSiblings(int $campusId, string $lineUserId, string $phone): Collection
+    {
+        if ($phone === '') {
+            return collect();
+        }
+
+        $guardians = GuardianSyncService::dualWriteEnabled();
+
+        // SQL only narrows the campus down; matchesNormalizedInput() decides.
+        return Student::query()->where('CampusID', $campusId)->where('enable', 1)
+            ->whereNotIn('id', StudentLineBinding::query()->select('student_id')
+                ->where('line_user_id', $lineUserId)->where('campus_id', $campusId)->verified())
+            ->where(function ($q) use ($phone, $guardians) {
+                $q->whereRaw("REGEXP_REPLACE(COALESCE(parent_phone, ''), '[^0-9]', '') = ?", [$phone])
+                    ->orWhereRaw("REGEXP_REPLACE(COALESCE(Phone, ''), '[^0-9]', '') = ?", [$phone]);
+                if ($guardians) {
+                    $q->orWhereIn('id', DB::table('student_guardians')->select('student_guardians.student_id')
+                        ->join('guardians', 'guardians.id', '=', 'student_guardians.guardian_id')
+                        ->where('guardians.phone_normalized', $phone));
+                }
+            })
+            ->when($guardians, fn ($q) => $q->whereNotIn('id', DB::table('student_guardians')->select('student_guardians.student_id')
+                ->join('guardians', 'guardians.id', '=', 'student_guardians.guardian_id')
+                ->where('student_guardians.status', StudentGuardian::STATUS_REVOKED)
+                ->where(fn ($g) => $g->where('guardians.line_user_id', $lineUserId)
+                    // Removed before ever using LINE: known by phone only.
+                    ->orWhere(fn ($p) => $p->whereNull('guardians.line_user_id')->where('guardians.phone_normalized', $phone)))))
+            ->orderBy('id')->get()
+            ->filter(fn (Student $s) => StudentContactPhone::matchesNormalizedInput($s, $phone))
+            ->values();
+    }
+
+    /** $via names the caller in the audit row. */
+    public function bind(Student $student, string $lineUserId, string $method = 'contact_phone', string $via = 'line_webhook'): StudentLineBinding
+    {
+        $binding = StudentLineBinding::query()->firstOrNew([
+            'student_id' => $student->id,
+            'line_user_id' => $lineUserId,
+        ]);
+        // A QR scan never downgrades a binding already proven by phone; matching below still uses how this request proved itself.
+        $kept = $method === 'pairing_code' && $binding->verified_at !== null ? $binding->verification_method : null;
+        $binding->fill([
+            'campus_id' => $student->CampusID,
+            'bound_at' => now(),
+            'verified_at' => now(),
+            'verification_method' => $kept ?: $method,
+        ]);
+        $binding->save();
+        SecurityAuditEvent::append(
+            $binding->wasRecentlyCreated ? 'line.binding.created' : 'line.binding.validated',
+            'success',
+            [
+                'campus_id' => (int) $student->getAttribute('CampusID'),
+                'subject_type' => 'student',
+                'subject_id' => $student->getKey(),
+                'binding_id' => $binding->getKey(),
+            ],
+            ['method' => $via, 'verification_method' => $method]
+        );
+        // Canonical parent LINE identity is student_line_bindings (multi-parent).
+        // Do not overwrite legacy Student.LineID — last-writer-wins misleads when
+        // dad and mom both bind the same student.
+        try {
+            app(GuardianSyncService::class)->linkFromLineBinding($student, $lineUserId, (int) $binding->getKey(), $method !== 'pairing_code');
+        } catch (\Throwable $e) {
+            // Inside the pairing-code transaction a deadlock has already rolled the binding back: let it out, so the
+            // code is not consumed with no binding behind it. The name+phone flow runs outside a transaction and keeps its binding.
+            if ($e instanceof \Illuminate\Database\DeadlockException && DB::transactionLevel() > 0) {
+                throw $e;
+            }
+            Log::warning('guardian.dual_write.line_bind_failed', [
+                'student_id' => (int) $student->getKey(),
+                'binding_id' => (int) $binding->getKey(),
+                'error' => $e->getMessage(),
+            ]);
+        }
+
+        return $binding;
+    }
+}

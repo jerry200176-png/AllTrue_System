@@ -7,10 +7,9 @@ use App\Models\Student;
 use App\Services\Line\LinePush;
 use App\Services\Line\ParentMessageLog;
 use App\Models\StudentLineBinding;
-use App\Models\SecurityAuditEvent;
 use App\Models\SystemSetting;
 use App\Services\ParentBinding\ParentBindingObservability;
-use App\Services\ParentBinding\GuardianSyncService;
+use App\Services\ParentBinding\LineBindingWriter;
 use App\Services\ParentBinding\LinePairingService;
 use App\Support\ParentBinding\ParentBindingCodes;
 use App\Support\LineNotifySettings;
@@ -232,21 +231,7 @@ class LineWebhookController extends Controller
             $this->replyMessage($replyToken, $this->bindMismatchReply($campus, '綁定 王小明 0912345678'), $campus);
             return;
         }
-        if ($c['outcome'] === ParentBindingCodes::OUTCOME_NOOP) {
-            $this->replyMessage($replyToken, "「{$student->name}」已經綁定過了喔！如需綁定其他孩子，請輸入「綁定 學生姓名 家長手機」。", $campus);
-            return;
-        }
-
-        $this->bindStudent($student, $lineUserId);
-        $boundCount = $this->boundCount($lineUserId, $campus->id);
-        $extra = $boundCount > 1 ? "\n\n目前已綁定 {$boundCount} 位學生，如需綁定更多孩子，請繼續輸入「綁定 學生姓名 家長手機」。" : "\n\n如有多位孩子，可繼續輸入「綁定 學生姓名 家長手機」。";
-        $this->replyFlexMessage(
-            $replyToken,
-            "✅ 綁定成功！",
-            "{$student->name} 的帳號已連結至 {$campus->name}，點選下方按鈕查看學習狀況 📚" . $extra,
-            $this->getPortalUrl($campus),
-            $campus
-        );
+        $this->bindWithSiblings($student, $c['outcome'] === ParentBindingCodes::OUTCOME_NOOP, $lineUserId, $normalized, $replyToken, $campus);
     }
 
     private function handleBindingById(string $lineUserId, int $studentId, string $phone, ?string $replyToken, object $campus): void
@@ -265,18 +250,37 @@ class LineWebhookController extends Controller
             $this->replyMessage($replyToken, $message, $campus);
             return;
         }
-        if ($c['outcome'] === ParentBindingCodes::OUTCOME_NOOP) {
+        $this->bindWithSiblings($student, $c['outcome'] === ParentBindingCodes::OUTCOME_NOOP, $lineUserId, $normalized, $replyToken, $campus);
+    }
+
+    /**
+     * #6695: the typed phone proved this child, so the campus's other enabled children with the same contact phone are
+     * bound in the same message. Only for a match by phone; a QR scan proves no phone and must never come here.
+     */
+    private function bindWithSiblings(Student $student, bool $alreadyBound, string $lineUserId, string $phone, ?string $replyToken, object $campus): void
+    {
+        $writer = app(LineBindingWriter::class);
+        $bound = collect();
+        if (!$alreadyBound) {
+            $writer->bind($student, $lineUserId);
+            $bound->push($student);
+        }
+        foreach ($writer->unboundSiblings((int) $campus->id, $lineUserId, $phone) as $sibling) {
+            $writer->bind($sibling, $lineUserId);
+            $bound->push($sibling);
+        }
+        if ($bound->isEmpty()) {
             $this->replyMessage($replyToken, "「{$student->name}」已經綁定過了喔！如需綁定其他孩子，請輸入「綁定 學生姓名 家長手機」。", $campus);
             return;
         }
 
-        $this->bindStudent($student, $lineUserId);
+        $names = $bound->pluck('name')->implode('、');
         $boundCount = $this->boundCount($lineUserId, $campus->id);
         $extra = $boundCount > 1 ? "\n\n目前已綁定 {$boundCount} 位學生，如需綁定更多孩子，請繼續輸入「綁定 學生姓名 家長手機」。" : "\n\n如有多位孩子，可繼續輸入「綁定 學生姓名 家長手機」。";
         $this->replyFlexMessage(
             $replyToken,
             "✅ 綁定成功！",
-            "{$student->name} 的帳號已連結至 {$campus->name}，點選下方按鈕查看學習狀況 📚" . $extra,
+            "{$names} 的帳號已連結至 {$campus->name}，點選下方按鈕查看學習狀況 📚" . $extra,
             $this->getPortalUrl($campus),
             $campus
         );
@@ -312,7 +316,7 @@ class LineWebhookController extends Controller
             app(\App\Services\ParentBinding\LineSubjectAccessLock::class)->withLock($lineUserId, function () use ($student, $lineUserId, $pairing, $credential) {
                 // Bind and consume commit together: a lost race on the code rolls the binding back.
                 DB::transaction(function () use ($student, $lineUserId, $pairing, $credential) {
-                    $binding = $this->bindStudent($student, $lineUserId, 'pairing_code');
+                    $binding = app(LineBindingWriter::class)->bind($student, $lineUserId, 'pairing_code');
                     if (!$pairing->consume($credential, (int) $binding->getKey())) {
                         throw new \RuntimeException('pairing code already consumed');
                     }
@@ -332,56 +336,9 @@ class LineWebhookController extends Controller
         );
     }
 
-    private function bindStudent(Student $student, string $lineUserId, string $method = 'contact_phone'): StudentLineBinding
-    {
-        $binding = StudentLineBinding::query()->firstOrNew([
-            'student_id' => $student->id,
-            'line_user_id' => $lineUserId,
-        ]);
-        // A QR scan never downgrades a binding already proven by phone; matching below still uses how this request proved itself.
-        $kept = $method === 'pairing_code' && $binding->verified_at !== null ? $binding->verification_method : null;
-        $binding->fill([
-            'campus_id' => $student->CampusID,
-            'bound_at' => now(),
-            'verified_at' => now(),
-            'verification_method' => $kept ?: $method,
-        ]);
-        $binding->save();
-        SecurityAuditEvent::append(
-            $binding->wasRecentlyCreated ? 'line.binding.created' : 'line.binding.validated',
-            'success',
-            [
-                'campus_id' => (int) $student->getAttribute('CampusID'),
-                'subject_type' => 'student',
-                'subject_id' => $student->getKey(),
-                'binding_id' => $binding->getKey(),
-            ],
-            ['method' => 'line_webhook', 'verification_method' => $method]
-        );
-        // Canonical parent LINE identity is student_line_bindings (multi-parent).
-        // Do not overwrite legacy Student.LineID — last-writer-wins misleads when
-        // dad and mom both bind the same student.
-        try {
-            app(GuardianSyncService::class)->linkFromLineBinding($student, $lineUserId, (int) $binding->getKey(), $method !== 'pairing_code');
-        } catch (\Throwable $e) {
-            // Inside the pairing-code transaction a deadlock has already rolled the binding back: let it out, so the
-            // code is not consumed with no binding behind it. The name+phone flow runs outside a transaction and keeps its binding.
-            if ($e instanceof \Illuminate\Database\DeadlockException && DB::transactionLevel() > 0) {
-                throw $e;
-            }
-            Log::warning('guardian.dual_write.line_bind_failed', [
-                'student_id' => (int) $student->getKey(),
-                'binding_id' => (int) $binding->getKey(),
-                'error' => $e->getMessage(),
-            ]);
-        }
-
-        return $binding;
-    }
-
     /**
      * 只把「本分校」的已驗證綁定當成已綁定。轉校後舊綁定的 campus_id 還是舊分校，
-     * 不算已綁定 → 家長在新分校重新驗證時會走 bindStudent()，把那筆更新成新分校
+     * 不算已綁定 → 家長在新分校重新驗證時會走 LineBindingWriter::bind()，把那筆更新成新分校
      * （swipe-rfid LineIDs 只給刷卡分校的綁定，否則轉校家長永遠收不到）。
      */
     private function isAlreadyBound(int $studentId, string $lineUserId, int $campusId): bool
