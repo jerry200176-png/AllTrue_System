@@ -165,7 +165,7 @@ class ScheduleSentenceModel
                 if (is_array($part) && ($part['type'] ?? null) === 'output_text' && is_string($part['text'] ?? null)) {
                     $form = json_decode($part['text'], true);
 
-                    return is_array($form) ? $form : [];
+                    return is_array($form) && $this->hasShape($form) ? $form : [];
                 }
             }
         }
@@ -174,7 +174,31 @@ class ScheduleSentenceModel
     }
 
     /**
-     * Checks every field again: one value outside the lists drops the whole answer.
+     * Exactly the fields that were asked for, each of its own type: the provider's promise is not relied on.
+     *
+     * @param array<mixed> $form
+     */
+    private function hasShape(array $form): bool
+    {
+        if (count($form) !== count(self::NOT_UNDERSTOOD) || array_diff_key(self::NOT_UNDERSTOOD, $form) !== []) {
+            return false;
+        }
+        foreach ($form as $field => $value) {
+            $fits = match ($field) {
+                'intent' => is_string($value),
+                'confident' => is_bool($value),
+                default => $value === null || is_string($value),
+            };
+            if (!$fits) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Checks every value again: one outside the lists drops the whole answer.
      *
      * @param array<mixed> $form
      * @return array<string, mixed>
@@ -193,7 +217,6 @@ class ScheduleSentenceModel
                 continue;
             }
             $result[$field] = match (true) {
-                !is_string($value) => null,
                 $kind !== '' => $mask->index($kind, $value),
                 str_ends_with($field, 'date') => $this->day($value),
                 default => $this->clock($value),
@@ -203,7 +226,7 @@ class ScheduleSentenceModel
             }
         }
         // A removed word may have changed the meaning, so the screen has to ask.
-        $result['confident'] = ($form['confident'] ?? null) === true && !$mask->hidSomething();
+        $result['confident'] = ($form['confident'] ?? false) && !$mask->hidSomething();
 
         return $result;
     }

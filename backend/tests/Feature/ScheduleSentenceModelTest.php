@@ -155,7 +155,7 @@ class ScheduleSentenceModelTest extends TestCase
 
     public static function badAnswers(): array
     {
-        $text = static fn (mixed $form): array => self::body($form);
+        $text = static fn (array $form): array => self::body($form);
 
         return [
             'not json' => ['<html>'],
@@ -170,6 +170,13 @@ class ScheduleSentenceModelTest extends TestCase
             'too far away' => [$text(['intent' => 'leave', 'date' => '2027-12-30'])],
             'a time nobody can pick' => [$text(['intent' => 'leave', 'time' => '18:15'])],
             'text where a time belongs' => [$text(['intent' => 'leave', 'time' => ['18:00']])],
+            'fields missing' => [self::raw(['intent' => 'leave', 'confident' => true])],
+            'one field missing' => [self::raw(['intent' => 'leave'] + array_diff_key(ScheduleSentenceModel::NOT_UNDERSTOOD, ['new_time' => 1]))],
+            'a field too many' => [$text(['intent' => 'leave', 'confident' => true, 'extra' => 'x'])],
+            'confident is not a boolean' => [$text(['intent' => 'leave', 'confident' => 'true'])],
+            'confident is null' => [$text(['intent' => 'leave', 'confident' => null])],
+            'a number as student' => [$text(['intent' => 'leave', 'student' => 1])],
+            'a list instead of a form' => [self::raw(['leave', true])],
             'wrong key' => [['error' => ['message' => 'bad key']], 401],
             'busy twice' => [['error' => []], 429, 2],
             'down twice' => ['', 503, 2],
@@ -261,10 +268,16 @@ class ScheduleSentenceModelTest extends TestCase
     }
 
     /** The Responses API envelope; whatever the form leaves out is null, as the strict schema requires. */
-    private static function body(mixed $form): array
+    private static function body(array $form): array
+    {
+        return self::raw($form + ['student' => null, 'teacher' => null, 'subject' => null, 'date' => null, 'time' => null, 'new_date' => null, 'new_time' => null, 'confident' => false]);
+    }
+
+    /** The envelope around exactly this form. */
+    private static function raw(array $form): array
     {
         return ['status' => 'completed', 'usage' => ['total_tokens' => 120], 'output' => [
-            ['type' => 'message', 'content' => [['type' => 'output_text', 'text' => json_encode($form + ['student' => null, 'teacher' => null, 'subject' => null, 'date' => null, 'time' => null, 'new_date' => null, 'new_time' => null, 'confident' => false])]]],
+            ['type' => 'message', 'content' => [['type' => 'output_text', 'text' => json_encode($form)]]],
         ]];
     }
 
