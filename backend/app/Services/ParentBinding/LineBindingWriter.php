@@ -77,7 +77,7 @@ final class LineBindingWriter
                 $source = $rows->get($sourceId);
                 if (!$source || (int) $source->enable !== 1 || (int) $source->CampusID !== $campusId
                     || !StudentContactPhone::matchesNormalizedInput($source, $phone)
-                    || !$this->activeGuardianBinding($source, $lineUserId)) {
+                    || !$this->activeGuardianBinding($source, $lineUserId, $phone)) {
                     return collect();
                 }
 
@@ -86,7 +86,7 @@ final class LineBindingWriter
                     if (!$rows->has($student->id) || (int) $student->id === $sourceId) {
                         continue;
                     }
-                    $this->bind($student, $lineUserId, 'contact_phone', $via, $phone);
+                    $this->bind($student, $lineUserId, 'contact_phone', $via, true);
                     if (!$this->activeGuardianBinding($student, $lineUserId)) {
                         throw new LineSiblingLinkUnavailable();
                     }
@@ -103,22 +103,24 @@ final class LineBindingWriter
         return preg_match('/\A(?:09|8869)[0-9]{8}\z/', $phone) === 1;
     }
 
-    private function activeGuardianBinding(Student $student, string $lineUserId): bool
+    /** With $phone: that phone must be this parent's own, not another guardian's of the same child. */
+    private function activeGuardianBinding(Student $student, string $lineUserId, ?string $phone = null): bool
     {
         $binding = StudentLineBinding::where('student_id', $student->id)->where('line_user_id', $lineUserId)
             ->where('campus_id', $student->CampusID)->verified()->first();
 
-        return $binding !== null && StudentGuardian::where('student_id', $student->id)
+        return $binding !== null && StudentGuardian::query()->contactProven()->where('student_id', $student->id)
             ->where('student_line_binding_id', $binding->id)
             ->where('campus_id', $student->CampusID)
             ->where('status', StudentGuardian::STATUS_ACTIVE)
             ->whereNull('revoked_at')
-            ->whereHas('guardian', fn ($g) => $g->where('line_user_id', $lineUserId))
+            ->whereHas('guardian', fn ($g) => $g->where('line_user_id', $lineUserId)
+                ->when($phone !== null, fn ($p) => $p->where('phone_normalized', $phone)))
             ->exists();
     }
 
-    /** $via names the caller in the audit row; $provenPhone is the phone a sibling was matched by. */
-    public function bind(Student $student, string $lineUserId, string $method = 'contact_phone', string $via = 'line_webhook', ?string $provenPhone = null): StudentLineBinding
+    /** $via names the caller in the audit row; $keepIdentity: see linkFromLineBinding(). */
+    public function bind(Student $student, string $lineUserId, string $method = 'contact_phone', string $via = 'line_webhook', bool $keepIdentity = false): StudentLineBinding
     {
         $binding = StudentLineBinding::query()->firstOrNew([
             'student_id' => $student->id,
@@ -148,7 +150,7 @@ final class LineBindingWriter
         // Do not overwrite legacy Student.LineID — last-writer-wins misleads when
         // dad and mom both bind the same student.
         try {
-            app(GuardianSyncService::class)->linkFromLineBinding($student, $lineUserId, (int) $binding->getKey(), $method !== 'pairing_code', $provenPhone);
+            app(GuardianSyncService::class)->linkFromLineBinding($student, $lineUserId, (int) $binding->getKey(), $method !== 'pairing_code', $keepIdentity);
         } catch (\Throwable $e) {
             // Inside the pairing-code transaction a deadlock has already rolled the binding back: let it out, so the
             // code is not consumed with no binding behind it. The name+phone flow runs outside a transaction and keeps its binding.

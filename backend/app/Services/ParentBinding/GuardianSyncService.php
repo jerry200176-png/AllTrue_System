@@ -415,10 +415,10 @@ final class GuardianSyncService
      * $contactProven false (pairing QR): whoever holds the code never showed they own the student's registered phone, so
      * match by LINE subject only. Matching by that phone would open the siblings sharing it to the scanner (#1441).
      *
-     * $provenPhone: the phone a sibling was matched by (#6695). It wins over that student's own columns, which may be
-     * stale and would otherwise replace the shared guardian's phone.
+     * $keepIdentity (#6695): adding a sibling automatically only links the parent's existing record. Its name and phone
+     * are shared by every campus and decide phone logins, so a sibling's columns must not change them.
      */
-    public function linkFromLineBinding(Student $student, string $lineUserId, int $bindingId, bool $contactProven = true, ?string $provenPhone = null): ?StudentGuardian
+    public function linkFromLineBinding(Student $student, string $lineUserId, int $bindingId, bool $contactProven = true, bool $keepIdentity = false): ?StudentGuardian
     {
         if (!self::dualWriteEnabled()) {
             return null;
@@ -431,9 +431,8 @@ final class GuardianSyncService
         if ($phone === '') {
             $phone = trim((string) ($student->getAttribute('Phone') ?? ''));
         }
-        $phone = $provenPhone ?? $phone;
         $name = trim((string) ($student->getAttribute('parent_name') ?? ''));
-        if (!$contactProven) {
+        if (!$contactProven || $keepIdentity) {
             $phone = $name = '';
         }
         $studentId = (int) $student->getKey();

@@ -215,14 +215,50 @@ class LineSiblingBindingTest extends TestCase
     {
         $named = $this->student('手足甲');
         $removed = $this->student('手足乙');
-        $sync = app(GuardianSyncService::class);
-        $sync->revoke($sync->syncPrimaryFromStudent($removed));
-        // This LINE user already has a guardian record of its own, so the removed one stays without a LINE ID.
-        $this->send('綁定碼 ' . app(LinePairingService::class)->issue($named, (int) $this->campus->id, null, 168)['code']);
+        $this->bound($named);
+        // Same phone, but a record without a LINE ID, separate from this parent's own.
+        $phoneOnly = Guardian::create(['phone' => self::PHONE, 'phone_normalized' => self::PHONE]);
+        StudentGuardian::create(['student_id' => $removed->id, 'guardian_id' => $phoneOnly->id, 'campus_id' => $this->campus->id,
+            'role' => 'guardian', 'is_primary' => false, 'status' => 'revoked', 'source' => 'staff']);
 
         $this->send('綁定 手足甲 ' . self::PHONE);
 
         $this->assertBoundExactly($named);
+    }
+
+    public function test_a_phone_of_the_childs_other_guardian_neither_spreads_nor_changes_this_parents_record(): void
+    {
+        config(['perfflags.multi_guardian_enabled' => true]);
+        $named = $this->student('手足甲');
+        $elsewhere = $this->student('他校生', ['CampusID' => CampusFactory::new()->create()->id]);
+        $this->bound($elsewhere);
+        $this->bound($named);
+        $otherPhone = '0987654321';
+        app(GuardianSyncService::class)->upsertRelationship($named, ['phone' => $otherPhone]);
+        $this->student('別家生', ['parent_phone' => $otherPhone]);
+        $before = Guardian::where('line_user_id', $this->line)->sole()->getAttributes();
+
+        $this->send('綁定 手足甲 ' . $otherPhone);
+
+        $this->assertBoundExactly($named, $elsewhere);
+        $this->assertStringNotContainsString('別家生', $this->lastReply());
+        $this->assertSame($before, Guardian::where('line_user_id', $this->line)->sole()->getAttributes());
+        $access = app(ParentGuardianAccessService::class);
+        $this->assertTrue($access->phoneMayAccessStudent(self::PHONE, (int) $elsewhere->id));
+        $this->assertFalse($access->phoneMayAccessStudent($otherPhone, (int) $elsewhere->id));
+    }
+
+    public function test_adding_a_sibling_leaves_the_parents_name_and_phone_as_they_were(): void
+    {
+        $named = $this->student('手足甲', ['parent_name' => '家長甲', 'parent_phone' => '0912-345-678']);
+        $sibling = $this->student('手足乙', ['parent_name' => '家長乙']);
+        $this->bound($named);
+        $before = Guardian::where('line_user_id', $this->line)->sole()->getAttributes();
+
+        $this->send('綁定 手足甲 ' . self::PHONE);
+
+        $this->assertBoundExactly($named, $sibling);
+        $this->assertSame($before, Guardian::where('line_user_id', $this->line)->sole()->getAttributes());
     }
 
     public function test_a_failed_match_binds_no_one(): void
@@ -249,9 +285,14 @@ class LineSiblingBindingTest extends TestCase
         $this->command(['--apply' => true]);
         $this->assertBoundExactly($child);
 
-        // Typing the phone afterwards is.
+        // Nor does naming the scanned child again: this parent's record still has no proven phone.
         $this->send('綁定 手足甲 ' . self::PHONE);
-        $this->assertBoundExactly($child, $sibling);
+        $this->assertBoundExactly($child);
+
+        // Naming another child proves the phone and binds the rest.
+        $third = $this->student('手足丙');
+        $this->send('綁定 手足乙 ' . self::PHONE);
+        $this->assertBoundExactly($child, $sibling, $third);
     }
 
     public function test_retyping_a_bound_child_binds_the_missing_siblings(): void
