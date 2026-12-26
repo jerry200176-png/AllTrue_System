@@ -16,6 +16,7 @@ use App\Services\Scheduling\ContractScheduleCensus;
 use App\Services\Scheduling\ContractScheduleUsedUpCensus;
 use App\Services\Scheduling\ScheduleTeacherParityCensus;
 use App\Services\ScheduleGuardService;
+use App\Services\SharedPackagePlanningService;
 use App\Services\SubstituteScheduleService;
 use App\Support\AppClockSql;
 use App\Support\AttendanceStatus;
@@ -553,6 +554,28 @@ class VerifyBugReproductions extends Command
                 'label' => 'Pairs of held lessons of one student that overlap in time, on any contracts (same-start subjects of one group plan excluded)',
                 'issue' => '#6665', 'enforced' => false,
                 'census' => HeldClassSessionOverlap::class,
+            ],
+            [
+                // #6590 item 9: the future half of student_two_held_lessons_same_slot. One student booked into two scheduled
+                // lessons that overlap from today on (any contracts). Two subjects of one group plan that start together are one
+                // lesson (FR-003) and are not counted. Observe-only; a count of pairs.
+                'key' => 'student_two_scheduled_lessons_overlap',
+                'label' => 'Pairs of scheduled lessons from today on that one student has at overlapping times, on any contracts (same-start subjects of one group plan excluded)',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM ClassSession a
+                          JOIN StudentClass ac ON ac.ID = a.StudentClassID
+                          JOIN StudentClass bc ON bc.StudentID = ac.StudentID
+                          JOIN ClassSession b ON b.StudentClassID = bc.ID AND b.SessionDate = a.SessionDate AND b.id > a.id
+                          WHERE a.SessionDate >= CAST(:app_today AS DATE)
+                            AND LOWER(TRIM(COALESCE(a.Status, ''))) = 'scheduled'
+                            AND LOWER(TRIM(COALESCE(b.Status, ''))) = 'scheduled'
+                            AND SUBSTRING(b.StartTime, 1, 5) < SUBSTRING(a.EndTime, 1, 5)
+                            AND SUBSTRING(b.EndTime, 1, 5) > SUBSTRING(a.StartTime, 1, 5)
+                            AND NOT (COALESCE(ac.PackageID, 0) > 0
+                                     AND COALESCE(bc.PackageID, 0) = COALESCE(ac.PackageID, 0)
+                                     AND SUBSTRING(a.StartTime, 1, 5) = SUBSTRING(b.StartTime, 1, 5)
+                                     AND EXISTS (SELECT 1 FROM course_packages gp WHERE gp.id = ac.PackageID
+                                                 AND gp.class_type IN ('" . implode("','", SharedPackagePlanningService::GROUP_CLASS_TYPES) . "')))",
             ],
             [
                 // #6590 item 8: shared count-package held lessons (on or after the 2026-04-15 package ledger launch)
