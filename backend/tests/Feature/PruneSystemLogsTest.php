@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -55,6 +56,18 @@ final class PruneSystemLogsTest extends TestCase
         // Second run: nothing left to do.
         $this->artisan('privacy:prune-logs')->expectsOutput('Pruned 0 rows (login=0, assistant=0, reset=0, binding=0, chat=0).')->assertSuccessful();
         Carbon::setTestNow();
+    }
+
+    public function test_the_other_logs_are_pruned_before_the_assistant_table_is_migrated(): void
+    {
+        DB::table('user_login_activities')->insert(['user_id' => 1, 'created_at' => now()->subDays(400), 'updated_at' => now()->subDays(400)]);
+        DB::table('password_reset_requests')->insert(['account_input' => 'x', 'created_at' => now()->subDays(31), 'updated_at' => now()->subDays(31)]);
+        Storage::fake('public');
+        $schema = \Mockery::mock(Schema::getFacadeRoot())->makePartial();
+        $schema->shouldReceive('hasTable')->with('assistant_sentences')->andReturnFalse();
+        Schema::swap($schema);
+
+        $this->artisan('privacy:prune-logs')->expectsOutput('Pruned 2 rows (login=1, assistant=0, reset=1, binding=0, chat=0).')->assertSuccessful();
     }
 
     public function test_an_attachment_that_cannot_be_deleted_keeps_its_row_for_the_next_run(): void

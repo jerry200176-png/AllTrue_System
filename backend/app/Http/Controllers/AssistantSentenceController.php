@@ -4,12 +4,17 @@ namespace App\Http\Controllers;
 
 use App\Helpers\FeatureFlag;
 use App\Models\AssistantSentence;
+use App\Services\AssistantSentenceText;
 use App\Services\RescheduleChainPlanner;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
-/** #6468: keeps each sentence typed to the assistant and how it ended. It changes no lesson and returns no sentence. */
+/**
+ * #6468: keeps each sentence typed to the assistant, with the people taken out, and how it ended. It changes no lesson and
+ * returns no sentence. `understood` and `outcome` are what the screen reports: they show which wording needs a rule and are
+ * not proof that a lesson changed. That proof is the schedule's own audit log.
+ */
 class AssistantSentenceController extends Controller
 {
     public function store(Request $request): JsonResponse
@@ -27,7 +32,7 @@ class AssistantSentenceController extends Controller
             'campus_id' => (int) $data['branch_id'],
             'created_by' => $this->userId($request),
             'role' => (string) $request->attributes->get('auth_role'),
-            'sentence' => $data['sentence'],
+            'sentence' => AssistantSentenceText::masked($data['sentence']),
             'understood' => $data['understood'],
             'action' => $data['action'] ?? null,
         ]);

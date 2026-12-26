@@ -8,6 +8,6 @@ updates:
     summary: 試點分校的主任助理會記下每一句和結果，用來學會更多說法。
     items:
       - category: improved
-        text: 句子只留在系統裡，一年後自動刪除，總部只看得到句數和聽懂的比例。
+        text: 姓名和電話會先遮掉才存，一年後自動刪除，總部只看得到句數和聽懂的比例。
     source_refs:
       - "changelog:2026-12-26:assistant-sentence-log"

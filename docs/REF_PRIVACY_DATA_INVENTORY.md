@@ -39,7 +39,7 @@
 |---|---|---|
 | `StudentSingIn` / `TeacherSingIn` | RFID 刷卡時間戳、`Memo` 自由文字 | 僅隨學生/老師刪除清除，無獨立保存期限 |
 | `teacher_signin_correction_requests` | 老師申請更正打卡的原時間、申請時間、原因、主任退回原因（自由文字） | 無獨立保存期限，與補卡紀錄同樣留作出勤更正依據（#6558） |
-| `assistant_sentences` | 主任在首頁「主任助理」打的句子（自由文字，常含學生姓名）、分校、角色、結果 | ✅ 保存 1 年，`privacy:prune-logs` 每日清除；刪除學生時一併刪掉同分校含該姓名的句子；轉校前在舊分校打的句子不會找到（跨分校比對姓名會誤刪別人），留到滿 1 年清除。沒有任何端點回傳句子內容，總部只看得到句數與聽懂比例；不傳給外部服務或模型（#6468） |
+| `assistant_sentences` | 主任在首頁「主任助理」打的句子（存之前先把系統裡的學生、老師姓名和電話、信箱換成〔學生〕〔老師〕〔號碼〕〔信箱〕）、分校、角色、打字的帳號、結果。用途：找出聽不懂的說法 | ✅ 保存 1 年，`privacy:prune-logs` 每日清除；認不出來的只有打錯的名字、綽號、單字名和不在系統裡的人，這些留到滿 1 年清除；刪除學生時再刪一次同分校仍含該姓名的句子。沒有任何端點回傳句子內容，總部只看得到句數與聽懂比例；不傳給外部服務或模型（#6468） |
 | `PendingSwipe` | `RFID`、`Payload` | ✅ **有保存機制**：`PrunePendingSwipes` command 清除 30 天以上舊資料（`#5421` 後與 `privacy:prune-logs` 同為排程式資料保存清除機制） |
 | `chat_messages` | `body`、`media_url` | 全庫**唯一**有 soft-delete 的表（手動維護的 `deleted_at`，非 Eloquent `SoftDeletes`）；✅ `#5421` 起軟刪除逾 30 天由 `privacy:prune-logs` 清除文字與附件檔（`#5747` 擴充為同時清除 `local` 與 `public` 雙磁碟附件） |
 | `LearningRecord.Content`/`Progress`/`Comment` 等 | 老師對特定學生的自由文字備註 | 僅隨學生刪除清除 |

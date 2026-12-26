@@ -8,6 +8,7 @@ use App\Models\StudentLineBinding;
 use App\Models\PaymentReport;
 use App\Models\SecurityAuditEvent;
 use App\Models\UserCampus;
+use App\Services\AssistantSentenceText;
 use App\Services\StudentClassActivity;
 use App\Services\ParentBinding\BindingService;
 use App\Services\ParentBinding\GuardianSyncService;
@@ -557,13 +558,11 @@ class StudentController extends Controller
                     ->delete();
             }
 
-            // #6468: sentences typed to the assistant hold the name as free text; a one-letter name would match everything.
-            // Read the way the assistant reads it (scheduleSentence.js): any width, any case, spaces anywhere.
-            $plain = static fn ($text): string => (string) preg_replace('/\s+/u', '', mb_strtolower(\Normalizer::normalize((string) $text, \Normalizer::FORM_KC) ?: (string) $text));
-            $name = $plain($student->name ?? '');
+            // #6468: names are masked when a sentence is stored. This catches one stored before the student was entered or renamed.
+            $name = AssistantSentenceText::plain((string) ($student->name ?? ''));
             if ($tableExists['assistant_sentences'] && mb_strlen($name) > 1) {
                 $named = DB::table('assistant_sentences')->where('campus_id', (int) $student->CampusID)->pluck('sentence', 'id')
-                    ->filter(fn ($sentence): bool => str_contains($plain($sentence), $name))->keys();
+                    ->filter(fn ($sentence): bool => str_contains(AssistantSentenceText::plain((string) $sentence), $name))->keys();
                 $deleted['assistant_sentences'] = DB::table('assistant_sentences')->whereIn('id', $named)->delete();
             }
 

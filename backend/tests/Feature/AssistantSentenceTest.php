@@ -53,6 +53,31 @@ class AssistantSentenceTest extends TestCase
         $this->assertNotNull($row->outcome_at);
     }
 
+    public function test_people_are_taken_out_before_the_sentence_is_stored(): void
+    {
+        $student = fn (string $name, int $campus) => \App\Models\Student::create(['name' => $name, 'CampusID' => $campus, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        foreach (['王小', '王小明', 'Amy Lin', '一'] as $name) {
+            $student($name, $this->campus);
+        }
+        $student('陳安', $this->other); // a partner campus's student may have a lesson here
+        User::create(['LoginName' => 'assistant-t@example.com', 'Name' => '林老大', 'PSW' => 'secret', 'type' => 'T', 'phone' => '0900000002']);
+        foreach ([
+            '王小明 下週三 改 週五 18:00' => '〔學生〕 下週三 改 週五 18:00',
+            '王　小 明 12/30 請假' => '〔學生〕 12/30 請假',
+            '王小 週一 請假' => '〔學生〕 週一 請假',
+            'ａｍｙ LIN 明天 請假' => '〔學生〕 明天 請假',
+            '陳安 明天 不請假' => '〔學生〕 明天 不請假',
+            '林老大 下週一 請假' => '〔老師〕 下週一 請假',
+            '打給 0912-345-678 或 a.b@example.com' => '打給 〔號碼〕 或 〔信箱〕',
+            '點名' => '點名',
+        ] as $typed => $stored) {
+            $id = $this->keep(['sentence' => $typed])->assertCreated()->json('id');
+            $this->assertSame($stored, AssistantSentence::findOrFail($id)->sentence, $typed);
+        }
+        $id = $this->keep(['sentence' => str_repeat('王小', 100)])->assertCreated()->json('id');
+        $this->assertSame(200, mb_strlen(AssistantSentence::findOrFail($id)->sentence));
+    }
+
     public function test_unclear_and_unjudged_sentences_are_kept_and_have_no_outcome(): void
     {
         foreach ([false, null] as $understood) {

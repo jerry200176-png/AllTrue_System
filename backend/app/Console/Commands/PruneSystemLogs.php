@@ -34,7 +34,9 @@ class PruneSystemLogs extends Command
     {
         $counts = [
             'login' => UserLoginActivity::query()->where('created_at', '<', now()->subYear())->delete(),
-            'assistant' => AssistantSentence::query()->where('created_at', '<', now()->subYear())->delete(),
+            // A deploy serves the new code shortly before it migrates; the other logs must still be pruned then.
+            'assistant' => Schema::hasTable('assistant_sentences')
+                ? AssistantSentence::query()->where('created_at', '<', now()->subYear())->delete() : 0,
             'reset' => PasswordResetRequest::query()->where('created_at', '<', now()->subDays(30))->delete(),
             'binding' => ParentBindingAttempt::query()->where('occurred_at', '<', now()->subDays(90))->delete(),
         ];

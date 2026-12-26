@@ -5,7 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * #6468: one sentence typed to the home-page assistant. The text may name a student, so no endpoint returns it yet.
+ * #6468: one sentence typed to the home-page assistant, stored through AssistantSentenceText::masked(). No endpoint returns the text.
  *
  * @property int $id
  * @property int $campus_id

@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\Schema;
 
 /**
  * #6468: what a director typed to the home-page assistant and how it ended, so unclear sentences can become rules.
- * The sentence may hold a student's name: it stays in this database and privacy:prune-logs deletes it after a year.
+ * Names are masked before a sentence is stored (AssistantSentenceText); privacy:prune-logs deletes it after a year.
  */
 return new class extends Migration
 {
