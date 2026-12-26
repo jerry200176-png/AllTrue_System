@@ -271,6 +271,12 @@ final class CoursePackageCloseService
                 $refusals[] = ['code' => $code, 'message' => $message] + $extra;
             };
 
+            if ((string) ($pkg->billing_mode ?? '') !== CoursePackage::BILLING_MODE_SESSION) {
+                $addRefusal('not_count_package', '只有堂數制共用方案支援整包復原');
+            }
+            if (!$pkg->enabled) {
+                $addRefusal('package_disabled', '方案已停用，無法自動復原');
+            }
             if ($members->contains(static fn (StudentClass $m): bool => (int) $m->StudentID !== $pkgStudentId)) {
                 $addRefusal('mixed_student_package', '方案連到其他學生的合約，無法自動復原');
             }
@@ -301,6 +307,10 @@ final class CoursePackageCloseService
                     $addRefusal('member_state_changed', "成員合約 #{$mid} 於結案後已有其他異動，無法自動復原", ['student_class_id' => $mid]);
                     continue;
                 }
+                if ($member->isUsageSettlementLocked()) {
+                    $addRefusal('member_settlement_locked', "成員合約 #{$mid} 已鎖定結算狀態，無法自動復原", ['student_class_id' => $mid]);
+                    continue;
+                }
                 $toRestoreMembers[] = ['member' => $member, 'before_stop' => (int) $mSnap['before_stop'], 'before_closed_reason' => $mSnap['before_closed_reason']];
                 $memberUndoPayloads[] = [
                     'student_class_id' => $mid,
@@ -328,7 +338,12 @@ final class CoursePackageCloseService
 
             $expectedToken = hash_hmac(
                 'sha256',
-                json_encode(['op' => 'undo', 'target_correlation_id' => $targetCorrelationId, 'pkg' => $packageBefore, 'members' => $memberUndoPayloads, 'ledger' => $ledgerStats, 'sessions' => $sessionStats], JSON_THROW_ON_ERROR),
+                json_encode([
+                    'op' => 'undo', 'target_correlation_id' => $targetCorrelationId,
+                    'pkg' => $packageBefore + ['enabled' => (bool) $pkg->enabled, 'billing_mode' => (string) ($pkg->billing_mode ?? '')],
+                    'members' => array_map(static fn (array $row): array => $row + ['locked' => (bool) ($membersById->get($row['student_class_id'])?->isUsageSettlementLocked() ?? false)], $memberUndoPayloads),
+                    'ledger' => $ledgerStats, 'sessions' => $sessionStats,
+                ], JSON_THROW_ON_ERROR),
                 (string) (config('app.key') ?: 'alltrue-course-package-close-preview-v1')
             );
             if (!$dryRun && ($previewToken === null || !hash_equals($expectedToken, $previewToken))) {

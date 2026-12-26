@@ -546,6 +546,82 @@ final class CoursePackageCloseTest extends TestCase
         return [$pkg, $math, $sci];
     }
 
+    public function test_undo_rejects_when_member_locked_or_package_disabled_or_mode_changed_after_close(): void
+    {
+        [$pkg, $math, $sci] = $this->makeExhaustedPackage();
+
+        $preview = $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close")
+            ->assertOk();
+        $closeRes = $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close", [
+                'dry_run' => false,
+                'preview_token' => $preview->json('preview_token'),
+            ])
+            ->assertOk();
+        $correlationId = (string) $closeRes->json('correlation_id');
+
+        // 1. Preview undo while eligible, then lock one member's settlement before confirm.
+        $undoPreview = $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close/undo", [
+                'correlation_id' => $correlationId,
+                'reason' => '測試結算鎖防護',
+            ])
+            ->assertOk()
+            ->assertJson(['eligible' => true]);
+        $staleUndoToken = (string) $undoPreview->json('preview_token');
+
+        StudentClass::whereKey($math->ID)->update(['settlement_locked_at' => now()]);
+
+        $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close/undo", [
+                'correlation_id' => $correlationId,
+                'reason' => '結算鎖後不可用舊憑證復原',
+                'dry_run' => false,
+                'preview_token' => $staleUndoToken,
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('refusals.0.code', 'member_settlement_locked');
+        $this->assertSame(1, (int) $math->fresh()->Stop);
+        $this->assertSame(1, (int) $sci->fresh()->Stop);
+        $this->assertTrue((bool) $pkg->fresh()->stop);
+
+        // Unlock member, then disable package: undo preview & confirm must refuse.
+        StudentClass::whereKey($math->ID)->update(['settlement_locked_at' => null]);
+        CoursePackage::whereKey($pkg->id)->update(['enabled' => false]);
+
+        $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close/undo", [
+                'correlation_id' => $correlationId,
+                'reason' => '停用方案不可復原',
+            ])
+            ->assertOk()
+            ->assertJson(['eligible' => false])
+            ->assertJsonPath('refusals.0.code', 'package_disabled');
+
+        $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close/undo", [
+                'correlation_id' => $correlationId,
+                'reason' => '停用方案不可復原',
+                'dry_run' => false,
+                'preview_token' => $staleUndoToken,
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('refusals.0.code', 'package_disabled');
+        $this->assertTrue((bool) $pkg->fresh()->stop);
+
+        // Re-enable but flip billing_mode away from session: undo must refuse.
+        CoursePackage::whereKey($pkg->id)->update(['enabled' => true, 'billing_mode' => 'date']);
+        $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close/undo", [
+                'correlation_id' => $correlationId,
+                'reason' => '非堂數制不可復原',
+            ])
+            ->assertOk()
+            ->assertJson(['eligible' => false])
+            ->assertJsonPath('refusals.0.code', 'not_count_package');
+    }
+
     private function makeStudent(int $campusId): Student
     {
         return Student::create([
