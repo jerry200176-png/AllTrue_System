@@ -105,6 +105,7 @@ describe('shared plan receipts', () => {
   it('shows distinct renewals and corrections, including a real zero, without inventing old periods', async () => {
     const correction = { ...change, kind: 'set', amount: -3, remaining_after: 0, total_after: 7 };
     const wrapper = mount(PackageRenewalHistory, { props: { state: { data: { ...view, changes: [correction, first] } }, value: 7, correcting: true } });
+    expect(wrapper.text()).toContain('目前共用總堂數 10 堂')
     expect(wrapper.text()).toContain('預計可用 0 堂');
     expect(wrapper.get('li').text()).toContain('總堂數調整 10 → 7 堂');
     expect(wrapper.text()).toContain('2026-12-23 · 續課 +4 堂');

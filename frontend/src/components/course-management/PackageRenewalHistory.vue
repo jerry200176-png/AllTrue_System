@@ -4,7 +4,7 @@
     <template v-if="data">
       <div class="tw:flex tw:flex-wrap tw:justify-between tw:gap-2">
         <strong>目前可用 {{ data.remaining_sessions }} 堂</strong>
-        <span class="tw:text-tpl-secondary">各科合計已用 {{ data.used_sessions }} 堂</span>
+        <span class="tw:text-tpl-secondary">目前共用總堂數 {{ data.total_sessions }} 堂 · 各科合計已用 {{ data.used_sessions }} 堂</span>
       </div>
       <div v-if="preview" aria-live="polite" class="tw:rounded-xl tw:bg-muted tw:p-3">
         {{ correcting ? '總堂數更正為' : '本期新增' }} {{ value }} 堂 · 預計可用 {{ preview }} 堂
