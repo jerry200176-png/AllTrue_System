@@ -286,6 +286,86 @@ class PackageSlotCurrentReadTest extends TestCase
         $this->assertSame(0, (int) CoursePackage::findOrFail($pkg)->used_sessions);
     }
 
+    /** #6687 (Codex P1): under REPEATABLE READ, if sibling B retimes out of 16:00 and gets a new 18:00 debit after A's snapshot, A must still hand 16:00 to C. */
+    public function test_group_slot_handoff_sees_sibling_retime_committed_after_callers_snapshot(): void
+    {
+        $this->assertSame('mysql', DB::connection()->getDriverName());
+        $pkg = $this->makePackage();
+        [$courseA, $courseB, $courseC] = [$this->makeMember($pkg), $this->makeMember($pkg), $this->makeMember($pkg)];
+        $mk = static fn (int $courseId): int => (int) DB::table('ClassSession')->insertGetId([
+            'StudentClassID' => $courseId, 'SessionDate' => '2026-04-16',
+            'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'attended',
+        ]);
+        [$lessonA, $lessonB, $lessonC] = [$mk($courseA), $mk($courseB), $mk($courseC)];
+
+        // A is package-only carrier at 16:00; B and C are normally attended at 16:00.
+        $this->assertTrue(\App\Services\PackageDeductionService::deductUnderSlotRule($pkg, $courseA, $lessonA, 'attended'));
+        \App\Services\PackageDeductionService::recomputeCounters($pkg);
+        $this->assertTrue(SessionDeductionService::deductForSession($courseB, $lessonB, 'attendance'));
+        $this->assertTrue(SessionDeductionService::deductForSession($courseC, $lessonC, 'attendance'));
+        $this->assertSame(9, (int) CoursePackage::findOrFail($pkg)->remaining_sessions);
+
+        // Pin A's caller snapshot BEFORE B retimes to 18:00.
+        $reader = DB::connection('package_current');
+        $reader->statement('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        $reader->beginTransaction();
+        $this->assertSame('16:00', (string) $reader->table('ClassSession')->where('id', $lessonB)->value('StartTimeHM'));
+
+        // B moves from 16:00 to 18:00 and receives its own 18:00 debit on the default connection.
+        DB::table('ClassSession')->where('id', $lessonB)->update(['StartTime' => '18:00', 'EndTime' => '20:00']);
+        $this->assertTrue(\App\Services\PackageDeductionService::reslotRetimedSession($lessonB, '16:00', 'attended'));
+        $this->assertSame(8, (int) CoursePackage::findOrFail($pkg)->remaining_sessions);
+
+        // Plain snapshot on package_current STILL sees B at 16:00.
+        $this->assertSame('16:00', (string) $reader->table('ClassSession')->where('id', $lessonB)->value('StartTimeHM'));
+
+        // A reverses on package_current: slotNet(..., currentRead: true) must see B is now at 18:00 and hand 16:00 to C.
+        DB::setDefaultConnection('package_current');
+        try {
+            $this->assertTrue(SessionDeductionService::reverseForSession($courseA, $lessonA, 'status_adjust'));
+            DB::table('ClassSession')->where('id', $lessonA)->update(['Status' => 'cancelled']);
+            $reader->commit();
+        } finally {
+            DB::setDefaultConnection($this->originalConnection);
+        }
+
+        $this->assertSame(0, (int) DB::table('package_session_ledger')->where('package_id', $pkg)->where('class_session_id', $lessonA)->sum('delta'));
+        $this->assertSame(-1, (int) DB::table('package_session_ledger')->where('package_id', $pkg)->where('class_session_id', $lessonB)->sum('delta'));
+        $this->assertSame(-1, (int) DB::table('package_session_ledger')->where('package_id', $pkg)->where('class_session_id', $lessonC)->sum('delta'));
+        $this->assertSame(8, (int) CoursePackage::findOrFail($pkg)->remaining_sessions);
+    }
+
+    /** #6687 (Codex P2): ScheduleController::retroLeave uses DeadlockRetry and hands off then credits cleanly across same-slot siblings. */
+    public function test_retro_leave_hands_off_slot_debit_then_credits_when_last_sibling_leaves(): void
+    {
+        $pkg = $this->makePackage();
+        [$courseA, $courseB] = [$this->makeMember($pkg), $this->makeMember($pkg)];
+        $lessonA = (int) DB::table('ClassSession')->insertGetId([
+            'StudentClassID' => $courseA, 'SessionDate' => '2026-04-16',
+            'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'attended',
+        ]);
+        $lessonB = (int) DB::table('ClassSession')->insertGetId([
+            'StudentClassID' => $courseB, 'SessionDate' => '2026-04-16',
+            'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'attended',
+        ]);
+        $this->assertTrue(SessionDeductionService::deductForSession($courseA, $lessonA, 'attendance'));
+        $this->assertTrue(SessionDeductionService::deductForSession($courseB, $lessonB, 'attendance'));
+        $api = $this->withHeaders(['Authorization' => 'Bearer ' . $this->directorToken(), 'Accept' => 'application/json']);
+
+        $api->postJson('/api/v1/schedules/retro-leave', [
+            'student_course_id' => $courseA, 'class_session_id' => $lessonA, 'session_date' => '2026-04-16', 'reason' => '補請假A',
+        ])->assertOk();
+        $this->assertSame(0, (int) DB::table('package_session_ledger')->where('package_id', $pkg)->where('class_session_id', $lessonA)->sum('delta'));
+        $this->assertSame(-1, (int) DB::table('package_session_ledger')->where('package_id', $pkg)->where('class_session_id', $lessonB)->sum('delta'));
+        $this->assertSame(9, (int) CoursePackage::findOrFail($pkg)->remaining_sessions);
+
+        $api->postJson('/api/v1/schedules/retro-leave', [
+            'student_course_id' => $courseB, 'class_session_id' => $lessonB, 'session_date' => '2026-04-16', 'reason' => '補請假B',
+        ])->assertOk();
+        $this->assertSame(0, (int) DB::table('package_session_ledger')->where('package_id', $pkg)->where('class_session_id', $lessonB)->sum('delta'));
+        $this->assertSame(10, (int) CoursePackage::findOrFail($pkg)->remaining_sessions);
+    }
+
     /** Two group packages without ledger rows, a lesson each; package A's first debit holds its locks in another process. */
     private function raceFirstDebits(string $statusB): array
     {

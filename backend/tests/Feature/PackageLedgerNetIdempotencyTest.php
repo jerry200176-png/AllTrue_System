@@ -398,6 +398,9 @@ class PackageLedgerNetIdempotencyTest extends TestCase
             ]);
             if ($status === 'late') {
                 PackageDeductionService::deductUnderSlotRule($pkg->id, $sc->ID, $session->id, 'attended');
+                PackageDeductionService::recomputeCounters($pkg->id);
+                $this->assertSame(-1, PackageDeductionService::sessionNet($session->id));
+                $this->assertSame(9, (int) $pkg->fresh()->remaining_sessions);
             }
             $schedule = \App\Models\Schedule::create([
                 'student_id' => $student->id,
@@ -420,6 +423,10 @@ class PackageLedgerNetIdempotencyTest extends TestCase
             $this->assertSame('cancelled', $schedule->fresh()->status);
             $expectedSessionStatus = $status === 'scheduled' ? 'cancelled' : $status;
             $this->assertSame($expectedSessionStatus, $session->fresh()->Status, "cancel-makeup on {$status} lesson");
+            if ($status === 'late') {
+                $this->assertSame(-1, PackageDeductionService::sessionNet($session->id), 'protected late lesson ledger net stays -1');
+                $this->assertSame(9, (int) $pkg->fresh()->remaining_sessions, 'protected late lesson remaining stays 9');
+            }
         }
 
         $pkg->refresh();

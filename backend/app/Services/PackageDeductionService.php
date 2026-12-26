@@ -269,7 +269,7 @@ class PackageDeductionService
             static fn ($lesson): bool => (int) $lesson->id !== $leavingSessionId
                 && in_array(strtolower((string) $lesson->Status), ['attended', 'completed', 'late', 'absent'], true)
         );
-        if ($heir !== null && self::slotNet($packageId, $slot, $leavingSessionId) >= 0) {
+        if ($heir !== null && self::slotNet($packageId, $slot, $leavingSessionId, true) >= 0) {
             self::deductForSession(
                 $packageId,
                 (int) $heir->StudentClassID,
@@ -386,9 +386,15 @@ class PackageDeductionService
      */
     private static function chargedLessons(int $packageId, array $slot, bool $currentRead = false): Collection
     {
+        // Read member course IDs without locking StudentClass so we never invert the StudentClass -> course_packages
+        // lock order held by concurrent attendance/retro-leave transactions (#6687).
+        $memberIds = DB::table('StudentClass')->where('PackageID', $packageId)
+            ->pluck('ID')->map(fn ($id) => (int) $id)->all();
+        if ($memberIds === []) {
+            return collect();
+        }
         $sessionQuery = DB::table('ClassSession as c')
-            ->join('StudentClass as sc', 'sc.ID', '=', 'c.StudentClassID')
-            ->where('sc.PackageID', $packageId)
+            ->whereIn('c.StudentClassID', $memberIds)
             ->where('c.SessionDate', $slot[0])
             ->where('c.StartTimeHM', $slot[1])
             ->orderBy('c.id');
@@ -466,16 +472,19 @@ class PackageDeductionService
      *
      * @param array{0: string, 1: string} $slot
      */
-    public static function slotNet(int $packageId, array $slot, ?int $exceptSessionId = null): int
+    public static function slotNet(int $packageId, array $slot, ?int $exceptSessionId = null, bool $currentRead = false): int
     {
         $ledger = self::currentLedger($packageId)->whereNotNull('class_session_id');
         $ids = $ledger->pluck('class_session_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
         if ($ids === []) {
             return 0;
         }
-        $inSlot = array_flip(DB::table('ClassSession')->whereIn('id', $ids)
-            ->where('SessionDate', $slot[0])->where('StartTimeHM', $slot[1])
-            ->pluck('id')->map(fn ($id) => (int) $id)->all());
+        $query = DB::table('ClassSession')->whereIn('id', $ids)
+            ->where('SessionDate', $slot[0])->where('StartTimeHM', $slot[1]);
+        if ($currentRead) {
+            $query->sharedLock();
+        }
+        $inSlot = array_flip($query->pluck('id')->map(fn ($id) => (int) $id)->all());
         if ($exceptSessionId !== null) {
             unset($inSlot[$exceptSessionId]);
         }

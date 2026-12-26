@@ -1031,7 +1031,7 @@ class ScheduleController extends Controller
                     'extended_end_date'   => $extendedEndDate,
                     'class_sessions'      => $rows,
                 ]);
-            });
+            }, \App\Support\DeadlockRetry::ATTEMPTS);
         } catch (\InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
