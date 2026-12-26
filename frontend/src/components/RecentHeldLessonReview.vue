@@ -1,33 +1,33 @@
 <template>
-  <section v-if="reviewing || lessons.length || failed" class="held-review" aria-label="同科舊課">
+  <Card v-if="reviewing || lessons.length || failed" class="held-review tw:mx-4 tw:my-3 tw:gap-2 tw:p-4 tw:text-tpl-body" role="region" aria-label="同科舊課">
     <template v-if="reviewing">
-      <div class="held-review-heading">
+      <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3">
         <h3 ref="heading" tabindex="-1">已建立課程，請核對同科舊課</h3>
-        <button type="button" class="primary" @click="finish">完成</button>
+        <Button type="button" data-testid="finish-held-review" class="tw:min-h-11" @click="finish">完成</Button>
       </div>
       <p v-if="loading" role="status">正在核對舊課，現在也可以直接完成。</p>
       <p v-else-if="failed" role="alert">暫時無法核對舊課。課程已建立，請從課表查看，勿重複建立。</p>
       <template v-else>
         <p v-if="lessons.some(r => !r.locked)">每次只預覽一堂，堂數變化不累加。需要改掛時，請從課表開啟原堂次，選「改到其他合約」。</p>
         <p v-if="truncated">僅列最近 50 堂，其餘請查課表。</p>
-        <ul>
-          <li v-for="row in lessons" :key="row.class_session_id">
-            <div class="held-review-heading">
+        <ul class="tw:m-0 tw:grid tw:list-none tw:gap-2 tw:p-0">
+          <li class="tw:rounded-xl tw:bg-muted tw:p-3" v-for="row in lessons" :key="row.class_session_id">
+            <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3">
               <div>
                 <strong>{{ label(row) }} {{ row.date }} {{ row.start_time }}–{{ row.end_time }}</strong>
                 <p>原合約 #{{ row.student_class_id }} · {{ row.closed_on }} 結束</p>
               </div>
               <p v-if="row.locked">原合約帳務已鎖定，請先核對，不能改掛或重複補登。</p>
-              <button v-else type="button" class="ghost" :aria-label="label(row) + row.date + row.start_time + ' 預覽改掛'" :disabled="busy" @click="preview(row)">預覽改掛</button>
+              <Button v-else type="button" variant="outline" class="tw:min-h-11" :aria-label="label(row) + row.date + row.start_time + ' 預覽改掛'" :disabled="busy" @click="preview(row)">預覽改掛</Button>
             </div>
             <div v-if="selected === row.class_session_id" aria-live="polite">
               <p v-if="busy">核對原課和新合約中…</p>
               <p v-else-if="unavailable" role="alert">無法確認這堂能否改掛，請從課表核對原課和新合約。請勿重複補登。</p>
               <div v-else-if="result?.choices">
                 <p>有多份同科新合約，請選擇要預覽的合約。</p>
-                <button v-for="id in result.choices" :key="id" type="button" class="ghost" @click="preview(row, id)">預覽 #{{ id }}</button>
+                <Button v-for="id in result.choices" :key="id" type="button" variant="outline" class="tw:min-h-11" @click="preview(row, id)">預覽 #{{ id }}</Button>
               </div>
-              <div v-else-if="result?.changes" class="held-delta">
+              <div v-else-if="result?.changes" class="tw:pt-2">
                 <strong>預覽結果，尚未改掛</strong>
                 <p v-for="(change, i) in result.changes" :key="change.before.id">
                   {{ i === 0 ? '原合約' : '新合約' }} #{{ change.before.id }} · 已用 {{ change.before.used_sessions }} → {{ change.after.used_sessions }}
@@ -42,10 +42,12 @@
     </template>
     <p v-else-if="failed" role="status">暫時無法核對舊課。補登之前請先查看課表。</p>
     <p v-else role="status">最近 7 天內結束的同科合約已有{{ truncated ? '至少 ' : ' ' }}{{ lessons.length }} 堂已上課。{{ lessons.some(r => !r.locked) ? '建立後可預覽改掛' : '原合約帳務已鎖定，不能改掛' }}，請勿重複補登。</p>
-  </section>
+  </Card>
 </template>
 
 <script setup>
+import { Button } from './ui/button';
+import { Card } from './ui/card';
 import { nextTick, onUnmounted, ref, watch } from 'vue';
 import { captureRequestScope } from '../lib/requestScope.js';
 import { createdContracts, previewHeldLesson, readRecentLessons } from '../lib/recentHeldLessons.js';
@@ -150,10 +152,5 @@ onUnmounted(() => context?.controller.abort());
 </script>
 
 <style scoped>
-.held-review { margin: 12px 16px; padding: 16px; background: var(--ds-primary-wash); border-radius: var(--ds-radius-lg); color: var(--ds-ink); }
-.held-review-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
 .held-review :is(p, h3) { margin: 4px 0; overflow-wrap: anywhere; line-height: 1.6; }
-.held-review ul { padding: 0; margin: 12px 0 0; list-style: none; }
-.held-review li { padding: 12px; margin-top: 8px; background: var(--ds-canvas-soft); border-radius: var(--ds-radius-md); }
-.held-delta { padding-top: 8px; color: var(--ds-ink); }
 </style>

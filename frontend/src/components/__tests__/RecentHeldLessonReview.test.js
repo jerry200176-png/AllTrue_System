@@ -107,7 +107,7 @@ describe('recently closed, attended lessons (#6665)', () => {
     expect(JSON.parse(init.body)).toMatchObject({ dry_run: true, new_student_class_id: 42 });
     expect(wrapper.text()).toContain('已用 9 → 8');
     expect(wrapper.text()).toContain('剩餘 10 → 9');
-    await wrapper.get('.primary').trigger('click');
+    await wrapper.get('[data-testid=finish-held-review]').trigger('click');
     expect(wrapper.emitted('done')).toHaveLength(1);
     expect(authedFetch).toHaveBeenCalledTimes(4);
   });
@@ -189,7 +189,7 @@ describe('recently closed, attended lessons (#6665)', () => {
     await flushPromises();
     if (reviewing) {
       expect(wrapper.emitted('success')).toBeUndefined();
-      await wrapper.get('.held-review .primary').trigger('click');
+      await wrapper.get('.held-review [data-testid=finish-held-review]').trigger('click');
     }
     expect(wrapper.emitted('success')).toEqual([[{ student_class_id: 42, scheduling_policy: 'manual_occurrence' }]]);
   });
@@ -212,7 +212,7 @@ describe('recently closed, attended lessons (#6665)', () => {
     await flushPromises();
     expect(wrapper.find('.modal-actions').exists()).toBe(false);
     expect(wrapper.emitted('success')).toBeUndefined();
-    await wrapper.get('.held-review .primary').trigger('click');
+    await wrapper.get('.held-review [data-testid=finish-held-review]').trigger('click');
     expect(wrapper.emitted('success')).toEqual([[{ members: [{ student_class_id: 42 }, { student_class_id: 43 }] }]]);
     expect(authedFetch).toHaveBeenCalledTimes(1);
   });
