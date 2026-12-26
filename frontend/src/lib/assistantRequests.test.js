@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseSlotSearch, parseTeacherChange, requestShape, suggestSlots } from './assistantRequests.js';
 import { readAssistantSentence } from './directorAssistant.js';
+import { parseScheduleSentence } from './scheduleSentence.js';
 
 // Synthetic people. Today is Thursday 2026-12-24.
 const today = '2026-12-24';
@@ -72,6 +73,32 @@ describe('換老師 (#6468)', () => {
     expect(change(change(who.choices[0].sentence).choices[1].sentence)).toMatchObject({ ok: true, lesson: { id }, newTeacherId: 13 });
   });
 
+  // Codex on f76a753: the move to Friday was dropped and only the teacher changed.
+  it.each([
+    ['王小明 下週三 改到週五18:00 換林美玉老師', ['王小明 下週三 換成林美玉老師', '王小明 下週三 改 週五 18:00']],
+    ['王小明 下週三 換林美玉老師 改週五18:00', ['王小明 下週三 換成林美玉老師', '王小明 下週三 改 週五 18:00']],
+    ['王小明 下週三 換老師 時間改成 18:00', ['王小明 下週三 換老師', '王小明 下週三 改 18:00']],
+    ['王小明 改到週五 換林志明老師', ['王小明 換成林志明老師']], ['王小明 改週五 換林志明老師', ['王小明 換成林志明老師']],
+    ['王小明 下週三 調課 換老師', ['王小明 下週三 換老師']], ['王小明 下週三 換時間也換老師', ['王小明 下週三 換老師']],
+    ['張同學 下週三 移到晚上 換林老師', ['張同學 下週三 換成林老師']], ['王小明 下週三 加課 換林志明老師', ['王小明 下週三 換成林志明老師']],
+  ])('splits a teacher change that also moves the lesson: %s', (text, sentences) => {
+    expect(readAssistantSentence(text).kind).toBe('teacher');
+    const result = change(text);
+    expect([result.ok, result.message, result.choices.map(({ sentence }) => sentence)]).toEqual([false, '換老師要自己一句，一次只能做一件事。', sentences]);
+    if (sentences[1]) expect([readAssistantSentence(sentences[1]).kind, parseScheduleSentence(sentences[1], sessions, today)]).toMatchObject(['lesson', { ok: true, intent: 'reschedule', lesson: { id: 1 } }]);
+  });
+
+  it.each(['幫王小明換下週三的老師', '王小明換林志明 下週三', '王小明換下週三16:00的老師，換成林志明'])('a day that only names the lesson is not a move: %s', (text) => {
+    expect(change(text)).toMatchObject({ ok: true, lesson: { id: 1 } });
+  });
+
+  it.each(['王小明 下週三 下週五 換林志明老師', '王小明 下週三 16:00 19:00 換林志明老師'])('asks when a second day or time is left over: %s', (text) => {
+    const result = change(text);
+    expect([result.ok, result.choices.map(({ name }) => name)]).toEqual([false, ['王小明 12/30（週三）16:00 數學']]);
+    expect(change(result.choices[0].sentence)).toMatchObject({ ok: true, lesson: { id: 1 }, newTeacherId: 13 });
+    expect(change('王小明 下週三 16:00到18:00 換林志明老師').ok).toBe(true);
+  });
+
   it('keeps a teacher nobody knows as a question too', () => {
     expect(change(change('張同學 下週 換吳老師').choices[0].sentence).message).toContain('找不到「吳老師」');
   });
@@ -121,9 +148,10 @@ describe('找時段 (#6468)', () => {
     expect(who.choices.map(({ name }) => name)).toEqual(['張大同', '張小美']);
     const which = search(who.choices[0].sentence);
     expect(which.choices.map(({ name }) => name)).toEqual(['林美玉', '林志明']);
-    const part = search(which.choices[1].sentence);
+    const part = search(which.choices[0].sentence);
     expect([part.message, part.choices.map(({ name }) => name)]).toEqual(['是哪個時段？', ['下午', '晚上']]);
-    expect(search(part.choices[1].sentence)).toMatchObject({ ok: true, name: '張大同', teachers: [{ id: 13 }], days: [{ date: '2026-12-28', from: '18:00', to: '21:30' }] });
+    expect(search(part.choices[1].sentence)).toMatchObject({ ok: true, name: '張大同', teachers: [{ id: 12 }], days: [{ date: '2026-12-28', from: '18:00', to: '21:30' }] });
+    expect(search(search(which.choices[1].sentence).choices[1].sentence).message).toContain('由這門課的林美玉上');
     expect(search('下週三 16:00 18:00 20:00 找時段').choices.map(({ name }) => name)).toEqual(['16:00', '18:00', '20:00']);
   });
 
@@ -135,6 +163,48 @@ describe('找時段 (#6468)', () => {
       expect([ok, choices.map(({ courseId }) => courseId).sort()]).toEqual([false, [10, 80]]);
       expect(parseSlotSearch(choices[0].sentence, { ...two, courseId: 80 })).toMatchObject({ ok: true, minutes: 60, lesson: { id: 8 } });
     }
+  });
+
+  // add-session books and checks the contract's own teacher, so nobody else may be offered for it.
+  it('looks only at the contract\'s own teacher, also when a substitute has the next lesson', () => {
+    expect(search('王小明 下週三 找時段').teachers).toEqual([teachers[0]]);
+    const covered = { ...ctx, sessions: [lesson(1, 1, '王小明', '2026-12-30', '16:00', '18:00', 'Math', 12, { contractTeacherId: 11 })] };
+    expect(parseSlotSearch('王小明 下週三 找時段', covered).teachers).toEqual([teachers[0]]);
+    const other = search('王小明 下週三 林美玉老師 有空嗎');
+    expect([other.ok, other.message, other.choices[0].name]).toEqual([false, '加課由這門課的陳大文上。要換人，加好後再換老師。', '看陳大文的時段']);
+    expect(parseSlotSearch(other.choices[0].sentence, { ...ctx, courseId: other.choices[0].courseId })).toMatchObject({ ok: true, teachers: [{ id: 11 }] });
+    expect(search('下週三 林美玉老師 有空嗎')).toMatchObject({ ok: true, lesson: null, teachers: [{ id: 12 }] });
+    expect(parseSlotSearch('王小明 下週三 找時段', { ...ctx, teachers: teachers.slice(1) })).toMatchObject({ ok: false, choices: [{ open: { target: 'course-mgmt', studentId: 1 } }] });
+  });
+
+  it('never drops the student when there is no course to add to', () => {
+    const none = search('王小明 英文 下週三 找時段');
+    expect([none.ok, none.message, none.choices.map(({ name }) => name)]).toEqual([false, '王小明這五週沒有英文課，不能從這裡加課。', ['看其他的課', '打開課程管理']]);
+    expect(search(none.choices[0].sentence)).toMatchObject({ ok: true, lesson: { id: 1 } });
+    expect(search('趙一 下週三 找時段')).toMatchObject({ ok: true, lesson: { studentId: 5 } });
+  });
+
+  it('counts a contract whose lessons are all on leave, and never swaps in the other one', () => {
+    const away = lesson(8, 1, '王小明', '2026-12-29', '16:00', '17:00', 'Math', 12, { status: 'leave' });
+    const two = { ...ctx, sessions: [away, ...sessions] };
+    const { choices } = parseSlotSearch('王小明 下週 找時段', two);
+    expect(choices.map(({ courseId }) => courseId)).toEqual([10, 80]);
+    expect(parseSlotSearch(choices[1].sentence, { ...two, courseId: 80 })).toMatchObject({ ok: false, choices: [{ open: { target: 'course-mgmt' } }] });
+  });
+
+  it('keeps 「以後」 and the tapped contract through the next tap', () => {
+    const [who] = search('張同學 下週一 晚上7點以後 空檔').choices;
+    expect(search(who.sentence).days).toEqual([{ date: '2026-12-28', from: '19:00', to: '21:30' }]);
+    expect(parseSlotSearch('李華 數學 下週一 找時段', { ...ctx, courseId: 40 }).others.map(({ courseId }) => courseId)).toEqual([40, 40, 40]);
+  });
+
+  it.each([
+    ['王小明 下週三 改到下週五18:00 有空嗎', ['王小明 下週五 18:00 找時段', '王小明 下週三 改 下週五 18:00']],
+    ['王小明 下週三 換時段', ['王小明 下週三 找時段']], ['王小明 下週三 想調 哪天有空', ['王小明 下週三 找時段']],
+  ])('does not take moving a lesson for adding one: %s', (text, sentences) => {
+    expect(readAssistantSentence(text).kind).toBe('slots');
+    const result = search(text);
+    expect([result.ok, result.message.slice(0, 11), result.choices.map(({ sentence }) => sentence)]).toEqual([false, '找時段是多加一堂新的課', sentences]);
   });
 
   it('asks also when the lessons of the other contract are over this week', () => {
@@ -150,10 +220,12 @@ describe('找時段 (#6468)', () => {
     expect(suggestSlots(plan, teachers, busy, 3)).toEqual([]);
   });
 
-  it('offers only free time, the usual teacher first, and never over the student\'s own lesson', () => {
-    const plan = search('王小明 下週三 找時段');
-    const busy = { '2026-12-30': { 11: [{ start_time: '18:00', end_time: '19:00', campus_id: 3, class_type: 'one_on_one', remaining_capacity: 0 }], 12: [] } }; // 13 was not read
-    expect(suggestSlots(plan, teachers, busy, 3).map(({ start, end, teacher }) => [start, end, teacher.id])).toEqual([['19:00', '21:00', 11], ['18:00', '20:00', 12]]);
+  it('offers only free time: several times for one teacher, one each for several, never over the student\'s own lesson', () => {
+    const taken = [{ start_time: '19:00', end_time: '19:30', campus_id: 3, class_type: 'one_on_one', remaining_capacity: 0 }];
+    const slots = (plan, busy) => suggestSlots(plan, plan.teachers.length ? plan.teachers : teachers, { '2026-12-30': busy }, 3).map(({ start, end, teacher }) => [start, end, teacher.id]);
+    expect(slots(search('王小明 下週三 14:00以後 找時段'), { 11: [] })).toEqual([['14:00', '16:00', 11], ['18:00', '20:00', 11]]); // 16:00 to 18:00 is the student's own
+    expect(slots(search('王小明 下週三 找時段'), { 11: taken })).toEqual([['19:30', '21:30', 11]]);
+    expect(slots(search('下週三 找時段'), { 11: taken, 12: [] })).toEqual([['16:00', '18:00', 11], ['16:00', '18:00', 12]]); // 13 was not read
     expect(search('今天 找時段', '18:10').days).toEqual([{ date: today, from: '18:30', to: '21:30' }]);
   });
 });

@@ -472,7 +472,7 @@ export function useCalendarLeaveExtra({
       return;
     }
 
-    onExtraCommitted?.(submitted);
+    onExtraCommitted?.(submitted, tuple);
     if (!ownsRequest()) { await loadCourses(); return; }
     showExtraModal.value = false;
     alert(body?.message || '加課建立完成，老師上課後需填寫評量表');

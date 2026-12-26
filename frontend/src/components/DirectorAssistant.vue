@@ -190,8 +190,8 @@ async function send(sentence, courseId = null) {
       const choices = result.choices?.map((choice) => (choice.open ? { ...choice, open: () => emit('navigate', choice.open) } : choice));
       return say(...(choices?.length ? [result.message, { choices }] : answerNotUnderstood(result.message)));
     }
-    const go = ({ intent, lesson, newDate, newStart, newTeacherId, minutes }, report) => emit('navigate', { target: 'calendar', studentId: lesson?.studentId, courseId: lesson?.studentClassId, date: lesson?.date,
-      action: { intent, branchId, courseId: lesson?.studentClassId, sessionId: lesson?.id, date: lesson?.date, startTime: lesson?.startTime, newDate, newStart, newTeacherId, minutes, dow: newDate && dayOfWeekFromDate(newDate), isCurrent, report } });
+    const go = ({ intent, lesson, newDate, newStart, newTeacherId, minutes, subject }, report) => emit('navigate', { target: 'calendar', studentId: lesson?.studentId, courseId: lesson?.studentClassId, date: lesson?.date,
+      action: { intent, branchId, courseId: lesson?.studentClassId, sessionId: lesson?.id, date: lesson?.date, startTime: lesson?.startTime, newDate, newStart, newTeacherId, minutes, subject, dow: newDate && dayOfWeekFromDate(newDate), isCurrent, report } });
     if (request.kind === 'slots') {
       const asking = result.teachers.length ? result.teachers : teachers;
       const slots = suggestSlots(result, asking, await readBusy(result.days, asking), branchId);
@@ -206,7 +206,7 @@ async function send(sentence, courseId = null) {
       const report = record(true, result.lesson ? 'add-lesson' : 'calendar', lessons);
       const intent = result.lesson ? 'add-lesson' : 'new-course';
       return say(`${known}這些時段老師有空（一堂 ${result.minutes / 60} 小時），點一個就打開${result.lesson ? '加課' : '排課'}，按確認才會存。`, { done: true, choices: slots.map(({ date: newDate, start, teacher }) => ({
-        name: `${spokenDate(newDate)}${start} ${teacher.name}`, open: () => go({ intent, lesson: result.lesson, newDate, newStart: start, newTeacherId: teacher.id, minutes: result.minutes }, result.lesson ? report : undefined) })) });
+        name: `${spokenDate(newDate)}${start} ${teacher.name}`, open: () => go({ intent, lesson: result.lesson, newDate, newStart: start, newTeacherId: teacher.id, minutes: result.minutes, subject: result.subject }, result.lesson ? report : undefined) })) });
     }
     const { lesson } = result;
     say(`帶你去看${lesson.studentName} ${spokenDate(lesson.date)}的課，按確認才會存。`, { done: true });

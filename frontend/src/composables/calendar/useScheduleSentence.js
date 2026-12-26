@@ -10,8 +10,8 @@ const DAYS = [1, 2, 3, 4, 5, 6, 7];
  * #6468: the home-page assistant hands over one action ({ intent, branchId, courseId, date, startTime, newDate, newStart,
  * isCurrent, report }). Once the calendar shows that week, open the lesson the way a card click does, with the usual dialog
  * filled in. Only rows read after the hand-off count, and only the exact lesson that was asked about. Used once (App drops it when the calendar is left first); nothing is saved here.
- * It always ends in a dialog or in one sentence from `tell`. `report` hears how it ended; call `committed(form)` when a
- * dialog's change is saved.
+ * It always ends in a dialog or in one sentence from `tell`. `report` hears how it ended; call `committed(form, saved)` when a
+ * dialog's change is saved; `saved` is what was sent, for a dialog whose form does not hold all of it.
  */
 export function useScheduleSentence({
   action, branchId, clearAction, calendarLoading, lastCalendarFetch, filterTeacherId, filteredCourses, dateOfDow, isCancelled, tell,
@@ -45,14 +45,15 @@ export function useScheduleSentence({
   };
   watch([showLeaveModal, showRescheduleModal, showSubstituteV2Modal, showExtraModal], () => { if (opened && !opened.show.value) letGo(); }, { flush: 'sync' });
   /** The form object tells this dialog from one the director opened by hand later. */
-  const committed = (form, teacherId) => {
+  const committed = (form, saved = {}) => {
     const wanted = byForm.get(form);
     if (!wanted) return;
     byForm.delete(form);
     if (opened?.wanted === wanted) opened = null;
     const asAsked = wanted.intent === 'leave' ? form.schedule_date === wanted.date
-      : wanted.intent === 'substitute' ? !wanted.newTeacherId || Number(teacherId) === Number(wanted.newTeacherId)
-      : wanted.intent === 'add-lesson' ? form.schedule_date === wanted.newDate && form.start_time === wanted.newStart
+      : wanted.intent === 'substitute' ? !saved.new_date && (!wanted.newTeacherId || Number(saved.substitute_teacher_id) === Number(wanted.newTeacherId))
+      : wanted.intent === 'add-lesson' ? saved.session_date === wanted.newDate && saved.start_time === wanted.newStart
+        && saved.duration_minutes === wanted.minutes && Number(saved.teacher_id) === Number(wanted.newTeacherId)
       : form.new_date === wanted.newDate && normalizeTimeTo30(form.new_start) === wanted.newStart;
     wanted.report?.(asAsked ? 'confirmed' : 'changed');
   };

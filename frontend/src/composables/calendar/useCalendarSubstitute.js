@@ -279,7 +279,7 @@ export function useCalendarSubstitute({
         }
         throw new Error(json.message || res.statusText || '代課設定失敗');
       }
-      onCommitted?.(submitted, substitute_teacher_id);
+      onCommitted?.(submitted, body);
       showSubstituteV2Modal.value = false;
       if (json.restored_teacher_id != null || json.subject_moved === true) {
         // #3780: a restore is not a new substitute -- confirm it, and offer no substitute-undo (it would 409).

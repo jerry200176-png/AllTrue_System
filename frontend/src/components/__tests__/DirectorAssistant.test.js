@@ -209,6 +209,7 @@ describe('DirectorAssistant (#6468)', () => {
   });
 
   it('lists free slots, and one tap opens the add window filled in', async () => {
+    projection = () => reply({ api_kind: 'projection', completeness: 'full', data: [{ ...row, teacher_id: 21 }] });
     localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'test-token' }));
     await open();
     await send('王同學下週三晚上有沒有空');
@@ -222,14 +223,28 @@ describe('DirectorAssistant (#6468)', () => {
     expect(kept[0][2]).toEqual({ ...closed, intent: 'add-lesson', understood: true, action: 'add-lesson' }); // the whole body: no word of it
     await send('找下週能排的時段');
     await view.findAll('[role="log"] button')[0].trigger('click');
-    expect(view.emitted('navigate')[1][0].action).toMatchObject({ intent: 'new-course', dow: 1, newDate: '2026-12-28', newStart: '16:00', newTeacherId: 21 });
-    expect(kept[kept.length - 1][2]).toEqual({ ...closed, has_student: false, has_time: false, intent: 'add-lesson', understood: true, action: 'calendar' });
+    expect(view.emitted('navigate')[1][0].action).toMatchObject({ intent: 'new-course', dow: 1, newDate: '2026-12-28', newStart: '16:00', newTeacherId: 21, subject: '' });
+    await send('下週 英文 找時段');
+    await view.findAll('[role="log"] button')[0].trigger('click');
+    expect(view.emitted('navigate')[2][0].action).toMatchObject({ intent: 'new-course', subject: 'English' });
+    expect(kept[1][2]).toEqual({ ...closed, has_student: false, has_time: false, intent: 'add-lesson', understood: true, action: 'calendar' });
     localStorage.clear();
+  });
+
+  it('never opens a teacher change for a sentence that also moves the lesson', async () => {
+    await open();
+    await send('王小明 下週三 改到週五18:00 換陳老師');
+    expect(view.emitted('navigate')).toBeUndefined();
+    const halves = view.findAll('[role="log"] button');
+    expect(halves.map((button) => button.text())).toEqual(['只換老師', '只改時間']);
+    await halves[1].trigger('click');
+    await flushPromises();
+    expect(view.emitted('navigate')[0][0].action).toMatchObject({ intent: 'reschedule', sessionId: 7, newDate: '2027-01-01', newStart: '18:00' });
   });
 
   it('asks which of two contracts for one subject, and hands over the one that was tapped', async () => {
     localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'test-token' }));
-    projection = () => reply({ api_kind: 'projection', completeness: 'full', data: [{ ...row, subject: 'Math' }, { ...row, id: 8, student_class_id: 80, session_date: '2026-12-31', end_time: '17:00', subject: 'Math' }] });
+    projection = () => reply({ api_kind: 'projection', completeness: 'full', data: [{ ...row, subject: 'Math' }, { ...row, teacher_id: 21, id: 8, student_class_id: 80, session_date: '2026-12-31', end_time: '17:00', subject: 'Math' }] });
     await open();
     await send('王小明 下週一 18:00到18:30 找時段');
     const contracts = view.findAll('[role="log"] button');

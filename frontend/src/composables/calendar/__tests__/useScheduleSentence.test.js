@@ -61,12 +61,16 @@ describe('useScheduleSentence (#6468)', () => {
     expect(deps.openRescheduleModal).not.toHaveBeenCalled();
   });
 
-  it.each([['named teacher', 5, 5, 'confirmed'], ['another teacher', 5, 6, 'changed'], ['no teacher asked for', null, 6, 'confirmed']])('opens the substitute window: %s', async (_name, asked, chosen, outcome) => {
+  const moved = { new_date: '2026-12-30', new_start_time: '18:00', new_end_time: '20:00' };
+  it.each([
+    ['named teacher', 5, { substitute_teacher_id: 5 }, 'confirmed'], ['another teacher', 5, { substitute_teacher_id: 6 }, 'changed'], ['no teacher asked for', null, { substitute_teacher_id: 6 }, 'confirmed'],
+    ['named teacher, also moved', 5, { substitute_teacher_id: 5, ...moved }, 'changed'], ['no teacher asked for, also moved', null, { substitute_teacher_id: 6, ...moved }, 'changed'],
+  ])('opens the substitute window: %s', async (_name, asked, saved, outcome) => {
     const report = vi.fn();
     const { deps, committed } = setup({ action: { ...move, intent: 'substitute', newTeacherId: asked, report } });
     await nextTick();
     expect(deps.openSubstituteV2Modal).toHaveBeenCalledWith(asked);
-    committed(deps.substituteV2Context.value, chosen);
+    committed(deps.substituteV2Context.value, saved);
     expect(report.mock.calls).toEqual([[outcome]]);
   });
 
@@ -79,12 +83,20 @@ describe('useScheduleSentence (#6468)', () => {
     expect(deps.openSubstituteV2Modal).toHaveBeenCalledTimes(1);
   });
 
+  it.each([['date', { session_date: '2027-01-02' }], ['start', { start_time: '18:30' }], ['length', { duration_minutes: 60 }], ['teacher', { teacher_id: 6 }]])('an added lesson saved with another %s was changed', async (_name, edit) => {
+    const report = vi.fn();
+    const { deps, committed } = setup({ action: { ...move, intent: 'add-lesson', newTeacherId: 5, minutes: 120, report } });
+    await nextTick();
+    committed(deps.extraForm.value, { session_date: '2027-01-01', start_time: '18:00', duration_minutes: 120, teacher_id: 5, ...edit });
+    expect(report.mock.calls).toEqual([['changed']]);
+  });
+
   it('opens the add-lesson window at the new time, and the empty add window without a lesson', async () => {
     const report = vi.fn();
     const { deps, committed } = setup({ action: { ...move, intent: 'add-lesson', newTeacherId: 5, minutes: 90, report } });
     await nextTick();
     expect(deps.modalForm.value).toEqual({ action_date: '2027-01-01', start_time: '18:00', teacher_id: 5, duration_hours: 1.5 });
-    committed(deps.extraForm.value);
+    committed(deps.extraForm.value, { session_date: '2027-01-01', start_time: '18:00', duration_minutes: 90, teacher_id: 5 });
     expect(report.mock.calls).toEqual([['confirmed']]);
     scope.stop();
     const { deps: empty } = setup({ cards: [], action: { intent: 'new-course', branchId: 3, newDate: '2027-01-01', newStart: '18:00', isCurrent: () => true } });

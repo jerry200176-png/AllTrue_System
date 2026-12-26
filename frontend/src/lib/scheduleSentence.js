@@ -37,7 +37,7 @@ export function mentionsLesson(text) {
 }
 
 /** Names found in the sentence, longest first, so 王小明 is never read as 王小. */
-function takeNames(sentence, lessons) {
+function takeNames(sentence, lessons, gap = ' ') {
   const names = new Map();
   for (const lesson of lessons) {
     const key = plain(lesson.studentName).replace(/\s/g, '');
@@ -47,7 +47,7 @@ function takeNames(sentence, lessons) {
   let rest = sentence;
   for (const key of [...names.keys()].sort((a, b) => b.length - a.length)) {
     const pattern = [...key].map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*');
-    const without = rest.replace(new RegExp(pattern, 'g'), ' ');
+    const without = rest.replace(new RegExp(pattern, 'g'), gap);
     if (without !== rest) found.push({ key, name: names.get(key) });
     rest = without;
   }

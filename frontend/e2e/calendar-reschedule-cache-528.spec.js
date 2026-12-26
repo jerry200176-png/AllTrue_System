@@ -269,6 +269,14 @@ for (const [today, wednesday] of [['2026-12-24', '2026-12-30'], ['2027-02-28', '
 
     await page.goto('/pilot-mount.html?page=app');
     await dismissOverlays(page);
+    await assistant.getByRole('textbox').fill('下週 英文 找時段');
+    await assistant.getByRole('textbox').press('Enter');
+    await slots.first().click();
+    await expect(page.getByPlaceholder('輸入學生姓名搜尋')).toBeVisible();
+    await expect(page.locator('select').filter({ has: page.locator('option[value="English"]') }).first()).toHaveValue('English');
+
+    await page.goto('/pilot-mount.html?page=app');
+    await dismissOverlays(page);
     await assistant.getByRole('textbox').fill('王同學下週三晚上有沒有空');
     await assistant.getByRole('textbox').press('Enter');
     await slots.filter({ hasText: '測試老師' }).click();

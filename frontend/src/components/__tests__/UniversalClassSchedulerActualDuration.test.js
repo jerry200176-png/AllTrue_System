@@ -89,6 +89,13 @@ describe('UniversalClassScheduler — 依實際時長扣堂', () => {
     }
   });
 
+  // #6468: the subject typed to the assistant; the first slot follows it. Before, it was always 數學.
+  it.each([['English', 'English'], ['', 'Math']])('打開時就是帶進來的科目：%s', async (initialSubject, subject) => {
+    const wrapper = await mountScheduler({ initialDaysOfWeek: [3], initialStartTime: '18:00', initialSubject });
+    expect([wrapper.vm.form.subject, wrapper.vm.form.day_time_slots.map((slot) => slot.subject)]).toEqual([subject, [subject]]);
+    wrapper.unmount();
+  });
+
   it('月結開課日不在固定星期時，仍顯示開課日首堂並保留後續固定星期', async () => {
     const wrapper = await mountScheduler();
     const vm = wrapper.vm;
