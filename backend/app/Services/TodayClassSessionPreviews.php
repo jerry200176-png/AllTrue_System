@@ -7,6 +7,7 @@ use App\Models\StudentClass;
 use App\Services\Scheduling\ContractScheduleQuota;
 use App\Services\Scheduling\ContractSessionSchedule;
 use App\Services\Scheduling\ContractSlotGuard;
+use App\Services\Scheduling\LessonNotHeld;
 use App\Services\Scheduling\MonthlyClassSessionPlan;
 use App\Support\SessionStatus;
 use App\Support\TeachingCampus;
@@ -73,9 +74,10 @@ final class TodayClassSessionPreviews
         $counted = $courses->filter(fn ($course) => $course->ScheduleMode === 'count'
             && (int) $course->SessionCount > 0 && (int) $course->PackageID <= 0);
         $history = $counted->isNotEmpty() ? ClassSession::whereIn('StudentClassID', $counted->keys())
-            ->get(['id', 'StudentClassID', 'SessionDate', 'StartTime', 'EndTime', 'Status', 'Note', 'IsContractException',
+            ->get(['id', 'StudentClassID', 'SessionDate', 'StartTime', 'EndTime', 'Status', 'IsContractException',
                 'OriginalSessionDate', 'OriginalStartTimeHM'])
             ->groupBy('StudentClassID') : collect();
+        LessonNotHeld::flag($history->toBase()->collapse());
         $pending = TeacherClassCalendar::pendingCountReservations($weekly);
         $room = ContractScheduleQuota::roomForNewLessons($counted->only($weekly), $history->toBase()->only($weekly)->collapse());
         $plans = $checks = [];

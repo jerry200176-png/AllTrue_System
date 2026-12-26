@@ -676,6 +676,7 @@ class ContractSessionSchedule
             ->orderBy('StartTime')
             ->orderBy('id')
             ->get();
+        LessonNotHeld::flag($existingSessions);
         $existingQuotaKeys = [];
         $occupiedKeys = [];
         $currentCount = 0;
@@ -696,7 +697,7 @@ class ContractSessionSchedule
             // recreating the same date/time (classic "取消了又補回" on count-mode courses).
             $occupiedKeys[$key] = true;
             // #6627: "not held" gets no make-up lesson. fillSharedPool (futureCap) takes them off its budget.
-            if ($futureCap === null && $session->isNotHeld()) {
+            if ($futureCap === null && $session->notHeld === true) {
                 $currentCount++;
             }
             if (!in_array($status, $nonQuotaStatuses, true)) {

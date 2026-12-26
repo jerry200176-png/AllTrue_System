@@ -163,7 +163,8 @@ final class ContractScheduleQuota
         $usage = self::usage($courses->keys()->all());
         $split = self::split($sessions);
         $recorded = $split['recorded']->countBy('StudentClassID');
-        $held = $split['unrecorded']->concat($sessions->filter(static fn (ClassSession $s): bool => $s->isNotHeld()))->countBy('StudentClassID');
+        LessonNotHeld::flag($sessions);
+        $held = $split['unrecorded']->concat($sessions->filter(static fn (ClassSession $s): bool => $s->notHeld === true))->countBy('StudentClassID');
         $room = [];
         foreach ($courses as $id => $course) {
             $count = $bought ?? (int) $course->SessionCount;

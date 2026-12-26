@@ -532,14 +532,15 @@ class ClassSessionController extends Controller
         $classIds = $classes->pluck('ID')->map(fn ($v) => (int) $v)->all();
         $existingSessionsByClass = [];
         if (!empty($classIds)) {
-            ClassSession::whereIn('StudentClassID', $classIds)
+            $rows = ClassSession::whereIn('StudentClassID', $classIds)
                 ->orderBy('SessionDate')
                 ->orderBy('StartTime')
                 ->orderBy('id')
-                ->get()
-                ->each(function ($row) use (&$existingSessionsByClass) {
-                    $existingSessionsByClass[(int) $row->StudentClassID][] = $row;
-                });
+                ->get();
+            LessonNotHeld::flag($rows);
+            foreach ($rows as $row) {
+                $existingSessionsByClass[(int) $row->StudentClassID][] = $row;
+            }
         }
 
         $contractSchedule = app(\App\Services\Scheduling\ContractSessionSchedule::class);
@@ -1061,6 +1062,11 @@ class ClassSessionController extends Controller
         try {
             $change = function (StudentClass $studentClass) use ($session, $currentStatus, $newStatus, $data, $authUserId, $role) {
                 $session = ClassSession::where('id', $session->id)->lockForUpdate()->first();
+                // Every rule above read the status before this lock; a cancel or a mark that committed since then wins (#6627).
+                if (strtolower(trim((string) ($session->Status ?? 'scheduled'))) !== $currentStatus) {
+                    throw new \Illuminate\Http\Exceptions\HttpResponseException(
+                        response()->json(['message' => '這堂課已有新變更，請重新整理後再確認。'], 409));
+                }
                 $reason = trim((string) ($data['reason'] ?? ''));
 
                 // A direct status change must not bypass the attendance form, even if it does not debit.
@@ -1209,6 +1215,12 @@ class ClassSessionController extends Controller
             'class_session_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
             'reason' => ['required', 'string', 'max:200'],
             'dry_run' => ['sometimes', 'required', 'boolean'],
+            // A list of unmarked lessons is not a list of lessons that were not held: each write names its own basis and
+            // the exact state (`version`) the preview showed.
+            'confirmations' => ['required_if:dry_run,false', 'array', 'max:200'],
+            'confirmations.*.class_session_id' => ['required', 'integer', 'min:1', 'distinct'],
+            'confirmations.*.version' => ['required', 'string', 'max:64'],
+            'confirmations.*.basis' => ['required', 'string', 'max:200'],
         ]);
         // Only an explicit false writes.
         $dryRun = !in_array($input['dry_run'] ?? true, [false, 0, '0'], true);
@@ -1216,8 +1228,10 @@ class ClassSessionController extends Controller
             : array_values(array_map('intval', (array) $request->attributes->get('auth_campus_ids', [])));
         $reason = trim((string) $input['reason']);
         $actorId = (int) ($request->attributes->get('auth_user')->id ?? 0);
-        $rows = $lessons->run(array_values(array_map('intval', $input['class_session_ids'])), $campusIds, $reason, $dryRun,
-            fn (ClassSession $session) => $this->cancelLesson($session, $actorId, $reason, ['note' => LessonNotHeld::note($session)]));
+        $rows = $lessons->run(array_values(array_map('intval', $input['class_session_ids'])), $campusIds, $reason,
+            $dryRun ? null : array_column($input['confirmations'] ?? [], null, 'class_session_id'),
+            fn (ClassSession $session) => $this->cancelLesson($session, $actorId, $reason),
+            fn (ClassSession $session): bool => $this->linkedScheduleExceptionIds($session) !== []);
 
         return response()->json(['dry_run' => $dryRun, 'data' => $rows]);
     }
@@ -1574,19 +1588,28 @@ class ClassSessionController extends Controller
      */
     private function cancelLinkedScheduleExceptions(ClassSession $session): void
     {
+        $ids = $this->linkedScheduleExceptionIds($session);
+        if ($ids !== []) {
+            Schedule::query()->whereIn('id', $ids)->update(['status' => 'cancelled', 'updated_at' => now()]);
+        }
+    }
+
+    /** @return list<int> the schedule rows a cancel of this lesson cancels too; restore does not bring them back */
+    private function linkedScheduleExceptionIds(ClassSession $session): array
+    {
         // This hook is reached for every ClassSession cancellation. Only a
         // projected monthly exception owns an unmaterialized schedule row;
         // ordinary contract sessions and manually-created substitute sessions
         // must not cancel their same-day schedule assignments.
         if (!$this->isProjectedMonthlyExceptionSession($session)) {
-            return;
+            return [];
         }
 
         $date = $session->SessionDate ? substr((string) $session->SessionDate, 0, 10) : null;
         $start = substr((string) $session->StartTime, 0, 5);
         $end = substr((string) $session->EndTime, 0, 5);
         if (!$date || $start === '') {
-            return;
+            return [];
         }
 
         $query = Schedule::query()
@@ -1599,16 +1622,9 @@ class ClassSessionController extends Controller
             $query->where('end_time', 'like', $end . '%');
         }
 
-        $schedules = $query->get()
+        return $query->get()
             ->filter(fn (Schedule $schedule): bool => $this->isCancelableProjectedExceptionSchedule($schedule, $date, $session))
-            ->values();
-        if ($schedules->isEmpty()) {
-            return;
-        }
-
-        Schedule::query()
-            ->whereIn('id', $schedules->pluck('id')->all())
-            ->update(['status' => 'cancelled', 'updated_at' => now()]);
+            ->map(fn (Schedule $schedule): int => (int) $schedule->getKey())->values()->all();
     }
 
     private function isProjectedMonthlyExceptionSession(ClassSession $session): bool
