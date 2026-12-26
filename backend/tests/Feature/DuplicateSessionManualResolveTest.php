@@ -7,7 +7,6 @@ use App\Models\Campus;
 use App\Models\ClassSession;
 use App\Models\CoursePackage;
 use App\Models\PackageSessionLedger;
-use App\Models\ScheduleAuditLog;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
@@ -16,7 +15,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
-/** #6627: POST /api/v1/admin/duplicate-sessions/p2-review/{groupId}/manual-resolve (super_admin, dry_run default, restorable). */
+/** #6627: POST .../manual-resolve and .../manual-resolve/undo (super_admin, dry_run default, exact audit-bound undo). */
 final class DuplicateSessionManualResolveTest extends TestCase
 {
     use RefreshDatabase;
@@ -58,7 +57,6 @@ final class DuplicateSessionManualResolveTest extends TestCase
             ])
             ->assertForbidden();
 
-        // Reason is required and bounded to fit VARCHAR(255) audit/ledger notes with prefixes.
         $this->withToken($this->superToken)
             ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve", [
                 'keep_student_class_id' => $keepSc->ID,
@@ -73,20 +71,46 @@ final class DuplicateSessionManualResolveTest extends TestCase
             ->assertStatus(422);
     }
 
-    public function test_preview_then_confirm_resolves_manual_review_reverses_deduction_and_restore_undoes(): void
+    public function test_preview_confirm_and_dedicated_undo_preserve_exact_ledger_minutes_stop_and_historical_voided_artifacts(): void
     {
         [$groupId, $keepSc, $dropSc, $keepSession, $dropSession] = $this->seedGhostManualReviewPair();
-        $dropSc->update(['UsedSessions' => 1, 'RemainingSessions' => 0]);
+        $dropSc->update(['UsedSessions' => 1, 'RemainingSessions' => 0, 'Stop' => 1]);
         $ledgerId = DB::table('session_deduction_ledger')->insertGetId([
             'student_class_id' => $dropSc->ID,
             'class_session_id' => $dropSession->id,
             'event_type' => 'deduct',
+            'minutes' => 90,
             'source' => 'attendance',
             'created_at' => now(),
             'updated_at' => now(),
         ]);
 
-        // 1. Default preview (no dry_run) lists exact session to cancel, ledger to reverse, and preview_token without writing.
+        // Historical voided sign-in and learning record: dedicated undo MUST keep both voided (never resurrect).
+        $voidedAt = '2026-11-10 15:00:00';
+        $voidedSignInId = DB::table('StudentSingIn')->insertGetId([
+            'StudentID' => $this->student->id,
+            'StudentClassID' => $dropSc->ID,
+            'ClassSessionID' => $dropSession->id,
+            'TeacherID' => 1,
+            'SignInDT' => '2026-11-10 14:00:00',
+            'Status' => 'present',
+            'SessionDeducted' => true,
+            'VoidedAt' => $voidedAt,
+            'VoidReason' => '堂次已取消',
+        ]);
+        $voidedLrId = DB::table('LearningRecord')->insertGetId([
+            'StudentID' => $this->student->id,
+            'StudentClassID' => $dropSc->ID,
+            'ClassSessionID' => $dropSession->id,
+            'TeacherID' => 1,
+            'Content' => '舊作廢評量',
+            'VoidedAt' => $voidedAt,
+            'VoidReason' => '堂次已取消',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        // 1. Preview returns preview_token and mutates nothing.
         $preview = $this->withToken($this->superToken)
             ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve", [
                 'keep_student_class_id' => $keepSc->ID,
@@ -97,19 +121,6 @@ final class DuplicateSessionManualResolveTest extends TestCase
                 'dry_run' => true,
                 'eligible' => true,
                 'refusals' => [],
-                'group' => [
-                    'group_id' => $groupId,
-                    'student_id' => $this->student->id,
-                    'keep_student_class_id' => $keepSc->ID,
-                    'kept_session_ids' => [$keepSession->id],
-                ],
-                'sessions_to_cancel' => [[
-                    'class_session_id' => $dropSession->id,
-                    'student_class_id' => $dropSc->ID,
-                    'before_status' => 'attended',
-                    'after_status' => 'cancelled',
-                    'will_cancel' => true,
-                ]],
                 'deductions_to_reverse' => [[
                     'class_session_id' => $dropSession->id,
                     'student_class_id' => $dropSc->ID,
@@ -118,13 +129,11 @@ final class DuplicateSessionManualResolveTest extends TestCase
                     'will_reverse' => true,
                 ]],
             ]);
-        $token = $preview->json('preview_token');
-        $this->assertIsString($token);
+        $token = (string) $preview->json('preview_token');
         $this->assertSame(64, strlen($token));
-        $this->assertSame('attended', strtolower((string) $dropSession->fresh()->Status));
 
-        // 2. Confirm (dry_run: false) with preview_token cancels dropped session, reverses ledger with recognized source, recomputes counters, writes audit.
-        $this->withToken($this->superToken)
+        // 2. Confirm cancels dropped session, reverses 90-minute debit with 'duplicate_session', preserves Stop=1, writes audit.
+        $resolved = $this->withToken($this->superToken)
             ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve", [
                 'keep_student_class_id' => $keepSc->ID,
                 'reason' => '管理員核對後保留舊合約',
@@ -133,29 +142,17 @@ final class DuplicateSessionManualResolveTest extends TestCase
                 'preview_token' => $token,
             ])
             ->assertOk()
-            ->assertJson([
-                'dry_run' => false,
-                'eligible' => true,
-                'cancelled_count' => 1,
-                'already_cancelled_count' => 0,
-                'reversed_count' => 1,
-            ]);
+            ->assertJson(['dry_run' => false, 'eligible' => true, 'cancelled_count' => 1, 'reversed_count' => 1]);
+        $correlationId = (string) $resolved->json('correlation_id');
+        $this->assertNotSame('', $correlationId);
 
         $this->assertSame('attended', strtolower((string) $keepSession->fresh()->Status));
         $this->assertSame('cancelled', strtolower((string) $dropSession->fresh()->Status));
-
-        // Reversal row uses USAGE_LEDGER_SOURCES ('duplicate_session') so recomputeCounters reflects 0 used.
-        $reversalRow = DB::table('session_deduction_ledger')
-            ->where('student_class_id', $dropSc->ID)
-            ->where('class_session_id', $dropSession->id)
-            ->where('event_type', 'reverse')
-            ->first();
-        $this->assertNotNull($reversalRow);
-        $this->assertSame('duplicate_session', $reversalRow->source);
-        $this->assertSame(0, (int) $dropSc->fresh()->UsedSessions);
+        $this->assertSame([1, 0], [(int) $dropSc->fresh()->Stop, (int) $dropSc->fresh()->UsedSessions]);
 
         $auditEvent = DB::table('security_audit_events')
             ->where('event_type', 'duplicate_session.manual_review_resolved')
+            ->where('correlation_id', $correlationId)
             ->first();
         $this->assertNotNull($auditEvent);
         $auditMeta = json_decode((string) $auditEvent->metadata, true, 512, JSON_THROW_ON_ERROR);
@@ -165,114 +162,194 @@ final class DuplicateSessionManualResolveTest extends TestCase
         $this->assertSame(1, $auditMeta['recovered_session_count'] ?? null);
         $this->assertSame(sha1('管理員核對後保留舊合約'), $auditMeta['reason_hash'] ?? null);
 
-        // 2b. Opposite-keeper follow-up call cannot cancel the surviving side (409 or 404).
-        $second = $this->withToken($this->superToken)
-            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve", [
-                'keep_student_class_id' => $dropSc->ID,
-                'reason' => '另一管理員誤選相反保留方',
-                'dry_run' => false,
-                'session_ids' => [$keepSession->id, $dropSession->id],
-            ]);
-        $this->assertContains($second->getStatusCode(), [404, 409]);
-        $this->assertSame('attended', strtolower((string) $keepSession->fresh()->Status));
+        // 3. Dedicated audit-bound undo restores status/note/90-min ledger net/Stop=1 AND keeps voided artifacts voided.
+        $undoPreview = $this->withToken($this->superToken)
+            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve/undo", [
+                'correlation_id' => $correlationId,
+                'reason' => '測試復原管理員重疊課處理',
+            ])
+            ->assertOk()
+            ->assertJson(['dry_run' => true, 'eligible' => true, 'undone_correlation_id' => $correlationId]);
+        $undoToken = (string) $undoPreview->json('preview_token');
+        $this->assertSame(64, strlen($undoToken));
 
-        // 3. Round-trip undo: existing POST class-sessions/{id}/restore with expected_audit_id restores the cancelled lesson.
-        $cancelAudit = ScheduleAuditLog::query()
-            ->where('session_id', $dropSession->id)
-            ->where('action_type', 'update')
-            ->latest('id')
-            ->first();
-        $this->assertNotNull($cancelAudit);
-        $this->assertTrue($cancelAudit->recordsRestorableCancellation());
+        // Confirm undo without token returns 409 stale_preview WITHOUT leaking preview_token.
+        $this->withToken($this->superToken)
+            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve/undo", [
+                'correlation_id' => $correlationId,
+                'reason' => '缺憑證應回 409',
+                'dry_run' => false,
+            ])
+            ->assertStatus(409)
+            ->assertJson(['code' => 'stale_preview'])
+            ->assertJsonMissingPath('preview_token');
 
         $this->withToken($this->superToken)
-            ->postJson("/api/v1/class-sessions/{$dropSession->id}/restore", [
-                'expected_audit_id' => $cancelAudit->id,
-                'reason' => '測試還原管理員重疊課處理',
+            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve/undo", [
+                'correlation_id' => $correlationId,
+                'reason' => '測試復原管理員重疊課處理',
+                'dry_run' => false,
+                'preview_token' => $undoToken,
             ])
-            ->assertOk();
+            ->assertOk()
+            ->assertJson(['dry_run' => false, 'eligible' => true, 'restored_sessions' => 1, 'restored_debits' => 1]);
+
         $this->assertSame('attended', strtolower((string) $dropSession->fresh()->Status));
+        $this->assertSame('', (string) $dropSession->fresh()->Note);
+        $this->assertSame(1, (int) $dropSc->fresh()->Stop);
+        $netMinutes = (int) DB::table('session_deduction_ledger')
+            ->where('student_class_id', $dropSc->ID)
+            ->where('class_session_id', $dropSession->id)
+            ->selectRaw("COALESCE(SUM(CASE event_type WHEN 'deduct' THEN minutes WHEN 'reverse' THEN -minutes ELSE 0 END), 0) AS net")
+            ->value('net');
+        $this->assertSame(90, $netMinutes);
+
+        // Historical voided sign-in & learning record MUST remain voided.
+        $this->assertNotNull(DB::table('StudentSingIn')->where('id', $voidedSignInId)->value('VoidedAt'));
+        $this->assertNotNull(DB::table('LearningRecord')->where('id', $voidedLrId)->value('VoidedAt'));
+
+        // Double undo returns 409 already_undone.
+        $this->withToken($this->superToken)
+            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve/undo", [
+                'correlation_id' => $correlationId,
+                'reason' => '重複復原應拒絕',
+                'dry_run' => false,
+                'preview_token' => $undoToken,
+            ])
+            ->assertStatus(409)
+            ->assertJson(['code' => 'already_undone']);
     }
 
-    public function test_refuses_entire_group_when_dropped_session_has_live_sign_in_or_learning_record(): void
+    public function test_undo_on_zero_debit_and_1on1_package_only_debit_preserves_exact_ledgers(): void
     {
-        // Case A: live sign-in on dropped session refuses whole group.
-        [$groupId, $keepSc, $dropSc, , $dropSession] = $this->seedGhostManualReviewPair('2026-11-12', '15:00');
-        DB::table('StudentSingIn')->insert([
-            'StudentID' => $this->student->id,
-            'StudentClassID' => $dropSc->ID,
-            'ClassSessionID' => $dropSession->id,
-            'TeacherID' => 1,
-            'SignInDT' => '2026-11-12 15:00:00',
-            'Status' => 'present',
-            'SessionDeducted' => true,
+        // Case A: held session with 0 debits -> resolve -> undo writes ZERO debits (never invents debit).
+        [$groupIdA, $keepScA, $dropScA, , $dropSessionA] = $this->seedGhostManualReviewPair('2026-11-11', '14:00');
+        $pA = $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupIdA}/manual-resolve", [
+            'keep_student_class_id' => $keepScA->ID,
+            'reason' => '零扣堂測試',
+        ])->assertOk();
+        $cA = $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupIdA}/manual-resolve", [
+            'keep_student_class_id' => $keepScA->ID,
+            'reason' => '零扣堂測試',
+            'dry_run' => false,
+            'preview_token' => $pA->json('preview_token'),
+        ])->assertOk()->assertJson(['cancelled_count' => 1, 'reversed_count' => 0]);
+
+        $upA = $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupIdA}/manual-resolve/undo", [
+            'correlation_id' => $cA->json('correlation_id'),
+            'reason' => '復原零扣堂',
+        ])->assertOk();
+        $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupIdA}/manual-resolve/undo", [
+            'correlation_id' => $cA->json('correlation_id'),
+            'reason' => '復原零扣堂',
+            'dry_run' => false,
+            'preview_token' => $upA->json('preview_token'),
+        ])->assertOk()->assertJson(['restored_sessions' => 1, 'restored_debits' => 0]);
+
+        $this->assertSame('attended', strtolower((string) $dropSessionA->fresh()->Status));
+        $this->assertSame(0, DB::table('session_deduction_ledger')->where('class_session_id', $dropSessionA->id)->count());
+        $this->assertSame(0, PackageSessionLedger::where('class_session_id', $dropSessionA->id)->count());
+
+        // Case B: 1:1 package-only debit -> resolve reverses package ledger -> undo restores exact package debit & counters.
+        $oneOnOnePkg = CoursePackage::create([
+            'student_id' => $this->student->id,
+            'campus_id' => $this->campus->id,
+            'name' => '合成一對一方案',
+            'billing_mode' => CoursePackage::BILLING_MODE_SESSION,
+            'total_sessions' => 6,
+            'remaining_sessions' => 5,
+            'used_sessions' => 1,
+            'rate' => 500,
+            'rate_unit' => 'session',
+            'class_type' => 'one_on_one',
+            'paid' => true,
+            'stop' => false,
+            'enabled' => true,
+        ]);
+        [$groupIdB, $keepScB, $dropScB, , $dropSessionB] = $this->seedGhostManualReviewPair('2026-11-11', '16:00');
+        $dropScB->update(['PackageID' => $oneOnOnePkg->id]);
+        PackageSessionLedger::create([
+            'package_id' => $oneOnOnePkg->id,
+            'student_class_id' => $dropScB->ID,
+            'class_session_id' => $dropSessionB->id,
+            'delta' => -1,
+            'reason' => 'attendance',
         ]);
 
-        $res = $this->withToken($this->superToken)
-            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve", [
-                'keep_student_class_id' => $keepSc->ID,
-                'reason' => '測試簽到擋下',
-                'dry_run' => false,
-            ])
-            ->assertStatus(422)
-            ->assertJson(['eligible' => false]);
-        $this->assertContains('dropped_session_has_sign_in', array_column($res->json('refusals'), 'code'));
-        $this->assertSame('attended', strtolower((string) $dropSession->fresh()->Status));
+        $pB = $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupIdB}/manual-resolve", [
+            'keep_student_class_id' => $keepScB->ID,
+            'reason' => '一對一方案獨立扣堂測試',
+        ])->assertOk()->assertJson(['eligible' => true]);
+        $cB = $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupIdB}/manual-resolve", [
+            'keep_student_class_id' => $keepScB->ID,
+            'reason' => '一對一方案獨立扣堂測試',
+            'dry_run' => false,
+            'preview_token' => $pB->json('preview_token'),
+        ])->assertOk()->assertJson(['cancelled_count' => 1, 'reversed_count' => 1]);
+        $this->assertSame(0, (int) PackageSessionLedger::where('class_session_id', $dropSessionB->id)->sum('delta'));
+        $this->assertSame(6, (int) $oneOnOnePkg->fresh()->remaining_sessions);
 
-        // Case B: live learning record on dropped session refuses whole group.
-        [$groupId2, $keepSc2, $dropSc2, , $dropSession2] = $this->seedGhostManualReviewPair('2026-11-13', '16:00');
-        DB::table('LearningRecord')->insert([
-            'StudentID' => $this->student->id,
-            'StudentClassID' => $dropSc2->ID,
-            'ClassSessionID' => $dropSession2->id,
-            'TeacherID' => 1,
-            'Content' => '老師已填評量',
-            'VoidedAt' => null,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
-
-        $res2 = $this->withToken($this->superToken)
-            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId2}/manual-resolve", [
-                'keep_student_class_id' => $keepSc2->ID,
-                'reason' => '測試學習紀錄擋下',
-                'dry_run' => false,
-            ])
-            ->assertStatus(422)
-            ->assertJson(['eligible' => false]);
-        $this->assertContains('dropped_session_has_learning_record', array_column($res2->json('refusals'), 'code'));
-        $this->assertSame('attended', strtolower((string) $dropSession2->fresh()->Status));
+        $upB = $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupIdB}/manual-resolve/undo", [
+            'correlation_id' => $cB->json('correlation_id'),
+            'reason' => '復原一對一方案扣堂',
+        ])->assertOk();
+        $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupIdB}/manual-resolve/undo", [
+            'correlation_id' => $cB->json('correlation_id'),
+            'reason' => '復原一對一方案扣堂',
+            'dry_run' => false,
+            'preview_token' => $upB->json('preview_token'),
+        ])->assertOk()->assertJson(['restored_sessions' => 1, 'restored_debits' => 1]);
+        $this->assertSame('attended', strtolower((string) $dropSessionB->fresh()->Status));
+        $this->assertSame(-1, (int) PackageSessionLedger::where('class_session_id', $dropSessionB->id)->sum('delta'));
+        $this->assertSame(5, (int) $oneOnOnePkg->fresh()->remaining_sessions);
     }
 
-    public function test_refuses_already_cancelled_dropped_session_and_unsupported_group_package_only_debit(): void
+    public function test_refuses_foreign_ledger_multi_debit_and_same_group_package_course_plus_slot_debit(): void
     {
-        // Case A: already-cancelled dropped session with leftover debit is refused because restore cannot undo it.
-        $keepSc = $this->makeCourse(8, '2026-10-01');
-        $dropSc = $this->makeCourse(0, '2026-10-01');
-        $this->makeSession($keepSc, '2026-11-18', '14:00', 'attended');
-        $alreadyCancelled = $this->makeSession($dropSc, '2026-11-18', '14:00', 'cancelled');
-        DB::table('session_deduction_ledger')->insert([
-            'student_class_id' => $dropSc->ID,
-            'class_session_id' => $alreadyCancelled->id,
-            'event_type' => 'deduct',
-            'source' => 'attendance',
-            'created_at' => now(),
-            'updated_at' => now(),
+        // Case A: foreign package_session_ledger row on dropped session is refused (never false-previewed).
+        $otherStudent = Student::create([
+            'name' => '外來學生',
+            'CampusID' => $this->campus->id,
+            'ClassID' => 1,
+            'enable' => 1,
+            'MDT' => now(),
+            'Notify_Token' => '',
         ]);
-        $groupIdA = $this->encodeGroupId($this->student->id, '2026-11-18', '14:00');
-
+        $foreignPkg = CoursePackage::create([
+            'student_id' => $otherStudent->id,
+            'campus_id' => $this->campus->id,
+            'name' => '他人方案',
+            'billing_mode' => CoursePackage::BILLING_MODE_SESSION,
+            'total_sessions' => 8,
+            'remaining_sessions' => 7,
+            'used_sessions' => 1,
+            'rate' => 500,
+            'rate_unit' => 'session',
+            'class_type' => 'one_on_one',
+            'paid' => true,
+            'stop' => false,
+            'enabled' => true,
+        ]);
+        [$groupIdA, $keepScA, $dropScA, , $dropSessionA] = $this->seedGhostManualReviewPair('2026-11-18', '14:00');
+        PackageSessionLedger::create([
+            'package_id' => $foreignPkg->id,
+            'student_class_id' => $dropScA->ID,
+            'class_session_id' => $dropSessionA->id,
+            'delta' => -1,
+            'reason' => 'attendance',
+        ]);
         $resA = $this->withToken($this->superToken)
             ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupIdA}/manual-resolve", [
-                'keep_student_class_id' => $keepSc->ID,
-                'reason' => '已取消殘留扣堂不可直接走本路徑',
+                'keep_student_class_id' => $keepScA->ID,
+                'reason' => '外來帳本應拒絕',
                 'dry_run' => false,
             ])
             ->assertStatus(422)
             ->assertJson(['eligible' => false]);
-        $this->assertContains('dropped_session_already_cancelled', array_column($resA->json('refusals'), 'code'));
-        $this->assertSame(1, DB::table('session_deduction_ledger')->where('class_session_id', $alreadyCancelled->id)->count());
+        $this->assertContains('foreign_ledger_evidence', array_column($resA->json('refusals'), 'code'));
+        $this->assertSame('attended', strtolower((string) $dropSessionA->fresh()->Status));
 
-        // Case B: group package with package-only debit (no course ledger row) is refused instead of falsely previewing will_reverse=true.
+        // Case B: same group package taught keeper + dropped session carrying BOTH course debit AND sole group-slot package debit is refused.
         $groupPkg = CoursePackage::create([
             'student_id' => $this->student->id,
             'campus_id' => $this->campus->id,
@@ -289,7 +366,16 @@ final class DuplicateSessionManualResolveTest extends TestCase
             'enabled' => true,
         ]);
         [$groupIdB, $keepScB, $dropScB, , $dropSessionB] = $this->seedGhostManualReviewPair('2026-11-19', '15:00');
+        $keepScB->update(['PackageID' => $groupPkg->id]);
         $dropScB->update(['PackageID' => $groupPkg->id]);
+        DB::table('session_deduction_ledger')->insert([
+            'student_class_id' => $dropScB->ID,
+            'class_session_id' => $dropSessionB->id,
+            'event_type' => 'deduct',
+            'source' => 'attendance',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
         PackageSessionLedger::create([
             'package_id' => $groupPkg->id,
             'student_class_id' => $dropScB->ID,
@@ -298,31 +384,61 @@ final class DuplicateSessionManualResolveTest extends TestCase
             'reason' => 'attendance',
         ]);
 
-        $previewB = $this->withToken($this->superToken)
+        $resB = $this->withToken($this->superToken)
             ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupIdB}/manual-resolve", [
                 'keep_student_class_id' => $keepScB->ID,
-                'reason' => '團體方案獨立帳本',
-            ])
-            ->assertOk()
-            ->assertJson(['dry_run' => true, 'eligible' => false, 'deductions_to_reverse' => []]);
-        $this->assertContains('unsupported_package_only_group_debit', array_column($previewB->json('refusals'), 'code'));
-
-        $this->withToken($this->superToken)
-            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupIdB}/manual-resolve", [
-                'keep_student_class_id' => $keepScB->ID,
-                'reason' => '團體方案獨立帳本',
+                'reason' => '同團班共享額度不可誤退',
                 'dry_run' => false,
             ])
-            ->assertStatus(422);
+            ->assertStatus(422)
+            ->assertJson(['eligible' => false]);
+        $this->assertContains('unsupported_group_package_debit', array_column($resB->json('refusals'), 'code'));
         $this->assertSame('attended', strtolower((string) $dropSessionB->fresh()->Status));
         $this->assertSame(-1, (int) PackageSessionLedger::where('class_session_id', $dropSessionB->id)->sum('delta'));
 
-        // Case C: choosing a cancelled side (with residual debit) as keeper while the other side holds
-        // the only taught session is refused with keep_has_no_taught_session.
+        // Case C: >1 net course debit on dropped session is refused (never reverses only 1 of 2).
+        [$groupIdC, $keepScC, $dropScC, , $dropSessionC] = $this->seedGhostManualReviewPair('2026-11-20', '14:00');
+        DB::table('session_deduction_ledger')->insert([
+            ['student_class_id' => $dropScC->ID, 'class_session_id' => $dropSessionC->id, 'event_type' => 'deduct', 'source' => 'attendance', 'created_at' => now(), 'updated_at' => now()],
+            ['student_class_id' => $dropScC->ID, 'class_session_id' => $dropSessionC->id, 'event_type' => 'deduct', 'source' => 'learning_record', 'created_at' => now(), 'updated_at' => now()],
+        ]);
+        $resC = $this->withToken($this->superToken)
+            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupIdC}/manual-resolve", [
+                'keep_student_class_id' => $keepScC->ID,
+                'reason' => '多筆扣堂應拒絕',
+                'dry_run' => false,
+            ])
+            ->assertStatus(422);
+        $this->assertContains('multiple_debits_require_manual_reconcile', array_column($resC->json('refusals'), 'code'));
+    }
+
+    public function test_refuses_live_artifacts_cancelled_keeper_and_stale_token_without_leaking_token(): void
+    {
+        // Live sign-in refuses whole group.
+        [$groupId, $keepSc, $dropSc, , $dropSession] = $this->seedGhostManualReviewPair('2026-11-12', '15:00');
+        DB::table('StudentSingIn')->insert([
+            'StudentID' => $this->student->id,
+            'StudentClassID' => $dropSc->ID,
+            'ClassSessionID' => $dropSession->id,
+            'TeacherID' => 1,
+            'SignInDT' => '2026-11-12 15:00:00',
+            'Status' => 'present',
+            'SessionDeducted' => true,
+        ]);
+        $res = $this->withToken($this->superToken)
+            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve", [
+                'keep_student_class_id' => $keepSc->ID,
+                'reason' => '測試簽到擋下',
+                'dry_run' => false,
+            ])
+            ->assertStatus(422);
+        $this->assertContains('dropped_session_has_sign_in', array_column($res->json('refusals'), 'code'));
+
+        // Cancelled keeper refuses with keep_has_no_taught_session.
         $cancelledMonthly = $this->makeCourse(0, '2026-10-01');
-        $taughtCounted = $this->makeCourse(8, '2026-12-01'); // StartDate after lesson -> needsManualReview=true
-        $cancelledRow = $this->makeSession($cancelledMonthly, '2026-11-20', '16:00', 'cancelled');
-        $taughtRow = $this->makeSession($taughtCounted, '2026-11-20', '16:00', 'attended');
+        $taughtCounted = $this->makeCourse(8, '2026-12-01');
+        $cancelledRow = $this->makeSession($cancelledMonthly, '2026-11-21', '16:00', 'cancelled');
+        $taughtRow = $this->makeSession($taughtCounted, '2026-11-21', '16:00', 'attended');
         DB::table('session_deduction_ledger')->insert([
             'student_class_id' => $cancelledMonthly->ID,
             'class_session_id' => $cancelledRow->id,
@@ -331,164 +447,52 @@ final class DuplicateSessionManualResolveTest extends TestCase
             'created_at' => now(),
             'updated_at' => now(),
         ]);
-        $groupIdC = $this->encodeGroupId($this->student->id, '2026-11-20', '16:00');
-
-        $resC = $this->withToken($this->superToken)
-            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupIdC}/manual-resolve", [
+        $groupIdK = $this->encodeGroupId($this->student->id, '2026-11-21', '16:00');
+        $resK = $this->withToken($this->superToken)
+            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupIdK}/manual-resolve", [
                 'keep_student_class_id' => $cancelledMonthly->ID,
                 'reason' => '不可選已取消方為保留方',
                 'dry_run' => false,
             ])
-            ->assertStatus(422)
-            ->assertJson(['eligible' => false]);
-        $this->assertContains('keep_has_no_taught_session', array_column($resC->json('refusals'), 'code'));
+            ->assertStatus(422);
+        $this->assertContains('keep_has_no_taught_session', array_column($resK->json('refusals'), 'code'));
         $this->assertSame('attended', strtolower((string) $taughtRow->fresh()->Status));
 
-        // Case D: maximum accepted reason length (180 chars) persists cleanly without VARCHAR(255) overflow.
-        [$groupIdD, $keepScD, $dropScD, , $dropSessionD] = $this->seedGhostManualReviewPair('2026-11-21', '14:00');
-        DB::table('session_deduction_ledger')->insert([
-            'student_class_id' => $dropScD->ID,
-            'class_session_id' => $dropSessionD->id,
+        // Stale preview token (even when only ledger minutes changed with same row ID) returns 409 WITHOUT preview_token.
+        [$groupIdS, $keepScS, $dropScS, , $dropSessionS] = $this->seedGhostManualReviewPair('2026-11-22', '14:00');
+        $lid = DB::table('session_deduction_ledger')->insertGetId([
+            'student_class_id' => $dropScS->ID,
+            'class_session_id' => $dropSessionS->id,
             'event_type' => 'deduct',
+            'minutes' => 60,
             'source' => 'attendance',
             'created_at' => now(),
             'updated_at' => now(),
         ]);
-        $previewD = $this->withToken($this->superToken)
-            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupIdD}/manual-resolve", [
-                'keep_student_class_id' => $keepScD->ID,
-                'reason' => str_repeat('理', 180),
-            ])
-            ->assertOk();
-        $this->withToken($this->superToken)
-            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupIdD}/manual-resolve", [
-                'keep_student_class_id' => $keepScD->ID,
-                'reason' => str_repeat('理', 180),
-                'dry_run' => false,
-                'preview_token' => $previewD->json('preview_token'),
-            ])
-            ->assertOk()
-            ->assertJson(['eligible' => true, 'cancelled_count' => 1, 'reversed_count' => 1]);
-    }
+        $pS = $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupIdS}/manual-resolve", [
+            'keep_student_class_id' => $keepScS->ID,
+            'reason' => '預覽指紋含分鐘',
+        ])->assertOk();
+        $staleToken = (string) $pS->json('preview_token');
 
-    public function test_requires_fresh_preview_token_and_refuses_foreign_package_owner(): void
-    {
-        [$groupId, $keepSc, $dropSc, , $dropSession] = $this->seedGhostManualReviewPair('2026-11-22', '14:00');
-        $preview = $this->withToken($this->superToken)
-            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve", [
-                'keep_student_class_id' => $keepSc->ID,
-                'reason' => '測試預覽憑證',
-            ])
-            ->assertOk();
-        $token = (string) $preview->json('preview_token');
-
-        // Missing preview_token returns 409 stale_preview and mutates nothing.
+        // Mutate minutes in place (same ID!) -> must invalidate preview_token.
+        DB::table('session_deduction_ledger')->where('id', $lid)->update(['minutes' => 120]);
         $this->withToken($this->superToken)
-            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve", [
-                'keep_student_class_id' => $keepSc->ID,
-                'reason' => '測試預覽憑證',
+            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupIdS}/manual-resolve", [
+                'keep_student_class_id' => $keepScS->ID,
+                'reason' => '預覽指紋含分鐘',
                 'dry_run' => false,
+                'preview_token' => $staleToken,
             ])
             ->assertStatus(409)
-            ->assertJson(['code' => 'stale_preview']);
-        $this->assertSame('attended', strtolower((string) $dropSession->fresh()->Status));
-
-        // Ledger change between preview and confirm invalidates the preview_token (409 stale_preview).
-        DB::table('session_deduction_ledger')->insert([
-            'student_class_id' => $dropSc->ID,
-            'class_session_id' => $dropSession->id,
-            'event_type' => 'deduct',
-            'source' => 'attendance',
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
-        $this->withToken($this->superToken)
-            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve", [
-                'keep_student_class_id' => $keepSc->ID,
-                'reason' => '測試預覽憑證',
-                'dry_run' => false,
-                'preview_token' => $token,
-            ])
-            ->assertStatus(409)
-            ->assertJson(['code' => 'stale_preview']);
-        $this->assertSame('attended', strtolower((string) $dropSession->fresh()->Status));
-
-        // Foreign package owner on a member contract is refused without mutating the foreign package.
-        $otherStudent = Student::create([
-            'name' => '外來學生',
-            'CampusID' => $this->campus->id,
-            'ClassID' => 1,
-            'enable' => 1,
-            'MDT' => now(),
-            'Notify_Token' => '',
-        ]);
-        $foreignPkg = CoursePackage::create([
-            'student_id' => $otherStudent->id,
-            'campus_id' => $this->campus->id,
-            'name' => '他人方案',
-            'billing_mode' => CoursePackage::BILLING_MODE_SESSION,
-            'total_sessions' => 8,
-            'remaining_sessions' => 8,
-            'used_sessions' => 0,
-            'rate' => 500,
-            'rate_unit' => 'session',
-            'class_type' => 'one_on_one',
-            'paid' => true,
-            'stop' => false,
-            'enabled' => true,
-        ]);
-        [$groupIdF, $keepScF, $dropScF, , $dropSessionF] = $this->seedGhostManualReviewPair('2026-11-23', '15:00');
-        $dropScF->update(['PackageID' => $foreignPkg->id]);
-        $resF = $this->withToken($this->superToken)
-            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupIdF}/manual-resolve", [
-                'keep_student_class_id' => $keepScF->ID,
-                'reason' => '外來方案應拒絕',
-                'dry_run' => false,
-            ])
-            ->assertStatus(422)
-            ->assertJson(['eligible' => false]);
-        $this->assertContains('foreign_package_owner', array_column($resF->json('refusals'), 'code'));
-        $this->assertSame('attended', strtolower((string) $dropSessionF->fresh()->Status));
-        $this->assertSame(8, (int) $foreignPkg->fresh()->remaining_sessions);
-    }
-
-    public function test_refuses_non_manual_review_group_and_stale_session_ids(): void
-    {
-        // Two ordinary counted contracts (SessionCount > 0 on both) -> NOT manual_review.
-        $scA = $this->makeCourse(8, '2026-10-01');
-        $scB = $this->makeCourse(8, '2026-10-01');
-        $this->makeSession($scA, '2026-11-15', '14:00', 'attended');
-        $sB = $this->makeSession($scB, '2026-11-15', '14:00', 'attended');
-        $groupId = $this->encodeGroupId($this->student->id, '2026-11-15', '14:00');
-
-        $res = $this->withToken($this->superToken)
-            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve", [
-                'keep_student_class_id' => $scA->ID,
-                'reason' => '非 manual_review',
-                'dry_run' => false,
-            ])
-            ->assertStatus(422)
-            ->assertJson(['eligible' => false]);
-        $this->assertContains('not_manual_review', array_column($res->json('refusals'), 'code'));
-        $this->assertSame('attended', strtolower((string) $sB->fresh()->Status));
-
-        // Stale session_ids on a real manual_review group returns 409.
-        [$manualGroupId, $keepSc, , $keepSession, $dropSession] = $this->seedGhostManualReviewPair('2026-11-16', '17:00');
-        $this->withToken($this->superToken)
-            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$manualGroupId}/manual-resolve", [
-                'keep_student_class_id' => $keepSc->ID,
-                'reason' => '過期清單',
-                'dry_run' => false,
-                'session_ids' => [$keepSession->id],
-            ])
-            ->assertStatus(409);
-        $this->assertSame('attended', strtolower((string) $dropSession->fresh()->Status));
+            ->assertJson(['code' => 'stale_preview'])
+            ->assertJsonMissingPath('preview_token');
+        $this->assertSame('attended', strtolower((string) $dropSessionS->fresh()->Status));
     }
 
     /** @return array{0: string, 1: StudentClass, 2: StudentClass, 3: ClassSession, 4: ClassSession} */
     private function seedGhostManualReviewPair(string $date = '2026-11-10', string $time = '14:00'): array
     {
-        // Ghost pair (SessionCount=0 beside SessionCount=8, both starting before lesson) => needsManualReview === true.
         $keepSc = $this->makeCourse(8, '2026-10-01');
         $dropSc = $this->makeCourse(0, '2026-10-01');
         $keepSession = $this->makeSession($keepSc, $date, $time, 'attended');

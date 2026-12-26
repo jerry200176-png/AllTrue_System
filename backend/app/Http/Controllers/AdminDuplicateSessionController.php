@@ -420,6 +420,49 @@ class AdminDuplicateSessionController extends Controller
         return response()->json($result['body'], $result['status']);
     }
 
+    /**
+     * POST /api/v1/admin/duplicate-sessions/p2-review/{groupId}/manual-resolve/undo
+     * #6627: super_admin-only audited inverse bound to a manual-resolve correlation_id.
+     */
+    public function undoManualResolveP2Review(Request $request, string $groupId, DuplicateSessionManualResolveService $resolver)
+    {
+        if ($request->attributes->get('auth_role') !== 'super_admin') {
+            return response()->json(['message' => 'Forbidden'], 403);
+        }
+
+        $input = $request->validate([
+            'correlation_id' => ['required', 'uuid'],
+            'reason' => ['required', 'string', 'min:1', 'max:180'],
+            'dry_run' => ['sometimes', 'required', 'boolean'],
+            'preview_token' => ['nullable', 'string', 'size:64'],
+        ]);
+
+        try {
+            [$studentId, $date, $time] = $this->decodeGroupId($groupId);
+        } catch (\InvalidArgumentException $e) {
+            return response()->json(['message' => '無效的群組識別碼'], 400);
+        }
+
+        // Only an explicit false writes.
+        $dryRun = !in_array($input['dry_run'] ?? true, [false, 0, '0'], true);
+        $actorId = (int) ($request->attributes->get('auth_user')->id ?? 0);
+        $previewToken = is_string($input['preview_token'] ?? null) ? $input['preview_token'] : null;
+
+        $result = $resolver->undo(
+            $groupId,
+            $studentId,
+            $date,
+            $time,
+            (string) $input['correlation_id'],
+            trim((string) $input['reason']),
+            $dryRun,
+            $actorId,
+            $previewToken
+        );
+
+        return response()->json($result['body'], $result['status']);
+    }
+
     // ── Helpers ──
 
     /** @return array<int,true> Session ids from the already campus-scoped review groups. */
