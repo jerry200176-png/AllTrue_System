@@ -1043,4 +1043,84 @@ class VerifyBugReproductionsTest extends TestCase
             $this->beginDatabaseTransaction();
         }
     }
+
+    /** #6590 item 8: shared count-package held lessons/group slots since 2026-04-15 without a net ledger debit (observe-only). */
+    public function test_package_under_debit_counts_uncredited_post_ledger_lessons_with_group_slot_dedup(): void
+    {
+        $sessionAt = static function (int $scId, string $status, string $date, string $start = '10:00:00'): int {
+            return DB::table('ClassSession')->insertGetId([
+                'StudentClassID' => $scId,
+                'SessionDate' => $date,
+                'StartTime' => $start,
+                'EndTime' => '12:00:00',
+                'Status' => $status,
+            ]);
+        };
+        $ledger = static function (int $pkg, int $scId, int $sessionId, int $delta, string $reason): void {
+            DB::table('package_session_ledger')->insert([
+                'package_id' => $pkg,
+                'student_class_id' => $scId,
+                'class_session_id' => $sessionId,
+                'delta' => $delta,
+                'reason' => $reason,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        };
+
+        // 1. Clean 1:1 package: debited lesson, cycle-#2 re-debited lesson, pre-ledger lesson, and non-held statuses -> 0.
+        $oneOnOne = $this->package();
+        $sc1 = $this->course(['PackageID' => $oneOnOne]);
+        $debited = $sessionAt($sc1, 'attended', '2026-12-01');
+        $ledger($oneOnOne, $sc1, $debited, -1, 'attendance');
+
+        $redebited = $sessionAt($sc1, 'completed', '2026-12-02');
+        $ledger($oneOnOne, $sc1, $redebited, -1, 'attendance');
+        $ledger($oneOnOne, $sc1, $redebited, 1, 'retro_leave');
+        $ledger($oneOnOne, $sc1, $redebited, -1, 'attendance#2');
+
+        $sessionAt($sc1, 'attended', '2026-04-14'); // pre-ledger cutoff -> excluded
+        foreach (['scheduled', 'leave', 'cancelled', 'absent'] as $i => $st) {
+            $sessionAt($sc1, $st, '2026-12-0' . (3 + $i));
+        }
+
+        // 2. Monthly package & disabled package -> excluded even without ledger rows.
+        $monthly = $this->package();
+        DB::table('course_packages')->where('id', $monthly)->update(['billing_mode' => 'date']);
+        $sessionAt($this->course(['PackageID' => $monthly]), 'attended', '2026-12-10');
+
+        $disabled = $this->package();
+        DB::table('course_packages')->where('id', $disabled)->update(['enabled' => 0]);
+        $sessionAt($this->course(['PackageID' => $disabled]), 'attended', '2026-12-10');
+
+        // 3. Group package (FR-003): two members at 10:00 with one debit covers the slot -> 0.
+        $group = $this->package();
+        DB::table('course_packages')->where('id', $group)->update(['class_type' => 'one_on_three']);
+        $gA = $this->course(['PackageID' => $group]);
+        $gB = $this->course(['PackageID' => $group]);
+        $gSlotOkA = $sessionAt($gA, 'attended', '2026-12-11', '10:00:00');
+        $sessionAt($gB, 'late', '2026-12-11', '10:00:30'); // same HH:MM slot -> covered by gSlotOkA
+        $ledger($group, $gA, $gSlotOkA, -1, 'attendance');
+
+        $this->assertSame(0, $this->condition('package_under_debit')['count']);
+
+        // 4. Four real under-debit cases:
+        //    (a) 1:1 attended lesson with no ledger row (+1)
+        $sessionAt($sc1, 'attended', '2026-12-12');
+        //    (b) 1:1 late lesson whose debit was reversed (+1)
+        $reversed = $sessionAt($sc1, 'late', '2026-12-13');
+        $ledger($oneOnOne, $sc1, $reversed, -1, 'attendance');
+        $ledger($oneOnOne, $sc1, $reversed, 1, 'retro_leave');
+        //    (c) Group slot with two held members and zero debits -> counts as 1 slot, not 2 (+1)
+        $sessionAt($gA, 'attended', '2026-12-14', '14:00:00');
+        $sessionAt($gB, 'completed', '2026-12-14', '14:00:00');
+        //    (d) Group slot whose debit carrier was reversed to leave while sibling stayed attended (+1)
+        $carrier = $sessionAt($gA, 'leave', '2026-12-15', '16:00:00');
+        $sessionAt($gB, 'attended', '2026-12-15', '16:00:00');
+        $ledger($group, $gA, $carrier, -1, 'attendance');
+        $ledger($group, $gA, $carrier, 1, 'retro_leave');
+
+        $row = $this->condition('package_under_debit');
+        $this->assertSame([4, false, 'OPEN'], [$row['count'], $row['enforced'], $row['state']]);
+    }
 }

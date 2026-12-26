@@ -546,6 +546,57 @@ class VerifyBugReproductions extends Command
                             HAVING COUNT(*) > 1
                           ) d",
             ],
+            [
+                // #6590 item 8: shared count-package held lessons (on or after the 2026-04-15 package ledger launch)
+                // carrying no net package_session_ledger debit. Group packages debit once per (SessionDate, HH:MM) slot
+                // (FR-003); non-group packages debit per lesson. Monthly and disabled packages are excluded. Observe-only.
+                'key' => 'package_under_debit',
+                'label' => 'Shared count-package held lessons/group slots since 2026-04-15 with no net package_session_ledger debit',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM (
+                            SELECT
+                              p.id AS package_id,
+                              CASE WHEN LOWER(TRIM(COALESCE(p.class_type, ''))) IN ('one_on_two','one_on_three','one_on_many','tutoring')
+                                   THEN CONCAT('g:', cs.SessionDate, ' ', COALESCE(SUBSTRING(cs.StartTime, 1, 5), ''))
+                                   ELSE CONCAT('s:', cs.id)
+                              END AS charge_unit,
+                              CASE WHEN LOWER(TRIM(COALESCE(p.class_type, ''))) IN ('one_on_two','one_on_three','one_on_many','tutoring')
+                                   THEN 1 ELSE 0
+                              END AS is_group,
+                              cs.SessionDate AS session_date,
+                              COALESCE(SUBSTRING(cs.StartTime, 1, 5), '') AS start_hm,
+                              MIN(cs.id) AS sample_session_id
+                            FROM course_packages p
+                            JOIN StudentClass sc ON sc.PackageID = p.id
+                            JOIN ClassSession cs ON cs.StudentClassID = sc.ID
+                            WHERE COALESCE(p.enabled, 1) = 1
+                              AND LOWER(TRIM(COALESCE(NULLIF(p.billing_mode, ''), 'count'))) = 'count'
+                              AND cs.SessionDate >= '2026-04-15'
+                              AND LOWER(TRIM(COALESCE(cs.Status, ''))) IN ('attended', 'completed', 'late')
+                            GROUP BY p.id, charge_unit, is_group, cs.SessionDate, start_hm
+                          ) u
+                          WHERE (
+                            u.is_group = 0
+                            AND COALESCE((
+                              SELECT SUM(l.delta)
+                              FROM package_session_ledger l
+                              WHERE l.package_id = u.package_id
+                                AND l.class_session_id = u.sample_session_id
+                            ), 0) >= 0
+                          ) OR (
+                            u.is_group = 1
+                            AND COALESCE((
+                              SELECT SUM(l.delta)
+                              FROM package_session_ledger l
+                              JOIN ClassSession cs2 ON cs2.id = l.class_session_id
+                              JOIN StudentClass sc2 ON sc2.ID = cs2.StudentClassID
+                              WHERE l.package_id = u.package_id
+                                AND sc2.PackageID = u.package_id
+                                AND cs2.SessionDate = u.session_date
+                                AND COALESCE(SUBSTRING(cs2.StartTime, 1, 5), '') = u.start_hm
+                            ), 0) >= 0
+                          )",
+            ],
         ];
     }
 
