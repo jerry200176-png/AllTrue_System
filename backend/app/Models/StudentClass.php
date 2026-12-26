@@ -155,6 +155,9 @@ class StudentClass extends Model
             if ($course->wasChanged(['settlement_locked_at', 'closed_reason'])) {
                 ClassSession::resetSettlementLockCache();
             }
+            if (!$course->wasRecentlyCreated && $course->wasChanged('StartDate')) {
+                \App\Services\StudentClassStartDateCorrection::noteOtherWriter($course);
+            }
         });
     }
 
