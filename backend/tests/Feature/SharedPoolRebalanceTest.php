@@ -65,7 +65,7 @@ class SharedPoolRebalanceTest extends TestCase
         $preview = $api->postJson($path, ['dry_run' => true])->assertOk()->assertJsonPath('dry_run', true);
         $this->assertSame([[6, 8], [6, 4]], collect($preview->json('subjects'))->map(fn ($s) => [$s['before'], $s['after']])->all());
         $this->assertSame($before, DB::table('ClassSession')->orderBy('id')->get()->toJson());
-        $api->postJson($path, ['dry_run' => false])->assertOk()->assertJsonPath('planned_after', 12);
+        $api->postJson($path, ['dry_run' => false, 'preview_token' => $preview->json('preview_token')])->assertOk()->assertJsonPath('planned_after', 12);
         $this->assertSame([8, 4], [$future($math)->count(), $future($english)->count()]);
         $this->assertEquals($account, DB::table('course_packages')->where('id', $pkgId)->first());
     }
@@ -109,7 +109,7 @@ class SharedPoolRebalanceTest extends TestCase
         $this->assertSame($rowsBefore, ClassSession::count(), 'a preview writes nothing');
         $this->assertSame([10, 0], [$future($math)->count(), $future($english)->count()]);
 
-        $api->postJson("/api/v1/course-packages/{$pkgId}/rebalance")->assertOk()->assertJsonPath('planned_after', 10);
+        $this->confirmPool($pkgId)->assertOk()->assertJsonPath('planned_after', 10);
         $this->assertSame([5, 5], [$future($math)->count(), $future($english)->count()]);
         $this->assertTrue(ClassSession::whereKey($mathFirst->id)->exists(), 'the exception lesson stays');
         $this->assertLessThanOrEqual($last->toDateString(), substr((string) $future($math)->last()->SessionDate, 0, 10), 'Math keeps its earliest dates');
@@ -122,7 +122,7 @@ class SharedPoolRebalanceTest extends TestCase
         // A manually booked subject is never refilled by the weekly fill, so its planned lessons must stay.
         $math->forceFill(['scheduling_policy' => \App\Services\ManualSessionBookingService::POLICY])->save();
 
-        $api->postJson("/api/v1/course-packages/{$pkgId}/rebalance")->assertOk();
+        $this->confirmPool($pkgId)->assertOk();
         $this->assertSame([10, 0], [$future($math)->count(), $future($english)->count()]);
     }
 
@@ -237,7 +237,7 @@ class SharedPoolRebalanceTest extends TestCase
         $this->assertSame([[0, 4], [6, 2]], collect($preview->json('subjects'))->map(fn ($s) => [$s['before'], $s['after']])->all());
         $this->assertSame($rows, DB::table('ClassSession')->orderBy('id')->get()->toJson(), 'a preview writes nothing');
 
-        $api->postJson("/api/v1/course-packages/{$pkgId}/rebalance")->assertOk()->assertJsonPath('planned_after', 6);
+        $this->confirmPool($pkgId)->assertOk()->assertJsonPath('planned_after', 6);
         // Only weekly days: nothing on today, a Saturday.
         $this->assertSame($this->at16('12-28', '01-01', '01-04', '01-08'), $this->plan($math));
         $this->assertSame($this->at16('12-30', '01-06'), $this->plan($english));
@@ -264,7 +264,7 @@ class SharedPoolRebalanceTest extends TestCase
             $this->lesson($math, '2026-12-28', 'cancelled'),
         ];
 
-        $api->postJson("/api/v1/course-packages/{$pkgId}/rebalance")->assertOk()->assertJsonPath('planned_after', 6);
+        $this->confirmPool($pkgId)->assertOk()->assertJsonPath('planned_after', 6);
         $this->assertSame(['12-27 10:00-11:00', ...$this->at16('01-01', '01-04')], $this->plan($math));
         $this->assertSame(['12-26 20:00-21:00', ...$this->at16('12-30', '01-06')], $this->plan($english));
         $this->assertSame(['scheduled', 'scheduled', 'cancelled'], array_map(fn (ClassSession $s): string => $s->fresh()->Status, $kept));
@@ -280,7 +280,7 @@ class SharedPoolRebalanceTest extends TestCase
         $before = [$this->plan($math), $this->plan($english)];
         $this->assertSame($this->at16('12-29')[0], $before[0][0], 'Math starts on a Tuesday');
 
-        $api->postJson("/api/v1/course-packages/{$pkgId}/rebalance")->assertOk()->assertJsonPath('planned_after', 12);
+        $this->confirmPool($pkgId)->assertOk()->assertJsonPath('planned_after', 12);
         $this->assertSame($before, [$this->plan($math), $this->plan($english)]);
     }
 
@@ -288,7 +288,7 @@ class SharedPoolRebalanceTest extends TestCase
     public function test_a_changed_total_adds_or_trims_at_the_pools_end(): void
     {
         [$api, $pkgId, $math, $english] = $this->renewedPool();
-        $api->postJson("/api/v1/course-packages/{$pkgId}/rebalance")->assertOk();
+        $this->confirmPool($pkgId)->assertOk();
 
         $api->putJson("/api/v1/course-packages/{$pkgId}", ['total_sessions' => 15])->assertOk();
         $this->assertSame($this->at16('12-28', '01-01', '01-04', '01-08', '01-11', '01-15'), $this->plan($math));
@@ -326,9 +326,138 @@ class SharedPoolRebalanceTest extends TestCase
         $this->assertStringContainsString('1 堂已標記「未上課不補課」', (string) $preview->json('shortfall_reason'));
         $this->assertSame($before, $state(), 'a preview writes nothing');
 
-        $api->postJson("/api/v1/course-packages/{$pkgId}/rebalance")->assertOk()->assertJsonPath('planned_after', 5);
+        $this->confirmPool($pkgId)->assertOk()->assertJsonPath('planned_after', 5);
         $this->assertSame($this->at16('12-28', '01-01', '01-04'), $this->plan($math));
         $this->assertSame($this->at16('12-30', '01-06'), $this->plan($english));
         $this->assertTrue($isMarked(), 'the mark survives');
+    }
+
+    private function confirmPool(int $id): \Illuminate\Testing\TestResponse
+    {
+        $url = "/api/v1/course-packages/{$id}/rebalance";
+        $token = $this->postJson($url, ['dry_run' => true])->assertOk()->json('preview_token');
+        return $this->postJson($url, ['dry_run' => false, 'preview_token' => $token]);
+    }
+
+    /** A count-only preview looks the same before and after class ends, but the actual teacher list changes. */
+    public function test_rebalance_requires_the_same_dates_even_when_subject_counts_match(): void
+    {
+        [$api, $id, $math] = $this->renewedPool();
+        $math->forceFill(['week' => 1, 'week1' => 6, 'week2' => null, 'time1' => '16:00:00', 'duration1' => 60])->save();
+        Carbon::setTestNow('2026-12-26 16:40:00');
+        $path = "/api/v1/course-packages/{$id}/rebalance";
+        $rows = fn () => DB::table('ClassSession')->orderBy('id')->get()->toJson();
+        $initial = $rows();
+        $preview = $api->postJson($path, ['dry_run' => true])->assertOk()->json();
+        $this->assertSame($initial, $rows());
+        $this->assertContains('2026-12-26 16:00–17:00', $preview['subjects'][0]['added']);
+        $this->assertNotEmpty($preview['subjects'][1]['removed']);
+        $this->assertSame('2026-12-26', $preview['today']);
+        Carbon::setTestNow('2026-12-26 17:00:00');
+        $later = $api->postJson($path, ['dry_run' => true])->assertOk()->json();
+        $this->assertSame(array_column($preview['subjects'], 'after'), array_column($later['subjects'], 'after'));
+        $this->assertNotSame($preview['subjects'][0]['added'], $later['subjects'][0]['added']);
+        $api->postJson($path, ['dry_run' => false, 'preview_token' => $preview['preview_token']])
+            ->assertConflict()->assertJsonPath('code', 'rebalance_changed');
+        $this->assertSame($initial, $rows());
+        $api->postJson($path, ['dry_run' => false, 'preview_token' => $later['preview_token']])->assertOk()
+            ->assertJsonPath('subjects', $later['subjects']);
+        $this->assertDatabaseMissing('ClassSession', ['StudentClassID' => $math->ID, 'SessionDate' => '2026-12-26']);
+    }
+
+    public function test_current_lesson_reaches_teacher_only_after_confirm_and_a_retry_never_replans_twice(): void
+    {
+        [$api, $id, $math] = $this->renewedPool();
+        $math->forceFill(['week' => 1, 'week1' => 6, 'week2' => null, 'time1' => '16:00:00', 'duration1' => 60])->save();
+        Carbon::setTestNow('2026-12-26 16:40:00');
+        $path = "/api/v1/course-packages/{$id}/rebalance";
+        $actor = $this->defaultHeaders['Authorization'];
+        $key = bin2hex(random_bytes(16));
+        UserCampus::create(['CampusID' => 1, 'UserID' => $math->TeacherID, 'Admin' => 0, 'Approved' => 1]);
+        AuthToken::create(['user_id' => $math->TeacherID, 'token' => $key, 'expires_at' => now()->addDay()]);
+        $today = fn () => collect($this->withToken($key)->getJson('/api/v1/class-sessions?start=2026-12-26&end=2026-12-26&per_page=500')
+            ->assertOk()->json('data'))->where('student_class_id', $math->ID)->values();
+        $snapshot = fn ($table) => DB::table($table)->orderBy('id')->get()->toJson();
+        $ledger = $snapshot('package_session_ledger');
+        $initial = $snapshot('ClassSession');
+        $this->assertCount(0, $today());
+        $preview = $api->withHeaders(['Authorization' => $actor])->postJson($path, ['dry_run' => true])->assertOk()->json();
+        $api->postJson($path, ['dry_run' => false])->assertConflict();
+        $this->assertCount(0, $today());
+        $this->assertSame($initial, $snapshot('ClassSession'));
+        $request = ['dry_run' => false, 'preview_token' => $preview['preview_token']];
+        $api->withHeaders(['Authorization' => $actor])->postJson($path, $request)->assertOk();
+        $once = $snapshot('ClassSession');
+        $api->postJson($path, $request)->assertConflict();
+        $this->assertSame($once, $snapshot('ClassSession'));
+        $this->assertSame($ledger, $snapshot('package_session_ledger'));
+        $rows = $today();
+        $this->assertCount(1, $rows);
+        $this->assertSame('scheduled', $rows[0]['status']);
+        $this->assertSame('16:00', substr($rows[0]['start_time'], 0, 5));
+        $this->assertFalse((bool) $rows[0]['subject_review_required']);
+    }
+
+    public function test_change_of_teacher_after_preview_refuses_confirmation(): void
+    {
+        [$api, $id, $math] = $this->renewedPool();
+        $path = "/api/v1/course-packages/{$id}/rebalance";
+        $request = ['dry_run' => false, 'preview_token' => $api->postJson($path, ['dry_run' => true])->assertOk()->json('preview_token')];
+        $before = DB::table('ClassSession')->orderBy('id')->get()->toJson();
+        $math->forceFill(['TeacherID' => User::create(['Name' => '代課', 'PSW' => 'x', 'type' => 'T', 'LoginName' => 'new@example.invalid', 'phone' => 900000050])->id])->save();
+        $api->postJson($path, $request)->assertConflict();
+        $api->postJson($path, ['dry_run' => false, 'preview_token' => 'unknown'])->assertConflict();
+        $this->assertSame($before, DB::table('ClassSession')->orderBy('id')->get()->toJson());
+    }
+
+    public function test_stale_campus_or_a_foreign_member_blocks_both_preview_and_write(): void
+    {
+        [$api, $id, $math, $english] = $this->renewedPool();
+        $path = "/api/v1/course-packages/{$id}/rebalance";
+        $body = ['dry_run' => false, 'preview_token' => $api->postJson($path, ['dry_run' => true])->assertOk()->json('preview_token')];
+        $initial = DB::table('ClassSession')->orderBy('id')->get()->toJson();
+        $owner = Student::findOrFail($math->StudentID);
+        $owner->forceFill(['CampusID' => 2])->save();
+        $api->postJson($path, ['dry_run' => true])->assertForbidden();
+        $api->postJson($path, $body)->assertForbidden();
+        $owner->forceFill(['CampusID' => 1])->save();
+        $other = Student::create(['name' => '測試學生二', 'CampusID' => 2, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        $english->forceFill(['StudentID' => $other->id])->save();
+        $api->postJson($path, ['dry_run' => true])->assertForbidden();
+        $api->postJson($path, $body)->assertForbidden();
+        self::assertSame($initial, DB::table('ClassSession')->orderBy('id')->get()->toJson());
+    }
+
+    public function test_another_director_or_a_changed_protected_slot_cannot_apply_an_old_preview(): void
+    {
+        [$api, $id, , $english] = $this->renewedPool();
+        $path = "/api/v1/course-packages/{$id}/rebalance";
+        $who = $this->defaultHeaders['Authorization'];
+        $preview = $api->postJson($path, ['dry_run' => true])->assertOk()->json();
+        $body = ['dry_run' => false, 'preview_token' => $preview['preview_token']];
+        $director = User::create(['LoginName' => 'director-2@example.invalid', 'Name' => '第二位主任', 'PSW' => 'x', 'type' => 'A', 'phone' => 900000072]);
+        UserCampus::create(['CampusID' => 1, 'UserID' => $director->id, 'Admin' => 1, 'Approved' => 1]);
+        $key = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $director->id, 'token' => $key, 'expires_at' => now()->addDay()]);
+        $api->withToken($key)->postJson($path, ['dry_run' => true])->assertOk();
+        $api->postJson($path, $body)->assertConflict();
+        $fixed = ClassSession::where('StudentClassID', $english->ID)->where('Status', 'scheduled')->orderBy('id')->firstOrFail();
+        $fixed->forceFill(['IsContractException' => 1])->save();
+        $initial = DB::table('ClassSession')->orderBy('id')->get()->toJson();
+        $api->withHeaders(['Authorization' => $who])->postJson($path, $body)->assertConflict();
+        self::assertSame($initial, DB::table('ClassSession')->orderBy('id')->get()->toJson());
+    }
+
+    public function test_another_write_that_changes_usage_invalidates_the_preview_even_before_replanning(): void
+    {
+        [$api, $id] = $this->renewedPool();
+        $path = "/api/v1/course-packages/{$id}/rebalance";
+        $preview = $api->postJson($path, ['dry_run' => true])->assertOk()->json();
+        $body = ['dry_run' => false, 'preview_token' => $preview['preview_token']];
+        DB::table('course_packages')->where('id', $id)->update(['used_sessions' => 7, 'remaining_sessions' => 5]);
+        $initial = DB::table('ClassSession')->orderBy('id')->get()->toJson();
+        $api->postJson($path, $body)->assertConflict()->assertJsonPath('code', 'rebalance_changed');
+        $this->assertDatabaseHas('course_packages', ['id' => $id, 'remaining_sessions' => 5]);
+        self::assertSame($initial, DB::table('ClassSession')->orderBy('id')->get()->toJson());
     }
 }

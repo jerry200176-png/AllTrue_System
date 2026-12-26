@@ -11,6 +11,6 @@ updates:
       - category: improved
         text: 要調整每週堂數，請核對各科上課時段。共用方案不用跨科轉用。
       - category: improved
-        text: 在「查看上課日期」選「預覽各科排課」，確認每科重排前後的堂數，再決定是否重排。取消預覽會保留原課表。
+        text: 在「查看上課日期」選「預覽各科排課」，核對各科增減的日期、時段與堂數。若期間課表有變，請重新預覽。取消會保留原課表。
     source_refs:
       - "changelog:2026-12-26:weekly-pool-preview"

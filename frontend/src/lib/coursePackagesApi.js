@@ -122,11 +122,12 @@ export async function recomputePackage(id) {
   return handleResponse(res);
 }
 
-export async function rebalancePackage(id, dryRun) {
+export async function rebalancePackage(id, dryRun, previewToken) {
+  if (!dryRun && !previewToken) throw new Error('請重新預覽各科排課。');
   const res = await fetch(`${API_BASE}/course-packages/${id}/rebalance`, {
     method: 'POST',
     headers: authHeaders(),
-    body: JSON.stringify({ dry_run: !!dryRun }),
+    body: JSON.stringify({ dry_run: !!dryRun, ...(!dryRun && { preview_token: previewToken }) }),
   });
   return handleResponse(res);
 }
