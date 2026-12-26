@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Campus;
 use App\Models\Guardian;
 use App\Models\Student;
+use App\Models\StudentGuardian;
 use App\Models\StudentLineBinding;
 use App\Services\Line\ParentLinePush;
 use App\Services\ParentBinding\BindingService;
@@ -18,6 +19,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /** #6695: a contact phone proven for one child binds the campus's other enabled children with that phone. */
@@ -69,10 +71,12 @@ class LineSiblingBindingTest extends TestCase
 
     private function bound(Student $student, string $method = 'contact_phone', ?string $line = null): void
     {
-        StudentLineBinding::create([
-            'student_id' => $student->id, 'line_user_id' => $line ?? $this->line, 'campus_id' => $student->CampusID,
+        $line ??= $this->line;
+        $binding = StudentLineBinding::create([
+            'student_id' => $student->id, 'line_user_id' => $line, 'campus_id' => $student->CampusID,
             'bound_at' => now(), 'verified_at' => now(), 'verification_method' => $method,
         ]);
+        app(GuardianSyncService::class)->linkFromLineBinding($student, $line, (int) $binding->id, $method !== 'pairing_code');
     }
 
     /** @param Student ...$expected exactly the students verified-bound to this LINE user */
@@ -320,6 +324,94 @@ class LineSiblingBindingTest extends TestCase
 
         $this->assertStringContainsString('mode=apply bindings=0', $this->command(['--apply' => true]));
         $this->assertBoundExactly($source);
+    }
+
+    /** @return array<string, array{\Closure(Student, string): void}> */
+    public static function staleSources(): array
+    {
+        $link = fn (Student $s) => StudentGuardian::where('student_id', $s->id);
+
+        return [
+            'child disabled' => [fn (Student $s) => $s->update(['enable' => 0])],
+            'family phone changed since' => [function (Student $s): void {
+                $s->update(['parent_phone' => '0955666777']);
+                Student::where('name', '手足乙')->update(['parent_phone' => '0955666777']);
+            }],
+            'link suspended' => [fn (Student $s) => $link($s)->update(['status' => 'suspended'])],
+            'link read-only' => [fn (Student $s) => $link($s)->update(['status' => 'read_only'])],
+            'no guardian link' => [fn (Student $s) => $link($s)->delete()],
+        ];
+    }
+
+    #[DataProvider('staleSources')]
+    public function test_the_command_ignores_a_source_no_longer_shown_to_be_this_guardian(\Closure $change): void
+    {
+        $source = $this->student('手足甲');
+        $this->student('手足乙');
+        $this->bound($source);
+        $this->assertStringContainsString('mode=preview bindings=1', $this->command());
+
+        $change($source);
+
+        $this->assertStringContainsString('mode=preview bindings=0', $this->command());
+        $this->assertStringContainsString('mode=apply bindings=0', $this->command(['--apply' => true]));
+        $this->assertBoundExactly($source);
+    }
+
+    public function test_naming_a_disabled_child_does_not_spread(): void
+    {
+        $named = $this->student('停用生', ['enable' => 0]);
+        $this->student('手足乙');
+
+        $this->send('綁定 停用生 ' . self::PHONE);
+
+        $this->assertBoundExactly($named);
+    }
+
+    public function test_a_restricted_link_is_never_upgraded_and_an_active_one_keeps_its_notification_choice(): void
+    {
+        $named = $this->student('手足甲');
+        $this->bound($named);
+        $guardianId = (int) Guardian::where('line_user_id', $this->line)->sole()->id;
+        $links = [];
+        foreach (['read_only', 'suspended', 'pending', 'active'] as $status) {
+            $kid = $this->student('手足' . $status);
+            $links[$status] = StudentGuardian::create([
+                'student_id' => $kid->id, 'guardian_id' => $guardianId, 'campus_id' => $this->campus->id, 'role' => 'guardian',
+                'is_primary' => false, 'status' => $status, 'source' => 'staff', 'notify_tuition' => false, 'notify_learning_feedback' => false,
+            ]);
+        }
+
+        $this->send('綁定 手足甲 ' . self::PHONE);
+        $this->command(['--apply' => true]);
+
+        $this->assertBoundExactly($named, Student::where('name', '手足active')->sole());
+        foreach ($links as $status => $link) {
+            $link->refresh();
+            $this->assertSame([$status, false, false], [$link->status, $link->notify_tuition, $link->notify_learning_feedback]);
+        }
+    }
+
+    public function test_a_removal_before_the_lock_is_taken_is_not_undone(): void
+    {
+        $named = $this->student('手足甲');
+        $sibling = $this->student('手足乙');
+        $this->bound($named);
+        $this->bound($sibling);
+        StudentLineBinding::where('student_id', $sibling->id)->update(['verified_at' => null]); // now a candidate again
+        $removed = false;
+        DB::listen(function ($query) use (&$removed, $sibling): void {
+            if (!$removed && str_contains($query->sql, 'GET_LOCK')) {
+                $removed = true;
+                StudentGuardian::where('student_id', $sibling->id)->update(['status' => 'revoked']);
+            }
+        });
+
+        $this->send('綁定 手足甲 ' . self::PHONE);
+
+        $this->assertTrue($removed);
+        $this->assertBoundExactly($named);
+        $this->assertSame('revoked', StudentGuardian::where('student_id', $sibling->id)->sole()->status);
     }
 
     public function test_apply_outside_local_needs_force_and_the_repair_switch(): void

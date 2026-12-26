@@ -11,6 +11,7 @@ use App\Models\SystemSetting;
 use App\Services\ParentBinding\ParentBindingObservability;
 use App\Services\ParentBinding\LineBindingWriter;
 use App\Services\ParentBinding\LinePairingService;
+use App\Services\ParentBinding\LineSubjectLockTimeoutException;
 use App\Support\ParentBinding\ParentBindingCodes;
 use App\Support\LineNotifySettings;
 use App\Support\StudentContactPhone;
@@ -265,9 +266,14 @@ class LineWebhookController extends Controller
             $writer->bind($student, $lineUserId);
             $bound->push($student);
         }
-        foreach ($writer->unboundSiblings((int) $campus->id, $lineUserId, $phone) as $sibling) {
-            $writer->bind($sibling, $lineUserId, provenPhone: $phone);
-            $bound->push($sibling);
+        if ((int) $student->enable === 1) {
+            try {
+                $bound = $bound->concat($writer->bindSiblings($lineUserId, $phone, 'line_webhook',
+                    fn () => $writer->unboundSiblings((int) $campus->id, $lineUserId, $phone)));
+            } catch (LineSubjectLockTimeoutException $e) {
+                // The named child is bound; sending the message again binds the rest.
+                Log::warning('line.sibling_bind.lock_timeout', ['campus_id' => (int) $campus->id, 'student_id' => (int) $student->id]);
+            }
         }
         if ($bound->isEmpty()) {
             $this->replyMessage($replyToken, "「{$student->name}」已經綁定過了喔！如需綁定其他孩子，請輸入「綁定 學生姓名 家長手機」。", $campus);

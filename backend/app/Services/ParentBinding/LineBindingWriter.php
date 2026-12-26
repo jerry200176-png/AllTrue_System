@@ -16,8 +16,8 @@ final class LineBindingWriter
 {
     /**
      * Enabled students of this campus whose contact phone is $phone and who are not verified-bound to this LINE user here.
-     * A child this parent was removed from (guardian link revoked, e.g. unbound by a director) is left out: only naming
-     * that child again, as before, can restore it.
+     * A child whose link to this parent is anything but active (revoked, e.g. unbound by a director, or suspended,
+     * pending, read-only) is left out: only naming that child, as before, can change that link.
      *
      * @return Collection<int, Student>
      */
@@ -44,13 +44,25 @@ final class LineBindingWriter
             })
             ->when($guardians, fn ($q) => $q->whereNotIn('id', DB::table('student_guardians')->select('student_guardians.student_id')
                 ->join('guardians', 'guardians.id', '=', 'student_guardians.guardian_id')
-                ->where('student_guardians.status', StudentGuardian::STATUS_REVOKED)
+                ->where('student_guardians.status', '!=', StudentGuardian::STATUS_ACTIVE)
                 ->where(fn ($g) => $g->where('guardians.line_user_id', $lineUserId)
-                    // Removed before ever using LINE: known by phone only.
+                    // Restricted before ever using LINE: known by phone only.
                     ->orWhere(fn ($p) => $p->whereNull('guardians.line_user_id')->where('guardians.phone_normalized', $phone)))))
             ->orderBy('id')->get()
             ->filter(fn (Student $s) => StudentContactPhone::matchesNormalizedInput($s, $phone))
             ->values();
+    }
+
+    /**
+     * Choose and bind the siblings under the lock revoke() takes, so a removal that lands in between is not undone.
+     *
+     * @param callable(): Collection<int, Student> $choose
+     * @return Collection<int, Student> the students bound now
+     */
+    public function bindSiblings(string $lineUserId, string $phone, string $via, callable $choose): Collection
+    {
+        return app(LineSubjectAccessLock::class)->withLock($lineUserId, fn () => $choose()
+            ->each(fn (Student $s) => $this->bind($s, $lineUserId, 'contact_phone', $via, $phone)));
     }
 
     /** $via names the caller in the audit row; $provenPhone is the phone a sibling was matched by. */

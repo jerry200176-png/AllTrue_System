@@ -3,14 +3,16 @@
 namespace App\Console\Commands;
 
 use App\Models\Student;
+use App\Models\StudentGuardian;
 use App\Models\StudentLineBinding;
+use App\Services\ParentBinding\GuardianSyncService;
 use App\Services\ParentBinding\LineBindingWriter;
 use App\Support\StudentContactPhone;
 use Illuminate\Console\Command;
 
 /**
- * #6695: families bound before one message bound every sibling. For each binding proven by phone, the campus's other
- * enabled students with the same contact phone get the same LINE user. Default is a preview; prints counts only.
+ * #6695: families bound before one message bound every sibling. For each binding proven by phone
+ * and still backed by an active guardian link with that phone, the campus's other enabled students with the same contact phone get the same LINE user. Default is a preview; prints counts only.
  * Not scheduled. Production writes need --apply --force and ALLOW_PROD_REPAIR=1, like the other repair commands.
  */
 class BindLineSiblingsCommand extends Command
@@ -28,41 +30,60 @@ class BindLineSiblingsCommand extends Command
             return self::FAILURE;
         }
 
+        if (!GuardianSyncService::dualWriteEnabled()) {
+            $this->error('guardian tables unavailable; migrate first');
+            return self::FAILURE;
+        }
+
         // Only 'contact_phone' is a phone proof; a QR scan or an unknown method spreads to no one.
-        $sources = StudentLineBinding::query()->verified()->where('verification_method', 'contact_phone')->with('student')->orderBy('id')->get();
-        $planned = []; // campus id => LINE user id => student id => [Student, phone]
+        $sources = StudentLineBinding::query()->verified()->where('verification_method', 'contact_phone')->orderBy('id')->get();
+        $found = []; // campus id => LINE user id => student id => true
         foreach ($sources as $source) {
-            $student = $source->student;
-            $campusId = (int) $source->campus_id;
-            // A binding left behind by a transfer says nothing about the old campus.
-            if (!$student instanceof Student || (int) $student->CampusID !== $campusId) {
+            $lineUserId = (string) $source->line_user_id;
+            $phone = $this->provenPhone($source);
+            if ($phone === '') {
                 continue;
             }
-            $phone = StudentContactPhone::normalizedDigits($student);
-            foreach ($writer->unboundSiblings($campusId, (string) $source->line_user_id, $phone) as $sibling) {
-                // No parent typed a phone here, so both contact phones must be equal: a match through
-                // another guardian's phone would let the next run spread from family to family.
-                if (StudentContactPhone::normalizedDigits($sibling) === $phone) {
-                    $planned[$campusId][(string) $source->line_user_id][(int) $sibling->id] = [$sibling, $phone];
-                }
+            // Read again when called: on --apply that is under the lock, after any removal in between.
+            $choose = fn () => $this->provenPhone($source) !== $phone ? collect()
+                : $writer->unboundSiblings((int) $source->campus_id, $lineUserId, $phone)
+                    // No parent typed a phone here, so both contact phones must be equal: a match through
+                    // another guardian's phone would let the next run spread from family to family.
+                    ->filter(fn (Student $s) => StudentContactPhone::normalizedDigits($s) === $phone);
+            foreach ($apply ? $writer->bindSiblings($lineUserId, $phone, 'line_bind_siblings', $choose) : $choose() as $sibling) {
+                $found[(int) $source->campus_id][$lineUserId][(int) $sibling->id] = true;
             }
         }
 
-        ksort($planned);
+        ksort($found);
         $total = 0;
-        foreach ($planned as $campusId => $lineUsers) {
+        foreach ($found as $campusId => $lineUsers) {
             $count = array_sum(array_map('count', $lineUsers));
             $total += $count;
             $this->line(sprintf('campus_id=%d line_users=%d bindings=%d', $campusId, count($lineUsers), $count));
-            foreach ($apply ? $lineUsers : [] as $lineUserId => $siblings) {
-                foreach ($siblings as [$sibling, $phone]) {
-                    $writer->bind($sibling, (string) $lineUserId, 'contact_phone', 'line_bind_siblings', $phone);
-                }
-            }
         }
         $this->info(sprintf('mode=%s bindings=%d', $apply ? 'apply' : 'preview', $total));
 
         return self::SUCCESS;
+    }
+
+    /**
+     * The child's contact phone, if this LINE user is still shown to be the guardian who has it: binding still verified,
+     * child enabled and in this campus, and an active link to a guardian with this LINE ID and this phone. Else ''.
+     */
+    private function provenPhone(StudentLineBinding $source): string
+    {
+        $student = Student::query()->whereKey($source->student_id)->where('enable', 1)->where('CampusID', $source->campus_id)->first();
+        if (!$student instanceof Student || !StudentLineBinding::query()->whereKey($source->getKey())->verified()->exists()) {
+            return '';
+        }
+        $phone = StudentContactPhone::normalizedDigits($student);
+        $proven = $phone !== '' && StudentGuardian::query()->contactProven()
+            ->where('student_id', $student->id)->where('status', StudentGuardian::STATUS_ACTIVE)
+            ->whereHas('guardian', fn ($g) => $g->where('line_user_id', $source->line_user_id)->where('phone_normalized', $phone))
+            ->exists();
+
+        return $proven ? $phone : '';
     }
 
     private function assertProductionAllowed(): bool
