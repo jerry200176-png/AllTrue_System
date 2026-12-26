@@ -445,26 +445,30 @@ class PackageSlotCurrentReadTest extends TestCase
 
         $lessonA = (int) DB::table('ClassSession')->insertGetId([
             'StudentClassID' => $courseA, 'SessionDate' => '2026-04-16',
-            'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'completed',
+            'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'scheduled',
         ]);
         $lessonB = (int) DB::table('ClassSession')->insertGetId([
             'StudentClassID' => $courseB, 'SessionDate' => '2026-04-16',
-            'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'completed',
+            'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'scheduled',
         ]);
-        $this->assertTrue(SessionDeductionService::deductForSession($courseA, $lessonA, 'learning_record_approve'));
-        $this->assertTrue(SessionDeductionService::deductForSession($courseB, $lessonB, 'learning_record_approve'));
-        $this->assertSame(9, (int) CoursePackage::findOrFail($pkg)->remaining_sessions);
 
         $recA = \App\Models\LearningRecord::create([
             'StudentClassID' => $courseA, 'ClassSessionID' => $lessonA, 'TeacherID' => $teacherA, 'Subject' => 'Math',
-            'Content' => '評量A', 'Progress' => '第一章', 'Status' => 'approved', 'ApprovedBy' => 1, 'ApprovedAt' => now(),
+            'Content' => '評量A', 'Progress' => '第一章', 'Status' => 'pending',
             'SessionDate' => '2026-04-16', 'StartTime' => '16:00:00', 'EndTime' => '18:00:00',
         ]);
         $recB = \App\Models\LearningRecord::create([
             'StudentClassID' => $courseB, 'ClassSessionID' => $lessonB, 'TeacherID' => $teacherB, 'Subject' => 'English',
-            'Content' => '評量B', 'Progress' => '第一章', 'Status' => 'approved', 'ApprovedBy' => 1, 'ApprovedAt' => now(),
+            'Content' => '評量B', 'Progress' => '第一章', 'Status' => 'pending',
             'SessionDate' => '2026-04-16', 'StartTime' => '16:00:00', 'EndTime' => '18:00:00',
         ]);
+
+        $api = $this->withHeaders(['Authorization' => 'Bearer ' . $this->directorToken(), 'Accept' => 'application/json']);
+        $api->postJson("/api/v1/learning-records/{$recA->id}/approve", [])->assertOk();
+        $api->postJson("/api/v1/learning-records/{$recB->id}/approve", [])->assertOk();
+        $this->assertSame(-1, (int) DB::table('package_session_ledger')->where('package_id', $pkg)->where('class_session_id', $lessonA)->sum('delta'));
+        $this->assertSame(0, (int) DB::table('package_session_ledger')->where('package_id', $pkg)->where('class_session_id', $lessonB)->sum('delta'));
+        $this->assertSame(9, (int) CoursePackage::findOrFail($pkg)->remaining_sessions);
 
         // Helper process holds X-lock on courseB and waits to take S-lock on StudentClass(PackageID=$pkg) once rollbackA holds courseA.
         require_once base_path('tests/Support/alltrueTestDatabase.php');
@@ -487,8 +491,15 @@ class PackageSlotCurrentReadTest extends TestCase
             }
         });
 
-        $api = $this->withHeaders(['Authorization' => 'Bearer ' . $this->directorToken(), 'Accept' => 'application/json']);
-        $api->postJson("/api/v1/learning-records/{$recA->id}/rollback-approval", [])->assertOk();
+        try {
+            $api->postJson("/api/v1/learning-records/{$recA->id}/rollback-approval", [])->assertOk();
+        } finally {
+            if (!$released) {
+                fwrite($other['pipes'][0], "\n");
+                fflush($other['pipes'][0]);
+            }
+        }
+        $this->assertTrue($released, 'rollbackApproval must execute the sibling StudentClass sharedLock read');
         $this->assertSame('committed', $this->otherDebitLine($other));
 
         $this->assertSame('pending', $recA->fresh()->Status);
