@@ -10,11 +10,13 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\StudentSignIn;
 use App\Services\BillingPayableResolver;
+use App\Services\ClassSessionIndexProjectionService;
 use App\Services\ClassSessionIndexReadService;
 use App\Services\LessonBalance;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * #6440 step 3: a suggested reply to one kept parent message, for a director to read. It only reads: it sends nothing,
@@ -31,6 +33,8 @@ final class ParentReplyDraft
     private const MAX_LESSONS = 5;
 
     private const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
+
+    private const SIGN_IN_DOUBT = '有一筆簽到掛錯學生或課程，課表可能不完整，請看出缺勤再回覆';
 
     private const ON_RECORD = '以上以系統紀錄為準，有疑問請再告訴我們。';
 
@@ -49,6 +53,7 @@ final class ParentReplyDraft
     public function __construct(
         private readonly ParentMessageLog $messages,
         private readonly ClassSessionIndexReadService $lessons,
+        private readonly ClassSessionIndexProjectionService $projection,
         private readonly LessonBalance $balances,
         private readonly BillingPayableResolver $payables,
     ) {}
@@ -56,6 +61,14 @@ final class ParentReplyDraft
     /** @return Draft */
     public function for(LineParentMessage $message): array
     {
+        // Working from a stale card must not resurrect a question which is no longer available.
+        $message = LineParentMessage::query()->whereKey($message->getKey())
+            ->where('campus_id', $message->campus_id)->where('message_id', $message->message_id)
+            ->where('line_user_id', $message->line_user_id)->whereNull('erased_at')
+            ->whereNotNull('body')->first();
+        if (!$message) {
+            return ['state' => 'human', 'intent' => ParentIntent::INTENT_OTHER, 'reason' => '訊息已無法讀取', 'text' => null, 'student_ids' => []];
+        }
         $body = trim((string) $message->body);
         ['intent' => $intent, 'confidence' => $confidence, 'matched' => $matched] = ParentIntent::classify($body);
         $human = static fn (string $reason, array $ids = []): array => [
@@ -114,6 +127,9 @@ final class ParentReplyDraft
         $lines = [];
         foreach ($students as $student) {
             $rows = $this->upcoming($student, $message->campus_id);
+            if ($rows === null) {
+                return [null, self::SIGN_IN_DOUBT];
+            }
             if ($rows === []) {
                 return [null, '接下來兩週查不到已排的課，請看課表再回覆'];
             }
@@ -152,18 +168,41 @@ final class ParentReplyDraft
         return [self::letter($lines), null];
     }
 
+    /** @param list<int|string> $planIds */
+    private static function usageNeedsReview(int $studentId, array $planIds): bool
+    {
+        // Check every referenced course, including a lesson that moved. No guesses for missing historical links.
+        return DB::table('package_session_ledger as l')
+            ->leftJoin('StudentClass as owner', 'owner.ID', '=', 'l.student_class_id')
+            ->leftJoin('ClassSession as lesson', 'lesson.id', '=', 'l.class_session_id')
+            ->leftJoin('StudentClass as current_course', 'current_course.ID', '=', 'lesson.StudentClassID')
+            ->whereIn('l.package_id', $planIds)
+            ->where(fn ($q) => $q->where('owner.StudentID', '<>', $studentId)
+                ->orWhere('current_course.StudentID', '<>', $studentId)
+                ->orWhere(fn ($c) => $c->whereNotNull('l.student_class_id')->whereNull('owner.StudentID'))
+                ->orWhere(fn ($c) => $c->whereNotNull('l.class_session_id')->whereNull('current_course.StudentID')))
+            ->exists();
+    }
+
     /** @param Collection<int, Student> $students @return array{0: ?string, 1: ?string} */
     private function lessonsLeft(Collection $students): array
     {
         $lines = [];
         foreach ($students as $student) {
             $courses = $this->courses($student)->where('Stop', 0);
+            $plans = $courses->pluck('PackageID')->filter(fn ($id) => (int) $id > 0)->unique()->values()->all();
+            if ($plans !== [] && self::usageNeedsReview((int) $student->id, $plans)) {
+                return [null, '方案堂數要先核對，請看課程管理再回覆'];
+            }
             $balances = $this->balances->forCourses($courses->pluck('ID')->all());
             $groups = [];
             foreach ($courses as $course) {
                 $id = (int) $course->ID;
                 $balance = $balances[$id] ?? null;
                 $plan = $balance['package_id'] ?? null;
+                if ((int) $course->PackageID > 0 && (int) $course->PackageID !== (int) $plan) {
+                    return [null, '方案歸屬要先核對，請看課程管理再回覆'];
+                }
                 if ($balance !== null && $plan === null && $course->ScheduleMode !== 'count') {
                     $groups["c{$id}"] = [[$course->displaySubjectName()], '月結，不算剩餘堂數'];
                     continue;
@@ -202,11 +241,16 @@ final class ParentReplyDraft
         foreach ($students as $student) {
             // Ended contracts too: "nothing to pay" must not overlook an old bill.
             $courses = $this->courses($student);
+            // A live bill in another child's name on one of these courses: its amount must not be read as this family's.
+            if (Invoice::query()->notVoided()->whereIn('StudentClassID', $courses->pluck('ID')->all())
+                ->where(fn ($q) => $q->whereNull('StudentID')->orWhere('StudentID', '!=', $student->getKey()))->exists()) {
+                return [null, '帳務要先核對，請看帳務中心再回覆'];
+            }
             $verdicts = $this->payables->courseStatusesByStudentClassIds($courses->pluck('ID')->all(), $courses);
             $due = [];
             foreach ($courses as $course) {
                 $verdict = $verdicts[(int) $course->ID] ?? null;
-                if ($verdict === null || !self::quotable($course, $verdict)) {
+                if ($verdict === null || !self::quotable($course, $verdict) || $this->billsDisagree($verdict)) {
                     return [null, '帳務要先核對，請看帳務中心再回覆'];
                 }
                 if ((int) $verdict['outstanding'] > 0) {
@@ -233,7 +277,7 @@ final class ParentReplyDraft
      */
     private static function quotable(StudentClass $course, array $verdict): bool
     {
-        $running = (int) $course->Stop === 0;
+        $running = (int) $course->Stop === 0 && !$course->isTerminalMoneyClosure();
 
         return match ($verdict['status']) {
             'free' => true,
@@ -243,12 +287,31 @@ final class ParentReplyDraft
         };
     }
 
+    /**
+     * An open bill whose own columns say money came in that the payment rows do not show, or whose total is in doubt. The
+     * parent's own page withholds these amounts too (ParentBalanceSummary::needsReview): never ask for them again.
+     *
+     * @param array<string, mixed> $verdict
+     */
+    private function billsDisagree(array $verdict): bool
+    {
+        $open = collect($verdict['periods'])->filter(fn (array $period): bool => (int) $period['outstanding'] > 0);
+
+        return $open->contains(fn (array $period): bool => (bool) $period['amount_discrepancy'])
+            || Invoice::query()->whereIn('id', $open->pluck('open_invoice_ids')->flatten()->all())
+                ->where(fn ($q) => $q->where('Status', 'paid')->orWhere(fn ($old) => $old->where('PaidAmount', '>', 0)->whereDoesntHave('payments')))->exists();
+    }
+
     /** @param Collection<int, Student> $students @return array{0: ?string, 1: ?string} */
     private function leave(Collection $students, LineParentMessage $message, string $body): array
     {
         $rows = [];
         foreach ($students as $student) {
-            foreach ($this->upcoming($student, $message->campus_id) as $row) {
+            $own = $this->upcoming($student, $message->campus_id);
+            if ($own === null) {
+                return [null, self::SIGN_IN_DOUBT];
+            }
+            foreach ($own as $row) {
                 $rows[] = [self::name($student), $row];
             }
         }
@@ -279,26 +342,48 @@ final class ParentReplyDraft
         return StudentClass::query()->where('StudentID', $student->getKey())->orderBy('ID')->get()->toBase();
     }
 
-    /** @return list<object> lessons not over yet, earliest first */
-    private function upcoming(Student $student, int $campusId): array
+    /** @return list<object>|null lessons not over yet, earliest first; null when a sign-in of someone else hangs on one */
+    private function upcoming(Student $student, int $campusId): ?array
     {
         $now = Carbon::now('Asia/Taipei');
 
-        return array_values(array_filter($this->rows($student, $campusId, $now, $now->copy()->addDays(self::LOOKAHEAD_DAYS)),
-            fn (object $row): bool => in_array($row->status, ['scheduled', 'rescheduled', 'leave_requested'], true)
-                && "{$row->session_date} {$row->end_time}" > $now->format('Y-m-d H:i')));
+        $until = $now->copy()->addDays(self::LOOKAHEAD_DAYS);
+        $rows = $this->rows($student, $campusId, $now, $until);
+        // The calendar reads a lesson's status from its latest sign-in, whoever it names: a stray one would hide the lesson.
+        if (StudentSignIn::query()->whereNull('VoidedAt')->whereIn('ClassSessionID', array_column($rows, 'id'))
+            ->where(fn ($q) => $q->whereNull('StudentID')->orWhere('StudentID', '!=', $student->getKey())->orWhereNotExists(
+                fn ($own) => $own->selectRaw('1')->from('ClassSession as cs')->whereColumn('cs.id', 'StudentSingIn.ClassSessionID')->whereColumn('cs.StudentClassID', 'StudentSingIn.StudentClassID')
+            ))->exists()) {
+            return null;
+        }
+        // Weekly lessons not written as rows yet, planned exactly as the calendar and the monthly roster plan them.
+        $planned = $this->projection->buildProjectedByClassForIndex(self::scope($campusId), collect($rows)->groupBy('student_class_id')->map->all()->all(),
+            $now->toDateString(), $until->toDateString(), $this->courses($student)->where('Stop', 0)->pluck('ID')->all(), true);
+        foreach (array_merge(...array_values($planned)) as $slot) {
+            $rows[] = (object) (['status' => 'scheduled', 'subject_name' => $slot['subject_name'] ?? '課程'] + $slot);
+        }
+
+        return collect($rows)->filter(fn (object $row): bool => in_array($row->status, ['scheduled', 'rescheduled', 'leave_requested'], true)
+            && "{$row->session_date} {$row->end_time}" > $now->format('Y-m-d H:i'))
+            ->sortBy(fn (object $row): string => "{$row->session_date} {$row->start_time}")->values()->all();
     }
 
     /** The calendar's own rows for this child, wherever the lesson is taught. @return array<int, object> */
     private function rows(Student $student, int $campusId, Carbon $from, Carbon $to): array
     {
-        $scope = Request::create('/', 'GET', [
-            'branch_id' => $campusId, 'student_id' => $student->getKey(), 'student_class_ids' => $this->courses($student)->pluck('ID')->all(),
+        return $this->lessons->fetchTransformedRows(self::scope($campusId, [
+            'student_id' => $student->getKey(), 'student_class_ids' => $this->courses($student)->pluck('ID')->all(),
             'start' => $from->toDateString(), 'end' => $to->toDateString(), 'exclude_history_future' => true,
-        ]);
+        ]));
+    }
+
+    /** @param array<string, mixed> $filters */
+    private static function scope(int $campusId, array $filters = []): Request
+    {
+        $scope = Request::create('/', 'GET', ['branch_id' => $campusId] + $filters);
         $scope->attributes->add(['auth_role' => 'director', 'auth_campus_ids' => [$campusId]]);
 
-        return $this->lessons->fetchTransformedRows($scope);
+        return $scope;
     }
 
     private static function lessonLine(object $row): string

@@ -271,6 +271,20 @@ class ParentMessageInboxTest extends TestCase
         $this->reply($message, '回覆', null, null, null, $this->list()->json('items.0.bound'))->assertOk();
     }
 
+    public function test_refresh_and_send_apply_the_same_current_student_check(): void
+    {
+        $message = $this->message('還剩幾堂');
+        $card = $this->list()->assertOk()->json('items.0');
+        $this->assertStringContainsString('還有 6 堂', $card['draft']);
+        $this->child->update(['enable' => 0]);
+
+        $current = $this->list()->assertOk()->json('items.0');
+        $this->assertSame([false, [], [], null], [$current['can_reply'], $current['students'], $current['bound'], $current['draft']]);
+        $this->reply($message, $card['draft'], $card['draft'], bound: $card['bound'])->assertStatus(422);
+        $this->assertNull($message->fresh()->handled_as);
+        Http::assertNothingSent();
+    }
+
     public function test_nothing_goes_to_a_parent_who_is_no_longer_bound_or_took_the_message_back(): void
     {
         $gone = $this->message('我要退費', ParentMessageLog::erased());

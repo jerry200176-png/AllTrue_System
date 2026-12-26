@@ -11,3 +11,4 @@
 - `line_parent_messages` 加四個可留空的欄位（處理時間、處理的人、怎麼處理、回覆文字）。回覆和原訊息一起在 90 天時刪除，收回或刪除學生時一起清空。欄位還沒加好之前清單不會出現，收到訊息和收回照常。
 - 開關沿用 `FEATURE_LINE_PARENT_MESSAGES_CAMPUS_{分校}`，預設全關。回復：關掉開關或還原 PR；欄位保留，舊程式不讀。
 - 驗證：`ParentMessageInboxTest`、`ParentMessagesCard.test.js`。
+- 12/27 補驗。收件匣初次顯示、重開與按下送出，都依目前可查閱的學生與相同草稿規則核對。

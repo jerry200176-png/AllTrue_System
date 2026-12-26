@@ -5,6 +5,7 @@ namespace App\Services\Line;
 use App\Helpers\FeatureFlag;
 use App\Models\LineParentMessage;
 use App\Models\Student;
+use App\Models\StudentLineBinding;
 use App\Services\ParentBinding\ParentGuardianAccessService;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -121,8 +122,15 @@ final class ParentMessageLog
     /** @return list<int> the children the message was about that its writer may still ask about: bindings are read again */
     public function stillBound(LineParentMessage $message): array
     {
-        return $message->line_user_id === null ? []
-            : array_values(array_intersect($message->student_ids ?? [], $this->studentIdsHere($message->line_user_id, $message->campus_id)));
+        if ($message->line_user_id === null) {
+            return [];
+        }
+        $allowed = array_intersect($message->student_ids ?? [], $this->studentIdsHere($message->line_user_id, $message->campus_id));
+
+        return StudentLineBinding::query()->verified()->whereIn('student_id', $allowed)
+            ->where('campus_id', $message->campus_id)->where('line_user_id', $message->line_user_id)
+            ->whereHas('student', fn ($query) => $query->where('CampusID', $message->campus_id)->where('enable', 1))
+            ->orderBy('student_id')->pluck('student_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
     }
 
     /**
