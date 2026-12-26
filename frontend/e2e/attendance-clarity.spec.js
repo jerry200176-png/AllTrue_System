@@ -451,6 +451,43 @@ test.describe('Attendance clarity — real Director workflow', () => {
   // Each case mounts its own fixture. Retry a failed case without repeating the entire suite.
   test.skip(beforeOnly, 'Separate baseline capture below; assertions remain mandatory after the change.');
 
+  for (const width of [375, 390, 1280]) {
+    test('find today without hiding a selected lesson in a batch @' + width, async ({ page }) => {
+      const { mutations, consoleErrors } = await openAttendance(page, 'dense', { width, height: 844 });
+      const panel = page.locator('[data-guide="attendance-pending-list"]');
+      const all = panel.getByRole('checkbox', { name: '全選', exact: true });
+      await all.check();
+      const toggle = panel.getByRole('button', { name: '找課', exact: true });
+      const field = panel.getByRole('searchbox', { name: '搜尋今日課堂' });
+      await toggle.click();
+      await expect(field).toBeFocused();
+      await field.fill('數學 １０～１１');
+      await expect(panel.getByRole('checkbox', { name: /的點名堂次/ })).toHaveCount(1);
+      await expect(panel.getByRole('button', { name: '全部到班（1）' })).toBeVisible();
+      await expect(panel.getByText('待點名 1', { exact: true })).toBeVisible();
+      if (width === 390 || width === 1280) {
+        await panel.screenshot({ path: path.join(outDir, 'attendance-find-' + width + '.png') });
+      }
+      await expectNoOverflow(page);
+      await field.fill('查無此人'.repeat(30));
+      await expect(panel.getByText('今日清單查無符合的課')).toBeVisible();
+      await expect(panel.getByRole('button', { name: '重新讀取課表' })).toBeVisible();
+      await expect(page.getByRole('button', { name: /全部到班/ })).toHaveCount(0);
+      await expectNoOverflow(page);
+      await field.press('Escape');
+      await expect(toggle).toBeFocused();
+      await expect(field).toBeHidden();
+      await expect(all).not.toBeChecked();
+      await expect(panel.getByRole('checkbox', { name: /的點名堂次/ })).toHaveCount(5);
+      await toggle.click();
+      await expect(field).toHaveValue('');
+      await field.fill('測試學生5');
+      await expect(panel.getByRole('checkbox', { name: /的點名堂次/ })).toHaveCount(1);
+      expect(mutations).toEqual([]);
+      expect(consoleErrors).toEqual([]);
+    });
+  }
+
   for (const viewport of viewports) {
     test(`normal dense action queue @${viewport.name}`, async ({ page }) => {
       const diagnostics = await openAttendance(page, 'dense', viewport);
@@ -981,9 +1018,11 @@ test.describe('Attendance clarity — real Director workflow', () => {
       const diagnostics = await openAttendance(page, 'normal', { width, height });
       const controls = page.getByRole('group', { name: '測試學生甲點名狀態' });
       await expect(controls).toBeVisible();
-      const labels = ['到班', '遲到', '請假', '缺席'];
-      await expect(controls.getByRole('button')).toHaveText(labels);
+      const labels = ['到班', '遲到', '請假'];
+      await expect(controls.getByRole('button')).toHaveText([...labels, '']);
+      await expect(controls.getByText('缺席', { exact: true })).toHaveCount(0);
       await expect(controls.locator('[aria-pressed="true"]')).toHaveCount(0);
+      await expect(controls).toHaveScreenshot(`attendance-status-${width}.png`, { animations: 'disabled', maxDiffPixels: 10 });
       for (const label of labels) {
         const button = controls.getByRole('button', { name: label, exact: true });
         await button.click();
@@ -995,7 +1034,23 @@ test.describe('Attendance clarity — real Director workflow', () => {
         expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
       }
       await expect(page.getByRole('button', { name: '回報出入', exact: true })).toBeVisible();
-      await expect(controls).toHaveScreenshot(`attendance-status-${width}.png`, { animations: 'disabled', maxDiffPixels: 10 });
+      const more = controls.getByRole('button', { name: '更多點名狀態' });
+      expect((await more.boundingBox()).width).toBeGreaterThanOrEqual(44);
+      expect((await more.boundingBox()).height).toBeGreaterThanOrEqual(44);
+      await more.press('Enter');
+      const absent = page.getByRole('menuitem', { name: /缺席/ });
+      await expect(absent).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(more).toBeFocused();
+      await expect(controls.locator('[aria-pressed="true"]')).toHaveText('請假');
+      await more.click();
+      await absent.click();
+      await expect(controls.locator('[aria-pressed="true"]')).toHaveText('缺席');
+      await expect(page.getByRole('checkbox', { name: '全選', exact: true })).toBeDisabled();
+      await controls.getByRole('button', { name: '到班', exact: true }).click();
+      await expect(controls.locator('[aria-pressed="true"]')).toHaveText('到班');
+      await expect(page.getByRole('checkbox', { name: '全選', exact: true })).toBeEnabled();
+      await expect(page.getByRole('checkbox', { name: '全選', exact: true })).not.toBeChecked();
       const a11y = await new AxeBuilder({ page }).include('[role="group"][aria-label$="點名狀態"]').analyze();
       expect(a11y.violations).toEqual([]);
       expect(diagnostics.mutations).toEqual([]);
@@ -2083,7 +2138,11 @@ test.describe('Attendance clarity — real Director workflow', () => {
         await waiting;
         return route.fulfill({ json: {} });
       });
-      await page.getByRole('button', { name: '缺席', exact: true }).click();
+      await page.getByRole('button', { name: '更多點名狀態', exact: true }).click();
+      await page.getByRole('menuitem', { name: /缺席/ }).click();
+      await expect(page.locator('[data-slot=dropdown-menu-content]')).toHaveCount(0);
+      await expect(page.getByRole('button', { name: '已選缺席，更多點名狀態' })).toHaveAttribute('aria-pressed', 'true');
+      expect(writes).toEqual([]);
       const open = page.getByRole('button', { name: width < 768 ? '確認' : '點名', exact: true });
       await open.click();
       const dialog = page.getByRole('alertdialog', { name: '確認缺席' });
@@ -2103,7 +2162,9 @@ test.describe('Attendance clarity — real Director workflow', () => {
       const audit = await new AxeBuilder({ page }).include('[role="alertdialog"]').analyze();
       expect(audit.violations).toEqual([]);
       await submit.blur();
+      await expect(page.locator('[data-slot="alert-dialog-overlay"]')).toBeVisible();
       await expect(dialog).toHaveScreenshot(`attendance-absence-confirm-${width}.png`, {
+        stylePath: path.resolve('e2e/fixtures/ui-foundation/attendance-dialog-snapshot.css'),
         animations: 'disabled',
         // Chromium intermittently rasterizes one title-edge pixel differently at 1280px.
         maxDiffPixels: width === 1280 ? 1 : 0,
