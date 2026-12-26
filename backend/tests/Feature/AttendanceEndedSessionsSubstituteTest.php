@@ -345,6 +345,80 @@ class AttendanceEndedSessionsSubstituteTest extends TestCase
         $this->assertDatabaseHas('class_session_reassignments', ['class_session_id' => $session->id, 'new_student_class_id' => $target->ID]);
     }
 
+    /** The phone lost the first response. A retry names the original course even though the substitute pair is retired. */
+    #[\PHPUnit\Framework\Attributes\DataProvider('poolRetries')]
+    public function test_quick_pool_retry_cannot_materialize_a_second_lesson(string $first, string $again, bool $director): void
+    {
+        [, $teacher, , $lesson, $target, $source] = $this->sharedConflict();
+        $token = $director ? $this->directorToken() : $teacher;
+        $day = Carbon::parse($lesson->SessionDate)->toDateString();
+        $slot = ['StudentID' => $source->StudentID, 'StudentClassID' => $source->ID, 'SessionDate' => $day,
+            'StartTime' => '14:00', 'EndTime' => '16:00', 'mark_mode' => 'arrival'];
+        $send = fn (string $status) => $this->withToken($token)->postJson('/api/v1/attendance', $slot + ['Status' => $status]);
+        $send($first)->assertCreated();
+        self::assertSame((int) $target->ID, (int) $lesson->fresh()->StudentClassID);
+        $snapshot = static fn () => array_map(static fn (string $table): string => DB::table($table)->orderBy('id')->get()->toJson(),
+            ['ClassSession', 'StudentSingIn', 'package_session_ledger', 'session_deduction_ledger', 'class_session_reassignments']);
+        $before = $snapshot();
+
+        $retry = $send($again);
+        if ($director) {
+            $retry->assertStatus(409)->assertJsonPath('code', 'attendance_slot_reassigned');
+        } else {
+            $retry->assertForbidden(); // The original substitute no longer has access to this course.
+        }
+        self::assertSame($before, $snapshot());
+        self::assertSame($first, DB::table('StudentSingIn')->where('ClassSessionID', $lesson->id)->whereNull('VoidedAt')->value('Status'));
+    }
+
+    public static function poolRetries(): array
+    {
+        return [['leave', 'leave', true], ['present', 'present', true], ['present', 'leave', true], ['leave', 'present', true],
+            ['leave', 'leave', false], ['present', 'present', false]];
+    }
+
+    /** Quick attendance names the original course and a clock slot, without a ClassSessionID. */
+    #[\PHPUnit\Framework\Attributes\DataProvider('quickMarks')]
+    public function test_quick_pool_mark_returns_the_actual_lesson_and_both_courses(string $status, bool $director): void
+    {
+        [, $teacher, , $session, $target, $course] = $this->sharedConflict();
+        $date = Carbon::parse($session->SessionDate)->toDateString();
+        $this->withToken($director ? $this->directorToken() : $teacher)->postJson('/api/v1/attendance', [
+            'StudentID' => $course->StudentID, 'StudentClassID' => $course->ID,
+            'StartTime' => '14:00', 'EndTime' => '16:00', 'SessionDate' => $date,
+            'mark_mode' => 'arrival', 'Status' => $status,
+        ])->assertCreated()->assertJson(['pool_reassignment' => [
+            'from' => (int) $course->ID, 'StudentClassID' => (int) $target->ID,
+            'StudentID' => (int) $course->StudentID, 'ClassSessionID' => (int) $session->id,
+            'SessionDate' => $date, 'StartTime' => '14:00', 'EndTime' => '16:00', 'Status' => $status,
+        ]]);
+        self::assertSame((int) $target->ID, (int) $session->fresh()->StudentClassID);
+        self::assertSame(1, DB::table('StudentSingIn')->where('ClassSessionID', $session->id)
+            ->where('StudentClassID', $target->ID)->where('Status', $status)->whereNull('VoidedAt')->count());
+        self::assertSame($status === 'leave' ? 0 : -1, (int) DB::table('package_session_ledger')
+            ->where('package_id', $course->PackageID)->where('class_session_id', $session->id)->sum('delta'));
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('quickMarks')]
+    public function test_quick_pool_mark_rejects_a_different_end_time_without_moving_or_charging(string $status, bool $director): void
+    {
+        [, $teacher, , $session, , $course] = $this->sharedConflict();
+        $this->withToken($director ? $this->directorToken() : $teacher)->postJson('/api/v1/attendance', [
+            'StudentID' => $course->StudentID, 'StudentClassID' => $course->ID,
+            'StartTime' => '14:00', 'EndTime' => '15:00', 'SessionDate' => Carbon::parse($session->SessionDate)->toDateString(),
+            'mark_mode' => 'arrival', 'Status' => $status,
+        ])->assertConflict()->assertJsonPath('code', 'attendance_slot_changed');
+        self::assertSame((int) $course->ID, (int) $session->fresh()->StudentClassID);
+        $this->assertDatabaseMissing('StudentSingIn', ['ClassSessionID' => $session->id]);
+        $this->assertDatabaseMissing('package_session_ledger', ['package_id' => $course->PackageID]);
+        $this->assertDatabaseMissing('class_session_reassignments', ['class_session_id' => $session->id]);
+    }
+
+    public static function quickMarks(): array
+    {
+        return [['present', true], ['present', false], ['leave', true], ['leave', false]];
+    }
+
     public static function rollCalls(): array
     {
         return ['teacher' => ['teacher', 'present', true], 'teacher without subject settings' => ['teacher', 'late', false],

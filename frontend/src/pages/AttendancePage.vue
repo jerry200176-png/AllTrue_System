@@ -1104,6 +1104,7 @@ import { fetchMyDiscrepancies, STATUS_LABELS as DISCREPANCY_STATUS_LABELS } from
 import { classifyAttendanceSessionRows, matchesAttendanceReceipt } from '../lib/sessionConsistency';
 import { makeupPageSize, nextMakeupPage, readMakeupPage, recordPageComplete, reviewPageMatches } from '../lib/attendancePages';
 import { attendanceMarkConfirmHint } from '../lib/attendanceMarkConfirmHint';
+import { quickAttendance, quickAttendanceRecorded } from '../lib/quickAttendance';
 import { httpFailureMessage } from '../lib/humanizeApiErrorMessage';
 import { undoLeaveWithPreview, requestLeaveReview } from '../lib/leaveUndo';
 import { trackAdoptionEvent } from '../lib/adoptionTelemetry';
@@ -1778,6 +1779,7 @@ async function onDirStudentChange(studentId) {
 async function submitDirQuick() {
   if (dirSubmitting.value) return;
   const lookup = courseLookup;
+  const scope = attendanceScope;
   dirTimeError.value = '';
   manualMsg.value = '';
   if (!dirForm.value.studentId || !dirCourses.value.some(c => c.value === dirForm.value.studentClassId)) {
@@ -1785,44 +1787,39 @@ async function submitDirQuick() {
     manualMsgType.value = 'error';
     return;
   }
-  if (dirForm.value.startTime >= dirForm.value.endTime) {
-    dirTimeError.value = '結束時間須晚於開始時間';
+  const { body, error } = quickAttendance(dirForm.value, dirForm.value.studentId);
+  if (error) {
+    dirTimeError.value = error;
     return;
   }
   dirSubmitting.value = true;
   try {
     const token = await getToken();
-    if (lookup !== courseLookup) return;
+    if (scope !== attendanceScope || lookup !== courseLookup) return;
     const res = await fetch('/api/v1/attendance', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-      body: JSON.stringify({
-        StudentClassID: Number(dirForm.value.studentClassId),
-        SessionDate: dirForm.value.date,
-        StartTime: dirForm.value.startTime + ':00',
-        EndTime: dirForm.value.endTime + ':00',
-        Status: dirForm.value.status,
-        Memo: dirForm.value.memo || '',
-        mark_mode: 'arrival',
-      }),
+      body: JSON.stringify({ ...body, Memo: dirForm.value.memo || '' }),
     });
     const result = await res.json().catch(() => ({}));
-    if (lookup !== courseLookup) return;
+    if (scope !== attendanceScope || lookup !== courseLookup) return;
+    if (res.ok && !quickAttendanceRecorded(result, body)) throw new Error();
     if (res.ok) {
-      manualMsg.value = withPoolNotice('已補建堂次並完成點名', result);
+      manualMsg.value = withPoolNotice(result.pool_reassignment ? '已依共用方案的實際授課科目完成點名' : '已補建堂次並完成點名', result);
       manualMsgType.value = 'success';
       dirForm.value.studentId = '';
       dirForm.value.studentClassId = '';
       dirForm.value.memo = '';
       dirCourses.value = [];
       fetchRecords();
+      fetchPendingSessions();
     } else {
       manualMsg.value = '補建失敗：' + httpFailureMessage(res.status, result);
       manualMsgType.value = 'error';
     }
   } catch {
-    if (lookup !== courseLookup) return;
-    manualMsg.value = '補建失敗：網路錯誤';
+    if (scope !== attendanceScope || lookup !== courseLookup) return;
+    manualMsg.value = '補建結果未確認，請先查看出缺勤紀錄，避免重複送出。';
     manualMsgType.value = 'error';
   } finally {
     dirSubmitting.value = false;
@@ -1882,23 +1879,26 @@ const teacherCourseOptions = computed(() =>
 
 async function fetchTeacherCourses() {
   if (!isTeacher.value) return;
+  const scope = attendanceScope;
   teacherCoursesLoading.value = true;
   teacherCoursesError.value = '';
   try {
     const token = await getToken();
+    if (scope !== attendanceScope) return;
     const res = await fetch('/api/v1/student-classes?per_page=200&status=active', {
       headers: { 'Authorization': `Bearer ${token}` }
     });
+    if (scope !== attendanceScope) return;
     if (res.ok) {
       const data = await res.json();
-      teacherCourses.value = data.data || data || [];
+      if (scope === attendanceScope) teacherCourses.value = data.data || data || [];
     } else {
       teacherCoursesError.value = '課程載入失敗，請重試';
     }
   } catch (e) {
-    teacherCoursesError.value = '課程載入失敗：網路錯誤';
+    if (scope === attendanceScope) teacherCoursesError.value = '課程載入失敗：網路錯誤';
   } finally {
-    teacherCoursesLoading.value = false;
+    if (scope === attendanceScope) teacherCoursesLoading.value = false;
   }
 }
 
@@ -1926,33 +1926,18 @@ async function submitQuickAttend() {
     quickTimeError.value = '超出可補登範圍（14 天），請聯絡管理員補建';
     return;
   }
-  if (quickForm.value.startTime >= quickForm.value.endTime) {
-    quickTimeError.value = '結束時間須晚於開始時間';
-    return;
-  }
-
-  // BUG-B fix: resolve StudentID from the selected course; required by backend.
   const selectedCourse = teacherCourses.value.find(
     c => String(c.ID || c.id) === String(quickForm.value.studentClassId)
   );
   const studentId = selectedCourse
     ? Number(selectedCourse.StudentID || selectedCourse.student_id || 0)
     : 0;
-  if (!studentId) {
-    quickTimeError.value = '缺少學生資訊，請重新選擇課程';
+  const { body: payload, error } = quickAttendance(quickForm.value, studentId);
+  if (error) {
+    quickTimeError.value = error;
     return;
   }
-
   const scope = attendanceScope;
-  const payload = {
-    StudentID: studentId,
-    StudentClassID: Number(quickForm.value.studentClassId),
-    SessionDate: quickForm.value.date,
-    StartTime: quickForm.value.startTime + ':00',
-    EndTime: quickForm.value.endTime + ':00',
-    Status: quickForm.value.status,
-    mark_mode: 'arrival',
-  };
   quickSubmitting.value = true;
   try {
     const token = await getToken();
@@ -1964,6 +1949,7 @@ async function submitQuickAttend() {
     });
     const result = await res.json().catch(() => ({}));
     if (scope !== attendanceScope) return;
+    if (res.ok && !quickAttendanceRecorded(result, payload)) throw new Error();
     if (res.ok) {
       closeQuickAttend();
       quickForm.value.studentClassId = '';
@@ -1971,13 +1957,14 @@ async function submitQuickAttend() {
       quickForm.value.startTime = roundToHalfHour();
       quickForm.value.endTime = halfHourLater();
       quickForm.value.status = 'present';
-      showDiscrepancyToast(withPoolNotice('已補建堂次並完成點名', result), 'success');
+      showDiscrepancyToast(withPoolNotice(result.pool_reassignment ? '已依共用方案的實際授課科目完成點名' : '已補建堂次並完成點名', result), 'success');
       fetchRecords();
+      fetchPendingSessions();
     } else {
       quickTimeError.value = '補建失敗：' + (result.message || `HTTP ${res.status}`);
     }
   } catch (e) {
-    if (scope === attendanceScope) quickTimeError.value = '補建失敗：網路錯誤';
+    if (scope === attendanceScope) quickTimeError.value = '補建結果未確認，請先查看出缺勤紀錄，避免重複送出。';
   } finally {
     if (scope === attendanceScope) quickSubmitting.value = false;
   }
@@ -3226,7 +3213,9 @@ watch([() => props.branchId, () => props.userRole, () => props.userId], () => {
   manualMsg.value = '';
   dirForm.value.memo = '';
   studentList.value = [];
-  if (!isTeacher.value) fetchStudents();
+  teacherCourses.value = [];
+  if (isTeacher.value) fetchTeacherCourses();
+  else fetchStudents();
   fetchRecords();
   fetchPendingSessions();
   fetchMakeupSessions();

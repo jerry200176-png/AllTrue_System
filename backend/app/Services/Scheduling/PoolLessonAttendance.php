@@ -10,6 +10,7 @@ use App\Services\SubstituteScheduleService;
 use App\Support\LearningRecordMutableOwnership;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
 
 /** Roll call for a shared pool's lesson: which course it must move to first. */
@@ -103,6 +104,81 @@ final class PoolLessonAttendance
         }
 
         return $response;
+    }
+
+    /**
+     * A lost response can be retried after the substitute pair was retired. The old course then has
+     * no lesson to find. Under its lock check the durable move and active sign-in before creating one.
+     * Do not infer a move from another subject having a lesson at this time: group slots allow that.
+     *
+     * @param array<string, mixed> $data
+     */
+    public static function findBySlot(StudentClass $source, array $data): ?ClassSession
+    {
+        $moved = DB::table('class_session_reassignments as r')
+            ->join('ClassSession as cs', 'cs.id', '=', 'r.class_session_id')
+            ->join('StudentSingIn as si', 'si.ClassSessionID', '=', 'cs.id')
+            ->where('r.old_student_class_id', $source->ID)
+            ->where('cs.StudentClassID', '<>', $source->ID)
+            ->where('si.StudentID', $source->StudentID)->whereNull('si.VoidedAt')
+            ->whereDate('cs.SessionDate', $data['SessionDate'])
+            ->whereRaw('SUBSTRING(cs.StartTime, 1, 5) = ?', [substr((string) $data['StartTime'], 0, 5)])
+            ->lockForUpdate()->first(['cs.id']);
+        if ($moved) {
+            throw new HttpResponseException(response()->json([
+                'code' => 'attendance_slot_reassigned',
+                'message' => '這堂課已改掛並登記，這次沒有重複點名。請重新整理後核對。',
+            ], 409));
+        }
+
+        return ClassSession::where('StudentClassID', $source->ID)
+            ->whereDate('SessionDate', $data['SessionDate'])
+            ->whereRaw('SUBSTRING(StartTime, 1, 5) = ?', [substr((string) $data['StartTime'], 0, 5)])
+            ->orderBy('id')
+            ->first();
+    }
+
+    /**
+     * A request without an id identifies a lesson by its whole interval. The start-minute
+     * lookup may have found a longer or shorter lesson, including after a concurrent move.
+     * Throw inside record() so any provisional reassignment rolls back with the refusal.
+     *
+     * @param array<string, mixed> $submitted
+     */
+    public static function assertSlot(array $submitted, ClassSession $lesson): void
+    {
+        if (!empty($submitted['ClassSessionID'])) {
+            return;
+        }
+        if (substr((string) $lesson->SessionDate, 0, 10) !== \Carbon\Carbon::parse($submitted['SessionDate'])->toDateString()
+            || substr((string) $lesson->StartTime, 0, 5) !== $submitted['StartTime']
+            || substr((string) $lesson->EndTime, 0, 5) !== $submitted['EndTime']) {
+            throw new HttpResponseException(response()->json([
+                'code' => 'attendance_slot_changed',
+                'message' => '該時段已有起訖時間不同的課，這次未點名。請重新整理並核對課表。',
+            ], 409));
+        }
+    }
+
+    /**
+     * Bind a successful pool move to the original selection and the persisted occurrence.
+     * Both a sign-in and an existing-lesson leave can result from a quick mark by slot.
+     *
+     * @return array<string, array<string, int|string>>
+     */
+    public static function receipt(int $requested, StudentClass $course, ClassSession $session, string $status): array
+    {
+        if ($requested === (int) $course->ID) {
+            return [];
+        }
+
+        return ['pool_reassignment' => [
+            'from' => $requested, 'StudentClassID' => (int) $session->StudentClassID,
+            'StudentID' => (int) $course->StudentID, 'ClassSessionID' => (int) $session->id,
+            'SessionDate' => substr((string) $session->SessionDate, 0, 10),
+            'StartTime' => substr((string) $session->StartTime, 0, 5),
+            'EndTime' => substr((string) $session->EndTime, 0, 5), 'Status' => $status,
+        ]];
     }
 
     private static function refuse(string $message, int $status = 422): HttpResponseException

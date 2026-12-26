@@ -430,8 +430,8 @@ class AttendanceController extends Controller
             'Status' => 'nullable|in:present,absent,late,excused,leave,trial,trial_absent,tutoring,tutoring_absent,duty,makeup,suspended',
             'mark_mode' => 'nullable|in:arrival,ended',
         ]);
-
-        $mark = function (array $data) {
+        $submitted = $data;
+        $mark = function (array $data) use ($submitted) {
             $studentClass = StudentClass::where('ID', (int) $data['StudentClassID'])
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -489,11 +489,7 @@ class AttendanceController extends Controller
                     return response()->json(['message' => 'Session does not match class'], 422);
                 }
             } else {
-                $classSession = ClassSession::where('StudentClassID', $studentClass->ID)
-                    ->whereDate('SessionDate', $data['SessionDate'])
-                    ->whereRaw('SUBSTRING(StartTime, 1, 5) = ?', [substr((string) $data['StartTime'], 0, 5)])
-                    ->orderBy('id')
-                    ->first();
+                $classSession = PoolLessonAttendance::findBySlot($studentClass, $data);
                 if (!$classSession && $role === 'teacher' && $teachingCampus && !in_array((int) $student->CampusID, $campusIds, true)) {
                     return response()->json(['message' => '找不到已安排的跨校堂次。'], 422);
                 }
@@ -508,7 +504,7 @@ class AttendanceController extends Controller
                     ])['session'];
                 }
             }
-
+            PoolLessonAttendance::assertSlot($submitted, $classSession);
             $markMode = (string) ($data['mark_mode'] ?? 'ended');
             $allowArrivalRoles = ['teacher', 'director', 'admin', 'super_admin'];
             $allowArrivalMark = in_array((string) $role, $allowArrivalRoles, true) && $markMode === 'arrival';
@@ -601,6 +597,7 @@ class AttendanceController extends Controller
                         'leave_session_date' => $leaveSessionDate,
                         'extended_end_date'  => $extendedEndDate,
                         'class_sessions'     => $rows,
+                        ...PoolLessonAttendance::receipt((int) $submitted['StudentClassID'], $studentClass, $classSession, $status),
                     ], 201);
                 } catch (\InvalidArgumentException $e) {
                     throw $e;
@@ -653,7 +650,7 @@ class AttendanceController extends Controller
                 SessionDeductionService::deductOnAttendance($studentClass, $signIn);
             }
 
-            $payload = $signIn->toArray();
+            $payload = $signIn->toArray() + PoolLessonAttendance::receipt((int) $submitted['StudentClassID'], $studentClass, $classSession, $status);
             $payload['mark_mode'] = $allowArrivalMark ? 'arrival' : 'ended';
             $payload['person_name'] = $student->name ?? '';
             $payload['person_type_label'] = '學生';

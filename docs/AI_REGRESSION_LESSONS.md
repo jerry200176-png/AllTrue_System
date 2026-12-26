@@ -2036,3 +2036,5 @@ Intake consolidation regression (2026-10-17): the oldest trusted SourceRef issue
 - 共用方案要收課只走 `SharedPackagePlanningService::sharedPoolExcess`（從整個方案的尾端收）；已取消的時段不復活、不拿來湊數。
 - `buildSessionsForCount()` 一定會排「給它的那一天」，不論星期。只有合約真正的首堂日可以直接給；用今天當起點時先移到固定星期（`SharedPoolFill::candidateStart`）。
 - 測試要凍結時間並逐堂比對日期與時間，只比堂數會漏掉排錯星期。`SharedPoolRebalanceTest` 鎖住。
+
+**出缺勤補建（2026-12-26）**　沒有既有堂次時，老師與主任的「補建並點名」都要帶學生、課程、日期及時分。驗收以 `AttendanceAdHocSessionTest` 的請求及回應為準。瀏覽器測試若一律回傳成功，會讓缺學生或傳入含秒時間的表單通過。切換學生、分校、教師或重送時，還要核對點名歸屬，不能把未確認的回應顯示成成功。 依時段送出也可能由伺服器改記到同方案另一科。須核對伺服器的原課程、實際課程及堂次，並測試到班和請假兩種回應。

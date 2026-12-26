@@ -52,7 +52,7 @@ function attendancePage(data) {
   return { data, total: data.length, current_page: 1, last_page: 1 };
 }
 
-async function installAttendanceMocks(page, mode) {
+async function installAttendanceMocks(page, mode, poolMove = false) {
   const consoleErrors = [];
   const failedRequests = [];
   const mutations = [];
@@ -72,7 +72,21 @@ async function installAttendanceMocks(page, mode) {
     if (method !== 'GET') {
       mutations.push({ path: pathname, method, body: route.request().postDataJSON() });
       if (pathname.endsWith('/attendance')) {
-        const { ClassSessionID, Status } = route.request().postDataJSON();
+        const { ClassSessionID, Status, StudentID, StudentClassID, SessionDate, StartTime, EndTime, PersonType, PersonID } = route.request().postDataJSON();
+        if (PersonType && PersonID) return route.fulfill({ status: 201, json: { PersonType, PersonID } });
+        // AttendanceController::store requires a student and minute precision when no lesson exists.
+        if (method === 'POST' && !ClassSessionID && (!StudentID || !StudentClassID || !SessionDate
+          || ![StartTime, EndTime].every(t => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(t)))) {
+          return route.fulfill({ status: 422, json: { message: '請核對學生及上課時間' } });
+        }
+        if (poolMove && !ClassSessionID) {
+          const actual = { ClassSessionID: 952, StudentID, StudentClassID: 83, Status };
+          const sign = Status === 'leave' ? { status_label: '請假', leave_session_date: SessionDate } : actual;
+          return route.fulfill({ status: 201, json: { ...sign, pool_reassignment: {
+            ...actual, from: StudentClassID, SessionDate, StartTime, EndTime,
+          } } });
+        }
+        if (!ClassSessionID) return route.fulfill({ status: 201, json: { ClassSessionID: 952, StudentID, StudentClassID, Status } });
         return route.fulfill({ status: 201, json: { ClassSessionID, Status } });
       }
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
@@ -872,54 +886,58 @@ test.describe('Attendance clarity — real Director workflow', () => {
       expect(mutations[0].body.PersonID).toBe(22);
     });
 
-    test(`manual registration keeps the latest student's courses after retry @${width}`, async ({ page }) => {
-      await page.setViewportSize({ width, height });
-      const { mutations } = await installAttendanceMocks(page, 'empty');
-      await page.route('**/api/v1/students?**', route => route.fulfill({ json: { data: [
-        { id: 21, name: '甲生' }, { id: 22, name: '乙生' },
-      ] } }));
-      let releaseFirst;
-      const delayed = new Promise(resolve => { releaseFirst = resolve; });
-      let attempts = 0;
-      const firstCourse = req => new URL(req.url()).searchParams.get('student_id') === '21';
-      await page.route('**/api/v1/student-classes?**', async route => {
-        if (firstCourse(route.request())) {
-          await delayed;
-          return route.fulfill({ json: { data: [{ id: 81, subject_name: '甲數學' }] } });
-        }
-        if (++attempts === 1) return route.fulfill({ status: 503, json: {} });
-        return route.fulfill({ json: { data: [{ id: 82, subject_name: '乙數學' }] } });
+    for (const moved of [false, true]) {
+      test(`manual registration keeps the latest student's courses after retry (move ${moved}) @${width}`, async ({ page }) => {
+        await page.setViewportSize({ width, height });
+        const { mutations } = await installAttendanceMocks(page, 'empty', moved);
+        await page.route('**/api/v1/students?**', route => route.fulfill({ json: { data: [
+          { id: 21, name: '甲生' }, { id: 22, name: '乙生' },
+        ] } }));
+        let releaseFirst;
+        const delayed = new Promise(resolve => { releaseFirst = resolve; });
+        let attempts = 0;
+        const firstCourse = req => new URL(req.url()).searchParams.get('student_id') === '21';
+        await page.route('**/api/v1/student-classes?**', async route => {
+          if (firstCourse(route.request())) {
+            await delayed;
+            return route.fulfill({ json: { data: [{ id: 81, subject_name: '甲數學' }] } });
+          }
+          if (++attempts === 1) return route.fulfill({ status: 503, json: {} });
+          return route.fulfill({ json: { data: [{ id: 82, subject_name: '乙數學' }] } });
+        });
+        await page.goto('/pilot-mount.html?page=attendance');
+        const form = page.locator('[data-guide="attendance-manual"]');
+        await form.locator('summary').click();
+        const choose = async name => {
+          await form.locator('#att-dir-student').fill(name);
+          await form.getByText(name + '（學生）', { exact: true }).click();
+        };
+        const started = page.waitForRequest(firstCourse);
+        await choose('甲生');
+        await started;
+        await choose('乙生');
+        await expect(form.getByRole('alert')).toContainText('無法載入');
+        await form.getByRole('button', { name: '重新載入課程' }).click();
+        const course = form.locator('#att-dir-course');
+        await course.selectOption('82');
+        const finished = page.waitForEvent('requestfinished', firstCourse);
+        releaseFirst();
+        await finished;
+        await expect(course).toHaveValue('82');
+        await expect(course.locator('option[value="81"]')).toHaveCount(0);
+        await form.locator('#att-dir-date').fill('2026-09-14');
+        await form.locator('#att-dir-start').fill('10:00');
+        await form.locator('#att-dir-end').fill('11:00');
+        const status = width === 390 ? 'leave' : 'present';
+        await form.locator('#att-dir-status').selectOption(status);
+        await form.getByRole('button', { name: '補建並點名' }).click();
+        await expect(form.getByRole('status')).toContainText(moved ? '已依共用方案的實際授課科目完成點名' : '已補建堂次並完成點名');
+        expect(mutations).toEqual([{ path: '/api/v1/attendance', method: 'POST', body: {
+          StudentID: 22, StudentClassID: 82, SessionDate: '2026-09-14', StartTime: '10:00', EndTime: '11:00',
+          Status: status, Memo: '', mark_mode: 'arrival',
+        } }]);
       });
-      await page.goto('/pilot-mount.html?page=attendance');
-      const form = page.locator('[data-guide="attendance-manual"]');
-      await form.locator('summary').click();
-      const choose = async name => {
-        await form.locator('#att-dir-student').fill(name);
-        await form.getByText(name + '（學生）', { exact: true }).click();
-      };
-      const started = page.waitForRequest(firstCourse);
-      await choose('甲生');
-      await started;
-      await choose('乙生');
-      await expect(form.getByRole('alert')).toContainText('無法載入');
-      await form.getByRole('button', { name: '重新載入課程' }).click();
-      const course = form.locator('#att-dir-course');
-      await course.selectOption('82');
-      const finished = page.waitForEvent('requestfinished', firstCourse);
-      releaseFirst();
-      await finished;
-      await expect(course).toHaveValue('82');
-      await expect(course.locator('option[value="81"]')).toHaveCount(0);
-      await form.locator('#att-dir-date').fill('2026-09-14');
-      await form.locator('#att-dir-start').fill('10:00');
-      await form.locator('#att-dir-end').fill('11:00');
-      await form.getByRole('button', { name: '補建並點名' }).click();
-      await expect(form.getByRole('status')).toContainText('已補建堂次並完成點名');
-      expect(mutations).toEqual([{ path: '/api/v1/attendance', method: 'POST', body: {
-        StudentClassID: 82, SessionDate: '2026-09-14', StartTime: '10:00:00', EndTime: '11:00:00',
-        Status: 'present', Memo: '', mark_mode: 'arrival',
-      } }]);
-    });
+    }
   }
 
   for (const [width, height] of [[390, 844], [402, 874], [1280, 900]]) {
@@ -2221,6 +2239,8 @@ test.describe('Attendance clarity — real Director workflow', () => {
       await toggle.click();
       await form.getByLabel(/結束時間/).fill('11:00');
       const date = await form.getByLabel(/上課日期/).inputValue();
+      const status = width === 402 ? 'leave' : 'present';
+      await form.locator('#att-quick-status').selectOption(status);
       let release;
       const held = new Promise(resolve => { release = resolve; });
       await page.route('**/api/v1/attendance', async route => {
@@ -2239,8 +2259,8 @@ test.describe('Attendance clarity — real Director workflow', () => {
       await expect(form).toBeHidden();
       await expect(toggle).toBeFocused();
       expect(mutations).toEqual([{ path: '/api/v1/attendance', method: 'POST', body: {
-        StudentID: 25, StudentClassID: 18, SessionDate: date, StartTime: '10:00:00', EndTime: '11:00:00',
-        Status: 'present', mark_mode: 'arrival',
+        StudentID: 25, StudentClassID: 18, SessionDate: date, StartTime: '10:00', EndTime: '11:00',
+        Status: status, mark_mode: 'arrival',
       } }]);
     });
   }
