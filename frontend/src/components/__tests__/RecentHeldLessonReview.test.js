@@ -7,6 +7,9 @@ import { authedFetch, getAccessToken } from '../../lib/authedFetch.js';
 import { createdContracts, heldQuery } from '../../lib/recentHeldLessons.js';
 
 vi.mock('../../lib/authedFetch.js', () => ({ authedFetch: vi.fn(), getAccessToken: vi.fn() }));
+vi.mock('../../lib/universalSchedulerApi', () => ({
+  createUniversalClassSchedule: async () => ({ student_class_id: 42 }),
+}));
 vi.mock('../../lib/subjectsApi', () => ({ fetchSubjectOptions: async () => options }));
 vi.mock('../../lib/coursePackagesApi', () => ({
   createMultiSubjectPackage: async () => ({ members: [{ student_class_id: 42 }, { student_class_id: 43 }] }),
@@ -170,6 +173,25 @@ describe('recently closed, attended lessons (#6665)', () => {
     await tick();
     expect(authedFetch).not.toHaveBeenCalled();
     expect(wrapper.emitted('done')).toHaveLength(1);
+  });
+
+  it.each([true, false])('hands the first manual lesson to the calendar exactly once (review %s)', async reviewing => {
+    respond(reviewing ? found : { data: [], truncated: false });
+    wrapper = mount(UniversalClassScheduler, {
+      props: { branchId: 2, initialStudentId: 7, initialTeacherId: 9,
+        students: [{ id: 7, name: '測試' }], teachers: [{ id: 9, name: '教師', branch_ids: [2] }] },
+    });
+    await flushPromises();
+    Object.assign(wrapper.vm.form, { subject: 'Math', scheduling_policy: 'manual_occurrence', payment_type: 'session',
+      teacher_id: 9, total_classes: 6, course_start_date: '2027-01-06', price_per_session: 500 });
+    await tick();
+    await wrapper.get('.modal-actions .primary').trigger('click');
+    await flushPromises();
+    if (reviewing) {
+      expect(wrapper.emitted('success')).toBeUndefined();
+      await wrapper.get('.held-review .primary').trigger('click');
+    }
+    expect(wrapper.emitted('success')).toEqual([[{ student_class_id: 42, scheduling_policy: 'manual_occurrence' }]]);
   });
 
   it('holds the creation result once, hides the submit button and hands back the original members', async () => {
