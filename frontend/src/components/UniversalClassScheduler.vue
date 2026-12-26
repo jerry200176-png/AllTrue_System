@@ -117,9 +117,6 @@
 
           <article class="scheduler-card">
             <h4>科目清單（{{ pkgForm.subjects.length }} 科）</h4>
-            <p v-if="pkgForm.payment_type === 'session'" class="field-note">
-              各科共用總堂數，不必均分。勾選「固定星期／時間預排」，例如數學選週一、五，英文選週三。逐堂排課請直接在月曆點日期。
-            </p>
             <div
               v-for="(subj, idx) in pkgForm.subjects"
               :key="idx"
@@ -152,21 +149,18 @@
                 >✕</button>
               </div>
               <div class="pkg-card-schedule" @click.stop>
-                <label v-if="pkgForm.payment_type === 'session'" class="pkg-fixed-toggle">
-                  <input
-                    type="checkbox"
-                    :checked="subj.fixed_schedule === true"
-                    @change="togglePkgSubjectFixed(idx, $event.target.checked)"
-                  />
-                  <span>固定星期／時間預排</span>
-                </label>
+                <div v-if="pkgForm.payment_type === 'session'" role="group" :aria-label="'第 ' + (idx + 1) + ' 科排課方式'" class="tw:flex tw:flex-wrap tw:gap-1">
+                  <Button v-for="fixed in [false, true]" :key="String(fixed)" type="button"
+                    class="tw:min-h-11 tw:px-3" :aria-pressed="(subj.fixed_schedule === true) === fixed"
+                    :variant="(subj.fixed_schedule === true) === fixed ? 'default' : 'outline'"
+                    @click="(subj.fixed_schedule === true) !== fixed && togglePkgSubjectFixed(idx, fixed)">
+                    {{ fixed ? '每週固定' : '逐堂選日期' }}
+                  </Button>
+                </div>
                 <div v-if="pkgForm.payment_type === 'session' && subj.fixed_schedule !== true" class="pkg-manual-schedule-row">
                   <select v-model="subj.start_time" class="pkg-inline-time" title="逐堂預設上課時間" aria-label="逐堂預設上課時間" @click.stop>
                     <option v-for="t in halfHourTimeOptions" :key="'pkg-mt-' + idx + '-' + t" :value="t">{{ t }}</option>
                   </select>
-                  <span class="pkg-flexible-hint">
-                    在月曆點日期排課，或先留空之後再排
-                  </span>
                 </div>
                 <div v-if="pkgForm.payment_type === 'monthly' || subj.fixed_schedule === true" class="pkg-fixed-schedule-fields">
                   <div class="pkg-weekday-row">
@@ -872,6 +866,7 @@
 </template>
 
 <script setup>
+import { Button } from './ui/button';
 import { useToast } from '../composables/useToast';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { X } from '@lucide/vue';
@@ -3758,18 +3753,6 @@ async function submit() {
 }
 .pkg-card-schedule > .field-note {
   flex-basis: 100%;
-}
-.pkg-fixed-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  color: var(--ds-ink);
-  white-space: nowrap;
-}
-.pkg-flexible-hint {
-  color: var(--ds-ink-mute);
-  font-size: 12px;
 }
 .pkg-fixed-schedule-fields {
   display: inline-flex;

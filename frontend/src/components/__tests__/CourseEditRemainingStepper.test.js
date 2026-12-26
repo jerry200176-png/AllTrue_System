@@ -32,21 +32,21 @@ describe('剩餘堂數 −/+ stepper', () => {
 });
 
 describe('共用總堂數 #6671', () => {
-  it('shows the shared total without changing member values and separates manual instructions', async () => {
+  it('shows the shared total without changing member values and counts only recurring slots', async () => {
     const w = mountForm(5);
-    const course = { ...w.props('modelValue'), sessions_purchased: 6, scheduling_policy: 'auto_recurrence' };
+    const course = { ...w.props('modelValue'), sessions_purchased: 6, day_time_slots: [{ day: 1, start_time: '13:00' }, { day: 3, start_time: '13:00' }], scheduling_policy: 'auto_recurrence' };
     await w.setProps({ modelValue: course, packageInfo: { total_sessions: 12 } });
     await flushPromises();
     expect(w.get('input[id$="-sessions"]').element.value).toBe('12');
     expect(w.get('input[id$="-sessions"]').element.disabled).toBe(true);
     expect(w.vm.form.sessions_purchased).toBe(6);
-    expect(w.text()).toContain('每週兩堂就設兩個時段');
-    expect(w.text()).toContain('預覽各科排課');
+    expect(w.text()).toContain('每週 2 堂');
+    expect(w.text()).toContain('方案共用總堂數');
     expect(w.find('[data-testid="remaining-plus"]').exists()).toBe(false);
     await w.setProps({ modelValue: { ...course, scheduling_policy: 'manual_occurrence' } });
     await flushPromises();
-    expect(w.text()).toContain('在月曆選實際上課日');
-    expect(w.text()).not.toContain('預覽各科排課');
+    expect(w.text()).toContain('逐堂選日期');
+    expect(w.text()).not.toContain('每週 2 堂');
     w.unmount();
   });
 });
