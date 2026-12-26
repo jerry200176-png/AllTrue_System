@@ -9,6 +9,7 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\Subject;
 use App\Services\ClassSessionMaterializationService;
+use App\Services\CoursePackageSessionHistory;
 use App\Services\EnrollmentService;
 use App\Services\FrontendSubjectIdResolver;
 use App\Services\ManualSessionBookingService;
@@ -189,6 +190,10 @@ class CoursePackageController extends Controller
      */
     public function show(Request $request, int $id): JsonResponse
     {
+        if ($request->has('changes_for_member')) {
+            return app(CoursePackageSessionHistory::class)->history($request, $id);
+        }
+
         $pkg = CoursePackage::find($id);
         if (!$pkg) {
             return response()->json(['message' => '找不到方案'], 404);
@@ -1513,28 +1518,13 @@ class CoursePackageController extends Controller
      */
     public function update(Request $request, int $id): JsonResponse
     {
-        $pkg = CoursePackage::find($id);
-        if (!$pkg) {
-            return response()->json(['message' => '找不到方案'], 404);
-        }
+        return app(CoursePackageSessionHistory::class)->update($request, $id,
+            fn (CoursePackage $pkg, array $data): JsonResponse => $this->applyUpdate($request, $pkg, $data));
+    }
 
-        $role = $request->attributes->get('auth_role');
-        $campusIds = $role === 'super_admin' ? [] : $request->attributes->get('auth_campus_ids', []);
-        if ($role !== 'super_admin' && !empty($campusIds) && !in_array((int) $pkg->campus_id, $campusIds, true)) {
-            return response()->json(['message' => 'Forbidden'], 403);
-        }
-
-        $data = $request->validate([
-            'name'           => 'nullable|string|max:128',
-            'paid'           => 'nullable|boolean',
-            'paid_at'        => 'nullable|date',
-            'stop'           => 'nullable|boolean',
-            'closed_reason'  => 'nullable|string|max:32',
-            'settlement_day' => 'nullable|integer|min:1|max:31',
-            'rate'           => 'nullable|numeric|min:0',
-            'total_sessions' => 'nullable|integer|min:1|max:999',
-        ]);
-
+    /** @param array<string,mixed> $data */
+    private function applyUpdate(Request $request, CoursePackage $pkg, array $data): JsonResponse
+    {
         // ── total_sessions guard：月結方案不支援修改總堂數 (RISK-005) ──
         $wantTotalChange = array_key_exists('total_sessions', $data)
             && $data['total_sessions'] !== null

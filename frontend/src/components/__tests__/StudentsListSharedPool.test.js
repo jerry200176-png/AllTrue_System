@@ -123,3 +123,37 @@ it('In-App #419 review: a monthly package (total 0) with ledger rows never shows
     wrapper.unmount();
   }
 });
+
+it('submits one shared receipt using the server snapshot even when the list still shows an older balance', async () => {
+  const course = { id: 7001, student_id: 2001, PackageID: 9000, package_total_sessions: 99,
+    subject: 'Math', payment_type: 'session', status: 'active', class_type: 'one_on_two' };
+  const writes = [];
+  const fetchMock = vi.fn(async (input, init) => {
+    const url = String(input);
+    if (init?.method === 'PUT') {
+      writes.push([url, JSON.parse(init.body)]);
+      return { ok: true, json: async () => ({ replayed: false, change: { revision: 2, date: '2026-12-26', kind: 'renew',
+        amount: 6, remaining_before: 2, remaining_after: 8, total_before: 10, total_after: 16 } }) };
+    }
+    const body = url.endsWith('/course-packages/9000?changes_for_member=7001')
+      ? { package_id: 9000, member_id: 7001, student_id: 2001, campus_id: 1, total_sessions: 10, used_sessions: 8,
+        remaining_sessions: 2, changes: [], revision: 0, editable: true }
+      : url.includes('/student-classes') ? { data: [course] }
+        : url.includes('/students?') ? { data: [{ id: 2001, name: '合成學生', status: 'active' }], total: 1 } : { data: [] };
+    return { ok: true, json: async () => body };
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  const wrapper = shallowMount(StudentsList, { props: { branchId: 1, userRole: 'director' } });
+  try {
+    await flushPromises();
+    const state = wrapper.vm.$.setupState;
+    state.openAddSessionsForCourse(course);
+    await flushPromises();
+    expect(state.packageHistory.data?.remaining_sessions).toBe(2);
+    state.addSessionCount = 6;
+    await Promise.all([state.submitAddSessions(), state.submitAddSessions()]);
+    expect(writes).toEqual([['/api/v1/course-packages/9000', { total_sessions: 16,
+      session_change: expect.objectContaining({ action: 'renew', member_id: 7001, expected_total: 10, quantity: 6, revision: 0 }) }]]);
+    expect(state.showSessionsModal).toBe(false);
+  } finally { wrapper.unmount(); }
+});

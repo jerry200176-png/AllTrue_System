@@ -2,18 +2,18 @@
   <!-- placement="right": the same form in the side sheet (uiux #4659 step 7); fields, hints and emits are unchanged. -->
   <AtDialog v-if="placement === 'right'" :open="show" size="md" placement="right" panel-class="purchase-sessions-panel" :title="dialogTitle" title-id="purchase-sheet-title" @close="!submitting && $emit('close')">
     <p class="modal-desc">{{ form.student_name }} - {{ subjectLabel }}</p>
-    <p class="modal-note premium-note">{{ packageNote }}</p>
+    <p v-if="!isPackageMode" class="modal-note premium-note">{{ packageNote }}</p>
     <div class="form-group">
       <label for="purchase-sheet-sessions">{{ sessionsLabel }}</label>
       <input :disabled="submitting" class="tw:text-tpl-body" id="purchase-sheet-sessions" v-model.number="form.sessions" type="number" min="1" step="1" data-testid="purchase-sheet-sessions" />
-      <span v-if="isPackageMode" class="field-hint">目前共用總堂數 {{ currentTotal }} 堂，已使用 {{ usedSessions ?? '—' }} 堂。</span>
+      <PackageRenewalHistory v-if="isPackageMode" :state="history" :value="form.sessions" :correcting="isSetMode" :disabled="submitting" @reload="$emit('reload')" />
     </div>
     <div v-if="!isPackageMode" class="form-group">
       <label for="purchase-sheet-start">新批次開始日期</label>
       <input :disabled="submitting" class="tw:text-tpl-body" id="purchase-sheet-start" v-model="form.start_date" type="date" />
     </div>
     <RenewalTimeFields v-if="!isPackageMode && !isTrialMode" :form="form" :disabled="submitting" />
-    <div v-if="form.price_per_session != null" class="form-group">
+    <div v-if="!isPackageMode && form.price_per_session != null" class="form-group">
       <label for="purchase-sheet-session-price">新批次單堂費用</label>
       <input :disabled="submitting" class="tw:text-tpl-body" id="purchase-sheet-session-price" v-model.number="form.price_per_session" type="number" min="0" step="any" />
     </div>
@@ -22,7 +22,7 @@
     </Alert>
     <template #actions>
       <button class="ghost" :disabled="submitting" @click="$emit('close')">取消</button>
-      <AtSubmitButton shape="rect" :pending="submitting" pending-text="處理中…" @click="$emit('submit')">{{ submitLabel }}</AtSubmitButton>
+      <AtSubmitButton shape="rect" :disabled="isPackageMode && !history.data?.editable" :pending="submitting" pending-text="處理中…" @click="$emit('submit')">{{ submitLabel }}</AtSubmitButton>
     </template>
   </AtDialog>
   <div v-else-if="show" class="modal-overlay" @click.self="!submitting && $emit('close')">
@@ -53,20 +53,20 @@
         >設定總堂數</button>
       </div>
 
-      <p class="modal-note premium-note">
+      <p v-if="!isPackageMode" class="modal-note premium-note">
         {{ packageNote }}
       </p>
       <div class="form-group">
         <label for="purchase-modal-sessions">{{ sessionsLabel }}</label>
         <input :disabled="submitting" class="tw:text-tpl-body" id="purchase-modal-sessions" v-model.number="form.sessions" type="number" min="1" step="1" />
-        <span v-if="isPackageMode" class="field-hint">目前共用總堂數 {{ currentTotal }} 堂，已使用 {{ usedSessions ?? '—' }} 堂。</span>
+        <PackageRenewalHistory v-if="isPackageMode" :state="history" :value="form.sessions" :correcting="isSetMode" :disabled="submitting" @reload="$emit('reload')" />
       </div>
       <div v-if="!isPackageMode" class="form-group">
         <label for="purchase-modal-start">新批次開始日期</label>
         <input :disabled="submitting" class="tw:text-tpl-body" id="purchase-modal-start" v-model="form.start_date" type="date" />
       </div>
       <RenewalTimeFields v-if="!isPackageMode && !isTrialMode" :form="form" :disabled="submitting" />
-      <div v-if="form.price_per_session != null" class="form-group">
+      <div v-if="!isPackageMode && form.price_per_session != null" class="form-group">
         <label for="purchase-modal-session-price">新批次單堂費用</label>
         <input :disabled="submitting" class="tw:text-tpl-body" id="purchase-modal-session-price" v-model.number="form.price_per_session" type="number" min="0" step="any" />
       </div>
@@ -75,7 +75,7 @@
       </Alert>
       <div class="actions">
         <button class="ghost" :disabled="submitting" @click="$emit('close')">取消</button>
-        <AtSubmitButton shape="rect" :pending="submitting" pending-text="處理中…" @click="$emit('submit')">
+        <AtSubmitButton shape="rect" :disabled="isPackageMode && !history.data?.editable" :pending="submitting" pending-text="處理中…" @click="$emit('submit')">
           {{ submitLabel }}
         </AtSubmitButton>
       </div>
@@ -84,6 +84,7 @@
 </template>
 
 <script setup>
+import PackageRenewalHistory from './PackageRenewalHistory.vue';
 import RenewalTimeFields from './RenewalTimeFields.vue';
 import AtDialog from '../design-system/AtDialog.vue';
 import AtSubmitButton from '../design-system/AtSubmitButton.vue';
@@ -99,10 +100,9 @@ const props = defineProps({
   submitting: { type: Boolean, default: false },
   isPackageMode: { type: Boolean, default: false },
   isTrialMode: { type: Boolean, default: false },
-  currentTotal: { type: Number, default: 0 },
-  usedSessions: { type: Number, default: 0 },
+  history: { type: Object, default: () => ({}) },
 });
-defineEmits(['close', 'submit']);
+defineEmits(['close', 'submit', 'reload']);
 const errorNotice = ref(null);
 watch(() => props.errorMessage, message => {
   if (message) errorNotice.value?.$el?.focus();
@@ -117,20 +117,14 @@ function selectOp(op) {
   props.form.package_op = op;
   // Pre-fill the shared input with a sensible value for the chosen operation:
   // 'set' starts from the current total (an absolute), 'add' from a small delta.
-  props.form.sessions = op === 'set' ? (Number(props.currentTotal) || 0) : 8;
+  props.form.sessions = op === 'set' ? (props.history.data?.total_sessions ?? '') : 8;
 }
 const packageNote = computed(() => {
   if (props.isTrialMode) {
     return '試聽堂次與評量會保留在歷史紀錄；未來試聽排課會取消，正式課程從你選的日期重新排 8 堂。不會搬移或重複計算試聽堂次。';
   }
-  if (!props.isPackageMode) {
-    // in-app #485: say plainly that unfinished lessons stay (pinned by PurchaseBatchClosesSourceTest).
-    return '加買堂數：原本還沒上完的課照常上，不會被結案。新買的堂數會建立一筆新的未繳課程批次，接在最後一堂之後排課。原課程要等已繳費、堂數全部用完，才會自動結清。';
-  }
-  if (isSetMode.value) {
-    return '此課程屬於多科共用方案。設定總堂數會把整個方案的共用總堂數改為你輸入的數字（所有方案科目共用同一個堂數池）；不可低於已使用堂數。';
-  }
-  return '此課程屬於多科共用方案，續課會增加整個方案的共用總堂數，所有方案科目一起沿用同一個堂數池。';
+  // in-app #485: say plainly that unfinished lessons stay (pinned by PurchaseBatchClosesSourceTest).
+  return '加買堂數：原本還沒上完的課照常上，不會被結案。新買的堂數會建立一筆新的未繳課程批次，接在最後一堂之後排課。原課程要等已繳費、堂數全部用完，才會自動結清。';
 });
 </script>
 
