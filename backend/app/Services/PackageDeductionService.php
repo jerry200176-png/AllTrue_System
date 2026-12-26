@@ -132,7 +132,54 @@ class PackageDeductionService
     private static function currentLedger(int $packageId): Collection
     {
         return DB::table('package_session_ledger')->where('package_id', $packageId)->sharedLock()
-            ->get(['class_session_id', 'delta', 'reason']);
+            ->orderBy('id')
+            ->get(['id', 'class_session_id', 'delta', 'reason']);
+    }
+
+    /** Net delta of non-retime ledger rows since the latest seed_reset marker (negative = active package seed). */
+    private static function nonRetimeSeedNet(Collection $nonRetimeRows): int
+    {
+        $net = 0;
+        foreach ($nonRetimeRows as $row) {
+            if ((int) $row->delta === 0 && preg_match('/^seed_reset(#\d+)?$/', (string) $row->reason) === 1) {
+                $net = 0;
+                continue;
+            }
+            $net += (int) $row->delta;
+        }
+
+        return $net;
+    }
+
+    private static function hasActivePackageSeed(int $packageId, int $classSessionId): bool
+    {
+        $rows = self::currentLedger($packageId)
+            ->where('class_session_id', $classSessionId)
+            ->reject(fn ($row) => preg_match('/^retime(#\d+)?$/', (string) $row->reason) === 1);
+
+        return self::nonRetimeSeedNet($rows) < 0;
+    }
+
+    private static function recordRetimedSeedResetIfNeeded(
+        int $packageId,
+        int $studentClassId,
+        int $classSessionId,
+        ?int $recordedBy,
+        ?string $note
+    ): void {
+        if (!self::hasActivePackageSeed($packageId, $classSessionId)) {
+            return;
+        }
+        self::writeLedgerRow(
+            $packageId,
+            $studentClassId,
+            $classSessionId,
+            0,
+            self::cycleReason($packageId, $classSessionId, 'seed_reset'),
+            $recordedBy,
+            $note ?? '純方案扣堂已重設（解除改時段前種子狀態）',
+            null
+        );
     }
 
     /** Package ledger net for one session: negative = debited. */
@@ -217,7 +264,10 @@ class PackageDeductionService
                 if ($classSessionId && $classSessionId > 0) {
                     self::handOffGroupSlotDebit($packageId, $classSessionId, $createdBy, $slotOverride);
                 }
-                self::reverseForSession($packageId, $studentClassId, $classSessionId, $source, $createdBy, $note);
+                if (!self::reverseForSession($packageId, $studentClassId, $classSessionId, $source, $createdBy, $note)
+                    && $classSessionId && $classSessionId > 0) {
+                    self::recordRetimedSeedResetIfNeeded($packageId, $studentClassId, $classSessionId, $createdBy, $note);
+                }
             }
 
             self::recomputeCounters($packageId);
@@ -245,6 +295,10 @@ class PackageDeductionService
         return (bool) DB::transaction(function () use ($packageId, $studentClassId, $classSessionId, $source, $recordedBy, $note, $slotOverride) {
             self::lockPackage($packageId);
             if (self::sessionNet($packageId, $classSessionId) >= 0) {
+                // If this package-only seed was previously zeroed only by a group-slot retime deduplication, record a
+                // zero-delta reset marker so a genuine reset-to-scheduled is distinguished from absent-after-attended (#6687).
+                self::recordRetimedSeedResetIfNeeded($packageId, $studentClassId, $classSessionId, $recordedBy, $note);
+
                 return false;
             }
             self::handOffGroupSlotDebit($packageId, $classSessionId, $recordedBy, $slotOverride);
@@ -270,13 +324,14 @@ class PackageDeductionService
             return;
         }
         // Current-state locking read: under REPEATABLE READ, a sibling reversed by a concurrent transaction after this
-        // caller opened its snapshot must not be treated as still attended/charged. Only attended/late lessons or
-        // lessons with an active course-ledger debit (e.g. approved completed / absent-after-attended) may inherit the
-        // slot debit — never a retimed-and-reset package seed later marked absent or uncharged completed (#6687).
+        // caller opened its snapshot must not be treated as still attended/charged. Active package seeds (un-reset),
+        // attended/late lessons, and course-ledger-charged lessons may inherit the slot debit (#6687).
         $heir = self::chargedLessons($packageId, $slot, true)->first(
             static fn ($lesson): bool => (int) $lesson->id !== $leavingSessionId
+                && in_array(strtolower((string) $lesson->Status), ['attended', 'completed', 'late', 'absent'], true)
                 && (in_array(strtolower((string) $lesson->Status), ['attended', 'late'], true)
-                    || (int) $lesson->course_net > 0)
+                    || (int) $lesson->course_net > 0
+                    || (bool) $lesson->package_debit)
         );
         if ($heir !== null && self::slotNet($packageId, $slot, $leavingSessionId, true) >= 0) {
             self::deductForSession(
@@ -426,7 +481,7 @@ class PackageDeductionService
         $ledgerBySession = self::currentLedger($packageId)
             ->reject(fn ($row) => preg_match('/^retime(#\d+)?$/', (string) $row->reason) === 1)
             ->groupBy('class_session_id');
-        $packageNet = $ledgerBySession->map(fn (Collection $items) => (int) $items->sum('delta'));
+        $packageNet = $ledgerBySession->map(fn (Collection $items) => self::nonRetimeSeedNet($items));
 
         return $rows->each(function ($l) use ($courseByPair, $packageNet, $ledgerBySession) {
             $events = $courseByPair->get(((int) $l->StudentClassID) . ':' . ((int) $l->id), collect());
@@ -467,7 +522,7 @@ class PackageDeductionService
             return null;
         }
 
-        if ($slotOverride !== null && count($slotOverride) === 2
+        if ($slotOverride !== null
             && trim((string) $slotOverride[0]) !== '' && trim((string) $slotOverride[1]) !== '') {
             return [(string) $slotOverride[0], (string) $slotOverride[1]];
         }

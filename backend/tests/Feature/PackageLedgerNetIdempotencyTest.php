@@ -480,6 +480,51 @@ class PackageLedgerNetIdempotencyTest extends TestCase
         $this->assertSame(0, (int) $pkg->fresh()->used_sessions);
     }
 
+    /** #6687 (Codex P1): merge -> absent WITHOUT reset keeps the package-only seed chargeable so cancelling B hands off to A. */
+    public function test_merge_then_absent_without_reset_preserves_package_seed_for_handoff(): void
+    {
+        $teacher = $this->makeTeacher();
+        $studentA = $this->makeStudent();
+        $studentB = $this->makeStudent();
+        $pkg = $this->makePackage($studentA->id, 'one_on_two', 10);
+        $scA = $this->makeMember($pkg, $studentA->id, $teacher->id, 'one_on_two');
+        $scB = $this->makeMember($pkg, $studentB->id, $teacher->id, 'one_on_two');
+
+        $sessionA = ClassSession::create([
+            'StudentClassID' => $scA->ID, 'SessionDate' => '2026-04-16',
+            'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'attended',
+        ]);
+        $sessionB = ClassSession::create([
+            'StudentClassID' => $scB->ID, 'SessionDate' => '2026-04-16',
+            'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'attended',
+        ]);
+
+        // Both A (16:00) and B (18:00) are package-only seeds.
+        PackageDeductionService::deductUnderSlotRule($pkg->id, $scA->ID, $sessionA->id, 'attended');
+        PackageDeductionService::deductUnderSlotRule($pkg->id, $scB->ID, $sessionB->id, 'attended');
+        PackageDeductionService::recomputeCounters($pkg->id);
+        $this->assertSame(8, (int) $pkg->fresh()->remaining_sessions);
+
+        // Merge A into B's 18:00 slot (retime deduplicates A to net 0; B keeps -1).
+        $sessionA->update(['StartTime' => '18:00', 'EndTime' => '20:00']);
+        $this->assertTrue(PackageDeductionService::reslotRetimedSession($sessionA->id, '16:00', 'attended'));
+        $this->assertSame(0, $this->sessionNet($pkg->id, $sessionA->id));
+        $this->assertSame(-1, $this->sessionNet($pkg->id, $sessionB->id));
+        $this->assertSame(9, (int) $pkg->fresh()->remaining_sessions);
+
+        // Mark A absent directly (no reset to scheduled, so A stays chargeable).
+        $sessionA->update(['Status' => 'absent']);
+
+        // Cancel B: absent-after-attended seed A must inherit the 18:00 slot debit.
+        $this->assertTrue(SessionDeductionService::reverseForSession($scB->ID, $sessionB->id, 'status_adjust'));
+        $sessionB->update(['Status' => 'cancelled']);
+
+        $this->assertSame(-1, $this->sessionNet($pkg->id, $sessionA->id));
+        $this->assertSame(0, $this->sessionNet($pkg->id, $sessionB->id));
+        $this->assertSame(9, (int) $pkg->fresh()->remaining_sessions);
+        $this->assertSame(1, (int) $pkg->fresh()->used_sessions);
+    }
+
     /** #6687 (Codex P1): rescheduling a package-only carrier to an empty future slot transfers the source slot debit to its attended sibling. */
     public function test_rescheduling_package_only_carrier_to_future_transfers_source_slot_debit_to_sibling(): void
     {
