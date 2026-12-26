@@ -24,27 +24,31 @@ class PackageGroupSlotOneDebitTest extends TestCase
 {
     use RefreshDatabase;
 
-    /** @return array<string, array{0: string, 1: int}> */
+    /** @return array<string, array{0: string, 1: int, 2: string}> */
     public static function classTypes(): array
     {
-        return ['group package: one debit per slot' => ['one_on_three', -1], '1:1 package: one debit per lesson' => ['one_on_one', -2]];
+        return ['group package: one debit per slot' => ['one_on_three', -1, '2026-05-04'], '1:1 package: one debit per lesson' => ['one_on_one', -2, '2026-05-05']];
     }
 
     /** @dataProvider classTypes */
-    public function test_package_creation_debits_a_past_slot_shared_by_two_subjects_by_class_type(string $classType, int $net): void
+    public function test_package_creation_debits_a_past_slot_shared_by_two_subjects_by_class_type(string $classType, int $net, string $secondDate): void
     {
         $token = $this->directorToken();
         $student = $this->makeStudent();
-        $subject = fn (int $id) => ['subject_id' => $id, 'teacher_id' => $this->makeTeacher()->id, 'duration_hours' => 2,
-            'start_time' => '16:00', 'confirmed_dates' => ['2026-05-04']];
+        $subject = fn (int $id, string $date) => ['subject_id' => $id, 'teacher_id' => $this->makeTeacher()->id, 'duration_hours' => 2,
+            'start_time' => '16:00', 'confirmed_dates' => [$date]];
 
-        $res = $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+        $create = fn (string $second) => $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
             ->postJson('/api/v1/course-packages/create-multi-subject', [
                 'student_id' => $student->id, 'branch_id' => 1, 'name' => '同時段兩科', 'total_sessions' => 10,
-                'rate' => 500, 'class_type' => $classType, 'subjects' => [$subject(1), $subject(2)],
+                'rate' => 500, 'class_type' => $classType, 'subjects' => [$subject(1, '2026-05-04'), $subject(2, $second)],
             ]);
 
-        $res->assertStatus(201);
+        if ($classType === 'one_on_one') {
+            // #6665: outside a group plan the same slot twice is two lessons at once, so it is refused, not debited twice.
+            $create('2026-05-04')->assertStatus(422)->assertJsonPath('code', 'student_slot_already_held');
+        }
+        $res = $create($secondDate)->assertStatus(201);
         $pkgId = (int) $res->json('package_id');
         $this->assertSame(2, ClassSession::whereIn('StudentClassID', StudentClass::where('PackageID', $pkgId)->pluck('ID'))
             ->where('Status', 'attended')->count(), 'each subject keeps its attended lesson');

@@ -50,6 +50,23 @@ final class SchedulerEvidence
         'contract_schedule_occupancy',
         'closed_course_in_reminders',
         'taught_session_end_not_after_start',
+        'taught_session_over_five_hours',
+        'taught_session_without_sign_in',
+        'invoice_net_payment_out_of_range',
+        'cancelled_session_with_net_debit',
+        'used_up_contract_with_future_lesson',
+        'single_contract_balance_vs_recount',
+        'plan_member_balance_vs_plan',
+        'count_bill_total_vs_contract_charge',
+        'session_signed_in_twice',
+        'student_two_held_lessons_same_slot',
+        'student_two_scheduled_lessons_overlap',
+        'package_under_debit',
+    ];
+    /** The conditions that alert (`'enforced' => true`). The command refuses to run with any other set (#6591). */
+    public const BUG_ENFORCED_CODES = [
+        'attended_session_without_learning_record', 'leave_session_with_live_learning_record',
+        'package_over_debit', 'session_debited_twice', 'unpaid_charge_vs_rate_count', 'paid_flag_vs_invoice',
     ];
     public const BUG_CONDITION_STATES = [
         'FIXED-OK', 'BASELINE-PENDING', 'REGRESSED', 'WITHIN-BASELINE', 'OPEN-CLEARED', 'OPEN', 'INCOMPLETE',
@@ -361,7 +378,10 @@ final class SchedulerEvidence
             return (int) $parsed['sessions_created'];
         }
         if (isset($parsed['mismatch_count'])) {
-            return (int) $parsed['mismatch_count'];
+            // Closed-contract counts missing (an old, cut or malformed log): the total is unknown, never zero work.
+            return isset($parsed['settled_contract_count_mismatch'], $parsed['stopped_contract_other_mismatch'])
+                ? (int) $parsed['mismatch_count'] + $parsed['settled_contract_count_mismatch'] + $parsed['stopped_contract_other_mismatch']
+                : null;
         }
         if (isset($parsed['stranded_sessions'])) {
             return (int) $parsed['stranded_sessions'];
@@ -444,13 +464,25 @@ final class SchedulerEvidence
      */
     private static function readFailedBugObservation(string $path): ?array
     {
+        $output = self::validatedBugOutput($path, self::FAILED_BUG_OUTPUT_MAX_BYTES);
+        // Validation precedes the existing projector; labels, errors, IDs and
+        // unknown fields are never included in its condition rows.
+        return $output === null ? null : self::summarizeOutput('bugs-verify-reproductions', $output);
+    }
+
+    /**
+     * The file's raw text when it is a complete, consistent `bugs:verify-reproductions --json` result, else null.
+     * $allowMissing: registered keys may be absent (a run stored before a deploy added one); unknown keys never pass.
+     */
+    public static function validatedBugOutput(string $path, int $maxBytes, bool $allowMissing = false): ?string
+    {
         if (is_link($path) || !is_file($path)) {
             return null;
         }
         // Bound the actual read, including if the file grows during observation.
         // Do not print filesystem/JSON errors or any raw command output.
-        $output = @file_get_contents($path, false, null, 0, self::FAILED_BUG_OUTPUT_MAX_BYTES + 1);
-        if ($output === false || strlen($output) > self::FAILED_BUG_OUTPUT_MAX_BYTES) {
+        $output = @file_get_contents($path, false, null, 0, $maxBytes + 1);
+        if ($output === false || strlen($output) > $maxBytes) {
             return null;
         }
         $decoded = json_decode($output, false, 32);
@@ -458,7 +490,7 @@ final class SchedulerEvidence
             || !is_int($decoded->regressed ?? null) || $decoded->regressed < 0
             || $decoded->regressed > count(self::BUG_CONDITION_CODES)
             || !is_array($decoded->conditions ?? null)
-            || count($decoded->conditions) !== count(self::BUG_CONDITION_CODES)) {
+            || (!$allowMissing && count($decoded->conditions) !== count(self::BUG_CONDITION_CODES))) {
             return null;
         }
         $allowed = array_fill_keys(self::BUG_CONDITION_CODES, true);
@@ -482,9 +514,7 @@ final class SchedulerEvidence
         if ($decoded->regressed !== $regressed) {
             return null;
         }
-        // Validation precedes the existing projector; labels, errors, IDs and
-        // unknown fields are never included in its condition rows.
-        return self::summarizeOutput('bugs-verify-reproductions', $output);
+        return $output;
     }
 
     /** Ignore malformed optional details without losing the legacy total or changing run status. */
@@ -543,7 +573,8 @@ final class SchedulerEvidence
     {
         $n = '0|[1-9][0-9]{0,8}';
         $warning = $failed ? '(?:Legacy attachment failures: (?<reasons>[a-z0-9_=, ]+)\r?\n)?' : '';
-        $rows = "Pruned (?<total>$n) rows \(login=(?<login>$n), reset=(?<reset>$n), binding=(?<binding>$n), chat=(?<chat>$n)\)\.\r?\n";
+        // no assistant= before #6468, no line= before #6440
+        $rows = "Pruned (?<total>$n) rows \(login=(?<login>$n), (?:assistant=(?<assistant>$n), )?reset=(?<reset>$n), binding=(?<binding>$n), (?:line=(?<line>$n), )?chat=(?<chat>$n)\)\.\r?\n";
         $storage = "(?:Storage privacy cleanup: migrated_attachments=(?<moved>$n), orphan_avatars=(?<pruned>$n)\.\r?\n)?";
         $error = $failed ? "Could not complete (?<stuck>$n) file operation\(s\) "
             . "\(chat=(?<chat_fail>$n), migrate=(?<move_fail>$n), avatars=(?<avatar_fail>$n)\); kept for the next run\.\r?\n" : '';
@@ -551,7 +582,7 @@ final class SchedulerEvidence
             return null;
         }
         $total = (int) $parts['total'];
-        if ($total !== (int) $parts['login'] + (int) $parts['reset'] + (int) $parts['binding'] + (int) $parts['chat']) {
+        if ($total !== (int) $parts['login'] + (int) $parts['assistant'] + (int) $parts['reset'] + (int) $parts['binding'] + (int) $parts['line'] + (int) $parts['chat']) {
             return null;
         }
         $result = ['affected_rows' => $total];
@@ -614,7 +645,8 @@ final class SchedulerEvidence
             foreach ([
                 'revenue_at_risk_sessions',
                 'revenue_at_risk_amount',
-                'unpaid_active_courses',
+                'unpaid_bills',
+                'awaiting_confirmation_bills',
                 'retention_risk_students',
                 'dq_attended_no_LR',
                 'dq_cross_sc_dup',
@@ -648,9 +680,14 @@ final class SchedulerEvidence
                 }
             }
 
+            // Null for output written before the line existed: unknown, not zero.
+            $closed = preg_match('/^Closed contracts: Historical: (\d+) \| Recent or undated: (\d+)\s*$/m', $output, $closedMatches) === 1;
+
             return [
                 'checked_courses' => (int) $matches[1],
                 'mismatch_count' => (int) $matches[2],
+                'settled_contract_count_mismatch' => $closed ? (int) $closedMatches[1] : null,
+                'stopped_contract_other_mismatch' => $closed ? (int) $closedMatches[2] : null,
                 'cause_counts' => $causeCounts,
             ];
         }

@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-25-past-dates-not-preplanned
+    published_at: "2026-12-25"
+    audiences:
+      - director
+    importance: digest
+    title: 過去的日期不再顯示預排
+    summary: 課程管理的「預排」只指今天和以後；過去還沒點名的日期改顯示「未點名」。
+    items:
+      - category: fixed
+        text: 課調到平常不上課的日子，原本那天不再多出一堂。
+      - category: improved
+        text: 點「未點名」的日期，一樣可以補登那堂課。
+    source_refs:
+      - "changelog:2026-12-25:past-dates-not-preplanned"

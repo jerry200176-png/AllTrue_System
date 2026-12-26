@@ -362,7 +362,7 @@
                         @click.stop="openCourseManager(c, 'sessions')"
                       >查看上課日期</button>
                     </div>
-                    <div data-col="remaining" :class="['cell-remaining', contractGrid.fact, { 'low': isSessionMode(c) && isLowRemaining(Number(displayRemainingSessions(c) ?? 0)) }]">
+                    <div data-col="remaining" :class="['cell-remaining', contractGrid.fact, { 'low': isSessionMode(c) && isLowRemaining(displayRemainingSessions(c)) }]">
                       <span class="contract-field-label tw:mb-1 tw:block tw:text-tpl-caption tw:font-medium tw:text-tpl-secondary tw:lg:sr-only">堂數</span>
                       <span :class="['remaining-value tw:text-tpl-body tw:font-semibold tw:tabular-nums', remainingValueTone(c)]">{{ listLessonLabel(c) }}</span><span v-if="isSessionMode(c) && isPackageMember(c)" class="tag-package-hint tw:ml-1 tw:text-tpl-caption tw:font-normal tw:whitespace-nowrap tw:text-tpl-secondary">（方案共用）</span>
                       <small v-if="isSessionMode(c)" :class="['contract-count-source', factRow.sub, 'tw:tabular-nums']"><template v-if="isPackageMember(c)">方案共用 {{ getPackageTotalSessions(c) }} 堂</template><template v-else>購買 {{ getPurchasedSessions(c) }} 堂</template></small>
@@ -531,7 +531,7 @@
                               :title="projectedChipTitle(c, u)"
                               @click="openSessionEdit(c, (u.date || '').slice(0,10), u.id, u)"
                             >
-                              <template v-if="getSessionNumber(c, (u.date || '').slice(0,10), u.id)"><span class="chip-seq">第{{ getSessionNumber(c, (u.date || '').slice(0,10), u.id) }}堂</span></template><span class="chip-date">{{ formatSessionChipDate(u) }}</span><template v-if="u.isProjected"><span class="chip-state chip-state--projected">預排</span></template><template v-else-if="getSessionStateLabel(c, (u.date || '').slice(0,10), u.id)"><span class="chip-state">{{ getSessionStateLabel(c, (u.date || '').slice(0,10), u.id) }}</span></template><template v-if="u.isContractException"><span class="chip-state">例外</span></template><template v-if="u.beforeContractStart"><span class="chip-state chip-state--outside" title="這堂課的日期早於合約開始日，已歸到這份合約">合約期間外</span></template><template v-if="showSessionNotes && isUserNote(u.note)"><span class="chip-note-text">{{ u.note }}</span></template>
+                              <template v-if="getSessionNumber(c, (u.date || '').slice(0,10), u.id)"><span class="chip-seq">第{{ getSessionNumber(c, (u.date || '').slice(0,10), u.id) }}堂</span></template><span class="chip-date">{{ formatSessionChipDate(u) }}</span><template v-if="u.isProjected"><span class="chip-state chip-state--projected">{{ projectedSessionLabel(u.date) }}</span></template><template v-else-if="getSessionStateLabel(c, (u.date || '').slice(0,10), u.id)"><span class="chip-state">{{ getSessionStateLabel(c, (u.date || '').slice(0,10), u.id) }}</span></template><template v-if="u.isContractException"><span class="chip-state">例外</span></template><template v-if="u.beforeContractStart"><span class="chip-state chip-state--outside" title="這堂課的日期早於合約開始日，已歸到這份合約">合約期間外</span></template><template v-if="showSessionNotes && isUserNote(u.note)"><span class="chip-note-text">{{ u.note }}</span></template>
                             </button>
                           </div>
                           <div v-if="showCancelledSessions.has(c.id) && movedOrCancelledUnits(c).length > 0" class="dates-chip-grid cancelled-sessions-grid" style="margin-top:8px">
@@ -847,6 +847,7 @@
       :initial-student-id="schedulerInitialStudentId"
       :initial-teacher-id="schedulerInitialTeacherId"
       :allow-package-mode="true"
+      :reload-courses="loadCourses"
       :mode="schedulerMode"
       @cancel="showBackfillModal = false"
       @success="handleUniversalBackfillSuccess"
@@ -1262,8 +1263,8 @@
           <div class="tw:grid tw:gap-1 tw:rounded-2xl tw:bg-[var(--ds-info-wash)] tw:p-4 tw:text-tpl-caption tw:text-foreground">
             <strong>{{ packageConversionCourse?.student_name || '學生' }}／{{ packageConversionCourse?.subject_name || packageConversionCourse?.subject || '目前科目' }}</strong>
             <span class="tw:text-tpl-secondary tw:tabular-nums">總堂數 {{ getPurchasedSessions(packageConversionCourse) }} 堂</span>
-            <span class="tw:text-tpl-secondary tw:tabular-nums">已上 {{ getUsedSessions(packageConversionCourse) }} 堂</span>
-            <span class="tw:text-tpl-secondary tw:tabular-nums">可共用 {{ Math.max(0, getPurchasedSessions(packageConversionCourse) - getUsedSessions(packageConversionCourse)) }} 堂</span>
+            <span class="tw:text-tpl-secondary tw:tabular-nums">已上 {{ getUsedSessions(packageConversionCourse) ?? '—' }} 堂</span>
+            <span class="tw:text-tpl-secondary tw:tabular-nums">可共用 {{ displayRemainingSessions(packageConversionCourse) ?? '—' }} 堂</span>
           </div>
           <label :class="dialogField.label">方案名稱
             <input v-model="packageConversionForm.name" type="text" maxlength="128" placeholder="例如：學生多科共用方案" :class="dialogField.control" />
@@ -1564,7 +1565,7 @@ import {
 } from '../lib/courseEditability';
 import { useCourseSessionsDisplay, SESSION_CHIP_FILTERS } from '../composables/course-management/useCourseSessionsDisplay';
 import { useMonthlyAttendanceSummary } from '../composables/course-management/useMonthlyAttendanceSummary';
-import { isSessionModeCourse } from '../lib/sessionPlanningStatus';
+import { isSessionModeCourse, projectedSessionLabel } from '../lib/sessionPlanningStatus';
 import { useRescheduleAndMakeup } from '../composables/course-management/useRescheduleAndMakeup';
 import { useSessionEditFlow } from '../composables/course-management/useSessionEditFlow';
 import { lessonPickerKey, useCourseRowActions } from '../composables/course-management/useCourseRowActions';
@@ -1995,9 +1996,9 @@ function projectedChipTitle(course, unit) {
     return getSessionTooltip(course, String(unit?.date || '').slice(0, 10), unit?.id);
   }
   if (canMaterializeProjectedSession(course)) {
-    return '預排日期（月結固定時段）；點擊後建立正式堂次並開啟編輯';
+    return `${projectedSessionLabel(unit.date)}日期（月結固定時段）；點擊後建立正式堂次並開啟編輯`;
   }
-  return '預排日期（尚未建立正式堂次）；點擊後可手動補排';
+  return `${projectedSessionLabel(unit.date)}日期（尚未建立正式堂次）；點擊後可手動補排`;
 }
 
 async function retryLoadCourseSessions(course) {
@@ -3386,7 +3387,7 @@ function purchaseActionLabel(c) {
 }
 function purchaseActionIsRenew(c) {
   if (!isSessionMode(c)) return true;
-  return isLowRemaining(Number(displayRemainingSessions(c) ?? 0));
+  return isLowRemaining(displayRemainingSessions(c));
 }
 function purchaseActionTitle(c) {
   if (c?.class_type === 'trial') return '保留試聽紀錄並建立正式堂數課程';
@@ -4876,7 +4877,7 @@ const runBillingMenu = (id, row) => (id === 'payment-slip' ? openPaymentSlip(row
 const HISTORY_FACT_GRID = 'tw:grid tw:grid-cols-2 tw:gap-x-4 tw:gap-y-3 tw:m-0 tw:md:grid-cols-[repeat(auto-fit,minmax(10.5rem,1fr))]';
 // 堂數: low = danger, but a paused course's low count is muted, not red (it is not being used).
 const remainingValueTone = (course) => {
-  if (!(isSessionMode(course) && isLowRemaining(Number(displayRemainingSessions(course) ?? 0)))) return 'tw:text-foreground';
+  if (!(isSessionMode(course) && isLowRemaining(displayRemainingSessions(course)))) return 'tw:text-foreground';
   return courseRowClass(course)['course-paused'] ? 'tw:text-tpl-secondary' : toneText.danger;
 };
 const currentInvoiceForBillingRow = (row) => {
@@ -5609,7 +5610,8 @@ const persistEdit = async () => {
             .filter((slot) => slot.day >= 1 && slot.day <= 7),
           end_time: endTime,
           first_class_date: form.first_class_date || null,
-          end_date: form.payment_type === 'monthly' ? form.end_date || null : null,
+          // Count-mode CourseEditForm hides the end_date input; omit end_date so saving other fields never wipes EndDate (#6627).
+          ...(form.payment_type === 'monthly' ? { end_date: form.end_date || null } : {}),
           force_rebuild_if_mismatch: true,
         } : {};
         // A paid time-only edit never resubmits pricing or entitlement fields to their writers.

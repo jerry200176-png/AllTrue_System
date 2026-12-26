@@ -14,7 +14,7 @@ use Tests\TestCase;
 /**
  * #889 PII deletion completeness: purging a student must not leave orphan rows
  * in student_line_bindings, parent_feedback(_replies), learning_record_feedbacks(_replies),
- * feedback_push_log, or learning_record_teacher_comments.
+ * feedback_push_log, learning_record_teacher_comments, or line_parent_messages (#6440).
  */
 class StudentPurgeOrphanPiiTest extends TestCase
 {
@@ -97,6 +97,15 @@ class StudentPurgeOrphanPiiTest extends TestCase
             'bound_at' => now(),
         ]);
 
+        DB::table('line_parent_messages')->insert([
+            'campus_id' => 1,
+            'message_id' => uniqid('msg-', true),
+            'line_user_id' => 'U' . bin2hex(random_bytes(8)),
+            'student_ids' => json_encode([$student->id]),
+            'body' => '家長傳來的合成訊息',
+            'sent_at' => now(),
+        ]);
+
         $pfId = DB::table('parent_feedback')->insertGetId([
             'student_id' => $student->id,
             'campus_id' => 1,
@@ -165,6 +174,7 @@ class StudentPurgeOrphanPiiTest extends TestCase
             ->assertOk();
 
         $res->assertJsonPath('deleted.student_line_bindings', 1)
+            ->assertJsonPath('deleted.line_parent_messages', 1)
             ->assertJsonPath('deleted.parent_feedback', 1)
             ->assertJsonPath('deleted.parent_feedback_replies', 1)
             ->assertJsonPath('deleted.learning_record_feedbacks', 1)
@@ -186,6 +196,10 @@ class StudentPurgeOrphanPiiTest extends TestCase
 
         // Other student's records remain completely untouched.
         $this->assertSame(1, DB::table('student_line_bindings')->where('student_id', $otherId)->count());
+        $this->assertSame([[$otherId]], DB::table('line_parent_messages')->whereNull('erased_at')->pluck('student_ids')->map(fn ($ids) => json_decode($ids, true))->all());
+        // The emptied row stays: its message id stops a LINE redelivery from restoring the text.
+        $left = (array) DB::table('line_parent_messages')->whereNotNull('erased_at')->sole(['line_user_id', 'student_ids', 'body']);
+        $this->assertSame([null, null, null], array_values($left));
         $this->assertSame(1, DB::table('parent_feedback')->where('student_id', $otherId)->count());
         $this->assertSame(1, DB::table('parent_feedback_replies')->where('feedback_id', $other['pfId'])->count());
         $this->assertSame(1, DB::table('learning_record_feedbacks')->where('student_id', $otherId)->count());
@@ -203,6 +217,7 @@ class StudentPurgeOrphanPiiTest extends TestCase
             'student_ids' => [$s1['student']->id, $s2['student']->id],
         ], $this->auth())->assertOk()
             ->assertJsonPath('deleted.student_line_bindings', 2)
+            ->assertJsonPath('deleted.line_parent_messages', 2)
             ->assertJsonPath('deleted.parent_feedback', 2)
             ->assertJsonPath('deleted.parent_feedback_replies', 2)
             ->assertJsonPath('deleted.learning_record_feedbacks', 2)

@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-26-assistant-sentence-log
+    published_at: "2026-12-26"
+    audiences:
+      - director
+    importance: digest
+    title: 主任助理會統計聽懂了幾句
+    summary: 試點分校的主任助理會記下每一句是哪一類、有沒有聽懂。
+    items:
+      - category: improved
+        text: 你打的字和學生姓名都不會存，總部只看得到句數和聽懂的比例。
+    source_refs:
+      - "changelog:2026-12-26:assistant-sentence-log"

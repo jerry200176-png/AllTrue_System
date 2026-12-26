@@ -6,6 +6,7 @@ import { askConfirm } from '../useConfirmDialog';
 import { commitReschedule } from '../../lib/rescheduleApi';
 import {
   formatRescheduleSuccessMessage,
+  rescheduleReceipt,
   formatRescheduleFailure,
 } from '../../lib/scheduleDisplay';
 import { isEffectiveSession } from '../../lib/sessionOccurrenceFilter';
@@ -119,7 +120,7 @@ export function useRescheduleAndMakeup({
         return;
       }
 
-      await commitReschedule({
+      const result = await commitReschedule({
         token,
         payload: {
           student_class_id: form.course_id,
@@ -134,7 +135,7 @@ export function useRescheduleAndMakeup({
 
       showRescheduleModal.value = false;
       rescheduleCourse.value = null;
-      alert(formatRescheduleSuccessMessage({
+      alert(rescheduleReceipt(formatRescheduleSuccessMessage({
         studentName: form.student_name,
         subject: getSubjectLabel(form.subject) || form.subject,
         originalDate: form.original_date,
@@ -143,7 +144,7 @@ export function useRescheduleAndMakeup({
         newDate: form.new_date,
         newStart: normalizeTo30Min(form.new_start),
         newEnd,
-      }));
+      }), result));
       trackAdoptionEvent('flow_submitted', bid, { flow: 'reschedule', source: 'course-modal-atomic' });
       await loadCourses();
     } catch (error) {

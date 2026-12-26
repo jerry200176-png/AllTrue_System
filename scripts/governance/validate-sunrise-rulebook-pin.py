@@ -3,16 +3,37 @@
 import hashlib
 import re
 import sys
+import time
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 SUNRISE = "https://raw.githubusercontent.com/jerry200176-png/sunrise-cafe/main/governance/"
 SOURCE_REPO = "jerry200176-png/portfolio-ops"
 MAX_BYTES = 1024 * 1024
+TRANSIENT_HTTP_CODES = frozenset({408, 429, 500, 502, 503, 504})
+DEFAULT_ATTEMPTS = 3
 
 
-def read_url(url):
-    with urlopen(url, timeout=20) as response:
-        payload = response.read(MAX_BYTES + 1)
+def read_url(url, *, opener=urlopen, sleep=time.sleep, attempts=DEFAULT_ATTEMPTS):
+    if type(attempts) is not int or attempts < 1:
+        raise ValueError("attempts must be a positive integer")
+    last_error = None
+    for attempt in range(1, attempts + 1):
+        try:
+            with opener(url, timeout=20) as response:
+                payload = response.read(MAX_BYTES + 1)
+            break
+        except HTTPError as error:
+            if error.code not in TRANSIENT_HTTP_CODES or attempt == attempts:
+                raise
+            last_error = error
+        except (URLError, TimeoutError) as error:
+            if attempt == attempts:
+                raise
+            last_error = error
+        sleep(attempt)
+    else:  # pragma: no cover - defensive fail-closed guard
+        raise last_error or RuntimeError("url read failed")
     if len(payload) > MAX_BYTES:
         raise ValueError("rulebook input exceeds 1 MiB")
     return payload

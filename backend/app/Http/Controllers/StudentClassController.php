@@ -39,6 +39,7 @@ use App\Services\Scheduling\ContractSessionSchedule;
 use App\Services\Scheduling\TeachingCampusScheduleService;
 use App\Services\OccurrenceAssignmentService;
 use App\Services\SubstituteScheduleService;
+use App\Services\Scheduling\ClassSessionContractReassigner;
 use App\Services\Scheduling\ContractTeacherChangeCascade;
 use App\Services\Scheduling\DeductionBasis;
 use App\Services\Scheduling\LessonEntitlementCoverageCalculator;
@@ -967,6 +968,7 @@ class StudentClassController extends Controller
                         $leaveByClass[$id][$d] = true;
                     }
                 }
+                $movedByClass = ContractSessionSchedule::movedAwayDatesByClass($bodyClasses, $scheduledByClass);
                 foreach ($classSessionsBody as $row) {
                     $id = (string) $row->StudentClassID;
                     $d = $row->SessionDate ? Carbon::parse($row->SessionDate)->toDateString() : null;
@@ -1050,7 +1052,7 @@ class StudentClassController extends Controller
                         // Cancelled dates are skipped by the walk so N contract dates remain after capping.
                         $leaveSet = $leaveByClass[$cid] ?? [];
                         $scheduledSet = $scheduledByClass[$cid] ?? [];
-                        $contractList = ContractSessionSchedule::computeEffectiveSessionDates($startDate, $n, $daysOfWeek, $leaveSet, $scheduledSet, $cancelledByClass[(int) $cid] ?? []);
+                        $contractList = ContractSessionSchedule::computeEffectiveSessionDates($startDate, $n, $daysOfWeek, $leaveSet, $scheduledSet, $cancelledByClass[(int) $cid] ?? [], $movedByClass[(int) $cid] ?? []);
                         $mergedSet = [];
                         foreach ($contractList as $date) {
                             $mergedSet[$date] = true;
@@ -1217,6 +1219,8 @@ class StudentClassController extends Controller
                 }
             }
 
+            $movedByClass = ContractSessionSchedule::movedAwayDatesByClass($classes, $scheduledByClass);
+
             // Keep the same session-then-schedule precedence as the legacy
             // per-class loops, but materialize each class's effective dates
             // once instead of rescanning every row for every visible class.
@@ -1300,7 +1304,7 @@ class StudentClassController extends Controller
                     $n = (int) $class->SessionCount;
                     $leaveSet = $leaveByClass[$id] ?? [];
                     $scheduledSet = $scheduledByClass[$id] ?? [];
-                    $contractList = ContractSessionSchedule::computeEffectiveSessionDates($startDate, $n, $daysOfWeek, $leaveSet, $scheduledSet, ContractSessionSchedule::cancelledDateSet($sessionsByClass[$id] ?? []));
+                    $contractList = ContractSessionSchedule::computeEffectiveSessionDates($startDate, $n, $daysOfWeek, $leaveSet, $scheduledSet, ContractSessionSchedule::cancelledDateSet($sessionsByClass[$id] ?? []), $movedByClass[$id] ?? []);
 
                     // Regression guard (#440): when a count-mode course already has historical
                     // ClassSession rows but future scheduled rows are missing, we must not return
@@ -1359,6 +1363,7 @@ class StudentClassController extends Controller
                     $leaveSet = $leaveByClass[$id] ?? [];
                     $scheduledSet = $scheduledByClass[$id] ?? [];
                     $list = ContractSessionSchedule::computeMonthlyEffectiveSessionDates($class, $rangeStart, $classRangeEnd, $leaveSet, $scheduledSet, $set);
+                    $list = array_values(array_diff($list, array_keys($movedByClass[$id] ?? [])));
                     $result[(string) $id] = $this->buildSessionDatesSplit(
                         $projectionReader,
                         $id,
@@ -1833,6 +1838,12 @@ class StudentClassController extends Controller
         }
 
         $mapped = $this->mapFrontendPayload($request);
+        // #6627: only a monthly course shows an end-date field, so an empty end_date on a course that is and stays
+        // lesson-count is a form default, not staff clearing the date. Keep the stored one.
+        if (array_key_exists('end_date', $rawInput) && ($mapped['EndDate'] ?? null) === null
+            && $oldScheduleMode === 'count' && ($mapped['ScheduleMode'] ?? 'count') === 'count') {
+            unset($mapped['EndDate']);
+        }
         // A committed close is reopened only through 恢復 (togglePause), which holds the rules for who may undo it; and an
         // ended course keeps its billing mode, or its close would read as an old monthly pause.
         if ($refusal = $this->closedCourseEditRefusal($studentClass, $mapped)) {
@@ -3967,8 +3978,6 @@ class StudentClassController extends Controller
                     'ledger_anomalies' => $ledgerAnomalies,
                     'calculated_paid_amount' => $appliedAmount,
                     'outstanding_amount' => $outstandingAmount,
-                    'can_direct_void' => !in_array($status, ['paid', 'partial', 'void'], true) && (int) ($inv->PaidAmount ?? 0) <= 0 && $netApplied <= 0,
-                    'can_exception_void' => $netApplied > 0 && $status !== 'void' && !(\App\Services\Billing\BillCorrection::mayBeReplacement($inv->Note) && \App\Services\Billing\BillCorrection::chainHasConfirmedReceipt((int) $inv->id)),
                 ];
             })->values()->all(),
         ]);
@@ -4192,8 +4201,8 @@ class StudentClassController extends Controller
             }
             // Resolve the course teacher from the current row on every attempt, including a new slot with no ID.
             $teacherId = (int) ($selectedTeacher ?? $studentClass->TeacherID ?? 0);
-            if (AttendanceSubjectGuard::incompatible($studentClass, $teacherId)) {
-                return response()->json(AttendanceSubjectGuard::response(AttendanceSubjectGuard::MESSAGE), 422);
+            if ($refusal = ClassSessionContractReassigner::refusalForTeacher($studentClass, $teacherId)) { // #6530
+                return response()->json(['code' => AttendanceSubjectGuard::CODE, 'message' => $refusal], 422);
             }
             $authUser = request()->attributes->get('auth_user');
             $authUserId = is_object($authUser) ? (int) ($authUser->id ?? 0) : 0;
@@ -4486,12 +4495,12 @@ class StudentClassController extends Controller
 
         $teacherId = $request->attributes->get('auth_role') === 'teacher'
             ? (int) $studentClass->TeacherID : (int) ($data['teacher_id'] ?? $studentClass->TeacherID);
-        if ($canAdd && AttendanceSubjectGuard::incompatible($studentClass, $teacherId)) {
+        if ($canAdd && ($refusal = ClassSessionContractReassigner::refusalForTeacher($studentClass, $teacherId))) { // #6530
             $canAdd = false;
             $result['conflict_type'] = AttendanceSubjectGuard::CODE;
             $result['error_code'] = AttendanceSubjectGuard::CODE;
-            $result['message'] = AttendanceSubjectGuard::MESSAGE;
-            $result['suggested_actions'] = [AttendanceSubjectGuard::MESSAGE];
+            $result['message'] = $refusal;
+            $result['suggested_actions'] = [$refusal];
         }
 
         if ($canAdd && empty($result['_existing_session'])) {
@@ -7548,7 +7557,7 @@ class StudentClassController extends Controller
                 // close are not a 結束 their actor may undo.
                 $ownSameDayUndo = $lastClose !== null && substr((string) $lastClose->occurred_at, 0, 10) === $today
                     && !in_array(json_decode((string) $lastClose->metadata, true)['source'] ?? null,
-                        [StudentClass::END_SOURCE_RENEWAL, StudentClass::END_SOURCE_RECLOSE], true)
+                        [StudentClass::END_SOURCE_RENEWAL, StudentClass::END_SOURCE_RECLOSE, StudentClass::END_SOURCE_PACKAGE_CLOSE], true)
                     && hash_equals((string) SecurityAuditEvent::ref('user', $actorId), (string) $lastClose->actor_ref)
                     && (json_decode((string) $lastClose->metadata, true)['reason_code'] ?? null) === $closedReason
                     && !DB::table('security_audit_events')->where('event_type', 'student_class.close_reopened')

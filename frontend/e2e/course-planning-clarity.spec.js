@@ -244,6 +244,70 @@ test('moving a one-hour lesson keeps its own duration on a two-hour contract', a
   await expect(editor.locator('.computed-end-time')).toHaveText('20:00');
 });
 
+// #6582: 08/12 was moved to 08/14, so the server plans neither; 08/19 passed without a lesson row; 08/26 is next.
+test('a passed planned date reads 未點名 and still opens the make-up entry @375', async ({ page, context, baseURL }) => {
+  page.setDefaultTimeout(10_000);
+  const origin = new URL(baseURL).origin;
+  expect(new URL(origin).hostname).toBe('127.0.0.1');
+  const monthly = { ...course, status: 'active', Stop: 0, closed_reason: null, is_active_course: true,
+    ScheduleMode: 'date', payment_type: 'monthly', end_date: '2026-08-31' };
+  const held = [sessions[0], { ...sessions[1], session_date: '2026-08-14' }];
+  const planned = ['2026-08-19', '2026-08-26'].map(session_date => ({ kind: 'projected', student_class_id: course.id,
+    session_date, start_time: '17:00', end_time: '19:00', status: 'projected' }));
+  const opened = [];
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.clock.install({ time: new Date('2026-08-20T07:00:00+08:00') }); // still 08-19 in UTC
+  await context.route((url) => url.origin !== origin, route => route.abort('blockedbyclient'));
+  await installLocalClassSessionReads(context, origin);
+  await context.route((url) => url.origin === origin && url.pathname.startsWith('/api/v1/')
+      && !isKnownStatefulRead(origin, 'GET', url), route => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === '/api/v1/class-sessions/ensure-projected') {
+      opened.push(route.request().postDataJSON().session_date);
+      return route.fulfill({ status: 422, json: { message: '合成回應' } });
+    }
+    if (route.request().method() !== 'GET') return route.abort('blockedbyclient');
+    if (pathname === '/api/v1/me') return route.fulfill({ json: {
+      id: 9001, role: 'director', name: 'Synthetic Director', campuses: [1], must_change_password: false,
+    } });
+    if (pathname === '/api/v1/campuses' || pathname === '/api/v1/branches') {
+      return route.fulfill({ json: [{ id: 1, name: '合成分校' }] });
+    }
+    const data = pathname === '/api/v1/student-classes' ? [monthly] : [];
+    return route.fulfill({ json: { data, total: data.length, current_page: 1, last_page: 1 } });
+  });
+  await installCoursePlanningRead(page, origin, {
+    branchId: 1, courseId: course.id, readWindow: () => ({ materialized: held, projected: planned }),
+  });
+  await page.goto(`/app-pilot-mount.html?app_page=course-mgmt&branch_id=1&student_id=${course.student_id}&course_id=${course.id}`);
+  await dismissOverlays(page);
+  const manager = page.getByTestId('course-manager');
+  await manager.getByRole('tab', { name: '堂次', exact: true }).click();
+
+  const list = manager.getByTestId('course-manager-session-list');
+  await expect(list.getByRole('button', { name: /08\/19.*未點名/ })).toBeVisible();
+  await expect(list.getByRole('button', { name: /08\/26.*預排/ })).toBeVisible();
+  await expect(list.getByText('預排', { exact: true })).toHaveCount(1);
+  await expect(list.getByText(/08\/12/)).toHaveCount(0);
+
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  await list.getByRole('button', { name: /08\/19.*未點名/ }).click();
+  await expect.poll(() => opened).toEqual(['2026-08-19']);
+});
+
+// The month grid is behind a build flag, so it is checked on the drawer fixture (planned: 09/24 and 09/29).
+test('month grid reads 未點名 before today and 預排 after @375', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.clock.install({ time: new Date('2026-09-25T07:00:00+08:00') }); // still 09-24 in UTC
+  await page.goto('/pilot-mount.html?page=course-manager&tab=sessions');
+  await page.getByTestId('course-manager-view-calendar').click();
+  await expect(page.getByTestId('csc-day-2026-09-24')).toContainText('未點名');
+  expect(await page.getByTestId('csc-day-2026-09-24').locator('.csc-label').evaluate(el => el.scrollWidth <= el.clientWidth && el.offsetHeight < 20)).toBe(true); // one line, not cut
+  await expect(page.getByTestId('csc-day-2026-09-29')).toContainText('預排');
+  await expect(page.locator('.csc-legend')).toContainText('未點名');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+});
+
 test('course details serve only the selected local course data', async ({ page, context, baseURL }) => {
   const origin = new URL(baseURL).origin;
   expect(new URL(origin).hostname).toBe('127.0.0.1');

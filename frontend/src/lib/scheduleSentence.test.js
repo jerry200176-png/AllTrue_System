@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mentionsLesson, onlyName, parseScheduleSentence, sentenceRange } from './scheduleSentence.js';
+import { mentionsLesson, onlyName, parseScheduleSentence, sentenceRange, sentenceShape } from './scheduleSentence.js';
 
 const TODAY = '2026-12-24'; // Thursday; this week is 12/21–12/27
 const lesson = (id, studentId, studentName, date, startTime, status = 'scheduled') => ({ id, studentClassId: 900 + id, studentId, studentName, date, startTime, status });
@@ -16,6 +16,7 @@ const LESSONS = [
   lesson(10, 7, '林一', '2026-12-25', '18:00'),
   lesson(11, 1, '王小明', '2026-12-30', '16:00'),
   lesson(12, 8, '周請', '2026-12-25', '18:00', 'leave'),
+  lesson(14, 2, '王小', '2026-12-26', '16:00'),
   lesson(13, 9, '吳消', '2026-12-25', '18:00', 'cancelled'),
 ];
 const parse = (text, lessons = LESSONS) => parseScheduleSentence(text, lessons, TODAY);
@@ -45,9 +46,8 @@ describe('parseScheduleSentence (#6468)', () => {
   it.each([
     ['王小明 下週三 改 週五 18:00', 11, '2027-01-01', '18:00'], // a bare new weekday: the lesson's own week
     ['王小明 下週三 改 這週五 18:00', 11, '2026-12-25', '18:00'],
-    ['王小明 12/23 改 週五 18:00', 1, '2026-12-25', '18:00'], // a past lesson, when named by date
-    ['王小明這週三的課調到12/30 19:00', 1, '2026-12-30', '19:00'],
-    ['王 小 明　這星期三 改 １２／３０ １９：００', 1, '2026-12-30', '19:00'],
+    ['王小明這週六的課調到12/30 19:00', 2, '2026-12-30', '19:00'],
+    ['王 小 明　這星期六 改 １２／３０ １９：００', 2, '2026-12-30', '19:00'],
     ['幫我把王小明下禮拜三的課移到12月31日下午6點，謝謝', 11, '2026-12-31', '18:00'],
     ['王小明 下週三 換到 明天 晚上7點半', 11, '2026-12-25', '19:30'],
     ['王小明 12/26 改 後天 18點半', 2, '2026-12-26', '18:30'],
@@ -56,14 +56,14 @@ describe('parseScheduleSentence (#6468)', () => {
     ['王小明 週六 改 1/2', 2, '2027-01-02', '10:00'], // the nearest 1/2 is next year
     ['李華 今天 19:00 改 週五', 5, '2026-12-25', '19:00'],
     ['李華 週四 19:00 改 週五', 5, '2026-12-25', '19:00'], // today has not passed
-    ['王小 這週三 改 週五 18:00', 3, '2026-12-25', '18:00'],
+    ['王小 這週六 改 週日 18:00', 14, '2026-12-27', '18:00'],
   ])('moves a lesson: %s', (text, id, newDate, newStart) => {
     expect(parse(text)).toMatchObject({ ok: true, intent: 'reschedule', lesson: { id }, newDate, newStart });
   });
 
   it.each([
     ['王小明 下週三 請假', 11],
-    ['王小明 這週三 請假', 1],
+    ['王小明 這週六 請假', 2],
     ['王小明 12/26 請假', 2],
     ['王小明 請假 後天', 2],
     ['李華 週四 19:00 請假', 5],
@@ -96,7 +96,6 @@ describe('parseScheduleSentence (#6468)', () => {
     ['王小明 下週三 改 13/1', '不是正確的日期'],
     ['王小明 週三 請假', '這週三已經過了，請寫下週三或日期。例如：王小明 下週三 請假'],
     ['王小明 週三 改 週五 18:00', '例如：王小明 下週三 改 週五 18:00'],
-    ['王小明 上週三 請假', '只能改這五週內的課'],
     ['王小明 1/25 請假', '只能改這五週內的課'],
     ['吳消 週五 請假', '找不到這位學生'], // a cancelled lesson has no card to open
     ['周請 週五 請假', '周請 12/25（週五）已經請假了'],
@@ -113,6 +112,58 @@ describe('parseScheduleSentence (#6468)', () => {
     expect(result.ok).toBe(false);
     expect(result.message).toContain(reason);
     expect(result.message).toMatch(/例如：|直接點那堂課|已經請假了/);
+  });
+
+  it.each([
+    ['王小明 昨天 請假', '12/23（週三）', '王小明 下週三 請假'],
+    ['王小明 昨日 請假', '12/23（週三）', '王小明 下週三 請假'],
+    ['王小明 昨晚 請假', '12/23（週三）', '王小明 下週三 請假'],
+    ['王小明 前天 請假', '12/22（週二）', '王小明 下週二 請假'],
+    ['王小明 大前天 請假', '12/21（週一）', '王小明 下週一 請假'],
+    ['王小明 12/23 請假', '12/23（週三）', '王小明 下週三 請假'], // there is a lesson that day: still not opened
+    ['王小明 12月23日 請假', '12/23（週三）', '王小明 下週三 請假'],
+    ['王小明 這週三 請假', '12/23（週三）', '王小明 下週三 請假'],
+    ['王小明 上週三 請假', '12/16（週三）', '王小明 下週三 請假'],
+    ['王小明 上上週三 請假', '12/9（週三）', '王小明 下週三 請假'],
+    ['王小明 昨天 改 週五 18:00', '12/23（週三）', '王小明 下週三 改 週五 18:00'],
+    ['王小明 下週三 改 昨天 18:00', '12/23（週三）', '王小明 下週三 改 週五 18:00'],
+    ['王小明 昨天', '12/23（週三）', '王小明 下週三 請假'],
+    ['王小明 昨天 沒來 請假', '12/23（週三）', '王小明 下週三 請假'], // not 「看不懂」
+    ['王小明 昨天 不請假', '12/23（週三）', '王小明 下週三 請假'],
+    ['王曉明 昨天 請假', '12/23（週三）', '王小明 下週三 請假'],
+    ['昨天 請假', '12/23（週三）', '王小明 下週三 請假'],
+  ])('says the day is over: %s', (text, day, example) => {
+    expect(parse(text)).toMatchObject({ ok: false, message: `${day}已經過了，請寫今天以後的日期。例如：${example}` });
+  });
+
+  it.each([
+    ['王小明 昨天 請假', true], ['王小明 上上週三 請假', true], ['王小明 昨天 改 週五 18:00', true], ['王小明 下週三 改 昨天 18:00', true],
+    ['王小明 昨天', false], ['昨天 請假', false], ['王曉明 昨天 請假', false], ['王小明 昨天 不請假', false], ['王小明 昨天 前天 請假', false],
+  ])('a day that is over counts as understood only when the rest is clear: %s', (text, understood) => {
+    expect(parse(text).understood === true).toBe(understood);
+  });
+
+  it('a wrong new date is not understood, whether or not there is a lesson to move', () => {
+    for (const day of ['下週三', '下週四']) {
+      const result = parse(`王小明 ${day} 改 2/30 18:00`);
+      expect(result.message).toContain('「2/30」不是正確的日期');
+      expect(result.understood).toBeUndefined();
+    }
+  });
+
+  it.each([['陳安 明天 請假', true], ['陳安 明天 不請假', false], ['陳安 明天 改 2/30 18:00', false], ['陳安 明天', false]])(
+    'two students with one name do not make unclear words understood: %s', (text, understood) => {
+      const result = parse(text);
+      expect(result.ok).toBe(false);
+      expect(result.understood === true).toBe(understood);
+      expect(result.message.includes('有兩位以上的學生叫陳安')).toBe(understood);
+    });
+
+  it('today and later days are not over', () => {
+    expect(parse('李華 今天 19:00 請假')).toMatchObject({ ok: true, lesson: { id: 5 } });
+    expect(parse('王小明 後天 請假')).toMatchObject({ ok: true, lesson: { id: 2 } });
+    expect(parse('王小明 後天 不請假').message).toContain('看不懂「不」');
+    expect(parse('王小明 1/2 請假').message).toContain('1/2（週六）找不到課'); // next year, not last January
   });
 
   it.each([
@@ -139,6 +190,21 @@ describe('parseScheduleSentence (#6468)', () => {
   it('finds nobody without lessons, and never throws', () => {
     expect(parse('王小明 下週三 請假', []).message).toContain('找不到這位學生');
     expect(parseScheduleSentence('王小明 下週三 請假', undefined, TODAY).ok).toBe(false);
+  });
+
+  it.each([
+    ['王小明 週三 請假', 'leave', true, 'weekday'],
+    ['王小明 下週三 改 12/30 18:00', 'reschedule', true, 'week', { has_time: true }],
+    ['王小明 明天 換老師', 'reschedule', true, 'near', { has_teacher: true }],
+    ['王曉明 12/30 的數學 請假', 'leave', false, 'date', { has_subject: true }],
+    ['王小明 1月5日 請假 改 18:00', 'several', true, 'date', { has_time: true }],
+    ['王小明', 'student-only', true, 'none'],
+    ['王小明 住院', 'not_understood', true, 'none'],
+    ['', 'not_understood', false, 'none'],
+  ])('keeps only the shape: %s', (text, intent, student, day, also = {}) => {
+    const shape = { intent, has_student: student, date_kind: day, has_time: false, has_teacher: false, has_subject: false, ...also };
+    expect(sentenceShape(text, LESSONS)).toEqual(shape);
+    if (intent !== 'student-only') expect(sentenceShape(text)).toEqual({ ...shape, has_student: null }); // no timetable was read
   });
 
   it('covers five weeks from this Monday, also on a Sunday', () => {

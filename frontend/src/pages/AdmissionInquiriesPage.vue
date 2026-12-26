@@ -71,7 +71,7 @@
     <PageShell v-if="!standalone">
       <PageHeader title="新生問班">
         <template #actions>
-          <Button type="button" variant="outline" class="admission-button" :aria-label="copySuccess ? '已複製連結' : '複製連結（公開問班）'" :title="publicFormUrl" @click="copyPublicLink"><Copy :size="16" aria-hidden="true" />{{ copySuccess ? '已複製連結' : '複製連結' }}</Button>
+          <Button type="button" variant="outline" class="admission-button" :disabled="!linkBranchName || copyPending" :title="linkBranchName ? publicFormUrl : '請先選擇分校'" @click="copyPublicLink"><Copy :size="16" aria-hidden="true" />{{ copyLabel }}</Button>
           <Button type="button" variant="outline" class="admission-button" aria-label="查看表單（公開問班）" @click="openPublicForm"><ExternalLink :size="16" aria-hidden="true" />查看表單</Button>
           <Button type="button" variant="outline" class="admission-button" :aria-busy="loading || undefined" :disabled="loading || busy" @click="loadQueue()"><RefreshCw aria-hidden="true" />重新整理</Button>
         </template>
@@ -124,13 +124,13 @@
           <div class="admission-flow-step"><div class="admission-flow-num">4</div><strong>試聽轉正報名</strong><small>試聽後沿用資料轉正式課</small></div>
         </div>
         <div class="admission-empty-actions">
-          <Button type="button" class="admission-button" @click="copyPublicLink"><Copy :size="16" aria-hidden="true" />{{ copySuccess ? '已複製問班連結！' : '複製公開問班連結' }}</Button>
+          <Button type="button" class="admission-button" :disabled="!linkBranchName || copyPending" @click="copyPublicLink"><Copy :size="16" aria-hidden="true" />{{ copyLabel }}</Button>
           <Button type="button" variant="outline" class="admission-button" @click="openPublicForm"><ExternalLink :size="16" aria-hidden="true" />查看公開問班表單</Button>
           <Button type="button" variant="outline" class="admission-button" :aria-busy="loading || undefined" :disabled="loading" @click="loadQueue()"><RefreshCw v-if="!loading" :size="16" aria-hidden="true" />重新整理</Button>
         </div>
         <div class="admission-empty-hint-card">
           <div class="admission-hint-title"><CircleHelp :size="16" aria-hidden="true" /><strong>家長若透過 LINE、電話或現場來訪？</strong></div>
-          <p>您可以開啟公開問班表單代為記錄，或點擊「複製公開問班連結」將表單分享至 LINE 官方帳號、社群貼文或即時訊息。家長送出後將立即在此顯示，學生資料不需在排課時重複建檔。</p>
+          <p>您可以開啟公開問班表單代為記錄，或點擊「複製問班連結」將表單分享至 LINE 官方帳號、社群貼文或即時訊息。家長送出後將立即在此顯示，學生資料不需在排課時重複建檔。</p>
         </div>
       </div>
       <div v-else-if="loaded" class="admission-staff-grid">
@@ -260,7 +260,8 @@ import { addDays } from '../lib/calendarDateUtils.js';
 import { ymdInTaipei } from '../lib/sessionDates.js';
 import { holdDurationMinutes } from '../lib/trialHolds.js';
 import { GRADES, SUBJECTS } from '../lib/constants';
-import { buildPublicAdmissionsUrl, parsePublicAdmissionsContext, matchPresetCampus } from '../lib/admissionsUrl';
+import { buildPublicAdmissionsUrl, parsePublicAdmissionsContext, matchPresetCampus, publicLinkBranchName } from '../lib/admissionsUrl';
+import { clipboardBusy, copyTextExclusive } from '../lib/clipboardLock.js';
 import perfFlags from '../lib/perfFlags';
 import { Check, CircleCheck, CircleHelp, CirclePlay, Clock, Copy, ExternalLink, Inbox, Phone, RefreshCw, UserRoundCheck, UserRoundSearch } from 'lucide-vue-next';
 import { PageHeader, PageShell } from '../components/ui/page';
@@ -292,8 +293,8 @@ async function changePage(target) {
   await nextTick();
   queueList.value?.querySelector('[aria-pressed="true"]')?.focus();
 }
-const trialResult = ref('attended'), showDirectTrial = ref(false), copySuccess = ref(false);
-let copyTimer = null;
+const trialResult = ref('attended'), showDirectTrial = ref(false), copiedBranch = ref(null), copyPending = clipboardBusy;
+let copyTimer = null, copyGen = 0;
 
 const publicForm = ref({ campus_id: '', parent_name: '', parent_phone: '', student_name: '', grade: '', school_name: '', subject: '', preferred_slots: [''], public_notes: '', consent: false });
 const newTrial = () => ({ teacher_id: '', trial_date: '', start_time: '16:00', duration_minutes: 120, trial_hold_id: '' });
@@ -343,6 +344,9 @@ const publicFormUrl = computed(() => {
   if (typeof window === 'undefined') return buildPublicAdmissionsUrl({ branchId: props.branchId });
   return buildPublicAdmissionsUrl({ origin: window.location.origin || '', pathname: window.location.pathname || '', branchId: props.branchId });
 });
+const linkBranchName = computed(() => publicLinkBranchName(branches.value, props.branchId));
+const copySuccess = computed(() => copiedBranch.value !== null && String(copiedBranch.value) === String(props.branchId));
+const copyLabel = computed(() => linkBranchName.value ? (copySuccess.value ? `已複製${linkBranchName.value}問班連結` : `複製${linkBranchName.value}問班連結`) : '請先選擇分校');
 const queueItems = computed(() => inquiries.value.map(item => ({
   item, badge: openInquiry(item) ? getFollowUpMeta(item.follow_up_at) : null,
 })));
@@ -366,18 +370,15 @@ function getStageState(stageKey, currentStatus) {
 }
 
 async function copyPublicLink() {
-  const url = publicFormUrl.value;
-  try {
-    if (navigator?.clipboard?.writeText) await navigator.clipboard.writeText(url);
-    else {
-      const ta = document.createElement('textarea');
-      ta.value = url; ta.style.position = 'fixed'; ta.style.opacity = '0';
-      document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
-    }
-    copySuccess.value = true;
-    if (copyTimer) clearTimeout(copyTimer);
-    copyTimer = setTimeout(() => { copySuccess.value = false; }, 2500);
-  } catch { /* copy fallback */ }
+  if (!linkBranchName.value || copyPending.value) return;
+  const branch = props.branchId, url = publicFormUrl.value, gen = ++copyGen;
+  clearTimeout(copyTimer);
+  copiedBranch.value = null;
+  const ok = await copyTextExclusive(url);
+  if (ok === null || gen !== copyGen || String(branch) !== String(props.branchId)) return;
+  if (!ok) { errorMessage.value = '複製失敗，請再按一次'; return; }
+  copiedBranch.value = branch;
+  copyTimer = setTimeout(() => { if (gen === copyGen) copiedBranch.value = null; }, 2500);
 }
 function openPublicForm() {
   if (typeof window !== 'undefined') window.open(publicFormUrl.value, '_blank', 'noopener,noreferrer');
@@ -471,6 +472,7 @@ async function loadStaff() {
   trialHolds.value = [];
   busy.value = false;
   errorMessage.value = '';
+  if (!branches.value.length) getAdmissionBranches().then((rows) => { branches.value = rows; }).catch(() => {});
   await loadQueue(1);
   if (view !== staffView || !props.token || !props.branchId) return;
   try {
@@ -483,11 +485,12 @@ async function loadStaff() {
 }
 
 onMounted(() => standalone.value ? loadPublic() : loadStaff());
+watch(() => props.branchId, () => { copyGen++; clearTimeout(copyTimer); copiedBranch.value = null; });
 watch([() => props.branchId, () => props.token], () => {
   if (standalone.value) applyPresetBranch();
   else loadStaff();
 });
-onBeforeUnmount(() => { staffView++; clearTimeout(copyTimer); });
+onBeforeUnmount(() => { staffView++; copyGen++; clearTimeout(copyTimer); });
 </script>
 
 <style scoped>

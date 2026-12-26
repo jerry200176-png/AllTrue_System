@@ -3,7 +3,7 @@ import { computeEndTime, normalizeTimeTo30 } from '../../lib/calendarFormat.js';
 import { captureRequestScope } from '../../lib/requestScope.js';
 
 /** #6468: the wanted slot is taken → ask the server which other lesson could move. Every answer belongs to one form state. */
-export function useRescheduleChain({ branchId, show, form, preview, error, getToken, onApplied, fetchImpl = (...a) => fetch(...a) }) {
+export function useRescheduleChain({ branchId, show, form, preview, error, getToken, onApplied, onCommitted, fetchImpl = (...a) => fetch(...a) }) {
   const enabled = ref(false);
   const loading = ref(false);
   const submitting = ref(false);
@@ -23,7 +23,7 @@ export function useRescheduleChain({ branchId, show, form, preview, error, getTo
   };
   const lost = () => { throw new Error('連線斷了，不確定有沒有完成。請關掉視窗，重新整理課表確認。'); };
   const again = () => { throw new Error('連線斷了，還沒找到排法。課表沒有變動，請再按一次。'); };
-  const call = async (method, path, body) => {
+  const call = async (method, path, body, arrived) => {
     const mine = turn;
     const visit = visitId;
     const token = await getToken();
@@ -35,6 +35,7 @@ export function useRescheduleChain({ branchId, show, form, preview, error, getTo
       ...(body ? { body: JSON.stringify(body) } : {}),
     }).catch(broken);
     const data = await response.json().catch(() => (response.ok ? broken() : {}));
+    if (response.ok) arrived?.(data); // what the server did is true even when the screen has moved on
     if (!inScope(visit)) throw new Error('畫面已經換過。請重新整理課表確認。');
     if (!response.ok) throw new Error(/[\u4e00-\u9fff]/.test(data?.message || '') ? data.message : '沒有完成。請確認日期不是過去，重新整理課表後再試。');
     return data;
@@ -110,8 +111,10 @@ export function useRescheduleChain({ branchId, show, form, preview, error, getTo
     }
   }
   async function apply(option) {
+    const submitted = form.value;
+    const saved = (data) => { if (data?.committed === true) onCommitted?.(submitted); };
     const body = { ...wanted(), moves: option.moves.filter(m => !m.requested).map(m => ({ session_id: m.session_id, from: m.from, to: m.to })) };
-    if (await write(async () => (await call('POST', 'schedule-chain/apply', body))?.committed === true || lost())) await onApplied(option);
+    if (await write(async () => (await call('POST', 'schedule-chain/apply', body, saved))?.committed === true || lost())) await onApplied(option);
   }
   async function refuse(note) {
     const { student_id, kind, weekday, start_time, end_time } = note; // the name is only for the button

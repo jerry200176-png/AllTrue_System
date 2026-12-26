@@ -315,7 +315,7 @@ final class DirectorMaskedStudentToolsTest extends TestCase
             ->json('result.tools');
         $this->assertSame(['whoami', 'search_help', 'my_reports'], array_column($listed, 'name'));
 
-        foreach (['student_snapshot', 'leave_and_makeup_list', 'billing_status_lookup'] as $tool) {
+        foreach (['student_snapshot', 'leave_and_makeup_list', 'billing_status_lookup', 'exam_study_plan'] as $tool) {
             $resp = $this->postJson('/mcp', [
                 'jsonrpc' => '2.0',
                 'id' => 1,

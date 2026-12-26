@@ -18,6 +18,7 @@ export function useCalendarLeaveExtra({
   getSubjectLabel,
   toastRef,
   onLeaveShiftSuccess,
+  onLeaveCommitted,
 }) {
   const getStudentName = (sid) => {
     const s = allStudents.value.find((x) => x.id === sid);
@@ -195,6 +196,7 @@ export function useCalendarLeaveExtra({
     };
     const requestKey = leaveRequestKey.value;
     const requestVersion = leavePreviewRequestVersion.value;
+    const submitted = leaveForm.value;
     const ownsRequest = () => showLeaveModal.value && requestKey === leaveRequestKey.value && requestVersion === leavePreviewRequestVersion.value;
     leaveSubmitError.value = '';
     leaveSubmitting.value = true;
@@ -204,6 +206,7 @@ export function useCalendarLeaveExtra({
       if (!ownsRequest() || !leavePreviewReady.value) return;
       if (leaveCascadePlan.value?.applicable === true) {
         await applySuccessorLeave(leaveCascadePlan.value, { token });
+        onLeaveCommitted?.(submitted);
         if (ownsRequest()) {
           showLeaveModal.value = false;
           contextMenu.value = { show: false, x: 0, y: 0, course: null, date: null };
@@ -224,6 +227,7 @@ export function useCalendarLeaveExtra({
         leaveSubmitError.value = body.message || res.statusText || '請稍後再試';
         return;
       }
+      onLeaveCommitted?.(submitted);
       const undoScheduleId = Number(body?.undo?.schedule_id || 0);
       const undoWindowSec = Number(body?.undo?.undo_window_seconds ?? 0);
 

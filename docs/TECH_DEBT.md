@@ -1013,7 +1013,7 @@
 
 | 欄位 | 內容 |
 |---|---|
-| 狀態 | Open |
+| 狀態 | Partially paid（③ 已做：`StudentClassController::invoices` 不再輸出兩個旗標；①②留待共用函式） |
 | 優先級 | P3 |
 | 發現日期 | 2026-11-28 |
 | 發現來源 | 「畫面只聽伺服器」計畫第 1 步盤點（開帳單、退費、更正、作廢；開帳單與退費無不一致） |
@@ -1106,3 +1106,11 @@
 | 建議做法 | 人為調課在堂次上留一個不靠備註的標記（例如調課寫入時記來源），補排的挑選規則改讀它；系統重排（`ContractSessionSchedule` remap／`ClassSessionContractReflowService`）不寫。 |
 | 清償成本估計 | 中（需 additive migration 或共用標記欄位，含測試約 1 天） |
 | 不做的代價 | 少數情況下，主任手動調課過的堂次在之後補排時會被挪到新日期；資料不會遺失，堂次備註會留下挪動紀錄。 |
+
+### TD-107：課調到同一門課的另一個固定上課星期，原訂日仍會多顯示一格（P3）
+
+- **現象**：週一、週三都上的課，把週一那堂調到週三，週一那天仍會被推算出來（過去顯示「未點名」、未來顯示「預排」）。
+- **原因**：改上課星期時系統會原地重排堂次、`OriginalSessionDate` 不變（R165），留下的資料和這種調課一樣，分不出來。#6582 選擇保留日期，因為藏錯會讓真的課消失。
+- **要做**：寫入時就記下「人調的」（和 TD-106 同一個缺口），`movedAwayDatesByClass` 再改看這個標記。
+- **測試**：`MovedLessonOriginProjectionTest::test_a_move_onto_another_fixed_slot_keeps_the_original_day` 記錄現況。
+

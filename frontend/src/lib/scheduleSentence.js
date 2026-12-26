@@ -9,13 +9,15 @@ import { isLeaveStatus } from './sessionStatus.js';
  *
  * `lessons` are fetchClassSessionsProjection items (`date`, `startTime`, `studentId`, `studentName`, `studentClassId`,
  * `status`) of sentenceRange(today). A bare weekday is this week's for the lesson, and the lesson's own week for the
- * new time; 這週／下週／今天／明天 count from `today`.
+ * new time; 這週／下週／今天／明天 count from `today`. A day that is over is never acted on, and is said first.
+ * A refusal carries `understood: true` when the words were clear and only the day or the timetable says no.
  */
 
-const TOKEN = /(?:(?<week>上|這|本|下下|下)\s*個?\s*)?(?:週|周|星期|禮拜)\s*(?<dow>[一二三四五六日天])|(?<rel>今天|明天|後天)|(?<slash>\d+(?:\/\d+)+)|(?<month>\d{1,2})\s*月\s*(?<day>\d{1,2})\s*[日號]?|(?<part>上午|早上|中午|下午|傍晚|晚上)?\s*(?<hour>\d{1,2})\s*(?::\s*(?<minute>\d{2})|點\s*(?<past>半|\d{1,2}(?![\d/:月])\s*分?)?)|(?<leave>請假)|(?<move>(?:改期|改|調課|調|換|移)\s*[到至成為]?)/g;
+const TOKEN = /(?:(?<week>上上|上|這|本|下下|下)\s*個?\s*)?(?:週|周|星期|禮拜)\s*(?<dow>[一二三四五六日天])|(?<rel>大前天|前天|昨[天日晚]|今天|明天|後天)|(?<slash>\d+(?:\/\d+)+)|(?<month>\d{1,2})\s*月\s*(?<day>\d{1,2})\s*[日號]?|(?<part>上午|早上|中午|下午|傍晚|晚上)?\s*(?<hour>\d{1,2})\s*(?::\s*(?<minute>\d{2})|點\s*(?<past>半|\d{1,2}(?![\d/:月])\s*分?)?)|(?<leave>請假)|(?<move>(?:改期|改|調課|調|換|移)\s*[到至成為]?)/g;
 const FILLER = /同學|學生|幫我|麻煩|謝謝|上課|時間|[請把將從要想的課那這堂節\s,、。.!]/g;
-const WEEKS = { 上: -1, 這: 0, 本: 0, 下: 1, 下下: 2 };
+const WEEKS = { 上上: -2, 上: -1, 這: 0, 本: 0, 下: 1, 下下: 2 };
 const DAYS = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 7, 天: 7 };
+const NEAR_DAYS = { 大前天: -3, 前天: -2, 昨天: -1, 昨日: -1, 昨晚: -1, 今天: 0, 明天: 1, 後天: 2 };
 const NOT_IN_A_NAME = /[不別沒勿未免取消每都改換調]/;
 const FIRST_START = 8 * 60; // the start times the reschedule dialog offers: 08:00 to 22:30
 const LAST_START = 22 * 60 + 30;
@@ -88,9 +90,17 @@ function nearestDate(month, day, near) {
 
 function readDay({ week, dow, rel, slash, month, day }, { monday, today }) {
   if (dow) return addDays(week ? addDays(mondayOf(today), WEEKS[week] * 7) : monday, DAYS[dow] - 1);
-  if (rel) return addDays(today, ['今天', '明天', '後天'].indexOf(rel));
+  if (rel) return addDays(today, NEAR_DAYS[rel]);
   const parts = slash ? slash.split('/') : [month, day];
   return parts.length === 2 ? nearestDate(Number(parts[0]), Number(parts[1]), today) : null;
+}
+
+/** The first day in the sentence that is over. A bare weekday is left out: which week it means depends on its place. */
+function passedDay(sentence, today) {
+  return [...sentence.matchAll(TOKEN)]
+    .filter(({ groups }) => groups.rel || groups.slash || groups.month || groups.week)
+    .map(({ groups }) => readDay(groups, { monday: mondayOf(today), today }))
+    .find((ymd) => ymd && ymd < today);
 }
 
 const letters = (value) => plain(value).replace(/\s/g, '');
@@ -122,13 +132,45 @@ export function onlyName(text, sessions) {
   return found.length === 1 && !rest.replace(FILLER, '') ? found[0].name : '';
 }
 
-export function parseScheduleSentence(text, sessions, today) {
+const TEACHER = /老師|教師/;
+const SUBJECT = /數學|英文|英語|國文|國語|作文|理化|物理|化學|生物|地科|自然|社會|歷史|地理|公民/;
+
+/**
+ * What kind of sentence this is, for the record: closed values and booleans only, so no word of it can leave the screen.
+ * `sessions` is null when nobody read the timetable. The day is the first one named. Values: App\Models\AssistantSentence.
+ */
+export function sentenceShape(text, sessions = null) {
+  const { found, rest } = takeNames(plain(text), filterEffectiveSessions(sessions ?? []));
+  const tokens = [...rest.matchAll(TOKEN)].map(({ groups }) => groups);
+  const has = (key) => tokens.some((token) => token[key]);
+  const day = tokens.find((token) => token.dow || token.rel || token.slash || token.month);
+  let intent = found.length === 1 && !rest.replace(FILLER, '') ? 'student-only' : 'not_understood';
+  if (has('leave')) intent = has('move') ? 'several' : 'leave';
+  else if (has('move')) intent = 'reschedule';
+  let dateKind = 'none';
+  if (day?.dow) dateKind = day.week ? 'week' : 'weekday';
+  else if (day) dateKind = day.rel ? 'near' : 'date';
+  return {
+    intent, has_student: sessions ? found.length > 0 : null, date_kind: dateKind, has_time: has('hour'),
+    has_teacher: TEACHER.test(rest), has_subject: SUBJECT.test(rest),
+  };
+}
+
+export function parseScheduleSentence(text, sessions, today, passedFirst = true) {
   const lessons = filterEffectiveSessions(sessions);
   const refuse = (problem, example = '王小明 下週三 請假') => ({ ok: false, message: `${problem}例如：${example}` });
+  const cannot = (problem, example) => ({ ...refuse(problem, example), understood: true });
   const sentence = plain(text).trim();
   if (!sentence) return refuse('請先打一句話。');
 
   const { found, rest } = takeNames(sentence, lessons);
+  const passed = passedFirst && passedDay(rest, today);
+  if (passed) {
+    const who = found.length === 1 ? found[0].name : '王小明';
+    const read = parseScheduleSentence(text, sessions, today, false); // were the other words clear too?
+    return (read.ok || read.understood ? cannot : refuse)(`${spokenDate(passed)}已經過了，請寫今天以後的日期。`,
+      mentionsLesson(rest).move ? `${who} 下週三 改 週五 18:00` : `${who} 下${dayLabel(dayOfWeekFromDate(passed))} 請假`);
+  }
   if (!found.length) {
     const parts = sentence.replace(TOKEN, ' ').split(FILLER).filter(Boolean);
     const typed = letters(parts.join(''));
@@ -144,9 +186,6 @@ export function parseScheduleSentence(text, sessions, today) {
   if (found.length > 1) return refuse('一次只能處理一位學生。');
   const { key, name } = found[0];
   const mine = lessons.filter((lesson) => plain(lesson.studentName).replace(/\s/g, '') === key);
-  if (new Set(mine.map((lesson) => String(lesson.studentId))).size > 1) {
-    return { ok: false, message: `有兩位以上的學生叫${name}。請打「課表」，直接點那堂課。` };
-  }
 
   const tokens = [];
   const unread = rest.replace(TOKEN, (raw, ...args) => {
@@ -187,32 +226,36 @@ export function parseScheduleSentence(text, sessions, today) {
   const range = sentenceRange(today);
   const oldDate = readDay(oldDay, { monday: range.start, today });
   if (!oldDate) return refuse(`「${oldDay.raw}」不是正確的日期。`, `${name} 12/30 請假`);
+  const newDate = newDay ? readDay(newDay, { monday: mondayOf(oldDate), today }) : oldDate;
+  if (!newDate) return refuse(`「${newDay.raw}」不是正確的日期。`, `${name} 下週三 改 12/30 18:00`);
+  // The words are all clear from here on: only the day or the timetable can still say no.
+  if (new Set(mine.map((lesson) => String(lesson.studentId))).size > 1) {
+    return { ok: false, understood: true, message: `有兩位以上的學生叫${name}。請打「課表」，直接點那堂課。` };
+  }
   if (oldDay.dow && !oldDay.week && oldDate < today) {
     const day = dayLabel(dayOfWeekFromDate(oldDate));
-    return refuse(`這${day}已經過了，請寫下${day}或日期。`, leaving ? `${name} 下${day} 請假` : `${name} 下${day} 改 週五 18:00`);
+    return cannot(`這${day}已經過了，請寫下${day}或日期。`, leaving ? `${name} 下${day} 請假` : `${name} 下${day} 改 週五 18:00`);
   }
-  if (oldDate < range.start || oldDate > range.end) return refuse(`${spokenDate(oldDate)}太遠了，只能改這五週內的課。`, example);
+  if (oldDate < range.start || oldDate > range.end) return cannot(`${spokenDate(oldDate)}太遠了，只能改這五週內的課。`, example);
 
   const thatDay = mine.filter((lesson) => lesson.date === oldDate);
-  if (!thatDay.length) return refuse(`${name} ${spokenDate(oldDate)}找不到課。請換一天，或打「課表」直接點那堂課。`, example);
+  if (!thatDay.length) return cannot(`${name} ${spokenDate(oldDate)}找不到課。請換一天，或打「課表」直接點那堂課。`, example);
   const matches = oldTime ? thatDay.filter((lesson) => hm(lesson.startTime) === oldTime.value) : thatDay;
   const starts = [...new Set(thatDay.map((lesson) => hm(lesson.startTime)))].sort();
-  if (!matches.length) return refuse(`${name} ${spokenDate(oldDate)}沒有 ${oldTime.value} 的課，那天是 ${starts.join('、')}。`, example);
+  if (!matches.length) return cannot(`${name} ${spokenDate(oldDate)}沒有 ${oldTime.value} 的課，那天是 ${starts.join('、')}。`, example);
   if (matches.length > 1 && (oldTime || starts.length === 1)) {
-    return { ok: false, message: `${name} ${spokenDate(oldDate)}有兩堂同時間的課。請打「課表」，直接點那堂課。` };
+    return { ok: false, understood: true, message: `${name} ${spokenDate(oldDate)}有兩堂同時間的課。請打「課表」，直接點那堂課。` };
   }
   if (matches.length > 1) {
-    return refuse(`${name} ${spokenDate(oldDate)}有 ${matches.length} 堂課（${starts.join('、')}），請加上原本的時間。`,
+    return cannot(`${name} ${spokenDate(oldDate)}有 ${matches.length} 堂課（${starts.join('、')}），請加上原本的時間。`,
       `${name} ${Number(oldDate.slice(5, 7))}/${Number(oldDate.slice(8, 10))} ${starts[0]} ${leaving ? '請假' : '改 週五 18:00'}`);
   }
   const [lesson] = matches;
-  if (isLeaveStatus(lesson.status)) return { ok: false, message: `${name} ${spokenDate(oldDate)}已經請假了。` };
+  if (isLeaveStatus(lesson.status)) return { ok: false, understood: true, message: `${name} ${spokenDate(oldDate)}已經請假了。` };
   if (leaving) return { ok: true, intent: 'leave', lesson };
 
-  const newDate = newDay ? readDay(newDay, { monday: mondayOf(oldDate), today }) : oldDate;
-  if (!newDate) return refuse(`「${newDay.raw}」不是正確的日期。`, `${name} 下週三 改 12/30 18:00`);
-  if (newDate < today) return refuse(`${spokenDate(newDate)}已經過了，請寫今天以後的日期。`, `${name} 下週三 改 下週五 18:00`);
+  if (newDate < today) return cannot(`${spokenDate(newDate)}已經過了，請寫今天以後的日期。`, `${name} 下週三 改 下週五 18:00`);
   const newStart = newTime ? newTime.value : hm(lesson.startTime);
-  if (newDate === oldDate && newStart === hm(lesson.startTime)) return refuse('新的時間和原本一樣。', example);
+  if (newDate === oldDate && newStart === hm(lesson.startTime)) return cannot('新的時間和原本一樣。', example);
   return { ok: true, intent: 'reschedule', lesson, newDate, newStart };
 }

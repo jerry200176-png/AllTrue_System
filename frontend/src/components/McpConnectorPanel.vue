@@ -8,10 +8,9 @@
         </span>
         <span class="status-tag">僅唯讀查詢</span>
       </div>
-      <p class="muted">
-        連接 ChatGPT 或 Claude 後，就能用平常說話的方式查詢下方列出的資料。AI 不會更改課表或帳務。
-      </p>
     </div>
+
+    <AiConnectRows :endpoint="mcp.endpoint" :copied="copied" @copy="copyText(mcp.endpoint)" />
 
     <div v-if="canCopyBriefing" class="ai-card">
       <div class="ai-card-head">
@@ -45,71 +44,7 @@
 
     <div class="ai-card">
       <div class="ai-card-head">
-        <strong>1. 選擇你平常在用的 AI（2 步驟接好）</strong>
-        <div class="ai-client-tabs" role="tablist" aria-label="選擇 AI 應用">
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="selectedClient === 'chatgpt'"
-            :class="['ai-pill', { active: selectedClient === 'chatgpt' }]"
-            data-testid="ai-client-chatgpt"
-            @click="selectedClient = 'chatgpt'"
-          >
-            ChatGPT
-          </button>
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="selectedClient === 'claude'"
-            :class="['ai-pill', { active: selectedClient === 'claude' }]"
-            data-testid="ai-client-claude"
-            @click="selectedClient = 'claude'"
-          >
-            Claude
-          </button>
-        </div>
-      </div>
-
-      <div class="ai-endpoint-row">
-        <label class="ai-label" for="mcp-endpoint-input">專屬連線網址</label>
-        <div class="ai-copy-group">
-          <input
-            id="mcp-endpoint-input"
-            class="ai-endpoint-input"
-            :value="mcp.endpoint"
-            readonly
-            aria-label="專屬連線網址"
-            data-testid="mcp-endpoint-input"
-            @focus="$event.target.select()"
-          />
-          <Button
-            type="button"
-            size="sm"
-            data-testid="mcp-copy-btn"
-            @click="copyText(mcp.endpoint)"
-          >
-            {{ copied ? '已複製網址' : '複製連線網址' }}
-          </Button>
-          <a
-            class="ai-settings-link"
-            :href="clientGuide.settingsUrl"
-            target="_blank"
-            rel="noopener noreferrer"
-            data-testid="ai-open-settings-link"
-          >
-            前往 {{ clientGuide.name }} 設定
-          </a>
-        </div>
-      </div>
-
-      <ol class="ai-steps" data-testid="ai-setup-steps">
-        <li v-for="(step, idx) in clientGuide.steps" :key="idx">{{ step }}</li>
-      </ol>
-    </div>
-
-    <div class="ai-card">
-      <div class="ai-card-head">
-        <strong>2. 接好後可以這樣問（點一下就複製）</strong>
+        <strong>接好後可以這樣問（點一下就複製）</strong>
       </div>
       <div class="ai-prompt-grid">
         <button
@@ -166,7 +101,7 @@
           </tr>
         </tbody>
       </table>
-      <div v-else class="empty-text" data-testid="mcp-sessions-empty">目前還沒有連上任何 AI，依上方兩步驟設定即可開始使用。</div>
+      <div v-else class="empty-text" data-testid="mcp-sessions-empty">目前還沒有連上任何 AI。</div>
     </div>
   </div>
 </template>
@@ -176,6 +111,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { directorDayRows, directorDayTotals } from '../lib/directorDashboardTasks';
 import { ymdInTaipei } from '../lib/sessionDates';
 import { trackedFetch as fetch } from '../lib/loadingBar';
+import AiConnectRows from './AiConnectRows.vue';
 import { Button } from './ui/button';
 import { Textarea } from './ui/textarea';
 
@@ -205,25 +141,6 @@ const props = defineProps({
 
 defineEmits(['revoke']);
 
-const CLIENT_GUIDES = {
-  chatgpt: {
-    name: 'ChatGPT',
-    settingsUrl: 'https://chatgpt.com/#settings/Connectors',
-    steps: [
-      '點右方「前往 ChatGPT 設定」→ 進到「應用程式／連接器」→ 點「新增連接器」，貼上上方專屬連線網址並儲存。',
-      '畫面跳回 AllTrue 時，輸入你的 AllTrue 帳號密碼並點「允許」就完成了。',
-    ],
-  },
-  claude: {
-    name: 'Claude',
-    settingsUrl: 'https://claude.ai/settings/connectors',
-    steps: [
-      '點右方「前往 Claude 設定」→ 點「新增自訂連接器」，貼上上方專屬連線網址並儲存。',
-      '畫面跳回 AllTrue 時，輸入你的 AllTrue 帳號密碼並點「允許」就完成了。',
-    ],
-  },
-};
-
 const PROMPT_CATALOG = [
   { tag: '今日班務', tool: 'director_briefing', text: '幫我整理今天分校的點名進度與最需要優先處理的事項' },
   { tag: '查學生現況', tool: 'student_snapshot', text: '幫我查學生王小明的在學課程、剩餘堂數、近期請假與帳務摘要' },
@@ -242,7 +159,6 @@ const quickPrompts = computed(() =>
   PROMPT_CATALOG.filter(item => item.tool === null || availableTools.value.has(item.tool))
 );
 
-const selectedClient = ref('chatgpt');
 const copied = ref(false);
 const copiedPromptIdx = ref(-1);
 const loadingBriefing = ref(false);
@@ -251,8 +167,6 @@ const briefingError = ref('');
 const manualSummary = ref('');
 let activeCopy = null;
 let copyTimer = null;
-
-const clientGuide = computed(() => CLIENT_GUIDES[selectedClient.value] || CLIENT_GUIDES.chatgpt);
 
 const aiSessions = computed(() =>
   (Array.isArray(props.sessions) ? props.sessions : []).filter((s) => s?.scope === 'mcp')
@@ -411,70 +325,6 @@ function formatDateTime(value) {
   flex-wrap: wrap;
 }
 
-.ai-client-tabs {
-  display: inline-flex;
-  gap: 6px;
-  padding: 3px;
-  border-radius: var(--ds-radius-md);
-  background: var(--ds-surface-muted);
-}
-
-.ai-pill {
-  border: none;
-  background: transparent;
-  color: var(--ds-text-secondary);
-  padding: 5px 12px;
-  border-radius: var(--ds-radius-sm);
-  font-size: var(--ds-font-size-sm);
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.ai-pill.active {
-  background: var(--ds-surface);
-  color: var(--ds-text-primary);
-  box-shadow: var(--ds-shadow-sm);
-}
-
-.ai-endpoint-row {
-  display: grid;
-  gap: 6px;
-}
-
-.ai-label {
-  font-size: var(--ds-font-size-sm);
-  font-weight: 600;
-  color: var(--ds-text-primary);
-}
-
-.ai-copy-group {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-
-.ai-endpoint-input {
-  flex: 1;
-  min-width: 220px;
-  padding: 8px 10px;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-md);
-  background: var(--ds-surface-muted);
-  color: var(--ds-text-primary);
-  font-size: var(--ds-font-size-sm);
-  font-family: monospace;
-}
-
-.ai-settings-link {
-  font-size: var(--ds-font-size-sm);
-  font-weight: 600;
-  color: var(--ds-primary);
-  text-decoration: underline;
-  white-space: nowrap;
-}
-
-.ai-steps,
 .ai-tools-ul {
   margin: 0;
   padding-left: 20px;

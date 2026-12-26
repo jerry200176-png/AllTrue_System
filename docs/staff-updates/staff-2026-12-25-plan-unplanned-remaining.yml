@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-25-plan-unplanned-remaining
+    published_at: "2026-12-25"
+    audiences:
+      - director
+    importance: digest
+    title: 共用方案上不完時會直接提醒
+    summary: 課程管理會告訴你，照現在的排法共用方案還會剩幾堂沒上。
+    items:
+      - category: improved
+        text: 提示會寫「照現在的排法會剩幾堂」，可以直接按「補排堂次」加排。
+    source_refs:
+      - "changelog:2026-12-25:plan-unplanned-remaining"

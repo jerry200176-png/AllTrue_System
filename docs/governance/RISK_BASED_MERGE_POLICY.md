@@ -95,7 +95,7 @@ T3 backend/app/Http/Controllers/SwipeRfid
 T3 backend/app/Http/Controllers/StudentIdentity
 T3 backend/app/Http/Controllers/Auth
 T3 backend/app/Http/Middleware/
-T3 backend/routes/api.php
+T3 backend/routes/
 T3 scripts/governance/
 T3 scripts/ops/
 T3 scripts/production

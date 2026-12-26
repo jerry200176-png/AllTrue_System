@@ -399,7 +399,7 @@ class InappPackageLedgerProbeTest extends TestCase
 
     private function lesson(StudentClass $course, string $date, string $status = 'attended', string $start = '16:00'): ClassSession
     {
-        return ClassSession::create([
+        return $this->lessonFromBeforeHeldGuard([
             'StudentClassID' => $course->ID, 'SessionDate' => $date, 'StartTime' => $start, 'EndTime' => date('H:i', strtotime($start) + 7200), 'Status' => $status,
         ]);
     }

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 // Real app + built Tailwind CSS, existing fail-closed fake-data preview. No staging.
 export default defineConfig({
   testDir: '.',
-  testMatch: 'parent-text-size.spec.js',
+  testMatch: ['parent-text-size.spec.js', 'parent-staff-entry.spec.js'],
   timeout: 60_000,
   workers: 1,
   reporter: [['list'], ['json', { outputFile: fileURLToPath(new URL('../work/parent-text-size-results.json', import.meta.url)) }]],

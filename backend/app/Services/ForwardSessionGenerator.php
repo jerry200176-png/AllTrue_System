@@ -4,7 +4,9 @@ namespace App\Services;
 
 use App\Models\ClassSession;
 use App\Models\StudentClass;
+use App\Services\Scheduling\ContractScheduleQuota;
 use App\Services\Scheduling\ContractSessionSchedule;
+use App\Services\Scheduling\LessonNotHeld;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -58,6 +60,10 @@ class ForwardSessionGenerator
         // it joined, and more than the pool has for its sibling (in-app #530).
         $poolUnplanned = $course ? ContractSessionSchedule::sharedPoolUnplanned($course) : null;
         $remaining = $poolUnplanned ?? (int) ($sc->RemainingSessions ?? 0);
+        // The stored counter can lag behind the lessons already used; a used-up contract gets no lesson (#6576).
+        if ($poolUnplanned === null && $remaining > 0 && $course) {
+            $remaining = min($remaining, ContractScheduleQuota::lessonsLeft($course, (int) $course->SessionCount) ?? $remaining);
+        }
         if ($remaining <= 0) {
             return ['student_class_id' => $studentClassId, 'status' => 'skip', 'reason' => $poolUnplanned === null
                 ? 'not an active count-mode course with remaining sessions'
@@ -82,9 +88,11 @@ class ForwardSessionGenerator
             $active = ClassSession::query()->where('StudentClassID', $studentClassId)
                 ->whereRaw("LOWER(Status) NOT IN ('cancelled','voided')")->get();
             $remaining -= ContractSessionSchedule::partitionExcessScheduledRows($active, 0)['past_unrecorded']->count();
+            // #6627: marked "not held, no make-up": a person books it if it is wanted after all.
+            $remaining -= LessonNotHeld::rowsOf([$studentClassId])->count();
         }
         if ($remaining <= 0) {
-            return ['student_class_id' => $studentClassId, 'status' => 'skip', 'reason' => 'remaining sessions already held by unmarked past sessions', 'slots' => []];
+            return ['student_class_id' => $studentClassId, 'status' => 'skip', 'reason' => 'remaining sessions already held by past sessions that are unmarked or marked not held', 'slots' => []];
         }
 
         // Derive cadence from the last up-to-6 non-cancelled sessions.

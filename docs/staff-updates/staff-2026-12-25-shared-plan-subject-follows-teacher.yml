@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-25-shared-plan-subject-follows-teacher
+    published_at: "2026-12-25"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 共用堂數會記到上課老師的科目
+    summary: 調課換老師或點名時，堂次會自動改成上課老師的科目，堂數不變。
+    items:
+      - category: fixed
+        text: 改到別天又換成另一科老師的堂次，會直接算他那一科。
+      - category: fixed
+        text: 老師點名頁若還顯示另一科，可以直接點名，系統會改成自己的科目。
+    source_refs:
+      - "changelog:2026-12-25:shared-plan-subject-follows-teacher"

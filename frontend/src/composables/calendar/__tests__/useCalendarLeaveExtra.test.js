@@ -53,4 +53,21 @@ describe('useCalendarLeaveExtra', () => {
     expect(leaveForm.value.course_id).toBe(1);
     expect(showLeaveModal.value).toBe(true);
   });
+
+  // #6468: the assistant's record depends on this: told once the server has saved, never on a refusal.
+  it.each([[true, 1], [false, 0]])('says the leave was saved only when it was (saved: %s)', async (ok, times) => {
+    const cascade = { policy: 'KEEP_FUTURE_DATES_APPEND_TAIL', leave_session_date: '2026-06-10', future_dates_unchanged: true, moves: [], vacated: [], append: null, extended_end_date: null, next_billable_session: null };
+    vi.stubGlobal('alert', vi.fn());
+    vi.stubGlobal('fetch', vi.fn(async (url) => (url === '/api/v1/schedules' ? { ok, json: async () => ({}) }
+      : { ok: true, json: async () => (url.includes('leave-cascade-preview') ? cascade : { applicable: false, data: [] }) })));
+    const onLeaveCommitted = vi.fn();
+    const { openLeaveModal, submitLeave, leaveForm, leavePreviewReady } = useCalendarLeaveExtra({ ...baseDeps(), userRole: ref('teacher'), onLeaveCommitted });
+    openLeaveModal();
+    await vi.waitFor(() => expect(leavePreviewReady.value).toBe(true));
+    const form = leaveForm.value;
+    await submitLeave();
+    expect(onLeaveCommitted).toHaveBeenCalledTimes(times);
+    if (ok) expect(onLeaveCommitted.mock.calls[0][0]).toBe(form);
+    vi.unstubAllGlobals();
+  });
 });
