@@ -291,7 +291,7 @@ final class ExamStudyPlanPreviewTest extends TestCase
             'planned_start' => '2026-12-29',
             'planned_end' => '2027-01-02',
         ]);
-        StudentPlanUnit::create([
+        $u3 = StudentPlanUnit::create([
             'plan_id' => $plan->id,
             'sort_order' => 3,
             'title' => '第二超額單元',
@@ -308,14 +308,101 @@ final class ExamStudyPlanPreviewTest extends TestCase
 
         $this->assertFalse($res['isError']);
         $p = $res['structuredContent']['students'][0]['study_plans'][0];
+        $this->assertSame("理化學習計畫（#{$plan->id}）", $p['title']);
         $this->assertSame(1, $p['total_shortfall_sessions']);
         $this->assertFalse($p['segments'][0]['review_reserved']);
         $this->assertSame(1, $p['segments'][0]['shortfall_sessions']);
-        $this->assertSame(['第二超額單元'], $p['segments'][0]['overflow_units']);
+        $this->assertSame(["第 3 單元（#{$u3->id}）"], $p['segments'][0]['overflow_units']);
         // Manual unit keeps its exact stored date.
         $this->assertTrue($p['upcoming_units'][0]['dates_manual']);
         $this->assertSame('2026-12-28', $p['upcoming_units'][0]['planned_start']);
         $this->assertSame('2027-01-04', $p['upcoming_units'][1]['planned_start']);
+    }
+
+    public function test_never_leaks_pii_placed_in_plan_unit_overflow_exam_or_subject_titles(): void
+    {
+        $campusId = 25;
+        $this->ensureCampus($campusId, '木柵測試分校');
+        $director = $this->createUser('D', 'pii_dir', $campusId, admin: 1);
+        $teacher = $this->createUser('T', 'pii_teacher', $campusId, name: '周老師');
+        $customSubjectId = DB::table('Subject')->insertGetId([
+            'Subject_Name' => '王小明 0912345678 專班',
+            'School_id' => 1,
+            'Grade_no' => 8,
+            'CampusID' => $campusId,
+        ]);
+        $student = $this->createStudent($campusId, '王小明', classId: 8, schoolName: '仁愛國中', phone: '0912345678', parentName: '王大媽');
+
+        SchoolExamPeriod::create([
+            'campus_id' => $campusId,
+            'school_name' => '仁愛國中',
+            'academic_year' => 115,
+            'semester' => 1,
+            'seq' => 3,
+            'label' => '王小明 0912345678 自訂段考',
+            'start_date' => '2027-01-12',
+            'end_date' => '2027-01-13',
+            'grade_ids' => null,
+            'grade_key' => 'all',
+        ]);
+
+        $course = $this->createCourse($teacher->id, $student->id, $customSubjectId);
+        ClassSession::create([
+            'StudentClassID' => $course->ID,
+            'SessionDate' => '2027-01-05',
+            'StartTime' => '18:00:00',
+            'EndTime' => '20:00:00',
+            'Status' => 'scheduled',
+        ]);
+
+        $plan = StudentLearningPlan::create([
+            'campus_id' => $campusId,
+            'student_id' => $student->id,
+            'student_class_id' => $course->ID,
+            'title' => '王小明 0912345678 衝刺計畫',
+            'status' => 'active',
+            'plan_start' => '2026-12-01',
+            'plan_end' => '2027-01-20',
+        ]);
+        $u1 = StudentPlanUnit::create([
+            'plan_id' => $plan->id,
+            'sort_order' => 1,
+            'title' => '王小明 0912345678 第一單元',
+            'exam_sequence' => 3,
+            'planned_start' => '2026-12-28',
+            'planned_end' => '2027-01-05',
+        ]);
+        $u2 = StudentPlanUnit::create([
+            'plan_id' => $plan->id,
+            'sort_order' => 2,
+            'title' => '王小明 0912345678 超額單元',
+            'exam_sequence' => 3,
+            'planned_start' => '2027-01-06',
+            'planned_end' => '2027-01-11',
+        ]);
+
+        config(['ai_mcp.enabled' => true, 'ai_mcp.allowed_user_ids' => [$director->id]]);
+        $res = $this->callMcpTool($this->mcpToken($director), 'exam_study_plan', [
+            'branch_id' => $campusId,
+            'student_id' => $student->id,
+        ]);
+
+        $this->assertFalse($res['isError']);
+        $st = $res['structuredContent']['students'][0];
+        $this->assertSame('第 3 次段考', $st['next_exam_label']);
+        $this->assertSame('第 3 次段考', $st['upcoming_exams'][0]['label']);
+        $this->assertSame("科目（#{$customSubjectId}）", $st['active_courses'][0]['subject_name']);
+
+        $p = $st['study_plans'][0];
+        $this->assertSame("科目（#{$customSubjectId}）學習計畫（#{$plan->id}）", $p['title']);
+        $this->assertSame('第 3 次段考', $p['segments'][0]['exam_label']);
+        $this->assertSame(["第 2 單元（#{$u2->id}）"], $p['segments'][0]['overflow_units']);
+        $this->assertSame(["第 1 單元（#{$u1->id}）", "第 2 單元（#{$u2->id}）"], array_column($p['upcoming_units'], 'title'));
+
+        $allText = json_encode($res, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        foreach (['王小明', '0912345678', '王大媽', '周老師', '自訂段考', '衝刺計畫', '專班', '第一單元', '超額單元'] as $forbidden) {
+            $this->assertStringNotContainsString($forbidden, $allText);
+        }
     }
 
     public function test_hides_uncatalogued_school_free_text_and_reports_missing_requirements_honestly(): void

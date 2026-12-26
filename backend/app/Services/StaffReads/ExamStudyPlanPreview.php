@@ -29,6 +29,30 @@ final class ExamStudyPlanPreview implements ReadOperation
     private const MAX_UNITS_PER_PLAN = 40;
     private const EXAM_HORIZON_DAYS = 180;
 
+    /** Standard Taiwan exam labels safe to echo as-is; any custom free-text label falls back to "第 N 次段考". */
+    private const STANDARD_EXAM_LABELS = [
+        '一次段考', '二次段考', '三次段考',
+        '第一次段考', '第二次段考', '第三次段考',
+        '期中考', '期末考', '模擬考',
+    ];
+
+    /** Standard subject names safe to echo; any custom free-text subject falls back to "科目（#ID）". */
+    private const STANDARD_SUBJECTS = [
+        'chinese' => '國文', '國文' => '國文',
+        'english' => '英文', '英文' => '英文',
+        'math' => '數學', 'mathematics' => '數學', '數學' => '數學',
+        'social' => '社會', '社會' => '社會',
+        'science' => '理化', '理化' => '理化', '自然' => '自然',
+        'physics' => '物理', '物理' => '物理',
+        'chemistry' => '化學', '化學' => '化學',
+        'biology' => '生物', '生物' => '生物',
+        'history' => '歷史', '歷史' => '歷史',
+        'geography' => '地理', '地理' => '地理',
+        'civics' => '公民', '公民' => '公民',
+        '地球科學' => '地球科學', '地科' => '地科',
+        '資訊' => '資訊', '作文' => '作文',
+    ];
+
     public function __construct(
         private SchoolNameGrouper $grouper,
         private StudentExamPeriodResolver $examResolver,
@@ -139,7 +163,7 @@ final class ExamStudyPlanPreview implements ReadOperation
                     'academic_year' => (int) $exam->academic_year,
                     'semester' => (int) $exam->semester,
                     'sequence' => (int) $exam->seq,
-                    'label' => (string) $exam->label,
+                    'label' => self::safeExamLabel((string) $exam->label, (int) $exam->seq),
                     'start_date' => $startDate,
                     'end_date' => $endDate,
                     'days_left' => max(0, (int) $today->diffInDays(Carbon::createFromFormat('Y-m-d', $startDate, 'Asia/Taipei')->startOfDay(), false)),
@@ -168,7 +192,7 @@ final class ExamStudyPlanPreview implements ReadOperation
 
             foreach ($studentCourses as $course) {
                 $cid = (int) $course->course_id;
-                $subjectName = (string) ($course->subject_name ?? '未指定科目');
+                $subjectName = self::safeSubjectName($course->subject_name, $course->subject_id);
                 $teacherName = PersonNameMasker::teacher($course->teacher_name, $course->teacher_id, '未指定老師');
 
                 $sessionsBeforeNext = null;
@@ -317,6 +341,16 @@ final class ExamStudyPlanPreview implements ReadOperation
 
         if ($calendar['has_sessions']) {
             $scheduleMode = 'sessions';
+            $safeExams = array_map(
+                static fn (array $exam): array => [
+                    'sequence' => (int) $exam['sequence'],
+                    'label' => self::safeExamLabel((string) ($exam['label'] ?? ''), (int) $exam['sequence']),
+                    'start_date' => (string) $exam['start_date'],
+                    'academic_year' => (int) ($exam['academic_year'] ?? 0),
+                    'semester' => (int) ($exam['semester'] ?? 0),
+                ],
+                $calendar['exams'],
+            );
             $computed = LearningPlanScheduler::scheduleBySessions(
                 $units->map(static fn ($u): array => [
                     'exam_sequence' => $u->exam_sequence,
@@ -327,14 +361,14 @@ final class ExamStudyPlanPreview implements ReadOperation
                 ])->all(),
                 $plan->plan_start->toDateString(),
                 $plan->plan_end->toDateString(),
-                $calendar['exams'],
+                $safeExams,
                 $calendar['dates'],
                 $today->toDateString(),
             );
 
             foreach ($computed['segments'] as $seg) {
                 $overflowTitles = array_map(
-                    static fn (int $idx): string => mb_substr((string) ($units[$idx]->title ?? ''), 0, 120),
+                    static fn (int $idx): string => self::safeUnitLabel($units[$idx]->sort_order ?? ($idx + 1), (int) ($units[$idx]->id ?? 0)),
                     $seg['overflow_unit_indexes'],
                 );
                 $totalShortfall += (int) $seg['shortfall_sessions'];
@@ -367,7 +401,7 @@ final class ExamStudyPlanPreview implements ReadOperation
             $slot = (!$unit->dates_manual && $computed !== null) ? ($computed['dates'][$idx] ?? null) : null;
             $upcomingUnits[] = [
                 'unit_id' => (int) $unit->id,
-                'title' => mb_substr((string) $unit->title, 0, 120),
+                'title' => self::safeUnitLabel($unit->sort_order ?? ($idx + 1), (int) $unit->id),
                 'exam_sequence' => $unit->exam_sequence !== null ? (int) $unit->exam_sequence : null,
                 'planned_start' => $slot !== null ? $slot['start'] : $unit->planned_start->toDateString(),
                 'planned_end' => $slot !== null ? $slot['end'] : $unit->planned_end->toDateString(),
@@ -380,7 +414,7 @@ final class ExamStudyPlanPreview implements ReadOperation
             'course_id' => (int) $plan->student_class_id,
             'subject_name' => $subjectName,
             'teacher_name' => $teacherName,
-            'title' => mb_substr((string) $plan->title, 0, 120),
+            'title' => "{$subjectName}學習計畫（#{$plan->id}）",
             'status' => (string) $plan->status,
             'plan_start' => $plan->plan_start->toDateString(),
             'plan_end' => $plan->plan_end->toDateString(),
@@ -394,6 +428,34 @@ final class ExamStudyPlanPreview implements ReadOperation
             'segments' => $segments,
             'upcoming_units' => $upcomingUnits,
         ];
+    }
+
+    private static function safeUnitLabel(mixed $sortOrder, int $unitId): string
+    {
+        $order = max(1, (int) $sortOrder);
+
+        return $unitId > 0 ? "第 {$order} 單元（#{$unitId}）" : "第 {$order} 單元";
+    }
+
+    private static function safeExamLabel(string $raw, int $seq): string
+    {
+        $trimmed = trim($raw);
+        if (in_array($trimmed, self::STANDARD_EXAM_LABELS, true)) {
+            return $trimmed;
+        }
+
+        return "第 {$seq} 次段考";
+    }
+
+    private static function safeSubjectName(mixed $raw, mixed $subjectId): string
+    {
+        $key = mb_strtolower(trim((string) ($raw ?? '')), 'UTF-8');
+        if ($key !== '' && isset(self::STANDARD_SUBJECTS[$key])) {
+            return self::STANDARD_SUBJECTS[$key];
+        }
+        $id = (int) ($subjectId ?? 0);
+
+        return $id > 0 ? "科目（#{$id}）" : '未指定科目';
     }
 
     /** @return array{students:string,calendar:string,courses:string} */
