@@ -69,9 +69,8 @@ class CloseStaleResolvedBugsCommand extends Command
         $queues = [];
         $eligible = [];
         $lists = [
-            // #5498: a self-filed resolve's own reply (same account, within 2 seconds) is support on both paths. --auto read it
-            // as a reporter reply until 2026-12-26, so reports filed and fixed from one account waited for a host run forever.
-            'resolved' => BugReportService::listEligibleForReporterTimeout($days, null, true),
+            // #5498: only the individually reviewed manual path reads a self-filed resolve's own reply as support; --auto stays strict.
+            'resolved' => BugReportService::listEligibleForReporterTimeout($days, null, !$auto),
             'awaiting_reporter' => BugReportService::listEligibleForAwaitingReporterTimeout(),
         ];
         if ($auto) {
@@ -119,7 +118,7 @@ class CloseStaleResolvedBugsCommand extends Command
                 $skipped++;
                 continue;
             }
-            $result = BugReportService::closeByReporterTimeout($bugId, $actorId, $dryRun, $days, true);
+            $result = BugReportService::closeByReporterTimeout($bugId, $actorId, $dryRun, $days, !$auto);
             $action = $result['action'];
             $this->line("bug #{$bugId} [{$queues[$bugId]}]: {$action}");
             if ($result['ok'] && in_array($action, ['closed', 'would_close'], true)) {

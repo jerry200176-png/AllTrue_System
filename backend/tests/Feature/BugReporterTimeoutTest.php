@@ -799,7 +799,7 @@ class BugReporterTimeoutTest extends TestCase
     }
 
     /** #5498 (Founder GO 2026-12-05): a reviewed manual apply closes a self-filed report whose only reporter-id comment is its own resolve reply. */
-    public function test_5498_self_filed_resolve_closes_on_auto_and_reviewed_apply_but_a_later_reply_blocks(): void
+    public function test_5498_self_filed_resolve_closes_only_on_reviewed_apply_and_any_reporter_reply_blocks(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-07-18 12:00:00'));
         [$admin, $reporter] = $this->seedUsers();
@@ -832,9 +832,17 @@ class BugReporterTimeoutTest extends TestCase
         $this->artisan('bugs:close-stale-resolved', ['--days' => 14, '--actor' => $admin->id, '--reviewed-ids' => (string) $manual->id])->assertSuccessful();
         $this->assertSame('closed', $manual->fresh()->status);
         $this->assertSame('resolved', $self->fresh()->status);
+        // Reviewer's second counter-example: no retest sentence from the fixer, and the reporter's one real reply happens to
+        // read like one. Nothing proves whose sentence it is, so --auto never treats a self-filed reply as its own.
+        $real = $this->makeResolvedBug($admin->id, $admin->id, $resolvedAt, true);
+        BugReportComment::query()->where('bug_report_id', $real->id)->delete();
+        $this->comment($real, $admin->id, $resolvedAt->copy()->addSecond(), false, '還是不行，請再確認');
         $this->artisan('bugs:close-stale-resolved', ['--auto' => true, '--actor' => $admin->id])->assertSuccessful();
-        $this->assertSame('closed', $self->fresh()->status);
-        $this->assertSame('closed', $noted->fresh()->status);
+        foreach ([$self, $noted, $real] as $bug) {
+            $this->assertSame('resolved', $bug->fresh()->status); // self-filed: a person reviews each one
+        }
+        $this->artisan('bugs:close-stale-resolved', ['--days' => 14, '--actor' => $admin->id, '--reviewed-ids' => (string) $noted->id])->assertSuccessful();
+        $this->assertSame('closed', $noted->fresh()->status); // the fixer's internal note does not block the reviewed close
         $this->assertSame('resolved', $replied->fresh()->status);
         $this->assertSame('resolved', $other->fresh()->status);
         Carbon::setTestNow();
