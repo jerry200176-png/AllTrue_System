@@ -40,7 +40,7 @@ import { Button } from './ui/button';
 import { Card } from './ui/card';
 import { Input } from './ui/input';
 import { recordSentence } from '../lib/assistantLog.js';
-import { parseSlotSearch, parseTeacherChange, suggestSlots } from '../lib/assistantRequests.js';
+import { parseSlotSearch, parseTeacherChange, requestShape, suggestSlots } from '../lib/assistantRequests.js';
 import { fetchClassSessionsProjection } from '../lib/classSessionsApi.js';
 import { isAssignableTeacher } from '../lib/courseTeacherOptions.js';
 import { ASSISTANT_EXAMPLES, askWhatFor, offer, readAssistantSentence } from '../lib/directorAssistant.js';
@@ -136,6 +136,9 @@ async function readBusy(days, teachers) {
   return busy;
 }
 
+/** Every sentence the rules did not understand ends here. A later step (#6468) may ask the model fallback here first. */
+const answerNotUnderstood = (message) => offer(message);
+
 async function send(sentence, courseId = null) {
   const asked = sentence.trim();
   if (!asked || busy.value) return;
@@ -144,13 +147,14 @@ async function send(sentence, courseId = null) {
   const request = readAssistantSentence(asked);
   const branchId = Number(props.branchId);
   const token = props.getToken(); // the account that typed it, also when another one signs in while it looks
+  let ctx = null; // what the rules read, once it is here
   const record = (understood, action = null, lessons = null) => {
-    const shape = sentenceShape(asked, lessons);
+    const shape = { ...sentenceShape(asked, lessons), ...(lessons && ['teacher', 'slots'].includes(request.kind) ? requestShape(asked, ctx) : {}) };
     const intent = { teacher: 'substitute', slots: 'add-lesson' }[request.kind] ?? action ?? shape.intent;
     return recordSentence({ token, branchId, shape: { ...shape, intent }, understood, action });
   };
   if (request.answer && !request.maybeName) {
-    say(...(request.kind === 'unknown' ? offer(request.answer) : [request.answer, { done: true }]));
+    say(...(request.kind === 'unknown' ? answerNotUnderstood(request.answer) : [request.answer, { done: true }]));
     record(request.kind !== 'unknown', request.open?.target ?? (request.kind === 'leave-list' ? request.kind : null));
     if (request.kind === 'open') emit('navigate', request.open);
     if (request.kind === 'leave-list') emit('show-leaves');
@@ -175,16 +179,16 @@ async function send(sentence, courseId = null) {
     if (request.maybeName) {
       const name = onlyName(asked, lessons);
       record(Boolean(name), null, lessons);
-      return say(...(name ? askWhatFor(name) : offer(request.answer)));
+      return say(...(name ? askWhatFor(name) : answerNotUnderstood(request.answer)));
     }
-    const ctx = { sessions: lessons, teachers, today, courseId };
+    ctx = { sessions: lessons, teachers, today, courseId };
     const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit' }).format(new Date());
     const result = request.kind === 'teacher' ? parseTeacherChange(asked, ctx)
       : request.kind === 'slots' ? parseSlotSearch(asked, ctx, time) : parseScheduleSentence(asked, lessons, today);
     if (!result.ok) {
       record(result.understood === true, null, lessons);
       const choices = result.choices?.map((choice) => (choice.open ? { ...choice, open: () => emit('navigate', choice.open) } : choice));
-      return say(...(choices?.length ? [result.message, { choices }] : offer(result.message)));
+      return say(...(choices?.length ? [result.message, { choices }] : answerNotUnderstood(result.message)));
     }
     const go = ({ intent, lesson, newDate, newStart, newTeacherId, minutes }, report) => emit('navigate', { target: 'calendar', studentId: lesson?.studentId, courseId: lesson?.studentClassId, date: lesson?.date,
       action: { intent, branchId, courseId: lesson?.studentClassId, sessionId: lesson?.id, date: lesson?.date, startTime: lesson?.startTime, newDate, newStart, newTeacherId, minutes, dow: newDate && dayOfWeekFromDate(newDate), isCurrent, report } });

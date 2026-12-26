@@ -65,6 +65,19 @@ function read(text, { sessions, teachers, today }) {
   return { all, today, names, subject, when, matches, wanted, name: names[0] || '', unread: letters(rest.replace(NOISE, ' ').replace(FILLER, '')) };
 }
 
+/** What sentenceShape cannot see of these two requests: 「王同學」, 「下週」, 「晚上」. Closed values and booleans only, like there. */
+export function requestShape(text, ctx) {
+  const { names, subject, when, matches } = read(text, ctx);
+  const day = when.find(({ type }) => type === 'day' || type === 'week');
+  let dateKind = 'none';
+  if (day?.type === 'week' || (day?.dow && day.week)) dateKind = 'week';
+  else if (day) dateKind = day.dow ? 'weekday' : (day.rel ? 'near' : 'date');
+  return {
+    has_student: names.length > 0, date_kind: dateKind, has_time: when.some(({ type }) => type === 'time' || type === 'part'),
+    has_teacher: matches.length > 0 || /老師/.test(text), has_subject: Boolean(subject),
+  };
+}
+
 /** The same request as one clean sentence, with one part settled. */
 function sentenceFor(r, ending, { name = r.name, when = said(r).join(' '), subject = r.subject, teacher = r.matches[0]?.name || '' } = {}) {
   const who = teacher && `${teacher}${teacher.endsWith('老師') ? '' : '老師'}`;
@@ -158,9 +171,9 @@ export function parseSlotSearch(text, ctx, now = '00:00') {
   if (!ask.dates) return no(`要找${r.name}哪一天的時段？`, ['今天', '明天', '這週', '下週'].map(at), true);
   const lessons = r.name ? r.all.filter(({ studentName }) => studentName === r.name) : [];
   const usable = lessons.filter((lesson) => lesson.id && (!r.subject || subjectOf(lesson) === r.subject) && (!ctx.courseId || lesson.studentClassId === ctx.courseId));
-  const ahead = usable.filter(({ date }) => date >= r.today);
+  const order = [...usable.filter(({ date }) => date >= r.today), ...usable.filter(({ date }) => date < r.today)]; // the next lesson names a contract, else a past one
   // One lesson per contract: the added lesson is counted on that contract, so two contracts are never told apart by guessing.
-  const contracts = [...new Map((ahead.length ? ahead : usable).map((lesson) => [lesson.studentClassId, lesson]).reverse()).values()].reverse();
+  const contracts = [...new Map(order.map((lesson) => [lesson.studentClassId, lesson]).reverse()).values()].reverse();
   if (contracts.length > 1) {
     return no(`${r.name}要加在哪一門課？`, contracts.map((one) => ({ name: `${subjectOf(one)} ${spokenDate(one.date)}${hm(one.startTime)} ${one.teacherName || ''}`.trim(),
       sentence: sentenceFor(r, ending, { subject: subjectOf(one) }), courseId: one.studentClassId })), true);

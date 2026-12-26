@@ -203,9 +203,27 @@ describe('DirectorAssistant (#6468)', () => {
     expect(slot.map((button) => button.text())).toEqual(['12/30（週三）18:00 陳大文']);
     await slot[0].trigger('click');
     expect(view.emitted('navigate')[0][0].action).toMatchObject({ intent: 'add-lesson', sessionId: 7, newDate: '2026-12-30', newStart: '18:00', newTeacherId: 21, minutes: 120 });
+    const closed = { branch_id: 3, has_student: true, date_kind: 'week', has_time: true, has_teacher: false, has_subject: false };
+    expect(kept[0][2]).toEqual({ ...closed, intent: 'add-lesson', understood: true, action: 'add-lesson' }); // the whole body: no word of it
     await send('找下週能排的時段');
     await view.findAll('[role="log"] button')[0].trigger('click');
     expect(view.emitted('navigate')[1][0].action).toMatchObject({ intent: 'new-course', dow: 1, newDate: '2026-12-28', newStart: '16:00', newTeacherId: 21 });
+    expect(kept[kept.length - 1][2]).toEqual({ ...closed, has_student: false, has_time: false, intent: 'add-lesson', understood: true, action: 'calendar' });
+    localStorage.clear();
+  });
+
+  it('asks which of two contracts for one subject, and hands over the one that was tapped', async () => {
+    localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'test-token' }));
+    projection = () => reply({ api_kind: 'projection', completeness: 'full', data: [{ ...row, subject: 'Math' }, { ...row, id: 8, student_class_id: 80, session_date: '2026-12-31', end_time: '17:00', subject: 'Math' }] });
+    await open();
+    await send('王小明 下週一 18:00到18:30 找時段');
+    const contracts = view.findAll('[role="log"] button');
+    expect(contracts).toHaveLength(2);
+    expect(view.emitted('navigate')).toBeUndefined();
+    await contracts[1].trigger('click');
+    await flushPromises();
+    await view.findAll('[role="log"] li')[0].get('button').trigger('click');
+    expect(view.emitted('navigate')[0][0]).toMatchObject({ courseId: 80, action: { courseId: 80, sessionId: 8, newStart: '18:00', minutes: 60 } });
     localStorage.clear();
   });
 

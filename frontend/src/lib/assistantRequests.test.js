@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseSlotSearch, parseTeacherChange, suggestSlots } from './assistantRequests.js';
+import { parseSlotSearch, parseTeacherChange, requestShape, suggestSlots } from './assistantRequests.js';
 import { readAssistantSentence } from './directorAssistant.js';
 
 // Synthetic people. Today is Thursday 2026-12-24.
@@ -99,6 +99,12 @@ describe('找時段 (#6468)', () => {
     }
   });
 
+  it('asks also when the lessons of the other contract are over this week', () => {
+    const over = lesson(8, 1, '王小明', '2026-12-22', '16:00', '17:00', 'Math', 12);
+    const { ok, choices } = parseSlotSearch('王小明 數學 下週 找時段', { ...ctx, sessions: [over, ...sessions] });
+    expect([ok, choices.map(({ courseId }) => courseId)]).toEqual([false, [10, 80]]);
+  });
+
   it('checks the whole lesson when the typed time is shorter', () => {
     const plan = search('王小明 下週二 18:00到19:00 找時段');
     expect(plan).toMatchObject({ minutes: 120, days: [{ from: '18:00', to: '20:00' }] });
@@ -112,4 +118,14 @@ describe('找時段 (#6468)', () => {
     expect(suggestSlots(plan, teachers, busy, 3).map(({ start, end, teacher }) => [start, end, teacher.id])).toEqual([['19:00', '21:00', 11], ['18:00', '20:00', 12]]);
     expect(search('今天 找時段', '18:10').days).toEqual([{ date: today, from: '18:30', to: '21:30' }]);
   });
+});
+
+it.each([
+  ['王同學下週三晚上有沒有空', [true, 'week', true, false, false]], ['找下週能排的時段', [false, 'week', false, false, false]],
+  ['週五 數學課換成黃老師', [false, 'weekday', false, true, true]], ['明天 18:00 改成林志明', [false, 'near', true, true, false]],
+  ['12/29 找時段', [false, 'date', false, false, false]], ['找時段', [false, 'none', false, false, false]],
+])('keeps only closed values about: %s', (text, values) => {
+  const shape = requestShape(text, ctx);
+  expect([shape.has_student, shape.date_kind, shape.has_time, shape.has_teacher, shape.has_subject]).toEqual(values);
+  expect(Object.keys(shape)).toHaveLength(5);
 });
