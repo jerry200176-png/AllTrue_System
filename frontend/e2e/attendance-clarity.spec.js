@@ -72,7 +72,13 @@ async function installAttendanceMocks(page, mode) {
     if (method !== 'GET') {
       mutations.push({ path: pathname, method, body: route.request().postDataJSON() });
       if (pathname.endsWith('/attendance')) {
-        const { ClassSessionID, Status } = route.request().postDataJSON();
+        const { ClassSessionID, Status, StudentID, StudentClassID, SessionDate, StartTime, EndTime } = route.request().postDataJSON();
+        // AttendanceController::store requires a student and minute precision when no lesson exists.
+        if (method === 'POST' && !ClassSessionID && (!StudentID || !StudentClassID || !SessionDate
+          || ![StartTime, EndTime].every(t => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(t)))) {
+          return route.fulfill({ status: 422, json: { message: '請核對學生及上課時間' } });
+        }
+        if (!ClassSessionID) return route.fulfill({ status: 201, json: { ClassSessionID: 952, StudentID, StudentClassID, Status } });
         return route.fulfill({ status: 201, json: { ClassSessionID, Status } });
       }
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
@@ -916,7 +922,7 @@ test.describe('Attendance clarity — real Director workflow', () => {
       await form.getByRole('button', { name: '補建並點名' }).click();
       await expect(form.getByRole('status')).toContainText('已補建堂次並完成點名');
       expect(mutations).toEqual([{ path: '/api/v1/attendance', method: 'POST', body: {
-        StudentClassID: 82, SessionDate: '2026-09-14', StartTime: '10:00:00', EndTime: '11:00:00',
+        StudentID: 22, StudentClassID: 82, SessionDate: '2026-09-14', StartTime: '10:00', EndTime: '11:00',
         Status: 'present', Memo: '', mark_mode: 'arrival',
       } }]);
     });
@@ -2239,7 +2245,7 @@ test.describe('Attendance clarity — real Director workflow', () => {
       await expect(form).toBeHidden();
       await expect(toggle).toBeFocused();
       expect(mutations).toEqual([{ path: '/api/v1/attendance', method: 'POST', body: {
-        StudentID: 25, StudentClassID: 18, SessionDate: date, StartTime: '10:00:00', EndTime: '11:00:00',
+        StudentID: 25, StudentClassID: 18, SessionDate: date, StartTime: '10:00', EndTime: '11:00',
         Status: 'present', mark_mode: 'arrival',
       } }]);
     });
