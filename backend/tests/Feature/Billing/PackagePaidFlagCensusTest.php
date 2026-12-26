@@ -143,6 +143,57 @@ class PackagePaidFlagCensusTest extends TestCase
         $this->assertSame([0, 2, 'INCOMPLETE'], [$row['count'], $row['unevaluated'], $row['state']]);
     }
 
+    public function test_a_course_moved_to_another_plan_keeps_both_owners_out_of_the_paid_verdict(): void
+    {
+        [$student, $plan, $steady, $moving] = $this->plan(false);
+        $this->receipt($this->invoice($student, $steady), 100);
+        $second = DB::table('course_packages')->insertGetId([
+            'student_id' => $student, 'campus_id' => DB::table('Student')->where('id', $student)->value('CampusID'),
+            'name' => '合成續約', 'total_sessions' => 10, 'billing_mode' => 'count', 'paid' => 1,
+            'class_type' => 'one_on_one', 'enabled' => 1, 'stop' => 0, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $open = $this->invoice($student, $moving);
+        $this->line($open, $moving);
+        DB::table('Invoice')->where('id', $open)->update([
+            'billing_snapshot' => json_encode(['source' => 'package_obligation', 'version' => 1, 'package_id' => $plan]),
+        ]);
+        DB::table('StudentClass')->where('ID', $moving)->update(['PackageID' => $second]);
+        $row = $this->observation();
+        $this->assertSame([0, 2, 'INCOMPLETE'], [$row['count'], $row['unevaluated'], $row['state']]);
+        $this->assertDatabaseHas('course_packages', ['id' => $plan, 'paid' => 0]);
+        $this->assertDatabaseHas('course_packages', ['id' => $second, 'paid' => 1]);
+    }
+
+    public function test_an_issued_plan_with_a_line_now_standalone_cannot_be_reported_fully_covered(): void
+    {
+        [$student, $plan, $steady, $moving] = $this->plan(false);
+        $this->receipt($this->invoice($student, $steady), 100);
+        $open = $this->invoice($student, null);
+        $this->line($open, $moving);
+        DB::table('Invoice')->where('id', $open)->update([
+            'billing_snapshot' => json_encode(['source' => 'package_obligation', 'version' => 1, 'package_id' => (string) $plan]),
+        ]);
+        DB::table('StudentClass')->where('ID', $moving)->update(['PackageID' => null]);
+        $row = $this->observation();
+        $this->assertSame([0, 1, 'INCOMPLETE'], [$row['count'], $row['unevaluated'], $row['state']]);
+        DB::table('Invoice')->where('id', $open)->update(['Status' => 'void']);
+        $row = $this->observation();
+        $this->assertSame([1, 0], [$row['detail']['unpaid_with_all_covered'], $row['unevaluated']]);
+    }
+
+    public function test_a_snapshot_alone_is_not_current_course_evidence_and_malformed_ids_cannot_claim_a_plan(): void
+    {
+        [$student, $plan] = $this->plan(true);
+        $open = $this->invoice($student, null);
+        foreach ([$plan.'x', 0, -$plan, '0'.$plan, [$plan], true, str_repeat('9', 32), $plan] as $id) {
+            DB::table('Invoice')->where('id', $open)->update([
+                'billing_snapshot' => json_encode(['source' => 'package_obligation', 'package_id' => $id]),
+            ]);
+            $row = $this->observation();
+            $this->assertSame([0, (int) ($id === $plan)], [$row['count'], $row['unevaluated']], json_encode($id));
+        }
+    }
+
     public function test_zero_or_negative_adjustments_never_claim_a_bill_for_another_package(): void
     {
         [$person, , $course] = $this->plan(true);

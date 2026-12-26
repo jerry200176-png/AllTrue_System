@@ -28,12 +28,25 @@ final class PackagePaidFlagInvoiceCensus
         }
         $until = microtime(true) + $seconds;
 
+        // The current course is mutable. Include the issuance side of a transfer,
+        // even when no course on that invoice still belongs to the original plan.
+        // Never let MySQL turn a partial numeric string into another plan's id.
+        $issuedId = "JSON_UNQUOTE(JSON_EXTRACT(b.billing_snapshot, '$.package_id'))";
+        $issuedLinks = DB::table('Invoice as b')
+            ->whereNotNull('b.billing_snapshot')->where('b.TotalAmount', '>', 0)
+            ->whereIn(DB::raw("JSON_UNQUOTE(JSON_EXTRACT(b.billing_snapshot, '$.source'))"), [
+                'package_obligation', PackageMonthBill::SOURCE,
+            ])
+            ->whereRaw("$issuedId REGEXP '^[1-9][0-9]{0,19}$' AND $issuedId NOT REGEXP '[^0-9]'")
+            ->selectRaw("CAST($issuedId AS DECIMAL(20,0)) AS package_id, b.id AS bill_id");
+
         // UNION gives one (package, bill) even if several siblings and the header
         // name it. A receipt on one invoice never pays the balance on another.
         $links = DB::table('Invoice as h')->join('StudentClass as c', 'c.ID', '=', 'h.StudentClassID')
             ->where('c.PackageID', '>', 0)->select(['c.PackageID as package_id', 'h.id as bill_id'])
             ->union(DB::table('InvoiceItem as l')->join('StudentClass as c', 'c.ID', '=', 'l.StudentClassID')
-                ->where('c.PackageID', '>', 0)->where('l.Amount', '>', 0)->select(['c.PackageID', 'l.InvoiceID']));
+                ->where('c.PackageID', '>', 0)->where('l.Amount', '>', 0)->select(['c.PackageID', 'l.InvoiceID']))
+            ->union($issuedLinks);
 
         // An ambiguous owner, term or positive line sets aside the whole package.
         // A package with no live positive bill is out of scope, never assumed paid.
@@ -45,6 +58,9 @@ final class PackagePaidFlagInvoiceCensus
             OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(i.billing_snapshot, '$.source')), '') = '$monthly'
             OR ($snapshotId IS NOT NULL AND $snapshotId <> CAST(p.id AS CHAR))
             OR (COALESCE(i.StudentClassID, 0) <> 0 AND NOT (header.PackageID <=> p.id))
+            OR (COALESCE(i.StudentClassID, 0) = 0 AND NOT EXISTS (
+                SELECT 1 FROM InvoiceItem evidence WHERE evidence.InvoiceID = i.id AND evidence.Amount > 0
+            ))
             OR COALESCE(NULLIF(i.ScheduleModeAtIssue, ''), 'count') <> 'count'
             OR EXISTS (
                 SELECT 1 FROM StudentClass m WHERE m.PackageID = p.id
