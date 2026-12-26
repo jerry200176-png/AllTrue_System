@@ -5,8 +5,8 @@ updates:
       - director
       - super_admin
     importance: digest
-    title: AI 助理新增依學校查詢段考讀書規劃
-    summary: 主任可透過 AI 助理唯讀查詢單一學生依學籍學校對齊的未來段考、考前課堂數與學習計畫倒排進度。
+    title: AI 助理新增段考讀書規劃查詢
+    summary: 主任可依學生學校唯讀查詢未來段考、考前堂數與學習計畫進度。
     items:
       - category: improved
         text: 新增「學生段考讀書規劃」唯讀查詢，依學生學校與年級列出已登記段考日、各科考前課堂數、複習堂保留與缺堂預警。

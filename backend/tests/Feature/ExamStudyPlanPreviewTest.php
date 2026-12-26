@@ -13,6 +13,7 @@ use App\Models\StudentPlanUnit;
 use App\Models\User;
 use App\Models\UserCampus;
 use App\Services\Mcp\McpOAuth;
+use Database\Factories\CampusFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -358,7 +359,7 @@ final class ExamStudyPlanPreviewTest extends TestCase
     private function ensureCampus(int $id, string $name): void
     {
         if (!Campus::query()->whereKey($id)->exists()) {
-            DB::table('Campus')->insert(['id' => $id, 'name' => $name]);
+            CampusFactory::new()->create(['id' => $id, 'name' => $name]);
         }
     }
 
