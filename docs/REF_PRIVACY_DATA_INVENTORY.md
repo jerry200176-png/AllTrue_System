@@ -20,6 +20,7 @@
 | `Student.parent_name` / `parent_phone` | 監護人識別資料 | 沒有獨立的緊急聯絡人表；隨學生刪除一起清除。 |
 | `student_line_bindings` | `line_user_id`、`student_id`、`campus_id`、`verified_at` | 家長 LINE 帳號綁定學生，用於通知。✅ `#5736`（`8dc07bbba`）起已納入 `StudentController::purgeStudentRecords()` 隨學生刪除一併清除。 |
 | `parent_binding_attempts` | `phone_fingerprint`、`student_id`、`campus_id` 等 | 家長綁定嘗試的 append-only 觀察紀錄（migration 註解明確標示「非驗證真相」）。✅ `#5421` 起由 `privacy:prune-logs` 每日清除逾 90 天紀錄。 |
+| `line_parent_messages` | `line_user_id`、`student_ids`、`body`（家長傳來的原文，自由文字） | 家長在分校 LINE 官方帳號一對一傳來的文字（`#6440`）；各分校開關預設關閉。綁定指令（含手機或綁定碼）、群組、貼圖和圖片不存。刪除學生時，寄件人名下含該生的訊息由 `StudentController::purgeStudentRecords()` 一併刪除；沒綁定學生的訊息不在此列。**保存期限待 Founder 決定，開啟任何分校前要定。** |
 | `ParentSession` | `StudentID`、`TokenHash`、`ExpiresAt` | 家長入口 session token。已包含在 purge 流程內；`2026_07_24_130000` migration 也已全域過期未驗證的 session（已修復的 P0 隱私事故先例）。 |
 
 ## 3. 上傳檔案（頭像／bug 附件／聊天附件）
