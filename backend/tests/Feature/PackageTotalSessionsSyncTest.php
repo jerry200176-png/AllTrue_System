@@ -302,4 +302,218 @@ class PackageTotalSessionsSyncTest extends TestCase
         $res = $this->putPackage($token, $pkg->id, ['total_sessions' => 8]);
         $res->assertStatus(422);
     }
+
+    /** @return array<string,mixed> */
+    private function change(int $member, int $total, int $value, int $revision = 0, string $action = 'renew'): array
+    {
+        $course = StudentClass::findOrFail($member);
+        $plan = app(\App\Services\SharedPackagePlanningService::class)->summarize(CoursePackage::findOrFail($course->PackageID));
+        return ['total_sessions' => $action === 'renew' ? $total + $value : $value, 'session_change' => [
+            'request_id' => (string) \Illuminate\Support\Str::uuid(), 'member_id' => $member, 'action' => $action,
+            'expected_used' => $plan['actual_consumed'], 'campus_id' => 1, 'student_id' => $course->StudentID,
+            'expected_total' => $total, 'quantity' => $value, 'revision' => $revision,
+        ]];
+    }
+
+    public function test_shared_renewal_preserves_two_periods_and_separates_corrections_on_both_members(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-26 23:45:00', 'Asia/Taipei'));
+        $token = $this->createDirectorToken();
+        [$pkg, $members] = $this->createPackageWithMembers(4, 2);
+        $pkgId = (int) $pkg->id;
+        $member = (int) $members[0]->ID;
+        $history = fn ($id) => $this->withToken($token)->getJson("/api/v1/course-packages/{$pkgId}?changes_for_member={$id}");
+        $stale = $this->change($member, 4, 6);
+        $history($member)->assertOk()->assertJsonPath('revision', 0)->assertJsonPath('changes', []);
+        $session = ClassSession::where('StudentClassID', $member)->oldest('id')->firstOrFail();
+        \App\Services\PackageDeductionService::deductUnderSlotRule($pkgId, $member, (int) $session->id);
+        // The ledger, not a stale per-member counter, says three lessons are left.
+        $ledger = fn () => DB::table('package_session_ledger')->where('package_id', $pkgId)->orderBy('id')->get()->toJson();
+        $before = $ledger();
+        $this->putPackage($token, $pkgId, $stale)->assertStatus(409);
+        $first = $this->change($member, 4, 6);
+        $a = $this->putPackage($token, $pkgId, $first)->assertOk()->assertJsonPath('replayed', false)
+            ->assertJsonPath('change.kind', 'renew')->assertJsonPath('change.amount', 6)
+            ->assertJsonPath('change.remaining_before', 3)->assertJsonPath('change.remaining_after', 9)
+            ->assertJsonPath('change.date', '2026-12-26')->json('change');
+        $this->putPackage($token, $pkgId, ['total_sessions' => 8])->assertStatus(409);
+        $this->travel(30)->minutes();
+        $b = $this->putPackage($token, $pkgId, $this->change($member, 10, 2, $a['revision']))->assertOk()
+            ->assertJsonPath('change.remaining_before', 9)->assertJsonPath('change.remaining_after', 11)->json('change');
+        $this->assertSame('2026-12-27', $b['date']);
+        $c = $this->putPackage($token, $pkgId, $this->change($member, 12, 8, $b['revision'], 'set'))->assertOk()
+            ->assertJsonPath('change.kind', 'set')->assertJsonPath('change.total_after', 8)->json('change');
+        $this->putPackage($token, $pkgId, $first)->assertOk()->assertJsonPath('replayed', true)->assertJsonPath('change', $a);
+        foreach ($members as $row) {
+            $view = $history($row->ID)->assertOk()->assertJsonPath('total_sessions', 8)
+                ->assertJsonPath('remaining_sessions', 7)->assertJsonPath('revision', $c['revision'])
+                ->assertJsonPath('changes', [$c, $b, $a])->json();
+            $this->assertStringNotContainsString('request_id', json_encode($view));
+            $this->assertStringNotContainsString('actor_id', json_encode($view));
+            $this->assertSame(8, (int) $row->fresh()->SessionCount);
+            $this->assertSame(2000, (int) $row->fresh()->Charge);
+        }
+        $this->assertSame($before, $ledger());
+        $this->assertSame(2, StudentClass::where('PackageID', $pkgId)->count());
+        $this->assertSame(0, DB::table('Invoice')->where('StudentID', $pkg->student_id)->count());
+        $this->assertFalse((bool) $pkg->fresh()->paid);
+    }
+
+    public function test_freshness_is_not_just_the_total_and_reuse_cannot_change_the_intent(): void
+    {
+        $token = $this->createDirectorToken();
+        [$pkg, $members] = $this->createPackageWithMembers(4, 2);
+        $member = (int) $members[0]->ID;
+        $first = $this->change($member, 4, 2);
+        $revision = $this->putPackage($token, $pkg->id, $first)->assertOk()->json('change.revision');
+        $this->putPackage($token, $pkg->id, $this->change($member, 4, 5))->assertStatus(409);
+        $other = $this->change($member, 6, 4, $revision, 'set');
+        $this->putPackage($token, $pkg->id, $other)->assertOk();
+        $this->putPackage($token, $pkg->id, $this->change($member, 4, 3))->assertStatus(409);
+        $first['session_change']['action'] = 'set';
+        $first['session_change']['quantity'] = 6;
+        $this->putPackage($token, $pkg->id, $first)->assertStatus(409);
+        $this->assertSame(4, (int) $pkg->fresh()->total_sessions);
+        $this->assertDatabaseCount('course_package_session_changes', 2);
+    }
+
+    public function test_wrong_branch_member_stopped_or_mixed_requests_never_update_the_package(): void
+    {
+        $token = $this->createDirectorToken();
+        [$pkg, $members] = $this->createPackageWithMembers(4, 2);
+        [, $other] = $this->createPackageWithMembers(4, 1);
+        $id = $pkg->id;
+        $one = $this->change((int) $members[0]->ID, 4, 2);
+        $visitor = $this->createDirectorToken([2]);
+        $this->putPackage($visitor, $id, $one)->assertForbidden();
+        $this->withToken($visitor)->getJson("/api/v1/course-packages/{$id}?changes_for_member={$members[0]->ID}")->assertForbidden();
+        $this->putPackage($token, $id, $this->change((int) $other[0]->ID, 4, 2))->assertForbidden();
+        $this->putPackage($token, $id, $one + ['paid' => true])->assertUnprocessable();
+        $this->putPackage($token, $id, ['total_sessions' => 11] + $one)->assertUnprocessable();
+        $this->putPackage($token, $id, ['session_change' => null, 'total_sessions' => 11])->assertUnprocessable();
+        $pkg->forceFill(['stop' => true])->save();
+        $this->putPackage($token, $id, $one)->assertStatus(409);
+        $this->assertSame(4, (int) $pkg->fresh()->total_sessions);
+        $this->assertFalse((bool) $pkg->fresh()->paid);
+        $this->assertDatabaseCount('course_package_session_changes', 0);
+    }
+
+    /** Even a stopped member is included in the all-member counter update. No member may be a monthly course. */
+    #[\PHPUnit\Framework\Attributes\DataProvider('mixedModeInputs')]
+    public function test_mixed_mode_member_blocks_the_whole_total_change(string $entry, bool $stopped): void
+    {
+        $token = $this->createDirectorToken();
+        [$pkg, $members] = $this->createPackageWithMembers(4, 2);
+        $member = (int) $members[0]->ID;
+        $url = "/api/v1/course-packages/{$pkg->id}?changes_for_member={$member}";
+        $input = $this->change($member, 4, 2);
+        $this->withToken($token)->getJson($url)->assertOk()->assertJsonPath('editable', true);
+        // A sibling can change after preview. Recheck all members inside the transaction.
+        $members[1]->forceFill(['ScheduleMode' => 'date', 'Stop' => (int) $stopped])->save();
+        $snapshot = static fn () => [$pkg->fresh()->getAttributes(), $members[0]->fresh()->getAttributes(),
+            $members[1]->fresh()->getAttributes(), DB::table('ClassSession')->orderBy('id')->get()->toJson(),
+            DB::table('package_session_ledger')->orderBy('id')->get()->toJson()];
+        $before = $snapshot();
+        if ($entry === 'read') {
+            $this->withToken($token)->getJson($url)->assertOk()->assertJsonPath('editable', false);
+            $this->withToken($token)->getJson($url.'&preview_action=renew&quantity=2')->assertUnprocessable();
+        } elseif ($entry === 'legacy') {
+            $this->putPackage($token, $pkg->id, ['total_sessions' => 6])->assertUnprocessable();
+        } else {
+            $this->putPackage($token, $pkg->id, $input)->assertStatus(409);
+        }
+        $this->assertSame($before, $snapshot());
+        $this->assertDatabaseCount('course_package_session_changes', 0);
+    }
+
+    public static function mixedModeInputs(): array
+    {
+        return [['read', false], ['tracked', false], ['legacy', false], ['tracked', true], ['legacy', true]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('mismatchedLinks')]
+    public function test_cross_student_usage_cannot_be_published_or_used_to_change_totals(bool $wrongLesson): void
+    {
+        $token = $this->createDirectorToken();
+        [$pkg, $members] = $this->createPackageWithMembers(4, 2);
+        [, $foreign] = $this->createPackageWithMembers(4, 1);
+        $id = (int) $members[0]->ID;
+        $input = $this->change($id, 4, 2);
+        $lesson = ClassSession::where('StudentClassID', $wrongLesson ? $foreign[0]->ID : $id)->firstOrFail();
+        DB::table('package_session_ledger')->insert([
+            'package_id' => $pkg->id, 'student_class_id' => $wrongLesson ? $id : $foreign[0]->ID,
+            'class_session_id' => $lesson->id, 'delta' => -1, 'reason' => 'attendance',
+        ]);
+        $before = $pkg->fresh()->getAttributes();
+        $this->withToken($token)->getJson("/api/v1/course-packages/{$pkg->id}?changes_for_member={$id}")->assertStatus(409);
+        $this->putPackage($token, $pkg->id, $input)->assertStatus(409);
+        $this->putPackage($token, $pkg->id, ['total_sessions' => 6])->assertStatus(409);
+        $this->assertSame($before, $pkg->fresh()->getAttributes());
+        $this->assertDatabaseCount('course_package_session_changes', 0);
+    }
+
+    public static function mismatchedLinks(): array
+    {
+        return ['wrong lesson' => [true], 'wrong course' => [false]];
+    }
+
+    public function test_legacy_change_is_never_called_a_renewal_or_split_into_fictitious_periods(): void
+    {
+        $token = $this->createDirectorToken();
+        [$pkg, $members] = $this->createPackageWithMembers(4, 2);
+        $this->putPackage($token, $pkg->id, ['total_sessions' => 10])->assertOk();
+        $this->putPackage($token, $pkg->id, ['total_sessions' => 10])->assertOk();
+        $this->withToken($token)->getJson("/api/v1/course-packages/{$pkg->id}?changes_for_member={$members[1]->ID}")
+            ->assertOk()->assertJsonCount(1, 'changes')->assertJsonPath('changes.0.kind', 'adjust')
+            ->assertJsonPath('changes.0.total_before', 4)->assertJsonPath('changes.0.total_after', 10);
+    }
+
+    public function test_failure_to_record_receipt_rolls_back_members_pool_and_planned_sessions(): void
+    {
+        $token = $this->createDirectorToken();
+        [$pkg, $members] = $this->createPackageWithMembers(6, 2);
+        $snapshot = fn () => [
+            $pkg->fresh()->toArray(),
+            StudentClass::where('PackageID', $pkg->id)->orderBy('ID')->get()->toArray(),
+            ClassSession::orderBy('id')->get()->toArray(),
+        ];
+        $before = $snapshot();
+        $this->withoutExceptionHandling();
+        $armed = true;
+        DB::connection()->beforeExecuting(function (string $query) use (&$armed) {
+            if ($armed && str_starts_with(strtolower($query), 'insert into `course_package_session_changes`')) {
+                $armed = false;
+                throw new \RuntimeException('receipt write failed');
+            }
+        });
+        try {
+            $this->putPackage($token, $pkg->id, $this->change((int) $members[0]->ID, 6, 3, 0, 'set'));
+            $this->fail('Expected a simulated receipt failure.');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('receipt write failed', $e->getMessage());
+        }
+        $this->assertSame($before, $snapshot());
+        $this->assertDatabaseCount('course_package_session_changes', 0);
+    }
+
+    public function test_renewal_preview_uses_ledger_without_recording_a_change(): void
+    {
+        $token = $this->createDirectorToken();
+        [$pkg, $members] = $this->createPackageWithMembers(4, 2);
+        $member = $members[0]->ID;
+        $url = "/api/v1/course-packages/{$pkg->id}?changes_for_member={$member}";
+        $lesson = ClassSession::where('StudentClassID', $member)->oldest('id')->firstOrFail();
+        \App\Services\PackageDeductionService::deductUnderSlotRule($pkg->id, $member, $lesson->id);
+        $this->withToken($token)->getJson($url . '&preview_action=renew&quantity=6')->assertOk()
+            ->assertJsonPath('forecast', ['action' => 'renew', 'quantity' => 6, 'total' => 10, 'remaining' => 9])
+            ->assertJsonPath('remaining_sessions', 3)->assertJsonMissingPath('changes');
+        $this->withToken($token)->getJson($url . '&preview_action=set&quantity=1')->assertOk()
+            ->assertJsonPath('forecast.remaining', 0);
+        foreach (['preview_action=set', 'quantity=1', 'preview_action=renew&quantity=999', 'preview_action=set&quantity=4'] as $query) {
+            $this->withToken($token)->getJson($url . '&' . $query)->assertUnprocessable();
+        }
+        $this->assertSame(4, (int) $pkg->fresh()->total_sessions);
+        $this->assertDatabaseCount('course_package_session_changes', 0);
+        $this->assertSame(1, DB::table('package_session_ledger')->where('package_id', $pkg->id)->count());
+    }
 }

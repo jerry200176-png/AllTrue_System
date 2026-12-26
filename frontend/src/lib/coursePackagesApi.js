@@ -38,7 +38,7 @@ function conflictSlot(conflict, message) {
 
 async function handleResponse(res) {
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data?.message || `HTTP ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(data?.message || `HTTP ${res.status}`), { status: res.status });
   return data;
 }
 
@@ -60,6 +60,18 @@ export async function listPackages({ branchId, studentId, activeOnly } = {}) {
 export async function previewSingleCoursePackageConversion(studentClassId) {
   const res = await fetch(`${API_BASE}/student-classes/${studentClassId}/package-conversion-preview`, {
     headers: authHeaders(),
+  });
+  return handleResponse(res);
+}
+
+export async function getPackageSessionHistory(id, memberId, forecast, signal) {
+  const params = new URLSearchParams({ changes_for_member: String(memberId) });
+  if (forecast) {
+    params.set('preview_action', forecast.action);
+    params.set('quantity', String(forecast.quantity));
+  }
+  const res = await fetch(`${API_BASE}/course-packages/${id}?${params}`, {
+    headers: authHeaders(), cache: 'no-store', signal,
   });
   return handleResponse(res);
 }
