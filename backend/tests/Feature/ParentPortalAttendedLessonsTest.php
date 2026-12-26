@@ -156,6 +156,9 @@ class ParentPortalAttendedLessonsTest extends TestCase
             'class_type' => 'one_on_one', 'paid' => true, 'stop' => false, 'enabled' => true,
         ]);
         $math = $this->makeCourse($s, 3, 12, $pkg->id);
+        for ($i = 0; $i < 3; $i++) {
+            \App\Models\PackageSessionLedger::create(['package_id' => $pkg->id, 'student_class_id' => $math->ID, 'delta' => -1, 'reason' => 'attendance']);
+        }
         $sci = $this->makeCourse($s, 4, 12, $pkg->id);
         $m1 = now()->subDays(9)->toDateString();
         $m2 = now()->subDays(2)->toDateString();
