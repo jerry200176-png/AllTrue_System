@@ -897,10 +897,7 @@ class CoursePackageController extends Controller
             }
             app(\App\Services\Scheduling\ContractSessionSchedule::class)->fillSharedPool($pkg->fresh(), $members->all(), (int) $pkg->total_sessions);
             $after = $planned();
-            $freshPkg = $pkg->fresh();
-            $summary = $planning->summarize($freshPkg);
-            $notHeld = \App\Services\Scheduling\LessonNotHeld::inPool($freshPkg);
-            $pastUnrecorded = \App\Services\Scheduling\ContractSessionSchedule::countPoolPastUnrecorded((int) $freshPkg->id);
+            $outcome = \App\Services\Scheduling\SharedPoolFill::outcome($pkg->fresh(), $refillable->count() === $members->count());
             $dryRun ? DB::rollBack() : DB::commit();
         } catch (\Throwable $e) {
             DB::rollBack();
@@ -911,27 +908,10 @@ class CoursePackageController extends Controller
                 'moved' => count($ids), 'before' => $before, 'after' => $after]);
         }
 
-        $remainingAfter = (int) $summary['remaining_sessions'];
-        $plannedAfter = (int) $summary['future_planned_sessions'];
-        $shortfallReason = null;
-        if ($plannedAfter < $remainingAfter) {
-            if ($notHeld > 0) {
-                $shortfallReason = "方案尚餘 {$remainingAfter} 堂，但其中 {$notHeld} 堂已標記「未上課不補課」，依規則不再重排未來堂次。";
-            } elseif ($refillable->count() < $members->count()) {
-                $shortfallReason = "方案尚餘 {$remainingAfter} 堂，因部分科目為手動排課或未設定固定每週時段，僅自動排入 {$plannedAfter} 堂。";
-            } else {
-                $shortfallReason = "方案尚餘 {$remainingAfter} 堂，目前僅排入 {$plannedAfter} 堂，請確認各科每週排課時段設定。";
-            }
-        }
-
         return response()->json([
             'message' => $dryRun ? '預覽，尚未變更。' : '已改成各科輪流排課。',
             'dry_run' => $dryRun,
-            'remaining_sessions' => $remainingAfter,
-            'planned_after' => $plannedAfter,
-            'not_held_sessions' => $notHeld,
-            'past_unrecorded_sessions' => $pastUnrecorded,
-            'shortfall_reason' => $shortfallReason,
+            ...$outcome,
             'subjects' => $members->map(fn (StudentClass $m) => [
                 'student_class_id' => (int) $m->ID,
                 'subject' => (string) ($names[$m->SubjectID] ?? '科目'),
@@ -1626,6 +1606,7 @@ class CoursePackageController extends Controller
                 $members = StudentClass::where('PackageID', $pkg->id)->get();
                 $countMembers = [];
                 $beforeActive = [];
+                $shared = app(SharedPackagePlanningService::class)->isSharedPackage($pkg);
 
                 foreach ($members as $member) {
                     if ((string) ($member->ScheduleMode ?? 'count') !== 'count') {
@@ -1641,12 +1622,14 @@ class CoursePackageController extends Controller
                         ->orderBy('id')
                         ->get();
                     $candidateCancelIds = [];
-                    if ($beforeAll->count() > $newTotal) {
+                    // #6673: a raise cancels nothing; a cut trims a shared pool as a whole below (sharedPoolExcess), not per subject.
+                    if ($newTotal < $oldTotal && !($shared && empty($member->Stop)) && $beforeAll->count() > $newTotal) {
                         foreach ($beforeAll->slice($newTotal) as $excess) {
                             if ($excess->Status === 'scheduled') {
                                 $candidateCancelIds[] = (int) $excess->id;
                             }
                         }
+                        app(\App\Services\Scheduling\ContractSessionSchedule::class)->cancelExcessScheduledSessions((int) $member->ID, $newTotal);
                     }
 
                     $beforeActive[(int) $member->ID] = $beforeAll->count();
@@ -1654,16 +1637,11 @@ class CoursePackageController extends Controller
                         $countMembers[] = $member;
                     }
 
-                    // #6673: only a cut cancels excess rows; a raise/renewal never cancels a member whose own historical rows exceed newTotal.
-                    if ($newTotal < $oldTotal) {
-                        app(\App\Services\Scheduling\ContractSessionSchedule::class)->cancelExcessScheduledSessions((int) $member->ID, $newTotal);
-
-                        foreach ($candidateCancelIds as $sid) {
-                            $cancelledSessions[] = [
-                                'student_class_id' => (int) $member->ID,
-                                'session_id'       => $sid,
-                            ];
-                        }
+                    foreach ($candidateCancelIds as $sid) {
+                        $cancelledSessions[] = [
+                            'student_class_id' => (int) $member->ID,
+                            'session_id'       => $sid,
+                        ];
                     }
                 }
 

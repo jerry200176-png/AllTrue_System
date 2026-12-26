@@ -637,7 +637,7 @@ class ContractSessionSchedule
      * Read only. Null means no operation, an empty plan means only the counters need syncing.
      * @param \Illuminate\Support\Collection<int, ClassSession>|null $preloadedExistingSessions
      * @param int|array<string, true>|null $futureCap
-     * @return array{newSessions: list<array<string, mixed>>, expectedKeys: array<string, true>, nonQuotaStatuses: list<string>, now: Carbon, check:array}|array{}|null
+     * @return array{newSessions: list<array<string, mixed>>, expectedKeys: array<string, true>, nonQuotaStatuses: list<string>, now: Carbon, check:array, poolCap: ?int}|array{}|null
      */
     private static function extensionPlan(StudentClass $studentClass, int $newCount, ?\Illuminate\Support\Collection $preloadedExistingSessions, int|array|null $futureCap, bool $preview = false, ?array $attendanceBookings = null, ?int $room = null): ?array
     {
@@ -723,18 +723,10 @@ class ContractSessionSchedule
             }
         }
 
-        $poolUnplanned = $futureCap === null ? self::sharedPoolUnplanned($studentClass) : null;
-        $sharedPoolCap = is_array($futureCap) ? count($futureCap) : $poolUnplanned;
-        if ($futureCap === null && $poolUnplanned !== null) {
-            $futureCap = $poolUnplanned;
-        }
-
-        // #6673: a shared count-package member's future fill follows the pool's remaining budget, not the member's own
-        // historical row count (which can already exceed total_sessions after renewals or pre-ledger rows).
-        $quotaShortfall = $sharedPoolCap !== null
-            ? max(0, $newCount - $currentCount, $sharedPoolCap)
-            : max(0, $newCount - $currentCount);
-
+        // #6673: $newCount is what the whole pool bought, so a pool member is short of what the pool has unplanned, whatever its own row count.
+        $poolCap = $futureCap === null ? self::sharedPoolUnplanned($studentClass) : null;
+        $futureCap ??= $poolCap; // auto-fill never pre-plans past what was bought; a director can still add by hand
+        $quotaShortfall = max(0, $newCount - $currentCount, $poolCap ?? 0);
         if ($quotaShortfall === 0
             && ($attendanceBookings !== null || $preview || $hasLockedQuotaSession || $hasLockedQuotaOutsideContract || !$hasScheduledOutsideContract)) {
             return [];
@@ -812,7 +804,6 @@ class ContractSessionSchedule
                 $newSessions = array_slice($newSessions, 0, $quotaShortfall);
             }
         }
-        // Shared pool: $futureCap was already resolved to the pool's unplanned remainder above; a director can still add by hand.
         // A standalone contract: usage without a lesson row (a sign-in only) is missing from the row count above (#6576).
         if ($futureCap === null && $newSessions !== []) {
             $room ??= ContractScheduleQuota::roomForNewLessons([$studentClass], $existingSessions, $newCount)[$classId] ?? null;
@@ -856,10 +847,10 @@ class ContractSessionSchedule
             }
         }
 
-        return compact('newSessions', 'expectedKeys', 'nonQuotaStatuses', 'now', 'check');
+        return compact('newSessions', 'expectedKeys', 'nonQuotaStatuses', 'now', 'check', 'poolCap');
     }
 
-    /** @param array{newSessions: list<array<string, mixed>>, expectedKeys: array<string, true>, nonQuotaStatuses: list<string>, now: Carbon} $plan */
+    /** @param array{newSessions: list<array<string, mixed>>, expectedKeys: array<string, true>, nonQuotaStatuses: list<string>, now: Carbon, poolCap: ?int} $plan */
     private function applyExtension(StudentClass $studentClass, int $newCount, array $plan): void
     {
         $classId = (int) $studentClass->ID;
@@ -902,7 +893,7 @@ class ContractSessionSchedule
         $activeCount = ClassSession::where('StudentClassID', $classId)
             ->whereNotIn('Status', $nonQuotaStatuses)
             ->count();
-        if ($activeCount > $newCount) {
+        if ($plan['poolCap'] === null && $activeCount > $newCount) { // a pool is trimmed pool-wide (sharedPoolExcess), never per subject (#6673)
             $excess = $activeCount - $newCount;
             $extraScheduled = ClassSession::where('StudentClassID', $classId)
                 ->where('Status', 'scheduled')
@@ -944,6 +935,7 @@ class ContractSessionSchedule
     {
         $planning = app(SharedPackagePlanningService::class)->summarize($package);
         $budget = max(0, $planning['remaining_sessions'] - $planning['future_planned_sessions'] - LessonNotHeld::inPool($package));
+        $shared = app(SharedPackagePlanningService::class)->isSharedPackage($package);
         $isGroup = in_array((string) ($package->class_type ?? ''), SharedPackagePlanningService::GROUP_CLASS_TYPES, true);
         $now = Carbon::now();
         $candidates = [];
@@ -974,11 +966,8 @@ class ContractSessionSchedule
                 continue;
             }
             $startFrom = self::normalizeDateString($member->StartDate ?? null) ?: Carbon::today()->toDateString();
-            // Existing members never backfill ended dates (#5803), so start from max(StartDate, today) to ensure a
-            // long-running renewed member with many past rows still yields enough future weekly slots (#6673).
-            $candidateStart = $taken === [] ? $startFrom : ($startFrom > $today ? $startFrom : $today);
-            $candidateCount = $taken === [] ? ($count + count($taken)) : (max($count, $budget) + count($taken));
-            $sequence = self::buildSessionsForCount($classId, $candidateStart, $candidateCount, $slots, max(30, (int) ($member->SessionDuration ?? 120)));
+            // Longer than $count so a member whose contract dates are taken still offers the next weekly dates.
+            $sequence = self::buildSessionsForCount($classId, SharedPoolFill::candidateStart($slots, $startFrom, $taken !== []), $count + count($taken), $slots, max(30, (int) ($member->SessionDuration ?? 120)));
             // #4757: extendSessionsIfNeeded() backfills a new member's contract dates that already ended as completed
             // lessons, whatever the pool says. They use bought lessons too, so they come out of the budget first.
             // ponytail: only a member with no lessons yet (package create); a later raise appends after its last lesson.
@@ -1034,18 +1023,14 @@ class ContractSessionSchedule
         }
         foreach ($members as $member) {
             $classId = (int) $member->ID;
-            // The selected slots themselves, not a count: a member with a moved lesson would fill different dates (#4730).
-            $this->extendSessionsIfNeeded($member, $count, null, $picked = $share[$classId] ?? []);
-            // That walks only the first $count contract dates; any remaining selected slot (e.g. a renewed/pre-ledger
-            // member whose own historical rows already exceed $count, #6673) is materialized here. $picked is already
-            // bounded by the pool's remaining budget, so never clip it against the member's own historical row count.
-            $have = [];
-            foreach (ClassSession::where('StudentClassID', $classId)->get(['SessionDate', 'StartTime']) as $row) {
-                $have[self::normalizeDateString($row->SessionDate) . '|' . substr((string) $row->StartTime, 0, 5)] = true;
+            $picked = $share[$classId] ?? [];
+            // #6673: a shared pool member with lessons gets its picked slots only; the pool's budget is the cap and nothing is cancelled.
+            $isRunning = $shared && $takenBy[$classId] !== [];
+            if (!$isRunning) { // The selected slots themselves, not a count: a member with a moved lesson would fill different dates (#4730).
+                $this->extendSessionsIfNeeded($member, $count, null, $picked);
             }
-            foreach (array_keys(array_diff_key($picked, $have)) as $key) {
-                app(ClassSessionMaterializationService::class)->upsertSlot(['Status' => 'scheduled'] + $rowsByKey[$classId][$key]);
-            }
+            // That walks only the first $count contract dates; a selected slot past them (a member missing rows) is added here.
+            SharedPoolFill::place($member, array_intersect_key($rowsByKey[$classId] ?? [], $picked), $isRunning ? null : $count);
         }
     }
 
