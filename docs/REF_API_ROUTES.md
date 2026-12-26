@@ -930,6 +930,7 @@
 | GET | `api/v1/students/{student}/line-pairing-codes` | `StudentController@linePairingCodes` | role+campus |
 | POST | `api/v1/students/{student}/line-pairing-codes` | `StudentController@issueLinePairingCode` | role+campus |
 | DELETE | `api/v1/students/{student}/line-pairing-codes/{code}` | `StudentController@revokeLinePairingCode` | role+campus |
+| GET | `api/v1/students/{student}/recent-held-lessons` | `StudentController@recentHeldLessons` | role+campus |
 | GET | `api/v1/students/{student}/study-classmates` | `StudentStudyTaskBulkController@classmates` | role+campus |
 | GET | `api/v1/students/{student}/study-tasks` | `StudentStudyTaskController@index` | role+campus |
 | POST | `api/v1/students/{student}/study-tasks` | `StudentStudyTaskController@store` | role+campus |

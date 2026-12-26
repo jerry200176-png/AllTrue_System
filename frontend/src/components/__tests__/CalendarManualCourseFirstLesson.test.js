@@ -96,7 +96,8 @@ describe('manual course → first lesson (in-app #382)', () => {
   });
 
   it('the scheduler marks a manual create; calendar and students list hand off to course management', () => {
-    expect(scheduler).toContain("emit('success', { ...result, scheduling_policy: 'manual_occurrence' });");
+    // A recent-lesson review may delay this handoff. Both paths are mounted in RecentHeldLessonReview.test.js.
+    expect(scheduler).toContain("completeCreation({ ...result, scheduling_policy: 'manual_occurrence' }, offer);");
     for (const page of [calendar, students]) {
       expect(page).toContain("emit('navigate', buildManualSessionNav(studentId, courseId))");
       expect(page).toMatch(/result\?\.scheduling_policy === 'manual_occurrence' && result\.student_class_id/);

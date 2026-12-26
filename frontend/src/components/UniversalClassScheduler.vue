@@ -1,7 +1,7 @@
 <template>
   <div class="modal-overlay">
     <div class="modal universal-scheduler-modal">
-      <header class="scheduler-header">
+      <header v-if="!reviewResult" class="scheduler-header">
         <h3>{{ title }}</h3>
         <div v-if="allowPackageMode" class="usw-mode" role="group" aria-label="課程類型">
           <button type="button" :class="{ active: !packageMode }" :aria-pressed="!packageMode" :disabled="submitting" @click="packageMode = false">一般課程</button>
@@ -10,6 +10,16 @@
         <p v-if="packageMode" class="scheduler-subtitle">多個科目共用同一份堂數，每上一堂扣 1 堂。</p>
       </header>
 
+      <RecentHeldLessonReview
+        v-if="canReviewHeld && mode === 'create'"
+        ref="heldReview"
+        :query="recentQuery"
+        :subjects="subjectOptions"
+        :reviewing="!!reviewResult"
+        @done="finishReview"
+        @dismiss="$emit('cancel')"
+      />
+      <template v-if="!reviewResult">
       <div v-if="packageMode" class="scheduler-layout package-layout">
         <section class="panel-stack">
           <article class="scheduler-card">
@@ -846,6 +856,7 @@
           {{ submitting ? '送出中...' : (packageMode ? '建立方案' : submitLabel) }}
         </button>
       </div>
+      </template>
     </div>
     <ConfirmDialog
       :open="Boolean(pendingPkgPaymentType)"
@@ -877,6 +888,10 @@ import { changedPageOwner, storedPageOwner } from '../lib/requestScope.js';
 import { X } from '@lucide/vue';
 import ConfirmDialog from './app-overlay/ConfirmDialog.vue';
 import AtNumberStepper from './design-system/AtNumberStepper.vue';
+import RecentHeldLessonReview from './RecentHeldLessonReview.vue';
+import { readStoredSession } from '../lib/authSessionIdentity.js';
+import { isDirectorRole } from '../lib/roleCapabilities.js';
+import { heldQuery } from '../lib/recentHeldLessons.js';
 import { createUniversalClassSchedule } from '../lib/universalSchedulerApi';
 import { createMultiSubjectPackage } from '../lib/coursePackagesApi';
 import { usePackageDatePainting } from '../composables/usePackageDatePainting';
@@ -1220,6 +1235,28 @@ function addPkgSubject() {
 
 function pkgSubjectColor(idx) {
   return PKG_SUBJECT_COLORS[idx % PKG_SUBJECT_COLORS.length];
+}
+
+const canReviewHeld = isDirectorRole(readStoredSession()?.user?.role);
+const heldReview = ref(null);
+const reviewResult = ref(null);
+const recentQuery = computed(() => {
+  const names = packageMode.value
+    ? pkgForm.subjects.map(s => s.subject)
+    : [form.subject, ...form.day_time_slots.map(s => s.subject || form.subject)];
+  return heldQuery(props.branchId, packageMode.value ? pkgForm.student_id : form.student_id, names, subjectOptions.value);
+});
+
+function completeCreation(result, offer) {
+  if (offer?.(result)) reviewResult.value = result;
+  else emit('success', result);
+}
+
+function finishReview() {
+  if (!reviewResult.value) return;
+  const result = reviewResult.value;
+  reviewResult.value = null;
+  emit('success', result);
 }
 
 function pkgSubjectLabel(subjectKey) {
@@ -2305,6 +2342,7 @@ async function submitPackage() {
       payload.rate = Number(pkgForm.rate) || 0;
       payload.rate_unit = 'session';
     }
+    const offer = heldReview.value?.captureOffer();
     const result = await createMultiSubjectPackage(payload);
     if (otherAccount()) return;
     if (revision !== pkgRevision) {
@@ -2325,7 +2363,7 @@ async function submitPackage() {
         : '';
       showPkgToast(`方案「${pkgForm.name}」已建立，包含 ${memberCount} 個科目，共 ${pkgForm.total_sessions} 堂。${planningMessage}`);
     }
-    emit('success', result);
+    completeCreation(result, offer);
   } catch (err) {
     if (otherAccount()) return;
     const stale = revision !== pkgRevision;
@@ -2429,10 +2467,11 @@ async function submit() {
         ...(form.end_date ? { end_date: form.end_date } : {}),
         mode: props.mode,
       };
+      const offer = heldReview.value?.captureOffer();
       const result = await createUniversalClassSchedule(payload);
       // in-app #382: the calendar has no course card, so it opens 新增下一堂 for this course itself.
       useToast().success(`課程已建立（共 ${manualTotal} 堂）`);
-      emit('success', { ...result, scheduling_policy: 'manual_occurrence' });
+      completeCreation({ ...result, scheduling_policy: 'manual_occurrence' }, offer);
     } catch (err) {
       if (err?.isDuplicateCourse) {
         emit('duplicate-course', {
@@ -2642,6 +2681,7 @@ async function submit() {
       }
     }
 
+    const offer = heldReview.value?.captureOffer();
     const result = await createUniversalClassSchedule(payload);
     const createdConfirmed = Number(result?.created_confirmed_sessions ?? sessionPlan.filter((r) => r.kind === 'confirmed').length);
     const createdFuture = Number(result?.created_future_sessions ?? sessionPlan.filter((r) => r.kind === 'future').length);
@@ -2665,7 +2705,7 @@ async function submit() {
     }
     // #6126: a plain success is a toast; only a warning the director must read still stops the screen.
     if (result?.dual_teacher_warning || result?.scope_warning) alert(msg); else useToast().success(msg);
-    emit('success', result);
+    completeCreation(result, offer);
   } catch (err) {
     if (err?.isDuplicateCourse) {
       emit('duplicate-course', {
