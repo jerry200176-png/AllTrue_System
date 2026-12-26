@@ -24,7 +24,7 @@ class ClassSessionApiTest extends TestCase
         $courseRes = $this->createCourseViaApi($token, $student->id, $teacherId)->assertCreated();
         $courseId = $this->resolveCourseId($courseRes, $student->id, $teacherId);
 
-        $classSession = ClassSession::create([
+        $classSession = $this->lessonFromBeforeHeldGuard([
             'StudentClassID' => $courseId,
             'SessionDate' => now()->subDay()->toDateString(),
             'StartTime' => '16:00',
@@ -257,7 +257,7 @@ class ClassSessionApiTest extends TestCase
         $courseRes = $this->createCourseViaApi($creatorToken, $student->id, $teacherId)->assertCreated();
         $courseId = $this->resolveCourseId($courseRes, $student->id, $teacherId);
 
-        ClassSession::create([
+        $this->lessonFromBeforeHeldGuard([
             'StudentClassID' => $courseId,
             'SessionDate' => now()->subDay()->toDateString(),
             'StartTime' => '17:00',

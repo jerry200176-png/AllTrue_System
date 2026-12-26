@@ -110,7 +110,7 @@ final class Td076HistoryPinsStrategyTest extends TestCase
         $second->TeacherID = $this->other;
         $second->save();
         $mine = $this->taught('2026-04-10', [$this->other]);
-        $theirs = ClassSession::create(['StudentClassID' => $second->ID, 'SessionDate' => '2026-04-10', 'StartTime' => '16:00:00', 'EndTime' => '18:00:00', 'Status' => 'attended']);
+        $theirs = $this->lessonFromBeforeHeldGuard(['StudentClassID' => $second->ID, 'SessionDate' => '2026-04-10', 'StartTime' => '16:00:00', 'EndTime' => '18:00:00', 'Status' => 'attended']);
         LearningRecord::create(['StudentClassID' => $second->ID, 'ClassSessionID' => $theirs->id, 'TeacherID' => $this->contract,
             'Status' => 'approved', 'Content' => 'x', 'SessionDate' => '2026-04-10', 'StartTime' => '16:00', 'EndTime' => '18:00']);
 

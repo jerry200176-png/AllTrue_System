@@ -397,7 +397,10 @@ final class DuplicateSessionManualResolveService
 
                     $session->Status = (string) $spec['before_status'];
                     $session->Note = (string) $item['before_note'];
+                    // #6665: the kept twin holds the same slot; that overlap is the original state this undo restores.
+                    $session->setAllowStudentOverlap();
                     $session->save();
+                    $session->setAllowStudentOverlap(false);
                     $restoredSessions++;
 
                     foreach ((array) ($spec['course_reversals'] ?? []) as $rev) {
