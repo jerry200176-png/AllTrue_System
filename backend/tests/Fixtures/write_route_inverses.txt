@@ -221,6 +221,8 @@ POST api/v1/notifications/{notificationId}/tuition-paid
 POST api/v1/parent-feedback/{id}/mark-read
 POST api/v1/parent-feedback/{id}/read
 POST api/v1/parent-feedback/{id}/reply
+POST api/v1/parent-messages/{id}/close => none: takes one parent's question off the director's list; the row stays until its 90 days are over and no lesson, bill or student changes (#6440)
+POST api/v1/parent-messages/{id}/reply => none: a LINE push cannot be recalled; it sends the text a director read, to the one account that asked, once (#6440)
 POST api/v1/parent/events
 POST api/v1/parent/exam-rounds/{examRound}/self-report => none: another source's value is parked, never overwritten; a teacher save settles it
 POST api/v1/parent/feedback
