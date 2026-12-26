@@ -23,7 +23,7 @@ export default defineConfig({
       'src/lib/billingGuide.test.js',
       'src/lib/scheduleWarnings.test.js',
       'src/lib/scheduleSentence.test.js',
-      'src/lib/directorAssistant.test.js',
+      'src/lib/directorAssistant.test.js', 'src/lib/assistantRequests.test.js',
       'src/lib/scheduleBlockers.test.js',
       'src/lib/billingDocState.test.js',
       'src/lib/studentBillingRowsList.test.js',

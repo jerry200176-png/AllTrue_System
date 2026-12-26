@@ -448,6 +448,8 @@
       :initial-start-time="modalForm.start_time"
       :initial-days-of-week="modalForm.days_of_week || []"
       :initial-calendar-ymd="modalForm.action_date || modalForm.first_class_date || ''"
+      :initial-course-start-date="modalForm.course_start_date || ''"
+      :initial-subject="modalForm.course_subject || ''"
       mode="create"
       @cancel="showModal = false"
       @success="handleUniversalSchedulerSuccess"
@@ -483,7 +485,7 @@
       @leave="openLeaveModal"
       @reschedule="openRescheduleModal"
       @substitute="openSubstituteModal"
-      @substitute-v2="openSubstituteV2Modal"
+      @substitute-v2="openSubstituteV2Modal()"
       @show-cancel-confirm="cancelState.show = true"
       @dismiss-cancel-confirm="cancelState.show = false"
       @confirm-cancel="doConfirmCancelSession"
@@ -1165,7 +1167,7 @@ const {
   supabase,
   branchId: computed(() => props.branchId),
   userRole: computed(() => props.userRole),
-  onLeaveCommitted: (form) => sentenceCommitted(form),
+  onLeaveCommitted: (form) => sentenceCommitted(form), onExtraCommitted: (form, saved) => sentenceCommitted(form, saved),
   onLeaveShiftSuccess: () => toastRef.value?.show?.({ title: '請假與續約順延已完成', variant: 'success', durationMs: 4000 }),
   showModal,
   modalForm,
@@ -1197,6 +1199,7 @@ const {
   sessionDatesByCourseId,
   allStudents,
   getSubjectLabel,
+  onCommitted: (form, saved) => sentenceCommitted(form, saved),
 });
 
 const {
@@ -2865,7 +2868,9 @@ const { committed: sentenceCommitted } = useScheduleSentence({
   calendarLoading, lastCalendarFetch, filterTeacherId, filteredCourses, dateOfDow: getDisplayDateFull, isCancelled: isSessionCancelledOnDate,
   tell: (message) => calendarToast.warning(message), showModal,
   findSessionRow: findSessionRowForCell, selectLesson: onCourseClick, openLeaveModal, openRescheduleModal, rescheduleForm, onRescheduleNewStartChange,
-  showLeaveModal, leaveForm, showRescheduleModal });
+  showLeaveModal, leaveForm, showRescheduleModal, modalForm, openSubstituteV2Modal, showSubstituteV2Modal, substituteV2Context,
+  openExtraLesson, showExtraModal, extraForm, peopleLoaded: computed(() => teachersLoaded.value && allStudents.value.length > 0),
+  openNewCourse: ({ dow, newDate, newStart, newTeacherId, subject }) => { onSlotClick(dow, 0, newDate, newTeacherId); Object.assign(modalForm.value, { start_time: newStart, course_start_date: newDate, course_subject: subject }); } });
 
 // ===== Right-click context menu =====
 const onCourseRightClick = (course, date, event) => {

@@ -9,7 +9,7 @@ let scope;
 const fresh = (keys = ['70|2026-12-30|16:00|7']) => ({ lessons: new Set(keys) });
 afterEach(() => scope?.stop());
 
-function setup({ action = move, cards = [card], opens = true, loading = false, monday = '2026-12-28', row = { id: 7 }, refresh = true } = {}) {
+function setup({ action = move, cards = [card], opens = true, loading = false, monday = '2026-12-28', row = { id: 7 }, refresh = true, people = true } = {}) {
   const showModal = ref(false);
   const rescheduleForm = ref({});
   const showLeaveModal = ref(false);
@@ -27,6 +27,9 @@ function setup({ action = move, cards = [card], opens = true, loading = false, m
     openLeaveModal: vi.fn(() => { leaveForm.value = { schedule_date: '2026-12-30' }; showLeaveModal.value = true; }),
     openRescheduleModal: vi.fn(() => { rescheduleForm.value = { course_id: 70, new_date: '2026-12-30', new_start: '16:00' }; showRescheduleModal.value = true; }),
     onRescheduleNewStartChange: vi.fn(),
+    modalForm: ref({}), showSubstituteV2Modal: ref(false), substituteV2Context: ref({}), showExtraModal: ref(false), extraForm: ref({}), openNewCourse: vi.fn(), peopleLoaded: ref(people),
+    openSubstituteV2Modal: vi.fn((id) => { deps.substituteV2Context.value = { id }; deps.showSubstituteV2Modal.value = true; }),
+    openExtraLesson: vi.fn(() => { deps.extraForm.value = { schedule_date: deps.modalForm.value.action_date, start_time: deps.modalForm.value.start_time }; deps.showExtraModal.value = true; }),
   };
   deps.clearAction = vi.fn(() => { deps.action.value = null; });
   scope = effectScope();
@@ -56,6 +59,50 @@ describe('useScheduleSentence (#6468)', () => {
     expect(deps.selectLesson).toHaveBeenCalledWith(moved, '2026-12-30');
     expect(deps.openLeaveModal).toHaveBeenCalledTimes(1);
     expect(deps.openRescheduleModal).not.toHaveBeenCalled();
+  });
+
+  const moved = { new_date: '2026-12-30', new_start_time: '18:00', new_end_time: '20:00' };
+  it.each([
+    ['named teacher', 5, { substitute_teacher_id: 5 }, 'confirmed'], ['another teacher', 5, { substitute_teacher_id: 6 }, 'changed'], ['no teacher asked for', null, { substitute_teacher_id: 6 }, 'confirmed'],
+    ['named teacher, also moved', 5, { substitute_teacher_id: 5, ...moved }, 'changed'], ['no teacher asked for, also moved', null, { substitute_teacher_id: 6, ...moved }, 'changed'],
+  ])('opens the substitute window: %s', async (_name, asked, saved, outcome) => {
+    const report = vi.fn();
+    const { deps, committed } = setup({ action: { ...move, intent: 'substitute', newTeacherId: asked, report } });
+    await nextTick();
+    expect(deps.openSubstituteV2Modal).toHaveBeenCalledWith(asked);
+    committed(deps.substituteV2Context.value, saved);
+    expect(report.mock.calls).toEqual([[outcome]]);
+  });
+
+  it('waits for the names and teachers before the substitute window copies them', async () => {
+    const { deps } = setup({ action: { ...move, intent: 'substitute' }, people: false });
+    await nextTick();
+    expect(deps.selectLesson).not.toHaveBeenCalled();
+    deps.peopleLoaded.value = true;
+    await nextTick();
+    expect(deps.openSubstituteV2Modal).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([['date', { session_date: '2027-01-02' }], ['start', { start_time: '18:30' }], ['length', { duration_minutes: 60 }], ['teacher', { teacher_id: 6 }]])('an added lesson saved with another %s was changed', async (_name, edit) => {
+    const report = vi.fn();
+    const { deps, committed } = setup({ action: { ...move, intent: 'add-lesson', newTeacherId: 5, minutes: 120, report } });
+    await nextTick();
+    committed(deps.extraForm.value, { session_date: '2027-01-01', start_time: '18:00', duration_minutes: 120, teacher_id: 5, ...edit });
+    expect(report.mock.calls).toEqual([['changed']]);
+  });
+
+  it('opens the add-lesson window at the new time, and the empty add window without a lesson', async () => {
+    const report = vi.fn();
+    const { deps, committed } = setup({ action: { ...move, intent: 'add-lesson', newTeacherId: 5, minutes: 90, report } });
+    await nextTick();
+    expect(deps.modalForm.value).toEqual({ action_date: '2027-01-01', start_time: '18:00', teacher_id: 5, duration_hours: 1.5 });
+    committed(deps.extraForm.value, { session_date: '2027-01-01', start_time: '18:00', duration_minutes: 90, teacher_id: 5 });
+    expect(report.mock.calls).toEqual([['confirmed']]);
+    scope.stop();
+    const { deps: empty } = setup({ cards: [], action: { intent: 'new-course', branchId: 3, newDate: '2027-01-01', newStart: '18:00', isCurrent: () => true } });
+    await nextTick();
+    expect(empty.openNewCourse).toHaveBeenCalledTimes(1);
+    expect(empty.tell).not.toHaveBeenCalled();
   });
 
   it('waits for the load and for the week', async () => {

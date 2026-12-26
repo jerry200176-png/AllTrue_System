@@ -37,7 +37,7 @@ export function mentionsLesson(text) {
 }
 
 /** Names found in the sentence, longest first, so 王小明 is never read as 王小. */
-function takeNames(sentence, lessons) {
+function takeNames(sentence, lessons, gap = ' ') {
   const names = new Map();
   for (const lesson of lessons) {
     const key = plain(lesson.studentName).replace(/\s/g, '');
@@ -47,7 +47,7 @@ function takeNames(sentence, lessons) {
   let rest = sentence;
   for (const key of [...names.keys()].sort((a, b) => b.length - a.length)) {
     const pattern = [...key].map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*');
-    const without = rest.replace(new RegExp(pattern, 'g'), ' ');
+    const without = rest.replace(new RegExp(pattern, 'g'), gap);
     if (without !== rest) found.push({ key, name: names.get(key) });
     rest = without;
   }
@@ -259,3 +259,5 @@ export function parseScheduleSentence(text, sessions, today, passedFirst = true)
   if (newDate === oldDate && newStart === hm(lesson.startTime)) return cannot('新的時間和原本一樣。', example);
   return { ok: true, intent: 'reschedule', lesson, newDate, newStart };
 }
+
+export { FILLER, NOT_IN_A_NAME, TOKEN, closestNames, hm, letters, mondayOf, plain, readDay, readTime, takeNames }; // assistantRequests.js reads the same words
