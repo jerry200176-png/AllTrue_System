@@ -814,14 +814,15 @@
                       @click="handleRecordCardClick(record)"
                     >
                       <TableCell v-if="selectionMode && isDirectorRole && (reviewTab === 'pending' || reviewTab === 'changes_requested')" :class="[tbl.cell, tbl.stackCell, 'tw:pl-4']" @click.stop>
-                        <input
-                          v-if="record.Status === 'pending' || record.Status === 'changes_requested'"
-                          type="checkbox"
-                          class="tw:size-5"
-                          :checked="selection.has(record.id)"
-                          @change="selection.toggle(record.id)"
-                          :aria-label="'選取' + (record.student_name || '未命名學生') + ' ' + record.SessionDate + (record.StartTime ? ' ' + record.StartTime : '') + ' ' + (record.Subject || record.student_class_label || '未分類') + ' 的評量'"
-                        >
+                        <label v-if="record.Status === 'pending' || record.Status === 'changes_requested'" class="tw:grid tw:size-11 tw:cursor-pointer tw:place-items-center">
+                          <input
+                            type="checkbox"
+                            class="tw:size-5"
+                            :checked="selection.has(record.id)"
+                            @change="selection.toggle(record.id)"
+                            :aria-label="'選取' + (record.student_name || '未命名學生') + ' ' + record.SessionDate + (record.StartTime ? ' ' + record.StartTime : '') + ' ' + (record.Subject || record.student_class_label || '未分類') + ' 的評量'"
+                          >
+                        </label>
                       </TableCell>
                       <TableCell :class="[tbl.cell, tbl.stackCell, 'tw:tabular-nums']">
                         <span class="lr-date tw:block tw:font-semibold">{{ record.SessionDate }}</span>
@@ -854,12 +855,14 @@
                           @reply="openRecordAction"
                         />
                       </TableCell>
-                      <TableCell v-if="!isTeacher" :class="[tbl.cell, tbl.stackCell]">{{ record.teacher_name }}</TableCell>
+                      <TableCell v-if="!isTeacher" :class="[tbl.cell, tbl.stackCell]"><span :class="tbl.stackLabel">授課老師</span>{{ record.teacher_name }}</TableCell>
                       <TableCell :class="[tbl.cell, tbl.stackCell]">
+                        <span :class="tbl.stackLabel">填寫</span>
                         <StatusBadge v-if="cardFillLabel(record)" :tone="fillLabelClass(record) === 'fill-done' ? 'success' : 'warning'" :class="['fill-badge', fillLabelClass(record)]">{{ cardFillLabel(record) }}</StatusBadge>
                         <span v-else class="fill-badge-na tw:text-tpl-secondary">—</span>
                       </TableCell>
                       <TableCell :class="[tbl.cell, tbl.stackCell]">
+                        <span :class="tbl.stackLabel">狀態</span>
                         <StatusBadge :tone="recordStatusTone(record.Status)" class="status-tag">{{ cardReviewStatusLabel(record.Status) }}</StatusBadge>
                       </TableCell>
                       <TableCell :class="[tbl.cell, tbl.stackCell, tbl.stackWide, 'lr-actions tw:whitespace-normal tw:pr-4']" @click.stop>
@@ -5630,7 +5633,6 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
 
 /* ── Review / Filter Tabs ── */
 
-
 .lr-tab-count {
   font-size: 11px;
   padding: 1px 6px;
@@ -6034,7 +6036,6 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   height: 18px;
 }
 
-
 .lr-record-card__student {
   font-size: var(--tpl-text-body);
   font-weight: 800;
@@ -6118,7 +6119,6 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
 
 /* ── Status distribution chips inside subject sub-header ── */
 /* 狀態不在目前 tab 範圍內 → 淡化，但仍可見（Gmail 模式） */
-
 
 /* ── Top-level "hidden by tab" info banner (GitHub Issues / Notion pattern) ── */
 .lr-tab-filter-banner {
@@ -6429,8 +6429,7 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   100% { background-position: -200% 0; }
 }
 
-
-.fill-badge {
+.lr-record-card .fill-badge {
   display: inline-block;
   font-size: 12px;
   font-weight: 600;
@@ -6438,11 +6437,11 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   border-radius: 10px;
   line-height: 1.4;
 }
-.fill-badge.fill-missing {
+.lr-record-card .fill-badge.fill-missing {
   background: var(--ds-warning-wash);
   color: var(--ds-primary-text);
 }
-.fill-badge.fill-done {
+.lr-record-card .fill-badge.fill-done {
   background: var(--ds-success-wash);
   color: var(--ds-success);
 }
@@ -6458,7 +6457,8 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
 .lr-teacher-comment-chip.unread { background:var(--ds-canvas-soft); color:var(--ds-ink-mute); font-weight:700; border:1px solid var(--ds-canvas-soft); }
 .lr-teacher-comment-chip.read { background:var(--ds-canvas-soft); color:var(--ds-ink-mute); border:1px solid var(--ds-canvas-soft); }
 
-/* 列表視圖 row 高亮 */.lr-parent-feedback-box { margin-top:12px; padding:12px; border:1px solid var(--ds-canvas-soft); border-radius:12px; background:rgba(92,107,192,.06); }
+/* 家長留言區 */
+.lr-parent-feedback-box { margin-top:12px; padding:12px; border:1px solid var(--ds-canvas-soft); border-radius:12px; background:rgba(92,107,192,.06); }
 .lr-parent-feedback-title { font-weight:700; color:var(--ds-ink-mute); margin-bottom:6px; }
 .lr-parent-feedback-content { white-space:pre-wrap; line-height:1.6; }
 .lr-parent-feedback-time { margin-top:6px; font-size:12px; color:var(--ds-ink-mute); }
