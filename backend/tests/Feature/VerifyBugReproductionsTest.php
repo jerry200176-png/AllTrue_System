@@ -1130,4 +1130,42 @@ class VerifyBugReproductionsTest extends TestCase
         $row = $this->condition('package_under_debit');
         $this->assertSame([4, false, 'OPEN'], [$row['count'], $row['enforced'], $row['state']]);
     }
+
+    /** #6590 item 8: a `completed` lesson left uncharged on purpose is no under-debit; one its course ledger charged is. */
+    public function test_package_under_debit_counts_a_completed_lesson_only_when_its_course_was_debited(): void
+    {
+        $lesson = static fn (int $course, string $date, string $status = 'completed'): int => DB::table('ClassSession')->insertGetId([
+            'StudentClassID' => $course, 'SessionDate' => $date, 'StartTime' => '10:00:00', 'EndTime' => '12:00:00', 'Status' => $status]);
+        $courseLedger = static fn (int $course, int $session, string $event) => DB::table('session_deduction_ledger')->insert(['student_class_id' => $course,
+            'class_session_id' => $session, 'event_type' => $event, 'source' => 'attendance', 'created_at' => now(), 'updated_at' => now()]);
+        $count = fn (): int => $this->condition('package_under_debit')['count'];
+        $single = $this->package();
+        $course = $this->course(['PackageID' => $single]);
+        $group = $this->package();
+        DB::table('course_packages')->where('id', $group)->update(['class_type' => 'one_on_three']);
+        [$first, $second] = [$this->course(['PackageID' => $group]), $this->course(['PackageID' => $group])];
+
+        // Never charged anywhere (ClassSessionReassignPackageSyncTest, PendingSwipeController::match), or charged and given back.
+        $lesson($course, '2026-12-01');
+        $returned = $lesson($course, '2026-12-02');
+        $courseLedger($course, $returned, 'deduct');
+        $courseLedger($course, $returned, 'reverse');
+        $lesson($first, '2026-12-03');
+        $lesson($second, '2026-12-03');
+        $this->assertSame(0, $count());
+
+        // The course paid for it and the package did not.
+        $courseLedger($course, $lesson($course, '2026-12-04'), 'deduct');
+        $this->assertSame(1, $count());
+        // An uncharged completed sibling does not hide an attended member's missing debit, and the slot still counts once.
+        $lesson($first, '2026-12-05');
+        $lesson($second, '2026-12-05', 'attended');
+        $this->assertSame(2, $count());
+
+        $tables = ['ClassSession', 'package_session_ledger', 'session_deduction_ledger', 'course_packages', 'StudentClass'];
+        $state = static fn (): array => array_map(static fn (string $table): string => DB::table($table)->get()->toJson(), $tables);
+        $before = $state();
+        $this->assertSame(2, $count());
+        $this->assertSame($before, $state(), 'the check only reads');
+    }
 }

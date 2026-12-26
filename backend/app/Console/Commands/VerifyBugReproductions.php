@@ -559,8 +559,11 @@ class VerifyBugReproductions extends Command
                 // carrying no net package_session_ledger debit. Group packages debit once per (SessionDate, HH:MM) slot
                 // (FR-003), matching PackageDeductionService::slotNet (including ledger entries whose original member
                 // later left the package); non-group packages debit per lesson. Monthly and disabled packages are excluded.
+                // An attended or late lesson must be debited. A `completed` one may be left uncharged on purpose (a matched
+                // swipe, or a lesson moved into the package; whether `completed` debits is an open billing decision), so it
+                // counts only when the course ledger still carries its debit: charged on the course, missing on the package.
                 'key' => 'package_under_debit',
-                'label' => 'Shared count-package held lessons/group slots since 2026-04-15 with no net package_session_ledger debit',
+                'label' => 'Shared count-package attended/late (or course-debited completed) lessons/group slots since 2026-04-15 with no net package_session_ledger debit',
                 'issue' => '#6590', 'enforced' => false,
                 'sql' => "SELECT COUNT(*) AS c FROM (
                             SELECT
@@ -581,7 +584,10 @@ class VerifyBugReproductions extends Command
                             WHERE COALESCE(p.enabled, 1) = 1
                               AND LOWER(TRIM(COALESCE(NULLIF(p.billing_mode, ''), 'count'))) = 'count'
                               AND cs.SessionDate >= '2026-04-15'
-                              AND LOWER(TRIM(COALESCE(cs.Status, ''))) IN ('attended', 'completed', 'late')
+                              AND (LOWER(TRIM(COALESCE(cs.Status, ''))) IN ('attended', 'late')
+                                   OR (LOWER(TRIM(COALESCE(cs.Status, ''))) = 'completed'
+                                       AND (SELECT SUM(CASE d.event_type WHEN 'deduct' THEN 1 WHEN 'reverse' THEN -1 ELSE 0 END)
+                                            FROM session_deduction_ledger d WHERE d.class_session_id = cs.id) > 0))
                             GROUP BY p.id, charge_unit, is_group, cs.SessionDate, start_hm
                           ) u
                           WHERE (
