@@ -448,6 +448,27 @@ class LineSiblingBindingTest extends TestCase
         $this->assertStringNotContainsString('手足乙', $this->lastReply());
     }
 
+    public function test_a_deadlock_on_a_sibling_still_answers_for_the_named_child(): void
+    {
+        $this->student('手足甲');
+        $sibling = $this->student('手足乙');
+        $original = StudentGuardian::getEventDispatcher();
+        StudentGuardian::setEventDispatcher(clone $original);
+        try {
+            StudentGuardian::creating(static function (StudentGuardian $link) use ($sibling) {
+                if ((int) $link->student_id === (int) $sibling->id) {
+                    throw new \PDOException('SQLSTATE[40001]: Serialization failure: 1213 Deadlock found when trying to get lock; try restarting transaction');
+                }
+            });
+            $this->send('綁定 手足甲 ' . self::PHONE); // asserts 200
+        } finally {
+            StudentGuardian::setEventDispatcher($original);
+        }
+
+        $this->assertStringContainsString('手足甲 的帳號已連結至', $this->lastReply());
+        $this->assertStringNotContainsString('手足乙', $this->lastReply());
+    }
+
     public function test_same_campus_rolls_back_the_whole_extension_if_one_guardian_link_fails(): void
     {
         $first = $this->student('手足甲');

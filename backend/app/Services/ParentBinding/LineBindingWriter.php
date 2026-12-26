@@ -88,7 +88,7 @@ final class LineBindingWriter
                     }
                     $this->bind($student, $lineUserId, 'contact_phone', $via, $phone);
                     if (!$this->activeGuardianBinding($student, $lineUserId)) {
-                        throw new SiblingLinkUnavailable();
+                        throw new LineSiblingLinkUnavailable();
                     }
                     $bound->push($student);
                 }

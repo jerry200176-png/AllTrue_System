@@ -12,7 +12,7 @@ use App\Services\ParentBinding\ParentBindingObservability;
 use App\Services\ParentBinding\LineBindingWriter;
 use App\Services\ParentBinding\LinePairingService;
 use App\Services\ParentBinding\LineSubjectLockTimeoutException;
-use App\Services\ParentBinding\SiblingLinkUnavailable;
+use App\Services\ParentBinding\LineSiblingLinkUnavailable;
 use App\Support\ParentBinding\ParentBindingCodes;
 use App\Support\LineNotifySettings;
 use App\Support\StudentContactPhone;
@@ -271,8 +271,9 @@ class LineWebhookController extends Controller
             try {
                 $bound = $bound->concat($writer->bindSiblings((int) $student->id, (int) $campus->id, $lineUserId, $phone, 'line_webhook',
                     fn () => $writer->unboundSiblings((int) $campus->id, $lineUserId, $phone)));
-            } catch (SiblingLinkUnavailable $e) {
-                Log::warning('line.sibling_bind.unavailable', ['campus_id' => (int) $campus->id]);
+            } catch (LineSiblingLinkUnavailable | \Illuminate\Database\DeadlockException $e) {
+                // Rolled back together; the named child is bound and still gets its reply.
+                Log::warning('line.sibling_bind.unavailable', ['campus_id' => (int) $campus->id, 'error_class' => $e::class]);
             } catch (LineSubjectLockTimeoutException $e) {
                 // The named child is bound; sending the message again binds the rest.
                 Log::warning('line.sibling_bind.lock_timeout', ['campus_id' => (int) $campus->id, 'student_id' => (int) $student->id]);

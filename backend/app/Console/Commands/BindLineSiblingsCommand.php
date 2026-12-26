@@ -7,7 +7,7 @@ use App\Models\StudentGuardian;
 use App\Models\StudentLineBinding;
 use App\Services\ParentBinding\GuardianSyncService;
 use App\Services\ParentBinding\LineBindingWriter;
-use App\Services\ParentBinding\SiblingLinkUnavailable;
+use App\Services\ParentBinding\LineSiblingLinkUnavailable;
 use App\Support\StudentContactPhone;
 use Illuminate\Console\Command;
 
@@ -55,7 +55,7 @@ class BindLineSiblingsCommand extends Command
                 $siblings = $apply ? $writer->bindSiblings(
                     (int) $source->student_id, (int) $source->campus_id, $lineUserId, $phone, 'line_bind_siblings', $choose
                 ) : $choose();
-            } catch (SiblingLinkUnavailable $e) {
+            } catch (LineSiblingLinkUnavailable $e) {
                 $this->error('The current family was not added. Re-run the preview before retrying.');
                 return self::FAILURE;
             }
