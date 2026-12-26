@@ -98,5 +98,5 @@ const slots = computed(() => props.edit && props.form.original_start && !props.t
 .change-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .change-fields > :first-child { grid-column: 1 / -1; }
 .change-fields > :last-child { grid-column: auto; }
-.change-fields input, .change-fields select { min-width: 0; max-width: 100%; font-size: 16px; }
+.change-fields input, .change-fields select { min-width: 0; max-width: 100%; font-size: var(--ds-font-size-lg); }
 </style>

@@ -31,7 +31,7 @@ const locked = computed(() => props.disabled || props.edit.saving || props.edit.
       <span v-else-if="!edit.choices.length" role="status">這個時段沒有可換的老師</span>
       <template v-else>
         <Label :for="prefix + '-teacher'">改由誰上課</Label>
-        <select :id="prefix + '-teacher'" data-testid="lesson-teacher" v-model="edit.selection" :disabled="locked">
+        <select class="tw:rounded-sm" :id="prefix + '-teacher'" data-testid="lesson-teacher" v-model="edit.selection" :disabled="locked">
           <option value="" disabled>選擇有空的老師</option>
           <option v-for="t of edit.choices" :key="t.id" :value="String(t.id)">
             {{ t.name }}{{ t.restore ? '（回正班老師）' : '' }}
@@ -53,10 +53,10 @@ const locked = computed(() => props.disabled || props.edit.saving || props.edit.
 .keep input { width: 20px; height: 20px; margin: 0; accent-color: var(--ds-ink); }
 .teacher-name { margin-inline-start: auto; max-width: 55%; overflow-wrap: anywhere; font-weight: 400; }
 .teacher-choice select, .teacher-choice :deep(input:not([type="checkbox"])) {
-  min-height: 44px; min-width: 0; width: 100%; font-size: 16px; box-sizing: border-box;
+  min-height: 44px; min-width: 0; width: 100%; font-size: var(--ds-font-size-lg); box-sizing: border-box;
 }
 .teacher-choice select {
-  border: 1px solid var(--ui-input); border-radius: 10px; color: var(--ui-foreground);
+  border: 1px solid var(--ui-input); color: var(--ui-foreground);
   background: var(--ui-background); padding-inline: 10px;
 }
 </style>
