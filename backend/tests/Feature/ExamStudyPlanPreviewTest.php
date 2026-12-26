@@ -326,7 +326,7 @@ final class ExamStudyPlanPreviewTest extends TestCase
         $director = $this->createUser('D', 'pii_dir', $campusId, admin: 1);
         $teacher = $this->createUser('T', 'pii_teacher', $campusId, name: '周老師');
         $customSubjectId = DB::table('Subject')->insertGetId([
-            'Subject_Name' => '王小明 0912345678 專班',
+            'Subject_Name' => '王小明0912345678專班',
             'School_id' => 1,
             'Grade_no' => 8,
             'CampusID' => $campusId,

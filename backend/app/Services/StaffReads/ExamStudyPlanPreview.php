@@ -344,10 +344,10 @@ final class ExamStudyPlanPreview implements ReadOperation
             $safeExams = array_map(
                 static fn (array $exam): array => [
                     'sequence' => (int) $exam['sequence'],
-                    'label' => self::safeExamLabel((string) ($exam['label'] ?? ''), (int) $exam['sequence']),
-                    'start_date' => (string) $exam['start_date'],
-                    'academic_year' => (int) ($exam['academic_year'] ?? 0),
-                    'semester' => (int) ($exam['semester'] ?? 0),
+                    'label' => self::safeExamLabel($exam['label'], (int) $exam['sequence']),
+                    'start_date' => $exam['start_date'],
+                    'academic_year' => (int) $exam['academic_year'],
+                    'semester' => (int) $exam['semester'],
                 ],
                 $calendar['exams'],
             );
