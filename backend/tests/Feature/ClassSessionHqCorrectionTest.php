@@ -364,6 +364,57 @@ final class ClassSessionHqCorrectionTest extends TestCase
         $this->assertSame('contract_settlement_locked', $this->refusal($this->undoB($b, false)));
     }
 
+    /** The kept lesson's record must be a real one when the other lesson's is: a blank or back-filled row is no replacement for it. */
+    public function test_keep_one_does_not_void_a_teachers_record_for_an_empty_one(): void
+    {
+        foreach (['', '（評量表）', '（系統補登/扣除堂數）'] as $content) {
+            DB::table('LearningRecord')->where('ClassSessionID', $this->kept->id)->update(['Content' => $content]);
+            $before = $this->database();
+            $this->assertSame('kept_lesson_has_no_learning_record', $this->refusal($this->keepOne()), "[{$content}]");
+            $this->keepOne(['dry_run' => false])->assertStatus(422);
+            $this->assertSame($before, $this->database());
+        }
+        // Neither was written by a teacher: nothing is lost.
+        DB::table('LearningRecord')->where('ClassSessionID', $this->duplicate->id)->update(['Content' => '']);
+        $this->keepOne()->assertJson(['eligible' => true]);
+    }
+
+    /** The waived contract counts every held lesson once, however it was charged; so does the plan it moves to, and the undo. */
+    public function test_a_moved_lesson_counts_once_whatever_its_charge_evidence(): void
+    {
+        $ledger = fn () => DB::table('session_deduction_ledger')->where('class_session_id', $this->second->id)->delete();
+        $flag = fn () => DB::table('StudentSingIn')->where('ClassSessionID', $this->second->id)->update(['SessionDeducted' => 0]);
+        $status = fn (string $to) => DB::table('ClassSession')->where('id', $this->second->id)->update(['Status' => $to]);
+        $shapes = ['ledger and sign-in' => [], 'no ledger' => [$ledger], 'no evidence, attended' => [$ledger, $flag],
+            'no evidence, completed' => [$ledger, $flag, fn () => $status('completed')], 'no evidence, late' => [$ledger, $flag, fn () => $status('late')],
+            'part of a lesson' => [fn () => DB::table('session_deduction_ledger')->where('class_session_id', $this->second->id)->update(['minutes' => 60])]];
+        foreach ($shapes as $name => $changes) {
+            DB::beginTransaction();
+            array_map(static fn (\Closure $change) => $change(), $changes);
+            $original = $this->database();
+            $preview = $this->move();
+            $this->assertSame([1, 2], [$preview->json('before.plan.used'), $preview->json('after.plan.used')], "preview, {$name}");
+            $a = $this->confirmMove();
+            $this->assertSame([2, 1], [$this->planUsed(), $this->heldIn(self::SECOND)], $name);
+            $this->undoA($a)->assertOk();
+            $this->assertSame($original, $this->database(), "undo, {$name}");
+            DB::rollBack();
+        }
+    }
+
+    /** Merging gives the other lesson's debit back, so the kept lesson must be charged to its plan, or the lesson counts nowhere. */
+    public function test_keep_one_refuses_a_kept_lesson_its_plan_was_never_charged_for(): void
+    {
+        DB::table('package_session_ledger')->where('class_session_id', $this->kept->id)->delete();
+        DB::table('ClassSession')->where('id', $this->kept->id)->update(['Status' => 'completed']);
+        $this->assertSame('kept_lesson_not_charged', $this->refusal($this->keepOne()));
+        // What the message asks for: roll call on the kept lesson charges the plan once, and the merge leaves it at that.
+        $this->postJson('/api/v1/attendance', ['StudentID' => $this->student->id, 'StudentClassID' => $this->member->ID, 'ClassSessionID' => $this->kept->id,
+            'TeacherID' => $this->planTeacher->id, 'Status' => 'present'])->assertSuccessful();
+        $this->confirmKeepOne();
+        $this->assertSame([1, 1], [$this->planUsed(), $this->heldIn(self::FIRST)]);
+    }
+
     /** The sign-in moves under the teacher of that day; a substitute assigned after the preview needs a new preview. */
     public function test_a_teacher_change_after_the_preview_makes_the_token_stale(): void
     {

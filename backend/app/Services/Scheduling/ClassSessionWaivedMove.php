@@ -137,8 +137,6 @@ final class ClassSessionWaivedMove
     }
 
     /**
-     * Refuses, previews, or writes and leaves the audit row.
-     *
      * @param int $names what the token names besides the rows: the target contract, or the move to undo
      * @param array{0: string, 1: string, 2?: array<string, mixed>}|null $refusal
      * @param array<string, mixed> $sign what the audit row says besides the move itself

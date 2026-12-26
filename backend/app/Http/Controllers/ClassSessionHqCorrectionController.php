@@ -12,7 +12,6 @@ use Illuminate\Validation\Rule;
 /** #6665: head-office corrections of held lessons (super_admin routes). Each is a preview unless dry_run is an explicit false. */
 class ClassSessionHqCorrectionController extends Controller
 {
-    /** POST admin/lessons/keep-one; undone by admin/duplicate-sessions/p2-review/{groupId}/manual-resolve/undo. */
     public function keepOne(Request $request, DuplicateSessionManualResolveService $resolver): JsonResponse
     {
         $input = $this->input($request, [
@@ -23,7 +22,6 @@ class ClassSessionHqCorrectionController extends Controller
         return $this->answer($resolver->keepOne((int) $input['keep_class_session_id'], (int) $input['drop_class_session_id'], $this->basis($input), ...$this->run($request, $input)));
     }
 
-    /** POST admin/lessons/{id}/move-from-waived */
     public function moveFromWaived(Request $request, int $id, ClassSessionWaivedMove $mover): JsonResponse
     {
         $input = $this->input($request, ['new_student_class_id' => ['required', 'integer', 'min:1']] + $this->basisRules());
@@ -31,7 +29,6 @@ class ClassSessionHqCorrectionController extends Controller
         return $this->answer($mover->move($id, (int) $input['new_student_class_id'], $this->basis($input), ...$this->run($request, $input)));
     }
 
-    /** POST admin/lessons/{id}/move-from-waived/undo */
     public function undoMoveFromWaived(Request $request, int $id, ClassSessionWaivedMove $mover): JsonResponse
     {
         $input = $this->input($request, ['reassignment_id' => ['required', 'integer', 'min:1']] + $this->basisRules());

@@ -5,8 +5,10 @@ namespace App\Services\Scheduling;
 use App\Models\LearningRecord;
 use App\Models\StudentClass;
 use App\Models\StudentSignIn;
+use App\Services\PackageDeductionService;
 use App\Services\SubstituteScheduleService;
 use App\Support\AttendanceStatus;
+use App\Support\LearningRecordMutableOwnership;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -27,8 +29,12 @@ final class ClassSessionKeptEvidence
         $status = $moves ? AttendanceStatus::sessionStatus((string) $signIns[0]['Status']) : '';
 
         return match (true) {
+            // A teacher's own record is only given up for another one; a blank or back-filled row does not replace it.
             self::live('LearningRecord', (int) $drop->id) !== [] && self::live('LearningRecord', (int) $keep->id) === []
-                => ['kept_lesson_has_no_learning_record', '要留下的那堂還沒有學習紀錄，請老師先補寫，才不會少掉這天的紀錄'],
+                || LearningRecordMutableOwnership::protectedRecordForSession((int) $drop->id, true) && !LearningRecordMutableOwnership::protectedRecordForSession((int) $keep->id, true)
+                => ['kept_lesson_has_no_learning_record', '要留下的那堂還沒有老師寫的學習紀錄，請老師先補寫，才不會少掉這天的紀錄'],
+            (int) $keep->PackageID > 0 && PackageDeductionService::slotNet((int) $keep->PackageID, [(string) $keep->SessionDate, (string) $keep->StartTimeHM], (int) $drop->id) >= 0
+                => ['kept_lesson_not_charged', '要留下的那堂還沒有在方案扣堂，請先替那堂補點名，否則合併後這堂課不會算到'],
             $moves && StudentSignIn::query()->where('ClassSessionID', $keep->id)->sharedLock()->exists()
                 => ['kept_lesson_sign_in_voided', '要留下的那堂點名曾被作廢，請先替那堂補點名'],
             $moves && count($signIns) > 1 => ['multiple_sign_ins', '要併掉的那堂有多筆點名，請先核對留下正確的一筆'],

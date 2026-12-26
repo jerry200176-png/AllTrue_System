@@ -35,7 +35,7 @@ final class ClassSessionContractReassigner
 {
     public const STATUSES = ['attended', 'completed', 'late', 'absent', 'leave', 'scheduled', 'cancelled'];
 
-    /** #6665, head office only (ClassSessionWaivedMove): the one side of the move that may be a 確認不收 contract. */
+    /** #6665, head office only (ClassSessionWaivedMove): a held lesson leaves a 確認不收 contract, which counted it once whatever its evidence; so must the plan. */
     public const OUT_OF_WAIVED = 'out';
     /** The undo of OUT_OF_WAIVED: the lesson was there before, so its evaluation's teacher and its debits are not judged again. */
     public const BACK_TO_WAIVED = 'back';
@@ -117,7 +117,7 @@ final class ClassSessionContractReassigner
                 ->where('SessionDeducted', 1)
                 ->exists();
             $hasOldPackageDebit = PackageDeductionService::hasPackageDebit($oldPkgId, (int) $session->id);
-            $isCharged = in_array(strtolower((string) $session->Status), ['attended', 'late'], true)
+            $isCharged = $waived === self::OUT_OF_WAIVED || in_array(strtolower((string) $session->Status), ['attended', 'late'], true)
                 || $hasDeductedSignIn
                 || $ledgerNet > 0
                 || $hasOldPackageDebit;

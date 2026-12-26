@@ -26,8 +26,7 @@ final class ClassSessionHqCorrection
     }
 
     /**
-     * Pay or accounts of the lesson's month are already settled in one of these campuses, or a settled pay run lists a lesson.
-     *
+     * Pay or accounts of the month are settled in one of these campuses, or a settled pay run lists a lesson.
      * @param list<int> $lessonIds
      * @param list<int> $campusIds
      */
@@ -51,7 +50,6 @@ final class ClassSessionHqCorrection
 
     /**
      * The exact rows a preview was computed from, as one hash: any change to any of them makes the token stale.
-     *
      * @param list<int> $lessonIds
      * @param list<int> $courseIds
      * @param list<int> $planIds

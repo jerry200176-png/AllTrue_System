@@ -137,8 +137,7 @@ final class LessonBalance
     }
 
     /**
-     * The counters exactly as stored, for a correction whose undo must return the very numbers, also where a recount gives
-     * others (#6665). Not for showing: read forCourses() or forPlans(). Locking reads; call inside a transaction.
+     * The counters exactly as stored, for an undo that must return the very numbers (#6665); not for showing. Locking reads.
      *
      * @param array<int|string> $studentClassIds
      * @param array<int|string> $packageIds
