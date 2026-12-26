@@ -4,9 +4,10 @@
 
 - 新增 `POST /api/v1/admin/lessons/mark-not-held`（主任限自己分校、超級管理員）：把過期、沒人點名的課標成取消，不補課、不扣堂、不動金額。沒有明確送 `dry_run: false` 就只是預覽。
 - 之後的自動排課（點名名單補堂、系統定期向前排課）也不會替這堂課補一堂；要補的話由主任手動加。還原後恢復原本算法。
-- 寫入時每一堂都要附上確認依據和預覽給的版本碼；沒附、或預覽後有變動，就拒絕那一堂。「沒點名」不等於「沒上課」，要有人確認。
+- 預覽列的是「候選」，不是「確認沒上」。寫入要帶那次預覽的 `preview_token`，並為每一堂附 `confirmations`：`{class_session_id, basis, basis_note}`。沒附的那一堂不動，回 `unconfirmed`；預覽後有變動的回 `changed_since_preview`。
+- `basis` 只有三種：`founder_ruling`、`director_statement`（這兩種要寫 `basis_note`）、`contract_closed_before_lesson`（系統用結案紀錄查證，結案日要在上課日當天或之前，查不到就拒絕）。依據和說明記在異動紀錄。
 - 有點名、有評量、已扣堂、已結清鎖定、連到別的學生的紀錄、綁著單次調課紀錄、或取消後無法復原的課，逐筆拒絕並回代碼。每一筆都能用原本的「復原取消」還原。
 - 資料檢查 `past_unmarked_lesson` 只列合約還開著的課；合約已停止的改列 `past_unmarked_lesson_closed_contract`。兩條都多一欄 `has_sign_in`，建議動作改成上面的預覽路徑。
 - 「沒上課」的標記記在系統的異動紀錄，不寫在備註，改備註不會影響。
-- 一般的改狀態：讀取後狀態已被別人改掉時，回 409 請重新整理，不再蓋過去。
+- 一般的改狀態、和已取消／請假課的備註編輯：讀取後狀態已被別人改掉時，回 409 請重新整理，不再蓋過去。
 - 沒有 migration。驗證：`LessonNotHeldTest`、`DataChecksTest`。

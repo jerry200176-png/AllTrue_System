@@ -979,23 +979,18 @@ class ClassSessionController extends Controller
         $newStatus = strtolower(trim((string) $data['status']));
 
         if ($currentStatus === $newStatus) {
-            if (in_array($newStatus, ['cancelled', 'leave', 'leave_adjusted', 'excused'], true)) {
-                $sameStatusReason = trim((string) ($data['reason'] ?? ''))
-                    ?: ($newStatus === 'cancelled'
-                        ? CourseLeaveCascadeService::VOID_REASON_CANCELLED
-                        : '單堂標記請假');
-                $this->voidAttendanceArtifacts(
-                    $session,
-                    $authUserId,
-                    $sameStatusReason
-                );
-            }
             // One transaction: a retimed package lesson's ledger fix commits or rolls back with its new time (#4455). Decide
             // against the row locked here (lesson first, a locking read), not the model loaded before an overlapping edit.
-            $session = DB::transaction(function () use ($session, $data) {
+            $session = DB::transaction(function () use ($session, $data, $newStatus, $authUserId) {
                 /** @var ClassSession|null $locked */
                 $locked = ClassSession::query()->whereKey($session->id)->lockForUpdate()->first();
                 abort_if($locked === null, 404, '找不到該堂次');
+                if (in_array($newStatus, ['cancelled', 'leave', 'leave_adjusted', 'excused'], true)) {
+                    // #6627: a restore that committed after the read above brought the attendance back; do not void it again.
+                    abort_if(strtolower(trim((string) $locked->Status)) !== $newStatus, 409, '這堂課已有新變更，請重新整理後再確認。');
+                    $this->voidAttendanceArtifacts($locked, $authUserId, trim((string) ($data['reason'] ?? ''))
+                        ?: ($newStatus === 'cancelled' ? CourseLeaveCascadeService::VOID_REASON_CANCELLED : '單堂標記請假'));
+                }
                 $this->applyTimeAndNoteUpdates($locked, $data);
 
                 return $locked;
@@ -1215,25 +1210,30 @@ class ClassSessionController extends Controller
             'class_session_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
             'reason' => ['required', 'string', 'max:200'],
             'dry_run' => ['sometimes', 'required', 'boolean'],
-            // A list of unmarked lessons is not a list of lessons that were not held: each write names its own basis and
-            // the exact state (`version`) the preview showed.
-            'confirmations' => ['required_if:dry_run,false', 'array', 'max:200'],
-            'confirmations.*.class_session_id' => ['required', 'integer', 'min:1', 'distinct'],
-            'confirmations.*.version' => ['required', 'string', 'max:64'],
-            'confirmations.*.basis' => ['required', 'string', 'max:200'],
+            'preview_token' => ['nullable', 'string', 'max:60000'],
+            // The preview lists candidates; a lesson is written only when someone names the basis for that lesson.
+            'confirmations' => ['nullable', 'array', 'max:200'],
+            'confirmations.*.class_session_id' => ['required', 'integer', 'distinct', 'in_array:class_session_ids.*'],
+            'confirmations.*.basis' => ['required', 'string', \Illuminate\Validation\Rule::in(LessonNotHeld::BASES)],
+            'confirmations.*.basis_note' => ['nullable', 'required_unless:confirmations.*.basis,' . LessonNotHeld::BASIS_CONTRACT_CLOSED, 'string', 'max:200'],
         ]);
+        $ids = array_values(array_map('intval', $input['class_session_ids']));
         // Only an explicit false writes.
         $dryRun = !in_array($input['dry_run'] ?? true, [false, 0, '0'], true);
         $campusIds = $request->attributes->get('auth_role') === 'super_admin' ? null
             : array_values(array_map('intval', (array) $request->attributes->get('auth_campus_ids', [])));
         $reason = trim((string) $input['reason']);
         $actorId = (int) ($request->attributes->get('auth_user')->id ?? 0);
-        $rows = $lessons->run(array_values(array_map('intval', $input['class_session_ids'])), $campusIds, $reason,
-            $dryRun ? null : array_column($input['confirmations'] ?? [], null, 'class_session_id'),
+        $previewed = $dryRun ? null : LessonNotHeld::openToken((string) ($input['preview_token'] ?? ''), $ids);
+        if (!$dryRun && $previewed === null) {
+            return response()->json(['message' => '請先預覽同一批課，再用那次預覽的 preview_token 寫入。', 'code' => 'preview_token_invalid'], 422);
+        }
+        $rows = $lessons->run($ids, $campusIds, $reason, $previewed, array_column($input['confirmations'] ?? [], null, 'class_session_id'),
             fn (ClassSession $session) => $this->cancelLesson($session, $actorId, $reason),
             fn (ClassSession $session): bool => $this->linkedScheduleExceptionIds($session) !== []);
 
-        return response()->json(['dry_run' => $dryRun, 'data' => $rows]);
+        return response()->json(['dry_run' => $dryRun, 'data' => array_map(static fn (array $row): array => array_diff_key($row, ['version' => 0]), $rows)]
+            + ($dryRun ? ['preview_token' => LessonNotHeld::token($rows)] : []));
     }
 
     /** One lesson becomes cancelled. A make-up lesson and the counters are the caller's decision. */

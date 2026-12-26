@@ -8,6 +8,7 @@ use App\Models\ClassSession;
 use App\Models\CoursePackage;
 use App\Models\PackageSessionLedger;
 use App\Models\ScheduleAuditLog;
+use App\Models\SecurityAuditEvent;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
@@ -18,6 +19,7 @@ use App\Services\Scheduling\ContractSessionSchedule;
 use App\Services\Scheduling\LessonNotHeld;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
@@ -50,12 +52,12 @@ final class LessonNotHeldTest extends TestCase
     {
         $lesson = $this->lesson($this->course(), -3);
         $before = $this->state();
-        $want = ['class_session_id' => $lesson->id, 'eligible' => true, 'refusal' => null, 'before' => ['status' => 'scheduled'], 'after' => ['status' => 'cancelled'],
-            'version' => $this->mark([$lesson->id])->json('data.0.version')];
-        $this->assertSame(40, strlen($want['version']));
+        $want = ['class_session_id' => $lesson->id, 'eligible' => true, 'refusal' => null, 'before' => ['status' => 'scheduled'], 'after' => ['status' => 'cancelled']];
 
         foreach ([[], ['dry_run' => true], ['dry_run' => 1]] as $flag) {
-            $this->mark([$lesson->id], $flag)->assertOk()->assertExactJson(['dry_run' => true, 'data' => [$want]]);
+            $preview = $this->mark([$lesson->id], $flag)->assertOk()->json();
+            $this->assertIsString($preview['preview_token']);
+            $this->assertSame(['dry_run' => true, 'data' => [$want]], array_diff_key($preview, ['preview_token' => 0]));
         }
         foreach ([null, '', 'no'] as $bad) {
             $this->mark([$lesson->id], ['dry_run' => $bad])->assertStatus(422);
@@ -257,34 +259,108 @@ final class LessonNotHeldTest extends TestCase
         $this->assertEqualsCanonicalizing([$marked->id, $again->id], LessonNotHeld::rowsOf([(int) $course->ID])->pluck('id')->all());
     }
 
-    /** A write needs a basis for each lesson and the version the preview showed; an unmarked lesson is not "not held" by itself. */
+    /** The preview only lists candidates: a write takes its token and a basis per lesson, and leaves every other row alone. */
     public function test_a_write_confirms_each_lesson_as_the_preview_showed_it(): void
     {
         $course = $this->course();
-        [$ok, $silent, $edited, $stopped] = array_map(fn (int $day): ClassSession => $this->lesson($course, $day), [-3, -4, -5, -6]);
+        [$ok, $silent, $edited, $attended, $stopped] = array_map(fn (int $day): ClassSession => $this->lesson($course, $day), [-3, -4, -5, -6, -7]);
         $other = $this->course();
         DB::table('ClassSession')->where('id', $stopped->id)->update(['StudentClassID' => $other->ID]);
-        $ids = [$ok->id, $silent->id, $edited->id, $stopped->id];
-        $this->mark($ids, ['dry_run' => false, 'confirmations' => null])->assertStatus(422);
-        $confirmations = $this->confirmations($ids);
-        foreach (['version', 'basis', 'class_session_id'] as $field) {
-            $this->mark($ids, ['dry_run' => false, 'confirmations' => [[$field => null] + $confirmations[0]]])->assertStatus(422);
+        $ids = [$ok->id, $silent->id, $edited->id, $attended->id, $stopped->id];
+        $token = $this->mark($ids)->assertOk()->json('preview_token');
+        $send = fn (array $body) => $this->mark($ids, $body + ['dry_run' => false, 'preview_token' => $token]);
+        $before = $this->state();
+
+        // No token, a forged one, and the token of a preview of other lessons.
+        $others = $this->mark([$ok->id])->json('preview_token');
+        foreach ([null, 'x', Crypt::encryptString('{"other":1}'), $others] as $bad) {
+            $send(['preview_token' => $bad])->assertStatus(422)->assertJsonPath('code', 'preview_token_invalid');
         }
-        unset($confirmations[1]);
+        // The basis is one of the listed ones, a person's word needs a note, and it is about a lesson of this request.
+        $good = $this->confirmation($ok->id);
+        foreach ([['class_session_id' => null], ['class_session_id' => 987654], ['basis' => null], ['basis' => '沒有點名紀錄'], ['basis_note' => null],
+            ['basis_note' => '  '], ['basis' => 'founder_ruling', 'basis_note' => null], ['basis_note' => str_repeat('a', 201)]] as $bad) {
+            $send(['confirmations' => [$bad + $good]])->assertStatus(422);
+        }
+        foreach ([null, []] as $none) {
+            $this->assertSame(array_fill(0, 5, LessonNotHeld::UNCONFIRMED), array_column($send(['confirmations' => $none])->assertOk()->json('data'), 'refusal'));
+        }
+        $this->assertSame($before, $this->state());
+
         DB::table('ClassSession')->where('id', $edited->id)->update(['EndTime' => '23:55:00']);
+        DB::table('ClassSession')->where('id', $attended->id)->update(['Status' => 'attended']);
         StudentClass::whereKey($other->ID)->update(['Stop' => 1]);
-
-        $rows = $this->mark($ids, ['dry_run' => false, 'confirmations' => array_values($confirmations)])->assertOk()->json('data');
-        $this->assertSame([null, LessonNotHeld::NOT_CONFIRMED, LessonNotHeld::CHANGED, LessonNotHeld::CHANGED], array_column($rows, 'refusal'));
-        $this->assertSame(['cancelled', 'scheduled', 'scheduled', 'scheduled'], array_map($this->statusOf(...), [$ok, $silent, $edited, $stopped]));
+        $rows = $send(['confirmations' => array_map($this->confirmation(...), [$ok->id, $edited->id, $attended->id, $stopped->id])])->assertOk()->json('data');
+        $this->assertSame([null, LessonNotHeld::UNCONFIRMED, LessonNotHeld::CHANGED, LessonNotHeld::CHANGED, LessonNotHeld::CHANGED], array_column($rows, 'refusal'));
+        $this->assertSame(['cancelled', 'scheduled', 'scheduled', 'attended', 'scheduled'], array_map($this->statusOf(...), [$ok, $silent, $edited, $attended, $stopped]));
         $audit = ScheduleAuditLog::where('session_id', $ok->id)->latest('id')->firstOrFail();
-        $this->assertSame(['not_held', '當天停課', "老師確認 {$ok->id}"], [$audit->new_data['source'], $audit->new_data['reason'], $audit->new_data['basis']]);
+        $this->assertEquals(['source' => 'not_held', 'reason' => '當天停課', 'basis' => 'director_statement', 'basis_note' => "主任確認 {$ok->id}", 'contract_closed_on' => null],
+            array_intersect_key($audit->new_data, array_flip(['source', 'reason', 'basis', 'basis_note', 'contract_closed_on'])));
 
-        // Evidence that arrived after the preview is judged again, whatever the version says.
+        // A sign-in that arrived after the preview leaves the lesson row as it was, and is judged again.
         $late = $this->lesson($course, -9);
-        $confirmations = $this->confirmations([$late->id]);
+        $token = $this->mark([$late->id])->json('preview_token');
         $this->signIn($course, $late);
-        $this->mark([$late->id], ['dry_run' => false, 'confirmations' => $confirmations])->assertJsonPath('data.0.refusal', LessonNotHeld::SIGN_IN);
+        $this->mark([$late->id], ['dry_run' => false, 'preview_token' => $token, 'confirmations' => [$this->confirmation($late->id)]])
+            ->assertJsonPath('data.0.refusal', LessonNotHeld::SIGN_IN);
+    }
+
+    /** "The contract had closed by then" is checked against the close on record, not taken from the caller or from EndDate. */
+    public function test_a_closed_contract_basis_is_verified(): void
+    {
+        $close = function (StudentClass $course, string $on, string $event = 'student_class.closed'): void {
+            Carbon::setTestNow(Carbon::parse("{$on} 10:00:00", 'Asia/Taipei'));
+            SecurityAuditEvent::append($event, 'success', ['subject_type' => 'student_class', 'subject_id' => $course->ID], ['reason_code' => 'completed'], true);
+            Carbon::setTestNow(Carbon::parse('2026-12-25 09:00:00', 'Asia/Taipei'));
+        };
+        $closed = ['Stop' => 1, 'closed_reason' => 'completed', 'EndDate' => '2026-12-01'];
+        $lesson = null;
+        $try = function (StudentClass $course) use (&$lesson): ?string {
+            $lesson = $this->lesson($course, -5); // 2026-12-20
+
+            return $this->mark([$lesson->id], ['dry_run' => false, 'confirmations' => [['class_session_id' => $lesson->id, 'basis' => 'contract_closed_before_lesson']]])
+                ->assertOk()->json('data.0.refusal');
+        };
+        foreach (['2026-12-19' => null, '2026-12-20' => null, '2026-12-21' => LessonNotHeld::NOT_CLOSED] as $on => $refusal) {
+            $close($course = $this->course($closed), $on);
+            $this->assertSame($refusal, $try($course), $on);
+            $this->assertSame($refusal === null ? 'cancelled' : 'scheduled', $this->statusOf($lesson));
+            if ($refusal === null) {
+                $this->assertSame($on, ScheduleAuditLog::where('session_id', $lesson->id)->latest('id')->firstOrFail()->new_data['contract_closed_on']);
+            }
+        }
+        // No close record (EndDate alone proves nothing), a contract that runs, a pause, an old monthly pause, and an undone close.
+        $this->assertSame(LessonNotHeld::NOT_CLOSED, $try($this->course($closed)));
+        foreach ([['Stop' => 0, 'closed_reason' => null], ['closed_reason' => null], ['ScheduleMode' => 'date']] as $state) {
+            $close($course = $this->course($state + $closed), '2026-12-10');
+            $this->assertSame(LessonNotHeld::NOT_CLOSED, $try($course), (string) json_encode($state));
+        }
+        $close($course = $this->course($closed), '2026-12-10');
+        $close($course, '2026-12-11', 'student_class.close_reopened');
+        $this->assertSame(LessonNotHeld::NOT_CLOSED, $try($course));
+    }
+
+    /** One rule, read by row in PHP (flag) and by contract in SQL (rowsOf): both give the same answer for every kind of row. */
+    public function test_the_two_readers_of_the_mark_agree(): void
+    {
+        $course = $this->course();
+        $patch = fn (ClassSession $lesson, array $body) => $this->flushHeaders()->withToken($this->director)
+            ->patchJson("/api/v1/class-sessions/{$lesson->id}", $body + ['status' => 'cancelled'])->assertOk();
+        $lessons = array_map(fn (int $i): ClassSession => $this->lesson($course, -3 - $i), range(0, 6));
+        [$marked, $edited, $restored, $ordinary, $lookalike, $recancelled] = $lessons; // the seventh is never touched
+        foreach ([$marked, $edited, $restored, $recancelled] as $lesson) {
+            $this->write($lesson, null);
+        }
+        $patch($edited, ['note' => '改過']);
+        $this->restore($restored);
+        $this->restore($recancelled);
+        $patch($ordinary, []);
+        $patch($lookalike, ['note' => 'not-held', 'reason' => 'not_held']);
+        $patch($recancelled, []);
+
+        $want = [$marked->id, $edited->id];
+        $this->assertSame($want, array_column(array_values(array_filter($lessons, $this->isMarked(...))), 'id'));
+        $this->assertEqualsCanonicalizing($want, LessonNotHeld::rowsOf([(int) $course->ID])->pluck('id')->all());
     }
 
     /** Cancelling this lesson also cancels its one-off schedule row, and restore does not bring that row back. */
@@ -313,24 +389,41 @@ final class LessonNotHeldTest extends TestCase
         $this->signIn($course, $taught);
         $this->debit($course, $taught, 'deduct');
         PackageSessionLedger::create(['package_id' => $plan->id, 'student_class_id' => $course->ID, 'class_session_id' => $taught->id, 'delta' => -1, 'reason' => 'attendance']);
-        DB::table('schedules')->insert(['student_course_id' => $course->ID, 'student_id' => $course->StudentID, 'teacher_id' => 2, 'branch_id' => $this->campus->id,
-            'day_of_week' => 5, 'schedule_date' => $lesson->SessionDate, 'start_time' => '23:00', 'end_time' => '23:50', 'status' => 'scheduled', 'subject' => '數學', 'type' => 'normal',
-            'created_at' => now(), 'updated_at' => now()]);
+        $slot = ['student_course_id' => $course->ID, 'student_id' => $course->StudentID, 'teacher_id' => 2, 'branch_id' => $this->campus->id, 'day_of_week' => 5,
+            'start_time' => '23:00', 'end_time' => '23:50', 'subject' => '數學', 'type' => 'normal', 'created_at' => now(), 'updated_at' => now()];
+        $origin = DB::table('schedules')->insertGetId(['schedule_date' => $lesson->SessionDate, 'status' => 'scheduled'] + $slot);
+        DB::table('schedules')->insert(['schedule_date' => '2027-01-02', 'status' => 'scheduled', 'original_schedule_id' => $origin] + $slot); // a make-up linked to it
         \App\Services\SessionDeductionService::recomputeCounters((int) $course->ID); // restore recounts, so start from a right count
-        $rows = static fn (): array => array_map(static fn (string $table): array => DB::table($table)->get()->map(static function ($row): array {
-            $row = (array) $row;
-            unset($row['updated_at'], $row['MDate'], $row['Note']);
-
-            return $row;
-        })->all(), array_combine($tables = ['ClassSession', 'StudentClass', 'course_packages', 'schedules', 'session_deduction_ledger', 'package_session_ledger',
-            'StudentSingIn', 'LearningRecord', 'Invoice', 'Payment'], $tables));
+        // Every table of the database, so a new one is covered too. Restore adds to the note, and touched rows get a new time.
+        $tables = array_map(static fn ($row): string => (string) current((array) $row), DB::select('SHOW TABLES'));
+        $rows = static fn (): array => array_combine($tables, array_map(static fn (string $table): array => DB::table($table)->get()->map(static fn ($row): array =>
+            array_diff_key((array) $row, ['updated_at' => 0, 'MDate' => 0] + ($table === 'ClassSession' ? ['Note' => 0] : [])))->all(), $tables));
+        $changed = static fn (array $a, array $b): array => array_values(array_filter($tables, static fn (string $table): bool => $a[$table] !== $b[$table]));
         $before = $rows();
+        $this->assertCount(2, $before['schedules']);
 
         $this->write($lesson, null);
-        $marked = $rows();
-        $this->assertSame(['ClassSession'], array_keys(array_filter($before, static fn (array $table, string $name): bool => $table !== $marked[$name], ARRAY_FILTER_USE_BOTH)));
+        $this->assertEqualsCanonicalizing(['ClassSession', 'schedule_audit_logs'], $changed($before, $rows()));
         $this->restore($lesson);
-        $this->assertSame($before, $rows());
+        $this->assertSame(['schedule_audit_logs'], $changed($before, $rows()));
+    }
+
+    /** A same-status edit that read "cancelled" before a restore committed must not void the attendance the restore brought back. */
+    public function test_a_same_status_edit_that_lost_the_race_to_a_restore_is_refused(): void
+    {
+        $course = $this->course();
+        $lesson = $this->lesson($course, -3, 'cancelled');
+        $raced = false;
+        ClassSession::retrieved(function (ClassSession $row) use ($course, $lesson, &$raced): void {
+            if (!$raced && (int) $row->id === $lesson->id) {
+                $raced = true;
+                DB::table('ClassSession')->where('id', $lesson->id)->update(['Status' => 'attended']);
+                $this->signIn($course, $lesson);
+            }
+        });
+        $this->flushHeaders()->withToken($this->director)->patchJson("/api/v1/class-sessions/{$lesson->id}", ['status' => 'cancelled', 'note' => 'x'])->assertStatus(409);
+        $this->assertTrue($raced);
+        $this->assertSame(1, DB::table('StudentSingIn')->where('ClassSessionID', $lesson->id)->whereNull('VoidedAt')->count());
     }
 
     /** The ordinary status change decides on the status it locked, not on the one it read before a mark committed. */
@@ -442,7 +535,7 @@ final class LessonNotHeldTest extends TestCase
         $own = $this->lesson($this->course(), -3);
 
         $rows = $this->mark([$theirs->id, 987654, $own->id], ['dry_run' => false])->assertOk()->json('data');
-        $hidden = ['eligible' => false, 'refusal' => LessonNotHeld::NOT_FOUND, 'before' => ['status' => null], 'after' => ['status' => null], 'version' => null];
+        $hidden = ['eligible' => false, 'refusal' => LessonNotHeld::NOT_FOUND, 'before' => ['status' => null], 'after' => ['status' => null]];
         $this->assertSame([['class_session_id' => $theirs->id] + $hidden, ['class_session_id' => 987654] + $hidden], array_slice($rows, 0, 2));
         $this->assertTrue($rows[2]['eligible']);
         $this->assertSame(['scheduled', 'cancelled'], [$this->statusOf($theirs), $this->statusOf($own)]);
@@ -506,7 +599,7 @@ final class LessonNotHeldTest extends TestCase
         $this->mark([$lesson->id], ['dry_run' => false], $this->token('T', (int) $this->campus->id))->assertForbidden();
         foreach ([['reason' => null], ['reason' => '   '], ['reason' => str_repeat('a', 201)], ['class_session_ids' => []], ['class_session_ids' => range(1, 201)],
             ['class_session_ids' => [$lesson->id, $lesson->id]], ['class_session_ids' => ['x']]] as $bad) {
-            $this->mark([$lesson->id], $bad + ['dry_run' => false, 'confirmations' => $this->confirmations([$lesson->id])])->assertStatus(422);
+            $this->mark([$lesson->id], $bad + ['dry_run' => false] + $this->confirmed([$lesson->id]))->assertStatus(422);
         }
         $this->assertSame('scheduled', $this->statusOf($lesson));
     }
@@ -541,23 +634,26 @@ final class LessonNotHeldTest extends TestCase
             ->update(['new_data' => DB::raw("JSON_REMOVE(new_data, '$.source')")]));
     }
 
+    /** @return array{class_session_id: int, basis: string, basis_note: string} */
+    private function confirmation(int $id): array
+    {
+        return ['class_session_id' => $id, 'basis' => 'director_statement', 'basis_note' => "主任確認 {$id}"];
+    }
+
     /**
      * @param list<int> $ids
-     * @return list<array{class_session_id: int, version: string, basis: string}> a hidden lesson gets a guessed version
+     * @return array{preview_token: string, confirmations: list<array<string, mixed>>} what a write needs after a preview of these lessons
      */
-    private function confirmations(array $ids, ?string $token = null): array
+    private function confirmed(array $ids, ?string $token = null): array
     {
-        $rows = $this->mark($ids, [], $token)->json('data') ?? [];
-
-        return array_values(array_map(static fn (array $row): array => ['class_session_id' => $row['class_session_id'], 'version' => $row['version'] ?? 'guess',
-            'basis' => "老師確認 {$row['class_session_id']}"], $rows));
+        return ['preview_token' => (string) $this->mark($ids, [], $token)->json('preview_token'), 'confirmations' => array_map($this->confirmation(...), $ids)];
     }
 
     /** @param list<int> $ids */
     private function mark(array $ids, array $body = [], ?string $token = null): TestResponse
     {
-        if (($body['dry_run'] ?? null) === false && !array_key_exists('confirmations', $body)) {
-            $body['confirmations'] = $this->confirmations($ids, $token);
+        if (($body['dry_run'] ?? null) === false) {
+            $body += $this->confirmed($ids, $token);
         }
 
         return $this->flushHeaders()->withToken($token ?? $this->director)
