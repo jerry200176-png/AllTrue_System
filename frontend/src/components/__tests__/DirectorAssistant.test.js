@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { h, KeepAlive, reactive } from 'vue';
 import DirectorAssistant from '../DirectorAssistant.vue';
+import { ASSISTANT_EXAMPLES } from '../../lib/directorAssistant.js';
 import { invalidateRequestScope } from '../../lib/requestScope.js';
 
 const reply = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
@@ -240,6 +241,14 @@ describe('DirectorAssistant (#6468)', () => {
     await halves[1].trigger('click');
     await flushPromises();
     expect(view.emitted('navigate')[0][0].action).toMatchObject({ intent: 'reschedule', sessionId: 7, newDate: '2027-01-01', newStart: '18:00' });
+  });
+
+  it.each(['王小明 以後不要換老師', '王小明 下週三 都不要換老師'])('opens nothing and offers no change of that lesson for: %s', async (text) => {
+    await open();
+    await send(text);
+    expect(log()).toContain('看不懂「不」');
+    expect(view.findAll('[role="log"] button').map((button) => button.text())).toEqual(ASSISTANT_EXAMPLES); // the fixed examples, nothing about that lesson
+    expect(view.emitted('navigate')).toBeUndefined();
   });
 
   it('asks which of two contracts for one subject, and hands over the one that was tapped', async () => {

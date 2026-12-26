@@ -170,6 +170,8 @@ export function parseTeacherChange(text, ctx) {
   const r = read(text, ctx);
   const moves = MOVES.some((pattern) => pattern.test(r.marked));
   if (/[每都]|以後|之後|固定|長期/.test(text)) {
+    const unread = r.unread.replace(/[每都次]|固定|長期|週|周|星期|禮拜/g, '');
+    if (unread) return no(`看不懂「${unread}」，請拿掉或換個寫法。`); // 「以後不要換」: no button may leave the 「不」 out
     const ids = unique(r.all.filter(({ studentName }) => studentName === r.name).map(({ studentId }) => studentId));
     return no('這裡一次只換一堂課的老師。以後都要換，請到課程管理改。', [
       { name: '打開課程管理', open: { target: 'course-mgmt', studentId: ids.length === 1 ? ids[0] : undefined, studentName: r.name } },

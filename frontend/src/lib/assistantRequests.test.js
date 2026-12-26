@@ -118,6 +118,21 @@ describe('換老師 (#6468)', () => {
     expect(change('張大同 以後都換老師').choices[0].open.studentId).toBe(3);
   });
 
+  // Review of 2286a5c: 「以後」 and 「都」 were answered before the 「不」 was, with a button that did the opposite.
+  it.each([
+    '王小明 以後不要換老師', '王小明 下週三 都不要換老師', '王小明 以後都不用換老師', '王小明 每週三 別換老師', '王小明 固定不換老師', '王小明 之後取消換老師',
+    '王小明 以後不要換陳老師', '王小明 以後不要讓黃老師代課', '王曉明 以後都換老師',
+  ])('offers no change for a long-term sentence with a 「不」 or an unknown word: %s', (text) => {
+    expect(readAssistantSentence(text).kind).toBe('teacher');
+    const result = change(text);
+    expect([result.ok, result.understood, result.choices]).toEqual([false, false, []]);
+    expect(result.message).toContain('看不懂');
+  });
+
+  it.each(['王小明 以後都換老師', '王小明 以後都要換成黃老師', '王小明 每週都換老師', '王小明 每個星期三 換老師', '王小明 長期換老師', '王小明 固定換黃老師', '王小明 每次都換老師', '王小明 以後換別的老師'])('still leads a long-term change to the course page: %s', (text) => {
+    expect(change(text)).toMatchObject({ ok: false, understood: true, choices: [{ name: '打開課程管理', open: { studentId: 1 } }, { name: '只換一堂' }] });
+  });
+
   it.each(['王小明 下週三 不要換老師', '王小明 下週三 沒有要換老師', '王小明 下週三 請假 換老師', '趙一 換老師'])('never opens a lesson for: %s', (text) => {
     expect(change(text).ok).toBe(false);
   });
