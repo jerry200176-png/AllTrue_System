@@ -114,7 +114,7 @@ function readWhen(r, ending) {
   return { dates, from: times[0]?.value || part[0], to: times.length ? times[1]?.value : part[1] };
 }
 
-/** `ctx` is { sessions, teachers: [{ id, name }], today }. Success names one lesson, and the new teacher if one was said. */
+/** `ctx` is { sessions, teachers: [{ id, name }], today, courseId: the contract that was tapped, if any }. Success names one lesson, and the new teacher if one was said. */
 export function parseTeacherChange(text, ctx) {
   const ending = '換老師';
   const r = read(text, ctx);
@@ -157,16 +157,22 @@ export function parseSlotSearch(text, ctx, now = '00:00') {
   const at = (when) => ({ name: when, sentence: sentenceFor(r, ending, { when: [when, ...r.when.filter(({ type }) => type === 'time' || type === 'part').map(({ raw }) => raw)].join(' ') }) });
   if (!ask.dates) return no(`要找${r.name}哪一天的時段？`, ['今天', '明天', '這週', '下週'].map(at), true);
   const lessons = r.name ? r.all.filter(({ studentName }) => studentName === r.name) : [];
-  const courses = lessons.filter((lesson) => lesson.id && (!r.subject || subjectOf(lesson) === r.subject));
-  const subjects = unique(courses.map(subjectOf));
-  if (subjects.length > 1) return no(`${r.name}要排哪一科？`, subjects.map((subject) => ({ name: subject, sentence: sentenceFor(r, ending, { subject }) })), true);
-  const lesson = courses.find(({ date }) => date >= r.today) || courses[courses.length - 1] || null;
+  const usable = lessons.filter((lesson) => lesson.id && (!r.subject || subjectOf(lesson) === r.subject) && (!ctx.courseId || lesson.studentClassId === ctx.courseId));
+  const ahead = usable.filter(({ date }) => date >= r.today);
+  // One lesson per contract: the added lesson is counted on that contract, so two contracts are never told apart by guessing.
+  const contracts = [...new Map((ahead.length ? ahead : usable).map((lesson) => [lesson.studentClassId, lesson]).reverse()).values()].reverse();
+  if (contracts.length > 1) {
+    return no(`${r.name}要加在哪一門課？`, contracts.map((one) => ({ name: `${subjectOf(one)} ${spokenDate(one.date)}${hm(one.startTime)} ${one.teacherName || ''}`.trim(),
+      sentence: sentenceFor(r, ending, { subject: subjectOf(one) }), courseId: one.studentClassId })), true);
+  }
+  const lesson = contracts[0] || null;
   const usual = lesson?.endTime ? lengthOf(lesson) : 0;
-  const minutes = Math.min(usual >= 30 ? usual : 120, ask.to ? Math.max(30, minutesOf(ask.to) - minutesOf(ask.from)) : Infinity);
+  const minutes = usual >= 30 ? usual : 120; // the length the window opens with, also when a shorter time was typed
   const days = ask.dates.map((date) => {
     const from = ask.from || (dayOfWeekFromDate(date) > 5 ? '09:00' : '16:00'); // a weekday starts after school, like the slot finder on the course form
     const soonest = date === r.today ? clock(Math.ceil((minutesOf(now) + 1) / 30) * 30) : from;
-    return { date, from: soonest > from ? soonest : from, to: ask.to || (ask.from && !/以後|之後/.test(text) ? clock(minutesOf(from) + minutes) : '21:30') };
+    const until = ask.to && minutesOf(ask.to) - minutesOf(from) >= minutes ? ask.to : clock(minutesOf(from) + minutes);
+    return { date, from: soonest > from ? soonest : from, to: ask.to ? until : (ask.from && !/以後|之後/.test(text) ? clock(minutesOf(from) + minutes) : '21:30') };
   });
   return { ok: true, name: r.name, days, minutes, lessons, lesson, teachers: r.matches, others: ['這週', '下週', '下下週'].filter((week) => !said(r).includes(week)).map(at) };
 }

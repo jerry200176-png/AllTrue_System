@@ -81,9 +81,9 @@ describe('useScheduleSentence (#6468)', () => {
 
   it('opens the add-lesson window at the new time, and the empty add window without a lesson', async () => {
     const report = vi.fn();
-    const { deps, committed } = setup({ action: { ...move, intent: 'add-lesson', newTeacherId: 5, report } });
+    const { deps, committed } = setup({ action: { ...move, intent: 'add-lesson', newTeacherId: 5, minutes: 90, report } });
     await nextTick();
-    expect(deps.modalForm.value).toEqual({ action_date: '2027-01-01', start_time: '18:00', teacher_id: 5 });
+    expect(deps.modalForm.value).toEqual({ action_date: '2027-01-01', start_time: '18:00', teacher_id: 5, duration_hours: 1.5 });
     committed(deps.extraForm.value);
     expect(report.mock.calls).toEqual([['confirmed']]);
     scope.stop();

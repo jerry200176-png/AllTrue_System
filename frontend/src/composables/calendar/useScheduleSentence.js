@@ -74,7 +74,7 @@ export function useScheduleSentence({
   if (getCurrentInstance()) onDeactivated(abandon); // a kept-alive page does not see App drop the action
 
   const openFromSentence = (wanted, lesson) => {
-    const { intent, date, newDate, newStart, newTeacherId, report } = wanted;
+    const { intent, date, newDate, newStart, newTeacherId, minutes, report } = wanted;
     selectLesson(lesson, date);
     if (!showModal.value) { // the card click refused this lesson and has said why
       report?.('not_opened');
@@ -86,7 +86,7 @@ export function useScheduleSentence({
     }
     if (intent === 'substitute') return openDialog(wanted, () => openSubstituteV2Modal(newTeacherId), showSubstituteV2Modal, substituteV2Context);
     if (intent === 'add-lesson') {
-      Object.assign(modalForm.value, { action_date: newDate, start_time: newStart, teacher_id: newTeacherId });
+      Object.assign(modalForm.value, { action_date: newDate, start_time: newStart, teacher_id: newTeacherId, duration_hours: minutes / 60 });
       return openDialog(wanted, openExtraLesson, showExtraModal, extraForm);
     }
     if (!openDialog(wanted, openRescheduleModal, showRescheduleModal, rescheduleForm)) return;

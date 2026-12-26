@@ -7,7 +7,7 @@ const today = '2026-12-24';
 const lesson = (id, studentId, studentName, date, startTime, endTime, subjectName, teacherId, extra = {}) => ({ id, studentClassId: id * 10, studentId, studentName, date, startTime, endTime, subjectName, teacherId, status: 'scheduled', ...extra });
 const sessions = [
   lesson(1, 1, '王小明', '2026-12-30', '16:00', '18:00', 'Math', 11),
-  lesson(2, 1, '王小明', '2027-01-06', '16:00', '18:00', 'Math', 11),
+  lesson(2, 1, '王小明', '2027-01-06', '16:00', '18:00', 'Math', 11, { studentClassId: 10 }),
   lesson(3, 2, '李華', '2026-12-25', '18:00', '19:30', 'English', 12),
   lesson(4, 2, '李華', '2026-12-28', '19:00', '20:30', 'Math', 11),
   lesson(5, 3, '張大同', '2026-12-28', '18:00', '20:00', 'Physics', 12),
@@ -81,12 +81,29 @@ describe('找時段 (#6468)', () => {
 
   it.each([
     ['王小明有沒有空', '哪一天', ['今天', '明天', '這週', '下週']], ['找時段', '哪一天', ['今天', '明天', '這週', '下週']],
-    ['張同學下週有空嗎', '是哪一位', ['張大同', '張小美']], ['李華下週找時段', '哪一科', ['英文', '數學']],
+    ['張同學下週有空嗎', '是哪一位', ['張大同', '張小美']], ['李華下週找時段', '哪一門課', ['英文 12/25（週五）18:00', '數學 12/28（週一）19:00']],
     ['昨天有空嗎', '已經過了', ['今天', '明天', '下週']], ['王小明下週三沒有空', '看不懂「沒」', []],
   ])('asks instead of guessing: %s', (text, words, names) => {
     const result = search(text);
     expect(result.message).toContain(words);
     expect(result.choices.map(({ name }) => name)).toEqual(names);
+  });
+
+  it('asks which contract when two are for the same subject, and keeps to the one tapped', () => {
+    const second = lesson(8, 1, '王小明', '2026-12-31', '16:00', '17:00', 'Math', 12);
+    for (const rows of [[...sessions, second], [second, ...sessions]]) {
+      const two = { ...ctx, sessions: rows };
+      const { ok, choices } = parseSlotSearch('王小明 下週 找時段', two);
+      expect([ok, choices.map(({ courseId }) => courseId).sort()]).toEqual([false, [10, 80]]);
+      expect(parseSlotSearch(choices[0].sentence, { ...two, courseId: 80 })).toMatchObject({ ok: true, minutes: 60, lesson: { id: 8 } });
+    }
+  });
+
+  it('checks the whole lesson when the typed time is shorter', () => {
+    const plan = search('王小明 下週二 18:00到19:00 找時段');
+    expect(plan).toMatchObject({ minutes: 120, days: [{ from: '18:00', to: '20:00' }] });
+    const busy = { '2026-12-29': { 11: [{ start_time: '19:00', end_time: '20:00', campus_id: 3, class_type: 'one_on_one', remaining_capacity: 0 }] } };
+    expect(suggestSlots(plan, teachers, busy, 3)).toEqual([]);
   });
 
   it('offers only free time, the usual teacher first, and never over the student\'s own lesson', () => {

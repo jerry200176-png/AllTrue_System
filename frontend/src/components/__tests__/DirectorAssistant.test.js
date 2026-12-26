@@ -202,7 +202,7 @@ describe('DirectorAssistant (#6468)', () => {
     const slot = view.findAll('[role="log"] button');
     expect(slot.map((button) => button.text())).toEqual(['12/30（週三）18:00 陳大文']);
     await slot[0].trigger('click');
-    expect(view.emitted('navigate')[0][0].action).toMatchObject({ intent: 'add-lesson', sessionId: 7, newDate: '2026-12-30', newStart: '18:00', newTeacherId: 21 });
+    expect(view.emitted('navigate')[0][0].action).toMatchObject({ intent: 'add-lesson', sessionId: 7, newDate: '2026-12-30', newStart: '18:00', newTeacherId: 21, minutes: 120 });
     await send('找下週能排的時段');
     await view.findAll('[role="log"] button')[0].trigger('click');
     expect(view.emitted('navigate')[1][0].action).toMatchObject({ intent: 'new-course', dow: 1, newDate: '2026-12-28', newStart: '16:00', newTeacherId: 21 });

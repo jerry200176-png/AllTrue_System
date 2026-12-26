@@ -26,7 +26,7 @@
         <span v-if="item.answer" class="tw:block tw:font-semibold">{{ item.answer }}</span>
         <span v-else role="status" class="tw:block tw:font-semibold">正在看課表…</span>
         <span v-if="item.choices.length" class="tw:mt-2 tw:flex tw:flex-wrap tw:gap-2">
-          <Button v-for="choice in item.choices" :key="choice.sentence || choice.name" type="button" variant="outline" class="tw:h-auto tw:min-h-11 tw:max-w-full tw:whitespace-normal tw:text-tpl-body" :disabled="busy" @click="choice.open ? choice.open() : send(choice.sentence)">{{ choice.name }}</Button>
+          <Button v-for="choice in item.choices" :key="choice.name + choice.sentence" type="button" variant="outline" class="tw:h-auto tw:min-h-11 tw:max-w-full tw:whitespace-normal tw:text-tpl-body" :disabled="busy" @click="choice.open ? choice.open() : send(choice.sentence, choice.courseId)">{{ choice.name }}</Button>
         </span>
       </li>
     </ul>
@@ -136,7 +136,7 @@ async function readBusy(days, teachers) {
   return busy;
 }
 
-async function send(sentence) {
+async function send(sentence, courseId = null) {
   const asked = sentence.trim();
   if (!asked || busy.value) return;
   text.value = asked; // stays in the box until it is understood, so it can be corrected
@@ -173,7 +173,7 @@ async function send(sentence) {
       record(Boolean(name));
       return say(...(name ? askWhatFor(name) : offer(request.answer)));
     }
-    const ctx = { sessions: lessons, teachers, today };
+    const ctx = { sessions: lessons, teachers, today, courseId };
     const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit' }).format(new Date());
     const result = request.kind === 'teacher' ? parseTeacherChange(asked, ctx)
       : request.kind === 'slots' ? parseSlotSearch(asked, ctx, time) : parseScheduleSentence(asked, lessons, today);
@@ -182,8 +182,8 @@ async function send(sentence) {
       const choices = result.choices?.map((choice) => (choice.open ? { ...choice, open: () => emit('navigate', choice.open) } : choice));
       return say(...(choices?.length ? [result.message, { choices }] : offer(result.message)));
     }
-    const go = ({ intent, lesson, newDate, newStart, newTeacherId }, report) => emit('navigate', { target: 'calendar', studentId: lesson?.studentId, courseId: lesson?.studentClassId, date: lesson?.date,
-      action: { intent, branchId, courseId: lesson?.studentClassId, sessionId: lesson?.id, date: lesson?.date, startTime: lesson?.startTime, newDate, newStart, newTeacherId, dow: newDate && dayOfWeekFromDate(newDate), isCurrent, report } });
+    const go = ({ intent, lesson, newDate, newStart, newTeacherId, minutes }, report) => emit('navigate', { target: 'calendar', studentId: lesson?.studentId, courseId: lesson?.studentClassId, date: lesson?.date,
+      action: { intent, branchId, courseId: lesson?.studentClassId, sessionId: lesson?.id, date: lesson?.date, startTime: lesson?.startTime, newDate, newStart, newTeacherId, minutes, dow: newDate && dayOfWeekFromDate(newDate), isCurrent, report } });
     if (request.kind === 'slots') {
       const asking = result.teachers.length ? result.teachers : teachers;
       const slots = suggestSlots(result, asking, await readBusy(result.days, asking), branchId);
@@ -197,8 +197,8 @@ async function send(sentence) {
       }
       const report = record(true, result.lesson ? 'add-lesson' : 'calendar');
       const intent = result.lesson ? 'add-lesson' : 'new-course';
-      return say(`${known}這些時段老師有空，點一個就打開${result.lesson ? '加課' : '排課'}，按確認才會存。`, { done: true, choices: slots.map(({ date: newDate, start, teacher }) => ({
-        name: `${spokenDate(newDate)}${start} ${teacher.name}`, open: () => go({ intent, lesson: result.lesson, newDate, newStart: start, newTeacherId: teacher.id }, result.lesson ? report : undefined) })) });
+      return say(`${known}這些時段老師有空（一堂 ${result.minutes / 60} 小時），點一個就打開${result.lesson ? '加課' : '排課'}，按確認才會存。`, { done: true, choices: slots.map(({ date: newDate, start, teacher }) => ({
+        name: `${spokenDate(newDate)}${start} ${teacher.name}`, open: () => go({ intent, lesson: result.lesson, newDate, newStart: start, newTeacherId: teacher.id, minutes: result.minutes }, result.lesson ? report : undefined) })) });
     }
     const { lesson } = result;
     say(`帶你去看${lesson.studentName} ${spokenDate(lesson.date)}的課，按確認才會存。`, { done: true });
