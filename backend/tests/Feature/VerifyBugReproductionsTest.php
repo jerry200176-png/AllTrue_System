@@ -1136,8 +1136,8 @@ class VerifyBugReproductionsTest extends TestCase
     {
         $lesson = static fn (int $course, string $date, string $status = 'completed'): int => DB::table('ClassSession')->insertGetId([
             'StudentClassID' => $course, 'SessionDate' => $date, 'StartTime' => '10:00:00', 'EndTime' => '12:00:00', 'Status' => $status]);
-        $courseLedger = static fn (int $course, int $session, string $event) => DB::table('session_deduction_ledger')->insert(['student_class_id' => $course,
-            'class_session_id' => $session, 'event_type' => $event, 'source' => 'attendance', 'created_at' => now(), 'updated_at' => now()]);
+        $courseLedger = static fn (int $course, int $session, string $event, ?int $minutes = null) => DB::table('session_deduction_ledger')->insert(['student_class_id' => $course,
+            'class_session_id' => $session, 'event_type' => $event, 'minutes' => $minutes, 'source' => 'attendance', 'created_at' => now(), 'updated_at' => now()]);
         $count = fn (): int => $this->condition('package_under_debit')['count'];
         $single = $this->package();
         $course = $this->course(['PackageID' => $single]);
@@ -1152,6 +1152,12 @@ class VerifyBugReproductionsTest extends TestCase
         $courseLedger($course, $returned, 'reverse');
         $lesson($first, '2026-12-03');
         $lesson($second, '2026-12-03');
+        // Another contract's debit on the lesson is not this contract's; all minutes given back leaves nothing charged.
+        $courseLedger($this->course(), $lesson($course, '2026-12-06'), 'deduct');
+        $allBack = $lesson($course, '2026-12-07');
+        $courseLedger($course, $allBack, 'deduct', 90);
+        $courseLedger($course, $allBack, 'reverse', 30);
+        $courseLedger($course, $allBack, 'reverse', 60);
         $this->assertSame(0, $count());
 
         // The course paid for it and the package did not.
@@ -1161,11 +1167,16 @@ class VerifyBugReproductionsTest extends TestCase
         $lesson($first, '2026-12-05');
         $lesson($second, '2026-12-05', 'attended');
         $this->assertSame(2, $count());
+        // 90 minutes charged and 30 given back: one event each way, but 60 minutes are still charged.
+        $partly = $lesson($course, '2026-12-08');
+        $courseLedger($course, $partly, 'deduct', 90);
+        $courseLedger($course, $partly, 'reverse', 30);
+        $this->assertSame(3, $count());
 
         $tables = ['ClassSession', 'package_session_ledger', 'session_deduction_ledger', 'course_packages', 'StudentClass'];
         $state = static fn (): array => array_map(static fn (string $table): string => DB::table($table)->get()->toJson(), $tables);
         $before = $state();
-        $this->assertSame(2, $count());
+        $this->assertSame(3, $count());
         $this->assertSame($before, $state(), 'the check only reads');
     }
 }

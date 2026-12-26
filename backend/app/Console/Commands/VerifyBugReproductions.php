@@ -563,7 +563,9 @@ class VerifyBugReproductions extends Command
                 // (Note 'manual-match', PendingSwipeController::createSessionFromSwipe): that is self-study. A `completed` one
                 // may be left uncharged on purpose too (a matched swipe, or a lesson moved into the package; whether `completed`
                 // debits is an open billing decision). Both count only when the course ledger still carries their debit:
-                // charged on the course, missing on the package.
+                // charged on the course, missing on the package. That debit must be the lesson's own contract's
+                // (PackageDeductionService::chargedLessons); it is net minutes when every event records them, else the event count
+                // (a NULL means a whole lesson), so a part-lesson give-back mixed with NULL minutes is NOT covered.
                 'key' => 'package_under_debit',
                 'label' => 'Shared count-package attended/late (or course-debited completed) lessons/group slots since 2026-04-15 with no net package_session_ledger debit',
                 'issue' => '#6590', 'enforced' => false,
@@ -588,8 +590,11 @@ class VerifyBugReproductions extends Command
                               AND cs.SessionDate >= '2026-04-15'
                               AND ((LOWER(TRIM(COALESCE(cs.Status, ''))) IN ('attended', 'late') AND TRIM(COALESCE(cs.Note, '')) <> 'manual-match')
                                    OR (LOWER(TRIM(COALESCE(cs.Status, ''))) IN ('attended', 'late', 'completed')
-                                       AND (SELECT SUM(CASE d.event_type WHEN 'deduct' THEN 1 WHEN 'reverse' THEN -1 ELSE 0 END)
-                                            FROM session_deduction_ledger d WHERE d.class_session_id = cs.id) > 0))
+                                       AND (SELECT IF(SUM(d.minutes IS NULL) = 0,
+                                                       SUM(CASE d.event_type WHEN 'deduct' THEN d.minutes WHEN 'reverse' THEN -d.minutes ELSE 0 END),
+                                                       SUM(CASE d.event_type WHEN 'deduct' THEN 1 WHEN 'reverse' THEN -1 ELSE 0 END))
+                                            FROM session_deduction_ledger d
+                                            WHERE d.class_session_id = cs.id AND d.student_class_id = cs.StudentClassID) > 0))
                             GROUP BY p.id, charge_unit, is_group, cs.SessionDate, start_hm
                           ) u
                           WHERE (
