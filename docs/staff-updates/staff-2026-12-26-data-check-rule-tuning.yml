@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-26-data-check-rule-tuning
+    published_at: "2026-12-26"
+    audiences:
+      - super_admin
+    importance: digest
+    title: 作廢帳單的收據少報了
+    summary: 同一期已有付清的帳單，或合約已標已繳，就不再列。
+    items:
+      - category: improved
+        text: 帳務品質的「還有效的收據，帳單卻已作廢」只列還沒處理的。
+    source_refs:
+      - "changelog:2026-12-26:data-check-rule-tuning"

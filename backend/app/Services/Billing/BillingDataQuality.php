@@ -146,8 +146,13 @@ final class BillingDataQuality
                 . ' AND NOT EXISTS (SELECT 1 FROM StudentClass sc WHERE sc.ID = i.StudentClassID)', [], $billCols],
             'receipt_payment_missing' => [$report, "r.status = 'confirmed'"
                 . ' AND NOT EXISTS (SELECT 1 FROM Payment p WHERE p.id = r.payment_id)', [], $reportCols],
+            // Left out once settled some other way (#6627): the student's own contract is marked paid, or another live bill
+            // on it for the same month (no month on both = a count contract) is covered by its Payment rows.
             'receipt_on_void_bill' => [$report, "r.status = 'confirmed'"
-                . " AND EXISTS (SELECT 1 FROM Invoice i WHERE i.id = r.InvoiceID AND i.Status = 'void')", [], $reportCols],
+                . " AND EXISTS (SELECT 1 FROM Invoice v WHERE v.id = r.InvoiceID AND v.Status = 'void'"
+                . ' AND NOT EXISTS (SELECT 1 FROM StudentClass sc WHERE sc.ID = COALESCE(v.StudentClassID, r.StudentClassID) AND sc.StudentID = r.StudentID'
+                . " AND (sc.Paid = 1 OR EXISTS (SELECT 1 FROM Invoice i WHERE {$link} AND i.StudentID = r.StudentID AND i.billing_period <=> v.billing_period"
+                . " AND COALESCE(i.Status, '') <> 'estimate' AND i.TotalAmount <= " . Invoice::netPaidSql('i') . '))))', [], $reportCols],
             'items_not_total' => [$bill, "COALESCE(i.Status, '') <> 'void'"
                 . ' AND EXISTS (SELECT 1 FROM InvoiceItem ii WHERE ii.InvoiceID = i.id)'
                 . ' AND (SELECT SUM(ii.Amount) FROM InvoiceItem ii WHERE ii.InvoiceID = i.id) <> i.TotalAmount', [],

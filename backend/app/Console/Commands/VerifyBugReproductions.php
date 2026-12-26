@@ -485,7 +485,7 @@ class VerifyBugReproductions extends Command
                 // in-app #685: that extra lesson kept the student's new contract out of the slot (student_slot_conflict).
                 // contract_schedule_occupancy sums it with contracts below their count, and reads one-on-one only.
                 'key' => 'used_up_contract_with_future_lesson',
-                'label' => 'Open standalone count contracts with no lessons left that still hold a scheduled lesson from today on',
+                'label' => 'Open standalone count contracts, and shared lesson-count plans by the plan balance (`shared_plans` in detail), with no lessons left that still hold a scheduled lesson from today on',
                 'issue' => '#6576', 'enforced' => false,
                 'census' => ContractScheduleUsedUpCensus::class,
             ],

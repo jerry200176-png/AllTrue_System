@@ -8,6 +8,7 @@ use App\Models\ClassSession;
 use App\Models\CoursePackage;
 use App\Models\Invoice;
 use App\Models\PackageSessionLedger;
+use App\Models\Payment;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
@@ -15,6 +16,7 @@ use App\Models\UserCampus;
 use App\Services\Billing\BillingDataQuality;
 use App\Services\BusinessDigestService;
 use App\Services\DataChecks;
+use App\Services\Scheduling\ContractScheduleUsedUpCensus;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
@@ -93,6 +95,180 @@ final class DataChecksTest extends TestCase
         $row = $this->only('lesson_before_contract_start');
         $this->assertSame([$hit->id, '2026-12-09', '2026-12-10', "PUT /api/v1/student-classes/{$course->ID}"],
             [$row['class_session_id'], $row['lesson_date'], $row['contract_start_date'], $row['suggested_action']]);
+        $this->assertSame(0, $this->check('lesson_before_contract_start_closed_contract')['count']);
+
+        // The same lesson of a stopped contract is history: its own rule, for reference.
+        StudentClass::whereKey($course->ID)->update(['Stop' => 1]);
+        $this->assertSame(0, $this->check('lesson_before_contract_start')['count']);
+        $this->assertSame([$hit->id, true], array_values(array_intersect_key($this->only('lesson_before_contract_start_closed_contract'),
+            ['class_session_id' => 1, 'contract_stopped' => 1])));
+    }
+
+    /** The real route marks it; restoring it brings it back, so the count follows the mark and not a leftover. */
+    public function test_a_lesson_marked_not_held_is_no_longer_past_unmarked_until_it_is_restored(): void
+    {
+        foreach (['past_unmarked_lesson' => 0, 'past_unmarked_lesson_closed_contract' => 1] as $rule => $stop) {
+            $course = $this->course(['Stop' => $stop]);
+            [$marked, $other] = [$this->lesson($course, -3, 'scheduled'), $this->lesson($course, -2, 'scheduled')];
+            $this->assertSame([$marked->id, $other->id], array_column($this->check($rule)['rows'], 'class_session_id'));
+
+            $http = $this->flushHeaders()->withToken($this->token);
+            $body = ['class_session_ids' => [$marked->id], 'reason' => '當天停課'];
+            $token = $http->postJson('/api/v1/admin/lessons/mark-not-held', $body)->assertOk()->json('preview_token');
+            $this->assertSame(2, $this->check($rule)['count'], 'a preview changes nothing');
+            $http->postJson('/api/v1/admin/lessons/mark-not-held', $body + ['dry_run' => false, 'preview_token' => $token,
+                'confirmations' => [['class_session_id' => $marked->id, 'basis' => 'director_statement', 'basis_note' => '主任確認']]])
+                ->assertOk()->assertJsonPath('data.0.after.status', 'cancelled');
+            $this->assertSame($other->id, $this->only($rule)['class_session_id']);
+
+            $audit = $http->getJson("/api/v1/class-sessions/{$marked->id}/recovery")->assertOk()->json('audit_id');
+            $http->postJson("/api/v1/class-sessions/{$marked->id}/restore", ['expected_audit_id' => $audit, 'reason' => '標錯'])->assertOk();
+            $this->assertSame([$marked->id, $other->id], array_column($this->check($rule)['rows'], 'class_session_id'));
+        }
+    }
+
+    public function test_used_up_contract_with_future_lesson(): void
+    {
+        $rule = 'used_up_contract_with_future_lesson';
+        $usedUp = ['UsedSessions' => 8, 'RemainingSessions' => 0];
+        $this->lesson($this->course(), 3, 'scheduled'); // lessons left
+        $this->lesson($this->course($usedUp), -3, 'scheduled');
+        $this->lesson($this->course($usedUp), 3, 'cancelled');
+        $this->lesson($this->course(['Stop' => 1] + $usedUp), 4, 'scheduled');
+        $this->lesson($this->course(['ScheduleMode' => 'date'] + $usedUp), 6, 'scheduled');
+        $elsewhere = $this->student((int) Campus::factory()->create()->id);
+        $far = $this->course(['StudentID' => $elsewhere->id] + $usedUp);
+        $this->lesson($far, 3, 'scheduled');
+        $this->assertSame(0, $this->check($rule)['count']);
+
+        $hit = $this->course($usedUp);
+        $lessons = [$this->lesson($hit, 0, 'scheduled')->id, $this->lesson($hit, 7, 'scheduled')->id];
+        $this->assertSame(['class_session_ids' => $lessons, 'counter_behind' => false, 'package_id' => null, 'student_class_id' => $hit->ID,
+            'student_class_ids' => [$hit->ID], 'student_id' => $this->student->id, 'suggested_action' => DataChecks::NO_ACTION], collect($this->only($rule))->sortKeys()->all());
+
+        // The counter still says 1 left, the taught lessons say none.
+        $behind = $this->course(['SessionCount' => 2, 'UsedSessions' => 1, 'RemainingSessions' => 1]);
+        $this->lesson($behind, -9, 'attended');
+        $this->lesson($behind, -8, 'attended');
+        $this->lesson($behind, 5, 'scheduled');
+        $this->assertSame([[$hit->ID, false], [$behind->ID, true]], array_map(static fn (array $r): array => [$r['student_class_id'], $r['counter_behind']], $this->check($rule)['rows']));
+
+        // The nightly number is the same census over every campus.
+        $nightly = app(ContractScheduleUsedUpCensus::class)->run();
+        $this->assertSame([3, 1, 0], [$nightly['mismatch_count'], $nightly['counter_behind'], $nightly['shared_plans']]);
+    }
+
+    /** A member's own counters are stale both ways: only the plan's balance decides, and the plan is one row. */
+    public function test_a_used_up_shared_plan_is_judged_by_the_plan_balance(): void
+    {
+        $rule = 'used_up_contract_with_future_lesson';
+        [$left, $a] = $this->sharedPlan(5, 2);
+        StudentClass::whereKey($a->ID)->update(['UsedSessions' => 8, 'RemainingSessions' => 0]);
+        $this->lesson($a, 1, 'scheduled');
+        $this->assertSame(0, $this->check($rule)['count'], "plan {$left->id} still has 3 lessons");
+
+        [$empty, $b, $c] = $this->sharedPlan(4, 4); // both members still say 8 left
+        $lessons = [$this->lesson($b, 2, 'scheduled')->id, $this->lesson($c, 3, 'scheduled')->id];
+        $row = $this->only($rule);
+        $this->assertSame([$empty->id, [$b->ID, $c->ID], $lessons, false], [$row['package_id'], $row['student_class_ids'], $row['class_session_ids'], $row['counter_behind']]);
+        $this->assertSame(1, app(ContractScheduleUsedUpCensus::class)->run()['shared_plans']);
+
+        // Another student's contract links to it: the total is not one student's, so no verdict.
+        $other = $this->student((int) Campus::factory()->create()->id);
+        $foreign = $this->course(['StudentID' => $other->id, 'PackageID' => $empty->id]);
+        $this->lesson($foreign, 3, 'scheduled');
+        $this->assertSame(0, $this->check($rule)['count']);
+        $this->assertSame(0, app(ContractScheduleUsedUpCensus::class)->run()['mismatch_count']);
+    }
+
+    /** One bought lesson, "used" only by a debit on another student's lesson: that student's state is not told. */
+    public function test_a_used_up_verdict_does_not_rest_on_another_students_lesson(): void
+    {
+        $theirs = $this->course(['StudentID' => $this->student((int) Campus::factory()->create()->id)->id]);
+        $ours = $this->course(['SessionCount' => 1, 'RemainingSessions' => 1]);
+        $this->lesson($ours, 3, 'scheduled');
+        $this->debit($ours, $this->lesson($theirs, -9, 'completed'));
+
+        $this->assertSame(0, $this->check('used_up_contract_with_future_lesson')['count']);
+        $this->assertSame(1, app(ContractScheduleUsedUpCensus::class)->run()['mismatch_count'], 'the nightly number, which shows no id, keeps it');
+    }
+
+    public function test_severity_of_every_rule_and_its_filter(): void
+    {
+        $info = ['advance_monthly_bill', 'lesson_before_contract_start_closed_contract', 'plan_overplanned', 'balance_left_still_attending'];
+        $all = $this->get2()->assertOk()->json('data.rules');
+        $this->assertSame(array_keys(DataChecks::labels()), array_column($all, 'key'));
+        foreach ($all as $rule) {
+            $isInfo = in_array($rule['key'], $info, true);
+            $this->assertSame([$isInfo ? 'info' : 'action', $isInfo], [$rule['severity'], $rule['informational']], $rule['key']);
+        }
+        $keys = fn (array $query): array => array_column($this->get2($query)->assertOk()->json('data.rules'), 'key');
+        $this->assertSame(array_values(array_diff(array_keys(DataChecks::labels()), $info)), $keys(['severity' => 'action']));
+        $this->assertSame($info, $keys(['severity' => 'info']));
+        $this->assertSame([], $keys(['severity' => 'action', 'rule' => 'plan_overplanned']));
+    }
+
+    /** @return iterable<string, array{0: string, 1: bool}> */
+    public static function voidBillCases(): iterable
+    {
+        yield 'no replacement' => ['none', true];
+        yield 'replacement paid in full' => ['paid', false];
+        yield 'replacement only partly paid' => ['part', true];
+        yield 'replacement says paid, its payments were refunded' => ['refunded', true];
+        yield 'replacement is a free bill' => ['zero', true];
+        yield 'replacement is an estimate' => ['estimate', true];
+        yield 'replacement is void too' => ['void', true];
+        yield 'paid bill of another month' => ['month', true];
+        yield 'paid bill of another contract' => ['contract', true];
+        yield 'paid bill of another student' => ['student', true];
+        yield 'contract marked paid' => ['flag', false];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('voidBillCases')]
+    public function test_a_receipt_on_a_void_bill_is_reported_only_while_nothing_replaced_it(string $case, bool $reported): void
+    {
+        $course = $this->course(['ScheduleMode' => 'date', 'Paid' => $case === 'flag' ? 1 : 0]);
+        $bill = ['StudentID' => $this->student->id, 'StudentClassID' => $course->ID, 'IssueDate' => '2026-12-01', 'DueDate' => '2026-12-31',
+            'PaidAmount' => 0, 'TotalAmount' => 6000, 'Status' => 'unpaid', 'billing_period' => '2026-11'];
+        $void = Invoice::create(['Status' => 'void'] + $bill);
+        DB::table('payment_reports')->insert(['StudentID' => $this->student->id, 'StudentClassID' => $course->ID, 'InvoiceID' => $void->id,
+            'reported_by_name' => 'p', 'payment_date' => '2026-12-01', 'payment_method' => 'cash', 'reported_amount' => 6000, 'status' => 'confirmed',
+            'report_token_hash' => bin2hex(random_bytes(32)), 'token_expires_at' => now()->addDay(), 'created_at' => now(), 'updated_at' => now()]);
+        if (!in_array($case, ['none', 'flag'], true)) {
+            $new = Invoice::create(match ($case) {
+                'refunded' => ['Status' => 'paid', 'PaidAmount' => 6000],
+                'zero' => ['Status' => 'paid', 'TotalAmount' => 0],
+                'estimate' => ['Status' => 'estimate'],
+                'void' => ['Status' => 'void'],
+                'month' => ['billing_period' => '2026-10'],
+                'contract' => ['StudentClassID' => $this->course(['ScheduleMode' => 'date'])->ID],
+                'student' => ['StudentID' => $this->student((int) $this->campus->id)->id],
+                default => [],
+            } + $bill);
+            foreach (match ($case) { 'zero' => [], 'part' => [5999], 'refunded' => [6000, -6000], default => [6000] } as $amount) {
+                Payment::create(['InvoiceID' => $new->id, 'Amount' => $amount, 'PaidAt' => '2026-12-02', 'Method' => $amount < 0 ? 'refund' : 'cash']);
+            }
+        }
+
+        $check = $this->check('receipt_on_void_bill');
+        $this->assertSame($reported ? [$void->id] : [], array_column($check['rows'], 'invoice_id'));
+        $this->assertSame($reported ? 1 : 0, $check['count']);
+        $this->assertSame($check['count'], app(BillingDataQuality::class)->run()['totals']['receipt_on_void_bill']);
+    }
+
+    /** A count contract's bills carry no month: the live paid bill of the same contract replaces the void one. */
+    public function test_a_count_contracts_paid_replacement_ends_the_void_bill_report(): void
+    {
+        $course = $this->course();
+        $bill = ['StudentID' => $this->student->id, 'StudentClassID' => $course->ID, 'IssueDate' => '2026-12-01', 'DueDate' => '2026-12-31', 'PaidAmount' => 0, 'TotalAmount' => 6000];
+        $void = Invoice::create($bill + ['Status' => 'void']);
+        DB::table('payment_reports')->insert(['StudentID' => $this->student->id, 'StudentClassID' => $course->ID, 'InvoiceID' => $void->id,
+            'reported_by_name' => 'p', 'payment_date' => '2026-12-01', 'payment_method' => 'cash', 'reported_amount' => 6000, 'status' => 'confirmed',
+            'report_token_hash' => bin2hex(random_bytes(32)), 'token_expires_at' => now()->addDay(), 'created_at' => now(), 'updated_at' => now()]);
+        $new = Invoice::create($bill + ['Status' => 'unpaid']);
+        $this->assertSame($void->id, $this->only('receipt_on_void_bill')['invoice_id']);
+        Payment::create(['InvoiceID' => $new->id, 'Amount' => 6000, 'PaidAt' => '2026-12-02', 'Method' => 'cash']);
+        $this->assertSame(0, $this->check('receipt_on_void_bill')['count']);
     }
 
     public function test_plan_overplanned(): void
@@ -475,7 +651,7 @@ final class DataChecksTest extends TestCase
         $this->get2(['campus_id' => $other->id], $director)->assertForbidden();
         $this->get2([], $this->token('T', (int) $this->campus->id))->assertForbidden();
         $this->get2(['campus_id' => $other->id])->assertOk();
-        foreach ([['campus_id' => ''], ['campus_id' => 999999], ['rule' => 'nope'], ['limit' => 501], ['limit' => 0]] as $bad) {
+        foreach ([['campus_id' => ''], ['campus_id' => 999999], ['rule' => 'nope'], ['severity' => 'nope'], ['limit' => 501], ['limit' => 0]] as $bad) {
             $this->get2($bad)->assertStatus(422);
         }
         $this->withToken($this->token)->postJson('/api/v1/admin/data-checks')->assertStatus(405);
