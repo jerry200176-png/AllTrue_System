@@ -366,6 +366,66 @@ class PackageSlotCurrentReadTest extends TestCase
         $this->assertSame(10, (int) CoursePackage::findOrFail($pkg)->remaining_sessions);
     }
 
+    /** #6687 (Codex P1): under REPEATABLE READ, reversing carrier A sees a course B bound and attended after A's snapshot. */
+    public function test_group_slot_handoff_sees_course_bound_and_attended_after_callers_snapshot(): void
+    {
+        $this->assertSame('mysql', DB::connection()->getDriverName());
+        $pkg = $this->makePackage();
+        $courseA = $this->makeMember($pkg);
+        // Course B starts unbound (PackageID = null) with a scheduled lesson in the same slot.
+        $courseBModel = StudentClass::create([
+            'StudentID' => $this->makeStudent(), 'GradeID' => 1, 'SubjectID' => 2, 'TeacherID' => 78171, 'by1' => 1,
+            'Period' => 4, 'StartDate' => '2026-04-01', 'TotalHours' => 0, 'ScheduleMode' => 'count', 'SessionCount' => 10,
+            'RemainingSessions' => 10, 'UsedSessions' => 0, 'SessionDuration' => 120, 'ClassType' => 'one_on_two',
+            'Rate' => 500, 'rate_unit' => 'session', 'Charge' => 0, 'Pay' => 0, 'Paid' => 0, 'Stop' => 0,
+            'PackageID' => null, 'PackageTotalSessions' => null, 'PackageName' => null,
+        ]);
+        $courseB = $this->ownedCourseIds[] = (int) $courseBModel->ID;
+
+        $lessonA = (int) DB::table('ClassSession')->insertGetId([
+            'StudentClassID' => $courseA, 'SessionDate' => '2026-04-16',
+            'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'attended',
+        ]);
+        $lessonB = (int) DB::table('ClassSession')->insertGetId([
+            'StudentClassID' => $courseB, 'SessionDate' => '2026-04-16',
+            'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'scheduled',
+        ]);
+
+        // A carries the slot debit before B is bound.
+        $this->assertTrue(SessionDeductionService::deductForSession($courseA, $lessonA, 'attendance'));
+        $this->assertSame(9, (int) CoursePackage::findOrFail($pkg)->remaining_sessions);
+
+        // Pin A's caller snapshot BEFORE B is bound to $pkg.
+        $reader = DB::connection('package_current');
+        $reader->statement('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        $reader->beginTransaction();
+        $this->assertSame([$courseA], $reader->table('StudentClass')->where('PackageID', $pkg)->pluck('ID')->map(fn ($id) => (int) $id)->all());
+
+        // On default connection, bind B into $pkg and attend B at 16:00 (package debit skipped because A carries 16:00).
+        DB::table('StudentClass')->where('ID', $courseB)->update(['PackageID' => $pkg, 'PackageTotalSessions' => 10, 'PackageName' => '並發時段方案']);
+        DB::table('ClassSession')->where('id', $lessonB)->update(['Status' => 'attended']);
+        $this->assertTrue(SessionDeductionService::deductForSession($courseB, $lessonB, 'attendance'));
+        $this->assertSame(9, (int) CoursePackage::findOrFail($pkg)->remaining_sessions);
+
+        // Plain snapshot on package_current STILL sees only courseA in $pkg.
+        $this->assertSame([$courseA], $reader->table('StudentClass')->where('PackageID', $pkg)->pluck('ID')->map(fn ($id) => (int) $id)->all());
+
+        // A reverses on package_current: currentMemberIds() before lockPackage() must see newly bound B and hand off 16:00 to B.
+        DB::setDefaultConnection('package_current');
+        try {
+            $this->assertTrue(SessionDeductionService::reverseForSession($courseA, $lessonA, 'status_adjust'));
+            DB::table('ClassSession')->where('id', $lessonA)->update(['Status' => 'cancelled']);
+            $reader->commit();
+        } finally {
+            DB::setDefaultConnection($this->originalConnection);
+        }
+
+        $this->assertSame(0, (int) DB::table('package_session_ledger')->where('package_id', $pkg)->where('class_session_id', $lessonA)->sum('delta'));
+        $this->assertSame(-1, (int) DB::table('package_session_ledger')->where('package_id', $pkg)->where('class_session_id', $lessonB)->sum('delta'));
+        $this->assertSame(9, (int) CoursePackage::findOrFail($pkg)->remaining_sessions);
+        $this->assertSame(1, (int) CoursePackage::findOrFail($pkg)->used_sessions);
+    }
+
     /** Two group packages without ledger rows, a lesson each; package A's first debit holds its locks in another process. */
     private function raceFirstDebits(string $statusB): array
     {
