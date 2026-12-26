@@ -1043,4 +1043,140 @@ class VerifyBugReproductionsTest extends TestCase
             $this->beginDatabaseTransaction();
         }
     }
+
+    /** #6590 item 8: shared count-package held lessons/group slots since 2026-04-15 without a net ledger debit (observe-only). */
+    public function test_package_under_debit_counts_uncredited_post_ledger_lessons_with_group_slot_dedup(): void
+    {
+        $sessionAt = static function (int $scId, string $status, string $date, string $start = '10:00:00'): int {
+            return DB::table('ClassSession')->insertGetId([
+                'StudentClassID' => $scId,
+                'SessionDate' => $date,
+                'StartTime' => $start,
+                'EndTime' => '12:00:00',
+                'Status' => $status,
+            ]);
+        };
+        $ledger = static function (int $pkg, int $scId, int $sessionId, int $delta, string $reason): void {
+            DB::table('package_session_ledger')->insert([
+                'package_id' => $pkg,
+                'student_class_id' => $scId,
+                'class_session_id' => $sessionId,
+                'delta' => $delta,
+                'reason' => $reason,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        };
+
+        // 1. Clean 1:1 package: debited lesson, cycle-#2 re-debited lesson, pre-ledger lesson, and non-held statuses -> 0.
+        $oneOnOne = $this->package();
+        $sc1 = $this->course(['PackageID' => $oneOnOne]);
+        $debited = $sessionAt($sc1, 'attended', '2026-12-01');
+        $ledger($oneOnOne, $sc1, $debited, -1, 'attendance');
+
+        $redebited = $sessionAt($sc1, 'completed', '2026-12-02');
+        $ledger($oneOnOne, $sc1, $redebited, -1, 'attendance');
+        $ledger($oneOnOne, $sc1, $redebited, 1, 'retro_leave');
+        $ledger($oneOnOne, $sc1, $redebited, -1, 'attendance#2');
+
+        $sessionAt($sc1, 'attended', '2026-04-14'); // pre-ledger cutoff -> excluded
+        foreach (['scheduled', 'leave', 'cancelled', 'absent'] as $i => $st) {
+            $sessionAt($sc1, $st, '2026-12-0' . (3 + $i));
+        }
+
+        // 2. Monthly package & disabled package -> excluded even without ledger rows.
+        $monthly = $this->package();
+        DB::table('course_packages')->where('id', $monthly)->update(['billing_mode' => 'date']);
+        $sessionAt($this->course(['PackageID' => $monthly]), 'attended', '2026-12-10');
+
+        $disabled = $this->package();
+        DB::table('course_packages')->where('id', $disabled)->update(['enabled' => 0]);
+        $sessionAt($this->course(['PackageID' => $disabled]), 'attended', '2026-12-10');
+
+        // 3. Group package (FR-003): two members at 10:00 with one debit covers the slot -> 0.
+        $group = $this->package();
+        DB::table('course_packages')->where('id', $group)->update(['class_type' => 'one_on_three']);
+        $gA = $this->course(['PackageID' => $group]);
+        $gB = $this->course(['PackageID' => $group]);
+        $gSlotOkA = $sessionAt($gA, 'attended', '2026-12-11', '10:00:00');
+        $sessionAt($gB, 'late', '2026-12-11', '10:00:30'); // same HH:MM slot -> covered by gSlotOkA
+        $ledger($group, $gA, $gSlotOkA, -1, 'attendance');
+
+        // 3b. Group slot debited on a member who later detached from the package still covers the slot (PackageDeductionService::slotNet).
+        $gFormer = $this->course(['PackageID' => $group]);
+        $gDetachedDebit = $sessionAt($gFormer, 'attended', '2026-12-11', '14:00:00');
+        $sessionAt($gB, 'attended', '2026-12-11', '14:00:00');
+        $ledger($group, $gFormer, $gDetachedDebit, -1, 'attendance');
+        DB::table('StudentClass')->where('ID', $gFormer)->update(['PackageID' => null]);
+
+        $this->assertSame(0, $this->condition('package_under_debit')['count']);
+
+        // 4. Four real under-debit cases:
+        //    (a) 1:1 attended lesson with no ledger row (+1)
+        $sessionAt($sc1, 'attended', '2026-12-12');
+        //    (b) 1:1 late lesson whose debit was reversed (+1)
+        $reversed = $sessionAt($sc1, 'late', '2026-12-13');
+        $ledger($oneOnOne, $sc1, $reversed, -1, 'attendance');
+        $ledger($oneOnOne, $sc1, $reversed, 1, 'retro_leave');
+        //    (c) Group slot with two held members and zero debits -> counts as 1 slot, not 2 (+1)
+        $sessionAt($gA, 'attended', '2026-12-14', '14:00:00');
+        $sessionAt($gB, 'completed', '2026-12-14', '14:00:00');
+        //    (d) Group slot whose debit carrier was reversed to leave while sibling stayed attended (+1)
+        $carrier = $sessionAt($gA, 'leave', '2026-12-15', '16:00:00');
+        $sessionAt($gB, 'attended', '2026-12-15', '16:00:00');
+        $ledger($group, $gA, $carrier, -1, 'attendance');
+        $ledger($group, $gA, $carrier, 1, 'retro_leave');
+
+        $row = $this->condition('package_under_debit');
+        $this->assertSame([4, false, 'OPEN'], [$row['count'], $row['enforced'], $row['state']]);
+    }
+
+    /** #6590 item 8: a `completed` lesson left uncharged on purpose is no under-debit; one its course ledger charged is. */
+    public function test_package_under_debit_counts_a_completed_lesson_only_when_its_course_was_debited(): void
+    {
+        $lesson = static fn (int $course, string $date, string $status = 'completed'): int => DB::table('ClassSession')->insertGetId([
+            'StudentClassID' => $course, 'SessionDate' => $date, 'StartTime' => '10:00:00', 'EndTime' => '12:00:00', 'Status' => $status]);
+        $courseLedger = static fn (int $course, int $session, string $event, ?int $minutes = null) => DB::table('session_deduction_ledger')->insert(['student_class_id' => $course,
+            'class_session_id' => $session, 'event_type' => $event, 'minutes' => $minutes, 'source' => 'attendance', 'created_at' => now(), 'updated_at' => now()]);
+        $count = fn (): int => $this->condition('package_under_debit')['count'];
+        $single = $this->package();
+        $course = $this->course(['PackageID' => $single]);
+        $group = $this->package();
+        DB::table('course_packages')->where('id', $group)->update(['class_type' => 'one_on_three']);
+        [$first, $second] = [$this->course(['PackageID' => $group]), $this->course(['PackageID' => $group])];
+
+        // Never charged anywhere (ClassSessionReassignPackageSyncTest, PendingSwipeController::match), or charged and given back.
+        $lesson($course, '2026-12-01');
+        $returned = $lesson($course, '2026-12-02');
+        $courseLedger($course, $returned, 'deduct');
+        $courseLedger($course, $returned, 'reverse');
+        $lesson($first, '2026-12-03');
+        $lesson($second, '2026-12-03');
+        // Another contract's debit on the lesson is not this contract's; all minutes given back leaves nothing charged.
+        $courseLedger($this->course(), $lesson($course, '2026-12-06'), 'deduct');
+        $allBack = $lesson($course, '2026-12-07');
+        $courseLedger($course, $allBack, 'deduct', 90);
+        $courseLedger($course, $allBack, 'reverse', 30);
+        $courseLedger($course, $allBack, 'reverse', 60);
+        $this->assertSame(0, $count());
+
+        // The course paid for it and the package did not.
+        $courseLedger($course, $lesson($course, '2026-12-04'), 'deduct');
+        $this->assertSame(1, $count());
+        // An uncharged completed sibling does not hide an attended member's missing debit, and the slot still counts once.
+        $lesson($first, '2026-12-05');
+        $lesson($second, '2026-12-05', 'attended');
+        $this->assertSame(2, $count());
+        // 90 minutes charged and 30 given back: one event each way, but 60 minutes are still charged.
+        $partly = $lesson($course, '2026-12-08');
+        $courseLedger($course, $partly, 'deduct', 90);
+        $courseLedger($course, $partly, 'reverse', 30);
+        $this->assertSame(3, $count());
+
+        $tables = ['ClassSession', 'package_session_ledger', 'session_deduction_ledger', 'course_packages', 'StudentClass'];
+        $state = static fn (): array => array_map(static fn (string $table): string => DB::table($table)->get()->toJson(), $tables);
+        $before = $state();
+        $this->assertSame(3, $count());
+        $this->assertSame($before, $state(), 'the check only reads');
+    }
 }
