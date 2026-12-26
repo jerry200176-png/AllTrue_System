@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Services\Billing\TuitionListCounts;
 use App\Support\AppClockSql;
 use App\Support\AttendanceStatus;
 use Illuminate\Support\Facades\DB;
@@ -21,8 +22,11 @@ class BusinessDigestService
     /** @var array<string,list<array{student_id:int,student_name:string,date:string,hm:string,rows:list<\stdClass>}>> */
     private array $duplicateGroupsByCampus = [];
 
-    /** @return array<string,mixed> */
-    public function metrics(?int $campusId = null): array
+    /**
+     * @param bool $withBillCounts false for the director home, which loads the tuition list itself and shows no count from here
+     * @return array<string,mixed>
+     */
+    public function metrics(?int $campusId = null, bool $withBillCounts = true): array
     {
         $this->strandedByCampus = [];
         $this->duplicateGroupsByCampus = []; // fresh per call; reused by count + chips below
@@ -36,8 +40,7 @@ class BusinessDigestService
             'revenue' => [
                 'stranded_sessions' => $stranded['sessions'],
                 'stranded_amount' => round($stranded['amount'], 0),
-                'unpaid_active_courses' => $this->unpaidActiveCourses($campusId),
-            ],
+            ] + ($withBillCounts ? $this->billCounts($campusId) : []),
             'retention' => $retention,
             'data_quality' => [
                 'attended_without_lr' => $this->attendedWithoutLr($campusId),
@@ -370,17 +373,12 @@ class BusinessDigestService
         ];
     }
 
-    private function unpaidActiveCourses(?int $campusId): int
+    /** @return array{unpaid_bills:int, awaiting_confirmation_bills:int} the counts 帳務中心 shows (#6679) */
+    private function billCounts(?int $campusId): array
     {
-        $q = DB::table('StudentClass as sc')
-            ->where('sc.Stop', 0)
-            ->whereRaw("LOWER(TRIM(COALESCE(sc.ClassType, ''))) <> ?", ['tutoring'])
-            ->where(fn ($w) => $w->where('sc.Paid', 0)->orWhereNull('sc.Paid')->orWhere('sc.RemainingSessions', '<=', 2));
-        if ($campusId !== null && $campusId > 0) {
-            $q->join('Student as s', 's.id', '=', 'sc.StudentID')->where('s.CampusID', $campusId);
-        }
+        $counts = app(TuitionListCounts::class)->forCampus($campusId !== null && $campusId > 0 ? $campusId : null);
 
-        return (int) $q->count('sc.ID');
+        return ['unpaid_bills' => $counts['unpaid'], 'awaiting_confirmation_bills' => $counts['awaiting_confirmation']];
     }
 
     /**

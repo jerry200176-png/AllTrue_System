@@ -767,8 +767,7 @@ class RescheduleSessionService
                 'status_adjust',
                 $authUserId > 0 ? $authUserId : null,
                 $reason,
-                null,
-                $sourceSlot
+                packageSlotOverride: $sourceSlot
             );
         }
 

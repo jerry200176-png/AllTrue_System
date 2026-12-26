@@ -60,6 +60,7 @@ final class SchedulerEvidence
         'count_bill_total_vs_contract_charge',
         'session_signed_in_twice',
         'student_two_held_lessons_same_slot',
+        'package_under_debit',
     ];
     /** The conditions that alert (`'enforced' => true`). The command refuses to run with any other set (#6591). */
     public const BUG_ENFORCED_CODES = [
@@ -643,7 +644,8 @@ final class SchedulerEvidence
             foreach ([
                 'revenue_at_risk_sessions',
                 'revenue_at_risk_amount',
-                'unpaid_active_courses',
+                'unpaid_bills',
+                'awaiting_confirmation_bills',
                 'retention_risk_students',
                 'dq_attended_no_LR',
                 'dq_cross_sc_dup',

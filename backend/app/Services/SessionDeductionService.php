@@ -476,8 +476,7 @@ class SessionDeductionService
      * Record a reverse (undo-deduction) event in the ledger.
      * Idempotent: when the net deduct count for the class_session_id is already 0, only a debit its package still
      * carries is credited (#4470). True = something was credited.
-     */
-    /**
+     *
      * @param array{0: string, 1: string}|null $packageSlotOverride Original (YYYY-MM-DD, HH:MM) slot when the caller already moved the session before reversing (#6687).
      */
     public static function reverseForSession(
@@ -487,10 +486,12 @@ class SessionDeductionService
         ?int $createdBy = null,
         ?string $note = null,
         ?int $minutes = null,
+        bool $waivedCorrection = false, // #6665: head office merging a duplicate on a 確認不收 contract; never a refunded one
         ?array $packageSlotOverride = null
     ): bool {
-        return (bool) DB::transaction(function () use ($studentClassId, $classSessionId, $source, $createdBy, $note, $minutes, $packageSlotOverride) {
-            if (StudentClass::query()->where('ID', $studentClassId)->lockForUpdate()->first()?->isTerminalMoneyClosure()) {
+        return (bool) DB::transaction(function () use ($studentClassId, $classSessionId, $source, $createdBy, $note, $minutes, $waivedCorrection, $packageSlotOverride) {
+            $course = StudentClass::query()->where('ID', $studentClassId)->lockForUpdate()->first();
+            if ($course?->isTerminalMoneyClosure() && !($waivedCorrection && $course->isWaived())) {
                 abort(422, '此課程已結案（確認不收或已退費），堂數不能再變動。');
             }
 
