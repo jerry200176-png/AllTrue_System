@@ -240,8 +240,9 @@ class OccurrenceSlotKeyCharacterizationTest extends TestCase
         $lesson = DB::table('ClassSession')->where('id', $id);
         $lesson->update(['SessionDate' => self::WED, 'OriginalSessionDate' => self::TUE, 'OriginalStartTimeHM' => null]);
         $this->assertSame('planned_covered', $this->previewStates($course)[$key]);
-        $lesson->update(['OriginalStartTimeHM' => '16:31']);
-        $this->assertSame('planned_covered', $this->previewStates($course)[$key]);
+        $this->assertSame(1, $lesson->update(['OriginalStartTimeHM' => '16:31']));
+        $wrongMinute = $this->previewStates($course);
+        $this->assertSame('planned_covered', $wrongMinute[$key]);
         $lesson->update(['OriginalStartTimeHM' => '16:30']);
         $planned = $this->previewStates($course);
         $this->assertSame('exists', $planned[$key]);
@@ -370,6 +371,53 @@ class OccurrenceSlotKeyCharacterizationTest extends TestCase
         $this->assertSame(0, $this->sessionsAt($ctx['course'], self::TUE, '16:30'));
         DB::table('ClassSession')->where('id', $ctx['tue']->id)->update(['Status' => 'cancelled']);
         $this->assertSame('planned_covered', $this->previewStates($ctx['course'])[$key]);
+    }
+
+    public function test_ct5_transferred_move_keeps_the_rebuilt_slot_only_on_the_source_course(): void
+    {
+        $ctx = $this->seedSeries();
+        $course = $ctx['course'];
+        $other = $this->makeCourse($ctx['student'], $ctx['teacher']);
+        DB::table('StudentClass')->where('ID', $course)->update(['week1' => 3, 'time1' => '16:30:00']);
+        $item = $this->mkSession($course, self::WED, 'scheduled');
+        DB::table('ClassSession')->where('id', $item->id)->update([
+            'OriginalSessionDate' => '2026-07-28', 'OriginalStartTimeHM' => '16:30',
+        ]);
+        $this->reschedule($ctx['token'], $course, self::WED, self::THU)->assertOk();
+        $this->reschedule($ctx['token'], $course, self::THU, '2026-07-17')->assertOk();
+        $this->api($ctx['token'])->postJson("/api/v1/class-sessions/{$item->id}/reassign-contract", [
+            'new_student_class_id' => $other, 'reason' => 'ct5 rebuilt move',
+        ])->assertOk();
+        $states = $this->previewStates($course);
+        $this->assertSame('exists', $states[self::WED.'|16:30'], 'the actual booking left the Wednesday series');
+        $this->assertSame('planned_covered', $states['2026-07-28|16:30']);
+        $this->assertSame('planned_covered', $this->previewStates($other)['2026-07-28|16:30'], 'no origin was booked on the recipient series');
+        DB::table('ClassSession')->where('id', $item->id)->update(['Status' => 'cancelled']);
+        $this->assertSame('planned_covered', $this->previewStates($course)[self::WED.'|16:30']);
+    }
+
+    public function test_ct5_linked_transfer_still_covers_the_horizon_if_both_visible_dates_are_outside_it(): void
+    {
+        $ctx = $this->seedSeries();
+        $course = $ctx['course'];
+        $other = $this->makeCourse($ctx['student'], $ctx['teacher']);
+        DB::table('StudentClass')->where('ID', $course)->update(['week1' => 3, 'time1' => '16:30:00']);
+        $item = $this->mkSession($other, '2026-09-03', 'scheduled');
+        DB::table('ClassSession')->where('id', $item->id)->update([
+            'OriginalSessionDate' => '2026-09-22', 'OriginalStartTimeHM' => '16:30',
+        ]);
+        $root = DB::table('schedules')->insertGetId($this->scheduleRow($course, self::WED, '16:30', 'rescheduled'));
+        DB::table('schedules')->insert($this->scheduleRow($course, '2026-09-03', '16:30', 'scheduled') + ['original_schedule_id' => $root]);
+        $key = self::WED.'|16:30';
+        $this->assertSame('planned_covered', $this->previewStates($course)[$key], 'an unrelated lesson cannot validate a move');
+        $log = ['class_session_id' => $item->id, 'old_student_class_id' => $course, 'new_student_class_id' => $other,
+            'reason' => 'move', 'created_at' => now()];
+        DB::table('class_session_reassignments')->insert($log);
+        $this->assertSame('exists', $this->previewStates($course)[$key]);
+        DB::table('class_session_reassignments')->insert(array_replace($log, [
+            'old_student_class_id' => $other, 'new_student_class_id' => $course,
+        ]));
+        $this->assertSame('planned_covered', $this->previewStates($course)[$key], 'a stale transfer is not evidence');
     }
 
     public function test_ct5_a_weekly_rebuild_then_transfer_only_reserves_the_actual_source_slot(): void

@@ -276,15 +276,22 @@ final class PreviewSessionHorizonService
             ->where(self::liveLesson(...))
             ->where(fn ($q) => $q->whereBetween('SessionDate', $range)->orWhereBetween('OriginalSessionDate', $range))
             ->get(['id', 'SessionDate', 'StartTime', 'OriginalSessionDate', 'OriginalStartTimeHM']);
-        [$keys, $linked] = $this->linkedOrigins($studentClassId, $range);
+        [$incoming, $outgoing] = $this->transfers($studentClassId);
+        [$keys, $linked] = $this->linkedOrigins($studentClassId, $range, array_keys($outgoing));
         foreach ($rows as $r) {
             $keys[self::minute($r->SessionDate, $r->StartTime)] = true;
-            if (isset($linked[(int) $r->id])) continue;
+            // An incoming lesson's birth slot belongs to the source, not the receiving contract.
+            if (isset($incoming[(int) $r->id]) || isset($linked[(int) $r->id])) continue;
             $origin = self::frozenOrigin($r, $weekdays);
             if ($origin !== null) $keys[$origin] = true;
         }
+        foreach ($outgoing as $id => $row) {
+            if (isset($linked[$id]) || (bool) $row->OriginalSessionDate !== (bool) $row->OriginalStartTimeHM) continue;
+            $key = self::frozenOrigin($row, $weekdays) ?? self::minute($row->SessionDate, $row->StartTime);
+            $keys[$key] = true;
+        }
 
-        return $keys + $this->transferredOrigins($studentClassId, $range, $weekdays);
+        return $keys;
     }
 
     /**
@@ -319,9 +326,10 @@ final class PreviewSessionHorizonService
      * A rescheduled marker by itself could be a stale decision. Never count a makeup as a series lesson.
      *
      * @param  array{string,string}  $range
+     * @param  list<int>  $outgoing
      * @return array{array<string,true>,array<int,true>} reserved minutes and lessons with a linked decision
      */
-    private function linkedOrigins(int $course, array $range): array
+    private function linkedOrigins(int $course, array $range, array $outgoing): array
     {
         $anchors = TeacherClassCalendar::latestDatedDecisions()
             ->where('d.student_course_id', $course)->where('d.status', 'rescheduled')
@@ -332,10 +340,12 @@ final class PreviewSessionHorizonService
             ->where('d.student_course_id', $course)
             ->whereIn('d.status', ['scheduled', 'leave'])->whereNotNull('d.original_schedule_id')
             ->join('ClassSession as cs', function ($join) {
-                $join->on('cs.StudentClassID', '=', 'd.student_course_id')
-                    ->on('cs.SessionDate', '=', 'd.schedule_date')
+                $join->on('cs.SessionDate', '=', 'd.schedule_date')
                     ->whereRaw('SUBSTRING(cs.StartTime,1,5) = SUBSTRING(d.start_time,1,5)');
             })
+            // The decision remains with its source when the exact lesson changes owner.
+            // Do not restrict this lookup to the visible range. Both dates can be outside it.
+            ->where(fn ($q) => $q->where('cs.StudentClassID', $course)->orWhereIn('cs.id', $outgoing))
             ->where(self::liveLesson(...))
             ->get(['d.original_schedule_id', 'd.created_at as assigned', 'cs.id as session_id',
                 'cs.created_at as lesson_created', 'cs.OriginalSessionDate', 'cs.OriginalStartTimeHM']);
@@ -376,37 +386,34 @@ final class PreviewSessionHorizonService
     }
 
     /**
-     * The source course no longer owns a moved lesson. Require a current, same-student transfer.
-     * Seeing another course at the same time alone is not evidence of that transfer.
+     * Only the latest transfer to the current owner of this exact live lesson can
+     * establish a source. A matching date or another contract for the student cannot.
+     * Keep the set bounded by this course, not all other students at the same time.
      *
-     * @param  array{string,string}  $range
-     * @param  list<int>  $weekdays
-     * @return array<string,true>
+     * @return array{array<int,true>,array<int,object>}
      */
-    private function transferredOrigins(int $course, array $range, array $weekdays): array
+    private function transfers(int $course): array
     {
         $rows = DB::table('class_session_reassignments as a')
             ->join('ClassSession as cs', 'cs.id', '=', 'a.class_session_id')
             ->join('StudentClass as src', 'src.ID', '=', 'a.old_student_class_id')
             ->join('StudentClass as dest', 'dest.ID', '=', 'a.new_student_class_id')
-            ->where('a.old_student_class_id', $course)
-            ->whereColumn('cs.StudentClassID', 'a.new_student_class_id')
+            ->where(fn ($q) => $q->where('a.old_student_class_id', $course)->orWhere('a.new_student_class_id', $course))
+            ->whereColumn('a.new_student_class_id', 'cs.StudentClassID')
+            ->whereColumn('a.old_student_class_id', '!=', 'a.new_student_class_id')
             ->whereColumn('dest.StudentID', 'src.StudentID')
             ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('class_session_reassignments as later')
                 ->whereColumn('later.class_session_id', 'a.class_session_id')->whereColumn('later.id', '>', 'a.id'))
             ->where(self::liveLesson(...))
-            ->where(fn ($q) => $q->whereBetween('cs.SessionDate', $range)->orWhereBetween('cs.OriginalSessionDate', $range))
-            ->get(['cs.SessionDate', 'cs.StartTime', 'cs.OriginalSessionDate', 'cs.OriginalStartTimeHM']);
-        $keys = [];
+            ->get(['cs.id', 'cs.StudentClassID', 'cs.SessionDate', 'cs.StartTime', 'cs.OriginalSessionDate', 'cs.OriginalStartTimeHM']);
+        $incoming = [];
+        $outgoing = [];
         foreach ($rows as $row) {
-            // A transfer proves which lesson changed owner. A routine weekly edit before
-            // that transfer does not prove a move away from a different, still available slot.
-            if ((bool) $row->OriginalSessionDate !== (bool) $row->OriginalStartTimeHM) continue;
-            $key = self::frozenOrigin($row, $weekdays) ?? self::minute($row->SessionDate, $row->StartTime);
-            $keys[$key] = true;
+            if ((int) $row->StudentClassID === $course) $incoming[(int) $row->id] = true;
+            else $outgoing[(int) $row->id] = $row;
         }
 
-        return $keys;
+        return [$incoming, $outgoing];
     }
 
     private function loadPackageRemaining(int $packageId): int
