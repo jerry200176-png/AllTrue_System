@@ -295,6 +295,25 @@ final class CoursePackageCloseTest extends TestCase
             ->assertJson(['eligible' => false]);
         $this->assertContains('member_state_changed', array_column($res->json('refusals'), 'code'));
         $this->assertTrue((bool) $pkg->fresh()->stop);
+
+        // An in-place session status edit (cancelled -> scheduled, same row count & max_id) also blocks undo.
+        [$pkg2, $math2] = $this->exhaustedPlan(2);
+        $cancelledFuture = $this->lesson($math2, '2026-12-30', 'cancelled');
+        $p2 = $this->withToken($this->directorToken)->postJson("/api/v1/course-packages/{$pkg2->id}/close")->assertOk();
+        $c2 = $this->withToken($this->directorToken)->postJson("/api/v1/course-packages/{$pkg2->id}/close", [
+            'dry_run' => false,
+            'preview_token' => $p2->json('preview_token'),
+        ])->assertOk();
+        DB::table('ClassSession')->where('id', $cancelledFuture->id)->update(['Status' => 'scheduled']);
+        $res2 = $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg2->id}/close/undo", [
+                'correlation_id' => $c2->json('correlation_id'),
+                'reason' => '事後原地還原堂次應拒絕',
+                'dry_run' => false,
+            ])
+            ->assertStatus(422);
+        $this->assertContains('sessions_changed_since_close', array_column($res2->json('refusals'), 'code'));
+        $this->assertTrue((bool) $pkg2->fresh()->stop);
     }
 
     public function test_marks_exhausted_unpaid_members_as_settled_pending_in_preview_confirm_and_audit(): void

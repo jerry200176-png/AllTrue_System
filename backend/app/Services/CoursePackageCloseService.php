@@ -370,19 +370,27 @@ final class CoursePackageCloseService
 
     /**
      * @param  list<int>  $ownMemberIds
-     * @return array{0: array{cnt: int, max_id: int, net: int}, 1: array{cnt: int, max_id: int}}
+     * @return array{0: array{cnt: int, max_id: int, net: int, hash: string}, 1: array{cnt: int, max_id: int, hash: string}}
      */
     private function readAggregateStats(int $packageId, array $ownMemberIds): array
     {
-        $ledgerRow = DB::table('package_session_ledger')->where('package_id', $packageId)->sharedLock()
-            ->selectRaw('COUNT(*) as cnt, COALESCE(MAX(id), 0) as max_id, COALESCE(SUM(delta), 0) as net')->first();
-        $sessionRow = $ownMemberIds !== []
-            ? DB::table('ClassSession')->whereIn('StudentClassID', $ownMemberIds)->sharedLock()->selectRaw('COUNT(*) as cnt, COALESCE(MAX(id), 0) as max_id')->first()
-            : null;
+        $ledgerRows = DB::table('package_session_ledger')->where('package_id', $packageId)->orderBy('id')->sharedLock()
+            ->get(['id', 'student_class_id', 'class_session_id', 'delta', 'reason']);
+        $sessionRows = $ownMemberIds !== []
+            ? DB::table('ClassSession')->whereIn('StudentClassID', $ownMemberIds)->orderBy('id')->sharedLock()
+                ->get(['id', 'StudentClassID', 'SessionDate', 'StartTime', 'EndTime', 'Status'])
+            : collect();
+
+        $ledgerHash = hash('sha256', json_encode($ledgerRows->map(static fn (\stdClass $r): array => [
+            (int) $r->id, (int) ($r->student_class_id ?? 0), (int) ($r->class_session_id ?? 0), (int) $r->delta, (string) ($r->reason ?? ''),
+        ])->all(), JSON_THROW_ON_ERROR));
+        $sessionHash = hash('sha256', json_encode($sessionRows->map(static fn (\stdClass $r): array => [
+            (int) $r->id, (int) $r->StudentClassID, (string) ($r->SessionDate ?? ''), (string) ($r->StartTime ?? ''), (string) ($r->EndTime ?? ''), strtolower((string) ($r->Status ?? '')),
+        ])->all(), JSON_THROW_ON_ERROR));
 
         return [
-            ['cnt' => (int) ($ledgerRow->cnt ?? 0), 'max_id' => (int) ($ledgerRow->max_id ?? 0), 'net' => (int) ($ledgerRow->net ?? 0)],
-            ['cnt' => (int) ($sessionRow->cnt ?? 0), 'max_id' => (int) ($sessionRow->max_id ?? 0)],
+            ['cnt' => $ledgerRows->count(), 'max_id' => (int) ($ledgerRows->max('id') ?? 0), 'net' => (int) $ledgerRows->sum('delta'), 'hash' => $ledgerHash],
+            ['cnt' => $sessionRows->count(), 'max_id' => (int) ($sessionRows->max('id') ?? 0), 'hash' => $sessionHash],
         ];
     }
 
@@ -391,7 +399,7 @@ final class CoursePackageCloseService
      * @param  \Illuminate\Support\Collection<int, StudentClass>  $ownMembers
      * @param  list<array<string, mixed>>  $memberPayloads
      * @param  list<int>  $ownMemberIds
-     * @return array{0: string, 1: array{cnt: int, max_id: int, net: int}, 2: array{cnt: int, max_id: int}}
+     * @return array{0: string, 1: array{cnt: int, max_id: int, net: int, hash: string}, 2: array{cnt: int, max_id: int, hash: string}}
      */
     private function computePreviewToken(CoursePackage $pkg, int $studentCampusId, ?array $balance, $ownMembers, array $memberPayloads, array $ownMemberIds): array
     {
