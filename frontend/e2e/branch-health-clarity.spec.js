@@ -25,7 +25,8 @@ const dimensions = {
 };
 
 const rows = [
-  { branch_id: 1, branch_name: '台北分校', status: 'yellow', headline: '教學訊號需要優先查看，其他已接入訊號穩定。', dimensions },
+  { branch_id: 1, branch_name: '台北分校', status: 'yellow', headline: '教學訊號需要優先查看，其他已接入訊號穩定。', dimensions,
+    assistant_weeks: [{ week_start: '2026-09-07', sentences: 12, understood_percent: 83 }, { week_start: '2026-08-31', sentences: 1, understood_percent: null }] },
   { branch_id: 2, branch_name: '新莊分校', status: 'green', headline: '目前沒有紅色或黃色訊號。', dimensions: { ...dimensions, teaching: { ...dimensions.teaching, label: '穩定', status: 'green', next_step: '維持目前追蹤' } } },
 ];
 
@@ -61,6 +62,7 @@ test.describe('Branch health clarity browser verification', () => {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       await page.goto('/pilot-mount.html?page=branch-health&role=super_admin&mode=normal');
       await expect(page.getByTestId('branch-health-header').getByRole('heading', { name: '分校健康', exact: true })).toBeVisible();
+      await expect(page.getByTestId('assistant-weeks')).toContainText('12 句，聽懂 83%');
       if (viewport.width <= 900) {
         await expect(page.locator('.branch-health__mobile-list')).toBeVisible();
         await expect(page.locator('.branch-health__mobile-card')).toHaveCount(2);

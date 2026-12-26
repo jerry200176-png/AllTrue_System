@@ -139,6 +139,13 @@
 | POST | `api/v1/api-clients` | `ApiClientController@store` | role+campus |
 | POST | `api/v1/api-clients/{apiClient}/revoke` | `ApiClientController@revoke` | role+campus |
 
+## /api/v1/assistant-sentences
+
+| Method | URI | Action | Auth |
+|--------|-----|--------|------|
+| POST | `api/v1/assistant-sentences` | `AssistantSentenceController@store` | role+campus |
+| PATCH | `api/v1/assistant-sentences/{id}` | `AssistantSentenceController@update` | role+campus |
+
 ## /api/v1/attendance
 
 | Method | URI | Action | Auth |
