@@ -286,6 +286,7 @@ final class PreviewSessionHorizonService
             if ($origin !== null) $keys[$origin] = true;
         }
         foreach ($outgoing as $id => $row) {
+            if ((int) $row->old_student_class_id !== $studentClassId) continue;
             if (isset($linked[$id]) || (bool) $row->OriginalSessionDate !== (bool) $row->OriginalStartTimeHM) continue;
             $key = self::frozenOrigin($row, $weekdays) ?? self::minute($row->SessionDate, $row->StartTime);
             $keys[$key] = true;
@@ -386,9 +387,9 @@ final class PreviewSessionHorizonService
     }
 
     /**
-     * Only the latest transfer to the current owner of this exact live lesson can
-     * establish a source. A matching date or another contract for the student cannot.
-     * Keep the set bounded by this course, not all other students at the same time.
+     * Follow the exact lesson across a contiguous chain, including a return to its
+     * original owner. Only the first contract can inherit the frozen booking.
+     * A course in the middle needs its own linked scheduling decision.
      *
      * @return array{array<int,true>,array<int,object>}
      */
@@ -396,21 +397,38 @@ final class PreviewSessionHorizonService
     {
         $rows = DB::table('class_session_reassignments as a')
             ->join('ClassSession as cs', 'cs.id', '=', 'a.class_session_id')
-            ->join('StudentClass as src', 'src.ID', '=', 'a.old_student_class_id')
-            ->join('StudentClass as dest', 'dest.ID', '=', 'a.new_student_class_id')
-            ->where(fn ($q) => $q->where('a.old_student_class_id', $course)->orWhere('a.new_student_class_id', $course))
-            ->whereColumn('a.new_student_class_id', 'cs.StudentClassID')
-            ->whereColumn('a.old_student_class_id', '!=', 'a.new_student_class_id')
-            ->whereColumn('dest.StudentID', 'src.StudentID')
-            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('class_session_reassignments as later')
-                ->whereColumn('later.class_session_id', 'a.class_session_id')->whereColumn('later.id', '>', 'a.id'))
+            ->leftJoin('StudentClass as src', 'src.ID', '=', 'a.old_student_class_id')
+            ->leftJoin('StudentClass as dest', 'dest.ID', '=', 'a.new_student_class_id')
+            // Read the whole chain for these sessions, even steps on other contracts.
+            ->whereIn('a.class_session_id', fn ($q) => $q->select('class_session_id')
+                ->from('class_session_reassignments')
+                ->where('old_student_class_id', $course)->orWhere('new_student_class_id', $course))
             ->where(self::liveLesson(...))
-            ->get(['cs.id', 'cs.StudentClassID', 'cs.SessionDate', 'cs.StartTime', 'cs.OriginalSessionDate', 'cs.OriginalStartTimeHM']);
+            ->orderBy('a.id')
+            ->get(['cs.id', 'cs.StudentClassID', 'cs.SessionDate', 'cs.StartTime', 'cs.OriginalSessionDate', 'cs.OriginalStartTimeHM',
+                'a.old_student_class_id', 'a.new_student_class_id', 'src.StudentID as from_student', 'dest.StudentID as to_student']);
         $incoming = [];
         $outgoing = [];
-        foreach ($rows as $row) {
-            if ((int) $row->StudentClassID === $course) $incoming[(int) $row->id] = true;
-            else $outgoing[(int) $row->id] = $row;
+        foreach ($rows->groupBy('id') as $chain) {
+            $row = $chain->first();
+            $id = (int) $row->id;
+            $current = (int) $row->StudentClassID;
+            $origin = (int) $row->old_student_class_id;
+            $owner = $origin;
+            // Even an incomplete trail cannot grant a receiving course a previous
+            // course's slot. Keep the actual lesson but require proof of its origin.
+            if ($current === $course) $incoming[$id] = true;
+            foreach ($chain as $step) {
+                if ($owner !== (int) $step->old_student_class_id || $owner === (int) $step->new_student_class_id
+                    || !$step->from_student || (int) $step->from_student !== (int) $step->to_student) continue 2;
+                $owner = (int) $step->new_student_class_id;
+            }
+            if ($owner !== $current) continue;
+            if ($current !== $course) {
+                $outgoing[$id] = $row;
+            } elseif ($origin === $course) {
+                unset($incoming[$id]);
+            }
         }
 
         return [$incoming, $outgoing];

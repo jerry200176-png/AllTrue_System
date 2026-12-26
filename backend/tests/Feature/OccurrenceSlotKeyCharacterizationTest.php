@@ -373,6 +373,55 @@ class OccurrenceSlotKeyCharacterizationTest extends TestCase
         $this->assertSame('planned_covered', $this->previewStates($ctx['course'])[$key]);
     }
 
+    public function test_ct5_consecutive_transfers_keep_a_move_on_its_own_series_only(): void
+    {
+        $ctx = $this->seedSeries();
+        $origin = $ctx['course'];
+        $middle = $this->makeCourse($ctx['student'], $ctx['teacher']);
+        $final = $this->makeCourse($ctx['student'], $ctx['teacher']);
+        $item = $ctx['tue'];
+        $this->reschedule($ctx['token'], $origin, self::TUE, self::THU)->assertOk();
+        $move = fn (int $dest) => $this->api($ctx['token'])->postJson("/api/v1/class-sessions/{$item->id}/reassign-contract", [
+            'new_student_class_id' => $dest, 'reason' => 'ct5 chain',
+        ])->assertOk();
+        $move($middle);
+        $move($final);
+        $key = self::TUE.'|16:30';
+        $this->assertSame('planned_covered', $this->previewStates($middle)[$key], 'a transfer does not book the same series on every contract');
+        $this->assertSame('planned_covered', $this->previewStates($final)[$key]);
+        $this->assertSame('exists', $this->previewStates($origin)[$key], 'the original lesson is still held by this student');
+        $move($origin);
+        $this->assertSame('exists', $this->previewStates($origin)[$key]);
+        $this->assertSame('planned_covered', $this->previewStates($middle)[$key]);
+        $this->assertSame('planned_covered', $this->previewStates($final)[$key]);
+    }
+
+    public function test_ct5_transfer_chain_must_be_contiguous_and_end_on_the_current_contract(): void
+    {
+        $ctx = $this->seedSeries();
+        $origin = $ctx['course'];
+        $middle = $this->makeCourse($ctx['student'], $ctx['teacher']);
+        $final = $this->makeCourse($ctx['student'], $ctx['teacher']);
+        $unrelated = $this->makeCourse($ctx['student'], $ctx['teacher']);
+        $id = $ctx['tue']->id;
+        DB::table('ClassSession')->where('id', $id)->update(['StudentClassID' => $final, 'SessionDate' => self::THU,
+            'OriginalSessionDate' => self::TUE, 'OriginalStartTimeHM' => '16:30']);
+        $append = fn (int $from, int $to) => DB::table('class_session_reassignments')->insertGetId([
+            'class_session_id' => $id, 'old_student_class_id' => $from, 'new_student_class_id' => $to,
+            'reason' => 'historical', 'created_at' => now(),
+        ]);
+        $append($origin, $middle);
+        $last = $append($unrelated, $final);
+        $key = self::TUE.'|16:30';
+        foreach ([$origin, $middle, $unrelated, $final] as $course) {
+            $this->assertSame('planned_covered', $this->previewStates($course)[$key], 'a partial history cannot prove the old origin');
+        }
+        DB::table('class_session_reassignments')->where('id', $last)->update(['old_student_class_id' => $middle]);
+        $this->assertSame('exists', $this->previewStates($origin)[$key]);
+        $this->assertSame('planned_covered', $this->previewStates($middle)[$key]);
+        $this->assertSame('planned_covered', $this->previewStates($final)[$key]);
+    }
+
     public function test_ct5_transferred_move_keeps_the_rebuilt_slot_only_on_the_source_course(): void
     {
         $ctx = $this->seedSeries();
