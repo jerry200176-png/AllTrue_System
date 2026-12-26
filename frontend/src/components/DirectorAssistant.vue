@@ -1,4 +1,4 @@
-<!-- #6468: 主任助理. One sentence in, one answer out, by rules only (no model). It opens screens and changes no lesson; each sentence and how it ended is kept for the campus. -->
+<!-- #6468: 主任助理. One sentence in, one answer out, by rules only (no model). It opens screens and changes no lesson; only the kind of sentence and how it ended is kept, never the words. -->
 <template>
   <Card v-if="enabled" class="tpl-card tw:gap-3 tw:rounded-3xl tw:p-5 tw:shadow-tpl-card" data-testid="director-assistant">
     <h2 class="tw:flex tw:items-center tw:gap-3 tw:text-tpl-body tw:font-bold">
@@ -47,7 +47,7 @@ import { ASSISTANT_EXAMPLES, askWhatFor, offer, readAssistantSentence } from '..
 import { captureRequestScope } from '../lib/requestScope.js';
 import { fetchTeachersAvailability } from '../lib/substituteApi.js';
 import { dayOfWeekFromDate } from '../lib/calendarFormat.js';
-import { onlyName, parseScheduleSentence, sentenceRange, spokenDate } from '../lib/scheduleSentence.js';
+import { onlyName, parseScheduleSentence, sentenceRange, sentenceShape, spokenDate } from '../lib/scheduleSentence.js';
 import { ymdInTaipei } from '../lib/sessionDates.js';
 
 const KEPT_ANSWERS = 3;
@@ -144,7 +144,11 @@ async function send(sentence, courseId = null) {
   const request = readAssistantSentence(asked);
   const branchId = Number(props.branchId);
   const token = props.getToken(); // the account that typed it, also when another one signs in while it looks
-  const record = (understood, action) => recordSentence({ token, branchId, sentence: asked, understood, action });
+  const record = (understood, action = null, lessons = null) => {
+    const shape = sentenceShape(asked, lessons);
+    const intent = { teacher: 'substitute', slots: 'add-lesson' }[request.kind] ?? action ?? shape.intent;
+    return recordSentence({ token, branchId, shape: { ...shape, intent }, understood, action });
+  };
   if (request.answer && !request.maybeName) {
     say(...(request.kind === 'unknown' ? offer(request.answer) : [request.answer, { done: true }]));
     record(request.kind !== 'unknown', request.open?.target ?? (request.kind === 'leave-list' ? request.kind : null));
@@ -170,7 +174,7 @@ async function send(sentence, courseId = null) {
     if (moved()) return;
     if (request.maybeName) {
       const name = onlyName(asked, lessons);
-      record(Boolean(name));
+      record(Boolean(name), null, lessons);
       return say(...(name ? askWhatFor(name) : offer(request.answer)));
     }
     const ctx = { sessions: lessons, teachers, today, courseId };
@@ -178,7 +182,7 @@ async function send(sentence, courseId = null) {
     const result = request.kind === 'teacher' ? parseTeacherChange(asked, ctx)
       : request.kind === 'slots' ? parseSlotSearch(asked, ctx, time) : parseScheduleSentence(asked, lessons, today);
     if (!result.ok) {
-      record(result.understood === true);
+      record(result.understood === true, null, lessons);
       const choices = result.choices?.map((choice) => (choice.open ? { ...choice, open: () => emit('navigate', choice.open) } : choice));
       return say(...(choices?.length ? [result.message, { choices }] : offer(result.message)));
     }
@@ -192,17 +196,17 @@ async function send(sentence, courseId = null) {
       const own = result.lessons.filter((lesson) => lesson.date === date).map(({ startTime, endTime }) => `${startTime} 到 ${endTime}`);
       const known = result.name && result.days.length === 1 ? `${result.name} ${spokenDate(date)}${own.length ? ` ${own.join('、')} 有課` : '沒有課'}。` : '';
       if (!slots.length) {
-        record(true, null);
+        record(true, null, lessons);
         return say(`${known}找不到老師有空的時段，要換一週看看嗎？`, { choices: result.others });
       }
-      const report = record(true, result.lesson ? 'add-lesson' : 'calendar');
+      const report = record(true, result.lesson ? 'add-lesson' : 'calendar', lessons);
       const intent = result.lesson ? 'add-lesson' : 'new-course';
       return say(`${known}這些時段老師有空（一堂 ${result.minutes / 60} 小時），點一個就打開${result.lesson ? '加課' : '排課'}，按確認才會存。`, { done: true, choices: slots.map(({ date: newDate, start, teacher }) => ({
         name: `${spokenDate(newDate)}${start} ${teacher.name}`, open: () => go({ intent, lesson: result.lesson, newDate, newStart: start, newTeacherId: teacher.id, minutes: result.minutes }, result.lesson ? report : undefined) })) });
     }
     const { lesson } = result;
     say(`帶你去看${lesson.studentName} ${spokenDate(lesson.date)}的課，按確認才會存。`, { done: true });
-    go(result, record(true, result.intent));
+    go(result, record(true, result.intent, lessons));
   } catch (error) {
     record(null);
     if (dropped()) return;

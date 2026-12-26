@@ -132,6 +132,30 @@ export function onlyName(text, sessions) {
   return found.length === 1 && !rest.replace(FILLER, '') ? found[0].name : '';
 }
 
+const TEACHER = /老師|教師/;
+const SUBJECT = /數學|英文|英語|國文|國語|作文|理化|物理|化學|生物|地科|自然|社會|歷史|地理|公民/;
+
+/**
+ * What kind of sentence this is, for the record: closed values and booleans only, so no word of it can leave the screen.
+ * `sessions` is null when nobody read the timetable. The day is the first one named. Values: App\Models\AssistantSentence.
+ */
+export function sentenceShape(text, sessions = null) {
+  const { found, rest } = takeNames(plain(text), filterEffectiveSessions(sessions ?? []));
+  const tokens = [...rest.matchAll(TOKEN)].map(({ groups }) => groups);
+  const has = (key) => tokens.some((token) => token[key]);
+  const day = tokens.find((token) => token.dow || token.rel || token.slash || token.month);
+  let intent = found.length === 1 && !rest.replace(FILLER, '') ? 'student-only' : 'not_understood';
+  if (has('leave')) intent = has('move') ? 'several' : 'leave';
+  else if (has('move')) intent = 'reschedule';
+  let dateKind = 'none';
+  if (day?.dow) dateKind = day.week ? 'week' : 'weekday';
+  else if (day) dateKind = day.rel ? 'near' : 'date';
+  return {
+    intent, has_student: sessions ? found.length > 0 : null, date_kind: dateKind, has_time: has('hour'),
+    has_teacher: TEACHER.test(rest), has_subject: SUBJECT.test(rest),
+  };
+}
+
 export function parseScheduleSentence(text, sessions, today, passedFirst = true) {
   const lessons = filterEffectiveSessions(sessions);
   const refuse = (problem, example = '王小明 下週三 請假') => ({ ok: false, message: `${problem}例如：${example}` });

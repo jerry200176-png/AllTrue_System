@@ -5,8 +5,8 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * #6468: what a director typed to the home-page assistant and how it ended, so unclear sentences can become rules.
- * Names are masked before a sentence is stored (AssistantSentenceText); privacy:prune-logs deletes it after a year.
+ * #6468: the shape of each sentence typed to the home-page assistant and how it ended, for counts and to see which kinds
+ * need a rule. No sentence, no name, no account: only closed values. privacy:prune-logs deletes a row after 180 days.
  */
 return new class extends Migration
 {
@@ -18,15 +18,18 @@ return new class extends Migration
         Schema::create('assistant_sentences', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('campus_id');
-            $table->unsignedBigInteger('created_by');
             $table->string('role', 32);
-            $table->string('sentence', 200);
+            $table->string('intent', 16); // closed lists: App\Models\AssistantSentence
+            $table->boolean('has_student')->nullable(); // null = nobody looked at the timetable
+            $table->string('date_kind', 8);
+            $table->boolean('has_time');
+            $table->boolean('has_teacher');
+            $table->boolean('has_subject');
             $table->boolean('understood')->nullable(); // null = the timetable could not be read, so nobody knows
-            $table->string('action', 32)->nullable(); // what it opened
-            $table->string('outcome', 16)->nullable(); // confirmed | changed | cancelled | not_opened
-            $table->timestamp('created_at')->useCurrent();
-            $table->timestamp('outcome_at')->nullable();
-            $table->index(['created_at', 'campus_id'], 'assistant_sentences_week_idx');
+            $table->string('action', 16)->nullable(); // what it opened
+            $table->string('outcome', 16)->nullable();
+            $table->date('created_on'); // the day only
+            $table->index(['created_on', 'campus_id'], 'assistant_sentences_week_idx');
         });
     }
 

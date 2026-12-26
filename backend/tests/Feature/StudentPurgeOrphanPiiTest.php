@@ -161,14 +161,8 @@ class StudentPurgeOrphanPiiTest extends TestCase
         $target = $this->seedStudentWithPiiRelations('待刪除合成生A');
         $other = $this->seedStudentWithPiiRelations('保留合成生B');
 
-        // #6468: the assistant's record of a sentence holds the name as typed text.
-        foreach ([[1, '待刪除 合成生A 下週三 請假'], [1, '待刪除　合成生ａ 請假'], [1, '保留合成生B 下週三 請假'], [2, '待刪除合成生A 請假']] as [$campus, $sentence]) {
-            DB::table('assistant_sentences')->insert(['campus_id' => $campus, 'created_by' => 1, 'role' => 'director', 'sentence' => $sentence]);
-        }
-
         $res = $this->deleteJson("/api/v1/students/{$target['student']->id}", [], $this->auth())
             ->assertOk();
-        $this->assertSame(['保留合成生B 下週三 請假', '待刪除合成生A 請假'], DB::table('assistant_sentences')->orderBy('id')->pluck('sentence')->all());
 
         $res->assertJsonPath('deleted.student_line_bindings', 1)
             ->assertJsonPath('deleted.parent_feedback', 1)

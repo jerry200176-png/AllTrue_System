@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mentionsLesson, onlyName, parseScheduleSentence, sentenceRange } from './scheduleSentence.js';
+import { mentionsLesson, onlyName, parseScheduleSentence, sentenceRange, sentenceShape } from './scheduleSentence.js';
 
 const TODAY = '2026-12-24'; // Thursday; this week is 12/21–12/27
 const lesson = (id, studentId, studentName, date, startTime, status = 'scheduled') => ({ id, studentClassId: 900 + id, studentId, studentName, date, startTime, status });
@@ -190,6 +190,21 @@ describe('parseScheduleSentence (#6468)', () => {
   it('finds nobody without lessons, and never throws', () => {
     expect(parse('王小明 下週三 請假', []).message).toContain('找不到這位學生');
     expect(parseScheduleSentence('王小明 下週三 請假', undefined, TODAY).ok).toBe(false);
+  });
+
+  it.each([
+    ['王小明 週三 請假', 'leave', true, 'weekday'],
+    ['王小明 下週三 改 12/30 18:00', 'reschedule', true, 'week', { has_time: true }],
+    ['王小明 明天 換老師', 'reschedule', true, 'near', { has_teacher: true }],
+    ['王曉明 12/30 的數學 請假', 'leave', false, 'date', { has_subject: true }],
+    ['王小明 1月5日 請假 改 18:00', 'several', true, 'date', { has_time: true }],
+    ['王小明', 'student-only', true, 'none'],
+    ['王小明 住院', 'not_understood', true, 'none'],
+    ['', 'not_understood', false, 'none'],
+  ])('keeps only the shape: %s', (text, intent, student, day, also = {}) => {
+    const shape = { intent, has_student: student, date_kind: day, has_time: false, has_teacher: false, has_subject: false, ...also };
+    expect(sentenceShape(text, LESSONS)).toEqual(shape);
+    if (intent !== 'student-only') expect(sentenceShape(text)).toEqual({ ...shape, has_student: null }); // no timetable was read
   });
 
   it('covers five weeks from this Monday, also on a Sunday', () => {

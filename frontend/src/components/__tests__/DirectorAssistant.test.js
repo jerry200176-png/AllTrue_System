@@ -35,7 +35,7 @@ describe('DirectorAssistant (#6468)', () => {
       if (url.startsWith('/api/v1/assistant-sentences')) {
         expect(options.headers.Authorization).toBe('Bearer test-token');
         kept.push([options.method, url, JSON.parse(options.body)]);
-        return reply({ id: 41 }, 201);
+        return reply({ id: 41, key: 'k41' }, 201);
       }
       expect(options?.method ?? 'GET').toBe('GET'); // it never writes anything else
       reads.push(url);
@@ -190,7 +190,7 @@ describe('DirectorAssistant (#6468)', () => {
     await open();
     await send('王小明 下週三 換成陳老師');
     expect(view.emitted('navigate')[0][0]).toMatchObject({ target: 'calendar', date: '2026-12-30', action: { intent: 'substitute', sessionId: 7, newTeacherId: 21 } });
-    expect(kept[0][2]).toMatchObject({ understood: true, action: 'substitute' });
+    expect(kept[0][2]).toMatchObject({ understood: true, action: 'substitute', intent: 'substitute', has_student: true });
   });
 
   it('lists free slots, and one tap opens the add window filled in', async () => {
@@ -248,15 +248,27 @@ describe('DirectorAssistant (#6468)', () => {
     expect(navigate).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps every sentence with whether it was understood and what it opened', async () => {
+  it('keeps the kind of every sentence, whether it was understood and what it opened', async () => {
     await open();
     const sentences = [
-      ['王小明 下週三 請假', true, 'leave'], ['王小明 下週三 改 週五 18:00', true, 'reschedule'], ['點名', true, 'attendance'], ['請假', true, 'leave-list'],
-      ['王小明', true, null], ['王小明 昨天 請假', true, null], // read in full, only the day says no
-      ['王小明 下週三 不請假', false, null], ['你好', false, null], ['王曉明 下週三 請假', false, null],
+      ['王小明 下週三 請假', true, 'leave', 'leave', true, 'week'], ['王小明 下週三 改 週五 18:00', true, 'reschedule', 'reschedule', true, 'week', true],
+      ['點名', true, 'attendance', 'attendance', null, 'none'], ['請假', true, 'leave-list', 'leave-list', null, 'none'],
+      ['王小明', true, null, 'student-only', true, 'none'], ['王小明 昨天 請假', true, null, 'leave', true, 'near'], // read in full, only the day says no
+      ['王小明 下週三 不請假', false, null, 'leave', true, 'week'], ['你好', false, null, 'not_understood', false, 'none'],
+      ['王曉明 下週三 請假', false, null, 'leave', false, 'week'],
     ];
     for (const [sentence] of sentences) await send(sentence);
-    expect(kept).toEqual(sentences.map(([sentence, understood, action]) => ['POST', '/api/v1/assistant-sentences', { branch_id: 3, sentence, understood, action }]));
+    expect(kept).toEqual(sentences.map(([, understood, action, intent, student, day, time = false]) => ['POST', '/api/v1/assistant-sentences',
+      { branch_id: 3, intent, has_student: student, date_kind: day, has_time: time, has_teacher: false, has_subject: false, understood, action }]));
+  });
+
+  it('never sends any word of the sentence, whatever is in it', async () => {
+    await open();
+    const words = ['王小明', '小明明', 'Zoe Wu', '+886 977 977 977', '測試市範例路 88 號 5 樓', '氣喘住院，爸媽離婚'];
+    for (const sentence of [`${words.join(' ')} 請假`, words.join(' '), `點名 ${words.join(' ')}`, ...words]) await send(sentence);
+    expect(kept).toHaveLength(9);
+    const sent = JSON.stringify(kept);
+    for (const word of words) for (let i = 0; i < word.length - 1; i += 1) expect(sent).not.toContain(word.slice(i, i + 2));
   });
 
   it('reports how the dialog ended on the same record, in order', async () => {
@@ -265,7 +277,7 @@ describe('DirectorAssistant (#6468)', () => {
     const { report } = view.emitted('navigate')[0][0].action;
     report('cancelled');
     await report('confirmed');
-    expect(kept.slice(1)).toEqual(['cancelled', 'confirmed'].map((outcome) => ['PATCH', '/api/v1/assistant-sentences/41', { branch_id: 3, outcome }]));
+    expect(kept.slice(1)).toEqual(['cancelled', 'confirmed'].map((outcome) => ['PATCH', '/api/v1/assistant-sentences/41', { branch_id: 3, outcome, key: 'k41' }]));
   });
 
   it('keeps a sentence nobody could judge as unknown, also for the campus it was typed in', async () => {

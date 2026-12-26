@@ -79,7 +79,7 @@ POST api/v1/announcements/{announcement}/activate => POST api/v1/announcements/{
 POST api/v1/announcements/{announcement}/deactivate => POST api/v1/announcements/{announcement}/activate
 POST api/v1/api-clients
 POST api/v1/api-clients/{apiClient}/revoke
-POST api/v1/assistant-sentences => none: keeps one typed sentence, deleted after a year by privacy:prune-logs; it changes no lesson, bill or student (#6468)
+POST api/v1/assistant-sentences => none: keeps the shape of one typed sentence and no text, deleted after 180 days by privacy:prune-logs; it changes no lesson, bill or student (#6468)
 POST api/v1/attendance
 POST api/v1/attendance/batch-mark
 POST api/v1/attendance/swipe

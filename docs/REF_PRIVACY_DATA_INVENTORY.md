@@ -39,7 +39,7 @@
 |---|---|---|
 | `StudentSingIn` / `TeacherSingIn` | RFID 刷卡時間戳、`Memo` 自由文字 | 僅隨學生/老師刪除清除，無獨立保存期限 |
 | `teacher_signin_correction_requests` | 老師申請更正打卡的原時間、申請時間、原因、主任退回原因（自由文字） | 無獨立保存期限，與補卡紀錄同樣留作出勤更正依據（#6558） |
-| `assistant_sentences` | 主任在首頁「主任助理」打的句子（存之前先把系統裡的學生、老師姓名和電話、信箱換成〔學生〕〔老師〕〔號碼〕〔信箱〕）、分校、角色、打字的帳號、結果。用途：找出聽不懂的說法 | ✅ 保存 1 年，`privacy:prune-logs` 每日清除；認不出來的只有打錯的名字、綽號、單字名和不在系統裡的人，這些留到滿 1 年清除；刪除學生時再刪一次同分校仍含該姓名的句子。沒有任何端點回傳句子內容，總部只看得到句數與聽懂比例；不傳給外部服務或模型（#6468） |
+| `assistant_sentences` | **不存句子，也不存誰打的。** 只有固定選項與是／否：要做什麼（請假、調課、開哪一頁、聽不懂…）、有沒有認出學生、日期寫法、有沒有寫時間、有沒有提到老師或科目、聽懂了沒、打開什麼、結果，加上分校、角色、日期（只到日）。用途：算句數與聽懂比例、看哪一類要加規則 | ✅ 保存 180 天，`privacy:prune-logs` 每日清除（表還沒建好時跳過）。句子不離開瀏覽器，伺服器只收固定選項，所以刪除學生時沒有東西要清。分校只有一位主任時，看得出那位主任哪天用過幾次（#6468） |
 | `PendingSwipe` | `RFID`、`Payload` | ✅ **有保存機制**：`PrunePendingSwipes` command 清除 30 天以上舊資料（`#5421` 後與 `privacy:prune-logs` 同為排程式資料保存清除機制） |
 | `chat_messages` | `body`、`media_url` | 全庫**唯一**有 soft-delete 的表（手動維護的 `deleted_at`，非 Eloquent `SoftDeletes`）；✅ `#5421` 起軟刪除逾 30 天由 `privacy:prune-logs` 清除文字與附件檔（`#5747` 擴充為同時清除 `local` 與 `public` 雙磁碟附件） |
 | `LearningRecord.Content`/`Progress`/`Comment` 等 | 老師對特定學生的自由文字備註 | 僅隨學生刪除清除 |
@@ -72,7 +72,7 @@
 | 帳單、收款、收據 | 10 年（商業會計法：帳簿 10 年、憑證 5 年） | 不刪 | — |
 | 學生姓名、電話、家長、LINE | 停課滿 2 年 | 去識別化，帳務紀錄留著 | 2026-11-17 試跑 0 人符合（最早 2027-10），2027-09 前實作並先送試跑名單給 Founder 核准 |
 | 登入紀錄 `user_login_activities` | 1 年 | 刪除 | `privacy:prune-logs` 每天 03:05 |
-| 主任助理的句子 `assistant_sentences`（#6468；比照登入紀錄，待 Founder 確認） | 1 年 | 刪除 | 同上 |
+| 主任助理的句型 `assistant_sentences`（#6468；不含句子與姓名） | 180 天 | 刪除 | 同上 |
 | 密碼重設 `password_reset_requests` | 30 天 | 刪除 | 同上 |
 | 家長綁定嘗試 `parent_binding_attempts` | 90 天（`parent-binding:report` 最多查 90 天） | 刪除 | 同上 |
 | 已刪除的聊天訊息 `chat_messages` | 刪除後 30 天 | 清掉文字與附件檔，留「已刪除」那一列 | 同上 |

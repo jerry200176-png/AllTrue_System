@@ -8,7 +8,6 @@ use App\Models\StudentLineBinding;
 use App\Models\PaymentReport;
 use App\Models\SecurityAuditEvent;
 use App\Models\UserCampus;
-use App\Services\AssistantSentenceText;
 use App\Services\StudentClassActivity;
 use App\Services\ParentBinding\BindingService;
 use App\Services\ParentBinding\GuardianSyncService;
@@ -365,7 +364,6 @@ class StudentController extends Controller
             'InvoiceItem' => 0,
             'Payment' => 0,
             'ParentSession' => 0,
-            'assistant_sentences' => 0,
             'Student' => 0,
         ];
 
@@ -389,7 +387,6 @@ class StudentController extends Controller
                 'InvoiceItem',
                 'Payment',
                 'ParentSession',
-                'assistant_sentences',
                 'Student',
             ] as $table) {
                 $tableExists[$table] = Schema::hasTable($table);
@@ -398,7 +395,7 @@ class StudentController extends Controller
 
         DB::transaction(function () use ($studentId, &$deleted, $tableExists) {
             // Student row first (same order as invoice creation) so a concurrent invoice cannot orphan (#3593).
-            $student = DB::table('Student')->where('id', $studentId)->lockForUpdate()->first(['id', 'name', 'CampusID']);
+            DB::table('Student')->where('id', $studentId)->lockForUpdate()->first(['id']);
             // A 確認不收 contract keeps its void invoices and audit trail; purging the student would strand them.
             if ($tableExists['StudentClass'] && DB::table('StudentClass')->where('StudentID', $studentId)
                 ->where('closed_reason', 'waived')->lockForUpdate()->exists()) {
@@ -558,14 +555,6 @@ class StudentController extends Controller
                     ->delete();
             }
 
-            // #6468: names are masked when a sentence is stored. This catches one stored before the student was entered or renamed.
-            $name = AssistantSentenceText::plain((string) ($student->name ?? ''));
-            if ($tableExists['assistant_sentences'] && mb_strlen($name) > 1) {
-                $named = DB::table('assistant_sentences')->where('campus_id', (int) $student->CampusID)->pluck('sentence', 'id')
-                    ->filter(fn ($sentence): bool => str_contains(AssistantSentenceText::plain((string) $sentence), $name))->keys();
-                $deleted['assistant_sentences'] = DB::table('assistant_sentences')->whereIn('id', $named)->delete();
-            }
-
             if ($tableExists['ParentSession']) {
                 $deleted['ParentSession'] = DB::table('ParentSession')
                     ->where('StudentID', $studentId)
@@ -651,7 +640,6 @@ class StudentController extends Controller
             'InvoiceItem' => 0,
             'Payment' => 0,
             'ParentSession' => 0,
-            'assistant_sentences' => 0,
             'Student' => 0,
         ];
 

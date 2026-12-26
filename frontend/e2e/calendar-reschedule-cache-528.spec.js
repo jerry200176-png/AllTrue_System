@@ -73,7 +73,7 @@ async function installCalendar(page, context, { today = '2026-11-09', lessonDate
       return json({ message: 'Deleted' });
     }
     if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) {
-      // #6468: the assistant keeps the sentence and how it ended; it changes no lesson.
+      // #6468: the assistant keeps the kind of sentence and how it ended; it changes no lesson.
       if (home && url.pathname.startsWith('/api/v1/assistant-sentences')) {
         sentences.push(request.postDataJSON());
         return json({ id: 1, saved: true });
@@ -202,6 +202,7 @@ for (const width of [390, 1280]) {
     await (await saved).accept();
     await submit;
     expect(writes).toHaveLength(1);
+    expect(JSON.stringify(sentences)).not.toMatch(/Synthetic|週/); // the kind of sentence, never its words
     await expect.poll(() => sentences.slice(-2).map((x) => x.outcome ?? x.action)).toEqual(['reschedule', 'confirmed']);
   });
 }
