@@ -695,7 +695,7 @@ class ContractSessionSchedule
             // treat the slot as empty and refill from the contract sequence —
             // recreating the same date/time (classic "取消了又補回" on count-mode courses).
             $occupiedKeys[$key] = true;
-            // #6627: "not held" gets no make-up lesson. A pool fill (futureCap) has already set its own budget.
+            // #6627: "not held" gets no make-up lesson. fillSharedPool (futureCap) takes them off its budget.
             if ($futureCap === null && $session->isNotHeld()) {
                 $currentCount++;
             }
@@ -932,7 +932,7 @@ class ContractSessionSchedule
     public function fillSharedPool(CoursePackage $package, array $members, int $count): void
     {
         $planning = app(SharedPackagePlanningService::class)->summarize($package);
-        $budget = max(0, $planning['remaining_sessions'] - $planning['future_planned_sessions']);
+        $budget = max(0, $planning['remaining_sessions'] - $planning['future_planned_sessions'] - LessonNotHeld::inPool((int) $package->id));
         $isGroup = in_array((string) ($package->class_type ?? ''), SharedPackagePlanningService::GROUP_CLASS_TYPES, true);
         $now = Carbon::now();
         $candidates = [];

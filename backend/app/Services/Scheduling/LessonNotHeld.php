@@ -38,7 +38,13 @@ final class LessonNotHeld
     public const DEDUCTED = 'already_deducted';
     /** Its credit was moved to another contract, so restore would refuse to bring the lesson back. */
     public const NOT_RESTORABLE = 'restore_not_possible';
+    /** Its note has no room for the mark and for what restore adds after it; nobody's text is cut to make room. */
+    public const NOTE_FULL = 'note_too_long';
     public const FAILED = 'write_failed';
+
+    /** ClassSession.Note is VARCHAR(255). */
+    private const NOTE_LIMIT = 255;
+    private const RESTORED_SUFFIX = '; recovered-cancelled';
 
     /**
      * @param list<int> $ids
@@ -114,6 +120,7 @@ final class LessonNotHeld
             LearningRecord::query()->where('ClassSessionID', $id)->exists() => self::LEARNING_RECORD,
             $this->isDeducted($id) => self::DEDUCTED,
             !$this->isRestorable((int) $course->getKey()) => self::NOT_RESTORABLE,
+            mb_strlen(self::note($session) . self::RESTORED_SUFFIX) > self::NOTE_LIMIT => self::NOTE_FULL,
             default => null,
         }, $session];
     }

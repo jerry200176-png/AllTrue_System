@@ -123,6 +123,47 @@ final class LessonNotHeldTest extends TestCase
         }
     }
 
+    /** Raising the plan's lesson count plans what was newly bought, not the lesson marked not held. */
+    public function test_a_raised_plan_count_plans_only_the_new_lesson(): void
+    {
+        $plan = $this->sharedPlan(4);
+        [$member, $past] = $this->runningContract(['PackageID' => $plan->id, 'StartDate' => '2026-12-18']);
+        $this->course(['PackageID' => $plan->id, 'SubjectID' => 2]);
+        $this->write($past, null);
+        $raise = function () use ($plan, $member): int {
+            DB::beginTransaction();
+            $plan->fresh()->update(['total_sessions' => 5, 'remaining_sessions' => 5]);
+            StudentClass::whereKey($member->ID)->update(['SessionCount' => 5]);
+            $count = fn (): int => ClassSession::where('StudentClassID', $member->ID)->where('Status', 'scheduled')->count();
+            $before = $count();
+            app(ContractSessionSchedule::class)->fillSharedPool($plan->fresh(), [$member->fresh()], 5);
+            $added = $count() - $before;
+            DB::rollBack();
+
+            return $added;
+        };
+
+        $this->assertSame(1, $raise());
+        DB::table('ClassSession')->where('id', $past->id)->update(['Note' => '']);
+        $this->assertSame(2, $raise());
+    }
+
+    /** The longest note that still fits both the mark and restore's own text is accepted, one more character is refused. */
+    public function test_a_note_without_room_for_the_mark_and_restore_is_refused(): void
+    {
+        $fits = 255 - mb_strlen('; not-held; recovered-cancelled');
+        [$full, $ok] = [$this->lesson($this->course(), -3), $this->lesson($this->course(), -4)];
+        DB::table('ClassSession')->where('id', $full->id)->update(['Note' => str_repeat('字', $fits + 1)]);
+        DB::table('ClassSession')->where('id', $ok->id)->update(['Note' => str_repeat('字', $fits)]);
+        $this->write($full, LessonNotHeld::NOTE_FULL);
+        $this->write($ok, null);
+
+        $http = $this->flushHeaders()->withToken($this->director);
+        $audit = $http->getJson("/api/v1/class-sessions/{$ok->id}/recovery")->assertOk()->json('audit_id');
+        $http->postJson("/api/v1/class-sessions/{$ok->id}/restore", ['expected_audit_id' => $audit, 'reason' => '標錯'])->assertOk();
+        $this->assertSame(['scheduled', 255], [$this->statusOf($ok), mb_strlen((string) $ok->refresh()->Note)]);
+    }
+
     public function test_the_room_for_new_lessons_stays_the_same(): void
     {
         $course = $this->course(['SessionCount' => 4, 'RemainingSessions' => 4]);
