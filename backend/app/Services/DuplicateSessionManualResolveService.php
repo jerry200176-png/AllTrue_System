@@ -287,7 +287,7 @@ final class DuplicateSessionManualResolveService
                 $scId = (int) ($spec['student_class_id'] ?? 0);
                 $session = $lockedSessions->get($sid);
                 $course = $lockedCourses->get($scId);
-                if (!$session instanceof ClassSession || !$course instanceof StudentClass || (int) $course->StudentID !== $studentId) {
+                if (!$session instanceof ClassSession || !$course instanceof StudentClass || (int) $course->StudentID !== $studentId || (int) $session->StudentClassID !== $scId) {
                     $addRefusal('session_or_course_missing', "堂次 #{$sid} 或合約 #{$scId} 已不存在或歸屬變更", ['class_session_id' => $sid]);
                     continue;
                 }

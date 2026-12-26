@@ -304,6 +304,28 @@ final class DuplicateSessionManualResolveTest extends TestCase
             'dry_run' => false,
         ])->assertStatus(422);
         $this->assertContains('contract_package_changed', array_column($u3->json('refusals'), 'code'));
+
+        // Case 4: reassigning a resolved zero-debit session to another contract blocks undo with session_or_course_missing.
+        [$groupId4, $keepSc4, $dropSc4, , $dropSession4] = $this->seedGhostManualReviewPair('2026-11-27', '14:00');
+        $p4 = $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId4}/manual-resolve", [
+            'keep_student_class_id' => $keepSc4->ID,
+            'reason' => '測試堂次改派合約',
+        ])->assertOk();
+        $c4 = $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId4}/manual-resolve", [
+            'keep_student_class_id' => $keepSc4->ID,
+            'reason' => '測試堂次改派合約',
+            'dry_run' => false,
+            'preview_token' => $p4->json('preview_token'),
+        ])->assertOk();
+        $otherCourse = $this->makeCourse(8, '2026-10-01');
+        DB::table('ClassSession')->where('id', $dropSession4->id)->update(['StudentClassID' => $otherCourse->ID]);
+        $u4 = $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId4}/manual-resolve/undo", [
+            'correlation_id' => $c4->json('correlation_id'),
+            'reason' => '已改派應拒絕',
+            'dry_run' => false,
+        ])->assertStatus(422);
+        $this->assertContains('session_or_course_missing', array_column($u4->json('refusals'), 'code'));
+        $this->assertSame('cancelled', strtolower((string) $dropSession4->fresh()->Status));
     }
 
     public function test_undo_on_zero_debit_and_1on1_package_only_debit_preserves_exact_ledgers(): void
