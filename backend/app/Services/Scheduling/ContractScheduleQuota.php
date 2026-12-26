@@ -149,7 +149,8 @@ final class ContractScheduleQuota
 
     /**
      * New lessons that still fit each standalone count contract: bought, minus used, minus the scheduled lessons that
-     * already hold one (coming, or past and not marked yet). Courses that lessonsLeft() does not govern are absent.
+     * already hold one (coming, past and not marked yet, or marked not held). Courses that lessonsLeft() does not govern
+     * are absent.
      * One batch of queries for any number of courses.
      *
      * @param iterable<StudentClass> $courses
@@ -162,7 +163,8 @@ final class ContractScheduleQuota
         $usage = self::usage($courses->keys()->all());
         $split = self::split($sessions);
         $recorded = $split['recorded']->countBy('StudentClassID');
-        $held = $split['unrecorded']->countBy('StudentClassID');
+        LessonNotHeld::flag($sessions);
+        $held = $split['unrecorded']->concat($sessions->filter(static fn (ClassSession $s): bool => $s->notHeld === true))->countBy('StudentClassID');
         $room = [];
         foreach ($courses as $id => $course) {
             $count = $bought ?? (int) $course->SessionCount;

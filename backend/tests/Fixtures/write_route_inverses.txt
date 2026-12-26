@@ -53,6 +53,7 @@ POST api/v1/accounting/bills/export
 POST api/v1/accounting/courses/{id}/waive
 POST api/v1/accounting/notes
 POST api/v1/admin/campuses
+POST api/v1/admin/lessons/mark-not-held => POST api/v1/class-sessions/{id}/restore
 POST api/v1/admin/pop-inapp-agent-clients
 POST api/v1/admin/qa/parent-fixture
 POST api/v1/admin/qa/parent-fixture/session
@@ -299,6 +300,8 @@ POST api/v1/student-classes/{studentClass}/renewal-preview
 POST api/v1/student-classes/{studentClass}/sibling-transfer
 POST api/v1/student-classes/{studentClass}/split-contract
 POST api/v1/student-classes/{studentClass}/split-contract/preview
+POST api/v1/student-classes/{studentClass}/start-date => POST api/v1/student-classes/{studentClass}/start-date/undo (super_admin; needs the correction_id of the correction and the current start date)
+POST api/v1/student-classes/{studentClass}/start-date/undo => POST api/v1/student-classes/{studentClass}/start-date
 POST api/v1/student-classes/{studentClass}/subject-credit-transfer
 POST api/v1/student-classes/{studentClass}/subject-credit-transfer/preview
 POST api/v1/student-classes/{studentClass}/subject-credit-transfer/{transferId}/reverse
