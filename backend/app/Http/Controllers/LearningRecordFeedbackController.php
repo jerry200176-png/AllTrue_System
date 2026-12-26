@@ -422,7 +422,15 @@ class LearningRecordFeedbackController extends Controller
         }
 
         $approvedQuery = DB::table('LearningRecord as lr')
-            ->join('Student as st', 'st.id', '=', 'lr.StudentID')
+            // The normal writer stores a course, with 0 for the optional student snapshot.
+            // Match recordContext: a missing snapshot is fine, a conflicting one isn't.
+            ->join('StudentClass as sc', 'sc.ID', '=', 'lr.StudentClassID')
+            ->join('Student as st', 'st.id', '=', 'sc.StudentID')
+            ->where(function ($q) {
+                $q->whereNull('lr.StudentID')->orWhere('lr.StudentID', 0)
+                    ->orWhereColumn('lr.StudentID', 'sc.StudentID');
+            })
+            ->whereNull('lr.VoidedAt')
             ->where('lr.Status', 'approved')
             ->whereNotNull('lr.ApprovedAt')
             ->whereBetween('lr.ApprovedAt', [$windowStart, $windowEnd]);
@@ -600,9 +608,12 @@ class LearningRecordFeedbackController extends Controller
     private function recordContext(LearningRecord $record): ?array
     {
         $class = StudentClass::find($record->StudentClassID);
-        $studentId = (int) ($record->StudentID ?: ($class->StudentID ?? 0));
-        $student = $studentId > 0 ? Student::find($studentId) : null;
-        if (!$class || !$student) return null;
+        if (!$class) return null;
+        $studentId = (int) $class->StudentID;
+        $snapshot = (int) $record->StudentID;
+        if ($studentId <= 0 || ($snapshot !== 0 && $snapshot !== $studentId)) return null;
+        $student = Student::find($studentId);
+        if (!$student) return null;
 
         return [
             'student_id' => $studentId,

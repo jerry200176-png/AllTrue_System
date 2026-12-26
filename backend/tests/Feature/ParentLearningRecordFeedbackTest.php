@@ -190,6 +190,55 @@ class ParentLearningRecordFeedbackTest extends TestCase
         $this->assertSame($a2['record_id'], $res->json('data.pending_preview.0.learning_record_id'));
     }
 
+    public function test_feedback_analytics_uses_the_course_for_records_without_a_student_snapshot(): void
+    {
+        $campus = CampusFactory::new()->create();
+        $mine = $this->record(['campus' => $campus]);
+        $otherTeacher = $this->record(['campus' => $campus]);
+        $elsewhere = $this->record();
+        DB::table('LearningRecord')->whereIn('id', array_column([$mine, $otherTeacher, $elsewhere], 'record_id'))
+            ->update(['StudentID' => 0]);
+        $this->submit($mine, '回饋');
+
+        $path = '/api/v1/learning-record-feedbacks/analytics?days=7';
+        $director = $this->staffToken($this->user('A'), [$campus->id]);
+        $this->getJson($path, $this->bearer($director))->assertOk()
+            ->assertJsonPath('data.summary.approved_records', 2)
+            ->assertJsonPath('data.summary.replied_records', 1)
+            ->assertJsonPath('data.summary.unreplied_records', 1)
+            ->assertJsonCount(1, 'data.pending_preview')
+            ->assertJsonPath('data.pending_preview.0.learning_record_id', $otherTeacher['record_id']);
+        $this->getJson($path.'&branch_id='.$elsewhere['campus_id'], $this->bearer($director))->assertForbidden();
+        $this->getJson($path, $this->bearer($this->staffToken($mine['teacher'], [$campus->id])))->assertOk()
+            ->assertJsonPath('data.summary.approved_records', 1)
+            ->assertJsonPath('data.summary.replied_records', 1)
+            ->assertJsonCount(0, 'data.pending_preview');
+    }
+
+    public function test_voided_or_conflicting_records_stay_out_of_the_approved_summary(): void
+    {
+        $campus = CampusFactory::new()->create();
+        $void = $this->record(['campus' => $campus]);
+        $wrong = $this->record(['campus' => $campus]);
+        $elsewhere = $this->record();
+        $this->submit($void, '回饋');
+        DB::table('LearningRecord')->where('id', $void['record_id'])->update(['VoidedAt' => now()]);
+        DB::table('LearningRecord')->where('id', $wrong['record_id'])->update(['StudentID' => $elsewhere['student_id']]);
+
+        $this->getJson($this->parentUrl($wrong), $this->bearer($this->parentToken($wrong['student_id'])))
+            ->assertStatus(409);
+        $this->assertDatabaseMissing('learning_record_feedbacks', ['learning_record_id' => $wrong['record_id']]);
+
+        foreach ([$campus->id, $elsewhere['campus_id']] as $id) {
+            $director = $this->staffToken($this->user('A'), [$id]);
+            $count = (int) ($id === $elsewhere['campus_id']);
+            $this->getJson('/api/v1/learning-record-feedbacks/analytics', $this->bearer($director))
+                ->assertOk()->assertJsonPath('data.summary.approved_records', $count)
+                ->assertJsonPath('data.summary.replied_records', 0)
+                ->assertJsonCount($count, 'data.pending_preview');
+        }
+    }
+
     private function submit(array $s, string $content): void
     {
         $this->putJson($this->parentUrl($s), ['content' => $content], $this->bearer($this->parentToken($s['student_id'])))->assertOk();
