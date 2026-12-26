@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-26-package-conflict-stays-in-form
+    published_at: "2026-12-26"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 多科排課衝突提示不再消失
+    summary: 衝突的原因、日期和時段會留在表單，方便邊看邊改。
+    items:
+      - category: fixed
+        text: 建立多科方案遇到衝突時，提示會留著，已填的內容也還在，改好後可以再送出。
+      - category: fixed
+        text: 送出後才換學生或分校，若方案已建立，會跳出提示，請勿再建立一次。
+    source_refs:
+      - "changelog:2026-12-26:package-conflict-stays-in-form"
