@@ -133,20 +133,6 @@ final class ParentMessageLog
             ->orderBy('student_id')->pluck('student_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
     }
 
-    /** @return list<int> the children the message was about that its writer may still ask about: bindings are read again */
-    public function stillBound(LineParentMessage $message): array
-    {
-        if ($message->line_user_id === null) {
-            return [];
-        }
-        $allowed = array_intersect($message->student_ids ?? [], $this->studentIdsHere($message->line_user_id, $message->campus_id));
-
-        return StudentLineBinding::query()->verified()->whereIn('student_id', $allowed)
-            ->where('campus_id', $message->campus_id)->where('line_user_id', $message->line_user_id)
-            ->whereHas('student', fn ($query) => $query->where('CampusID', $message->campus_id)->where('enable', 1))
-            ->orderBy('student_id')->pluck('student_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
-    }
-
     /**
      * studentsForLineUser() can return children of other campuses; this channel may only know its own.
      *
