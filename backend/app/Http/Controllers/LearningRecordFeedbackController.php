@@ -8,6 +8,7 @@ use App\Models\LearningRecordFeedbackReply;
 use App\Models\ParentSession;
 use App\Models\Student;
 use App\Models\StudentClass;
+use App\Services\FeedbackRecordScope;
 use App\Services\FeedbackPushNotifier;
 use App\Services\ParentBinding\ParentGuardianAccessService;
 use App\Services\ParentFeedbackAwaitingService;
@@ -23,9 +24,9 @@ class LearningRecordFeedbackController extends Controller
         $session = $this->resolveParentSession($request);
         if (!$session) return response()->json(['message' => 'Unauthorized'], 401);
         $auth = $this->authorizeParentRecord($session, $learningRecord);
-        if ($auth !== true) return $auth;
+        if (!is_array($auth)) return $auth;
 
-        $feedback = $learningRecord->feedback;
+        $feedback = $auth['feedback'];
         // 先以「讀取前」狀態組出回應（含新回覆紅點），再標記家長已讀，避免清掉本次紅點。
         $payload = $this->formatParentFeedback($feedback);
         if ($feedback) {
@@ -43,9 +44,9 @@ class LearningRecordFeedbackController extends Controller
         $session = $this->resolveParentSession($request);
         if (!$session) return response()->json(['message' => 'Unauthorized'], 401);
         $auth = $this->authorizeParentRecord($session, $learningRecord, true);
-        if ($auth !== true) return $auth;
+        if (!is_array($auth)) return $auth;
 
-        $feedback = $learningRecord->feedback;
+        $feedback = $auth['feedback'];
         if (!$feedback) {
             return response()->json(['message' => '尚未有回饋可回覆，請先送出回饋'], 409);
         }
@@ -166,7 +167,7 @@ class LearningRecordFeedbackController extends Controller
         $session = $this->resolveParentSession($request);
         if (!$session) return response()->json(['message' => 'Unauthorized'], 401);
         $auth = $this->authorizeParentRecord($session, $learningRecord, true);
-        if ($auth !== true) return $auth;
+        if (!is_array($auth)) return $auth;
 
         $awaiting = app(ParentFeedbackAwaitingService::class);
         $content = $awaiting->normalizeContent((string) $request->input('content', ''));
@@ -174,10 +175,8 @@ class LearningRecordFeedbackController extends Controller
             return response()->json(['message' => '回饋內容需為 1-500 字'], 422);
         }
 
-        $ctx = $this->recordContext($learningRecord);
-        if (!$ctx) return response()->json(['message' => 'Learning record context missing'], 409);
-
-        $existing = LearningRecordFeedback::where('learning_record_id', $learningRecord->id)->first();
+        $ctx = $auth;
+        $existing = $ctx['feedback'];
 
         // E4: identical normalized content → idempotent no-op (no unread reset, no notify, no event time bump).
         if ($existing && $awaiting->normalizeContent((string) $existing->content) === $content) {
@@ -239,6 +238,7 @@ class LearningRecordFeedbackController extends Controller
     {
         $role = (string) $request->attributes->get('auth_role');
         $query = LearningRecordFeedback::query()
+            ->whereIn('id', FeedbackRecordScope::feedbackIds())
             ->with('learningRecord')
             ->orderBy('updated_at', 'desc');
 
@@ -284,25 +284,11 @@ class LearningRecordFeedbackController extends Controller
 
     public function markRead(Request $request, LearningRecordFeedback $feedback)
     {
-        $role = (string) $request->attributes->get('auth_role');
-        $readAt = now();
-        if ($role === 'teacher') {
-            $teacherId = (int) $request->attributes->get('auth_teacher_id');
-            if ($teacherId !== (int) $feedback->teacher_id) {
-                return response()->json(['message' => 'Forbidden'], 403);
-            }
-            DB::table($feedback->getTable())
-                ->where('id', $feedback->id)
-                ->update(['last_read_by_teacher_at' => $readAt]);
-        } else {
-            $campusIds = $role === 'super_admin' ? [] : array_map('intval', $request->attributes->get('auth_campus_ids', []));
-            if ($role !== 'super_admin' && !in_array((int) $feedback->campus_id, $campusIds, true)) {
-                return response()->json(['message' => 'Forbidden'], 403);
-            }
-            DB::table($feedback->getTable())
-                ->where('id', $feedback->id)
-                ->update(['last_read_by_director_at' => $readAt]);
-        }
+        $auth = $this->authorizeStaffFeedback($request, $feedback);
+        if ($auth !== true) return $auth;
+        $column = $request->attributes->get('auth_role') === 'teacher'
+            ? 'last_read_by_teacher_at' : 'last_read_by_director_at';
+        DB::table($feedback->getTable())->where('id', $feedback->id)->update([$column => now()]);
 
         return response()->json(['message' => 'ok']);
     }
@@ -310,7 +296,7 @@ class LearningRecordFeedbackController extends Controller
     public function unreadCount(Request $request)
     {
         $role = (string) $request->attributes->get('auth_role');
-        $query = LearningRecordFeedback::query();
+        $query = LearningRecordFeedback::query()->whereIn('id', FeedbackRecordScope::feedbackIds());
 
         if ($role === 'teacher') {
             $teacherId = (int) $request->attributes->get('auth_teacher_id');
@@ -421,17 +407,7 @@ class LearningRecordFeedbackController extends Controller
             }
         }
 
-        $approvedQuery = DB::table('LearningRecord as lr')
-            // The normal writer stores a course, with 0 for the optional student snapshot.
-            // Match recordContext: a missing snapshot is fine, a conflicting one isn't.
-            ->join('StudentClass as sc', 'sc.ID', '=', 'lr.StudentClassID')
-            ->join('Student as st', 'st.id', '=', 'sc.StudentID')
-            ->where(function ($q) {
-                $q->whereNull('lr.StudentID')->orWhere('lr.StudentID', 0)
-                    ->orWhereColumn('lr.StudentID', 'sc.StudentID');
-            })
-            ->whereNull('lr.VoidedAt')
-            ->where('lr.Status', 'approved')
+        $approvedQuery = FeedbackRecordScope::eligible()
             ->whereNotNull('lr.ApprovedAt')
             ->whereBetween('lr.ApprovedAt', [$windowStart, $windowEnd]);
 
@@ -453,6 +429,10 @@ class LearningRecordFeedbackController extends Controller
 
         $approvedRows = $approvedQuery->get([
             'lr.id as learning_record_id',
+            'lf.id as feedback_id',
+            'lf.last_read_by_teacher_at',
+            'lf.last_read_by_director_at',
+            'lf.updated_at',
             'lr.TeacherID as teacher_id',
             'st.CampusID as campus_id',
             'lr.SessionDate as session_date',
@@ -481,10 +461,7 @@ class LearningRecordFeedbackController extends Controller
         }
 
         $approvedIds = $approvedRows->pluck('learning_record_id')->map(fn ($id) => (int) $id)->all();
-        $feedbackRows = LearningRecordFeedback::query()
-            ->whereIn('learning_record_id', $approvedIds)
-            ->get(['learning_record_id', 'teacher_id', 'last_read_by_teacher_at', 'last_read_by_director_at', 'updated_at']);
-
+        $feedbackRows = $approvedRows->whereNotNull('feedback_id');
         $repliedIds = $feedbackRows->pluck('learning_record_id')->map(fn ($id) => (int) $id)->unique()->values();
         $repliedTotal = $repliedIds->count();
         $unrepliedSet = array_fill_keys(array_diff($approvedIds, $repliedIds->all()), true);
@@ -492,27 +469,21 @@ class LearningRecordFeedbackController extends Controller
         $replyRate = round(($repliedTotal / $approvedTotal) * 100, 1);
 
         $unreadNew = $feedbackRows->filter(function ($row) use ($role) {
-            if ($role === 'teacher') {
-                return !$row->last_read_by_teacher_at || $row->last_read_by_teacher_at->lt($row->updated_at);
-            }
-            return !$row->last_read_by_director_at || $row->last_read_by_director_at->lt($row->updated_at);
+            $read = $role === 'teacher' ? $row->last_read_by_teacher_at : $row->last_read_by_director_at;
+            return !$read || Carbon::parse($read)->lt($row->updated_at);
         })->count();
 
         $approvedByTeacher = [];
+        $repliedByTeacher = [];
         foreach ($approvedRows as $row) {
             $tid = (int) $row->teacher_id;
             if ($tid <= 0) {
                 continue;
             }
             $approvedByTeacher[$tid] = ($approvedByTeacher[$tid] ?? 0) + 1;
-        }
-        $repliedByTeacher = [];
-        foreach ($feedbackRows as $row) {
-            $tid = (int) $row->teacher_id;
-            if ($tid <= 0) {
-                continue;
+            if ($row->feedback_id !== null) {
+                $repliedByTeacher[$tid] = ($repliedByTeacher[$tid] ?? 0) + 1;
             }
-            $repliedByTeacher[$tid] = ($repliedByTeacher[$tid] ?? 0) + 1;
         }
 
         $teacherIds = array_keys($approvedByTeacher);
@@ -602,7 +573,27 @@ class LearningRecordFeedbackController extends Controller
             return response()->json(['message' => 'Only approved records can receive feedback'], 409);
         }
 
-        return true;
+        // Authorize the caller before reporting any ownership conflict. Read the
+        // same row that we checked, including on an idempotent parent retry.
+        $current = FeedbackRecordScope::eligible()
+            ->where('lr.id', $record->getKey())
+            ->where('sc.StudentID', $ctx['student_id'])
+            ->where('sc.ID', $ctx['student_class_id'])
+            ->where('st.CampusID', $ctx['campus_id'])
+            ->where('lr.TeacherID', $ctx['teacher_id'])
+            ->where('lr.ClassSessionID', $record->ClassSessionID)
+            ->first(['lf.*']);
+        if (!$current) {
+            return $this->feedbackConflict();
+        }
+        $ctx['feedback'] = $current->id === null ? null : (new LearningRecordFeedback())->newFromBuilder((array) $current);
+
+        return $ctx;
+    }
+
+    private function feedbackConflict()
+    {
+        return response()->json(['message' => '這筆回饋需要分校核對，請先聯絡主任。'], 409);
     }
 
     private function recordContext(LearningRecord $record): ?array
@@ -637,13 +628,16 @@ class LearningRecordFeedbackController extends Controller
             $teacherId = (int) $request->attributes->get('auth_teacher_id');
             if ($teacherId <= 0) return response()->json(['message' => 'Teacher not linked'], 403);
             if ($teacherId !== (int) $feedback->teacher_id) return response()->json(['message' => 'Forbidden'], 403);
-            return true;
+        } elseif ($role !== 'super_admin') {
+            $campusIds = array_map('intval', $request->attributes->get('auth_campus_ids', []));
+            if (!in_array((int) $feedback->campus_id, $campusIds, true)) {
+                return response()->json(['message' => 'Forbidden'], 403);
+            }
         }
-        if ($role === 'super_admin') return true;
-        $campusIds = array_map('intval', (array) $request->attributes->get('auth_campus_ids', []));
-        if (!in_array((int) $feedback->campus_id, $campusIds, true)) {
-            return response()->json(['message' => 'Forbidden'], 403);
+        if (!FeedbackRecordScope::eligible()->where('lf.id', $feedback->getKey())->exists()) {
+            return $this->feedbackConflict();
         }
+
         return true;
     }
 

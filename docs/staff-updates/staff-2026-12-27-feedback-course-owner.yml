@@ -10,6 +10,6 @@ updates:
     summary: 有效的已核准評量會依課程列入統計，作廢的評量會排除。
     items:
       - category: fixed
-        text: 家長回饋的已回覆和待回覆筆數一起更新，不必重填評量。
+        text: 舊留言和課程資料對不上時會先保留、暫停回覆。週報只計入同一週上課的評量，較早的留言仍可在未讀清單查看。
     source_refs:
       - "changelog:2026-12-27:feedback-course-owner"

@@ -239,6 +239,103 @@ class ParentLearningRecordFeedbackTest extends TestCase
         }
     }
 
+    public function test_repaired_snapshot_never_reassigns_a_different_familys_existing_thread(): void
+    {
+        $campus = CampusFactory::new()->create();
+        $mine = $this->record(['campus' => $campus]);
+        $other = $this->record(['campus' => $campus, 'teacher' => $mine['teacher']]);
+        $this->submit($other, '另一戶先前的回饋');
+        $otherParent = $this->bearer($this->parentToken($other['student_id']));
+        $this->postJson($this->parentUrl($other).'/reply', ['content' => '另一戶的追問'], $otherParent)->assertSuccessful();
+        // Recover the legacy state after only the underlying record was corrected.
+        DB::table('learning_record_feedbacks')->where('learning_record_id', $other['record_id'])
+            ->update(['learning_record_id' => $mine['record_id'], 'last_read_by_parent_at' => null]);
+        DB::table('LearningRecord')->where('id', $mine['record_id'])->update(['StudentID' => 0]);
+        $before = DB::table('learning_record_feedbacks')->first();
+        $parent = $this->bearer($this->parentToken($mine['student_id']));
+        $url = $this->parentUrl($mine);
+        $this->mock(\App\Services\FeedbackPushNotifier::class, function ($mock) {
+            $mock->shouldNotReceive('notifyParentSubmitted', 'notifyParentReplied', 'notifyStaffReplied');
+        });
+        $this->getJson($url, $parent)->assertStatus(409)->assertJsonMissingPath('feedback');
+        $this->putJson($url, ['content' => $before->content], $parent)->assertStatus(409);
+        $this->putJson($url, ['content' => '不能覆蓋'], $parent)->assertStatus(409);
+        $this->postJson($url.'/reply', ['content' => '不能追問'], $parent)->assertStatus(409);
+        $this->getJson('/api/v1/parent/dashboard', $parent)->assertOk()
+            ->assertJsonCount(1, 'learning_records')
+            ->assertJsonPath('learning_records.0.parent_feedback', null)
+            ->assertJsonPath('progress_summary.feedback_program.funnel.approved_records', 0)
+            ->assertJsonCount(0, 'progress_summary.feedback_program.digest.unreplied_preview');
+        $staff = $this->bearer($this->staffToken($mine['teacher'], [$campus->id]));
+        $base = '/api/v1/learning-record-feedbacks';
+        $this->getJson($base, $staff)->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson($base.'/'.$before->id.'/replies', $staff)->assertStatus(409);
+        $this->postJson($base.'/'.$before->id.'/reply', ['content' => '不能回覆'], $staff)->assertStatus(409);
+        $this->postJson($base.'/'.$before->id.'/read', [], $staff)->assertStatus(409);
+        $this->getJson('/api/v1/me/unread-feedback-count', $staff)->assertOk()->assertJsonPath('count', 0);
+        $this->getJson('/api/v1/me/awaiting-reply-count', $staff)->assertOk()->assertJsonPath('awaiting_reply_count', 0);
+        foreach (['has', 'unread', 'awaiting_reply'] as $filter) {
+            $this->getJson('/api/v1/learning-records?feedback='.$filter, $staff)->assertOk()->assertJsonCount(0, 'data');
+        }
+        $this->assertEquals($before, DB::table('learning_record_feedbacks')->first());
+        $this->assertDatabaseCount('learning_record_feedback_replies', 1);
+    }
+
+    public function test_feedback_scope_rejects_each_independent_owner_conflict_without_inflating_pending_or_teacher_totals(): void
+    {
+        $campus = CampusFactory::new()->create();
+        $clean = $this->record(['campus' => $campus]);
+        $this->submit($clean, '有效');
+        $second = $this->record(['campus' => $campus]);
+        $this->submit($second, '暫停核對');
+        $parent = $this->bearer($this->parentToken($second['student_id']));
+        $director = $this->bearer($this->staffToken($this->user('A'), [$campus->id]));
+        $query = DB::table('learning_record_feedbacks')->where('learning_record_id', $second['record_id']);
+        $original = $query->first();
+        $other = DB::table('learning_record_feedbacks')->where('learning_record_id', $clean['record_id'])->first();
+        foreach (['student_id', 'student_class_id', 'class_session_id', 'campus_id', 'teacher_id'] as $key) {
+            $query->update([$key => $key === 'campus_id' ? CampusFactory::new()->create()->id : $other->$key]);
+            $this->getJson($this->parentUrl($second), $parent)->assertStatus(409);
+            $this->getJson('/api/v1/learning-record-feedbacks/analytics?days=7', $director)->assertOk()
+                ->assertJsonPath('data.summary.approved_records', 1)
+                ->assertJsonPath('data.summary.replied_records', 1)
+                ->assertJsonPath('data.summary.new_replies_unread', 1)
+                ->assertJsonCount(1, 'data.by_teacher')
+                ->assertJsonPath('data.by_teacher.0.teacher_id', $clean['teacher_id'])
+                ->assertJsonPath('data.by_teacher.0.replied_records', 1)
+                ->assertJsonCount(0, 'data.pending_preview');
+            $query->update([$key => $original->$key]);
+        }
+        DB::table('LearningRecord')->where('id', $second['record_id'])->update(['StudentID' => 0]);
+        $this->getJson($this->parentUrl($second), $parent)->assertOk()->assertJsonPath('feedback.content', '暫停核對');
+        $this->getJson('/api/v1/parent/dashboard', $parent)->assertOk()
+            ->assertJsonPath('learning_records.0.parent_feedback.content', '暫停核對')
+            ->assertJsonPath('progress_summary.feedback_program.funnel.replied_records', 1);
+    }
+
+    public function test_weekly_reply_rate_uses_one_lesson_window_but_unread_keeps_earlier_valid_conversations(): void
+    {
+        $campus = CampusFactory::new()->create();
+        $mine = $this->record(['campus' => $campus]);
+        $older = $this->record(['campus' => $campus]);
+        $conflict = $this->record(['campus' => $campus]);
+        foreach ([$mine, $older, $conflict] as $row) {
+            $this->submit($row, '本週回饋');
+        }
+        DB::table('LearningRecord')->where('id', $older['record_id'])
+            ->update(['SessionDate' => today()->subDays(8)->toDateString()]);
+        DB::table('learning_record_feedbacks')->where('learning_record_id', $conflict['record_id'])
+            ->update(['student_id' => $older['student_id']]);
+        $director = $this->bearer($this->staffToken($this->user('A'), [$campus->id]));
+        $this->getJson('/api/v1/adoption/weekly-metrics?branch_id='.$campus->id, $director)->assertOk()
+            ->assertJsonPath('data.parent_feedback_approved_records', 1)
+            ->assertJsonPath('data.parent_feedback_replied_count', 1)
+            ->assertJsonPath('data.parent_feedback_reply_rate_pct', 100)
+            ->assertJsonPath('data.parent_feedback_unread_backlog', 2);
+        $this->getJson('/api/v1/me/unread-feedback-count?branch_id='.$campus->id, $director)->assertOk()
+            ->assertJsonPath('count', 2);
+    }
+
     private function submit(array $s, string $content): void
     {
         $this->putJson($this->parentUrl($s), ['content' => $content], $this->bearer($this->parentToken($s['student_id'])))->assertOk();
