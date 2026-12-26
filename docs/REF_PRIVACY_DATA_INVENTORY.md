@@ -20,7 +20,7 @@
 | `Student.parent_name` / `parent_phone` | 監護人識別資料 | 沒有獨立的緊急聯絡人表；隨學生刪除一起清除。 |
 | `student_line_bindings` | `line_user_id`、`student_id`、`campus_id`、`verified_at` | 家長 LINE 帳號綁定學生，用於通知。✅ `#5736`（`8dc07bbba`）起已納入 `StudentController::purgeStudentRecords()` 隨學生刪除一併清除。 |
 | `parent_binding_attempts` | `phone_fingerprint`、`student_id`、`campus_id` 等 | 家長綁定嘗試的 append-only 觀察紀錄（migration 註解明確標示「非驗證真相」）。✅ `#5421` 起由 `privacy:prune-logs` 每日清除逾 90 天紀錄。 |
-| `line_parent_messages` | `line_user_id`、`student_ids`、`body`（家長傳來的文字，自由文字） | 家長在分校 LINE 官方帳號一對一傳來的文字（`#6440`），用途：主任回覆、找出看不懂的說法。各分校開關預設關閉。存之前把電話、6 位以上數字、16 碼代碼、信箱換成〔號碼〕〔代碼〕〔信箱〕；綁定指令、群組、貼圖和圖片不存。**認不出來的會留著**：姓名、用中文字寫的號碼、少於 6 位的數字、其他自由敘述。✅ 全部列（含沒綁定的人）90 天由 `privacy:prune-logs` 清除；家長收回訊息時立即清空，只留訊息 ID（開關關閉後也適用）；刪除學生時，寄件人名下含該生的訊息由 `StudentController::purgeStudentRecords()` 一併刪除。**開啟任何分校前，要先告知家長。** |
+| `line_parent_messages` | `line_user_id`、`student_ids`、`body`（家長傳來的文字，自由文字） | 家長在分校 LINE 官方帳號一對一傳來的文字（`#6440`），用途：主任回覆、找出看不懂的說法。各分校開關預設關閉；`privacy:prune-logs` 沒排程時，開關打開也不會存。**存什麼、為什麼**：分校＋LINE 訊息 ID（去重、收回）、傳送時間（算 90 天）、遮過的文字（主任看懂家長在問什麼）；已綁定的人另存 LINE 識別碼和本分校學生 ID（主任回覆給對的人）。沒綁定的人只存遮過的文字，不存 LINE 識別碼，文字裡本分校學生的姓名也換成〔姓名〕。存之前把電話、驗證碼、6 位以上數字、16 碼代碼、信箱換成〔號碼〕〔代碼〕〔信箱〕；綁定指令、群組、貼圖和圖片不存。**認不出來的會留著**：已綁定的人寫的姓名、不在本分校名單上的姓名或小名、用中文字寫的號碼、句子裡沒標明是驗證碼的 4～5 位數字、看起來像時段的 8 碼市話（例如 2311-2222）、其他自由敘述。✅ 全部列（含沒綁定的人）90 天由 `privacy:prune-logs` 清除；家長收回訊息時立即清空，只留訊息 ID（開關關閉後也適用）；刪除學生時，寄件人名下含該生的訊息由 `StudentController::purgeStudentRecords()` 一併刪除。**開啟任何分校前，要先告知家長。** |
 | `ParentSession` | `StudentID`、`TokenHash`、`ExpiresAt` | 家長入口 session token。已包含在 purge 流程內；`2026_07_24_130000` migration 也已全域過期未驗證的 session（已修復的 P0 隱私事故先例）。 |
 
 ## 3. 上傳檔案（頭像／bug 附件／聊天附件）

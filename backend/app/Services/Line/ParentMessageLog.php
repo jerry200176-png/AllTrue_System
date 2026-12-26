@@ -4,14 +4,17 @@ namespace App\Services\Line;
 
 use App\Helpers\FeatureFlag;
 use App\Models\LineParentMessage;
+use App\Models\Student;
 use App\Services\ParentBinding\ParentGuardianAccessService;
+use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * #6440 step 1: keeps what a parent wrote to the campus LINE account. It never replies.
- * Off for every campus unless FEATURE_LINE_PARENT_MESSAGES_CAMPUS_{id} is on. privacy:prune-logs deletes every row
- * after RETENTION_DAYS; a message the parent takes back in LINE is emptied at once, switch on or off.
+ * Off for every campus unless FEATURE_LINE_PARENT_MESSAGES_CAMPUS_{id} is on, and the switch does nothing while
+ * privacy:prune-logs is not scheduled: that command deletes every row after RETENTION_DAYS; a message the parent takes back in LINE is emptied at once, switch on or off.
  */
 final class ParentMessageLog
 {
@@ -25,7 +28,7 @@ final class ParentMessageLog
     public function record(array $event, int $campusId): void
     {
         // Only the one-to-one chat: a group (for example the teachers' group) is not a parent writing to the campus.
-        if (!FeatureFlag::enabled(self::FLAG, $campusId) || ($event['source']['type'] ?? '') !== 'user') {
+        if (($event['source']['type'] ?? '') !== 'user' || !$this->capturing($campusId)) {
             return;
         }
         $body = ($event['message']['type'] ?? '') === 'text' ? trim((string) ($event['message']['text'] ?? '')) : '';
@@ -56,9 +59,10 @@ final class ParentMessageLog
             LineParentMessage::query()->createOrFirst(
                 ['campus_id' => $campusId, 'message_id' => $messageId],
                 [
-                    'line_user_id' => $lineUserId,
+                    // Not bound here: the masked text only, nothing that points to a person.
+                    'line_user_id' => $studentIds === [] ? null : $lineUserId,
                     'student_ids' => $studentIds,
-                    'body' => self::mask($body),
+                    'body' => self::mask($studentIds === [] ? $this->withoutStudentNames($body, $campusId) : $body),
                     'sent_at' => $sentAt,
                 ],
             );
@@ -83,8 +87,11 @@ final class ParentMessageLog
         $empty = ['line_user_id' => null, 'student_ids' => null, 'body' => null, 'unsent_at' => now()];
 
         try {
+            if (!Schema::hasTable('line_parent_messages')) {
+                return;
+            }
             // The unsend can arrive before the message. With the switch off nothing new is written, but a kept row is still emptied.
-            if (FeatureFlag::enabled(self::FLAG, $campusId)) {
+            if ($this->capturing($campusId)) {
                 LineParentMessage::query()->createOrFirst($key, $empty + ['sent_at' => $this->eventTime($event)]);
             }
             LineParentMessage::query()->where($key)->whereNull('unsent_at')->update($empty);
@@ -93,11 +100,53 @@ final class ParentMessageLog
         }
     }
 
-    /** E-mail addresses, phone and other long numbers, and 16-character binding codes; half or full width. */
+    /** The campus switch, and only when the table is there (code is deployed before it migrates) and will be purged. */
+    private function capturing(int $campusId): bool
+    {
+        if (!FeatureFlag::enabled(self::FLAG, $campusId)) {
+            return false;
+        }
+        try {
+            if (Schema::hasTable('line_parent_messages') && $this->purgeIsScheduled()) {
+                return true;
+            }
+            Log::error('line.parent_message.switch_refused', ['campus_id' => $campusId]);
+        } catch (\Throwable $e) {
+            Log::error('line.parent_message.switch_refused', ['campus_id' => $campusId, 'error_class' => $e::class]);
+        }
+
+        return false;
+    }
+
+    /** Asks the console kernel's real schedule; a constant or a config value could disagree with what cron runs. */
+    private function purgeIsScheduled(): bool
+    {
+        foreach (app(Kernel::class)->resolveConsoleSchedule()->events() as $event) {
+            if (str_contains((string) $event->command, 'privacy:prune-logs') && $event->runsInEnvironment(app()->environment())) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Compared in PHP: a 4-byte emoji in the text makes MySQL refuse the comparison with the name column (#5572). */
+    private function withoutStudentNames(string $text, int $campusId): string
+    {
+        $names = Student::query()->where('CampusID', $campusId)->pluck('name')
+            ->map(fn ($name) => trim((string) $name))
+            ->filter(fn (string $name) => mb_strlen($name) >= 2)
+            ->sortByDesc(fn (string $name) => mb_strlen($name))->values()->all();
+
+        return str_ireplace($names, '〔姓名〕', $text);
+    }
+
+    /** E-mail addresses, phone and other long numbers, one-time and 16-character binding codes; half or full width. */
     public static function mask(string $text): string
     {
         $digit = '[0-9０-９]';
         $gap = '[\s\-－–—().（）]{0,2}';
+        $clock = '(?:[01０１][0-9０-９]|[2２][0-3０-３])[0-5０-５][0-9０-９]'; // 0900-1030 is a time, 2345-6789 a phone
 
         // On a regex failure keep nothing rather than the unmasked text.
         return (string) preg_replace(
@@ -105,9 +154,13 @@ final class ParentMessageLog
                 '/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+/u',
                 '/(?<![A-Za-z0-9])[A-Za-z0-9]{16}(?![A-Za-z0-9])/u',
                 "/(?:[+＋]{$digit}{1,3}|(?<!{$digit})(?<!{$digit}[\/／])[（(]?[0０])(?:{$gap}{$digit}){8,10}(?!{$digit})/u", // phone, not the 03 of 1/03
+                "/(?:驗證碼|認證碼|確認碼|密碼|otp|code)[^0-9０-９a-z]{0,6}\K{$digit}(?:{$gap}{$digit}){3,}/iu", // also 4 or 5 digits
                 "/{$digit}{6,}/u", // one-time codes, ID and account numbers
+                "/(?<!{$digit})(?!{$clock}[\-－–—]{$clock}){$digit}{4}[\-－–—]{$digit}{4}(?!{$digit})/u", // phone without area code
+                "/(?<!{$digit}){$digit}{3}[\s\-－–—]{$digit}{3}(?!{$digit})/u", // a code written 482 913
+                "/\A{$digit}{4,5}\z/u", // nothing but a short code
             ],
-            ['〔信箱〕', '〔代碼〕', '〔號碼〕', '〔號碼〕'],
+            ['〔信箱〕', '〔代碼〕', '〔號碼〕', '〔號碼〕', '〔號碼〕', '〔號碼〕', '〔號碼〕', '〔號碼〕'],
             $text,
         );
     }

@@ -14,6 +14,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 /** #6440 step 1: a parent's LINE sentence is kept once, per campus switch, and nothing is ever sent back. */
@@ -139,6 +140,50 @@ class LineParentMessageLogTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_an_unbound_senders_row_points_to_nobody_and_a_bound_one_is_masked_too(): void
+    {
+        StudentFactory::new()->create(['CampusID' => $this->campus->id, 'name' => '測試生甲乙']);
+        $text = '我是測試生甲乙的媽媽😊 電話0912-345-678 驗證碼 4829';
+        $this->deliver($this->campus, $this->event($text));
+
+        $row = LineParentMessage::sole();
+        $this->assertSame([null, []], [$row->line_user_id, $row->student_ids]);
+        $this->assertSame('我是〔姓名〕的媽媽😊 電話〔號碼〕 驗證碼 〔號碼〕', $row->body);
+
+        $this->child($this->campus);
+        $this->deliver($this->campus, $this->event($text, ['message' => ['id' => '1002']]));
+        $this->assertSame('我是測試生甲乙的媽媽😊 電話〔號碼〕 驗證碼 〔號碼〕', LineParentMessage::where('message_id', '1002')->sole()->body);
+    }
+
+    public function test_the_switch_does_nothing_while_the_purge_is_not_scheduled(): void
+    {
+        $this->app->instance(\Illuminate\Contracts\Console\Kernel::class, new class($this->app, $this->app['events']) extends \App\Console\Kernel
+        {
+            protected function schedule(\Illuminate\Console\Scheduling\Schedule $schedule): void
+            {
+                $schedule->command('rfid:prune-pending')->daily();
+            }
+        });
+        Log::spy();
+        $this->deliver($this->campus, $this->event('還剩幾堂'), $this->unsend('1002'));
+
+        $this->assertSame(0, LineParentMessage::count());
+        Log::shouldHaveReceived('error')->with('line.parent_message.switch_refused', ['campus_id' => (int) $this->campus->id]);
+    }
+
+    public function test_the_webhook_still_answers_before_the_table_is_migrated(): void
+    {
+        $schema = \Mockery::mock(Schema::getFacadeRoot())->makePartial();
+        $schema->shouldReceive('hasTable')->with('line_parent_messages')->andReturnFalse();
+        Schema::swap($schema);
+        DB::enableQueryLog();
+        $this->deliver($this->campus, $this->event('還剩幾堂'), $this->unsend());
+        config(['feature_flags.values' => []]);
+        $this->deliver($this->campus, $this->event('還剩幾堂'), $this->unsend());
+
+        $this->assertStringNotContainsString('line_parent_messages', json_encode(DB::getQueryLog()));
+    }
+
     public function test_binding_commands_are_answered_as_before_and_never_kept(): void
     {
         $this->deliver(
@@ -244,6 +289,10 @@ class LineParentMessageLogTest extends TestCase
             '手機/0912-345-678' => '手機/〔號碼〕',
             '+886 912 345 678' => '〔號碼〕',
             '驗證碼 482913' => '驗證碼 〔號碼〕',
+            '驗證碼是：4829，謝謝' => '驗證碼是：〔號碼〕，謝謝',
+            '收到 482 913' => '收到 〔號碼〕',
+            '4829' => '〔號碼〕',
+            '打 2345-6789 找我' => '打 〔號碼〕 找我',
             '碼是 ABCDEFGH12345678 嗎' => '碼是 〔代碼〕 嗎',
             '寄到 parent@example.com 謝謝' => '寄到 〔信箱〕 謝謝',
             // What step 2 needs to understand the sentence stays.

@@ -20,7 +20,7 @@ return new class extends Migration
             $table->id();
             $table->unsignedBigInteger('campus_id');
             $table->string('message_id', 64); // LINE's message id: the same on a redelivery and in an unsend event
-            $table->string('line_user_id', 64)->nullable(); // this and the next two are null once unsent
+            $table->string('line_user_id', 64)->nullable(); // null when the sender is not bound; this and the next two are null once unsent
             $table->json('student_ids')->nullable(); // this campus's children at that moment; [] = not bound
             $table->text('body')->nullable();
             $table->dateTime('sent_at'); // LINE's own time of the message
