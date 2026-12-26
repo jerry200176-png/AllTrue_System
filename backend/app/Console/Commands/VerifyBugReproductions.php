@@ -66,11 +66,15 @@ class VerifyBugReproductions extends Command
             $matches[] = "($hasWeek AND $hasTime AND MOD($w, 7) = DAYOFWEEK(cs.SessionDate) - 1 AND {$hm($t)} = SUBSTRING(cs.StartTime, 1, 5))";
         }
 
+        // Regular series freeze both original values on creation. A stored date by itself
+        // is not a move. Skip partial identities and moves on the same day as well.
         return "SELECT COUNT(*) AS c FROM ClassSession cs
                 JOIN StudentClass sc ON sc.ID = cs.StudentClassID
                 WHERE cs.SessionDate >= CAST(:app_today AS DATE)
                   AND LOWER(TRIM(COALESCE(cs.Status, ''))) = 'scheduled'
-                  AND COALESCE(cs.IsContractException, 0) = 0 AND cs.OriginalSessionDate IS NULL
+                  AND COALESCE(cs.IsContractException, 0) = 0
+                  AND ((cs.OriginalSessionDate IS NULL AND cs.OriginalStartTimeHM IS NULL)
+                       OR (cs.OriginalSessionDate = cs.SessionDate AND cs.OriginalStartTimeHM = SUBSTRING(cs.StartTime, 1, 5)))
                   AND COALESCE(sc.Stop, 0) = 0 AND sc.ScheduleMode = 'count' AND sc.ClassType = 'one_on_one'
                   AND COALESCE(sc.PackageID, 0) = 0
                   AND " . implode(' AND ', $complete) . "
@@ -607,7 +611,7 @@ class VerifyBugReproductions extends Command
             [
                 // #6590 item 10: after a fixed weekly slot is changed, scheduled lessons from today on that still sit on the old
                 // weekday or time. Standalone one-on-one count courses that are running, with every slot pair complete; lessons
-                // the director moved by hand (IsContractException / OriginalSessionDate) are not counted. Observe-only; lessons.
+                // moved off their original occurrence or marked as an exception are not counted. Observe-only; lessons.
                 'key' => 'scheduled_lesson_off_fixed_slot',
                 'label' => 'Scheduled lessons from today on that sit on neither weekday-and-time of the course\'s fixed weekly slots (standalone one-on-one, not moved by hand)',
                 'issue' => '#6590', 'enforced' => false,
