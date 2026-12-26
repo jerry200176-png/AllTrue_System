@@ -578,6 +578,24 @@ class VerifyBugReproductions extends Command
                                                  AND LOWER(TRIM(COALESCE(gp.class_type, ''))) IN ('" . implode("','", SharedPackagePlanningService::GROUP_CLASS_TYPES) . "')))",
             ],
             [
+                // #6590 item 10 (teacher half): one teacher booked into two dated, scheduled lessons that overlap but are not the
+                // same slot. Rows with the identical start and end are one group lesson (1:2, 1:3 ...), so they are not counted.
+                // Dated rows only (the calendar's occurrences); weekly template rows have no date. Observe-only; a count of pairs.
+                'key' => 'teacher_two_scheduled_lessons_overlap',
+                'label' => 'Pairs of dated scheduled lessons from today on that one teacher has at overlapping but different times (identical-slot group lessons excluded)',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM schedules a
+                          JOIN schedules b ON b.teacher_id = a.teacher_id AND b.schedule_date = a.schedule_date AND b.id > a.id
+                          WHERE a.teacher_id > 0
+                            AND a.schedule_date >= CAST(:app_today AS DATE)
+                            AND LOWER(TRIM(COALESCE(a.status, ''))) = 'scheduled'
+                            AND LOWER(TRIM(COALESCE(b.status, ''))) = 'scheduled'
+                            AND SUBSTRING(b.start_time, 1, 5) < SUBSTRING(a.end_time, 1, 5)
+                            AND SUBSTRING(b.end_time, 1, 5) > SUBSTRING(a.start_time, 1, 5)
+                            AND NOT (SUBSTRING(a.start_time, 1, 5) = SUBSTRING(b.start_time, 1, 5)
+                                     AND SUBSTRING(a.end_time, 1, 5) = SUBSTRING(b.end_time, 1, 5))",
+            ],
+            [
                 // #6590 item 8: shared count-package held lessons (on or after the 2026-04-15 package ledger launch)
                 // carrying no net package_session_ledger debit. Group packages debit once per (SessionDate, HH:MM) slot
                 // (FR-003), matching PackageDeductionService::slotNet (including ledger entries whose original member

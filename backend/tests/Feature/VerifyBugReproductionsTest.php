@@ -1095,6 +1095,34 @@ class VerifyBugReproductionsTest extends TestCase
         $this->assertSame(2, $this->condition($key)['count'], 'a different start inside the plan overlaps both lessons that start at 10:00');
     }
 
+    /** #6590 item 10: one teacher in two dated scheduled lessons at overlapping, different times (observe-only). */
+    public function test_teacher_two_scheduled_lessons_overlap_counts_only_different_slot_overlaps(): void
+    {
+        $key = 'teacher_two_scheduled_lessons_overlap';
+        $future = now()->addDays(10)->toDateString();
+        $row = static fn (int $teacher, string $start, string $end, string $date, string $status = 'scheduled') => [
+            'student_id' => 1, 'teacher_id' => $teacher, 'day_of_week' => 1, 'branch_id' => 1,
+            'start_time' => $start, 'end_time' => $end, 'schedule_date' => $date, 'status' => $status,
+        ];
+
+        // Clean: identical group slot, touching times, another teacher, another day, cancelled, past, undated template.
+        DB::table('schedules')->insert([
+            $row(7, '10:00', '12:00', $future), $row(7, '10:00', '12:00', $future),
+            $row(7, '12:00', '14:00', $future),
+            $row(8, '11:00', '13:00', $future),
+            $row(7, '11:00', '13:00', now()->addDays(11)->toDateString()),
+            $row(7, '10:30', '11:30', $future, 'cancelled'),
+            $row(7, '10:30', '11:30', '2020-01-01'),
+            ['schedule_date' => null] + $row(7, '10:30', '11:30', $future),
+        ]);
+        $this->assertSame(0, $this->condition($key)['count']);
+
+        // 11:00-13:00 overlaps both 10:00-12:00 rows and the 12:00-14:00 row of teacher 7: three pairs.
+        DB::table('schedules')->insert($row(7, '11:00', '13:00', $future));
+        $found = $this->condition($key);
+        $this->assertSame([3, false], [$found['count'], $found['enforced']]);
+    }
+
     /** #6590 item 8: shared count-package held lessons/group slots since 2026-04-15 without a net ledger debit (observe-only). */
     public function test_package_under_debit_counts_uncredited_post_ledger_lessons_with_group_slot_dedup(): void
     {
