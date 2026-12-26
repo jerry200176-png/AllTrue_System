@@ -358,6 +358,7 @@ class StudentController extends Controller
             'parent_feedback' => 0,
             'parent_feedback_replies' => 0,
             'student_line_bindings' => 0,
+            'line_parent_messages' => 0,
             'StudentSingIn' => 0,
             'schedules' => 0,
             'Invoice' => 0,
@@ -381,6 +382,7 @@ class StudentController extends Controller
                 'parent_feedback',
                 'parent_feedback_replies',
                 'student_line_bindings',
+                'line_parent_messages',
                 'StudentSingIn',
                 'schedules',
                 'Invoice',
@@ -492,6 +494,13 @@ class StudentController extends Controller
                 $deleted['student_line_bindings'] = DB::table('student_line_bindings')
                     ->where('student_id', $studentId)
                     ->delete();
+            }
+
+            // A message may name any of the sender's children, so it is emptied with the first one deleted (#6440).
+            if ($tableExists['line_parent_messages']) {
+                $deleted['line_parent_messages'] = DB::table('line_parent_messages')
+                    ->whereJsonContains('student_ids', $studentId)
+                    ->update(\App\Services\Line\ParentMessageLog::erased());
             }
 
             if ($tableExists['ClassSession'] && !empty($studentClassIds)) {
@@ -634,6 +643,7 @@ class StudentController extends Controller
             'parent_feedback' => 0,
             'parent_feedback_replies' => 0,
             'student_line_bindings' => 0,
+            'line_parent_messages' => 0,
             'StudentSingIn' => 0,
             'schedules' => 0,
             'Invoice' => 0,

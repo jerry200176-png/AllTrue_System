@@ -61,8 +61,26 @@ final class DataChecksTest extends TestCase
             'event_type' => 'deduct', 'source' => 'attendance', 'created_at' => now(), 'updated_at' => now()]);
 
         $row = $this->only('past_unmarked_lesson');
-        $this->assertSame([$hit->id, $course->ID, $this->student->id, '2026-12-24', false],
-            [$row['class_session_id'], $row['student_class_id'], $row['student_id'], $row['lesson_date'], $row['contract_stopped']]);
+        $this->assertSame([$hit->id, $course->ID, $this->student->id, '2026-12-24', false, false],
+            [$row['class_session_id'], $row['student_class_id'], $row['student_id'], $row['lesson_date'], $row['contract_stopped'], $row['has_sign_in']]);
+        $this->assertSame('POST /api/v1/admin/lessons/mark-not-held?dry_run=1', $row['suggested_action']);
+        $this->assertSame(0, $this->check('past_unmarked_lesson_closed_contract')['count']);
+    }
+
+    /** A stopped contract's lesson has its own rule; a live sign-in that debited nothing shows as has_sign_in. */
+    public function test_past_unmarked_lesson_closed_contract(): void
+    {
+        $course = $this->course(['Stop' => 1]);
+        $hit = $this->lesson($course, -1, 'scheduled');
+        $sign = $this->signIn($course, $hit->id);
+        DB::table('StudentSingIn')->where('id', $sign)->update(['SessionDeducted' => 0]);
+
+        $row = $this->only('past_unmarked_lesson_closed_contract');
+        $this->assertSame([$hit->id, true, true], [$row['class_session_id'], $row['contract_stopped'], $row['has_sign_in']]);
+        $this->assertSame('POST /api/v1/admin/lessons/mark-not-held?dry_run=1', $row['suggested_action']);
+        $this->assertSame(0, $this->check('past_unmarked_lesson')['count']);
+        DB::table('StudentSingIn')->where('id', $sign)->update(['VoidedAt' => now()]);
+        $this->assertFalse($this->only('past_unmarked_lesson_closed_contract')['has_sign_in']);
     }
 
     public function test_lesson_before_contract_start(): void

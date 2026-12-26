@@ -49,6 +49,9 @@ class ClassSession extends Model
 
     public const PAUSED_PROJECTION_CANCEL_NOTE = 'projected-paused-cancelled';
 
+    /** #6627, transient, set by LessonNotHeld::flag(): cancelled as "not held, no make-up lesson". Null = not looked up. */
+    public ?bool $notHeld = null;
+
     protected $table = 'ClassSession';
 
     private static ?bool $settlementLockColumnExists = null;

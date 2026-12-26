@@ -24,7 +24,8 @@ final class DataChecks
 
     /** Billing rule keys and labels come from BillingDataQuality::RULES. */
     private const LESSON_RULES = [
-        'past_unmarked_lesson' => '日期已過、還沒點名的課（要有人說有沒有上）',
+        'past_unmarked_lesson' => '日期已過、還沒點名、合約還開著的課（要有人說有沒有上）',
+        'past_unmarked_lesson_closed_contract' => '日期已過、還沒點名、合約已經停止的課（要有人說有沒有上）',
         'lesson_before_contract_start' => '日期比合約開課日早的課',
         'plan_overplanned' => '未來排的課比剩餘堂數多的共用方案',
         'plan_used_up_still_open' => '堂數用完、60 天沒有課、科目還沒結束的共用方案',
@@ -34,10 +35,14 @@ final class DataChecks
         'settled_contract_count_mismatch' => '已結束超過 60 天、已用堂數和紀錄對不上的舊合約',
     ];
 
+    /** A preview; the body takes class_session_ids and reason. It refuses a row with `has_sign_in`. */
+    private const MARK_NOT_HELD = 'POST /api/v1/admin/lessons/mark-not-held?dry_run=1';
+
     /** `{column}` is filled from the row. A rule that is not here has no route that fixes it by itself. */
     private const ACTIONS = [
         'report_pending_14_days' => 'PUT /api/v1/payment-reports/{payment_report_id}/confirm',
-        'past_unmarked_lesson' => 'POST /api/v1/attendance/batch-mark',
+        'past_unmarked_lesson' => self::MARK_NOT_HELD,
+        'past_unmarked_lesson_closed_contract' => self::MARK_NOT_HELD,
         'lesson_before_contract_start' => 'PUT /api/v1/student-classes/{student_class_id}',
         'plan_overplanned' => 'POST /api/v1/course-packages/{package_id}/rebalance?dry_run=1',
         'balance_left_no_future_lesson' => 'POST /api/v1/student-classes/{student_class_id}/add-session/check',
@@ -71,9 +76,8 @@ final class DataChecks
                 continue;
             }
             $found = match ($key) {
-                // Whether another student's sign-in or debit marked the lesson is that student's state: such a lesson is left out.
-                'past_unmarked_lesson' => $this->lessons(ContractSessionSchedule::pastUnrecordedQuery()
-                    ->whereNotIn('cs.id', array_keys(SessionDeductionMismatches::foreignEvidence($campusId)['lessons'])), $campusId, $limit),
+                'past_unmarked_lesson' => $this->unmarked($campusId, $limit, stopped: false),
+                'past_unmarked_lesson_closed_contract' => $this->unmarked($campusId, $limit, stopped: true),
                 'lesson_before_contract_start' => $this->lessons(DB::table('ClassSession as cs')->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
                     ->whereRaw(ContractPeriod::SQL_BEFORE_START)->whereRaw("LOWER(COALESCE(cs.Status, '')) NOT IN ('cancelled', 'voided')"), $campusId, $limit),
                 'plan_overplanned', 'plan_used_up_still_open', 'plan_linked_to_other_student' => self::cut(($plans ??= $this->plans($campusId))[$key], $limit),
@@ -107,6 +111,19 @@ final class DataChecks
     private static function cut(array $rows, int $limit): array
     {
         return ['count' => count($rows), 'rows' => array_slice($rows, 0, $limit)];
+    }
+
+    /** @return array{count: int, rows: list<array<string, mixed>>} */
+    private function unmarked(int $campusId, int $limit, bool $stopped): array
+    {
+        // Whether another student's sign-in or debit marked the lesson is that student's state: such a lesson is left out.
+        $found = $this->lessons(ContractSessionSchedule::pastUnrecordedQuery()->whereRaw('COALESCE(sc.Stop, 0) ' . ($stopped ? '= 1' : '<> 1'))
+            ->whereNotIn('cs.id', array_keys(SessionDeductionMismatches::foreignEvidence($campusId)['lessons'])), $campusId, $limit);
+        $signed = DB::table('StudentSingIn')->whereIn('ClassSessionID', array_column($found['rows'], 'class_session_id'))->whereNull('VoidedAt')
+            ->distinct()->pluck('ClassSessionID')->map(static fn ($id): int => (int) $id)->all();
+        $found['rows'] = array_map(static fn (array $row): array => $row + ['has_sign_in' => in_array($row['class_session_id'], $signed, true)], $found['rows']);
+
+        return $found;
     }
 
     /** @return array{count: int, rows: list<array<string, mixed>>} oldest lesson first; `$query` has `cs` and `sc` */

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Helpers\FeatureFlag;
 use App\Models\Student;
 use App\Services\Line\LinePush;
+use App\Services\Line\ParentMessageLog;
 use App\Models\StudentLineBinding;
 use App\Models\SecurityAuditEvent;
 use App\Models\SystemSetting;
@@ -114,6 +115,10 @@ class LineWebhookController extends Controller
                 $text        = $event['message']['text'] ?? '';
                 $replyToken  = $event['replyToken'] ?? null;
                 $this->handleMessage($lineUserId, $text, $replyToken, $campus);
+                app(ParentMessageLog::class)->record($event, (int) $campus->id);
+                break;
+            case 'unsend':
+                app(ParentMessageLog::class)->forget($event, (int) $campus->id);
                 break;
         }
     }

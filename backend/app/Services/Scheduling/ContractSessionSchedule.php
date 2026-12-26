@@ -676,6 +676,7 @@ class ContractSessionSchedule
             ->orderBy('StartTime')
             ->orderBy('id')
             ->get();
+        LessonNotHeld::flag($existingSessions);
         $existingQuotaKeys = [];
         $occupiedKeys = [];
         $currentCount = 0;
@@ -695,6 +696,10 @@ class ContractSessionSchedule
             // treat the slot as empty and refill from the contract sequence —
             // recreating the same date/time (classic "取消了又補回" on count-mode courses).
             $occupiedKeys[$key] = true;
+            // #6627: "not held" gets no make-up lesson. fillSharedPool (futureCap) takes them off its budget.
+            if ($futureCap === null && $session->notHeld === true) {
+                $currentCount++;
+            }
             if (!in_array($status, $nonQuotaStatuses, true)) {
                 $existingQuotaKeys[$key] = true;
                 $currentCount++;
@@ -928,7 +933,7 @@ class ContractSessionSchedule
     public function fillSharedPool(CoursePackage $package, array $members, int $count): void
     {
         $planning = app(SharedPackagePlanningService::class)->summarize($package);
-        $budget = max(0, $planning['remaining_sessions'] - $planning['future_planned_sessions']);
+        $budget = max(0, $planning['remaining_sessions'] - $planning['future_planned_sessions'] - LessonNotHeld::inPool($package));
         $isGroup = in_array((string) ($package->class_type ?? ''), SharedPackagePlanningService::GROUP_CLASS_TYPES, true);
         $now = Carbon::now();
         $candidates = [];
@@ -1050,7 +1055,7 @@ class ContractSessionSchedule
         $pastUnrecorded = self::countPoolPastUnrecorded($packageId);
 
         // ponytail: a group slot a sibling already planned (or left unmarked) still costs 1 here (under-fills, never over-fills); fillSharedPool is exact.
-        return max(0, $p['remaining_sessions'] - $p['future_planned_sessions'] - $pastUnrecorded);
+        return max(0, $p['remaining_sessions'] - $p['future_planned_sessions'] - $pastUnrecorded - LessonNotHeld::inPool($package));
     }
 
     /**

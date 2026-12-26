@@ -220,6 +220,92 @@ final class DuplicateSessionManualResolveTest extends TestCase
             ->assertJson(['code' => 'already_undone']);
     }
 
+    public function test_undo_preserves_intervening_stop_and_rejects_occupied_slot_or_changed_package(): void
+    {
+        // Case 1: intervening Stop change after resolve is preserved across undo (not overwritten with pre-resolve Stop).
+        [$groupId1, $keepSc1, $dropSc1, , $dropSession1] = $this->seedGhostManualReviewPair('2026-11-24', '14:00');
+        $p1 = $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId1}/manual-resolve", [
+            'keep_student_class_id' => $keepSc1->ID,
+            'reason' => '測試暫停保留',
+        ])->assertOk();
+        $c1 = $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId1}/manual-resolve", [
+            'keep_student_class_id' => $keepSc1->ID,
+            'reason' => '測試暫停保留',
+            'dry_run' => false,
+            'preview_token' => $p1->json('preview_token'),
+        ])->assertOk();
+
+        // Staff pauses dropSc1 AFTER resolution.
+        $dropSc1->update(['Stop' => 1]);
+        $u1 = $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId1}/manual-resolve/undo", [
+            'correlation_id' => $c1->json('correlation_id'),
+            'reason' => '復原並保留後來暫停狀態',
+        ])->assertOk();
+        $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId1}/manual-resolve/undo", [
+            'correlation_id' => $c1->json('correlation_id'),
+            'reason' => '復原並保留後來暫停狀態',
+            'dry_run' => false,
+            'preview_token' => $u1->json('preview_token'),
+        ])->assertOk();
+        $this->assertSame('attended', strtolower((string) $dropSession1->fresh()->Status));
+        $this->assertSame(1, (int) $dropSc1->fresh()->Stop);
+
+        // Case 2: rebooking the same slot on the dropped contract blocks undo with slot_occupied_after_resolve.
+        [$groupId2, $keepSc2, $dropSc2] = $this->seedGhostManualReviewPair('2026-11-25', '15:00');
+        $p2 = $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId2}/manual-resolve", [
+            'keep_student_class_id' => $keepSc2->ID,
+            'reason' => '測試重排佔位',
+        ])->assertOk();
+        $c2 = $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId2}/manual-resolve", [
+            'keep_student_class_id' => $keepSc2->ID,
+            'reason' => '測試重排佔位',
+            'dry_run' => false,
+            'preview_token' => $p2->json('preview_token'),
+        ])->assertOk();
+        $this->makeSession($dropSc2, '2026-11-25', '15:00', 'scheduled');
+        $u2 = $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId2}/manual-resolve/undo", [
+            'correlation_id' => $c2->json('correlation_id'),
+            'reason' => '已重排應拒絕',
+            'dry_run' => false,
+        ])->assertStatus(422);
+        $this->assertContains('slot_occupied_after_resolve', array_column($u2->json('refusals'), 'code'));
+
+        // Case 3: converting the dropped contract into a shared package blocks undo with contract_package_changed.
+        [$groupId3, $keepSc3, $dropSc3] = $this->seedGhostManualReviewPair('2026-11-26', '16:00');
+        $p3 = $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId3}/manual-resolve", [
+            'keep_student_class_id' => $keepSc3->ID,
+            'reason' => '測試方案歸屬變更',
+        ])->assertOk();
+        $c3 = $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId3}/manual-resolve", [
+            'keep_student_class_id' => $keepSc3->ID,
+            'reason' => '測試方案歸屬變更',
+            'dry_run' => false,
+            'preview_token' => $p3->json('preview_token'),
+        ])->assertOk();
+        $newPkg = CoursePackage::create([
+            'student_id' => $this->student->id,
+            'campus_id' => $this->campus->id,
+            'name' => '事後轉入方案',
+            'billing_mode' => CoursePackage::BILLING_MODE_SESSION,
+            'total_sessions' => 4,
+            'remaining_sessions' => 4,
+            'used_sessions' => 0,
+            'rate' => 500,
+            'rate_unit' => 'session',
+            'class_type' => 'one_on_one',
+            'paid' => true,
+            'stop' => false,
+            'enabled' => true,
+        ]);
+        $dropSc3->update(['PackageID' => $newPkg->id]);
+        $u3 = $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId3}/manual-resolve/undo", [
+            'correlation_id' => $c3->json('correlation_id'),
+            'reason' => '方案已變應拒絕',
+            'dry_run' => false,
+        ])->assertStatus(422);
+        $this->assertContains('contract_package_changed', array_column($u3->json('refusals'), 'code'));
+    }
+
     public function test_undo_on_zero_debit_and_1on1_package_only_debit_preserves_exact_ledgers(): void
     {
         // Case A: held session with 0 debits -> resolve -> undo writes ZERO debits (never invents debit).

@@ -300,6 +300,12 @@ final class DuplicateSessionManualResolveService
                 if (!$this->isRestorable($scId)) {
                     $addRefusal('restore_not_possible', "合約 #{$scId} 目前不可復原堂次", ['student_class_id' => $scId]);
                 }
+                if ((int) ($course->PackageID ?? 0) !== (int) ($spec['package_id'] ?? 0)) {
+                    $addRefusal('contract_package_changed', "合約 #{$scId} 於處理後方案歸屬已變更，無法自動復原", ['student_class_id' => $scId]);
+                }
+                if (ClassSession::query()->where('StudentClassID', $scId)->whereDate('SessionDate', $session->SessionDate)->where('StartTime', $session->StartTime)->where('id', '!=', $sid)->whereRaw("LOWER(TRIM(COALESCE(Status, ''))) <> 'cancelled'")->sharedLock()->exists()) {
+                    $addRefusal('slot_occupied_after_resolve', "堂次 #{$sid} 同時段已有其他有效排課，無法自動復原", ['class_session_id' => $sid]);
+                }
 
                 $latestAudit = ScheduleAuditLog::query()->where('session_id', $sid)->where('action_type', 'update')->latest('id')->sharedLock()->first();
                 if (!$latestAudit instanceof ScheduleAuditLog || (int) $latestAudit->getKey() !== (int) ($spec['schedule_audit_id'] ?? 0)) {
@@ -319,7 +325,7 @@ final class DuplicateSessionManualResolveService
                 }
 
                 $beforeNote = $latestAudit instanceof ScheduleAuditLog ? (string) data_get($latestAudit->getAttribute('old_data'), 'Note', '') : '';
-                $restorePlan[] = ['session' => $session, 'spec' => $spec, 'before_note' => $beforeNote];
+                $restorePlan[] = ['session' => $session, 'course' => $course, 'spec' => $spec, 'before_note' => $beforeNote];
             }
 
             $sessionsPreview = array_map(static fn (array $p): array => [
@@ -359,7 +365,8 @@ final class DuplicateSessionManualResolveService
                     $spec = $item['spec'];
                     $scId = (int) $spec['student_class_id'];
                     $sid = (int) $spec['session_id'];
-                    $affectedStops[$scId] = (int) $spec['before_stop'];
+                    // Preserve the contract's CURRENT Stop flag so any staff pause/resume after resolve is never clobbered.
+                    $affectedStops[$scId] = (int) $item['course']->Stop;
 
                     $session->Status = (string) $spec['before_status'];
                     $session->Note = (string) $item['before_note'];
