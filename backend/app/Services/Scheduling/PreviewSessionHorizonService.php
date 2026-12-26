@@ -275,15 +275,16 @@ final class PreviewSessionHorizonService
             ->where('cs.StudentClassID', $studentClassId)
             ->where(self::liveLesson(...))
             ->where(fn ($q) => $q->whereBetween('SessionDate', $range)->orWhereBetween('OriginalSessionDate', $range))
-            ->get(['SessionDate', 'StartTime', 'OriginalSessionDate', 'OriginalStartTimeHM']);
-        $keys = [];
+            ->get(['id', 'SessionDate', 'StartTime', 'OriginalSessionDate', 'OriginalStartTimeHM']);
+        [$keys, $linked] = $this->linkedOrigins($studentClassId, $range);
         foreach ($rows as $r) {
             $keys[self::minute($r->SessionDate, $r->StartTime)] = true;
+            if (isset($linked[(int) $r->id])) continue;
             $origin = self::frozenOrigin($r, $weekdays);
             if ($origin !== null) $keys[$origin] = true;
         }
 
-        return $keys + $this->linkedOrigins($studentClassId, $range) + $this->transferredOrigins($studentClassId, $range, $weekdays);
+        return $keys + $this->transferredOrigins($studentClassId, $range, $weekdays);
     }
 
     /**
@@ -318,14 +319,14 @@ final class PreviewSessionHorizonService
      * A rescheduled marker by itself could be a stale decision. Never count a makeup as a series lesson.
      *
      * @param  array{string,string}  $range
-     * @return array<string,true>
+     * @return array{array<string,true>,array<int,true>} reserved minutes and lessons with a linked decision
      */
     private function linkedOrigins(int $course, array $range): array
     {
         $anchors = TeacherClassCalendar::latestDatedDecisions()
             ->where('d.student_course_id', $course)->where('d.status', 'rescheduled')
             ->get(['id', 'schedule_date', 'start_time', 'original_schedule_id'])->keyBy('id');
-        if ($anchors->isEmpty()) return [];
+        if ($anchors->isEmpty()) return [[], []];
 
         $destinations = TeacherClassCalendar::latestDatedDecisions()
             ->where('d.student_course_id', $course)
@@ -336,29 +337,42 @@ final class PreviewSessionHorizonService
                     ->whereRaw('SUBSTRING(cs.StartTime,1,5) = SUBSTRING(d.start_time,1,5)');
             })
             ->where(self::liveLesson(...))
-            ->get(['d.original_schedule_id', 'cs.OriginalSessionDate', 'cs.OriginalStartTimeHM']);
+            ->get(['d.original_schedule_id', 'd.created_at as assigned', 'cs.id as session_id',
+                'cs.created_at as lesson_created', 'cs.OriginalSessionDate', 'cs.OriginalStartTimeHM']);
         $keys = [];
+        $linked = [];
         foreach ($destinations as $dest) {
             $parent = $dest->original_schedule_id;
             for ($hop = 0; $hop < BackfillScheduleOccurrenceIdentityService::MAX_HOPS; $hop++) {
                 $anchor = $anchors->get((int) $parent);
                 if (!$anchor) break;
                 $parent = $anchor->original_schedule_id;
-                if (!$parent) {
-                    if ($anchor->schedule_date >= $range[0] && $anchor->schedule_date <= $range[1]) {
-                        $key = self::minute($anchor->schedule_date, $anchor->start_time);
-                        if ((!$dest->OriginalSessionDate && !$dest->OriginalStartTimeHM)
-                            || ($dest->OriginalSessionDate && $dest->OriginalStartTimeHM
-                                && self::minute($dest->OriginalSessionDate, $dest->OriginalStartTimeHM) === $key)) {
-                            $keys[$key] = true;
-                        }
-                    }
-                    break;
-                }
+                if ($parent) continue;
+
+                // A weekly edit can move the row once before its first individual move.
+                // Its immutable original date predates that edit. Never reserve both dates,
+                // even when the individual move originated outside the requested range.
+                $linked[(int) $dest->session_id] = true;
+                if ($anchor->schedule_date < $range[0] || $anchor->schedule_date > $range[1]) break;
+                $key = self::minute($anchor->schedule_date, $anchor->start_time);
+                if (self::matchesMove($dest, $anchor->schedule_date, $key)) $keys[$key] = true;
+                break;
             }
         }
 
-        return $keys;
+        return [$keys, $linked];
+    }
+
+    private static function matchesMove(object $dest, string $fromDate, string $key): bool
+    {
+        if (!$dest->OriginalSessionDate && !$dest->OriginalStartTimeHM) return true;
+        if (!$dest->OriginalSessionDate || !$dest->OriginalStartTimeHM) return false;
+        if ($dest->OriginalSessionDate === $fromDate) {
+            return self::minute($dest->OriginalSessionDate, $dest->OriginalStartTimeHM) === $key;
+        }
+
+        // A newer replacement at this minute cannot substantiate an earlier move.
+        return $dest->lesson_created && $dest->assigned && $dest->lesson_created <= $dest->assigned;
     }
 
     /**

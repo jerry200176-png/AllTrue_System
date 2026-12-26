@@ -117,6 +117,57 @@ class OccurrenceSlotKeyCharacterizationTest extends TestCase
         }
     }
 
+    public function test_ct1_rebuilding_then_moving_one_lesson_reserves_the_slot_it_just_left(): void
+    {
+        $ctx = $this->seedSeries();
+        $course = $ctx['course'];
+        DB::table('StudentClass')->where('ID', $course)->update(['week1' => 3, 'time1' => '16:30:00']);
+        $item = $this->mkSession($course, self::WED, 'scheduled');
+        DB::table('ClassSession')->where('id', $item->id)->update([
+            'OriginalSessionDate' => '2026-07-28', 'OriginalStartTimeHM' => '16:30',
+        ]);
+        $this->reschedule($ctx['token'], $course, self::WED, self::THU)->assertOk();
+        $this->assertSame(self::THU, $this->dateOf($item->id));
+        $this->assertDatabaseHas('ClassSession', ['id' => $item->id, 'OriginalSessionDate' => '2026-07-28']);
+        $states = $this->previewStates($course);
+        $this->assertSame('planned_covered', $states['2026-07-28|16:30'], 'birth slot was re-dated in the weekly edit');
+        $this->assertSame('exists', $states[self::WED.'|16:30'], 'the individual move owns Wednesday');
+        $this->reschedule($ctx['token'], $course, self::THU, '2026-07-17')->assertOk();
+        $after = $this->previewStates($course);
+        $this->assertSame('planned_covered', $after['2026-07-28|16:30']);
+        $this->assertSame('exists', $after[self::WED.'|16:30']);
+    }
+
+    public function test_ct1_a_later_row_at_the_same_minute_cannot_substitute_for_a_moved_occurrence(): void
+    {
+        $ctx = $this->seedSeries();
+        $course = $ctx['course'];
+        DB::table('StudentClass')->where('ID', $course)->update(['week1' => 3, 'time1' => '16:30:00']);
+        $root = DB::table('schedules')->insertGetId($this->scheduleRow($course, self::WED, '16:30', 'rescheduled'));
+        DB::table('schedules')->insert($this->scheduleRow($course, self::THU, '16:30', 'scheduled') + ['original_schedule_id' => $root]);
+        $item = $this->mkSession($course, self::THU, 'scheduled');
+        DB::table('ClassSession')->where('id', $item->id)->update([
+            'OriginalSessionDate' => '2026-07-28', 'OriginalStartTimeHM' => '16:30', 'created_at' => now()->addHour(),
+        ]);
+        $states = $this->previewStates($course);
+        $this->assertSame('planned_covered', $states[self::WED.'|16:30']);
+        $this->assertSame('planned_covered', $states['2026-07-28|16:30']);
+    }
+
+    public function test_ct1_an_individual_move_from_before_the_horizon_cannot_spend_a_later_rebuilt_slot(): void
+    {
+        $ctx = $this->seedSeries();
+        $course = $ctx['course'];
+        DB::table('StudentClass')->where('ID', $course)->update(['week1' => 3, 'time1' => '16:30:00']);
+        $item = $this->mkSession($course, self::THU, 'scheduled');
+        DB::table('ClassSession')->where('id', $item->id)->update([
+            'OriginalSessionDate' => '2026-07-28', 'OriginalStartTimeHM' => '16:30',
+        ]);
+        $root = DB::table('schedules')->insertGetId($this->scheduleRow($course, '2026-07-08', '16:30', 'rescheduled'));
+        DB::table('schedules')->insert($this->scheduleRow($course, self::THU, '16:30', 'scheduled') + ['original_schedule_id' => $root]);
+        $this->assertSame('planned_covered', $this->previewStates($course)['2026-07-28|16:30']);
+    }
+
     public function test_ct1_a_move_onto_another_weekly_day_needs_matching_current_decisions(): void
     {
         $ctx = $this->seedSeries();
