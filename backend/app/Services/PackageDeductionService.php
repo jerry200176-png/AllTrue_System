@@ -196,7 +196,10 @@ class PackageDeductionService
             if ($courseEvents > 0) {
                 return;
             }
-            if (self::currentLedger($packageId)->where('class_session_id', $classSessionId)->isNotEmpty()) {
+            $nonRetime = self::currentLedger($packageId)
+                ->where('class_session_id', $classSessionId)
+                ->reject(fn ($row) => preg_match('/^retime(#\d+)?$/', (string) $row->reason) === 1);
+            if ($nonRetime->isNotEmpty()) {
                 return;
             }
             self::writeLedgerRow(

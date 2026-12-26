@@ -623,6 +623,53 @@ class PackageLedgerNetIdempotencyTest extends TestCase
         $this->assertSame(1, (int) CoursePackage::findOrFail($pkgId)->used_sessions);
     }
 
+    /** #6687 (Codex P1): deduplicated seed retimed out and back (neutralized retime-only rows), then marked absent, inherits carrier's debit. */
+    public function test_deduplicated_seed_retimed_out_and_back_then_absent_inherits_carrier_debit(): void
+    {
+        $director = User::create([
+            'LoginName' => 'dir-rb-' . uniqid() . '@test.com',
+            'Name' => '主任', 'PSW' => 'secret', 'type' => 'A', 'phone' => 900000004,
+        ]);
+        \App\Models\UserCampus::create(['CampusID' => 1, 'UserID' => $director->id, 'Admin' => 1, 'Approved' => 1]);
+        $token = bin2hex(random_bytes(16));
+        \App\Models\AuthToken::create(['user_id' => $director->id, 'token' => $token, 'expires_at' => now()->addDay()]);
+        $api = $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json']);
+
+        $student = $this->makeStudent();
+        $teacher = $this->makeTeacher();
+        $pkgId = (int) $api->postJson('/api/v1/course-packages/create-multi-subject', [
+            'student_id' => $student->id,
+            'branch_id' => 1,
+            'name' => '去重改時段往返方案',
+            'total_sessions' => 10,
+            'rate' => 500,
+            'class_type' => 'one_on_two',
+            'subjects' => [
+                ['subject_id' => 1, 'teacher_id' => $teacher->id, 'duration_hours' => 2, 'start_time' => '16:00', 'confirmed_dates' => ['2026-04-16']],
+                ['subject_id' => 2, 'teacher_id' => $teacher->id, 'duration_hours' => 2, 'start_time' => '16:00', 'confirmed_dates' => ['2026-04-16']],
+            ],
+        ])->assertStatus(201)->json('package_id');
+
+        [$sessionA, $sessionB] = ClassSession::whereIn('StudentClassID', StudentClass::where('PackageID', $pkgId)->pluck('ID'))
+            ->orderBy('id')->get()->all();
+        // Retime B out to empty 18:00 (retime -1) and back to 16:00 (retime#2 +1): neutralized retime-only history.
+        $sessionB->update(['StartTime' => '18:00', 'EndTime' => '20:00']);
+        $this->assertTrue(PackageDeductionService::reslotRetimedSession($sessionB->id, '16:00', 'attended'));
+        $this->assertSame(-1, $this->sessionNet($pkgId, $sessionB->id));
+        $sessionB->update(['StartTime' => '16:00', 'EndTime' => '18:00']);
+        $this->assertTrue(PackageDeductionService::reslotRetimedSession($sessionB->id, '18:00', 'attended'));
+        $this->assertSame(0, $this->sessionNet($pkgId, $sessionB->id));
+        $this->assertSame(9, (int) CoursePackage::findOrFail($pkgId)->remaining_sessions);
+
+        // B transitions attended -> absent, then carrier A cancels: B must inherit the 16:00 debit.
+        $api->patchJson("/api/v1/class-sessions/{$sessionB->id}", ['status' => 'absent'])->assertOk();
+        $api->patchJson("/api/v1/class-sessions/{$sessionA->id}", ['status' => 'cancelled'])->assertOk();
+        $this->assertSame(0, $this->sessionNet($pkgId, $sessionA->id));
+        $this->assertSame(-1, $this->sessionNet($pkgId, $sessionB->id));
+        $this->assertSame(9, (int) CoursePackage::findOrFail($pkgId)->remaining_sessions);
+        $this->assertSame(1, (int) CoursePackage::findOrFail($pkgId)->used_sessions);
+    }
+
     /** #6687 (Codex P1): rescheduling a package-only carrier to an empty future slot transfers the source slot debit to its attended sibling. */
     public function test_rescheduling_package_only_carrier_to_future_transfers_source_slot_debit_to_sibling(): void
     {
