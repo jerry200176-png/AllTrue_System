@@ -31,7 +31,7 @@ Column baseline from `Schema::getColumnListing()` (2026-08-08), reconciled with 
   - `user_login_activities`: pruned after **1 year**.
   - `password_reset_requests`: pruned after **30 days**.
   - `parent_binding_attempts`: pruned after **90 days**.
-  - `line_parent_messages`: pruned after **90 days**; emptied at once when the parent unsends the message (`#6440`).
+  - `line_parent_messages` (the parent's text and the director's reply in the same row): pruned after **90 days**; both emptied at once when the parent unsends the message (`#6440`).
   - Soft-deleted `chat_messages`: body & attachments scrubbed on both `local` and `public` disks after **30 days** (preserving 「已刪除」 placeholder row).
   - Legacy pre-2026-11-28 `bug-reports/*` and `chat-attachments/*` on `public` disk: automatically migrated to private `local` disk with SHA-256 verification before removing the `public` copy (`#6278`).
   - `User.AvatarUrl`: immediate deletion of old owned file on clear/replace in `AuthController` + nightly sweep of unreferenced orphan files under `public/avatars/` (`#6278`).

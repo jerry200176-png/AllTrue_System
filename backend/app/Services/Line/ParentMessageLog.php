@@ -91,12 +91,12 @@ final class ParentMessageLog
             return;
         }
         $key = ['campus_id' => $campusId, 'message_id' => $messageId];
-        $empty = self::erased();
 
         try {
             if (!Schema::hasTable('line_parent_messages')) {
                 return;
             }
+            $empty = self::erased();
             // The unsend can arrive before the message, and the switch can be turned on in between: keep the id either way.
             LineParentMessage::query()->createOrFirst($key, $empty + ['sent_at' => $this->eventTime($event)]);
             LineParentMessage::query()->where($key)->whereNull('erased_at')->update($empty);
@@ -113,7 +113,9 @@ final class ParentMessageLog
      */
     public static function erased(): array
     {
-        return ['line_user_id' => null, 'student_ids' => null, 'body' => null, 'erased_at' => now()];
+        return ['line_user_id' => null, 'student_ids' => null, 'body' => null, 'erased_at' => now()]
+            // The code is deployed before the column is added (#6440 step 4).
+            + (Schema::hasColumn('line_parent_messages', 'reply_body') ? ['reply_body' => null] : []);
     }
 
     /**
