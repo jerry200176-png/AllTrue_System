@@ -601,6 +601,74 @@ class PackageSlotCurrentReadTest extends TestCase
         $this->assertSame(0, (int) CoursePackage::findOrFail($pkg)->used_sessions);
     }
 
+    /** #6687 (Astra review): destroy() re-checks isFilledAndApproved and ownership on the locked row so interleaved fill+approve is never deleted or reversed. */
+    public function test_destroy_refuses_record_that_became_filled_and_approved_or_reassigned_after_route_binding(): void
+    {
+        $pkg = $this->makePackage();
+        $teacher = User::create([
+            'LoginName' => 'fresh-app-teacher-' . uniqid() . '@t.com', 'Name' => '評量老師', 'PSW' => 's',
+            'type' => 'T', 'phone' => 911000000 + random_int(1, 9999), 'TeachingSessionCount' => 0,
+        ]);
+        $this->ownedUserIds[] = (int) $teacher->id;
+        [$courseA, $courseB] = [$this->makeMember($pkg), $this->makeMember($pkg)];
+        DB::table('StudentClass')->where('ID', $courseA)->update(['TeacherID' => $teacher->id]);
+
+        $lesson = (int) DB::table('ClassSession')->insertGetId([
+            'StudentClassID' => $courseA, 'SessionDate' => '2026-04-16',
+            'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'scheduled',
+        ]);
+        $staleBound = \App\Models\LearningRecord::create([
+            'StudentClassID' => $courseA, 'ClassSessionID' => $lesson, 'TeacherID' => $teacher->id, 'Subject' => 'Math',
+            'Content' => '', 'Progress' => '', 'Status' => 'pending',
+            'SessionDate' => '2026-04-16', 'StartTime' => '16:00:00', 'EndTime' => '18:00:00',
+        ]);
+        // Snapshot stale route-bound model before concurrent fill + approve commits.
+        $staleBeforeApprove = clone $staleBound;
+
+        $token = $this->directorToken();
+        $director = AuthToken::where('token', $token)->firstOrFail();
+        $directorUser = User::findOrFail($director->user_id);
+
+        // Interleaved teacher fill + director approve commits before destroy() acquires the row lock.
+        DB::table('LearningRecord')->where('id', $staleBound->id)->update(['Content' => '老師實際填寫的評量正文', 'Progress' => '第三章']);
+        $this->withHeaders(['Authorization' => 'Bearer ' . $token, 'Accept' => 'application/json'])
+            ->postJson("/api/v1/learning-records/{$staleBound->id}/approve", [])->assertOk();
+        $this->assertSame(9, (int) CoursePackage::findOrFail($pkg)->remaining_sessions);
+        $this->assertSame(1, (int) $teacher->fresh()->TeachingSessionCount);
+
+        $makeRequest = static function () use ($directorUser): \Illuminate\Http\Request {
+            $req = \Illuminate\Http\Request::create('/api/v1/learning-records/0', 'DELETE');
+            $req->attributes->set('auth_role', 'director');
+            $req->attributes->set('auth_campus_ids', [1]);
+            $req->attributes->set('auth_user', $directorUser);
+
+            return $req;
+        };
+
+        $res = app(\App\Http\Controllers\LearningRecordController::class)->destroy($makeRequest(), $staleBeforeApprove);
+        $this->assertSame(409, $res->getStatusCode());
+        $this->assertSame('approved_assessment_teacher_locked', $res->getData(true)['code'] ?? null);
+        $this->assertSame('approved', \App\Models\LearningRecord::findOrFail($staleBound->id)->Status);
+        $this->assertSame(9, (int) CoursePackage::findOrFail($pkg)->remaining_sessions);
+        $this->assertSame(-1, (int) DB::table('package_session_ledger')->where('package_id', $pkg)->where('class_session_id', $lesson)->sum('delta'));
+        $this->assertSame(1, (int) $teacher->fresh()->TeachingSessionCount);
+
+        // Even if the record stayed blank, a status change (pending -> approved) after binding must refuse with 409 and keep the debit.
+        DB::table('LearningRecord')->where('id', $staleBound->id)->update(['Content' => '', 'Progress' => '']);
+        $resStatus = app(\App\Http\Controllers\LearningRecordController::class)->destroy($makeRequest(), clone $staleBeforeApprove);
+        $this->assertSame(409, $resStatus->getStatusCode());
+        $this->assertNotNull(\App\Models\LearningRecord::find($staleBound->id));
+        $this->assertSame(9, (int) CoursePackage::findOrFail($pkg)->remaining_sessions);
+
+        // Interleaved ownership change (StudentClassID reassigned) must also refuse with 409 without deleting or reversing.
+        $staleReassigned = clone $staleBeforeApprove;
+        DB::table('LearningRecord')->where('id', $staleBound->id)->update(['StudentClassID' => $courseB]);
+        $res2 = app(\App\Http\Controllers\LearningRecordController::class)->destroy($makeRequest(), $staleReassigned);
+        $this->assertSame(409, $res2->getStatusCode());
+        $this->assertNotNull(\App\Models\LearningRecord::find($staleBound->id));
+        $this->assertSame(9, (int) CoursePackage::findOrFail($pkg)->remaining_sessions);
+    }
+
     /** Holds X-lock on courseB with undo weight so InnoDB picks rollbackA as deadlock victim when both read PackageID members. */
     private const OTHER_COURSE_LOCK = <<<'PHP'
         [, $pkg, $courseB] = array_map('intval', $argv);
