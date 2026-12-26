@@ -426,6 +426,104 @@ class PackageSlotCurrentReadTest extends TestCase
         $this->assertSame(1, (int) CoursePackage::findOrFail($pkg)->used_sessions);
     }
 
+    /** #6687 (Codex P2): concurrent approval rollbacks on different-teacher package members survive StudentClass sibling-lock deadlock via DeadlockRetry. */
+    public function test_concurrent_approval_rollbacks_on_different_teacher_package_members_retry_cleanly(): void
+    {
+        $this->assertSame('mysql', DB::connection()->getDriverName());
+        $pkg = $this->makePackage();
+        $mkTeacher = function (string $tag): int {
+            $t = User::create([
+                'LoginName' => "rb-teacher-{$tag}-" . uniqid() . '@t.com', 'Name' => "老師{$tag}", 'PSW' => 's',
+                'type' => 'T', 'phone' => 911000000 + random_int(1, 9999), 'TeachingSessionCount' => 1,
+            ]);
+            return $this->ownedUserIds[] = (int) $t->id;
+        };
+        [$teacherA, $teacherB] = [$mkTeacher('a'), $mkTeacher('b')];
+        [$courseA, $courseB] = [$this->makeMember($pkg), $this->makeMember($pkg)];
+        DB::table('StudentClass')->where('ID', $courseA)->update(['TeacherID' => $teacherA]);
+        DB::table('StudentClass')->where('ID', $courseB)->update(['TeacherID' => $teacherB]);
+
+        $lessonA = (int) DB::table('ClassSession')->insertGetId([
+            'StudentClassID' => $courseA, 'SessionDate' => '2026-04-16',
+            'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'completed',
+        ]);
+        $lessonB = (int) DB::table('ClassSession')->insertGetId([
+            'StudentClassID' => $courseB, 'SessionDate' => '2026-04-16',
+            'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'completed',
+        ]);
+        $this->assertTrue(SessionDeductionService::deductForSession($courseA, $lessonA, 'learning_record_approve'));
+        $this->assertTrue(SessionDeductionService::deductForSession($courseB, $lessonB, 'learning_record_approve'));
+        $this->assertSame(9, (int) CoursePackage::findOrFail($pkg)->remaining_sessions);
+
+        $recA = \App\Models\LearningRecord::create([
+            'StudentClassID' => $courseA, 'ClassSessionID' => $lessonA, 'TeacherID' => $teacherA, 'Subject' => 'Math',
+            'Content' => '評量A', 'Progress' => '第一章', 'Status' => 'approved', 'ApprovedBy' => 1, 'ApprovedAt' => now(),
+            'SessionDate' => '2026-04-16', 'StartTime' => '16:00:00', 'EndTime' => '18:00:00',
+        ]);
+        $recB = \App\Models\LearningRecord::create([
+            'StudentClassID' => $courseB, 'ClassSessionID' => $lessonB, 'TeacherID' => $teacherB, 'Subject' => 'English',
+            'Content' => '評量B', 'Progress' => '第一章', 'Status' => 'approved', 'ApprovedBy' => 1, 'ApprovedAt' => now(),
+            'SessionDate' => '2026-04-16', 'StartTime' => '16:00:00', 'EndTime' => '18:00:00',
+        ]);
+
+        // Helper process holds X-lock on courseB and waits to take S-lock on StudentClass(PackageID=$pkg) once rollbackA holds courseA.
+        require_once base_path('tests/Support/alltrueTestDatabase.php');
+        $db = alltrue_race_database_config(config('database.connections.' . $this->originalConnection));
+        $proc = proc_open([PHP_BINARY, '-r', self::OTHER_COURSE_LOCK, '--', $pkg, $courseB],
+            [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes, base_path(),
+            ['DSN' => "mysql:host={$db['host']};port={$db['port']};dbname={$db['database']}", 'USER' => $db['username'], 'PASS' => $db['password']]);
+        $this->assertIsResource($proc);
+        $this->otherDebits[] = $other = ['proc' => $proc, 'pipes' => $pipes];
+        $this->assertSame('locked', $this->otherDebitLine($other));
+
+        $released = false;
+        DB::connection()->beforeExecuting(function (string $sql) use (&$released, $other): void {
+            $lower = strtolower($sql);
+            if (!$released && str_contains($lower, 'studentclass') && (str_contains($lower, 'lock in share mode') || str_contains($lower, 'for share'))) {
+                $released = true;
+                fwrite($other['pipes'][0], "\n");
+                fflush($other['pipes'][0]);
+                usleep(50_000);
+            }
+        });
+
+        $api = $this->withHeaders(['Authorization' => 'Bearer ' . $this->directorToken(), 'Accept' => 'application/json']);
+        $api->postJson("/api/v1/learning-records/{$recA->id}/rollback-approval", [])->assertOk();
+        $this->assertSame('committed', $this->otherDebitLine($other));
+
+        $this->assertSame('pending', $recA->fresh()->Status);
+        $this->assertSame(0, (int) DB::table('package_session_ledger')->where('package_id', $pkg)->where('class_session_id', $lessonA)->sum('delta'));
+        $this->assertSame(-1, (int) DB::table('package_session_ledger')->where('package_id', $pkg)->where('class_session_id', $lessonB)->sum('delta'));
+        $this->assertSame(9, (int) CoursePackage::findOrFail($pkg)->remaining_sessions);
+
+        // Rolling back B now credits the pool back cleanly.
+        $api->postJson("/api/v1/learning-records/{$recB->id}/rollback-approval", [])->assertOk();
+        $this->assertSame('pending', $recB->fresh()->Status);
+        $this->assertSame(0, (int) DB::table('package_session_ledger')->where('package_id', $pkg)->where('class_session_id', $lessonB)->sum('delta'));
+        $this->assertSame(10, (int) CoursePackage::findOrFail($pkg)->remaining_sessions);
+        $this->assertSame(0, (int) CoursePackage::findOrFail($pkg)->used_sessions);
+    }
+
+    /** Holds X-lock on courseB with undo weight so InnoDB picks rollbackA as deadlock victim when both read PackageID members. */
+    private const OTHER_COURSE_LOCK = <<<'PHP'
+        [, $pkg, $courseB] = array_map('intval', $argv);
+        $pdo = new PDO(getenv('DSN'), getenv('USER'), getenv('PASS'), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $pdo->exec('SET SESSION innodb_lock_wait_timeout = 20');
+        $pdo->beginTransaction();
+        $pdo->query("SELECT ID FROM StudentClass WHERE ID = $courseB FOR UPDATE")->fetchAll();
+        for ($i = 0; $i < 100; $i++) $pdo->exec("UPDATE StudentClass SET TotalHours = TotalHours + 1 WHERE ID = $courseB");
+        $pdo->exec("UPDATE StudentClass SET TotalHours = TotalHours - 100 WHERE ID = $courseB");
+        echo "locked\n";
+        fgets(STDIN);
+        try {
+            $pdo->query("SELECT ID FROM StudentClass WHERE PackageID = $pkg ORDER BY ID LOCK IN SHARE MODE")->fetchAll();
+            $pdo->commit();
+            echo "committed\n";
+        } catch (PDOException $e) {
+            echo 'failed ', $e->getMessage(), "\n";
+        }
+        PHP;
+
     /** Two group packages without ledger rows, a lesson each; package A's first debit holds its locks in another process. */
     private function raceFirstDebits(string $statusB): array
     {

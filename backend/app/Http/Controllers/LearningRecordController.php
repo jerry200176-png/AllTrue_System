@@ -1817,7 +1817,7 @@ class LearningRecordController extends Controller
             }
 
             return response()->json($learningRecord);
-        });
+        }, DeadlockRetry::ATTEMPTS);
     }
 
     /**
