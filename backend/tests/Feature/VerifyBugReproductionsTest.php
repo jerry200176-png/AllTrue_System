@@ -978,4 +978,45 @@ class VerifyBugReproductionsTest extends TestCase
         $row = $this->condition('pool_lesson_taught_by_other_subject_teacher');
         $this->assertSame([1, false], [$row['count'], $row['enforced']]);
     }
+
+    /** #6590 item 5: distinct lessons carrying more than one live student sign-in row (observe-only). */
+    public function test_session_signed_in_twice_counts_only_lessons_with_multiple_live_student_sign_ins(): void
+    {
+        $sc = $this->course();
+        $studentId = (int) DB::table('StudentClass')->where('ID', $sc)->value('StudentID');
+        $signIn = static function (?int $sessionId, array $overrides = []) use ($sc, $studentId): void {
+            DB::table('StudentSingIn')->insert(array_merge([
+                'StudentID' => $studentId,
+                'StudentClassID' => $sc,
+                'ClassSessionID' => $sessionId,
+                'TeacherID' => 1,
+                'SignInDT' => '2026-12-20 14:00:00',
+                'Status' => 'present',
+                'PersonType' => 'student',
+                'SessionDeducted' => true,
+                'VoidedAt' => null,
+            ], $overrides));
+        };
+
+        // 1. Clean: single live student sign-in + one voided retry + one non-student row -> NOT counted.
+        $clean = $this->classSession($sc, 'attended', '2026-12-20');
+        $signIn($clean);
+        $signIn($clean, ['VoidedAt' => '2026-12-20 14:05:00']);
+        $signIn($clean, ['PersonType' => 'teacher']);
+
+        // 2. Standalone sign-ins without ClassSessionID -> NOT counted.
+        $signIn(null);
+        $signIn(null);
+
+        $this->assertSame(0, $this->condition('session_signed_in_twice')['count']);
+
+        // 3. Duplicate live student sign-ins (including 3 rows on one lesson) count as 1 distinct lesson.
+        $dup = $this->classSession($sc, 'attended', '2026-12-21');
+        $signIn($dup);
+        $signIn($dup, ['SignInDT' => '2026-12-21 14:01:00']);
+        $signIn($dup, ['SignInDT' => '2026-12-21 14:02:00', 'PersonType' => '']);
+
+        $row = $this->condition('session_signed_in_twice');
+        $this->assertSame([1, false, 'OPEN'], [$row['count'], $row['enforced'], $row['state']]);
+    }
 }
