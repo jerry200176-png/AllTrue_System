@@ -1092,7 +1092,7 @@ class VerifyBugReproductionsTest extends TestCase
         $this->assertSame(0, $this->condition($key)['count'], 'same-start subjects of one group plan are one lesson');
 
         $insert($b, '11:00');
-        $this->assertSame(1, $this->condition($key)['count'], 'a different start inside the plan is a real overlap');
+        $this->assertSame(2, $this->condition($key)['count'], 'a different start inside the plan overlaps both lessons that start at 10:00');
     }
 
     /** #6590 item 8: shared count-package held lessons/group slots since 2026-04-15 without a net ledger debit (observe-only). */
