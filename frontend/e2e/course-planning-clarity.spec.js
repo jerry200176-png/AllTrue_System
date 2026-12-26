@@ -196,7 +196,15 @@ test('blocked backfill opens the cancelled lesson recovery dialog on a phone', a
   expect(writes).toEqual([]);
 });
 
-for (const correction of [false, true]) test(correction ? 'correct an ended substitute when the teacher lookup is offline @375' : 'moving a one-hour lesson keeps its own duration on a two-hour contract', async ({ page, context, baseURL }) => {
+test('moving a one-hour lesson keeps its own duration on a two-hour contract', async ({ page, context, baseURL }) => {
+  await editOneHourLesson(page, context, baseURL, false);
+});
+
+test('correct an ended substitute when the teacher lookup is offline @375', async ({ page, context, baseURL }) => {
+  await editOneHourLesson(page, context, baseURL, true);
+});
+
+async function editOneHourLesson(page, context, baseURL, correction) {
   page.setDefaultTimeout(10_000);
   const origin = new URL(baseURL).origin;
   expect(new URL(origin).hostname).toBe('127.0.0.1');
@@ -296,7 +304,7 @@ for (const correction of [false, true]) test(correction ? 'correct an ended subs
     substitute_teacher_id: 9004, reason: null,
     new_date: '2026-08-06', new_start_time: '19:00', new_end_time: '20:00',
   }]]);
-});
+}
 
 // #6582: 08/12 was moved to 08/14, so the server plans neither; 08/19 passed without a lesson row; 08/26 is next.
 test('a passed planned date reads 未點名 and still opens the make-up entry @375', async ({ page, context, baseURL }) => {
