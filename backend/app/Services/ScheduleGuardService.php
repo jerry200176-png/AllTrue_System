@@ -753,9 +753,9 @@ class ScheduleGuardService
      *
      * @return array<string, mixed>|null
      */
-    public function studentOverlapConflict(\App\Models\StudentClass $course, string $date, string $startTime, string $endTime, array $sharedIds = []): ?array
+    public function studentOverlapConflict(\App\Models\StudentClass $course, string $date, string $startTime, string $endTime, array $sharedIds = [], bool $lock = false): ?array
     {
-        $entries = $this->studentOverlapEntries($course, $date, $startTime, $endTime);
+        $entries = $this->studentOverlapEntries($course, $date, $startTime, $endTime, $lock);
         if ($sharedIds) $entries = array_values(array_filter($entries, fn ($e) => !in_array($e['source_id'], $sharedIds, true)));
         if ($entries === []) {
             return null;
@@ -795,7 +795,7 @@ class ScheduleGuardService
     /**
      * @return array<int, array{source: string, source_id: int, course_id: int, student_id: int, start_time: string, end_time: string}>
      */
-    private function studentOverlapEntries(\App\Models\StudentClass $course, string $date, string $startTime, string $endTime): array
+    private function studentOverlapEntries(\App\Models\StudentClass $course, string $date, string $startTime, string $endTime, bool $lock): array
     {
         $rows = DB::table('ClassSession as cs')
             ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
@@ -808,6 +808,7 @@ class ScheduleGuardService
             })
             ->orderBy('cs.StartTime')->orderBy('cs.id')
             ->select(['cs.id', 'cs.StudentClassID', 'cs.StartTime', 'cs.EndTime'])
+            ->when($lock, static fn ($q) => $q->sharedLock())
             ->get();
         $entries = [];
         foreach ($rows as $row) {
