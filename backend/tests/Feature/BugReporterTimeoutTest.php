@@ -815,6 +815,16 @@ class BugReporterTimeoutTest extends TestCase
         $this->assertContains($self->id, $ids);
         $this->assertNotContains($replied->id, $ids);
         $this->assertNotContains($other->id, $ids);
+        // Reviewer's counter-example: a second public comment by the same account inside the 2-second window is the
+        // reporter answering, at the same second as the resolve or after it.
+        foreach ([0, 1, 2] as $seconds) {
+            $again = $this->makeResolvedBug($admin->id, $admin->id, $resolvedAt, true);
+            $this->comment($again, $admin->id, $resolvedAt->copy()->addSeconds($seconds), false, '仍然不能用');
+            $this->assertNotContains($again->id, array_column(BugReportService::listEligibleForReporterTimeout(14, null, true), 'bug_id'), "+{$seconds}s");
+        }
+        $twice = $this->makeResolvedBug($admin->id, $admin->id, $resolvedAt, true); // two retest requests in the window: neither is provably the resolve's own
+        $this->comment($twice, $admin->id, $resolvedAt->copy()->addSecond(), false, (string) BugReportComment::query()->where('bug_report_id', $self->id)->where('is_internal_note', false)->latest('id')->value('body'));
+        $this->assertNotContains($twice->id, array_column(BugReportService::listEligibleForReporterTimeout(14, null, true), 'bug_id'));
 
         $noted = $this->makeResolvedBug($admin->id, $admin->id, $resolvedAt, true); // the fixer's own internal note is not a reporter reply
         $this->comment($noted, $admin->id, $resolvedAt->copy()->addSeconds(20), true, '更正上線版本');

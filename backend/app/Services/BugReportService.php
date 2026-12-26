@@ -1119,21 +1119,6 @@ class BugReportService
                 // Exclusion: production-unverified resolve (legacy / pre-enforcement)
                 continue;
             }
-            // #5498 (Founder GO 2026-12-05, individually reviewed applies only): on a self-filed report the account that
-            // resolved it is the reporter's, so the reply posted with that resolve carries the reporter's id and has no
-            // origin receipt (written before #5515). A comment within 2 seconds of a resolve logged by the same account
-            // is that resolve's own reply, not the reporter answering it; anything later still blocks.
-            $ownReply = static fn (BugReportComment $comment): bool => $ownResolveReply
-                && (int) $resolveLog->changed_by === $rawReporterId && (int) $comment->author_user_id === $rawReporterId
-                && abs($comment->created_at->getTimestamp() - $resolvedAt->getTimestamp()) <= 2;
-            $reporterComments = BugReportComment::query()->where('bug_report_id', $bugId)
-                ->where('author_user_id', $rawReporterId)->where('created_at', '>=', $resolvedAt)
-                ->where('is_internal_note', false)->get(); // a staff note the reporter never sees is not the reporter answering
-            $support = InappSupportCommentOrigin::ids($bug, $reporterComments);
-            if ($reporterComments->contains(fn (BugReportComment $comment) => !isset($support[$comment->id]) && !$ownReply($comment))) {
-                continue;
-            }
-
             // The existing lifecycle posts the public reply just before resolve.
             // A bounded window prevents an old triage comment from qualifying.
             $public = BugReportComment::query()
@@ -1143,6 +1128,25 @@ class BugReportService
                 ->orderByDesc('created_at')
                 ->orderByDesc('id')
                 ->get();
+            // #5498 (Founder GO 2026-12-05): on a self-filed report the account that resolved it is the reporter's, so
+            // the reply posted with that resolve carries the reporter's id and has no origin receipt (written before
+            // #5515). That reply is the ONE comment by that account within 2 seconds of the resolve that asks for a
+            // retest. Two such comments cannot be told apart, so neither counts; any other comment by the reporter,
+            // inside the window or later, is the reporter answering and still blocks.
+            $ownReplies = !$ownResolveReply || (int) $resolveLog->changed_by !== $rawReporterId ? collect()
+                : $public->filter(static fn (BugReportComment $comment): bool => (int) $comment->author_user_id === $rawReporterId
+                    && abs($comment->created_at->getTimestamp() - $resolvedAt->getTimestamp()) <= 2
+                    && preg_match(self::RETEST_REQUEST_PATTERN, (string) $comment->getAttribute('body')) === 1);
+            $ownReplyId = $ownReplies->count() === 1 ? (int) $ownReplies->first()->id : null;
+            $ownReply = static fn (BugReportComment $comment): bool => $ownReplyId !== null && (int) $comment->id === $ownReplyId;
+            $reporterComments = BugReportComment::query()->where('bug_report_id', $bugId)
+                ->where('author_user_id', $rawReporterId)->where('created_at', '>=', $resolvedAt)
+                ->where('is_internal_note', false)->get(); // a staff note the reporter never sees is not the reporter answering
+            $support = InappSupportCommentOrigin::ids($bug, $reporterComments);
+            if ($reporterComments->contains(fn (BugReportComment $comment) => !isset($support[$comment->id]) && !$ownReply($comment))) {
+                continue;
+            }
+
             $support = InappSupportCommentOrigin::ids($bug, $public);
             $retestRequest = $public->first(fn (BugReportComment $comment) => ((int) $comment->author_user_id !== $rawReporterId || isset($support[$comment->id]) || $ownReply($comment))
                     && preg_match(self::RETEST_REQUEST_PATTERN, (string) $comment->getAttribute('body')) === 1);
