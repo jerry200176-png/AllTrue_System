@@ -196,7 +196,10 @@ class StudentPurgeOrphanPiiTest extends TestCase
 
         // Other student's records remain completely untouched.
         $this->assertSame(1, DB::table('student_line_bindings')->where('student_id', $otherId)->count());
-        $this->assertSame([[$otherId]], DB::table('line_parent_messages')->pluck('student_ids')->map(fn ($ids) => json_decode($ids, true))->all());
+        $this->assertSame([[$otherId]], DB::table('line_parent_messages')->whereNull('erased_at')->pluck('student_ids')->map(fn ($ids) => json_decode($ids, true))->all());
+        // The emptied row stays: its message id stops a LINE redelivery from restoring the text.
+        $left = (array) DB::table('line_parent_messages')->whereNotNull('erased_at')->sole(['line_user_id', 'student_ids', 'body']);
+        $this->assertSame([null, null, null], array_values($left));
         $this->assertSame(1, DB::table('parent_feedback')->where('student_id', $otherId)->count());
         $this->assertSame(1, DB::table('parent_feedback_replies')->where('feedback_id', $other['pfId'])->count());
         $this->assertSame(1, DB::table('learning_record_feedbacks')->where('student_id', $otherId)->count());

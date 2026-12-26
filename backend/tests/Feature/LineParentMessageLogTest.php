@@ -188,7 +188,7 @@ class LineParentMessageLogTest extends TestCase
     {
         $row = LineParentMessage::sole();
         $this->assertSame([null, null, null], [$row->line_user_id, $row->student_ids, $row->body]);
-        $this->assertNotNull($row->unsent_at);
+        $this->assertNotNull($row->erased_at);
     }
 
     public function test_an_unsent_message_loses_its_text_and_a_redelivery_does_not_restore_it(): void
@@ -199,6 +199,18 @@ class LineParentMessageLogTest extends TestCase
         $this->deliver($this->campus, $this->event('傳錯了'));
         $this->assertOnlyTheIdIsLeft();
         Http::assertNothingSent();
+    }
+
+    public function test_a_redelivery_does_not_restore_a_deleted_students_message(): void
+    {
+        $student = $this->child($this->campus);
+        $this->deliver($this->campus, $this->event('孩子的事'));
+        $admin = \Database\Factories\UserFactory::new()->create(['type' => 'S']);
+        $this->deleteJson("/api/v1/students/{$student->id}", [], ['X-User-Id' => (string) $admin->id])
+            ->assertOk()->assertJsonPath('deleted.line_parent_messages', 1);
+
+        $this->deliver($this->campus, $this->event('孩子的事'));
+        $this->assertOnlyTheIdIsLeft();
     }
 
     public function test_an_unsend_that_arrives_before_its_message_still_wins(): void
