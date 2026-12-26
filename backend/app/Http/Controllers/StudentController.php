@@ -496,11 +496,11 @@ class StudentController extends Controller
                     ->delete();
             }
 
-            // A message may name any of the sender's children, so it goes with the first one deleted (#6440).
+            // A message may name any of the sender's children, so it is emptied with the first one deleted (#6440).
             if ($tableExists['line_parent_messages']) {
                 $deleted['line_parent_messages'] = DB::table('line_parent_messages')
                     ->whereJsonContains('student_ids', $studentId)
-                    ->delete();
+                    ->update(\App\Services\Line\ParentMessageLog::erased());
             }
 
             if ($tableExists['ClassSession'] && !empty($studentClassIds)) {

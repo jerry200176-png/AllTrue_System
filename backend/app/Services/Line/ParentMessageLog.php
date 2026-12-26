@@ -55,7 +55,7 @@ final class ParentMessageLog
                 ->filter(fn ($s) => (int) $s->CampusID === $campusId)
                 ->map(fn ($s) => (int) $s->id)->sort()->values()->all();
 
-            // The unique key makes a redelivery a no-op, and so does the empty row an earlier unsend left behind.
+            // The unique key makes a redelivery a no-op, and so does the empty row left by an unsend or a deleted student.
             LineParentMessage::query()->createOrFirst(
                 ['campus_id' => $campusId, 'message_id' => $messageId],
                 [
@@ -84,7 +84,7 @@ final class ParentMessageLog
             return;
         }
         $key = ['campus_id' => $campusId, 'message_id' => $messageId];
-        $empty = ['line_user_id' => null, 'student_ids' => null, 'body' => null, 'unsent_at' => now()];
+        $empty = self::erased();
 
         try {
             if (!Schema::hasTable('line_parent_messages')) {
@@ -94,10 +94,21 @@ final class ParentMessageLog
             if ($this->capturing($campusId)) {
                 LineParentMessage::query()->createOrFirst($key, $empty + ['sent_at' => $this->eventTime($event)]);
             }
-            LineParentMessage::query()->where($key)->whereNull('unsent_at')->update($empty);
+            LineParentMessage::query()->where($key)->whereNull('erased_at')->update($empty);
         } catch (\Throwable $e) {
             Log::error('line.parent_message.unsend_failed', ['campus_id' => $campusId, 'error_class' => $e::class]);
         }
+    }
+
+    /**
+     * What is left of a message that must go before its 90 days are over: the row and LINE's message id, so a
+     * redelivery cannot bring the text back. The nightly delete removes the row itself.
+     *
+     * @return array<string,mixed>
+     */
+    public static function erased(): array
+    {
+        return ['line_user_id' => null, 'student_ids' => null, 'body' => null, 'erased_at' => now()];
     }
 
     /** The campus switch, and only when the table is there (code is deployed before it migrates) and will be purged. */

@@ -113,9 +113,10 @@ class SchedulerEvidenceTest extends TestCase
             return SchedulerEvidence::summarize($this->date->toDateString())['jobs'][$job];
         };
         $this->assertSame(['affected_rows' => 0], $read($rows)['observed_result']);
-        // #6440 added the parents' LINE messages to the line.
-        $this->assertSame(['affected_rows' => 3], $read("Pruned 3 rows (login=1, reset=0, binding=0, line=2, chat=0).\n")['observed_result']);
-        $this->assertSame('unknown', $read("Pruned 1 rows (login=1, reset=0, binding=0, line=2, chat=0).\n")['status']);
+        // #6440: the same lines PruneSystemLogsTest pins as the command's real output; older logs have no line count.
+        $this->assertSame(['affected_rows' => 0], $read("Pruned 0 rows (login=0, reset=0, binding=0, line=0, chat=0).\n")['observed_result']);
+        $this->assertSame(['affected_rows' => 6], $read("Pruned 6 rows (login=1, reset=1, binding=1, line=2, chat=1).\n")['observed_result']);
+        $this->assertSame('unknown', $read("Pruned 4 rows (login=1, reset=1, binding=1, line=2, chat=1).\n")['status']);
         $result = $read($rows."Storage privacy cleanup: migrated_attachments=2, orphan_avatars=1.\n");
         $this->assertSame('succeeded', $result['status']);
         $this->assertSame(3, $result['processed_count']);

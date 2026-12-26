@@ -32,7 +32,7 @@ final class PruneSystemLogsTest extends TestCase
                 'outcome' => 'failed', 'occurred_at' => $old($days)]);
         }
         foreach ([91, 89] as $days) { // an unbound sender's message and the empty row of an unsent message
-            foreach ([['body' => 'x', 'student_ids' => '[]'], ['unsent_at' => $old($days)]] as $i => $row) {
+            foreach ([['body' => 'x', 'student_ids' => '[]'], ['erased_at' => $old($days)]] as $i => $row) {
                 DB::table('line_parent_messages')->insert($row + ['campus_id' => 1, 'message_id' => "{$days}-{$i}", 'sent_at' => $old($days)]);
             }
         }
