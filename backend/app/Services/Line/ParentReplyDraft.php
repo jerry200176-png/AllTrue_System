@@ -213,8 +213,7 @@ final class ParentReplyDraft
                     $due[] = '．' . $course->displaySubjectName() . '：NT$ ' . number_format((int) $verdict['outstanding']);
                 }
             }
-            // A bill tied to none of these courses is in no verdict above.
-            $loose = Invoice::query()->notVoided()->where('StudentID', $student->getKey())->where('Status', '!=', 'paid')
+            $loose = Invoice::query()->notVoided()->where('StudentID', $student->getKey())->where('Status', '!=', 'paid') // of none of these courses
                 ->where(fn ($q) => $q->whereNull('StudentClassID')->orWhereNotIn('StudentClassID', $courses->pluck('ID')->all()))->exists();
             if ($courses->isEmpty() || $loose) {
                 return [null, '帳務要先核對，請看帳務中心再回覆'];
