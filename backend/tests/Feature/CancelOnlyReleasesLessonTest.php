@@ -324,6 +324,41 @@ final class CancelOnlyReleasesLessonTest extends TestCase
         $this->assertSame(4, $total());
     }
 
+    /** @return array<string, array{0: bool}> */
+    public static function manualEntrances(): array
+    {
+        return ['one lesson' => [false], 'batch' => [true]];
+    }
+
+    /** A subject booked lesson by lesson uses its own endpoints; each lesson booked there takes the place of one release. */
+    #[\PHPUnit\Framework\Attributes\DataProvider('manualEntrances')]
+    public function test_a_lesson_by_lesson_booking_takes_the_place_of_one_release(bool $batch): void
+    {
+        $plan = CoursePackage::create(['student_id' => $this->student->id, 'campus_id' => $this->campus->id, 'name' => '共用方案', 'billing_mode' => 'count',
+            'total_sessions' => 4, 'used_sessions' => 0, 'remaining_sessions' => 4, 'rate' => 500, 'rate_unit' => 'session', 'class_type' => 'one_on_one',
+            'paid' => true, 'stop' => false, 'enabled' => true]);
+        $member = ['PackageID' => $plan->id, 'SessionCount' => 4, 'RemainingSessions' => 4, 'StartDate' => '2026-12-28'];
+        $math = $this->course($member);
+        $english = $this->course($member + ['SubjectID' => 2, 'scheduling_policy' => 'manual_occurrence']);
+        $lessons = array_map(fn (int $i): ClassSession => $this->lesson($math, Carbon::parse('2027-01-01')->addWeeks($i)->toDateString()), range(0, 3));
+        foreach (array_slice($lessons, 0, 2) as $lesson) {
+            $this->cancel($lesson)->assertOk();
+        }
+        $this->assertCount(2, $this->held($math));
+
+        if ($batch) {
+            $url = "/api/v1/course-packages/{$plan->id}/manual-sessions/batch";
+            $sessions = [['student_class_id' => (int) $english->ID, 'date' => '2026-12-30', 'start_time' => '17:00']];
+            $digest = $this->http()->postJson("{$url}-check", compact('sessions'))->assertOk()->assertJsonPath('can_book', true)->json('preview_digest');
+            $this->http()->postJson($url, ['sessions' => $sessions, 'preview_digest' => $digest])->assertSuccessful();
+        } else {
+            $this->http()->postJson("/api/v1/student-classes/{$english->ID}/manual-sessions", ['session_date' => '2026-12-30', 'start_time' => '17:00',
+                'duration_minutes' => 60])->assertSuccessful();
+        }
+        $this->assertSame(['12-30'], $this->planned($english));
+        $this->assertSame([$lessons[1]->id], $this->held($math), 'one booking, one release');
+    }
+
     /** Resuming a paused contract is a later automatic plan too. */
     public function test_a_lesson_cancelled_while_paused_stays_released(): void
     {

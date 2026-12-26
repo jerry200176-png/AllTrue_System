@@ -5,6 +5,7 @@ namespace App\Services\Scheduling;
 use App\Models\ClassSession;
 use App\Models\ScheduleAuditLog;
 use App\Models\StudentClass;
+use App\Services\ManualSessionBookingService;
 use App\Support\SessionStatus;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -74,7 +75,9 @@ final class ReleasedClassSession
                 foreach (self::ADDED_BY_HAND as $note) {
                     $q->orWhereRaw("JSON_UNQUOTE(JSON_EXTRACT(log.new_data, '$.Note')) LIKE ?", ["%{$note}%"]);
                 }
-            })->orderBy('log.id')->get(['log.id as log', 'sc.ID', 'sc.PackageID', 'sc.StudentID']);
+                // Booked lesson by lesson, one at a time or as a plan's batch.
+                $q->orWhereRaw("JSON_UNQUOTE(JSON_EXTRACT(log.new_data, '$.source')) = ?", [ManualSessionBookingService::POLICY]);
+            })->orderBy('log.id')->get(['log.id as log', 'cs.id as lesson', 'sc.ID', 'sc.PackageID', 'sc.StudentID'])->unique('lesson');
 
         $open = $released->sortBy(static fn (object $row): int => $marks[(int) $row->id])->values()->all();
         $rebooked = [];
