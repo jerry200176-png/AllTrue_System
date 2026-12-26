@@ -361,14 +361,14 @@ final class DuplicateSessionManualResolveService
      * Bind confirm execution to exact locked group rows and ledger state observed during preview.
      *
      * @param  array<string, mixed>  $groupSummary
-     * @param  \Illuminate\Support\Collection<int, object>  $rows
+     * @param  \Illuminate\Support\Collection<int, \stdClass>  $rows
      * @param  list<array<string, mixed>>  $deductionsToReverse
      */
     private function computePreviewToken(array $groupSummary, $rows, array $deductionsToReverse): string
     {
         $payload = [
             'group' => $groupSummary,
-            'rows' => $rows->map(static fn (object $r): array => [
+            'rows' => $rows->map(static fn (\stdClass $r): array => [
                 'id' => (int) $r->id,
                 'sc' => (int) $r->StudentClassID,
                 'status' => strtolower((string) $r->Status),
