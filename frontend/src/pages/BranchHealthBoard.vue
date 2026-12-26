@@ -114,6 +114,17 @@
               <p class="tw:text-tpl-body"><strong>下一步：</strong>{{ selected.dimensions?.[dimension.key]?.next_step || '—' }}</p>
             </CardContent>
           </Card>
+          <Card v-if="selected.assistant_weeks?.length" class="tw:gap-0 tw:py-4 tw:shadow-none" data-testid="assistant-weeks">
+            <CardContent class="tw:flex tw:flex-col tw:gap-3 tw:px-4">
+              <h4 class="tw:text-tpl-list tw:font-bold">主任助理</h4>
+              <dl class="tw:grid tw:grid-cols-[1fr_auto] tw:gap-x-4 tw:gap-y-2 tw:text-tpl-body">
+                <div v-for="week in selected.assistant_weeks" :key="week.week_start" class="tw:contents">
+                  <dt class="tw:text-tpl-secondary">{{ weekLabel(week.week_start) }}</dt>
+                  <dd class="tw:font-bold tw:tabular-nums">{{ week.sentences }} 句{{ week.understood_percent === null ? '' : `，聽懂 ${week.understood_percent}%` }}</dd>
+                </div>
+              </dl>
+            </CardContent>
+          </Card>
         </div>
         <p class="tw:border-t tw:pt-3 tw:text-tpl-caption tw:text-tpl-secondary">這份資料只協助總部找出要先看的分校，不代表分校品質保證，也不會自動修改任何資料。</p>
       </section>
@@ -169,6 +180,7 @@ async function load() {
 function select(row) { selected.value = row; }
 function pillClass(dimension) { return PILL_TONE[dimension?.status] || PILL_TONE.unavailable; }
 function periodLabel(period) { return { current: '目前資料', next_7_days: '今天起 7 天', rolling_28_days: '近 28 天' }[period] || '未提供'; }
+function weekLabel(ymd) { return `${Number(ymd.slice(5, 7))}/${Number(ymd.slice(8, 10))} 那週`; }
 function formatDateTime(value) { if (!value) return '—'; const date = new Date(value); return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }); }
 onMounted(load);
 </script>

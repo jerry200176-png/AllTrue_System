@@ -38,6 +38,7 @@ export function useCalendarReschedule({
   courses,
   sessionDatesByCourseId,
   exceptions,
+  onCommitted,
 }) {
   const showRescheduleModal = ref(false);
   const rescheduleSubmitting = ref(false);
@@ -158,6 +159,7 @@ export function useCalendarReschedule({
       const token = await getToken();
       if (!owns()) return;
       const result = await commitReschedule({ token, payload });
+      onCommitted?.(submitted);
       if (!owns()) return;
       showRescheduleModal.value = false;
       await loadCourses();

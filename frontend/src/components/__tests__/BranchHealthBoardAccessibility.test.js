@@ -52,6 +52,16 @@ describe('BranchHealthBoard', () => {
     expect(w.text()).toContain('期間：目前資料');
   });
 
+  it('#6468: shows the assistant count per week for the chosen campus only when it has one', async () => {
+    const weeks = [{ week_start: '2026-12-21', sentences: 12, understood_percent: 83 }, { week_start: '2026-12-14', sentences: 1, understood_percent: null }];
+    const w = await mountBoard(respond({ data: [{ ...rows[0], assistant_weeks: weeks }, { ...rows[1], assistant_weeks: [] }], meta: {} }));
+    const card = w.get('[data-testid="assistant-weeks"]');
+    expect(card.findAll('dt').map((x) => x.text())).toEqual(['12/21 那週', '12/14 那週']);
+    expect(card.findAll('dd').map((x) => x.text())).toEqual(['12 句，聽懂 83%', '1 句']);
+    await w.findAll('tbody tr')[1].trigger('click');
+    expect(w.find('[data-testid="assistant-weeks"]').exists()).toBe(false);
+  });
+
   it('shows the empty state, and an error alert whose 重試 refetches', async () => {
     const empty = await mountBoard(respond({ data: [], meta: {} }));
     expect(empty.text()).toContain('目前沒有啟用中的分校資料');
