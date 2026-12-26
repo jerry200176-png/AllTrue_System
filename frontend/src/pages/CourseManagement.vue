@@ -3758,7 +3758,7 @@ async function runQuickAddCheck(courseIdOverride) {
       const res = await authedFetch(`/api/v1/student-classes/${courseId}/add-session/check`, {
         method: 'POST', credentials: 'include',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ session_date: form.session_date, start_time: form.start_time }),
+        body: JSON.stringify({ session_date: form.session_date, start_time: form.start_time, duration_minutes: form.duration_minutes >= 30 ? form.duration_minutes : undefined }),
         signal: controller.signal,
       }, token);
       const json = await res.json().catch(() => ({}));

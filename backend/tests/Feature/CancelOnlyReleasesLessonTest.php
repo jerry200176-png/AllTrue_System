@@ -618,12 +618,65 @@ final class CancelOnlyReleasesLessonTest extends TestCase
         $this->assertCount(5, $this->groupSlots($members), 'one lesson left in the plan: allowed');
     }
 
-    /** A lesson already taught is still recorded in a full plan: whether the plan has one left is judged as it is marked taught. */
+    /** A lesson already taught is still recorded in a full plan, and charged once. The lessons to come stay with both subjects. */
     public function test_a_taught_lesson_is_still_recorded_in_a_full_group_plan(): void
     {
+        [$plan, $members] = $this->groupPlan(4);
+        $coming = ['01-01', '01-08', '01-15', '01-22'];
+        $body = ['session_date' => '2026-12-24', 'start_time' => '20:00', 'duration_minutes' => 60, 'auto_approve' => true];
+        $url = "/api/v1/student-classes/{$members[0]->ID}/add-session";
+        $this->http()->postJson("{$url}/check", $body)->assertOk()->assertJsonPath('can_add', true)->assertJsonPath('is_ended', true);
+        $this->http()->postJson($url, $body)->assertStatus(201)->assertJsonPath('moved_from_date', null)->assertJsonPath('deducted', true);
+
+        $this->assertSame([$coming, $coming], [$this->planned($members[0]), $this->planned($members[1])]);
+        $this->http()->postJson($url, $body)->assertStatus(409)->assertJsonPath('error_code', 'SESSION_LOCKED');
+        $taught = ClassSession::where('StudentClassID', $members[0]->ID)->where('SessionDate', '2026-12-24')->get();
+        $this->assertSame(['attended'], $taught->pluck('Status')->all());
+        $this->reload();
+        $this->assertSame([$coming, $coming], [$this->planned($members[0]), $this->planned($members[1])], 'nor does a later read take one away');
+        $this->assertSame([-1], DB::table('package_session_ledger')->where('package_id', $plan->id)->pluck('delta')->map(static fn ($d): int => (int) $d)->all());
+    }
+
+    /** @return array<string, array{0: array<string, mixed>, 1: bool}> what is sent at 19:15 for a lesson from 18:00 on; whether it has ended */
+    public static function lengthsAtQuarterPastSeven(): array
+    {
+        return [
+            'two hours, still running' => [['duration_minutes' => 120], false],
+            'until 20:00, still running' => [['end_time' => '20:00'], false],
+            'the length of that weekday, still running' => [[], false],
+            'one hour, over' => [['duration_minutes' => 60], true],
+        ];
+    }
+
+    /** Whether a lesson is over is read from the end it is saved with, not from the usual length, in the check and in the save. */
+    #[\PHPUnit\Framework\Attributes\DataProvider('lengthsAtQuarterPastSeven')]
+    public function test_a_lesson_still_running_is_a_planned_one_in_a_full_group_plan(array $length, bool $ended): void
+    {
         [, $members] = $this->groupPlan(4);
-        $this->book($members[0], '2026-12-24');
-        $this->assertSame('completed', ClassSession::where('StudentClassID', $members[0]->ID)->where('SessionDate', '2026-12-24')->value('Status'));
+        $members[0]->update(['week1' => 1, 'duration1' => 120]); // 2026-12-28 is a Monday
+        Carbon::setTestNow(Carbon::parse('2026-12-28 19:15:00', 'Asia/Taipei'));
+        $before = ClassSession::orderBy('id')->get()->toArray();
+        $body = ['session_date' => '2026-12-28', 'start_time' => '18:00'] + $length;
+        $url = "/api/v1/student-classes/{$members[0]->ID}/add-session";
+
+        $this->http()->postJson("{$url}/check", $body)->assertOk()->assertJsonPath('can_add', $ended)->assertJsonPath('is_ended', $ended);
+        $saved = $this->http()->postJson($url, $body)->assertStatus($ended ? 201 : 409);
+        if (!$ended) {
+            $saved->assertJsonPath('error_code', 'SESSIONS_FULL');
+            $this->assertSame($before, ClassSession::orderBy('id')->get()->toArray());
+        }
+        $this->assertCount(4, $this->groupSlots($members));
+        $this->assertCount(4, $this->planned($members[0]));
+    }
+
+    /** The check refuses a lesson past midnight as the save does. */
+    public function test_the_check_refuses_a_lesson_past_midnight_too(): void
+    {
+        [$course] = $this->weekly(2);
+        foreach (['/check', ''] as $path) {
+            $this->http()->postJson("/api/v1/student-classes/{$course->ID}/add-session{$path}", ['session_date' => '2026-12-30', 'start_time' => '22:30',
+                'duration_minutes' => 120])->assertStatus(422)->assertJsonPath('code', 'session_crosses_midnight');
+        }
     }
 
     /** A full plan still lets a subject join a slot another subject already has: the plan has no more lessons than before. */

@@ -186,7 +186,8 @@ class SharedPackagePlanningService
     /**
      * The lesson 補排 pulls to a new date and time, out of those it may move (latest first); null: it adds one, if there is room.
      * In a group plan a subject's lesson gives its slot free only when no other subject has it. A full plan therefore moves
-     * only such a lesson, whatever else waits to be booked. A lesson that has already ended is recorded all the same.
+     * only such a lesson, whatever else waits to be booked. A lesson that has already ended is recorded all the same: with
+     * none to move it is added, and the lessons to come stay with every subject. The balance is judged as it is marked taught.
      *
      * @param Collection<int, ClassSession> $movable
      */
@@ -195,10 +196,10 @@ class SharedPackagePlanningService
         $package = (int) $course->getAttribute('PackageID') > 0
             ? CoursePackage::query()->whereKey($course->getAttribute('PackageID'))->where('student_id', (int) $course->getAttribute('StudentID'))->first() : null;
         if ($package !== null && in_array((string) $package->class_type, self::GROUP_CLASS_TYPES, true)
-            && $this->isSharedPackage($package) && $this->overPlanIfAdded($package, $date, $startTime)) {
-            $alone = $movable->first(static fn (ClassSession $row): bool => !Scheduling\ReleasedClassSession::sharesGroupSlot($course, $row));
-            if ($alone !== null || !$ended) {
-                return $alone;
+            && $this->isSharedPackage($package)) {
+            $full = $this->overPlanIfAdded($package, $date, $startTime);
+            if ($full || ($ended && !$awaitsBooking)) {
+                return $movable->first(static fn (ClassSession $row): bool => !Scheduling\ReleasedClassSession::sharesGroupSlot($course, $row));
             }
         }
 
