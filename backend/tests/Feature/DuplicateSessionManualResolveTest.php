@@ -598,6 +598,99 @@ final class DuplicateSessionManualResolveTest extends TestCase
         $this->assertSame('attended', strtolower((string) $dropSessionS->fresh()->Status));
     }
 
+    public function test_undo_rejects_wrong_group_or_mutated_session_schedule_or_package_ownership(): void
+    {
+        $pkg = CoursePackage::create([
+            'student_id' => $this->student->id,
+            'campus_id' => $this->campus->id,
+            'name' => '單人方案還原守衛',
+            'billing_mode' => CoursePackage::BILLING_MODE_SESSION,
+            'total_sessions' => 10,
+            'remaining_sessions' => 9,
+            'used_sessions' => 1,
+            'rate' => 500,
+            'rate_unit' => 'session',
+            'class_type' => 'one_on_one',
+            'paid' => true,
+            'stop' => false,
+            'enabled' => true,
+        ]);
+        [$groupId, $keepSc, $dropSc, , $dropSession] = $this->seedGhostManualReviewPair('2026-11-25', '14:00');
+        StudentClass::whereKey($dropSc->ID)->update(['PackageID' => $pkg->id]);
+        DB::table('package_session_ledger')->insert([
+            'package_id' => $pkg->id,
+            'student_class_id' => $dropSc->ID,
+            'class_session_id' => $dropSession->id,
+            'delta' => -1,
+            'reason' => 'attendance',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $preview = $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve", [
+            'keep_student_class_id' => $keepSc->ID,
+            'reason' => '建立可復原基線',
+        ])->assertOk();
+        $resolve = $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve", [
+            'keep_student_class_id' => $keepSc->ID,
+            'reason' => '建立可復原基線',
+            'dry_run' => false,
+            'preview_token' => $preview->json('preview_token'),
+        ])->assertOk();
+        $correlationId = (string) $resolve->json('correlation_id');
+        $this->assertSame(0, (int) DB::table('package_session_ledger')->where('class_session_id', $dropSession->id)->sum('delta'));
+
+        $undoPreview = $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve/undo", [
+            'correlation_id' => $correlationId,
+            'reason' => '取得復原預覽憑證',
+        ])->assertOk()->assertJson(['eligible' => true]);
+        $undoToken = (string) $undoPreview->json('preview_token');
+
+        // 1. Different groupId (same student, another date/slot) MUST refuse.
+        $wrongGroupId = $this->encodeGroupId($this->student->id, '2026-11-26', '14:00');
+        $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$wrongGroupId}/manual-resolve/undo", [
+            'correlation_id' => $correlationId,
+            'reason' => '錯誤群組路徑不可復原',
+            'dry_run' => false,
+            'preview_token' => $undoToken,
+        ])->assertStatus(422)->assertJsonPath('refusals.0.code', 'invalid_restore_snapshot');
+
+        // 2. Package moved to another campus MUST refuse without touching ledger or session.
+        $otherCampus = Campus::factory()->create(['active' => true]);
+        CoursePackage::whereKey($pkg->id)->update(['campus_id' => $otherCampus->id]);
+        $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve/undo", [
+            'correlation_id' => $correlationId,
+            'reason' => '方案換校不可復原',
+            'dry_run' => false,
+            'preview_token' => $undoToken,
+        ])->assertStatus(422)->assertJsonPath('refusals.0.code', 'package_ownership_changed');
+        $this->assertSame(0, (int) DB::table('package_session_ledger')->where('class_session_id', $dropSession->id)->sum('delta'));
+        CoursePackage::whereKey($pkg->id)->update(['campus_id' => $this->campus->id]);
+
+        // 3. Session date mutated in-place (without new audit) MUST refuse.
+        DB::table('ClassSession')->where('id', $dropSession->id)->update(['SessionDate' => '2026-11-28']);
+        $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve/undo", [
+            'correlation_id' => $correlationId,
+            'reason' => '堂次改期不可復原',
+            'dry_run' => false,
+            'preview_token' => $undoToken,
+        ])->assertStatus(422)->assertJsonPath('refusals.0.code', 'session_schedule_changed_after_resolve');
+        $this->assertSame(0, (int) DB::table('package_session_ledger')->where('class_session_id', $dropSession->id)->sum('delta'));
+        DB::table('ClassSession')->where('id', $dropSession->id)->update(['SessionDate' => '2026-11-25']);
+
+        // 4. Package reassigned to another student MUST refuse.
+        $otherStudent = Student::create(['name' => '他生測試', 'CampusID' => $this->campus->id, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        CoursePackage::whereKey($pkg->id)->update(['student_id' => $otherStudent->id]);
+        $this->withToken($this->superToken)->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve/undo", [
+            'correlation_id' => $correlationId,
+            'reason' => '方案換學生不可復原',
+            'dry_run' => false,
+            'preview_token' => $undoToken,
+        ])->assertStatus(422)->assertJsonPath('refusals.0.code', 'package_ownership_changed');
+        $this->assertSame('cancelled', strtolower((string) $dropSession->fresh()->Status));
+        $this->assertSame(0, (int) DB::table('package_session_ledger')->where('class_session_id', $dropSession->id)->sum('delta'));
+    }
+
     /** @return array{0: string, 1: StudentClass, 2: StudentClass, 3: ClassSession, 4: ClassSession} */
     private function seedGhostManualReviewPair(string $date = '2026-11-10', string $time = '14:00'): array
     {

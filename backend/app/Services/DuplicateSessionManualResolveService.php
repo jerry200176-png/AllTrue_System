@@ -206,6 +206,9 @@ final class DuplicateSessionManualResolveService
 
                     $restoreSessions[] = [
                         'session_id' => $sid, 'student_class_id' => $scId, 'package_id' => (int) ($row->PackageID ?? 0),
+                        'session_date' => substr((string) $session->SessionDate, 0, 10),
+                        'start_time' => substr((string) $session->StartTime, 0, 5),
+                        'end_time' => substr((string) $session->EndTime, 0, 5),
                         'before_status' => $beforeStatus, 'before_stop' => $affectedScStops[$scId], 'schedule_audit_id' => $cancelAuditId,
                         'course_reversals' => $courseRevs, 'package_reversals' => $pkgRevs,
                         'after_course_ledger_max_id' => (int) (DB::table('session_deduction_ledger')->where('student_class_id', $scId)->where('class_session_id', $sid)->max('id') ?? 0),
@@ -219,7 +222,7 @@ final class DuplicateSessionManualResolveService
                 }
 
                 $correlationId = (string) Str::uuid();
-                $restorePayload = json_encode(['v' => 1, 'student_id' => $studentId, 'campus_id' => $studentCampusId, 'keep_sc_id' => $keepScId, 'sessions' => $restoreSessions], JSON_THROW_ON_ERROR);
+                $restorePayload = json_encode(['v' => 1, 'group_id' => $groupId, 'date' => $date, 'time' => $time, 'student_id' => $studentId, 'campus_id' => $studentCampusId, 'keep_sc_id' => $keepScId, 'sessions' => $restoreSessions], JSON_THROW_ON_ERROR);
 
                 SecurityAuditEvent::append('duplicate_session.manual_review_resolved', 'success', [
                     'correlation_id' => $correlationId, 'actor_type' => 'user', 'actor_id' => $actorId > 0 ? $actorId : null,
@@ -257,20 +260,21 @@ final class DuplicateSessionManualResolveService
 
             $meta = json_decode((string) ($resolveAudit->metadata ?? '{}'), true);
             $snapshot = is_array($meta) && is_string($meta['restore_payload'] ?? null) ? json_decode($meta['restore_payload'], true) : null;
-            if (!is_array($snapshot) || (int) ($snapshot['student_id'] ?? 0) !== $studentId || !is_array($snapshot['sessions'] ?? null)) {
-                return ['status' => 422, 'body' => ['eligible' => false, 'refusals' => [['code' => 'invalid_restore_snapshot', 'message' => '此筆稽核快照與群組不符或缺少復原資料']]]];
+            if (!is_array($snapshot) || (int) ($snapshot['student_id'] ?? 0) !== $studentId
+                || ($snapshot['group_id'] ?? null) !== $groupId || ($snapshot['date'] ?? null) !== $date || ($snapshot['time'] ?? null) !== $time
+                || !is_array($snapshot['sessions'] ?? null)) {
+                return ['status' => 422, 'body' => ['eligible' => false, 'refusals' => [['code' => 'invalid_restore_snapshot', 'message' => '此筆稽核快照與群組或日期時段不符，無法自動復原']]]];
             }
 
             $sessionSpecs = $snapshot['sessions'];
             $scIds = collect($sessionSpecs)->pluck('student_class_id')->push((int) ($snapshot['keep_sc_id'] ?? 0))->map(static fn ($v): int => (int) $v)->filter(static fn (int $v): bool => $v > 0)->unique()->sort()->values()->all();
             $sessionIds = collect($sessionSpecs)->pluck('session_id')->map(static fn ($v): int => (int) $v)->unique()->sort()->values()->all();
-            $pkgIds = collect($sessionSpecs)->pluck('package_id')->map(static fn ($v): int => (int) $v)->filter(static fn (int $v): bool => $v > 0)->unique()->sort()->values()->all();
+            $pkgIds = collect($sessionSpecs)->flatMap(static fn (array $s): array => array_merge([(int) ($s['package_id'] ?? 0)], array_map(static fn (array $r): int => (int) ($r['package_id'] ?? 0), (array) ($s['package_reversals'] ?? []))))
+                ->filter(static fn (int $v): bool => $v > 0)->unique()->sort()->values()->all();
 
             $lockedCourses = StudentClass::query()->whereIn('ID', $scIds)->orderBy('ID')->lockForUpdate()->get()->keyBy('ID');
             $lockedSessions = ClassSession::query()->whereIn('id', $sessionIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
-            if ($pkgIds !== []) {
-                CoursePackage::query()->whereIn('id', $pkgIds)->orderBy('id')->lockForUpdate()->pluck('id');
-            }
+            $lockedPackages = $pkgIds !== [] ? CoursePackage::query()->whereIn('id', $pkgIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id') : collect();
 
             $studentCampusId = (int) (Student::withoutGlobalScope(OperationalTenantScope::class)->whereKey($studentId)->sharedLock()->value('CampusID') ?? 0);
             $refusals = [];
@@ -302,6 +306,21 @@ final class DuplicateSessionManualResolveService
                 }
                 if ((int) ($course->PackageID ?? 0) !== (int) ($spec['package_id'] ?? 0)) {
                     $addRefusal('contract_package_changed', "合約 #{$scId} 於處理後方案歸屬已變更，無法自動復原", ['student_class_id' => $scId]);
+                }
+                if (substr((string) $session->SessionDate, 0, 10) !== (string) ($spec['session_date'] ?? $date)
+                    || substr((string) $session->StartTime, 0, 5) !== (string) ($spec['start_time'] ?? $time)
+                    || substr((string) $session->EndTime, 0, 5) !== (string) ($spec['end_time'] ?? '')) {
+                    $addRefusal('session_schedule_changed_after_resolve', "堂次 #{$sid} 日期或時間於處理後已異動，無法自動復原", ['class_session_id' => $sid]);
+                }
+                $checkPkgIds = array_values(array_unique(array_filter(array_merge(
+                    [(int) ($spec['package_id'] ?? 0)],
+                    array_map(static fn (array $r): int => (int) ($r['package_id'] ?? 0), (array) ($spec['package_reversals'] ?? []))
+                ), static fn (int $v): bool => $v > 0)));
+                foreach ($checkPkgIds as $checkPkgId) {
+                    $pkg = $lockedPackages->get($checkPkgId);
+                    if (!$pkg instanceof CoursePackage || (int) $pkg->student_id !== $studentId || (int) $pkg->campus_id !== $studentCampusId) {
+                        $addRefusal('package_ownership_changed', "共用方案 #{$checkPkgId} 的學生或分校歸屬已變更，無法自動復原", ['package_id' => $checkPkgId]);
+                    }
                 }
                 if (ClassSession::query()->where('StudentClassID', $scId)->whereDate('SessionDate', $session->SessionDate)->where('StartTime', $session->StartTime)->where('id', '!=', $sid)->whereRaw("LOWER(TRIM(COALESCE(Status, ''))) <> 'cancelled'")->sharedLock()->exists()) {
                     $addRefusal('slot_occupied_after_resolve', "堂次 #{$sid} 同時段已有其他有效排課，無法自動復原", ['class_session_id' => $sid]);
@@ -344,7 +363,15 @@ final class DuplicateSessionManualResolveService
 
             $expectedToken = hash_hmac(
                 'sha256',
-                json_encode(['op' => 'manual_resolve_undo', 'target_correlation_id' => $targetCorrelationId, 'student_id' => $studentId, 'campus_id' => $studentCampusId, 'sessions' => $sessionsPreview], JSON_THROW_ON_ERROR),
+                json_encode([
+                    'op' => 'manual_resolve_undo', 'target_correlation_id' => $targetCorrelationId,
+                    'group_id' => $groupId, 'date' => $date, 'time' => $time, 'student_id' => $studentId, 'campus_id' => $studentCampusId,
+                    'sessions' => array_map(static fn (array $p): array => [
+                        'sid' => (int) $p['spec']['session_id'], 'sc' => (int) $p['spec']['student_class_id'],
+                        'd' => substr((string) $p['session']->SessionDate, 0, 10), 'st' => substr((string) $p['session']->StartTime, 0, 5), 'et' => substr((string) $p['session']->EndTime, 0, 5),
+                    ], $restorePlan),
+                    'packages' => $lockedPackages->map(static fn (CoursePackage $p): array => ['id' => (int) $p->id, 's' => (int) $p->student_id, 'c' => (int) $p->campus_id])->values()->all(),
+                ], JSON_THROW_ON_ERROR),
                 (string) (config('app.key') ?: 'alltrue-duplicate-manual-resolve-preview-v1')
             );
             if (!$dryRun && ($previewToken === null || !hash_equals($expectedToken, $previewToken))) {
