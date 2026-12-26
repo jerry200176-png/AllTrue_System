@@ -72,7 +72,8 @@ async function installAttendanceMocks(page, mode, poolMove = false) {
     if (method !== 'GET') {
       mutations.push({ path: pathname, method, body: route.request().postDataJSON() });
       if (pathname.endsWith('/attendance')) {
-        const { ClassSessionID, Status, StudentID, StudentClassID, SessionDate, StartTime, EndTime } = route.request().postDataJSON();
+        const { ClassSessionID, Status, StudentID, StudentClassID, SessionDate, StartTime, EndTime, PersonType, PersonID } = route.request().postDataJSON();
+        if (PersonType && PersonID) return route.fulfill({ status: 201, json: { PersonType, PersonID } });
         // AttendanceController::store requires a student and minute precision when no lesson exists.
         if (method === 'POST' && !ClassSessionID && (!StudentID || !StudentClassID || !SessionDate
           || ![StartTime, EndTime].every(t => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(t)))) {

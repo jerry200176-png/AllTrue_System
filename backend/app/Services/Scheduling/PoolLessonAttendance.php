@@ -106,6 +106,28 @@ final class PoolLessonAttendance
     }
 
     /**
+     * A request without an id identifies a lesson by its whole interval. The start-minute
+     * lookup may have found a longer or shorter lesson, including after a concurrent move.
+     * Throw inside record() so any provisional reassignment rolls back with the refusal.
+     *
+     * @param array<string, mixed> $submitted
+     */
+    public static function assertSlot(array $submitted, ClassSession $lesson): void
+    {
+        if (!empty($submitted['ClassSessionID'])) {
+            return;
+        }
+        if (substr((string) $lesson->SessionDate, 0, 10) !== \Carbon\Carbon::parse($submitted['SessionDate'])->toDateString()
+            || substr((string) $lesson->StartTime, 0, 5) !== $submitted['StartTime']
+            || substr((string) $lesson->EndTime, 0, 5) !== $submitted['EndTime']) {
+            throw new HttpResponseException(response()->json([
+                'code' => 'attendance_slot_changed',
+                'message' => '該時段已有起訖時間不同的課，這次未點名。請重新整理並核對課表。',
+            ], 409));
+        }
+    }
+
+    /**
      * Bind a successful pool move to the original selection and the persisted occurrence.
      * Both a sign-in and an existing-lesson leave can result from a quick mark by slot.
      *

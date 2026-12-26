@@ -65,6 +65,25 @@ class AttendanceAdHocSessionTest extends TestCase
         ]);
     }
 
+    public function test_quick_mark_refuses_a_different_duration_for_an_existing_slot(): void
+    {
+        $token = $this->createDirectorToken([1]);
+        $student = $this->createStudent(1, '臨時課');
+        $course = $this->bootstrapCourse($student->id, $this->createTeacher(1), 10);
+        $date = now()->subDay()->toDateString();
+        $id = \App\Models\ClassSession::create(['StudentClassID' => $course, 'SessionDate' => $date,
+            'StartTime' => '14:00:00', 'EndTime' => '16:00:00', 'Status' => 'scheduled'])->id;
+        $body = ['StudentID' => $student->id, 'StudentClassID' => $course, 'SessionDate' => $date,
+            'StartTime' => '14:00', 'EndTime' => '15:00', 'Status' => 'present', 'mark_mode' => 'arrival'];
+        $this->withToken($token)->postJson('/api/v1/attendance', $body)
+            ->assertConflict()->assertJsonPath('code', 'attendance_slot_changed');
+        $this->assertDatabaseMissing('StudentSingIn', ['ClassSessionID' => $id]);
+        $this->assertDatabaseMissing('session_deduction_ledger', ['class_session_id' => $id]);
+        $this->assertDatabaseHas('ClassSession', ['id' => $id, 'Status' => 'scheduled']);
+        $this->withToken($token)->postJson('/api/v1/attendance', ['EndTime' => '16:00'] + $body)
+            ->assertCreated()->assertJsonPath('ClassSessionID', $id);
+    }
+
     public function test_teacher_can_create_adhoc_session_for_own_course(): void
     {
         $teacherId = $this->createTeacher(1);

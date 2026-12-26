@@ -367,6 +367,21 @@ class AttendanceEndedSessionsSubstituteTest extends TestCase
             ->where('package_id', $course->PackageID)->where('class_session_id', $session->id)->sum('delta'));
     }
 
+    #[\PHPUnit\Framework\Attributes\DataProvider('quickMarks')]
+    public function test_quick_pool_mark_rejects_a_different_end_time_without_moving_or_charging(string $status, bool $director): void
+    {
+        [, $teacher, , $session, , $course] = $this->sharedConflict();
+        $this->withToken($director ? $this->directorToken() : $teacher)->postJson('/api/v1/attendance', [
+            'StudentID' => $course->StudentID, 'StudentClassID' => $course->ID,
+            'StartTime' => '14:00', 'EndTime' => '15:00', 'SessionDate' => Carbon::parse($session->SessionDate)->toDateString(),
+            'mark_mode' => 'arrival', 'Status' => $status,
+        ])->assertConflict()->assertJsonPath('code', 'attendance_slot_changed');
+        self::assertSame((int) $course->ID, (int) $session->fresh()->StudentClassID);
+        $this->assertDatabaseMissing('StudentSingIn', ['ClassSessionID' => $session->id]);
+        $this->assertDatabaseMissing('package_session_ledger', ['package_id' => $course->PackageID]);
+        $this->assertDatabaseMissing('class_session_reassignments', ['class_session_id' => $session->id]);
+    }
+
     public static function quickMarks(): array
     {
         return [['present', true], ['present', false], ['leave', true], ['leave', false]];
