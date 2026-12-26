@@ -189,6 +189,47 @@ class ParentReplyDraftTest extends TestCase
         }
     }
 
+    public function test_a_bill_in_another_childs_name_on_this_course_never_reaches_this_parent(): void
+    {
+        $course = $this->course();
+        $own = $this->bill($course, 4000);
+        $strangers = [
+            StudentFactory::new()->create(['CampusID' => $this->campus->id, 'enable' => 1, 'name' => '合成同校']),
+            StudentFactory::new()->create(['CampusID' => CampusFactory::new()->create()->id, 'enable' => 1, 'name' => '合成他校']),
+        ];
+        foreach ($strangers as $stranger) {
+            $stray = $this->bill($course, 7777);
+            $stray->update(['StudentID' => $stranger->id]);
+            $this->assertHuman('這期要繳多少錢', '核對'); // beside the child's own bill
+            $own->update(['Status' => 'void']);
+            $this->assertHuman('這期要繳多少錢', '核對'); // the only bill there is
+            DB::table('Payment')->insert(['InvoiceID' => $stray->id, 'Amount' => 7777, 'Method' => 'cash', 'PaidAt' => now()]);
+            $stray->update(['PaidAmount' => 7777, 'Status' => 'paid']);
+            $this->assertHuman('這期繳了嗎', '核對'); // paid by the other family: not "nothing to pay" here
+            $stray->update(['Status' => 'void']);
+            $own->update(['Status' => 'unpaid']);
+            $this->assertStringContainsString('NT$ 4,000', (string) $this->draft('這期要繳多少錢')['text']); // a voided one no longer counts
+        }
+    }
+
+    public function test_a_stray_sign_in_that_would_hide_a_lesson_stops_the_schedule_and_leave_drafts(): void
+    {
+        $course = $this->course();
+        $lesson = $this->lesson($course, '2027-01-07');
+        $this->lesson($course, '2027-01-08');
+        $stranger = StudentFactory::new()->create(['CampusID' => $this->campus->id, 'enable' => 1, 'name' => '合成同校']);
+        $other = $this->course(['SubjectID' => 2]);
+        foreach ([[$stranger->id, $course->ID], [$this->child->id, $other->ID]] as [$studentId, $courseId]) {
+            $stray = StudentSignIn::create(['StudentID' => $studentId, 'StudentClassID' => $courseId, 'ClassSessionID' => $lesson->id,
+                'TeacherID' => 1, 'SignInDT' => '2027-01-06 17:58:00', 'Status' => 'present', 'SessionDeducted' => 0, 'MDate' => now()]);
+            $this->assertHuman('請問課表', '掛錯');
+            $this->assertHuman('想請假', '掛錯');
+            $stray->update(['VoidedAt' => now()]);
+            $this->assertStringContainsString('1/7（四）', (string) $this->draft('請問課表')['text']);
+            DB::table('StudentSingIn')->where('id', $stray->id)->delete(); // one record per lesson
+        }
+    }
+
     public function test_weekly_lessons_not_written_as_rows_yet_are_listed_with_the_ones_that_are(): void
     {
         $course = $this->course(['StartDate' => '2027-01-06', 'SessionCount' => 4, 'UsedSessions' => 0, 'RemainingSessions' => 4, 'week' => 5, 'time' => '18:00']);
@@ -226,6 +267,12 @@ class ParentReplyDraftTest extends TestCase
         StudentSignIn::create(['StudentID' => $this->child->id, 'StudentClassID' => $lesson->StudentClassID, 'ClassSessionID' => $lesson->id,
             'TeacherID' => 1, 'SignInDT' => '2027-01-06 17:58:00', 'Status' => 'present', 'SessionDeducted' => 0, 'MDate' => now()]);
         $this->assertSame("您好，\n測試甲生 今天 18:00 的英文課已經簽到了。", $this->draft('請問到了嗎')['text']);
+        // A record of another child, or of this child's other contract, hung on this lesson says nothing about this one.
+        foreach (['StudentID', 'StudentClassID'] as $column) {
+            StudentSignIn::query()->increment($column, 1000);
+            $this->assertHuman('請問到了嗎', '確認學生在哪裡');
+            StudentSignIn::query()->decrement($column, 1000);
+        }
         $this->assertHuman('昨天有到嗎');
         $this->assertHuman('下課了嗎');
         $this->assertHuman('今天會遲到');

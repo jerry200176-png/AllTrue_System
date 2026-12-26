@@ -33,6 +33,8 @@ final class ParentReplyDraft
 
     private const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 
+    private const SIGN_IN_DOUBT = '有一筆簽到掛錯學生或課程，課表可能不完整，請看出缺勤再回覆';
+
     private const ON_RECORD = '以上以系統紀錄為準，有疑問請再告訴我們。';
 
     /** Says a number is wrong, asks why, bargains, or reports having paid: only a person may answer about money. */
@@ -116,6 +118,9 @@ final class ParentReplyDraft
         $lines = [];
         foreach ($students as $student) {
             $rows = $this->upcoming($student, $message->campus_id);
+            if ($rows === null) {
+                return [null, self::SIGN_IN_DOUBT];
+            }
             if ($rows === []) {
                 return [null, '接下來兩週查不到已排的課，請看課表再回覆'];
             }
@@ -142,9 +147,9 @@ final class ParentReplyDraft
             }
             foreach ($started as $row) {
                 // Where a child is matters more than a fast reply: anything but a sign-in goes to a person.
-                // The record itself, too: correcting it to absent does not change a lesson already marked as taught.
-                $record = StudentSignIn::query()->where('ClassSessionID', $row->id)->whereNull('VoidedAt')->orderByDesc('id')->value('Status');
-                if (!in_array($row->status, ClassSession::HELD_STATUSES, true) || !in_array(strtolower((string) $record), ['present', 'late'], true)) {
+                // The record itself, too: correcting it to absent does not change a lesson already marked as taught, and another child's can hang on it.
+                $record = StudentSignIn::query()->where('ClassSessionID', $row->id)->where('StudentID', $student->getKey())->whereNull('VoidedAt')->orderByDesc('id')->first();
+                if (!in_array($row->status, ClassSession::HELD_STATUSES, true) || (int) $record?->StudentClassID !== (int) $row->student_class_id || !in_array(strtolower((string) $record?->Status), ['present', 'late'], true)) {
                     return [null, '今天有課還沒看到簽到，請先確認學生在哪裡'];
                 }
                 $lines[] = self::name($student) . " 今天 {$row->start_time} 的{$row->subject_name}課已經簽到了。";
@@ -204,6 +209,11 @@ final class ParentReplyDraft
         foreach ($students as $student) {
             // Ended contracts too: "nothing to pay" must not overlook an old bill.
             $courses = $this->courses($student);
+            // A live bill in another child's name on one of these courses: its amount must not be read as this family's.
+            if (Invoice::query()->notVoided()->whereIn('StudentClassID', $courses->pluck('ID')->all())
+                ->where(fn ($q) => $q->whereNull('StudentID')->orWhere('StudentID', '!=', $student->getKey()))->exists()) {
+                return [null, '帳務要先核對，請看帳務中心再回覆'];
+            }
             $verdicts = $this->payables->courseStatusesByStudentClassIds($courses->pluck('ID')->all(), $courses);
             $due = [];
             foreach ($courses as $course) {
@@ -265,7 +275,11 @@ final class ParentReplyDraft
     {
         $rows = [];
         foreach ($students as $student) {
-            foreach ($this->upcoming($student, $message->campus_id) as $row) {
+            $own = $this->upcoming($student, $message->campus_id);
+            if ($own === null) {
+                return [null, self::SIGN_IN_DOUBT];
+            }
+            foreach ($own as $row) {
                 $rows[] = [self::name($student), $row];
             }
         }
@@ -296,13 +310,20 @@ final class ParentReplyDraft
         return StudentClass::query()->where('StudentID', $student->getKey())->orderBy('ID')->get()->toBase();
     }
 
-    /** @return list<object> lessons not over yet, earliest first */
-    private function upcoming(Student $student, int $campusId): array
+    /** @return list<object>|null lessons not over yet, earliest first; null when a sign-in of someone else hangs on one */
+    private function upcoming(Student $student, int $campusId): ?array
     {
         $now = Carbon::now('Asia/Taipei');
 
         $until = $now->copy()->addDays(self::LOOKAHEAD_DAYS);
         $rows = $this->rows($student, $campusId, $now, $until);
+        // The calendar reads a lesson's status from its latest sign-in, whoever it names: a stray one would hide the lesson.
+        if (StudentSignIn::query()->whereNull('VoidedAt')->whereIn('ClassSessionID', array_column($rows, 'id'))
+            ->where(fn ($q) => $q->whereNull('StudentID')->orWhere('StudentID', '!=', $student->getKey())->orWhereNotExists(
+                fn ($own) => $own->selectRaw('1')->from('ClassSession as cs')->whereColumn('cs.id', 'StudentSingIn.ClassSessionID')->whereColumn('cs.StudentClassID', 'StudentSingIn.StudentClassID')
+            ))->exists()) {
+            return null;
+        }
         // Weekly lessons not written as rows yet, planned exactly as the calendar and the monthly roster plan them.
         $planned = $this->projection->buildProjectedByClassForIndex(self::scope($campusId), collect($rows)->groupBy('student_class_id')->map->all()->all(),
             $now->toDateString(), $until->toDateString(), $this->courses($student)->where('Stop', 0)->pluck('ID')->all(), true);
