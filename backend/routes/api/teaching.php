@@ -29,6 +29,8 @@ Route::middleware(['role:director,teacher', 'require_campus', 'require_password_
     Route::get('students', [StudentController::class, 'index']);
     Route::get('students/{student}', [StudentController::class, 'show']);
     Route::get('students/{student}/active-courses', [StudentController::class, 'activeCourses']);
+    Route::get('students/{student}/recent-held-lessons', [StudentController::class, 'recentHeldLessons'])
+        ->whereNumber('student')->middleware('role:director,super_admin');
     Route::get('students/{student}/learning-timeline', [\App\Http\Controllers\LearningRecordStudentTimelineController::class, 'show'])->whereNumber('student');
     Route::get('profiles', [ProfileController::class, 'index']);
     // Alias: /api/v1/teachers → profiles filtered to type=T
