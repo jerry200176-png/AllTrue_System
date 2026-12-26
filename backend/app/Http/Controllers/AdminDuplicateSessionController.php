@@ -7,6 +7,7 @@ use App\Models\LearningRecord;
 use App\Models\StudentSignIn;
 use App\Services\CrossContractSubjects;
 use App\Services\DuplicateSessionGroups;
+use App\Services\DuplicateSessionManualResolveService;
 use App\Services\SessionDeductionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -368,6 +369,52 @@ class AdminDuplicateSessionController extends Controller
                 'voided_sign_in_count' => $voidedSignInCount,
             ],
         ]);
+    }
+
+    /**
+     * POST /api/v1/admin/duplicate-sessions/p2-review/{groupId}/manual-resolve
+     * #6627: super_admin-only preview (default) or resolution for manual_review duplicate groups.
+     */
+    public function manualResolveP2Review(Request $request, string $groupId, DuplicateSessionManualResolveService $resolver)
+    {
+        if ($request->attributes->get('auth_role') !== 'super_admin') {
+            return response()->json(['message' => 'Forbidden'], 403);
+        }
+
+        $input = $request->validate([
+            'keep_student_class_id' => ['required', 'integer', 'min:1'],
+            'reason' => ['required', 'string', 'min:1', 'max:500'],
+            'dry_run' => ['sometimes', 'required', 'boolean'],
+            'session_ids' => ['nullable', 'array'],
+            'session_ids.*' => ['integer', 'min:1'],
+        ]);
+
+        try {
+            [$studentId, $date, $time] = $this->decodeGroupId($groupId);
+        } catch (\InvalidArgumentException $e) {
+            return response()->json(['message' => '無效的群組識別碼'], 400);
+        }
+
+        // Only an explicit false writes.
+        $dryRun = !in_array($input['dry_run'] ?? true, [false, 0, '0'], true);
+        $shownIds = $request->has('session_ids')
+            ? collect((array) $input['session_ids'])->map(static fn ($id): int => (int) $id)->unique()->sort()->values()->all()
+            : null;
+        $actorId = (int) ($request->attributes->get('auth_user')?->id ?? 0);
+
+        $result = $resolver->run(
+            $groupId,
+            $studentId,
+            $date,
+            $time,
+            (int) $input['keep_student_class_id'],
+            trim((string) $input['reason']),
+            $dryRun,
+            $shownIds,
+            $actorId
+        );
+
+        return response()->json($result['body'], $result['status']);
     }
 
     // ── Helpers ──
