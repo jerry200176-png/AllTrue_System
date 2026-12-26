@@ -166,7 +166,7 @@ for (const width of [390, 1280]) {
     await box.fill('Synthetic Move 週二 請假');
     await box.press('Enter');
     await expect(assistant.getByRole('log')).toContainText('11/10（週二）找不到課');
-    await expect(assistant.getByRole('button')).toHaveCount(1);
+    await expect(assistant.getByRole('button')).toHaveText(['送出', 'Synthetic Move 下週三 請假', '課表']);
 
     await box.fill('請假');
     await box.press('Enter');
@@ -232,12 +232,12 @@ async function openDemoHome(page, context, today) {
 }
 
 // A Thursday, a Sunday and a Wednesday: the examples say 下週三, so they must work whatever today is.
-for (const [today, wednesday, friday] of [['2026-12-24', '2026-12-30', '2027-01-01'], ['2027-02-28', '2027-03-03', '2027-03-05'], ['2027-06-09', '2027-06-16', '2027-06-18']]) {
-  test(`6468: each example works in the demo on ${today}`, async ({ page, context }) => {
+for (const [today, wednesday] of [['2026-12-24', '2026-12-30'], ['2027-02-28', '2027-03-03'], ['2027-06-09', '2027-06-16']]) {
+  test(`6468: each example works in the demo on ${today}`, async ({ page, context }, info) => {
     await openDemoHome(page, context, today);
     const assistant = page.getByTestId('director-assistant');
     const examples = await assistant.locator('button[type="button"]').allInnerTexts();
-    expect(examples).toEqual(['王小明 下週三 請假', '王小明 下週三 改 週五 18:00', '點名']);
+    expect(examples).toEqual(['王小明 下週三 請假', '王小明 下週三 換老師', '找下週能排的時段']);
 
     await assistant.getByRole('button', { name: examples[0] }).click();
     const leave = page.getByRole('dialog').filter({ hasText: '王小明' });
@@ -247,15 +247,33 @@ for (const [today, wednesday, friday] of [['2026-12-24', '2026-12-30', '2027-01-
     await page.goto('/pilot-mount.html?page=app');
     await dismissOverlays(page);
     await assistant.getByRole('button', { name: examples[1] }).click();
-    const move = page.getByRole('dialog', { name: '調課', exact: true });
-    await expect(move).toContainText('王小明');
-    await expect(move.getByLabel('新日期')).toHaveValue(friday);
-    await expect(move.getByLabel('新開始時間')).toHaveValue('18:00');
+    const substitute = page.getByRole('dialog', { name: '換代課老師' });
+    await expect(substitute).toContainText(`${wednesday} 16:00~18:00`);
+    await expect(substitute).toContainText('有空');
+    await page.screenshot({ path: info.outputPath('substitute.png') });
 
     await page.goto('/pilot-mount.html?page=app');
     await dismissOverlays(page);
     await assistant.getByRole('button', { name: examples[2] }).click();
-    await expect(page).toHaveURL(/app_page=attendance/);
+    const slots = assistant.getByRole('log').getByRole('button');
+    await expect(slots).toHaveCount(5);
+    await assistant.screenshot({ path: info.outputPath('slots.png') });
+    await slots.first().click();
+    await expect(page.getByPlaceholder('輸入學生姓名搜尋')).toBeVisible();
+    await expect(page.getByText('通知對象目前不在這份課表')).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath('new-course.png') });
+
+    await page.goto('/pilot-mount.html?page=app');
+    await dismissOverlays(page);
+    await assistant.getByRole('textbox').fill('王同學下週三晚上有沒有空');
+    await assistant.getByRole('textbox').press('Enter');
+    await slots.filter({ hasText: '測試老師' }).click();
+    const extra = page.getByRole('dialog', { name: '加課' });
+    await expect(extra).toContainText('王小明');
+    await expect(extra.getByLabel('日期')).toHaveValue(wednesday);
+    await expect(extra.getByLabel('開始時間')).toHaveValue('18:00');
+    await expect(extra.getByRole('button', { name: '確認加課' })).toBeEnabled();
+    await page.screenshot({ path: info.outputPath('extra.png') });
   });
 }
 

@@ -235,3 +235,5 @@ export function parseScheduleSentence(text, sessions, today, passedFirst = true)
   if (newDate === oldDate && newStart === hm(lesson.startTime)) return cannot('新的時間和原本一樣。', example);
   return { ok: true, intent: 'reschedule', lesson, newDate, newStart };
 }
+
+export { FILLER, NOT_IN_A_NAME, TOKEN, closestNames, hm, letters, mondayOf, plain, readDay, readTime, takeNames }; // assistantRequests.js reads the same words

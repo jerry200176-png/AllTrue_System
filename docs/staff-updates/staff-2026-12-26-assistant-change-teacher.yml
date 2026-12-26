@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-26-assistant-change-teacher
+    published_at: "2026-12-26"
+    audiences:
+      - director
+    importance: digest
+    title: 主任助理會換老師、找時段
+    summary: 試點分校在首頁打一句話，就能打開換老師或加課的視窗。
+    items:
+      - category: added
+        text: 打「王小明 下週三 換老師」，會列出那個時段有空的老師，按確認才會換。
+      - category: added
+        text: 打「找下週能排的時段」，會列出老師有空的時段，點一個就開始排。
+      - category: improved
+        text: 看不懂時會說缺什麼，並給可以直接點的選項。
+    source_refs:
+      - "changelog:2026-12-26:assistant-change-teacher-find-slot"

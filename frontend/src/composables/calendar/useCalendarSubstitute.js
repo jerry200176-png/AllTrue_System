@@ -34,6 +34,7 @@ export function useCalendarSubstitute({
   sessionDatesByCourseId,
   allStudents,
   getSubjectLabel,
+  onCommitted,
 }) {
   const getStudentName = (sid) => {
     const s = allStudents.value.find((x) => x.id === sid);
@@ -207,7 +208,7 @@ export function useCalendarSubstitute({
     return m;
   });
 
-  const openSubstituteV2Modal = () => {
+  const openSubstituteV2Modal = (teacherId = null) => {
     const exactDate = modalForm.value.action_date || ymdInTaipei();
     const courseId = editingCourseId.value;
     let sessionId = null;
@@ -235,6 +236,7 @@ export function useCalendarSubstitute({
       substitute_notice: sessionRowById(sessions, sessionId)?.substituteNotice === true,
       original_teacher_name: teacherDisplayName(modalForm.value.teacher_id),
       session_campus_id: Number(branchId.value ?? branchId ?? 0) || null,
+      prefill_substitute_teacher_id: teacherId,
     };
     showModal.value = false;
     showSubstituteV2Modal.value = true;
@@ -244,6 +246,7 @@ export function useCalendarSubstitute({
     if (substituteV2Submitting.value) return;
     const { substitute_teacher_id, reason, new_date, new_start_time, new_end_time } = submitPayload || {};
     const sessionId = substituteV2SessionId.value;
+    const submitted = substituteV2Context.value;
     substituteV2Submitting.value = true;
     try {
       const ses = JSON.parse(localStorage.getItem('alltrue_session') || '{}');
@@ -276,6 +279,7 @@ export function useCalendarSubstitute({
         }
         throw new Error(json.message || res.statusText || '代課設定失敗');
       }
+      onCommitted?.(submitted, substitute_teacher_id);
       showSubstituteV2Modal.value = false;
       if (json.restored_teacher_id != null || json.subject_moved === true) {
         // #3780: a restore is not a new substitute -- confirm it, and offer no substitute-undo (it would 409).

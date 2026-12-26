@@ -483,7 +483,7 @@
       @leave="openLeaveModal"
       @reschedule="openRescheduleModal"
       @substitute="openSubstituteModal"
-      @substitute-v2="openSubstituteV2Modal"
+      @substitute-v2="openSubstituteV2Modal()"
       @show-cancel-confirm="cancelState.show = true"
       @dismiss-cancel-confirm="cancelState.show = false"
       @confirm-cancel="doConfirmCancelSession"
@@ -1165,7 +1165,7 @@ const {
   supabase,
   branchId: computed(() => props.branchId),
   userRole: computed(() => props.userRole),
-  onLeaveCommitted: (form) => sentenceCommitted(form),
+  onLeaveCommitted: (form) => sentenceCommitted(form), onExtraCommitted: (form) => sentenceCommitted(form),
   onLeaveShiftSuccess: () => toastRef.value?.show?.({ title: '請假與續約順延已完成', variant: 'success', durationMs: 4000 }),
   showModal,
   modalForm,
@@ -1197,6 +1197,7 @@ const {
   sessionDatesByCourseId,
   allStudents,
   getSubjectLabel,
+  onCommitted: (form, teacherId) => sentenceCommitted(form, teacherId),
 });
 
 const {
@@ -2865,7 +2866,9 @@ const { committed: sentenceCommitted } = useScheduleSentence({
   calendarLoading, lastCalendarFetch, filterTeacherId, filteredCourses, dateOfDow: getDisplayDateFull, isCancelled: isSessionCancelledOnDate,
   tell: (message) => calendarToast.warning(message), showModal,
   findSessionRow: findSessionRowForCell, selectLesson: onCourseClick, openLeaveModal, openRescheduleModal, rescheduleForm, onRescheduleNewStartChange,
-  showLeaveModal, leaveForm, showRescheduleModal });
+  showLeaveModal, leaveForm, showRescheduleModal, modalForm, openSubstituteV2Modal, showSubstituteV2Modal, substituteV2Context,
+  openExtraLesson, showExtraModal, extraForm, peopleLoaded: computed(() => teachersLoaded.value && allStudents.value.length > 0),
+  openNewCourse: ({ dow, newDate, newStart, newTeacherId }) => { onSlotClick(dow, 0, newDate, newTeacherId); modalForm.value.start_time = newStart; } });
 
 // ===== Right-click context menu =====
 const onCourseRightClick = (course, date, event) => {

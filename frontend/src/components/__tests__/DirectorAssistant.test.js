@@ -39,6 +39,8 @@ describe('DirectorAssistant (#6468)', () => {
       }
       expect(options?.method ?? 'GET').toBe('GET'); // it never writes anything else
       reads.push(url);
+      if (url.startsWith('/api/v1/teachers/availability')) return reply({ teachers: [{ teacher_id: 21, busy_slots: [] }] });
+      if (url.startsWith('/api/v1/teachers?')) return reply({ data: [{ id: 21, name: '陳大文' }, { id: 22, name: '離職老師', status: 'inactive' }] });
       return url.includes('/schedule-chain') ? pilot(url) : projection(url);
     }));
   });
@@ -87,7 +89,7 @@ describe('DirectorAssistant (#6468)', () => {
   it('asks what to do for a student when only the name is typed', async () => {
     await open();
     await send('王小明');
-    expect(log()).toContain('王小明要做什麼？例如：王小明 下週三 請假');
+    expect(log()).toContain('王小明要做什麼？下週三 請假換老師找時段');
     expect(view.emitted('navigate')).toBeUndefined();
   });
 
@@ -182,6 +184,36 @@ describe('DirectorAssistant (#6468)', () => {
     expect(log()).toContain(words);
     expect(view.get('input').element.value).toBe('王小明 下週三 請假');
     expect(view.get('button[type="submit"]').attributes('disabled')).toBeUndefined();
+  });
+
+  it('opens the substitute window for that lesson, with the teacher who was named', async () => {
+    await open();
+    await send('王小明 下週三 換成陳老師');
+    expect(view.emitted('navigate')[0][0]).toMatchObject({ target: 'calendar', date: '2026-12-30', action: { intent: 'substitute', sessionId: 7, newTeacherId: 21 } });
+    expect(kept[0][2]).toMatchObject({ understood: true, action: 'substitute' });
+  });
+
+  it('lists free slots, and one tap opens the add window filled in', async () => {
+    localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'test-token' }));
+    await open();
+    await send('王同學下週三晚上有沒有空');
+    expect(log()).toContain('王小明 12/30（週三） 16:00 到 18:00 有課');
+    expect(view.emitted('navigate')).toBeUndefined();
+    const slot = view.findAll('[role="log"] button');
+    expect(slot.map((button) => button.text())).toEqual(['12/30（週三）18:00 陳大文']);
+    await slot[0].trigger('click');
+    expect(view.emitted('navigate')[0][0].action).toMatchObject({ intent: 'add-lesson', sessionId: 7, newDate: '2026-12-30', newStart: '18:00', newTeacherId: 21 });
+    await send('找下週能排的時段');
+    await view.findAll('[role="log"] button')[0].trigger('click');
+    expect(view.emitted('navigate')[1][0].action).toMatchObject({ intent: 'new-course', dow: 1, newDate: '2026-12-28', newStart: '16:00', newTeacherId: 21 });
+    localStorage.clear();
+  });
+
+  it.each(['天氣真好', '王小明 下週五 請假', '王小明 每天 換老師', '換老師', '找時段', '王小明 下週三 不能換老師'])('is never a dead end: %s', async (text) => {
+    await open();
+    await send(text);
+    expect(view.findAll('[role="log"] button').length).toBeGreaterThanOrEqual(1);
+    expect(view.emitted('navigate')).toBeUndefined();
   });
 
   it('gives up on a lookup that never comes back', async () => {

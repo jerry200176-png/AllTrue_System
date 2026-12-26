@@ -23,7 +23,7 @@ class AssistantSentence extends Model
     public const UPDATED_AT = null;
 
     /** Actions that open a dialog the director confirms, and so have an outcome. */
-    public const DIALOGS = ['leave', 'reschedule'];
+    public const DIALOGS = ['leave', 'reschedule', 'substitute', 'add-lesson'];
 
     public const PAGES = ['leave-list', 'attendance', 'calendar', 'tuition-collect'];
 
