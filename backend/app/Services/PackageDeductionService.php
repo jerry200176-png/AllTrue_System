@@ -264,8 +264,8 @@ class PackageDeductionService
                 if ($classSessionId && $classSessionId > 0) {
                     self::handOffGroupSlotDebit($packageId, $classSessionId, $createdBy, $slotOverride);
                 }
-                if (!self::reverseForSession($packageId, $studentClassId, $classSessionId, $source, $createdBy, $note)
-                    && $classSessionId && $classSessionId > 0) {
+                self::reverseForSession($packageId, $studentClassId, $classSessionId, $source, $createdBy, $note);
+                if ($classSessionId && $classSessionId > 0 && self::sessionNet($packageId, $classSessionId) >= 0) {
                     self::recordRetimedSeedResetIfNeeded($packageId, $studentClassId, $classSessionId, $createdBy, $note);
                 }
             }
@@ -304,6 +304,11 @@ class PackageDeductionService
             self::handOffGroupSlotDebit($packageId, $classSessionId, $recordedBy, $slotOverride);
             if (!self::reverseForSession($packageId, $studentClassId, $classSessionId, $source, $recordedBy, $note)) {
                 return false;
+            }
+            if (self::sessionNet($packageId, $classSessionId) >= 0) {
+                // Reversing a handed-off debit on a previously retimed seed returns net to 0 while non-retime net is
+                // still -1 ([attended -1, retime +1, slot_handoff -1, reverse +1]); clear the historical seed too (#6687).
+                self::recordRetimedSeedResetIfNeeded($packageId, $studentClassId, $classSessionId, $recordedBy, $note);
             }
             self::recomputeCounters($packageId);
 

@@ -525,6 +525,59 @@ class PackageLedgerNetIdempotencyTest extends TestCase
         $this->assertSame(1, (int) $pkg->fresh()->used_sessions);
     }
 
+    /** #6687 (Codex P1): merge -> handoff to A -> reset A -> absent A -> cancel C must return C's credit, not re-charge A. */
+    public function test_handoff_then_reset_then_absent_does_not_inherit_third_siblings_debit(): void
+    {
+        $teacher = $this->makeTeacher();
+        [$studentA, $studentB, $studentC] = [$this->makeStudent(), $this->makeStudent(), $this->makeStudent()];
+        $pkg = $this->makePackage($studentA->id, 'one_on_three', 10);
+        $scA = $this->makeMember($pkg, $studentA->id, $teacher->id, 'one_on_three');
+        $scB = $this->makeMember($pkg, $studentB->id, $teacher->id, 'one_on_three');
+        $scC = $this->makeMember($pkg, $studentC->id, $teacher->id, 'one_on_three');
+
+        $sessionA = ClassSession::create([
+            'StudentClassID' => $scA->ID, 'SessionDate' => '2026-04-16',
+            'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'attended',
+        ]);
+        $sessionB = ClassSession::create([
+            'StudentClassID' => $scB->ID, 'SessionDate' => '2026-04-16',
+            'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'attended',
+        ]);
+        $sessionC = ClassSession::create([
+            'StudentClassID' => $scC->ID, 'SessionDate' => '2026-04-16',
+            'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'scheduled',
+        ]);
+
+        // Package-only seeds A (16:00) and B (18:00); merge A into 18:00, then cancel B so slot_handoff transfers -1 to A.
+        PackageDeductionService::deductUnderSlotRule($pkg->id, $scA->ID, $sessionA->id, 'attended');
+        PackageDeductionService::deductUnderSlotRule($pkg->id, $scB->ID, $sessionB->id, 'attended');
+        PackageDeductionService::recomputeCounters($pkg->id);
+        $sessionA->update(['StartTime' => '18:00', 'EndTime' => '20:00']);
+        $this->assertTrue(PackageDeductionService::reslotRetimedSession($sessionA->id, '16:00', 'attended'));
+        $this->assertTrue(SessionDeductionService::reverseForSession($scB->ID, $sessionB->id, 'status_adjust'));
+        $sessionB->update(['Status' => 'cancelled']);
+        $this->assertSame(-1, $this->sessionNet($pkg->id, $sessionA->id));
+
+        // Reset A to scheduled (reverses handed-off debit AND records seed_reset), then mark A absent (unbilled).
+        $this->assertTrue(SessionDeductionService::reverseForSession($scA->ID, $sessionA->id, 'status_adjust'));
+        $sessionA->update(['Status' => 'scheduled']);
+        $this->assertSame(0, $this->sessionNet($pkg->id, $sessionA->id));
+        $this->assertSame(10, (int) $pkg->fresh()->remaining_sessions);
+        $sessionA->update(['Status' => 'absent']);
+
+        // Sibling C attends and then cancels at 18:00: reset-then-absent A must NOT inherit C's debit.
+        $sessionC->update(['Status' => 'attended']);
+        $this->assertTrue(SessionDeductionService::deductForSession($scC->ID, $sessionC->id, 'attendance'));
+        $this->assertSame(9, (int) $pkg->fresh()->remaining_sessions);
+        $this->assertTrue(SessionDeductionService::reverseForSession($scC->ID, $sessionC->id, 'status_adjust'));
+        $sessionC->update(['Status' => 'cancelled']);
+
+        $this->assertSame(0, $this->sessionNet($pkg->id, $sessionA->id));
+        $this->assertSame(0, $this->sessionNet($pkg->id, $sessionC->id));
+        $this->assertSame(10, (int) $pkg->fresh()->remaining_sessions);
+        $this->assertSame(0, (int) $pkg->fresh()->used_sessions);
+    }
+
     /** #6687 (Codex P1): rescheduling a package-only carrier to an empty future slot transfers the source slot debit to its attended sibling. */
     public function test_rescheduling_package_only_carrier_to_future_transfers_source_slot_debit_to_sibling(): void
     {
