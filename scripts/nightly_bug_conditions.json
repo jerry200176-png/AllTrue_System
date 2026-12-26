@@ -39,7 +39,7 @@
     "count_bill_total_vs_contract_charge": false,
     "session_signed_in_twice": false,
     "student_two_held_lessons_same_slot": false,
-    "package_under_debit": false,
-    "student_two_scheduled_lessons_overlap": false
+    "student_two_scheduled_lessons_overlap": false,
+    "package_under_debit": false
   }
 }
