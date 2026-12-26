@@ -345,6 +345,33 @@ class AttendanceEndedSessionsSubstituteTest extends TestCase
         $this->assertDatabaseHas('class_session_reassignments', ['class_session_id' => $session->id, 'new_student_class_id' => $target->ID]);
     }
 
+    /** Quick attendance names the original course and a clock slot, without a ClassSessionID. */
+    #[\PHPUnit\Framework\Attributes\DataProvider('quickMarks')]
+    public function test_quick_pool_mark_returns_the_actual_lesson_and_both_courses(string $status, bool $director): void
+    {
+        [, $teacher, , $session, $target, $course] = $this->sharedConflict();
+        $date = Carbon::parse($session->SessionDate)->toDateString();
+        $this->withToken($director ? $this->directorToken() : $teacher)->postJson('/api/v1/attendance', [
+            'StudentID' => $course->StudentID, 'StudentClassID' => $course->ID,
+            'StartTime' => '14:00', 'EndTime' => '16:00', 'SessionDate' => $date,
+            'mark_mode' => 'arrival', 'Status' => $status,
+        ])->assertCreated()->assertJson(['pool_reassignment' => [
+            'from' => (int) $course->ID, 'StudentClassID' => (int) $target->ID,
+            'StudentID' => (int) $course->StudentID, 'ClassSessionID' => (int) $session->id,
+            'SessionDate' => $date, 'StartTime' => '14:00', 'EndTime' => '16:00', 'Status' => $status,
+        ]]);
+        self::assertSame((int) $target->ID, (int) $session->fresh()->StudentClassID);
+        self::assertSame(1, DB::table('StudentSingIn')->where('ClassSessionID', $session->id)
+            ->where('StudentClassID', $target->ID)->where('Status', $status)->whereNull('VoidedAt')->count());
+        self::assertSame($status === 'leave' ? 0 : -1, (int) DB::table('package_session_ledger')
+            ->where('package_id', $course->PackageID)->where('class_session_id', $session->id)->sum('delta'));
+    }
+
+    public static function quickMarks(): array
+    {
+        return [['present', true], ['present', false], ['leave', true], ['leave', false]];
+    }
+
     public static function rollCalls(): array
     {
         return ['teacher' => ['teacher', 'present', true], 'teacher without subject settings' => ['teacher', 'late', false],

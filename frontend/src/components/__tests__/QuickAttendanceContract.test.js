@@ -15,6 +15,21 @@ describe('補建並點名 — AttendanceAdHocSessionTest', () => {
     { startTime: '10:10:01' }, { startTime: '11:30' }, { endTime: '09:59' }])('blocks incomplete or invalid %j', patch => {
     expect(quickAttendance({ ...form, ...patch }, 8).body).toBeUndefined();
   });
+  it.each(['present', 'leave'])('accepts only an authoritative same-student, same-slot pool move for %s', Status => {
+    const request = { ...expected, Status };
+    const moved = { ...request, from: request.StudentClassID, StudentClassID: 15, ClassSessionID: 77 };
+    const result = Status === 'leave'
+      ? { status_label: '請假', leave_session_date: form.date }
+      : { StudentID: 8, StudentClassID: 15, Status, ClassSessionID: 77 };
+    const receipt = { ...result, pool_reassignment: moved };
+    expect(quickAttendanceRecorded(receipt, request)).toBe(true);
+    for (const patch of [{ from: 15 }, { StudentID: 9 }, { StudentClassID: 0 }, { ClassSessionID: null },
+      { SessionDate: '2026-10-21' }, { StartTime: '10:30' }, { EndTime: '12:00' }, { Status: 'late' }]) {
+      expect(quickAttendanceRecorded({ ...receipt, pool_reassignment: { ...moved, ...patch } }, request)).toBe(false);
+    }
+    expect(quickAttendanceRecorded({ ...receipt, ClassSessionID: 99 }, request)).toBe(false);
+    expect(quickAttendanceRecorded(result, request)).toBe(false);
+  });
   it('keeps student, course and lesson separate and rejects a receipt for another mark', () => {
     expect(quickAttendance(form, undefined).body).toBeUndefined();
     const ok = { StudentID: 8, StudentClassID: 14, Status: 'present', ClassSessionID: 55 };

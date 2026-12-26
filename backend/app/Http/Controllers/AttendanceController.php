@@ -430,8 +430,8 @@ class AttendanceController extends Controller
             'Status' => 'nullable|in:present,absent,late,excused,leave,trial,trial_absent,tutoring,tutoring_absent,duty,makeup,suspended',
             'mark_mode' => 'nullable|in:arrival,ended',
         ]);
-
-        $mark = function (array $data) {
+        $requestedCourse = (int) $data['StudentClassID'];
+        $mark = function (array $data) use ($requestedCourse) {
             $studentClass = StudentClass::where('ID', (int) $data['StudentClassID'])
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -601,6 +601,7 @@ class AttendanceController extends Controller
                         'leave_session_date' => $leaveSessionDate,
                         'extended_end_date'  => $extendedEndDate,
                         'class_sessions'     => $rows,
+                        ...PoolLessonAttendance::receipt($requestedCourse, $studentClass, $classSession, $status),
                     ], 201);
                 } catch (\InvalidArgumentException $e) {
                     throw $e;
@@ -653,7 +654,7 @@ class AttendanceController extends Controller
                 SessionDeductionService::deductOnAttendance($studentClass, $signIn);
             }
 
-            $payload = $signIn->toArray();
+            $payload = $signIn->toArray() + PoolLessonAttendance::receipt($requestedCourse, $studentClass, $classSession, $status);
             $payload['mark_mode'] = $allowArrivalMark ? 'arrival' : 'ended';
             $payload['person_name'] = $student->name ?? '';
             $payload['person_type_label'] = '學生';

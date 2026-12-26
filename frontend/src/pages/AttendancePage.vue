@@ -1805,7 +1805,7 @@ async function submitDirQuick() {
     if (scope !== attendanceScope || lookup !== courseLookup) return;
     if (res.ok && !quickAttendanceRecorded(result, body)) throw new Error();
     if (res.ok) {
-      manualMsg.value = withPoolNotice('已補建堂次並完成點名', result);
+      manualMsg.value = withPoolNotice(result.pool_reassignment ? '已依共用方案的實際授課科目完成點名' : '已補建堂次並完成點名', result);
       manualMsgType.value = 'success';
       dirForm.value.studentId = '';
       dirForm.value.studentClassId = '';
@@ -1957,7 +1957,7 @@ async function submitQuickAttend() {
       quickForm.value.startTime = roundToHalfHour();
       quickForm.value.endTime = halfHourLater();
       quickForm.value.status = 'present';
-      showDiscrepancyToast(withPoolNotice('已補建堂次並完成點名', result), 'success');
+      showDiscrepancyToast(withPoolNotice(result.pool_reassignment ? '已依共用方案的實際授課科目完成點名' : '已補建堂次並完成點名', result), 'success');
       fetchRecords();
       fetchPendingSessions();
     } else {

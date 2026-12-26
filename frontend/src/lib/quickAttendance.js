@@ -19,8 +19,23 @@ export function quickAttendance(form, studentId) {
   } };
 }
 
-export function quickAttendanceRecorded(data, body) {
+function matchesSignIn(data, body) {
   const id = Number(data?.ClassSessionID);
   return Number.isSafeInteger(id) && id > 0 && data.Status === body.Status
     && Number(data.StudentID) === body.StudentID && Number(data.StudentClassID) === body.StudentClassID;
+}
+
+export function quickAttendanceRecorded(data, body) {
+  const move = data?.pool_reassignment;
+  if (move === undefined) return matchesSignIn(data, body);
+  // A real slot can already belong to the pool's other teacher. A different course
+  // is safe only when the server confirms both courses, the occurrence and the student.
+  if (move?.from !== body.StudentClassID || !Number.isSafeInteger(move.StudentClassID)
+    || move.StudentClassID < 1 || move.StudentClassID === move.from
+    || move.SessionDate !== body.SessionDate || move.StartTime !== body.StartTime || move.EndTime !== body.EndTime
+    || !matchesSignIn(move, { ...body, StudentClassID: move.StudentClassID })) return false;
+  if (body.Status === 'leave' && data.ClassSessionID === undefined) {
+    return data.status_label === '請假' && data.leave_session_date === body.SessionDate;
+  }
+  return Number(data.ClassSessionID) === move.ClassSessionID && matchesSignIn(data, move);
 }

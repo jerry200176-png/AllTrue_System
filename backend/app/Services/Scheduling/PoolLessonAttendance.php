@@ -105,6 +105,27 @@ final class PoolLessonAttendance
         return $response;
     }
 
+    /**
+     * Bind a successful pool move to the original selection and the persisted occurrence.
+     * Both a sign-in and an existing-lesson leave can result from a quick mark by slot.
+     *
+     * @return array<string, array<string, int|string>>
+     */
+    public static function receipt(int $requested, StudentClass $course, ClassSession $session, string $status): array
+    {
+        if ($requested === (int) $course->ID) {
+            return [];
+        }
+
+        return ['pool_reassignment' => [
+            'from' => $requested, 'StudentClassID' => (int) $session->StudentClassID,
+            'StudentID' => (int) $course->StudentID, 'ClassSessionID' => (int) $session->id,
+            'SessionDate' => substr((string) $session->SessionDate, 0, 10),
+            'StartTime' => substr((string) $session->StartTime, 0, 5),
+            'EndTime' => substr((string) $session->EndTime, 0, 5), 'Status' => $status,
+        ]];
+    }
+
     private static function refuse(string $message, int $status = 422): HttpResponseException
     {
         return new HttpResponseException(response()->json(['code' => AttendanceSubjectGuard::CODE, 'message' => $message], $status));
