@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\Log;
 final class LineBindingWriter
 {
     /**
-     * Enabled students of this campus whose contact phone is $phone and who are not verified-bound to this LINE user here.
+     * Enabled students of this campus whose contact mobile matches and who have no existing binding to this LINE user.
      * A child whose link to this parent is anything but active (revoked, e.g. unbound by a director, or suspended,
      * pending, read-only) is left out: only naming that child, as before, can change that link.
      *
@@ -23,7 +23,7 @@ final class LineBindingWriter
      */
     public function unboundSiblings(int $campusId, string $lineUserId, string $phone): Collection
     {
-        if ($phone === '') {
+        if (!self::mobile($phone)) {
             return collect();
         }
 
@@ -32,7 +32,7 @@ final class LineBindingWriter
         // SQL only narrows the campus down; matchesNormalizedInput() decides.
         return Student::query()->where('CampusID', $campusId)->where('enable', 1)
             ->whereNotIn('id', StudentLineBinding::query()->select('student_id')
-                ->where('line_user_id', $lineUserId)->where('campus_id', $campusId)->verified())
+                ->where('line_user_id', $lineUserId))
             ->where(function ($q) use ($phone, $guardians) {
                 $q->whereRaw("REGEXP_REPLACE(COALESCE(parent_phone, ''), '[^0-9]', '') = ?", [$phone])
                     ->orWhereRaw("REGEXP_REPLACE(COALESCE(Phone, ''), '[^0-9]', '') = ?", [$phone]);
@@ -59,10 +59,62 @@ final class LineBindingWriter
      * @param callable(): Collection<int, Student> $choose
      * @return Collection<int, Student> the students bound now
      */
-    public function bindSiblings(string $lineUserId, string $phone, string $via, callable $choose): Collection
+    public function bindSiblings(int $sourceId, int $campusId, string $lineUserId, string $phone, string $via, callable $choose): Collection
     {
-        return app(LineSubjectAccessLock::class)->withLock($lineUserId, fn () => $choose()
-            ->each(fn (Student $s) => $this->bind($s, $lineUserId, 'contact_phone', $via, $phone)));
+        if (!self::mobile($phone) || !GuardianSyncService::dualWriteEnabled()) {
+            return collect();
+        }
+
+        return app(LineSubjectAccessLock::class)->withLock($lineUserId, function () use ($sourceId, $campusId, $lineUserId, $phone, $via, $choose) {
+            $ids = $choose()->pluck('id');
+            if ($ids->isEmpty()) {
+                return collect();
+            }
+
+            // Read eligibility again after locking the exact source and candidates in a consistent order.
+            return DB::transaction(function () use ($sourceId, $campusId, $lineUserId, $phone, $via, $choose, $ids) {
+                $rows = Student::whereIn('id', $ids->push($sourceId))->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+                $source = $rows->get($sourceId);
+                if (!$source || (int) $source->enable !== 1 || (int) $source->CampusID !== $campusId
+                    || !StudentContactPhone::matchesNormalizedInput($source, $phone)
+                    || !$this->activeGuardianBinding($source, $lineUserId)) {
+                    return collect();
+                }
+
+                $bound = collect();
+                foreach ($choose() as $student) {
+                    if (!$rows->has($student->id) || (int) $student->id === $sourceId) {
+                        continue;
+                    }
+                    $this->bind($student, $lineUserId, 'contact_phone', $via, $phone);
+                    if (!$this->activeGuardianBinding($student, $lineUserId)) {
+                        throw new SiblingLinkUnavailable();
+                    }
+                    $bound->push($student);
+                }
+
+                return $bound;
+            });
+        });
+    }
+
+    private static function mobile(string $phone): bool
+    {
+        return preg_match('/\A(?:09|8869)[0-9]{8}\z/', $phone) === 1;
+    }
+
+    private function activeGuardianBinding(Student $student, string $lineUserId): bool
+    {
+        $binding = StudentLineBinding::where('student_id', $student->id)->where('line_user_id', $lineUserId)
+            ->where('campus_id', $student->CampusID)->verified()->first();
+
+        return $binding !== null && StudentGuardian::where('student_id', $student->id)
+            ->where('student_line_binding_id', $binding->id)
+            ->where('campus_id', $student->CampusID)
+            ->where('status', StudentGuardian::STATUS_ACTIVE)
+            ->whereNull('revoked_at')
+            ->whereHas('guardian', fn ($g) => $g->where('line_user_id', $lineUserId))
+            ->exists();
     }
 
     /** $via names the caller in the audit row; $provenPhone is the phone a sibling was matched by. */
@@ -106,7 +158,7 @@ final class LineBindingWriter
             Log::warning('guardian.dual_write.line_bind_failed', [
                 'student_id' => (int) $student->getKey(),
                 'binding_id' => (int) $binding->getKey(),
-                'error' => $e->getMessage(),
+                'error_type' => get_class($e),
             ]);
         }
 

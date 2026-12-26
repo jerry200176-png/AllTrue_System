@@ -424,4 +424,84 @@ class LineSiblingBindingTest extends TestCase
         $this->assertSame(1, Artisan::call('line:bind-siblings', ['--apply' => true, '--force' => true]));
         $this->assertSame(1, StudentLineBinding::count());
     }
+
+    public function test_same_campus_cannot_use_a_suspended_source_link(): void
+    {
+        $first = $this->student('手足甲');
+        $this->bound($first);
+        StudentGuardian::where('student_id', $first->id)->update(['status' => 'suspended']);
+        $this->student('手足乙');
+
+        $this->send('綁定 手足甲 ' . self::PHONE);
+        $this->assertBoundExactly($first);
+        $this->assertStringNotContainsString('手足乙', $this->lastReply());
+    }
+
+    public function test_same_campus_does_not_spread_a_landline(): void
+    {
+        $phone = '0222222222';
+        $first = $this->student('手足甲', ['parent_phone' => $phone]);
+        $this->student('手足乙', ['parent_phone' => $phone]);
+
+        $this->send('綁定 手足甲 ' . $phone);
+        $this->assertBoundExactly($first);
+        $this->assertStringNotContainsString('手足乙', $this->lastReply());
+    }
+
+    public function test_same_campus_rolls_back_the_whole_extension_if_one_guardian_link_fails(): void
+    {
+        $first = $this->student('手足甲');
+        $second = $this->student('手足乙');
+        $third = $this->student('手足丙');
+        $original = StudentGuardian::getEventDispatcher();
+        StudentGuardian::setEventDispatcher(clone $original);
+        try {
+            StudentGuardian::creating(static function (StudentGuardian $link) use ($third) {
+                if ((int) $link->student_id === (int) $third->id) {
+                    throw new \RuntimeException('Synthetic failure');
+                }
+            });
+            $this->send('綁定 手足甲 ' . self::PHONE);
+        } finally {
+            StudentGuardian::setEventDispatcher($original);
+        }
+
+        $this->assertBoundExactly($first);
+        $this->assertSame(0, StudentGuardian::whereIn('student_id', [$second->id, $third->id])->count());
+        $this->assertStringNotContainsString('手足乙', $this->lastReply());
+        $this->send('綁定 手足甲 ' . self::PHONE);
+        $this->assertBoundExactly($first, $second, $third);
+    }
+
+    public function test_same_campus_never_reactivates_a_pending_or_transferred_link(): void
+    {
+        $first = $this->student('手足甲');
+        $this->bound($first);
+        $second = $this->student('手足乙');
+        $this->bound($second);
+        StudentLineBinding::where('student_id', $second->id)->update(['verified_at' => null]);
+        $third = $this->student('手足丙', ['CampusID' => CampusFactory::new()->create()->id]);
+        $this->bound($third);
+        DB::table('Student')->where('id', $third->id)->update(['CampusID' => $first->CampusID]);
+
+        $this->send('綁定 手足甲 ' . self::PHONE);
+        $this->assertStringNotContainsString('手足乙', $this->lastReply());
+        $this->assertStringNotContainsString('手足丙', $this->lastReply());
+        $this->assertStringContainsString('mode=preview bindings=0', $this->command());
+        $this->assertStringContainsString('mode=apply bindings=0', $this->command(['--apply' => true]));
+        $this->assertNull(StudentLineBinding::where('student_id', $second->id)->sole()->verified_at);
+        $this->assertSame((int) $third->CampusID, (int) StudentLineBinding::where('student_id', $third->id)->sole()->campus_id);
+    }
+
+    public function test_a_preview_does_not_promise_an_unwritable_family_link(): void
+    {
+        $first = $this->student('手足甲');
+        $this->bound($first);
+        StudentGuardian::where('student_id', $first->id)->update(['student_line_binding_id' => null]);
+        $this->student('手足乙');
+
+        $this->assertStringContainsString('mode=preview bindings=0', $this->command());
+        $this->assertStringContainsString('mode=apply bindings=0', $this->command(['--apply' => true]));
+        $this->assertBoundExactly($first);
+    }
 }

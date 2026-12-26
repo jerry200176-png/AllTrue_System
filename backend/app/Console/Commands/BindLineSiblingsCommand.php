@@ -7,6 +7,7 @@ use App\Models\StudentGuardian;
 use App\Models\StudentLineBinding;
 use App\Services\ParentBinding\GuardianSyncService;
 use App\Services\ParentBinding\LineBindingWriter;
+use App\Services\ParentBinding\SiblingLinkUnavailable;
 use App\Support\StudentContactPhone;
 use Illuminate\Console\Command;
 
@@ -50,7 +51,15 @@ class BindLineSiblingsCommand extends Command
                     // No parent typed a phone here, so both contact phones must be equal: a match through
                     // another guardian's phone would let the next run spread from family to family.
                     ->filter(fn (Student $s) => StudentContactPhone::normalizedDigits($s) === $phone);
-            foreach ($apply ? $writer->bindSiblings($lineUserId, $phone, 'line_bind_siblings', $choose) : $choose() as $sibling) {
+            try {
+                $siblings = $apply ? $writer->bindSiblings(
+                    (int) $source->student_id, (int) $source->campus_id, $lineUserId, $phone, 'line_bind_siblings', $choose
+                ) : $choose();
+            } catch (SiblingLinkUnavailable $e) {
+                $this->error('The current family was not added. Re-run the preview before retrying.');
+                return self::FAILURE;
+            }
+            foreach ($siblings as $sibling) {
                 $found[(int) $source->campus_id][$lineUserId][(int) $sibling->id] = true;
             }
         }
@@ -80,6 +89,8 @@ class BindLineSiblingsCommand extends Command
         $phone = StudentContactPhone::normalizedDigits($student);
         $proven = $phone !== '' && StudentGuardian::query()->contactProven()
             ->where('student_id', $student->id)->where('status', StudentGuardian::STATUS_ACTIVE)
+            ->where('student_line_binding_id', $source->getKey())->where('campus_id', $source->campus_id)
+            ->whereNull('revoked_at')
             ->whereHas('guardian', fn ($g) => $g->where('line_user_id', $source->line_user_id)->where('phone_normalized', $phone))
             ->exists();
 
