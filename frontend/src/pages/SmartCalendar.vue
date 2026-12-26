@@ -703,7 +703,7 @@ import {
   previewTeacherLeaves,
   batchSubstitute as batchSubstituteApi,
 } from '../lib/substituteApi.js';
-import { resolveSessionRowForCell, resolveClickedSessionRow, cancelTargetLabel, sameLessonAsConfirmed } from '../lib/classSessionPick.js';
+import { resolveSessionRowForCell, resolveClickedSessionRow, cancelTargetLabel, sameLessonAsConfirmed, lessonSnapshot } from '../lib/classSessionPick.js';
 import { weeklyTemplateOccupiesHour } from '../lib/sessionOccurrenceFilter.js';
 import { occupancyBadge, incomingClassConflict, TEACHER_SLOT_ABSOLUTE_MAX } from '../lib/slotOccupancy.js';
 // #740 Step 1：純日期工具已剝離至 lib（Leaf-First / Pure Move），測試見 calendarDateUtils.test.js
@@ -852,6 +852,7 @@ function selectCalendarFlowStep(stepId) {
 const showModal = ref(false);
 const historyOpen = ref(false); // 異動紀錄 sheet (#4529 C)
 const historySessionId = ref(null); // the occurrence the user clicked, set in onCourseClick (not the base slot's session)
+const openedFromCell = ref(false); // in-app #690: the clicked cell says which lesson it is, so nothing is guessed for it
 const showCalendarPrint = ref(false);
 const editingCourseId = ref(null);
 /** 點擊的那一堂的實際日期（僅編輯單堂時有值），用於限定只能做請假/調課/加課 */
@@ -2484,8 +2485,9 @@ const onCourseClick = (course, fullDateStr) => {
   editingActionDate.value = fullDateStr || '';
   editingException.value = course.is_exception ? course : null;
   exceptionDeleteError.value = '';
-  const clickedSession = findSessionRowForCell(course, fullDateStr);
-  historySessionId.value = clickedSession?.id ?? null;
+  // in-app #690: a calendar cell carries its own lesson id (calendarOccurrenceMerge); only an entry without that field guesses by time.
+  openedFromCell.value = !!course && Object.hasOwn(course, 'class_session_id');
+  historySessionId.value = openedFromCell.value ? (course.class_session_id || null) : (findSessionRowForCell(course, fullDateStr)?.id ?? null);
   resetSessionRecovery();
   moveContract.value = makeMoveContract();
   conflictWarning.value = '';
@@ -2659,7 +2661,7 @@ const cancelTargetSession = computed(() => {
   const course = courses.value.find((c) => String(c.id) === String(editingCourseId.value));
   if (!course) return null;
   // in-app #690: the clicked lesson, never a second guess from the contract's default time.
-  return resolveClickedSessionRow(sessionDatesByCourseId.value[rollCallSessionKey(course)], historySessionId.value, dateStr, course.start_time);
+  return resolveClickedSessionRow(sessionDatesByCourseId.value[rollCallSessionKey(course)], historySessionId.value, dateStr, course.start_time, openedFromCell.value);
 });
 
 const canCancelSelectedSession = computed(() => {
@@ -2753,7 +2755,7 @@ const goToParentMessagesFromSession = () => {
 const cancelConfirmedLesson = ref(null);
 const openCancelConfirm = () => {
   const row = cancelTargetSession.value;
-  cancelConfirmedLesson.value = row?.id ? { id: row.id, session_date: row.session_date, status: row.status } : null;
+  cancelConfirmedLesson.value = lessonSnapshot(row);
   cancelState.value = { show: !!row?.id, loading: false };
 };
 const doConfirmCancelSession = async () => {

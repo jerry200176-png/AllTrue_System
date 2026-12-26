@@ -120,21 +120,31 @@ export function resolveSessionRowForCell(sessions, dateYmd, startTimeHint) {
  * @param {number|string|null} clickedId id remembered at click time
  * @param {string} dateYmd
  * @param {string} [startTimeHint]
+ * @param {boolean} [fromCell] the window was opened from a calendar cell, which carries the lesson's own id: no id then
+ *   means the cell has no lesson row, and nothing may be guessed in its place
  * @returns {object|null}
  */
-export function resolveClickedSessionRow(sessions, clickedId, dateYmd, startTimeHint) {
-  if (clickedId == null) return resolveSessionRowForCell(sessions, dateYmd, startTimeHint);
+export function resolveClickedSessionRow(sessions, clickedId, dateYmd, startTimeHint, fromCell = false) {
+  if (clickedId == null) return fromCell ? null : resolveSessionRowForCell(sessions, dateYmd, startTimeHint);
   const targetYmd = String(dateYmd || '').slice(0, 10);
   if (!targetYmd || !Array.isArray(sessions)) return null;
   return sessions.find((r) => String(r.id) === String(clickedId)
     && String(r.session_date || r.SessionDate || '').slice(0, 10) === targetYmd) ?? null;
 }
 
-/** The lesson shown in the confirm is still the one about to be written: same id, date and status. */
+/** What the confirm showed about a lesson: enough to see it was moved, retimed or marked since. */
+export function lessonSnapshot(row) {
+  if (!row?.id) return null;
+  const hm = (v) => String(v || '').slice(0, 5);
+  return { id: row.id, session_date: String(row.session_date || row.SessionDate || '').slice(0, 10),
+    start_time: hm(row.start_time || row.StartTime), end_time: hm(row.end_time || row.EndTime), status: String(row.status || '').toLowerCase() };
+}
+
+/** The lesson shown in the confirm is still the one about to be written: same id, date, time and status. */
 export function sameLessonAsConfirmed(row, confirmed) {
-  const ymd = (r) => String(r?.session_date || r?.SessionDate || '').slice(0, 10);
-  const st = (r) => String(r?.status || '').toLowerCase();
-  return !!row?.id && !!confirmed?.id && String(row.id) === String(confirmed.id) && ymd(row) === ymd(confirmed) && st(row) === st(confirmed);
+  const now = lessonSnapshot(row);
+  return !!now && !!confirmed?.id && String(now.id) === String(confirmed.id)
+    && ['session_date', 'start_time', 'end_time', 'status'].every((k) => now[k] === lessonSnapshot(confirmed)[k]);
 }
 
 /** in-app #690: names the lesson a cancel will hit, so a wrong target is visible before the click. */

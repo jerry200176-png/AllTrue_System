@@ -7,6 +7,7 @@ import {
   resolveClickedSessionRow,
   cancelTargetLabel,
   sameLessonAsConfirmed,
+  lessonSnapshot,
 } from './classSessionPick.js';
 
 const rows = [
@@ -189,3 +190,13 @@ assert.equal(resolveClickedSessionRow(twoADay, null, '2026-12-26', '15:00').id, 
 assert.equal(cancelTargetLabel(twoADay[1]), '12/26 17:00–19:00');
 assert.equal(cancelTargetLabel(twoADay[0]), '12/26 15:00–17:00（已點名）');
 assert.equal(cancelTargetLabel(null), '');
+// Review 2026-12-26: a cell without a lesson row must not borrow another lesson, and a retime on the same day is a change.
+assert.equal(resolveClickedSessionRow(twoADay, null, '2026-12-26', '16:00', true), null, 'opened from a cell that has no lesson: nothing is guessed');
+assert.equal(resolveClickedSessionRow(taughtOnly, null, '2026-12-26', '10:00', true), null, 'cell had no row, a refresh brings another lesson: still nothing');
+const overlapping = [
+  { id: 71, session_date: '2026-12-26', start_time: '17:00', end_time: '19:00', status: 'scheduled' },
+  { id: 72, session_date: '2026-12-26', start_time: '17:00', end_time: '19:00', status: 'scheduled' },
+];
+assert.equal(resolveClickedSessionRow(overlapping, 72, '2026-12-26', '17:00', true).id, 72, 'two lessons at one time: the cell\'s own id decides');
+assert.equal(sameLessonAsConfirmed({ ...twoADay[1], start_time: '18:00', end_time: '20:00' }, lessonSnapshot(twoADay[1])), false, 'retimed on the same day since the confirm opened');
+assert.equal(sameLessonAsConfirmed({ ...twoADay[1], start_time: '17:00:00', end_time: '19:00:00' }, lessonSnapshot(twoADay[1])), true, 'seconds in the time are not a change');
