@@ -1062,7 +1062,7 @@ class AddSessionConflictTest extends TestCase
         $token = $this->createDirectorToken([1]);
         $student = $this->createStudent(1);
         $start = Carbon::today()->subDays(10)->toDateString();
-        $taught = fn (StudentClass $c) => ClassSession::create(['StudentClassID' => $c->ID, 'SessionDate' => Carbon::today()->subDays(5)->toDateString(),
+        $taught = fn (StudentClass $c) => $this->lessonFromBeforeHeldGuard(['StudentClassID' => $c->ID, 'SessionDate' => Carbon::today()->subDays(5)->toDateString(),
             'StartTime' => '18:00:00', 'EndTime' => '20:00:00', 'Status' => 'attended']);
         $post = fn (StudentClass $c) => $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
             ->postJson("/api/v1/student-classes/{$c->ID}/add-session", ['session_date' => Carbon::today()->subDay()->toDateString(), 'start_time' => '10:00']);

@@ -92,6 +92,32 @@ class SlotOccupiedException extends RuntimeException
         );
     }
 
+    /** #6665: the student already has a held lesson then. Names it, and points at moving that lesson instead of adding a second one. */
+    public static function fromHeldLesson(
+        int $courseId,
+        string $sessionDate,
+        string $startTime,
+        string $endTime,
+        int $conflictSessionId,
+        string $conflictStatus,
+        int $conflictCourseId,
+        ?string $teacherName,
+    ): self {
+        return new self(
+            courseId: $courseId,
+            sessionDate: $sessionDate,
+            startTime: $startTime,
+            conflictSessionId: $conflictSessionId,
+            conflictStatus: $conflictStatus,
+            conflictSource: 'class_session',
+            conflictCourseId: $conflictCourseId,
+            message: "這位學生 {$sessionDate} {$startTime}–{$endTime} 已經有一堂上過的課"
+                . ($teacherName === null ? '' : '（' . preg_replace('/老師$/u', '', $teacherName) . '老師）')
+                . '，不能再記第二堂。如果那堂要算在新的課程，請到行事曆點開那堂課，用「改到其他合約」移過去。',
+            responseCode: 'student_slot_already_held',
+        );
+    }
+
     /** 「國文」 — names the blocking course's subject so the director knows which lesson to open; '' when unknown. */
     private static function blockerLabel(?int $courseId): string
     {

@@ -149,6 +149,16 @@ class RecordStudentSwipe
             }
         }
 
+        // #6665: the student already has a held lesson at this time, so marking this one would be refused. Same as a used-up
+        // plan above: the arrival is kept as self-study, never lost.
+        if ($classSession && strtolower((string) $classSession->Status) === \App\Support\SessionStatus::SCHEDULED
+            && ($held = app(HeldClassSessionOverlap::class)->conflict($classSession))) {
+            if ($isPartnerSwipe) {
+                throw new \InvalidArgumentException($held->getMessage());
+            }
+            $studentClass = $classSession = $classSessionId = $hours = null;
+        }
+
         // FR-005: TeacherID fallback — if StudentClass.TeacherID is null but we have
         // a ClassSession, try to get TeacherID from the ClassSession's StudentClass.
         $resolvedTeacherId = $studentClass?->TeacherID;

@@ -424,7 +424,7 @@ class LearningRecordLeaveExclusionTest extends TestCase
 
     private function seedSession(int $courseId, string $status): ClassSession
     {
-        return ClassSession::create([
+        return $this->lessonFromBeforeHeldGuard([
             'StudentClassID' => $courseId,
             'SessionDate' => now()->subDay()->toDateString(),
             'StartTime' => '16:00',

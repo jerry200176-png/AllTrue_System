@@ -762,7 +762,7 @@ class ParentPortalLoginIsolationTest extends TestCase
     private function createAttendedSessions(StudentClass $course, int $count): void
     {
         for ($i = 0; $i < $count; $i++) {
-            ClassSession::create([
+            $this->lessonFromBeforeHeldGuard([
                 'StudentClassID' => $course->ID,
                 'SessionDate' => Carbon::parse('2026-04-01')->addDays($i)->toDateString(),
                 'StartTime' => '10:00',

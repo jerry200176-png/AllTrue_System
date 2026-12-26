@@ -9,6 +9,7 @@ use App\Services\Billing\InvoiceAmountParityCensus;
 use App\Services\Billing\PackageMonthBillLineCensus;
 use App\Services\Billing\PaidFlagInvoiceMismatch;
 use App\Services\CrossContractSubjects;
+use App\Services\HeldClassSessionOverlap;
 use App\Services\LessonBalanceMemberCensus;
 use App\Services\LessonBalanceSingleCensus;
 use App\Services\Scheduling\ContractScheduleCensus;
@@ -545,6 +546,13 @@ class VerifyBugReproductions extends Command
                             GROUP BY si.ClassSessionID
                             HAVING COUNT(*) > 1
                           ) d",
+            ],
+            [
+                // #6665: the same query ClassSession's save guard refuses by, so this counts what predates or bypassed it.
+                'key' => 'student_two_held_lessons_same_slot',
+                'label' => 'Pairs of held lessons of one student that overlap in time, on any contracts (same-start subjects of one group plan excluded)',
+                'issue' => '#6665', 'enforced' => false,
+                'census' => HeldClassSessionOverlap::class,
             ],
         ];
     }

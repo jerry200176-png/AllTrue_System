@@ -139,8 +139,10 @@ final class DirectorDayToolTest extends TestCase
         AuthToken::create(['user_id' => $actorId, 'token' => $session, 'expires_at' => now()->addHour()]);
         $ids = [];
         foreach ([5 => 'scheduled', 6 => 'completed', 7 => 'absent', 8 => 'attended'] as $hour => $status) {
-            $ids[] = $this->lesson($status, ['StartTime' => sprintf('%02d:00:00', $hour), 'EndTime' => '09:00:00']);
+            $ids[] = $this->lesson($status === 'completed' ? 'scheduled' : $status, ['StartTime' => sprintf('%02d:00:00', $hour), 'EndTime' => '09:00:00']);
         }
+        // Two held lessons that end together, as rows from before #6665's guard: past the model.
+        \Illuminate\Support\Facades\DB::table('ClassSession')->where('id', $ids[1])->update(['Status' => 'completed']);
         $this->lesson('leave', ['StartTime' => '04:00:00', 'EndTime' => '05:00:00']);
         $this->lesson('scheduled');
         $active = \App\Models\StudentSignIn::create([

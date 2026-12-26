@@ -735,7 +735,7 @@ class ScheduleLeaveCascadeTest extends TestCase
             'Status' => 'attended',
             'Note' => '',
         ]);
-        $lateSession = ClassSession::create([
+        $lateSession = $this->lessonFromBeforeHeldGuard([
             'StudentClassID' => $courseId,
             'SessionDate' => '2026-04-30',
             'StartTime' => '20:00:00',
