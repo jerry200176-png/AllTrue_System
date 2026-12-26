@@ -82,8 +82,20 @@ final class CoursePackageSessionHistory
             && $members->every(fn ($row) => (int) $row->StudentID === (int) $pkg->student_id), 403);
         $member = $members->firstWhere('ID', $memberId);
         abort_if($memberId !== null && !$member, 403);
+        // The ledger is summed by package. A link to another student cannot be the basis of a balance or a receipt.
+        $foreign = DB::table('package_session_ledger as l')
+            ->leftJoin('StudentClass as owner', 'owner.ID', '=', 'l.student_class_id')
+            ->leftJoin('ClassSession as cs', 'cs.id', '=', 'l.class_session_id')
+            ->leftJoin('StudentClass as current_course', 'current_course.ID', '=', 'cs.StudentClassID')
+            ->where('l.package_id', $pkg->id)
+            ->where(fn (Builder $q) => $q->where('owner.StudentID', '<>', $pkg->student_id)
+                ->orWhere('current_course.StudentID', '<>', $pkg->student_id));
+        abort_if(($lock ? $foreign->sharedLock() : $foreign)->first(['l.id']) !== null, 409, '方案扣堂歸屬不一致，請先核對');
+
+        // applyUpdate synchronizes the counters of every member, including stopped courses.
         return !$pkg->stop && $pkg->enabled && (string) $pkg->billing_mode === 'count'
-            && ($memberId === null || (empty($member->Stop) && ($member->ScheduleMode ?? 'count') === 'count'));
+            && $members->every(fn ($row) => ($row->ScheduleMode ?? 'count') === 'count')
+            && ($memberId === null || empty($member->Stop));
     }
 
     private function scoped(CoursePackage $pkg): Builder
@@ -149,6 +161,7 @@ final class CoursePackageSessionHistory
                     409, '方案已異動，請重新核對');
                 abort_if($before === $after, 422, '總堂數未變更');
             } else {
+                abort_unless($editable, 422, '請先核對方案狀態及所有科目的計費方式，再調整總堂數');
                 // An older form has no revision. It cannot overwrite a newer, itemised renewal.
                 abort_if($last && $last->request_id !== null, 409, '已有分期紀錄，請重新開啟續課畫面');
             }
