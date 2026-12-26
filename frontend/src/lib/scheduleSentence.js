@@ -162,9 +162,6 @@ export function parseScheduleSentence(text, sessions, today, passedFirst = true)
   if (found.length > 1) return refuse('一次只能處理一位學生。');
   const { key, name } = found[0];
   const mine = lessons.filter((lesson) => plain(lesson.studentName).replace(/\s/g, '') === key);
-  if (new Set(mine.map((lesson) => String(lesson.studentId))).size > 1) {
-    return { ok: false, understood: true, message: `有兩位以上的學生叫${name}。請打「課表」，直接點那堂課。` };
-  }
 
   const tokens = [];
   const unread = rest.replace(TOKEN, (raw, ...args) => {
@@ -207,6 +204,10 @@ export function parseScheduleSentence(text, sessions, today, passedFirst = true)
   if (!oldDate) return refuse(`「${oldDay.raw}」不是正確的日期。`, `${name} 12/30 請假`);
   const newDate = newDay ? readDay(newDay, { monday: mondayOf(oldDate), today }) : oldDate;
   if (!newDate) return refuse(`「${newDay.raw}」不是正確的日期。`, `${name} 下週三 改 12/30 18:00`);
+  // The words are all clear from here on: only the day or the timetable can still say no.
+  if (new Set(mine.map((lesson) => String(lesson.studentId))).size > 1) {
+    return { ok: false, understood: true, message: `有兩位以上的學生叫${name}。請打「課表」，直接點那堂課。` };
+  }
   if (oldDay.dow && !oldDay.week && oldDate < today) {
     const day = dayLabel(dayOfWeekFromDate(oldDate));
     return cannot(`這${day}已經過了，請寫下${day}或日期。`, leaving ? `${name} 下${day} 請假` : `${name} 下${day} 改 週五 18:00`);

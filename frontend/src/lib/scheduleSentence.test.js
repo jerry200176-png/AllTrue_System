@@ -151,6 +151,14 @@ describe('parseScheduleSentence (#6468)', () => {
     }
   });
 
+  it.each([['陳安 明天 請假', true], ['陳安 明天 不請假', false], ['陳安 明天 改 2/30 18:00', false], ['陳安 明天', false]])(
+    'two students with one name do not make unclear words understood: %s', (text, understood) => {
+      const result = parse(text);
+      expect(result.ok).toBe(false);
+      expect(result.understood === true).toBe(understood);
+      expect(result.message.includes('有兩位以上的學生叫陳安')).toBe(understood);
+    });
+
   it('today and later days are not over', () => {
     expect(parse('李華 今天 19:00 請假')).toMatchObject({ ok: true, lesson: { id: 5 } });
     expect(parse('王小明 後天 請假')).toMatchObject({ ok: true, lesson: { id: 2 } });
