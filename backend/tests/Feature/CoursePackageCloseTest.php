@@ -548,7 +548,7 @@ final class CoursePackageCloseTest extends TestCase
 
     public function test_undo_rejects_when_member_locked_or_package_disabled_or_mode_changed_after_close(): void
     {
-        [$pkg, $math, $sci] = $this->makeExhaustedPackage();
+        [$pkg, $math, $sci] = $this->exhaustedPlan(2);
 
         $preview = $this->withToken($this->directorToken)
             ->postJson("/api/v1/course-packages/{$pkg->id}/close")
