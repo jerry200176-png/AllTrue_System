@@ -726,7 +726,7 @@ final class DuplicateSessionManualResolveTest extends TestCase
 
     private function makeSession(StudentClass $course, string $date, string $time, string $status): ClassSession
     {
-        return ClassSession::create([
+        return $this->lessonFromBeforeHeldGuard([
             'StudentClassID' => $course->ID,
             'SessionDate' => $date,
             'StartTime' => $time . ':00',

@@ -826,6 +826,11 @@
         </section>
       </div>
 
+      <div v-if="packageMode && pkgConflict" :id="pkgConflictId" class="pkg-conflict" role="alert">
+        <strong>時段衝突，方案尚未建立</strong>
+        <div v-if="pkgConflict.slot" class="pkg-conflict-slot">{{ pkgConflict.slot }}</div>
+        <div>{{ pkgConflict.message }}</div>
+      </div>
       <div class="modal-actions">
         <button class="ghost" type="button" @click="$emit('cancel')">取消</button>
         <button
@@ -835,6 +840,8 @@
           :title="(packageMode && pkgForm.subjects.length < 2)
             ? '多科共用方案至少需要 2 個科目'
             : (overageBlocksSubmit ? '排課時數超出已購額度，請先勾選超額確認' : '')"
+          ref="submitButton"
+          :aria-describedby="packageMode && pkgConflict ? pkgConflictId : undefined"
           @click="packageMode ? submitPackage() : submit()"
         >
           <span v-if="submitting" class="btn-spinner material-symbols-outlined">progress_activity</span>
@@ -868,7 +875,8 @@
 <script setup>
 import { Button } from './ui/button';
 import { useToast } from '../composables/useToast';
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue';
+import { changedPageOwner, storedPageOwner } from '../lib/requestScope.js';
 import { X } from '@lucide/vue';
 import ConfirmDialog from './app-overlay/ConfirmDialog.vue';
 import AtNumberStepper from './design-system/AtNumberStepper.vue';
@@ -940,6 +948,8 @@ const props = defineProps({
   /** Legacy package creation is hidden from daily course creation unless explicitly enabled. */
   allowPackageMode: { type: Boolean, default: false },
   mode: { type: String, default: 'create' },
+  /** Reloads the page's course list and leaves this form open. A prop, not an emit: an emit is lost once the form is closed. */
+  reloadCourses: { type: Function, default: null },
 });
 
 const emit = defineEmits(['success', 'cancel', 'duplicate-course']);
@@ -1119,6 +1129,18 @@ function pkgQuickEndDate(months) {
   d.setMonth(d.getMonth() + months);
   return toYmd(d);
 }
+
+/** The last refusal for a schedule conflict, { message, slot }. It stays until the form or campus changes. */
+const pkgConflict = ref(null);
+const pkgConflictId = useId();
+const submitButton = ref(null);
+// Counts every change, so an answer to a request sent before A → B → A is still an old one.
+let pkgRevision = 0;
+watch([packageMode, () => props.branchId, pkgForm], () => {
+  pkgRevision += 1;
+  pkgConflict.value = null;
+}, { deep: true, flush: 'sync' });
+onBeforeUnmount(() => { pkgRevision += 1; });
 
 const pkgToast = reactive({ show: false, message: '', kind: 'success' });
 let pkgToastTimer = null;
@@ -2220,6 +2242,7 @@ function onDateClick(cell) {
 }
 
 async function submitPackage() {
+  if (submitting.value) return;
   const branchId = Number(props.branchId || 0);
   if (branchId <= 0) { alert('請先選擇分校後再建立課程'); return; }
   if (!pkgForm.student_id) { alert('請選擇學生'); return; }
@@ -2255,6 +2278,10 @@ async function submitPackage() {
     return;
   }
 
+  const owner = storedPageOwner();
+  const otherAccount = () => changedPageOwner(owner, storedPageOwner());
+  const revision = pkgRevision;
+  pkgConflict.value = null;
   submitting.value = true;
   try {
     const payload = {
@@ -2292,6 +2319,13 @@ async function submitPackage() {
       payload.rate_unit = 'session';
     }
     const result = await createMultiSubjectPackage(payload);
+    if (otherAccount()) return;
+    if (revision !== pkgRevision) {
+      // The plan exists. Say so and reload the list, but keep the form: it is no longer the one that was sent.
+      useToast().success('剛才送出的方案已建立，請勿重複建立。');
+      props.reloadCourses?.();
+      return;
+    }
     const memberCount = result?.members?.length ?? pkgForm.subjects.length;
     if (isMonthly) {
       const scheduled = (result?.members_scheduled || []);
@@ -2306,7 +2340,19 @@ async function submitPackage() {
     }
     emit('success', result);
   } catch (err) {
-    showPkgToast(err?.message || '建立方案失敗，請稍後再試', 'error');
+    if (otherAccount()) return;
+    const stale = revision !== pkgRevision;
+    if (err?.scheduleConflict) {
+      if (stale) return;
+      pkgConflict.value = { message: err.message, slot: err.scheduleConflict.slot };
+      await nextTick();
+      submitButton.value?.scrollIntoView?.({ block: 'nearest' }); // the box above it pushes both below the fold on a phone
+      return;
+    }
+    const message = err?.message || '建立方案失敗，請稍後再試';
+    // The form's own toast is gone with a closed form, and would read as an answer to the changed one.
+    if (stale) useToast().error(message, { title: '剛才送出的方案沒有確認建立，請先查看方案清單' });
+    else showPkgToast(message, 'error');
   } finally {
     submitting.value = false;
   }
@@ -3211,6 +3257,19 @@ async function submit() {
   background: var(--ds-warning-wash);
   border-color: var(--ds-warning-wash);
 }
+
+.pkg-conflict {
+  margin: 0 20px 12px;
+  padding: 12px 16px;
+  background: var(--ds-danger-wash);
+  color: var(--ds-danger-text);
+  border: 1px solid var(--ds-danger);
+  border-radius: var(--ds-radius-lg);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.pkg-conflict-slot { font-variant-numeric: tabular-nums; }
 
 .modal-actions {
   display: flex;

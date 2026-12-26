@@ -34,7 +34,7 @@ class LearningRecordIndexCampusScopeTest extends TestCase
             'RemainingSessions' => 5, 'SessionDuration' => 120, 'week' => 5, 'time' => '16:00:00', 'class_type' => 'one_on_one',
             'ScheduleMode' => 'count', 'Stop' => 0, 'Paid' => 1, 'MDT' => now(),
         ]);
-        $session = ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => '2026-04-10', 'StartTime' => '16:00:00', 'EndTime' => '18:00:00', 'Status' => 'attended']);
+        $session = $this->lessonFromBeforeHeldGuard(['StudentClassID' => $course->ID, 'SessionDate' => '2026-04-10', 'StartTime' => '16:00:00', 'EndTime' => '18:00:00', 'Status' => 'attended']);
         $record = LearningRecord::create([
             'StudentClassID' => $course->ID, 'ClassSessionID' => $session->id, 'TeacherID' => 1, 'Subject' => 'Math',
             'Content' => '評量正文', 'Status' => 'pending', 'SessionDate' => '2026-04-10', 'StartTime' => '16:00:00', 'EndTime' => '18:00:00',
