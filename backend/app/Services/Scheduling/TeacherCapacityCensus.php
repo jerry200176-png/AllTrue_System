@@ -96,8 +96,11 @@ final class TeacherCapacityCensus
             }
         }
 
-        // Only a start can increase simultaneous occupancy. Adjacent lessons share no seat.
-        foreach (array_unique(array_column($entries, 'start_time')) as $time) {
+        // Seat count can fall while the rules become stricter. When a three-seat
+        // lesson ends, two remaining trials may lose permission to share the slot.
+        $boundaries = array_unique([...array_column($entries, 'start_time'), ...array_column($entries, 'end_time')]);
+        sort($boundaries, SORT_STRING);
+        foreach ($boundaries as $time) {
             $present = [];
             $site = null;
             foreach ($entries as $entry) {
@@ -106,7 +109,12 @@ final class TeacherCapacityCensus
                 $site = $entry['site'];
                 $student = (int) $entry['student_id'];
                 $key = $student > 0 ? $student : $entry['source'] . ':' . $entry['source_id'];
-                if (isset($present[$key]) && $present[$key]['class_type'] !== $entry['class_type']) return null;
+                if (isset($present[$key])) {
+                    if ($present[$key]['class_type'] !== $entry['class_type']) return null;
+                    // The guard counts unique students, but ANY active three-seat trial
+                    // qualifies the interval. Recompute on each boundary, never carry it forward.
+                    if (($present[$key]['trial_target_class_type'] ?? null) === 'one_on_three') continue;
+                }
                 $present[$key] = $entry;
             }
             if (count($present) > 1 && !$this->canFit($present, [], $time)) return true;

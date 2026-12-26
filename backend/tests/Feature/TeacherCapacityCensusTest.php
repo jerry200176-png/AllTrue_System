@@ -163,6 +163,42 @@ class TeacherCapacityCensusTest extends TestCase
         $this->countClashes(1);
     }
 
+    public function test_two_untargeted_trials_no_longer_fit_when_the_three_seat_lesson_ends(): void
+    {
+        $this->lesson('15:00', '16:00', 'one_on_three');
+        $hold = ['campus_id' => $this->home, 'teacher_id' => 71, 'hold_date' => $this->tomorrow,
+            'start_time' => '15:00', 'end_time' => '17:00'];
+        DB::table('trial_holds')->insert([$hold, $hold]);
+        $this->countClashes(1);
+        // The next regular lesson starts exactly at the handoff. The period is fully covered.
+        $this->lesson('16:00', '17:00', 'one_on_three');
+        $this->countClashes(0);
+    }
+
+    public function test_one_student_counts_once_but_all_live_trial_targets_matter_in_both_orders(): void
+    {
+        foreach ([71 => ['one_on_three', null], 72 => [null, 'one_on_three']] as $teacher => [$first, $second]) {
+            $course = $this->lesson(type: 'trial', teacher: $teacher, target: $first);
+            $student = DB::table('StudentClass')->where('ID', $course)->value('StudentID');
+            $this->lesson(type: 'trial', teacher: $teacher, student: $student, target: $second);
+            $this->lesson(type: 'trial', teacher: $teacher);
+            $this->countClashes(0);
+            $this->lesson(type: 'trial', teacher: $teacher);
+            $this->countClashes(0);
+        }
+        $this->lesson(type: 'trial');
+        $this->countClashes(1);
+    }
+
+    public function test_a_short_trial_target_cannot_cover_the_rest_of_the_same_students_long_trial(): void
+    {
+        $c = $this->lesson('15:00', '17:00', 'trial');
+        $student = DB::table('StudentClass')->where('ID', $c)->value('StudentID');
+        $this->lesson(type: 'trial', student: $student, target: 'one_on_three');
+        $this->lesson('15:00', '17:00', 'trial');
+        $this->countClashes(1);
+    }
+
     public function test_targeted_trials_may_share_a_three_seat_slot(): void
     {
         $this->lesson(type: 'one_on_three');
