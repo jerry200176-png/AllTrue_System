@@ -387,6 +387,7 @@ class AdminDuplicateSessionController extends Controller
             'dry_run' => ['sometimes', 'required', 'boolean'],
             'session_ids' => ['nullable', 'array'],
             'session_ids.*' => ['integer', 'min:1'],
+            'preview_token' => ['nullable', 'string', 'size:64'],
         ]);
 
         try {
@@ -401,6 +402,7 @@ class AdminDuplicateSessionController extends Controller
             ? collect((array) $input['session_ids'])->map(static fn ($id): int => (int) $id)->unique()->sort()->values()->all()
             : null;
         $actorId = (int) ($request->attributes->get('auth_user')->id ?? 0);
+        $previewToken = is_string($input['preview_token'] ?? null) ? $input['preview_token'] : null;
 
         $result = $resolver->run(
             $groupId,
@@ -411,7 +413,8 @@ class AdminDuplicateSessionController extends Controller
             trim((string) $input['reason']),
             $dryRun,
             $shownIds,
-            $actorId
+            $actorId,
+            $previewToken
         );
 
         return response()->json($result['body'], $result['status']);

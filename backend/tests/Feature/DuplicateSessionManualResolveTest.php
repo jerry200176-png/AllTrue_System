@@ -86,8 +86,8 @@ final class DuplicateSessionManualResolveTest extends TestCase
             'updated_at' => now(),
         ]);
 
-        // 1. Default preview (no dry_run) lists exact session to cancel and ledger to reverse without writing.
-        $this->withToken($this->superToken)
+        // 1. Default preview (no dry_run) lists exact session to cancel, ledger to reverse, and preview_token without writing.
+        $preview = $this->withToken($this->superToken)
             ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve", [
                 'keep_student_class_id' => $keepSc->ID,
                 'reason' => '管理員核對後保留舊合約',
@@ -118,15 +118,19 @@ final class DuplicateSessionManualResolveTest extends TestCase
                     'will_reverse' => true,
                 ]],
             ]);
+        $token = $preview->json('preview_token');
+        $this->assertIsString($token);
+        $this->assertSame(64, strlen($token));
         $this->assertSame('attended', strtolower((string) $dropSession->fresh()->Status));
 
-        // 2. Confirm (dry_run: false) cancels dropped session, reverses ledger with recognized source, recomputes counters, writes audit.
+        // 2. Confirm (dry_run: false) with preview_token cancels dropped session, reverses ledger with recognized source, recomputes counters, writes audit.
         $this->withToken($this->superToken)
             ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve", [
                 'keep_student_class_id' => $keepSc->ID,
                 'reason' => '管理員核對後保留舊合約',
                 'dry_run' => false,
                 'session_ids' => [$keepSession->id, $dropSession->id],
+                'preview_token' => $token,
             ])
             ->assertOk()
             ->assertJson([
@@ -350,14 +354,102 @@ final class DuplicateSessionManualResolveTest extends TestCase
             'created_at' => now(),
             'updated_at' => now(),
         ]);
+        $previewD = $this->withToken($this->superToken)
+            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupIdD}/manual-resolve", [
+                'keep_student_class_id' => $keepScD->ID,
+                'reason' => str_repeat('理', 180),
+            ])
+            ->assertOk();
         $this->withToken($this->superToken)
             ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupIdD}/manual-resolve", [
                 'keep_student_class_id' => $keepScD->ID,
                 'reason' => str_repeat('理', 180),
                 'dry_run' => false,
+                'preview_token' => $previewD->json('preview_token'),
             ])
             ->assertOk()
             ->assertJson(['eligible' => true, 'cancelled_count' => 1, 'reversed_count' => 1]);
+    }
+
+    public function test_requires_fresh_preview_token_and_refuses_foreign_package_owner(): void
+    {
+        [$groupId, $keepSc, $dropSc, , $dropSession] = $this->seedGhostManualReviewPair('2026-11-22', '14:00');
+        $preview = $this->withToken($this->superToken)
+            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve", [
+                'keep_student_class_id' => $keepSc->ID,
+                'reason' => '測試預覽憑證',
+            ])
+            ->assertOk();
+        $token = (string) $preview->json('preview_token');
+
+        // Missing preview_token returns 409 stale_preview and mutates nothing.
+        $this->withToken($this->superToken)
+            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve", [
+                'keep_student_class_id' => $keepSc->ID,
+                'reason' => '測試預覽憑證',
+                'dry_run' => false,
+            ])
+            ->assertStatus(409)
+            ->assertJson(['code' => 'stale_preview']);
+        $this->assertSame('attended', strtolower((string) $dropSession->fresh()->Status));
+
+        // Ledger change between preview and confirm invalidates the preview_token (409 stale_preview).
+        DB::table('session_deduction_ledger')->insert([
+            'student_class_id' => $dropSc->ID,
+            'class_session_id' => $dropSession->id,
+            'event_type' => 'deduct',
+            'source' => 'attendance',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $this->withToken($this->superToken)
+            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve", [
+                'keep_student_class_id' => $keepSc->ID,
+                'reason' => '測試預覽憑證',
+                'dry_run' => false,
+                'preview_token' => $token,
+            ])
+            ->assertStatus(409)
+            ->assertJson(['code' => 'stale_preview']);
+        $this->assertSame('attended', strtolower((string) $dropSession->fresh()->Status));
+
+        // Foreign package owner on a member contract is refused without mutating the foreign package.
+        $otherStudent = Student::create([
+            'name' => '外來學生',
+            'CampusID' => $this->campus->id,
+            'ClassID' => 1,
+            'enable' => 1,
+            'MDT' => now(),
+            'Notify_Token' => '',
+        ]);
+        $foreignPkg = CoursePackage::create([
+            'student_id' => $otherStudent->id,
+            'campus_id' => $this->campus->id,
+            'name' => '他人方案',
+            'billing_mode' => CoursePackage::BILLING_MODE_SESSION,
+            'total_sessions' => 8,
+            'remaining_sessions' => 8,
+            'used_sessions' => 0,
+            'rate' => 500,
+            'rate_unit' => 'session',
+            'class_type' => 'one_on_one',
+            'paid' => true,
+            'stop' => false,
+            'enabled' => true,
+        ]);
+        [$groupIdF, $keepScF, $dropScF, , $dropSessionF] = $this->seedGhostManualReviewPair('2026-11-23', '15:00');
+        $dropScF->update(['PackageID' => $foreignPkg->id]);
+        $resF = $this->withToken($this->superToken)
+            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupIdF}/manual-resolve", [
+                'keep_student_class_id' => $keepScF->ID,
+                'reason' => '外來方案應拒絕',
+                'dry_run' => false,
+            ])
+            ->assertStatus(422)
+            ->assertJson(['eligible' => false]);
+        $this->assertContains('foreign_package_owner', array_column($resF->json('refusals'), 'code'));
+        $this->assertSame('attended', strtolower((string) $dropSessionF->fresh()->Status));
+        $this->assertSame(8, (int) $foreignPkg->fresh()->remaining_sessions);
     }
 
     public function test_refuses_non_manual_review_group_and_stale_session_ids(): void

@@ -42,6 +42,7 @@ final class DuplicateSessionManualResolveService
         bool $dryRun,
         ?array $shownIds,
         int $actorId,
+        ?string $previewToken = null,
     ): array {
         $loadGroupRows = static function (bool $locking = false) use ($studentId, $date, $time) {
             $query = DB::table('ClassSession as cs')
@@ -96,6 +97,7 @@ final class DuplicateSessionManualResolveService
             $dryRun,
             $shownIds,
             $actorId,
+            $previewToken,
             $scIds,
             $lockSessionIds,
             $loadGroupRows,
@@ -144,6 +146,16 @@ final class DuplicateSessionManualResolveService
             foreach ($rows as $row) {
                 $sid = (int) $row->id;
                 $scId = (int) $row->StudentClassID;
+                $rowPkgId = (int) ($row->PackageID ?? 0);
+                if ($rowPkgId > 0) {
+                    $pkgOwner = DB::table('course_packages')->where('id', $rowPkgId)->sharedLock()->value('student_id');
+                    if ($pkgOwner === null || (int) $pkgOwner !== $studentId) {
+                        $addRefusal('foreign_package_owner', "合約 #{$scId} 連到非本人的共用方案，請先釐清歸屬", [
+                            'class_session_id' => $sid,
+                            'student_class_id' => $scId,
+                        ]);
+                    }
+                }
                 if ($scId === $keepScId) {
                     $keptSessionIds[] = $sid;
                     continue;
@@ -240,6 +252,20 @@ final class DuplicateSessionManualResolveService
                 ];
             }
 
+            $expectedToken = $this->computePreviewToken($groupSummary, $rows, $deductionsToReverse);
+            if (!$dryRun && ($previewToken === null || !hash_equals($expectedToken, $previewToken))) {
+                return [
+                    'status' => 409,
+                    'body' => [
+                        'dry_run' => false,
+                        'eligible' => false,
+                        'code' => 'stale_preview',
+                        'message' => '群組狀態已於預覽後變動或缺少預覽憑證，請重新預覽後再確認',
+                        'preview_token' => $expectedToken,
+                    ],
+                ];
+            }
+
             $cancelledCount = 0;
             $alreadyCancelledCount = 0;
             $reversedCount = 0;
@@ -318,6 +344,7 @@ final class DuplicateSessionManualResolveService
                     'dry_run' => $dryRun,
                     'eligible' => true,
                     'refusals' => [],
+                    'preview_token' => $expectedToken,
                     'group' => $groupSummary,
                     'sessions_to_cancel' => $sessionsToCancel,
                     'deductions_to_reverse' => $deductionsToReverse,
@@ -328,6 +355,34 @@ final class DuplicateSessionManualResolveService
                 ]),
             ];
         }, DeadlockRetry::ATTEMPTS);
+    }
+
+    /**
+     * Bind confirm execution to exact locked group rows and ledger state observed during preview.
+     *
+     * @param  array<string, mixed>  $groupSummary
+     * @param  \Illuminate\Support\Collection<int, object>  $rows
+     * @param  list<array<string, mixed>>  $deductionsToReverse
+     */
+    private function computePreviewToken(array $groupSummary, $rows, array $deductionsToReverse): string
+    {
+        $payload = [
+            'group' => $groupSummary,
+            'rows' => $rows->map(static fn (object $r): array => [
+                'id' => (int) $r->id,
+                'sc' => (int) $r->StudentClassID,
+                'status' => strtolower((string) $r->Status),
+                'stop' => (int) $r->Stop,
+                'pkg' => (int) ($r->PackageID ?? 0),
+                'start' => (string) ($r->StartDate ?? ''),
+                'count' => (int) ($r->SessionCount ?? 0),
+            ])->values()->all(),
+            'deductions' => $deductionsToReverse,
+        ];
+
+        $key = (string) (config('app.key') ?: 'alltrue-duplicate-manual-resolve-preview-v1');
+
+        return hash_hmac('sha256', json_encode($payload, JSON_THROW_ON_ERROR), $key);
     }
 
     private function isRestorable(int $courseId): bool
