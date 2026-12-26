@@ -67,9 +67,15 @@ describe('shared plan receipts', () => {
   });
 
   it.each([{ member_id: 3 }, { package_id: 9 }, { campus_id: 2 }, { student_id: 12 }, { used_sessions: null },
-    { changes: [] }, { total_sessions: null }, { remaining_sessions: null }, { editable: false }])('rejects unsafe or incomplete reads %j', async patch => {
+    { changes: [] }, { total_sessions: null }, { remaining_sessions: null }, { remaining_sessions: 8 }, { editable: false }])('rejects unsafe or incomplete reads %j', async patch => {
     getPackageSessionHistory.mockResolvedValueOnce({ ...view, ...patch });
     await expect((await start()).submit('add', 1, owns)).rejects.toThrow();
+    expect(updatePackage).not.toHaveBeenCalled();
+  });
+
+  it('does not post a renewal that still leaves the plan below its used count', async () => {
+    getPackageSessionHistory.mockResolvedValueOnce({ ...view, used_sessions: 13, remaining_sessions: 0 });
+    await expect((await start()).submit('add', 2, owns)).rejects.toThrow('總堂數不可小於');
     expect(updatePackage).not.toHaveBeenCalled();
   });
 

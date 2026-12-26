@@ -51,6 +51,7 @@ export function usePackageSessionChange(activeCourse, campus, role) {
         history.value.error = '找不到方案已用堂數，請重新核對';
         return;
       }
+      if (data.remaining_sessions !== Math.max(0, data.total_sessions - data.used_sessions)) throw new Error();
       history.value.data = data;
     } catch {
       if (owns()) history.value.error = '暫時無法核對各期堂數';
@@ -73,6 +74,7 @@ export function usePackageSessionChange(activeCourse, campus, role) {
     if (!scope() || !ownsForm() || !data?.editable) throw new Error(state.error || inactive);
     const next = computePackageNextTotal({ mode, value, currentTotal: data.total_sessions, usedSessions: data.used_sessions });
     if (!next.ok) throw new Error(next.error);
+    if (next.nextTotal < data.used_sessions) throw new Error('總堂數不可小於已使用堂數');
     if (next.nextTotal > 999) throw new Error('方案總堂數上限為 999 堂');
     if (next.nextTotal === data.total_sessions) throw new Error('總堂數未變更');
     const action = mode === 'set' ? 'set' : 'renew';
@@ -90,6 +92,7 @@ export function usePackageSessionChange(activeCourse, campus, role) {
       if (!scope() || !ownsForm()) return null;
       const row = response?.change;
       if (!receipt(row) || row.kind !== action || row.total_before !== data.total_sessions || row.total_after !== next.nextTotal
+        || row.remaining_before !== data.remaining_sessions
         || row.revision <= data.revision || typeof response.replayed !== 'boolean') throw new Error();
       state.data = null; // Only a fresh read can open a second operation.
       const title = response.replayed ? '已確認上次紀錄，未重複加堂' : action === 'set' ? '共用堂數已更正' : '共用方案已續課';

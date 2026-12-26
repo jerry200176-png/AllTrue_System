@@ -928,7 +928,7 @@
             <Input :disabled="addSessionsSubmitting" id="student-renew-end" v-model="tutoringEndDate" type="date" :min="addSessionStartDate" :class="STUDENT_EDITOR_INPUT" />
           </div>
           <PackageRenewalHistory v-if="isPackageMember(selectedCourse)" :state="packageHistory" :value="addSessionCount"
-            :disabled="addSessionsSubmitting" @reload="addSessionsError = ''; reloadHistory()" />
+            :disabled="addSessionsSubmitting" @reload="addSessionsError = ''; addSessionCount = ''; reloadHistory()" />
           <p v-else-if="addSessionCount > 0" :class="['tw:m-0', dataTable.sub]">
             <template v-if="isTutoringCourse(selectedCourse)">下一期費用：<strong>0 元，無須繳費</strong></template>
             <template v-else>
@@ -3758,12 +3758,12 @@ const submitAddSessions = async () => {
     addSessionsError.value = '請選擇新批次開始日期';
     return;
   }
-  const timeError = renewalTimeError(times);
+  const timeError = isPackageMember(course) ? '' : renewalTimeError(times);
   if (timeError) {
     addSessionsError.value = timeError;
     return;
   }
-  if (submittedPrice != null && (!Number.isFinite(submittedPrice) || submittedPrice < 0)) {
+  if (!isPackageMember(course) && submittedPrice != null && (!Number.isFinite(submittedPrice) || submittedPrice < 0)) {
     addSessionsError.value = '請輸入有效的單堂費用';
     return;
   }

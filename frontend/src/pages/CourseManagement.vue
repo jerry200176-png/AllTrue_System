@@ -1154,7 +1154,7 @@
       :is-package-mode="isPackageMember(purchaseCourse)"
       :is-trial-mode="purchaseCourse?.class_type === 'trial'"
       :history="packageHistory"
-      @reload="purchaseError = ''; reloadHistory()"
+      @reload="purchaseError = ''; purchaseForm.sessions = ''; reloadHistory()"
       @close="!purchaseSubmitting && (showPurchaseModal = false)"
       @submit="submitPurchaseSessions"
     />
@@ -3534,12 +3534,12 @@ async function submitPurchaseSessions() {
     purchaseError.value = '請選擇新批次開始日期';
     return;
   }
-  const timeError = renewalTimeError(times);
+  const timeError = isPackage ? '' : renewalTimeError(times);
   if (timeError) {
     purchaseError.value = timeError;
     return;
   }
-  if (pricePerSession != null && (!Number.isFinite(pricePerSession) || pricePerSession < 0)) {
+  if (!isPackage && pricePerSession != null && (!Number.isFinite(pricePerSession) || pricePerSession < 0)) {
     purchaseError.value = '請輸入有效的單堂費用';
     return;
   }
