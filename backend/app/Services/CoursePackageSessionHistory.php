@@ -20,22 +20,45 @@ final class CoursePackageSessionHistory
 
     public function history(Request $request, int $id): JsonResponse
     {
-        $memberId = (int) $request->validate(['changes_for_member' => 'required|integer|min:1'])['changes_for_member'];
+        $input = $request->validate([
+            'changes_for_member' => 'required|integer|min:1',
+            'preview_action' => 'required_with:quantity|in:renew,set',
+            'quantity' => 'required_with:preview_action|integer|between:1,999',
+        ]);
 
-        return DB::transaction(function () use ($request, $id, $memberId) {
+        return DB::transaction(function () use ($request, $id, $input) {
+            $memberId = (int) $input['changes_for_member'];
             $pkg = $this->package($request, $id, false);
             $editable = $this->editable($pkg, $memberId, false);
             $plan = $this->planning->summarize($pkg);
-            $rows = $this->scoped($pkg)->latest('id')->get();
-            return response()->json([
+            $history = $this->scoped($pkg)->latest('id');
+            $state = [
                 'package_id' => $id, 'member_id' => $memberId, 'campus_id' => (int) $pkg->campus_id,
                 'student_id' => (int) $pkg->student_id,
                 'total_sessions' => (int) $pkg->total_sessions, 'used_sessions' => (int) $plan['actual_consumed'],
                 'remaining_sessions' => (int) $plan['remaining_sessions'], 'editable' => $editable,
-                'revision' => (int) ($rows->first()->id ?? 0),
-                'changes' => $rows->map(fn ($row) => $this->receipt($row))->all(),
-            ])->header('Cache-Control', 'private, no-store');
+            ];
+            if (isset($input['preview_action'])) {
+                $target = self::target($input['preview_action'], (int) $input['quantity'], $state['total_sessions']);
+                abort_if(!$editable || $target > 999 || $target === $state['total_sessions'] || $target < $state['used_sessions'],
+                    422, '請核對本次堂數');
+                $state['revision'] = (int) ($history->value('id') ?? 0);
+                $state['forecast'] = [
+                    'action' => $input['preview_action'], 'quantity' => (int) $input['quantity'],
+                    'total' => $target, 'remaining' => $target - $state['used_sessions'],
+                ];
+            } else {
+                $rows = $history->get();
+                $state['revision'] = (int) ($rows->first()->id ?? 0);
+                $state['changes'] = $rows->map(fn ($row) => $this->receipt($row))->all();
+            }
+            return response()->json($state)->header('Cache-Control', 'private, no-store');
         });
+    }
+
+    private static function target(string $action, int $quantity, int $before): int
+    {
+        return $action === 'renew' ? $before + $quantity : $quantity;
     }
 
     private function package(Request $request, int $id, bool $lock): CoursePackage
@@ -92,7 +115,7 @@ final class CoursePackageSessionHistory
         ] : []));
         $change = $data['session_change'] ?? null;
         if ($change) {
-            $target = ($change['action'] === 'renew' ? (int) $change['expected_total'] : 0) + (int) $change['quantity'];
+            $target = self::target($change['action'], (int) $change['quantity'], (int) $change['expected_total']);
             abort_if(count($request->all()) !== 2 || (int) $data['total_sessions'] !== $target, 422, '請單獨核對本次堂數');
         }
         $actor = (int) ($request->attributes->get('auth_user')->id ?? 0);

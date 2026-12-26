@@ -27,19 +27,38 @@
 </template>
 
 <script setup>
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { getPackageSessionHistory } from '../../lib/coursePackagesApi.js';
+import { captureRequestScope } from '../../lib/requestScope.js';
 import { Button } from '../ui/button';
 import { Card } from '../ui/card';
 
 const props = defineProps({ state: { type: Object, required: true }, value: [Number, String], correcting: Boolean, disabled: Boolean, readonly: Boolean });
 defineEmits(['reload']);
 const data = computed(() => props.state.data);
-const preview = computed(() => {
-  const plan = data.value;
-  const count = Number(props.value);
-  if (props.readonly || !plan?.editable || !Number.isInteger(count) || count < 1) return null;
-  const total = props.correcting ? count : plan.total_sessions + count;
-  if (total > 999 || total < plan.used_sessions || total === plan.total_sessions) return null;
-  return String(total - plan.used_sessions);
-});
+const preview = ref('');
+watch([data, () => props.value, () => props.correcting, () => props.readonly], ([plan, value, correcting, readonly], _, cleanup) => {
+  preview.value = '';
+  const quantity = Number(value);
+  if (readonly || !plan?.editable || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 999) return;
+  const action = correcting ? 'set' : 'renew';
+  const scope = captureRequestScope();
+  const controller = new AbortController();
+  const timer = setTimeout(async () => {
+    if (!scope()) return;
+    try {
+      const response = await getPackageSessionHistory(plan.package_id, plan.member_id, { action, quantity }, controller.signal);
+      if (!scope() || controller.signal.aborted) return;
+      const fields = ['revision', 'package_id', 'member_id', 'student_id', 'campus_id', 'total_sessions', 'used_sessions', 'remaining_sessions', 'editable'];
+      const row = response?.forecast;
+      if (!fields.every(key => response?.[key] === plan[key]) || row?.action !== action || row.quantity !== quantity
+        || !Number.isSafeInteger(row.total) || row.total < 1 || row.total > 999
+        || !Number.isSafeInteger(row.remaining) || row.remaining < 0 || row.remaining > row.total) return;
+      preview.value = String(row.remaining);
+    } catch {
+      // Never estimate a balance from an old snapshot. Submit checks the current revision and usage under lock.
+    }
+  }, 250);
+  cleanup(() => { clearTimeout(timer); controller.abort(); });
+}, { immediate: true, flush: 'sync' });
 </script>

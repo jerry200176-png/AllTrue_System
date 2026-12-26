@@ -21,7 +21,7 @@ beforeEach(() => {
   getPackageSessionHistory.mockReset().mockResolvedValue(view);
   updatePackage.mockReset().mockResolvedValue({ replayed: false, change });
 });
-afterEach(() => { scope.stop(); localStorage.removeItem('alltrue_session'); });
+afterEach(() => { vi.useRealTimers(); scope.stop(); localStorage.removeItem('alltrue_session'); });
 async function start() {
   const model = scope.run(() => usePackageSessionChange(() => current.value, () => campus.value, () => 'director'));
   await flushPromises();
@@ -103,9 +103,13 @@ describe('shared plan receipts', () => {
   });
 
   it('shows distinct renewals and corrections, including a real zero, without inventing old periods', async () => {
+    vi.useFakeTimers();
+    getPackageSessionHistory.mockResolvedValueOnce({ ...view, forecast: { action: 'set', quantity: 7, total: 7, remaining: 0 } });
     const correction = { ...change, kind: 'set', amount: -3, remaining_after: 0, total_after: 7 };
     const wrapper = mount(PackageRenewalHistory, { props: { state: { data: { ...view, changes: [correction, first] } }, value: 7, correcting: true } });
     expect(wrapper.text()).toContain('目前共用總堂數 10 堂')
+    await vi.advanceTimersByTimeAsync(251);
+    expect(getPackageSessionHistory).toHaveBeenCalledWith(8, 6, { action: 'set', quantity: 7 }, expect.any(AbortSignal));
     expect(wrapper.text()).toContain('預計可用 0 堂');
     expect(wrapper.get('li').text()).toContain('總堂數調整 10 → 7 堂');
     expect(wrapper.text()).toContain('2026-12-23 · 續課 +4 堂');
@@ -114,6 +118,27 @@ describe('shared plan receipts', () => {
     expect(wrapper.text()).toContain('尚無分期紀錄');
     expect(wrapper.text()).not.toContain('預計可用');
     expect(wrapper.findAll('li')).toHaveLength(0);
+    wrapper.unmount();
+  });
+
+  it('shows only the current server balance and discards stale replies on value or revision changes', async () => {
+    vi.useFakeTimers();
+    let finish;
+    getPackageSessionHistory.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const wrapper = mount(PackageRenewalHistory, { props: { state: { data: view }, value: 7 } });
+    await vi.advanceTimersByTimeAsync(251);
+    await wrapper.setProps({ value: 8 });
+    const forecast = { ...view, forecast: { action: 'renew', quantity: 8, total: 18, remaining: 11 } };
+    getPackageSessionHistory.mockResolvedValueOnce(forecast);
+    await vi.advanceTimersByTimeAsync(251);
+    finish({ ...view, forecast: { action: 'renew', quantity: 7, total: 17, remaining: 10 } });
+    await flushPromises();
+    expect(wrapper.text()).toContain('預計可用 11 堂');
+    await wrapper.setProps({ value: 9 });
+    expect(wrapper.text()).not.toContain('預計可用');
+    getPackageSessionHistory.mockResolvedValueOnce({ ...forecast, revision: 39, forecast: { action: 'renew', quantity: 9, total: 19, remaining: 12 } });
+    await vi.advanceTimersByTimeAsync(251);
+    expect(wrapper.text()).not.toContain('預計可用');
     wrapper.unmount();
   });
 });

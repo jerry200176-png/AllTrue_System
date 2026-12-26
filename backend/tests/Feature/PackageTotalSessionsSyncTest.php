@@ -436,4 +436,25 @@ class PackageTotalSessionsSyncTest extends TestCase
         $this->assertSame($before, $snapshot());
         $this->assertDatabaseCount('course_package_session_changes', 0);
     }
+
+    public function test_renewal_preview_uses_ledger_without_recording_a_change(): void
+    {
+        $token = $this->createDirectorToken();
+        [$pkg, $members] = $this->createPackageWithMembers(4, 2);
+        $member = $members[0]->ID;
+        $url = "/api/v1/course-packages/{$pkg->id}?changes_for_member={$member}";
+        $lesson = ClassSession::where('StudentClassID', $member)->oldest('id')->firstOrFail();
+        \App\Services\PackageDeductionService::deductUnderSlotRule($pkg->id, $member, $lesson->id);
+        $this->withToken($token)->getJson($url . '&preview_action=renew&quantity=6')->assertOk()
+            ->assertJsonPath('forecast', ['action' => 'renew', 'quantity' => 6, 'total' => 10, 'remaining' => 9])
+            ->assertJsonPath('remaining_sessions', 3)->assertJsonMissingPath('changes');
+        $this->withToken($token)->getJson($url . '&preview_action=set&quantity=1')->assertOk()
+            ->assertJsonPath('forecast.remaining', 0);
+        foreach (['preview_action=set', 'quantity=1', 'preview_action=renew&quantity=999', 'preview_action=set&quantity=4'] as $query) {
+            $this->withToken($token)->getJson($url . '&' . $query)->assertUnprocessable();
+        }
+        $this->assertSame(4, (int) $pkg->fresh()->total_sessions);
+        $this->assertDatabaseCount('course_package_session_changes', 0);
+        $this->assertSame(1, DB::table('package_session_ledger')->where('package_id', $pkg->id)->count());
+    }
 }

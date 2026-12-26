@@ -64,9 +64,14 @@ export async function previewSingleCoursePackageConversion(studentClassId) {
   return handleResponse(res);
 }
 
-export async function getPackageSessionHistory(id, memberId) {
-  const res = await fetch(`${API_BASE}/course-packages/${id}?changes_for_member=${memberId}`, {
-    headers: authHeaders(), cache: 'no-store',
+export async function getPackageSessionHistory(id, memberId, forecast, signal) {
+  const params = new URLSearchParams({ changes_for_member: String(memberId) });
+  if (forecast) {
+    params.set('preview_action', forecast.action);
+    params.set('quantity', String(forecast.quantity));
+  }
+  const res = await fetch(`${API_BASE}/course-packages/${id}?${params}`, {
+    headers: authHeaders(), cache: 'no-store', signal,
   });
   return handleResponse(res);
 }
