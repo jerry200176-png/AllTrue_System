@@ -88,6 +88,8 @@ Route::middleware(['role:director', 'require_campus', 'require_password_change']
     Route::get('schedule-chain', [\App\Http\Controllers\RescheduleChainController::class, 'show']);
     Route::post('schedule-chain/plan', [\App\Http\Controllers\RescheduleChainController::class, 'plan'])->middleware('throttle:30,1');
     Route::post('schedule-chain/apply', [\App\Http\Controllers\RescheduleChainController::class, 'apply'])->middleware('throttle:30,1');
+    Route::post('assistant-sentences', [\App\Http\Controllers\AssistantSentenceController::class, 'store'])->middleware('throttle:60,1');
+    Route::patch('assistant-sentences/{id}', [\App\Http\Controllers\AssistantSentenceController::class, 'update'])->whereNumber('id')->middleware('throttle:60,1');
     Route::get('scheduling-notes', [\App\Http\Controllers\RescheduleChainController::class, 'indexNotes']);
     Route::post('scheduling-notes', [\App\Http\Controllers\RescheduleChainController::class, 'storeNote']);
     Route::delete('scheduling-notes/{id}', [\App\Http\Controllers\RescheduleChainController::class, 'destroyNote'])->whereNumber('id');

@@ -8,6 +8,7 @@ const reply = (body, status = 200) => ({ ok: status < 400, status, json: async (
 const row = { id: 7, student_class_id: 70, student_id: 1, student_name: '王小明', session_date: '2026-12-30', start_time: '16:00', end_time: '18:00', status: 'scheduled' };
 const lessons = () => reply({ api_kind: 'projection', completeness: 'full', data: [row] });
 let reads;
+let kept; // what was recorded: [method, url, body]
 let projection;
 let pilot;
 let view;
@@ -27,10 +28,16 @@ describe('DirectorAssistant (#6468)', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-24T10:00:00+08:00') });
     reads = [];
+    kept = [];
     pilot = () => reply({ enabled: true });
     projection = lessons;
     vi.stubGlobal('fetch', vi.fn(async (url, options) => {
-      expect(options?.method ?? 'GET').toBe('GET'); // it never writes
+      if (url.startsWith('/api/v1/assistant-sentences')) {
+        expect(options.headers.Authorization).toBe('Bearer test-token');
+        kept.push([options.method, url, JSON.parse(options.body)]);
+        return reply({ id: 41, key: 'k41' }, 201);
+      }
+      expect(options?.method ?? 'GET').toBe('GET'); // it never writes anything else
       reads.push(url);
       return url.includes('/schedule-chain') ? pilot(url) : projection(url);
     }));
@@ -207,6 +214,61 @@ describe('DirectorAssistant (#6468)', () => {
     projection = lessons;
     await send('王小明 下週三 請假');
     expect(navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the kind of every sentence, whether it was understood and what it opened', async () => {
+    await open();
+    const sentences = [
+      ['王小明 下週三 請假', true, 'leave', 'leave', true, 'week'], ['王小明 下週三 改 週五 18:00', true, 'reschedule', 'reschedule', true, 'week', true],
+      ['點名', true, 'attendance', 'attendance', null, 'none'], ['請假', true, 'leave-list', 'leave-list', null, 'none'],
+      ['王小明', true, null, 'student-only', true, 'none'], ['王小明 昨天 請假', true, null, 'leave', true, 'near'], // read in full, only the day says no
+      ['王小明 下週三 不請假', false, null, 'leave', true, 'week'], ['你好', false, null, 'not_understood', false, 'none'],
+      ['王曉明 下週三 請假', false, null, 'leave', false, 'week'],
+    ];
+    for (const [sentence] of sentences) await send(sentence);
+    expect(kept).toEqual(sentences.map(([, understood, action, intent, student, day, time = false]) => ['POST', '/api/v1/assistant-sentences',
+      { branch_id: 3, intent, has_student: student, date_kind: day, has_time: time, has_teacher: false, has_subject: false, understood, action }]));
+  });
+
+  it('never sends any word of the sentence, whatever is in it', async () => {
+    await open();
+    const words = ['王小明', '小明明', 'Zoe Wu', '+886 977 977 977', '測試市範例路 88 號 5 樓', '氣喘住院，爸媽離婚'];
+    for (const sentence of [`${words.join(' ')} 請假`, words.join(' '), `點名 ${words.join(' ')}`, ...words]) await send(sentence);
+    expect(kept).toHaveLength(9);
+    const sent = JSON.stringify(kept);
+    for (const word of words) for (let i = 0; i < word.length - 1; i += 1) expect(sent).not.toContain(word.slice(i, i + 2));
+  });
+
+  it('reports how the dialog ended on the same record, in order', async () => {
+    await open();
+    await send('王小明 下週三 請假');
+    const { report } = view.emitted('navigate')[0][0].action;
+    report('cancelled');
+    await report('confirmed');
+    expect(kept.slice(1)).toEqual(['cancelled', 'confirmed'].map((outcome) => ['PATCH', '/api/v1/assistant-sentences/41', { branch_id: 3, outcome, key: 'k41' }]));
+  });
+
+  it('keeps a sentence nobody could judge as unknown, also for the campus it was typed in', async () => {
+    await open();
+    projection = () => reply({}, 500);
+    await send('王小明 下週三 請假');
+    let answer;
+    projection = () => new Promise((resolve) => { answer = resolve; });
+    await send('王小明 下週三 請假');
+    await view.setProps({ branchId: 4 });
+    answer(lessons());
+    await flushPromises();
+    expect(kept.map(([, , body]) => [body.branch_id, body.understood])).toEqual([[3, null], [3, null]]);
+  });
+
+  it('answers as usual when the record cannot be kept', async () => {
+    await open();
+    const usual = fetch;
+    vi.stubGlobal('fetch', vi.fn((url, options) => (url.includes('assistant-sentences') ? Promise.reject(new Error('offline')) : usual(url, options))));
+    await send('王小明 下週三 請假');
+    const [[{ action }]] = view.emitted('navigate');
+    expect(action.intent).toBe('leave');
+    await expect(action.report('confirmed')).resolves.toBeUndefined();
   });
 
   it('drops a late answer and all names when the campus changes', async () => {

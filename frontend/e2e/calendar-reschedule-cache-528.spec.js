@@ -23,6 +23,7 @@ async function installCalendar(page, context, { today = '2026-11-09', lessonDate
   const writes = [];
   const projections = [];
   const deletions = [];
+  const sentences = [];
   let exceptions = [];
   if (legacyException) {
     const anchor = { id: 8002, student_course_id: 99, student_id: 1, teacher_id: 5,
@@ -72,6 +73,11 @@ async function installCalendar(page, context, { today = '2026-11-09', lessonDate
       return json({ message: 'Deleted' });
     }
     if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) {
+      // #6468: the assistant keeps the kind of sentence and how it ended; it changes no lesson.
+      if (home && url.pathname.startsWith('/api/v1/assistant-sentences')) {
+        sentences.push(request.postDataJSON());
+        return json({ id: 1, saved: true });
+      }
       // Telemetry has no business effect in this local fixture.
       if (url.pathname === '/api/v1/adoption/events') return route.fulfill({ status: 204, body: '' });
       throw new Error(`Unexpected synthetic write: ${request.method()} ${url.pathname}`);
@@ -96,7 +102,7 @@ async function installCalendar(page, context, { today = '2026-11-09', lessonDate
   if (home) { // the whole app, on the director's home page
     await page.goto('/pilot-mount.html?page=app');
     await dismissOverlays(page);
-    return { writes, projections, deletions };
+    return { writes, projections, deletions, sentences };
   }
   await page.goto('/pilot-mount.html?page=calendar&role=director');
   await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
@@ -106,7 +112,7 @@ async function installCalendar(page, context, { today = '2026-11-09', lessonDate
     await expect(card).toHaveCount(1);
     await expect(card).toHaveAttribute('aria-label', legacyException ? /19:30/ : /20:00/);
   }
-  return { card, writes, projections, deletions };
+  return { card, writes, projections, deletions, sentences };
 }
 
 test('6468: the director can verify an uncertain deletion without a repeat write', async ({ page, context }) => {
@@ -145,9 +151,9 @@ test('6468: the real calendar drops notes when another tab switches the account'
 });
 
 for (const width of [390, 1280]) {
-  test(`6468: one sentence on the home page fills in the usual dialogs and saves nothing, at ${width}px`, async ({ page, context }, info) => {
+  test(`6468: one sentence on the home page fills in the usual dialogs and saves only on confirm, at ${width}px`, async ({ page, context }, info) => {
     await page.setViewportSize({ width, height: 900 });
-    const { writes } = await installCalendar(page, context, { notesPilot: true, home: true });
+    const { writes, sentences } = await installCalendar(page, context, { notesPilot: true, home: true });
     const assistant = page.getByTestId('director-assistant');
     const box = assistant.getByRole('textbox', { name: '跟主任助理說要做什麼' });
     await expect(box).toBeVisible();
@@ -175,6 +181,7 @@ for (const width of [390, 1280]) {
     await page.screenshot({ path: info.outputPath('filled.png') });
     await move.getByRole('button', { name: '取消', exact: true }).click();
     await expect(move).toBeHidden();
+    await expect.poll(() => sentences.map((x) => x.outcome ?? [x.understood, x.action])).toEqual([[true, null], [true, 'leave-list'], [true, 'reschedule'], 'cancelled']);
 
     // Back home and again: the kept-alive calendar goes to another week and opens that lesson.
     await page.goBack();
@@ -184,6 +191,19 @@ for (const width of [390, 1280]) {
     await expect(leave).toContainText('請假');
     await expect(leave.locator('input[type="date"]')).toHaveValue('2026-11-16');
     expect(writes).toHaveLength(0);
+    await leave.getByRole('button', { name: '取消', exact: true }).click();
+
+    // Confirmed in the usual dialog: only then is the lesson moved, and the record says so.
+    await page.goBack();
+    await box.fill('Synthetic Move 週一 改 週五 18:00');
+    await box.press('Enter');
+    const saved = page.waitForEvent('dialog');
+    const submit = move.getByRole('button', { name: '確認調課', exact: true }).click();
+    await (await saved).accept();
+    await submit;
+    expect(writes).toHaveLength(1);
+    expect(JSON.stringify(sentences)).not.toMatch(/Synthetic|週/); // the kind of sentence, never its words
+    await expect.poll(() => sentences.slice(-2).map((x) => x.outcome ?? x.action)).toEqual(['reschedule', 'confirmed']);
   });
 }
 
