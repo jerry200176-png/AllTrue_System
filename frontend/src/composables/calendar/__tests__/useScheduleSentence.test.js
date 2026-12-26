@@ -183,6 +183,7 @@ describe('useScheduleSentence (#6468)', () => {
     it('a second sentence takes over from a dialog left open: each gets its own ending', async () => {
       const { deps, committed, report, form } = await begin('reschedule');
       const second = vi.fn();
+      const firstForm = form.value;
       deps.action.value = { ...move, report: second };
       await nextTick();
       deps.lastCalendarFetch.value = fresh();
@@ -191,6 +192,9 @@ describe('useScheduleSentence (#6468)', () => {
       committed(form.value);
       expect(second.mock.calls).toEqual([['confirmed']]);
       expect(report).toHaveBeenCalledTimes(1);
+      committed(firstForm); // the first save was still on its way
+      expect(report.mock.calls).toEqual([['cancelled'], ['confirmed']]);
+      expect(second).toHaveBeenCalledTimes(1);
     });
 
     it('leaving a kept-alive calendar while it loads counts as not opened at once', async () => {

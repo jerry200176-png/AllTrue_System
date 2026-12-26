@@ -22,23 +22,25 @@ export function useScheduleSentence({
   let pending = false; // it has neither opened a dialog nor said why not
   let timer = null;
   let staleFetch = null; // what the kept-alive page already had when the action arrived
-  let opened = null; // the dialog this opened: { wanted, form, show, closed }
+  let opened = null; // the dialog this opened and nobody closed yet: { wanted, show }
+  const byForm = new WeakMap(); // every form this filled in, until it is saved: a save may answer long after the dialog is gone
 
   const letGo = () => {
-    if (!opened || opened.closed) return;
-    opened.closed = true; // kept: a save already on its way may still come back
-    opened.wanted.report?.('cancelled');
+    opened?.wanted.report?.('cancelled');
+    opened = null;
   };
   const follow = (wanted, show, form) => {
     letGo(); // the last sentence's dialog, if it was still open
-    opened = { wanted, form, show, closed: false };
+    opened = { wanted, show };
+    byForm.set(form, wanted);
   };
   watch([showLeaveModal, showRescheduleModal], () => { if (opened && !opened.show.value) letGo(); }, { flush: 'sync' });
   /** The form object tells this dialog from one the director opened by hand later. */
   const committed = (form) => {
-    if (!opened || opened.form !== form) return;
-    const { wanted } = opened;
-    opened = null;
+    const wanted = byForm.get(form);
+    if (!wanted) return;
+    byForm.delete(form);
+    if (opened?.wanted === wanted) opened = null;
     const asAsked = wanted.intent === 'leave' ? form.schedule_date === wanted.date
       : form.new_date === wanted.newDate && normalizeTimeTo30(form.new_start) === wanted.newStart;
     wanted.report?.(asAsked ? 'confirmed' : 'changed');
