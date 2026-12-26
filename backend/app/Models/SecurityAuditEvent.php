@@ -39,8 +39,9 @@ final class SecurityAuditEvent
         'canonical_name', 'restore_payload',
         // POP billing-period re-key (in-app #514): request id, YYYY-MM periods and a count; no names.
         'pop_operation_id', 'period_from', 'period_to', 'report_count',
-        // Contract start-date correction (#6627): the two dates, so the earlier value can be put back.
-        'previous_start_date', 'new_start_date',
+        // Contract start-date correction (#6627): the two dates, so the earlier value can be put back,
+        // and a sha256 of the state it checked, so an undo can tell that nothing changed since.
+        'previous_start_date', 'new_start_date', 'state_hash',
     ];
 
     /** Keys whose string value may exceed the usual 120-char cap (bounded; callers must check). */
