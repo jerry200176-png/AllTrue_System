@@ -196,7 +196,8 @@ class PackageDeductionService
         string $eventType,
         string $source,
         ?int $createdBy = null,
-        ?string $note = null
+        ?string $note = null,
+        ?array $slotOverride = null
     ): void {
         $sc = StudentClass::where('ID', $studentClassId)->first();
         if (!$sc || !$sc->isPartOfPackage()) {
@@ -208,13 +209,13 @@ class PackageDeductionService
             return;
         }
 
-        DB::transaction(function () use ($packageId, $studentClassId, $classSessionId, $eventType, $source, $createdBy, $note) {
+        DB::transaction(function () use ($packageId, $studentClassId, $classSessionId, $eventType, $source, $createdBy, $note, $slotOverride) {
             self::lockPackage($packageId);
             if ($eventType === 'deduct') {
                 self::deductUnderSlotRule($packageId, $studentClassId, $classSessionId, $source, $createdBy, $note);
             } elseif ($eventType === 'reverse') {
                 if ($classSessionId && $classSessionId > 0) {
-                    self::handOffGroupSlotDebit($packageId, $classSessionId, $createdBy);
+                    self::handOffGroupSlotDebit($packageId, $classSessionId, $createdBy, $slotOverride);
                 }
                 self::reverseForSession($packageId, $studentClassId, $classSessionId, $source, $createdBy, $note);
             }
@@ -228,22 +229,25 @@ class PackageDeductionService
      * created, or a conversion): the course ledger never knew it, so SessionDeductionService::reverseForSession() has
      * nothing to reverse there. For a group slot (FR-003), handOffGroupSlotDebit() transfers the single slot debit to
      * any remaining active charged sibling before crediting this session; if none remains, credit returns to the pool.
-     * Idempotent.
+     * Pass $slotOverride = ['YYYY-MM-DD', 'HH:MM'] when the caller has already moved the session to a new slot
+     * (e.g. RescheduleSessionService) so handoff inspects the original slot (#6687). Idempotent.
+     *
+     * @param array{0: string, 1: string}|null $slotOverride
      */
     public static function reversePackageOnlyDebit(int $studentClassId, int $classSessionId, string $source,
-        ?int $recordedBy = null, ?string $note = null): bool
+        ?int $recordedBy = null, ?string $note = null, ?array $slotOverride = null): bool
     {
         $packageId = (int) StudentClass::where('ID', $studentClassId)->value('PackageID');
         if ($packageId <= 0) {
             return false;
         }
 
-        return (bool) DB::transaction(function () use ($packageId, $studentClassId, $classSessionId, $source, $recordedBy, $note) {
+        return (bool) DB::transaction(function () use ($packageId, $studentClassId, $classSessionId, $source, $recordedBy, $note, $slotOverride) {
             self::lockPackage($packageId);
             if (self::sessionNet($packageId, $classSessionId) >= 0) {
                 return false;
             }
-            self::handOffGroupSlotDebit($packageId, $classSessionId, $recordedBy);
+            self::handOffGroupSlotDebit($packageId, $classSessionId, $recordedBy, $slotOverride);
             if (!self::reverseForSession($packageId, $studentClassId, $classSessionId, $source, $recordedBy, $note)) {
                 return false;
             }
@@ -256,18 +260,23 @@ class PackageDeductionService
     /**
      * FR-003: before crediting a leaving carrier in a group slot, transfer the single slot debit to an active charged
      * sibling (if one exists and the rest of the slot is not already debited). Caller holds lockPackage($packageId).
+     *
+     * @param array{0: string, 1: string}|null $slotOverride
      */
-    private static function handOffGroupSlotDebit(int $packageId, int $leavingSessionId, ?int $recordedBy = null): void
+    private static function handOffGroupSlotDebit(int $packageId, int $leavingSessionId, ?int $recordedBy = null, ?array $slotOverride = null): void
     {
-        $slot = self::groupSlot($packageId, $leavingSessionId);
+        $slot = self::groupSlot($packageId, $leavingSessionId, $slotOverride);
         if ($slot === null || self::sessionNet($packageId, $leavingSessionId) >= 0) {
             return;
         }
         // Current-state locking read: under REPEATABLE READ, a sibling reversed by a concurrent transaction after this
-        // caller opened its snapshot must not be treated as still attended/charged (#6687).
+        // caller opened its snapshot must not be treated as still attended/charged. Only attended/late lessons or
+        // lessons with an active course-ledger debit (e.g. approved completed / absent-after-attended) may inherit the
+        // slot debit — never a retimed-and-reset package seed later marked absent or uncharged completed (#6687).
         $heir = self::chargedLessons($packageId, $slot, true)->first(
             static fn ($lesson): bool => (int) $lesson->id !== $leavingSessionId
-                && in_array(strtolower((string) $lesson->Status), ['attended', 'completed', 'late', 'absent'], true)
+                && (in_array(strtolower((string) $lesson->Status), ['attended', 'late'], true)
+                    || (int) $lesson->course_net > 0)
         );
         if ($heir !== null && self::slotNet($packageId, $slot, $leavingSessionId, true) >= 0) {
             self::deductForSession(
@@ -440,9 +449,10 @@ class PackageDeductionService
      * (per-member deduction) or when the session has no slot. HH:MM (the StartTimeHM column),
      * because swipe and self-study lessons store seconds in StartTime.
      *
+     * @param array{0: string, 1: string}|null $slotOverride
      * @return array{0: string, 1: string}|null
      */
-    private static function groupSlot(int $packageId, ?int $classSessionId): ?array
+    private static function groupSlot(int $packageId, ?int $classSessionId, ?array $slotOverride = null): ?array
     {
         if (!$classSessionId || $classSessionId <= 0) {
             return null;
@@ -455,6 +465,11 @@ class PackageDeductionService
         $groupTypes = ['one_on_two', 'one_on_three', 'one_on_many', 'tutoring'];
         if (!in_array($pkgClassType, $groupTypes, true)) {
             return null;
+        }
+
+        if ($slotOverride !== null && count($slotOverride) === 2
+            && trim((string) $slotOverride[0]) !== '' && trim((string) $slotOverride[1]) !== '') {
+            return [(string) $slotOverride[0], (string) $slotOverride[1]];
         }
 
         $cs = DB::table('ClassSession')->where('id', $classSessionId)->first(['SessionDate', 'StartTimeHM']);
