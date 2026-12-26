@@ -515,6 +515,92 @@ class PackageSlotCurrentReadTest extends TestCase
         $this->assertSame(0, (int) CoursePackage::findOrFail($pkg)->used_sessions);
     }
 
+    /** #6687 (Codex P2): concurrent deletions of blank approved learning records on different-teacher package members survive deadlock via DeadlockRetry. */
+    public function test_concurrent_approved_record_deletions_on_different_teacher_package_members_retry_cleanly(): void
+    {
+        $this->assertSame('mysql', DB::connection()->getDriverName());
+        $pkg = $this->makePackage();
+        $mkTeacher = function (string $tag): int {
+            $t = User::create([
+                'LoginName' => "del-teacher-{$tag}-" . uniqid() . '@t.com', 'Name' => "老師{$tag}", 'PSW' => 's',
+                'type' => 'T', 'phone' => 911000000 + random_int(1, 9999), 'TeachingSessionCount' => 0,
+            ]);
+            return $this->ownedUserIds[] = (int) $t->id;
+        };
+        [$teacherA, $teacherB] = [$mkTeacher('a'), $mkTeacher('b')];
+        [$courseA, $courseB] = [$this->makeMember($pkg), $this->makeMember($pkg)];
+        DB::table('StudentClass')->where('ID', $courseA)->update(['TeacherID' => $teacherA]);
+        DB::table('StudentClass')->where('ID', $courseB)->update(['TeacherID' => $teacherB]);
+
+        $lessonA = (int) DB::table('ClassSession')->insertGetId([
+            'StudentClassID' => $courseA, 'SessionDate' => '2026-04-16',
+            'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'scheduled',
+        ]);
+        $lessonB = (int) DB::table('ClassSession')->insertGetId([
+            'StudentClassID' => $courseB, 'SessionDate' => '2026-04-16',
+            'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'scheduled',
+        ]);
+
+        // Blank approved records are deletable (not teacher-locked) and still trigger syncOnRollback() -> reverseForSession().
+        $recA = \App\Models\LearningRecord::create([
+            'StudentClassID' => $courseA, 'ClassSessionID' => $lessonA, 'TeacherID' => $teacherA, 'Subject' => 'Math',
+            'Content' => '', 'Progress' => '', 'Status' => 'pending',
+            'SessionDate' => '2026-04-16', 'StartTime' => '16:00:00', 'EndTime' => '18:00:00',
+        ]);
+        $recB = \App\Models\LearningRecord::create([
+            'StudentClassID' => $courseB, 'ClassSessionID' => $lessonB, 'TeacherID' => $teacherB, 'Subject' => 'English',
+            'Content' => '', 'Progress' => '', 'Status' => 'pending',
+            'SessionDate' => '2026-04-16', 'StartTime' => '16:00:00', 'EndTime' => '18:00:00',
+        ]);
+
+        $api = $this->withHeaders(['Authorization' => 'Bearer ' . $this->directorToken(), 'Accept' => 'application/json']);
+        $api->postJson("/api/v1/learning-records/{$recA->id}/approve", [])->assertOk();
+        $api->postJson("/api/v1/learning-records/{$recB->id}/approve", [])->assertOk();
+        $this->assertSame(9, (int) CoursePackage::findOrFail($pkg)->remaining_sessions);
+
+        require_once base_path('tests/Support/alltrueTestDatabase.php');
+        $db = alltrue_race_database_config(config('database.connections.' . $this->originalConnection));
+        $proc = proc_open([PHP_BINARY, '-r', self::OTHER_COURSE_LOCK, '--', $pkg, $courseB],
+            [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes, base_path(),
+            ['DSN' => "mysql:host={$db['host']};port={$db['port']};dbname={$db['database']}", 'USER' => $db['username'], 'PASS' => $db['password']]);
+        $this->assertIsResource($proc);
+        $this->otherDebits[] = $other = ['proc' => $proc, 'pipes' => $pipes];
+        $this->assertSame('locked', $this->otherDebitLine($other));
+
+        $released = false;
+        DB::connection()->beforeExecuting(function (string $sql) use (&$released, $other): void {
+            $lower = strtolower($sql);
+            if (!$released && str_contains($lower, 'studentclass') && (str_contains($lower, 'lock in share mode') || str_contains($lower, 'for share'))) {
+                $released = true;
+                fwrite($other['pipes'][0], "\n");
+                fflush($other['pipes'][0]);
+                usleep(50_000);
+            }
+        });
+
+        try {
+            $api->deleteJson("/api/v1/learning-records/{$recA->id}")->assertOk();
+        } finally {
+            if (!$released) {
+                fwrite($other['pipes'][0], "\n");
+                fflush($other['pipes'][0]);
+            }
+        }
+        $this->assertTrue($released, 'destroy must execute the sibling StudentClass sharedLock read');
+        $this->assertSame('committed', $this->otherDebitLine($other));
+
+        $this->assertNull(\App\Models\LearningRecord::find($recA->id));
+        $this->assertSame(0, (int) DB::table('package_session_ledger')->where('package_id', $pkg)->where('class_session_id', $lessonA)->sum('delta'));
+        $this->assertSame(-1, (int) DB::table('package_session_ledger')->where('package_id', $pkg)->where('class_session_id', $lessonB)->sum('delta'));
+        $this->assertSame(9, (int) CoursePackage::findOrFail($pkg)->remaining_sessions);
+
+        $api->deleteJson("/api/v1/learning-records/{$recB->id}")->assertOk();
+        $this->assertNull(\App\Models\LearningRecord::find($recB->id));
+        $this->assertSame(0, (int) DB::table('package_session_ledger')->where('package_id', $pkg)->where('class_session_id', $lessonB)->sum('delta'));
+        $this->assertSame(10, (int) CoursePackage::findOrFail($pkg)->remaining_sessions);
+        $this->assertSame(0, (int) CoursePackage::findOrFail($pkg)->used_sessions);
+    }
+
     /** Holds X-lock on courseB with undo weight so InnoDB picks rollbackA as deadlock victim when both read PackageID members. */
     private const OTHER_COURSE_LOCK = <<<'PHP'
         [, $pkg, $courseB] = array_map('intval', $argv);
