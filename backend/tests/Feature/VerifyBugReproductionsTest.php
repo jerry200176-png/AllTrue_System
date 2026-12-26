@@ -1095,6 +1095,90 @@ class VerifyBugReproductionsTest extends TestCase
         $this->assertSame(2, $this->condition($key)['count'], 'a different start inside the plan overlaps both lessons that start at 10:00');
     }
 
+    public function test_fixed_slot_check_detects_a_materialised_series_after_contract_time_change(): void
+    {
+        $key = 'scheduled_lesson_off_fixed_slot';
+        $date = now()->next(\Carbon\Carbon::SUNDAY);
+        $day = $date->toDateString();
+        $slot = ['ClassType' => 'one_on_one', 'week' => 7, 'time' => '08:30'];
+        $id = $this->course($slot);
+        app(\App\Services\ClassSessionMaterializationService::class)->upsertSlot([
+            'StudentClassID' => $id, 'SessionDate' => $day, 'StartTime' => '08:30',
+            'EndTime' => '10:30', 'Status' => 'scheduled',
+        ]);
+        $this->assertDatabaseHas('ClassSession', [
+            'StudentClassID' => $id, 'OriginalSessionDate' => $day, 'OriginalStartTimeHM' => '08:30',
+        ]);
+        $this->assertSame(0, $this->condition($key)['count']);
+
+        DB::table('StudentClass')->where('ID', $id)->update(['time' => '11:30']);
+        $observed = $this->condition($key);
+        $this->assertSame([1, false], [$observed['count'], $observed['enforced']]);
+        DB::table('StudentClass')->where('ID', $id)->update(['week6' => 7, 'time6' => '08:30']);
+        $this->assertSame(0, $this->condition($key)['count']);
+    }
+
+    public function test_fixed_slot_check_skips_moved_occurrences_and_incomplete_origin_pairs(): void
+    {
+        $key = 'scheduled_lesson_off_fixed_slot';
+        $date = now()->next(\Carbon\Carbon::SUNDAY);
+        $day = $date->toDateString();
+        $slot = ['ClassType' => 'one_on_one', 'week' => 7, 'time' => '08:30'];
+        // A manual time change on the same day, a move across days and an explicit exception are not stale.
+        foreach ([
+            ['OriginalStartTimeHM' => '09:30'],
+            ['OriginalSessionDate' => $date->copy()->subWeek()->toDateString()],
+            ['IsContractException' => 1],
+            ['OriginalStartTimeHM' => null],
+            ['OriginalSessionDate' => null],
+        ] as $extra) {
+            DB::table('ClassSession')->insert($extra + [
+                'StudentClassID' => $this->course($slot), 'SessionDate' => $day, 'StartTime' => '14:30', 'EndTime' => '16:30',
+                'Status' => 'scheduled', 'OriginalSessionDate' => $day, 'OriginalStartTimeHM' => '14:30',
+            ]);
+        }
+        // A half-written slot identity cannot tell us whether a manual change took place.
+        $this->assertSame(0, $this->condition($key)['count']);
+    }
+
+    /** #6590 item 10: scheduled lessons left on the old weekday or time after a fixed slot changed (observe-only). */
+    public function test_scheduled_lesson_off_fixed_slot_counts_only_unmoved_lessons_off_every_slot(): void
+    {
+        $key = 'scheduled_lesson_off_fixed_slot';
+        $date = now()->addDays(10);
+        $week = $date->dayOfWeekIso; // 1..7, 7 = Sunday, same as the course slot field
+        $onSlot = ['ClassType' => 'one_on_one', 'week' => $week, 'time' => '19:00'];
+        // Series lessons freeze their original slot on creation (extras and old rows leave it NULL).
+        $session = static fn (int $sc, string $start, string $day, string $status = 'scheduled', array $extra = []) => DB::table('ClassSession')->insert($extra + [
+            'StudentClassID' => $sc, 'SessionDate' => $day, 'StartTime' => $start, 'EndTime' => '20:30', 'Status' => $status,
+            'OriginalSessionDate' => $day, 'OriginalStartTimeHM' => $start,
+        ]);
+        $day = $date->toDateString();
+
+        // Clean: on the slot (also a second slot, and a single-digit hour); no slot set; a half-filled slot pair; moved by hand;
+        // past; not scheduled; a stopped course; a shared plan member.
+        $session($this->course($onSlot), '19:00', $day);
+        $session($this->course($onSlot + ['week1' => $week % 7 + 1, 'time1' => '8:30']), '08:30', $date->copy()->addDay()->toDateString());
+        $session($this->course(['ClassType' => 'one_on_one']), '19:00', $day);
+        $session($this->course(['ClassType' => 'one_on_one', 'week' => $week, 'time' => null]), '18:00', $day);
+        $session($this->course($onSlot), '18:00', $day, 'scheduled', ['IsContractException' => 1]);
+        $session($this->course($onSlot), '18:00', $day, 'scheduled', ['OriginalSessionDate' => $date->copy()->subDay()->toDateString()]);
+        $session($this->course($onSlot), '18:00', '2020-01-01');
+        $session($this->course($onSlot), '18:00', $day, 'cancelled');
+        $session($this->course($onSlot + ['Stop' => 1]), '18:00', $day);
+        $session($this->course($onSlot + ['PackageID' => $this->package()]), '18:00', $day);
+        // A legal extra booking (no frozen original) and a manual-policy course are not stale.
+        $session($this->course($onSlot), '14:30', $day, 'scheduled', ['OriginalSessionDate' => null, 'OriginalStartTimeHM' => null]);
+        $session($this->course($onSlot + ['scheduling_policy' => 'manual_occurrence']), '18:00', $day);
+        $this->assertSame(0, $this->condition($key)['count']);
+
+        // Counted: old time on the right day, and the right time on another day.
+        $session($this->course($onSlot), '18:00', $day);
+        $session($this->course($onSlot), '19:00', $date->copy()->addDay()->toDateString());
+        $row = $this->condition($key);
+        $this->assertSame([2, false], [$row['count'], $row['enforced']]);
+    }
+
     /** #6590 item 8: shared count-package held lessons/group slots since 2026-04-15 without a net ledger debit (observe-only). */
     public function test_package_under_debit_counts_uncredited_post_ledger_lessons_with_group_slot_dedup(): void
     {

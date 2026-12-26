@@ -62,6 +62,7 @@ final class SchedulerEvidence
         'teacher_tomorrow_capacity_conflict',
         'student_two_held_lessons_same_slot',
         'student_two_scheduled_lessons_overlap',
+        'scheduled_lesson_off_fixed_slot',
         'package_under_debit',
     ];
     /** The conditions that alert (`'enforced' => true`). The command refuses to run with any other set (#6591). */
