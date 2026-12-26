@@ -12,6 +12,9 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
 use App\Models\UserCampus;
+use App\Services\ForwardSessionGenerator;
+use App\Services\Scheduling\ContractScheduleQuota;
+use App\Services\Scheduling\ContractSessionSchedule;
 use App\Services\Scheduling\LessonNotHeld;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -81,6 +84,88 @@ final class LessonNotHeldTest extends TestCase
         $this->assertSame($bills, DB::table('Invoice')->count());
     }
 
+    /** The attendance list plans what a count contract is short of; the forward generator does so when nothing is left. */
+    public function test_later_automatic_planning_adds_no_make_up_lesson_until_it_is_restored(): void
+    {
+        $weekly = ['SessionCount' => 4, 'RemainingSessions' => 4, 'week' => 5, 'time' => '23:00', 'StartDate' => '2026-12-04'];
+        foreach (['list', 'preview', 'generator', 'pool generator'] as $planner) {
+            // Its own student, so the contracts of the other rounds do not hold the slot.
+            $this->student = $this->student((int) $this->campus->id);
+            $overrides = $planner === 'pool generator' ? ['PackageID' => $this->sharedPlan(4)->id] : [];
+            $upcoming = in_array($planner, ['list', 'preview'], true);
+            $marked = $this->course($overrides + $weekly);
+            if ($overrides !== []) {
+                $this->course($overrides + ['SubjectID' => 2]);
+            }
+            $lessons = array_map(fn (int $day): ClassSession => $this->lesson($marked, $day), $upcoming ? [-7, 7, 14, 21] : [-21, -14, -7]);
+            $last = $upcoming ? $lessons[0] : $lessons[2];
+            $extra = $upcoming ? 0 : 1; // the generator case has one bought lesson that was never planned
+            foreach ($upcoming ? [] : array_slice($lessons, 0, 2) as $held) {
+                DB::table('ClassSession')->where('id', $held->id)->update(['Status' => 'attended']);
+                $this->signIn($marked, $held);
+                $this->debit($marked, $held, 'deduct');
+                if ($overrides !== []) {
+                    PackageSessionLedger::create(['package_id' => $overrides['PackageID'], 'student_class_id' => $marked->ID, 'class_session_id' => $held->id, 'delta' => -1, 'reason' => 'attendance']);
+                }
+            }
+            if (!$upcoming) {
+                DB::table('StudentClass')->where('ID', $marked->ID)->update(['UsedSessions' => 2, 'RemainingSessions' => 2]);
+            }
+
+            $before = $this->planned($planner, $marked);
+            $this->write($last, null);
+            $this->assertSame($before, $this->planned($planner, $marked), $planner);
+            $this->assertSame($extra, $before, $planner);
+
+            // The same row cancelled the ordinary way is owed a lesson again, so the comparison is a real one.
+            DB::table('ClassSession')->where('id', $last->id)->update(['Note' => 'not-held; recovered-cancelled']);
+            $this->assertSame($extra + 1, $this->planned($planner, $marked), $planner);
+        }
+    }
+
+    public function test_the_room_for_new_lessons_stays_the_same(): void
+    {
+        $course = $this->course(['SessionCount' => 4, 'RemainingSessions' => 4]);
+        $lesson = $this->lesson($course, -7);
+        $room = static fn (): int => ContractScheduleQuota::roomForNewLessons([$course], ClassSession::where('StudentClassID', $course->ID)->get())[$course->ID];
+        $this->assertSame(3, $room());
+        $this->write($lesson, null);
+        $this->assertSame(3, $room());
+        DB::table('ClassSession')->where('id', $lesson->id)->update(['Note' => '']);
+        $this->assertSame(4, $room());
+    }
+
+    /** How many lessons the planner would add (nothing it writes is kept). */
+    private function planned(string $planner, StudentClass $course): int
+    {
+        $count = static fn (): int => ClassSession::where('StudentClassID', $course->ID)->where('Status', 'scheduled')->count();
+        if ($planner === 'preview') {
+            $history = ClassSession::where('StudentClassID', $course->ID)->orderBy('SessionDate')->get();
+
+            return count(ContractSessionSchedule::previewAttendanceExtension($course->refresh(), $history, [])['sessions']);
+        }
+        if ($planner !== 'list') {
+            return count(app(ForwardSessionGenerator::class)->planCourse((int) $course->ID)['slots']);
+        }
+        DB::beginTransaction();
+        $rows = $count();
+        $this->flushHeaders()->withToken($this->director)->getJson('/api/v1/class-sessions?start=2026-12-25&end=2026-12-25')->assertOk();
+        $added = $count() - $rows;
+        DB::rollBack();
+
+        return $added;
+    }
+
+    public function test_a_lesson_marked_restored_and_marked_again_keeps_the_mark_last(): void
+    {
+        $lesson = $this->lesson($this->course(), -3);
+        DB::table('ClassSession')->where('id', $lesson->id)->update(['Note' => '老師請假; not-held; recovered-cancelled']);
+        $this->write($lesson, null);
+        $this->assertSame('老師請假; not-held', DB::table('ClassSession')->where('id', $lesson->id)->value('Note'));
+        $this->assertTrue($lesson->refresh()->isNotHeld());
+        $this->assertSame([$lesson->id], ClassSession::query()->notHeld()->pluck('id')->all());
+    }
+
     public function test_restore_brings_back_each_one_on_an_open_and_a_stopped_contract(): void
     {
         foreach ([[], ['Stop' => 1, 'closed_reason' => 'settled_pending']] as $overrides) {
@@ -97,6 +182,7 @@ final class LessonNotHeldTest extends TestCase
             $found = $http->getJson("/api/v1/class-sessions/{$lesson->id}/recovery")->assertOk()->assertJson(['available' => true, 'previous_status' => 'scheduled']);
             $http->postJson("/api/v1/class-sessions/{$lesson->id}/restore", ['expected_audit_id' => $found->json('audit_id'), 'reason' => '標錯'])->assertOk();
             $this->assertSame('scheduled', $this->statusOf($lesson));
+            $this->assertFalse($lesson->refresh()->isNotHeld());
         }
     }
 
@@ -184,9 +270,7 @@ final class LessonNotHeldTest extends TestCase
 
     public function test_a_shared_plan_member_leaves_the_plan_balance_alone(): void
     {
-        $plan = CoursePackage::create(['student_id' => $this->student->id, 'campus_id' => $this->campus->id, 'name' => '共用方案',
-            'billing_mode' => CoursePackage::BILLING_MODE_SESSION, 'total_sessions' => 10, 'remaining_sessions' => 9, 'used_sessions' => 1,
-            'rate' => 500, 'rate_unit' => 'session', 'class_type' => 'one_on_one', 'paid' => true, 'stop' => false, 'enabled' => true]);
+        $plan = $this->sharedPlan(10);
         [$member, $lesson] = $this->runningContract(['PackageID' => $plan->id]);
         $this->course(['PackageID' => $plan->id, 'SubjectID' => 2]);
         $debited = $this->lesson($member, -9);
@@ -226,6 +310,13 @@ final class LessonNotHeldTest extends TestCase
             $this->mark([$lesson->id], $bad + ['dry_run' => false])->assertStatus(422);
         }
         $this->assertSame('scheduled', $this->statusOf($lesson));
+    }
+
+    private function sharedPlan(int $total): CoursePackage
+    {
+        return CoursePackage::create(['student_id' => $this->student->id, 'campus_id' => $this->campus->id, 'name' => '共用方案',
+            'billing_mode' => CoursePackage::BILLING_MODE_SESSION, 'total_sessions' => $total, 'remaining_sessions' => $total, 'used_sessions' => 0,
+            'rate' => 500, 'rate_unit' => 'session', 'class_type' => 'one_on_one', 'paid' => true, 'stop' => false, 'enabled' => true]);
     }
 
     /** @param list<int> $ids */

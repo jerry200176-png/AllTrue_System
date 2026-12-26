@@ -20,6 +20,7 @@ use Throwable;
 
 /**
  * #6627: "this past lesson was not held": it is cancelled with no make-up lesson and no change to counters or money.
+ * The mark in its note (ClassSession::NOT_HELD_NOTE) keeps automatic planning from adding the make-up lesson later.
  * Only a lesson nobody left any evidence on qualifies; every other id comes back with a refusal code. The caller passes
  * the ordinary cancellation, and POST class-sessions/{id}/restore undoes each one.
  */
@@ -163,6 +164,21 @@ final class LessonNotHeld
         }
 
         return $linked;
+    }
+
+    /** Marked lessons of a plan's running members: each keeps the plan lesson it held while unmarked, so none is re-planned. */
+    public static function inPool(int $packageId): int
+    {
+        return ClassSession::query()->notHeld()->whereIn('StudentClassID', StudentClass::query()->where('PackageID', $packageId)
+            ->where(static fn ($q) => $q->where('Stop', 0)->orWhereNull('Stop'))->select('ID'))->count();
+    }
+
+    /** The lesson's note with the mark last, also when it was marked and restored before. */
+    public static function note(ClassSession $session): string
+    {
+        $parts = array_diff(array_filter(array_map('trim', explode(';', (string) $session->Note))), [ClassSession::NOT_HELD_NOTE, 'recovered-cancelled']);
+
+        return implode('; ', [...$parts, ClassSession::NOT_HELD_NOTE]);
     }
 
     /** @return array{class_session_id: int, eligible: bool, refusal: ?string, before: array{status: ?string}, after: array{status: ?string}} */

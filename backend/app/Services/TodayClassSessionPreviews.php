@@ -73,7 +73,7 @@ final class TodayClassSessionPreviews
         $counted = $courses->filter(fn ($course) => $course->ScheduleMode === 'count'
             && (int) $course->SessionCount > 0 && (int) $course->PackageID <= 0);
         $history = $counted->isNotEmpty() ? ClassSession::whereIn('StudentClassID', $counted->keys())
-            ->get(['id', 'StudentClassID', 'SessionDate', 'StartTime', 'EndTime', 'Status', 'IsContractException',
+            ->get(['id', 'StudentClassID', 'SessionDate', 'StartTime', 'EndTime', 'Status', 'Note', 'IsContractException',
                 'OriginalSessionDate', 'OriginalStartTimeHM'])
             ->groupBy('StudentClassID') : collect();
         $pending = TeacherClassCalendar::pendingCountReservations($weekly);

@@ -49,6 +49,13 @@ class ClassSession extends Model
 
     public const PAUSED_PROJECTION_CANCEL_NOTE = 'projected-paused-cancelled';
 
+    /**
+     * #6627: a cancelled row whose note ends with this was marked "not held, no make-up lesson". Automatic planning keeps
+     * counting it as a lesson that holds its place, as it did before the mark, so no replacement appears later. Restore
+     * appends its own note after it, which ends the effect.
+     */
+    public const NOT_HELD_NOTE = 'not-held';
+
     protected $table = 'ClassSession';
 
     private static ?bool $settlementLockColumnExists = null;
@@ -211,6 +218,18 @@ class ClassSession extends Model
                 'student_class_id' => '此課程已提前結清，堂次與點名紀錄已鎖定。',
             ]);
         }
+    }
+
+    /** Read with Status and Note. The SQL twin is scopeNotHeld(). */
+    public function isNotHeld(): bool
+    {
+        return strtolower((string) $this->getAttribute('Status')) === 'cancelled'
+            && str_ends_with((string) $this->getAttribute('Note'), self::NOT_HELD_NOTE);
+    }
+
+    public function scopeNotHeld($query)
+    {
+        return $query->where('ClassSession.Status', 'cancelled')->where('ClassSession.Note', 'like', '%' . self::NOT_HELD_NOTE);
     }
 
     /** @return \Illuminate\Database\Eloquent\Relations\BelongsTo<StudentClass, $this> */

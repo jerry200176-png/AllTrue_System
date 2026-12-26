@@ -1217,7 +1217,7 @@ class ClassSessionController extends Controller
         $reason = trim((string) $input['reason']);
         $actorId = (int) ($request->attributes->get('auth_user')->id ?? 0);
         $rows = $lessons->run(array_values(array_map('intval', $input['class_session_ids'])), $campusIds, $reason, $dryRun,
-            fn (ClassSession $session) => $this->cancelLesson($session, $actorId, $reason));
+            fn (ClassSession $session) => $this->cancelLesson($session, $actorId, $reason, ['note' => LessonNotHeld::note($session)]));
 
         return response()->json(['dry_run' => $dryRun, 'data' => $rows]);
     }

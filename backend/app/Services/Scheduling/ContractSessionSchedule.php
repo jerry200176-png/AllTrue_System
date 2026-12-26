@@ -695,6 +695,10 @@ class ContractSessionSchedule
             // treat the slot as empty and refill from the contract sequence —
             // recreating the same date/time (classic "取消了又補回" on count-mode courses).
             $occupiedKeys[$key] = true;
+            // #6627: "not held" gets no make-up lesson. A pool fill (futureCap) has already set its own budget.
+            if ($futureCap === null && $session->isNotHeld()) {
+                $currentCount++;
+            }
             if (!in_array($status, $nonQuotaStatuses, true)) {
                 $existingQuotaKeys[$key] = true;
                 $currentCount++;
@@ -1050,7 +1054,7 @@ class ContractSessionSchedule
         $pastUnrecorded = self::countPoolPastUnrecorded($packageId);
 
         // ponytail: a group slot a sibling already planned (or left unmarked) still costs 1 here (under-fills, never over-fills); fillSharedPool is exact.
-        return max(0, $p['remaining_sessions'] - $p['future_planned_sessions'] - $pastUnrecorded);
+        return max(0, $p['remaining_sessions'] - $p['future_planned_sessions'] - $pastUnrecorded - LessonNotHeld::inPool($packageId));
     }
 
     /**
