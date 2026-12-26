@@ -38,8 +38,7 @@ final class DuplicateSessionManualResolveService
     {
         $lessons = DB::table('ClassSession as cs')->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')->whereIn('cs.id', [$keepId, $dropId])
             ->get(['cs.id', 'cs.StudentClassID', 'cs.SessionDate', 'cs.StartTimeHM', 'sc.StudentID'])->keyBy('id');
-        $keep = $lessons->get($keepId);
-        $drop = $lessons->get($dropId);
+        [$keep, $drop] = [$lessons->get($keepId), $lessons->get($dropId)];
         if ($keep === null || $drop === null || (int) $keep->StudentID !== (int) $drop->StudentID) {
             return ['status' => 404, 'body' => ['message' => '找不到同一位學生的這兩堂課']];
         }
@@ -264,7 +263,7 @@ final class DuplicateSessionManualResolveService
 
                 $correlationId = (string) Str::uuid();
                 $restorePayload = json_encode(['v' => 1, 'group_id' => $groupId, 'date' => $date, 'time' => $time, 'student_id' => $studentId, 'campus_id' => $studentCampusId, 'keep_sc_id' => $keepScId, 'sessions' => $restoreSessions]
-                    + ($pair === null ? [] : ['keep_id' => $pair['keep'], 'evidence' => $evidence, 'counters' => ['before' => $countersBefore, 'after' => $stored()]]), JSON_THROW_ON_ERROR);
+                    + ($pair === null ? [] : ['keep_id' => $pair['keep'], 'keep_state' => ClassSessionHqCorrection::chargeState($pair['keep']), 'evidence' => $evidence, 'counters' => ['before' => $countersBefore, 'after' => $stored()]]), JSON_THROW_ON_ERROR);
 
                 SecurityAuditEvent::append('duplicate_session.manual_review_resolved', 'success', [
                     'correlation_id' => $correlationId, 'actor_type' => 'user', 'actor_id' => $actorId > 0 ? $actorId : null,
@@ -335,8 +334,8 @@ final class DuplicateSessionManualResolveService
                 if (ClassSessionHqCorrection::monthLocked([...$sessionIds, (int) $snapshot['keep_id']], $campusIds, $date)) {
                     $addRefusal('month_locked', '這個月的薪資或帳務已結算，不能再改');
                 }
-                if (!ClassSessionKeptEvidence::unchangedSince($snapshot['evidence'])) {
-                    $addRefusal('evidence_changed_after_resolve', '點名或學習紀錄在處理後有變動，無法自動復原');
+                if (!ClassSessionKeptEvidence::unchangedSince($snapshot['evidence']) || ClassSessionHqCorrection::chargeState((int) $snapshot['keep_id']) !== $snapshot['keep_state']) {
+                    $addRefusal('evidence_changed_after_resolve', '留下的那堂、點名或學習紀錄在處理後有變動，無法自動復原');
                 }
             }
 
@@ -525,8 +524,7 @@ final class DuplicateSessionManualResolveService
      */
     private function judgePair(array $pair, $rows, $courses, int $campusId, int $actorId): array
     {
-        $keep = $rows->get($pair['keep']);
-        $drop = $rows->get($pair['drop']);
+        [$keep, $drop] = [$rows->get($pair['keep']), $rows->get($pair['drop'])];
         $keepCourse = $courses->get((int) $keep?->StudentClassID);
         $dropCourse = $courses->get((int) $drop?->StudentClassID);
         $ids = [min($pair['keep'], $pair['drop']), max($pair['keep'], $pair['drop'])];
@@ -546,9 +544,12 @@ final class DuplicateSessionManualResolveService
             return [$refusal, [], []];
         }
         $courseIds = array_values(array_unique([(int) $keepCourse->getKey(), (int) $dropCourse->getKey()]));
-        $planIds = array_values(array_filter([(int) $keep->PackageID, (int) $drop->PackageID]));
 
-        return [null, ClassSessionKeptEvidence::plan($keep, $drop, $keepCourse, $actorId), [ClassSessionHqCorrection::version($ids, $courseIds, $planIds), (string) $pair['keep']]];
+        $evidence = ClassSessionKeptEvidence::plan($keep, $drop, $keepCourse, $actorId);
+
+        // The teacher the sign-in moves under is read from the timetable, so it is not in the hashed rows.
+        return [null, $evidence, [ClassSessionHqCorrection::version($ids, $courseIds, array_values(array_filter([(int) $keep->PackageID, (int) $drop->PackageID]))),
+            (string) $pair['keep'], json_encode(array_column(array_column($evidence, 'after'), 'TeacherID'), JSON_THROW_ON_ERROR)]];
     }
 
     /**

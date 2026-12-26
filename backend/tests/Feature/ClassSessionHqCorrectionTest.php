@@ -306,6 +306,29 @@ final class ClassSessionHqCorrectionTest extends TestCase
         $this->assertSame('evidence_changed_after_resolve', $this->refusal($this->undoB($b, false)));
     }
 
+    /** Cancelling the kept lesson voids the sign-in that was moved to it; moving that back would restore a lesson nobody is paid for. */
+    public function test_the_undo_refuses_after_the_kept_lesson_was_cancelled(): void
+    {
+        $b = $this->confirmKeepOne();
+        $this->patchJson("/api/v1/class-sessions/{$this->kept->id}", ['status' => 'cancelled'])->assertOk();
+        $this->assertNotNull(DB::table('StudentSingIn')->where('ClassSessionID', $this->kept->id)->value('VoidedAt'));
+        $before = $this->database();
+        $this->assertSame('evidence_changed_after_resolve', $this->refusal($this->undoB($b, false)));
+        $this->undoB($b)->assertStatus(422);
+        $this->assertSame($before, $this->database());
+    }
+
+    /** The sign-in moves under the teacher of that day; a substitute assigned after the preview needs a new preview. */
+    public function test_a_teacher_change_after_the_preview_makes_the_token_stale(): void
+    {
+        $token = $this->keepOne()->json('preview_token');
+        $substitute = $this->user('T');
+        DB::table('schedules')->insert(['student_course_id' => $this->member->ID, 'student_id' => $this->student->id, 'teacher_id' => $substitute->id, 'original_schedule_id' => 1,
+            'branch_id' => $this->campus->id, 'schedule_date' => self::FIRST, 'day_of_week' => 6, 'start_time' => '13:00:00', 'end_time' => '15:00:00', 'status' => 'scheduled', 'type' => 'normal']);
+        $this->keepOne(['dry_run' => false, 'preview_token' => $token])->assertStatus(409)->assertJsonPath('code', 'stale_preview');
+        $this->assertSame((int) $substitute->id, $this->keepOne()->json('evidence.0.after.TeacherID'));
+    }
+
     private function keepOne(array $body = []): TestResponse
     {
         return $this->postJson(self::KEEP, $body + ['keep_class_session_id' => $this->kept->id, 'drop_class_session_id' => $this->duplicate->id] + $this->basis());
