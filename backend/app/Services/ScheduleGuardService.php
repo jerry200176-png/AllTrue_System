@@ -2681,6 +2681,18 @@ class ScheduleGuardService
     public const ORPHAN_SCHEDULE_ROWS_SQL = 'SELECT COUNT(*) AS c FROM schedules s WHERE s.student_course_id > 0
         AND NOT EXISTS (SELECT 1 FROM StudentClass sc WHERE sc.ID = s.student_course_id)';
 
+    /** Nightly count (bugs:verify-reproductions, #6590): pairs of dated scheduled rows of one teacher that overlap but are not the identical slot (identical = one group lesson). */
+    public const TEACHER_OVERLAP_SCHEDULE_ROWS_SQL = "SELECT COUNT(*) AS c FROM schedules a
+        JOIN schedules b ON b.teacher_id = a.teacher_id AND b.schedule_date = a.schedule_date AND b.id > a.id
+        WHERE a.teacher_id > 0
+          AND a.schedule_date >= CAST(:app_today AS DATE)
+          AND LOWER(TRIM(COALESCE(a.status, ''))) = 'scheduled'
+          AND LOWER(TRIM(COALESCE(b.status, ''))) = 'scheduled'
+          AND SUBSTRING(b.start_time, 1, 5) < SUBSTRING(a.end_time, 1, 5)
+          AND SUBSTRING(b.end_time, 1, 5) > SUBSTRING(a.start_time, 1, 5)
+          AND NOT (SUBSTRING(a.start_time, 1, 5) = SUBSTRING(b.start_time, 1, 5)
+                   AND SUBSTRING(a.end_time, 1, 5) = SUBSTRING(b.end_time, 1, 5))";
+
     /**
      * @param array<int, object> $rows
      * @param array<int, object> $courseMeta
