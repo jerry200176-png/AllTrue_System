@@ -6,6 +6,7 @@ use App\Helpers\FeatureFlag;
 use App\Services\RescheduleChainPlanner;
 use App\Services\ScheduleSentenceModel;
 use App\Support\AssistantModelUsage;
+use App\Support\AssistantPilot;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
@@ -28,11 +29,15 @@ class ScheduleSentenceController extends Controller
             return response()->json(['message' => 'Forbidden'], 403);
         }
         $userId = (int) ($request->attributes->get('auth_user')->id ?? 0);
+        $campusId = (int) $data['branch_id'];
+        if (!AssistantPilot::allows($userId, $campusId) || !ScheduleSentenceModel::configured()) {
+            return response()->json(['available' => false, 'reason' => 'off']);
+        }
         if (!RateLimiter::attempt("assistant-model:{$userId}", self::PER_MINUTE, static fn () => true)) {
             return response()->json(['message' => '請稍後再試。'], 429);
         }
 
-        return response()->json($model->read($data['sentence'], [
+        return response()->json($model->read($userId, $campusId, $data['sentence'], [
             'students' => array_values($data['students'] ?? []),
             'teachers' => array_values($data['teachers'] ?? []),
             'subjects' => array_values($data['subjects'] ?? []),
@@ -44,7 +49,8 @@ class ScheduleSentenceController extends Controller
     {
         return response()->json([
             'configured' => ScheduleSentenceModel::configured(),
-            'cap' => ['requests' => (int) config('services.openai.monthly_requests'), 'tokens' => (int) config('services.openai.monthly_tokens')],
+            'pilot_enabled' => AssistantPilot::enabled(),
+            'cap' => AssistantPilot::limits(),
         ] + AssistantModelUsage::current());
     }
 
