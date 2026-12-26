@@ -297,6 +297,7 @@ POST api/v1/student-classes/{studentClass}/renewal-preview
 POST api/v1/student-classes/{studentClass}/sibling-transfer
 POST api/v1/student-classes/{studentClass}/split-contract
 POST api/v1/student-classes/{studentClass}/split-contract/preview
+POST api/v1/student-classes/{studentClass}/start-date => none: the date only moves earlier here; the audit row keeps previous_start_date for a super_admin to put back
 POST api/v1/student-classes/{studentClass}/subject-credit-transfer
 POST api/v1/student-classes/{studentClass}/subject-credit-transfer/preview
 POST api/v1/student-classes/{studentClass}/subject-credit-transfer/{transferId}/reverse
