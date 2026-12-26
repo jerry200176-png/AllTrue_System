@@ -99,6 +99,15 @@ describe('multi-subject plan: schedule conflict (#6663)', () => {
     expect(alertBox().exists()).toBe(false);
   });
 
+  it('scrolls the shown conflict into view, because it pushes the buttons below the fold on a phone', async () => {
+    const vm = await open(() => conflict());
+    const scrolled = vi.fn(() => alertBox().exists());
+    button().element.scrollIntoView = scrolled;
+    await vm.submitPackage();
+    expect(scrolled).toHaveBeenCalledWith({ block: 'nearest' });
+    expect(scrolled).toHaveReturnedWith(true);
+  });
+
   it('clears a shown conflict when the campus changes', async () => {
     const vm = await open(() => conflict());
     await vm.submitPackage();
