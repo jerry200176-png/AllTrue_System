@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Campus;
+use App\Models\Guardian;
 use App\Models\Student;
 use App\Models\StudentLineBinding;
 use App\Services\Line\ParentLinePush;
@@ -131,7 +132,29 @@ class LineSiblingBindingTest extends TestCase
         $this->send('綁定 手足甲 ' . self::PHONE);
 
         $this->assertBoundExactly($viaGuardian, ...$kids);
-        $this->assertCount(3, app(ParentGuardianAccessService::class)->studentsForLineUser($this->line));
+        $access = app(ParentGuardianAccessService::class);
+        $this->assertCount(3, $access->studentsForLineUser($this->line));
+        // The stale column of the third child must not replace the phone the parent just proved.
+        $this->assertSame(self::PHONE, Guardian::where('line_user_id', $this->line)->sole()->phone_normalized);
+        $this->assertTrue($access->phoneMayAccessStudent(self::PHONE, (int) $kids[0]->id));
+        $this->assertFalse($access->phoneMayAccessStudent('0999000111', (int) $kids[0]->id));
+    }
+
+    public function test_the_command_keeps_the_guardians_phone_when_a_sibling_has_a_stale_column(): void
+    {
+        config(['perfflags.multi_guardian_enabled' => true]);
+        $source = $this->student('手足甲');
+        $sibling = $this->student('手足乙');
+        foreach ([$source, $sibling] as $kid) {
+            app(GuardianSyncService::class)->syncPrimaryFromStudent($kid);
+        }
+        DB::table('Student')->where('id', $sibling->id)->update(['parent_phone' => '0999000111']);
+        $this->bound($source);
+
+        $this->assertStringContainsString('mode=apply bindings=1', $this->command(['--apply' => true]));
+
+        $this->assertSame(self::PHONE, Guardian::where('line_user_id', $this->line)->sole()->phone_normalized);
+        $this->assertStringContainsString('mode=apply bindings=0', $this->command(['--apply' => true]));
     }
 
     public function test_another_campus_a_disabled_child_and_a_different_phone_are_not_bound(): void

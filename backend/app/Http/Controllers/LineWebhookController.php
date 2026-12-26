@@ -266,7 +266,7 @@ class LineWebhookController extends Controller
             $bound->push($student);
         }
         foreach ($writer->unboundSiblings((int) $campus->id, $lineUserId, $phone) as $sibling) {
-            $writer->bind($sibling, $lineUserId);
+            $writer->bind($sibling, $lineUserId, provenPhone: $phone);
             $bound->push($sibling);
         }
         if ($bound->isEmpty()) {

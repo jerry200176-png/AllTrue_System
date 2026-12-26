@@ -30,7 +30,7 @@ class BindLineSiblingsCommand extends Command
 
         // Only 'contact_phone' is a phone proof; a QR scan or an unknown method spreads to no one.
         $sources = StudentLineBinding::query()->verified()->where('verification_method', 'contact_phone')->with('student')->orderBy('id')->get();
-        $planned = []; // campus id => LINE user id => student id => Student
+        $planned = []; // campus id => LINE user id => student id => [Student, phone]
         foreach ($sources as $source) {
             $student = $source->student;
             $campusId = (int) $source->campus_id;
@@ -43,7 +43,7 @@ class BindLineSiblingsCommand extends Command
                 // No parent typed a phone here, so both contact phones must be equal: a match through
                 // another guardian's phone would let the next run spread from family to family.
                 if (StudentContactPhone::normalizedDigits($sibling) === $phone) {
-                    $planned[$campusId][(string) $source->line_user_id][(int) $sibling->id] = $sibling;
+                    $planned[$campusId][(string) $source->line_user_id][(int) $sibling->id] = [$sibling, $phone];
                 }
             }
         }
@@ -55,8 +55,8 @@ class BindLineSiblingsCommand extends Command
             $total += $count;
             $this->line(sprintf('campus_id=%d line_users=%d bindings=%d', $campusId, count($lineUsers), $count));
             foreach ($apply ? $lineUsers : [] as $lineUserId => $siblings) {
-                foreach ($siblings as $sibling) {
-                    $writer->bind($sibling, (string) $lineUserId, 'contact_phone', 'line_bind_siblings');
+                foreach ($siblings as [$sibling, $phone]) {
+                    $writer->bind($sibling, (string) $lineUserId, 'contact_phone', 'line_bind_siblings', $phone);
                 }
             }
         }

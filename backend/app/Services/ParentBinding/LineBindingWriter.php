@@ -53,8 +53,8 @@ final class LineBindingWriter
             ->values();
     }
 
-    /** $via names the caller in the audit row. */
-    public function bind(Student $student, string $lineUserId, string $method = 'contact_phone', string $via = 'line_webhook'): StudentLineBinding
+    /** $via names the caller in the audit row; $provenPhone is the phone a sibling was matched by. */
+    public function bind(Student $student, string $lineUserId, string $method = 'contact_phone', string $via = 'line_webhook', ?string $provenPhone = null): StudentLineBinding
     {
         $binding = StudentLineBinding::query()->firstOrNew([
             'student_id' => $student->id,
@@ -84,7 +84,7 @@ final class LineBindingWriter
         // Do not overwrite legacy Student.LineID — last-writer-wins misleads when
         // dad and mom both bind the same student.
         try {
-            app(GuardianSyncService::class)->linkFromLineBinding($student, $lineUserId, (int) $binding->getKey(), $method !== 'pairing_code');
+            app(GuardianSyncService::class)->linkFromLineBinding($student, $lineUserId, (int) $binding->getKey(), $method !== 'pairing_code', $provenPhone);
         } catch (\Throwable $e) {
             // Inside the pairing-code transaction a deadlock has already rolled the binding back: let it out, so the
             // code is not consumed with no binding behind it. The name+phone flow runs outside a transaction and keeps its binding.
