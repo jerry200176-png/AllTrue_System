@@ -749,7 +749,7 @@
                 </div>
               </fieldset>
               <p v-if="guardianError" :class="['tw:m-0 tw:text-tpl-caption', toneText.danger]" role="alert">{{ guardianError }}</p>
-              <p v-else-if="guardianNotice" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary" role="status">{{ guardianNotice }}</p>
+              <p v-else-if="guardianNotice" class="tw:m-0 tw:text-tpl-body tw:text-tpl-secondary" role="status">{{ guardianNotice }}</p>
             </section>
 
             <section class="tw:grid tw:gap-3">
@@ -2658,9 +2658,11 @@ const fetchGuardians = async (studentId, { prefill = true } = {}) => {
   }
 };
 
+const beginGuardianAdd = useScopedConfirm(() => [props.branchId, props.userRole, showStudentModal.value, editingStudentId.value, studentForm.value]);
 const addGuardian = async () => {
   const form = studentForm.value;
   if (!ownsStudentForm(form) || guardianSaving.value) return;
+  const review = beginGuardianAdd();
   const studentId = editingStudentId.value;
   const st = students.value.find(s => s.id === studentId);
   const laravelId = st?._laravelId ?? st?.id;
@@ -2684,7 +2686,11 @@ const addGuardian = async () => {
     let json = await res.json().catch(() => ({}));
     if (!ownsStudentForm(form)) return;
     if (res.status === 409 && json.restore_confirmation) {
-      if (!confirm('這支手機曾解除監護人關係。已向家長核對，確定重新加入？')) return;
+      if (!await review.ask({
+        title: '重新加入這位監護人？',
+        message: '這支手機曾解除監護人關係。請先向家長核對手機與學生，再重新加入。',
+        confirmLabel: '已核對，重新加入',
+      })) return;
       if (!ownsStudentForm(form) || sessionAuthHeaders()?.Authorization !== headers.Authorization) return;
       res = await submit({ ...payload, restore_confirmation: json.restore_confirmation });
       json = await res.json().catch(() => ({}));

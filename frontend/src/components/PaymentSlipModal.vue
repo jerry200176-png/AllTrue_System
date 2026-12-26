@@ -208,15 +208,18 @@ async function load() {
   raw.value = null;
   try {
     const data = await loadSlipData({ invoiceId: props.invoiceId, studentClassId: props.studentClassId });
-    if (!pageLifetime.active || seq !== loadSeq) return;
+    if (!pageLifetime.active) return;
+    if (seq !== loadSeq) return;
     raw.value = data;
     loading.value = false;
     await nextTick();
-    if (!pageLifetime.active || seq !== loadSeq) return;
+    if (!pageLifetime.active) return;
+    if (seq !== loadSeq) return;
     exporting.value = true;
     await warmUp();
   } catch (e) {
-    if (!pageLifetime.active || seq !== loadSeq) return;
+    if (!pageLifetime.active) return;
+    if (seq !== loadSeq) return;
     error.value = e.message || '載入失敗';
     loading.value = false;
   } finally {
@@ -273,7 +276,8 @@ async function sendToParents() {
   notBound.value = slip.parent_line_bound === 0;
   if (notBound.value) return;
   if (!await askConfirm({ title: '傳給家長？', message: '會用本校 LINE 把這張繳費單的圖片和金額傳給已綁定的家長，傳出後收不回。', confirmLabel: '傳送' })) return;
-  if (!pageLifetime.active || raw.value !== slip) return;
+  if (!pageLifetime.active) return;
+  if (raw.value !== slip) return;
   sending.value = true;
   actionError.value = '';
   sentNotice.value = '';
@@ -289,20 +293,24 @@ async function sendToParents() {
       return;
     }
     const fresh = await loadSlipData(slipTarget(slip));
-    if (!pageLifetime.active || raw.value !== slip) return;
+    if (!pageLifetime.active) return;
+    if (raw.value !== slip) return;
     if (fresh?.send_snapshot !== slip.send_snapshot || SLIP_MONEY_FIELDS.some((key) => fresh?.[key] !== slip[key])) {
       showChanged(fresh);
       return;
     }
     const image = await renderLineImage();
-    if (!pageLifetime.active || raw.value !== slip) return;
+    if (!pageLifetime.active) return;
+    if (raw.value !== slip) return;
     const body = await sendSlipToParents(slip, image);
-    if (!pageLifetime.active || raw.value !== slip) return;
+    if (!pageLifetime.active) return;
+    if (raw.value !== slip) return;
     sentNotice.value = body.sent < body.total
       ? `已傳給 ${body.sent} 位家長，另有 ${body.total - body.sent} 位沒送成，請改用複製文字。`
       : `已傳給 ${body.sent} 位家長。`;
   } catch (e) {
-    if (!pageLifetime.active || raw.value !== slip) return;
+    if (!pageLifetime.active) return;
+    if (raw.value !== slip) return;
     if (e.code === 'slip_changed') {
       const fresh = await loadSlipData(slipTarget(slip)).catch(() => null);
       if (pageLifetime.active && raw.value === slip && fresh) return showChanged(fresh);
