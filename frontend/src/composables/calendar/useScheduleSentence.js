@@ -24,13 +24,16 @@ export function useScheduleSentence({
   let staleFetch = null; // what the kept-alive page already had when the action arrived
   let opened = null; // the dialog this opened: { wanted, form, show, closed }
 
-  const follow = (wanted, show, form) => { opened = { wanted, form, show, closed: false }; };
-  const noteClosed = () => {
-    if (!opened || opened.closed || opened.show.value) return;
+  const letGo = () => {
+    if (!opened || opened.closed) return;
     opened.closed = true; // kept: a save already on its way may still come back
     opened.wanted.report?.('cancelled');
   };
-  watch([showLeaveModal, showRescheduleModal], noteClosed, { flush: 'sync' });
+  const follow = (wanted, show, form) => {
+    letGo(); // the last sentence's dialog, if it was still open
+    opened = { wanted, form, show, closed: false };
+  };
+  watch([showLeaveModal, showRescheduleModal], () => { if (opened && !opened.show.value) letGo(); }, { flush: 'sync' });
   /** The form object tells this dialog from one the director opened by hand later. */
   const committed = (form) => {
     if (!opened || opened.form !== form) return;
@@ -54,7 +57,7 @@ export function useScheduleSentence({
     clearAction();
     if (message) tell(message);
   };
-  onScopeDispose(abandon);
+  onScopeDispose(() => { abandon(); letGo(); }); // a campus switch destroys the page with its dialog open
   if (getCurrentInstance()) onDeactivated(abandon); // a kept-alive page does not see App drop the action
 
   const openFromSentence = (wanted, lesson) => {

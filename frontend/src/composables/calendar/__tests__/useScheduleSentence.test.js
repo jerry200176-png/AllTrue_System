@@ -172,6 +172,27 @@ describe('useScheduleSentence (#6468)', () => {
       expect(made.deps.tell).not.toHaveBeenCalled();
     });
 
+    it.each(['leave', 'reschedule'])('%s: the page is destroyed with the dialog open: cancelled, unless the save still comes back', async (intent) => {
+      const { committed, report, form } = await begin(intent);
+      scope.stop();
+      expect(report.mock.calls).toEqual([['cancelled']]);
+      committed(form.value);
+      expect(report.mock.calls).toEqual([['cancelled'], ['confirmed']]);
+    });
+
+    it('a second sentence takes over from a dialog left open: each gets its own ending', async () => {
+      const { deps, committed, report, form } = await begin('reschedule');
+      const second = vi.fn();
+      deps.action.value = { ...move, report: second };
+      await nextTick();
+      deps.lastCalendarFetch.value = fresh();
+      await nextTick();
+      expect(report.mock.calls).toEqual([['cancelled']]);
+      committed(form.value);
+      expect(second.mock.calls).toEqual([['confirmed']]);
+      expect(report).toHaveBeenCalledTimes(1);
+    });
+
     it('leaving a kept-alive calendar while it loads counts as not opened at once', async () => {
       const report = vi.fn();
       const shown = ref(true);
