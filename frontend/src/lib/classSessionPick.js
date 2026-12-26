@@ -137,7 +137,7 @@ export function lessonSnapshot(row) {
   if (!row?.id) return null;
   const hm = (v) => String(v || '').slice(0, 5);
   return { id: row.id, session_date: String(row.session_date || row.SessionDate || '').slice(0, 10),
-    start_time: hm(row.start_time || row.StartTime), end_time: hm(row.end_time || row.EndTime), status: String(row.status || '').toLowerCase() };
+    start_time: hm(row.start_time || row.StartTime), end_time: hm(row.end_time || row.EndTime), status: String(row.status || 'scheduled').toLowerCase() };
 }
 
 /** The lesson shown in the confirm is still the one about to be written: same id, date, time and status. */

@@ -9,4 +9,4 @@
 - 按下確認時連上課時間一起核對：同一天被改過時間的課，要重新點選。
 - 視窗上的點名狀態也改看點到的那一堂。
 - 確認視窗寫出要取消的日期與時間，已點名的課會標「已點名」。
-- 沒有後端變更、沒有 migration。驗證：`classSessionPick.test.js`、`CalendarSessionEditModal.test.js`。
+- 後端：`PATCH class-sessions/{id}` 可帶 `expected`（確認當下看到的日期、起訖時間、狀態），在鎖內比對，不同就回 409 `lesson_changed_since_confirm`，資料不變。不帶就和以前一樣。沒有 migration。驗證：`classSessionPick.test.js`、`CalendarSessionEditModal.test.js`。

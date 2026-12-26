@@ -382,6 +382,24 @@ class ClassSessionUpdateTest extends TestCase
         $this->patchSession($other, $session->id, ['status' => 'attended'])->assertOk();
     }
 
+    /** in-app #690: someone retimes the lesson on the same day while the confirm is open; the cancel must not hit the new time. */
+    public function test_a_cancel_is_refused_when_the_lesson_is_not_what_the_confirm_showed(): void
+    {
+        [$token, , $session] = $this->setupCourseWithSession('scheduled');
+        $seen = ['session_date' => substr((string) $session->SessionDate, 0, 10), 'start_time' => substr((string) $session->StartTime, 0, 5),
+            'end_time' => substr((string) $session->EndTime, 0, 5), 'status' => 'scheduled'];
+        $before = $session->fresh()->getAttributes();
+
+        foreach ([['start_time' => '06:00'], ['end_time' => '23:30'], ['session_date' => '2000-01-01'], ['status' => 'attended']] as $stale) {
+            $this->patchSession($token, $session->id, ['status' => 'cancelled', 'expected' => $stale + $seen])
+                ->assertStatus(409)->assertJsonPath('code', 'lesson_changed_since_confirm');
+            $this->assertSame($before, $session->fresh()->getAttributes(), 'a refused cancel changes nothing');
+        }
+        $this->patchSession($token, $session->id, ['status' => 'cancelled', 'expected' => ['status' => 'scheduled']])->assertStatus(422); // a date is required
+        $this->patchSession($token, $session->id, ['status' => 'cancelled', 'expected' => $seen])->assertOk();
+        $this->assertSame('cancelled', $session->fresh()->Status);
+    }
+
     public function test_idempotent_same_status(): void
     {
         [$token, $courseId, $session] = $this->setupCourseWithSession('attended');

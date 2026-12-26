@@ -260,9 +260,9 @@
                     role="button"
                     tabindex="0"
                     :aria-label="getCourseAriaLabel(course, selectedDateStr, isTeacherGridCompact || getCoursesForTeacherAt(teacher.id, h).length > 1)"
-                    @click.stop="onCourseClick(course, selectedDateStr)"
-                    @keydown.enter.stop.prevent="onCourseClick(course, selectedDateStr)"
-                    @keydown.space.stop.prevent="onCourseClick(course, selectedDateStr)"
+                    @click.stop="onCourseClick(course, selectedDateStr, true)"
+                    @keydown.enter.stop.prevent="onCourseClick(course, selectedDateStr, true)"
+                    @keydown.space.stop.prevent="onCourseClick(course, selectedDateStr, true)"
                     @contextmenu.prevent="!isTeacher && onCourseRightClick(course, selectedDateStr, $event)"
                     @dragstart.stop="!isTeacher && onCourseDragStart(course, selectedDateStr, $event)"
                     @dragend="draggingCourse = null; dragOverSlot = null"
@@ -347,9 +347,9 @@
                     role="button"
                     tabindex="0"
                     :aria-label="getCourseAriaLabel(course, getDisplayDateFull(idx + 1), getCoursesForWeekCell(idx + 1, h).length > 1, !isTeacher && weekViewTeacherIds.length !== 1)"
-                    @click.stop="onCourseClick(course, getDisplayDateFull(idx + 1))"
-                    @keydown.enter.stop.prevent="onCourseClick(course, getDisplayDateFull(idx + 1))"
-                    @keydown.space.stop.prevent="onCourseClick(course, getDisplayDateFull(idx + 1))"
+                    @click.stop="onCourseClick(course, getDisplayDateFull(idx + 1), true)"
+                    @keydown.enter.stop.prevent="onCourseClick(course, getDisplayDateFull(idx + 1), true)"
+                    @keydown.space.stop.prevent="onCourseClick(course, getDisplayDateFull(idx + 1), true)"
                     @contextmenu.prevent="!isTeacher && onCourseRightClick(course, getDisplayDateFull(idx + 1), $event)"
                     @dragstart.stop="!isTeacher && onCourseDragStart(course, getDisplayDateFull(idx + 1), $event)"
                     @dragend="draggingCourse = null; dragOverSlot = null"
@@ -2478,15 +2478,16 @@ function canOpenLesson(course, date) {
   return false;
 }
 
-const onCourseClick = (course, fullDateStr) => {
+const onCourseClick = (course, fullDateStr, fromCell = false) => {
   if (!canOpenLesson(course, fullDateStr)) return;
   const baseId = course.is_exception ? course.student_course_id : course.id;
   editingCourseId.value = baseId;
   editingActionDate.value = fullDateStr || '';
   editingException.value = course.is_exception ? course : null;
   exceptionDeleteError.value = '';
-  // in-app #690: a calendar cell carries its own lesson id (calendarOccurrenceMerge); only an entry without that field guesses by time.
-  openedFromCell.value = !!course && Object.hasOwn(course, 'class_session_id');
+  // in-app #690: a calendar cell carries its own lesson id (calendarOccurrenceMerge); a cell without one has no lesson, and
+  // nothing is guessed for it. Only an entry that is not a cell (the schedule sentence) finds its lesson by time.
+  openedFromCell.value = fromCell === true;
   historySessionId.value = openedFromCell.value ? (course.class_session_id || null) : (findSessionRowForCell(course, fullDateStr)?.id ?? null);
   resetSessionRecovery();
   moveContract.value = makeMoveContract();
@@ -2773,7 +2774,8 @@ const doConfirmCancelSession = async () => {
     const res = await trackedFetch(`/api/v1/class-sessions/${row.id}`, {
       method: 'PATCH',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ status: 'cancelled' }),
+      // The server refuses when the lesson is no longer what the confirm showed (retimed or marked by someone else meanwhile).
+      body: JSON.stringify({ status: 'cancelled', expected: { ...cancelConfirmedLesson.value, id: undefined } }),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));

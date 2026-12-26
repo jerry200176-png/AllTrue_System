@@ -944,6 +944,12 @@ class ClassSessionController extends Controller
             'end_time'   => 'nullable|string|max:8',
             'note'       => 'nullable|string|max:500',
             'reason'     => 'nullable|string|max:255',
+            // in-app #690: what the screen showed when the user confirmed; compared under the lesson's lock.
+            'expected' => 'sometimes|array:session_date,start_time,end_time,status',
+            'expected.session_date' => 'required_with:expected|date_format:Y-m-d',
+            'expected.start_time' => 'nullable|string|max:8',
+            'expected.end_time' => 'nullable|string|max:8',
+            'expected.status' => 'required_with:expected|string|max:32',
         ]);
 
         $role = $request->attributes->get('auth_role');
@@ -985,6 +991,7 @@ class ClassSessionController extends Controller
                 /** @var ClassSession|null $locked */
                 $locked = ClassSession::query()->whereKey($session->id)->lockForUpdate()->first();
                 abort_if($locked === null, 404, '找不到該堂次');
+                self::assertAsConfirmed($locked, $data);
                 if (in_array($newStatus, ['cancelled', 'leave', 'leave_adjusted', 'excused'], true)) {
                     // #6627: a restore that committed after the read above brought the attendance back; do not void it again.
                     abort_if(strtolower(trim((string) $locked->Status)) !== $newStatus, 409, '這堂課已有新變更，請重新整理後再確認。');
@@ -1057,6 +1064,7 @@ class ClassSessionController extends Controller
         try {
             $change = function (StudentClass $studentClass) use ($session, $currentStatus, $newStatus, $data, $authUserId, $role) {
                 $session = ClassSession::where('id', $session->id)->lockForUpdate()->first();
+                self::assertAsConfirmed($session, $data);
                 // Every rule above read the status before this lock; a cancel or a mark that committed since then wins (#6627).
                 if (strtolower(trim((string) ($session->Status ?? 'scheduled'))) !== $currentStatus) {
                     throw new \Illuminate\Http\Exceptions\HttpResponseException(
@@ -1480,6 +1488,29 @@ class ClassSessionController extends Controller
     private function restoreVoidedLearningRecord(ClassSession $session): void
     {
         LearningRecordResurrectionPolicy::restoreEligibleForSession($session);
+    }
+
+    /**
+     * in-app #690: the caller says what its confirm showed. A lesson that was retimed, moved or marked since then is a
+     * different lesson to the person who confirmed, so the write is refused and nothing changes.
+     *
+     * @param array<string, mixed> $data
+     */
+    private static function assertAsConfirmed(ClassSession $locked, array $data): void
+    {
+        $seen = $data['expected'] ?? null;
+        if (!is_array($seen)) {
+            return;
+        }
+        $hm = static fn ($time): string => substr((string) $time, 0, 5);
+        $same = substr((string) $locked->SessionDate, 0, 10) === $seen['session_date']
+            && (empty($seen['start_time']) || $hm($locked->StartTime) === $hm($seen['start_time']))
+            && (empty($seen['end_time']) || $hm($locked->EndTime) === $hm($seen['end_time']))
+            && strtolower(trim((string) ($locked->Status ?? 'scheduled'))) === strtolower(trim((string) $seen['status']));
+        if (!$same) {
+            throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json([
+                'code' => 'lesson_changed_since_confirm', 'message' => '這堂課剛剛有變動，請重新整理後再點選一次。'], 409));
+        }
     }
 
     private function applyTimeAndNoteUpdates(ClassSession $session, array $data): void
