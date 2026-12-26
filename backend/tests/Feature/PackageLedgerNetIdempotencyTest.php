@@ -228,8 +228,8 @@ class PackageLedgerNetIdempotencyTest extends TestCase
         $this->assertDatabaseMissing('session_deduction_ledger', ['class_session_id' => $session->id]);
     }
 
-    /** #4470 item 3 is still open: a group slot's package-only debit may belong to a member still attending, so it stays. */
-    public function test_unmarking_a_package_only_group_lesson_leaves_the_slot_debit_alone(): void
+    /** #4470 item 3 / #687 / #688: cancelling a package-only group lesson with no other charged sibling credits the pool once. */
+    public function test_unmarking_a_package_only_group_lesson_alone_in_slot_credits_it_once(): void
     {
         $student = $this->makeStudent();
         $pkg = $this->makePackage($student->id, 'one_on_two', 10);
@@ -237,7 +237,91 @@ class PackageLedgerNetIdempotencyTest extends TestCase
         $session = $this->makeSession($sc->ID);
         PackageDeductionService::deductUnderSlotRule($pkg->id, $sc->ID, $session->id, 'attended');
 
-        $this->assertFalse(SessionDeductionService::reverseForSession($sc->ID, $session->id, 'retro_leave'));
-        $this->assertSame(-1, $this->sessionNet($pkg->id, $session->id));
+        $this->assertTrue(SessionDeductionService::reverseForSession($sc->ID, $session->id, 'status_adjust'));
+        $this->assertFalse(SessionDeductionService::reverseForSession($sc->ID, $session->id, 'status_adjust'));
+
+        $pkg->refresh();
+        $this->assertSame(0, $this->sessionNet($pkg->id, $session->id));
+        $this->assertSame(10, (int) $pkg->remaining_sessions);
+        $this->assertSame(0, (int) $pkg->used_sessions);
+        $this->assertDatabaseMissing('session_deduction_ledger', ['class_session_id' => $session->id]);
+    }
+
+    /** #4470 item 3 / FR-003: when a charged sibling remains in the same group slot, hand off the debit before crediting the reverted lesson. */
+    public function test_unmarking_a_package_only_group_lesson_hands_off_debit_to_active_sibling_then_credits_when_last_leaves(): void
+    {
+        $student = $this->makeStudent();
+        $pkg = $this->makePackage($student->id, 'one_on_two', 10);
+        $scA = $this->makeMember($pkg, $student->id, $this->makeTeacher()->id, 'one_on_two');
+        $scB = $this->makeMember($pkg, $student->id, $this->makeTeacher()->id, 'one_on_two');
+        $sessionA = $this->makeSession($scA->ID, '2026-12-20');
+        $sessionB = $this->makeSession($scB->ID, '2026-12-20');
+        PackageDeductionService::deductUnderSlotRule($pkg->id, $scA->ID, $sessionA->id, 'attended');
+        // Sibling B was also attended in the same slot (FR-003 dedup skipped a second debit).
+        SessionDeductionService::deductForSession($scB->ID, $sessionB->id, 'attendance');
+
+        // Reverting A hands the single slot debit over to B so the cancelled A has net 0 and the slot stays debited once.
+        $this->assertTrue(SessionDeductionService::reverseForSession($scA->ID, $sessionA->id, 'status_adjust'));
+        $sessionA->update(['Status' => 'cancelled']);
+        $pkg->refresh();
+        $this->assertSame(0, $this->sessionNet($pkg->id, $sessionA->id));
+        $this->assertSame(-1, $this->sessionNet($pkg->id, $sessionB->id));
+        $this->assertSame(9, (int) $pkg->remaining_sessions);
+        $this->assertSame(1, (int) $pkg->used_sessions);
+
+        // Once sibling B is also reverted, no charged member remains in the slot and the credit returns to the pool.
+        $this->assertTrue(SessionDeductionService::reverseForSession($scB->ID, $sessionB->id, 'status_adjust'));
+        $sessionB->update(['Status' => 'cancelled']);
+        $pkg->refresh();
+        $this->assertSame(0, $this->sessionNet($pkg->id, $sessionB->id));
+        $this->assertSame(10, (int) $pkg->remaining_sessions);
+        $this->assertSame(0, (int) $pkg->used_sessions);
+    }
+
+    /** #687 / #688: two package-only group siblings in one slot both cancelled sequentially return the credit cleanly. */
+    public function test_unmarking_two_package_only_group_siblings_sequentially_credits_pool_when_second_cancels(): void
+    {
+        $student = $this->makeStudent();
+        $pkg = $this->makePackage($student->id, 'one_on_two', 10);
+        $scA = $this->makeMember($pkg, $student->id, $this->makeTeacher()->id, 'one_on_two');
+        $scB = $this->makeMember($pkg, $student->id, $this->makeTeacher()->id, 'one_on_two');
+        $sessionA = $this->makeSession($scA->ID, '2026-12-22');
+        $sessionB = $this->makeSession($scB->ID, '2026-12-22');
+        PackageDeductionService::deductUnderSlotRule($pkg->id, $scA->ID, $sessionA->id, 'attended');
+        PackageDeductionService::deductUnderSlotRule($pkg->id, $scB->ID, $sessionB->id, 'attended');
+
+        $this->assertTrue(SessionDeductionService::reverseForSession($scA->ID, $sessionA->id, 'status_adjust'));
+        $sessionA->update(['Status' => 'cancelled']);
+        $pkg->refresh();
+        $this->assertSame(0, $this->sessionNet($pkg->id, $sessionA->id));
+        $this->assertSame(-1, $this->sessionNet($pkg->id, $sessionB->id));
+        $this->assertSame(9, (int) $pkg->remaining_sessions);
+
+        $this->assertTrue(SessionDeductionService::reverseForSession($scB->ID, $sessionB->id, 'status_adjust'));
+        $sessionB->update(['Status' => 'cancelled']);
+        $pkg->refresh();
+        $this->assertSame(0, $this->sessionNet($pkg->id, $sessionB->id));
+        $this->assertSame(10, (int) $pkg->remaining_sessions);
+        $this->assertSame(0, (int) $pkg->used_sessions);
+    }
+
+    /** #687 / #688: a swipe-created self-study sibling (Note=manual-match, uncharged) must not absorb the slot debit on handoff. */
+    public function test_unmarking_a_package_only_group_lesson_ignores_uncharged_manual_match_sibling(): void
+    {
+        $student = $this->makeStudent();
+        $pkg = $this->makePackage($student->id, 'one_on_two', 10);
+        $scA = $this->makeMember($pkg, $student->id, $this->makeTeacher()->id, 'one_on_two');
+        $scB = $this->makeMember($pkg, $student->id, $this->makeTeacher()->id, 'one_on_two');
+        $sessionA = $this->makeSession($scA->ID, '2026-12-21');
+        $selfStudyB = $this->makeSession($scB->ID, '2026-12-21');
+        $selfStudyB->update(['Note' => 'manual-match']);
+        PackageDeductionService::deductUnderSlotRule($pkg->id, $scA->ID, $sessionA->id, 'attended');
+
+        $this->assertTrue(SessionDeductionService::reverseForSession($scA->ID, $sessionA->id, 'status_adjust'));
+        $pkg->refresh();
+        $this->assertSame(0, $this->sessionNet($pkg->id, $sessionA->id));
+        $this->assertSame(0, $this->sessionNet($pkg->id, $selfStudyB->id));
+        $this->assertSame(10, (int) $pkg->remaining_sessions);
+        $this->assertSame(0, (int) $pkg->used_sessions);
     }
 }

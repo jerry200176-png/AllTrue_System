@@ -1696,7 +1696,7 @@ class ScheduleController extends Controller
                 $session = ClassSession::where('StudentClassID', $schedule->student_course_id)
                     ->whereDate('SessionDate', $schedule->schedule_date)
                     ->where('StartTime', $schedule->start_time)
-                    ->whereNotIn('Status', ['attended', 'leave', 'leave_adjusted'])
+                    ->whereNotIn('Status', ['attended', 'completed', 'late', 'absent', 'leave', 'leave_adjusted'])
                     ->first();
 
                 if ($session) {

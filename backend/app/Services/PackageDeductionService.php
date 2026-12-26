@@ -219,20 +219,43 @@ class PackageDeductionService
     }
 
     /**
-     * #4470: credit a debit that exists only in the package (a lesson already taught when the package was created, or a
-     * conversion): the course ledger never knew it, so SessionDeductionService::reverseForSession() has nothing to reverse
-     * there. Per-lesson packages only: a group slot's debit may belong to a member still attending, and moving it needs
-     * the slot design in #4470 item 3, so group packages keep the debit as before. Idempotent.
+     * #4470 / #687 / #688: credit a debit that exists only in the package (a lesson already taught when the package was
+     * created, or a conversion): the course ledger never knew it, so SessionDeductionService::reverseForSession() has
+     * nothing to reverse there. For a group slot (FR-003), if another active charged sibling still occupies that slot,
+     * hand the single slot debit over to that sibling before crediting the cancelled/reverted lesson so the slot stays
+     * debited once and the cancelled lesson leaves no orphaned net debit; if no charged sibling remains, credit the pool.
+     * Idempotent.
      */
     public static function reversePackageOnlyDebit(int $studentClassId, int $classSessionId, string $source,
         ?int $recordedBy = null, ?string $note = null): bool
     {
         $packageId = (int) StudentClass::where('ID', $studentClassId)->value('PackageID');
-        if ($packageId <= 0 || self::groupSlot($packageId, $classSessionId) !== null) {
+        if ($packageId <= 0) {
             return false;
         }
 
         return (bool) DB::transaction(function () use ($packageId, $studentClassId, $classSessionId, $source, $recordedBy, $note) {
+            self::lockPackage($packageId);
+            if (self::sessionNet($packageId, $classSessionId) >= 0) {
+                return false;
+            }
+            $slot = self::groupSlot($packageId, $classSessionId);
+            if ($slot !== null) {
+                $heir = self::chargedLessons($packageId, $slot)->first(
+                    static fn ($lesson): bool => (int) $lesson->id !== $classSessionId
+                        && in_array(strtolower((string) $lesson->Status), ['attended', 'completed', 'late', 'absent'], true)
+                );
+                if ($heir !== null && self::slotNet($packageId, $slot, $classSessionId) >= 0) {
+                    self::deductForSession(
+                        $packageId,
+                        (int) $heir->StudentClassID,
+                        (int) $heir->id,
+                        'slot_handoff',
+                        $recordedBy,
+                        '團班同時段扣堂移交仍在場成員（FR-003）'
+                    );
+                }
+            }
             if (!self::reverseForSession($packageId, $studentClassId, $classSessionId, $source, $recordedBy, $note)) {
                 return false;
             }
@@ -355,11 +378,15 @@ class PackageDeductionService
 
         return DB::table('ClassSession as c')->join('StudentClass as sc', 'sc.ID', '=', 'c.StudentClassID')
             ->where('sc.PackageID', $packageId)->where('c.SessionDate', $slot[0])->where('c.StartTimeHM', $slot[1])
-            ->orderBy('c.id')->get(['c.id', 'c.StudentClassID', 'c.Status', DB::raw("{$courseNet} AS course_net")])
+            ->orderBy('c.id')->get(['c.id', 'c.StudentClassID', 'c.Status', 'c.Note', DB::raw("{$courseNet} AS course_net")])
             ->each(function ($l) use ($packageNet) {
                 $l->package_debit = ($packageNet[$l->id] ?? 0) < 0;
             })
-            ->filter(fn ($l) => (int) $l->course_net > 0 || $l->package_debit || in_array(strtolower((string) $l->Status), ['attended', 'late'], true))->values();
+            ->filter(fn ($l) => (int) $l->course_net > 0
+                || $l->package_debit
+                || (in_array(strtolower((string) $l->Status), ['attended', 'late'], true)
+                    && trim((string) ($l->Note ?? '')) !== 'manual-match'))
+            ->values();
     }
 
     /**
