@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Services\Scheduling\DeductionBasis;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
@@ -172,7 +173,7 @@ class StudentClass extends Model
 
     /**
      * Which kinds of history keep these contracts from being erased (in-app #483: the refusal names them).
-     * Keys are the table names below plus sign_in / held_session; $first stops at the first hit (cheap yes/no).
+     * Keys are the table names below plus sign_in / approved_review / held_session; $first stops at the first hit (cheap yes/no).
      *
      * @return list<string>
      */
@@ -194,7 +195,6 @@ class StudentClass extends Model
 
         // Every append-only table that keeps a contract id. Add new ones here.
         $refs = [
-            'session_deduction_ledger' => ['student_class_id'],
             'session_entitlement_transfers' => ['source_student_class_id', 'target_student_class_id'],
             'class_session_reassignments' => ['old_student_class_id', 'new_student_class_id'],
             'student_class_pricing_amendments' => ['student_class_id'],
@@ -215,10 +215,29 @@ class StudentClass extends Model
                 }
             }
         }
-        if ($sessionIds !== [] && DB::table('StudentSingIn')->whereIn('ClassSessionID', $sessionIds)->exists()) {
-            $found[] = 'sign_in';
-            if ($first) {
-                return $found;
+        // A lesson can change contracts, and older entries may have only a contract id.
+        // For a hard delete the reference itself matters, even after a reversal.
+        $history = [
+            'session_deduction_ledger' => ['session_deduction_ledger', 'student_class_id', 'class_session_id'],
+            'package_session_ledger' => ['package_session_ledger', 'student_class_id', 'class_session_id'],
+            'sign_in' => ['StudentSingIn', 'StudentClassID', 'ClassSessionID'],
+            'approved_review' => ['LearningRecord', 'StudentClassID', 'ClassSessionID'],
+        ];
+        foreach ($history as $reason => [$table, $courseKey, $sessionKey]) {
+            $query = DB::table($table)->where(function (Builder $q) use ($ids, $sessionIds, $courseKey, $sessionKey) {
+                $q->whereIn($courseKey, $ids);
+                if ($sessionIds !== []) {
+                    $q->orWhereIn($sessionKey, $sessionIds);
+                }
+            });
+            if ($reason === 'approved_review') {
+                $query->where('Status', 'approved')->whereNull('VoidedAt');
+            }
+            if ($query->exists()) {
+                $found[] = $reason;
+                if ($first) {
+                    return $found;
+                }
             }
         }
         if (DB::table('ClassSession')->whereIn('StudentClassID', $ids)

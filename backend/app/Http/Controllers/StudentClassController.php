@@ -5423,7 +5423,8 @@ class StudentClassController extends Controller
                 $words = ['invoice_corrections' => '帳款更正', 'session_deduction_ledger' => '扣堂', 'session_entitlement_transfers' => '轉堂',
                     'class_session_reassignments' => '堂次改課', 'student_class_pricing_amendments' => '調價', 'dunning_events' => '繳費提醒',
                     'course_contract_group_members' => '合約群組', 'bug_report_contract_links' => '回報問題', 'contract_sibling_transfers' => '兄弟姊妹轉帳',
-                    'sign_in' => '點名', 'held_session' => '上課或請假'];
+                    'package_session_ledger' => '共用堂數', 'contract_subject_credit_transfers' => '科目轉堂',
+                    'sign_in' => '點名', 'approved_review' => '已核准評量', 'held_session' => '上課或請假'];
                 $list = implode('、', array_map(fn ($r) => $words[$r] ?? '其他', $reasons));
 
                 return response()->json([

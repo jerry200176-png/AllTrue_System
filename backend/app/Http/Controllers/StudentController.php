@@ -407,7 +407,7 @@ class StudentController extends Controller
             DB::table('StudentClass')->where('StudentID', $studentId)->orderBy('ID')->lockForUpdate()->get(['ID']);
             DB::table('Invoice')->where('StudentID', $studentId)->orderBy('id')->lockForUpdate()->get(['id']);
             if ($this->studentIdsWithCollectedMoney([$studentId]) !== []) {
-                abort(422, '此學生已有帳務紀錄（帳單、收款或繳費回報），不能刪除；請改用停用');
+                abort(422, '這位學生有課務或帳務紀錄，請改用「停用」保留紀錄。');
             }
             $studentClassIds = [];
             if ($tableExists['StudentClass']) {
@@ -664,7 +664,7 @@ class StudentController extends Controller
                 return response()->json(['message' => '部分學生有已確認不收的合約，不能刪除', 'waived_student_ids' => $waivedStudentIds], 422);
             }
             if ($moneyStudentIds = $this->studentIdsWithCollectedMoney($foundIds)) {
-                return response()->json(['message' => '部分學生已有收款或繳費回報，不能刪除', 'paid_student_ids' => $moneyStudentIds], 422);
+                return response()->json(['message' => '部分學生有課務或帳務紀錄，這批學生都已保留。請改用「停用」。', 'paid_student_ids' => $moneyStudentIds], 422);
             }
             foreach ($foundIds as $studentId) {
                 $deleted = $this->purgeStudentRecords((int) $studentId);
