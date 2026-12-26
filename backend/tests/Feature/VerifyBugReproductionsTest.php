@@ -1102,6 +1102,13 @@ class VerifyBugReproductionsTest extends TestCase
         $sessionAt($gB, 'late', '2026-12-11', '10:00:30'); // same HH:MM slot -> covered by gSlotOkA
         $ledger($group, $gA, $gSlotOkA, -1, 'attendance');
 
+        // 3b. Group slot debited on a member who later detached from the package still covers the slot (PackageDeductionService::slotNet).
+        $gFormer = $this->course(['PackageID' => $group]);
+        $gDetachedDebit = $sessionAt($gFormer, 'attended', '2026-12-11', '14:00:00');
+        $sessionAt($gB, 'attended', '2026-12-11', '14:00:00');
+        $ledger($group, $gFormer, $gDetachedDebit, -1, 'attendance');
+        DB::table('StudentClass')->where('ID', $gFormer)->update(['PackageID' => null]);
+
         $this->assertSame(0, $this->condition('package_under_debit')['count']);
 
         // 4. Four real under-debit cases:

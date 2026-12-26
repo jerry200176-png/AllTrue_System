@@ -9,6 +9,7 @@ use App\Services\Billing\InvoiceAmountParityCensus;
 use App\Services\Billing\PackageMonthBillLineCensus;
 use App\Services\Billing\PaidFlagInvoiceMismatch;
 use App\Services\CrossContractSubjects;
+use App\Services\HeldClassSessionOverlap;
 use App\Services\LessonBalanceMemberCensus;
 use App\Services\LessonBalanceSingleCensus;
 use App\Services\Scheduling\ContractScheduleCensus;
@@ -547,9 +548,17 @@ class VerifyBugReproductions extends Command
                           ) d",
             ],
             [
+                // #6665: the same query ClassSession's save guard refuses by, so this counts what predates or bypassed it.
+                'key' => 'student_two_held_lessons_same_slot',
+                'label' => 'Pairs of held lessons of one student that overlap in time, on any contracts (same-start subjects of one group plan excluded)',
+                'issue' => '#6665', 'enforced' => false,
+                'census' => HeldClassSessionOverlap::class,
+            ],
+            [
                 // #6590 item 8: shared count-package held lessons (on or after the 2026-04-15 package ledger launch)
                 // carrying no net package_session_ledger debit. Group packages debit once per (SessionDate, HH:MM) slot
-                // (FR-003); non-group packages debit per lesson. Monthly and disabled packages are excluded. Observe-only.
+                // (FR-003), matching PackageDeductionService::slotNet (including ledger entries whose original member
+                // later left the package); non-group packages debit per lesson. Monthly and disabled packages are excluded.
                 'key' => 'package_under_debit',
                 'label' => 'Shared count-package held lessons/group slots since 2026-04-15 with no net package_session_ledger debit',
                 'issue' => '#6590', 'enforced' => false,
@@ -589,9 +598,7 @@ class VerifyBugReproductions extends Command
                               SELECT SUM(l.delta)
                               FROM package_session_ledger l
                               JOIN ClassSession cs2 ON cs2.id = l.class_session_id
-                              JOIN StudentClass sc2 ON sc2.ID = cs2.StudentClassID
                               WHERE l.package_id = u.package_id
-                                AND sc2.PackageID = u.package_id
                                 AND cs2.SessionDate = u.session_date
                                 AND COALESCE(SUBSTRING(cs2.StartTime, 1, 5), '') = u.start_hm
                             ), 0) >= 0

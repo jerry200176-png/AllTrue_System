@@ -9,6 +9,7 @@ use App\Models\SecurityAuditEvent;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Services\AttendanceSubjectGuard;
+use App\Services\HeldClassSessionOverlap;
 use App\Services\PackageDeductionService;
 use App\Services\SessionDeductionService;
 use App\Services\SubstituteScheduleService;
@@ -34,7 +35,7 @@ final class ClassSessionContractReassigner
     public const STATUSES = ['attended', 'completed', 'late', 'absent', 'leave', 'scheduled', 'cancelled'];
 
     /**
-     * @return array{error: string}|array{locked: true}|array{old_student_class_id: int, new_student_class_id: int, before: array<string, mixed>, after: array<string, mixed>, warnings: list<string>}
+     * @return array{error: string, conflict?: array<string, mixed>}|array{locked: true}|array{old_student_class_id: int, new_student_class_id: int, before: array<string, mixed>, after: array<string, mixed>, warnings: list<string>}
      */
     public function reassign(int $sessionId, int $newId, string $reason, ?int $actorId, bool $dryRun, ?int $assignedTeacherId = null, bool $onlyIfTeaching = false): array
     {
@@ -83,6 +84,10 @@ final class ClassSessionContractReassigner
                 ->where(fn ($q) => $q->whereNull('Status')->orWhere('Status', '!=', 'cancelled'))
                 ->exists()) {
                 $error = '目標合約同一日期／時段已有其他有效堂次，拒絕改派。';
+            } elseif ($conflict = app(HeldClassSessionOverlap::class)->moveConflict($session, $oldId, $newId)) {
+                DB::rollBack(); // #6665: the update below goes past the model's guard
+
+                return ['error' => $conflict->getMessage(), 'conflict' => $conflict->toResponseArray()];
             }
             if ($error) {
                 DB::rollBack();
