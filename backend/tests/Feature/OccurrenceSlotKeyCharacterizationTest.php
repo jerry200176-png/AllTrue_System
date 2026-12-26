@@ -11,6 +11,7 @@ use App\Models\UserCampus;
 use App\Services\ClassSessionMaterializationService;
 use App\Services\Scheduling\CommitmentReasonCodes;
 use App\Services\Scheduling\ContractSessionSchedule;
+use App\Services\Scheduling\EnsureSessionHorizonService;
 use App\Services\Scheduling\PreviewSessionHorizonService;
 use App\Services\SubstituteScheduleService;
 use Carbon\Carbon;
@@ -22,9 +23,9 @@ use Tests\TestCase;
 /**
  * OCC-P0 characterization (docs: ARCH-OCCURRENCE-IDENTITY-20261011, CT-1..CT-7).
  *
- * These tests PIN CURRENT BEHAVIOR. No production code changes. A ClassSession does not remember which
- * series occurrence it started as; every module pairs rows by the CURRENT slot (course|date|HH:MM), so a
- * move breaks the pairing. Assertions tagged "DOCUMENTS CURRENT BUG" pin the latent behavior on purpose:
+ * CT-1 and CT-5 require the preview to remember moved and transferred lessons. Legacy moves need a live chain.
+ * Other cases pin current behavior.
+ * Assertions tagged "DOCUMENTS CURRENT BUG" pin the latent behavior on purpose:
  * when the named phase lands, that assertion is supposed to flip and the test is edited in the same PR.
  * Series = Tuesday 16:30; today = Monday 2026-07-13; the occurrence under test is Tue 2026-07-14.
  */
@@ -50,8 +51,8 @@ class OccurrenceSlotKeyCharacterizationTest extends TestCase
 
     // ---------------------------------------------------------------- CT-1
 
-    /** CT-1: ADR-006 Preview after an occurrence moved Tue->Wed (current behavior: Tuesday is planned again). */
-    public function test_ct1_preview_replans_the_vacated_original_slot_after_a_move(): void
+    /** CT-1: ADR-006 Preview after an occurrence moved Tue->Wed. */
+    public function test_ct1_preview_respects_the_vacated_original_slot_after_a_move(): void
     {
         $ctx = $this->seedSeries();
         $this->reschedule($ctx['token'], $ctx['course'], self::TUE, self::WED)->assertOk();
@@ -62,10 +63,15 @@ class OccurrenceSlotKeyCharacterizationTest extends TestCase
 
         $planned = $this->previewStates($ctx['course']);
 
-        // DOCUMENTS CURRENT BUG (F4), fixed in P4: Preview subtracts by CURRENT slot and reads no schedules
-        // rows, so the vacated Tuesday looks empty and is planned a second time (extra pool coverage).
-        $this->assertContains($planned[self::TUE.'|16:30'] ?? null, ['planned_covered', 'planned_uncovered'],
-            'CURRENT: original Tue slot is re-planned although its occurrence moved to Wed');
+        $this->assertSame('exists', $planned[self::TUE.'|16:30'] ?? null);
+        $before = DB::table('ClassSession')->count();
+        $dry = app(EnsureSessionHorizonService::class)->ensure($ctx['course'], null, Carbon::parse('2026-07-13', 'Asia/Taipei'));
+        $this->assertTrue($dry['meta']['read_only']);
+        $dates = array_column($dry['ensure']['candidates'], 'date');
+        $this->assertNotContains(self::TUE, $dates);
+        $this->assertContains('2026-07-21', $dates);
+        $this->assertSame($before, DB::table('ClassSession')->count());
+        $this->assertSame(0, $this->sessionsAt($ctx['course'], self::TUE, '16:30'));
         // The moved occurrence's own session is not part of the expansion at all (its current slot is off-series).
         $this->assertArrayNotHasKey(self::WED.'|16:30', $planned);
         // Untouched later Tuesdays are planned normally.
@@ -75,8 +81,85 @@ class OccurrenceSlotKeyCharacterizationTest extends TestCase
     /** CT-1 target (P4): the moved occurrence must not be planned again. */
     public function test_ct1_target_preview_does_not_replan_a_moved_occurrence(): void
     {
-        $this->markTestIncomplete('Target for P4 (identity-based EXDATE): Tue 2026-07-14 16:30 must be absent/exists after the move.');
+        $ctx = $this->seedSeries();
+        $course = $ctx['course'];
+        // A frozen identity is enough even after moving beyond the preview horizon, without schedule history.
+        $id = $ctx['tue']->id;
+        DB::table('ClassSession')->where('id', $id)->update([
+            'SessionDate' => '2027-01-06', 'StartTime' => '15:15:00',
+            'OriginalSessionDate' => self::TUE, 'OriginalStartTimeHM' => '16:30',
+        ]);
+        $this->assertSame('exists', $this->previewStates($course)[self::TUE.'|16:30']);
+        $this->assertSame(0, $this->sessionsAt($course, self::TUE, '16:30'));
+        foreach (['cancelled', 'voided'] as $status) {
+            DB::table('ClassSession')->where('id', $id)->update(['Status' => $status]);
+            $this->assertSame('planned_covered', $this->previewStates($course)[self::TUE.'|16:30']);
+        }
     }
+
+    public function test_ct1_only_a_live_lesson_with_matching_origin_covers_the_slot(): void
+    {
+        $ctx = $this->seedSeries();
+        $course = $ctx['course'];
+        $key = self::TUE.'|16:30';
+        DB::table('ClassSession')->where('id', $ctx['tue']->id)->update(['SessionDate' => self::THU]);
+        $root = DB::table('schedules')->insertGetId($this->scheduleRow($course, self::TUE, '16:30', 'rescheduled'));
+        $middle = DB::table('schedules')->insertGetId($this->scheduleRow($course, self::WED, '16:30', 'rescheduled') + [
+            'original_schedule_id' => $root,
+        ]);
+        $this->assertSame('planned_covered', $this->previewStates($course)[$key], 'no live destination');
+        $leaf = DB::table('schedules')->insertGetId($this->scheduleRow($course, self::THU, '16:30', 'scheduled') + [
+            'original_schedule_id' => $middle,
+        ]);
+        $this->assertSame('exists', $this->previewStates($course)[$key], 'the chain ends at a live session');
+        DB::table('schedules')->where('id', $leaf)->update(['type' => 'extra']);
+        $this->assertSame('planned_covered', $this->previewStates($course)[$key], 'a makeup has no series slot');
+        DB::table('schedules')->where('id', $leaf)->update(['type' => 'normal', 'start_time' => '16:31']);
+        $this->assertSame('planned_covered', $this->previewStates($course)[$key], 'same day but different minute');
+        DB::table('schedules')->where('id', $leaf)->update(['start_time' => '16:30']);
+        DB::table('schedules')->where('id', $root)->update(['original_schedule_id' => $middle]);
+        $this->assertSame('planned_covered', $this->previewStates($course)[$key], 'a cycle has no root');
+    }
+
+    /** An unrelated session can occupy the former destination after the move was superseded. */
+    public function test_ct1_legacy_chain_requires_a_current_decision_at_both_ends(): void
+    {
+        $ctx = $this->seedSeries();
+        $course = $ctx['course'];
+        $key = self::TUE.'|16:30';
+        DB::table('ClassSession')->where('id', $ctx['tue']->id)->update(['SessionDate' => self::THU]);
+        $root = DB::table('schedules')->insertGetId($this->scheduleRow($course, self::TUE, '16:30', 'rescheduled'));
+        DB::table('schedules')->insert($this->scheduleRow($course, self::THU, '16:30', 'scheduled') + ['original_schedule_id' => $root]);
+        $later = DB::table('schedules')->insertGetId($this->scheduleRow($course, self::THU, '16:30', 'cancelled'));
+        $this->assertSame('planned_covered', $this->previewStates($course)[$key], 'a later cancellation detached the lesson');
+        DB::table('schedules')->where('id', $later)->update(['status' => 'scheduled']);
+        $this->assertSame('planned_covered', $this->previewStates($course)[$key], 'an independent replacement owns this minute');
+        DB::table('schedules')->where('id', $later)->update(['type' => 'extra']);
+        $this->assertSame('exists', $this->previewStates($course)[$key], 'a makeup does not invalidate an ordinary slot');
+        DB::table('schedules')->insert($this->scheduleRow($course, self::TUE, '16:30', 'scheduled'));
+        $this->assertSame('planned_covered', $this->previewStates($course)[$key], 'a fresh booking superseded the old move');
+    }
+
+    public function test_ct1_only_complete_identities_reserve_a_different_date_and_keep_the_last_credit(): void
+    {
+        $ctx = $this->seedSeries();
+        $id = $ctx['tue']->id;
+        $course = $ctx['course'];
+        $key = self::TUE.'|16:30';
+        DB::table('StudentClass')->where('ID', $course)->update(['RemainingSessions' => 1]);
+        $lesson = DB::table('ClassSession')->where('id', $id);
+        $lesson->update(['SessionDate' => self::WED, 'OriginalSessionDate' => self::TUE, 'OriginalStartTimeHM' => null]);
+        $this->assertSame('planned_covered', $this->previewStates($course)[$key]);
+        $lesson->update(['OriginalStartTimeHM' => '16:31']);
+        $this->assertSame('planned_covered', $this->previewStates($course)[$key]);
+        $lesson->update(['OriginalStartTimeHM' => '16:30']);
+        $planned = $this->previewStates($course);
+        $this->assertSame('exists', $planned[$key]);
+        $this->assertSame('planned_covered', $planned['2026-07-21|16:30']);
+        $lesson->update(['Note' => 'cancelled-duplicate-reschedule-placeholder']);
+        $this->assertSame('planned_covered', $this->previewStates($course)[$key]);
+    }
+
 
     // ---------------------------------------------------------------- CT-2
 
@@ -170,7 +253,7 @@ class OccurrenceSlotKeyCharacterizationTest extends TestCase
     // ---------------------------------------------------------------- CT-5
 
     /** CT-5: reassignContract: each contract's expansion and the duplicate count before/after. */
-    public function test_ct5_reassign_contract_leaves_no_exdate_on_the_source_series(): void
+    public function test_ct5_reassign_contract_keeps_the_active_lesson_out_of_the_source_plan(): void
     {
         $ctx = $this->seedSeries();
         // Second contract, same student + subject, Wednesday series (so Tue is off-series there).
@@ -191,13 +274,35 @@ class OccurrenceSlotKeyCharacterizationTest extends TestCase
             ->whereRaw('SUBSTRING(StartTime,1,5) = ?', ['16:30'])->whereRaw("LOWER(Status) <> 'cancelled'")->count();
         $this->assertSame(1, $live, 'one live row for the lesson across both contracts');
 
-        // DOCUMENTS CURRENT BUG (F9), fixed in P4/P5: no EXDATE is left on the source series, so its
-        // Preview plans the same Tuesday again while the reassigned row sits on the other contract.
-        $oldAfter = $this->previewStates($ctx['course']);
-        $this->assertContains($oldAfter[self::TUE.'|16:30'] ?? null, ['planned_covered', 'planned_uncovered'],
-            'CURRENT: source series re-plans the reassigned occurrence');
-        // The new contract's series does not contain Tuesday, so nothing there knows about it either.
-        $this->assertArrayNotHasKey(self::TUE.'|16:30', $this->previewStates($new));
+        $key = self::TUE.'|16:30';
+        $this->assertSame('exists', $this->previewStates($ctx['course'])[$key]);
+        $this->assertArrayNotHasKey($key, $this->previewStates($new));
+        $this->assertSame(0, $this->sessionsAt($ctx['course'], self::TUE, '16:30'));
+        DB::table('ClassSession')->where('id', $ctx['tue']->id)->update(['Status' => 'cancelled']);
+        $this->assertSame('planned_covered', $this->previewStates($ctx['course'])[$key]);
+    }
+
+    public function test_ct5_a_different_contract_or_stale_transfer_log_cannot_hide_a_lesson(): void
+    {
+        $ctx = $this->seedSeries();
+        $new = $this->makeCourse($ctx['student'], $ctx['teacher']);
+        DB::table('ClassSession')->where('id', $ctx['tue']->id)->update(['StudentClassID' => $new]);
+        $key = self::TUE.'|16:30';
+        $this->assertSame('planned_covered', $this->previewStates($ctx['course'])[$key], 'same student and time alone are not a transfer');
+        $log = ['class_session_id' => $ctx['tue']->id, 'old_student_class_id' => $ctx['course'],
+            'new_student_class_id' => $new, 'reason' => 'legacy', 'created_at' => now()];
+        DB::table('class_session_reassignments')->insert($log);
+        $this->assertSame('exists', $this->previewStates($ctx['course'])[$key]);
+        $other = Student::create([
+            'name' => 'OCC-'.uniqid(), 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '',
+        ]);
+        DB::table('StudentClass')->where('ID', $new)->update(['StudentID' => $other->id]);
+        $this->assertSame('planned_covered', $this->previewStates($ctx['course'])[$key], 'a transfer cannot cross students');
+        DB::table('StudentClass')->where('ID', $new)->update(['StudentID' => $ctx['student']]);
+        DB::table('class_session_reassignments')->insert(array_replace($log, [
+            'old_student_class_id' => $new, 'new_student_class_id' => $ctx['course'],
+        ]));
+        $this->assertSame('planned_covered', $this->previewStates($ctx['course'])[$key], 'history and current owner must match');
     }
 
     // ---------------------------------------------------------------- CT-6

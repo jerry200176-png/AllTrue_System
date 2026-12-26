@@ -2,7 +2,10 @@
 
 namespace App\Services\Scheduling;
 
+use App\Services\BackfillScheduleOccurrenceIdentityService;
+use App\Services\TeacherClassCalendar;
 use Carbon\Carbon;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -262,15 +265,104 @@ final class PreviewSessionHorizonService
     /** @return array<string,true> */
     private function loadExistingKeys(int $studentClassId, Carbon $today, Carbon $through): array
     {
-        $rows = DB::table('ClassSession')
-            ->where('StudentClassID', $studentClassId)
-            ->whereDate('SessionDate', '>=', $today->toDateString())
-            ->whereDate('SessionDate', '<=', $through->toDateString())
-            ->whereRaw("LOWER(Status) NOT IN ('cancelled','voided')")
-            ->get(['SessionDate', 'StartTime']);
+        $range = [$today->toDateString(), $through->toDateString()];
+        // A move can finish beyond the horizon. Keep both the actual minute and its frozen series slot.
+        $rows = DB::table('ClassSession as cs')
+            ->where('cs.StudentClassID', $studentClassId)
+            ->where(self::liveLesson(...))
+            ->where(fn ($q) => $q->whereBetween('SessionDate', $range)->orWhereBetween('OriginalSessionDate', $range))
+            ->get(['SessionDate', 'StartTime', 'OriginalSessionDate', 'OriginalStartTimeHM']);
         $keys = [];
         foreach ($rows as $r) {
-            $keys[substr((string) $r->SessionDate, 0, 10).'|'.substr((string) $r->StartTime, 0, 5)] = true;
+            $keys[self::minute($r->SessionDate, $r->StartTime)] = true;
+            if ($r->OriginalSessionDate && $r->OriginalStartTimeHM) {
+                $keys[self::minute($r->OriginalSessionDate, $r->OriginalStartTimeHM)] = true;
+            }
+        }
+
+        return $keys + $this->legacyOrigins($studentClassId, $range) + $this->transferredOrigins($studentClassId, $range);
+    }
+
+    private static function minute(string $date, ?string $time): string
+    {
+        return substr($date, 0, 10).'|'.substr((string) $time, 0, 5);
+    }
+
+    private static function liveLesson(Builder $q): void
+    {
+        $q->whereRaw("LOWER(cs.Status) NOT IN ('cancelled','voided')")
+            ->where(fn ($q) => $q->whereNull('cs.Note')->orWhere('cs.Note', 'NOT LIKE', '%cancelled-duplicate-reschedule-placeholder%'));
+    }
+
+    /**
+     * Before frozen slots, only a connected move ending in a real lesson establishes its origin.
+     * A rescheduled marker by itself could be a stale decision. Never count a makeup as a series lesson.
+     *
+     * @param  array{string,string}  $range
+     * @return array<string,true>
+     */
+    private function legacyOrigins(int $course, array $range): array
+    {
+        $anchors = TeacherClassCalendar::latestDatedDecisions()
+            ->where('d.student_course_id', $course)->where('d.status', 'rescheduled')
+            ->get(['id', 'schedule_date', 'start_time', 'original_schedule_id'])->keyBy('id');
+        if ($anchors->isEmpty()) return [];
+
+        $destinations = TeacherClassCalendar::latestDatedDecisions()
+            ->where('d.student_course_id', $course)
+            ->whereIn('d.status', ['scheduled', 'leave'])->whereNotNull('d.original_schedule_id')
+            ->whereExists(fn ($q) => $q->selectRaw('1')->from('ClassSession as cs')
+                ->whereColumn('cs.StudentClassID', 'd.student_course_id')->whereColumn('cs.SessionDate', 'd.schedule_date')
+                ->whereRaw('SUBSTRING(cs.StartTime,1,5) = SUBSTRING(d.start_time,1,5)')
+                ->where(self::liveLesson(...))
+                ->whereNull('cs.OriginalSessionDate')->whereNull('cs.OriginalStartTimeHM'))
+            ->pluck('d.original_schedule_id');
+        $keys = [];
+        foreach ($destinations as $parent) {
+            for ($hop = 0; $hop < BackfillScheduleOccurrenceIdentityService::MAX_HOPS; $hop++) {
+                $anchor = $anchors->get((int) $parent);
+                if (!$anchor) break;
+                $parent = $anchor->original_schedule_id;
+                if (!$parent) {
+                    if ($anchor->schedule_date >= $range[0] && $anchor->schedule_date <= $range[1]) {
+                        $keys[self::minute($anchor->schedule_date, $anchor->start_time)] = true;
+                    }
+                    break;
+                }
+            }
+        }
+
+        return $keys;
+    }
+
+    /**
+     * The source course no longer owns a moved lesson. Require a current, same-student transfer.
+     * Seeing another course at the same time alone is not evidence of that transfer.
+     *
+     * @param  array{string,string}  $range
+     * @return array<string,true>
+     */
+    private function transferredOrigins(int $course, array $range): array
+    {
+        $rows = DB::table('class_session_reassignments as a')
+            ->join('ClassSession as cs', 'cs.id', '=', 'a.class_session_id')
+            ->join('StudentClass as src', 'src.ID', '=', 'a.old_student_class_id')
+            ->join('StudentClass as dest', 'dest.ID', '=', 'a.new_student_class_id')
+            ->where('a.old_student_class_id', $course)
+            ->whereColumn('cs.StudentClassID', 'a.new_student_class_id')
+            ->whereColumn('dest.StudentID', 'src.StudentID')
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('class_session_reassignments as later')
+                ->whereColumn('later.class_session_id', 'a.class_session_id')->whereColumn('later.id', '>', 'a.id'))
+            ->where(self::liveLesson(...))
+            ->where(fn ($q) => $q->whereBetween('cs.SessionDate', $range)->orWhereBetween('cs.OriginalSessionDate', $range))
+            ->get(['cs.SessionDate', 'cs.StartTime', 'cs.OriginalSessionDate', 'cs.OriginalStartTimeHM']);
+        $keys = [];
+        foreach ($rows as $row) {
+            if ($row->OriginalSessionDate && $row->OriginalStartTimeHM) {
+                $keys[self::minute($row->OriginalSessionDate, $row->OriginalStartTimeHM)] = true;
+            } elseif (!$row->OriginalSessionDate && !$row->OriginalStartTimeHM) {
+                $keys[self::minute($row->SessionDate, $row->StartTime)] = true;
+            }
         }
 
         return $keys;
