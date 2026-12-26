@@ -29,10 +29,18 @@ export function useScheduleSentence({
     opened?.wanted.report?.('cancelled');
     opened = null;
   };
-  const follow = (wanted, show, form) => {
+  /** Opens the dialog for this sentence. It may refuse while an earlier save is running: then the old form is still there. */
+  const openDialog = (wanted, open, show, form) => {
+    const before = form.value;
+    open();
+    if (form.value === before) {
+      wanted.report?.('not_opened');
+      return false;
+    }
     letGo(); // the last sentence's dialog, if it was still open
     opened = { wanted, show };
-    byForm.set(form, wanted);
+    byForm.set(form.value, wanted);
+    return true;
   };
   watch([showLeaveModal, showRescheduleModal], () => { if (opened && !opened.show.value) letGo(); }, { flush: 'sync' });
   /** The form object tells this dialog from one the director opened by hand later. */
@@ -70,14 +78,12 @@ export function useScheduleSentence({
       return;
     }
     if (intent === 'leave') {
-      openLeaveModal();
-      follow(wanted, showLeaveModal, leaveForm.value);
+      openDialog(wanted, openLeaveModal, showLeaveModal, leaveForm);
       return;
     }
-    openRescheduleModal();
+    if (!openDialog(wanted, openRescheduleModal, showRescheduleModal, rescheduleForm)) return;
     Object.assign(rescheduleForm.value, { new_date: newDate, new_start: newStart });
     onRescheduleNewStartChange();
-    follow(wanted, showRescheduleModal, rescheduleForm.value);
   };
 
   watch([action, branchId, calendarLoading, lastCalendarFetch, filteredCourses, () => dateOfDow(1)], () => {

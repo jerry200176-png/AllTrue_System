@@ -197,6 +197,20 @@ describe('useScheduleSentence (#6468)', () => {
       expect(second).toHaveBeenCalledTimes(1);
     });
 
+    it('a dialog that refuses to open while the last save runs keeps that save for the first sentence', async () => {
+      const { deps, committed, report, show, form } = await begin('leave');
+      show.value = false;
+      deps.openLeaveModal.mockImplementation(() => {}); // as useCalendarLeaveExtra does while it is submitting
+      const second = vi.fn();
+      deps.action.value = { ...move, intent: 'leave', report: second };
+      await nextTick();
+      deps.lastCalendarFetch.value = fresh();
+      await nextTick();
+      committed(form.value);
+      expect(second.mock.calls).toEqual([['not_opened']]);
+      expect(report.mock.calls).toEqual([['cancelled'], ['confirmed']]);
+    });
+
     it('leaving a kept-alive calendar while it loads counts as not opened at once', async () => {
       const report = vi.fn();
       const shown = ref(true);

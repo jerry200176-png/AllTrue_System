@@ -25,9 +25,10 @@ async function setup(answers = {}) {
   const error = ref('');
   const branchId = ref(9);
   const onApplied = vi.fn();
-  const chain = effectScope().run(() => useRescheduleChain({ branchId, show, form, preview: ref({ blocked: true }), error, getToken: async () => 't', onApplied, fetchImpl }));
+  const onCommitted = vi.fn();
+  const chain = effectScope().run(() => useRescheduleChain({ branchId, show, form, preview: ref({ blocked: true }), error, getToken: async () => 't', onApplied, onCommitted, fetchImpl }));
   await flushPromises();
-  return { chain, calls, show, form, error, branchId, onApplied };
+  return { chain, calls, show, form, error, branchId, onApplied, onCommitted };
 }
 
 describe('useRescheduleChain', () => {
@@ -123,6 +124,22 @@ describe('useRescheduleChain', () => {
     expect(calls.at(-1)[2].moves).toEqual([{ session_id: 2, from: option('a').moves[1].from, to: option('a').moves[1].to }]);
     expect(onApplied).toHaveBeenCalledTimes(1);
   });
+
+  it.each([['committed', ok({ committed: true }), 1], ['refused', { ok: false, json: async () => ({ message: '課表剛剛有變動' }) }, 0], ['unclear', ok({}), 0]])(
+    'a change that was %s after the campus switched is told once at most, and the screen stays quiet', async (_name, answer, times) => {
+      let done;
+      const { chain, form, branchId, onApplied, onCommitted } = await setup({ 'POST schedule-chain/apply': () => new Promise(resolve => { done = resolve; }) });
+      await chain.on.plan();
+      const submitted = form.value;
+      const pending = chain.on.apply(chain.panel.value.options[0]);
+      await flushPromises();
+      branchId.value = 8;
+      form.value = { ...form.value };
+      done(answer);
+      await pending;
+      expect(onCommitted.mock.calls).toEqual(times ? [[submitted]] : []);
+      expect(onApplied).not.toHaveBeenCalled();
+    });
 
   it('drops an answer that belongs to an earlier date', async () => {
     let release;

@@ -1223,7 +1223,8 @@ const {
 // #6468: when the new slot is taken, propose which other lesson to move.
 const { visible: chainVisible, choosing: chainChoosing, submitting: chainSubmitting, panel: chainPanel, on: chainOn } = useRescheduleChain({
   branchId: computed(() => props.branchId), show: showRescheduleModal, form: rescheduleForm, preview: reschedulePreview, error: rescheduleError, getToken,
-  onApplied: async () => { sentenceCommitted(rescheduleForm.value); showRescheduleModal.value = false; await loadCourses(); toastRef.value?.show?.({ title: '兩堂都調好了，之後每週照舊', variant: 'success', durationMs: 4000 }); },
+  onCommitted: (form) => sentenceCommitted(form),
+  onApplied: async () => { showRescheduleModal.value = false; await loadCourses(); toastRef.value?.show?.({ title: '兩堂都調好了，之後每週照舊', variant: 'success', durationMs: 4000 }); },
 });
 
 const coursePreviewsBlocked = computed(() =>
