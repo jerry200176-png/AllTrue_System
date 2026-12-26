@@ -235,6 +235,12 @@ class StudentClass extends Model
     /** Closures that lock attendance and sessions: the terminal money closures plus the early-settlement ones. */
     public const USAGE_LOCK_CLOSURES = ['usage_settled', 'contract_amended', ...self::TERMINAL_MONEY_CLOSURES];
 
+    /** 確認不收. Only the head-office corrections of #6665 may still change which lessons were used on it; its money stays. */
+    public function isWaived(): bool
+    {
+        return (string) $this->getAttribute('closed_reason') === 'waived';
+    }
+
     public const REFUNDED_MESSAGE = '這門課已退費，不能再變更。';
 
     public function isTerminalMoneyClosure(): bool

@@ -483,10 +483,12 @@ class SessionDeductionService
         string $source = 'retro_leave',
         ?int $createdBy = null,
         ?string $note = null,
-        ?int $minutes = null
+        ?int $minutes = null,
+        bool $waivedCorrection = false // #6665: head office merging a duplicate on a 確認不收 contract; never a refunded one
     ): bool {
-        return (bool) DB::transaction(function () use ($studentClassId, $classSessionId, $source, $createdBy, $note, $minutes) {
-            if (StudentClass::query()->where('ID', $studentClassId)->lockForUpdate()->first()?->isTerminalMoneyClosure()) {
+        return (bool) DB::transaction(function () use ($studentClassId, $classSessionId, $source, $createdBy, $note, $minutes, $waivedCorrection) {
+            $course = StudentClass::query()->where('ID', $studentClassId)->lockForUpdate()->first();
+            if ($course?->isTerminalMoneyClosure() && !($waivedCorrection && $course->isWaived())) {
                 abort(422, '此課程已結案（確認不收或已退費），堂數不能再變動。');
             }
 

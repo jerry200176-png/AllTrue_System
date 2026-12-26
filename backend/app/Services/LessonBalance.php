@@ -8,6 +8,7 @@ use App\Models\Scopes\OperationalTenantScope;
 use App\Models\Student;
 use App\Models\StudentClass;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
 
 /**
  * The one place to read how many lessons are bought, used, left, planned and overused (#6612). It computes no balance
@@ -130,6 +131,27 @@ final class LessonBalance
             if ($balance !== null) {
                 $out[$id] = ['package_id' => $packageId] + $balance;
             }
+        }
+
+        return $out;
+    }
+
+    /**
+     * The counters exactly as stored, for an undo that must return the very numbers (#6665); not for showing. Locking reads.
+     *
+     * @param array<int|string> $studentClassIds
+     * @param array<int|string> $packageIds
+     * @return array{StudentClass: array<int, array<string, mixed>>, course_packages: array<int, array<string, mixed>>} columns by id, by table
+     */
+    public static function stored(array $studentClassIds, array $packageIds): array
+    {
+        $out = ['StudentClass' => [], 'course_packages' => []];
+        foreach (DB::table('StudentClass')->whereIn('ID', self::ids($studentClassIds))->orderBy('ID')->sharedLock()
+            ->get(['ID', 'UsedSessions', 'RemainingSessions', 'RemainingMinutes', 'PurchasedMinutes']) as $row) {
+            $out['StudentClass'][(int) $row->ID] = array_diff_key((array) $row, ['ID' => 0]);
+        }
+        foreach (DB::table('course_packages')->whereIn('id', self::ids($packageIds))->orderBy('id')->sharedLock()->get(['id', 'used_sessions', 'remaining_sessions']) as $row) {
+            $out['course_packages'][(int) $row->id] = array_diff_key((array) $row, ['id' => 0]);
         }
 
         return $out;
