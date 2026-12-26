@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-26-multi-subject-conflict
+    published_at: "2026-12-26"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 多科排課衝突提示不再消失
+    summary: 已填的資料會留在表單，方便直接核對衝突原因、日期和時段。
+    items:
+      - category: fixed
+        text: 請先核對時段和老師，改好後按「建立方案」。若已從別處排除衝突，可按「重新檢查並建立」。
+      - category: fixed
+        text: 畫面顯示送出中時，連點按鈕只會送出一次。
+    source_refs:
+      - "changelog:2026-12-26:multi-subject-conflict"

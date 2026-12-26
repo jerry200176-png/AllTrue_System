@@ -19,8 +19,33 @@ function authHeaders() {
   }
 }
 
-async function handleResponse(res) {
+// Keep the server's user-facing reason, adding only a validated slot from
+// the first conflict. Other fields can concern another class or campus.
+function packageConflict(data) {
+  const first = Array.isArray(data?.conflicts) && data.conflicts[0];
+  if (!first || typeof first !== 'object' || Array.isArray(first)) return null;
+  const message = typeof data.message === 'string' && data.message.trim()
+    ? data.message.trim() : '方案的排課時段有衝突。';
+  const date = first.schedule_date ?? first.date;
+  const validDate = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
+    && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date);
+  const clock = (v) => typeof v === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(v) ? v.slice(0, 5) : '';
+  const start = clock(first.start_time);
+  const end = clock(first.end_time);
+  const slot = [];
+  if (validDate && !message.includes(date)) slot.push(date);
+  if (start && !message.includes(start)) slot.push(end && end > start && !message.includes(end) ? start + '–' + end : start);
+  const error = new Error([slot.join(' '), message].filter(Boolean).join(' · '));
+  error.scheduleConflict = true;
+  return error;
+}
+
+async function handleResponse(res, { packageCreation = false } = {}) {
   const data = await res.json().catch(() => ({}));
+  if (packageCreation && res.status === 409) {
+    const conflict = packageConflict(data);
+    if (conflict) throw conflict;
+  }
   if (!res.ok) throw new Error(data?.message || `HTTP ${res.status}`);
   return data;
 }
@@ -78,7 +103,7 @@ export async function createMultiSubjectPackage(payload) {
     headers: authHeaders(),
     body: JSON.stringify(payload),
   });
-  return handleResponse(res);
+  return handleResponse(res, { packageCreation: true });
 }
 
 export async function updatePackage(id, payload) {

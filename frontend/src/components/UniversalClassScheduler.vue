@@ -824,6 +824,11 @@
         </section>
       </div>
 
+      <div v-if="packageMode && pkgConflict" :id="pkgConflictId" class="pkg-conflict" role="alert">
+        <strong>方案尚未建立</strong>
+        <div>{{ pkgConflict }}</div>
+        <div>已保留填寫內容。請核對日期、時段和老師，調整後再送出。</div>
+      </div>
       <div class="modal-actions">
         <button class="ghost" type="button" @click="$emit('cancel')">取消</button>
         <button
@@ -833,10 +838,12 @@
           :title="(packageMode && pkgForm.subjects.length < 2)
             ? '多科共用方案至少需要 2 個科目'
             : (overageBlocksSubmit ? '排課時數超出已購額度，請先勾選超額確認' : '')"
+          ref="submitButton"
+          :aria-describedby="packageMode && pkgConflict ? pkgConflictId : undefined"
           @click="packageMode ? submitPackage() : submit()"
         >
           <span v-if="submitting" class="btn-spinner material-symbols-outlined">progress_activity</span>
-          {{ submitting ? '送出中...' : (packageMode ? '建立方案' : submitLabel) }}
+          {{ submitting ? '送出中...' : (packageMode ? (pkgConflict ? '重新檢查並建立' : '建立方案') : submitLabel) }}
         </button>
       </div>
     </div>
@@ -865,7 +872,8 @@
 
 <script setup>
 import { useToast } from '../composables/useToast';
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref, useId, watch } from 'vue';
+import { captureRequestScope } from '../lib/requestScope.js';
 import { X } from '@lucide/vue';
 import ConfirmDialog from './app-overlay/ConfirmDialog.vue';
 import AtNumberStepper from './design-system/AtNumberStepper.vue';
@@ -1110,6 +1118,15 @@ function pkgQuickEndDate(months) {
   d.setMonth(d.getMonth() + months);
   return toYmd(d);
 }
+
+const pkgConflict = ref('');
+const pkgConflictId = useId();
+const submitButton = ref(null);
+let packageRevision = 0;
+watch([packageMode, () => props.branchId, pkgForm], () => {
+  ++packageRevision; // A → B → A also invalidates an in-flight conflict.
+  pkgConflict.value = '';
+}, { deep: true, flush: 'sync' });
 
 const pkgToast = reactive({ show: false, message: '', kind: 'success' });
 let pkgToastTimer = null;
@@ -2211,6 +2228,7 @@ function onDateClick(cell) {
 }
 
 async function submitPackage() {
+  if (submitting.value) return;
   const branchId = Number(props.branchId || 0);
   if (branchId <= 0) { alert('請先選擇分校後再建立課程'); return; }
   if (!pkgForm.student_id) { alert('請選擇學生'); return; }
@@ -2242,6 +2260,10 @@ async function submitPackage() {
     return;
   }
 
+  const current = captureRequestScope();
+  const revision = packageRevision;
+  pkgConflict.value = '';
+  pkgToast.show = false;
   submitting.value = true;
   try {
     const payload = {
@@ -2279,20 +2301,28 @@ async function submitPackage() {
       payload.rate_unit = 'session';
     }
     const result = await createMultiSubjectPackage(payload);
-    const memberCount = result?.members?.length ?? pkgForm.subjects.length;
+    if (!current() || Number(props.branchId) !== branchId || Number(pkgForm.student_id) !== payload.student_id) return;
+    const memberCount = result?.members?.length ?? payload.subjects.length;
     if (isMonthly) {
       const scheduled = (result?.members_scheduled || []);
       const totalScheduled = scheduled.reduce((sum, m) => sum + (m.scheduled_count || 0), 0);
       const schedulePart = totalScheduled > 0 ? `，已預排 ${totalScheduled} 堂` : '';
-      showPkgToast(`方案「${pkgForm.name}」已建立，每月 ${pkgForm.settlement_day} 日結算，按 $${Number(pkgForm.rate).toLocaleString('zh-TW')} 元/堂計費（含 ${memberCount} 科${schedulePart}）。`);
+      showPkgToast(`方案「${payload.name}」已建立，每月 ${payload.settlement_day} 日結算，按 $${Number(payload.rate).toLocaleString('zh-TW')} 元/堂計費（含 ${memberCount} 科${schedulePart}）。`);
     } else {
       const planningMessage = result?.planning?.renewal_warning
         ? `\n⚠️ ${result.planning.renewal_message}`
         : '';
-      showPkgToast(`方案「${pkgForm.name}」已建立，包含 ${memberCount} 個科目，共 ${pkgForm.total_sessions} 堂。${planningMessage}`);
+      showPkgToast(`方案「${payload.name}」已建立，包含 ${memberCount} 個科目，共 ${payload.total_sessions} 堂。${planningMessage}`);
     }
     emit('success', result);
   } catch (err) {
+    if (!current() || revision !== packageRevision) return;
+    if (err?.scheduleConflict) {
+      pkgConflict.value = err.message;
+      await nextTick();
+      submitButton.value?.scrollIntoView?.({ block: 'nearest' });
+      return;
+    }
     showPkgToast(err?.message || '建立方案失敗，請稍後再試', 'error');
   } finally {
     submitting.value = false;
@@ -3197,6 +3227,17 @@ async function submit() {
 .date-list.excluded {
   background: var(--ds-warning-wash);
   border-color: var(--ds-warning-wash);
+}
+
+.pkg-conflict {
+  margin: 0 20px 12px;
+  padding: 12px 16px;
+  background: var(--ds-danger-wash);
+  color: var(--ds-danger-text);
+  border-inline-start: 4px solid var(--ds-danger);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
 }
 
 .modal-actions {
