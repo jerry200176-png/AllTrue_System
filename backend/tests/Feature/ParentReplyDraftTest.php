@@ -1,0 +1,247 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Campus;
+use App\Models\ClassSession;
+use App\Models\CoursePackage;
+use App\Models\Invoice;
+use App\Models\LineParentMessage;
+use App\Models\PackageSessionLedger;
+use App\Models\PaymentReport;
+use App\Models\Student;
+use App\Models\StudentClass;
+use App\Models\StudentLineBinding;
+use App\Models\StudentSignIn;
+use App\Services\Line\ParentReplyDraft;
+use Database\Factories\CampusFactory;
+use Database\Factories\StudentFactory;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+/** #6440 step 3: what a director is offered as a reply. Every sentence and name here is made up. */
+class ParentReplyDraftTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const PARENT = 'Uaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+
+    private Campus $campus;
+
+    private Student $child;
+
+    private int $sent = 0;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Http::fake();
+        Carbon::setTestNow(Carbon::parse('2027-01-06 18:30', 'Asia/Taipei')); // a Wednesday
+        $this->campus = CampusFactory::new()->create();
+        foreach ([1 => '英文', 2 => '數學'] as $id => $name) {
+            DB::table('Subject')->updateOrInsert(['id' => $id], ['Subject_Name' => $name, 'School_id' => 1, 'Grade_no' => 0]);
+        }
+        $this->child = $this->child('測試甲生');
+    }
+
+    private function child(string $name, ?Campus $campus = null): Student
+    {
+        $campusId = ($campus ?? $this->campus)->id;
+        $student = StudentFactory::new()->create(['CampusID' => $campusId, 'enable' => 1, 'name' => $name]);
+        StudentLineBinding::create(['student_id' => $student->id, 'line_user_id' => self::PARENT, 'campus_id' => $campusId, 'bound_at' => now(), 'verified_at' => now()]);
+
+        return $student;
+    }
+
+    private function course(array $with = [], ?Student $student = null): StudentClass
+    {
+        return StudentClass::create($with + [
+            'StudentID' => ($student ?? $this->child)->id, 'GradeID' => 1, 'SubjectID' => 1, 'TeacherID' => 1, 'by1' => 1, 'Period' => 1,
+            'StartDate' => '2026-12-01', 'TotalHours' => 8, 'Charge' => 4000, 'Pay' => 0, 'Paid' => 0, 'Rate' => 500, 'MDate' => now(), 'Stop' => 0,
+            'ScheduleMode' => 'count', 'SessionDuration' => 60, 'SessionCount' => 8, 'UsedSessions' => 2, 'RemainingSessions' => 6, 'ClassType' => 'one_on_one',
+        ]);
+    }
+
+    private function lesson(StudentClass $course, string $date, string $status = 'scheduled', string $start = '18:00', string $end = '19:00'): ClassSession
+    {
+        return ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => $date, 'StartTime' => $start, 'EndTime' => $end, 'Status' => $status]);
+    }
+
+    private function bill(?StudentClass $course, int $total, string $status = 'unpaid'): Invoice
+    {
+        return Invoice::create(['StudentID' => $this->child->id, 'StudentClassID' => $course?->ID, 'IssueDate' => '2027-01-02', 'DueDate' => '2027-01-20',
+            'TotalAmount' => $total, 'PaidAmount' => 0, 'Status' => $status]);
+    }
+
+    private function draft(string $text, array $with = []): array
+    {
+        $draft = app(ParentReplyDraft::class)->for(LineParentMessage::create($with + [
+            'campus_id' => $this->campus->id, 'message_id' => 'm' . ++$this->sent, 'line_user_id' => self::PARENT,
+            'student_ids' => StudentLineBinding::where('campus_id', $this->campus->id)->pluck('student_id')->all(), 'body' => $text, 'sent_at' => now(),
+        ]));
+        Http::assertNothingSent();
+
+        return $draft;
+    }
+
+    private function assertHuman(string $text, ?string $reason = null, array $with = []): void
+    {
+        $draft = $this->draft($text, $with);
+        $this->assertSame(['human', null], [$draft['state'], $draft['text']], $text);
+        $this->assertNotSame('', (string) $draft['reason']);
+        if ($reason !== null) {
+            $this->assertStringContainsString($reason, $draft['reason'], $text);
+        }
+    }
+
+    public function test_the_schedule_lists_lessons_not_over_yet(): void
+    {
+        $course = $this->course();
+        $this->lesson($course, '2027-01-06', 'scheduled', '16:00', '17:00'); // over
+        $this->lesson($course, '2027-01-08');
+        $this->lesson($course, '2027-01-11', 'leave_requested');
+        $this->lesson($course, '2027-01-12', 'cancelled');
+        $this->lesson($course, '2027-02-20'); // beyond two weeks
+
+        $draft = $this->draft('請問課表');
+        $this->assertSame(['draft', 'schedule', null, [$this->child->id]], [$draft['state'], $draft['intent'], $draft['reason'], $draft['student_ids']]);
+        $this->assertSame("您好，\n測試甲生 接下來的課：\n．1/8（五）18:00–19:00 英文\n．1/11（一）18:00–19:00 英文（請假處理中）", $draft['text']);
+    }
+
+    public function test_no_lesson_found_is_never_told_to_the_parent_as_no_lesson(): void
+    {
+        $this->course();
+        $this->assertHuman('明天有課嗎', '查不到');
+        $this->assertHuman('明天請假', '查不到');
+    }
+
+    public function test_lessons_left_come_from_the_shared_plan_once_and_a_monthly_course_has_none(): void
+    {
+        $plan = CoursePackage::create(['student_id' => $this->child->id, 'campus_id' => $this->campus->id, 'name' => '共用方案', 'billing_mode' => CoursePackage::BILLING_MODE_SESSION,
+            'total_sessions' => 20, 'remaining_sessions' => 20, 'used_sessions' => 0, 'rate' => 500, 'rate_unit' => 'session', 'class_type' => 'one_on_one', 'paid' => true, 'stop' => false, 'enabled' => true]);
+        $english = $this->course(['PackageID' => $plan->id, 'RemainingSessions' => 3]);
+        $this->course(['PackageID' => $plan->id, 'SubjectID' => 2, 'RemainingSessions' => 9]);
+        PackageSessionLedger::create(['package_id' => $plan->id, 'student_class_id' => $english->ID, 'delta' => -1, 'reason' => 'attendance']);
+        $this->course(['SubjectID' => 2, 'ScheduleMode' => 'date', 'SessionCount' => 0, 'RemainingSessions' => 0]);
+
+        $this->assertSame("您好，\n測試甲生 目前的堂數：\n．英文、數學（共用）：還有 19 堂\n．數學：月結，不算剩餘堂數\n以上以系統紀錄為準，有疑問請再告訴我們。",
+            $this->draft('還剩幾堂')['text']);
+    }
+
+    public function test_a_real_zero_is_said_and_a_missing_number_is_not_read_as_zero(): void
+    {
+        $course = $this->course(['UsedSessions' => 8, 'RemainingSessions' => 0]);
+        $this->assertStringContainsString('英文：還有 0 堂', (string) $this->draft('還剩幾堂')['text']);
+
+        DB::table('StudentClass')->where('ID', $course->ID)->update(['RemainingSessions' => null]);
+        $this->assertHuman('還剩幾堂', '核對');
+    }
+
+    public function test_an_open_bill_is_quoted_and_a_paid_one_is_nothing_to_pay(): void
+    {
+        $bill = $this->bill($this->course(), 4000);
+        $this->assertSame("您好，\n測試甲生 目前待繳的學費：\n．英文：NT$ 4,000\n以上以系統紀錄為準，有疑問請再告訴我們。", $this->draft('這期要繳多少錢')['text']);
+
+        DB::table('Payment')->insert(['InvoiceID' => $bill->id, 'Amount' => 4000, 'Method' => 'cash', 'PaidAt' => now()]);
+        $bill->update(['PaidAmount' => 4000, 'Status' => 'paid']);
+        $this->assertStringContainsString('測試甲生 目前沒有待繳的學費。', (string) $this->draft('這期繳了嗎')['text']);
+    }
+
+    public function test_money_that_needs_checking_gets_no_draft(): void
+    {
+        $course = $this->course();
+        $this->assertHuman('這期繳了嗎', '核對'); // no bill yet
+
+        $bill = $this->bill($course, 4000);
+        $loose = $this->bill(null, 900);
+        $this->assertHuman('這期繳了嗎', '核對'); // a bill of no course
+        $loose->update(['Status' => 'void']);
+        $this->assertSame('draft', $this->draft('這期繳了嗎')['state']);
+
+        $report = PaymentReport::create(['StudentID' => $this->child->id, 'StudentClassID' => $course->ID, 'InvoiceID' => $bill->id,
+            'reported_amount' => 4000, 'reported_by_name' => '合成家長', 'report_token_hash' => str_repeat('0', 64), 'payment_method' => 'transfer', 'payment_date' => '2027-01-05', 'status' => 'pending']);
+        $this->assertHuman('這期繳了嗎', '還沒核對');
+        $report->delete();
+
+        DB::table('StudentClass')->where('ID', $course->ID)->update(['Stop' => 1]);
+        $this->assertHuman('這期繳了嗎', '核對'); // an old debt on an ended course
+    }
+
+    public function test_an_old_paid_mark_with_no_receipt_is_not_reported_as_settled(): void
+    {
+        $this->course(['Paid' => 1]);
+        $this->assertHuman('這期繳了嗎', '核對');
+    }
+
+    public function test_a_doubt_about_money_or_a_personal_matter_never_gets_a_draft(): void
+    {
+        $course = $this->course();
+        $this->bill($course, 4000);
+        $this->lesson($course, '2027-01-07');
+        foreach (['學費算錯了', '我要退費', '為什麼學費變多', '學費怎麼這麼多', '學費已經繳了', '學費上週匯了', '我繳過了', '学费不对', '學費可以晚點繳嗎', '學費太貴了',
+            '堂數不對', '為什麼只剩幾堂', '可以給我收據嗎', '匯款帳號多少', '我要客訴', '孩子發燒要請假', '孩子說被欺負', '您好', '明天請假，想補課'] as $text) {
+            $this->assertHuman($text);
+        }
+    }
+
+    public function test_arrival_is_answered_only_from_a_sign_in(): void
+    {
+        $lesson = $this->lesson($this->course(), '2027-01-06');
+        $this->assertHuman('請問到了嗎', '確認學生在哪裡');
+
+        StudentSignIn::create(['StudentID' => $this->child->id, 'StudentClassID' => $lesson->StudentClassID, 'ClassSessionID' => $lesson->id,
+            'TeacherID' => 1, 'SignInDT' => '2027-01-06 17:58:00', 'Status' => 'present', 'SessionDeducted' => 0, 'MDate' => now()]);
+        $this->assertSame("您好，\n測試甲生 今天 18:00 的英文課已經簽到了。", $this->draft('請問到了嗎')['text']);
+        $this->assertHuman('昨天有到嗎');
+        $this->assertHuman('下課了嗎');
+        $this->assertHuman('今天會遲到');
+        $this->assertHuman('請問到了嗎', null, ['sent_at' => now()->subDay()]);
+
+        StudentSignIn::query()->update(['Status' => 'leave']);
+        $this->assertHuman('請問到了嗎', '確認學生在哪裡');
+    }
+
+    public function test_leave_names_the_lesson_of_the_day_the_parent_meant_and_changes_nothing(): void
+    {
+        $course = $this->course();
+        $lesson = $this->lesson($course, '2027-01-07');
+        $this->lesson($course, '2027-01-08');
+
+        $this->assertSame("您好，\n收到，測試甲生 要請假的是這一堂嗎？\n．1/7（四）18:00–19:00 英文\n我們登記好再回覆您。", $this->draft('明天請假')['text']);
+        // Written yesterday, read today: "tomorrow" was today, which has no lesson, so ask.
+        $this->assertStringContainsString("請問要請哪一堂？\n測試甲生：\n．1/7", (string) $this->draft('明天請假', ['sent_at' => now()->subDay()])['text']);
+        $this->assertStringContainsString('請問要請哪一堂？', (string) $this->draft('想請假')['text']);
+        $this->assertSame('scheduled', $lesson->fresh()->Status);
+        $this->assertStringContainsString('方便上課的日期', (string) $this->draft('想補課')['text']);
+    }
+
+    public function test_two_children_are_both_answered_unless_the_sentence_names_one(): void
+    {
+        $other = $this->child('合成乙丙');
+        $this->lesson($this->course(), '2027-01-08');
+        $this->lesson($this->course(['SubjectID' => 2], $other), '2027-01-09');
+
+        $both = $this->draft('請問課表');
+        $this->assertSame([$this->child->id, $other->id], $both['student_ids']);
+        $this->assertStringContainsString('合成乙丙 接下來的課', (string) $both['text']);
+        $one = $this->draft('請問成乙丙的課表');
+        $this->assertSame([$other->id], $one['student_ids']);
+        $this->assertStringNotContainsString('測試甲生', (string) $one['text']);
+    }
+
+    public function test_only_children_still_bound_at_this_campus_are_ever_named(): void
+    {
+        $this->lesson($this->course(), '2027-01-08');
+        $elsewhere = $this->child('合成他校', CampusFactory::new()->create());
+        $this->lesson($this->course([], $elsewhere), '2027-01-08');
+        $ids = [$this->child->id, $elsewhere->id];
+        $this->assertStringNotContainsString('合成他校', (string) $this->draft('請問課表', ['student_ids' => $ids])['text']);
+
+        StudentLineBinding::where('student_id', $this->child->id)->delete();
+        $this->assertHuman('請問課表', '沒有綁定', ['student_ids' => $ids]);
+        $this->assertHuman('請問課表', '沒有綁定', ['student_ids' => [], 'line_user_id' => null]);
+    }
+}

@@ -121,7 +121,7 @@ final class ParentMessageLog
      *
      * @return list<int>
      */
-    private function studentIdsHere(string $lineUserId, int $campusId): array
+    public function studentIdsHere(string $lineUserId, int $campusId): array
     {
         return $this->access->studentsForLineUser($lineUserId)
             ->filter(fn ($s) => (int) $s->CampusID === $campusId)
