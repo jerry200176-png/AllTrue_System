@@ -154,8 +154,8 @@ final class ClassSessionWaivedMove
             return $refused(...($refusal ?? ['target_not_same_subject', '找不到目標合約']));
         }
         $before = $this->counters($from, $to);
-        $expected = ClassSessionHqCorrection::token($operation, [$names, $lessonId,
-            ClassSessionHqCorrection::version([$lessonId], array_keys($before['StudentClass']), array_keys($before['course_packages']))]);
+        $expected = hash_hmac('sha256', "{$operation}:{$names}:{$lessonId}:" . ClassSessionHqCorrection::version([$lessonId], array_keys($before['StudentClass']),
+            array_keys($before['course_packages'])), (string) config('app.key'));
         if (!$dryRun && !hash_equals($expected, (string) $token)) {
             return ['status' => 409, 'body' => ['dry_run' => false, 'eligible' => false, 'code' => 'stale_preview', 'message' => '資料在預覽後有變動，或沒有帶預覽憑證，請重新預覽']];
         }

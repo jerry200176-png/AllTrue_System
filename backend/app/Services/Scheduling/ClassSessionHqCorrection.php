@@ -58,23 +58,17 @@ final class ClassSessionHqCorrection
      */
     public static function version(array $lessonIds, array $courseIds, array $planIds): string
     {
-        return self::hash(self::lessonRows($lessonIds) + [
+        return hash('sha256', json_encode(self::lessonRows($lessonIds) + [
             'LearningRecord' => self::rows('LearningRecord', 'ClassSessionID', $lessonIds),
             'StudentClass' => self::rows('StudentClass', 'ID', $courseIds, 'ID'),
             'course_packages' => self::rows('course_packages', 'id', $planIds),
-        ]);
+        ], JSON_THROW_ON_ERROR));
     }
 
     /** The lesson, its sign-ins and its debits: what an undo needs unchanged. Evaluations may be edited meanwhile; they move along. */
     public static function chargeState(int $lessonId): string
     {
-        return self::hash(self::lessonRows([$lessonId]));
-    }
-
-    /** @param array<int|string, mixed> $parts */
-    public static function token(string $operation, array $parts): string
-    {
-        return hash_hmac('sha256', $operation . json_encode($parts, JSON_THROW_ON_ERROR), (string) config('app.key'));
+        return hash('sha256', json_encode(self::lessonRows([$lessonId]), JSON_THROW_ON_ERROR));
     }
 
     /**
@@ -116,11 +110,5 @@ final class ClassSessionHqCorrection
     private static function rows(string $table, string $column, array $ids, string $key = 'id'): array
     {
         return array_values(DB::table($table)->whereIn($column, $ids)->orderBy($key)->sharedLock()->get()->map(static fn (object $row): array => (array) $row)->all());
-    }
-
-    /** @param array<string, mixed> $rows */
-    private static function hash(array $rows): string
-    {
-        return hash('sha256', json_encode($rows, JSON_THROW_ON_ERROR));
     }
 }

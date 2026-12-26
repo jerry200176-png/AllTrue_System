@@ -102,7 +102,9 @@ final class ClassSessionContractReassigner
                 return ['error' => $error];
             }
 
-            $before = ['old' => self::summary($old), 'new' => self::summary($new), 'plan' => self::planSummary($newPkgId ?: $oldPkgId)];
+            // The shared plan the lesson enters, else the one it leaves.
+            $plan = static fn (): ?array => app(LessonBalance::class)->forPlans([$newPkgId ?: $oldPkgId])[$newPkgId ?: $oldPkgId] ?? null;
+            $before = ['old' => self::summary($old), 'new' => self::summary($new), 'plan' => $plan()];
             $stops = [$oldId => $old->getAttribute('Stop'), $newId => $new->getAttribute('Stop')];
             // Determine authoritative charge state before reversing anything (preserve uncharged `completed` lessons and
             // package-seeded `absent` lessons whose sole debit lives in package_session_ledger).
@@ -174,7 +176,7 @@ final class ClassSessionContractReassigner
             $after = [
                 'old' => self::summary(StudentClass::query()->where('ID', $oldId)->first()),
                 'new' => self::summary(StudentClass::query()->where('ID', $newId)->first()),
-                'plan' => self::planSummary($newPkgId ?: $oldPkgId),
+                'plan' => $plan(),
             ];
 
             $warnings = [];
@@ -352,14 +354,6 @@ final class ClassSessionContractReassigner
         }
         return SubstituteScheduleService::livePairForCorrection($oldId, $date, (string) $session->StartTime, $target)
             ?? '這堂課的代課紀錄不是單純的一筆，系統不自動改科目。請回報由系統管理員處理。';
-    }
-
-    /** @return array<string, int|null>|null LessonBalance of the shared plan the lesson enters, else of the one it leaves */
-    private static function planSummary(int $planId): ?array
-    {
-        $balance = $planId > 0 ? app(LessonBalance::class)->forPlans([$planId])[$planId] ?? null : null;
-
-        return $balance === null ? null : ['id' => $planId] + $balance;
     }
 
     /** @return array<string, mixed> */
