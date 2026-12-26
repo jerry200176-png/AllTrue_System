@@ -6,9 +6,11 @@ use App\Models\Campus;
 use App\Models\LineParentMessage;
 use App\Models\Student;
 use App\Models\StudentLineBinding;
+use App\Services\Line\ParentMessageLog;
 use Database\Factories\CampusFactory;
 use Database\Factories\StudentFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -21,6 +23,8 @@ class LineParentMessageLogTest extends TestCase
 
     private const SECRET = 'message-log-secret';
 
+    private const SENT_AT = 1798250400; // 2026-12-26 02:00:00 UTC
+
     private Campus $campus;
 
     private string $parent;
@@ -29,6 +33,7 @@ class LineParentMessageLogTest extends TestCase
     {
         parent::setUp();
         Http::fake();
+        Carbon::setTestNow(Carbon::createFromTimestamp(self::SENT_AT)->addMinute());
         $this->campus = $this->campus();
         $this->parent = 'U' . str_repeat('a', 32);
         $this->switchOn($this->campus);
@@ -63,7 +68,7 @@ class LineParentMessageLogTest extends TestCase
         return array_replace_recursive([
             'type' => 'message',
             'webhookEventId' => '01EVENT0000000000000000001',
-            'timestamp' => 1798250400123, // 2026-12-26 02:00:00.123 UTC
+            'timestamp' => self::SENT_AT * 1000 + 123,
             'source' => ['type' => 'user', 'userId' => $this->parent],
             'message' => ['id' => '1001', 'type' => 'text', 'text' => $text],
             'replyToken' => 'reply-token',
@@ -90,7 +95,7 @@ class LineParentMessageLogTest extends TestCase
         $this->assertSame([$first->id, $second->id], $row->student_ids);
         $this->assertSame('請問明天幾點上課？😊', $row->body);
         $this->assertSame($this->parent, $row->line_user_id);
-        $this->assertSame(1798250400, $row->sent_at->getTimestamp());
+        $this->assertSame(self::SENT_AT, $row->sent_at->getTimestamp());
         Http::assertNothingSent();
     }
 
@@ -110,7 +115,7 @@ class LineParentMessageLogTest extends TestCase
         $event = $this->event('還剩幾堂');
         $this->deliver($this->campus, $event, $event);
         $this->deliver($this->campus, $event + ['deliveryContext' => ['isRedelivery' => true]]);
-        $this->deliver($this->campus, $this->event('還剩幾堂', ['webhookEventId' => '01EVENT0000000000000000002']));
+        $this->deliver($this->campus, $this->event('還剩幾堂', ['message' => ['id' => '1002']]));
 
         $this->assertSame(2, LineParentMessage::count());
     }
@@ -138,9 +143,9 @@ class LineParentMessageLogTest extends TestCase
     {
         $this->deliver(
             $this->campus,
-            $this->event('綁定 不存在的人 0912345678', ['webhookEventId' => 'e1']),
-            $this->event('綁定王小明0912345678', ['webhookEventId' => 'e2']),
-            $this->event('綁定碼 ABCDEFGH12345678', ['webhookEventId' => 'e3']),
+            $this->event('綁定 不存在的人 0912345678', ['message' => ['id' => 'e1']]),
+            $this->event('綁定王小明0912345678', ['message' => ['id' => 'e2']]),
+            $this->event('綁定碼 ABCDEFGH12345678', ['message' => ['id' => 'e3']]),
         );
 
         $this->assertSame(0, LineParentMessage::count());
@@ -151,9 +156,9 @@ class LineParentMessageLogTest extends TestCase
     {
         $this->deliver(
             $this->campus,
-            $this->event('老師群組的話', ['webhookEventId' => 'e1', 'source' => ['type' => 'group', 'groupId' => 'C1']]),
-            $this->event('貼圖上的字', ['webhookEventId' => 'e2', 'message' => ['type' => 'sticker']]),
-            $this->event('', ['webhookEventId' => 'e3', 'message' => ['type' => 'image']]),
+            $this->event('老師群組的話', ['message' => ['id' => 'e1'], 'source' => ['type' => 'group', 'groupId' => 'C1']]),
+            $this->event('貼圖上的字', ['message' => ['id' => 'e2', 'type' => 'sticker']]),
+            $this->event('', ['message' => ['id' => 'e3', 'type' => 'image']]),
         );
 
         $this->assertSame(0, LineParentMessage::count());
@@ -163,11 +168,91 @@ class LineParentMessageLogTest extends TestCase
     {
         Log::spy();
         // Longer than the column: MySQL refuses the row, and its error text would contain the sentence.
-        $this->deliver($this->campus, $this->event('只有家長知道的句子', ['webhookEventId' => str_repeat('x', 65)]));
+        $this->deliver($this->campus, $this->event('只有家長知道的句子', ['message' => ['id' => str_repeat('x', 65)]]));
 
         $this->assertSame(0, LineParentMessage::count());
         Log::shouldHaveReceived('error')->once()
             ->withArgs(fn (string $message, array $context) => $message === 'line.parent_message.store_failed'
                 && $context === ['campus_id' => (int) $this->campus->id, 'error_class' => \Illuminate\Database\QueryException::class]);
+    }
+
+    private function unsend(string $messageId = '1001'): array
+    {
+        return [
+            'type' => 'unsend', 'webhookEventId' => 'unsend-' . $messageId, 'timestamp' => self::SENT_AT * 1000 + 30000,
+            'source' => ['type' => 'user', 'userId' => $this->parent], 'unsend' => ['messageId' => $messageId],
+        ];
+    }
+
+    private function assertOnlyTheIdIsLeft(): void
+    {
+        $row = LineParentMessage::sole();
+        $this->assertSame([null, null, null], [$row->line_user_id, $row->student_ids, $row->body]);
+        $this->assertNotNull($row->unsent_at);
+    }
+
+    public function test_an_unsent_message_loses_its_text_and_a_redelivery_does_not_restore_it(): void
+    {
+        $this->child($this->campus);
+        $this->deliver($this->campus, $this->event('傳錯了'), $this->unsend());
+        $this->assertOnlyTheIdIsLeft();
+        $this->deliver($this->campus, $this->event('傳錯了'));
+        $this->assertOnlyTheIdIsLeft();
+        Http::assertNothingSent();
+    }
+
+    public function test_an_unsend_that_arrives_before_its_message_still_wins(): void
+    {
+        $this->deliver($this->campus, $this->unsend());
+        $this->deliver($this->campus, $this->event('傳錯了'));
+        $this->assertOnlyTheIdIsLeft();
+    }
+
+    public function test_an_unsend_empties_a_kept_message_after_the_switch_is_turned_off(): void
+    {
+        $this->deliver($this->campus, $this->event('傳錯了'));
+        config(['feature_flags.values' => []]);
+        $this->deliver($this->campus, $this->unsend(), $this->unsend('never-kept'));
+        $this->assertOnlyTheIdIsLeft();
+    }
+
+    public function test_an_unsend_on_another_campus_leaves_this_campus_alone(): void
+    {
+        $other = $this->campus();
+        config(['feature_flags.values' => ['FEATURE_LINE_PARENT_MESSAGES' => true]]);
+        $this->deliver($this->campus, $this->event('這裡的訊息'));
+        $this->deliver($other, $this->unsend());
+
+        $this->assertSame('這裡的訊息', LineParentMessage::where('campus_id', $this->campus->id)->sole()->body);
+    }
+
+    public function test_a_redelivery_older_than_the_retention_is_not_kept_again(): void
+    {
+        Carbon::setTestNow(Carbon::createFromTimestamp(self::SENT_AT)->addDays(91));
+        $this->deliver($this->campus, $this->event('三個月前的話'));
+
+        $this->assertSame(0, LineParentMessage::count());
+    }
+
+    public function test_numbers_and_mail_addresses_are_masked_before_storing(): void
+    {
+        $this->deliver($this->campus, $this->event('我的手機0912-345-678，改打０９１２３４５６７８'));
+        $this->assertSame('我的手機〔號碼〕，改打〔號碼〕', LineParentMessage::sole()->body);
+
+        foreach ([
+            '電話 (02) 2345-6789 找我' => '電話 〔號碼〕 找我',
+            '手機/0912-345-678' => '手機/〔號碼〕',
+            '+886 912 345 678' => '〔號碼〕',
+            '驗證碼 482913' => '驗證碼 〔號碼〕',
+            '碼是 ABCDEFGH12345678 嗎' => '碼是 〔代碼〕 嗎',
+            '寄到 parent@example.com 謝謝' => '寄到 〔信箱〕 謝謝',
+            // What step 2 needs to understand the sentence stays.
+            '12/28 19:00-20:30 請假' => '12/28 19:00-20:30 請假',
+            '1/03 0900-1030 可以嗎' => '1/03 0900-1030 可以嗎',
+            '2026-12-28 下午3點可以補課嗎' => '2026-12-28 下午3點可以補課嗎',
+            '這期12000元繳了嗎' => '這期12000元繳了嗎',
+        ] as $text => $kept) {
+            $this->assertSame($kept, ParentMessageLog::mask($text));
+        }
     }
 }

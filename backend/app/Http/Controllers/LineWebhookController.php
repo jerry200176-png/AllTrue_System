@@ -117,6 +117,9 @@ class LineWebhookController extends Controller
                 $this->handleMessage($lineUserId, $text, $replyToken, $campus);
                 app(ParentMessageLog::class)->record($event, (int) $campus->id);
                 break;
+            case 'unsend':
+                app(ParentMessageLog::class)->forget($event, (int) $campus->id);
+                break;
         }
     }
 

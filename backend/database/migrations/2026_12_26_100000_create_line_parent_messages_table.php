@@ -5,8 +5,8 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * #6440 step 1: one row per text a person sends to a campus LINE account, written once and never updated.
- * Binding commands (they carry a phone number or a one-time code) are never stored here.
+ * #6440 step 1: one row per text a person sends to a campus LINE account, numbers and e-mail masked, deleted after
+ * 90 days by privacy:prune-logs. A message taken back in LINE keeps only its id. Binding commands are never stored here.
  * Nothing writes to it until FEATURE_LINE_PARENT_MESSAGES_CAMPUS_{id} is on.
  */
 return new class extends Migration
@@ -19,14 +19,16 @@ return new class extends Migration
         Schema::create('line_parent_messages', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('campus_id');
-            $table->string('event_id', 64); // LINE's webhookEventId: the same on a redelivery
-            $table->string('line_user_id', 64);
-            $table->json('student_ids'); // this campus's children at that moment; [] = not bound
-            $table->text('body');
+            $table->string('message_id', 64); // LINE's message id: the same on a redelivery and in an unsend event
+            $table->string('line_user_id', 64)->nullable(); // this and the next two are null once unsent
+            $table->json('student_ids')->nullable(); // this campus's children at that moment; [] = not bound
+            $table->text('body')->nullable();
             $table->dateTime('sent_at'); // LINE's own time of the message
+            $table->dateTime('unsent_at')->nullable();
             $table->timestamp('created_at')->useCurrent();
-            $table->unique(['campus_id', 'event_id'], 'line_parent_messages_event_unique');
+            $table->unique(['campus_id', 'message_id'], 'line_parent_messages_message_unique');
             $table->index(['campus_id', 'sent_at'], 'line_parent_messages_campus_sent_idx');
+            $table->index('sent_at', 'line_parent_messages_sent_idx'); // the nightly delete
         });
     }
 

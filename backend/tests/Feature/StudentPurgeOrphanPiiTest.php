@@ -99,7 +99,7 @@ class StudentPurgeOrphanPiiTest extends TestCase
 
         DB::table('line_parent_messages')->insert([
             'campus_id' => 1,
-            'event_id' => uniqid('evt-', true),
+            'message_id' => uniqid('msg-', true),
             'line_user_id' => 'U' . bin2hex(random_bytes(8)),
             'student_ids' => json_encode([$student->id]),
             'body' => '家長傳來的合成訊息',
