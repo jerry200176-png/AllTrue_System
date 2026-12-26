@@ -1165,6 +1165,7 @@ const {
   supabase,
   branchId: computed(() => props.branchId),
   userRole: computed(() => props.userRole),
+  onLeaveCommitted: (form) => sentenceCommitted(form),
   onLeaveShiftSuccess: () => toastRef.value?.show?.({ title: '請假與續約順延已完成', variant: 'success', durationMs: 4000 }),
   showModal,
   modalForm,
@@ -1216,11 +1217,13 @@ const {
   exceptions,
   getSubjectLabel,
   lessonDisplay,
+  onCommitted: (form) => sentenceCommitted(form),
 });
 
 // #6468: when the new slot is taken, propose which other lesson to move.
 const { visible: chainVisible, choosing: chainChoosing, submitting: chainSubmitting, panel: chainPanel, on: chainOn } = useRescheduleChain({
   branchId: computed(() => props.branchId), show: showRescheduleModal, form: rescheduleForm, preview: reschedulePreview, error: rescheduleError, getToken,
+  onCommitted: (form) => sentenceCommitted(form),
   onApplied: async () => { showRescheduleModal.value = false; await loadCourses(); toastRef.value?.show?.({ title: '兩堂都調好了，之後每週照舊', variant: 'success', durationMs: 4000 }); },
 });
 
@@ -2857,11 +2860,12 @@ const restoreCancelledSession = async () => {
 };
 
 // #6468: a sentence typed on the home page opens the same dialogs as a card click.
-useScheduleSentence({
+const { committed: sentenceCommitted } = useScheduleSentence({
   action: computed(() => props.initialAction), branchId: computed(() => props.branchId), clearAction: () => emit('clear-initial-action'),
   calendarLoading, lastCalendarFetch, filterTeacherId, filteredCourses, dateOfDow: getDisplayDateFull, isCancelled: isSessionCancelledOnDate,
   tell: (message) => calendarToast.warning(message), showModal,
-  findSessionRow: findSessionRowForCell, selectLesson: onCourseClick, openLeaveModal, openRescheduleModal, rescheduleForm, onRescheduleNewStartChange });
+  findSessionRow: findSessionRowForCell, selectLesson: onCourseClick, openLeaveModal, openRescheduleModal, rescheduleForm, onRescheduleNewStartChange,
+  showLeaveModal, leaveForm, showRescheduleModal });
 
 // ===== Right-click context menu =====
 const onCourseRightClick = (course, date, event) => {

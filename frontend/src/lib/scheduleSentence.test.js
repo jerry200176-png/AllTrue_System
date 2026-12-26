@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mentionsLesson, onlyName, parseScheduleSentence, sentenceRange } from './scheduleSentence.js';
+import { mentionsLesson, onlyName, parseScheduleSentence, sentenceRange, sentenceShape } from './scheduleSentence.js';
 
 const TODAY = '2026-12-24'; // Thursday; this week is 12/21–12/27
 const lesson = (id, studentId, studentName, date, startTime, status = 'scheduled') => ({ id, studentClassId: 900 + id, studentId, studentName, date, startTime, status });
@@ -133,8 +133,31 @@ describe('parseScheduleSentence (#6468)', () => {
     ['王曉明 昨天 請假', '12/23（週三）', '王小明 下週三 請假'],
     ['昨天 請假', '12/23（週三）', '王小明 下週三 請假'],
   ])('says the day is over: %s', (text, day, example) => {
-    expect(parse(text)).toEqual({ ok: false, message: `${day}已經過了，請寫今天以後的日期。例如：${example}` });
+    expect(parse(text)).toMatchObject({ ok: false, message: `${day}已經過了，請寫今天以後的日期。例如：${example}` });
   });
+
+  it.each([
+    ['王小明 昨天 請假', true], ['王小明 上上週三 請假', true], ['王小明 昨天 改 週五 18:00', true], ['王小明 下週三 改 昨天 18:00', true],
+    ['王小明 昨天', false], ['昨天 請假', false], ['王曉明 昨天 請假', false], ['王小明 昨天 不請假', false], ['王小明 昨天 前天 請假', false],
+  ])('a day that is over counts as understood only when the rest is clear: %s', (text, understood) => {
+    expect(parse(text).understood === true).toBe(understood);
+  });
+
+  it('a wrong new date is not understood, whether or not there is a lesson to move', () => {
+    for (const day of ['下週三', '下週四']) {
+      const result = parse(`王小明 ${day} 改 2/30 18:00`);
+      expect(result.message).toContain('「2/30」不是正確的日期');
+      expect(result.understood).toBeUndefined();
+    }
+  });
+
+  it.each([['陳安 明天 請假', true], ['陳安 明天 不請假', false], ['陳安 明天 改 2/30 18:00', false], ['陳安 明天', false]])(
+    'two students with one name do not make unclear words understood: %s', (text, understood) => {
+      const result = parse(text);
+      expect(result.ok).toBe(false);
+      expect(result.understood === true).toBe(understood);
+      expect(result.message.includes('有兩位以上的學生叫陳安')).toBe(understood);
+    });
 
   it('today and later days are not over', () => {
     expect(parse('李華 今天 19:00 請假')).toMatchObject({ ok: true, lesson: { id: 5 } });
@@ -167,6 +190,21 @@ describe('parseScheduleSentence (#6468)', () => {
   it('finds nobody without lessons, and never throws', () => {
     expect(parse('王小明 下週三 請假', []).message).toContain('找不到這位學生');
     expect(parseScheduleSentence('王小明 下週三 請假', undefined, TODAY).ok).toBe(false);
+  });
+
+  it.each([
+    ['王小明 週三 請假', 'leave', true, 'weekday'],
+    ['王小明 下週三 改 12/30 18:00', 'reschedule', true, 'week', { has_time: true }],
+    ['王小明 明天 換老師', 'reschedule', true, 'near', { has_teacher: true }],
+    ['王曉明 12/30 的數學 請假', 'leave', false, 'date', { has_subject: true }],
+    ['王小明 1月5日 請假 改 18:00', 'several', true, 'date', { has_time: true }],
+    ['王小明', 'student-only', true, 'none'],
+    ['王小明 住院', 'not_understood', true, 'none'],
+    ['', 'not_understood', false, 'none'],
+  ])('keeps only the shape: %s', (text, intent, student, day, also = {}) => {
+    const shape = { intent, has_student: student, date_kind: day, has_time: false, has_teacher: false, has_subject: false, ...also };
+    expect(sentenceShape(text, LESSONS)).toEqual(shape);
+    if (intent !== 'student-only') expect(sentenceShape(text)).toEqual({ ...shape, has_student: null }); // no timetable was read
   });
 
   it('covers five weeks from this Monday, also on a Sunday', () => {

@@ -153,7 +153,7 @@ class VerifyBugReproductionsTest extends TestCase
         $this->assertFalse($result['enforced']);
     }
 
-    public function test_6576_used_up_contract_with_future_lesson_counts_open_standalone_count_contracts_only(): void
+    public function test_6576_used_up_contract_with_future_lesson_counts_open_count_contracts_and_used_up_plans(): void
     {
         $key = 'used_up_contract_with_future_lesson';
         $usedUp = ['SessionCount' => 12, 'UsedSessions' => 12, 'RemainingSessions' => 0];
@@ -194,6 +194,13 @@ class VerifyBugReproductionsTest extends TestCase
             $result = $this->condition($key);
             $this->assertSame([3 + $i, 2 + $i], [$result['count'], $result['detail']['counter_behind']], $source);
         }
+
+        // #6627: a shared plan by its own balance. planMember() debits one lesson, so a plan of 1 is used up and a plan of 2 is not.
+        $this->classSession($this->planMember($usedUp, ['total_sessions' => 2]), 'scheduled', $future);
+        $this->assertSame([4, 0], [$this->condition($key)['count'], $this->condition($key)['detail']['shared_plans']]);
+        $this->classSession($this->planMember(['SessionCount' => 12, 'UsedSessions' => 0, 'RemainingSessions' => 12], ['total_sessions' => 1]), 'scheduled', $future);
+        $result = $this->condition($key);
+        $this->assertSame([5, 1], [$result['count'], $result['detail']['shared_plans']]);
         $this->assertFalse($result['enforced']);
     }
 
