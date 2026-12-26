@@ -113,7 +113,7 @@ final class PoolLessonAttendance
      *
      * @param array<string, mixed> $data
      */
-    public static function assertNotReassigned(StudentClass $source, array $data): void
+    public static function findBySlot(StudentClass $source, array $data): ?ClassSession
     {
         $moved = DB::table('class_session_reassignments as r')
             ->join('ClassSession as cs', 'cs.id', '=', 'r.class_session_id')
@@ -130,6 +130,12 @@ final class PoolLessonAttendance
                 'message' => '這堂課已改掛並登記，這次沒有重複點名。請重新整理後核對。',
             ], 409));
         }
+
+        return ClassSession::where('StudentClassID', $source->ID)
+            ->whereDate('SessionDate', $data['SessionDate'])
+            ->whereRaw('SUBSTRING(StartTime, 1, 5) = ?', [substr((string) $data['StartTime'], 0, 5)])
+            ->orderBy('id')
+            ->first();
     }
 
     /**

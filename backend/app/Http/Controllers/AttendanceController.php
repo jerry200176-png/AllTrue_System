@@ -489,12 +489,7 @@ class AttendanceController extends Controller
                     return response()->json(['message' => 'Session does not match class'], 422);
                 }
             } else {
-                PoolLessonAttendance::assertNotReassigned($studentClass, $data);
-                $classSession = ClassSession::where('StudentClassID', $studentClass->ID)
-                    ->whereDate('SessionDate', $data['SessionDate'])
-                    ->whereRaw('SUBSTRING(StartTime, 1, 5) = ?', [substr((string) $data['StartTime'], 0, 5)])
-                    ->orderBy('id')
-                    ->first();
+                $classSession = PoolLessonAttendance::findBySlot($studentClass, $data);
                 if (!$classSession && $role === 'teacher' && $teachingCampus && !in_array((int) $student->CampusID, $campusIds, true)) {
                     return response()->json(['message' => '找不到已安排的跨校堂次。'], 422);
                 }
