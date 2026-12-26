@@ -51,6 +51,38 @@ class VerifyBugReproductions extends Command
 
     protected $description = 'Run every recurring bug reproduction query against production; fail if a FIXED bug regresses (#1080).';
 
+    /** @return string SQL for `scheduled_lesson_off_fixed_slot` (#6590 item 10). MySQL: slot weekday 1..7 (7 = Sunday), DAYOFWEEK 1 = Sunday. */
+    private static function scheduledLessonOffFixedSlotSql(): string
+    {
+        $hm = static fn (string $col): string => "SUBSTRING(IF(INSTR(TRIM($col), ':') = 2, CONCAT('0', TRIM($col)), TRIM($col)), 1, 5)";
+        $complete = [];
+        $matches = [];
+        foreach (['', '1', '2', '3', '4', '5', '6'] as $n) {
+            $w = "sc.`week$n`";
+            $t = "sc.`time$n`";
+            $hasWeek = "COALESCE($w, 0) <> 0";
+            $hasTime = "TRIM(COALESCE($t, '')) <> ''";
+            $complete[] = "(($hasWeek) = ($hasTime))";
+            $matches[] = "($hasWeek AND $hasTime AND MOD($w, 7) = DAYOFWEEK(cs.SessionDate) - 1 AND {$hm($t)} = SUBSTRING(cs.StartTime, 1, 5))";
+        }
+
+        // Only a lesson the fixed slot itself produced counts: a series lesson freezes both original values on creation
+        // (ClassSessionMaterializationService), and an unmoved one still sits on them. Extra bookings and old rows carry
+        // NULL originals, so nothing says the fixed slot made them and they are not counted. Manual-policy courses are out.
+        return "SELECT COUNT(*) AS c FROM ClassSession cs
+                JOIN StudentClass sc ON sc.ID = cs.StudentClassID
+                WHERE cs.SessionDate >= CAST(:app_today AS DATE)
+                  AND LOWER(TRIM(COALESCE(cs.Status, ''))) = 'scheduled'
+                  AND COALESCE(cs.IsContractException, 0) = 0
+                  AND cs.OriginalSessionDate = cs.SessionDate AND cs.OriginalStartTimeHM = SUBSTRING(cs.StartTime, 1, 5)
+                  AND COALESCE(NULLIF(TRIM(sc.scheduling_policy), ''), 'auto_recurrence') = 'auto_recurrence'
+                  AND COALESCE(sc.Stop, 0) = 0 AND sc.ScheduleMode = 'count' AND sc.ClassType = 'one_on_one'
+                  AND COALESCE(sc.PackageID, 0) = 0
+                  AND " . implode(' AND ', $complete) . "
+                  AND (" . implode(' OR ', array_map(static fn ($n) => "(COALESCE(sc.`week$n`, 0) <> 0)", ['', '1', '2', '3', '4', '5', '6'])) . ")
+                  AND NOT (" . implode(' OR ', $matches) . ')';
+    }
+
     /**
      * @return list<array{key:string,label:string,issue:string,enforced:bool,sql?:string,census?:class-string}>
      */
@@ -576,6 +608,15 @@ class VerifyBugReproductions extends Command
                                      AND SUBSTRING(a.StartTime, 1, 5) = SUBSTRING(b.StartTime, 1, 5)
                                      AND EXISTS (SELECT 1 FROM course_packages gp WHERE gp.id = ac.PackageID
                                                  AND LOWER(TRIM(COALESCE(gp.class_type, ''))) IN ('" . implode("','", SharedPackagePlanningService::GROUP_CLASS_TYPES) . "')))",
+            ],
+            [
+                // #6590 item 10: after a fixed weekly slot is changed, scheduled lessons from today on that still sit on the old
+                // weekday or time. Standalone one-on-one count courses that are running, with every slot pair complete; lessons
+                // moved off their original occurrence or marked as an exception are not counted. Observe-only; lessons.
+                'key' => 'scheduled_lesson_off_fixed_slot',
+                'label' => 'Scheduled lessons from today on that sit on neither weekday-and-time of the course\'s fixed weekly slots (standalone one-on-one, not moved by hand)',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => self::scheduledLessonOffFixedSlotSql(),
             ],
             [
                 // #6590 item 8: shared count-package held lessons (on or after the 2026-04-15 package ledger launch)
