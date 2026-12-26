@@ -867,25 +867,28 @@ class CoursePackageController extends Controller
             return response()->json(['message' => '只有多科共用的堂數方案可以平均排課。', 'code' => 'not_shared_count_pool'], 422);
         }
         $dryRun = $request->boolean('dry_run');
-        $members = StudentClass::where('PackageID', $pkg->id)->where(static fn ($q) => $q->where('Stop', 0)->orWhereNull('Stop'))
-            ->where(static fn ($q) => $q->where('ScheduleMode', 'count')->orWhereNull('ScheduleMode'))->orderBy('ID')->get();
-        $names = Subject::whereIn('id', $members->pluck('SubjectID')->filter()->all())->pluck('Subject_Name', 'id');
-        $today = Carbon::today()->toDateString();
-        $planned = static fn (): array => ClassSession::whereIn('StudentClassID', $members->pluck('ID'))->whereDate('SessionDate', '>=', $today)
-            ->whereIn('Status', ['scheduled', 'rescheduled', 'leave_requested'])->selectRaw('StudentClassID, COUNT(*) as n')
-            ->groupBy('StudentClassID')->pluck('n', 'StudentClassID')->map(fn ($n) => (int) $n)->all();
-        $before = $planned();
-
+        $changed = static fn () => response()->json(['message' => '課表或堂數已變動，請重新預覽。', 'code' => 'pool_changed'], 409);
+        $courseIds = $planning->activeCourseIds($id);
         DB::beginTransaction();
         try {
-            $pkg = CoursePackage::whereKey($pkg->id)->lockForUpdate()->first();
+            $scope = $planning->lockRebalanceScope($pkg, $courseIds);
+            if ($scope === null) {
+                DB::rollBack();
+
+                return $changed();
+            }
+            [$pkg, $members] = $scope;
+            $today = Carbon::today()->toDateString();
+            $names = Subject::whereIn('id', $members->pluck('SubjectID')->filter()->all())->pluck('Subject_Name', 'id');
+            [$before, $source] = $planning->rebalanceSnapshot($members, true);
+
             // Only lessons fillSharedPool plans again may go: a date-mode, manually booked or slot-less member is never refilled.
             $refillable = $members->filter(fn (StudentClass $m) => (string) ($m->scheduling_policy ?? '') !== \App\Services\ManualSessionBookingService::POLICY
                 && \App\Services\Scheduling\ContractSessionSchedule::resolveScheduleSlotsForRebuild($m) !== [])->keyBy('ID');
             [$free] = $planning->plannedSlots($pkg, true);
             $ids = $free->filter(fn ($slot) => $slot->every(fn (ClassSession $s) => $refillable->has((int) $s->StudentClassID)))
                 ->flatten(1)->pluck('id')->all();
-            ClassSession::query()->whereIn('id', $ids)->get()->each->delete(); // ClassSessionObserver::deleted audits each row
+            ClassSession::query()->whereIn('id', $ids)->lockForUpdate()->get()->each->delete(); // ClassSessionObserver::deleted audits each row
             // fillSharedPool backfills a member with no lessons at all from its start date as already-taught lessons (package
             // creation). A started subject left with no rows here would be debited for lessons that never happened: refuse.
             $bare = $members->first(fn (StudentClass $m) => substr((string) $m->StartDate, 0, 10) <= $today
@@ -895,9 +898,19 @@ class CoursePackageController extends Controller
 
                 return response()->json(['message' => '有科目已經開始但還沒有任何一堂課，請先在該科排好第一堂再平均排課。', 'code' => 'member_without_lessons'], 422);
             }
-            app(\App\Services\Scheduling\ContractSessionSchedule::class)->fillSharedPool($pkg->fresh(), $members->all(), (int) $pkg->total_sessions);
-            $after = $planned();
-            $outcome = \App\Services\Scheduling\SharedPoolFill::outcome($pkg->fresh(), $refillable->count() === $members->count());
+            app(\App\Services\Scheduling\ContractSessionSchedule::class)->fillSharedPool($pkg, $members->all(), (int) $pkg->total_sessions);
+            [$after, $result] = $planning->rebalanceSnapshot($members, false);
+            $outcome = \App\Services\Scheduling\SharedPoolFill::outcome($pkg, $refillable->count() === $members->count());
+            $version = hash('sha256', json_encode([$id, (int) $pkg->campus_id, (int) $pkg->total_sessions, $pkg->class_type,
+                $request->attributes->get('auth_user')->id ?? null, Carbon::today()->toDateString(),
+                $source, $ids, $result, $outcome], JSON_THROW_ON_ERROR));
+            // Existing API clients may post directly. A confirmation of a specific preview may never apply a different plan.
+            $expected = $request->input('preview_version');
+            if (!$dryRun && $request->exists('preview_version') && (!is_string($expected) || !hash_equals($version, $expected))) {
+                DB::rollBack();
+
+                return $changed();
+            }
             $dryRun ? DB::rollBack() : DB::commit();
         } catch (\Throwable $e) {
             DB::rollBack();
@@ -911,6 +924,7 @@ class CoursePackageController extends Controller
         return response()->json([
             'message' => $dryRun ? '預覽，尚未變更。' : '已改成各科輪流排課。',
             'dry_run' => $dryRun,
+            'preview_version' => $version,
             ...$outcome,
             'subjects' => $members->map(fn (StudentClass $m) => [
                 'student_class_id' => (int) $m->ID,

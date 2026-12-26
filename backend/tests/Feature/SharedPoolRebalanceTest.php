@@ -60,6 +60,66 @@ class SharedPoolRebalanceTest extends TestCase
         return [$api, $pkgId, $math, $english, $future, $mathFirst, $englishWeekly, $last];
     }
 
+    public function test_only_live_shared_count_plans_with_an_automatic_subject_offer_rebalancing(): void
+    {
+        [$api, $id, $math, $english] = $this->lopsidedPool();
+        $data = fn () => collect($api->getJson('/api/v1/student-classes?branch_id=1')->assertOk()->json('data'))
+            ->where('PackageID', $id)->pluck('package_can_rebalance')->all();
+        $this->assertSame([true, true], $data());
+        $math->forceFill(['scheduling_policy' => 'manual_occurrence'])->save();
+        $this->assertSame([true, true], $data());
+        $english->forceFill(['scheduling_policy' => 'manual_occurrence'])->save();
+        $this->assertSame([false, false], $data());
+        $english->forceFill(['scheduling_policy' => 'auto_recurrence', 'ScheduleMode' => 'date'])->save();
+        $this->assertSame([false, false], $data());
+        $english->forceFill(['ScheduleMode' => 'count'])->save();
+        DB::table('course_packages')->where('id', $id)->update(['stop' => 1]);
+        $this->assertSame([false, false], $data());
+        $api->postJson("/api/v1/course-packages/{$id}/rebalance")->assertStatus(409);
+    }
+
+    public function test_confirmation_matches_the_exact_preview_even_when_new_row_ids_change(): void
+    {
+        [$api, $id, $math, $other, $future] = $this->lopsidedPool();
+        $url = "/api/v1/course-packages/{$id}/rebalance";
+        $before = $future($math)->pluck('id')->all();
+        $read = fn () => $api->postJson($url, ['dry_run' => true])->assertOk();
+        $preview = $read();
+        $version = $preview->json('preview_version');
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', (string) $version);
+        $this->assertSame($version, $read()->json('preview_version'));
+        $this->assertSame($before, $future($math)->pluck('id')->all());
+        $api->postJson($url, ['preview_version' => $version])->assertOk()->assertJsonPath('dry_run', false)
+            ->assertJsonPath('preview_version', $version)->assertJsonPath('subjects', $preview->json('subjects'));
+        $this->assertSame([5, 5], [$future($math)->count(), $future($other)->count()]);
+        $result = $future($other)->pluck('id')->all();
+        $api->postJson($url, ['preview_version' => $version])->assertStatus(409)->assertJsonPath('code', 'pool_changed');
+        $this->assertSame($result, $future($other)->pluck('id')->all());
+    }
+
+    public function test_same_counts_do_not_allow_a_different_set_of_booking_dates_to_replace_the_preview(): void
+    {
+        [$api, $id, $math, $other, $future] = $this->lopsidedPool();
+        $url = "/api/v1/course-packages/{$id}/rebalance";
+        $read = fn () => $api->postJson($url, ['dry_run' => true])->assertOk();
+        $preview = $read();
+        $other->forceFill(['time' => '14:15:00'])->save();
+        $changed = $read();
+        $this->assertSame($preview->json('subjects'), $changed->json('subjects'));
+        $this->assertNotSame($preview->json('preview_version'), $changed->json('preview_version'));
+        $ids = $future($math)->pluck('id')->all();
+        $audits = DB::table('schedule_audit_logs')->count();
+        foreach ([$preview->json('preview_version'), '', null, ['invalid']] as $invalid) {
+            $api->postJson($url, ['preview_version' => $invalid])->assertStatus(409)->assertJsonPath('code', 'pool_changed');
+            $this->assertSame($ids, $future($math)->pluck('id')->all());
+            $this->assertCount(0, $future($other));
+            $this->assertSame($audits, DB::table('schedule_audit_logs')->count());
+        }
+        $api->postJson($url, ['preview_version' => $changed->json('preview_version')])->assertOk();
+        $this->assertSame('14:15', substr((string) $future($other)->first()->StartTime, 0, 5));
+    }
+
+
     public function test_rebalance_alternates_subjects_previews_without_writing_and_keeps_fixed_lessons(): void
     {
         [$api, $pkgId, $math, $english, $future, $mathFirst, $englishWeekly, $last] = $this->lopsidedPool();

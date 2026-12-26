@@ -372,6 +372,7 @@ export default {
                 data-testid="course-manager-quick-add"
                 @click="act('quick-add')"
               >補課／補登</Button>
+              <slot name="rebalance" />
               <Button variant="secondary" :class="cls.second" @click="$emit('toggle-notes')">{{ showSessionNotes ? '備註 ▲' : '備註 ▼' }}</Button>
               <Button v-if="focusedSessionId" variant="secondary" :class="cls.second" @click="clearSessionFocus">查看全部堂次</Button>
               <Button v-else-if="cancelledUnits.length" variant="secondary" :class="cls.second" @click="$emit('toggle-cancelled')">{{ showCancelled ? '已調走／取消 ▲' : `含 ${cancelledUnits.length} 堂已調走／取消 ▼` }}</Button>

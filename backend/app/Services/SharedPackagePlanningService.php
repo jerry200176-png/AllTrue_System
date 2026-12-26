@@ -24,6 +24,75 @@ class SharedPackagePlanningService
         })->limit(2)->count() > 1;
     }
 
+    /** @return list<int> */
+    public function activeCourseIds(int $packageId): array
+    {
+        return StudentClass::query()->where('PackageID', $packageId)
+            ->where(static fn ($q) => $q->where('Stop', 0)->orWhereNull('Stop'))
+            ->orderBy('ID')->pluck('ID')->map(static fn ($id): int => (int) $id)->all();
+    }
+
+    /**
+     * Lock lessons, then courses in ID order, then the pool, as for attendance. Only use current
+     * contracts to decide which rows weekly fill can replace. Do not extend the scope after locking.
+     * A caller inside a prior transaction may already have a repeatable-read snapshot. The budget
+     * projected by fillSharedPool must agree with the current ledger before any lesson is removed.
+     *
+     * @param  list<int>  $courseIds
+     * @return array{CoursePackage, Collection<int, StudentClass>}|null
+     */
+    public function lockRebalanceScope(CoursePackage $expected, array $courseIds): ?array
+    {
+        if (DB::transactionLevel() < 1) {
+            throw new \LogicException('Rebalance requires a transaction.');
+        }
+        $id = (int) $expected->getKey();
+        ClassSession::whereIn('StudentClassID', $courseIds)->where('SessionDate', '>=', Carbon::today()->toDateString())
+            ->whereIn('Status', ['scheduled', 'rescheduled', 'leave_requested'])->orderBy('id')->lockForUpdate()->get(['id']);
+        $members = StudentClass::query()->where('PackageID', $id)
+            ->where(static fn ($q) => $q->where('Stop', 0)->orWhereNull('Stop'))->orderBy('ID')->lockForUpdate()->get();
+        $pool = CoursePackage::query()->whereKey($id)->lockForUpdate()->first();
+        if (!$pool || $pool->stop || !$pool->enabled || $pool->billing_mode !== CoursePackage::BILLING_MODE_SESSION
+            || (int) $pool->campus_id !== (int) $expected->campus_id || (int) $pool->student_id !== (int) $expected->student_id
+            || $members->count() < 2 || $members->map(static fn (StudentClass $m): int => (int) $m->ID)->all() !== $courseIds) {
+            return null;
+        }
+        $ledger = DB::table('package_session_ledger')->where('package_id', $id);
+        if ((int) (clone $ledger)->sharedLock()->sum('delta') !== (int) $ledger->sum('delta')) {
+            return null;
+        }
+
+        return [$pool, $members->filter(static fn (StudentClass $m): bool => ($m->ScheduleMode ?? 'count') === 'count')->values()];
+    }
+
+    /**
+     * @param  Collection<int, StudentClass>  $members
+     * @return array{array<int, int>, string}
+     * Initial rows keep their IDs. The preview rolls back inserts, so compare resulting slots, not their allocated IDs.
+     */
+    public function rebalanceSnapshot(Collection $members, bool $includeIds): array
+    {
+        $rows = ClassSession::query()->whereIn('StudentClassID', $members->pluck('ID'))
+            ->where('SessionDate', '>=', Carbon::today()->toDateString())
+            ->whereIn('Status', ['scheduled', 'rescheduled', 'leave_requested'])
+            ->orderBy('StudentClassID')->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')
+            ->lockForUpdate()->get(['id', 'StudentClassID', 'SubjectID', 'SessionDate', 'StartTime', 'EndTime', 'Status', 'IsContractException']);
+        $counts = [];
+        $dates = [];
+        foreach ($rows as $row) {
+            $id = (int) $row->StudentClassID;
+            $counts[$id] = ($counts[$id] ?? 0) + 1;
+            $dates[] = [$includeIds ? $row->id : null, $id, $row->SubjectID, $row->getRawOriginal('SessionDate'),
+                $row->StartTime, $row->EndTime, $row->Status, (bool) $row->IsContractException];
+        }
+        $courses = $members->map(static fn (StudentClass $m): array => [
+            (int) $m->ID, $m->StudentID, $m->SubjectID, $m->TeacherID, $m->teaching_campus_id, $m->room_id,
+            $m->scheduling_policy, $m->StartDate, $m->EndDate, ContractSessionSchedule::resolveScheduleSlotsForRebuild($m),
+        ]);
+
+        return [$counts, hash('sha256', json_encode([$courses, $dates], JSON_THROW_ON_ERROR))];
+    }
+
     /** Check-in heads-up once a shared count pool has used everything it bought; null before that. */
     public function usedUpNotice(int $packageId): ?string
     {
@@ -132,13 +201,14 @@ class SharedPackagePlanningService
     public function plannedSlots(CoursePackage $package, bool $lock = false): array
     {
         $today = Carbon::today()->toDateString();
-        $memberIds = StudentClass::where('PackageID', $package->getKey())->where(static fn ($q) => $q->where('Stop', 0)->orWhereNull('Stop'))->pluck('ID');
+        $memberIds = $this->activeCourseIds((int) $package->getKey());
         $rows = ClassSession::whereIn('StudentClassID', $memberIds)->whereDate('SessionDate', '>=', $today)
             ->whereIn('Status', ['scheduled', 'rescheduled', 'leave_requested'])
             ->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')->when($lock, fn ($q) => $q->lockForUpdate())->get();
         $isGroup = in_array((string) ($package->class_type ?? ''), self::GROUP_CLASS_TYPES, true);
-        $referenced = Scheduling\ClassSessionDeleteGuard::referencedSessionIds($rows->pluck('id')->all())
-            + Scheduling\ClassSessionDeleteGuard::datedScheduleSessionIds($rows);
+        // A lesson can acquire an assessment or booking after the first plain read. Lock its references too.
+        $referenced = Scheduling\ClassSessionDeleteGuard::referencedSessionIds($rows->pluck('id')->all(), $lock)
+            + Scheduling\ClassSessionDeleteGuard::datedScheduleSessionIds($rows, $lock);
         $removable = static fn (ClassSession $s): bool => $s->Status === 'scheduled' && empty($s->IsContractException)
             && substr((string) $s->SessionDate, 0, 10) > $today && !isset($referenced[(int) $s->id]);
         [$free, $fixed] = $rows->groupBy(static fn (ClassSession $s): string => $isGroup
@@ -200,7 +270,9 @@ class SharedPackagePlanningService
             ->where(static function ($query): void {
                 $query->where('Stop', 0)->orWhereNull('Stop');
             })
-            ->get(['ID', 'PackageID']);
+            ->get(['ID', 'PackageID', 'ScheduleMode', 'scheduling_policy']);
+        $countPools = $members->filter(static fn (StudentClass $m): bool => ($m->ScheduleMode ?? 'count') === 'count')
+            ->groupBy('PackageID');
         $memberIdsByPackage = $members
             ->groupBy('PackageID')
             ->map(static fn (Collection $members): array => $members->pluck('ID')->map(static fn ($id): int => (int) $id)->all());
@@ -264,7 +336,11 @@ class SharedPackagePlanningService
                 ? max(0, $projected - $remaining)
                 : 0;
 
+            $eligibleMembers = $countPools->get($packageId, collect());
             $result[$packageId] = [
+                'can_rebalance' => $package->billing_mode === CoursePackage::BILLING_MODE_SESSION
+                    && $package->enabled && !$package->stop && $remaining > 0 && $eligibleMembers->count() > 1
+                    && $eligibleMembers->contains(static fn (StudentClass $m): bool => $m->scheduling_policy !== ManualSessionBookingService::POLICY),
                 'purchased_entitlement' => $purchased,
                 'actual_consumed' => max(0, -$netDelta),
                 'remaining_sessions' => $remaining,
