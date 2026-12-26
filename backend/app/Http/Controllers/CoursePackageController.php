@@ -858,7 +858,7 @@ class CoursePackageController extends Controller
         }
         if ($role !== 'super_admin') {
             $campusIds = $request->attributes->get('auth_campus_ids', []);
-            if (!empty($campusIds) && !in_array((int) $pkg->campus_id, $campusIds, true)) {
+            if (!in_array((int) $pkg->campus_id, $campusIds, true)) {
                 return response()->json(['message' => 'Forbidden'], 403);
             }
         }
@@ -868,8 +868,9 @@ class CoursePackageController extends Controller
         }
         $dryRun = $request->boolean('dry_run');
         $actorId = (int) ($request->attributes->get('auth_user')->id ?? 0);
-        $version = $request->input('preview_version');
-        $expected = $request->exists('preview_version') ? (is_string($version) ? $version : '') : null;
+        $request->validate(['dry_run' => 'sometimes|boolean']);
+        $token = $request->input('preview_token');
+        $expected = is_string($token) && strlen($token) <= 2048 ? $token : '';
         $result = app(\App\Services\Scheduling\SharedPoolFill::class)->rebalance($pkg, $actorId, $dryRun, $expected);
         if (($result['code'] ?? null) === 'member_without_lessons') {
             return response()->json(['message' => '有科目已經開始但還沒有任何一堂課，請先在該科排好第一堂再平均排課。', 'code' => 'member_without_lessons'], 422);
@@ -883,10 +884,10 @@ class CoursePackageController extends Controller
         unset($result['log']);
 
         return response()->json([
-            'message' => $dryRun ? '預覽，尚未變更。' : '已改成各科輪流排課。',
+            'message' => $dryRun ? '預覽，尚未變更。' : '已依預覽排課。',
             'dry_run' => $dryRun,
             ...$result,
-        ]);
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     /**

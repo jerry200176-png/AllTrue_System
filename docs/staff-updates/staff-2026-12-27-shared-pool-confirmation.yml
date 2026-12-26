@@ -6,10 +6,10 @@ updates:
       - super_admin
     importance: digest
     title: 多科輪排前先看各科堂數
-    summary: 到課程管理的「堂次」選「各科輪流排」，預覽各科依日期輪流排出的堂數。
+    summary: 到課程管理的「堂次」選「預覽各科排課」，核對各科依日期輪流排出的堂數。
     items:
       - category: improved
-        text: 預覽會列出各科調整前後的堂數，排不滿時也會說明原因。
+        text: 先核對新增和移除的日期、待核對的舊課和未排原因，再選「重排未來課程」。
       - category: fixed
         text: 確認前若課表有變動，請重新預覽。若沒收到結果，請先重新整理並確認課表。
     source_refs:

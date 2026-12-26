@@ -7,8 +7,11 @@ import SharedPoolRebalanceButton from '../SharedPoolRebalanceButton.vue';
 
 vi.mock('../../../lib/loadingBar.js', () => ({ trackedFetch: vi.fn() }));
 const preview = {
-  dry_run: true, remaining_sessions: 8, planned_after: 6, preview_version: 'a'.repeat(64),
-  shortfall_reason: '另有 2 堂不補課。', subjects: [{ subject: '數學', before: 0, after: 4 }, { subject: '英文', before: 8, after: 2 }],
+  dry_run: true, remaining_sessions: 8, planned_after: 6, preview_token: 'synthetic-confirmation', today: '2027-01-04', past_unrecorded_sessions: 0,
+  shortfall_reason: '另有 2 堂不補課。', subjects: [{ subject: '數學', before: 0, after: 4, removed: [],
+      added: [6, 8, 10, 12].map(d => '2027-01-' + String(d).padStart(2, '0') + ' 15:00–16:00') },
+    { subject: '英文', before: 8, after: 2, added: [],
+      removed: [6, 8, 10, 12, 14, 16].map(d => '2027-01-' + String(d).padStart(2, '0') + ' 17:00–18:00') }],
 };
 const saved = { ...preview, dry_run: false };
 const reply = (json, status = 200) => ({ ok: status === 200, status, json: async () => json });
@@ -31,20 +34,20 @@ afterEach(() => {
   if (wrapper.exists()) wrapper.unmount();
 });
 
-describe('各科輪流排', () => {
+describe('預覽各科排課', () => {
   it('states the actual shortfall and submits the matching preview only once', async () => {
     trackedFetch.mockResolvedValueOnce(reply(preview)).mockResolvedValueOnce(reply(saved));
     await Promise.all([click(), click()]);
     await flushPromises();
     expect(trackedFetch).toHaveBeenCalledTimes(1);
-    expect(confirmState.value.message).toContain('預排 6 堂');
+    expect(confirmState.value.message).toContain('重排後預計上課 6 堂');
     expect(confirmState.value.message).toContain(preview.shortfall_reason);
-    expect(confirmState.value.message).toContain('數學：0 → 4 堂');
+    expect(confirmState.value.message).toContain('數學　0 → 4 堂');
     await confirm();
     expect(trackedFetch).toHaveBeenCalledTimes(2);
     const [url, params] = trackedFetch.mock.calls[1];
     expect(url).toMatch(/\/41\/rebalance$/);
-    expect(JSON.parse(params.body)).toEqual({ dry_run: false, preview_version: preview.preview_version });
+    expect(JSON.parse(params.body)).toEqual({ dry_run: false, preview_token: preview.preview_token });
     expect(wrapper.emitted('done')).toHaveLength(1);
   });
 
@@ -76,7 +79,7 @@ describe('各科輪流排', () => {
     expect(trackedFetch).toHaveBeenCalledTimes(1);
   });
 
-  it.each([{}, { ...preview, preview_version: null }, { ...preview, dry_run: false }])('does not offer an invalid preview', async data => {
+  it.each([{}, { ...preview, preview_token: null }, { ...preview, dry_run: false }])('does not offer an invalid preview', async data => {
     trackedFetch.mockResolvedValueOnce(reply(data));
     await fire();
     expect(confirmState.value).toBeNull();
@@ -99,7 +102,7 @@ describe('各科輪流排', () => {
     expect(JSON.parse(trackedFetch.mock.calls[3][1].body)).toEqual({ dry_run: true });
   });
 
-  it.each([{}, { ...saved, preview_version: 'b'.repeat(64) }, null])('does not repeat an unconfirmed write', async data => {
+  it.each([{}, { ...saved, subjects: saved.subjects.slice(1) }, null])('does not repeat an unconfirmed write', async data => {
     trackedFetch.mockResolvedValueOnce(reply(preview));
     if (data) trackedFetch.mockResolvedValueOnce(reply(data));
     else trackedFetch.mockRejectedValueOnce(new Error('Lost response'));

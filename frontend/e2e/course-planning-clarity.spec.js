@@ -476,8 +476,11 @@ for (const width of [375, 1280]) {
     expect(new URL(origin).hostname).toBe('127.0.0.1');
     const member = { ...course, PackageID: 7001, package_can_rebalance: true, package_remaining_sessions: 8,
       status: 'active', Stop: 0, closed_reason: null, is_active_course: true, sessions_purchased: 8, sessions_used: 0, remaining_sessions: 8 };
-    const preview = { dry_run: true, preview_version: 'a'.repeat(64), remaining_sessions: 8, planned_after: 6,
-      shortfall_reason: '另有 2 堂不補課。', subjects: [{ subject: '數學', before: 0, after: 4 }, { subject: '英文', before: 8, after: 2 }] };
+    const preview = { dry_run: true, preview_token: 'synthetic-confirmation', today: '2027-01-04', past_unrecorded_sessions: 0, remaining_sessions: 8, planned_after: 6,
+      shortfall_reason: '另有 2 堂不補課。', subjects: [{ subject: '數學', before: 0, after: 4, removed: [],
+      added: [6, 8, 10, 12].map(d => '2027-01-' + String(d).padStart(2, '0') + ' 15:00–16:00') },
+    { subject: '英文', before: 8, after: 2, added: [],
+      removed: [6, 8, 10, 12, 14, 16].map(d => '2027-01-' + String(d).padStart(2, '0') + ' 17:00–18:00') }] };
     const writes = [];
     await page.setViewportSize({ width, height: 844 });
     await page.clock.install({ time: new Date('2026-08-20T20:00:00+08:00') });
@@ -507,25 +510,27 @@ for (const width of [375, 1280]) {
     await dismissOverlays(page);
     const manager = page.getByTestId('course-manager');
     await manager.getByRole('tab', { name: '堂次', exact: true }).click();
-    const start = manager.getByRole('button', { name: '各科輪流排', exact: true });
+    const start = manager.getByRole('button', { name: '預覽各科排課', exact: true });
     await start.click();
     const dialog = page.getByRole('alertdialog');
-    await expect(dialog).toContainText('預排 6 堂');
+    await expect(dialog).toContainText('重排後預計上課 6 堂');
     await expect(dialog).toContainText('另有 2 堂不補課');
-    await expect(dialog).toContainText('數學：0 → 4 堂');
+    await expect(dialog).toContainText('數學　0 → 4 堂');
+    await expect(dialog).toContainText('新增 2027-01-06 15:00–16:00');
+    await expect(dialog).toContainText('移除 2027-01-16 17:00–18:00');
     await expect(dialog.getByRole('button', { name: '取消', exact: true })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
     await expect(manager).toBeVisible();
     expect(writes).toEqual([{ dry_run: true }]);
     await start.click();
-    const confirm = dialog.getByRole('button', { name: '改成輪流排' });
+    const confirm = dialog.getByRole('button', { name: '重排未來課程' });
     await expect(confirm).toBeInViewport({ ratio: 1 });
     await confirm.click();
     await expect(dialog).toHaveCount(0);
     await expect(start).toBeEnabled();
     if (width === 375) await expect(manager.getByRole('alert').filter({ hasText: '請重新預覽' })).toBeVisible();
-    expect(writes).toEqual([{ dry_run: true }, { dry_run: true }, { dry_run: false, preview_version: preview.preview_version }]);
+    expect(writes).toEqual([{ dry_run: true }, { dry_run: true }, { dry_run: false, preview_token: preview.preview_token }]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   });
 }

@@ -5,7 +5,7 @@ namespace App\Services\Scheduling;
 use App\Models\ClassSession;
 use App\Models\CoursePackage;
 use App\Models\StudentClass;
-use App\Models\Subject;
+use App\Models\Student;
 use App\Services\ClassSessionMaterializationService;
 use App\Services\ManualSessionBookingService;
 use App\Services\SessionDeductionService;
@@ -93,18 +93,15 @@ final class SharedPoolFill
      *
      * @return array<string, mixed>
      */
-    public function rebalance(CoursePackage $package, int $actorId, bool $dryRun, ?string $expected): array
+    public function rebalance(CoursePackage $package, int $actorId, bool $dryRun, string $token): array
     {
         $ids = $this->planning->activeCourseIds((int) $package->id);
         DB::beginTransaction();
         try {
             $scope = $this->lockScope($package, $ids);
-            $result = $scope === null ? ['code' => 'pool_changed'] : $this->plan($scope, $actorId);
-            // Older callers post directly. Never substitute a different result when a preview was supplied.
-            if (!$dryRun && $expected !== null && isset($result['preview_version'])
-                && !hash_equals($result['preview_version'], $expected)) {
-                $result = ['code' => 'pool_changed'];
-            }
+            // Only an explicit preview may compute an unsigned plan. An absent, empty or
+            // invalid token on a write must fail before the first deletion.
+            $result = $scope === null ? ['code' => 'pool_changed'] : $this->plan($scope, $actorId, $dryRun ? null : $token);
             if ($dryRun || isset($result['code'])) {
                 DB::rollBack();
             } else {
@@ -122,12 +119,11 @@ final class SharedPoolFill
      * @param  array{CoursePackage, Collection<int, StudentClass>}  $scope
      * @return array<string, mixed>
      */
-    private function plan(array $scope, int $actorId): array
+    private function plan(array $scope, int $actorId, ?string $token): array
     {
         [$pkg, $members] = $scope;
         $today = Carbon::today()->toDateString();
-        $names = Subject::whereIn('id', $members->pluck('SubjectID')->filter()->all())->pluck('Subject_Name', 'id');
-        [$before, $source] = $this->snapshot($members, true);
+        $before = SharedPoolSchedulePreview::calendar($members, $today);
 
         // Only lessons fillSharedPool plans again may go: a date-mode, manually booked or slot-less member is never refilled.
         $refillable = $members->filter(fn (StudentClass $m) => (string) ($m->scheduling_policy ?? '') !== ManualSessionBookingService::POLICY
@@ -135,6 +131,7 @@ final class SharedPoolFill
         [$free] = $this->planning->plannedSlots($pkg, true);
         $ids = $free->filter(fn ($slot) => $slot->every(fn (ClassSession $s) => $refillable->has((int) $s->StudentClassID)))
             ->flatten(1)->pluck('id')->all();
+        $proof = SharedPoolSchedulePreview::prepare($pkg, $members, $before, $ids, $today, $actorId, $token);
         ClassSession::query()->whereIn('id', $ids)->lockForUpdate()->get()->each->delete(); // ClassSessionObserver::deleted audits each row
         // fillSharedPool backfills a member with no lessons at all from its start date as already-taught lessons (package
         // creation). A started subject left with no rows here would be debited for lessons that never happened: refuse.
@@ -144,23 +141,13 @@ final class SharedPoolFill
             return ['code' => 'member_without_lessons'];
         }
         app(ContractSessionSchedule::class)->fillSharedPool($pkg, $members->all(), (int) $pkg->total_sessions);
-        [$after, $result] = $this->snapshot($members, false);
         $outcome = self::outcome($pkg, $refillable->count() === $members->count());
-        $version = hash('sha256', json_encode([(int) $pkg->id, (int) $pkg->campus_id, (int) $pkg->total_sessions, $pkg->class_type,
-            $actorId, $today,
-            $source, $ids, $result, $outcome], JSON_THROW_ON_ERROR));
+        $payload = SharedPoolSchedulePreview::verify($members, $before, $proof, $today, $outcome);
+        $payload['log'] = ['moved' => count($ids),
+            'before' => array_column($payload['subjects'], 'before', 'student_class_id'),
+            'after' => array_column($payload['subjects'], 'after', 'student_class_id')];
 
-        return [
-            'log' => ['moved' => count($ids), 'before' => $before, 'after' => $after],
-            'preview_version' => $version,
-            ...$outcome,
-            'subjects' => $members->map(fn (StudentClass $m) => [
-                'student_class_id' => (int) $m->ID,
-                'subject' => (string) ($names[$m->SubjectID] ?? '科目'),
-                'before' => $before[$m->ID] ?? 0,
-                'after' => $after[$m->ID] ?? 0,
-            ])->values(),
-        ];
+        return $payload;
     }
 
     /**
@@ -180,47 +167,23 @@ final class SharedPoolFill
         $id = (int) $expected->getKey();
         ClassSession::whereIn('StudentClassID', $courseIds)->where('SessionDate', '>=', Carbon::today()->toDateString())
             ->whereIn('Status', ['scheduled', 'rescheduled', 'leave_requested'])->orderBy('id')->lockForUpdate()->get(['id']);
-        $members = StudentClass::query()->where('PackageID', $id)
-            ->where(static fn ($q) => $q->where('Stop', 0)->orWhereNull('Stop'))->orderBy('ID')->lockForUpdate()->get();
+        $all = StudentClass::query()->where('PackageID', $id)->orderBy('ID')->lockForUpdate()->get();
+        $members = $all->filter(static fn (StudentClass $m): bool => empty($m->Stop))->values();
         $pool = CoursePackage::query()->whereKey($id)->lockForUpdate()->first();
         if (!$pool || $pool->stop || !$pool->enabled || $pool->billing_mode !== CoursePackage::BILLING_MODE_SESSION
             || (int) $pool->campus_id !== (int) $expected->campus_id || (int) $pool->student_id !== (int) $expected->student_id
             || $members->count() < 2 || $members->map(static fn (StudentClass $m): int => (int) $m->ID)->all() !== $courseIds) {
             return null;
         }
+        // A stopped or date-based link to a different student also invalidates ownership.
+        $student = Student::query()->whereKey($pool->student_id)->sharedLock()->first();
+        abort_unless($student && $pool->isOwnedBy((int) $student->getKey(), $student->CampusID)
+            && $all->every(fn (StudentClass $m) => (int) $m->StudentID === (int) $pool->student_id), 403);
         $ledger = DB::table('package_session_ledger')->where('package_id', $id);
         if ((int) (clone $ledger)->sharedLock()->sum('delta') !== (int) $ledger->sum('delta')) {
             return null;
         }
 
         return [$pool, $members->filter(static fn (StudentClass $m): bool => ($m->ScheduleMode ?? 'count') === 'count')->values()];
-    }
-
-    /**
-     * @param  Collection<int, StudentClass>  $members
-     * @return array{array<int, int>, string}
-     * Initial rows keep their IDs. The preview rolls back inserts, so compare resulting slots, not their allocated IDs.
-     */
-    private function snapshot(Collection $members, bool $includeIds): array
-    {
-        $rows = ClassSession::query()->whereIn('StudentClassID', $members->pluck('ID'))
-            ->where('SessionDate', '>=', Carbon::today()->toDateString())
-            ->whereIn('Status', ['scheduled', 'rescheduled', 'leave_requested'])
-            ->orderBy('StudentClassID')->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')
-            ->lockForUpdate()->get(['id', 'StudentClassID', 'SubjectID', 'SessionDate', 'StartTime', 'EndTime', 'Status', 'IsContractException']);
-        $counts = [];
-        $dates = [];
-        foreach ($rows as $row) {
-            $id = (int) $row->StudentClassID;
-            $counts[$id] = ($counts[$id] ?? 0) + 1;
-            $dates[] = [$includeIds ? $row->id : null, $id, $row->SubjectID, $row->getRawOriginal('SessionDate'),
-                $row->StartTime, $row->EndTime, $row->Status, (bool) $row->IsContractException];
-        }
-        $courses = $members->map(static fn (StudentClass $m): array => [
-            (int) $m->ID, $m->StudentID, $m->SubjectID, $m->TeacherID, $m->teaching_campus_id, $m->room_id,
-            $m->scheduling_policy, $m->StartDate, $m->EndDate, ContractSessionSchedule::resolveScheduleSlotsForRebuild($m),
-        ]);
-
-        return [$counts, hash('sha256', json_encode([$courses, $dates], JSON_THROW_ON_ERROR))];
     }
 }

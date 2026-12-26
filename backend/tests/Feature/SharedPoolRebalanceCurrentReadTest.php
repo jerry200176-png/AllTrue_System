@@ -83,17 +83,18 @@ class SharedPoolRebalanceCurrentReadTest extends TestCase
         $this->assertCount(1, $plan->plannedSlots($pool)[0], 'Plain reads still see the earlier snapshot.');
         $endpoint = "/api/v1/course-packages/{$pool->id}/rebalance";
         $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json']);
-        $response = $this->postJson($endpoint);
+        $response = $this->postJson($endpoint, ['dry_run' => true]);
         if ($table === 'package_session_ledger') {
             $response->assertStatus(409)->assertJsonPath('code', 'pool_changed');
             $this->assertSame(1, DB::transactionLevel());
             $this->assertSame(1, ClassSession::count());
             DB::commit();
             DB::beginTransaction();
-            $response = $this->postJson($endpoint);
+            $response = $this->postJson($endpoint, ['dry_run' => true]);
             $response->assertOk()->assertJsonPath('remaining_sessions', 3)->assertJsonPath('planned_after', 3);
         }
-        $response->assertOk();
+        $proof = $response->assertOk()->assertHeader('Cache-Control', 'no-store, private')->json('preview_token');
+        $this->postJson($endpoint, ['preview_token' => $proof])->assertOk()->assertJsonPath('dry_run', false);
         $this->assertDatabaseHas('ClassSession', ['id' => $session->id, 'StudentClassID' => $source->ID, 'Status' => 'scheduled']);
         DB::commit();
         $this->assertDatabaseHas($table, $table === 'StudentClass' ? ['ID' => $key] + $row : ['id' => $key]);
