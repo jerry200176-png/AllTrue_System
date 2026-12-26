@@ -258,6 +258,7 @@ POST api/v1/schedule-chain/plan => none: writes nothing, every trial is rolled b
 POST api/v1/schedule-discrepancies
 POST api/v1/schedule-discrepancies/{id}/withdraw
 POST api/v1/schedule-import/preview
+POST api/v1/schedule-sentence/parse => none: reads one sentence and changes no lesson, bill or student (#6468)
 POST api/v1/schedules
 POST api/v1/schedules/bulk-leave
 POST api/v1/schedules/leave-by-session
