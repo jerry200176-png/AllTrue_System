@@ -6,6 +6,7 @@ import {
   resolveSessionRowForCell,
   resolveClickedSessionRow,
   cancelTargetLabel,
+  sameLessonAsConfirmed,
 } from './classSessionPick.js';
 
 const rows = [
@@ -174,7 +175,16 @@ assert.equal(resolveSessionRowForCell(twoADay, '2026-12-26', '16:00').id, 54873,
 assert.equal(resolveClickedSessionRow(twoADay, 54874, '2026-12-26', '16:00').id, 54874, 'cancel hits the clicked lesson, not the taught one');
 assert.equal(resolveClickedSessionRow(twoADay, '54873', '2026-12-26', '16:00').id, 54873, 'a clicked taught lesson is still itself');
 assert.equal(resolveClickedSessionRow(twoADay, 54874, '2026-12-27', '16:00'), null, 'a click remembered from another day is not reused');
-assert.equal(resolveClickedSessionRow(twoADay, 999, '2026-12-26', '17:00').id, 54874, 'a stale id from another contract falls back to the time match');
+assert.equal(resolveClickedSessionRow(twoADay, 999, '2026-12-26', '17:00'), null, 'a remembered lesson that is gone is never replaced by a guess');
+// Astra's counter-example: 09:00 taught (1), 11:00 scheduled (2), default 10:00; a refresh removes or moves lesson 2.
+const taughtOnly = [{ id: 1, session_date: '2026-12-26', start_time: '09:00', status: 'attended' }];
+assert.equal(resolveClickedSessionRow(taughtOnly, 2, '2026-12-26', '10:00'), null, 'clicked lesson removed: not the taught one');
+assert.equal(resolveClickedSessionRow([...taughtOnly, { id: 2, session_date: '2026-12-27', start_time: '11:00', status: 'scheduled' }], 2, '2026-12-26', '10:00'), null, 'clicked lesson moved to the next day: not the taught one');
+assert.equal(sameLessonAsConfirmed(twoADay[1], { ...twoADay[1] }), true);
+assert.equal(sameLessonAsConfirmed(twoADay[0], twoADay[1]), false, 'another lesson');
+assert.equal(sameLessonAsConfirmed({ ...twoADay[1], status: 'attended' }, twoADay[1]), false, 'status changed since the confirm opened');
+assert.equal(sameLessonAsConfirmed({ ...twoADay[1], session_date: '2026-12-27' }, twoADay[1]), false, 'moved since the confirm opened');
+assert.equal(sameLessonAsConfirmed(null, twoADay[1]), false);
 assert.equal(resolveClickedSessionRow(twoADay, null, '2026-12-26', '15:00').id, 54873, 'no click remembered: the time match as before');
 assert.equal(cancelTargetLabel(twoADay[1]), '12/26 17:00–19:00');
 assert.equal(cancelTargetLabel(twoADay[0]), '12/26 15:00–17:00（已點名）');

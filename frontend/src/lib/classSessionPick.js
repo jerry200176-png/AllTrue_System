@@ -114,7 +114,8 @@ export function resolveSessionRowForCell(sessions, dateYmd, startTimeHint) {
  * in-app #690: the lesson an action in the calendar edit window writes to is the one the user clicked.
  * Re-resolving from the contract's default start time picked the other lesson of the day when two lessons
  * sat equally far from it (15:00 and 17:00 around 16:00) and cancelled a lesson that was already taught.
- * The time guess is only the fallback for windows opened without a clicked lesson.
+ * A remembered lesson that is no longer on that date (moved or removed by a refresh) resolves to nothing: the caller
+ * must make the user reopen the lesson. The time guess is only for windows opened without a clicked lesson.
  * @param {Array<object>} sessions lessons of one contract
  * @param {number|string|null} clickedId id remembered at click time
  * @param {string} dateYmd
@@ -122,13 +123,18 @@ export function resolveSessionRowForCell(sessions, dateYmd, startTimeHint) {
  * @returns {object|null}
  */
 export function resolveClickedSessionRow(sessions, clickedId, dateYmd, startTimeHint) {
+  if (clickedId == null) return resolveSessionRowForCell(sessions, dateYmd, startTimeHint);
   const targetYmd = String(dateYmd || '').slice(0, 10);
-  if (clickedId != null && targetYmd && Array.isArray(sessions)) {
-    const clicked = sessions.find((r) => String(r.id) === String(clickedId)
-      && String(r.session_date || r.SessionDate || '').slice(0, 10) === targetYmd);
-    if (clicked) return clicked;
-  }
-  return resolveSessionRowForCell(sessions, dateYmd, startTimeHint);
+  if (!targetYmd || !Array.isArray(sessions)) return null;
+  return sessions.find((r) => String(r.id) === String(clickedId)
+    && String(r.session_date || r.SessionDate || '').slice(0, 10) === targetYmd) ?? null;
+}
+
+/** The lesson shown in the confirm is still the one about to be written: same id, date and status. */
+export function sameLessonAsConfirmed(row, confirmed) {
+  const ymd = (r) => String(r?.session_date || r?.SessionDate || '').slice(0, 10);
+  const st = (r) => String(r?.status || '').toLowerCase();
+  return !!row?.id && !!confirmed?.id && String(row.id) === String(confirmed.id) && ymd(row) === ymd(confirmed) && st(row) === st(confirmed);
 }
 
 /** in-app #690: names the lesson a cancel will hit, so a wrong target is visible before the click. */

@@ -484,7 +484,7 @@
       @reschedule="openRescheduleModal"
       @substitute="openSubstituteModal"
       @substitute-v2="openSubstituteV2Modal"
-      @show-cancel-confirm="cancelState.show = true"
+      @show-cancel-confirm="openCancelConfirm"
       @dismiss-cancel-confirm="cancelState.show = false"
       @confirm-cancel="doConfirmCancelSession"
       @restore-session="restoreCancelledSession"
@@ -703,7 +703,7 @@ import {
   previewTeacherLeaves,
   batchSubstitute as batchSubstituteApi,
 } from '../lib/substituteApi.js';
-import { resolveSessionRowForCell, resolveClickedSessionRow, cancelTargetLabel } from '../lib/classSessionPick.js';
+import { resolveSessionRowForCell, resolveClickedSessionRow, cancelTargetLabel, sameLessonAsConfirmed } from '../lib/classSessionPick.js';
 import { weeklyTemplateOccupiesHour } from '../lib/sessionOccurrenceFilter.js';
 import { occupancyBadge, incomingClassConflict, TEACHER_SLOT_ABSOLUTE_MAX } from '../lib/slotOccupancy.js';
 // #740 Step 1：純日期工具已剝離至 lib（Leaf-First / Pure Move），測試見 calendarDateUtils.test.js
@@ -2673,7 +2673,8 @@ const currentRollCall = computed(() => {
   if (!editingCourseId.value || !editingActionDate.value) return null;
   const c = courses.value.find((item) => item.id === editingCourseId.value);
   if (!c) return null;
-  const badge = rollCallBadge(c, editingActionDate.value);
+  // in-app #690: the badge describes the clicked lesson, like every write from this window.
+  const badge = historySessionId.value != null ? lessonStatusBadge(cancelTargetSession.value) : rollCallBadge(c, editingActionDate.value);
   return badge || { kind: 'pending', label: '待', text: '待點名' };
 });
 
@@ -2748,9 +2749,21 @@ const goToParentMessagesFromSession = () => {
   showModal.value = false;
 };
 
+// in-app #690: remember which lesson the confirm named; a refresh in between must not swap it for another one.
+const cancelConfirmedLesson = ref(null);
+const openCancelConfirm = () => {
+  const row = cancelTargetSession.value;
+  cancelConfirmedLesson.value = row?.id ? { id: row.id, session_date: row.session_date, status: row.status } : null;
+  cancelState.value = { show: !!row?.id, loading: false };
+};
 const doConfirmCancelSession = async () => {
   const row = cancelTargetSession.value;
-  if (!row?.id || cancelState.value.loading) return;
+  if (cancelState.value.loading) return;
+  if (!sameLessonAsConfirmed(row, cancelConfirmedLesson.value)) {
+    cancelState.value = { show: false, loading: false };
+    calendarToast.warning('這堂課剛剛有變動，請關閉視窗後重新點選。');
+    return;
+  }
   cancelState.value.loading = true;
   try {
     const session = JSON.parse(localStorage.getItem('alltrue_session') || '{}');
