@@ -6,7 +6,7 @@ import {
   expectAmendedCoursePlanning, installCoursePlanningRead, readCoursePlanningWindow, SESSION_DATES_PATH,
 } from './fixtures/coursePlanningDetails.js';
 import { dismissOverlays } from './fixtures/dismissOverlays.js';
-import { installReadOnlyAppGuard, isKnownStatefulRead } from './fixtures/readOnlyAppGuard.js';
+import { installReadOnlyAppGuard, isKnownStatefulRead, KNOWN_POST_READ_PATHS } from './fixtures/readOnlyAppGuard.js';
 
 const course = {
   id: 9009, student_id: 9002, student_name: '合成堂數課程學生', teacher_id: 9003, teacher_name: '合成老師',
@@ -225,23 +225,58 @@ test('moving a one-hour lesson keeps its own duration on a two-hour contract', a
     readWindow: () => ({ materialized: [lesson], projected: [] }),
   });
 
+  const writes = [];
+  await page.route('**/api/v1/teachers?**', route => route.fulfill({ json: { data: [
+    { id: 9003, username: '合成老師', branch_ids: [1], role: 'teacher' },
+    { id: 9004, username: '合成代課', branch_ids: [1], role: 'teacher' },
+  ] } }));
+  await page.route('**/api/v1/teachers/availability?**', route => {
+    const q = new URL(route.request().url()).searchParams;
+    expect(q.get('date')).toBe('2026-08-06');
+    expect(q.get('exclude_student_id')).toBe(String(course.student_id));
+    expect(q.getAll('teacher_ids[]')).toEqual(['9004']);
+    expect([q.get('start_time'), q.get('end_time')]).toEqual(['19:00', '20:00']);
+    return route.fulfill({ json: { date: q.get('date'), teachers: [{ teacher_id: 9004, busy_slots: [] }] } });
+  });
+  await page.route('**/api/v1/class-sessions/*/substitute', route => route.fulfill({ json: {
+    class_session_id: lesson.id, substitute_teacher_id: 9004, rescheduled: true,
+    session_date: '2026-08-06', start_time: '19:00', end_time: '20:00',
+  } }));
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (request.method() === 'POST' && KNOWN_POST_READ_PATHS.includes(url.pathname)) return;
+    if (url.origin === origin && url.pathname.startsWith('/api/v1/') && request.method() !== 'GET') {
+      writes.push([request.method(), url.pathname, request.postDataJSON()]);
+    }
+  });
   await page.goto(`/app-pilot-mount.html?app_page=course-mgmt&branch_id=1&student_id=${course.student_id}&course_id=${course.id}`);
   await dismissOverlays(page);
   const manager = page.getByTestId('course-manager');
   await expect(manager).toBeVisible();
   await manager.getByRole('tab', { name: '堂次', exact: true }).click();
   await manager.getByTestId('course-manager-view-list').click();
-  await manager.getByRole('button', { name: /調課 08\/05.*17:15–18:15/ }).click();
+  await manager.getByRole('button', { name: /調課或換老師 08\/05.*17:15–18:15/ }).click();
   const editor = page.locator('.session-edit-modal');
-  await expect(editor.getByRole('heading', { name: /調課.*選擇新時段/ })).toBeVisible();
+  await expect(editor.getByRole('heading', { name: /改這堂課/ })).toBeVisible();
   const newStart = editor.getByLabel('新開始時間');
   await expect(newStart).toHaveValue('17:15');
   await expect(editor.locator('.computed-end-time')).toHaveText('18:15');
+  await expect(editor.getByLabel('新日期')).toHaveValue('2026-08-05');
+  await expect(editor.getByLabel(/不換老師/)).toBeChecked();
+  await expect(editor.getByRole('button', { name: '選擇新時間或老師' })).toBeDisabled();
   await editor.getByLabel('新日期').fill('2026-08-06');
   await expect(newStart).toHaveValue('17:15');
   await expect(editor.locator('.computed-end-time')).toHaveText('18:15');
   await newStart.selectOption('19:00');
   await expect(editor.locator('.computed-end-time')).toHaveText('20:00');
+  await editor.getByLabel(/不換老師/).uncheck();
+  await editor.getByTestId('lesson-teacher').selectOption('9004');
+  await editor.getByRole('button', { name: '確認調課並換老師' }).click();
+  await expect(editor).toBeHidden();
+  expect(writes).toEqual([['POST', '/api/v1/class-sessions/9100/substitute', {
+    substitute_teacher_id: 9004, reason: null,
+    new_date: '2026-08-06', new_start_time: '19:00', new_end_time: '20:00',
+  }]]);
 });
 
 // #6582: 08/12 was moved to 08/14, so the server plans neither; 08/19 passed without a lesson row; 08/26 is next.

@@ -161,7 +161,7 @@ test('director acceptance: 528 deployed calendar replaces a moved card using onl
     await expect(card).toHaveAttribute('aria-label', /20:00/);
     diagnostic.stage('calendar-reschedule');
     await card.click();
-    await page.getByRole('button', { name: '🔄 調課', exact: true }).click();
+    await page.getByRole('button', { name: '調課或換老師', exact: true }).click();
     await page.locator('#cal-reschedule-date').fill('2026-11-09');
     await page.locator('#cal-reschedule-start').selectOption('19:30');
     const completed = page.waitForEvent('dialog');

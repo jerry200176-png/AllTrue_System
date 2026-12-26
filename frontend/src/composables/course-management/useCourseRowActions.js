@@ -28,6 +28,7 @@ export function useCourseRowActions(d) {
     const payLabel = d.paymentActionLabel?.(c) || '';
     const unpaid = ['登記收款', '補登收款'].includes(payLabel);
     return courseActions(c, {
+      unifiedLessonChange: d.featureSubstituteV2,
       simple,
       open,
       paymentAction: unpaid ? payLabel : '',

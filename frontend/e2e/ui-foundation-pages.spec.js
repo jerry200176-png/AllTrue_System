@@ -386,7 +386,8 @@ test.describe('student lesson actions on iPhone', () => {
       } else {
         await expect(list.getByTestId('lesson-reschedule')).toHaveCount(1);
         await expect(list.getByTestId('lesson-reschedule')).toHaveAccessibleName(/18:00/);
-        await expect(list.getByTestId('lesson-substitute')).toHaveAccessibleName(/18:00/);
+        await expect(list.getByTestId('lesson-reschedule')).toHaveAccessibleName(/調課或換老師/);
+        await expect(list.getByTestId('lesson-substitute')).toHaveCount(0);
         await expect(list).not.toContainText('15:00');
       }
       await showAll.tap();

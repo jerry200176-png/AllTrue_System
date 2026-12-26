@@ -52,7 +52,7 @@ export function useCalendarReschedule({
 
   const onRescheduleNewStartChange = () => {
     rescheduleError.value = '';
-    rescheduleForm.value.new_start = normalizeTimeTo30(rescheduleForm.value.new_start);
+    if (!rescheduleForm.value.lesson_change) rescheduleForm.value.new_start = normalizeTimeTo30(rescheduleForm.value.new_start);
     rescheduleForm.value.new_end = computeEndTime(rescheduleForm.value.new_start, rescheduleForm.value.duration_hours);
   };
   const computedRescheduleNewEnd = computed(() =>
@@ -107,7 +107,7 @@ export function useCalendarReschedule({
   };
 
 
-  const submitReschedule = async () => {
+  const submitReschedule = async (onUnknown) => {
     if (!showRescheduleModal.value || rescheduleSubmitting.value) return;
     const current = currentVisit;
     if (!current()) {
@@ -142,7 +142,7 @@ export function useCalendarReschedule({
         old_date: submitted.original_date,
         old_start_time: submitted.original_start,
         new_date: submitted.new_date,
-        start_time: normalizeTimeTo30(submitted.new_start),
+        start_time: submitted.lesson_change ? submitted.new_start : normalizeTimeTo30(submitted.new_start),
         end_time: newEnd,
         subject: submitted.subject || null,
       };
@@ -167,7 +167,9 @@ export function useCalendarReschedule({
       alert(rescheduleReceipt(receipt, result));
       return result.committed;
     } catch (error) {
-      if (owns()) rescheduleError.value = formatRescheduleFailure(error);
+      if (!owns()) return;
+      if (error?.uncertain && typeof onUnknown === 'function') return onUnknown();
+      rescheduleError.value = formatRescheduleFailure(error);
     } finally {
       if (!current() && rescheduleForm.value === submitted) showRescheduleModal.value = false;
       rescheduleSubmitting.value = false;

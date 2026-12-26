@@ -68,16 +68,16 @@
         <div class="schedule-actions-btns">
           <template v-if="!session.isTeacher">
             <Button type="button" variant="outline" :class="control.row" class="action-btn leave" @click="$emit('leave')">📋 請假</Button>
-            <Button type="button" variant="outline" :class="control.row" class="action-btn reschedule" @click="$emit('reschedule')">🔄 調課</Button>
+            <Button type="button" variant="outline" :class="control.row" class="action-btn reschedule" @click="$emit('reschedule')">{{ session.featureSubstituteV2 ? '調課或換老師' : '🔄 調課' }}</Button>
           </template>
           <Button type="button" variant="outline" :class="control.row" class="action-btn attendance" data-testid="calendar-goto-attendance" @click="$emit('goto-attendance')">✓ 出缺勤</Button>
           <Button type="button" variant="outline" :class="control.row" v-if="!session.isTeacher" class="action-btn" data-testid="calendar-all-lessons" @click="$emit('all-lessons')">📋 看全部堂次</Button>
           <Button type="button" variant="outline" :class="control.row" v-if="session.canViewHistory" class="action-btn" data-testid="calendar-session-history" @click="$emit('history')">異動紀錄</Button>
           <Button type="button" variant="outline" :class="control.row" v-if="session.isTeacher" class="action-btn learning" data-testid="calendar-goto-learning" @click="$emit('goto-learning')">✎ 學習評量</Button>
           <Button type="button" variant="outline" :class="control.row"
-            v-if="!session.isTeacher"
+            v-if="!session.isTeacher && !session.featureSubstituteV2"
             class="action-btn substitute"
-            @click="$emit(session.featureSubstituteV2 ? 'substitute-v2' : 'substitute')"
+            @click="$emit('substitute')"
           >👤 換代課老師</Button>
           <Button type="button" variant="outline" :class="control.row"
             v-if="!session.isTeacher && session.canCancelSession"

@@ -109,6 +109,28 @@ describe('openSessionEdit reload-on-miss (#177)', () => {
 });
 
 describe('moving a concrete lesson', () => {
+  it.each(['branch', 'lesson', 'slot'])('does not move a previous lesson after the confirmed %s changed', async kind => {
+    const post = vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, json: async () => ({ committed: true }) });
+    const branchId = { value: 16 };
+    const flow = buildFlow({ branchId, unifiedLessonChange: true, getSessionDisplayRow: () => makeRow() });
+    try {
+      await flow.openSessionEdit({ id: 42, duration_hours: 2 }, '2026-11-26', 555);
+      flow.startSessionReschedule();
+      expect(flow.sessionEditForm.value.new_date).toBe('2026-11-26');
+      flow.sessionEditForm.value.new_date = '2026-11-27';
+      askConfirm.mockImplementationOnce(async () => {
+        if (kind === 'branch') branchId.value = 42;
+        if (kind === 'lesson') flow.closeSessionEdit();
+        if (kind === 'slot') flow.sessionEditForm.value.new_start = '18:30';
+        return true;
+      });
+      await flow.doSessionReschedule();
+      expect(post).not.toHaveBeenCalled();
+    } finally {
+      post.mockRestore();
+    }
+  });
+
   it.each([
     ['16:30', '17:30', '19:00', '20:00'],
     ['16:30', '17:15', '19:00', '19:45'],

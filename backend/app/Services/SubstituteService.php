@@ -812,6 +812,8 @@ class SubstituteService
                 'original_start_time' => $origStart ?: $startTime,
                 'original_end_time' => $origEnd ?: $endTime,
                 'created_at_ms' => (int) round(microtime(true) * 1000),
+                'substitution_revision' => (string) \Illuminate\Support\Str::uuid(),
+                'substituted_at' => now()->toISOString(),
             ];
 
             // FR-010 / 冪等：同一堂次若已有未撤銷的 substitute 通知，更新 Title/Body/Payload 以反映最新狀態。
@@ -874,9 +876,10 @@ class SubstituteService
     {
         $notification->setAttribute('Title', mb_substr($title, 0, 120, 'UTF-8'));
         $notification->setAttribute('Body', mb_substr($body, 0, 400, 'UTF-8'));
-        // 合併既有 Payload 與新資料（保留既有 voided / created_at_ms 等不重要差異）
+        // The row belongs to the lesson, but a void and its deadline belong to only one assignment.
         $payload = $notification->getAttribute('Payload');
         $merged = is_array($payload) ? $payload : [];
+        unset($merged['voided'], $merged['voided_by'], $merged['voided_at_ms']);
         foreach ($payloadData as $k => $v) {
             $merged[$k] = $v;
         }

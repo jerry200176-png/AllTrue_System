@@ -35,6 +35,12 @@ describe('commitReschedule', () => {
       .rejects.toBeInstanceOf(RescheduleApiError);
   });
 
+  it.each([200, 408, 500, 502, 504])('prevents a blind retry when %i has no receipt', async status => {
+    const fetchImpl = vi.fn().mockResolvedValue({ ok: status === 200, status, json: async () => ({}) });
+    await expect(commitReschedule({ token: 'token', payload: {}, fetchImpl }))
+      .rejects.toMatchObject({ status, uncertain: true });
+  });
+
   it('preserves conflict details for actionable UI copy', async () => {
     const fetchImpl = vi.fn().mockResolvedValue({
       ok: false,
@@ -43,7 +49,7 @@ describe('commitReschedule', () => {
     });
 
     await expect(commitReschedule({ token: 'token', payload: {}, fetchImpl }))
-      .rejects.toMatchObject({ status: 409, code: 'schedule_conflict', conflicts: [{ id: 1 }] });
+      .rejects.toMatchObject({ status: 409, uncertain: false, code: 'schedule_conflict', conflicts: [{ id: 1 }] });
   });
 });
 

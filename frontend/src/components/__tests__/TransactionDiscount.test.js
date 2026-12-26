@@ -9,7 +9,8 @@ vi.mock('../../lib/substituteApi.js', () => ({
   fetchTeacherAvailability: vi.fn(async () => []),
   previewTeacherLeaves: vi.fn(async () => ({ conflicts: [] })),
   batchSubstitute: vi.fn(async () => ({})),
-  undoSubstitute: vi.fn(async () => ({})),
+  substitutionUndo: vi.fn(),
+  fetchTeachersAvailability: vi.fn(),
 }));
 vi.mock('../../supabase', () => ({
   supabase: { auth: { getSession: vi.fn(async () => ({ data: { session: null } })) } },

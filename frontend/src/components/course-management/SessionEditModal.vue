@@ -1,9 +1,9 @@
 <template>
-  <div v-if="show" class="modal-overlay" @click.self="$emit('close')">
-    <div class="modal course-modal session-edit-modal" style="max-width: 520px;">
-      <h3 class="modal-title">單堂檢視</h3>
+  <div v-if="show" class="modal-overlay" @click.self="dismiss" @keydown.esc.stop="dismiss">
+    <div class="modal course-modal session-edit-modal" style="max-width: 520px;" role="dialog" aria-modal="true" :aria-label="title">
+      <h3 class="modal-title">{{ title }}</h3>
       <p class="modal-desc">{{ form.student_name }} — {{ subjectLabel }}</p>
-      <LessonPickerSelect :picker="lessonPicker" @pick="$emit('pick-lesson', $event)" />
+      <LessonPickerSelect :picker="submitting && lessonPicker ? { ...lessonPicker, busy: true } : lessonPicker" @pick="$emit('pick-lesson', $event)" />
 
       <div class="session-edit-info">
         <div class="se-row"><span class="se-label">本堂日期</span><span>{{ form.session_date }}</span></div>
@@ -32,10 +32,11 @@
             class="se-action-btn se-btn-reschedule"
             title="搬到不同日期／時段上課（例如星期六改星期四），原堂次紀錄會保留"
             @click="$emit('start-reschedule')"
-          >調課（換日期）</button>
+          >{{ featureSubstituteV2 ? '調課或換老師' : '調課（換日期）' }}</button>
           <button
+            v-if="!featureSubstituteV2"
             class="se-action-btn se-btn-substitute"
-            @click="featureSubstituteV2 ? $emit('open-substitute-v2') : $emit('start-substitute')"
+            @click="$emit('start-substitute')"
           >換代課老師</button>
           <button
             class="se-action-btn se-btn-edit-note"
@@ -87,15 +88,15 @@
       </div>
 
       <div v-if="mode === 'reschedule'" class="session-edit-reschedule">
-        <h4 class="se-section-title">調課 — 選擇新時段</h4>
+        <h4 v-if="!lessonEdit" class="se-section-title">調課 — 選擇新時段</h4>
         <div class="se-reschedule-grid">
           <div class="form-group">
             <label for="session-edit-reschedule-date">新日期</label>
-            <input id="session-edit-reschedule-date" v-model="form.new_date" type="date" />
+            <input id="session-edit-reschedule-date" v-model="form.new_date" :disabled="submitting || lessonEdit?.uncertain" type="date" />
           </div>
           <div class="form-group">
             <label for="session-edit-reschedule-start">新開始時間</label>
-            <select id="session-edit-reschedule-start" v-model="form.new_start">
+            <select id="session-edit-reschedule-start" v-model="form.new_start" :disabled="submitting || lessonEdit?.uncertain">
               <option v-for="t in rescheduleStartOptions" :key="t" :value="t">{{ t }}</option>
             </select>
           </div>
@@ -104,19 +105,22 @@
             <p class="computed-end-time">{{ rescheduleSlot?.end || '—' }}</p>
           </div>
         </div>
-        <p v-if="form.new_start && !rescheduleSlot" class="se-action-hint" role="status">請選擇當天能上完整堂課的開始時間。</p>
-        <div style="margin: 8px 0;">
-          <button class="small ghost btn-makeup-query" @click="$emit('fetch-makeup')" :disabled="makeupLoading">
+        <p v-if="form.new_start && !rescheduleSlot && (!lessonEdit || lessonEdit.keep)" class="se-action-hint" role="status">請選擇當天能上完整堂課的開始時間。</p>
+        <LessonTeacherChoice v-if="lessonEdit" :edit="lessonEdit" :disabled="submitting" />
+        <div v-if="!lessonEdit || (lessonEdit.keep && !lessonEdit.uncertain)" style="margin: 8px 0;">
+          <Button type="button" class="tw:w-full tw:min-h-11" variant="outline" @click="$emit('fetch-makeup')" :disabled="makeupLoading || submitting">
             {{ makeupLoading ? '查詢中…' : makeupQueryLabel }}
-          </button>
+          </Button>
         </div>
-        <div class="actions">
-          <button class="ghost" @click="$emit('set-mode', 'menu')">返回</button>
-          <AtSubmitButton shape="rect" :pending="submitting" :disabled="!form.new_date || !rescheduleSlot" pending-text="調課中…" @click="$emit('do-reschedule')">確認調課</AtSubmitButton>
+        <div class="tw:flex tw:justify-end tw:gap-2 tw:mt-4">
+          <Button type="button" variant="outline" class="tw:min-h-11" :disabled="submitting" @click="$emit('set-mode', 'menu')">返回</Button>
+          <Button type="button" class="tw:min-h-11" :disabled="submitting || !form.new_date || !rescheduleSlot || (lessonEdit && !lessonEdit.ready)" @click="$emit('do-reschedule')">
+            {{ submitting ? '儲存中…' : lessonEdit?.label || '確認調課' }}
+          </Button>
         </div>
       </div>
 
-      <div v-if="form.blocked && (mode === 'reschedule' || mode === 'substitute')" class="se-blocked" role="alert">
+      <div v-if="form.blocked && (!lessonEdit || lessonEdit.keep) && (mode === 'reschedule' || mode === 'substitute')" class="se-blocked" role="alert">
         <strong>{{ form.blocked.message }}</strong>
         <ul class="se-blocked-list" aria-label="衝堂的課">
           <li v-for="b in form.blocked.blockers" :key="`${b.source}-${b.source_id}`">
@@ -193,6 +197,7 @@ import { computed } from 'vue';
 import LessonPickerSelect from './LessonPickerSelect.vue';
 import { askConfirm } from '../../composables/useConfirmDialog';
 import { getSubjectLabel } from '../../lib/constants';
+import LessonTeacherChoice from '../calendar/LessonTeacherChoice.vue';
 import { lessonRescheduleSlot } from '../../lib/calendarFormat';
 import { MAKEUP_SLOT_QUERY_LABEL, scheduleBlockerLabel } from '../../lib/scheduleDisplay';
 import { SESSION_STATUS_LABELS, SESSION_STATUS_TRANSITIONS } from '../../lib/sessionStatus';
@@ -209,6 +214,7 @@ const props = defineProps({
   teachers: { type: Array, default: () => [] },
   // PRD 9c058f19：啟用代課 V2 卡片式 Modal（由父層處理 open-substitute-v2 事件）
   featureSubstituteV2: { type: Boolean, default: false },
+  lessonEdit: { type: Object, default: null },
   lessonPicker: { type: Object, default: null },
 });
 const emit = defineEmits([
@@ -218,6 +224,10 @@ const emit = defineEmits([
   'start-edit-note-time', 'do-edit-note-time', 'pick-lesson', 'open-course',
 ]);
 
+const title = computed(() => props.lessonEdit ? '改這堂課' : '單堂檢視');
+function dismiss() {
+  if (!props.submitting) emit('close');
+}
 const makeupQueryLabel = MAKEUP_SLOT_QUERY_LABEL;
 const undoLabel = computed(() => {
   if (props.form?.current_status !== 'leave') return '改為未上';
@@ -370,13 +380,6 @@ async function onSaveClick() {
 .session-edit-reschedule .se-reschedule-grid .form-group:last-child { grid-column: 1 / -1; }
 .retro-leave-warning { margin: 8px 0; padding: 10px 14px; border-radius: 8px; background: var(--ds-warning-wash); border: 1px solid var(--ds-warning-wash); color: var(--ds-danger); font-size: 0.92em; }
 .computed-end-time { margin: 0; font-weight: 600; font-size: 1rem; }
-.btn-makeup-query {
-  width: 100%; padding: 8px 12px !important; font-size: 13px !important; font-weight: 600;
-  border: 1px dashed var(--primary) !important; color: var(--ds-primary-text) !important;
-  border-radius: 8px; transition: var(--transition);
-}
-.btn-makeup-query:hover:not(:disabled) { background: var(--primary-bg) !important; }
-.btn-makeup-query:disabled { opacity: 0.6; cursor: not-allowed; }
 .se-btn-edit-note { border-color: var(--ds-success); color: var(--ds-success); }
 .se-btn-edit-note:hover { background: var(--ds-success-wash); }
 .se-btn-attended { border-color: var(--ds-success); color: var(--ds-success); } .se-btn-attended:hover { background: var(--ds-success-wash); }

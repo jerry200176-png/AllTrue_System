@@ -1,3 +1,4 @@
+import { captureRequestScope } from './requestScope';
 import { trackedFetch as fetch } from './loadingBar.js';
 // substituteApi.js — 前端呼叫 PRD 9c058f19 新增的代課相關端點。
 //
@@ -66,14 +67,31 @@ export function fetchTeacherAvailability(teacherId, date, {
 }
 
 /** #5061: busy slots for many teachers in one request (server caps 30 ids; ids outside the caller's campuses are dropped). */
-export function fetchTeachersAvailability(teacherIds, date) {
+export function fetchTeachersAvailability(teacherIds, date, options = {}) {
   const qs = new URLSearchParams({ date: String(date || '') });
   for (const id of teacherIds || []) qs.append('teacher_ids[]', String(id));
+  if (Number(options.excludeStudentId) > 0) qs.set('exclude_student_id', String(options.excludeStudentId));
+  if (options.classType) qs.set('class_type', options.classType);
+  if (options.startTime) qs.set('start_time', options.startTime);
+  if (options.endTime) qs.set('end_time', options.endTime);
   return call('GET', `/api/v1/teachers/availability?${qs}`);
 }
 
-export function undoSubstitute(classSessionId) {
-  return call('POST', `/api/v1/class-sessions/${encodeURIComponent(classSessionId)}/substitute/undo`);
+// The same lesson can be changed twice inside one undo window.
+export function substitutionUndo(sessionId, revision, refresh) {
+  if (typeof revision !== 'string' || !revision) return undefined;
+  const current = captureRequestScope();
+  return async () => {
+    if (!current()) throw new Error('帳號或分校已切換，請先重新載入課表');
+    const receipt = await call('POST', `/api/v1/class-sessions/${encodeURIComponent(sessionId)}/substitute/undo`, {
+      substitution_revision: revision,
+    });
+    if (!current() || Number(receipt?.class_session_id) !== Number(sessionId)
+        || receipt?.substitution_revision !== revision) {
+      throw new Error('未能確認復原結果，請重新載入課表');
+    }
+    await refresh(receipt);
+  };
 }
 
 export function previewTeacherLeaves(payload) {
