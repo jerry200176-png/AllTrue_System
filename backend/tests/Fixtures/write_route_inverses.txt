@@ -53,6 +53,7 @@ POST api/v1/accounting/bills/export
 POST api/v1/accounting/courses/{id}/waive
 POST api/v1/accounting/notes
 POST api/v1/admin/campuses
+POST api/v1/admin/lessons/mark-not-held => POST api/v1/class-sessions/{id}/restore
 POST api/v1/admin/pop-inapp-agent-clients
 POST api/v1/admin/qa/parent-fixture
 POST api/v1/admin/qa/parent-fixture/session

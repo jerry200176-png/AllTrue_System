@@ -117,8 +117,7 @@ final class LessonBalance
             foreach ($courses as $course) {
                 $plan = $plansById->get((int) $course->getAttribute('PackageID'));
                 $campusId = $campusByStudent[(int) $course->StudentID] ?? null;
-                $own = $plan !== null && $campusId !== null
-                    && (int) $plan->student_id === (int) $course->StudentID && (int) $plan->campus_id === (int) $campusId;
+                $own = $plan !== null && $plan->isOwnedBy((int) $course->StudentID, $campusId === null ? null : (int) $campusId);
                 $packageByCourse[(int) $course->ID] = $own ? (int) $plan->getKey() : null;
             }
         }
