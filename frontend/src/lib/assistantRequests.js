@@ -104,12 +104,13 @@ function sentenceFor(r, ending, { name = r.typed.name, when = said(r).join(' '),
 
 /** The other half of a sentence that also moves the lesson is never dropped: each half becomes its own button. */
 function askOneThing(r, ending, message) {
+  if (r.unread.replace(/[移也日期]/g, '')) return no(message); // 「不」, a name nobody knows: no button may leave it out
   const inside = (part) => [...part.matchAll(/<([^>]*)>/g)].map(([, raw]) => raw).join(' ');
   const [run = '', to = ''] = MOVE_TO.exec(r.marked) || [];
   const [before, after] = [inside(run ? r.marked.replace(run, ' ') : r.marked), inside(to)];
   return no(message, [
     { name: ending === '換老師' ? '只換老師' : '加一堂新的', sentence: sentenceFor(r, ending, { when: ending === '找時段' && after ? after : before }) },
-    ...(r.name && before && after ? [{ name: '只改時間', sentence: `${r.name} ${before} 改 ${after}` }] : []),
+    ...(r.name && !r.subject && before && after ? [{ name: '只改時間', sentence: `${r.name} ${before} 改 ${after}` }] : []),
   ]);
 }
 

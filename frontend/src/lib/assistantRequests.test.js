@@ -88,6 +88,12 @@ describe('換老師 (#6468)', () => {
     if (sentences[1]) expect([readAssistantSentence(sentences[1]).kind, parseScheduleSentence(sentences[1], sessions, today)]).toMatchObject(['lesson', { ok: true, intent: 'reschedule', lesson: { id: 1 } }]);
   });
 
+  it('leaves no word out of the two halves: 「不」, a wrong name, a subject', () => {
+    for (const text of ['王小明 下週三 不要改到週五 換林志明老師', '王曉明 下週三 改到週五 換林志明老師']) expect(change(text)).toMatchObject({ ok: false, choices: [] });
+    expect(search('王小明 下週三 不要改到週五 有空嗎')).toMatchObject({ ok: false, choices: [] });
+    expect(change('王小明 下週三 數學 改到週五 換林志明老師').choices.map(({ sentence }) => sentence)).toEqual(['王小明 下週三 數學 換成林志明老師']);
+  });
+
   it.each(['幫王小明換下週三的老師', '王小明換林志明 下週三', '王小明換下週三16:00的老師，換成林志明'])('a day that only names the lesson is not a move: %s', (text) => {
     expect(change(text)).toMatchObject({ ok: true, lesson: { id: 1 } });
   });
