@@ -19,7 +19,7 @@
           maxlength="1000"
           :aria-label="`回覆：${item.body}`"
           :disabled="page.busy"
-          @update:model-value="page.edits[item.id] = { text: $event, draft: item.draft }"
+          @update:model-value="page.edits[item.id] = { text: $event, seen: seen(item) }"
         />
         <div class="tw:flex tw:flex-wrap tw:gap-2">
           <Button v-if="item.can_reply && page.openId === item.id" type="button" class="tw:min-h-11 tw:px-6 tw:text-tpl-body tw:font-bold" :disabled="page.busy || !textOf(item).trim()" @click="act(item, 'reply')">送出</Button>
@@ -46,12 +46,12 @@ const props = defineProps({
   refreshing: { type: Boolean, default: false }, // the page's own 重新整理
 });
 // Families' words belong to one campus and one account: a new visit is a new object, and a late answer to the old one is dropped.
-// edits: id → what the director typed, and the draft it was typed over.
-const blank = () => ({ items: [], total: 0, notice: '', openId: null, busy: false, edits: {} });
+const blank = () => ({ items: [], total: 0, notice: '', openId: null, busy: false, edits: {} }); // edits: id → { text, seen }
 const page = ref(blank());
 let sameAccount = () => false;
 const left = (mine) => mine !== page.value || !sameAccount();
 
+const seen = (item) => JSON.stringify([item.draft, item.bound]);
 const textOf = (item) => page.value.edits[item.id]?.text ?? item.draft ?? '';
 const sentAt = (iso) => new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso));
 
@@ -70,8 +70,8 @@ async function load() {
     if (left(mine) || !ok) return;
     mine.items = body.enabled === true ? body.items : [];
     mine.total = body.total ?? 0;
-    // Words typed over numbers that have changed since are not offered again.
-    mine.edits = Object.fromEntries(mine.items.filter((item) => mine.edits[item.id]?.draft === item.draft).map((item) => [item.id, mine.edits[item.id]]));
+    // Words typed over numbers or children that have changed since are not offered again.
+    mine.edits = Object.fromEntries(mine.items.filter((item) => mine.edits[item.id]?.seen === seen(item)).map((item) => [item.id, mine.edits[item.id]]));
     if (!mine.items.some((item) => item.id === mine.openId)) mine.openId = mine.items.find((item) => item.draft && item.can_reply)?.id ?? null;
   } catch {
     // Offline: what is on the page stays.
@@ -89,7 +89,7 @@ async function act(item, action) {
   if (mine.busy) return;
   mine.busy = true;
   mine.notice = '';
-  const reply = action === 'reply' ? { text: textOf(item).trim(), draft: item.draft } : {};
+  const reply = action === 'reply' ? { text: textOf(item).trim(), draft: item.draft, bound: item.bound } : {};
   let said;
   try {
     const { ok, body } = await call(`${PATH}/${item.id}/${action}`, { method: 'POST', body: JSON.stringify({ branch_id: Number(props.branchId), ...reply }) });

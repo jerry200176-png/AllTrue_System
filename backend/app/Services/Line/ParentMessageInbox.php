@@ -8,8 +8,6 @@ use App\Models\LineParentMessage;
 use App\Models\SecurityAuditEvent;
 use App\Models\Student;
 use App\Models\StudentLineBinding;
-use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -21,6 +19,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 final class ParentMessageInbox
 {
     private const PAGE = 10;
+    private const UNSURE = '正在傳送，或不確定家長有沒有收到。這裡不會再傳，請到 LINE 官方帳號看。';
 
     public function __construct(
         private readonly ParentReplyDraft $drafts,
@@ -38,7 +37,8 @@ final class ParentMessageInbox
     /** @return array{total: int, items: list<array<string, mixed>>} the longest-waiting first */
     public function open(int $campusId): array
     {
-        $waiting = LineParentMessage::query()->where('campus_id', $campusId)->whereNull('handled_at')->whereNull('erased_at')
+        $waiting = LineParentMessage::query()->where('campus_id', $campusId)->whereNull('erased_at')
+            ->where(fn ($open) => $open->whereNull('handled_at')->orWhere('handled_as', LineParentMessage::SENDING))
             ->where('sent_at', '>=', now()->subDays(ParentMessageLog::RETENTION_DAYS));
         $total = $waiting->count();
         $rows = $waiting->orderBy('sent_at')->orderBy('id')->limit(self::PAGE)->get();
@@ -46,56 +46,53 @@ final class ParentMessageInbox
 
         $items = [];
         foreach ($rows as $row) {
-            $draft = $this->drafts->for($row);
+            $unsure = $row->handled_as === LineParentMessage::SENDING;
+            $bound = $this->messages->stillBound($row); // before the draft: a child unlinked in between makes 送出 refuse
+            $draft = ($unsure ? ['text' => null, 'reason' => self::UNSURE] : []) + $this->drafts->for($row);
             $items[] = [
-                'id' => $row->id,
+                'id' => $row->id, 'bound' => $bound,
                 'sent_at' => $row->sent_at->toIso8601String(),
                 'body' => $row->body,
                 'students' => array_values(array_filter(array_map(fn (int $id): ?string => $names[$id] ?? null, $draft['student_ids']))),
                 'draft' => $draft['text'],
                 'reason' => $draft['reason'],
-                'can_reply' => $this->recipient($row) !== null,
+                'can_reply' => !$unsure && $this->recipient($row) !== null,
             ];
         }
 
         return ['total' => $total, 'items' => $items];
     }
 
-    /**
-     * @param string $text what the director read and pressed 送出 on
-     * @param string|null $shown the draft that was on the screen, null when there was none
-     */
-    public function reply(LineParentMessage $message, string $text, ?string $shown, int $actorId): void
+    /** @param list<int> $bound the children on the screen 送出 was pressed on; $shown the draft on it, null when there was none */
+    public function reply(LineParentMessage $message, string $text, ?string $shown, array $bound, int $actorId): void
     {
-        // Two directors, a double tap or a lost answer: one reply. Released only when LINE surely did not take it.
-        $key = "parent_message_reply:{$message->id}";
-        if (!Cache::add($key, 1, now()->addMinutes(10))) {
-            throw new HttpException(409, '這則正在傳送或剛傳過，10 分鐘內不會重複傳。');
-        }
+        // Held in the database before anything leaves. Handed back only when LINE surely did not take it: a timeout, a 5xx
+        // or a crash leaves it SENDING, and nothing here ever sends that one again.
+        $this->take($message, LineParentMessage::SENDING, $actorId);
+        $unsent = true;
         try {
-            $this->assertOpen($message->refresh());
-            $binding = $this->recipient($message);
+            $draft = $this->drafts->for($message)['text'];
+            $binding = $this->recipient($message->refresh());
             $token = (string) Campus::query()->whereKey($message->campus_id)->value('messaging_channel_token');
             if ($binding === null || $token === '') {
                 throw new HttpException(422, '這裡傳不到這位家長，請到 LINE 官方帳號回覆。');
             }
-            $draft = $this->drafts->for($message)['text'];
-            if ($draft !== $shown) {
+            if ($draft !== $shown || $this->messages->stillBound($message) !== $bound) {
                 throw new HttpException(409, '資料剛剛有變動，沒有傳送。請看更新後的內容再按一次。');
             }
-            $this->push($message, $binding, $token, $text, $actorId);
-        } catch (ConnectionException) {
-            // It may have arrived: the key stays, so nobody sends it again within ten minutes.
-            throw new HttpException(502, '不確定家長有沒有收到。請先到 LINE 官方帳號看，沒有的話 10 分鐘後再傳。');
+            $unsent = false;
+            $status = $this->push($message, $binding, $token, $text, $actorId);
+            $unsent = $status >= 400 && $status < 500 && $status !== 408;
+            if ($status < 200 || $status >= 300) {
+                throw new HttpException(502, $unsent ? '傳送失敗，LINE 沒有收到。請稍後再試，或到 LINE 官方帳號回覆。' : self::UNSURE);
+            }
         } catch (\Throwable $e) {
-            Cache::forget($key);
+            if ($unsent) {
+                LineParentMessage::query()->whereKey($message->id)->where('handled_as', LineParentMessage::SENDING)->update(['handled_at' => null, 'handled_by' => null, 'handled_as' => null]);
+            }
             throw $e;
         }
-        LineParentMessage::query()->whereKey($message->id)->update(['handled_at' => now(), 'handled_by' => $actorId, 'handled_as' => match (true) {
-            $draft === null => LineParentMessage::TYPED,
-            $draft === $text => LineParentMessage::SENT,
-            default => LineParentMessage::EDITED,
-        }]);
+        LineParentMessage::query()->whereKey($message->id)->update(['handled_as' => $draft === null ? LineParentMessage::TYPED : ($draft === $text ? LineParentMessage::SENT : LineParentMessage::EDITED)]);
         // Taken back by the parent, or the student deleted, while it was on its way: keep no text.
         LineParentMessage::query()->whereKey($message->id)->whereNull('erased_at')->update(['reply_body' => $text]);
     }
@@ -103,44 +100,46 @@ final class ParentMessageInbox
     /** Answered some other way, or needs no answer. */
     public function close(LineParentMessage $message, int $actorId): void
     {
-        $this->assertOpen($message);
-        LineParentMessage::query()->whereKey($message->id)->whereNull('handled_at')
-            ->update(['handled_at' => now(), 'handled_by' => $actorId, 'handled_as' => LineParentMessage::CLOSED]);
+        $this->take($message, LineParentMessage::CLOSED, $actorId);
     }
 
-    private function push(LineParentMessage $message, StudentLineBinding $binding, string $token, string $text, int $actorId): void
+    /** @return int LINE's HTTP status, 0 when it never answered */
+    private function push(LineParentMessage $message, StudentLineBinding $binding, string $token, string $text, int $actorId): int
     {
-        $lost = null;
-        $send = function (StudentLineBinding $to) use ($token, $text, &$lost): bool {
+        $status = 0; // until LINE answers
+        $send = function (StudentLineBinding $to) use ($token, $text, &$status): bool {
             try {
-                return $this->line->send($token, (string) $to->getAttribute('line_user_id'), [['type' => 'text', 'text' => $text]], 15)->successful();
-            } catch (ConnectionException $e) {
-                $lost = $e;
+                $status = $this->line->send($token, (string) $to->getAttribute('line_user_id'), [['type' => 'text', 'text' => $text]], 15)->status();
+            } catch (\Throwable) {}
 
-                return false;
-            }
+            return $status >= 200 && $status < 300;
         };
         $sent = $this->parents->deliver(collect([$binding]), (int) $binding->getAttribute('student_id'), $message->campus_id, 'parent_message_reply', $send);
         // Who pressed it, never what was said.
         SecurityAuditEvent::append('parent_message.manual_reply', $sent > 0 ? 'success' : 'failure', [
             'campus_id' => $message->campus_id, 'subject_type' => 'line_parent_message', 'subject_id' => $message->id,
             'actor_type' => 'user', 'actor_id' => $actorId,
-        ], ['row_count' => $sent, 'reason_code' => $lost === null ? 'answered' : 'no_answer']);
-        if ($lost !== null) {
-            throw $lost;
-        }
-        if ($sent === 0) {
-            throw new HttpException(502, '傳送失敗，LINE 沒有收到。請稍後再試，或到 LINE 官方帳號回覆。');
-        }
+        ], ['row_count' => $sent, 'reason_code' => $status === 0 ? 'no_answer' : 'answered']);
+
+        return $status;
     }
 
-    private function assertOpen(LineParentMessage $message): void
+    /** One conditional update decides who gets it: 送出 and 不用回 can never both have the same message. */
+    private function take(LineParentMessage $message, string $as, int $actorId): void
     {
-        if ($message->handled_at !== null) {
-            throw new HttpException(409, '這則已經處理過了。');
-        }
-        if ($message->erased_at !== null) {
-            throw new HttpException(409, '家長已經收回這則訊息。');
+        $taken = LineParentMessage::query()->whereKey($message->id)->whereNull('erased_at')->where('sent_at', '>=', now()->subDays(ParentMessageLog::RETENTION_DAYS))
+            // A send whose outcome stayed unknown can be put away, once it is surely no longer on its way.
+            ->where(fn ($free) => $free->whereNull('handled_at')->when($as === LineParentMessage::CLOSED,
+                fn ($q) => $q->orWhere(fn ($old) => $old->where('handled_as', LineParentMessage::SENDING)->where('handled_at', '<', now()->subMinutes(5)))))
+            ->update(['handled_at' => now(), 'handled_by' => $actorId, 'handled_as' => $as]);
+        $message->refresh();
+        if ($taken !== 1) {
+            throw new HttpException(409, match (true) {
+                $message->erased_at !== null => '家長已經收回這則訊息。',
+                $message->handled_as === LineParentMessage::SENDING => self::UNSURE,
+                $message->handled_at !== null => '這則已經處理過了。',
+                default => '這則訊息已經超過 90 天，不能再處理。',
+            });
         }
     }
 

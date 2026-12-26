@@ -3,9 +3,9 @@ import { flushPromises, mount } from '@vue/test-utils';
 import ParentMessagesCard from '../ParentMessagesCard.vue';
 
 const reply = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
-const asked = { id: 7, sent_at: '2027-01-06T18:30:00+08:00', body: '還剩幾堂', students: ['測試甲生'], draft: '您好，\n還有 6 堂', reason: null, can_reply: true };
-const refund = { id: 8, sent_at: '2027-01-06T18:31:00+08:00', body: '我要退費', students: ['測試甲生'], draft: null, reason: '這類事情請您親自回覆', can_reply: true };
-const stranger = { id: 9, sent_at: '2027-01-06T18:32:00+08:00', body: '請問有試聽嗎', students: [], draft: null, reason: '這個 LINE 還沒有綁定學生', can_reply: false };
+const asked = { id: 7, sent_at: '2027-01-06T18:30:00+08:00', body: '還剩幾堂', students: ['測試甲生'], draft: '您好，\n還有 6 堂', reason: null, can_reply: true, bound: [21, 22] };
+const refund = { id: 8, sent_at: '2027-01-06T18:31:00+08:00', body: '我要退費', students: ['測試甲生'], draft: null, reason: '這類事情請您親自回覆', can_reply: true, bound: [21, 22] };
+const stranger = { id: 9, sent_at: '2027-01-06T18:32:00+08:00', body: '請問有試聽嗎', students: [], draft: null, reason: '這個 LINE 還沒有綁定學生', can_reply: false, bound: [] };
 let list;
 let posts;
 let answer;
@@ -55,7 +55,7 @@ describe('ParentMessagesCard (#6440)', () => {
     expect(view.text()).toContain('這類事情請您親自回覆');
     expect(posts).toEqual([]);
     await press('送出');
-    expect(posts).toEqual([['/api/v1/parent-messages/7/reply', { branch_id: 3, text: asked.draft, draft: asked.draft }]]);
+    expect(posts).toEqual([['/api/v1/parent-messages/7/reply', { branch_id: 3, text: asked.draft, draft: asked.draft, bound: [21, 22] }]]);
     expect(view.get('[role="status"]').text()).toBe('已傳給家長。');
   });
 
@@ -63,7 +63,7 @@ describe('ParentMessagesCard (#6440)', () => {
     await open();
     await view.get('textarea').setValue('還有 6 堂喔');
     await press('送出');
-    expect(posts[0][1]).toEqual({ branch_id: 3, text: '還有 6 堂喔', draft: asked.draft });
+    expect(posts[0][1]).toEqual({ branch_id: 3, text: '還有 6 堂喔', draft: asked.draft, bound: [21, 22] });
   });
 
   it('starts a refund question with an empty box and cannot send it empty', async () => {
@@ -73,7 +73,7 @@ describe('ParentMessagesCard (#6440)', () => {
     expect(button('送出').attributes('disabled')).toBeDefined();
     await view.get('textarea').setValue('主任明天打電話給您');
     await press('送出');
-    expect(posts).toEqual([['/api/v1/parent-messages/8/reply', { branch_id: 3, text: '主任明天打電話給您', draft: null }]]);
+    expect(posts).toEqual([['/api/v1/parent-messages/8/reply', { branch_id: 3, text: '主任明天打電話給您', draft: null, bound: [21, 22] }]]);
   });
 
   it('offers no reply to someone who is not bound', async () => {
@@ -92,6 +92,17 @@ describe('ParentMessagesCard (#6440)', () => {
     await press('送出');
     expect(view.get('[role="status"]').text()).toBe('資料剛剛有變動，沒有傳送。');
     expect(view.get('textarea').element.value).toBe('您好，\n還有 5 堂');
+  });
+
+  it('drops typed words when a child was unlinked since, even without a draft', async () => {
+    list = () => reply({ enabled: true, total: 1, items: [refund] });
+    await open();
+    await press('自己回覆');
+    await view.get('textarea').setValue('兩位的說明');
+    answer = () => reply({ message: '資料剛剛有變動，沒有傳送。' }, 409);
+    list = () => reply({ enabled: true, total: 1, items: [{ ...refund, bound: [21] }] });
+    await press('送出');
+    expect(view.get('textarea').element.value).toBe('');
   });
 
   it('keeps typed words when the page refreshes and the draft is the same', async () => {

@@ -205,6 +205,12 @@ class ParentReplyDraftTest extends TestCase
         StudentSignIn::create(['StudentID' => $this->child->id, 'StudentClassID' => $lesson->StudentClassID, 'ClassSessionID' => $lesson->id,
             'TeacherID' => 1, 'SignInDT' => '2027-01-06 17:58:00', 'Status' => 'present', 'SessionDeducted' => 0, 'MDate' => now()]);
         $this->assertSame("您好，\n測試甲生 今天 18:00 的英文課已經簽到了。", $this->draft('請問到了嗎')['text']);
+        // A record of another child, or of this child's other contract, hung on this lesson says nothing about this one.
+        foreach (['StudentID', 'StudentClassID'] as $column) {
+            StudentSignIn::query()->increment($column, 1000);
+            $this->assertHuman('請問到了嗎', '確認學生在哪裡');
+            StudentSignIn::query()->decrement($column, 1000);
+        }
         $this->assertHuman('昨天有到嗎');
         $this->assertHuman('下課了嗎');
         $this->assertHuman('今天會遲到');

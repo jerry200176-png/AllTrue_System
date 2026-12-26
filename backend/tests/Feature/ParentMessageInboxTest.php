@@ -11,13 +11,13 @@ use App\Models\StudentClass;
 use App\Models\StudentLineBinding;
 use App\Models\User;
 use App\Models\UserCampus;
+use App\Services\Line\ParentLinePush;
 use App\Services\Line\ParentMessageLog;
 use Database\Factories\CampusFactory;
 use Database\Factories\StudentFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
@@ -101,9 +101,10 @@ class ParentMessageInboxTest extends TestCase
         return $this->getJson('/api/v1/parent-messages?branch_id=' . ($campus ?? $this->campus)->id, $as ?? $this->director);
     }
 
-    private function reply(LineParentMessage $message, string $text, ?string $draft, ?array $as = null, ?Campus $campus = null): TestResponse
+    private function reply(LineParentMessage $message, string $text, ?string $draft, ?array $as = null, ?Campus $campus = null, ?array $bound = null): TestResponse
     {
-        return $this->postJson("/api/v1/parent-messages/{$message->id}/reply", ['branch_id' => ($campus ?? $this->campus)->id, 'text' => $text, 'draft' => $draft], $as ?? $this->director);
+        return $this->postJson("/api/v1/parent-messages/{$message->id}/reply", ['branch_id' => ($campus ?? $this->campus)->id, 'text' => $text, 'draft' => $draft,
+            'bound' => $bound ?? app(ParentMessageLog::class)->stillBound($message->fresh())], $as ?? $this->director);
     }
 
     public function test_the_list_shows_drafts_and_reasons_and_opening_it_sends_nothing(): void
@@ -143,8 +144,6 @@ class ParentMessageInboxTest extends TestCase
         $this->assertNotNull($row->handled_by);
         $this->list()->assertJson(['total' => 0]);
 
-        $this->reply($message, $draft, $draft)->assertStatus(409);
-        Cache::flush();
         $this->reply($message, $draft, $draft)->assertStatus(409)->assertJson(['message' => '這則已經處理過了。']);
         Http::assertSentCount(1);
         $audit = DB::table('security_audit_events')->where('event_type', 'parent_message.manual_reply')->sole();
@@ -175,21 +174,101 @@ class ParentMessageInboxTest extends TestCase
         $this->reply($message, $fresh, $fresh)->assertOk(); // the refusal does not block the retry
     }
 
-    public function test_a_refused_push_can_be_retried_and_an_unknown_one_waits(): void
+    private function line(callable $answer): void
+    {
+        Http::swap(new \Illuminate\Http\Client\Factory());
+        Http::fake($answer);
+    }
+
+    private function close(LineParentMessage $message): TestResponse
+    {
+        return $this->postJson("/api/v1/parent-messages/{$message->id}/close", ['branch_id' => $this->campus->id], $this->director);
+    }
+
+    public function test_a_refused_push_can_be_retried(): void
     {
         $refused = $this->message('我要退費');
-        Http::swap(new \Illuminate\Http\Client\Factory());
-        Http::fakeSequence('api.line.me/*')->push([], 400)->push([], 200);
-        $this->reply($refused, '回覆', null)->assertStatus(502);
-        $this->assertNull($refused->fresh()->handled_at);
+        foreach ([429, 400] as $status) {
+            $this->line(fn () => Http::response([], $status));
+            $this->reply($refused, '回覆', null)->assertStatus(502);
+            $this->assertNull($refused->fresh()->handled_at);
+        }
+        $this->line(fn () => Http::response([], 200));
         $this->reply($refused, '回覆', null)->assertOk();
+    }
 
-        $unknown = $this->message('我要退費');
-        Http::swap(new \Illuminate\Http\Client\Factory());
-        Http::fake(fn () => throw new ConnectionException('timeout'));
-        $this->reply($unknown, '回覆', null)->assertStatus(502);
-        $this->assertNull($unknown->fresh()->handled_at);
-        $this->reply($unknown, '回覆', null)->assertStatus(409);
+    public function test_a_push_with_an_unknown_outcome_is_never_sent_again(): void
+    {
+        $calls = 0;
+        foreach ([fn () => throw new ConnectionException('timeout'), fn () => throw new \RuntimeException('broken'), fn () => Http::response([], 500), fn () => Http::response([], 408)] as $i => $answer) {
+            $message = $this->message('我要退費');
+            $this->line(function () use ($answer, &$calls) {
+                $calls++;
+                return $answer();
+            });
+            $this->reply($message, '回覆', null)->assertStatus(502);
+            $this->travel(1)->days(); // no waiting time makes it safe
+            $this->reply($message, '回覆', null)->assertStatus(409);
+            $this->assertSame($i + 1, $calls);
+            // It stays on the list, says where to look, and can only be put away.
+            $this->list()->assertJson(['total' => 1, 'items' => [['draft' => null, 'can_reply' => false,
+                'reason' => '正在傳送，或不確定家長有沒有收到。這裡不會再傳，請到 LINE 官方帳號看。']]]);
+            $this->close($message)->assertOk();
+            $this->list()->assertJson(['total' => 0]);
+        }
+    }
+
+    public function test_an_error_after_line_took_it_does_not_open_it_for_a_second_send(): void
+    {
+        $message = $this->message('我要退費');
+        $this->mock(ParentLinePush::class)->shouldReceive('deliver')->once()->andReturnUsing(function ($to, $student, $campus, $type, callable $send): int {
+            $send($to->first());
+            throw new \RuntimeException('broken after the send');
+        });
+        $this->reply($message, '回覆', null)->assertStatus(500);
+
+        $this->reply($message, '回覆', null)->assertStatus(409);
+        Http::assertSentCount(1);
+    }
+
+    public function test_done_cannot_take_a_message_whose_reply_is_on_its_way(): void
+    {
+        $message = $this->message('我要退費');
+        $this->line(function () use ($message) {
+            $this->close($message)->assertStatus(409);
+            $this->reply($message, '另一位主任', null)->assertStatus(409);
+
+            return Http::response([], 200);
+        });
+        $this->reply($message, '回覆', null)->assertOk();
+        $this->assertSame([LineParentMessage::TYPED, '回覆'], [$message->fresh()->handled_as, $message->fresh()->reply_body]);
+
+        $closed = $this->message('我要退費');
+        $this->close($closed)->assertOk();
+        $this->reply($closed, '回覆', null)->assertStatus(409);
+        Http::assertSentCount(1);
+    }
+
+    public function test_a_message_older_than_90_days_can_no_longer_be_answered(): void
+    {
+        $old = $this->message('我要退費', ['sent_at' => now()->subDays(91)]);
+        $this->reply($old, '回覆', null)->assertStatus(409)->assertJson(['message' => '這則訊息已經超過 90 天，不能再處理。']);
+        $this->close($old)->assertStatus(409);
+        $this->assertNull($old->fresh()->handled_at);
+        Http::assertNothingSent();
+    }
+
+    public function test_a_sibling_unlinked_since_the_screen_was_made_stops_the_reply(): void
+    {
+        $sibling = $this->child('合成乙丙', self::PARENT);
+        $message = $this->message('我要退費', ['student_ids' => [$this->child->id, $sibling->id]]);
+        $bound = $this->list()->json('items.0.bound');
+        $this->assertSame([$this->child->id, $sibling->id], $bound);
+        StudentLineBinding::where('student_id', $sibling->id)->delete();
+
+        $this->reply($message, '兩位的說明', null, null, null, $bound)->assertStatus(409);
+        Http::assertNothingSent();
+        $this->reply($message, '回覆', null, null, null, $this->list()->json('items.0.bound'))->assertOk();
     }
 
     public function test_nothing_goes_to_a_parent_who_is_no_longer_bound_or_took_the_message_back(): void
@@ -247,9 +326,8 @@ class ParentMessageInboxTest extends TestCase
     public function test_done_takes_it_off_the_list_and_sends_nothing(): void
     {
         $message = $this->message('謝謝老師');
-        $close = fn (): TestResponse => $this->postJson("/api/v1/parent-messages/{$message->id}/close", ['branch_id' => $this->campus->id], $this->director);
-        $close()->assertOk();
-        $close()->assertStatus(409);
+        $this->close($message)->assertOk();
+        $this->close($message)->assertStatus(409);
         $this->assertSame(LineParentMessage::CLOSED, $message->fresh()->handled_as);
         $this->list()->assertJson(['total' => 0]);
         Http::assertNothingSent();

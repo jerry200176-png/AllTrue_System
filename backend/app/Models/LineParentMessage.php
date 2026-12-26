@@ -23,11 +23,12 @@ use Illuminate\Database\Eloquent\Model;
  */
 class LineParentMessage extends Model
 {
-    /** handled_as: the draft went out as it was, was changed first, was written from nothing, or no reply from here. */
+    /** handled_as: the draft went out as it was, was changed first, was written from nothing, or no reply from here; SENDING: on its way, or LINE never said. */
     public const SENT = 'sent';
     public const EDITED = 'edited';
     public const TYPED = 'typed';
     public const CLOSED = 'closed';
+    public const SENDING = 'sending';
 
     protected $table = 'line_parent_messages';
 

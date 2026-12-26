@@ -140,9 +140,9 @@ final class ParentReplyDraft
             }
             foreach ($started as $row) {
                 // Where a child is matters more than a fast reply: anything but a sign-in goes to a person.
-                // The record itself, too: correcting it to absent does not change a lesson already marked as taught.
-                $record = StudentSignIn::query()->where('ClassSessionID', $row->id)->whereNull('VoidedAt')->orderByDesc('id')->value('Status');
-                if (!in_array($row->status, ClassSession::HELD_STATUSES, true) || !in_array(strtolower((string) $record), ['present', 'late'], true)) {
+                // The record itself, too: correcting it to absent does not change a lesson already marked as taught, and another child's can hang on it.
+                $record = StudentSignIn::query()->where('ClassSessionID', $row->id)->where('StudentID', $student->getKey())->whereNull('VoidedAt')->orderByDesc('id')->first();
+                if (!in_array($row->status, ClassSession::HELD_STATUSES, true) || (int) $record?->StudentClassID !== (int) $row->student_class_id || !in_array(strtolower((string) $record?->Status), ['present', 'late'], true)) {
                     return [null, '今天有課還沒看到簽到，請先確認學生在哪裡'];
                 }
                 $lines[] = self::name($student) . " 今天 {$row->start_time} 的{$row->subject_name}課已經簽到了。";

@@ -22,8 +22,8 @@ class ParentMessageController extends Controller
     public function reply(Request $request, int $id): JsonResponse
     {
         $message = $this->message($request, $id);
-        $data = $request->validate(['text' => 'required|string|max:1000', 'draft' => 'present|nullable|string|max:5000']);
-        $this->inbox->reply($message, $data['text'], $data['draft'], (int) $request->attributes->get('auth_user')->id);
+        $data = $request->validate(['text' => 'required|string|max:1000', 'draft' => 'present|nullable|string|max:5000', 'bound' => 'present|array|max:50', 'bound.*' => 'integer']);
+        $this->inbox->reply($message, $data['text'], $data['draft'], array_map('intval', array_values($data['bound'])), (int) $request->attributes->get('auth_user')->id);
 
         return response()->json(['ok' => true]);
     }
