@@ -132,6 +132,8 @@ final class DuplicateSessionManualResolveService
             }
             if (!isset($rowsBySc[$keepScId])) {
                 $addRefusal('keep_not_in_group', 'keep_student_class_id 不在此重複群組內', ['student_class_id' => $keepScId]);
+            } elseif (!in_array($keepScId, DuplicateSessionGroups::sidesWithTaughtLesson($rowsBySc), true)) {
+                $addRefusal('keep_has_no_taught_session', "保留合約 #{$keepScId} 沒有實際上課堂次，不可作為保留方", ['student_class_id' => $keepScId]);
             }
 
             $keptSessionIds = [];
@@ -244,7 +246,7 @@ final class DuplicateSessionManualResolveService
 
             if (!$dryRun) {
                 $affectedScIds = [];
-                $voidReason = '管理員重疊課 manual_review 處理：' . $reason;
+                $voidReason = mb_substr('管理員重疊課 manual_review 處理：' . $reason, 0, 255);
 
                 foreach ($droppedRows as $row) {
                     $sid = (int) $row->id;
@@ -350,7 +352,7 @@ final class DuplicateSessionManualResolveService
         if (!$audit instanceof ScheduleAuditLog || !$audit->recordsRestorableCancellation()) {
             throw new \LogicException("Session {$session->getKey()} has no restorable cancellation audit record.");
         }
-        $audit->update(['description' => "管理員重疊課處理 #{$session->getKey()}（保留合約 {$keepScId}）：{$reason}"]);
+        $audit->update(['description' => mb_substr("管理員重疊課處理 #{$session->getKey()}（保留合約 {$keepScId}）：{$reason}", 0, 255)]);
     }
 
     /**

@@ -383,7 +383,7 @@ class AdminDuplicateSessionController extends Controller
 
         $input = $request->validate([
             'keep_student_class_id' => ['required', 'integer', 'min:1'],
-            'reason' => ['required', 'string', 'min:1', 'max:500'],
+            'reason' => ['required', 'string', 'min:1', 'max:180'],
             'dry_run' => ['sometimes', 'required', 'boolean'],
             'session_ids' => ['nullable', 'array'],
             'session_ids.*' => ['integer', 'min:1'],

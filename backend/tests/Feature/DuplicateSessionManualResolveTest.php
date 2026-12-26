@@ -58,10 +58,17 @@ final class DuplicateSessionManualResolveTest extends TestCase
             ])
             ->assertForbidden();
 
-        // Reason is required.
+        // Reason is required and bounded to fit VARCHAR(255) audit/ledger notes with prefixes.
         $this->withToken($this->superToken)
             ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve", [
                 'keep_student_class_id' => $keepSc->ID,
+            ])
+            ->assertStatus(422);
+
+        $this->withToken($this->superToken)
+            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}/manual-resolve", [
+                'keep_student_class_id' => $keepSc->ID,
+                'reason' => str_repeat('理', 181),
             ])
             ->assertStatus(422);
     }
@@ -305,6 +312,52 @@ final class DuplicateSessionManualResolveTest extends TestCase
             ->assertStatus(422);
         $this->assertSame('attended', strtolower((string) $dropSessionB->fresh()->Status));
         $this->assertSame(-1, (int) PackageSessionLedger::where('class_session_id', $dropSessionB->id)->sum('delta'));
+
+        // Case C: choosing a cancelled side (with residual debit) as keeper while the other side holds
+        // the only taught session is refused with keep_has_no_taught_session.
+        $cancelledMonthly = $this->makeCourse(0, '2026-10-01');
+        $taughtCounted = $this->makeCourse(8, '2026-12-01'); // StartDate after lesson -> needsManualReview=true
+        $cancelledRow = $this->makeSession($cancelledMonthly, '2026-11-20', '16:00', 'cancelled');
+        $taughtRow = $this->makeSession($taughtCounted, '2026-11-20', '16:00', 'attended');
+        DB::table('session_deduction_ledger')->insert([
+            'student_class_id' => $cancelledMonthly->ID,
+            'class_session_id' => $cancelledRow->id,
+            'event_type' => 'deduct',
+            'source' => 'attendance',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $groupIdC = $this->encodeGroupId($this->student->id, '2026-11-20', '16:00');
+
+        $resC = $this->withToken($this->superToken)
+            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupIdC}/manual-resolve", [
+                'keep_student_class_id' => $cancelledMonthly->ID,
+                'reason' => '不可選已取消方為保留方',
+                'dry_run' => false,
+            ])
+            ->assertStatus(422)
+            ->assertJson(['eligible' => false]);
+        $this->assertContains('keep_has_no_taught_session', array_column($resC->json('refusals'), 'code'));
+        $this->assertSame('attended', strtolower((string) $taughtRow->fresh()->Status));
+
+        // Case D: maximum accepted reason length (180 chars) persists cleanly without VARCHAR(255) overflow.
+        [$groupIdD, $keepScD, $dropScD, , $dropSessionD] = $this->seedGhostManualReviewPair('2026-11-21', '14:00');
+        DB::table('session_deduction_ledger')->insert([
+            'student_class_id' => $dropScD->ID,
+            'class_session_id' => $dropSessionD->id,
+            'event_type' => 'deduct',
+            'source' => 'attendance',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $this->withToken($this->superToken)
+            ->postJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupIdD}/manual-resolve", [
+                'keep_student_class_id' => $keepScD->ID,
+                'reason' => str_repeat('理', 180),
+                'dry_run' => false,
+            ])
+            ->assertOk()
+            ->assertJson(['eligible' => true, 'cancelled_count' => 1, 'reversed_count' => 1]);
     }
 
     public function test_refuses_non_manual_review_group_and_stale_session_ids(): void
