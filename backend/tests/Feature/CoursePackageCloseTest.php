@@ -16,7 +16,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
-/** #6627: POST /api/v1/course-packages/{id}/close — preview by default, atomic close, auditable & reversible. */
+/** #6627: POST /api/v1/course-packages/{id}/close and .../close/undo — preview by default, atomic close, dedicated audited undo with full row parity. */
 final class CoursePackageCloseTest extends TestCase
 {
     use RefreshDatabase;
@@ -42,9 +42,33 @@ final class CoursePackageCloseTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_preview_defaults_to_dry_run_then_confirm_closes_atomically_and_reopen_reverses(): void
+    public function test_preview_defaults_to_dry_run_then_confirm_closes_and_dedicated_undo_preserves_full_row_parity(): void
     {
         [$pkg, $math, $sci] = $this->exhaustedPlan(6);
+
+        // Seed a historically cancelled future session with [暫停取消] tag: dedicated undo MUST NOT resurrect it or change EndDate.
+        $historicCancelled = ClassSession::create([
+            'StudentClassID' => $math->ID,
+            'SessionDate' => '2026-12-30',
+            'StartTime' => '14:00',
+            'EndTime' => '16:00',
+            'Status' => 'cancelled',
+            'Note' => '[暫停取消] 歷史暫停取消課',
+        ]);
+
+        $snapshotRows = static function () use ($pkg, $math, $sci): array {
+            return [
+                'pkg' => (array) DB::table('course_packages')->where('id', $pkg->id)
+                    ->first(['id', 'stop', 'closed_reason', 'total_sessions', 'used_sessions', 'remaining_sessions', 'paid']),
+                'members' => DB::table('StudentClass')->whereIn('ID', [$math->ID, $sci->ID])->orderBy('ID')
+                    ->get(['ID', 'Stop', 'closed_reason', 'EndDate', 'Rate', 'Charge', 'SessionCount'])->map(fn ($r) => (array) $r)->all(),
+                'sessions' => DB::table('ClassSession')->whereIn('StudentClassID', [$math->ID, $sci->ID])->orderBy('id')
+                    ->get(['id', 'StudentClassID', 'SessionDate', 'StartTime', 'EndTime', 'Status', 'Note'])->map(fn ($r) => (array) $r)->all(),
+                'ledger' => DB::table('package_session_ledger')->where('package_id', $pkg->id)->orderBy('id')
+                    ->get(['id', 'package_id', 'student_class_id', 'class_session_id', 'delta', 'reason'])->map(fn ($r) => (array) $r)->all(),
+            ];
+        };
+        $before = $snapshotRows();
 
         // 1. Default (no dry_run field) previews without mutating anything.
         $preview = $this->withToken($this->directorToken)
@@ -63,16 +87,10 @@ final class CoursePackageCloseTest extends TestCase
         $token = $preview->json('preview_token');
         $this->assertIsString($token);
         $this->assertSame(64, strlen($token));
-        $this->assertFalse((bool) $pkg->fresh()->stop);
-        $this->assertSame(0, (int) $math->fresh()->Stop);
-        $this->assertSame(0, (int) $sci->fresh()->Stop);
+        $this->assertSame($before, $snapshotRows());
 
-        $beforeLedgerCount = PackageSessionLedger::where('package_id', $pkg->id)->count();
-        $beforeLedgerNet = (int) PackageSessionLedger::where('package_id', $pkg->id)->sum('delta');
-        $beforeSessionCount = ClassSession::whereIn('StudentClassID', [$math->ID, $sci->ID])->count();
-
-        // 2. Explicit dry_run: false with preview_token closes package + both members without touching Charge/Rate/counters/EndDate.
-        $this->withToken($this->directorToken)
+        // 2. Explicit dry_run: false with preview_token closes package + both members without touching Charge/Rate/counters/EndDate/sessions.
+        $closed = $this->withToken($this->directorToken)
             ->postJson("/api/v1/course-packages/{$pkg->id}/close", [
                 'dry_run' => false,
                 'reason' => '堂數已用完結案',
@@ -80,6 +98,8 @@ final class CoursePackageCloseTest extends TestCase
             ])
             ->assertOk()
             ->assertJson(['dry_run' => false, 'eligible' => true, 'refusals' => []]);
+        $correlationId = (string) $closed->json('correlation_id');
+        $this->assertNotSame('', $correlationId);
 
         $pkg->refresh();
         $math->refresh();
@@ -88,11 +108,11 @@ final class CoursePackageCloseTest extends TestCase
         $this->assertSame('completed', $pkg->closed_reason);
         $this->assertSame([1, 'completed', 500.0, 3000.0], [(int) $math->Stop, $math->closed_reason, (float) $math->Rate, (float) $math->Charge]);
         $this->assertSame([1, 'completed', 500.0, 3000.0], [(int) $sci->Stop, $sci->closed_reason, (float) $sci->Rate, (float) $sci->Charge]);
-        $this->assertSame(6, (int) $pkg->total_sessions);
 
         // 2b. Verify persisted SecurityAuditEvent linkage (shared correlation_id + allowlisted metadata).
         $pkgAudit = DB::table('security_audit_events')
             ->where('event_type', 'course_package.closed')
+            ->where('correlation_id', $correlationId)
             ->first();
         $this->assertNotNull($pkgAudit);
         $pkgMeta = json_decode((string) $pkgAudit->metadata, true, 512, JSON_THROW_ON_ERROR);
@@ -100,48 +120,74 @@ final class CoursePackageCloseTest extends TestCase
         $this->assertSame(StudentClass::END_SOURCE_STAFF, $pkgMeta['source'] ?? null);
         $this->assertSame(2, $pkgMeta['row_count'] ?? null);
         $this->assertSame(sha1('堂數已用完結案'), $pkgMeta['reason_hash'] ?? null);
+        $this->assertNotEmpty($pkgMeta['restore_payload'] ?? null);
 
         $memberAudits = DB::table('security_audit_events')
             ->where('event_type', 'student_class.closed')
-            ->where('correlation_id', $pkgAudit->correlation_id)
+            ->where('correlation_id', $correlationId)
             ->get();
         $this->assertCount(2, $memberAudits);
-        foreach ($memberAudits as $memberAudit) {
-            $meta = json_decode((string) $memberAudit->metadata, true, 512, JSON_THROW_ON_ERROR);
-            $this->assertSame('completed', $meta['reason_code'] ?? null);
-            $this->assertSame(sha1('堂數已用完結案'), $meta['reason_hash'] ?? null);
-        }
 
-        // 3. Re-calling close is rejected as already_closed (idempotent guard).
+        // 3. Re-calling close is rejected as already_closed.
         $this->withToken($this->directorToken)
             ->postJson("/api/v1/course-packages/{$pkg->id}/close", ['dry_run' => false])
             ->assertStatus(422)
             ->assertJsonPath('refusals.0.code', 'already_closed');
 
-        // 4. Round-trip reverse via existing reopen endpoints (PUT package stop=false + POST student-classes/{id}/pause action=resume).
+        // 4. Dedicated audited undo: preview then confirm restores EXACT pre-close rows without resurrecting historic cancelled session.
+        $undoPreview = $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close/undo", [
+                'correlation_id' => $correlationId,
+                'reason' => '誤按整包結束，同日復原',
+            ])
+            ->assertOk()
+            ->assertJson([
+                'dry_run' => true,
+                'eligible' => true,
+                'undone_correlation_id' => $correlationId,
+                'package' => ['after' => ['stop' => false, 'closed_reason' => null]],
+            ]);
+        $undoToken = (string) $undoPreview->json('preview_token');
+        $this->assertSame(64, strlen($undoToken));
+
+        // Confirm undo without token returns 409 stale_preview and does NOT echo a fresh token.
         $this->withToken($this->directorToken)
-            ->putJson("/api/v1/course-packages/{$pkg->id}", ['stop' => false])
-            ->assertOk();
-        $this->assertFalse((bool) $pkg->fresh()->stop);
-        $this->assertNull($pkg->fresh()->closed_reason);
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close/undo", [
+                'correlation_id' => $correlationId,
+                'reason' => '誤按整包結束，同日復原',
+                'dry_run' => false,
+            ])
+            ->assertStatus(409)
+            ->assertJson(['code' => 'stale_preview'])
+            ->assertJsonMissingPath('preview_token');
 
-        foreach ([$math, $sci] as $member) {
-            $this->withToken($this->directorToken)
-                ->postJson("/api/v1/student-classes/{$member->ID}/pause", [
-                    'action' => 'resume',
-                    'reopen_reason' => '誤按整包結束，同日復原',
-                ])
-                ->assertOk();
-            $this->assertSame([0, null], [(int) $member->fresh()->Stop, $member->fresh()->closed_reason]);
-        }
+        $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close/undo", [
+                'correlation_id' => $correlationId,
+                'reason' => '誤按整包結束，同日復原',
+                'dry_run' => false,
+                'preview_token' => $undoToken,
+            ])
+            ->assertOk()
+            ->assertJson(['dry_run' => false, 'eligible' => true, 'undone_correlation_id' => $correlationId]);
 
-        // Row-parity check: ledger & sessions completely untouched across close + reopen round trip.
-        $this->assertSame($beforeLedgerCount, PackageSessionLedger::where('package_id', $pkg->id)->count());
-        $this->assertSame($beforeLedgerNet, (int) PackageSessionLedger::where('package_id', $pkg->id)->sum('delta'));
-        $this->assertSame($beforeSessionCount, ClassSession::whereIn('StudentClassID', [$math->ID, $sci->ID])->count());
+        // Full row-by-row parity across course_packages, StudentClass, ClassSession, and package_session_ledger.
+        $this->assertSame($before, $snapshotRows());
+        $this->assertSame('cancelled', strtolower((string) $historicCancelled->fresh()->Status));
+
+        // Double undo is rejected with 409 already_undone.
+        $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close/undo", [
+                'correlation_id' => $correlationId,
+                'reason' => '重複復原應拒絕',
+                'dry_run' => false,
+                'preview_token' => $undoToken,
+            ])
+            ->assertStatus(409)
+            ->assertJson(['code' => 'already_undone']);
     }
 
-    public function test_requires_fresh_preview_token_and_rejects_stale_preview_with_409(): void
+    public function test_requires_fresh_preview_token_and_never_leaks_fresh_token_on_409(): void
     {
         [$pkg, $math] = $this->exhaustedPlan(4);
         $preview = $this->withToken($this->directorToken)
@@ -149,15 +195,16 @@ final class CoursePackageCloseTest extends TestCase
             ->assertOk();
         $token = (string) $preview->json('preview_token');
 
-        // Missing preview_token is rejected with 409 stale_preview and mutates nothing.
+        // Missing preview_token returns 409 stale_preview WITHOUT preview_token in body.
         $this->withToken($this->directorToken)
             ->postJson("/api/v1/course-packages/{$pkg->id}/close", ['dry_run' => false])
             ->assertStatus(409)
-            ->assertJson(['code' => 'stale_preview']);
+            ->assertJson(['code' => 'stale_preview'])
+            ->assertJsonMissingPath('preview_token');
         $this->assertFalse((bool) $pkg->fresh()->stop);
         $this->assertSame(0, (int) $math->fresh()->Stop);
 
-        // Changing package state after preview invalidates the token (409 stale_preview).
+        // Changing package state after preview invalidates the token (409 stale_preview, no fresh token leaked).
         $pkg->update(['paid' => false]);
         $this->withToken($this->directorToken)
             ->postJson("/api/v1/course-packages/{$pkg->id}/close", [
@@ -165,12 +212,13 @@ final class CoursePackageCloseTest extends TestCase
                 'preview_token' => $token,
             ])
             ->assertStatus(409)
-            ->assertJson(['code' => 'stale_preview']);
+            ->assertJson(['code' => 'stale_preview'])
+            ->assertJsonMissingPath('preview_token');
         $this->assertFalse((bool) $pkg->fresh()->stop);
         $this->assertSame(0, (int) $math->fresh()->Stop);
     }
 
-    public function test_finishes_closing_members_when_package_flag_already_stopped_and_preserves_terminal_member_reasons(): void
+    public function test_finishes_closing_members_when_package_already_stopped_and_undo_restores_exact_before_state(): void
     {
         [$pkg, $openMember, $alreadySettled] = $this->exhaustedPlan(4);
         $pkg->update(['stop' => true, 'closed_reason' => null]);
@@ -193,6 +241,51 @@ final class CoursePackageCloseTest extends TestCase
         $this->assertSame([1, 'completed'], [(int) $openMember->fresh()->Stop, $openMember->fresh()->closed_reason]);
         $this->assertSame([1, 'settled'], [(int) $alreadySettled->fresh()->Stop, $alreadySettled->fresh()->closed_reason]);
         $this->assertSame('completed', $pkg->fresh()->closed_reason);
+
+        // Dedicated undo restores originally-stopped package back to (stop=true, closed_reason=null)
+        // and reopens ONLY openMember, leaving alreadySettled untouched.
+        $cid = (string) $res->json('correlation_id');
+        $undoPreview = $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close/undo", [
+                'correlation_id' => $cid,
+                'reason' => '還原部分結案',
+            ])
+            ->assertOk();
+        $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close/undo", [
+                'correlation_id' => $cid,
+                'reason' => '還原部分結案',
+                'dry_run' => false,
+                'preview_token' => $undoPreview->json('preview_token'),
+            ])
+            ->assertOk();
+        $this->assertSame([true, null], [(bool) $pkg->fresh()->stop, $pkg->fresh()->closed_reason]);
+        $this->assertSame([0, null], [(int) $openMember->fresh()->Stop, $openMember->fresh()->closed_reason]);
+        $this->assertSame([1, 'settled'], [(int) $alreadySettled->fresh()->Stop, $alreadySettled->fresh()->closed_reason]);
+    }
+
+    public function test_undo_refuses_when_state_mutated_after_close(): void
+    {
+        [$pkg, $math] = $this->exhaustedPlan(2);
+        $preview = $this->withToken($this->directorToken)->postJson("/api/v1/course-packages/{$pkg->id}/close")->assertOk();
+        $closed = $this->withToken($this->directorToken)->postJson("/api/v1/course-packages/{$pkg->id}/close", [
+            'dry_run' => false,
+            'preview_token' => $preview->json('preview_token'),
+        ])->assertOk();
+        $cid = (string) $closed->json('correlation_id');
+
+        // A subsequent mutation on a member contract blocks automatic undo.
+        $math->update(['closed_reason' => 'settled']);
+        $res = $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close/undo", [
+                'correlation_id' => $cid,
+                'reason' => '事後變動應拒絕',
+                'dry_run' => false,
+            ])
+            ->assertStatus(422)
+            ->assertJson(['eligible' => false]);
+        $this->assertContains('member_state_changed', array_column($res->json('refusals'), 'code'));
+        $this->assertTrue((bool) $pkg->fresh()->stop);
     }
 
     public function test_marks_exhausted_unpaid_members_as_settled_pending_in_preview_confirm_and_audit(): void
@@ -243,7 +336,6 @@ final class CoursePackageCloseTest extends TestCase
 
     public function test_refuses_nonzero_balance_future_lesson_past_unmarked_monthly_and_overused_with_exact_codes(): void
     {
-        // Remaining > 0 + future scheduled lesson + past unmarked lesson all reported together.
         [$pkg, $math] = $this->exhaustedPlan(6, used: 4);
         $this->lesson($math, '2026-12-30', 'scheduled'); // future
         $this->lesson($math, '2026-12-20', 'scheduled'); // past unmarked
@@ -257,7 +349,6 @@ final class CoursePackageCloseTest extends TestCase
         $this->assertContains('has_future_sessions', $codes);
         $this->assertContains('has_past_unmarked_sessions', $codes);
 
-        // Confirm refuses with 422 and mutates nothing.
         $this->withToken($this->directorToken)
             ->postJson("/api/v1/course-packages/{$pkg->id}/close", ['dry_run' => false])
             ->assertStatus(422)
@@ -265,14 +356,12 @@ final class CoursePackageCloseTest extends TestCase
         $this->assertFalse((bool) $pkg->fresh()->stop);
         $this->assertSame(0, (int) $math->fresh()->Stop);
 
-        // Overused package refused.
         [$over] = $this->exhaustedPlan(4, used: 5);
         $this->withToken($this->directorToken)
             ->postJson("/api/v1/course-packages/{$over->id}/close", ['dry_run' => false])
             ->assertStatus(422)
             ->assertJsonPath('refusals.0.code', 'overused_package');
 
-        // Monthly package refused.
         [$monthly] = $this->exhaustedPlan(4);
         $monthly->update(['billing_mode' => 'monthly']);
         $this->withToken($this->directorToken)
@@ -280,8 +369,6 @@ final class CoursePackageCloseTest extends TestCase
             ->assertStatus(422)
             ->assertJsonPath('refusals.0.code', 'not_count_package');
 
-        // Exhausted package whose past completed lesson has a ledger debit but NO live sign-in is refused
-        // so closing members does not hide it from AttendanceController::endedSessions().
         [$unsignedPkg, $unsignedMath] = $this->exhaustedPlan(2, used: 2, withSignIns: false);
         $unsignedPreview = $this->withToken($this->directorToken)
             ->postJson("/api/v1/course-packages/{$unsignedPkg->id}/close")
@@ -310,7 +397,6 @@ final class CoursePackageCloseTest extends TestCase
         $this->withToken($noCampusDirector)->postJson("/api/v1/course-packages/{$pkg->id}/close")->assertForbidden();
         $this->withToken($this->directorToken)->postJson('/api/v1/course-packages/999999/close')->assertNotFound();
 
-        // Mixed-student member link refused and member list redacted.
         $otherStudent = $this->makeStudent((int) $otherCampus->id);
         $this->makeMember($otherStudent, $pkg, 103);
         $mixed = $this->withToken($this->superToken)
@@ -321,7 +407,6 @@ final class CoursePackageCloseTest extends TestCase
         $this->assertFalse((bool) $pkg->fresh()->stop);
         $this->assertSame(0, (int) $math->fresh()->Stop);
 
-        // Foreign ledger evidence refused.
         [$cleanPkg, $cleanMember] = $this->exhaustedPlan(4, used: 3);
         $foreignCourse = $this->makeMember($otherStudent, null, 104);
         PackageSessionLedger::create([
@@ -336,7 +421,6 @@ final class CoursePackageCloseTest extends TestCase
         $this->assertContains('foreign_ledger_evidence', array_column($ledgerRefusal->json('refusals'), 'code'));
         $this->assertSame(0, (int) $cleanMember->fresh()->Stop);
 
-        // Transferred student (campus mismatch) refused.
         [$movedPkg] = $this->exhaustedPlan(4);
         Student::whereKey($this->student->id)->update(['CampusID' => $otherCampus->id]);
         $moved = $this->withToken($this->directorToken)

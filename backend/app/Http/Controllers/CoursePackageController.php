@@ -1556,13 +1556,20 @@ class CoursePackageController extends Controller
             }
         }
 
-        foreach (['name', 'paid', 'paid_at', 'stop', 'closed_reason'] as $field) {
-            if (($data[$field] ?? null) !== null) {
-                $pkg->{$field} = $data[$field];
-            }
+        if (array_key_exists('name', $data) && $data['name'] !== null) {
+            $pkg->name = $data['name'];
         }
-        if (($data['stop'] ?? null) === false && ($data['closed_reason'] ?? null) === null) {
-            $pkg->closed_reason = null;
+        if (array_key_exists('paid', $data) && $data['paid'] !== null) {
+            $pkg->paid = $data['paid'];
+        }
+        if (array_key_exists('paid_at', $data) && $data['paid_at'] !== null) {
+            $pkg->paid_at = $data['paid_at'];
+        }
+        if (array_key_exists('stop', $data) && $data['stop'] !== null) {
+            $pkg->stop = $data['stop'];
+        }
+        if (array_key_exists('closed_reason', $data) && $data['closed_reason'] !== null) {
+            $pkg->closed_reason = $data['closed_reason'];
         }
 
         $cascadeToMembers = [];
