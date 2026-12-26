@@ -28,6 +28,7 @@ class LineParentMessage extends Model
     public const EDITED = 'edited';
     public const TYPED = 'typed';
     public const CLOSED = 'closed';
+    public const PREPARING = 'preparing';
     public const SENDING = 'sending';
 
     protected $table = 'line_parent_messages';

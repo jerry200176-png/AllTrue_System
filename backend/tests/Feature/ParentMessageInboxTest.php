@@ -244,6 +244,74 @@ class ParentMessageInboxTest extends TestCase
         }
     }
 
+    /** @return array<string,array{string}> */
+    public static function changesBeforeDispatch(): array
+    {
+        $cases = ['unlink-one', 'unlink-all', 'move', 'disable', 'unsend', 'purge', 'switch', 'token', 'staff', 'close', 'expired', 'claim', 'draft'];
+        return array_combine($cases, array_map(static fn ($case) => [$case], $cases));
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('changesBeforeDispatch')]
+    public function test_a_change_after_preview_checks_but_before_dispatch_cannot_send(string $change): void
+    {
+        $sibling = $this->child('合成同戶', self::PARENT);
+        $message = $change === 'draft' ? $this->message('還有幾堂課？')
+            : $this->message('我要退費', ['student_ids' => [$this->child->id, $sibling->id]]);
+        $card = $this->list()->assertOk()->json('items.0');
+        if ($change === 'draft') $this->assertNotNull($card['draft']);
+        // This is the last hand-off before provider dispatch, after the earlier checks have passed.
+        $this->mock(ParentLinePush::class)->shouldReceive('deliver')->once()->andReturnUsing(function ($to, $student, $campus, $type, callable $send) use ($change, $message, $sibling): int {
+            match ($change) {
+                'unlink-one' => StudentLineBinding::where('student_id', $sibling->id)->delete(),
+                'unlink-all' => StudentLineBinding::where('line_user_id', self::PARENT)->update(['verified_at' => null]),
+                'move' => $sibling->update(['CampusID' => $this->campus()->id]),
+                'disable' => $sibling->update(['enable' => 0]),
+                'unsend' => app(ParentMessageLog::class)->forget([
+                    'source' => ['type' => 'user'], 'unsend' => ['messageId' => $message->message_id],
+                ], $campus),
+                'purge' => LineParentMessage::query()->whereKey($message->id)->update(ParentMessageLog::erased()),
+                'switch' => config(['feature_flags.values' => []]),
+                'token' => DB::table('Campus')->where('id', $campus)->update(['messaging_channel_token' => '']),
+                'staff' => UserCampus::where('CampusID', $campus)->update(['Approved' => 0]),
+                'close' => $this->closeWhilePaused($message),
+                'expired' => $message->update(['sent_at' => now()->subDays(91)]),
+                'claim' => $message->update(['handled_by' => 7777]),
+                'draft' => $this->course->update(['RemainingSessions' => 5, 'UsedSessions' => 3]),
+            };
+            return (int) $send($to->first());
+        });
+        $response = $this->reply($message, $card['draft'] ?? '回覆', $card['draft'], bound: $card['bound']);
+        Http::assertNothingSent();
+        $this->assertContains($response->status(), [403, 404, 409, 422]);
+        $row = $message->fresh();
+        $this->assertNull($row->reply_body);
+        if ($change === 'close') $this->assertSame(LineParentMessage::CLOSED, $row->handled_as);
+        elseif ($change === 'claim') $this->assertSame(7777, $row->handled_by);
+        else $this->assertNull($row->handled_as);
+        if (in_array($change, ['unsend', 'purge'], true)) $this->assertNull($row->body);
+    }
+
+    private function closeWhilePaused(LineParentMessage $message): void
+    {
+        $this->travel(6)->minutes();
+        $this->close($message)->assertOk();
+    }
+
+    public function test_a_late_provider_success_cannot_overwrite_a_closed_reply_or_restore_text(): void
+    {
+        $message = $this->message('我要退費');
+        $depth = DB::transactionLevel();
+        $this->line(function () use ($message, $depth) {
+            $this->assertSame($depth, DB::transactionLevel());
+            $this->closeWhilePaused($message);
+            return Http::response([], 200);
+        });
+        $this->reply($message, '回覆', null)->assertOk();
+        $this->assertSame([LineParentMessage::CLOSED, null], [$message->fresh()->handled_as, $message->fresh()->reply_body]);
+        $this->reply($message, '回覆', null)->assertStatus(409);
+        Http::assertSentCount(1);
+    }
+
     public function test_an_error_after_line_took_it_does_not_open_it_for_a_second_send(): void
     {
         $message = $this->message('我要退費');
