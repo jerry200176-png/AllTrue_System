@@ -148,7 +148,7 @@ final class LessonNotHeldTest extends TestCase
         $this->assertSame(2, $raise());
     }
 
-    /** A group slot is one plan lesson for all members: two marks reserve one, and none while a member still holds the slot. */
+    /** A group slot is one plan lesson for all members: two marks reserve one, and none once the plan was charged for the slot. */
     public function test_a_group_slot_is_held_back_once(): void
     {
         $plan = $this->sharedPlan(4, 'one_on_three');
@@ -156,7 +156,14 @@ final class LessonNotHeldTest extends TestCase
         [$first, $firstPast] = $this->runningContract($weekly);
         [$second, $secondPast] = $this->runningContract($weekly + ['SubjectID' => 2]);
         $this->write($firstPast, null);
-        $this->assertSame(0, LessonNotHeld::inPool($plan), 'the other member still holds the slot');
+        // A stopped member's leftover lesson in the slot is counted nowhere else, so it must not hide the reservation.
+        StudentClass::whereKey($second->ID)->update(['Stop' => 1]);
+        $this->assertSame(1, LessonNotHeld::inPool($plan));
+        StudentClass::whereKey($second->ID)->update(['Stop' => 0]);
+        // Another member attended and the plan was charged: the ledger already counts the slot.
+        $debit = PackageSessionLedger::create(['package_id' => $plan->id, 'student_class_id' => $second->ID, 'class_session_id' => $secondPast->id, 'delta' => -1, 'reason' => 'attendance']);
+        $this->assertSame(0, LessonNotHeld::inPool($plan));
+        $debit->delete();
         $this->write($secondPast, null);
         $this->assertSame(1, LessonNotHeld::inPool($plan));
 
