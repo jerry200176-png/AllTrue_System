@@ -66,15 +66,16 @@ class VerifyBugReproductions extends Command
             $matches[] = "($hasWeek AND $hasTime AND MOD($w, 7) = DAYOFWEEK(cs.SessionDate) - 1 AND {$hm($t)} = SUBSTRING(cs.StartTime, 1, 5))";
         }
 
-        // Regular series freeze both original values on creation. A stored date by itself
-        // is not a move. Skip partial identities and moves on the same day as well.
+        // Only a lesson the fixed slot itself produced counts: a series lesson freezes both original values on creation
+        // (ClassSessionMaterializationService), and an unmoved one still sits on them. Extra bookings and old rows carry
+        // NULL originals, so nothing says the fixed slot made them and they are not counted. Manual-policy courses are out.
         return "SELECT COUNT(*) AS c FROM ClassSession cs
                 JOIN StudentClass sc ON sc.ID = cs.StudentClassID
                 WHERE cs.SessionDate >= CAST(:app_today AS DATE)
                   AND LOWER(TRIM(COALESCE(cs.Status, ''))) = 'scheduled'
                   AND COALESCE(cs.IsContractException, 0) = 0
-                  AND ((cs.OriginalSessionDate IS NULL AND cs.OriginalStartTimeHM IS NULL)
-                       OR (cs.OriginalSessionDate = cs.SessionDate AND cs.OriginalStartTimeHM = SUBSTRING(cs.StartTime, 1, 5)))
+                  AND cs.OriginalSessionDate = cs.SessionDate AND cs.OriginalStartTimeHM = SUBSTRING(cs.StartTime, 1, 5)
+                  AND COALESCE(NULLIF(TRIM(sc.scheduling_policy), ''), 'auto_recurrence') = 'auto_recurrence'
                   AND COALESCE(sc.Stop, 0) = 0 AND sc.ScheduleMode = 'count' AND sc.ClassType = 'one_on_one'
                   AND COALESCE(sc.PackageID, 0) = 0
                   AND " . implode(' AND ', $complete) . "

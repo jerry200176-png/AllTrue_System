@@ -1148,8 +1148,10 @@ class VerifyBugReproductionsTest extends TestCase
         $date = now()->addDays(10);
         $week = $date->dayOfWeekIso; // 1..7, 7 = Sunday, same as the course slot field
         $onSlot = ['ClassType' => 'one_on_one', 'week' => $week, 'time' => '19:00'];
+        // Series lessons freeze their original slot on creation (extras and old rows leave it NULL).
         $session = static fn (int $sc, string $start, string $day, string $status = 'scheduled', array $extra = []) => DB::table('ClassSession')->insert($extra + [
             'StudentClassID' => $sc, 'SessionDate' => $day, 'StartTime' => $start, 'EndTime' => '20:30', 'Status' => $status,
+            'OriginalSessionDate' => $day, 'OriginalStartTimeHM' => $start,
         ]);
         $day = $date->toDateString();
 
@@ -1165,6 +1167,9 @@ class VerifyBugReproductionsTest extends TestCase
         $session($this->course($onSlot), '18:00', $day, 'cancelled');
         $session($this->course($onSlot + ['Stop' => 1]), '18:00', $day);
         $session($this->course($onSlot + ['PackageID' => $this->package()]), '18:00', $day);
+        // A legal extra booking (no frozen original) and a manual-policy course are not stale.
+        $session($this->course($onSlot), '14:30', $day, 'scheduled', ['OriginalSessionDate' => null, 'OriginalStartTimeHM' => null]);
+        $session($this->course($onSlot + ['scheduling_policy' => 'manual_occurrence']), '18:00', $day);
         $this->assertSame(0, $this->condition($key)['count']);
 
         // Counted: old time on the right day, and the right time on another day.
