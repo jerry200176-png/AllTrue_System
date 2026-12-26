@@ -151,6 +151,45 @@ describe('one lesson, one write (#6698)', () => {
     }
   });
 
+  it.each(['busy', 'offline', 'former teacher', 'missing result'])('corrects a real historical substitute despite %s without freeing a new assignment', async mode => {
+    const date = '2020-04-13';
+    const { edit, form, submitTeacher, fetchBatch } = setup({
+      form: { teacher_id: 2, substitute_notice: true, session_date: date, new_date: date },
+      ids: mode === 'former teacher' ? [2, 3] : [1, 2, 3],
+      fetchBatch: async ids => {
+        if (mode === 'offline') throw new Error('offline');
+        return { date, teachers: mode === 'missing result' ? [] : ids.map(teacher_id => ({
+          teacher_id, busy_slots: [{ start_time: '17:15', end_time: '19:00', campus_id: 2, class_type: 'one_on_one' }],
+        })) };
+      },
+    });
+    await changeTeacher(edit, 1);
+    expect(edit.choices.map(t => t.id)).toEqual([1]);
+    expect(edit.ready).toBe(true);
+    expect(edit.label).toBe('回正班老師');
+    expect(fetchBatch).toHaveBeenCalledWith([3], date, expect.anything());
+    await edit.submit();
+    expect(submitTeacher).toHaveBeenCalledWith({ substitute_teacher_id: 1, reason: null }, expect.objectContaining({ sessionId: 123 }));
+    form.value.new_start = '17:30';
+    await flushPromises();
+    expect(edit.ready).toBe(false);
+    expect(edit.choices).toEqual([]);
+  });
+
+  it('keeps current and future conflicts blocked, including the minute before the Taipei end time', async () => {
+    const date = '2026-04-13';
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(date + 'T18:59:59+08:00'));
+    try {
+      for (const [ended, real] of [[false, true], [true, true], [true, false]]) {
+        if (ended) now.mockReturnValue(Date.parse(date + 'T19:00:00+08:00'));
+        const { edit } = setup({ form: { teacher_id: 2, substitute_notice: real, session_date: date, new_date: date },
+          fetchBatch: async () => ({ date, teachers: [] }) });
+        await changeTeacher(edit, 1);
+        expect(edit.ready).toBe(ended && real);
+      }
+    } finally { now.mockRestore(); }
+  });
+
   it('blocks invalid end time and an unidentified occurrence', async () => {
     const { form, edit, submitTeacher, fetchBatch } = setup({ form: { session_id: null } });
     await changeTeacher(edit);

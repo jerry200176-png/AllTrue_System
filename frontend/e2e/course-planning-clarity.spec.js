@@ -196,13 +196,17 @@ test('blocked backfill opens the cancelled lesson recovery dialog on a phone', a
   expect(writes).toEqual([]);
 });
 
-test('moving a one-hour lesson keeps its own duration on a two-hour contract', async ({ page, context, baseURL }) => {
+for (const correction of [false, true]) test(correction ? 'correct an ended substitute when the teacher lookup is offline @375' : 'moving a one-hour lesson keeps its own duration on a two-hour contract', async ({ page, context, baseURL }) => {
   page.setDefaultTimeout(10_000);
   const origin = new URL(baseURL).origin;
   expect(new URL(origin).hostname).toBe('127.0.0.1');
   const activeCourse = { ...course, status: 'active', Stop: 0, closed_reason: null, is_active_course: true };
   const lesson = { ...sessions[0], start_time: '17:15', end_time: '18:15', status: 'scheduled' };
-  await page.clock.install({ time: new Date('2026-08-03T09:00:00+08:00') });
+  if (correction) {
+    await page.setViewportSize({ width: 375, height: 812 });
+    Object.assign(lesson, { teacher_id: 9004, teacher_name: '合成代課', substitute_notice: true });
+  }
+  await page.clock.install({ time: new Date(correction ? '2026-08-05T19:00:00+08:00' : '2026-08-03T09:00:00+08:00') });
   await context.route((url) => url.origin !== origin, (route) => route.abort('blockedbyclient'));
   await installLocalClassSessionReads(context, origin);
   await context.route((url) => url.origin === origin && url.pathname.startsWith('/api/v1/')
@@ -229,8 +233,10 @@ test('moving a one-hour lesson keeps its own duration on a two-hour contract', a
   await page.route('**/api/v1/teachers?**', route => route.fulfill({ json: { data: [
     { id: 9003, username: '合成老師', branch_ids: [1], role: 'teacher' },
     { id: 9004, username: '合成代課', branch_ids: [1], role: 'teacher' },
+    ...(correction ? [{ id: 9005, username: '其他老師', branch_ids: [1], role: 'teacher' }] : []),
   ] } }));
   await page.route('**/api/v1/teachers/availability?**', route => {
+    if (correction) return route.abort('failed');
     const q = new URL(route.request().url()).searchParams;
     expect(q.get('date')).toBe('2026-08-06');
     expect(q.get('exclude_student_id')).toBe(String(course.student_id));
@@ -238,7 +244,7 @@ test('moving a one-hour lesson keeps its own duration on a two-hour contract', a
     expect([q.get('start_time'), q.get('end_time')]).toEqual(['19:00', '20:00']);
     return route.fulfill({ json: { date: q.get('date'), teachers: [{ teacher_id: 9004, busy_slots: [] }] } });
   });
-  await page.route('**/api/v1/class-sessions/*/substitute', route => route.fulfill({ json: {
+  await page.route('**/api/v1/class-sessions/*/substitute', route => route.fulfill({ json: correction ? { class_session_id: lesson.id, restored_teacher_id: 9003 } : {
     class_session_id: lesson.id, substitute_teacher_id: 9004, rescheduled: true,
     session_date: '2026-08-06', start_time: '19:00', end_time: '20:00',
   } }));
@@ -264,6 +270,19 @@ test('moving a one-hour lesson keeps its own duration on a two-hour contract', a
   await expect(editor.getByLabel('新日期')).toHaveValue('2026-08-05');
   await expect(editor.getByLabel(/不換老師/)).toBeChecked();
   await expect(editor.getByRole('button', { name: '選擇新時間或老師' })).toBeDisabled();
+  if (correction) {
+    await editor.getByLabel(/不換老師/).uncheck();
+    await expect(editor.getByText('查不到老師的空堂')).toBeVisible();
+    const picker = editor.getByTestId('lesson-teacher');
+    await expect(picker.getByRole('option')).toHaveCount(2);
+    await picker.selectOption('9003');
+    await editor.getByRole('button', { name: '回正班老師', exact: true }).click();
+    await expect(editor).toBeHidden();
+    expect(writes).toEqual([['POST', '/api/v1/class-sessions/9100/substitute', {
+      substitute_teacher_id: 9003, reason: null,
+    }]]);
+    return;
+  }
   await editor.getByLabel('新日期').fill('2026-08-06');
   await expect(newStart).toHaveValue('17:15');
   await expect(editor.locator('.computed-end-time')).toHaveText('18:15');

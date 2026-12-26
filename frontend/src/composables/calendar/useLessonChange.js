@@ -37,7 +37,7 @@ export function useLessonChange({ form, open, teachers, branchId, fetchBatch, cl
   const keep = ref(true);
   const selection = ref('');
   const reason = ref('');
-  const choices = ref([]);
+  const available = ref([]);
   const loading = ref(false);
   const saving = ref(false);
   const uncertain = ref(false);
@@ -57,6 +57,20 @@ export function useLessonChange({ form, open, teachers, branchId, fetchBatch, cl
     && /^\d{4}-\d{2}-\d{2}$/.test(form.value.new_date)
     && !(timeChanged.value && form.value.new_date < ymdInTaipei() && form.value.new_date !== originalDate.value));
   const canPick = computed(() => Number(form.value?.session_id) > 0 && Number(form.value?.student_id) > 0 && currentId.value > 0);
+  // Correcting who taught an ended lesson is independent of availability. Use only
+  // an explicit unresolved substitution at its original time, never a history pin.
+  const correction = computed(() => {
+    const f = activeForm.value;
+    const id = contractId.value;
+    if (!valid.value || !canPick.value || keep.value || f?.substitute_notice !== true
+      || !Number.isSafeInteger(id) || id <= 0 || id === currentId.value
+      || timeChanged.value || slot.value.end !== end.value) return null;
+    const endedAt = Date.parse(originalDate.value + 'T' + end.value + ':00+08:00');
+    if (!Number.isFinite(endedAt) || endedAt > Date.now()) return null;
+    const name = teacherName(teachers.value?.find(t => Number(t.id) === id) || {}) || f.course?.teacher_name;
+    return { id, name: name || '老師#' + id, restore: true };
+  });
+  const choices = computed(() => correction.value ? [correction.value, ...available.value] : available.value);
   const selected = computed(() => choices.value.find(t => t.id === Number(selection.value)));
   const currentName = computed(() => form.value?.teacher_name
     || teacherName(teachers.value?.find(t => Number(t.id) === currentId.value) || {}) || '');
@@ -67,7 +81,7 @@ export function useLessonChange({ form, open, teachers, branchId, fetchBatch, cl
       if (!Number.isInteger(id) || id < 1 || id === currentId.value || !teacherName(teacher)) continue;
       // Restoring a real substitute and changing its time together is not supported by the restore API.
       const restore = id === contractId.value;
-      if (restore && (form.value?.substitute_notice !== true || timeChanged.value)) continue;
+      if (restore && (correction.value || form.value?.substitute_notice !== true || timeChanged.value || slot.value?.end !== end.value)) continue;
       result.set(id, { id, name: teacherName(teacher), restore });
     }
     return result;
@@ -78,7 +92,7 @@ export function useLessonChange({ form, open, teachers, branchId, fetchBatch, cl
   const invalidate = () => {
     ++version;
     loading.value = false;
-    choices.value = [];
+    available.value = [];
     selection.value = '';
     lookupError.value = '';
     error.value = '';
@@ -127,7 +141,7 @@ export function useLessonChange({ form, open, teachers, branchId, fetchBatch, cl
           found.set(id, isFree(row.busy_slots, slot.value, q.args.classType, q.campus));
         }
       }
-      if (current()) choices.value = [...pool.value.values()].filter(t => found.get(t.id));
+      if (current()) available.value = [...pool.value.values()].filter(t => found.get(t.id));
     } catch {
       if (current()) lookupError.value = '查不到老師的空堂';
     } finally {
@@ -138,7 +152,7 @@ export function useLessonChange({ form, open, teachers, branchId, fetchBatch, cl
   watch(query, refresh);
   watch(selection, () => { error.value = ''; });
   const ready = computed(() => !!valid.value && !uncertain.value && !saving.value
-    && (keep.value ? timeChanged.value : !loading.value && !!selected.value && reason.value.length <= 255));
+    && (keep.value ? timeChanged.value : !!selected.value && (!loading.value || selected.value === correction.value) && reason.value.length <= 255));
 
   async function submit() {
     if (!ready.value || !owns()) return;
@@ -186,7 +200,7 @@ export function useLessonChange({ form, open, teachers, branchId, fetchBatch, cl
     return timeChanged.value ? '確認調課並換老師' : '確認換老師';
   });
   return reactive({
-    label, uncertain, keep, selection, reason, currentName, canPick, choices, selected, loading, saving, lookupError, error,
+    label, uncertain, keep, selection, reason, currentName, canPick, choices, correction, selected, loading, saving, lookupError, error,
     ready, timeChanged, slot, retry: refresh, submit,
   });
 }

@@ -27,12 +27,12 @@ const locked = computed(() => props.disabled || props.edit.saving || props.edit.
         {{ edit.lookupError }}
         <Button type="button" variant="outline" :disabled="locked" @click="edit.retry">重新查詢</Button>
       </div>
-      <span v-else-if="!edit.slot" role="status">請選擇當天能上完整堂課的時間。</span>
-      <span v-else-if="!edit.choices.length" role="status">這個時段沒有可換的老師</span>
-      <template v-else>
+      <span v-if="!edit.slot" role="status">請選擇當天能上完整堂課的時間。</span>
+      <span v-else-if="!edit.choices.length && !edit.loading && !edit.lookupError" role="status">這個時段沒有可換的老師</span>
+      <template v-else-if="edit.choices.length">
         <Label :for="prefix + '-teacher'">改由誰上課</Label>
         <select class="tw:rounded-sm" :id="prefix + '-teacher'" data-testid="lesson-teacher" v-model="edit.selection" :disabled="locked">
-          <option value="" disabled>選擇有空的老師</option>
+          <option value="" disabled>{{ edit.correction ? '選擇實際授課老師' : '選擇有空的老師' }}</option>
           <option v-for="t of edit.choices" :key="t.id" :value="String(t.id)">
             {{ t.name }}{{ t.restore ? '（回正班老師）' : '' }}
           </option>
