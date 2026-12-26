@@ -162,7 +162,7 @@ class StudentPurgeOrphanPiiTest extends TestCase
         $other = $this->seedStudentWithPiiRelations('保留合成生B');
 
         // #6468: the assistant's record of a sentence holds the name as typed text.
-        foreach ([[1, '待刪除 合成生A 下週三 請假'], [1, '保留合成生B 下週三 請假'], [2, '待刪除合成生A 請假']] as [$campus, $sentence]) {
+        foreach ([[1, '待刪除 合成生A 下週三 請假'], [1, '待刪除　合成生ａ 請假'], [1, '保留合成生B 下週三 請假'], [2, '待刪除合成生A 請假']] as [$campus, $sentence]) {
             DB::table('assistant_sentences')->insert(['campus_id' => $campus, 'created_by' => 1, 'role' => 'director', 'sentence' => $sentence]);
         }
 

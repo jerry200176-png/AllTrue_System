@@ -132,7 +132,7 @@ export function onlyName(text, sessions) {
   return found.length === 1 && !rest.replace(FILLER, '') ? found[0].name : '';
 }
 
-export function parseScheduleSentence(text, sessions, today) {
+export function parseScheduleSentence(text, sessions, today, passedFirst = true) {
   const lessons = filterEffectiveSessions(sessions);
   const refuse = (problem, example = '王小明 下週三 請假') => ({ ok: false, message: `${problem}例如：${example}` });
   const cannot = (problem, example) => ({ ...refuse(problem, example), understood: true });
@@ -140,12 +140,12 @@ export function parseScheduleSentence(text, sessions, today) {
   if (!sentence) return refuse('請先打一句話。');
 
   const { found, rest } = takeNames(sentence, lessons);
-  const passed = passedDay(rest, today);
+  const passed = passedFirst && passedDay(rest, today);
   if (passed) {
     const who = found.length === 1 ? found[0].name : '王小明';
-    const { leave, move } = mentionsLesson(rest);
-    return (leave || move ? cannot : refuse)(`${spokenDate(passed)}已經過了，請寫今天以後的日期。`,
-      move ? `${who} 下週三 改 週五 18:00` : `${who} 下${dayLabel(dayOfWeekFromDate(passed))} 請假`);
+    const read = parseScheduleSentence(text, sessions, today, false); // were the other words clear too?
+    return (read.ok || read.understood ? cannot : refuse)(`${spokenDate(passed)}已經過了，請寫今天以後的日期。`,
+      mentionsLesson(rest).move ? `${who} 下週三 改 週五 18:00` : `${who} 下${dayLabel(dayOfWeekFromDate(passed))} 請假`);
   }
   if (!found.length) {
     const parts = sentence.replace(TOKEN, ' ').split(FILLER).filter(Boolean);

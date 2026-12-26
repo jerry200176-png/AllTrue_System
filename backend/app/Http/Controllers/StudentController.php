@@ -558,11 +558,13 @@ class StudentController extends Controller
             }
 
             // #6468: sentences typed to the assistant hold the name as free text; a one-letter name would match everything.
-            $name = preg_replace('/\s+/u', '', (string) ($student->name ?? ''));
+            // Read the way the assistant reads it (scheduleSentence.js): any width, any case, spaces anywhere.
+            $plain = static fn ($text): string => (string) preg_replace('/\s+/u', '', mb_strtolower(\Normalizer::normalize((string) $text, \Normalizer::FORM_KC) ?: (string) $text));
+            $name = $plain($student->name ?? '');
             if ($tableExists['assistant_sentences'] && mb_strlen($name) > 1) {
-                $deleted['assistant_sentences'] = DB::table('assistant_sentences')->where('campus_id', (int) $student->CampusID)
-                    ->whereRaw("REPLACE(sentence, ' ', '') LIKE ?", ['%' . addcslashes($name, '%_\\') . '%'])
-                    ->delete();
+                $named = DB::table('assistant_sentences')->where('campus_id', (int) $student->CampusID)->pluck('sentence', 'id')
+                    ->filter(fn ($sentence): bool => str_contains($plain($sentence), $name))->keys();
+                $deleted['assistant_sentences'] = DB::table('assistant_sentences')->whereIn('id', $named)->delete();
             }
 
             if ($tableExists['ParentSession']) {
