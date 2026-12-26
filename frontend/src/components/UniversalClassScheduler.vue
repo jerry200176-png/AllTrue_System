@@ -3234,7 +3234,7 @@ async function submit() {
   padding: 12px 16px;
   background: var(--ds-danger-wash);
   color: var(--ds-danger-text);
-  border-inline-start: 4px solid var(--ds-danger);
+  border: 1px solid var(--ds-danger);
   border-radius: 8px;
   overflow-wrap: anywhere;
   line-height: 1.6;
