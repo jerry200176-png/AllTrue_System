@@ -331,4 +331,76 @@ class ParentReplyDraftTest extends TestCase
         $this->assertHuman('請問課表', '沒有綁定', ['student_ids' => $ids]);
         $this->assertHuman('請問課表', '沒有綁定', ['student_ids' => [], 'line_user_id' => null]);
     }
+
+    public function test_a_binding_must_still_be_current_at_this_campus(): void
+    {
+        $this->bill($this->course(), 4000);
+        $whenLogged = [$this->child->id];
+        StudentLineBinding::where('student_id', $this->child->id)->update(['campus_id' => CampusFactory::new()->create()->id]);
+        $this->assertHuman('這期要繳多少錢', null, ['student_ids' => $whenLogged]);
+    }
+
+    public function test_only_currently_enabled_child_can_be_quoted(): void
+    {
+        $this->bill($this->course(), 4000);
+        $this->child->update(['enable' => 0]);
+        $this->assertHuman('這期要繳多少錢');
+    }
+
+    public function test_a_sibling_added_later_is_not_in_the_original_question(): void
+    {
+        $this->bill($this->course(), 4000);
+        $sibling = $this->child('測試乙');
+        $this->course([], $sibling);
+        $answer = $this->draft('還剩幾堂', ['student_ids' => [$this->child->id]]);
+        $this->assertSame([$this->child->id], $answer['student_ids']);
+        $this->assertStringNotContainsString('測試乙', (string) $answer['text']);
+    }
+
+    public function test_an_invalidated_verification_cannot_quote_fees(): void
+    {
+        $this->bill($this->course(), 4000);
+        StudentLineBinding::where('student_id', $this->child->id)->update(['verified_at' => null]);
+        $this->assertHuman('這期要繳多少錢', null, ['student_ids' => [$this->child->id]]);
+    }
+
+    public function test_bill_for_this_child_on_someone_elses_course(): void
+    {
+        $this->bill($this->course(), 4000);
+        $other = StudentFactory::new()->create(['CampusID' => $this->campus->id, 'enable' => 1, 'name' => '異生']);
+        $this->bill($this->course([], $other), 1000);
+        $this->assertHuman('這期要繳多少錢');
+    }
+
+    public function test_unsent_message_cannot_be_used_from_a_stale_model(): void
+    {
+        $this->bill($this->course(), 4000);
+        $message = LineParentMessage::create([
+            'campus_id' => $this->campus->id, 'message_id' => 'old', 'line_user_id' => self::PARENT,
+            'student_ids' => [$this->child->id], 'body' => '這期要繳多少錢', 'sent_at' => now(),
+        ]);
+        LineParentMessage::whereKey($message->getKey())->update(['body' => null, 'student_ids' => null, 'line_user_id' => null, 'erased_at' => now()]);
+        $this->assertNull(app(ParentReplyDraft::class)->for($message)['text']);
+        Http::assertNothingSent();
+    }
+
+    public function test_a_draft_needs_its_plan_and_usage_to_agree(): void
+    {
+        $plan = CoursePackage::create(['student_id' => $this->child->id, 'campus_id' => $this->campus->id, 'name' => '共用方案', 'billing_mode' => CoursePackage::BILLING_MODE_SESSION,
+            'total_sessions' => 20, 'remaining_sessions' => 20, 'used_sessions' => 0, 'rate' => 500, 'rate_unit' => 'session', 'class_type' => 'one_on_one', 'paid' => true, 'stop' => false, 'enabled' => true]);
+        $english = $this->course(['PackageID' => $plan->id, 'RemainingSessions' => 3]);
+        $other = StudentFactory::new()->create(['CampusID' => $this->campus->id, 'enable' => 1, 'name' => '測試乙']);
+        $otherCourse = $this->course([], $other);
+        $lesson = $this->lesson($otherCourse, '2027-01-06', 'attended');
+        $entry = PackageSessionLedger::create([
+            'package_id' => $plan->id, 'student_class_id' => $otherCourse->ID, 'delta' => -1, 'reason' => 'attendance',
+        ]);
+        $this->assertHuman('還剩幾堂', '核對');
+        $entry->forceFill(['student_class_id' => $english->ID, 'class_session_id' => $lesson->id])->save();
+        $this->assertHuman('還剩幾堂', '核對');
+        $entry->forceFill(['class_session_id' => null])->save();
+        $this->assertStringContainsString('19 堂', (string) $this->draft('還剩幾堂')['text']);
+        $plan->forceFill(['campus_id' => CampusFactory::new()->create()->id])->save();
+        $this->assertHuman('還剩幾堂', '核對');
+    }
 }

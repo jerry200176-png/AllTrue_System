@@ -16,6 +16,7 @@ use App\Services\LessonBalance;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * #6440 step 3: a suggested reply to one kept parent message, for a director to read. It only reads: it sends nothing,
@@ -60,6 +61,14 @@ final class ParentReplyDraft
     /** @return Draft */
     public function for(LineParentMessage $message): array
     {
+        // Working from a stale card must not resurrect a question which is no longer available.
+        $message = LineParentMessage::query()->whereKey($message->getKey())
+            ->where('campus_id', $message->campus_id)->where('message_id', $message->message_id)
+            ->where('line_user_id', $message->line_user_id)->whereNull('erased_at')
+            ->whereNotNull('body')->first();
+        if (!$message) {
+            return ['state' => 'human', 'intent' => ParentIntent::INTENT_OTHER, 'reason' => '訊息已無法讀取', 'text' => null, 'student_ids' => []];
+        }
         $body = trim((string) $message->body);
         ['intent' => $intent, 'confidence' => $confidence, 'matched' => $matched] = ParentIntent::classify($body);
         $human = static fn (string $reason, array $ids = []): array => [
@@ -159,18 +168,41 @@ final class ParentReplyDraft
         return [self::letter($lines), null];
     }
 
+    /** @param list<int|string> $planIds */
+    private static function usageNeedsReview(int $studentId, array $planIds): bool
+    {
+        // Check every referenced course, including a lesson that moved. No guesses for missing historical links.
+        return DB::table('package_session_ledger as l')
+            ->leftJoin('StudentClass as owner', 'owner.ID', '=', 'l.student_class_id')
+            ->leftJoin('ClassSession as lesson', 'lesson.id', '=', 'l.class_session_id')
+            ->leftJoin('StudentClass as current_course', 'current_course.ID', '=', 'lesson.StudentClassID')
+            ->whereIn('l.package_id', $planIds)
+            ->where(fn ($q) => $q->where('owner.StudentID', '<>', $studentId)
+                ->orWhere('current_course.StudentID', '<>', $studentId)
+                ->orWhere(fn ($c) => $c->whereNotNull('l.student_class_id')->whereNull('owner.StudentID'))
+                ->orWhere(fn ($c) => $c->whereNotNull('l.class_session_id')->whereNull('current_course.StudentID')))
+            ->exists();
+    }
+
     /** @param Collection<int, Student> $students @return array{0: ?string, 1: ?string} */
     private function lessonsLeft(Collection $students): array
     {
         $lines = [];
         foreach ($students as $student) {
             $courses = $this->courses($student)->where('Stop', 0);
+            $plans = $courses->pluck('PackageID')->filter(fn ($id) => (int) $id > 0)->unique()->values()->all();
+            if ($plans !== [] && self::usageNeedsReview((int) $student->id, $plans)) {
+                return [null, '方案堂數要先核對，請看課程管理再回覆'];
+            }
             $balances = $this->balances->forCourses($courses->pluck('ID')->all());
             $groups = [];
             foreach ($courses as $course) {
                 $id = (int) $course->ID;
                 $balance = $balances[$id] ?? null;
                 $plan = $balance['package_id'] ?? null;
+                if ((int) $course->PackageID > 0 && (int) $course->PackageID !== (int) $plan) {
+                    return [null, '方案歸屬要先核對，請看課程管理再回覆'];
+                }
                 if ($balance !== null && $plan === null && $course->ScheduleMode !== 'count') {
                     $groups["c{$id}"] = [[$course->displaySubjectName()], '月結，不算剩餘堂數'];
                     continue;
