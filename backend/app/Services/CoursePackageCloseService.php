@@ -16,11 +16,7 @@ use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
-/**
- * #6627: close an exhausted count-mode shared package together with its open/paused member contracts,
- * plus dedicated audited inverse (`undo`) bound to the close event's `correlation_id` restore_payload.
- * Dry-run by default; writes nothing to money, rates, counters, EndDate, lessons or ledgers.
- */
+/** #6627: atomic close + dedicated audit-bound undo for exhausted count-mode shared packages. */
 final class CoursePackageCloseService
 {
     public function __construct(
@@ -30,17 +26,11 @@ final class CoursePackageCloseService
     }
 
     /**
-     * @param list<int>|null $campusIds null = super_admin (every campus); empty array = no campus access
+     * @param list<int>|null $campusIds null = super_admin; empty = no campus access
      * @return array{status: int, body: array<string, mixed>}
      */
-    public function run(
-        int $packageId,
-        ?array $campusIds,
-        int $actorId,
-        string $reason,
-        bool $dryRun,
-        ?string $previewToken = null,
-    ): array {
+    public function run(int $packageId, ?array $campusIds, int $actorId, string $reason, bool $dryRun, ?string $previewToken = null): array
+    {
         return DB::transaction(function () use ($packageId, $campusIds, $actorId, $reason, $dryRun, $previewToken): array {
             $pkg = CoursePackage::query()->whereKey($packageId)->lockForUpdate()->first();
             if (!$pkg instanceof CoursePackage) {
@@ -50,18 +40,10 @@ final class CoursePackageCloseService
                 return ['status' => 403, 'body' => ['message' => 'Forbidden']];
             }
 
-            $members = StudentClass::query()
-                ->where('PackageID', $pkg->id)
-                ->orderBy('ID')
-                ->lockForUpdate()
-                ->get();
-
+            $members = StudentClass::query()->where('PackageID', $pkg->id)->orderBy('ID')->lockForUpdate()->get();
             $pkgStudentId = (int) $pkg->student_id;
             $pkgCampusId = (int) $pkg->campus_id;
-            $studentCampus = Student::withoutGlobalScope(OperationalTenantScope::class)
-                ->whereKey($pkgStudentId)
-                ->sharedLock()
-                ->value('CampusID');
+            $studentCampus = Student::withoutGlobalScope(OperationalTenantScope::class)->whereKey($pkgStudentId)->sharedLock()->value('CampusID');
 
             $refusals = [];
             $addRefusal = static function (string $code, string $message, array $extra = []) use (&$refusals): void {
@@ -77,7 +59,6 @@ final class CoursePackageCloseService
             if ($members->isEmpty()) {
                 $addRefusal('no_members', '方案底下沒有任何成員合約');
             }
-
             $hasForeignMember = $members->contains(static fn (StudentClass $m): bool => (int) $m->StudentID !== $pkgStudentId);
             if ($hasForeignMember) {
                 $addRefusal('mixed_student_package', '方案連到其他學生的合約，需先釐清歸屬');
@@ -95,8 +76,7 @@ final class CoursePackageCloseService
             $ownMemberIds = $ownMembers->pluck('ID')->map(static fn ($v): int => (int) $v)->all();
 
             $lockedMutableCount = $ownMembers->filter(
-                static fn (StudentClass $m): bool => ((int) $m->Stop === 0 || $m->closed_reason === null || trim((string) $m->closed_reason) === '')
-                    && $m->isUsageSettlementLocked()
+                static fn (StudentClass $m): bool => ((int) $m->Stop === 0 || $m->closed_reason === null || trim((string) $m->closed_reason) === '') && $m->isUsageSettlementLocked()
             )->count();
             if ($lockedMutableCount > 0) {
                 $addRefusal('member_settlement_locked', '有成員合約已鎖定結算狀態，無法直接整包結束', ['count' => $lockedMutableCount]);
@@ -116,137 +96,74 @@ final class CoursePackageCloseService
 
             if ($ownMemberIds !== []) {
                 $today = Carbon::today()->toDateString();
-                $futureCount = ClassSession::query()
-                    ->whereIn('StudentClassID', $ownMemberIds)
+                $futureCount = ClassSession::query()->whereIn('StudentClassID', $ownMemberIds)
                     ->whereDate('SessionDate', '>=', $today)
                     ->whereRaw("LOWER(TRIM(COALESCE(Status, ''))) NOT IN ('cancelled', 'voided')")
-                    ->sharedLock()
-                    ->count();
+                    ->sharedLock()->count();
                 if ($futureCount > 0) {
                     $addRefusal('has_future_sessions', "仍有 {$futureCount} 堂未來排課，請先處理後再結束", ['count' => $futureCount]);
                 }
 
                 $nowStr = now()->format('Y-m-d H:i:s');
-                $pastUnrecordedIds = ContractSessionSchedule::pastUnrecordedQuery()
-                    ->whereIn('cs.StudentClassID', $ownMemberIds)
-                    ->sharedLock()
-                    ->pluck('cs.id')
-                    ->map(static fn ($id): int => (int) $id)
-                    ->all();
-                $endedUnmarkedIds = ClassSession::query()
-                    ->whereIn('StudentClassID', $ownMemberIds)
-                    ->endedUnmarked($nowStr)
-                    ->sharedLock()
-                    ->pluck('id')
-                    ->map(static fn ($id): int => (int) $id)
-                    ->all();
-                $pastPendingIds = ClassSession::query()
-                    ->whereIn('StudentClassID', $ownMemberIds)
-                    ->whereDate('SessionDate', '<', $today)
-                    ->whereRaw("LOWER(TRIM(COALESCE(Status, ''))) IN ('rescheduled', 'leave_requested')")
-                    ->sharedLock()
-                    ->pluck('id')
-                    ->map(static fn ($id): int => (int) $id)
-                    ->all();
-                $totalPastUnmarked = count(array_unique(array_merge($pastUnrecordedIds, $endedUnmarkedIds, $pastPendingIds)));
-                if ($totalPastUnmarked > 0) {
-                    $addRefusal('has_past_unmarked_sessions', "仍有 {$totalPastUnmarked} 堂過期未點名或待處理的課，請先處理後再結束", ['count' => $totalPastUnmarked]);
+                $pastIds = array_unique(array_merge(
+                    ContractSessionSchedule::pastUnrecordedQuery()->whereIn('cs.StudentClassID', $ownMemberIds)->sharedLock()->pluck('cs.id')->map(static fn ($id): int => (int) $id)->all(),
+                    ClassSession::query()->whereIn('StudentClassID', $ownMemberIds)->endedUnmarked($nowStr)->sharedLock()->pluck('id')->map(static fn ($id): int => (int) $id)->all(),
+                    ClassSession::query()->whereIn('StudentClassID', $ownMemberIds)->whereDate('SessionDate', '<', $today)
+                        ->whereRaw("LOWER(TRIM(COALESCE(Status, ''))) IN ('rescheduled', 'leave_requested')")->sharedLock()->pluck('id')->map(static fn ($id): int => (int) $id)->all(),
+                ));
+                if ($pastIds !== []) {
+                    $cnt = count($pastIds);
+                    $addRefusal('has_past_unmarked_sessions', "仍有 {$cnt} 堂過期未點名或待處理的課，請先處理後再結束", ['count' => $cnt]);
                 }
             }
 
             $packageBefore = [
-                'id' => (int) $pkg->id,
-                'stop' => (bool) $pkg->stop,
-                'closed_reason' => $pkg->closed_reason,
-                'purchased_sessions' => $balance['purchased'] ?? null,
-                'used_sessions' => $balance['used'] ?? null,
-                'remaining_sessions' => $balance['remaining'] ?? null,
+                'id' => (int) $pkg->id, 'stop' => (bool) $pkg->stop, 'closed_reason' => $pkg->closed_reason,
+                'purchased_sessions' => $balance['purchased'] ?? null, 'used_sessions' => $balance['used'] ?? null, 'remaining_sessions' => $balance['remaining'] ?? null,
             ];
             $packageWillChange = !$pkg->stop || $pkg->closed_reason === null;
 
             $memberPayloads = [];
             $toCloseMembers = [];
-            $anyPendingReconciliation = false;
+            $anyPending = false;
             foreach ($ownMembers as $m) {
-                $isAlreadyClosed = (int) $m->Stop === 1 && $m->closed_reason !== null && trim((string) $m->closed_reason) !== '';
-                $willChange = !$isAlreadyClosed;
-                $memberTargetReason = null;
+                $alreadyClosed = (int) $m->Stop === 1 && $m->closed_reason !== null && trim((string) $m->closed_reason) !== '';
+                $willChange = !$alreadyClosed;
+                $targetReason = null;
                 if ($willChange) {
-                    $needsReconciliation = $this->renewals->courseNeedsPaymentReconciliation($m);
-                    $memberTargetReason = $needsReconciliation ? 'settled_pending' : 'completed';
-                    $anyPendingReconciliation = $anyPendingReconciliation || $needsReconciliation;
-                    $toCloseMembers[] = [
-                        'member' => $m,
-                        'before_stop' => (int) $m->Stop,
-                        'before_closed_reason' => $m->closed_reason,
-                        'closed_reason' => $memberTargetReason,
-                    ];
+                    $needsRec = $this->renewals->courseNeedsPaymentReconciliation($m);
+                    $targetReason = $needsRec ? 'settled_pending' : 'completed';
+                    $anyPending = $anyPending || $needsRec;
+                    $toCloseMembers[] = ['member' => $m, 'before_stop' => (int) $m->Stop, 'before_closed_reason' => $m->closed_reason, 'closed_reason' => $targetReason];
                 } elseif ($m->closed_reason === 'settled_pending') {
-                    $anyPendingReconciliation = true;
+                    $anyPending = true;
                 }
                 $memberPayloads[] = [
-                    'student_class_id' => (int) $m->ID,
-                    'subject_id' => (int) $m->SubjectID,
-                    'will_change' => $willChange,
-                    'before' => [
-                        'stop' => (bool) $m->Stop,
-                        'closed_reason' => $m->closed_reason,
-                    ],
-                    'after' => [
-                        'stop' => $willChange ? true : (bool) $m->Stop,
-                        'closed_reason' => $willChange ? $memberTargetReason : $m->closed_reason,
-                    ],
+                    'student_class_id' => (int) $m->ID, 'subject_id' => (int) $m->SubjectID, 'will_change' => $willChange,
+                    'before' => ['stop' => (bool) $m->Stop, 'closed_reason' => $m->closed_reason],
+                    'after' => ['stop' => $willChange ? true : (bool) $m->Stop, 'closed_reason' => $willChange ? $targetReason : $m->closed_reason],
                 ];
             }
 
-            $targetPkgClosedReason = $pkg->closed_reason ?? ($anyPendingReconciliation ? 'settled_pending' : 'completed');
-
+            $targetPkgClosedReason = $pkg->closed_reason ?? ($anyPending ? 'settled_pending' : 'completed');
             if (!$packageWillChange && $toCloseMembers === []) {
                 $addRefusal('already_closed', '方案與所有成員合約皆已結束，無須重複操作');
             }
 
-            $eligible = $refusals === [];
-            $packageAfter = [
-                'id' => (int) $pkg->id,
-                'stop' => $eligible ? true : (bool) $pkg->stop,
-                'closed_reason' => $eligible ? $targetPkgClosedReason : $pkg->closed_reason,
-                'purchased_sessions' => $balance['purchased'] ?? null,
-                'used_sessions' => $balance['used'] ?? null,
-                'remaining_sessions' => $balance['remaining'] ?? null,
-            ];
-
-            if (!$eligible) {
+            if ($refusals !== []) {
                 return [
                     'status' => $dryRun ? 200 : 422,
-                    'body' => [
-                        'dry_run' => $dryRun,
-                        'eligible' => false,
-                        'refusals' => $refusals,
-                        'package' => ['before' => $packageBefore, 'after' => $packageBefore],
-                        'members' => $ownershipClean ? $memberPayloads : [],
-                    ],
+                    'body' => ['dry_run' => $dryRun, 'eligible' => false, 'refusals' => $refusals, 'package' => ['before' => $packageBefore, 'after' => $packageBefore], 'members' => $ownershipClean ? $memberPayloads : []],
                 ];
             }
 
-            [$expectedToken, $ledgerStats, $sessionStats] = $this->computePreviewToken(
-                $pkg,
-                (int) $studentCampus,
-                $balance,
-                $ownMembers,
-                $memberPayloads,
-                $ownMemberIds
-            );
+            $packageAfter = [
+                'id' => (int) $pkg->id, 'stop' => true, 'closed_reason' => $targetPkgClosedReason,
+                'purchased_sessions' => $balance['purchased'] ?? null, 'used_sessions' => $balance['used'] ?? null, 'remaining_sessions' => $balance['remaining'] ?? null,
+            ];
+            [$expectedToken, $ledgerStats, $sessionStats] = $this->computePreviewToken($pkg, (int) $studentCampus, $balance, $ownMembers, $memberPayloads, $ownMemberIds);
             if (!$dryRun && ($previewToken === null || !hash_equals($expectedToken, $previewToken))) {
-                // Never issue a fresh write token on 409; caller must run a new dry_run preview first.
-                return [
-                    'status' => 409,
-                    'body' => [
-                        'dry_run' => false,
-                        'eligible' => false,
-                        'code' => 'stale_preview',
-                        'message' => '方案狀態已於預覽後變動或缺少預覽憑證，請重新預覽後再確認',
-                    ],
-                ];
+                return ['status' => 409, 'body' => ['dry_run' => false, 'eligible' => false, 'code' => 'stale_preview', 'message' => '方案狀態已於預覽後變動或缺少預覽憑證，請重新預覽後再確認']];
             }
 
             $correlationId = null;
@@ -255,119 +172,57 @@ final class CoursePackageCloseService
                 $pkgBeforeClosedReason = $pkg->closed_reason;
                 if ($packageWillChange) {
                     $pkg->stop = true;
-                    if ($pkg->closed_reason === null) {
-                        $pkg->closed_reason = $targetPkgClosedReason;
-                    }
+                    $pkg->closed_reason ??= $targetPkgClosedReason;
                     $pkg->save();
                 }
 
-                $closedCount = 0;
                 $correlationId = (string) Str::uuid();
                 $reasonMeta = $reason !== '' ? ['reason_hash' => sha1($reason)] : [];
                 $memberRestoreRows = [];
                 foreach ($toCloseMembers as $item) {
                     $m = $item['member'];
-                    $memberCloseReason = $item['closed_reason'];
-                    $wasPaused = $item['before_stop'] === 1;
                     $m->setAttribute('Stop', 1);
-                    $m->closed_reason = $memberCloseReason;
+                    $m->closed_reason = $item['closed_reason'];
                     $m->save();
-                    $closedCount++;
                     $memberRestoreRows[] = [
-                        'id' => (int) $m->ID,
-                        'before_stop' => $item['before_stop'],
-                        'before_closed_reason' => $item['before_closed_reason'],
-                        'after_stop' => 1,
-                        'after_closed_reason' => $memberCloseReason,
+                        'id' => (int) $m->ID, 'before_stop' => $item['before_stop'], 'before_closed_reason' => $item['before_closed_reason'],
+                        'after_stop' => 1, 'after_closed_reason' => $item['closed_reason'],
                     ];
-
                     SecurityAuditEvent::append('student_class.closed', 'success', [
-                        'correlation_id' => $correlationId,
-                        'actor_type' => 'user',
-                        'actor_id' => $actorId > 0 ? $actorId : null,
-                        'subject_type' => 'student_class',
-                        'subject_id' => $m->getKey(),
-                        'campus_id' => $pkgCampusId,
-                    ], [
-                        'reason_code' => $memberCloseReason,
-                        'source' => StudentClass::END_SOURCE_STAFF,
-                        'was_paused' => $wasPaused,
-                    ] + $reasonMeta, true);
+                        'correlation_id' => $correlationId, 'actor_type' => 'user', 'actor_id' => $actorId > 0 ? $actorId : null,
+                        'subject_type' => 'student_class', 'subject_id' => $m->getKey(), 'campus_id' => $pkgCampusId,
+                    ], ['reason_code' => $item['closed_reason'], 'source' => StudentClass::END_SOURCE_STAFF, 'was_paused' => $item['before_stop'] === 1] + $reasonMeta, true);
                 }
 
-                // PII-free restore snapshot (only numeric IDs, flags, closed_reason enums, aggregate counts).
                 $restorePayload = json_encode([
                     'v' => 1,
-                    'pkg' => [
-                        'id' => (int) $pkg->id,
-                        'changed' => $packageWillChange,
-                        'before_stop' => $pkgBeforeStop,
-                        'before_closed_reason' => $pkgBeforeClosedReason,
-                        'after_stop' => (bool) $pkg->stop,
-                        'after_closed_reason' => $pkg->closed_reason,
-                    ],
-                    'members' => $memberRestoreRows,
-                    'all_member_ids' => $ownMemberIds,
-                    'ledger' => $ledgerStats,
-                    'sessions' => $sessionStats,
+                    'pkg' => ['id' => (int) $pkg->id, 'changed' => $packageWillChange, 'before_stop' => $pkgBeforeStop, 'before_closed_reason' => $pkgBeforeClosedReason, 'after_stop' => (bool) $pkg->stop, 'after_closed_reason' => $pkg->closed_reason],
+                    'members' => $memberRestoreRows, 'all_member_ids' => $ownMemberIds, 'ledger' => $ledgerStats, 'sessions' => $sessionStats,
                 ], JSON_THROW_ON_ERROR);
 
                 SecurityAuditEvent::append('course_package.closed', 'success', [
-                    'correlation_id' => $correlationId,
-                    'actor_type' => 'user',
-                    'actor_id' => $actorId > 0 ? $actorId : null,
-                    'subject_type' => 'course_package',
-                    'subject_id' => $pkg->getKey(),
-                    'campus_id' => $pkgCampusId,
-                ], [
-                    'reason_code' => (string) $pkg->closed_reason,
-                    'source' => StudentClass::END_SOURCE_STAFF,
-                    'row_count' => $closedCount,
-                    'restore_payload' => $restorePayload,
-                ] + $reasonMeta, true);
+                    'correlation_id' => $correlationId, 'actor_type' => 'user', 'actor_id' => $actorId > 0 ? $actorId : null,
+                    'subject_type' => 'course_package', 'subject_id' => $pkg->getKey(), 'campus_id' => $pkgCampusId,
+                ], ['reason_code' => (string) $pkg->closed_reason, 'source' => StudentClass::END_SOURCE_STAFF, 'row_count' => count($memberRestoreRows), 'restore_payload' => $restorePayload] + $reasonMeta, true);
             }
 
             return [
                 'status' => 200,
-                'body' => [
-                    'dry_run' => $dryRun,
-                    'eligible' => true,
-                    'refusals' => [],
-                    'package' => ['before' => $packageBefore, 'after' => $packageAfter],
-                    'members' => $memberPayloads,
-                ] + ($dryRun
-                    ? ['preview_token' => $expectedToken]
-                    : ['correlation_id' => $correlationId]),
+                'body' => ['dry_run' => $dryRun, 'eligible' => true, 'refusals' => [], 'package' => ['before' => $packageBefore, 'after' => $packageAfter], 'members' => $memberPayloads]
+                    + ($dryRun ? ['preview_token' => $expectedToken] : ['correlation_id' => $correlationId]),
             ];
         }, DeadlockRetry::ATTEMPTS);
     }
 
     /**
-     * Dedicated audited inverse for `POST /api/v1/course-packages/{id}/close`.
-     * Restores ONLY the exact `stop` and `closed_reason` fields modified by `$targetCorrelationId`,
-     * never touching `ClassSession`, `EndDate`, `PackageSessionLedger`, or pre-existing closed members.
+     * Dedicated audited inverse restoring ONLY exact package/member `stop` & `closed_reason` changed by `$targetCorrelationId`.
      *
      * @param list<int>|null $campusIds
      * @return array{status: int, body: array<string, mixed>}
      */
-    public function undo(
-        int $packageId,
-        ?array $campusIds,
-        int $actorId,
-        string $targetCorrelationId,
-        string $reason,
-        bool $dryRun,
-        ?string $previewToken = null,
-    ): array {
-        return DB::transaction(function () use (
-            $packageId,
-            $campusIds,
-            $actorId,
-            $targetCorrelationId,
-            $reason,
-            $dryRun,
-            $previewToken,
-        ): array {
+    public function undo(int $packageId, ?array $campusIds, int $actorId, string $targetCorrelationId, string $reason, bool $dryRun, ?string $previewToken = null): array
+    {
+        return DB::transaction(function () use ($packageId, $campusIds, $actorId, $targetCorrelationId, $reason, $dryRun, $previewToken): array {
             $pkg = CoursePackage::query()->whereKey($packageId)->lockForUpdate()->first();
             if (!$pkg instanceof CoursePackage) {
                 return ['status' => 404, 'body' => ['message' => '找不到方案']];
@@ -376,19 +231,10 @@ final class CoursePackageCloseService
                 return ['status' => 403, 'body' => ['message' => 'Forbidden']];
             }
 
-            $members = StudentClass::query()
-                ->where('PackageID', $pkg->id)
-                ->orderBy('ID')
-                ->lockForUpdate()
-                ->get();
-
+            $members = StudentClass::query()->where('PackageID', $pkg->id)->orderBy('ID')->lockForUpdate()->get();
             $pkgStudentId = (int) $pkg->student_id;
             $pkgCampusId = (int) $pkg->campus_id;
-            $studentCampus = Student::withoutGlobalScope(OperationalTenantScope::class)
-                ->whereKey($pkgStudentId)
-                ->sharedLock()
-                ->value('CampusID');
-
+            $studentCampus = Student::withoutGlobalScope(OperationalTenantScope::class)->whereKey($pkgStudentId)->sharedLock()->value('CampusID');
             if ($campusIds !== null && ($studentCampus === null || !in_array((int) $studentCampus, $campusIds, true))) {
                 return ['status' => 403, 'body' => ['message' => 'Forbidden']];
             }
@@ -397,25 +243,18 @@ final class CoursePackageCloseService
                 ->where('event_type', 'course_package.closed')
                 ->where('correlation_id', $targetCorrelationId)
                 ->where('subject_ref', SecurityAuditEvent::ref('course_package', $pkg->id))
-                ->sharedLock()
-                ->first();
+                ->sharedLock()->first();
             if ($closeAudit === null) {
                 return ['status' => 404, 'body' => ['message' => '找不到對應的整包結案稽核紀錄']];
             }
 
-            $alreadyUndone = DB::table('security_audit_events')
-                ->where('event_type', 'course_package.close_undone')
-                ->where('binding_ref', SecurityAuditEvent::ref('binding', $targetCorrelationId))
-                ->sharedLock()
-                ->exists();
-            if ($alreadyUndone) {
+            if (DB::table('security_audit_events')->where('event_type', 'course_package.close_undone')
+                ->where('binding_ref', SecurityAuditEvent::ref('binding', $targetCorrelationId))->sharedLock()->exists()) {
                 return ['status' => 409, 'body' => ['code' => 'already_undone', 'message' => '此筆整包結案已經復原過，不可重複執行']];
             }
 
             $meta = json_decode((string) ($closeAudit->metadata ?? '{}'), true);
-            $snapshot = is_array($meta) && is_string($meta['restore_payload'] ?? null)
-                ? json_decode($meta['restore_payload'], true)
-                : null;
+            $snapshot = is_array($meta) && is_string($meta['restore_payload'] ?? null) ? json_decode($meta['restore_payload'], true) : null;
             if (!is_array($snapshot) || !is_array($snapshot['pkg'] ?? null) || !is_array($snapshot['members'] ?? null)) {
                 return ['status' => 422, 'body' => ['eligible' => false, 'refusals' => [['code' => 'missing_restore_snapshot', 'message' => '此筆結案紀錄缺少完整復原快照，無法自動復原']]]];
             }
@@ -425,8 +264,7 @@ final class CoursePackageCloseService
                 $refusals[] = ['code' => $code, 'message' => $message] + $extra;
             };
 
-            $hasForeignMember = $members->contains(static fn (StudentClass $m): bool => (int) $m->StudentID !== $pkgStudentId);
-            if ($hasForeignMember) {
+            if ($members->contains(static fn (StudentClass $m): bool => (int) $m->StudentID !== $pkgStudentId)) {
                 $addRefusal('mixed_student_package', '方案連到其他學生的合約，無法自動復原');
             }
             if ($studentCampus === null || (int) $studentCampus !== $pkgCampusId) {
@@ -437,10 +275,8 @@ final class CoursePackageCloseService
             if ((bool) $pkg->stop !== (bool) $pkgSnap['after_stop'] || $pkg->closed_reason !== $pkgSnap['after_closed_reason']) {
                 $addRefusal('package_state_changed', '方案狀態於結案後已有其他異動，無法自動復原');
             }
-
             $currentMemberIds = $members->pluck('ID')->map(static fn ($v): int => (int) $v)->values()->all();
-            $expectedAllIds = array_map('intval', (array) ($snapshot['all_member_ids'] ?? []));
-            if ($currentMemberIds !== $expectedAllIds) {
+            if ($currentMemberIds !== array_map('intval', (array) ($snapshot['all_member_ids'] ?? []))) {
                 $addRefusal('package_members_changed', '方案成員清單於結案後已有增減，無法自動復原');
             }
 
@@ -458,11 +294,7 @@ final class CoursePackageCloseService
                     $addRefusal('member_state_changed', "成員合約 #{$mid} 於結案後已有其他異動，無法自動復原", ['student_class_id' => $mid]);
                     continue;
                 }
-                $toRestoreMembers[] = [
-                    'member' => $member,
-                    'before_stop' => (int) $mSnap['before_stop'],
-                    'before_closed_reason' => $mSnap['before_closed_reason'],
-                ];
+                $toRestoreMembers[] = ['member' => $member, 'before_stop' => (int) $mSnap['before_stop'], 'before_closed_reason' => $mSnap['before_closed_reason']];
                 $memberUndoPayloads[] = [
                     'student_class_id' => $mid,
                     'before' => ['stop' => (bool) $member->Stop, 'closed_reason' => $member->closed_reason],
@@ -479,49 +311,21 @@ final class CoursePackageCloseService
             }
 
             $packageBefore = ['id' => (int) $pkg->id, 'stop' => (bool) $pkg->stop, 'closed_reason' => $pkg->closed_reason];
-            $packageAfter = [
-                'id' => (int) $pkg->id,
-                'stop' => (bool) $pkgSnap['before_stop'],
-                'closed_reason' => $pkgSnap['before_closed_reason'],
-            ];
-
+            $packageAfter = ['id' => (int) $pkg->id, 'stop' => (bool) $pkgSnap['before_stop'], 'closed_reason' => $pkgSnap['before_closed_reason']];
             if ($refusals !== []) {
                 return [
                     'status' => $dryRun ? 200 : 422,
-                    'body' => [
-                        'dry_run' => $dryRun,
-                        'eligible' => false,
-                        'refusals' => $refusals,
-                        'undone_correlation_id' => $targetCorrelationId,
-                        'package' => ['before' => $packageBefore, 'after' => $packageBefore],
-                        'members' => $memberUndoPayloads,
-                    ],
+                    'body' => ['dry_run' => $dryRun, 'eligible' => false, 'refusals' => $refusals, 'undone_correlation_id' => $targetCorrelationId, 'package' => ['before' => $packageBefore, 'after' => $packageBefore], 'members' => $memberUndoPayloads],
                 ];
             }
 
-            $undoPayload = [
-                'op' => 'undo',
-                'target_correlation_id' => $targetCorrelationId,
-                'pkg' => $packageBefore,
-                'members' => $memberUndoPayloads,
-                'ledger' => $ledgerStats,
-                'sessions' => $sessionStats,
-            ];
             $expectedToken = hash_hmac(
                 'sha256',
-                json_encode($undoPayload, JSON_THROW_ON_ERROR),
+                json_encode(['op' => 'undo', 'target_correlation_id' => $targetCorrelationId, 'pkg' => $packageBefore, 'members' => $memberUndoPayloads, 'ledger' => $ledgerStats, 'sessions' => $sessionStats], JSON_THROW_ON_ERROR),
                 (string) (config('app.key') ?: 'alltrue-course-package-close-preview-v1')
             );
             if (!$dryRun && ($previewToken === null || !hash_equals($expectedToken, $previewToken))) {
-                return [
-                    'status' => 409,
-                    'body' => [
-                        'dry_run' => false,
-                        'eligible' => false,
-                        'code' => 'stale_preview',
-                        'message' => '復原預覽已過期或缺少預覽憑證，請重新預覽後再確認',
-                    ],
-                ];
+                return ['status' => 409, 'body' => ['dry_run' => false, 'eligible' => false, 'code' => 'stale_preview', 'message' => '復原預覽已過期或缺少預覽憑證，請重新預覽後再確認']];
             }
 
             $undoCorrelationId = null;
@@ -533,56 +337,26 @@ final class CoursePackageCloseService
                     $pkg->closed_reason = $pkgSnap['before_closed_reason'];
                     $pkg->save();
                 }
-
-                $restoredCount = 0;
                 foreach ($toRestoreMembers as $item) {
                     $m = $item['member'];
                     $m->setAttribute('Stop', $item['before_stop']);
                     $m->closed_reason = $item['before_closed_reason'];
                     $m->save();
-                    $restoredCount++;
-
                     SecurityAuditEvent::append('student_class.close_undone', 'success', [
-                        'correlation_id' => $undoCorrelationId,
-                        'binding_id' => $targetCorrelationId,
-                        'actor_type' => 'user',
-                        'actor_id' => $actorId > 0 ? $actorId : null,
-                        'subject_type' => 'student_class',
-                        'subject_id' => $m->getKey(),
-                        'campus_id' => $pkgCampusId,
-                    ], [
-                        'reason_code' => 'close_undone',
-                        'source' => StudentClass::END_SOURCE_STAFF,
-                    ] + $reasonMeta, true);
+                        'correlation_id' => $undoCorrelationId, 'binding_id' => $targetCorrelationId, 'actor_type' => 'user',
+                        'actor_id' => $actorId > 0 ? $actorId : null, 'subject_type' => 'student_class', 'subject_id' => $m->getKey(), 'campus_id' => $pkgCampusId,
+                    ], ['reason_code' => 'close_undone', 'source' => StudentClass::END_SOURCE_STAFF] + $reasonMeta, true);
                 }
-
                 SecurityAuditEvent::append('course_package.close_undone', 'success', [
-                    'correlation_id' => $undoCorrelationId,
-                    'binding_id' => $targetCorrelationId,
-                    'actor_type' => 'user',
-                    'actor_id' => $actorId > 0 ? $actorId : null,
-                    'subject_type' => 'course_package',
-                    'subject_id' => $pkg->getKey(),
-                    'campus_id' => $pkgCampusId,
-                ], [
-                    'reason_code' => 'close_undone',
-                    'source' => StudentClass::END_SOURCE_STAFF,
-                    'row_count' => $restoredCount,
-                ] + $reasonMeta, true);
+                    'correlation_id' => $undoCorrelationId, 'binding_id' => $targetCorrelationId, 'actor_type' => 'user',
+                    'actor_id' => $actorId > 0 ? $actorId : null, 'subject_type' => 'course_package', 'subject_id' => $pkg->getKey(), 'campus_id' => $pkgCampusId,
+                ], ['reason_code' => 'close_undone', 'source' => StudentClass::END_SOURCE_STAFF, 'row_count' => count($toRestoreMembers)] + $reasonMeta, true);
             }
 
             return [
                 'status' => 200,
-                'body' => [
-                    'dry_run' => $dryRun,
-                    'eligible' => true,
-                    'refusals' => [],
-                    'undone_correlation_id' => $targetCorrelationId,
-                    'package' => ['before' => $packageBefore, 'after' => $packageAfter],
-                    'members' => $memberUndoPayloads,
-                ] + ($dryRun
-                    ? ['preview_token' => $expectedToken]
-                    : ['correlation_id' => $undoCorrelationId]),
+                'body' => ['dry_run' => $dryRun, 'eligible' => true, 'refusals' => [], 'undone_correlation_id' => $targetCorrelationId, 'package' => ['before' => $packageBefore, 'after' => $packageAfter], 'members' => $memberUndoPayloads]
+                    + ($dryRun ? ['preview_token' => $expectedToken] : ['correlation_id' => $undoCorrelationId]),
             ];
         }, DeadlockRetry::ATTEMPTS);
     }
@@ -593,85 +367,42 @@ final class CoursePackageCloseService
      */
     private function readAggregateStats(int $packageId, array $ownMemberIds): array
     {
-        $ledgerRow = DB::table('package_session_ledger')
-            ->where('package_id', $packageId)
-            ->sharedLock()
-            ->selectRaw('COUNT(*) as cnt, COALESCE(MAX(id), 0) as max_id, COALESCE(SUM(delta), 0) as net')
-            ->first();
+        $ledgerRow = DB::table('package_session_ledger')->where('package_id', $packageId)->sharedLock()
+            ->selectRaw('COUNT(*) as cnt, COALESCE(MAX(id), 0) as max_id, COALESCE(SUM(delta), 0) as net')->first();
         $sessionRow = $ownMemberIds !== []
-            ? DB::table('ClassSession')
-                ->whereIn('StudentClassID', $ownMemberIds)
-                ->sharedLock()
-                ->selectRaw('COUNT(*) as cnt, COALESCE(MAX(id), 0) as max_id')
-                ->first()
+            ? DB::table('ClassSession')->whereIn('StudentClassID', $ownMemberIds)->sharedLock()->selectRaw('COUNT(*) as cnt, COALESCE(MAX(id), 0) as max_id')->first()
             : null;
 
         return [
-            [
-                'cnt' => (int) ($ledgerRow->cnt ?? 0),
-                'max_id' => (int) ($ledgerRow->max_id ?? 0),
-                'net' => (int) ($ledgerRow->net ?? 0),
-            ],
-            [
-                'cnt' => (int) ($sessionRow->cnt ?? 0),
-                'max_id' => (int) ($sessionRow->max_id ?? 0),
-            ],
+            ['cnt' => (int) ($ledgerRow->cnt ?? 0), 'max_id' => (int) ($ledgerRow->max_id ?? 0), 'net' => (int) ($ledgerRow->net ?? 0)],
+            ['cnt' => (int) ($sessionRow->cnt ?? 0), 'max_id' => (int) ($sessionRow->max_id ?? 0)],
         ];
     }
 
     /**
-     * Bind confirm execution to exact locked package, member, session, and ledger state observed during preview.
-     *
      * @param  array{purchased: int, used: int, remaining: int, overused: int}|null  $balance
      * @param  \Illuminate\Support\Collection<int, StudentClass>  $ownMembers
      * @param  list<array<string, mixed>>  $memberPayloads
      * @param  list<int>  $ownMemberIds
      * @return array{0: string, 1: array{cnt: int, max_id: int, net: int}, 2: array{cnt: int, max_id: int}}
      */
-    private function computePreviewToken(
-        CoursePackage $pkg,
-        int $studentCampusId,
-        ?array $balance,
-        $ownMembers,
-        array $memberPayloads,
-        array $ownMemberIds,
-    ): array {
+    private function computePreviewToken(CoursePackage $pkg, int $studentCampusId, ?array $balance, $ownMembers, array $memberPayloads, array $ownMemberIds): array
+    {
         [$ledgerStats, $sessionStats] = $this->readAggregateStats($pkg->id, $ownMemberIds);
-
         $payload = [
-            'pkg' => [
-                'id' => (int) $pkg->id,
-                'student_id' => (int) $pkg->student_id,
-                'campus_id' => (int) $pkg->campus_id,
-                'student_campus_id' => $studentCampusId,
-                'stop' => (bool) $pkg->stop,
-                'closed_reason' => $pkg->closed_reason,
-                'paid' => (bool) $pkg->paid,
-                'total_sessions' => (int) $pkg->total_sessions,
-            ],
-            'balance' => $balance,
-            'ledger' => $ledgerStats,
-            'sessions' => $sessionStats,
-            'members' => $ownMembers->map(static fn (StudentClass $m): array => [
-                'id' => (int) $m->ID,
-                'stop' => (int) $m->Stop,
-                'closed_reason' => $m->closed_reason,
-                'paid' => (bool) ($m->Paid ?? false),
-                'charge' => (float) ($m->Charge ?? 0),
-            ])->values()->all(),
+            'pkg' => ['id' => (int) $pkg->id, 'student_id' => (int) $pkg->student_id, 'campus_id' => (int) $pkg->campus_id, 'student_campus_id' => $studentCampusId, 'stop' => (bool) $pkg->stop, 'closed_reason' => $pkg->closed_reason, 'paid' => (bool) $pkg->paid, 'total_sessions' => (int) $pkg->total_sessions],
+            'balance' => $balance, 'ledger' => $ledgerStats, 'sessions' => $sessionStats,
+            'members' => $ownMembers->map(static fn (StudentClass $m): array => ['id' => (int) $m->ID, 'stop' => (int) $m->Stop, 'closed_reason' => $m->closed_reason, 'paid' => (bool) ($m->Paid ?? false), 'charge' => (float) ($m->Charge ?? 0)])->values()->all(),
             'plan' => $memberPayloads,
         ];
-
         $key = (string) (config('app.key') ?: 'alltrue-course-package-close-preview-v1');
 
         return [hash_hmac('sha256', json_encode($payload, JSON_THROW_ON_ERROR), $key), $ledgerStats, $sessionStats];
     }
 
-    /** True when any ledger entry on this package references another student's contract or lesson. */
     private function hasForeignLedgerEvidence(int $packageId, int $studentId): bool
     {
-        return PackageSessionLedger::query()
-            ->from('package_session_ledger as l')
+        return PackageSessionLedger::query()->from('package_session_ledger as l')
             ->leftJoin('StudentClass as sc', 'sc.ID', '=', 'l.student_class_id')
             ->leftJoin('ClassSession as cs', 'cs.id', '=', 'l.class_session_id')
             ->leftJoin('StudentClass as lsc', 'lsc.ID', '=', 'cs.StudentClassID')
@@ -680,7 +411,6 @@ final class CoursePackageCloseService
                 $q->where(static fn ($w) => $w->whereNotNull('sc.StudentID')->where('sc.StudentID', '<>', $studentId))
                     ->orWhere(static fn ($w) => $w->whereNotNull('lsc.StudentID')->where('lsc.StudentID', '<>', $studentId));
             })
-            ->sharedLock()
-            ->exists();
+            ->sharedLock()->exists();
     }
 }
