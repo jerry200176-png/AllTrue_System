@@ -314,7 +314,7 @@ class LearningRecordLearningLoopTest extends TestCase
     private function record(StudentClass $course, User $teacher, string $date, array $extra = [], string $start = '16:00'): LearningRecord
     {
         $end = sprintf('%02d:00', (int) substr($start, 0, 2) + 1);
-        $session = ClassSession::create([
+        $session = $this->lessonFromBeforeHeldGuard([
             'StudentClassID' => $course->ID, 'SessionDate' => $date, 'StartTime' => $start, 'EndTime' => $end,
             'Status' => 'completed', 'Note' => '',
         ]);

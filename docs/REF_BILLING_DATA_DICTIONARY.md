@@ -54,7 +54,7 @@
 
 ### 已知不一致（兩處算法不同，回答時要講明是哪一個）
 
-1. **營運摘要的 `unpaid_active_courses` 不等於「未繳」**：它用 `Paid` 標記，且把剩餘 ≤ 2 堂的課程也算進去（`BusinessDigestService::unpaidActiveCourses`）；主任簡報卻描述成「尚未確認入帳」。
+1. **帳務中心的「未繳」筆數不含「要開帳單」和「需核對」**：主任 AI 早會總覽、分校健康和營運摘要的 `unpaid_bills`／`awaiting_confirmation_bills`，就是帳務中心「未繳」「待確認入帳」的筆數（`TuitionListCounts`，2026-12-26 起，#6679；舊的 `unpaid_active_courses` 已移除）。每月帳單查詢（`billing_status_lookup`）只看單一月份的帳單，數字會不同。
 2. **哪些堂次狀態算「有上」不一致**：扣堂含 `attended`／`late`／`completed`；評量完成率的分母只含 `attended`／`late`（`AdoptionInsightsController`）；科目數的輔導時數只含 `attended`／`completed`，不含遲到（`FinanceController::subjectUnits`）。
 3. **剩餘 0 堂**：繳費提醒清單會列，低堂數通知只發 1–2 堂（程式註明是刻意的）。
 4. **剩餘堂數的顯示**：課程管理列表開頁時用實際上課紀錄重算（`StudentClassActivity::selfHealedUsage`），提醒清單讀存下來的 `RemainingSessions`；兩邊不同時視為需核對。

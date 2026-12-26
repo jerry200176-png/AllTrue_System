@@ -13,7 +13,8 @@ import { isLeaveStatus } from './sessionStatus.js';
  * A refusal carries `understood: true` when the words were clear and only the day or the timetable says no.
  */
 
-const TOKEN = /(?:(?<week>上上|上|這|本|下下|下)\s*個?\s*)?(?:週|周|星期|禮拜)\s*(?<dow>[一二三四五六日天])|(?<rel>大前天|前天|昨[天日晚]|今天|明天|後天)|(?<slash>\d+(?:\/\d+)+)|(?<month>\d{1,2})\s*月\s*(?<day>\d{1,2})\s*[日號]?|(?<part>上午|早上|中午|下午|傍晚|晚上)?\s*(?<hour>\d{1,2})\s*(?::\s*(?<minute>\d{2})|點\s*(?<past>半|\d{1,2}(?![\d/:月])\s*分?)?)|(?<leave>請假)|(?<move>(?:改期|改|調課|調|換|移)\s*[到至成為]?)/g;
+// 下週的星期五 and 下週五 denote one day. Keep the prefix on that day before whole-week parsing.
+const TOKEN = /(?:(?<week>上上|上|這|本|下下|下)\s*個?\s*(?:(?:週|周|星期|禮拜)\s*的?\s*)?)?(?:週|周|星期|禮拜)\s*(?<dow>[一二三四五六日天])|(?<rel>大前天|前天|昨[天日晚]|今天|明天|後天)|(?<slash>\d+(?:\/\d+)+)|(?<month>\d{1,2})\s*月\s*(?<day>\d{1,2})\s*[日號]?|(?<part>上午|早上|中午|下午|傍晚|晚上)?\s*(?<hour>\d{1,2})\s*(?::\s*(?<minute>\d{2})|點\s*(?<past>半|\d{1,2}(?![\d/:月])\s*分?)?)|(?<leave>請假)|(?<move>(?:改期|改|調課|調|換|移)\s*[到至成為]?)/g;
 const FILLER = /同學|學生|幫我|麻煩|謝謝|上課|時間|[請把將從要想的課那這堂節\s,、。.!]/g;
 const WEEKS = { 上上: -2, 上: -1, 這: 0, 本: 0, 下: 1, 下下: 2 };
 const DAYS = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 7, 天: 7 };

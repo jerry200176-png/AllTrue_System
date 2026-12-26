@@ -847,6 +847,7 @@
       :initial-student-id="schedulerInitialStudentId"
       :initial-teacher-id="schedulerInitialTeacherId"
       :allow-package-mode="true"
+      :reload-courses="loadCourses"
       :mode="schedulerMode"
       @cancel="showBackfillModal = false"
       @success="handleUniversalBackfillSuccess"

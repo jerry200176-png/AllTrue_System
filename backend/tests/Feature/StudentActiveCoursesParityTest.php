@@ -192,7 +192,7 @@ class StudentActiveCoursesParityTest extends TestCase
 
     private function attended(StudentClass $course): void
     {
-        ClassSession::create([
+        $this->lessonFromBeforeHeldGuard([
             'StudentClassID' => $course->ID, 'SessionDate' => now()->subDays(3)->toDateString(),
             'StartTime' => '16:00', 'EndTime' => '17:00', 'Status' => 'completed', 'Note' => '',
         ]);

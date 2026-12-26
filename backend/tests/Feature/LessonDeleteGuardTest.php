@@ -204,7 +204,7 @@ class LessonDeleteGuardTest extends TestCase
 
     private function makeLesson(int $courseId, string $date, string $status): ClassSession
     {
-        return ClassSession::create([
+        return $this->lessonFromBeforeHeldGuard([
             'StudentClassID' => $courseId, 'SessionDate' => $date,
             'StartTime' => '16:00:00', 'EndTime' => '18:00:00', 'Status' => $status,
         ]);

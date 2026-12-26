@@ -10,6 +10,7 @@
 |---|---|---|---|---|
 | **Sentry** | 前後端錯誤追蹤（`@sentry/vue`、`sentry/sentry-laravel`） | `SENTRY_LARAVEL_DSN`、`SENTRY_CSP_REPORT_KEY`（backend `.env.example`） | 中斷：失去錯誤可見度，不影響服務本身運作。外洩：DSN 外流可能被灌垃圾事件（noise），不含使用者資料外洩風險（Sentry SDK 設定需另查是否有 PII scrubbing） | Sentry 官方 SaaS，未見自架 |
 | **LINE Messaging API** | 家長/老師 LINE 綁定與通知（`LineID` 欄位、`StudentLineBinding` 資料表） | `LINE_CHANNEL_ACCESS_TOKEN`、`LINE_CHANNEL_SECRET`（backend `.env.example`） | 中斷：通知/綁定功能失效，核心排課/帳務不受影響。外洩：token 外流可被冒用發送訊息給已綁定使用者（釣魚風險）| webhook secret 見 #1139（`Campus.TelegramWebhookSecret` 對應的是 Telegram，非 LINE，兩者要分開追蹤） |
+| **OpenAI API** | 主任助理的規則聽不懂時，讀一句遮過的話（#6468；沒設金鑰就不會呼叫） | `OPENAI_API_KEY`（只在後端設定，見 `docs/REF_ASSISTANT_MODEL.md`） | 中斷：助理退回只用規則。外洩：金鑰可能被拿去用、產生費用；送出的內容不含姓名與電話 | 每月次數與用量上限、逾時 6 秒、固定格式回答；姓名與認不得的字送出前就拿掉 |
 | **Telegram Bot API** | 部分分校通知（`TelegramID`/`TelegramID1`/`TelegramID2` 欄位） | Bot token 未見於 `.env.example`，需另查 production 環境變數；`Campus.TelegramWebhookSecret` 目前為 NULL（**#1139 已追蹤此缺口——webhook 沒有 secret_token 驗證**） | 中斷：該管道通知失效。外洩：webhook 無 secret 驗證 = 任何人都可以偽造 webhook 呼叫，是本表中風險最高的一項 | ⚠️ 見 #1139，尚未修復 |
 | **Pusher**（`pusher/pusher-php-server`） | 即時廣播（`config/broadcasting.php`），前端 `chatRealtime.js` 走 `/api/v1/broadcasting/auth` | Pusher app key/secret，未見於檢查過的 `.env.example` 片段，需另查 | 中斷：即時聊天/通知退化為輪詢或無即時性，非核心功能中斷 | 標準 Pusher SaaS |
 | **UptimeRobot** | 外部健康檢查監控（主站 + `/health`），不依賴 GitHub runner | `UPTIMEROBOT_API_KEY`（依 `docs/OPERATIONS_RUNBOOK.md` 引用，未設定則略過告警） | 中斷：失去外部可用性監控視角（本身不是服務依賴，是監控依賴） | 已有 daily `pi-health.yml` + Pi 本機 cron 作為補位 |

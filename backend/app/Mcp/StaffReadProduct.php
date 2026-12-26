@@ -6,6 +6,7 @@ use App\Mcp\Tools\AuditedTool;
 use App\Services\StaffReads\BillingStatusLookup;
 use App\Services\StaffReads\DirectorBriefing;
 use App\Services\StaffReads\DirectorDay;
+use App\Services\StaffReads\ExamStudyPlanPreview;
 use App\Services\StaffReads\FindAvailableSlots;
 use App\Services\StaffReads\LeaveAndMakeupList;
 use App\Services\StaffReads\MyCampuses;
@@ -30,8 +31,8 @@ final class StaffReadProduct
             '你自己送出的回報：編號、處理進度和回覆時間（不含內容）'],
         ['director_day', DirectorDay::class, '今日點名摘要', '查台北今天授課分校的點名與預排，先用 whoami 確認單一分校。待點名含尚未開課及已結束待補登，不能相加。已處理含請假和缺席。', ['director', 'super_admin'],
             '今日點名：已點名、待點名、請假申請、改期與停課的堂數'],
-        ['director_briefing', DirectorBriefing::class, '分校班務總覽', '查單一分校今日點名、未來 7 天排課覆蓋、未入帳課程數與優先待處理事項（含 AllTrue 直達連結，無學生個資）。先用 whoami 確認分校編號。', ['director', 'super_admin'],
-            '分校班務總覽：未來 7 天堂數、還沒入帳的課程數、已繳費未排課的堂數與待處理事項'],
+        ['director_briefing', DirectorBriefing::class, '分校班務總覽', '查單一分校今日點名、未來 7 天排課覆蓋、未繳與待確認入帳筆數（和帳務中心相同）與優先待處理事項（含 AllTrue 直達連結，無學生個資）。先用 whoami 確認分校編號。', ['director', 'super_admin'],
+            '分校班務總覽：未來 7 天堂數、未繳和待確認入帳的筆數、已繳費未排課的堂數與待處理事項'],
         ['find_available_slots', FindAvailableSlots::class, '老師排課空檔', '查單一分校某日老師的可排課空檔與跨校忙碌容量，可指定老師姓名、時段與班型（老師姓名遮罩並附編號，無學生個資）。先用 whoami 確認分校編號。', ['director', 'super_admin'],
             '老師的空檔與忙碌時段，包含在其他分校的忙碌時段（姓名遮字，附編號）'],
         ['student_snapshot', StudentSnapshot::class, '學生現況快覽', '查單一分校指定學生（姓名關鍵字或編號）的在學課程、剩餘堂數、近期排課、近期請假與帳務摘要。師生姓名遮罩並附編號，不含聯絡或銀行個資。', ['director', 'super_admin'],
@@ -40,6 +41,8 @@ final class StaffReadProduct
             '請假與待補課名單：學生、老師、日期時間和處理進度（姓名遮字，附編號）'],
         ['billing_status_lookup', BillingStatusLookup::class, '分校帳務繳費狀態', '查單一分校指定月份帳單的已確認入帳、已回報待對帳與未繳狀態（不含預估與作廢帳單，學生姓名固定遮罩，已回報待對帳不得視為已繳）。', ['director', 'super_admin'],
             '每月帳單：每位學生的應繳、已繳金額、期限與繳費狀態，以及分校合計（姓名遮字，附編號）'],
+        ['exam_study_plan', ExamStudyPlanPreview::class, '學生段考讀書規劃', '依單一分校指定學生的學籍學校與年級，查詢已登記的未來段考日期、考前實際可上堂數與學習計畫倒排進度（含複習堂保留與缺堂預警；缺學校、缺段考或無學習計畫時明確標示，不猜測考期也不改課）。師生姓名遮罩並附編號。先用 whoami 確認分校編號。', ['director', 'super_admin'],
+            '學生段考讀書規劃：對照表內校名、已登記段考日期、各科考前課堂數與學習計畫倒排進度（姓名遮字，附編號）'],
     ];
 
     /** @return list<AuditedTool> */

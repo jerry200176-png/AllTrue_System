@@ -90,7 +90,7 @@ class StudentPlanUnitLessonApiTest extends TestCase
 
     private function lesson(?StudentClass $course = null, string $date = '2026-11-09'): ClassSession
     {
-        return ClassSession::create(['StudentClassID' => ($course ?? $this->course)->ID, 'SessionDate' => $date,
+        return $this->lessonFromBeforeHeldGuard(['StudentClassID' => ($course ?? $this->course)->ID, 'SessionDate' => $date,
             'StartTime' => '16:00:00', 'EndTime' => '17:00:00', 'Status' => 'attended']);
     }
 

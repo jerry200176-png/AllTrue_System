@@ -28,6 +28,20 @@ abstract class TestCase extends BaseTestCase
         $this->beforeApplicationDestroyed(static fn () => DB::swap($manager));
     }
 
+    /**
+     * #6665: a lesson saved without the student-overlap guards, for fixtures that need two held lessons in one slot, as
+     * rows from before the guard have.
+     *
+     * @param array<string, mixed> $attributes
+     */
+    protected function lessonFromBeforeHeldGuard(array $attributes): \App\Models\ClassSession
+    {
+        $lesson = (new \App\Models\ClassSession($attributes))->setAllowStudentOverlap();
+        $lesson->save();
+
+        return $lesson->setAllowStudentOverlap(false);
+    }
+
     private static bool $workerDbReady = false;
 
     /**

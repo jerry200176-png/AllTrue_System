@@ -46,6 +46,7 @@ Route::middleware(['role:super_admin'])->group(function () {
     Route::get('admin/billing-data-quality', [\App\Http\Controllers\BillingDataQualityController::class, 'index']);
     // 帳務中心重整 G3: what AI read (triage token) and which governed data operations were requested, last 30 days.
     Route::get('admin/ai-activity', [\App\Http\Controllers\AiActivityController::class, 'index']);
+    Route::get('admin/assistant-model-usage', [\App\Http\Controllers\ScheduleSentenceController::class, 'usage']); // #6468
 
     // ── Bug Reports (admin) ──
     Route::get('admin/bug-reports', [BugReportController::class, 'index']);
@@ -69,6 +70,8 @@ Route::middleware(['role:director,super_admin', 'require_password_change'])->gro
 });
 
 Route::middleware(['role:director,super_admin', 'require_campus', 'require_password_change'])->group(function () {
+    // #6468: a sentence the assistant's rules did not understand, read by a model that gets no name. Writes nothing.
+    Route::post('schedule-sentence/parse', [\App\Http\Controllers\ScheduleSentenceController::class, 'parse']);
     Route::get('admission-inquiries', [AdmissionInquiryController::class, 'index']);
     Route::get('admission-inquiries/{admissionInquiry}', [AdmissionInquiryController::class, 'show'])->whereNumber('admissionInquiry');
     Route::post('admission-inquiries/{admissionInquiry}/claim', [AdmissionInquiryController::class, 'claim'])->whereNumber('admissionInquiry');

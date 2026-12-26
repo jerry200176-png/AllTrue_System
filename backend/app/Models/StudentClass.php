@@ -235,6 +235,12 @@ class StudentClass extends Model
     /** Closures that lock attendance and sessions: the terminal money closures plus the early-settlement ones. */
     public const USAGE_LOCK_CLOSURES = ['usage_settled', 'contract_amended', ...self::TERMINAL_MONEY_CLOSURES];
 
+    /** 確認不收. Only the head-office corrections of #6665 may still change which lessons were used on it; its money stays. */
+    public function isWaived(): bool
+    {
+        return (string) $this->getAttribute('closed_reason') === 'waived';
+    }
+
     public const REFUNDED_MESSAGE = '這門課已退費，不能再變更。';
 
     public function isTerminalMoneyClosure(): bool
@@ -263,6 +269,8 @@ class StudentClass extends Model
     public const END_SOURCE_RECLOSE = 'staff_end_reclose';
     /** Written by the system just before a money flip or mode change would make an unrecorded close look like an old pause. */
     public const END_SOURCE_SYSTEM = 'system_end';
+    /** #6627: atomic whole-package close; must be undone via the dedicated package-close undo route, never single-member resume. */
+    public const END_SOURCE_PACKAGE_CLOSE = 'package_close';
 
     /**
      * #6456: the latest close record of the course is an end not undone since: marked with an end source, or a 結案
@@ -277,7 +285,7 @@ class StudentClass extends Model
         $meta = $last !== null ? (json_decode((string) $last->metadata, true) ?: []) : [];
 
         return $last !== null
-            && (in_array($meta['source'] ?? null, [self::END_SOURCE_STAFF, self::END_SOURCE_RENEWAL, self::END_SOURCE_RECLOSE, self::END_SOURCE_SYSTEM], true) || ($meta['reason_code'] ?? null) === 'settled')
+            && (in_array($meta['source'] ?? null, [self::END_SOURCE_STAFF, self::END_SOURCE_RENEWAL, self::END_SOURCE_RECLOSE, self::END_SOURCE_SYSTEM, self::END_SOURCE_PACKAGE_CLOSE], true) || ($meta['reason_code'] ?? null) === 'settled')
             && !DB::table('security_audit_events')->where('event_type', 'student_class.close_reopened')
                 ->where('subject_ref', $ref)->where('id', '>', $last->id)->exists();
     }

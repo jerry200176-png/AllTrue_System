@@ -51,6 +51,7 @@
 | Method | URI | Action | Auth |
 |--------|-----|--------|------|
 | GET | `api/v1/admin/ai-activity` | `AiActivityController@index` | role |
+| GET | `api/v1/admin/assistant-model-usage` | `ScheduleSentenceController@usage` | role |
 | GET | `api/v1/admin/billing-data-quality` | `BillingDataQualityController@index` | role |
 | GET | `api/v1/admin/branch-health` | `BranchHealthController@index` | role |
 | GET | `api/v1/admin/bug-reports` | `BugReportController@index` | role |
@@ -62,7 +63,12 @@
 | GET | `api/v1/admin/data-checks` | `DataChecksController@index` | role+campus |
 | GET | `api/v1/admin/duplicate-sessions/p2-review` | `AdminDuplicateSessionController@p2Review` | role+campus |
 | PATCH | `api/v1/admin/duplicate-sessions/p2-review/{groupId}` | `AdminDuplicateSessionController@patchP2Review` | role+campus |
+| POST | `api/v1/admin/duplicate-sessions/p2-review/{groupId}/manual-resolve` | `AdminDuplicateSessionController@manualResolveP2Review` | role |
+| POST | `api/v1/admin/duplicate-sessions/p2-review/{groupId}/manual-resolve/undo` | `AdminDuplicateSessionController@undoManualResolveP2Review` | role |
+| POST | `api/v1/admin/lessons/keep-one` | `ClassSessionHqCorrectionController@keepOne` | role |
 | POST | `api/v1/admin/lessons/mark-not-held` | `ClassSessionController@markNotHeld` | role+campus |
+| POST | `api/v1/admin/lessons/{id}/move-from-waived` | `ClassSessionHqCorrectionController@moveFromWaived` | role |
+| POST | `api/v1/admin/lessons/{id}/move-from-waived/undo` | `ClassSessionHqCorrectionController@undoMoveFromWaived` | role |
 | GET | `api/v1/admin/pop-inapp-agent-clients` | `PopInappApiClientController@index` | role |
 | POST | `api/v1/admin/pop-inapp-agent-clients` | `PopInappApiClientController@store` | role |
 | DELETE | `api/v1/admin/pop-inapp-agent-clients/{id}` | `PopInappApiClientController@destroy` | role |
@@ -294,6 +300,8 @@
 | GET | `api/v1/course-packages/{id}` | `CoursePackageController@show` | role+campus |
 | PUT | `api/v1/course-packages/{id}` | `CoursePackageController@update` | role+campus |
 | POST | `api/v1/course-packages/{id}/bind-courses` | `CoursePackageController@bindCourses` | role+campus |
+| POST | `api/v1/course-packages/{id}/close` | `CoursePackageCloseController@close` | role+campus |
+| POST | `api/v1/course-packages/{id}/close/undo` | `CoursePackageCloseController@undo` | role+campus |
 | POST | `api/v1/course-packages/{id}/manual-sessions/batch` | `PackageSessionBatchController@store` | role+campus |
 | POST | `api/v1/course-packages/{id}/manual-sessions/batch-check` | `PackageSessionBatchController@check` | role+campus |
 | POST | `api/v1/course-packages/{id}/month-bill` | `CoursePackageController@monthBill` | role+campus |
@@ -778,6 +786,12 @@
 | Method | URI | Action | Auth |
 |--------|-----|--------|------|
 | POST | `api/v1/schedule-import/preview` | `ScheduleImportController@preview` | role+campus |
+
+## /api/v1/schedule-sentence
+
+| Method | URI | Action | Auth |
+|--------|-----|--------|------|
+| POST | `api/v1/schedule-sentence/parse` | `ScheduleSentenceController@parse` | role+campus |
 
 ## /api/v1/schedules
 

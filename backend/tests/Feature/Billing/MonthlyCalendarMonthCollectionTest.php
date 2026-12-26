@@ -647,7 +647,7 @@ class MonthlyCalendarMonthCollectionTest extends TestCase
             'SessionDuration' => 120, 'RemainingSessions' => 0, 'ClassType' => 'one_on_one', 'UsedSessions' => 0,
         ]);
         foreach ($lessons as $date => $status) {
-            ClassSession::create(['StudentClassID' => $sc->ID, 'SessionDate' => $date, 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => $status]);
+            $this->lessonFromBeforeHeldGuard(['StudentClassID' => $sc->ID, 'SessionDate' => $date, 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => $status]);
         }
 
         return $sc;

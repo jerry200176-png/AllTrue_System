@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\SlotOccupiedException;
 use App\Services\AttendanceSubjectGuard;
 use App\Services\Scheduling\PoolLessonAttendance;
 use App\Models\Campus;
@@ -730,6 +731,10 @@ class AttendanceController extends Controller
                     'data' => $body,
                 ];
             } catch (\Throwable $e) {
+                if ($e instanceof SlotOccupiedException) {
+                    $results[] = ['class_session_id' => $item['ClassSessionID'], 'success' => false, 'status_code' => 422, 'data' => $e->toResponseArray()];
+                    continue;
+                }
                 $statusCode = 500;
                 $message = $e->getMessage();
                 if ($e instanceof \Illuminate\Validation\ValidationException) {
@@ -1249,6 +1254,8 @@ class AttendanceController extends Controller
             if ($voided === 'evaluation_approved') {
                 return response()->json(['message' => '這堂的評量已審核通過，請洽主任處理。', 'code' => 'own_undo_evaluation_approved'], 403);
             }
+        } catch (SlotOccupiedException $e) {
+            return response()->json($e->toResponseArray(), 422); // rolled back
         } catch (\Throwable $e) {
             Log::error('[attendance-void] transaction failed', ['id' => $id, 'error' => $e->getMessage()]);
             return response()->json(['message' => '刪除失敗，請稍後再試'], 500);
@@ -1445,6 +1452,8 @@ class AttendanceController extends Controller
             });
         } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
             return $e->getResponse(); // a refusal, rolled back
+        } catch (SlotOccupiedException $e) {
+            return response()->json($e->toResponseArray(), 422); // rolled back
         } catch (\Throwable $e) {
             Log::error('[attendance-convert] transaction failed', ['id' => $id, 'error' => $e->getMessage()]);
             return response()->json(['message' => '轉換失敗，請稍後再試'], 500);

@@ -7557,7 +7557,7 @@ class StudentClassController extends Controller
                 // close are not a 結束 their actor may undo.
                 $ownSameDayUndo = $lastClose !== null && substr((string) $lastClose->occurred_at, 0, 10) === $today
                     && !in_array(json_decode((string) $lastClose->metadata, true)['source'] ?? null,
-                        [StudentClass::END_SOURCE_RENEWAL, StudentClass::END_SOURCE_RECLOSE], true)
+                        [StudentClass::END_SOURCE_RENEWAL, StudentClass::END_SOURCE_RECLOSE, StudentClass::END_SOURCE_PACKAGE_CLOSE], true)
                     && hash_equals((string) SecurityAuditEvent::ref('user', $actorId), (string) $lastClose->actor_ref)
                     && (json_decode((string) $lastClose->metadata, true)['reason_code'] ?? null) === $closedReason
                     && !DB::table('security_audit_events')->where('event_type', 'student_class.close_reopened')

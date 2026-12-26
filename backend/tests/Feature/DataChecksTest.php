@@ -731,7 +731,7 @@ final class DataChecksTest extends TestCase
 
     private function lesson(StudentClass $course, int $days, string $status): ClassSession
     {
-        return ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => Carbon::today()->addDays($days)->toDateString(),
+        return $this->lessonFromBeforeHeldGuard(['StudentClassID' => $course->ID, 'SessionDate' => Carbon::today()->addDays($days)->toDateString(),
             'StartTime' => '23:00:00', 'EndTime' => '23:50:00', 'Status' => $status]);
     }
 

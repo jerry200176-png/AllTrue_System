@@ -122,6 +122,8 @@ class ClassSessionMaterializationService
             $session->setPreloadedStudentClass($studentClass);
             if (!empty($slot['_allow_student_overlap'])) {
                 $this->assertStudentSlotAvailableForSession($session, otherCampusesOnly: true);
+                // #6665: a forced trial may overlap a booking, never a lesson the student already attended.
+                app(HeldClassSessionOverlap::class)->assertFree($session);
                 $session->setAllowStudentOverlap();
             }
             if (($slot['_student_class'] ?? null) instanceof StudentClass) {

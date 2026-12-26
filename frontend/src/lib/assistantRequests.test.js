@@ -260,3 +260,21 @@ it.each([
   expect([shape.has_student, shape.date_kind, shape.has_time, shape.has_teacher, shape.has_subject]).toEqual(values);
   expect(Object.keys(shape)).toHaveLength(5);
 });
+
+describe('keeps the requested week and weekday together', () => {
+  it.each([
+    ['下週的星期五 找時段', ['2027-01-01']],
+    ['下個星期 週五 找時段', ['2027-01-01']],
+    ['下下禮拜 的 星期五 下午找時段', ['2027-01-08']],
+    ['本週的周五 找時段', ['2026-12-25']],
+    ['下週的星期三或星期四 找時段', ['2026-12-30', '2026-12-31']],
+    ['本週五或下週的星期五 找時段', ['2026-12-25', '2027-01-01']],
+  ])('only offers the requested dates for %s', (text, dates) => {
+    expect(search(text).days?.map(({ date }) => date)).toEqual(dates);
+    expect(requestShape(text, ctx).date_kind).toBe('week');
+  });
+
+  it('uses the same day when picking a lesson for a substitute', () => {
+    expect(change('王小明下週的星期三要換黃老師')).toMatchObject({ ok: true, lesson: { id: 1 }, newTeacherId: 14 });
+  });
+});

@@ -577,3 +577,15 @@ test('568: cancelled old contract cannot survive a fresh read after renewal resc
 
   });
 }
+
+test('6468: a separate week and weekday only opens that date across a year boundary', async ({ page, context }) => {
+  await openDemoHome(page, context, '2026-12-24');
+  const assistant = page.getByTestId('director-assistant');
+  await assistant.getByRole('textbox').fill('下週的星期五 找時段');
+  await assistant.getByRole('textbox').press('Enter');
+  const slots = assistant.getByRole('log').getByRole('button');
+  await expect(slots.first()).toBeVisible();
+  for (const label of await slots.allInnerTexts()) expect(label).toMatch(/^0?1\/0?1(?:\D|$)/);
+  await slots.first().click();
+  await expect(page.locator('.course-start-info')).toContainText('開課日：2027-01-01');
+});

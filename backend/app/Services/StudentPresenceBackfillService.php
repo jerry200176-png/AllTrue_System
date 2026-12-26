@@ -78,7 +78,9 @@ class StudentPresenceBackfillService
                 || strtolower((string) $session->Status) !== SessionStatus::SCHEDULED
                 || StudentSignIn::query()->where('ClassSessionID', $session->id)->lockForUpdate()->exists()
                 // Founder 2026-12-03: a used-up shared lesson plan takes no new lesson.
-                || app(\App\Services\SharedPackagePlanningService::class)->lessonRefusal($sc, (int) $session->id) !== null) {
+                || app(\App\Services\SharedPackagePlanningService::class)->lessonRefusal($sc, (int) $session->id) !== null
+                // #6665: the student already has a held lesson at this time; the sign-out must not fail for it.
+                || app(HeldClassSessionOverlap::class)->conflict($session) !== null) {
                 Log::info('presence_window_skip_changed_after_candidate', [
                     'class_session_id' => $candidate->id,
                     'student_id'       => $student->id,

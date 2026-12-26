@@ -290,7 +290,7 @@ class CoursePackageMonthlyBillingTest extends TestCase
                 if ($sessionDate->greaterThan($today)) {
                     $sessionDate = $today->copy();
                 }
-                ClassSession::create([
+                $this->lessonFromBeforeHeldGuard([
                     'StudentClassID' => $m->ID,
                     'SessionDate'    => $sessionDate->toDateString(),
                     'StartTime'      => '16:00',

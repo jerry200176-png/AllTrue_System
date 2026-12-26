@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-26-student-slot-already-held
+    published_at: "2026-12-26"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 同一時段不會再記成兩堂課
+    summary: 學生那個時段已經有上過的課時，系統會擋下第二堂並說明是哪一堂。
+    items:
+      - category: fixed
+        text: 補登、點名或建立方案時，同一位學生同一時段只能有一堂已上課。
+      - category: improved
+        text: 那堂要算在新課程時，主任可在行事曆用「改到其他合約」移過去。
+    source_refs:
+      - "changelog:2026-12-26:student-slot-already-held"

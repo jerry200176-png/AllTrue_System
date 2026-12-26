@@ -19,6 +19,23 @@ function authHeaders() {
   }
 }
 
+/**
+ * "2027-01-06 17:00–19:00" of the first conflict, without the parts the message already says. Only a real date and
+ * time are used: the other fields of a conflict can describe someone else's lesson.
+ */
+function conflictSlot(conflict, message) {
+  const day = String(conflict?.schedule_date ?? conflict?.date ?? '');
+  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(day) ? new Date(`${day}T00:00:00Z`) : null;
+  const realDay = parsed && !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(day);
+  const clock = (value) => /^((?:[01]\d|2[0-3]):[0-5]\d)(?::[0-5]\d)?$/.exec(String(value ?? ''))?.[1] || '';
+  const start = clock(conflict?.start_time);
+  const end = clock(conflict?.end_time);
+  return [
+    realDay && !message.includes(day) ? day : '',
+    start && !message.includes(start) ? (end > start ? `${start}–${end}` : start) : '',
+  ].filter(Boolean).join(' ');
+}
+
 async function handleResponse(res) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data?.message || `HTTP ${res.status}`);
@@ -78,6 +95,13 @@ export async function createMultiSubjectPackage(payload) {
     headers: authHeaders(),
     body: JSON.stringify(payload),
   });
+  if (res.status === 409) {
+    const data = await res.clone().json().catch(() => null);
+    if (Array.isArray(data?.conflicts) && data.conflicts.length > 0) {
+      const message = String(data.message || '').trim() || '方案的上課時段有衝突。';
+      throw Object.assign(new Error(message), { scheduleConflict: { slot: conflictSlot(data.conflicts[0], message) } });
+    }
+  }
   return handleResponse(res);
 }
 

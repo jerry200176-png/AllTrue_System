@@ -20,7 +20,7 @@ class DirectorOperationsTrustController extends Controller
             return response()->json(['message' => 'Forbidden'], 403);
         }
 
-        $metrics = $digest->metrics($branchId);
+        $metrics = $digest->metrics($branchId, withBillCounts: false);
         $dc = $metrics['decision_center'] ?? [];
 
         // Server-side snapshot for anomaly first-seen / cleared timelines (no PII names).

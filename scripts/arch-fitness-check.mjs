@@ -24,6 +24,7 @@
  * FIT-20 #4991 item 9  nightly reproduction allowances (reproduction_baselines.php) only shrink
  * FIT-21 #4991 item 9  nightly conditions verified fixed stay enforced (VerifyBugReproductions.php)
  * FIT-23 #6612         lines reading, writing or re-deriving a lesson balance outside LessonBalance ratchet
+ * FIT-24 #6686         files calling an automatic lesson-refill entry ratchet (lessons appear by a person's action or the nightly job)
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -204,6 +205,17 @@ let svcGraph = { svcFiles: [], edges: new Map(), ctxRule: null };
   for (const form of miss) if (re.test(form)) failures.push(`FIT-17 self-check: pattern must not match ${form}`);
   const n = appPhp.filter((f) => re.test(read(f))).length;
   ratchet('FIT-17', 'files touching the schedules table directly; read lessons through TeacherClassCalendar', n, 'scheduleTableReaderFiles');
+}
+
+// FIT-24 (#6686, in-app 688/691): lessons that the system adds by itself are why a cancelled lesson grew back and why
+// one subject took a whole shared plan. Four entries do it; a new file calling one adds another moment at which
+// lessons appear without anyone asking. Counted per file, definitions included, so the list can only shrink.
+{
+  const re = /\b(?:extendSessionsIfNeeded|fillSharedPool|appendTailAfterLeave|tryExtendOnLeave)\(/;
+  for (const form of ['$schedule->extendSessionsIfNeeded($sc, 4)', 'CourseLeaveCascadeService::appendTailAfterLeave(', '$this->tryExtendOnLeave($row)', 'function fillSharedPool(']) if (!re.test(form)) failures.push(`FIT-24 self-check: pattern must match ${form}`);
+  for (const form of ['extendSessionsIfNeeded: see below', '$this->extensionPlan(']) if (re.test(form)) failures.push(`FIT-24 self-check: pattern must not match ${form}`);
+  const files = appPhp.filter((f) => re.test(read(f)));
+  ratchet('FIT-24', `files calling an automatic lesson refill (${files.map((f) => path.basename(f, '.php')).join(', ')}); add lessons from a person's action or the nightly job`, files.length, 'autoRefillCallerFiles');
 }
 
 // FIT-18 (#4991 family M): "paid" and the contract fee drifted because many files set them. New writes go through

@@ -358,7 +358,8 @@ export function mergeWeekCalendarOccurrences({
         student_course_id: ex.student_course_id,
         original_schedule_id: ex.original_schedule_id || null,
         exception_status: statusOf(ex),
-        class_session_id: null,
+        class_session_id: sessionRow?.id || null,
+        session_status: statusOf(sessionRow) || null,
         occurrence_key: occurrenceKey,
       });
     }

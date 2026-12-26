@@ -85,7 +85,7 @@ final class LessonNotHeld
         $rows = [];
         foreach ($ids as $id) {
             $judge = fn (bool $lock): array => $this->judge($id, $campusIds, $linkedSchedule, $lock);
-            $rows[] = $previewed === null ? self::row($id, ...$judge(false))
+            $rows[] = $previewed === null ? self::preview($id, $judge, $confirmations[$id] ?? null)
                 : $this->mark($id, $judge, $previewed[$id] ?? null, $confirmations[$id] ?? null, $reason, $cancel);
         }
 
@@ -118,6 +118,31 @@ final class LessonNotHeld
     }
 
     /**
+     * Without a confirmation the row is a candidate. With the closed-contract basis it also has to pass the check the
+     * write makes, so the refusal shows here and not only at write time.
+     *
+     * @param Closure(bool): array{0: ?string, 1: ?ClassSession, 2: ?string} $judge
+     * @param array{basis: string, basis_note?: ?string}|null $confirmation
+     * @return array{class_session_id: int, eligible: bool, refusal: ?string, before: array{status: ?string}, after: array{status: ?string}, version: ?string}
+     */
+    private static function preview(int $id, Closure $judge, ?array $confirmation): array
+    {
+        [$refusal, $session, $version] = $judge(false);
+        if ($refusal === null && $session !== null && ($confirmation['basis'] ?? null) === self::BASIS_CONTRACT_CLOSED
+            && !self::closedBefore(StudentClass::recordedCloseTime((int) $session->StudentClassID), $session)) {
+            return self::row($id, self::NOT_CLOSED, $session, self::declined($version));
+        }
+
+        return self::row($id, $refusal, $session, $version);
+    }
+
+    /** The version of a lesson whose preview refused the closed-contract basis: never the one a write accepts, whatever basis it names. */
+    private static function declined(?string $version): string
+    {
+        return self::NOT_CLOSED . ':' . $version;
+    }
+
+    /**
      * @param Closure(bool): array{0: ?string, 1: ?ClassSession, 2: ?string} $judge
      * @param array{basis: string, basis_note?: ?string}|null $confirmation
      * @param Closure(ClassSession): void $cancel
@@ -132,15 +157,17 @@ final class LessonNotHeld
                 $seen = self::row($id, self::FAILED, $session, $version);
                 $closedAt = $session !== null && ($confirmation['basis'] ?? null) === self::BASIS_CONTRACT_CLOSED
                     ? StudentClass::recordedCloseTime((int) $session->StudentClassID) : null;
+                $notClosed = $session !== null && ($confirmation['basis'] ?? null) === self::BASIS_CONTRACT_CLOSED && !self::closedBefore($closedAt, $session);
                 $refusal = match (true) {
                     $session === null => $refusal,
                     $confirmation === null => self::UNCONFIRMED,
                     // Someone else's record or plan: always the same answer, so a change on their side is not told.
                     in_array($refusal, [self::LINKED, self::FOREIGN_PLAN], true) => $refusal,
+                    // Nothing changed since the preview refused this basis: the same answer again.
+                    $notClosed && $previewed === self::declined($version) => self::NOT_CLOSED,
                     $version !== $previewed => self::CHANGED,
                     $refusal !== null => $refusal,
-                    $confirmation['basis'] === self::BASIS_CONTRACT_CLOSED
-                        && !self::closedBefore($closedAt, $session) => self::NOT_CLOSED,
+                    $notClosed => self::NOT_CLOSED,
                     default => null,
                 };
                 $row = self::row($id, $refusal, $session, $version);

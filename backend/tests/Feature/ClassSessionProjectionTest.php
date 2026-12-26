@@ -51,7 +51,7 @@ class ClassSessionProjectionTest extends TestCase
     {
         [$campus, $token, $courseId] = $this->seedBranchCourse();
         foreach (['09:00', '11:00', '14:00', '16:00'] as $hm) {
-            ClassSession::create([
+            $this->lessonFromBeforeHeldGuard([
                 'StudentClassID' => $courseId,
                 'SessionDate' => self::TARGET_DATE,
                 'StartTime' => $hm,
