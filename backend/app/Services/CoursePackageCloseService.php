@@ -13,6 +13,7 @@ use App\Services\Scheduling\ContractSessionSchedule;
 use App\Support\DeadlockRetry;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * #6627: close an exhausted count-mode shared package together with its open/paused member contracts.
@@ -117,15 +118,28 @@ final class CoursePackageCloseService
                     $addRefusal('has_future_sessions', "仍有 {$futureCount} 堂未來排課，請先處理後再結束", ['count' => $futureCount]);
                 }
 
-                $pastUnmarked = ContractSessionSchedule::pastUnrecordedQuery()
+                $nowStr = now()->format('Y-m-d H:i:s');
+                $pastUnrecordedIds = ContractSessionSchedule::pastUnrecordedQuery()
                     ->whereIn('cs.StudentClassID', $ownMemberIds)
-                    ->count();
-                $pastPendingStatus = ClassSession::query()
+                    ->pluck('cs.id')
+                    ->map(static fn ($id): int => (int) $id)
+                    ->all();
+                // Also guard ended lessons with no live sign-in (completed/attended/absent/scheduled), matching
+                // AttendanceController::endedSessions() / FinanceController::parttimeUnmarkedLessons().
+                $endedUnmarkedIds = ClassSession::query()
+                    ->whereIn('StudentClassID', $ownMemberIds)
+                    ->endedUnmarked($nowStr)
+                    ->pluck('id')
+                    ->map(static fn ($id): int => (int) $id)
+                    ->all();
+                $pastPendingIds = ClassSession::query()
                     ->whereIn('StudentClassID', $ownMemberIds)
                     ->whereDate('SessionDate', '<', $today)
                     ->whereRaw("LOWER(TRIM(COALESCE(Status, ''))) IN ('rescheduled', 'leave_requested')")
-                    ->count();
-                $totalPastUnmarked = $pastUnmarked + $pastPendingStatus;
+                    ->pluck('id')
+                    ->map(static fn ($id): int => (int) $id)
+                    ->all();
+                $totalPastUnmarked = count(array_unique(array_merge($pastUnrecordedIds, $endedUnmarkedIds, $pastPendingIds)));
                 if ($totalPastUnmarked > 0) {
                     $addRefusal('has_past_unmarked_sessions', "仍有 {$totalPastUnmarked} 堂過期未點名或待處理的課，請先處理後再結束", ['count' => $totalPastUnmarked]);
                 }
@@ -201,16 +215,18 @@ final class CoursePackageCloseService
                     $pkg->save();
                 }
 
-                $closedMemberIds = [];
+                $closedCount = 0;
+                $correlationId = (string) Str::uuid();
                 $reasonMeta = $reason !== '' ? ['reason_hash' => sha1($reason)] : [];
                 foreach ($toCloseMembers as $m) {
                     $wasPaused = (int) $m->Stop === 1;
                     $m->setAttribute('Stop', 1);
                     $m->closed_reason = 'completed';
                     $m->save();
-                    $closedMemberIds[] = (int) $m->ID;
+                    $closedCount++;
 
                     SecurityAuditEvent::append('student_class.closed', 'success', [
+                        'correlation_id' => $correlationId,
                         'actor_type' => 'user',
                         'actor_id' => $actorId > 0 ? $actorId : null,
                         'subject_type' => 'student_class',
@@ -220,11 +236,11 @@ final class CoursePackageCloseService
                         'reason_code' => 'completed',
                         'source' => StudentClass::END_SOURCE_STAFF,
                         'was_paused' => $wasPaused,
-                        'package_id' => (int) $pkg->id,
                     ] + $reasonMeta, true);
                 }
 
                 SecurityAuditEvent::append('course_package.closed', 'success', [
+                    'correlation_id' => $correlationId,
                     'actor_type' => 'user',
                     'actor_id' => $actorId > 0 ? $actorId : null,
                     'subject_type' => 'course_package',
@@ -232,7 +248,8 @@ final class CoursePackageCloseService
                     'campus_id' => $pkgCampusId,
                 ], [
                     'reason_code' => (string) $pkg->closed_reason,
-                    'closed_member_ids' => $closedMemberIds,
+                    'source' => StudentClass::END_SOURCE_STAFF,
+                    'row_count' => $closedCount,
                 ] + $reasonMeta, true);
             }
 

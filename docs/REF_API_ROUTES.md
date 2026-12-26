@@ -286,7 +286,7 @@
 | GET | `api/v1/course-packages/{id}` | `CoursePackageController@show` | role+campus |
 | PUT | `api/v1/course-packages/{id}` | `CoursePackageController@update` | role+campus |
 | POST | `api/v1/course-packages/{id}/bind-courses` | `CoursePackageController@bindCourses` | role+campus |
-| POST | `api/v1/course-packages/{id}/close` | `CoursePackageController@close` | role+campus |
+| POST | `api/v1/course-packages/{id}/close` | `CoursePackageCloseController@close` | role+campus |
 | POST | `api/v1/course-packages/{id}/manual-sessions/batch` | `PackageSessionBatchController@store` | role+campus |
 | POST | `api/v1/course-packages/{id}/manual-sessions/batch-check` | `PackageSessionBatchController@check` | role+campus |
 | POST | `api/v1/course-packages/{id}/month-bill` | `CoursePackageController@monthBill` | role+campus |

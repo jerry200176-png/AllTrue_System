@@ -79,6 +79,28 @@ final class CoursePackageCloseTest extends TestCase
         $this->assertSame([1, 'completed', 500.0, 3000.0], [(int) $sci->Stop, $sci->closed_reason, (float) $sci->Rate, (float) $sci->Charge]);
         $this->assertSame(6, (int) $pkg->total_sessions);
 
+        // 2b. Verify persisted SecurityAuditEvent linkage (shared correlation_id + allowlisted metadata).
+        $pkgAudit = DB::table('security_audit_events')
+            ->where('event_type', 'course_package.closed')
+            ->first();
+        $this->assertNotNull($pkgAudit);
+        $pkgMeta = json_decode((string) $pkgAudit->metadata, true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame('completed', $pkgMeta['reason_code'] ?? null);
+        $this->assertSame(StudentClass::END_SOURCE_STAFF, $pkgMeta['source'] ?? null);
+        $this->assertSame(2, $pkgMeta['row_count'] ?? null);
+        $this->assertSame(sha1('堂數已用完結案'), $pkgMeta['reason_hash'] ?? null);
+
+        $memberAudits = DB::table('security_audit_events')
+            ->where('event_type', 'student_class.closed')
+            ->where('correlation_id', $pkgAudit->correlation_id)
+            ->get();
+        $this->assertCount(2, $memberAudits);
+        foreach ($memberAudits as $memberAudit) {
+            $meta = json_decode((string) $memberAudit->metadata, true, 512, JSON_THROW_ON_ERROR);
+            $this->assertSame('completed', $meta['reason_code'] ?? null);
+            $this->assertSame(sha1('堂數已用完結案'), $meta['reason_hash'] ?? null);
+        }
+
         // 3. Re-calling close is rejected as already_closed (idempotent guard).
         $this->withToken($this->directorToken)
             ->postJson("/api/v1/course-packages/{$pkg->id}/close", ['dry_run' => false])
@@ -160,6 +182,21 @@ final class CoursePackageCloseTest extends TestCase
             ->postJson("/api/v1/course-packages/{$monthly->id}/close", ['dry_run' => false])
             ->assertStatus(422)
             ->assertJsonPath('refusals.0.code', 'not_count_package');
+
+        // Exhausted package whose past completed lesson has a ledger debit but NO live sign-in is refused
+        // so closing members does not hide it from AttendanceController::endedSessions().
+        [$unsignedPkg, $unsignedMath] = $this->exhaustedPlan(2, used: 2, withSignIns: false);
+        $unsignedPreview = $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$unsignedPkg->id}/close")
+            ->assertOk()
+            ->assertJson(['dry_run' => true, 'eligible' => false]);
+        $this->assertContains('has_past_unmarked_sessions', array_column($unsignedPreview->json('refusals'), 'code'));
+        $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$unsignedPkg->id}/close", ['dry_run' => false])
+            ->assertStatus(422)
+            ->assertJsonPath('refusals.0.code', 'has_past_unmarked_sessions');
+        $this->assertFalse((bool) $unsignedPkg->fresh()->stop);
+        $this->assertSame(0, (int) $unsignedMath->fresh()->Stop);
     }
 
     public function test_enforces_role_campus_isolation_mixed_student_and_foreign_ledger_guards(): void
@@ -212,7 +249,7 @@ final class CoursePackageCloseTest extends TestCase
     }
 
     /** @return array{0: CoursePackage, 1: StudentClass, 2: StudentClass} */
-    private function exhaustedPlan(int $total, ?int $used = null): array
+    private function exhaustedPlan(int $total, ?int $used = null, bool $withSignIns = true): array
     {
         $used ??= $total;
         $pkg = CoursePackage::create([
@@ -235,7 +272,19 @@ final class CoursePackageCloseTest extends TestCase
 
         for ($i = 1; $i <= $used; $i++) {
             $owner = $i % 2 === 1 ? $math : $sci;
-            $session = $this->lesson($owner, Carbon::today()->subDays(30 + $i)->toDateString(), 'completed');
+            $sessionDate = Carbon::today()->subDays(30 + $i)->toDateString();
+            $session = $this->lesson($owner, $sessionDate, 'completed');
+            if ($withSignIns) {
+                DB::table('StudentSingIn')->insert([
+                    'StudentID' => $this->student->id,
+                    'StudentClassID' => $owner->ID,
+                    'ClassSessionID' => $session->id,
+                    'TeacherID' => 1,
+                    'SignInDT' => "{$sessionDate} 14:00:00",
+                    'Status' => 'present',
+                    'SessionDeducted' => true,
+                ]);
+            }
             PackageSessionLedger::create([
                 'package_id' => $pkg->id,
                 'student_class_id' => $owner->ID,

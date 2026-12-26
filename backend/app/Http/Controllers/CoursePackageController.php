@@ -9,7 +9,6 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\Subject;
 use App\Services\ClassSessionMaterializationService;
-use App\Services\CoursePackageCloseService;
 use App\Services\EnrollmentService;
 use App\Services\FrontendSubjectIdResolver;
 use App\Services\ManualSessionBookingService;
@@ -1510,35 +1509,6 @@ class CoursePackageController extends Controller
     }
 
     /**
-     * POST /api/v1/course-packages/{id}/close
-     * #6627: preview (default) or close an exhausted count-mode shared package together with its members.
-     */
-    public function close(Request $request, int $id, CoursePackageCloseService $closer): JsonResponse
-    {
-        $role = $request->attributes->get('auth_role');
-        if (!in_array($role, ['director', 'admin', 'super_admin'], true)) {
-            return response()->json(['message' => 'Forbidden'], 403);
-        }
-
-        $input = $request->validate([
-            'dry_run' => ['sometimes', 'required', 'boolean'],
-            'reason' => ['nullable', 'string', 'max:200'],
-        ]);
-
-        // Only an explicit false writes.
-        $dryRun = !in_array($input['dry_run'] ?? true, [false, 0, '0'], true);
-        $campusIds = $role === 'super_admin'
-            ? null
-            : array_values(array_map('intval', (array) $request->attributes->get('auth_campus_ids', [])));
-        $actorId = (int) ($request->attributes->get('auth_user')->id ?? 0);
-        $reason = trim((string) ($input['reason'] ?? ''));
-
-        $result = $closer->run($id, $campusIds, $actorId, $reason, $dryRun);
-
-        return response()->json($result['body'], $result['status']);
-    }
-
-    /**
      * PUT /api/v1/course-packages/{id}
      * Update package metadata (name, paid status, stop).
      */
@@ -1586,23 +1556,13 @@ class CoursePackageController extends Controller
             }
         }
 
-        if (array_key_exists('name', $data) && $data['name'] !== null) {
-            $pkg->name = $data['name'];
-        }
-        if (array_key_exists('paid', $data) && $data['paid'] !== null) {
-            $pkg->paid = $data['paid'];
-        }
-        if (array_key_exists('paid_at', $data) && $data['paid_at'] !== null) {
-            $pkg->paid_at = $data['paid_at'];
-        }
-        if (array_key_exists('stop', $data) && $data['stop'] !== null) {
-            $pkg->stop = $data['stop'];
-            if ($data['stop'] === false && (!array_key_exists('closed_reason', $data) || $data['closed_reason'] === null)) {
-                $pkg->closed_reason = null;
+        foreach (['name', 'paid', 'paid_at', 'stop', 'closed_reason'] as $field) {
+            if (($data[$field] ?? null) !== null) {
+                $pkg->{$field} = $data[$field];
             }
         }
-        if (array_key_exists('closed_reason', $data) && $data['closed_reason'] !== null) {
-            $pkg->closed_reason = $data['closed_reason'];
+        if (($data['stop'] ?? null) === false && ($data['closed_reason'] ?? null) === null) {
+            $pkg->closed_reason = null;
         }
 
         $cascadeToMembers = [];
