@@ -89,6 +89,9 @@ Route::middleware(['super_admin', 'require_password_change'])->group(function ()
     Route::delete('admin/triage-contract-links/{id}', [TriageContractLinkController::class, 'destroy'])->whereNumber('id');
     // #3868: readable rows for engineering contract ids (read-only, <= 50 ids, audited).
     Route::get('admin/student-classes/lookup', [StudentClassLookupController::class, 'index']);
+    // #6627: super_admin-only dry-run-by-default resolution for manual_review duplicate-session groups.
+    Route::post('admin/duplicate-sessions/p2-review/{groupId}/manual-resolve', [AdminDuplicateSessionController::class, 'manualResolveP2Review']);
+    Route::post('admin/duplicate-sessions/p2-review/{groupId}/manual-resolve/undo', [AdminDuplicateSessionController::class, 'undoManualResolveP2Review']);
 });
 
 // ── Duplicate Sessions P2 Review (director + super_admin) ──
