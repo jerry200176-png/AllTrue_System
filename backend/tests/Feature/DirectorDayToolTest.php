@@ -70,7 +70,7 @@ final class DirectorDayToolTest extends TestCase
     public function test_director_lists_director_day_while_teacher_cannot_list_or_call_it(): void
     {
         [$access] = $this->client();
-        $this->assertSame(['whoami', 'search_help', 'my_reports', 'director_day', 'director_briefing', 'find_available_slots', 'student_snapshot', 'leave_and_makeup_list', 'billing_status_lookup'], array_column($this->discover($access), 'name'));
+        $this->assertSame(['whoami', 'search_help', 'my_reports', 'director_day', 'director_briefing', 'find_available_slots', 'student_snapshot', 'leave_and_makeup_list', 'billing_status_lookup', 'exam_study_plan'], array_column($this->discover($access), 'name'));
         [$teacher] = $this->client('T');
         $this->assertSame(['whoami', 'search_help', 'my_reports'], array_column($this->discover($teacher), 'name'));
         $this->assertSame(-32602, $this->callDay($teacher, ['branch_id' => 1], 400)['error']['code']);

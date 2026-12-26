@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-26-director-ai-exam-study-plan
+    published_at: "2026-12-26"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: AI 助理新增依學校查詢段考讀書規劃
+    summary: 主任可透過 AI 助理唯讀查詢單一學生依學籍學校對齊的未來段考、考前課堂數與學習計畫倒排進度。
+    items:
+      - category: improved
+        text: 新增「學生段考讀書規劃」唯讀查詢，依學生學校與年級列出已登記段考日、各科考前課堂數、複習堂保留與缺堂預警。
+      - category: improved
+        text: 師生姓名遮罩顯示、僅回傳對照表內公認校名，缺學校或段考資料時明確標示而不猜測考期。
+    source_refs:
+      - "changelog:2026-12-26:director-ai-exam-study-plan"

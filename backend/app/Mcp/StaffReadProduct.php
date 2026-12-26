@@ -6,6 +6,7 @@ use App\Mcp\Tools\AuditedTool;
 use App\Services\StaffReads\BillingStatusLookup;
 use App\Services\StaffReads\DirectorBriefing;
 use App\Services\StaffReads\DirectorDay;
+use App\Services\StaffReads\ExamStudyPlanPreview;
 use App\Services\StaffReads\FindAvailableSlots;
 use App\Services\StaffReads\LeaveAndMakeupList;
 use App\Services\StaffReads\MyCampuses;
@@ -40,6 +41,8 @@ final class StaffReadProduct
             '請假與待補課名單：學生、老師、日期時間和處理進度（姓名遮字，附編號）'],
         ['billing_status_lookup', BillingStatusLookup::class, '分校帳務繳費狀態', '查單一分校指定月份帳單的已確認入帳、已回報待對帳與未繳狀態（不含預估與作廢帳單，學生姓名固定遮罩，已回報待對帳不得視為已繳）。', ['director', 'super_admin'],
             '每月帳單：每位學生的應繳、已繳金額、期限與繳費狀態，以及分校合計（姓名遮字，附編號）'],
+        ['exam_study_plan', ExamStudyPlanPreview::class, '學生段考讀書規劃', '依單一分校指定學生的學籍學校與年級，查詢已登記的未來段考日期、考前實際可上堂數與學習計畫倒排進度（含複習堂保留與缺堂預警；缺學校、缺段考或無學習計畫時明確標示，不猜測考期也不改課）。師生姓名遮罩並附編號。先用 whoami 確認分校編號。', ['director', 'super_admin'],
+            '學生段考讀書規劃：對照表內校名、已登記段考日期、各科考前課堂數與學習計畫倒排進度（姓名遮字，附編號）'],
     ];
 
     /** @return list<AuditedTool> */
