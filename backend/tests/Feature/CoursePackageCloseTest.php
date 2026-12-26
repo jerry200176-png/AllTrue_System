@@ -140,7 +140,8 @@ final class CoursePackageCloseTest extends TestCase
                 'action' => 'resume',
                 'reopen_reason' => '不應走單科恢復',
             ])
-            ->assertStatus(422);
+            ->assertStatus(409)
+            ->assertJsonPath('error_code', 'course_closed_use_renewal');
         $this->assertSame(1, (int) $math->fresh()->Stop);
 
         // 4. Dedicated audited undo: preview then confirm restores EXACT pre-close rows without resurrecting historic cancelled session.

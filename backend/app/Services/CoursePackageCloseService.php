@@ -198,7 +198,7 @@ final class CoursePackageCloseService
                     SecurityAuditEvent::append('student_class.closed', 'success', [
                         'correlation_id' => $correlationId, 'actor_type' => 'user', 'actor_id' => $actorId > 0 ? $actorId : null,
                         'subject_type' => 'student_class', 'subject_id' => $m->getKey(), 'campus_id' => $pkgCampusId,
-                    ], ['reason_code' => $item['closed_reason'], 'source' => 'package_close', 'was_paused' => $item['before_stop'] === 1] + $reasonMeta, true);
+                    ], ['reason_code' => $item['closed_reason'], 'source' => StudentClass::END_SOURCE_PACKAGE_CLOSE, 'was_paused' => $item['before_stop'] === 1] + $reasonMeta, true);
                 }
 
                 $restorePayload = json_encode([
