@@ -4,6 +4,11 @@ import {
   pickBestSessionRow,
   resolveSessionIdForSubstitute,
   resolveSessionRowForCell,
+  resolveClickedSessionRow,
+  exactSessionIdForCell,
+  cancelTargetLabel,
+  sameLessonAsConfirmed,
+  lessonSnapshot,
 } from './classSessionPick.js';
 
 const rows = [
@@ -162,3 +167,47 @@ const mixed = dedupeSessionsByStudentSlot([
 ]);
 assert.equal(mixed.length, 2, 'true duplicate collapses while the unkeyable row is still kept');
 assert.ok(mixed.some((r) => r.id === 603), 'unkeyable row survives alongside collapsed duplicate');
+
+// in-app #690: two lessons of one contract on one day, the contract's default time (16:00) exactly between them.
+const twoADay = [
+  { id: 54873, session_date: '2026-12-26', start_time: '15:00', end_time: '17:00', status: 'attended' },
+  { id: 54874, session_date: '2026-12-26', start_time: '17:00', end_time: '19:00', status: 'scheduled' },
+];
+assert.equal(resolveSessionRowForCell(twoADay, '2026-12-26', '16:00').id, 54873, 'the old guess: a tie goes to the taught lesson');
+assert.equal(resolveClickedSessionRow(twoADay, 54874, '2026-12-26', '16:00').id, 54874, 'cancel hits the clicked lesson, not the taught one');
+assert.equal(resolveClickedSessionRow(twoADay, '54873', '2026-12-26', '16:00').id, 54873, 'a clicked taught lesson is still itself');
+assert.equal(resolveClickedSessionRow(twoADay, 54874, '2026-12-27', '16:00'), null, 'a click remembered from another day is not reused');
+assert.equal(resolveClickedSessionRow(twoADay, 999, '2026-12-26', '17:00'), null, 'a remembered lesson that is gone is never replaced by a guess');
+// Astra's counter-example: 09:00 taught (1), 11:00 scheduled (2), default 10:00; a refresh removes or moves lesson 2.
+const taughtOnly = [{ id: 1, session_date: '2026-12-26', start_time: '09:00', status: 'attended' }];
+assert.equal(resolveClickedSessionRow(taughtOnly, 2, '2026-12-26', '10:00'), null, 'clicked lesson removed: not the taught one');
+assert.equal(resolveClickedSessionRow([...taughtOnly, { id: 2, session_date: '2026-12-27', start_time: '11:00', status: 'scheduled' }], 2, '2026-12-26', '10:00'), null, 'clicked lesson moved to the next day: not the taught one');
+assert.equal(sameLessonAsConfirmed(twoADay[1], { ...twoADay[1] }), true);
+assert.equal(sameLessonAsConfirmed(twoADay[0], twoADay[1]), false, 'another lesson');
+assert.equal(sameLessonAsConfirmed({ ...twoADay[1], status: 'attended' }, twoADay[1]), false, 'status changed since the confirm opened');
+assert.equal(sameLessonAsConfirmed({ ...twoADay[1], session_date: '2026-12-27' }, twoADay[1]), false, 'moved since the confirm opened');
+assert.equal(sameLessonAsConfirmed(null, twoADay[1]), false);
+assert.equal(resolveClickedSessionRow(twoADay, null, '2026-12-26', '15:00').id, 54873, 'no click remembered: the time match as before');
+assert.equal(cancelTargetLabel(twoADay[1]), '12/26 17:00–19:00');
+assert.equal(cancelTargetLabel(twoADay[0]), '12/26 15:00–17:00（已點名）');
+assert.equal(cancelTargetLabel(null), '');
+// Review 2026-12-26: a cell without a lesson row must not borrow another lesson, and a retime on the same day is a change.
+assert.equal(resolveClickedSessionRow(twoADay, null, '2026-12-26', '16:00', true), null, 'opened from a cell that has no lesson: nothing is guessed');
+assert.equal(resolveClickedSessionRow(taughtOnly, null, '2026-12-26', '10:00', true), null, 'cell had no row, a refresh brings another lesson: still nothing');
+const overlapping = [
+  { id: 71, session_date: '2026-12-26', start_time: '17:00', end_time: '19:00', status: 'scheduled' },
+  { id: 72, session_date: '2026-12-26', start_time: '17:00', end_time: '19:00', status: 'scheduled' },
+];
+assert.equal(resolveClickedSessionRow(overlapping, 72, '2026-12-26', '17:00', true).id, 72, 'two lessons at one time: the cell\'s own id decides');
+assert.equal(sameLessonAsConfirmed({ ...twoADay[1], start_time: '18:00', end_time: '20:00' }, lessonSnapshot(twoADay[1])), false, 'retimed on the same day since the confirm opened');
+assert.equal(sameLessonAsConfirmed({ ...twoADay[1], start_time: '17:00:00', end_time: '19:00:00' }, lessonSnapshot(twoADay[1])), true, 'seconds in the time are not a change');
+assert.equal(lessonSnapshot(twoADay[1], 88).student_class_id, 88, 'falls back to the editing contract id when row omits it');
+assert.equal(sameLessonAsConfirmed({ ...twoADay[1], student_class_id: 99 }, lessonSnapshot(twoADay[1], 88), 88), false, 'reassigned to another contract since the confirm opened');
+assert.equal(sameLessonAsConfirmed({ ...twoADay[1], start_time: '17:00' }, lessonSnapshot({ ...twoADay[1], start_time: '' }, 88), 88), false, 'blank start_time filled since the confirm opened');
+// Day-view teacher columns populate exact non-cancelled class_session_id before fromCell=true click handling.
+assert.equal(exactSessionIdForCell(twoADay, '2026-12-26', '17:00'), 54874, 'day-view cell gets exact materialized session id');
+assert.equal(exactSessionIdForCell(twoADay, '2026-12-26', '16:00'), null, 'day-view projected time without exact session stays null (never guesses 15:00 or 17:00)');
+assert.equal(exactSessionIdForCell([
+  { id: 90, session_date: '2026-12-26', start_time: '17:00', status: 'cancelled' },
+  { id: 91, session_date: '2026-12-26', start_time: '17:00', status: 'scheduled' },
+], '2026-12-26', '17:00'), 91, 'day-view exact match skips cancelled rows');

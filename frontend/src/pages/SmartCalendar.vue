@@ -260,9 +260,9 @@
                     role="button"
                     tabindex="0"
                     :aria-label="getCourseAriaLabel(course, selectedDateStr, isTeacherGridCompact || getCoursesForTeacherAt(teacher.id, h).length > 1)"
-                    @click.stop="onCourseClick(course, selectedDateStr)"
-                    @keydown.enter.stop.prevent="onCourseClick(course, selectedDateStr)"
-                    @keydown.space.stop.prevent="onCourseClick(course, selectedDateStr)"
+                    @click.stop="onCourseClick(course, selectedDateStr, true)"
+                    @keydown.enter.stop.prevent="onCourseClick(course, selectedDateStr, true)"
+                    @keydown.space.stop.prevent="onCourseClick(course, selectedDateStr, true)"
                     @contextmenu.prevent="!isTeacher && onCourseRightClick(course, selectedDateStr, $event)"
                     @dragstart.stop="!isTeacher && onCourseDragStart(course, selectedDateStr, $event)"
                     @dragend="draggingCourse = null; dragOverSlot = null"
@@ -347,9 +347,9 @@
                     role="button"
                     tabindex="0"
                     :aria-label="getCourseAriaLabel(course, getDisplayDateFull(idx + 1), getCoursesForWeekCell(idx + 1, h).length > 1, !isTeacher && weekViewTeacherIds.length !== 1)"
-                    @click.stop="onCourseClick(course, getDisplayDateFull(idx + 1))"
-                    @keydown.enter.stop.prevent="onCourseClick(course, getDisplayDateFull(idx + 1))"
-                    @keydown.space.stop.prevent="onCourseClick(course, getDisplayDateFull(idx + 1))"
+                    @click.stop="onCourseClick(course, getDisplayDateFull(idx + 1), true)"
+                    @keydown.enter.stop.prevent="onCourseClick(course, getDisplayDateFull(idx + 1), true)"
+                    @keydown.space.stop.prevent="onCourseClick(course, getDisplayDateFull(idx + 1), true)"
                     @contextmenu.prevent="!isTeacher && onCourseRightClick(course, getDisplayDateFull(idx + 1), $event)"
                     @dragstart.stop="!isTeacher && onCourseDragStart(course, getDisplayDateFull(idx + 1), $event)"
                     @dragend="draggingCourse = null; dragOverSlot = null"
@@ -484,7 +484,7 @@
       @reschedule="openRescheduleModal"
       @substitute="openSubstituteModal"
       @substitute-v2="openSubstituteV2Modal"
-      @show-cancel-confirm="cancelState.show = true"
+      @show-cancel-confirm="openCancelConfirm"
       @dismiss-cancel-confirm="cancelState.show = false"
       @confirm-cancel="doConfirmCancelSession"
       @restore-session="restoreCancelledSession"
@@ -703,7 +703,7 @@ import {
   previewTeacherLeaves,
   batchSubstitute as batchSubstituteApi,
 } from '../lib/substituteApi.js';
-import { resolveSessionRowForCell } from '../lib/classSessionPick.js';
+import { resolveSessionRowForCell, resolveClickedSessionRow, exactSessionIdForCell, cancelTargetLabel, sameLessonAsConfirmed, lessonSnapshot } from '../lib/classSessionPick.js';
 import { weeklyTemplateOccupiesHour } from '../lib/sessionOccurrenceFilter.js';
 import { occupancyBadge, incomingClassConflict, TEACHER_SLOT_ABSOLUTE_MAX } from '../lib/slotOccupancy.js';
 // #740 Step 1：純日期工具已剝離至 lib（Leaf-First / Pure Move），測試見 calendarDateUtils.test.js
@@ -852,6 +852,7 @@ function selectCalendarFlowStep(stepId) {
 const showModal = ref(false);
 const historyOpen = ref(false); // 異動紀錄 sheet (#4529 C)
 const historySessionId = ref(null); // the occurrence the user clicked, set in onCourseClick (not the base slot's session)
+const openedFromCell = ref(false); // in-app #690: the clicked cell says which lesson it is, so nothing is guessed for it
 const showCalendarPrint = ref(false);
 const editingCourseId = ref(null);
 /** 點擊的那一堂的實際日期（僅編輯單堂時有值），用於限定只能做請假/調課/加課 */
@@ -1632,7 +1633,11 @@ const getCoursesForAliasSetAt = (aliasSet, hour) => {
     if (isSessionCancelledOnDate(c, selectedDateStr.value)) return false;
     if (!courseOccupiesHourOnDate(c, selectedDateStr.value, hour)) return false;
     return true;
-  });
+  }).map((c) => (
+    c.class_session_id != null
+      ? c
+      : { ...c, class_session_id: exactSessionIdForCell(sessionDatesByCourseId.value[rollCallSessionKey(c)], selectedDateStr.value, c.start_time) }
+  ));
 };
 
 const getTeacherCourseBlockStyle = (course, teacherId, hour, idx) => {
@@ -2477,15 +2482,17 @@ function canOpenLesson(course, date) {
   return false;
 }
 
-const onCourseClick = (course, fullDateStr) => {
+const onCourseClick = (course, fullDateStr, fromCell = false) => {
   if (!canOpenLesson(course, fullDateStr)) return;
   const baseId = course.is_exception ? course.student_course_id : course.id;
   editingCourseId.value = baseId;
   editingActionDate.value = fullDateStr || '';
   editingException.value = course.is_exception ? course : null;
   exceptionDeleteError.value = '';
-  const clickedSession = findSessionRowForCell(course, fullDateStr);
-  historySessionId.value = clickedSession?.id ?? null;
+  // in-app #690: a calendar cell carries its own lesson id (calendarOccurrenceMerge); a cell without one has no lesson, and
+  // nothing is guessed for it. Only an entry that is not a cell (the schedule sentence) finds its lesson by time.
+  openedFromCell.value = fromCell === true;
+  historySessionId.value = openedFromCell.value ? (course.class_session_id || null) : (findSessionRowForCell(course, fullDateStr)?.id ?? null);
   resetSessionRecovery();
   moveContract.value = makeMoveContract();
   conflictWarning.value = '';
@@ -2519,7 +2526,7 @@ const onCourseClick = (course, fullDateStr) => {
   };
   syncRatePer2hFromModel();
   showModal.value = true;
-  void loadSessionRecovery(clickedSession?.id);
+  void loadSessionRecovery(historySessionId.value);
   void loadCourseEvalRecords(baseId);
 };
 
@@ -2658,7 +2665,8 @@ const cancelTargetSession = computed(() => {
   if (!dateStr) return null;
   const course = courses.value.find((c) => String(c.id) === String(editingCourseId.value));
   if (!course) return null;
-  return findSessionRowForCell(course, dateStr);
+  // in-app #690: the clicked lesson, never a second guess from the contract's default time.
+  return resolveClickedSessionRow(sessionDatesByCourseId.value[rollCallSessionKey(course)], historySessionId.value, dateStr, course.start_time, openedFromCell.value);
 });
 
 const canCancelSelectedSession = computed(() => {
@@ -2672,7 +2680,8 @@ const currentRollCall = computed(() => {
   if (!editingCourseId.value || !editingActionDate.value) return null;
   const c = courses.value.find((item) => item.id === editingCourseId.value);
   if (!c) return null;
-  const badge = rollCallBadge(c, editingActionDate.value);
+  // in-app #690: the badge describes the clicked lesson, like every write from this window.
+  const badge = historySessionId.value != null ? lessonStatusBadge(cancelTargetSession.value) : rollCallBadge(c, editingActionDate.value);
   return badge || { kind: 'pending', label: '待', text: '待點名' };
 });
 
@@ -2693,6 +2702,7 @@ const sessionEditSession = computed(() => {
     isTeacher: isTeacher.value,
     featureSubstituteV2,
     canCancelSession: canCancelSelectedSession.value,
+    cancelTargetLabel: cancelTargetLabel(cancelTargetSession.value),
     cancelState: cancelState.value,
     recovery: sessionRecovery.value,
     canMoveContract: isDirectorRole(props.userRole) && !!cancelTargetSession.value?.id,
@@ -2746,17 +2756,31 @@ const goToParentMessagesFromSession = () => {
   showModal.value = false;
 };
 
+// in-app #690: remember which lesson the confirm named; a refresh in between must not swap it for another one.
+const cancelConfirmedLesson = ref(null);
+const openCancelConfirm = () => {
+  const row = cancelTargetSession.value;
+  cancelConfirmedLesson.value = lessonSnapshot(row, editingCourseId.value);
+  cancelState.value = { show: !!row?.id, loading: false };
+};
 const doConfirmCancelSession = async () => {
   const row = cancelTargetSession.value;
-  if (!row?.id || cancelState.value.loading) return;
+  if (cancelState.value.loading) return;
+  if (!sameLessonAsConfirmed(row, cancelConfirmedLesson.value, editingCourseId.value)) {
+    cancelState.value = { show: false, loading: false };
+    calendarToast.warning('這堂課剛剛有變動，請關閉視窗後重新點選。');
+    return;
+  }
   cancelState.value.loading = true;
   try {
     const session = JSON.parse(localStorage.getItem('alltrue_session') || '{}');
     const token = session?.access_token || '';
+    const { id: _confirmedId, ...expected } = cancelConfirmedLesson.value;
     const res = await trackedFetch(`/api/v1/class-sessions/${row.id}`, {
       method: 'PATCH',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ status: 'cancelled' }),
+      // The server refuses when the lesson is no longer what the confirm showed (retimed, reassigned or marked meanwhile).
+      body: JSON.stringify({ status: 'cancelled', expected }),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));

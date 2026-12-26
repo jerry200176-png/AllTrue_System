@@ -382,6 +382,50 @@ class ClassSessionUpdateTest extends TestCase
         $this->patchSession($other, $session->id, ['status' => 'attended'])->assertOk();
     }
 
+    /** in-app #690: someone retimes/reassigns the lesson while the confirm is open; blank or partial expected fails 422, mismatch fails 409. */
+    public function test_a_cancel_is_refused_when_the_lesson_is_not_what_the_confirm_showed(): void
+    {
+        [$token, $courseId, $session] = $this->setupCourseWithSession('scheduled');
+        $seen = [
+            'session_date' => substr((string) $session->SessionDate, 0, 10),
+            'start_time' => substr((string) $session->StartTime, 0, 5),
+            'end_time' => substr((string) $session->EndTime, 0, 5),
+            'status' => 'scheduled',
+            'student_class_id' => (int) $courseId,
+        ];
+        $before = $session->fresh()->getAttributes();
+
+        foreach ([
+            ['start_time' => '06:00'],
+            ['end_time' => '23:30'],
+            ['start_time' => ''],
+            ['end_time' => null],
+            ['session_date' => '2000-01-01'],
+            ['status' => 'attended'],
+            ['student_class_id' => $courseId + 999],
+        ] as $stale) {
+            $this->patchSession($token, $session->id, ['status' => 'cancelled', 'expected' => $stale + $seen])
+                ->assertStatus(409)->assertJsonPath('code', 'lesson_changed_since_confirm');
+            $this->assertSame($before, $session->fresh()->getAttributes(), 'a refused cancel changes nothing');
+        }
+
+        // Blank, null, or incomplete expected payload must return 422 (never 500).
+        foreach ([
+            [],
+            null,
+            ['status' => 'scheduled'],
+            ['session_date' => $seen['session_date'], 'status' => 'scheduled', 'student_class_id' => $courseId],
+            ['session_date' => $seen['session_date'], 'start_time' => $seen['start_time'], 'end_time' => $seen['end_time'], 'status' => 'scheduled'],
+        ] as $invalid) {
+            $this->patchSession($token, $session->id, ['status' => 'cancelled', 'expected' => $invalid])
+                ->assertStatus(422);
+            $this->assertSame($before, $session->fresh()->getAttributes(), 'invalid expected changes nothing');
+        }
+
+        $this->patchSession($token, $session->id, ['status' => 'cancelled', 'expected' => $seen])->assertOk();
+        $this->assertSame('cancelled', $session->fresh()->Status);
+    }
+
     public function test_idempotent_same_status(): void
     {
         [$token, $courseId, $session] = $this->setupCourseWithSession('attended');
