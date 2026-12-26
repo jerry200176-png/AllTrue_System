@@ -530,6 +530,22 @@ class VerifyBugReproductions extends Command
                                        OR EXISTS (SELECT 1 FROM InvoiceItem ii2 WHERE ii2.InvoiceID = i2.id AND ii2.StudentClassID = sc.ID))
                             )",
             ],
+            [
+                // #6590 item 5: distinct lessons carrying more than one live student sign-in row.
+                // Observe-only; voided rows and non-student PersonType rows are excluded.
+                'key' => 'session_signed_in_twice',
+                'label' => 'Distinct lessons with more than one live (non-voided) student sign-in record',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM (
+                            SELECT si.ClassSessionID
+                            FROM StudentSingIn si
+                            JOIN ClassSession cs ON cs.id = si.ClassSessionID
+                            WHERE si.VoidedAt IS NULL
+                              AND LOWER(TRIM(COALESCE(NULLIF(si.PersonType, ''), 'student'))) IN ('student', 's')
+                            GROUP BY si.ClassSessionID
+                            HAVING COUNT(*) > 1
+                          ) d",
+            ],
         ];
     }
 
