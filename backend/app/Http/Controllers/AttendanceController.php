@@ -510,12 +510,14 @@ class AttendanceController extends Controller
             $allowArrivalMark = in_array((string) $role, $allowArrivalRoles, true) && $markMode === 'arrival';
             // 預設規則：該節結束後才能點名；老師在 arrival 模式可到班即核課
             $sessionEnd = Carbon::parse($classSession->SessionDate . ' ' . $classSession->EndTime);
+            // The quick form may already have inserted a lesson. Every refusal below must roll it back
+            // even when there was no course reassignment. The outer catch returns the same per-item response.
             if (!$allowArrivalMark && $sessionEnd->gt(now())) {
-                return response()->json(['message' => '該節尚未結束，無法點名'], 422);
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['message' => '該節尚未結束，無法點名'], 422));
             }
 
             if ($classSession->id && $this->activeAttendanceExistsForSessionSlot($classSession)) {
-                return response()->json(['message' => 'Attendance already recorded for this time slot'], 409);
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['message' => 'Attendance already recorded for this time slot'], 409));
             }
 
             $status = $data['Status'] ?? 'present';
