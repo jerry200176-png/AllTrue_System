@@ -124,6 +124,7 @@ class ScheduleSentenceModelTest extends TestCase
             $this->assertSame(['json_schema', true, false], [$format['type'], $format['strict'], $format['schema']['additionalProperties']]);
             $this->assertSame(array_keys($format['schema']['properties']), $format['schema']['required']);
             $this->assertSame(['S1', null], $format['schema']['properties']['student']['enum']);
+            $this->assertStringContainsString("a bare weekday in new_date is in the same week as date", $data['input'][0]['content']); // 下週三 改 週五 = 1/1, as in scheduleSentence.js
             $this->assertStringContainsString('下週: 一 2026-12-28, 二 2026-12-29, 三 2026-12-30', $data['input'][0]['content']);
 
             return true;
@@ -137,6 +138,23 @@ class ScheduleSentenceModelTest extends TestCase
         $this->parse('小明 請假', ['students' => ['王小明', '陳小明']])->assertOk()->assertJsonPath('result.student', null);
         Http::assertSent(fn (Outgoing $request): bool => $request->data()['input'][1]['content'] === '□ 請假');
         Http::assertNotSent(fn (Outgoing $request): bool => $request->data()['input'][1]['content'] !== '□ 請假');
+    }
+
+    public function test_the_longest_lists_the_endpoint_takes_still_work(): void
+    {
+        $this->answer(['intent' => 'leave', 'student' => 'S1', 'confident' => true]);
+        $long = static fn (string $kind, int $count): array => array_map(static fn (int $i): string => mb_substr($kind . $i . str_repeat('測試長名', 20), 0, 60), range(1, $count));
+        $lists = ['students' => [...$long('生', 499), '王小明'], 'teachers' => $long('師', 200), 'subjects' => $long('科', 50)];
+        $this->parse('王小明 請假', $lists)->assertOk()->assertJsonPath('result.student', 499);
+        // Even a sentence made of hundreds of overlapping names gets an answer, not an error.
+        $sentence = implode('', array_map(static fn (int $i): string => mb_chr(0x4E00 + $i), range(1, 200)));
+        $names = [];
+        foreach ([60, 59, 58, 57] as $length) {
+            foreach (range(0, 124) as $start) {
+                $names[] = mb_substr($sentence, $start, $length);
+            }
+        }
+        $this->parse($sentence, ['students' => $names])->assertOk()->assertJsonPath('available', true);
     }
 
     public function test_a_sentence_with_nothing_left_is_not_sent(): void

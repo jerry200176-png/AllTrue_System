@@ -41,7 +41,8 @@ class ScheduleSentenceModel
         - tuition-collect: open bills and payments
         - not_understood: anything else, two requests at once, weekly or permanent changes, cancelling or negating a request, or when unsure
         date and time are the lesson as it is now; new_date and new_time are where it moves to (reschedule only). For add-lesson, date and time are the wanted slot.
-        teacher is the new teacher for substitute. Use null for whatever the sentence does not say. A bare weekday is this week's.
+        teacher is the new teacher for substitute. Use null for whatever the sentence does not say.
+        A bare weekday in date is in this week; a bare weekday in new_date is in the same week as date (下週三 改 週五: both next week).
         Copy dates from the calendar below. Times are 24-hour HH:MM; if it is unclear whether morning or evening is meant, use null.
         confident is true only when the sentence clearly says it.
         TEXT;
@@ -55,20 +56,18 @@ class ScheduleSentenceModel
         if (!self::configured()) {
             return ['available' => false, 'reason' => 'off'];
         }
-        $mask = SentenceMask::of($sentence, $candidates);
-        if ($mask->isEmpty()) {
-            return ['available' => true, 'result' => self::NOT_UNDERSTOOD]; // nothing left to ask about
-        }
         try {
-            $answer = $this->ask($mask);
-        } catch (\Throwable) {
-            $this->note('failed'); // not reported: an exception from here can carry the request
-            $answer = [];
-        }
+            $mask = SentenceMask::of($sentence, $candidates);
+            $answer = $mask->isEmpty() ? [] : $this->ask($mask); // nothing left: nothing to ask about
 
-        return $answer === null
-            ? ['available' => false, 'reason' => 'cap']
-            : ['available' => true, 'result' => $this->accept($answer, $mask)];
+            return $answer === null
+                ? ['available' => false, 'reason' => 'cap']
+                : ['available' => true, 'result' => $this->accept($answer, $mask)];
+        } catch (\Throwable) {
+            $this->note('failed'); // not reported: an exception from here can carry the sentence
+
+            return ['available' => true, 'result' => self::NOT_UNDERSTOOD];
+        }
     }
 
     public static function configured(): bool

@@ -48,8 +48,10 @@ final class SentenceMask
     public static function of(string $sentence, array $candidates): self
     {
         $names = self::owners($candidates);
-        $keys = array_map('strval', array_keys($names));
         $plain = (string) preg_replace('/\s+/u', ' ', self::plain($sentence));
+        // Only the names that are in the sentence: a pattern of the whole list can be too large to compile.
+        $joined = self::letters($sentence);
+        $keys = array_filter(array_map('strval', array_keys($names)), static fn (string $key): bool => str_contains($joined, $key));
         $found = [[]];
         if ($keys !== []) {
             // 王小明 before 王小; a space inside a name does not hide it.
