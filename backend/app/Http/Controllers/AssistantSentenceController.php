@@ -4,16 +4,16 @@ namespace App\Http\Controllers;
 
 use App\Helpers\FeatureFlag;
 use App\Models\AssistantSentence;
-use App\Services\AssistantSentenceText;
 use App\Services\RescheduleChainPlanner;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
 /**
- * #6468: keeps each sentence typed to the assistant, with the people taken out, and how it ended. It changes no lesson and
- * returns no sentence. `understood` and `outcome` are what the screen reports: they show which wording needs a rule and are
- * not proof that a lesson changed. That proof is the schedule's own audit log.
+ * #6468: keeps the shape of each sentence typed to the assistant and how it ended. The screen never sends the sentence, and
+ * only the closed fields below are read, so any text that is sent is dropped. It changes no lesson. `understood` and
+ * `outcome` are what the screen reports: they show which kind needs a rule and are not proof that a lesson changed.
+ * That proof is the schedule's own audit log.
  */
 class AssistantSentenceController extends Controller
 {
@@ -21,7 +21,12 @@ class AssistantSentenceController extends Controller
     {
         $data = $request->validate([
             'branch_id' => 'required|integer|min:1',
-            'sentence' => 'required|string|max:200',
+            'intent' => ['required', Rule::in(AssistantSentence::INTENTS)],
+            'has_student' => 'present|nullable|boolean',
+            'date_kind' => ['required', Rule::in(AssistantSentence::DATE_KINDS)],
+            'has_time' => 'required|boolean',
+            'has_teacher' => 'required|boolean',
+            'has_subject' => 'required|boolean',
             'understood' => 'present|nullable|boolean',
             'action' => ['nullable', Rule::in([...AssistantSentence::DIALOGS, ...AssistantSentence::PAGES])],
         ]);
@@ -30,14 +35,19 @@ class AssistantSentenceController extends Controller
         }
         $row = AssistantSentence::create([
             'campus_id' => (int) $data['branch_id'],
-            'created_by' => $this->userId($request),
             'role' => (string) $request->attributes->get('auth_role'),
-            'sentence' => AssistantSentenceText::masked($data['sentence']),
+            'intent' => $data['intent'],
+            'has_student' => $data['has_student'],
+            'date_kind' => $data['date_kind'],
+            'has_time' => $data['has_time'],
+            'has_teacher' => $data['has_teacher'],
+            'has_subject' => $data['has_subject'],
             'understood' => $data['understood'],
             'action' => $data['action'] ?? null,
+            'created_on' => now()->toDateString(),
         ]);
 
-        return response()->json(['id' => $row->id], 201);
+        return response()->json(['id' => $row->id, 'key' => $this->key($request, (int) $row->id)], 201);
     }
 
     /** Only the person who typed it, once. A save may still replace "cancelled": the dialog can close before the server answers. */
@@ -45,17 +55,21 @@ class AssistantSentenceController extends Controller
     {
         $data = $request->validate([
             'branch_id' => 'required|integer|min:1',
-            'outcome' => 'required|in:confirmed,changed,cancelled,not_opened',
+            'outcome' => ['required', Rule::in(AssistantSentence::OUTCOMES)],
+            'key' => 'required|string',
         ]);
         if (!$this->mayUse($request, (int) $data['branch_id'])) {
             return response()->json(['message' => 'Forbidden'], 403);
         }
+        if (!hash_equals($this->key($request, $id), $data['key'])) {
+            return response()->json(['message' => '找不到這句話'], 404);
+        }
         $saved = in_array($data['outcome'], ['confirmed', 'changed'], true);
         $updated = AssistantSentence::query()->whereKey($id)
-            ->where('campus_id', (int) $data['branch_id'])->where('created_by', $this->userId($request))
+            ->where('campus_id', (int) $data['branch_id'])
             ->whereIn('action', AssistantSentence::DIALOGS)
             ->where(fn ($q) => $q->whereNull('outcome')->when($saved, fn ($open) => $open->orWhere('outcome', 'cancelled')))
-            ->update(['outcome' => $data['outcome'], 'outcome_at' => now()]);
+            ->update(['outcome' => $data['outcome']]);
 
         return $updated ? response()->json(['saved' => true]) : response()->json(['message' => '找不到這句話'], 404);
     }
@@ -69,8 +83,11 @@ class AssistantSentenceController extends Controller
         return $own && FeatureFlag::enabled(RescheduleChainPlanner::FLAG, $campusId);
     }
 
-    private function userId(Request $request): int
+    /** Ties the outcome to the person who typed the sentence without storing who that was. */
+    private function key(Request $request, int $id): string
     {
-        return (int) ($request->attributes->get('auth_user')->id ?? 0);
+        $userId = (int) ($request->attributes->get('auth_user')->id ?? 0);
+
+        return hash_hmac('sha256', "assistant-sentence:{$id}:{$userId}", (string) config('app.key'));
     }
 }

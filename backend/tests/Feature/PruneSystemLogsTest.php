@@ -24,8 +24,9 @@ final class PruneSystemLogsTest extends TestCase
         foreach ([400, 300] as $days) {
             DB::table('user_login_activities')->insert(['user_id' => 1, 'created_at' => $old($days), 'updated_at' => $old($days)]);
         }
-        foreach ([400, 300] as $days) {
-            DB::table('assistant_sentences')->insert(['campus_id' => 1, 'created_by' => 1, 'role' => 'director', 'sentence' => 'x', 'created_at' => $old($days)]);
+        foreach ([181, 180] as $days) {
+            DB::table('assistant_sentences')->insert(['campus_id' => 1, 'role' => 'director', 'intent' => 'leave', 'date_kind' => 'week',
+                'has_time' => false, 'has_teacher' => false, 'has_subject' => false, 'created_on' => $old($days)->toDateString()]);
         }
         foreach ([31, 29] as $days) {
             DB::table('password_reset_requests')->insert(['account_input' => 'x', 'created_at' => $old($days), 'updated_at' => $old($days)]);
@@ -45,7 +46,7 @@ final class PruneSystemLogsTest extends TestCase
         $this->artisan('privacy:prune-logs')->expectsOutput('Pruned 5 rows (login=1, assistant=1, reset=1, binding=1, chat=1).')->assertSuccessful();
 
         $this->assertSame(1, DB::table('user_login_activities')->count());
-        $this->assertSame(1, DB::table('assistant_sentences')->count());
+        $this->assertSame([now()->subDays(180)->toDateString()], DB::table('assistant_sentences')->pluck('created_on')->all());
         $this->assertSame(1, DB::table('password_reset_requests')->count());
         $this->assertSame(1, DB::table('parent_binding_attempts')->count());
         $this->assertSame(['', null, null], array_values((array) DB::table('chat_messages')->where('id', $gone)->first(['body', 'media_url', 'media_name'])));

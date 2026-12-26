@@ -1,4 +1,4 @@
-<!-- #6468: 主任助理. One sentence in, one answer out, by rules only (no model). It opens screens and changes no lesson; each sentence and how it ended is kept for the campus. -->
+<!-- #6468: 主任助理. One sentence in, one answer out, by rules only (no model). It opens screens and changes no lesson; only the kind of sentence and how it ended is kept, never the words. -->
 <template>
   <Card v-if="enabled" class="tpl-card tw:gap-3 tw:rounded-3xl tw:p-5 tw:shadow-tpl-card" data-testid="director-assistant">
     <h2 class="tw:flex tw:items-center tw:gap-3 tw:text-tpl-body tw:font-bold">
@@ -43,7 +43,7 @@ import { recordSentence } from '../lib/assistantLog.js';
 import { fetchClassSessionsProjection } from '../lib/classSessionsApi.js';
 import { ASSISTANT_EXAMPLES, askWhatFor, readAssistantSentence } from '../lib/directorAssistant.js';
 import { captureRequestScope } from '../lib/requestScope.js';
-import { onlyName, parseScheduleSentence, sentenceRange, spokenDate } from '../lib/scheduleSentence.js';
+import { onlyName, parseScheduleSentence, sentenceRange, sentenceShape, spokenDate } from '../lib/scheduleSentence.js';
 import { ymdInTaipei } from '../lib/sessionDates.js';
 
 const KEPT_ANSWERS = 3;
@@ -124,7 +124,10 @@ async function send(sentence) {
   const request = readAssistantSentence(asked);
   const branchId = Number(props.branchId);
   const token = props.getToken(); // the account that typed it, also when another one signs in while it looks
-  const record = (understood, action) => recordSentence({ token, branchId, sentence: asked, understood, action });
+  const record = (understood, action = null, lessons = null) => {
+    const shape = sentenceShape(asked, lessons);
+    return recordSentence({ token, branchId, shape: { ...shape, intent: action ?? shape.intent }, understood, action });
+  };
   if (request.kind !== 'lesson' && !request.maybeName) {
     say(request.answer, { done: request.kind !== 'unknown' });
     record(request.kind !== 'unknown', request.open?.target ?? (request.kind === 'leave-list' ? request.kind : null));
@@ -146,19 +149,19 @@ async function send(sentence) {
     }
     if (request.maybeName) {
       const name = onlyName(asked, lessons);
-      record(Boolean(name));
+      record(Boolean(name), null, lessons);
       return say(name ? askWhatFor(name) : request.answer);
     }
     const result = parseScheduleSentence(asked, lessons, today);
     if (!result.ok) {
-      record(result.understood === true);
+      record(result.understood === true, null, lessons);
       return say(result.message, { choices: result.choices });
     }
     const { intent, lesson, newDate, newStart } = result;
     const { id: sessionId, studentId, studentClassId: courseId, date, startTime } = lesson;
     say(`帶你去看${lesson.studentName} ${spokenDate(date)}的課，按確認才會存。`, { done: true });
     emit('navigate', { target: 'calendar', studentId, courseId, date,
-      action: { intent, branchId, courseId, sessionId, date, startTime, newDate, newStart, isCurrent, report: record(true, intent) } });
+      action: { intent, branchId, courseId, sessionId, date, startTime, newDate, newStart, isCurrent, report: record(true, intent, lessons) } });
   } catch (error) {
     record(null);
     if (dropped()) return;

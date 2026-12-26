@@ -248,7 +248,8 @@ class BranchHealthService
         $byCampus = [];
         for ($ago = 0; $ago < 4; $ago++) {
             $monday = now()->startOfWeek(\Carbon\Carbon::MONDAY)->subWeeks($ago);
-            $counts = DB::table('assistant_sentences')->where('created_at', '>=', $monday)->where('created_at', '<', $monday->copy()->addWeek())
+            $counts = DB::table('assistant_sentences')
+                ->where('created_on', '>=', $monday->toDateString())->where('created_on', '<', $monday->copy()->addWeek()->toDateString())
                 ->groupBy('campus_id')->selectRaw('campus_id, COUNT(*) AS sentences, COUNT(understood) AS judged, SUM(understood) AS understood')->get();
             foreach ($counts as $row) {
                 $byCampus[(int) $row->campus_id][] = [
