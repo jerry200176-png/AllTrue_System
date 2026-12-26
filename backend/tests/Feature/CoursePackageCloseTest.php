@@ -117,7 +117,7 @@ final class CoursePackageCloseTest extends TestCase
         $this->assertNotNull($pkgAudit);
         $pkgMeta = json_decode((string) $pkgAudit->metadata, true, 512, JSON_THROW_ON_ERROR);
         $this->assertSame('completed', $pkgMeta['reason_code'] ?? null);
-        $this->assertSame(StudentClass::END_SOURCE_STAFF, $pkgMeta['source'] ?? null);
+        $this->assertSame('package_close', $pkgMeta['source'] ?? null);
         $this->assertSame(2, $pkgMeta['row_count'] ?? null);
         $this->assertSame(sha1('堂數已用完結案'), $pkgMeta['reason_hash'] ?? null);
         $this->assertNotEmpty($pkgMeta['restore_payload'] ?? null);
@@ -133,6 +133,15 @@ final class CoursePackageCloseTest extends TestCase
             ->postJson("/api/v1/course-packages/{$pkg->id}/close", ['dry_run' => false])
             ->assertStatus(422)
             ->assertJsonPath('refusals.0.code', 'already_closed');
+
+        // 3b. Single-member pause/resume MUST NOT bypass whole-package undo on the same day.
+        $this->withToken($this->directorToken)
+            ->postJson("/api/v1/student-classes/{$math->ID}/pause", [
+                'action' => 'resume',
+                'reopen_reason' => '不應走單科恢復',
+            ])
+            ->assertStatus(422);
+        $this->assertSame(1, (int) $math->fresh()->Stop);
 
         // 4. Dedicated audited undo: preview then confirm restores EXACT pre-close rows without resurrecting historic cancelled session.
         $undoPreview = $this->withToken($this->directorToken)

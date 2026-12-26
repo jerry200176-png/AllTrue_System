@@ -198,7 +198,7 @@ final class CoursePackageCloseService
                     SecurityAuditEvent::append('student_class.closed', 'success', [
                         'correlation_id' => $correlationId, 'actor_type' => 'user', 'actor_id' => $actorId > 0 ? $actorId : null,
                         'subject_type' => 'student_class', 'subject_id' => $m->getKey(), 'campus_id' => $pkgCampusId,
-                    ], ['reason_code' => $item['closed_reason'], 'source' => StudentClass::END_SOURCE_STAFF, 'was_paused' => $item['before_stop'] === 1] + $reasonMeta, true);
+                    ], ['reason_code' => $item['closed_reason'], 'source' => 'package_close', 'was_paused' => $item['before_stop'] === 1] + $reasonMeta, true);
                 }
 
                 $restorePayload = json_encode([
@@ -210,7 +210,7 @@ final class CoursePackageCloseService
                 SecurityAuditEvent::append('course_package.closed', 'success', [
                     'correlation_id' => $correlationId, 'actor_type' => 'user', 'actor_id' => $actorId > 0 ? $actorId : null,
                     'subject_type' => 'course_package', 'subject_id' => $pkg->getKey(), 'campus_id' => $pkgCampusId,
-                ], ['reason_code' => (string) $pkg->closed_reason, 'source' => StudentClass::END_SOURCE_STAFF, 'row_count' => count($memberRestoreRows), 'restore_payload' => $restorePayload] + $reasonMeta, true);
+                ], ['reason_code' => (string) $pkg->closed_reason, 'source' => 'package_close', 'row_count' => count($memberRestoreRows), 'restore_payload' => $restorePayload] + $reasonMeta, true);
             }
 
             return [
@@ -352,12 +352,12 @@ final class CoursePackageCloseService
                     SecurityAuditEvent::append('student_class.close_undone', 'success', [
                         'correlation_id' => $undoCorrelationId, 'binding_id' => $targetCorrelationId, 'actor_type' => 'user',
                         'actor_id' => $actorId > 0 ? $actorId : null, 'subject_type' => 'student_class', 'subject_id' => $m->getKey(), 'campus_id' => $pkgCampusId,
-                    ], ['reason_code' => 'close_undone', 'source' => StudentClass::END_SOURCE_STAFF] + $reasonMeta, true);
+                    ], ['reason_code' => 'close_undone', 'source' => 'package_close_undo'] + $reasonMeta, true);
                 }
                 SecurityAuditEvent::append('course_package.close_undone', 'success', [
                     'correlation_id' => $undoCorrelationId, 'binding_id' => $targetCorrelationId, 'actor_type' => 'user',
                     'actor_id' => $actorId > 0 ? $actorId : null, 'subject_type' => 'course_package', 'subject_id' => $pkg->getKey(), 'campus_id' => $pkgCampusId,
-                ], ['reason_code' => 'close_undone', 'source' => StudentClass::END_SOURCE_STAFF, 'row_count' => count($toRestoreMembers)] + $reasonMeta, true);
+                ], ['reason_code' => 'close_undone', 'source' => 'package_close_undo', 'row_count' => count($toRestoreMembers)] + $reasonMeta, true);
             }
 
             return [
