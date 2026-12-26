@@ -280,10 +280,10 @@ class StudentClass extends Model
     }
 
     /**
-     * The day a stopped contract was closed, from its close record. Null when it is open or paused, or when no record
+     * The moment (date and time) a stopped contract was closed, from its close record. Null when it is open or paused, or when no record
      * still standing says so (#6627). EndDate is not used: it follows the last planned lesson, which may well have been held.
      */
-    public static function recordedCloseDate(int $id): ?string
+    public static function recordedCloseTime(int $id): ?string
     {
         $course = self::query()->whereKey($id)->first(['ID', 'Stop', 'closed_reason', 'ScheduleMode']);
         if ($course === null || (int) $course->Stop !== 1 || trim((string) $course->closed_reason) === ''
@@ -293,7 +293,7 @@ class StudentClass extends Model
         $last = DB::table('security_audit_events')->whereIn('event_type', ['student_class.closed', 'student_class.close_reopened'])
             ->where('subject_ref', SecurityAuditEvent::ref('student_class', $id))->orderByDesc('id')->first(['event_type', 'occurred_at']);
 
-        return $last?->event_type === 'student_class.closed' ? substr((string) $last->occurred_at, 0, 10) : null;
+        return $last?->event_type === 'student_class.closed' ? (string) $last->occurred_at : null;
     }
 
     /**

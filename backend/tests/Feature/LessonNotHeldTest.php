@@ -294,49 +294,155 @@ final class LessonNotHeldTest extends TestCase
         $this->assertSame([null, LessonNotHeld::UNCONFIRMED, LessonNotHeld::CHANGED, LessonNotHeld::CHANGED, LessonNotHeld::CHANGED], array_column($rows, 'refusal'));
         $this->assertSame(['cancelled', 'scheduled', 'scheduled', 'attended', 'scheduled'], array_map($this->statusOf(...), [$ok, $silent, $edited, $attended, $stopped]));
         $audit = ScheduleAuditLog::where('session_id', $ok->id)->latest('id')->firstOrFail();
-        $this->assertEquals(['source' => 'not_held', 'reason' => '當天停課', 'basis' => 'director_statement', 'basis_note' => "主任確認 {$ok->id}", 'contract_closed_on' => null],
-            array_intersect_key($audit->new_data, array_flip(['source', 'reason', 'basis', 'basis_note', 'contract_closed_on'])));
-
-        // A sign-in that arrived after the preview leaves the lesson row as it was, and is judged again.
-        $late = $this->lesson($course, -9);
-        $token = $this->mark([$late->id])->json('preview_token');
-        $this->signIn($course, $late);
-        $this->mark([$late->id], ['dry_run' => false, 'preview_token' => $token, 'confirmations' => [$this->confirmation($late->id)]])
-            ->assertJsonPath('data.0.refusal', LessonNotHeld::SIGN_IN);
+        $this->assertEquals(['source' => 'not_held', 'reason' => '當天停課', 'basis' => 'director_statement', 'basis_note' => "主任確認 {$ok->id}", 'contract_closed_at' => null],
+            array_intersect_key($audit->new_data, array_flip(['source', 'reason', 'basis', 'basis_note', 'contract_closed_at'])));
     }
 
-    /** "The contract had closed by then" is checked against the close on record, not taken from the caller or from EndDate. */
+    /** Whatever the answer rests on is read again under the lock: a change after the preview refuses the row, also one that makes it look clean. */
+    public function test_evidence_that_moved_after_the_preview_refuses_the_row(): void
+    {
+        $theirs = $this->foreignCourse();
+        $plan = $this->sharedPlan(8);
+        $foreignPlan = $this->planOf($theirs);
+        $void = static fn (ClassSession $lesson) => DB::table('StudentSingIn')->where('ClassSessionID', $lesson->id)->update(['VoidedAt' => now()]);
+        $pool = static fn (StudentClass $course, ClassSession $lesson, int $delta) => PackageSessionLedger::create(['package_id' => $plan->id,
+            'student_class_id' => $course->ID, 'class_session_id' => $lesson->id, 'delta' => $delta, 'reason' => $delta < 0 ? 'attendance' : 'reversal']);
+        $none = static fn () => null;
+        // [before the preview, what the preview says, after the preview, what the write says]
+        $cases = [
+            'a sign-in arrives' => [$none, null, fn ($c, $l) => $this->signIn($c, $l), LessonNotHeld::CHANGED],
+            'a sign-in arrives and is voided' => [$none, null, fn ($c, $l) => [$this->signIn($c, $l), $void($l)], LessonNotHeld::CHANGED],
+            'the sign-in is voided' => [fn ($c, $l) => $this->signIn($c, $l), LessonNotHeld::SIGN_IN, fn ($c, $l) => $void($l), LessonNotHeld::CHANGED],
+            'the debit nets to zero' => [fn ($c, $l) => $this->debit($c, $l, 'deduct'), LessonNotHeld::DEDUCTED, fn ($c, $l) => $this->debit($c, $l, 'reverse'), LessonNotHeld::CHANGED],
+            'a debit comes and goes' => [$none, null, fn ($c, $l) => [$this->debit($c, $l, 'deduct'), $this->debit($c, $l, 'reverse')], LessonNotHeld::CHANGED],
+            'the plan debit nets to zero' => [fn ($c, $l) => $pool($c, $l, -1), LessonNotHeld::DEDUCTED, fn ($c, $l) => $pool($c, $l, 1), LessonNotHeld::CHANGED],
+            'the settlement lock is lifted' => [fn ($c, $l) => DB::table('StudentClass')->where('ID', $c->ID)->update(['settlement_locked_at' => now()]), LessonNotHeld::LOCKED,
+                fn ($c, $l) => DB::table('StudentClass')->where('ID', $c->ID)->update(['settlement_locked_at' => null]), LessonNotHeld::CHANGED],
+            'a foreign sign-in arrives' => [$none, null, fn ($c, $l) => $this->signIn($theirs, $l), LessonNotHeld::LINKED],
+            'a voided foreign sign-in arrives' => [$none, null, fn ($c, $l) => $this->signIn($theirs, $l, ['VoidedAt' => now()]), LessonNotHeld::LINKED],
+            'a foreign debit that nets to zero arrives' => [$none, null, fn ($c, $l) => [$this->debit($theirs, $l, 'deduct'), $this->debit($theirs, $l, 'reverse')], LessonNotHeld::LINKED],
+            'their linked sign-in is voided' => [fn ($c, $l) => $this->signIn($theirs, $l), LessonNotHeld::LINKED, fn ($c, $l) => $void($l), LessonNotHeld::LINKED],
+            'the contract is linked to a foreign plan' => [$none, null, fn ($c, $l) => StudentClass::whereKey($c->ID)->update(['PackageID' => $foreignPlan->id]), LessonNotHeld::FOREIGN_PLAN],
+            'the contract moves to another own plan' => [$none, null, fn ($c, $l) => StudentClass::whereKey($c->ID)->update(['PackageID' => $this->sharedPlan(3)->id]), LessonNotHeld::CHANGED],
+        ];
+        $armed = null;
+        ClassSession::retrieved(static function (ClassSession $row) use (&$armed): void {
+            if ($armed !== null && (int) $row->id === $armed[0]) {
+                [, $change] = $armed;
+                $armed = null;
+                $change();
+            }
+        });
+        foreach ($cases as $name => [$setUp, $previewSays, $change, $writeSays]) {
+            // Once between the two requests, and once inside the write, right after it took the lesson: nothing may be read earlier.
+            foreach (['between', 'inside'] as $when) {
+                $lesson = $this->lesson($course = $this->course(['PackageID' => $plan->id]), -5);
+                $setUp($course, $lesson);
+                $confirmed = $this->confirmed([$lesson->id]);
+                $this->mark([$lesson->id])->assertJsonPath('data.0.refusal', $previewSays);
+                if ($when === 'inside') {
+                    $armed = [$lesson->id, static fn () => $change($course, $lesson)];
+                } else {
+                    $change($course, $lesson);
+                }
+                $row = $this->mark([$lesson->id], ['dry_run' => false] + $confirmed)->assertOk()->json('data.0');
+                $this->assertNull($armed);
+                $this->assertSame([$writeSays, false, 'scheduled'], [$row['refusal'], $row['eligible'], $this->statusOf($lesson)], "{$name} ({$when})");
+            }
+        }
+    }
+
+    /** A course linked to a plan of another student, another campus or no plan at all: refused, and that plan stays as it is. */
+    public function test_a_course_linked_to_a_plan_that_is_not_its_students_is_refused(): void
+    {
+        $away = (int) Campus::factory()->create()->id;
+        $sibling = $this->student((int) $this->campus->id);
+        foreach (['another student and campus' => $this->planOf($this->foreignCourse()), 'another student' => $this->planOf($this->course(['StudentID' => $sibling->id])),
+            'another campus' => tap($this->sharedPlan(8))->update(['campus_id' => $away]), 'missing' => null] as $name => $plan) {
+            [$course, $lesson] = $this->runningContract(['PackageID' => $plan === null ? 987654 : $plan->id]);
+            $numbers = fn (): array => [$plan?->fresh()?->getAttributes(), $plan === null ? 0 : LessonNotHeld::inPool($plan), $this->contract($course), $this->state()];
+            $before = $numbers();
+            $this->write($lesson, LessonNotHeld::FOREIGN_PLAN);
+            $this->assertSame($before, $numbers(), $name);
+        }
+        // The student moved: the plan is still in the former campus, so it is not followed until someone moves it too.
+        [$course, $lesson] = $this->runningContract(['PackageID' => ($plan = $this->sharedPlan(8))->id]);
+        $this->write($this->lesson($course, -14), null);
+        $this->mark([$lesson->id])->assertJsonPath('data.0.refusal', null);
+        $this->assertSame(1, LessonNotHeld::inPool($plan));
+        Student::whereKey($this->student->id)->update(['CampusID' => $away]);
+        $this->mark([$lesson->id], [], $this->token('S'))->assertJsonPath('data.0.refusal', LessonNotHeld::FOREIGN_PLAN);
+        $this->assertSame(0, LessonNotHeld::inPool($plan));
+    }
+
+    /**
+     * A foreign course hangs on this student's two-subject plan. Its marked lesson takes nothing from the plan, and marking
+     * and restoring one subject's lesson leaves the other subject's and the foreign rows as they were.
+     */
+    public function test_a_foreign_member_never_moves_the_plan_budget(): void
+    {
+        $plan = $this->sharedPlan(8);
+        [$math, $lesson] = $this->runningContract(['PackageID' => $plan->id, 'StartDate' => '2026-12-18']);
+        [$english] = $this->runningContract(['PackageID' => $plan->id, 'SubjectID' => 2, 'TeacherID' => 2, 'StartDate' => '2026-12-18']);
+        [$theirs, $marked] = $this->runningContract(['StudentID' => $this->foreignCourse()->StudentID]);
+        $budget = fn (): array => [LessonNotHeld::inPool($plan->fresh()), $plan->fresh()->getAttributes()];
+        // Marked while the course stood alone, then linked to the plan by mistake.
+        $this->mark([$marked->id], ['dry_run' => false], $this->token('S'))->assertJsonPath('data.0.refusal', null);
+        $before = $budget();
+        $this->assertSame(0, $before[0]);
+        StudentClass::whereKey($theirs->ID)->update(['PackageID' => $plan->id]);
+        $this->assertSame($before, $budget());
+        $this->mark([$this->lesson($theirs, -14)->id], ['dry_run' => false], $this->token('S'))->assertJsonPath('data.0.refusal', LessonNotHeld::FOREIGN_PLAN);
+        $this->assertSame($before, $budget());
+
+        \App\Services\SessionDeductionService::recomputeCounters((int) $math->ID); // restore recounts, so start from a right count
+        $rows = static fn (): array => array_map(static fn (string $table): array => DB::table($table)->get()->map(static fn ($row): array =>
+            array_diff_key((array) $row, ['updated_at' => 0, 'MDate' => 0, 'Note' => 0]))->all(),
+            ['ClassSession', 'StudentClass', 'course_packages', 'package_session_ledger', 'session_deduction_ledger', 'schedules', 'StudentSingIn']);
+        $others = fn (): array => ClassSession::whereIn('StudentClassID', [$english->ID, $theirs->ID])->orderBy('id')->get()->toArray();
+        [$all, $rest] = [$rows(), $others()];
+        $this->write($lesson, null);
+        $this->assertSame([1, $rest], [$budget()[0], $others()]);
+        $this->restore($lesson);
+        $this->assertSame([0, $all], [$budget()[0], $rows()]);
+    }
+
+    /** "The contract had closed by then" is checked against the time of the close on record, not taken from the caller or from EndDate. */
     public function test_a_closed_contract_basis_is_verified(): void
     {
-        $close = function (StudentClass $course, string $on, string $event = 'student_class.closed'): void {
-            Carbon::setTestNow(Carbon::parse("{$on} 10:00:00", 'Asia/Taipei'));
+        $close = function (StudentClass $course, string $at, string $event = 'student_class.closed'): void {
+            Carbon::setTestNow(Carbon::parse($at, 'Asia/Taipei'));
             SecurityAuditEvent::append($event, 'success', ['subject_type' => 'student_class', 'subject_id' => $course->ID], ['reason_code' => 'completed'], true);
             Carbon::setTestNow(Carbon::parse('2026-12-25 09:00:00', 'Asia/Taipei'));
         };
         $closed = ['Stop' => 1, 'closed_reason' => 'completed', 'EndDate' => '2026-12-01'];
         $lesson = null;
-        $try = function (StudentClass $course) use (&$lesson): ?string {
+        $try = function (StudentClass $course, string $start = '23:00:00') use (&$lesson): ?string {
             $lesson = $this->lesson($course, -5); // 2026-12-20
+            DB::table('ClassSession')->where('id', $lesson->id)->update(['StartTime' => $start]);
 
             return $this->mark([$lesson->id], ['dry_run' => false, 'confirmations' => [['class_session_id' => $lesson->id, 'basis' => 'contract_closed_before_lesson']]])
                 ->assertOk()->json('data.0.refusal');
         };
-        foreach (['2026-12-19' => null, '2026-12-20' => null, '2026-12-21' => LessonNotHeld::NOT_CLOSED] as $on => $refusal) {
-            $close($course = $this->course($closed), $on);
-            $this->assertSame($refusal, $try($course), $on);
+        foreach ([['2026-12-19 22:00:00', '09:00:00', null], ['2026-12-20 08:59:59', '09:00:00', null], ['2026-12-20 09:00:00', '09:00:00', LessonNotHeld::NOT_CLOSED],
+            ['2026-12-20 20:00:00', '09:00:00', LessonNotHeld::NOT_CLOSED], ['2026-12-21 10:00:00', '23:00:00', LessonNotHeld::NOT_CLOSED]] as [$at, $start, $refusal]) {
+            $close($course = $this->course($closed), $at);
+            $this->assertSame($refusal, $try($course, $start), "closed {$at}, lesson at {$start}");
             $this->assertSame($refusal === null ? 'cancelled' : 'scheduled', $this->statusOf($lesson));
             if ($refusal === null) {
-                $this->assertSame($on, ScheduleAuditLog::where('session_id', $lesson->id)->latest('id')->firstOrFail()->new_data['contract_closed_on']);
+                $this->assertSame($at, ScheduleAuditLog::where('session_id', $lesson->id)->latest('id')->firstOrFail()->new_data['contract_closed_at']);
             }
         }
-        // No close record (EndDate alone proves nothing), a contract that runs, a pause, an old monthly pause, and an undone close.
+        // Refused as automatic proof only: a person's word with a note still settles it.
+        $this->write($lesson, null);
+        // No close record (being closed now and EndDate prove nothing), a contract that runs, a pause, an old monthly pause, and an undone close.
         $this->assertSame(LessonNotHeld::NOT_CLOSED, $try($this->course($closed)));
         foreach ([['Stop' => 0, 'closed_reason' => null], ['closed_reason' => null], ['ScheduleMode' => 'date']] as $state) {
-            $close($course = $this->course($state + $closed), '2026-12-10');
+            $close($course = $this->course($state + $closed), '2026-12-10 10:00:00');
             $this->assertSame(LessonNotHeld::NOT_CLOSED, $try($course), (string) json_encode($state));
         }
-        $close($course = $this->course($closed), '2026-12-10');
-        $close($course, '2026-12-11', 'student_class.close_reopened');
+        $close($course = $this->course($closed), '2026-12-10 10:00:00');
+        $close($course, '2026-12-11 10:00:00', 'student_class.close_reopened');
         $this->assertSame(LessonNotHeld::NOT_CLOSED, $try($course));
     }
 
@@ -609,6 +715,21 @@ final class LessonNotHeldTest extends TestCase
         return CoursePackage::create(['student_id' => $this->student->id, 'campus_id' => $this->campus->id, 'name' => '共用方案',
             'billing_mode' => CoursePackage::BILLING_MODE_SESSION, 'total_sessions' => $total, 'remaining_sessions' => $total, 'used_sessions' => 0,
             'rate' => 500, 'rate_unit' => 'session', 'class_type' => $classType, 'paid' => true, 'stop' => false, 'enabled' => true]);
+    }
+
+    /** A contract of another student in another campus. */
+    private function foreignCourse(): StudentClass
+    {
+        return $this->course(['StudentID' => $this->student((int) Campus::factory()->create()->id)->id]);
+    }
+
+    /** A plan that belongs to this course's student. */
+    private function planOf(StudentClass $course): CoursePackage
+    {
+        $plan = $this->sharedPlan(8);
+        $plan->update(['student_id' => $course->StudentID, 'campus_id' => Student::findOrFail($course->StudentID)->CampusID]);
+
+        return $plan;
     }
 
     private function restore(ClassSession $lesson): void

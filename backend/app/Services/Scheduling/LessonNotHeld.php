@@ -38,6 +38,8 @@ final class LessonNotHeld
     public const NOT_FOUND = 'not_found';
     /** A record on the lesson belongs to another student (#6642): nothing about that record is told. */
     public const LINKED = 'linked_to_other_student';
+    /** Its course is linked to a plan that is not this student's in their current campus: marking would move that plan's budget. */
+    public const FOREIGN_PLAN = 'plan_not_owned';
     public const NOT_SCHEDULED = 'not_scheduled';
     public const NOT_PAST = 'not_past';
     public const LOCKED = 'settlement_locked';
@@ -52,9 +54,9 @@ final class LessonNotHeld
     public const LINKED_SCHEDULE = 'has_linked_schedule';
     /** No confirmation for this lesson was sent: an eligible lesson is a candidate, not known to be not held. */
     public const UNCONFIRMED = 'unconfirmed';
-    /** The lesson or its contract changed after the preview the caller confirmed. */
+    /** The lesson, its contract, a sign-in or debit on it, or the answer itself changed after the preview the caller confirmed. */
     public const CHANGED = 'changed_since_preview';
-    /** The basis says the contract had closed by the lesson's date, and no close on record shows that. */
+    /** The basis says the contract had closed before the lesson started, and no close on record shows that. */
     public const NOT_CLOSED = 'contract_not_closed_before_lesson';
     public const FAILED = 'write_failed';
 
@@ -62,6 +64,8 @@ final class LessonNotHeld
     private const NOTE_LIMIT = 255;
     private const RESTORED_SUFFIX = '; recovered-cancelled';
     private const SOURCE = 'not_held';
+    /** Tables whose rows on a lesson the preview's version covers => their lesson column. */
+    private const EVIDENCE = ['StudentSingIn' => 'ClassSessionID', 'session_deduction_ledger' => 'class_session_id', 'package_session_ledger' => 'class_session_id'];
 
     public const BASIS_CONTRACT_CLOSED = 'contract_closed_before_lesson';
     /** Who or what says the lesson was not held. The first two need a note; the last is checked here. */
@@ -78,10 +82,9 @@ final class LessonNotHeld
      */
     public function run(array $ids, ?array $campusIds, string $reason, ?array $previewed, array $confirmations, Closure $cancel, Closure $linkedSchedule): array
     {
-        $linked = $this->linkedLessons($ids, $campusIds);
         $rows = [];
         foreach ($ids as $id) {
-            $judge = fn (bool $lock): array => $this->judge($id, $campusIds, $linked, $linkedSchedule, $lock);
+            $judge = fn (bool $lock): array => $this->judge($id, $campusIds, $linkedSchedule, $lock);
             $rows[] = $previewed === null ? self::row($id, ...$judge(false))
                 : $this->mark($id, $judge, $previewed[$id] ?? null, $confirmations[$id] ?? null, $reason, $cancel);
         }
@@ -127,22 +130,24 @@ final class LessonNotHeld
             return DB::transaction(function () use ($id, $judge, $previewed, $confirmation, $reason, $cancel, &$seen): array {
                 [$refusal, $session, $version] = $judge(true);
                 $seen = self::row($id, self::FAILED, $session, $version);
-                $closedOn = $session !== null && ($confirmation['basis'] ?? null) === self::BASIS_CONTRACT_CLOSED
-                    ? StudentClass::recordedCloseDate((int) $session->StudentClassID) : null;
+                $closedAt = $session !== null && ($confirmation['basis'] ?? null) === self::BASIS_CONTRACT_CLOSED
+                    ? StudentClass::recordedCloseTime((int) $session->StudentClassID) : null;
                 $refusal = match (true) {
                     $session === null => $refusal,
                     $confirmation === null => self::UNCONFIRMED,
+                    // Someone else's record or plan: always the same answer, so a change on their side is not told.
+                    in_array($refusal, [self::LINKED, self::FOREIGN_PLAN], true) => $refusal,
                     $version !== $previewed => self::CHANGED,
                     $refusal !== null => $refusal,
                     $confirmation['basis'] === self::BASIS_CONTRACT_CLOSED
-                        && ($closedOn === null || $closedOn > substr((string) $session->SessionDate, 0, 10)) => self::NOT_CLOSED,
+                        && !self::closedBefore($closedAt, $session) => self::NOT_CLOSED,
                     default => null,
                 };
                 $row = self::row($id, $refusal, $session, $version);
                 if ($refusal === null && $session !== null && $confirmation !== null) {
                     $cancel($session);
                     $this->sign($session, ['reason' => $reason, 'basis' => $confirmation['basis'], 'basis_note' => $confirmation['basis_note'] ?? null,
-                        'contract_closed_on' => $closedOn]);
+                        'contract_closed_at' => $closedAt]);
                 }
 
                 return $row;
@@ -157,13 +162,13 @@ final class LessonNotHeld
 
     /**
      * @param list<int>|null $campusIds
-     * @param array<int, true> $linked
      * @param Closure(ClassSession): bool $linkedSchedule
      * @return array{0: ?string, 1: ?ClassSession, 2: ?string} the refusal (null = eligible), and the lesson and its version when the caller may see it
      */
-    private function judge(int $id, ?array $campusIds, array $linked, Closure $linkedSchedule, bool $lock): array
+    private function judge(int $id, ?array $campusIds, Closure $linkedSchedule, bool $lock): array
     {
-        // Lesson, then course: the order restore locks in.
+        // Lesson, then course: the order restore locks in. Every lock comes before the first plain read, whose snapshot the
+        // rest of the transaction reads, so nothing below is older than the locks.
         $session = ClassSession::query()->whereKey($id)->when($lock, static fn ($q) => $q->lockForUpdate())->first();
         $course = $session === null ? null
             : StudentClass::query()->whereKey($session->StudentClassID)->when($lock, static fn ($q) => $q->lockForUpdate())->first();
@@ -171,11 +176,11 @@ final class LessonNotHeld
         if ($session === null || $course === null || $campus === null || ($campusIds !== null && !in_array((int) $campus, $campusIds, true))) {
             return [self::NOT_FOUND, null, null];
         }
-        // What the preview showed: the whole lesson row, and whose running or stopped contract it is on. Evidence is judged again.
-        $version = sha1((string) json_encode([$session->getAttributes(), (int) $course->StudentID, (int) $course->Stop, (int) $campus]));
-
-        return [match (true) {
-            isset($linked[$id]) => self::LINKED,
+        $packageId = (int) $course->PackageID;
+        $plan = $packageId > 0 ? CoursePackage::query()->whereKey($packageId)->when($lock, static fn ($q) => $q->sharedLock())->first() : null;
+        $refusal = match (true) {
+            isset(SessionDeductionMismatches::foreignEvidence(null, $id)['lessons'][$id]) => self::LINKED,
+            $packageId > 0 && ($plan === null || !$plan->isOwnedBy((int) $course->StudentID, (int) $campus)) => self::FOREIGN_PLAN,
             strtolower(trim((string) $session->Status)) !== 'scheduled' => self::NOT_SCHEDULED,
             substr((string) $session->SessionDate, 0, 10) >= Carbon::today()->toDateString() => self::NOT_PAST,
             $course->isUsageSettlementLocked() => self::LOCKED,
@@ -187,7 +192,24 @@ final class LessonNotHeld
             mb_strlen($session->Note . self::RESTORED_SUFFIX) > self::NOTE_LIMIT => self::NOTE_FULL,
             $linkedSchedule($session) => self::LINKED_SCHEDULE,
             default => null,
-        }, $session, $version];
+        };
+        // What the preview showed: the lesson row, whose running or stopped contract it is on, every sign-in (voided too) and
+        // debit row, and the answer. A refusal that went away since is a change as well, never a silent yes.
+        $evidence = array_map(static fn (string $column, string $table) => DB::table($table)->where($column, $id)->orderBy('id')->get(),
+            self::EVIDENCE, array_keys(self::EVIDENCE));
+        $version = sha1((string) json_encode([$session->getAttributes(), (int) $course->StudentID, (int) $course->Stop, (int) $campus,
+            $packageId, $evidence, $refusal]));
+
+        return [$refusal, $session, $version];
+    }
+
+    /** Only a close recorded strictly before the lesson's own start proves it; a contract that is merely closed now does not. */
+    private static function closedBefore(?string $closedAt, ClassSession $session): bool
+    {
+        $start = trim((string) $session->StartTime);
+
+        return $closedAt !== null && $start !== ''
+            && Carbon::parse($closedAt)->lt(Carbon::parse(substr((string) $session->SessionDate, 0, 10) . ' ' . $start));
     }
 
     /**
@@ -216,7 +238,7 @@ final class LessonNotHeld
     /**
      * The cancellation's own audit row carries the mark. No restorable row means no way back, so the cancel rolls back.
      *
-     * @param array{reason: string, basis: string, basis_note: ?string, contract_closed_on: ?string} $evidence
+     * @param array{reason: string, basis: string, basis_note: ?string, contract_closed_at: ?string} $evidence
      */
     private function sign(ClassSession $session, array $evidence): void
     {
@@ -273,32 +295,16 @@ final class LessonNotHeld
     }
 
     /**
-     * @param list<int> $ids
-     * @param list<int>|null $campusIds
-     * @return array<int, true>
-     */
-    private function linkedLessons(array $ids, ?array $campusIds): array
-    {
-        $campuses = DB::table('ClassSession as cs')->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
-            ->join('Student as s', 's.id', '=', 'sc.StudentID')->whereIn('cs.id', $ids)
-            ->when($campusIds !== null, static fn ($q) => $q->whereIn('s.CampusID', $campusIds ?? []))
-            ->distinct()->pluck('s.CampusID');
-        $linked = [];
-        foreach ($campuses as $campusId) {
-            $linked += SessionDeductionMismatches::foreignEvidence((int) $campusId)['lessons'];
-        }
-
-        return $linked;
-    }
-
-    /**
      * Plan lessons held back by the marked lessons of its running members, so none is re-planned. In a group plan one date
      * and time is one lesson for all members, held back unless the plan's ledger was already charged for it. Another
      * member's row proves nothing by itself: while one is still unmarked this plans less, never more, as the callers do.
+     * A course of another student or campus that is linked to the plan holds nothing back.
      */
     public static function inPool(CoursePackage $package): int
     {
+        // CoursePackage::isOwnedBy() in one query.
         $marked = self::rowsOf(StudentClass::query()->where('PackageID', $package->getKey())
+            ->whereIn('StudentID', Student::query()->whereKey($package->student_id)->where('CampusID', $package->campus_id)->select('id'))
             ->where(static fn ($q) => $q->where('Stop', 0)->orWhereNull('Stop'))->pluck('ID')->map(static fn ($id): int => (int) $id)->all());
         if (!in_array((string) $package->class_type, SharedPackagePlanningService::GROUP_CLASS_TYPES, true)) {
             return $marked->count();
