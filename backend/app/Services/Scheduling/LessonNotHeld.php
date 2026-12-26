@@ -280,7 +280,7 @@ final class LessonNotHeld
     /**
      * Sets ClassSession::$notHeld on every row: true when automatic planning must not refill it, that is when it is
      * cancelled and the last status change on record carries the mark of sign() or, until a person books it again, of
-     * ReleasedClassSession (then ClassSession::$released is true too). A restore, or an ordinary cancel after it, is a
+     * ReleasedClassSession (ClassSession::$released is true for that mark, also after the new booking). A restore, or an ordinary cancel after it, is a
      * later change and ends the mark; an edit of the note or the time is not one.
      *
      * @param iterable<ClassSession> $sessions read with id and Status
@@ -309,7 +309,7 @@ final class LessonNotHeld
         $rebooked = array_flip(ReleasedClassSession::rebooked($released));
         foreach ($unknown as $id => $session) {
             $session->notHeld = $marked->has($id) && !isset($rebooked[$id]);
-            $session->released = $session->notHeld && isset($released[$id]);
+            $session->released = isset($released[$id]);
         }
     }
 
@@ -319,11 +319,35 @@ final class LessonNotHeld
      */
     public static function rowsOf(array $courseIds): Collection
     {
+        return self::cancelledRows($courseIds)->filter(static fn (ClassSession $row): bool => $row->notHeld === true)->values();
+    }
+
+    /**
+     * For the calendars that draw the bought lessons without a row: how many of them must not be drawn.
+     *
+     * @param list<int> $courseIds
+     * @param bool $rebookedToo count a released lesson also after a person booked it again: for a reader that does not
+     *        take the lessons with a row off its total, so the new booking would be drawn twice
+     * @return array<int, int> contract id => lessons; contracts without any are absent
+     */
+    public static function countByCourse(array $courseIds, bool $rebookedToo = false): array
+    {
+        return self::cancelledRows($courseIds)
+            ->filter(static fn (ClassSession $row): bool => $row->notHeld === true || ($rebookedToo && $row->released))
+            ->countBy('StudentClassID')->all();
+    }
+
+    /**
+     * @param list<int> $courseIds
+     * @return Collection<int, ClassSession> flagged
+     */
+    private static function cancelledRows(array $courseIds): Collection
+    {
         $rows = ClassSession::query()->whereIn('StudentClassID', $courseIds)->where('Status', SessionStatus::CANCELLED)
             ->get(['id', 'StudentClassID', 'SessionDate', 'StartTime', 'Status'])->toBase();
         self::flag($rows);
 
-        return $rows->filter(static fn (ClassSession $row): bool => $row->notHeld === true)->values();
+        return $rows;
     }
 
     /**

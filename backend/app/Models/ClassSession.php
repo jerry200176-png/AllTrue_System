@@ -54,7 +54,7 @@ class ClassSession extends Model
     /** #6627, transient, set by LessonNotHeld::flag(): cancelled, and automatic planning must not refill it. Null = not looked up. */
     public ?bool $notHeld = null;
 
-    /** #6686, transient, set with $notHeld: the reason is that a person cancelled it (ReleasedClassSession). */
+    /** #6686, transient, set with $notHeld: a person cancelled it (ReleasedClassSession). Still true after it is booked again; $notHeld is not. */
     public bool $released = false;
 
     protected $table = 'ClassSession';

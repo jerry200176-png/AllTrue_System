@@ -324,6 +324,38 @@ final class CancelOnlyReleasesLessonTest extends TestCase
         $this->assertSame(4, $total());
     }
 
+    /** The calendar draws lessons that have no row yet. It must not draw a replacement for a cancelled lesson. */
+    public function test_the_calendar_projects_no_replacement(): void
+    {
+        [$course, $first] = $this->weekly(2);
+        $course->update(['StartDate' => '2027-01-01']);
+        $this->cancel($first)->assertOk();
+        $this->assertSame([[], [], []], $this->projected($course));
+
+        // Booked again on another weekday: the new lesson's own row shows it, nothing more is drawn.
+        $this->book($course, '2027-01-05');
+        $this->assertSame([[], [], []], $this->projected($course));
+
+        // Unmarked, as an older cancellation: drawn as before, so the comparison is a real one.
+        $this->student = Student::create(['name' => '合成學生二', 'CampusID' => $this->campus->id, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        [$old, $lesson] = $this->weekly(2);
+        $old->update(['StartDate' => '2027-01-01']);
+        DB::table('ClassSession')->where('id', $lesson->id)->update(['Status' => 'cancelled']);
+        $this->assertSame([['2027-01-15'], ['2027-01-15'], ['2027-01-15']], $this->projected($old));
+    }
+
+    /** More was bought than has rows: after a new booking the rest is still drawn. */
+    public function test_the_calendar_still_projects_the_other_unplanned_lessons(): void
+    {
+        [$course, $first] = $this->weekly(2);
+        $course->update(['StartDate' => '2027-01-01', 'SessionCount' => 4, 'RemainingSessions' => 4]);
+        $this->cancel($first)->assertOk();
+        $rest = ['2027-01-15', '2027-01-22'];
+        $this->assertSame([$rest, $rest, $rest], $this->projected($course));
+        $this->book($course, '2027-01-05');
+        $this->assertSame([$rest, $rest, $rest], $this->projected($course));
+    }
+
     /** @return array<string, array{0: bool}> */
     public static function manualEntrances(): array
     {
@@ -388,6 +420,22 @@ final class CancelOnlyReleasesLessonTest extends TestCase
         foreach ([$this->teacherToken, $this->teacherToken, $this->director] as $token) {
             $this->http($token)->getJson('/api/v1/class-sessions?start=2026-12-25&end=2026-12-25&per_page=100')->assertOk();
         }
+    }
+
+    /** @return list<list<string>> the projected dates in January: session-dates by GET, by POST with the course, and the teacher's index */
+    private function projected(StudentClass $course): array
+    {
+        $range = ['branch_id' => (int) $this->campus->id, 'range_start' => '2027-01-01', 'range_end' => '2027-01-31'];
+        $body = ['courses' => [['id' => (int) $course->ID, 'first_class_date' => '2027-01-01',
+            'sessions_purchased' => (int) $course->refresh()->SessionCount, 'days_of_week' => [5]]]];
+        $dates = static fn (mixed $rows): array => collect($rows)->pluck('session_date')->sort()->values()->all();
+
+        return [
+            $dates($this->http()->getJson('/api/v1/student-classes/session-dates?' . http_build_query($range))->assertOk()->json("{$course->ID}.projected")),
+            $dates($this->http()->postJson('/api/v1/student-classes/session-dates', $range + $body)->assertOk()->json("{$course->ID}.projected")),
+            $dates($this->http($this->teacherToken)->getJson('/api/v1/class-sessions/projection?start=2027-01-01&end=2027-01-31')
+                ->assertOk()->json("projected.by_class.{$course->ID}")),
+        ];
     }
 
     private function http(?string $token = null): static

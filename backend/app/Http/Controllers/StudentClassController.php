@@ -43,6 +43,7 @@ use App\Services\Scheduling\ClassSessionContractReassigner;
 use App\Services\Scheduling\ContractTeacherChangeCascade;
 use App\Services\Scheduling\DeductionBasis;
 use App\Services\Scheduling\LessonEntitlementCoverageCalculator;
+use App\Services\Scheduling\LessonNotHeld;
 use App\Services\Scheduling\ReleasedClassSession;
 use App\Services\FrontendSubjectIdResolver;
 use App\Services\InvoiceAmountReconciliationService;
@@ -945,6 +946,7 @@ class StudentClassController extends Controller
                 }
                 // Body rows are window-bounded; the contract walk needs cancellations on any date.
                 $cancelledByClass = ContractSessionSchedule::cancelledDatesByClass($courseIds);
+                $notRefilled = LessonNotHeld::countByCourse($courseIds); // #6686: a cancelled lesson is not drawn again at the end
                 $leaveByClass = [];
                 $scheduledByClass = [];
                 $sessionDatesByClass = [];
@@ -996,7 +998,7 @@ class StudentClassController extends Controller
                         continue;
                     }
                     $startDate = isset($c['first_class_date']) ? Carbon::parse($c['first_class_date'])->toDateString() : null;
-                    $n = (int) ($c['sessions_purchased'] ?? 0);
+                    $n = max(0, (int) ($c['sessions_purchased'] ?? 0) - ($notRefilled[(int) $cid] ?? 0));
                     $daysOfWeek = isset($c['days_of_week']) && is_array($c['days_of_week'])
                         ? array_values(array_unique(array_map('intval', array_filter($c['days_of_week'], function ($d) { return $d >= 1 && $d <= 7; }))))
                         : [];
@@ -1221,6 +1223,7 @@ class StudentClassController extends Controller
             }
 
             $movedByClass = ContractSessionSchedule::movedAwayDatesByClass($classes, $scheduledByClass);
+            $notRefilled = LessonNotHeld::countByCourse(array_map('intval', $classIds)); // #6686
 
             // Keep the same session-then-schedule precedence as the legacy
             // per-class loops, but materialize each class's effective dates
@@ -1302,7 +1305,7 @@ class StudentClassController extends Controller
                             $actualSessionSet[$d] = true;
                         }
                     }
-                    $n = (int) $class->SessionCount;
+                    $n = max(0, (int) $class->SessionCount - ($notRefilled[(int) $id] ?? 0));
                     $leaveSet = $leaveByClass[$id] ?? [];
                     $scheduledSet = $scheduledByClass[$id] ?? [];
                     $contractList = ContractSessionSchedule::computeEffectiveSessionDates($startDate, $n, $daysOfWeek, $leaveSet, $scheduledSet, ContractSessionSchedule::cancelledDateSet($sessionsByClass[$id] ?? []), $movedByClass[$id] ?? []);

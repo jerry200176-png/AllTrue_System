@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Services\Scheduling\ContractSessionSchedule;
+use App\Services\Scheduling\LessonNotHeld;
 use App\Models\ClassSession;
 use App\Models\Schedule;
 use App\Models\StudentClass;
@@ -117,6 +118,8 @@ class ClassSessionIndexProjectionService
         // Contract-wide cancelled ClassSession dates (any date, one batched query) are skipped by the
         // count-mode walk, matching /student-classes/session-dates.
         $cancelledByClass = ContractSessionSchedule::cancelledDatesByClass(array_map('intval', $classIds));
+        // #6686: a cancelled lesson is not drawn again at the end.
+        $notRefilled = $includeTeacherCandidates ? LessonNotHeld::countByCourse(array_map('intval', $classIds), rebookedToo: true) : [];
         $movedByClass = ContractSessionSchedule::movedAwayDatesByClass($classes, $scheduledByClass); // #6582: same rule as session-dates
 
         $reader = app(SessionProjectionReadService::class);
@@ -197,7 +200,7 @@ class ClassSessionIndexProjectionService
                 if ($daysOfWeek !== []) {
                     $contractDates = ContractSessionSchedule::computeEffectiveSessionDates(
                         Carbon::parse($class->StartDate)->toDateString(),
-                        (int) $class->SessionCount,
+                        max(0, (int) $class->SessionCount - ($notRefilled[(int) $classId] ?? 0)),
                         $daysOfWeek,
                         $leaveByClass[$classId] ?? [],
                         $scheduledByClass[$classId] ?? [],
