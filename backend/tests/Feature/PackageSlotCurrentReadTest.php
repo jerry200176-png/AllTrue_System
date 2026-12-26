@@ -207,8 +207,25 @@ class PackageSlotCurrentReadTest extends TestCase
         }
 
         // Package A's transaction is still open, holding its locks; package B must not wait for it.
+        // Also assert the locking read on package_session_ledger stays free of SQL ORDER BY (which lets MySQL pick a PRIMARY scan).
         DB::statement('SET SESSION innodb_lock_wait_timeout = 2');
-        $this->assertTrue(SessionDeductionService::deductForSession($memberB, $nextB, 'attendance'));
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        try {
+            $this->assertTrue(SessionDeductionService::deductForSession($memberB, $nextB, 'attendance'));
+            $ledgerLockQueries = array_values(array_filter(
+                array_map(static fn (array $q): string => (string) ($q['query'] ?? ''), DB::getQueryLog()),
+                static fn (string $sql): bool => str_contains($sql, 'package_session_ledger')
+                    && stripos($sql, 'select') === 0
+                    && stripos($sql, 'lock in share mode') !== false
+            ));
+            $this->assertNotEmpty($ledgerLockQueries);
+            foreach ($ledgerLockQueries as $sql) {
+                $this->assertStringNotContainsStringIgnoringCase('order by', $sql, 'locking read must use package_id index, not PRIMARY scan');
+            }
+        } finally {
+            DB::disableQueryLog();
+        }
         $reader->commit();
 
         foreach ([$a, $b] as $pkg) {

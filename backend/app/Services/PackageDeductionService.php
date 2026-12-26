@@ -128,12 +128,15 @@ class PackageDeductionService
     /**
      * The package's ledger rows as last committed (plus own writes): a locking read, not the caller's snapshot (#4454). On
      * package_id alone, so it locks this package's index range, never a class_session_id range other packages share.
+     * Sort by id in PHP rather than SQL ORDER BY id: MySQL can choose a PRIMARY scan to satisfy ORDER BY id on a small
+     * table, locking unrelated packages' uncommitted ledger rows (1205 in PackageSlotCurrentReadTest).
      */
     private static function currentLedger(int $packageId): Collection
     {
         return DB::table('package_session_ledger')->where('package_id', $packageId)->sharedLock()
-            ->orderBy('id')
-            ->get(['id', 'class_session_id', 'delta', 'reason']);
+            ->get(['id', 'class_session_id', 'delta', 'reason'])
+            ->sortBy('id')
+            ->values();
     }
 
     /** Whether non-retime ledger rows leave an active package seed (either net < 0 or an un-reset slot_seed marker). */
