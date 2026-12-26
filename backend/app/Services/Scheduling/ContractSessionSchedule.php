@@ -932,7 +932,7 @@ class ContractSessionSchedule
     public function fillSharedPool(CoursePackage $package, array $members, int $count): void
     {
         $planning = app(SharedPackagePlanningService::class)->summarize($package);
-        $budget = max(0, $planning['remaining_sessions'] - $planning['future_planned_sessions'] - LessonNotHeld::inPool((int) $package->id));
+        $budget = max(0, $planning['remaining_sessions'] - $planning['future_planned_sessions'] - LessonNotHeld::inPool($package));
         $isGroup = in_array((string) ($package->class_type ?? ''), SharedPackagePlanningService::GROUP_CLASS_TYPES, true);
         $now = Carbon::now();
         $candidates = [];
@@ -1054,7 +1054,7 @@ class ContractSessionSchedule
         $pastUnrecorded = self::countPoolPastUnrecorded($packageId);
 
         // ponytail: a group slot a sibling already planned (or left unmarked) still costs 1 here (under-fills, never over-fills); fillSharedPool is exact.
-        return max(0, $p['remaining_sessions'] - $p['future_planned_sessions'] - $pastUnrecorded - LessonNotHeld::inPool($packageId));
+        return max(0, $p['remaining_sessions'] - $p['future_planned_sessions'] - $pastUnrecorded - LessonNotHeld::inPool($package));
     }
 
     /**

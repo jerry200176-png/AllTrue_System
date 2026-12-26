@@ -3,6 +3,7 @@
 namespace App\Services\Scheduling;
 
 use App\Models\ClassSession;
+use App\Models\CoursePackage;
 use App\Models\LearningRecord;
 use App\Models\PackageSessionLedger;
 use App\Models\ScheduleAuditLog;
@@ -11,7 +12,9 @@ use App\Models\StudentClass;
 use App\Models\StudentSignIn;
 use App\Models\SubjectCreditTransfer;
 use App\Services\SessionDeductionMismatches;
+use App\Services\SharedPackagePlanningService;
 use App\Support\DeadlockRetry;
+use App\Support\SessionStatus;
 use Carbon\Carbon;
 use Closure;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -177,11 +180,23 @@ final class LessonNotHeld
         return $linked;
     }
 
-    /** Marked lessons of a plan's running members: each keeps the plan lesson it held while unmarked, so none is re-planned. */
-    public static function inPool(int $packageId): int
+    /**
+     * Plan lessons held back by the marked lessons of its running members, so none is re-planned. In a group plan one date
+     * and time is one lesson for all members; a slot another member still holds is already counted by that member's row.
+     */
+    public static function inPool(CoursePackage $package): int
     {
-        return ClassSession::query()->notHeld()->whereIn('StudentClassID', StudentClass::query()->where('PackageID', $packageId)
-            ->where(static fn ($q) => $q->where('Stop', 0)->orWhereNull('Stop'))->select('ID'))->count();
+        $members = static fn () => StudentClass::query()->where('PackageID', $package->getKey())->select('ID');
+        $marked = ClassSession::query()->notHeld()->whereIn('StudentClassID', $members()
+            ->where(static fn ($q) => $q->where('Stop', 0)->orWhereNull('Stop')))->get(['SessionDate', 'StartTime']);
+        if ($marked->isEmpty() || !in_array((string) $package->class_type, SharedPackagePlanningService::GROUP_CLASS_TYPES, true)) {
+            return $marked->count();
+        }
+        $slot = static fn (ClassSession $row): string => substr((string) $row->SessionDate, 0, 10) . '|' . substr((string) $row->StartTime, 0, 5);
+        $held = ClassSession::query()->whereIn('StudentClassID', $members())->whereIn('SessionDate', $marked->pluck('SessionDate')->unique()->all())
+            ->whereNotIn('Status', [...ContractScheduleQuota::excludedStatuses(), SessionStatus::VOIDED])->get(['SessionDate', 'StartTime']);
+
+        return $marked->map($slot)->unique()->diff($held->map($slot))->count();
     }
 
     /** The lesson's note with the mark last, also when it was marked and restored before. */

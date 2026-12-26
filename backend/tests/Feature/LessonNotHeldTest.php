@@ -148,6 +148,29 @@ final class LessonNotHeldTest extends TestCase
         $this->assertSame(2, $raise());
     }
 
+    /** A group slot is one plan lesson for all members: two marks reserve one, and none while a member still holds the slot. */
+    public function test_a_group_slot_is_held_back_once(): void
+    {
+        $plan = $this->sharedPlan(4, 'one_on_three');
+        $weekly = ['PackageID' => $plan->id, 'ClassType' => 'one_on_three', 'StartDate' => '2026-12-18'];
+        [$first, $firstPast] = $this->runningContract($weekly);
+        [$second, $secondPast] = $this->runningContract($weekly + ['SubjectID' => 2]);
+        $this->write($firstPast, null);
+        $this->assertSame(0, LessonNotHeld::inPool($plan), 'the other member still holds the slot');
+        $this->write($secondPast, null);
+        $this->assertSame(1, LessonNotHeld::inPool($plan));
+
+        $plan->update(['total_sessions' => 5, 'remaining_sessions' => 5]);
+        StudentClass::whereIn('ID', [$first->ID, $second->ID])->update(['SessionCount' => 5]);
+        app(ContractSessionSchedule::class)->fillSharedPool($plan->fresh(), [$first->fresh(), $second->fresh()], 5);
+        $slots = ClassSession::whereIn('StudentClassID', [$first->ID, $second->ID])->where('Status', 'scheduled')->pluck('SessionDate')
+            ->map(static fn ($date): string => substr((string) $date, 0, 10))->unique();
+        $this->assertCount(4, $slots, 'three planned before, one newly bought');
+
+        $plan->update(['class_type' => 'one_on_one']);
+        $this->assertSame(2, LessonNotHeld::inPool($plan->fresh()));
+    }
+
     /** The longest note that still fits both the mark and restore's own text is accepted, one more character is refused. */
     public function test_a_note_without_room_for_the_mark_and_restore_is_refused(): void
     {
@@ -371,11 +394,11 @@ final class LessonNotHeldTest extends TestCase
         $this->assertSame('scheduled', $this->statusOf($lesson));
     }
 
-    private function sharedPlan(int $total): CoursePackage
+    private function sharedPlan(int $total, string $classType = 'one_on_one'): CoursePackage
     {
         return CoursePackage::create(['student_id' => $this->student->id, 'campus_id' => $this->campus->id, 'name' => '共用方案',
             'billing_mode' => CoursePackage::BILLING_MODE_SESSION, 'total_sessions' => $total, 'remaining_sessions' => $total, 'used_sessions' => 0,
-            'rate' => 500, 'rate_unit' => 'session', 'class_type' => 'one_on_one', 'paid' => true, 'stop' => false, 'enabled' => true]);
+            'rate' => 500, 'rate_unit' => 'session', 'class_type' => $classType, 'paid' => true, 'stop' => false, 'enabled' => true]);
     }
 
     /** @param list<int> $ids */
