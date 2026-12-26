@@ -30,3 +30,23 @@ describe('剩餘堂數 −/+ stepper', () => {
     expect(w.vm.form.remaining_sessions).toBe(0);
   });
 });
+
+describe('共用總堂數 #6671', () => {
+  it('shows the shared total without changing member values and separates manual instructions', async () => {
+    const w = mountForm(5);
+    const course = { ...w.props('modelValue'), sessions_purchased: 6, scheduling_policy: 'auto_recurrence' };
+    await w.setProps({ modelValue: course, packageInfo: { total_sessions: 12 } });
+    await flushPromises();
+    expect(w.get('input[id$="-sessions"]').element.value).toBe('12');
+    expect(w.get('input[id$="-sessions"]').element.disabled).toBe(true);
+    expect(w.vm.form.sessions_purchased).toBe(6);
+    expect(w.text()).toContain('每週兩堂就設兩個時段');
+    expect(w.text()).toContain('預覽各科排課');
+    expect(w.find('[data-testid="remaining-plus"]').exists()).toBe(false);
+    await w.setProps({ modelValue: { ...course, scheduling_policy: 'manual_occurrence' } });
+    await flushPromises();
+    expect(w.text()).toContain('在月曆選實際上課日');
+    expect(w.text()).not.toContain('預覽各科排課');
+    w.unmount();
+  });
+});

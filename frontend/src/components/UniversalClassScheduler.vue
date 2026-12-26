@@ -117,6 +117,9 @@
 
           <article class="scheduler-card">
             <h4>科目清單（{{ pkgForm.subjects.length }} 科）</h4>
+            <p v-if="pkgForm.payment_type === 'session'" class="field-note">
+              各科共用總堂數，不必均分。勾選「固定星期／時間預排」，例如數學選週一、五，英文選週三。逐堂排課請直接在月曆點日期。
+            </p>
             <div
               v-for="(subj, idx) in pkgForm.subjects"
               :key="idx"
@@ -185,6 +188,11 @@
                     <option v-for="t in halfHourTimeOptions" :key="'pkg-t-' + idx + '-' + t" :value="t">{{ t }}</option>
                   </select>
                 </div>
+                <p v-if="pkgForm.payment_type === 'session' && subj.fixed_schedule" class="field-note" aria-live="polite">
+                  <template v-if="subj.days_of_week?.length">每週 {{ subj.days_of_week.length }} 堂</template>
+                  <span v-else class="warning-text">請勾選固定上課的星期。</span>
+                  <span v-if="offPatternStart(subj)" class="warning-text">開始日期也會排入第一堂，與固定星期不同，請確認日期。</span>
+                </p>
               </div>
               <div v-if="subj.confirmed_dates.length > 0 || (subj.planned_dates && subj.planned_dates.length > 0)" class="pkg-card-dates">
                 <template v-if="subj.confirmed_dates.length > 0">
@@ -1071,6 +1079,12 @@ const pkgForm = reactive({
     { subject: 'Math', teacher_id: '', duration_hours: 2, start_date: '', confirmed_dates: [], planned_dates: [], days_of_week: [], start_time: '16:00' },
   ],
 });
+
+function offPatternStart(subj) {
+  if (!subj.start_date || !subj.days_of_week?.length) return false;
+  const start = new Date(`${subj.start_date}T12:00:00`);
+  return !subj.days_of_week.includes(weekdayOneToSeven(start));
+}
 
 function togglePkgSubjectDay(subjectIdx, dayValue) {
   const subj = pkgForm.subjects[subjectIdx];
@@ -2230,6 +2244,10 @@ async function submitPackage() {
     const s = pkgForm.subjects[i];
     if (!s.subject) { alert(`第 ${i + 1} 科目未選擇科目`); return; }
     if (!s.teacher_id) { alert(`第 ${i + 1} 科目未選擇老師`); return; }
+    if (!isMonthly && s.fixed_schedule && !s.days_of_week?.length) {
+      showPkgToast(`第 ${i + 1} 科請勾選固定上課的星期，或改為逐堂排課。`, 'error');
+      return;
+    }
     if (!s.start_date && !s.planned_dates?.length) { alert(`第 ${i + 1} 科目未填寫開始日期`); return; }
   }
   const subjectNames = pkgForm.subjects.map((s) => s.subject);
@@ -3737,6 +3755,9 @@ async function submit() {
   gap: 8px;
   padding: 6px 0;
   flex-wrap: wrap;
+}
+.pkg-card-schedule > .field-note {
+  flex-basis: 100%;
 }
 .pkg-fixed-toggle {
   display: inline-flex;

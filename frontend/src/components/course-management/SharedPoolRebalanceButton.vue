@@ -1,37 +1,60 @@
 <template>
   <button type="button" class="small primary" style="margin-left:6px" :disabled="busy" @click.stop="run">
-    {{ busy ? '計算中…' : '各科輪流排' }}
+    {{ busy ? '計算中…' : '預覽各科排課' }}
   </button>
   <span v-if="error" class="hint" role="alert">{{ error }}</span>
 </template>
 
 <script setup>
-// Founder 2026-12-11: a shared plan whose first subjects took every lesson gets re-planned so the subjects take turns by date.
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import { rebalancePackage } from '../../lib/coursePackagesApi';
-import { askConfirm } from '../../composables/useConfirmDialog';
+import { useScopedConfirm } from '../../composables/useConfirmDialog';
+import { captureRequestScope } from '../../lib/requestScope';
 
 const props = defineProps({ packageId: { type: Number, required: true } });
 const emit = defineEmits(['done']);
 const busy = ref(false);
 const error = ref('');
+const beginReview = useScopedConfirm(() => props.packageId);
+watch(() => props.packageId, () => { error.value = ''; });
+
+const count = n => Number.isSafeInteger(n) && n >= 0;
+function usablePreview(p) {
+  return p?.dry_run === true && count(p.remaining_sessions) && count(p.planned_after)
+    && Array.isArray(p.subjects) && p.subjects.length > 0
+    && p.subjects.every(s => typeof s?.subject === 'string' && s.subject.trim() && count(s.before) && count(s.after));
+}
 
 async function run() {
+  const id = props.packageId;
+  if (busy.value || !Number.isSafeInteger(id) || id < 1) return;
+  const scope = beginReview();
+  const sameAccount = captureRequestScope();
+  const current = () => scope.owns() && sameAccount();
   busy.value = true;
   error.value = '';
   try {
-    const preview = await rebalancePackage(props.packageId, true);
-    const lines = (preview.subjects || []).map((s) => `${s.subject}：${s.before} → ${s.after} 堂`).join('\n');
-    const ok = await askConfirm({
-      title: '改成各科輪流排？',
-      message: `還沒上的課會依日期讓各科輪流，排到方案剩下的 ${preview.remaining_sessions} 堂為止。\n${lines}\n今天的課、已點名和調過的課不會動。`,
-      confirmLabel: '改成輪流排',
+    const preview = await rebalancePackage(id, true);
+    if (!current()) return;
+    if (!usablePreview(preview)) {
+      error.value = '預覽資料不完整，請重新載入上課日期。';
+      return;
+    }
+    const lines = preview.subjects.map(s => `${s.subject}　${s.before} → ${s.after} 堂`).join('\n');
+    const gap = preview.remaining_sessions - preview.planned_after;
+    const reason = typeof preview.shortfall_reason === 'string' ? preview.shortfall_reason.trim() : '';
+    const warning = gap > 0 ? `尚有 ${gap} 堂未排入。${reason || '請先核對各科時段。'}\n`
+      : gap < 0 ? `預排超出剩餘 ${-gap} 堂，請先核對已保留的課。\n` : '';
+    const ok = await scope.ask({
+      title: '預覽各科排課',
+      message: `方案剩餘 ${preview.remaining_sessions} 堂，重排後預計上課 ${preview.planned_after} 堂。\n${lines}\n${warning}依各科開課日與上課時段先後排課，不必均分。今天、已點名、已調課和逐堂手動安排的課會保留。\n取消就不變更課表。`,
+      confirmLabel: '重排未來課程',
     });
-    if (!ok) return;
-    await rebalancePackage(props.packageId, false);
-    emit('done');
+    if (!ok || !current()) return;
+    await rebalancePackage(id, false);
+    if (current()) emit('done');
   } catch (e) {
-    error.value = e?.message || '沒有改成功，請再試一次。';
+    if (current()) error.value = e?.message || '請先重新載入上課日期，確認課表後再試。';
   } finally {
     busy.value = false;
   }

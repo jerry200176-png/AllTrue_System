@@ -177,16 +177,26 @@
         </div>
 
         <div v-if="form.payment_type === 'session'" class="form-group">
-          <label :for="`${fieldId}-sessions`">購買堂數</label>
+          <label :for="`${fieldId}-sessions`">{{ packageInfo ? '方案總堂數' : '購買堂數' }}</label>
           <input
+            v-if="packageInfo"
+            :id="`${fieldId}-sessions`"
+            :value="packageInfo.total_sessions ?? form.sessions_purchased"
+            type="number"
+            disabled
+          />
+          <input
+            v-else
             :id="`${fieldId}-sessions`"
             v-model.number="form.sessions_purchased"
             type="number"
             min="0"
             placeholder="8"
-            :disabled="!!packageInfo || lockedFields.has('sessions_purchased')"
+            :disabled="lockedFields.has('sessions_purchased')"
           />
-          <span v-if="packageInfo" class="field-hint field-hint--info">此為共用方案堂數，請用課程列的「續課／設定總堂數」調整（會同步方案所有科目）</span>
+          <span v-if="packageInfo" class="field-hint field-hint--info">
+            各科共用總堂數，不必均分。要改整份方案才用「續課／設定總堂數」。
+          </span>
           <span v-else-if="lockedFields.has('sessions_purchased')" class="field-hint field-hint--warning">已有扣堂紀錄，更正或加堂請用「合約／堂次調整」裡的「更正未付款堂數」（還沒收款、還沒開帳單）；已開帳單後要加課請用「續課」。</span>
         </div>
 
@@ -239,6 +249,10 @@
     <!-- Section 3: 排課時段 -->
     <section class="form-section">
       <h4 class="form-section-title">上課時段</h4>
+      <p v-if="packageInfo && form.payment_type === 'session'" class="slot-help-text">
+        <template v-if="form.scheduling_policy === 'manual_occurrence'">這科按日期逐堂安排，請在月曆選實際上課日。</template>
+        <template v-else>每週兩堂就設兩個時段，每週一堂設一個。請先核對各科開課日，儲存後到「查看上課日期」選「預覽各科排課」。</template>
+      </p>
       <div class="form-section-grid">
         <div class="form-group span-full">
           <!-- in-app #613: the rows are the schedule (their weekdays are the course's days); the planner opens on request. -->

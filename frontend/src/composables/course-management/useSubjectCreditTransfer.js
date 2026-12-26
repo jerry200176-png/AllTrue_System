@@ -7,6 +7,7 @@ const headers = { Accept: 'application/json', 'Content-Type': 'application/json'
 const newKey = () => globalThis.crypto.randomUUID();
 const id = c => Number(c?.id ?? c?.ID);
 const studentId = c => Number(c?.student_id ?? c?.StudentID);
+const inPackage = c => Number(c?.PackageID ?? c?.package_id) > 0;
 const subject = c => String(c?.SubjectID ?? c?.subject ?? c?.subject_name ?? '').trim().toLowerCase();
 export const creditCourseLabel = c => `${c?.subject_name || getSubjectLabel(c?.subject) || '課程'} · ${c?.teacher_name || '待指派'}`;
 
@@ -29,12 +30,21 @@ export function useSubjectCreditTransfer(props, changed) {
     && studentId(c) === studentId(props.course) && subject(c) && subject(c) !== subject(props.course)
     // in-app #637: the server always refuses a trial as the destination, so do not offer it.
     && (c.class_type ?? c.ClassType) !== 'trial'));
-  const valid = computed(() => !!form.target && Number.isInteger(form.sessions) && form.sessions > 0
+  // SubjectCreditPreview::assertUnits rejects both ends of a package transfer.
+  // A pending request must still be recoverable, and history remains accessible.
+  const packageSide = computed(() => {
+    if (pending.value) return '';
+    if (inPackage(props.course) || inPackage(courses.value.find(c => id(c) === id(props.course)))) return 'source';
+    return inPackage(candidates.value.find(c => id(c) === Number(form.target))) ? 'target' : '';
+  });
+  const valid = computed(() => !packageSide.value && !!form.target && Number.isInteger(form.sessions) && form.sessions > 0
     && form.sessions <= 10000 && !!form.reason.trim() && form.reason.length <= 100);
   const canConfirm = computed(() => identityReady.value && valid.value && !!quote.value?.execution_available && historyReady.value && !locked.value);
   // in-app #637: a grey button must say what is still missing.
   const hint = computed(() => {
     if (pending.value || loading.value) return '';
+    if (packageSide.value === 'source') return '這科屬於共用方案，不能跨科轉用。同一方案各科共用總堂數，不必均分。要改每週堂數，請到各科「設定」調整上課時段，逐堂排課則在月曆選日期。';
+    if (packageSide.value === 'target') return '選到的科目屬於共用方案，不能轉入。請改選單科堂數制合約。';
     if (!form.target) return candidates.value.length ? '請先選要轉到哪一科。' : '';
     if (!Number.isInteger(form.sessions) || form.sessions < 1 || form.sessions > 10000) return '轉用堂數請填正整數。';
     if (!form.reason.trim()) return '請填轉用原因，才能試算。';
@@ -120,6 +130,6 @@ export function useSubjectCreditTransfer(props, changed) {
   function askReverse(record) { if (identityReady.value && !locked.value) { reversing.value = record; reverseReason.value = ''; error.value = ''; notice.value = ''; } }
   const confirmReverse = () => identityReady.value && reversing.value && reverseReason.value.trim() && reverseReason.value.length <= 100 && !locked.value
     && send({ type: 'reverse', record: reversing.value, path: `/api/v1/student-classes/${reversing.value.source_course_id}/subject-credit-transfer/${reversing.value.id}/reverse`, body: { reason: reverseReason.value.trim() } });
-  return { form, quote, error, notice, busy, loading, locked, studentName, identityReady, candidates, history, historyError, page, lastPage,
+  return { form, packageSide, quote, error, notice, busy, loading, locked, studentName, identityReady, candidates, history, historyError, page, lastPage,
     reversing, reverseReason, pending, valid, canConfirm, hint, label, loadHistory, preview, confirm, askReverse, confirmReverse, retry: () => identityReady.value && pending.value && send(pending.value) };
 }
