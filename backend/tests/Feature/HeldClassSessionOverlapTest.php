@@ -208,6 +208,57 @@ final class HeldClassSessionOverlapTest extends TestCase
         $held->save();
     }
 
+    /** Two subjects of a group plan at one start are one lesson; taking one out alone would make two. Preview, write and model alike. */
+    public function test_one_subject_of_a_shared_group_slot_cannot_leave_the_plan_alone(): void
+    {
+        [$a, $b] = $this->plan('one_on_three');
+        $lesson = $this->lesson($a, 'attended');
+        $sibling = $this->lesson($b, 'attended');
+        $outside = $this->course();
+        [$otherPlan] = $this->plan('one_on_three');
+        $move = fn (int $to, bool $dryRun) => $this->postJson("/api/v1/class-sessions/{$lesson->id}/reassign-contract",
+            ['new_student_class_id' => $to, 'reason' => '開錯合約', 'dry_run' => $dryRun]);
+
+        foreach ([$outside, $otherPlan] as $target) {
+            foreach ([true, false] as $dryRun) {
+                $refused = $move($target->ID, $dryRun)->assertStatus(422)->assertJsonPath('code', self::CODE)->assertJsonPath('conflict_session_id', $sibling->id);
+                $this->assertStringContainsString('團班方案', $refused->json('message'));
+            }
+            try {
+                $moved = $lesson->fresh();
+                $moved->StudentClassID = $target->ID;
+                $moved->save();
+                $this->fail('the model must refuse it too');
+            } catch (SlotOccupiedException $e) {
+                $this->assertSame(self::CODE, $e->responseCode);
+            }
+        }
+        $this->assertSame([$a->ID, []], [(int) $lesson->fresh()->StudentClassID, $this->checkRows()]);
+
+        // Another contract of the same plan keeps the slot one lesson; without the sibling lesson the move is an ordinary one.
+        $samePlan = $this->course(['PackageID' => $a->PackageID, 'ClassType' => 'one_on_three']);
+        $move($samePlan->ID, true)->assertOk();
+        $move($samePlan->ID, false)->assertOk();
+        $this->assertSame([], $this->checkRows());
+        DB::table('ClassSession')->where('id', $sibling->id)->update(['Status' => 'absent']);
+        $move($outside->ID, true)->assertOk();
+        $move($outside->ID, false)->assertOk();
+        $this->assertSame([], $this->checkRows());
+    }
+
+    /** A lesson that overlaps an outside lesson already may still move, but not when that adds the group sibling as a new one. */
+    public function test_an_old_overlap_does_not_excuse_a_new_one(): void
+    {
+        [$a, $b] = $this->plan('one_on_three');
+        $lesson = $this->raw($a, 'attended');
+        $this->raw($this->course(), 'attended', '15:00:00', '17:00:00');
+        $target = $this->course();
+        $move = fn () => $this->postJson("/api/v1/class-sessions/{$lesson}/reassign-contract", ['new_student_class_id' => $target->ID, 'reason' => '開錯合約', 'dry_run' => true]);
+        $move()->assertOk();
+        $sibling = $this->raw($b, 'attended');
+        $move()->assertStatus(422)->assertJsonPath('conflict_session_id', $sibling);
+    }
+
     public function test_restoring_a_cancelled_taught_lesson_is_refused_when_the_slot_was_taken(): void
     {
         $lesson = $this->lesson($this->course(), 'scheduled');

@@ -20,12 +20,18 @@ final class HeldClassSessionOverlap
     public const RULE = 'student_two_held_lessons_same_slot';
 
     /**
-     * Refuses a lesson that is becoming held (new, newly marked, or a held lesson moved to another time or student) while
-     * another held lesson of the student overlaps it. Runs inside ClassSession::save()'s transaction.
+     * Refuses a lesson that is becoming held (new, newly marked, or a held lesson moved to another time) while another held
+     * lesson of the student overlaps it, and a held lesson's move that makes a new overlap. Runs inside ClassSession::save()'s transaction.
      */
     public function assertFree(ClassSession $session): void
     {
-        if ($this->becomesHeld($session) && ($conflict = $this->conflict($session)) !== null) {
+        $conflict = match (true) {
+            !self::isHeld($session->getAttribute('Status')) => null,
+            $this->becomesHeld($session) => $this->conflict($session),
+            $session->isDirty('StudentClassID') => $this->moveConflict($session, (int) $session->getRawOriginal('StudentClassID'), (int) $session->getAttribute('StudentClassID')),
+            default => null,
+        };
+        if ($conflict !== null) {
             throw $conflict;
         }
     }
@@ -36,24 +42,50 @@ final class HeldClassSessionOverlap
      */
     public function conflict(ClassSession $session): ?SlotOccupiedException
     {
-        $courseId = (int) $session->getAttribute('StudentClassID');
-        $course = $session->preloadedStudentClass() ?? StudentClass::query()->whereKey($courseId)->first(['ID', 'StudentID', 'PackageID']);
+        return $this->conflictOn($session, $session->preloadedStudentClass() ?? self::course((int) $session->getAttribute('StudentClassID')));
+    }
+
+    /**
+     * What moving this held lesson to another contract would throw, or null: only an overlap it does not have on its present
+     * contract. So a duplicate that exists today can still be moved to where it belongs, but one subject of a group plan's
+     * shared slot cannot leave the plan and become a second lesson. For movers that write past the model. Call inside a transaction.
+     */
+    public function moveConflict(ClassSession $session, int $fromCourseId, int $toCourseId): ?SlotOccupiedException
+    {
+        if (!self::isHeld($session->getAttribute('Status'))) {
+            return null;
+        }
+        [$from, $to] = [self::course($fromCourseId), self::course($toCourseId)];
+
+        return $this->conflictOn($session, $to, $from);
+    }
+
+    /** The first held lesson overlapping this one on `$course`, leaving out those that overlap it on `$movedFrom` already. */
+    private function conflictOn(ClassSession $session, ?StudentClass $course, ?StudentClass $movedFrom = null): ?SlotOccupiedException
+    {
         $studentId = (int) $course?->getAttribute('StudentID');
         $date = self::date($session->getAttribute('SessionDate'));
         if ($course === null || $studentId <= 0 || $date === '') {
             return null;
         }
         DB::table('Student')->where('id', $studentId)->lockForUpdate()->value('id');
-        $mine = DB::query()->selectRaw(
+        $on = static fn (StudentClass $contract): Builder => self::overlaps(DB::query()->selectRaw(
             '? AS lesson_id, ? AS student_id, CAST(? AS DATE) AS lesson_date, ? AS start_hm, ? AS end_hm, ' . self::groupPlanSql('?') . ' AS group_plan_id',
-            [$session->exists ? (int) $session->getKey() : 0, $studentId, $date, self::hm($session->getAttribute('StartTime')),
-                self::hm($session->getAttribute('EndTime')), (int) $course->getAttribute('PackageID')]
-        );
-        $other = self::overlaps($mine)->whereColumn('cs.id', '<>', 'mine.lesson_id')->orderBy('cs.id')->sharedLock()
+            [$session->exists ? (int) $session->getKey() : 0, (int) $contract->getAttribute('StudentID'), $date, self::hm($session->getAttribute('StartTime')),
+                self::hm($session->getAttribute('EndTime')), (int) $contract->getAttribute('PackageID')]
+        ))->whereColumn('cs.id', '<>', 'mine.lesson_id')->orderBy('cs.id')->sharedLock();
+        $already = $movedFrom === null ? [] : $on($movedFrom)->pluck('cs.id')->all();
+        $other = $on($course)->whereNotIn('cs.id', $already)
             ->first(['cs.id', 'cs.StudentClassID', 'cs.Status', 'cs.StartTime', 'cs.EndTime', 'sc.TeacherID']);
 
-        return $other === null ? null : SlotOccupiedException::fromHeldLesson($courseId, $date, self::hm($other->StartTime),
-            self::hm($other->EndTime), (int) $other->id, (string) $other->Status, (int) $other->StudentClassID, $this->teacherName($other));
+        return $other === null ? null : SlotOccupiedException::fromHeldLesson((int) $course->getKey(), $date, self::hm($other->StartTime),
+            self::hm($other->EndTime), (int) $other->id, (string) $other->Status, (int) $other->StudentClassID, $this->teacherName($other),
+            leavesGroupSlot: $movedFrom !== null && (int) $movedFrom->getAttribute('StudentID') === $studentId);
+    }
+
+    private static function course(int $id): ?StudentClass
+    {
+        return StudentClass::query()->whereKey($id)->first(['ID', 'StudentID', 'PackageID']);
     }
 
     /** Every overlapping pair once, `mine` being the older lesson; one campus's students, or everyone. */
@@ -115,25 +147,13 @@ final class HeldClassSessionOverlap
             . implode("','", SharedPackagePlanningService::GROUP_CLASS_TYPES) . "'))";
     }
 
-    /**
-     * An already held lesson that only changes its held status, note or contract (same student) adds nothing: refusing it
-     * would block the fix (moving the lesson to the right contract) for the duplicates that exist today.
-     */
+    /** A held lesson that only changes its held status, note or contract is not a new one; assertFree() judges a move by itself. */
     private function becomesHeld(ClassSession $session): bool
     {
-        if (!self::isHeld($session->getAttribute('Status'))) {
-            return false;
-        }
-        if (!$session->exists || !self::isHeld($session->getRawOriginal('Status'))
+        return !$session->exists || !self::isHeld($session->getRawOriginal('Status'))
             || self::date($session->getAttribute('SessionDate')) !== self::date($session->getRawOriginal('SessionDate'))
             || self::hm($session->getAttribute('StartTime')) !== self::hm($session->getRawOriginal('StartTime'))
-            || self::hm($session->getAttribute('EndTime')) !== self::hm($session->getRawOriginal('EndTime'))) {
-            return true;
-        }
-
-        return $session->isDirty('StudentClassID') && StudentClass::query()
-            ->whereKey([(int) $session->getAttribute('StudentClassID'), (int) $session->getRawOriginal('StudentClassID')])
-            ->distinct()->count('StudentID') > 1;
+            || self::hm($session->getAttribute('EndTime')) !== self::hm($session->getRawOriginal('EndTime'));
     }
 
     /** Who taught it: the live sign-in's teacher (a substitute included), else the contract's. */
