@@ -1017,7 +1017,7 @@ class ClassSessionController extends Controller
         $allowed = self::STATUS_TRANSITIONS[$currentStatus] ?? [];
         if (!in_array($newStatus, $allowed, true)) {
             return response()->json([
-                'message' => "狀態轉移不允許：{$currentStatus} → {$newStatus}",
+                'message' => $newStatus === 'cancelled' ? '這堂課目前的狀態不能取消，請重新整理後再確認。' : "狀態轉移不允許：{$currentStatus} → {$newStatus}",
                 'allowed' => $allowed,
             ], 422);
         }
@@ -1166,10 +1166,8 @@ class ClassSessionController extends Controller
 
                     $msg = '已更新為' . $newStatus . '，並完成堂數沖回';
                     if ($newStatus === 'cancelled') {
-                        $extended = $this->tryExtendOnLeave($studentClass, $session);
-                        if ($extended) {
-                            $msg .= '，已自動補建一堂至 ' . substr((string) $extended->SessionDate, 0, 10);
-                        }
+                        $this->tryExtendOnLeave($studentClass, $session);
+                        $msg = '已取消這堂課，並完成堂數沖回。系統不會自動補排。';
                     }
                     return $this->sessionUpdateResponse($session, $msg);
                 }
@@ -1204,10 +1202,8 @@ class ClassSessionController extends Controller
 
                 $msg = '狀態已更新為' . $newStatus;
                 if ($newStatus === 'cancelled') {
-                    $extended = $this->tryExtendOnLeave($studentClass, $session);
-                    if ($extended) {
-                        $msg .= '，已自動補建一堂至 ' . substr((string) $extended->SessionDate, 0, 10);
-                    }
+                    $this->tryExtendOnLeave($studentClass, $session);
+                    $msg = '已取消這堂課。系統不會自動補排。';
                 }
                 return $this->sessionUpdateResponse($session, $msg);
             };
@@ -1864,7 +1860,7 @@ class ClassSessionController extends Controller
 
     /**
      * Delegates to CourseLeaveCascadeService::appendTailAfterLeave() — the single
-     * authoritative "auto-extend after leave/cancel" writer. This method used to
+     * authoritative writer of what follows a leave or a cancel (#6686: a cancel books nothing). This method used to
      * reimplement the same billable-vs-purchased check independently; since that
      * copy didn't know about the other one (used by /schedules/leave-by-session and
      * /schedules/retro-leave), a course could accumulate more non-cancelled dated

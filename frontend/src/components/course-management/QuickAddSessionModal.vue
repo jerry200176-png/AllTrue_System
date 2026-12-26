@@ -38,7 +38,7 @@
       </div>
       <div class="tw:grid tw:gap-2">
         <Label for="quick-add-duration">時長（分鐘）</Label>
-        <Input id="quick-add-duration" v-model.number="form.duration_minutes" type="number" inputmode="numeric" step="any" class="tw:h-11" />
+        <Input id="quick-add-duration" v-model.number="form.duration_minutes" type="number" inputmode="numeric" step="any" class="tw:h-11" @change="emit('check')" />
       </div>
       <div class="tw:grid tw:gap-2">
         <Label for="quick-add-note">備註（選填）</Label>

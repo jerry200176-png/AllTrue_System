@@ -73,7 +73,7 @@ final class SharedPoolFill
         $notHeld = LessonNotHeld::inPool($package);
         $reason = match (true) {
             $planned >= $remaining => null,
-            $notHeld > 0 => "方案尚餘 {$remaining} 堂，但其中 {$notHeld} 堂已標記「未上課不補課」，依規則不再重排未來堂次。",
+            $notHeld > 0 => "方案尚餘 {$remaining} 堂，但其中 {$notHeld} 堂已標記「未上課不補課」或已由人取消，系統不會自動重排，需要時請自行加課。",
             !$everySubjectWeekly => "方案尚餘 {$remaining} 堂，因部分科目為手動排課或未設定固定每週時段，僅自動排入 {$planned} 堂。",
             default => "方案尚餘 {$remaining} 堂，目前僅排入 {$planned} 堂，請確認各科每週排課時段設定。",
         };

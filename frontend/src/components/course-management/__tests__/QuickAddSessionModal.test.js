@@ -23,4 +23,11 @@ describe('QuickAddSessionModal conflict action', () => {
     expect(button(wrapper, '續課')).toBeUndefined();
     expect(button(wrapper, '重新檢查')).toBeDefined();
   });
+
+  // #6686: whether the lesson is over depends on its length, so a new length needs a new check.
+  it('checks again when the length changes', async () => {
+    const wrapper = open(null);
+    await wrapper.find('#quick-add-duration').trigger('change');
+    expect(wrapper.emitted('check')).toHaveLength(1);
+  });
 });
