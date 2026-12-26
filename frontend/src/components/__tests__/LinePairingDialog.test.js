@@ -1,11 +1,16 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { readFileSync } from 'node:fs';
+import { invalidateRequestScope } from '../../lib/requestScope.js';
 
 // Only the network, the session and the QR drawing are faked; the real authedFetch builds the request.
 const net = vi.fn();
 vi.mock('../../lib/loadingBar', () => ({ trackedFetch: (...a) => net(...a) }));
-vi.mock('../../supabase', () => ({ supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 'tok-1' } } }) } } }));
+const session = vi.fn();
+const login = (id) => localStorage.setItem('alltrue_session', JSON.stringify({
+  user: { id, role: 'director', campus_id: 1 }, access_token: 'tok-' + id,
+}));
+vi.mock('../../supabase', () => ({ supabase: { auth: { getSession: () => session() } } }));
 const drawn = [];
 vi.mock('qrcode-generator', () => ({ default: () => ({ addData: (d) => drawn.push(d), make: () => {}, createSvgTag: () => '<svg data-qr="1"></svg>' }) }));
 import LinePairingDialog from '../LinePairingDialog.vue';
@@ -17,8 +22,11 @@ let w;
 const open = async () => { w = mount(LinePairingDialog, { props: { student: { id: 5, name: '學生甲' } }, attachTo: document.body }); await flushPromises(); await flushPromises(); };
 
 describe('LinePairingDialog (PB-05, in-app #416)', () => {
-  beforeEach(() => { net.mockReset(); drawn.length = 0; });
-  afterEach(() => { w?.unmount(); });
+  beforeEach(() => {
+    net.mockReset(); drawn.length = 0; login(1);
+    session.mockReset().mockResolvedValue({ data: { session: { access_token: 'tok-1' } } });
+  });
+  afterEach(() => { w?.unmount(); localStorage.removeItem('alltrue_session'); });
 
   it('issues one code on open, draws its link as a QR in the browser, copies the link and lists older unused codes', async () => {
     net.mockResolvedValueOnce(json(201, { id: 9, url: URL_, expires_at: '2026-12-17T10:00:00+08:00' }))
@@ -56,6 +64,86 @@ describe('LinePairingDialog (PB-05, in-app #416)', () => {
   const fresh = (id) => json(201, { id, url: URL_ + id, expires_at: '2099-01-01T01:00:00+08:00' });
   const listed = (...ids) => json(200, { codes: ids.map((id) => ({ id, expires_at: '2099-01-01T01:00:00+08:00' })) });
   const settle = async () => { await flushPromises(); await flushPromises(); };
+
+  it('does not issue for the next director when the account changes before token resolution', async () => {
+    let finish;
+    session.mockImplementationOnce(() => new Promise((r) => { finish = r; }));
+    await open();
+    login(2);
+    finish({ data: { session: { access_token: 'tok-2' } } });
+    await settle();
+    expect(net).not.toHaveBeenCalled();
+    expect(w.emitted('close')).toHaveLength(1);
+  });
+
+  it('drops an older response before drawing and never reads codes with the next account', async () => {
+    let finish;
+    net.mockReturnValueOnce(new Promise((r) => { finish = r; }));
+    await open();
+    login(2); // storage event has not reached this tab
+    finish(fresh(17));
+    await settle();
+    expect(drawn).toHaveLength(0);
+    expect(net).toHaveBeenCalledTimes(1);
+    expect(w.emitted('close')).toHaveLength(1);
+  });
+
+  it('checks the owner synchronously before copying an already issued link', async () => {
+    net.mockResolvedValueOnce(fresh(9)).mockResolvedValueOnce(listed(8, 9));
+    const writeText = vi.fn();
+    Object.assign(navigator, { clipboard: { writeText } });
+    await open();
+    login(2);
+    q('line-pairing-copy').click();
+    await settle();
+    expect(writeText).not.toHaveBeenCalled();
+    expect(q('line-pairing-qr')).toBeNull();
+    expect(q('line-pairing-revoke-8')).toBeNull();
+  });
+
+  it('checks the same owner after a slow token lookup before revocation', async () => {
+    net.mockResolvedValueOnce(fresh(9)).mockResolvedValueOnce(listed(8, 9));
+    await open();
+    let finish;
+    session.mockImplementationOnce(() => new Promise((r) => { finish = r; }));
+    q('line-pairing-revoke-8').click();
+    await settle();
+    login(2);
+    finish({ data: { session: { access_token: 'tok-2' } } });
+    await settle();
+    expect(net).toHaveBeenCalledTimes(2);
+    expect(q('line-pairing-qr')).toBeNull();
+  });
+
+  it('hides a displayed code on sign-out even when the page remains mounted', async () => {
+    net.mockResolvedValueOnce(fresh(9)).mockResolvedValueOnce(listed(8, 9));
+    await open();
+    expect(q('line-pairing-qr')).not.toBeNull();
+    localStorage.removeItem('alltrue_session');
+    window.dispatchEvent(new StorageEvent('storage', { key: 'alltrue_session' }));
+    await settle();
+    expect(q('line-pairing-qr')).toBeNull();
+    expect(w.emitted('close')).toHaveLength(1);
+  });
+
+  it('drops a response even if the first account returned before delivery', async () => {
+    let finish;
+    net.mockReturnValueOnce(new Promise((r) => { finish = r; }));
+    await open();
+    invalidateRequestScope();
+    finish(fresh(21));
+    await settle();
+    expect(drawn).toHaveLength(0);
+    expect(net).toHaveBeenCalledTimes(1);
+  });
+
+  it('never sends an absent or mismatched in-memory access token', async () => {
+    session.mockResolvedValueOnce({ data: { session: { access_token: 'stale-token' } } });
+    await open();
+    expect(net).not.toHaveBeenCalled();
+    expect(w.emitted('close')).toHaveLength(1);
+  });
+
 
   it('ignores a stale issue after closing and reopening even for the same student', async () => {
     let finish;

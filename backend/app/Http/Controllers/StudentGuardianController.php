@@ -6,6 +6,7 @@ use App\Models\Student;
 use App\Models\StudentGuardian;
 use App\Services\ParentBinding\GuardianSyncService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 /**
@@ -41,6 +42,7 @@ class StudentGuardianController extends Controller
 
         $data = $request->validate([
             'display_name' => 'nullable|string|max:64',
+            'restore_confirmation' => 'nullable|uuid',
             'phone' => 'nullable|string|max:20',
             'line_user_id' => ['nullable', 'string', 'max:64', 'regex:/^U[0-9a-fA-F]{32}$/'],
             'role' => ['nullable', Rule::in([
@@ -58,10 +60,40 @@ class StudentGuardianController extends Controller
             return response()->json(['message' => 'phone or line_user_id is required'], 422);
         }
 
+        $addPhone = trim((string) ($data['line_user_id'] ?? '')) === '';
+        $actor = (int) ($request->attributes->get('auth_user')?->getKey() ?? $request->attributes->get('auth_user_id'));
+        $restore = $data['restore_confirmation'] ?? null;
+        unset($data['restore_confirmation']);
+        if ($restore !== null && (!$addPhone || $actor <= 0)) {
+            return response()->json(['message' => '確認已失效，請重新核對家長資料。'], 409);
+        }
+        $phoneAdd = $addPhone ? [
+            'actor' => $actor,
+            'offer' => (string) Str::uuid(),
+            'confirmation' => $restore,
+        ] : null;
+
         try {
-            $link = app(GuardianSyncService::class)->upsertRelationship($student, $data, StudentGuardian::SOURCE_STAFF);
+            $link = app(GuardianSyncService::class)->upsertRelationship(
+                $student, $data, StudentGuardian::SOURCE_STAFF, $phoneAdd
+            );
+        } catch (\DomainException $e) {
+            return response()->json(['message' => $e->getMessage()], 409);
         } catch (\InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        if ($addPhone && !$link->wasRecentlyCreated && $restore === null) {
+            if ($link->status === StudentGuardian::STATUS_REVOKED && $actor > 0 && $link->revoked_at) {
+                return response()->json([
+                    'message' => '這支手機曾解除關係，請先確認。',
+                    'restore_confirmation' => $phoneAdd['offer'],
+                ], 409);
+            }
+            if ($link->status !== StudentGuardian::STATUS_ACTIVE) {
+                return response()->json(['message' => '請先核對這位家長的聯絡狀態。'], 409);
+            }
+            return response()->json(['already_exists' => true] + $this->transform($link));
         }
 
         return response()->json($this->transform($link), 201);

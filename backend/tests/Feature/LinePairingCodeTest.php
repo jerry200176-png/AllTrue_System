@@ -171,6 +171,49 @@ class LinePairingCodeTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_student_list_keeps_pairing_and_verified_recipients_specific_to_each_row_and_branch(): void
+    {
+        Http::fake();
+        $other = CampusFactory::new()->create();
+        $bound = $this->student();
+        $unbound = $this->student();
+        $paused = $this->student();
+        $paused->update(['enable' => 0]);
+        $outside = $this->student($other);
+        foreach ([[$bound, 'a', $this->campus], [$unbound, 'b', $other], [$outside, 'c', $other]] as [$pupil, $tag, $at]) {
+            StudentLineBinding::create(['student_id' => $pupil->id, 'line_user_id' => $this->line($tag),
+                'campus_id' => $at->id, 'bound_at' => now(), 'verified_at' => now(), 'verification_method' => 'contact_phone']);
+        }
+        $headers = $this->hdr($this->director);
+        foreach (['all', '25'] as $limit) {
+            $url = '/api/v1/students?per_page='.$limit;
+            $result = $this->getJson($url, $headers)->assertOk();
+            $rows = collect($limit === 'all' ? $result->json() : $result->json('data'))->keyBy('id');
+            $this->assertCount(3, $rows);
+            $this->assertFalse($rows->has($outside->id));
+            $this->assertTrue($rows[$bound->id]['line_bound']);
+            $this->assertFalse($rows[$unbound->id]['line_bound']);
+            $this->assertTrue($rows[$unbound->id]['can_issue_pairing_code']);
+            $this->assertArrayNotHasKey('can_issue_pairing_code', $rows[$paused->id]);
+            foreach ($rows as $row) $this->assertArrayNotHasKey('line_user_id', $row);
+            $this->getJson($url.'&branch_id='.$other->id, $headers)->assertForbidden();
+        }
+        $teacher = $this->userFor($this->campus, UserFactory::new()->teacher());
+        // The teaching route permits the roster, never the QR action.
+        $roster = $this->getJson('/api/v1/students?per_page=all', $this->hdr($teacher))->assertOk();
+        $this->assertCount(3, $roster->json());
+        foreach ($roster->json() as $row) {
+            $this->assertArrayNotHasKey('can_issue_pairing_code', $row);
+            $this->assertNotSame($outside->id, $row['id']);
+        }
+        $this->issue($unbound, [], $teacher)->assertForbidden();
+        $this->getJson('/api/v1/students?per_page=25&branch_id='.$other->id, $this->hdr($teacher))->assertForbidden();
+        $this->getJson("/api/v1/students/{$outside->id}/line-bindings", $headers)->assertForbidden();
+        $this->assertSame(0, PairingCredential::count());
+        Http::assertNothingSent();
+    }
+
+
     public function test_pairing_rechecks_campus_before_external_lookup_and_under_the_student_lock(): void
     {
         $student = $this->student();

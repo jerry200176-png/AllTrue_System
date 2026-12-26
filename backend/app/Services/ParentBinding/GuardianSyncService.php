@@ -6,6 +6,7 @@ use App\Models\Guardian;
 use App\Models\Student;
 use App\Models\StudentGuardian;
 use App\Models\StudentLineBinding;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -111,8 +112,9 @@ final class GuardianSyncService
      * Attach / update a non-primary guardian for a student (staff CRUD).
      *
      * @param  array{display_name?:?string,phone?:?string,line_user_id?:?string,role?:string,is_primary?:bool,notify_learning_feedback?:bool,notify_tuition?:bool}  $attrs
+     * @param  array{actor:int,offer:string,confirmation:?string}|null  $phoneAdd
      */
-    public function upsertRelationship(Student $student, array $attrs, string $source = StudentGuardian::SOURCE_STAFF): StudentGuardian
+    public function upsertRelationship(Student $student, array $attrs, string $source = StudentGuardian::SOURCE_STAFF, ?array $phoneAdd = null): StudentGuardian
     {
         if (!self::dualWriteEnabled()) {
             throw new \RuntimeException('guardian tables unavailable');
@@ -130,15 +132,54 @@ final class GuardianSyncService
             throw new \InvalidArgumentException('guardian requires phone or line_user_id');
         }
 
+        $addPhone = $phoneAdd !== null;
+        $restore = $phoneAdd['confirmation'] ?? null;
         $initialLineIds = $this->candidateLineIds($lineUserId, $normalized, null);
 
-        return $this->runWithDiscoveredLineLocks($initialLineIds, fn (array $lockedLineIds) => DB::transaction(function () use ($lockedLineIds, $student, $studentId, $attrs, $source, $phone, $normalized, $lineUserId, $name) {
-            $guardian = $this->findOrCreateGuardian($name, $phone !== '' ? $phone : null, $normalized, $lineUserId);
+        return $this->runWithDiscoveredLineLocks($initialLineIds, fn (array $lockedLineIds) => DB::transaction(function () use ($lockedLineIds, $student, $studentId, $attrs, $source, $phone, $normalized, $lineUserId, $name, $addPhone, $restore, $phoneAdd) {
+            if ($addPhone) {
+                // Serialize retries before looking for an existing contact. A form
+                // opened before a campus transfer must not move that relationship.
+                $locked = Student::query()->whereKey($studentId)->lockForUpdate()->first();
+                if (!$locked || (int) $locked->CampusID !== (int) $student->CampusID || $lineUserId !== null) {
+                    throw new \InvalidArgumentException('學生資料已變更，請重新整理。');
+                }
+                $student = $locked;
+            }
+            $guardian = $this->findOrCreateGuardian($name, $phone !== '' ? $phone : null, $normalized, $lineUserId, $addPhone);
             $actualLineId = trim((string) ($guardian->line_user_id ?? ''));
             if ($actualLineId !== '' && !in_array($actualLineId, $lockedLineIds, true)) {
                 return ['__retry_line_id' => $actualLineId];
             }
 
+            if ($addPhone) {
+                $existing = StudentGuardian::query()->where('student_id', $studentId)
+                    ->where('guardian_id', $guardian->getKey())->lockForUpdate()->first();
+                if ($existing && (int) $existing->campus_id !== (int) $student->CampusID) {
+                    throw new \DomainException('學生分校已變更，請先核對監護人關係。');
+                }
+                if ($existing && $existing->status === StudentGuardian::STATUS_REVOKED
+                    && $existing->revoked_at && $phoneAdd['actor'] > 0) {
+                    // A link can be removed twice in one second. Supersede old
+                    // prompts under the same row lock, even for concurrent tabs.
+                    $key = 'guardian-readd:'.$existing->getKey();
+                    $fields = $attrs;
+                    ksort($fields);
+                    $stamp = [$phoneAdd['actor'], $studentId, (int) $student->CampusID,
+                        $existing->revoked_at->getTimestamp(), hash('sha256', serialize($fields))];
+                    if ($restore === null) {
+                        Cache::put($key, [$phoneAdd['offer'], $stamp], now()->addMinutes(2));
+                    } elseif (Cache::get($key) !== [$restore, $stamp] || !Cache::forget($key)) {
+                        throw new \DomainException('確認已失效，請重新核對家長資料。');
+                    }
+                } elseif ($restore !== null) {
+                    throw new \DomainException('家長資料已變更，請重新核對。');
+                }
+                // An add must not overwrite the primary, relationship or preferences.
+                if ($existing && $restore === null) {
+                    return $existing->setRelation('guardian', $guardian);
+                }
+            }
             $makePrimary = (bool) ($attrs['is_primary'] ?? false);
             if ($makePrimary) {
                 StudentGuardian::query()
@@ -156,7 +197,7 @@ final class GuardianSyncService
             $link->fill([
                 'campus_id' => (int) ($student->CampusID ?? 0) ?: null,
                 'role' => (string) ($attrs['role'] ?? $link->role ?: StudentGuardian::ROLE_GUARDIAN),
-                'is_primary' => $makePrimary || (!$link->exists && !StudentGuardian::query()->where('student_id', $studentId)->where('status', '!=', StudentGuardian::STATUS_REVOKED)->where('is_primary', true)->exists()),
+                'is_primary' => $makePrimary || ((!$link->exists || $restore !== null) && !StudentGuardian::query()->where('student_id', $studentId)->where('status', '!=', StudentGuardian::STATUS_REVOKED)->where('is_primary', true)->exists()),
                 'status' => StudentGuardian::STATUS_ACTIVE,
                 'notify_learning_feedback' => array_key_exists('notify_learning_feedback', $attrs)
                     ? (bool) $attrs['notify_learning_feedback']
@@ -173,7 +214,7 @@ final class GuardianSyncService
                 $this->mirrorPrimaryToLegacyStudent($student, $guardian);
             }
 
-            return $link->fresh(['guardian']);
+            return $addPhone ? $link->load('guardian') : $link->fresh(['guardian']);
         }));
     }
 
@@ -508,13 +549,22 @@ final class GuardianSyncService
         return $phone !== '' ? $phone : null;
     }
 
-    private function findOrCreateGuardian(?string $name, ?string $phone, string $normalized, ?string $lineUserId): Guardian
+    private function findOrCreateGuardian(?string $name, ?string $phone, string $normalized, ?string $lineUserId, bool $preserveContact = false): Guardian
     {
         $guardian = null;
+        if ($preserveContact) {
+            $contacts = Guardian::query()->where('phone_normalized', $normalized)
+                ->orderBy('id')->limit(2)->lockForUpdate()->get();
+            if ($contacts->count() > 1) {
+                throw new \InvalidArgumentException('請先核對家長手機和綁定關係。');
+            }
+            // A second child can share a contact, not rename it for every campus.
+            if ($contacts->isNotEmpty()) return $contacts->first();
+        }
         if ($lineUserId) {
             $guardian = Guardian::query()->where('line_user_id', $lineUserId)->lockForUpdate()->first();
         }
-        if (!$guardian && $normalized !== '') {
+        if (!$preserveContact && !$guardian && $normalized !== '') {
             $byPhone = Guardian::query()->where('phone_normalized', $normalized)->lockForUpdate()->first();
             if ($byPhone) {
                 $existingLine = trim((string) ($byPhone->line_user_id ?? ''));

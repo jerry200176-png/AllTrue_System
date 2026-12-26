@@ -749,6 +749,7 @@
                 </div>
               </fieldset>
               <p v-if="guardianError" :class="['tw:m-0 tw:text-tpl-caption', toneText.danger]" role="alert">{{ guardianError }}</p>
+              <p v-else-if="guardianNotice" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary" role="status">{{ guardianNotice }}</p>
             </section>
 
             <section class="tw:grid tw:gap-3">
@@ -1324,13 +1325,13 @@ const lineBindings = ref([]);
 const canIssuePairingCode = ref(false);
 const pairingStudent = ref(null);
 function openPairing(student) {
-  if (pairingStudent.value || !isDirectorRole(props.userRole) || !student?.branch_id || Number(student.branch_id) !== Number(props.branchId)) return;
+  if (!pageLifetime.active || !studentsPageActive.value || pairingStudent.value || !isDirectorRole(props.userRole) || !student?.branch_id || Number(student.branch_id) !== Number(props.branchId)) return;
   pairingStudent.value = { id: student.id, name: student.name, branch_id: student.branch_id, campus_name: currentBranchName.value };
 }
 function closePairing() {
   const student = pairingStudent.value;
   pairingStudent.value = null;
-  if (!student || !studentsPageActive.value || Number(student.branch_id) !== Number(props.branchId)) return;
+  if (!pageLifetime.active || !student || !studentsPageActive.value || Number(student.branch_id) !== Number(props.branchId)) return;
   void loadStudents({ quiet: true });
   if (studentEditorOpen.value && student.id === editingStudentId.value) {
     void fetchLineBindings(student.id);
@@ -1348,6 +1349,7 @@ const guardians = ref([]);
 const hasContactGuardian = computed(() => guardians.value.some((g) => g.source !== 'pairing_qr'));
 const guardiansLoading = ref(false);
 const guardianError = ref('');
+const guardianNotice = ref('');
 const guardianSaving = ref(false);
 const emptyGuardianForm = () => ({
   display_name: '',
@@ -2548,6 +2550,7 @@ const closeStudentModal = () => {
   lineBindings.value = [];
   guardians.value = [];
   guardianError.value = '';
+  guardianNotice.value = '';
   multiGuardianEnabled.value = null;
 };
 
@@ -2622,6 +2625,7 @@ const fetchGuardians = async (studentId, { prefill = true } = {}) => {
   guardiansLoading.value = true;
   guardians.value = [];
   guardianError.value = '';
+  guardianNotice.value = '';
   multiGuardianEnabled.value = null;
   try {
     const headers = sessionAuthHeaders();
@@ -2662,28 +2666,39 @@ const addGuardian = async () => {
   const laravelId = st?._laravelId ?? st?.id;
   if (!laravelId) return;
   guardianError.value = '';
+  guardianNotice.value = '';
   guardianSaving.value = true;
   try {
     const headers = sessionAuthHeaders();
     if (!headers) { guardianError.value = '請重新登入後再試。'; return; }
-    const res = await trackedFetch(`/api/v1/students/${laravelId}/guardians`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        display_name: guardianForm.value.display_name || null,
-        phone: String(guardianForm.value.phone || '').trim() || null,
-        role: guardianForm.value.role,
-        is_primary: !!guardianForm.value.is_primary,
-      }),
+    const payload = {
+      display_name: guardianForm.value.display_name || null,
+      phone: String(guardianForm.value.phone || '').trim() || null,
+      role: guardianForm.value.role,
+      is_primary: !!guardianForm.value.is_primary,
+    };
+    const submit = (body) => trackedFetch(`/api/v1/students/${laravelId}/guardians`, {
+      method: 'POST', headers, body: JSON.stringify(body),
     });
-    const json = await res.json().catch(() => ({}));
+    let res = await submit(payload);
+    let json = await res.json().catch(() => ({}));
     if (!ownsStudentForm(form)) return;
+    if (res.status === 409 && json.restore_confirmation) {
+      if (!confirm('這支手機曾解除監護人關係。已向家長核對，確定重新加入？')) return;
+      if (!ownsStudentForm(form) || sessionAuthHeaders()?.Authorization !== headers.Authorization) return;
+      res = await submit({ ...payload, restore_confirmation: json.restore_confirmation });
+      json = await res.json().catch(() => ({}));
+      if (!ownsStudentForm(form)) return;
+    }
     if (!res.ok) {
       guardianError.value = res.status === 422 ? '請確認監護人手機與資料是否正確。' : json.message || '新增監護人失敗';
       return;
     }
     guardianForm.value = emptyGuardianForm();
     await fetchGuardians(laravelId);
+    if (ownsStudentForm(form) && json.already_exists) {
+      guardianNotice.value = '這支手機已在名單中，原本的關係和通知設定已保留。';
+    }
   } catch (e) {
     if (ownsStudentForm(form)) guardianError.value = e?.message || '新增監護人失敗';
   } finally {

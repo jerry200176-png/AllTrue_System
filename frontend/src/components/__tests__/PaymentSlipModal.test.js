@@ -73,6 +73,42 @@ describe('PaymentSlipModal', () => {
     expect(askConfirm).not.toHaveBeenCalled();
   });
 
+  it('ignores the issue action on a slip from a different account before the storage event arrives', async () => {
+    global.fetch.mockResolvedValueOnce(ok({ ...INVOICE, parent_line_bound: 0, line_pairing_student: { id: 81, branch_id: 2 } }));
+    const wrapper = portalMount(PaymentSlipModal, {
+      props: { show: true, invoiceId: 1623 },
+      global: { stubs: { LinePairingDialog: { template: '<span data-testid="test-pairing"></span>' } } },
+    });
+    try {
+      await flushPromises();
+      localStorage.setItem('alltrue_session', JSON.stringify({ user: { id: 79, role: 'director' } }));
+      await wrapper.find('[data-testid="line-binding-issue"]').trigger('click');
+      expect(wrapper.find('[data-testid="test-pairing"]').exists()).toBe(false);
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      localStorage.removeItem('alltrue_session');
+      wrapper.unmount();
+    }
+  });
+
+  it('checks login again after asking permission and before sending a slip', async () => {
+    global.fetch.mockResolvedValue(ok(INVOICE));
+    const wrapper = portalMount(PaymentSlipModal, { props: { show: true, invoiceId: 1623 } });
+    try {
+      await flushPromises();
+      askConfirm.mockImplementationOnce(async () => {
+        localStorage.setItem('alltrue_session', JSON.stringify({ user: { id: 79, role: 'director' } }));
+        return true;
+      });
+      await wrapper.find('[data-testid="slip-send-line"]').trigger('click');
+      await flushPromises();
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      localStorage.removeItem('alltrue_session');
+      wrapper.unmount();
+    }
+  });
+
   it('switching between two open invoices cannot carry over the late first student or a stale code', async () => {
     let finish;
     global.fetch.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))

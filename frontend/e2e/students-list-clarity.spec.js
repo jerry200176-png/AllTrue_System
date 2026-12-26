@@ -717,6 +717,12 @@ test.describe('LINE QR entry for one student', () => {
         await page.setViewportSize({ width, height: width === 320 ? 568 : width < 768 ? 812 : 900 });
         page.on('pageerror', (error) => errors.push(error.message));
         await page.addInitScript((narrow) => {
+          // The isolated payment preview normally mounts without a signed-in owner.
+          if (location.pathname === '/payment-slip-pilot-mount.html') {
+            localStorage.setItem('alltrue_session', JSON.stringify({
+              access_token: 'e2e-foundation-token', user: { id: 9001, role: 'director', campuses: [1] },
+            }));
+          }
           if (narrow) localStorage.setItem('alltrue_text_size', 'large');
           sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
         }, width === 320);
@@ -726,6 +732,10 @@ test.describe('LINE QR entry for one student', () => {
           if (!p.startsWith('/api/')) return route.continue();
           const json = (body, status = 200) => route.fulfill({ status, json: body });
           if (request.method() === 'POST' && p === '/api/v1/adoption/events') return route.fulfill({ status: 204 });
+          if (p === path && request.headers().authorization !== 'Bearer e2e-foundation-token') {
+            errors.push('QR request did not use the current owner');
+            return json({}, 401);
+          }
           if (request.method() !== 'GET') {
             writes.push([request.method(), p, request.postData()]);
             if (p !== path || request.method() !== 'POST') return route.abort();

@@ -32,14 +32,16 @@
 // PB-05 (#1441, in-app #416): staff show a one-time QR; the parent scans it and presses send in LINE.
 // Opening the dialog issues one code. The link is shown once (the server keeps only a hash), so earlier
 // unused codes are listed without their QR and can only be revoked.
-import { computed, onBeforeUnmount, onDeactivated, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { control } from '@/components/ui/page';
-import { authedFetch } from '../lib/authedFetch';
+import { authedFetch, getAccessToken } from '../lib/authedFetch';
+import { getSessionUserId, readStoredSession } from '../lib/authSessionIdentity.js';
+import { captureRequestScope } from '../lib/requestScope.js';
 
 const props = defineProps({ student: { type: Object, default: null } });
-defineEmits(['close']);
+const emit = defineEmits(['close']);
 const issued = ref(null);
 const codes = ref([]);
 const qrSvg = ref('');
@@ -63,7 +65,32 @@ function clear() {
   qrSvg.value = error.value = notice.value = '';
   copied.value = busy.value = issuing.value = retry.value = false;
 }
-onBeforeUnmount(clear);
+// Scope invalidation can reach this tab later than the shared login change.
+// Check at the point of use too, before a request, QR render or clipboard write.
+function current(ctx) {
+  if (!ctx || ctx !== active) return false;
+  if (ctx.owns()) return true;
+  closeStale();
+  return false;
+}
+function closeStale() {
+  clear();
+  emit('close');
+}
+function checkSession() {
+  if (active) current(active);
+}
+onMounted(() => {
+  window.addEventListener('storage', checkSession);
+  window.addEventListener('focus', checkSession);
+  document.addEventListener('visibilitychange', checkSession);
+});
+onBeforeUnmount(() => {
+  clear();
+  window.removeEventListener('storage', checkSession);
+  window.removeEventListener('focus', checkSession);
+  document.removeEventListener('visibilitychange', checkSession);
+});
 onDeactivated(clear);
 watch([() => props.student?.id, () => props.student?.branch_id], ([id, campus]) => {
   clear();
@@ -72,13 +99,32 @@ watch([() => props.student?.id, () => props.student?.branch_id], ([id, campus]) 
     error.value = '請先重新載入學生資料。';
     return;
   }
+  const inScope = captureRequestScope();
+  const session = readStoredSession();
+  const originalToken = session?.access_token;
+  if (!getSessionUserId(session) || !originalToken) {
+    closeStale();
+    return;
+  }
   active = {
+    owns: () => inScope() && originalToken === readStoredSession()?.access_token,
     url: `/api/v1/students/${Number(id)}/line-pairing-codes`,
     scope: campus == null ? '' : `?expected_campus_id=${Number(campus)}`,
     body: JSON.stringify(campus == null ? {} : { expected_campus_id: Number(campus) }),
   };
   void issue();
 }, { immediate: true });
+
+async function request(ctx, url, init) {
+  if (!current(ctx)) return null;
+  const token = await getAccessToken();
+  if (!current(ctx)) return null;
+  if (!token || token !== readStoredSession()?.access_token) {
+    closeStale();
+    return null;
+  }
+  return authedFetch(url, init, token);
+}
 
 function lostAccess(res) {
   if (![401, 403, 409].includes(res.status)) return false;
@@ -89,34 +135,33 @@ function lostAccess(res) {
 
 async function loadCodes(ctx) {
   try {
-    const res = await authedFetch(ctx.url + ctx.scope, { headers });
-    if (ctx !== active) return;
-    if (lostAccess(res)) return;
+    const res = await request(ctx, ctx.url + ctx.scope, { headers });
+    if (!current(ctx) || !res || lostAccess(res)) return;
     if (!res.ok) throw new Error();
     const json = await res.json();
-    if (ctx !== active) return;
+    if (!current(ctx)) return;
     codes.value = json.codes.filter((c) => positive(c?.id));
   } catch {
-    if (ctx === active) notice.value = '其他未使用的綁定碼暫時無法載入。';
+    if (current(ctx)) notice.value = '其他未使用的綁定碼暫時無法載入。';
   }
 }
 
 async function issue() {
   const ctx = active;
-  if (!ctx || busy.value || issued.value) return;
+  if (!current(ctx) || busy.value || issued.value) return;
   issuing.value = busy.value = true;
   retry.value = false;
   error.value = notice.value = '';
   try {
-    const res = await authedFetch(ctx.url, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: ctx.body });
-    if (ctx !== active) return;
+    const res = await request(ctx, ctx.url, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: ctx.body });
+    if (!current(ctx) || !res) return;
     const json = await res.json().catch(() => ({}));
-    if (ctx !== active) return;
+    if (!current(ctx)) return;
     if (res.status === 422 && json.code === 'ACTIVE_CREDENTIAL_CAP') {
       error.value = '最多 4 組，請先作廢一組';
     } else if (res.status === 201 && positive(json.id) && json.url?.startsWith('https://line.me/R/oaMessage/') && Number.isFinite(Date.parse(json.expires_at))) {
       const { default: qrcode } = await import('qrcode-generator');
-      if (ctx !== active) return;
+      if (!current(ctx)) return;
       const qr = qrcode(0, 'M');
       qr.addData(json.url);
       qr.make();
@@ -129,33 +174,33 @@ async function issue() {
     }
     await loadCodes(ctx);
   } catch {
-    if (ctx === active) error.value = '無法產生綁定 QR';
+    if (current(ctx)) error.value = '無法產生綁定 QR';
   } finally {
-    if (ctx === active) issuing.value = busy.value = false;
+    if (current(ctx)) issuing.value = busy.value = false;
   }
 }
 
 async function copy() {
   const ctx = active;
-  if (!ctx || !issued.value) return;
+  if (!current(ctx) || !issued.value) return;
   copied.value = false;
   notice.value = '';
   try {
     await navigator.clipboard.writeText(issued.value.url);
-    if (ctx === active) copied.value = true;
+    if (current(ctx)) copied.value = true;
   } catch {
-    if (ctx === active) notice.value = '無法複製連結，請讓家長直接掃碼。';
+    if (current(ctx)) notice.value = '無法複製連結，請讓家長直接掃碼。';
   }
 }
 
 async function revoke(id) {
   const ctx = active;
-  if (!ctx || busy.value || !others.value.some((c) => c.id === id)) return;
+  if (!current(ctx) || busy.value || !others.value.some((c) => c.id === id)) return;
   busy.value = true;
   notice.value = '';
   try {
-    const res = await authedFetch(`${ctx.url}/${id}${ctx.scope}`, { method: 'DELETE', headers });
-    if (ctx !== active || lostAccess(res)) return;
+    const res = await request(ctx, `${ctx.url}/${id}${ctx.scope}`, { method: 'DELETE', headers });
+    if (!current(ctx) || !res || lostAccess(res)) return;
     if (!res.ok) throw new Error();
     codes.value = codes.value.filter((c) => c.id !== id);
     if (!issued.value) {
@@ -165,9 +210,9 @@ async function revoke(id) {
     notice.value = '已作廢一組綁定碼。';
     await loadCodes(ctx);
   } catch {
-    if (ctx === active) notice.value = '無法確認是否作廢，請關閉後再試。';
+    if (current(ctx)) notice.value = '無法確認是否作廢，請關閉後再試。';
   } finally {
-    if (ctx === active) busy.value = false;
+    if (current(ctx)) busy.value = false;
   }
 }
 </script>
