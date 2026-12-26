@@ -140,6 +140,15 @@ class ParentReplyDraftTest extends TestCase
         $this->assertHuman('還剩幾堂', '核對');
     }
 
+    public function test_lessons_taught_past_the_purchase_are_left_to_a_person(): void
+    {
+        $course = $this->course(['SessionCount' => 1, 'UsedSessions' => 1, 'RemainingSessions' => 0]);
+        $this->lesson($course, '2026-12-23', 'completed');
+        $this->assertStringContainsString('還有 0 堂', (string) $this->draft('還剩幾堂')['text']);
+        $this->lesson($course, '2026-12-30', 'completed');
+        $this->assertHuman('還剩幾堂', '核對');
+    }
+
     public function test_an_open_bill_is_quoted_and_a_paid_one_is_nothing_to_pay(): void
     {
         $bill = $this->bill($this->course(), 4000);
@@ -185,6 +194,7 @@ class ParentReplyDraftTest extends TestCase
             '堂數不對', '為什麼只剩幾堂', '可以給我收據嗎', '匯款帳號多少', '我要客訴', '孩子發燒要請假', '孩子說被欺負', '您好', '明天請假，想補課'] as $text) {
             $this->assertHuman($text);
         }
+        $this->assertHuman('我要退費', '親自回覆');
     }
 
     public function test_arrival_is_answered_only_from_a_sign_in(): void
@@ -201,6 +211,9 @@ class ParentReplyDraftTest extends TestCase
         $this->assertHuman('請問到了嗎', null, ['sent_at' => now()->subDay()]);
 
         StudentSignIn::query()->update(['Status' => 'leave']);
+        $this->assertHuman('請問到了嗎', '確認學生在哪裡');
+        StudentSignIn::query()->delete();
+        DB::table('ClassSession')->where('id', $lesson->id)->update(['Status' => 'completed']); // marked taught, nobody signed in
         $this->assertHuman('請問到了嗎', '確認學生在哪裡');
     }
 
