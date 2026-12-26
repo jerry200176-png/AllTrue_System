@@ -4,8 +4,11 @@ namespace App\Services;
 
 use App\Models\ClassSession;
 use App\Models\Schedule;
+use App\Models\StudentClass;
+use App\Models\TrialHold;
 use App\Support\SessionStatus;
 use App\Support\TeachingCampus;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -316,6 +319,44 @@ class TeacherClassCalendar
             $slots[$key] = (array) $change;
         }
         return [$slots, $dated];
+    }
+
+    /**
+     * Candidate seats only. The scheduling guard resolves substitutions, releases, stale rows
+     * and anonymous holds before they can be counted. Read one extra row to detect overflow.
+     *
+     * @return \Generator<int,object>
+     */
+    public static function possibleTeacherBookings(string $date, int $maxRows): \Generator
+    {
+        if ($maxRows < 1) throw new \InvalidArgumentException('Positive row limit required');
+        $campus = StudentClass::teachingCampusSql();
+        $lessons = DB::table('ClassSession as cs')
+            ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
+            ->join('Student as st', 'st.id', '=', 'sc.StudentID')
+            ->where('cs.SessionDate', '>=', $date)
+            ->where('cs.SessionDate', '<', CarbonImmutable::parse($date)->addDay()->toDateString())
+            ->where('sc.Stop', 0)->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses());
+        $queries = [
+            (clone $lessons)->selectRaw("sc.TeacherID teacher, $campus campus, cs.StartTime begins, cs.EndTime ends"),
+            // A makeup occurrence may be taught by the teacher on its evaluation.
+            (clone $lessons)->join('LearningRecord as lr', 'lr.ClassSessionID', '=', 'cs.id')
+                ->whereNull('lr.VoidedAt')->where('lr.TeacherID', '>', 0)
+                ->whereColumn('lr.TeacherID', '<>', 'sc.TeacherID')
+                ->selectRaw("lr.TeacherID teacher, $campus campus, cs.StartTime begins, cs.EndTime ends"),
+            DB::table('schedules as s')->leftJoin('StudentClass as sc', 'sc.ID', '=', 's.student_course_id')
+                ->where('s.schedule_date', $date)->where('s.status', 'scheduled')
+                ->selectRaw('s.teacher_id teacher, COALESCE(sc.teaching_campus_id, s.branch_id) campus, s.start_time begins, s.end_time ends'),
+            DB::table('trial_holds')->where('hold_date', $date)->where('status', TrialHold::HELD)
+                ->selectRaw('teacher_id teacher, campus_id campus, start_time begins, end_time ends'),
+        ];
+        $limit = $maxRows + 1;
+        foreach ($queries as $query) {
+            $rows = $query->limit($limit)->get();
+            yield from $rows;
+            $limit -= count($rows);
+            if ($limit <= 0) return;
+        }
     }
 
     /**
