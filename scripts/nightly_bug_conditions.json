@@ -34,6 +34,7 @@
     "cancelled_session_with_net_debit": false,
     "used_up_contract_with_future_lesson": false,
     "single_contract_balance_vs_recount": false,
-    "plan_member_balance_vs_plan": false
+    "plan_member_balance_vs_plan": false,
+    "count_bill_total_vs_contract_charge": false
   }
 }
