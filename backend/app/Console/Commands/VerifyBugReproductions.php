@@ -431,6 +431,18 @@ class VerifyBugReproductions extends Command
                             AND SUBSTRING(cs.EndTime, 1, 5) <= SUBSTRING(cs.StartTime, 1, 5)",
             ],
             [
+                // #6590 item 4 (other half): end after start but implausibly long, the usual typo for a wrong end time.
+                'key' => 'taught_session_over_five_hours',
+                'label' => 'Taught lessons longer than 5 hours (end after start; a mistyped end time inflates payroll hours)',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM ClassSession cs
+                          WHERE LOWER(cs.Status) IN ('attended','completed','late')
+                            AND cs.StartTime IS NOT NULL AND cs.StartTime <> ''
+                            AND cs.EndTime IS NOT NULL AND cs.EndTime <> ''
+                            AND SUBSTRING(cs.EndTime, 1, 5) > SUBSTRING(cs.StartTime, 1, 5)
+                            AND TIME_TO_SEC(SUBSTRING(cs.EndTime, 1, 5)) - TIME_TO_SEC(SUBSTRING(cs.StartTime, 1, 5)) > 18000",
+            ],
+            [
                 'key' => 'taught_session_without_sign_in',
                 'label' => 'Taught lessons (since 2026-12-01, older than 2 days) with no live sign-in record (part-time hours may be missed; not a full payroll audit)',
                 'issue' => '#6590', 'enforced' => false,
@@ -473,7 +485,7 @@ class VerifyBugReproductions extends Command
                 // in-app #685: that extra lesson kept the student's new contract out of the slot (student_slot_conflict).
                 // contract_schedule_occupancy sums it with contracts below their count, and reads one-on-one only.
                 'key' => 'used_up_contract_with_future_lesson',
-                'label' => 'Open standalone count contracts with no lessons left that still hold a scheduled lesson from today on',
+                'label' => 'Open standalone count contracts, and shared lesson-count plans by the plan balance (`shared_plans` in detail), with no lessons left that still hold a scheduled lesson from today on',
                 'issue' => '#6576', 'enforced' => false,
                 'census' => ContractScheduleUsedUpCensus::class,
             ],
@@ -489,6 +501,50 @@ class VerifyBugReproductions extends Command
                 'label' => 'Active shared-plan members whose own stored lessons left are filled and differ from the plan (misleads a screen that reads the column)',
                 'issue' => '#6612', 'enforced' => false,
                 'census' => LessonBalanceMemberCensus::class,
+            ],
+            [
+                // #6590 item 2: broader than count_bill_above_charge_paid_in_full (which only catches bill > charge when the fee
+                // itself is fully paid). Catches any standalone count course whose lone live, header-only, underpaid positive bill
+                // belonging to the same student differs from StudentClass.Charge (either higher or lower). Observe-only.
+                'key' => 'count_bill_total_vs_contract_charge',
+                'label' => 'Standalone count courses with a single same-student live, header-only, not-yet-fully-paid positive bill whose total differs from the contract fee (payment rows are truth; overlaps count_bill_above_charge_paid_in_full)',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM Invoice i
+                          JOIN StudentClass sc ON sc.ID = i.StudentClassID AND i.StudentID = sc.StudentID
+                          WHERE COALESCE(sc.ScheduleMode, 'count') <> 'date'
+                            AND COALESCE(sc.PackageID, 0) = 0
+                            AND LOWER(TRIM(COALESCE(sc.ClassType, ''))) <> 'tutoring'
+                            AND COALESCE(sc.closed_reason, '') NOT IN ('waived', 'refunded')
+                            AND COALESCE(sc.Charge, 0) > 0
+                            AND LOWER(TRIM(COALESCE(i.Status, ''))) NOT IN ('void', 'cancelled', 'estimate')
+                            AND COALESCE(i.TotalAmount, 0) > 0
+                            AND ABS(i.TotalAmount - sc.Charge) >= 0.01
+                            AND " . Invoice::netPaidSql('i') . " < i.TotalAmount
+                            AND NOT EXISTS (SELECT 1 FROM InvoiceItem it WHERE it.InvoiceID = i.id)
+                            AND NOT EXISTS (
+                                SELECT 1 FROM Invoice i2
+                                WHERE i2.id <> i.id
+                                  AND i2.StudentID = sc.StudentID
+                                  AND LOWER(TRIM(COALESCE(i2.Status, ''))) NOT IN ('void', 'cancelled', 'estimate')
+                                  AND (i2.StudentClassID = sc.ID
+                                       OR EXISTS (SELECT 1 FROM InvoiceItem ii2 WHERE ii2.InvoiceID = i2.id AND ii2.StudentClassID = sc.ID))
+                            )",
+            ],
+            [
+                // #6590 item 5: distinct lessons carrying more than one live student sign-in row.
+                // Observe-only; voided rows and non-student PersonType rows are excluded.
+                'key' => 'session_signed_in_twice',
+                'label' => 'Distinct lessons with more than one live (non-voided) student sign-in record',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM (
+                            SELECT si.ClassSessionID
+                            FROM StudentSingIn si
+                            JOIN ClassSession cs ON cs.id = si.ClassSessionID
+                            WHERE si.VoidedAt IS NULL
+                              AND LOWER(TRIM(COALESCE(NULLIF(si.PersonType, ''), 'student'))) IN ('student', 's')
+                            GROUP BY si.ClassSessionID
+                            HAVING COUNT(*) > 1
+                          ) d",
             ],
         ];
     }

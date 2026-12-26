@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\CoursePackage;
 use App\Models\StudentClass;
 use App\Services\Billing\BillingDataQuality;
+use App\Services\Scheduling\ContractScheduleUsedUpCensus;
 use App\Services\Scheduling\ContractSessionSchedule;
 use App\Support\ContractPeriod;
 use Carbon\Carbon;
@@ -21,29 +22,42 @@ final class DataChecks
     public const DEFAULT_LIMIT = 200;
     public const MAX_LIMIT = 500;
     public const NO_ACTION = 'none_yet';
+    /** Someone must fix it. */
+    public const SEVERITY_ACTION = 'action';
+    /** Historical or a reminder, for reference. */
+    public const SEVERITY_INFO = 'info';
 
     /** Billing rule keys and labels come from BillingDataQuality::RULES. */
     private const LESSON_RULES = [
-        'past_unmarked_lesson' => '日期已過、還沒點名的課（要有人說有沒有上）',
-        'lesson_before_contract_start' => '日期比合約開課日早的課',
+        'past_unmarked_lesson' => '日期已過、還沒點名、合約還開著的課（要有人說有沒有上）',
+        'past_unmarked_lesson_closed_contract' => '日期已過、還沒點名、合約已經停止的課（要有人說有沒有上）',
+        'lesson_before_contract_start' => '日期比合約開課日早、合約還開著的課',
+        'lesson_before_contract_start_closed_contract' => '日期比合約開課日早、合約已經停止的課（參考用）',
         'plan_overplanned' => '未來排的課比剩餘堂數多的共用方案',
         'plan_used_up_still_open' => '堂數用完、60 天沒有課、科目還沒結束的共用方案',
+        'used_up_contract_with_future_lesson' => '堂數已經用完、今天起還有排定課的合約或共用方案',
         'plan_linked_to_other_student' => '連到別的學生課程的方案，堂數不可靠（不列在其他方案檢查）',
         'balance_left_no_future_lesson' => '還有剩餘堂數（空白代表堂數不明）、沒有排未來的課',
         'balance_left_still_attending' => '還有剩餘堂數、沒有排未來的課，但 30 天內有來上課的共用方案（參考用，不算問題）',
         'settled_contract_count_mismatch' => '已結束超過 60 天、已用堂數和紀錄對不上的舊合約',
     ];
 
+    /** A preview; the body takes class_session_ids and reason. It refuses a row with `has_sign_in`. */
+    private const MARK_NOT_HELD = 'POST /api/v1/admin/lessons/mark-not-held?dry_run=1';
+
     /** `{column}` is filled from the row. A rule that is not here has no route that fixes it by itself. */
     private const ACTIONS = [
         'report_pending_14_days' => 'PUT /api/v1/payment-reports/{payment_report_id}/confirm',
-        'past_unmarked_lesson' => 'POST /api/v1/attendance/batch-mark',
+        'past_unmarked_lesson' => self::MARK_NOT_HELD,
+        'past_unmarked_lesson_closed_contract' => self::MARK_NOT_HELD,
         'lesson_before_contract_start' => 'PUT /api/v1/student-classes/{student_class_id}',
+        'lesson_before_contract_start_closed_contract' => 'PUT /api/v1/student-classes/{student_class_id}',
         'plan_overplanned' => 'POST /api/v1/course-packages/{package_id}/rebalance?dry_run=1',
         'balance_left_no_future_lesson' => 'POST /api/v1/student-classes/{student_class_id}/add-session/check',
     ];
 
-    private const INFORMATIONAL = ['balance_left_still_attending'];
+    /** Every other rule is SEVERITY_ACTION. */
+    private const INFO = ['lesson_before_contract_start_closed_contract', 'plan_overplanned', 'advance_monthly_bill', 'balance_left_still_attending'];
 
     private const IDLE_DAYS = 60;
 
@@ -52,6 +66,7 @@ final class DataChecks
         private readonly LessonBalance $balances,
         private readonly StrandedBalances $stranded,
         private readonly SessionDeductionMismatches $mismatches,
+        private readonly ContractScheduleUsedUpCensus $usedUp,
     ) {
     }
 
@@ -61,21 +76,22 @@ final class DataChecks
         return BillingDataQuality::RULES + self::LESSON_RULES;
     }
 
-    /** @return array{as_of: string, campus_id: int, limit: int, rules: list<array{key: string, label: string, informational: bool, count: int, rows: list<array<string, mixed>>}>} */
-    public function run(int $campusId, ?string $only, int $limit): array
+    /** @return array{as_of: string, campus_id: int, limit: int, rules: list<array{key: string, label: string, severity: string, informational: bool, count: int, rows: list<array<string, mixed>>}>} */
+    public function run(int $campusId, ?string $only, int $limit, ?string $severity = null): array
     {
         $rules = [];
         $plans = $stranded = null;
         foreach (self::labels() as $key => $label) {
-            if ($only !== null && $only !== $key) {
+            $level = in_array($key, self::INFO, true) ? self::SEVERITY_INFO : self::SEVERITY_ACTION;
+            if (($only !== null && $only !== $key) || ($severity !== null && $severity !== $level)) {
                 continue;
             }
             $found = match ($key) {
-                // Whether another student's sign-in or debit marked the lesson is that student's state: such a lesson is left out.
-                'past_unmarked_lesson' => $this->lessons(ContractSessionSchedule::pastUnrecordedQuery()
-                    ->whereNotIn('cs.id', array_keys(SessionDeductionMismatches::foreignEvidence($campusId)['lessons'])), $campusId, $limit),
-                'lesson_before_contract_start' => $this->lessons(DB::table('ClassSession as cs')->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
-                    ->whereRaw(ContractPeriod::SQL_BEFORE_START)->whereRaw("LOWER(COALESCE(cs.Status, '')) NOT IN ('cancelled', 'voided')"), $campusId, $limit),
+                'past_unmarked_lesson' => $this->unmarked($campusId, $limit, stopped: false),
+                'past_unmarked_lesson_closed_contract' => $this->unmarked($campusId, $limit, stopped: true),
+                'lesson_before_contract_start' => $this->beforeStart($campusId, $limit, stopped: false),
+                'lesson_before_contract_start_closed_contract' => $this->beforeStart($campusId, $limit, stopped: true),
+                'used_up_contract_with_future_lesson' => self::cut($this->usedUp->rows($campusId), $limit),
                 'plan_overplanned', 'plan_used_up_still_open', 'plan_linked_to_other_student' => self::cut(($plans ??= $this->plans($campusId))[$key], $limit),
                 'balance_left_no_future_lesson' => self::cut(($stranded ??= $this->strandedRows($campusId))['no_future'], $limit),
                 'balance_left_still_attending' => self::cut(($stranded ??= $this->strandedRows($campusId))['still_attending'], $limit),
@@ -85,7 +101,8 @@ final class DataChecks
             $rules[] = [
                 'key' => $key,
                 'label' => $label,
-                'informational' => in_array($key, self::INFORMATIONAL, true),
+                'severity' => $level,
+                'informational' => $level === self::SEVERITY_INFO,
                 'count' => $found['count'],
                 'rows' => array_map(static fn (array $row): array => $row + ['suggested_action' => self::action($key, $row)], $found['rows']),
             ];
@@ -107,6 +124,31 @@ final class DataChecks
     private static function cut(array $rows, int $limit): array
     {
         return ['count' => count($rows), 'rows' => array_slice($rows, 0, $limit)];
+    }
+
+    /** @return array{count: int, rows: list<array<string, mixed>>} */
+    private function unmarked(int $campusId, int $limit, bool $stopped): array
+    {
+        // Whether another student's sign-in or debit marked the lesson is that student's state: such a lesson is left out.
+        $found = $this->lessons(ContractSessionSchedule::pastUnrecordedQuery()->whereRaw(self::stoppedSql($stopped))
+            ->whereNotIn('cs.id', array_keys(SessionDeductionMismatches::foreignEvidence($campusId)['lessons'])), $campusId, $limit);
+        $signed = DB::table('StudentSingIn')->whereIn('ClassSessionID', array_column($found['rows'], 'class_session_id'))->whereNull('VoidedAt')
+            ->distinct()->pluck('ClassSessionID')->map(static fn ($id): int => (int) $id)->all();
+        $found['rows'] = array_map(static fn (array $row): array => $row + ['has_sign_in' => in_array($row['class_session_id'], $signed, true)], $found['rows']);
+
+        return $found;
+    }
+
+    /** @return array{count: int, rows: list<array<string, mixed>>} */
+    private function beforeStart(int $campusId, int $limit, bool $stopped): array
+    {
+        return $this->lessons(DB::table('ClassSession as cs')->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')->whereRaw(self::stoppedSql($stopped))
+            ->whereRaw(ContractPeriod::SQL_BEFORE_START)->whereRaw("LOWER(COALESCE(cs.Status, '')) NOT IN ('cancelled', 'voided')"), $campusId, $limit);
+    }
+
+    private static function stoppedSql(bool $stopped): string
+    {
+        return 'COALESCE(sc.Stop, 0) ' . ($stopped ? '= 1' : '<> 1');
     }
 
     /** @return array{count: int, rows: list<array<string, mixed>>} oldest lesson first; `$query` has `cs` and `sc` */

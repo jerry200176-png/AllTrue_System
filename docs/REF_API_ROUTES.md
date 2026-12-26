@@ -62,6 +62,7 @@
 | GET | `api/v1/admin/data-checks` | `DataChecksController@index` | role+campus |
 | GET | `api/v1/admin/duplicate-sessions/p2-review` | `AdminDuplicateSessionController@p2Review` | role+campus |
 | PATCH | `api/v1/admin/duplicate-sessions/p2-review/{groupId}` | `AdminDuplicateSessionController@patchP2Review` | role+campus |
+| POST | `api/v1/admin/lessons/mark-not-held` | `ClassSessionController@markNotHeld` | role+campus |
 | GET | `api/v1/admin/pop-inapp-agent-clients` | `PopInappApiClientController@index` | role |
 | POST | `api/v1/admin/pop-inapp-agent-clients` | `PopInappApiClientController@store` | role |
 | DELETE | `api/v1/admin/pop-inapp-agent-clients/{id}` | `PopInappApiClientController@destroy` | role |
@@ -872,6 +873,8 @@
 | POST | `api/v1/student-classes/{studentClass}/sibling-transfer` | `SiblingContractTransferController@store` | role+campus |
 | POST | `api/v1/student-classes/{studentClass}/split-contract` | `StudentClassController@splitContract` | role+campus |
 | POST | `api/v1/student-classes/{studentClass}/split-contract/preview` | `StudentClassController@splitContractPreview` | role+campus |
+| POST | `api/v1/student-classes/{studentClass}/start-date` | `StudentClassStartDateController@correct` | role+campus |
+| POST | `api/v1/student-classes/{studentClass}/start-date/undo` | `StudentClassStartDateController@undo` | role+campus |
 | GET | `api/v1/student-classes/{studentClass}/subject-credit-transfer` | `SubjectCreditTransferController@index` | role+campus |
 | POST | `api/v1/student-classes/{studentClass}/subject-credit-transfer` | `SubjectCreditTransferController@apply` | role+campus |
 | POST | `api/v1/student-classes/{studentClass}/subject-credit-transfer/preview` | `SubjectCreditTransferController@preview` | role+campus |

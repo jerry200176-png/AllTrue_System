@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\ClassSession;
 use App\Models\CoursePackage;
+use App\Models\Scopes\OperationalTenantScope;
 use App\Models\Student;
 use App\Models\StudentClass;
 use Carbon\Carbon;
@@ -109,14 +110,14 @@ final class LessonBalance
         $packageByCourse = [];
         foreach (array_chunk(self::ids($studentClassIds), self::CHUNK) as $ids) {
             $courses = StudentClass::query()->whereIn('ID', $ids)->get(['ID', 'StudentID', 'PackageID']);
-            $campusByStudent = Student::query()->whereIn('id', self::ids($courses->pluck('StudentID')->all()))->pluck('CampusID', 'id');
+            // The parent portal also serves the test campus, whose students the scope hides.
+            $campusByStudent = Student::withoutGlobalScope(OperationalTenantScope::class)->whereIn('id', self::ids($courses->pluck('StudentID')->all()))->pluck('CampusID', 'id');
             $plansById = CoursePackage::query()->whereIn('id', self::ids($courses->pluck('PackageID')->all()))
                 ->where('billing_mode', CoursePackage::BILLING_MODE_SESSION)->get(['id', 'student_id', 'campus_id'])->keyBy('id');
             foreach ($courses as $course) {
                 $plan = $plansById->get((int) $course->getAttribute('PackageID'));
                 $campusId = $campusByStudent[(int) $course->StudentID] ?? null;
-                $own = $plan !== null && $campusId !== null
-                    && (int) $plan->student_id === (int) $course->StudentID && (int) $plan->campus_id === (int) $campusId;
+                $own = $plan !== null && $plan->isOwnedBy((int) $course->StudentID, $campusId === null ? null : (int) $campusId);
                 $packageByCourse[(int) $course->ID] = $own ? (int) $plan->getKey() : null;
             }
         }

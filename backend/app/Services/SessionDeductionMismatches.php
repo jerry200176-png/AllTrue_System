@@ -64,10 +64,11 @@ final class SessionDeductionMismatches
      * three: the student written on it, its contract's and its lesson's; any two that are known and differ make the link
      * foreign, with or without a lesson. A recount follows such a record, so a result shown to one campus would tell the
      * other student's state. Only ownership is read here, never a status, void or date, so this answer does not move with it.
+     * `$lessonId` asks about that one lesson only.
      *
      * @return array{contracts: array<int, true>, lessons: array<int, true>} by id; a side is included when it is in the campus
      */
-    public static function foreignEvidence(?int $campusId): array
+    public static function foreignEvidence(?int $campusId, ?int $lessonId = null): array
     {
         $out = ['contracts' => [], 'lessons' => []];
         foreach ([['StudentSingIn', 'StudentClassID', 'ClassSessionID', 'e.StudentID'], ['LearningRecord', 'StudentClassID', 'ClassSessionID', 'e.StudentID'],
@@ -80,6 +81,7 @@ final class SessionDeductionMismatches
                     ->join('Student as s', 's.id', '=', "{$side}.StudentID")
                     ->whereRaw("(record_sc.StudentID <> lesson_sc.StudentID OR NULLIF({$person}, 0) <> record_sc.StudentID OR NULLIF({$person}, 0) <> lesson_sc.StudentID)")
                     ->when($campusId !== null && $campusId > 0, static fn ($q) => $q->where('s.CampusID', $campusId))
+                    ->when($lessonId !== null, static fn ($q) => $q->where("e.{$lesson}", $lessonId))
                     ->distinct()->get(["{$side}.ID as contract_id", 'cs.id as lesson_id']);
                 foreach ($links as $link) {
                     $out['contracts'][(int) $link->contract_id] = true;

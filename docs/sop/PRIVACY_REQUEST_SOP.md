@@ -31,6 +31,7 @@
 | 軟刪除聊天訊息與附件（`chat_messages`） | 軟刪除逾 30 天由 `privacy:prune-logs` 每日清除文字與雙磁碟附件（保留「已刪除」佔位列） | `#5421`、`#5747` |
 | 密碼重設請求（`password_reset_requests`） | 逾 30 天由 `privacy:prune-logs` 每日清除 | `#5421` |
 | 家長綁定嘗試紀錄（`parent_binding_attempts`） | 逾 90 天由 `privacy:prune-logs` 每日清除 | `#5421` |
+| 家長的 LINE 訊息（`line_parent_messages`） | 逾 90 天由 `privacy:prune-logs` 每日清除；家長收回訊息時立即清空，只留訊息 ID | `#6440` |
 | 登入稽核紀錄（`user_login_activities`） | 逾 1 年由 `privacy:prune-logs` 每日清除 | `#5421` |
 | 2026-11-28 前舊公開磁碟附件（`bug-reports/*`、`chat-attachments/*`） | 由 `privacy:prune-logs` 每日遷移至私有 `local` disk，經 SHA-256 核對後刪除公開副本 | `#6278` |
 | 孤兒頭像（`User.AvatarUrl`） | 替換／清除即時刪原檔；未引用檔由 `privacy:prune-logs` 每日清除 | `#6278` |
