@@ -273,6 +273,7 @@ for (const [today, wednesday] of [['2026-12-24', '2026-12-30'], ['2027-02-28', '
     await expect(extra).toContainText('王小明');
     await expect(extra.getByLabel('日期')).toHaveValue(wednesday);
     await expect(extra.getByLabel('開始時間')).toHaveValue('18:00');
+    await expect(extra).toContainText('20:00'); // the length the free teacher was checked for
     await expect(extra.getByRole('button', { name: '確認加課' })).toBeEnabled();
     await page.screenshot({ path: info.outputPath('extra.png') });
   });
