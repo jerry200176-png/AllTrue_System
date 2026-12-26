@@ -116,6 +116,7 @@ POST api/v1/course-contract-groups
 POST api/v1/course-contract-groups/{id}/members
 POST api/v1/course-packages/create-multi-subject
 POST api/v1/course-packages/{id}/bind-courses
+POST api/v1/course-packages/{id}/close => PUT api/v1/course-packages/{id} (stop: false clears package close) + POST api/v1/student-classes/{id}/pause (action: resume restores each newly closed member via student_class.closed audit)
 POST api/v1/course-packages/{id}/manual-sessions/batch => PATCH api/v1/class-sessions/{id} (cancel each newly planned lesson with status cancelled)
 POST api/v1/course-packages/{id}/manual-sessions/batch-check => none: previews concrete dates and writes no lessons or ledger entries
 POST api/v1/course-packages/{id}/month-bill => POST api/v1/invoices/{invoice}/void (the unpaid package month bill is voided like any bill; a second call before that returns the same bill)

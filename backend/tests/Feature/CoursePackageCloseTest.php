@@ -1,0 +1,323 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AuthToken;
+use App\Models\Campus;
+use App\Models\ClassSession;
+use App\Models\CoursePackage;
+use App\Models\PackageSessionLedger;
+use App\Models\Student;
+use App\Models\StudentClass;
+use App\Models\User;
+use App\Models\UserCampus;
+use Carbon\Carbon;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+/** #6627: POST /api/v1/course-packages/{id}/close — preview by default, atomic close, auditable & reversible. */
+final class CoursePackageCloseTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private Campus $campus;
+    private Student $student;
+    private string $directorToken;
+    private string $superToken;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Carbon::setTestNow(Carbon::parse('2026-12-26 10:00:00', 'Asia/Taipei'));
+        $this->campus = Campus::factory()->create();
+        $this->student = $this->makeStudent((int) $this->campus->id);
+        $this->directorToken = $this->makeToken('A', [(int) $this->campus->id]);
+        $this->superToken = $this->makeToken('S', []);
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    public function test_preview_defaults_to_dry_run_then_confirm_closes_atomically_and_reopen_reverses(): void
+    {
+        [$pkg, $math, $sci] = $this->exhaustedPlan(6);
+
+        // 1. Default (no dry_run field) previews without mutating anything.
+        $preview = $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close")
+            ->assertOk()
+            ->assertJson([
+                'dry_run' => true,
+                'eligible' => true,
+                'refusals' => [],
+                'package' => [
+                    'before' => ['id' => $pkg->id, 'stop' => false, 'closed_reason' => null, 'purchased_sessions' => 6, 'used_sessions' => 6, 'remaining_sessions' => 0],
+                    'after' => ['id' => $pkg->id, 'stop' => true, 'closed_reason' => 'completed', 'purchased_sessions' => 6, 'used_sessions' => 6, 'remaining_sessions' => 0],
+                ],
+            ]);
+        $this->assertCount(2, $preview->json('members'));
+        $this->assertFalse((bool) $pkg->fresh()->stop);
+        $this->assertSame(0, (int) $math->fresh()->Stop);
+        $this->assertSame(0, (int) $sci->fresh()->Stop);
+
+        // 2. Explicit dry_run: false closes package + both members without touching Charge/Rate/counters/EndDate.
+        $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close", ['dry_run' => false, 'reason' => '堂數已用完結案'])
+            ->assertOk()
+            ->assertJson(['dry_run' => false, 'eligible' => true, 'refusals' => []]);
+
+        $pkg->refresh();
+        $math->refresh();
+        $sci->refresh();
+        $this->assertTrue((bool) $pkg->stop);
+        $this->assertSame('completed', $pkg->closed_reason);
+        $this->assertSame([1, 'completed', 500.0, 3000.0], [(int) $math->Stop, $math->closed_reason, (float) $math->Rate, (float) $math->Charge]);
+        $this->assertSame([1, 'completed', 500.0, 3000.0], [(int) $sci->Stop, $sci->closed_reason, (float) $sci->Rate, (float) $sci->Charge]);
+        $this->assertSame(6, (int) $pkg->total_sessions);
+
+        // 3. Re-calling close is rejected as already_closed (idempotent guard).
+        $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close", ['dry_run' => false])
+            ->assertStatus(422)
+            ->assertJsonPath('refusals.0.code', 'already_closed');
+
+        // 4. Round-trip reverse via existing reopen endpoints (PUT package stop=false + POST student-classes/{id}/pause action=resume).
+        $this->withToken($this->directorToken)
+            ->putJson("/api/v1/course-packages/{$pkg->id}", ['stop' => false])
+            ->assertOk();
+        $this->assertFalse((bool) $pkg->fresh()->stop);
+        $this->assertNull($pkg->fresh()->closed_reason);
+
+        foreach ([$math, $sci] as $member) {
+            $this->withToken($this->directorToken)
+                ->postJson("/api/v1/student-classes/{$member->ID}/pause", [
+                    'action' => 'resume',
+                    'reopen_reason' => '誤按整包結束，同日復原',
+                ])
+                ->assertOk();
+            $this->assertSame([0, null], [(int) $member->fresh()->Stop, $member->fresh()->closed_reason]);
+        }
+    }
+
+    public function test_finishes_closing_members_when_package_flag_already_stopped_and_preserves_terminal_member_reasons(): void
+    {
+        [$pkg, $openMember, $alreadySettled] = $this->exhaustedPlan(4);
+        $pkg->update(['stop' => true, 'closed_reason' => null]);
+        $alreadySettled->update(['Stop' => 1, 'closed_reason' => 'settled']);
+
+        $res = $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close", ['dry_run' => false])
+            ->assertOk()
+            ->assertJson(['eligible' => true]);
+
+        $byId = collect($res->json('members'))->keyBy('student_class_id');
+        $this->assertTrue($byId[$openMember->ID]['will_change']);
+        $this->assertFalse($byId[$alreadySettled->ID]['will_change']);
+        $this->assertSame([1, 'completed'], [(int) $openMember->fresh()->Stop, $openMember->fresh()->closed_reason]);
+        $this->assertSame([1, 'settled'], [(int) $alreadySettled->fresh()->Stop, $alreadySettled->fresh()->closed_reason]);
+        $this->assertSame('completed', $pkg->fresh()->closed_reason);
+    }
+
+    public function test_refuses_nonzero_balance_future_lesson_past_unmarked_monthly_and_overused_with_exact_codes(): void
+    {
+        // Remaining > 0 + future scheduled lesson + past unmarked lesson all reported together.
+        [$pkg, $math] = $this->exhaustedPlan(6, used: 4);
+        $this->lesson($math, '2026-12-30', 'scheduled'); // future
+        $this->lesson($math, '2026-12-20', 'scheduled'); // past unmarked
+
+        $preview = $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close")
+            ->assertOk()
+            ->assertJson(['dry_run' => true, 'eligible' => false]);
+        $codes = array_column($preview->json('refusals'), 'code');
+        $this->assertContains('remaining_sessions_nonzero', $codes);
+        $this->assertContains('has_future_sessions', $codes);
+        $this->assertContains('has_past_unmarked_sessions', $codes);
+
+        // Confirm refuses with 422 and mutates nothing.
+        $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close", ['dry_run' => false])
+            ->assertStatus(422)
+            ->assertJson(['eligible' => false]);
+        $this->assertFalse((bool) $pkg->fresh()->stop);
+        $this->assertSame(0, (int) $math->fresh()->Stop);
+
+        // Overused package refused.
+        [$over] = $this->exhaustedPlan(4, used: 5);
+        $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$over->id}/close", ['dry_run' => false])
+            ->assertStatus(422)
+            ->assertJsonPath('refusals.0.code', 'overused_package');
+
+        // Monthly package refused.
+        [$monthly] = $this->exhaustedPlan(4);
+        $monthly->update(['billing_mode' => 'monthly']);
+        $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$monthly->id}/close", ['dry_run' => false])
+            ->assertStatus(422)
+            ->assertJsonPath('refusals.0.code', 'not_count_package');
+    }
+
+    public function test_enforces_role_campus_isolation_mixed_student_and_foreign_ledger_guards(): void
+    {
+        [$pkg, $math] = $this->exhaustedPlan(4);
+        $otherCampus = Campus::factory()->create();
+        $otherDirector = $this->makeToken('A', [(int) $otherCampus->id]);
+        $noCampusDirector = $this->makeToken('A', []);
+        $teacher = $this->makeToken('T', [(int) $this->campus->id]);
+
+        $this->postJson("/api/v1/course-packages/{$pkg->id}/close")->assertUnauthorized();
+        $this->withToken($teacher)->postJson("/api/v1/course-packages/{$pkg->id}/close")->assertForbidden();
+        $this->withToken($otherDirector)->postJson("/api/v1/course-packages/{$pkg->id}/close")->assertForbidden();
+        $this->withToken($noCampusDirector)->postJson("/api/v1/course-packages/{$pkg->id}/close")->assertForbidden();
+        $this->withToken($this->directorToken)->postJson('/api/v1/course-packages/999999/close')->assertNotFound();
+
+        // Mixed-student member link refused and member list redacted.
+        $otherStudent = $this->makeStudent((int) $otherCampus->id);
+        $this->makeMember($otherStudent, $pkg, 103);
+        $mixed = $this->withToken($this->superToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close", ['dry_run' => false])
+            ->assertStatus(422)
+            ->assertJson(['eligible' => false, 'members' => []]);
+        $this->assertContains('mixed_student_package', array_column($mixed->json('refusals'), 'code'));
+        $this->assertFalse((bool) $pkg->fresh()->stop);
+        $this->assertSame(0, (int) $math->fresh()->Stop);
+
+        // Foreign ledger evidence refused.
+        [$cleanPkg, $cleanMember] = $this->exhaustedPlan(4, used: 3);
+        $foreignCourse = $this->makeMember($otherStudent, null, 104);
+        PackageSessionLedger::create([
+            'package_id' => $cleanPkg->id,
+            'student_class_id' => $foreignCourse->ID,
+            'delta' => -1,
+            'reason' => 'attendance',
+        ]);
+        $ledgerRefusal = $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$cleanPkg->id}/close", ['dry_run' => false])
+            ->assertStatus(422);
+        $this->assertContains('foreign_ledger_evidence', array_column($ledgerRefusal->json('refusals'), 'code'));
+        $this->assertSame(0, (int) $cleanMember->fresh()->Stop);
+
+        // Transferred student (campus mismatch) refused.
+        [$movedPkg] = $this->exhaustedPlan(4);
+        Student::whereKey($this->student->id)->update(['CampusID' => $otherCampus->id]);
+        $moved = $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$movedPkg->id}/close", ['dry_run' => false])
+            ->assertStatus(422);
+        $this->assertContains('campus_mismatch', array_column($moved->json('refusals'), 'code'));
+    }
+
+    /** @return array{0: CoursePackage, 1: StudentClass, 2: StudentClass} */
+    private function exhaustedPlan(int $total, ?int $used = null): array
+    {
+        $used ??= $total;
+        $pkg = CoursePackage::create([
+            'student_id' => $this->student->id,
+            'campus_id' => $this->campus->id,
+            'name' => '合成共用方案',
+            'billing_mode' => CoursePackage::BILLING_MODE_SESSION,
+            'total_sessions' => $total,
+            'remaining_sessions' => max(0, $total - $used),
+            'used_sessions' => $used,
+            'rate' => 500,
+            'rate_unit' => 'session',
+            'class_type' => 'one_on_one',
+            'paid' => true,
+            'stop' => false,
+            'enabled' => true,
+        ]);
+        $math = $this->makeMember($this->student, $pkg, 101);
+        $sci = $this->makeMember($this->student, $pkg, 102);
+
+        for ($i = 1; $i <= $used; $i++) {
+            $owner = $i % 2 === 1 ? $math : $sci;
+            $session = $this->lesson($owner, Carbon::today()->subDays(30 + $i)->toDateString(), 'completed');
+            PackageSessionLedger::create([
+                'package_id' => $pkg->id,
+                'student_class_id' => $owner->ID,
+                'class_session_id' => $session->id,
+                'delta' => -1,
+                'reason' => 'attendance',
+            ]);
+        }
+
+        return [$pkg, $math, $sci];
+    }
+
+    private function makeStudent(int $campusId): Student
+    {
+        return Student::create([
+            'name' => '合成生' . uniqid(),
+            'CampusID' => $campusId,
+            'ClassID' => 1,
+            'enable' => 1,
+            'MDT' => now(),
+            'Notify_Token' => '',
+        ]);
+    }
+
+    private function makeMember(Student $student, ?CoursePackage $pkg, int $subjectId): StudentClass
+    {
+        return StudentClass::create([
+            'StudentID' => $student->id,
+            'PackageID' => $pkg?->id,
+            'GradeID' => 1,
+            'SubjectID' => $subjectId,
+            'TeacherID' => 1,
+            'by1' => 1,
+            'Period' => 4,
+            'StartDate' => '2026-08-01',
+            'EndDate' => '2026-11-30',
+            'TotalHours' => 12,
+            'SessionCount' => $pkg ? $pkg->total_sessions : 6,
+            'PackageTotalSessions' => $pkg ? $pkg->total_sessions : null,
+            'Rate' => 500,
+            'Charge' => 3000,
+            'MDate' => now(),
+            'Stop' => 0,
+            'ScheduleMode' => 'count',
+        ]);
+    }
+
+    private function lesson(StudentClass $course, string $date, string $status): ClassSession
+    {
+        return ClassSession::create([
+            'StudentClassID' => $course->ID,
+            'SessionDate' => $date,
+            'StartTime' => '14:00',
+            'EndTime' => '16:00',
+            'Status' => $status,
+        ]);
+    }
+
+    private function makeToken(string $type, array $campusIds): string
+    {
+        $user = User::create([
+            'LoginName' => 'pkg-close-' . uniqid() . '@test.com',
+            'Name' => '測試人員',
+            'PSW' => 'secret',
+            'type' => $type,
+            'phone' => 900000001,
+        ]);
+        foreach ($campusIds as $cid) {
+            UserCampus::create([
+                'CampusID' => $cid,
+                'UserID' => $user->id,
+                'Admin' => $type === 'A' ? 1 : 0,
+                'Approved' => 1,
+            ]);
+        }
+        $token = bin2hex(random_bytes(16));
+        AuthToken::create([
+            'user_id' => $user->id,
+            'token' => $token,
+            'expires_at' => now()->addDay(),
+        ]);
+
+        return $token;
+    }
+}
