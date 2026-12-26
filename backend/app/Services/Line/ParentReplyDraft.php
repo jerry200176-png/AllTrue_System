@@ -77,7 +77,7 @@ final class ParentReplyDraft
         }
 
         $students = $this->meant(Student::query()->whereIn('id', $allowed)->orderBy('id')->get(['id', 'name'])->toBase(), $body);
-        $ids = $students->map(self::id(...))->all();
+        $ids = $students->pluck('id')->all();
         [$text, $reason] = match ($intent) {
             ParentIntent::INTENT_SCHEDULE => $this->schedule($students, $message),
             ParentIntent::INTENT_ATTENDANCE => $this->arrival($students, $message, $body),
@@ -195,7 +195,7 @@ final class ParentReplyDraft
         if (preg_match(self::NOT_AMOUNT, $body) === 1) {
             return [null, '問的是匯款或收據，請您親自回覆'];
         }
-        if (PaymentReport::query()->whereIn('StudentID', $students->map(self::id(...))->all())->where('status', 'pending')->exists()) {
+        if (PaymentReport::query()->whereIn('StudentID', $students->pluck('id')->all())->where('status', 'pending')->exists()) {
             return [null, '有一筆繳費回報還沒核對，請先看帳務中心'];
         }
         $lines = [];
@@ -285,11 +285,9 @@ final class ParentReplyDraft
     {
         $now = Carbon::now('Asia/Taipei');
 
-        return array_values(array_filter(
-            $this->rows($student, $campusId, $now, $now->copy()->addDays(self::LOOKAHEAD_DAYS)),
+        return array_values(array_filter($this->rows($student, $campusId, $now, $now->copy()->addDays(self::LOOKAHEAD_DAYS)),
             fn (object $row): bool => in_array($row->status, ['scheduled', 'rescheduled', 'leave_requested'], true)
-                && "{$row->session_date} {$row->end_time}" > $now->format('Y-m-d H:i'),
-        ));
+                && "{$row->session_date} {$row->end_time}" > $now->format('Y-m-d H:i')));
     }
 
     /** The calendar's own rows for this child, wherever the lesson is taught. @return array<int, object> */
@@ -299,8 +297,7 @@ final class ParentReplyDraft
             'branch_id' => $campusId, 'student_id' => $student->getKey(), 'student_class_ids' => $this->courses($student)->pluck('ID')->all(),
             'start' => $from->toDateString(), 'end' => $to->toDateString(), 'exclude_history_future' => true,
         ]);
-        $scope->attributes->set('auth_role', 'director');
-        $scope->attributes->set('auth_campus_ids', [$campusId]);
+        $scope->attributes->add(['auth_role' => 'director', 'auth_campus_ids' => [$campusId]]);
 
         return $this->lessons->fetchTransformedRows($scope);
     }
@@ -311,11 +308,6 @@ final class ParentReplyDraft
 
         return '．' . $date->format('n/j') . '（' . self::WEEKDAYS[$date->dayOfWeek] . "）{$row->start_time}–{$row->end_time} {$row->subject_name}"
             . ($row->status === 'leave_requested' ? '（請假處理中）' : '');
-    }
-
-    private static function id(Student $student): int
-    {
-        return (int) $student->getKey();
     }
 
     private static function name(Student $student): string

@@ -42,8 +42,7 @@ final class ParentMessageInbox
             ->where('sent_at', '>=', now()->subDays(ParentMessageLog::RETENTION_DAYS));
         $total = $waiting->count();
         $rows = $waiting->orderBy('sent_at')->orderBy('id')->limit(self::PAGE)->get();
-        $names = Student::query()->where('CampusID', $campusId)
-            ->whereIn('id', $rows->flatMap(fn (LineParentMessage $row): array => $row->student_ids ?? [])->unique()->all())->pluck('name', 'id');
+        $names = Student::query()->where('CampusID', $campusId)->whereIn('id', $rows->flatMap(fn (LineParentMessage $row): array => $row->student_ids ?? []))->pluck('name', 'id');
 
         $items = [];
         foreach ($rows as $row) {
