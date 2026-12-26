@@ -1110,6 +1110,17 @@ class ClassSessionController extends Controller
 
                 // --- Transition: attended swap (e.g. attended → late) ---
                 if ($wasAttended && $willAttend) {
+                    if (in_array($currentStatus, ['attended', 'late'], true)
+                        && in_array($newStatus, ['absent', 'completed'], true)
+                        && $studentClass->isPartOfPackage()
+                        && trim((string) ($session->Note ?? '')) !== 'manual-match') {
+                        PackageDeductionService::preserveDeduplicatedSeedCharge(
+                            (int) $studentClass->PackageID,
+                            (int) $studentClass->ID,
+                            (int) $session->id,
+                            $authUserId
+                        );
+                    }
                     $session->Status = $newStatus;
                     $this->applyTimeAndNoteUpdates($session, $data);
                     $session->save();

@@ -1702,22 +1702,45 @@ class LearningRecordController extends Controller
             // #3824: deleting would unprotect the occurrence without rolling back the teacher's count or audit.
             return response()->json(['message' => '這堂評量已填寫並核准，不能刪除。請先退回核准再處理。', 'code' => 'approved_assessment_teacher_locked'], 409);
         }
+        $expectedCourseId = (int) $learningRecord->StudentClassID;
+        $expectedStatus = strtolower(trim((string) $learningRecord->Status));
         $reviewerId = $this->reviewerUserId($request);
-        DB::transaction(function () use ($learningRecord, $reviewerId) {
+
+        return DB::transaction(function () use ($request, $learningRecord, $expectedCourseId, $expectedStatus, $reviewerId) {
+            $locked = LearningRecord::query()->whereKey($learningRecord->getKey())->lockForUpdate()->first();
+            if (!$locked) {
+                return response()->json(['message' => 'Deleted']);
+            }
+            if ((int) $locked->StudentClassID !== $expectedCourseId) {
+                return response()->json(['message' => '評量歸屬已變更，請重新整理後再試'], 409);
+            }
+            if ($refusal = $this->campusRefusal($request, $this->campusIdForLearningRecord($locked))) {
+                return $refusal;
+            }
+            if (LearningRecordMutableOwnership::isFilledAndApproved($locked)) {
+                return response()->json([
+                    'message' => '這堂評量已填寫並核准，不能刪除。請先退回核准再處理。',
+                    'code' => 'approved_assessment_teacher_locked',
+                ], 409);
+            }
+            if (strtolower(trim((string) $locked->Status)) !== $expectedStatus) {
+                return response()->json(['message' => '評量狀態已變更，請重新整理後再試'], 409);
+            }
             // Same rollback as rollbackApproval(), for any approved record (blank body + director comment included).
-            if (strtolower(trim((string) $learningRecord->Status)) === 'approved') {
+            if (strtolower(trim((string) $locked->Status)) === 'approved') {
                 // System-created approved rows (auto-approval / back-fill) never added to the count.
-                if (!LearningRecordMutableOwnership::isSystemFillContent((string) $learningRecord->Content)) {
-                    User::where('id', $learningRecord->TeacherID)->where('TeachingSessionCount', '>', 0)->decrement('TeachingSessionCount');
+                if (!LearningRecordMutableOwnership::isSystemFillContent((string) $locked->Content)) {
+                    User::where('id', $locked->TeacherID)->where('TeachingSessionCount', '>', 0)->decrement('TeachingSessionCount');
                 }
-                $sc = StudentClass::find($learningRecord->StudentClassID);
+                $sc = StudentClass::find($locked->StudentClassID);
                 if ($sc) {
-                    ApprovalSessionSyncService::syncOnRollback($learningRecord, $sc, (int) ($reviewerId ?? 0));
+                    ApprovalSessionSyncService::syncOnRollback($locked, $sc, (int) ($reviewerId ?? 0));
                 }
             }
-            $learningRecord->delete(); // the model keeps the teacher's text as a snapshot (#4907, TD-074)
-        });
-        return response()->json(['message' => 'Deleted']);
+            $locked->delete(); // the model keeps the teacher's text as a snapshot (#4907, TD-074)
+
+            return response()->json(['message' => 'Deleted']);
+        }, DeadlockRetry::ATTEMPTS);
     }
 
     public function approve(Request $request, LearningRecord $learningRecord)
@@ -1817,7 +1840,7 @@ class LearningRecordController extends Controller
             }
 
             return response()->json($learningRecord);
-        });
+        }, DeadlockRetry::ATTEMPTS);
     }
 
     /**
