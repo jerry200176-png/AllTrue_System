@@ -13,6 +13,8 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\StudentSignIn;
 use App\Models\SubjectCreditTransfer;
+use App\Services\Scheduling\ClassSessionHqCorrection;
+use App\Services\Scheduling\ClassSessionKeptEvidence;
 use App\Support\DeadlockRetry;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\DB;
@@ -24,21 +26,50 @@ final class DuplicateSessionManualResolveService
 {
     private const GROUP_PACKAGE_TYPES = ['one_on_two', 'one_on_three', 'one_on_many', 'tutoring'];
 
+    private const NOT_A_PAIR = ['not_same_slot_pair', '這兩堂不是同一位學生同時段的兩堂已上課'];
+
+    /**
+     * #6665 route B: two held lessons of one student that overlap (HeldClassSessionOverlap); head office names the one that was
+     * taught. The other is cancelled and its debit returned as in run(), its sign-in and learning record are kept
+     * (ClassSessionKeptEvidence), and undo() with the returned group_id and correlation_id puts everything back.
+     *
+     * @param array<string, mixed> $basis basis, basis_note, bug_report_id
+     * @return array{status: int, body: array<string, mixed>}
+     */
+    public function keepOne(int $keepId, int $dropId, array $basis, bool $dryRun, ?string $previewToken, int $actorId): array
+    {
+        $lessons = DB::table('ClassSession as cs')->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')->whereIn('cs.id', [$keepId, $dropId])
+            ->get(['cs.id', 'cs.StudentClassID', 'cs.SessionDate', 'cs.StartTimeHM', 'sc.StudentID'])->keyBy('id');
+        $keep = $lessons->get($keepId);
+        $drop = $lessons->get($dropId);
+        if ($keep === null || $drop === null) {
+            return ['status' => 404, 'body' => ['message' => '找不到這兩堂課']];
+        }
+        if ((int) $keep->StudentID !== (int) $drop->StudentID) {
+            return ['status' => $dryRun ? 200 : 422, 'body' => ['dry_run' => $dryRun, 'eligible' => false, 'refusals' => [['code' => self::NOT_A_PAIR[0], 'message' => self::NOT_A_PAIR[1]]]]];
+        }
+        [$studentId, $date, $time] = [(int) $drop->StudentID, substr((string) $drop->SessionDate, 0, 10), (string) $drop->StartTimeHM];
+
+        return $this->run(rtrim(strtr(base64_encode("{$studentId}:{$date}:{$time}"), '+/', '-_'), '='), $studentId, $date, $time, (int) $keep->StudentClassID,
+            (string) $basis['basis_note'], $dryRun, null, $actorId, $previewToken, ['keep' => $keepId, 'drop' => $dropId, 'basis' => $basis]);
+    }
+
     /**
      * @param list<int>|null $shownIds
+     * @param array{keep: int, drop: int, basis: array<string, mixed>}|null $pair keepOne(): these two lessons instead of a manual_review group
      * @return array{status: int, body: array<string, mixed>}
      */
     public function run(
         string $groupId, int $studentId, string $date, string $time, int $keepScId,
-        string $reason, bool $dryRun, ?array $shownIds, int $actorId, ?string $previewToken = null,
+        string $reason, bool $dryRun, ?array $shownIds, int $actorId, ?string $previewToken = null, ?array $pair = null,
     ): array {
-        $loadGroupRows = static function (bool $locking = false) use ($studentId, $date, $time) {
+        $loadGroupRows = static function (bool $locking = false) use ($studentId, $date, $time, $pair) {
             $q = DB::table('ClassSession as cs')
                 ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
                 ->join('Student as s', 's.id', '=', 'sc.StudentID')
-                ->where('sc.StudentID', $studentId)->where('cs.SessionDate', $date)
-                ->whereRaw('SUBSTRING(cs.StartTime,1,5) = ?', [$time])
-                ->where(DuplicateSessionGroups::eligibility())
+                ->where('sc.StudentID', $studentId)
+                ->when($pair !== null, static fn ($q) => $q->whereIn('cs.id', [$pair['keep'] ?? 0, $pair['drop'] ?? 0]),
+                    static fn ($q) => $q->where('cs.SessionDate', $date)->whereRaw('SUBSTRING(cs.StartTime,1,5) = ?', [$time])->where(DuplicateSessionGroups::eligibility()))
                 ->select('cs.id', 'cs.StudentClassID', 'cs.SessionDate', 'cs.StartTimeHM', 'cs.Status', 'cs.Status as session_status', 'cs.Note', 'sc.SessionCount', 'sc.StartDate', 'sc.Stop', 'sc.PackageID', 's.CampusID as campus_id')
                 ->orderBy('cs.id');
 
@@ -54,7 +85,10 @@ final class DuplicateSessionManualResolveService
         $lockSessionIds = ($shownIds !== null ? collect($shownIds)->merge($initial->pluck('id')) : $initial->pluck('id'))
             ->map(static fn ($v): int => (int) $v)->unique()->sort()->values()->all();
 
-        return DB::transaction(function () use ($groupId, $studentId, $date, $time, $keepScId, $reason, $dryRun, $shownIds, $actorId, $previewToken, $scIds, $lockSessionIds, $loadGroupRows): array {
+        return DB::transaction(function () use ($groupId, $studentId, $date, $time, $keepScId, $reason, $dryRun, $shownIds, $actorId, $previewToken, $scIds, $lockSessionIds, $loadGroupRows, $pair): array {
+            if ($pair !== null) {
+                ClassSessionHqCorrection::assertHeadOffice($actorId);
+            }
             $lockedCourses = StudentClass::query()->whereIn('ID', $scIds)->orderBy('ID')->lockForUpdate()->get()->keyBy('ID');
             ClassSession::query()->whereIn('id', $lockSessionIds)->orderBy('id')->lockForUpdate()->pluck('id');
 
@@ -69,7 +103,7 @@ final class DuplicateSessionManualResolveService
             foreach ($rows as $row) {
                 $rowsBySc[(int) $row->StudentClassID][] = $row;
             }
-            if (count($rowsBySc) < 2 || array_diff($currentScIds, $scIds) !== [] || array_diff($currentIds, $lockSessionIds) !== [] || ($shownIds !== null && $currentIds !== $shownIds)) {
+            if (($pair === null ? count($rowsBySc) < 2 : $rows->count() !== 2) || array_diff($currentScIds, $scIds) !== [] || array_diff($currentIds, $lockSessionIds) !== [] || ($shownIds !== null && $currentIds !== $shownIds)) {
                 return ['status' => 409, 'body' => ['message' => '這組已經有人處理或資料已變動，請重新整理']];
             }
 
@@ -82,10 +116,19 @@ final class DuplicateSessionManualResolveService
             if ($studentCampusId <= 0) {
                 $addRefusal('student_campus_missing', '學生缺少有效分校歸屬，無法處理');
             }
-            if (!DuplicateSessionGroups::needsManualReview($rowsBySc)) {
+            $evidence = [];
+            $versions = [];
+            if ($pair !== null) {
+                [$refusal, $evidence, $versions] = $this->judgePair($pair, $rows->keyBy('id'), $lockedCourses, $studentCampusId, $actorId);
+                if ($refusal !== null) {
+                    $addRefusal(...$refusal);
+                }
+            } elseif (!DuplicateSessionGroups::needsManualReview($rowsBySc)) {
                 $addRefusal('not_manual_review', '此群組非 manual_review，請改用一般重疊課審核路徑');
             }
-            if (!isset($rowsBySc[$keepScId])) {
+            if ($pair !== null) {
+                // judgePair() has answered for the kept lesson.
+            } elseif (!isset($rowsBySc[$keepScId])) {
                 $addRefusal('keep_not_in_group', 'keep_student_class_id 不在此重複群組內', ['student_class_id' => $keepScId]);
             } elseif (!in_array($keepScId, DuplicateSessionGroups::sidesWithTaughtLesson($rowsBySc), true)) {
                 $addRefusal('keep_has_no_taught_session', "保留合約 #{$keepScId} 沒有實際上課堂次，不可作為保留方", ['student_class_id' => $keepScId]);
@@ -111,7 +154,7 @@ final class DuplicateSessionManualResolveService
                         $addRefusal('package_campus_mismatch', "合約 #{$scId} 所屬共用方案分校與學生目前分校不一致", ['class_session_id' => $sid, 'student_class_id' => $scId]);
                     }
                 }
-                if ($scId === $keepScId) {
+                if ($pair === null ? $scId === $keepScId : $sid === $pair['keep']) {
                     $keptSessionIds[] = $sid;
                     continue;
                 }
@@ -120,13 +163,13 @@ final class DuplicateSessionManualResolveService
                 if ($wasCancelled) {
                     $addRefusal('dropped_session_already_cancelled', "堂次 #{$sid} 已是取消狀態，無法透過標準復原路徑還原，請先釐清殘留扣堂", ['class_session_id' => $sid, 'student_class_id' => $scId]);
                 }
-                if (StudentSignIn::query()->where('ClassSessionID', $sid)->whereNull('VoidedAt')->sharedLock()->exists()) {
+                if ($pair === null && StudentSignIn::query()->where('ClassSessionID', $sid)->whereNull('VoidedAt')->sharedLock()->exists()) {
                     $addRefusal('dropped_session_has_sign_in', "堂次 #{$sid} 仍有有效簽到紀錄，不可取消（已拒絕整組）", ['class_session_id' => $sid, 'student_class_id' => $scId]);
                 }
-                if (LearningRecord::query()->where('ClassSessionID', $sid)->whereNull('VoidedAt')->sharedLock()->exists()) {
+                if ($pair === null && LearningRecord::query()->where('ClassSessionID', $sid)->whereNull('VoidedAt')->sharedLock()->exists()) {
                     $addRefusal('dropped_session_has_learning_record', "堂次 #{$sid} 仍有有效學習紀錄，不可取消（已拒絕整組）", ['class_session_id' => $sid, 'student_class_id' => $scId]);
                 }
-                if ($course instanceof StudentClass && $course->isUsageSettlementLocked()) {
+                if ($course instanceof StudentClass && $course->isUsageSettlementLocked() && !($pair !== null && $course->isWaived())) {
                     $addRefusal('dropped_contract_settlement_locked', "合約 #{$scId} 已鎖定結算狀態，不可調整", ['class_session_id' => $sid, 'student_class_id' => $scId]);
                 }
                 if (!$wasCancelled && !$this->isRestorable($scId)) {
@@ -153,7 +196,7 @@ final class DuplicateSessionManualResolveService
                 ];
             }
 
-            $expectedToken = $this->computePreviewToken($groupSummary, $studentCampusId, $rows, $deductionFingerprints);
+            $expectedToken = $this->computePreviewToken($groupSummary, $studentCampusId, $rows, $deductionFingerprints, $versions);
             if (!$dryRun && ($previewToken === null || !hash_equals($expectedToken, $previewToken))) {
                 return ['status' => 409, 'body' => ['dry_run' => false, 'eligible' => false, 'code' => 'stale_preview', 'message' => '群組狀態已於預覽後變動或缺少預覽憑證，請重新預覽後再確認']];
             }
@@ -166,6 +209,13 @@ final class DuplicateSessionManualResolveService
                 $affectedScStops = [];
                 $voidReason = mb_substr('管理員重疊課 manual_review 處理：' . $reason, 0, 255);
                 $restoreSessions = [];
+                if ($pair !== null) {
+                    $dropped = $rows->firstWhere('id', $pair['drop']);
+                    $planIds = array_filter([(int) $dropped?->PackageID]);
+                    $countersBefore = LessonBalance::stored([(int) $dropped?->StudentClassID], $planIds);
+                    // Before the cancellation: saving it voids whatever is still live, with a reason that is restored automatically.
+                    ClassSessionKeptEvidence::write($evidence, 'after');
+                }
 
                 foreach ($droppedPlans as $plan) {
                     $row = $plan['row'];
@@ -182,13 +232,17 @@ final class DuplicateSessionManualResolveService
                     $beforeCourseMaxId = (int) (DB::table('session_deduction_ledger')->where('student_class_id', $scId)->where('class_session_id', $sid)->max('id') ?? 0);
                     $beforePkgMaxId = (int) (DB::table('package_session_ledger')->where('class_session_id', $sid)->max('id') ?? 0);
 
+                    $waived = $pair !== null && $plan['course'] instanceof StudentClass && $plan['course']->isWaived();
+                    if ($waived) {
+                        $session->setPreloadedCourseSettlementLock(false);
+                    }
                     $session->Status = 'cancelled';
                     $session->Note = trim(((string) $session->Note) . " 管理員重疊課處理（保留合約 {$keepScId}）");
                     $session->save();
-                    $cancelAuditId = $this->verifyAndAnnotateCancellationAudit($session, $keepScId, $reason);
+                    $cancelAuditId = $this->verifyAndAnnotateCancellationAudit($session, $keepScId, $reason, $pair);
                     $cancelledCount++;
 
-                    $didReverse = SessionDeductionService::reverseForSession($scId, $sid, 'duplicate_session', $actorId > 0 ? $actorId : null, $voidReason);
+                    $didReverse = SessionDeductionService::reverseForSession($scId, $sid, 'duplicate_session', $actorId > 0 ? $actorId : null, $voidReason, waivedCorrection: $waived);
                     $postCheck = $this->inspectSessionDeductions($scId, $sid, $studentId, $studentCampusId, $plan['course'], (string) ($row->SessionDate ?? ''), (string) ($row->StartTimeHM ?? ''));
                     if ($deduction['will_reverse']) {
                         if (!$didReverse || $postCheck['course_net'] !== 0 || $postCheck['pkg_net'] !== 0) {
@@ -222,7 +276,9 @@ final class DuplicateSessionManualResolveService
                 }
 
                 $correlationId = (string) Str::uuid();
-                $restorePayload = json_encode(['v' => 1, 'group_id' => $groupId, 'date' => $date, 'time' => $time, 'student_id' => $studentId, 'campus_id' => $studentCampusId, 'keep_sc_id' => $keepScId, 'sessions' => $restoreSessions], JSON_THROW_ON_ERROR);
+                $restorePayload = json_encode(['v' => 1, 'group_id' => $groupId, 'date' => $date, 'time' => $time, 'student_id' => $studentId, 'campus_id' => $studentCampusId, 'keep_sc_id' => $keepScId, 'sessions' => $restoreSessions]
+                    + (isset($countersBefore, $planIds) ? ['keep_id' => $pair['keep'] ?? 0, 'evidence' => $evidence, 'counters' => ['before' => $countersBefore,
+                        'after' => LessonBalance::stored(array_keys($countersBefore['StudentClass']), $planIds)]] : []), JSON_THROW_ON_ERROR);
 
                 SecurityAuditEvent::append('duplicate_session.manual_review_resolved', 'success', [
                     'correlation_id' => $correlationId, 'actor_type' => 'user', 'actor_id' => $actorId > 0 ? $actorId : null,
@@ -235,6 +291,7 @@ final class DuplicateSessionManualResolveService
             return [
                 'status' => 200,
                 'body' => ['dry_run' => $dryRun, 'eligible' => true, 'refusals' => [], 'group' => $groupSummary, 'sessions_to_cancel' => $sessionsToCancel, 'deductions_to_reverse' => $deductionsToReverse]
+                    + ($pair === null ? [] : ['evidence' => array_map(static fn (array $row): array => array_diff_key($row, ['before' => 0]), $evidence)])
                     + ($dryRun ? ['preview_token' => $expectedToken] : ['correlation_id' => $correlationId, 'cancelled_count' => $cancelledCount, 'already_cancelled_count' => 0, 'reversed_count' => $reversedCount]),
             ];
         }, DeadlockRetry::ATTEMPTS);
@@ -266,6 +323,10 @@ final class DuplicateSessionManualResolveService
                 return ['status' => 422, 'body' => ['eligible' => false, 'refusals' => [['code' => 'invalid_restore_snapshot', 'message' => '此筆稽核快照與群組或日期時段不符，無法自動復原']]]];
             }
 
+            $isPair = is_array($snapshot['evidence'] ?? null);
+            if ($isPair) {
+                ClassSessionHqCorrection::assertHeadOffice($actorId);
+            }
             $sessionSpecs = $snapshot['sessions'];
             $scIds = collect($sessionSpecs)->pluck('student_class_id')->push((int) ($snapshot['keep_sc_id'] ?? 0))->map(static fn ($v): int => (int) $v)->filter(static fn (int $v): bool => $v > 0)->unique()->sort()->values()->all();
             $sessionIds = collect($sessionSpecs)->pluck('session_id')->map(static fn ($v): int => (int) $v)->unique()->sort()->values()->all();
@@ -285,6 +346,16 @@ final class DuplicateSessionManualResolveService
                 $addRefusal('campus_mismatch', '學生目前分校與處理當時不一致，無法自動復原');
             }
 
+            if ($isPair) {
+                $campusIds = [$studentCampusId, ...array_values($lockedCourses->map(static fn (StudentClass $c): int => $c->teachingCampusId())->all())];
+                if (ClassSessionHqCorrection::monthLocked([...$sessionIds, (int) $snapshot['keep_id']], $campusIds, $date)) {
+                    $addRefusal('month_locked', '這個月的薪資或帳務已結算，不能再改');
+                }
+                if (!ClassSessionKeptEvidence::unchangedSince($snapshot['evidence'])) {
+                    $addRefusal('evidence_changed_after_resolve', '點名或學習紀錄在處理後有變動，無法自動復原');
+                }
+            }
+
             $restorePlan = [];
             foreach ($sessionSpecs as $spec) {
                 $sid = (int) ($spec['session_id'] ?? 0);
@@ -298,7 +369,7 @@ final class DuplicateSessionManualResolveService
                 if (strtolower((string) $session->Status) !== 'cancelled') {
                     $addRefusal('session_status_changed', "堂次 #{$sid} 目前已非取消狀態，無法自動復原", ['class_session_id' => $sid]);
                 }
-                if ($course->isUsageSettlementLocked()) {
+                if ($course->isUsageSettlementLocked() && !($isPair && $course->isWaived())) {
                     $addRefusal('contract_settlement_locked', "合約 #{$scId} 已鎖定結算狀態，無法自動復原", ['student_class_id' => $scId]);
                 }
                 if (!$this->isRestorable($scId)) {
@@ -385,6 +456,8 @@ final class DuplicateSessionManualResolveService
             if (!$dryRun) {
                 $undoNote = mb_substr('復原管理員重疊課處理：' . $reason, 0, 255);
                 $affectedStops = [];
+                $countersNow = $isPair ? LessonBalance::stored(array_keys($snapshot['counters']['after']['StudentClass']),
+                    array_keys($snapshot['counters']['after']['course_packages'])) : [];
                 $affectedPkgs = [];
                 foreach ($restorePlan as $item) {
                     /** @var ClassSession $session */
@@ -399,6 +472,9 @@ final class DuplicateSessionManualResolveService
                     $session->Note = (string) $item['before_note'];
                     // #6665: the kept twin holds the same slot; that overlap is the original state this undo restores.
                     $session->setAllowStudentOverlap();
+                    if ($isPair && $item['course']->isWaived()) {
+                        $session->setPreloadedCourseSettlementLock(false);
+                    }
                     $session->save();
                     $session->setAllowStudentOverlap(false);
                     $restoredSessions++;
@@ -430,12 +506,18 @@ final class DuplicateSessionManualResolveService
                         $restoredDebits++;
                     }
                 }
+                if ($isPair) {
+                    ClassSessionKeptEvidence::write($snapshot['evidence'], 'before');
+                }
                 foreach ($affectedStops as $scId => $beforeStop) {
                     SessionDeductionService::recomputeCounters((int) $scId);
                     DB::table('StudentClass')->where('ID', $scId)->update(['Stop' => $beforeStop]);
                 }
                 foreach (array_keys($affectedPkgs) as $pkgId) {
                     PackageDeductionService::recomputeCounters((int) $pkgId);
+                }
+                if ($isPair) {
+                    ClassSessionHqCorrection::putBackCounters($snapshot['counters']['before'], $snapshot['counters']['after'], $countersNow);
                 }
 
                 $undoCorrelationId = (string) Str::uuid();
@@ -456,11 +538,48 @@ final class DuplicateSessionManualResolveService
     }
 
     /**
+     * keepOne()'s own rules, read under run()'s locks; run() still judges the dropped lesson's contract, plan and debits.
+     *
+     * @param array{keep: int, drop: int, basis: array<string, mixed>} $pair
+     * @param \Illuminate\Support\Collection<int, \stdClass> $rows both lessons, by id
+     * @param \Illuminate\Support\Collection<int, StudentClass> $courses by contract id
+     * @return array{0: array{0: string, 1: string}|null, 1: list<array<string, mixed>>, 2: list<string>} refusal, evidence plan, row versions
+     */
+    private function judgePair(array $pair, $rows, $courses, int $campusId, int $actorId): array
+    {
+        $keep = $rows->get($pair['keep']);
+        $drop = $rows->get($pair['drop']);
+        $keepCourse = $courses->get((int) $keep?->StudentClassID);
+        $dropCourse = $courses->get((int) $drop?->StudentClassID);
+        $ids = [min($pair['keep'], $pair['drop']), max($pair['keep'], $pair['drop'])];
+        if ($keep === null || $drop === null || !$keepCourse instanceof StudentClass || !$dropCourse instanceof StudentClass
+            || !app(HeldClassSessionOverlap::class)->pairs(null, $ids[0])->where('cs.id', $ids[1])->exists()) {
+            return [self::NOT_A_PAIR, [], []];
+        }
+        $foreign = static fn (int $id): bool => isset(SessionDeductionMismatches::foreignEvidence(null, $id)['lessons'][$id]);
+        $refusal = match (true) {
+            $keepCourse->isUsageSettlementLocked() && !$keepCourse->isWaived() => ['kept_contract_settlement_locked', "合約 #{$keepCourse->getKey()} 已結清或結案，點名不能再變動"],
+            $foreign($ids[0]) || $foreign($ids[1]) => ['linked_to_other_student', '其中一堂的紀錄連到別的學生，請先釐清'],
+            ClassSessionHqCorrection::monthLocked($ids, [$campusId, $keepCourse->teachingCampusId(), $dropCourse->teachingCampusId()], (string) $keep->SessionDate)
+                => ['month_locked', '這個月的薪資或帳務已結算，不能再改'],
+            default => ClassSessionKeptEvidence::refusal($keep, $drop),
+        };
+        if ($refusal !== null) {
+            return [$refusal, [], []];
+        }
+        $courseIds = array_values(array_unique([(int) $keepCourse->getKey(), (int) $dropCourse->getKey()]));
+        $planIds = array_values(array_filter([(int) $keep->PackageID, (int) $drop->PackageID]));
+
+        return [null, ClassSessionKeptEvidence::plan($keep, $drop, $keepCourse, $actorId), [ClassSessionHqCorrection::version($ids, $courseIds, $planIds), (string) $pair['keep']]];
+    }
+
+    /**
      * @param  array<string, mixed>  $groupSummary
      * @param  \Illuminate\Support\Collection<int, \stdClass>  $rows
      * @param  list<array<string, mixed>>  $deductionFingerprints
+     * @param  list<string>  $versions  keepOne(): a hash of every row it read, and the lesson to keep
      */
-    private function computePreviewToken(array $groupSummary, int $studentCampusId, $rows, array $deductionFingerprints): string
+    private function computePreviewToken(array $groupSummary, int $studentCampusId, $rows, array $deductionFingerprints, array $versions = []): string
     {
         $payload = [
             'group' => $groupSummary, 'campus_id' => $studentCampusId,
@@ -469,7 +588,7 @@ final class DuplicateSessionManualResolveService
                 'stop' => (int) $r->Stop, 'pkg' => (int) ($r->PackageID ?? 0), 'start' => (string) ($r->StartDate ?? ''), 'count' => (int) ($r->SessionCount ?? 0),
             ])->values()->all(),
             'ledgers' => $deductionFingerprints,
-        ];
+        ] + ($versions === [] ? [] : ['versions' => $versions]);
 
         return hash_hmac('sha256', json_encode($payload, JSON_THROW_ON_ERROR), (string) (config('app.key') ?: 'alltrue-duplicate-manual-resolve-preview-v1'));
     }
@@ -497,13 +616,15 @@ final class DuplicateSessionManualResolveService
         }
     }
 
-    private function verifyAndAnnotateCancellationAudit(ClassSession $session, int $keepScId, string $reason): int
+    /** @param array{keep: int, drop: int, basis: array<string, mixed>}|null $pair */
+    private function verifyAndAnnotateCancellationAudit(ClassSession $session, int $keepScId, string $reason, ?array $pair = null): int
     {
         $audit = ScheduleAuditLog::query()->where('session_id', $session->getKey())->where('action_type', 'update')->latest('id')->first();
         if (!$audit instanceof ScheduleAuditLog || !$audit->recordsRestorableCancellation()) {
             throw new \LogicException("Session {$session->getKey()} has no restorable cancellation audit record.");
         }
-        $audit->update(['description' => mb_substr("管理員重疊課處理 #{$session->getKey()}（保留合約 {$keepScId}）：{$reason}", 0, 255)]);
+        $audit->update(['description' => mb_substr("管理員重疊課處理 #{$session->getKey()}（保留合約 {$keepScId}）：{$reason}", 0, 255)]
+            + ($pair === null ? [] : ['new_data' => (array) $audit->getAttribute('new_data') + ['source' => 'held_pair_keep_one', 'kept_session_id' => $pair['keep']] + $pair['basis']]));
 
         return (int) $audit->getKey();
     }
