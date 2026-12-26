@@ -10,6 +10,7 @@ use App\Services\SubstituteScheduleService;
 use App\Support\LearningRecordMutableOwnership;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
 
 /** Roll call for a shared pool's lesson: which course it must move to first. */
@@ -103,6 +104,32 @@ final class PoolLessonAttendance
         }
 
         return $response;
+    }
+
+    /**
+     * A lost response can be retried after the substitute pair was retired. The old course then has
+     * no lesson to find. Under its lock check the durable move and active sign-in before creating one.
+     * Do not infer a move from another subject having a lesson at this time: group slots allow that.
+     *
+     * @param array<string, mixed> $data
+     */
+    public static function assertNotReassigned(StudentClass $source, array $data): void
+    {
+        $moved = DB::table('class_session_reassignments as r')
+            ->join('ClassSession as cs', 'cs.id', '=', 'r.class_session_id')
+            ->join('StudentSingIn as si', 'si.ClassSessionID', '=', 'cs.id')
+            ->where('r.old_student_class_id', $source->ID)
+            ->where('cs.StudentClassID', '<>', $source->ID)
+            ->where('si.StudentID', $source->StudentID)->whereNull('si.VoidedAt')
+            ->whereDate('cs.SessionDate', $data['SessionDate'])
+            ->whereRaw('SUBSTRING(cs.StartTime, 1, 5) = ?', [substr((string) $data['StartTime'], 0, 5)])
+            ->lockForUpdate()->first(['cs.id']);
+        if ($moved) {
+            throw new HttpResponseException(response()->json([
+                'code' => 'attendance_slot_reassigned',
+                'message' => '這堂課已改掛並登記，這次沒有重複點名。請重新整理後核對。',
+            ], 409));
+        }
     }
 
     /**

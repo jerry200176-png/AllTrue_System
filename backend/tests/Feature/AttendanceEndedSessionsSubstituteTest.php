@@ -345,6 +345,38 @@ class AttendanceEndedSessionsSubstituteTest extends TestCase
         $this->assertDatabaseHas('class_session_reassignments', ['class_session_id' => $session->id, 'new_student_class_id' => $target->ID]);
     }
 
+    /** The phone lost the first response. A retry names the original course even though the substitute pair is retired. */
+    #[\PHPUnit\Framework\Attributes\DataProvider('poolRetries')]
+    public function test_quick_pool_retry_cannot_materialize_a_second_lesson(string $first, string $again, bool $director): void
+    {
+        [, $teacher, , $lesson, $target, $source] = $this->sharedConflict();
+        $token = $director ? $this->directorToken() : $teacher;
+        $day = Carbon::parse($lesson->SessionDate)->toDateString();
+        $slot = ['StudentID' => $source->StudentID, 'StudentClassID' => $source->ID, 'SessionDate' => $day,
+            'StartTime' => '14:00', 'EndTime' => '16:00', 'mark_mode' => 'arrival'];
+        $send = fn (string $status) => $this->withToken($token)->postJson('/api/v1/attendance', $slot + ['Status' => $status]);
+        $send($first)->assertCreated();
+        self::assertSame((int) $target->ID, (int) $lesson->fresh()->StudentClassID);
+        $snapshot = static fn () => array_map(static fn (string $table): string => DB::table($table)->orderBy('id')->get()->toJson(),
+            ['ClassSession', 'StudentSingIn', 'package_session_ledger', 'session_deduction_ledger', 'class_session_reassignments']);
+        $before = $snapshot();
+
+        $retry = $send($again);
+        if ($director) {
+            $retry->assertStatus(409)->assertJsonPath('code', 'attendance_slot_reassigned');
+        } else {
+            $retry->assertForbidden(); // The original substitute no longer has access to this course.
+        }
+        self::assertSame($before, $snapshot());
+        self::assertSame($first, DB::table('StudentSingIn')->where('ClassSessionID', $lesson->id)->whereNull('VoidedAt')->value('Status'));
+    }
+
+    public static function poolRetries(): array
+    {
+        return [['leave', 'leave', true], ['present', 'present', true], ['present', 'leave', true], ['leave', 'present', true],
+            ['leave', 'leave', false], ['present', 'present', false]];
+    }
+
     /** Quick attendance names the original course and a clock slot, without a ClassSessionID. */
     #[\PHPUnit\Framework\Attributes\DataProvider('quickMarks')]
     public function test_quick_pool_mark_returns_the_actual_lesson_and_both_courses(string $status, bool $director): void
