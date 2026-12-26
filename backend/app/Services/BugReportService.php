@@ -1127,7 +1127,8 @@ class BugReportService
                 && (int) $resolveLog->changed_by === $rawReporterId && (int) $comment->author_user_id === $rawReporterId
                 && abs($comment->created_at->getTimestamp() - $resolvedAt->getTimestamp()) <= 2;
             $reporterComments = BugReportComment::query()->where('bug_report_id', $bugId)
-                ->where('author_user_id', $rawReporterId)->where('created_at', '>=', $resolvedAt)->get();
+                ->where('author_user_id', $rawReporterId)->where('created_at', '>=', $resolvedAt)
+                ->where('is_internal_note', false)->get(); // a staff note the reporter never sees is not the reporter answering
             $support = InappSupportCommentOrigin::ids($bug, $reporterComments);
             if ($reporterComments->contains(fn (BugReportComment $comment) => !isset($support[$comment->id]) && !$ownReply($comment))) {
                 continue;

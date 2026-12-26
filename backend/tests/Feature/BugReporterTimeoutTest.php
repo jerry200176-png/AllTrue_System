@@ -799,7 +799,7 @@ class BugReporterTimeoutTest extends TestCase
     }
 
     /** #5498 (Founder GO 2026-12-05): a reviewed manual apply closes a self-filed report whose only reporter-id comment is its own resolve reply. */
-    public function test_5498_reviewed_manual_apply_closes_a_self_filed_resolve_and_auto_stays_strict(): void
+    public function test_5498_self_filed_resolve_closes_on_auto_and_reviewed_apply_but_a_later_reply_blocks(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-07-18 12:00:00'));
         [$admin, $reporter] = $this->seedUsers();
@@ -816,11 +816,17 @@ class BugReporterTimeoutTest extends TestCase
         $this->assertNotContains($replied->id, $ids);
         $this->assertNotContains($other->id, $ids);
 
-        $this->artisan('bugs:close-stale-resolved', ['--auto' => true, '--actor' => $admin->id])->assertSuccessful();
+        $noted = $this->makeResolvedBug($admin->id, $admin->id, $resolvedAt, true); // the fixer's own internal note is not a reporter reply
+        $this->comment($noted, $admin->id, $resolvedAt->copy()->addSeconds(20), true, '更正上線版本');
+        $manual = $this->makeResolvedBug($admin->id, $admin->id, $resolvedAt, true);
+        $this->artisan('bugs:close-stale-resolved', ['--days' => 14, '--actor' => $admin->id, '--reviewed-ids' => (string) $manual->id])->assertSuccessful();
+        $this->assertSame('closed', $manual->fresh()->status);
         $this->assertSame('resolved', $self->fresh()->status);
-        $this->artisan('bugs:close-stale-resolved', ['--days' => 14, '--actor' => $admin->id, '--reviewed-ids' => (string) $self->id])->assertSuccessful();
+        $this->artisan('bugs:close-stale-resolved', ['--auto' => true, '--actor' => $admin->id])->assertSuccessful();
         $this->assertSame('closed', $self->fresh()->status);
+        $this->assertSame('closed', $noted->fresh()->status);
         $this->assertSame('resolved', $replied->fresh()->status);
+        $this->assertSame('resolved', $other->fresh()->status);
         Carbon::setTestNow();
     }
 
