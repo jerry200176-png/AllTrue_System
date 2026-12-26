@@ -135,6 +135,22 @@ class VerifyBugReproductionsTest extends TestCase
         $this->assertFalse($result['enforced']);
     }
 
+    public function test_6590_taught_session_over_five_hours_counts_only_taught_long_lessons(): void
+    {
+        $key = 'taught_session_over_five_hours';
+        $row = ['StudentClassID' => $this->course(), 'SessionDate' => '2026-12-01'];
+        DB::table('ClassSession')->insert($row + ['StartTime' => '10:00', 'EndTime' => '15:00', 'Status' => 'attended']); // exactly 5h is fine
+        DB::table('ClassSession')->insert($row + ['StartTime' => '10:00', 'EndTime' => '09:00', 'Status' => 'attended']); // other check's case
+        DB::table('ClassSession')->insert($row + ['StartTime' => '10:00', 'EndTime' => '16:00', 'Status' => 'scheduled']); // not taught
+        $this->assertSame(0, $this->condition($key)['count']);
+
+        DB::table('ClassSession')->insert($row + ['StartTime' => '09:00:00', 'EndTime' => '15:30:00', 'Status' => 'completed']);
+        DB::table('ClassSession')->insert($row + ['StartTime' => '08:00', 'EndTime' => '20:00', 'Status' => 'late']);
+        $result = $this->condition($key);
+        $this->assertSame(2, $result['count']);
+        $this->assertFalse($result['enforced']);
+    }
+
     public function test_6576_used_up_contract_with_future_lesson_counts_open_standalone_count_contracts_only(): void
     {
         $key = 'used_up_contract_with_future_lesson';

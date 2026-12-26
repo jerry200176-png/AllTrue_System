@@ -431,6 +431,18 @@ class VerifyBugReproductions extends Command
                             AND SUBSTRING(cs.EndTime, 1, 5) <= SUBSTRING(cs.StartTime, 1, 5)",
             ],
             [
+                // #6590 item 4 (other half): end after start but implausibly long, the usual typo for a wrong end time.
+                'key' => 'taught_session_over_five_hours',
+                'label' => 'Taught lessons longer than 5 hours (end after start; a mistyped end time inflates payroll hours)',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM ClassSession cs
+                          WHERE LOWER(cs.Status) IN ('attended','completed','late')
+                            AND cs.StartTime IS NOT NULL AND cs.StartTime <> ''
+                            AND cs.EndTime IS NOT NULL AND cs.EndTime <> ''
+                            AND SUBSTRING(cs.EndTime, 1, 5) > SUBSTRING(cs.StartTime, 1, 5)
+                            AND TIME_TO_SEC(SUBSTRING(cs.EndTime, 1, 5)) - TIME_TO_SEC(SUBSTRING(cs.StartTime, 1, 5)) > 18000",
+            ],
+            [
                 'key' => 'taught_session_without_sign_in',
                 'label' => 'Taught lessons (since 2026-12-01, older than 2 days) with no live sign-in record (part-time hours may be missed; not a full payroll audit)',
                 'issue' => '#6590', 'enforced' => false,

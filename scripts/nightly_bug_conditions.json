@@ -35,6 +35,7 @@
     "used_up_contract_with_future_lesson": false,
     "single_contract_balance_vs_recount": false,
     "plan_member_balance_vs_plan": false,
-    "count_bill_total_vs_contract_charge": false
+    "count_bill_total_vs_contract_charge": false,
+    "taught_session_over_five_hours": false
   }
 }

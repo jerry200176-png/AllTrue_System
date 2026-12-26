@@ -57,6 +57,7 @@ final class SchedulerEvidence
         'single_contract_balance_vs_recount',
         'plan_member_balance_vs_plan',
         'count_bill_total_vs_contract_charge',
+        'taught_session_over_five_hours',
     ];
     /** The conditions that alert (`'enforced' => true`). The command refuses to run with any other set (#6591). */
     public const BUG_ENFORCED_CODES = [
