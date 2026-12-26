@@ -53,6 +53,18 @@ describe('CalendarSessionEditModal', () => {
     expect(call.slice(0, 200)).toContain('branchName: computed(() => props.branchName)');
   });
 
+  it('names the lesson a cancel will hit and SmartCalendar cancels the clicked one (in-app #690)', async () => {
+    const w = await mountSession({
+      props: { show: true, form, session: { ...session, cancelState: { show: true, loading: false }, cancelTargetLabel: '12/26 15:00–17:00（已點名）' }, options: {} },
+    });
+    expect(w.find('[data-testid="calendar-cancel-target"]').text()).toContain('確定取消 12/26 15:00–17:00（已點名） 這堂課？');
+    const src = readFileSync(resolve(process.cwd(), 'src/pages/SmartCalendar.vue'), 'utf8');
+    const target = src.slice(src.indexOf('const cancelTargetSession = computed'), src.indexOf('const canCancelSelectedSession'));
+    expect(target).toContain('resolveClickedSessionRow(');
+    expect(target).toContain('historySessionId.value');
+    expect(target).not.toContain('findSessionRowForCell(');
+  });
+
   it('shows conflict warning when provided', async () => {
     const w = await mountSession({
       props: { show: true, form, session: { ...session, conflictWarning: '教室已滿' }, options: {} },

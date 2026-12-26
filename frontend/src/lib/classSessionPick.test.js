@@ -4,6 +4,8 @@ import {
   pickBestSessionRow,
   resolveSessionIdForSubstitute,
   resolveSessionRowForCell,
+  resolveClickedSessionRow,
+  cancelTargetLabel,
 } from './classSessionPick.js';
 
 const rows = [
@@ -162,3 +164,18 @@ const mixed = dedupeSessionsByStudentSlot([
 ]);
 assert.equal(mixed.length, 2, 'true duplicate collapses while the unkeyable row is still kept');
 assert.ok(mixed.some((r) => r.id === 603), 'unkeyable row survives alongside collapsed duplicate');
+
+// in-app #690: two lessons of one contract on one day, the contract's default time (16:00) exactly between them.
+const twoADay = [
+  { id: 54873, session_date: '2026-12-26', start_time: '15:00', end_time: '17:00', status: 'attended' },
+  { id: 54874, session_date: '2026-12-26', start_time: '17:00', end_time: '19:00', status: 'scheduled' },
+];
+assert.equal(resolveSessionRowForCell(twoADay, '2026-12-26', '16:00').id, 54873, 'the old guess: a tie goes to the taught lesson');
+assert.equal(resolveClickedSessionRow(twoADay, 54874, '2026-12-26', '16:00').id, 54874, 'cancel hits the clicked lesson, not the taught one');
+assert.equal(resolveClickedSessionRow(twoADay, '54873', '2026-12-26', '16:00').id, 54873, 'a clicked taught lesson is still itself');
+assert.equal(resolveClickedSessionRow(twoADay, 54874, '2026-12-27', '16:00'), null, 'a click remembered from another day is not reused');
+assert.equal(resolveClickedSessionRow(twoADay, 999, '2026-12-26', '17:00').id, 54874, 'a stale id from another contract falls back to the time match');
+assert.equal(resolveClickedSessionRow(twoADay, null, '2026-12-26', '15:00').id, 54873, 'no click remembered: the time match as before');
+assert.equal(cancelTargetLabel(twoADay[1]), '12/26 17:00–19:00');
+assert.equal(cancelTargetLabel(twoADay[0]), '12/26 15:00–17:00（已點名）');
+assert.equal(cancelTargetLabel(null), '');

@@ -703,7 +703,7 @@ import {
   previewTeacherLeaves,
   batchSubstitute as batchSubstituteApi,
 } from '../lib/substituteApi.js';
-import { resolveSessionRowForCell } from '../lib/classSessionPick.js';
+import { resolveSessionRowForCell, resolveClickedSessionRow, cancelTargetLabel } from '../lib/classSessionPick.js';
 import { weeklyTemplateOccupiesHour } from '../lib/sessionOccurrenceFilter.js';
 import { occupancyBadge, incomingClassConflict, TEACHER_SLOT_ABSOLUTE_MAX } from '../lib/slotOccupancy.js';
 // #740 Step 1：純日期工具已剝離至 lib（Leaf-First / Pure Move），測試見 calendarDateUtils.test.js
@@ -2658,7 +2658,8 @@ const cancelTargetSession = computed(() => {
   if (!dateStr) return null;
   const course = courses.value.find((c) => String(c.id) === String(editingCourseId.value));
   if (!course) return null;
-  return findSessionRowForCell(course, dateStr);
+  // in-app #690: the clicked lesson, never a second guess from the contract's default time.
+  return resolveClickedSessionRow(sessionDatesByCourseId.value[rollCallSessionKey(course)], historySessionId.value, dateStr, course.start_time);
 });
 
 const canCancelSelectedSession = computed(() => {
@@ -2693,6 +2694,7 @@ const sessionEditSession = computed(() => {
     isTeacher: isTeacher.value,
     featureSubstituteV2,
     canCancelSession: canCancelSelectedSession.value,
+    cancelTargetLabel: cancelTargetLabel(cancelTargetSession.value),
     cancelState: cancelState.value,
     recovery: sessionRecovery.value,
     canMoveContract: isDirectorRole(props.userRole) && !!cancelTargetSession.value?.id,

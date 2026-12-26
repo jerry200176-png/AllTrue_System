@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-26-calendar-cancel-clicked-lesson
+    published_at: "2026-12-26"
+    audiences:
+      - director
+    importance: digest
+    title: 行事曆取消的是點到的那堂
+    summary: 同一天有兩堂課時，取消不會再取消到另一堂已點名的課。
+    items:
+      - category: fixed
+        text: 在行事曆取消或改到其他合約，動到的一定是您點的那一堂。
+      - category: improved
+        text: 確認視窗會寫出要取消的日期和時間，已點名的課會標出來。
+    source_refs:
+      - "changelog:2026-12-26:calendar-cancel-clicked-lesson"

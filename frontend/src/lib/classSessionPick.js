@@ -111,6 +111,37 @@ export function resolveSessionRowForCell(sessions, dateYmd, startTimeHint) {
 }
 
 /**
+ * in-app #690: the lesson an action in the calendar edit window writes to is the one the user clicked.
+ * Re-resolving from the contract's default start time picked the other lesson of the day when two lessons
+ * sat equally far from it (15:00 and 17:00 around 16:00) and cancelled a lesson that was already taught.
+ * The time guess is only the fallback for windows opened without a clicked lesson.
+ * @param {Array<object>} sessions lessons of one contract
+ * @param {number|string|null} clickedId id remembered at click time
+ * @param {string} dateYmd
+ * @param {string} [startTimeHint]
+ * @returns {object|null}
+ */
+export function resolveClickedSessionRow(sessions, clickedId, dateYmd, startTimeHint) {
+  const targetYmd = String(dateYmd || '').slice(0, 10);
+  if (clickedId != null && targetYmd && Array.isArray(sessions)) {
+    const clicked = sessions.find((r) => String(r.id) === String(clickedId)
+      && String(r.session_date || r.SessionDate || '').slice(0, 10) === targetYmd);
+    if (clicked) return clicked;
+  }
+  return resolveSessionRowForCell(sessions, dateYmd, startTimeHint);
+}
+
+/** in-app #690: names the lesson a cancel will hit, so a wrong target is visible before the click. */
+export function cancelTargetLabel(row) {
+  if (!row) return '';
+  const hm = (v) => String(v || '').slice(0, 5);
+  const md = String(row.session_date || row.SessionDate || '').slice(5, 10).replace('-', '/');
+  const time = [hm(row.start_time || row.StartTime), hm(row.end_time || row.EndTime)].filter(Boolean).join('–');
+  const taught = ['attended', 'late', 'completed'].includes(String(row.status || '').toLowerCase());
+  return [md, time].filter(Boolean).join(' ') + (taught ? '（已點名）' : '');
+}
+
+/**
  * @param {Array<{id:number, session_date?:string, SessionDate?:string, start_time?:string, status?:string}>} sessions
  * @param {string} dateYmd
  * @param {string} [startTimeHint] HH:mm from the calendar cell / modal
