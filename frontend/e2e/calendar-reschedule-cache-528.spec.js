@@ -346,12 +346,12 @@ test('6698: a rejected time can be corrected, a lost receipt cannot be resent', 
   expect(writes).toEqual([]);
 });
 
-for (const move of [false, true]) {
-  test('6698: a substituted lesson uses one write with time change = ' + move, async ({ page, context }) => {
+for (const [move, legacy] of [[false, false], [true, false], [true, true]]) {
+  test('6698: a substituted lesson uses one write with time change = ' + move + (legacy ? ' on the legacy server' : ''), async ({ page, context }) => {
     const { card, writes } = await installCalendar(page, context);
     const calls = [];
     const reads = [];
-    const revision = 'dc69303c-7813-44a0-9641-9f69e6f03f50';
+    const revision = legacy ? undefined : 'dc69303c-7813-44a0-9641-9f69e6f03f50';
     const undos = [];
     await page.route('**/api/v1/class-sessions/7001/substitute/undo', route => {
       undos.push(route.request().postDataJSON());
@@ -403,6 +403,12 @@ for (const move of [false, true]) {
       ...(move ? { new_date: '2026-11-11', new_start_time: '17:30', new_end_time: '19:30' } : {}),
     }]]);
     const toast = page.getByRole('status').filter({ hasText: '已指派' });
+    if (legacy) {
+      await expect(toast).toBeVisible();
+      await expect(toast.getByRole('button', { name: '復原', exact: true })).toHaveCount(0);
+      expect(undos).toEqual([]);
+      return;
+    }
     await toast.getByRole('button', { name: '復原', exact: true }).click();
     await expect(page.getByRole('status').filter({ hasText: move ? '已復原' : '這堂課已有更新' })).toBeVisible();
     expect(undos).toEqual([{ substitution_revision: revision }]);

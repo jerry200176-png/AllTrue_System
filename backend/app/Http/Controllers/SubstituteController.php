@@ -302,17 +302,9 @@ class SubstituteController extends Controller
             return response()->json(['message' => '此代課已被撤銷'], 409);
         }
 
-        // A notification id is reused across substitutions. Bind the new client to its exact revision.
-        $expected = $request->validate(['substitution_revision' => 'sometimes|required|uuid'])['substitution_revision'] ?? null;
-        $revision = $lastNotification->Payload['substitution_revision'] ?? null;
-        if ($expected !== null && $expected !== $revision) {
-            return $this->substitutionChanged();
-        }
         $createdAt = $lastNotification->created_at ? Carbon::parse($lastNotification->created_at) : null;
-        $windowStart = $expected !== null && isset($lastNotification->Payload['substituted_at'])
-            ? Carbon::parse($lastNotification->Payload['substituted_at']) : $createdAt;
         $serverWindow = self::resolveServerUndoWindow();
-        if ($windowStart && (int) $windowStart->diffInSeconds(now(), true) > $serverWindow) {
+        if ($createdAt && (int) $createdAt->diffInSeconds(now(), true) > $serverWindow) {
             return response()->json([
                 'message' => '已超過可撤銷時間窗',
                 'server_window_seconds' => $serverWindow,
@@ -360,17 +352,9 @@ class SubstituteController extends Controller
         try {
             $result = DB::transaction(function () use (
                 $session, $courseId, $sessionDate, $startTime, $oldTeacherId, $newTeacherId,
-                $lastNotification, $currentOperatorId, $payload, $revision,
+                $lastNotification, $currentOperatorId, $payload,
                 $shouldRestoreTime, $origDate, $origStart, $origEnd, $campusId
             ) {
-                $locked = ClassSession::query()->whereKey($session->id)->lockForUpdate()->first();
-                $latest = Notification::query()->where('Type', 'substitute')->where('SourceType', 'ClassSession')
-                    ->where('SourceID', $session->id)->latest('id')->lockForUpdate()->first();
-                if (!$locked || $locked->getRawOriginal() !== $session->getRawOriginal()
-                    || !$latest || !$latest->is($lastNotification) || $latest->ResolvedAt
-                    || ($latest->Payload['substitution_revision'] ?? null) !== $revision) {
-                    throw new \Illuminate\Http\Exceptions\HttpResponseException($this->substitutionChanged());
-                }
                 \App\Support\LearningRecordMutableOwnership::assertTeacherChangeAllowed((int) $session->id, $oldTeacherId); // #3824
                 // TD-076 B1: one writer restores the live row (and slot); none at the slot = legacy delete path below.
                 $rescheduled = null;
@@ -511,14 +495,8 @@ class SubstituteController extends Controller
 
         return response()->json([
             'message' => '已復原代課',
-            'substitution_revision' => $revision,
             'class_session_id' => $classSessionId,
         ] + $result);
-    }
-
-    private function substitutionChanged(): \Illuminate\Http\JsonResponse
-    {
-        return response()->json(['code' => 'substitution_changed', 'message' => '這堂課已有更新，請重新載入課表再確認。'], 409);
     }
 
     /**
