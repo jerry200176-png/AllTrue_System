@@ -263,7 +263,9 @@ class PackageDeductionService
         if ($slot === null || self::sessionNet($packageId, $leavingSessionId) >= 0) {
             return;
         }
-        $heir = self::chargedLessons($packageId, $slot)->first(
+        // Current-state locking read: under REPEATABLE READ, a sibling reversed by a concurrent transaction after this
+        // caller opened its snapshot must not be treated as still attended/charged (#6687).
+        $heir = self::chargedLessons($packageId, $slot, true)->first(
             static fn ($lesson): bool => (int) $lesson->id !== $leavingSessionId
                 && in_array(strtolower((string) $lesson->Status), ['attended', 'completed', 'late', 'absent'], true)
         );
@@ -377,34 +379,52 @@ class PackageDeductionService
     /**
      * The package's member lessons charged in a slot, oldest first: a course-ledger debit in any status (completed via a
      * learning-record approval, absent after attended), or attended / late (package-only creation seeds). An uncharged
-     * completed lesson is not counted (not decided). Read plainly, never locked.
-     * Also counted: a package debit of its own that only retimes moved (a creation seed later marked absent), from the
-     * current ledger read; a never-charged absent lesson is not (Codex on #4467, thread 4362482902).
+     * completed lesson is not counted (not decided). Pass $currentRead = true when holding lockPackage() so REPEATABLE
+     * READ snapshots cannot return a sibling cancelled/reversed by a concurrent transaction (#6687).
      *
      * @param array{0: string, 1: string} $slot
      */
-    private static function chargedLessons(int $packageId, array $slot): Collection
+    private static function chargedLessons(int $packageId, array $slot, bool $currentRead = false): Collection
     {
-        $courseNet = "(SELECT COALESCE(SUM(CASE WHEN l.event_type = 'deduct' THEN 1 WHEN l.event_type = 'reverse' THEN -1 ELSE 0 END), 0)"
-            . ' FROM session_deduction_ledger l WHERE l.student_class_id = c.StudentClassID AND l.class_session_id = c.id)';
-        $courseEvents = '(SELECT COUNT(*) FROM session_deduction_ledger l WHERE l.student_class_id = c.StudentClassID AND l.class_session_id = c.id)';
-        $ledgerBySession = self::currentLedger($packageId)->reject(fn ($row) => preg_match('/^retime(#\d+)?$/', (string) $row->reason) === 1)
-            ->groupBy('class_session_id');
-        $packageNet = $ledgerBySession->map(fn (Collection $rows) => (int) $rows->sum('delta'));
+        $sessionQuery = DB::table('ClassSession as c')
+            ->join('StudentClass as sc', 'sc.ID', '=', 'c.StudentClassID')
+            ->where('sc.PackageID', $packageId)
+            ->where('c.SessionDate', $slot[0])
+            ->where('c.StartTimeHM', $slot[1])
+            ->orderBy('c.id');
+        if ($currentRead) {
+            $sessionQuery->sharedLock();
+        }
+        $rows = $sessionQuery->get(['c.id', 'c.StudentClassID', 'c.Status', 'c.Note']);
+        if ($rows->isEmpty()) {
+            return collect();
+        }
 
-        return DB::table('ClassSession as c')->join('StudentClass as sc', 'sc.ID', '=', 'c.StudentClassID')
-            ->where('sc.PackageID', $packageId)->where('c.SessionDate', $slot[0])->where('c.StartTimeHM', $slot[1])
-            ->orderBy('c.id')->get(['c.id', 'c.StudentClassID', 'c.Status', 'c.Note', DB::raw("{$courseNet} AS course_net"), DB::raw("{$courseEvents} AS course_events")])
-            ->each(function ($l) use ($packageNet, $ledgerBySession) {
-                $l->package_debit = ($packageNet[$l->id] ?? 0) < 0;
-                $l->had_package_events = $ledgerBySession->has($l->id);
-            })
-            ->filter(fn ($l) => (int) $l->course_net > 0
-                || $l->package_debit
-                || ((int) $l->course_events === 0
-                    && !$l->had_package_events
-                    && in_array(strtolower((string) $l->Status), ['attended', 'late'], true)
-                    && trim((string) ($l->Note ?? '')) !== 'manual-match'))
+        $sessionIds = $rows->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $courseQuery = DB::table('session_deduction_ledger')->whereIn('class_session_id', $sessionIds);
+        if ($currentRead) {
+            $courseQuery->sharedLock();
+        }
+        $courseByPair = $courseQuery->get(['student_class_id', 'class_session_id', 'event_type'])
+            ->groupBy(static fn ($r): string => ((int) $r->student_class_id) . ':' . ((int) $r->class_session_id));
+
+        $ledgerBySession = self::currentLedger($packageId)
+            ->reject(fn ($row) => preg_match('/^retime(#\d+)?$/', (string) $row->reason) === 1)
+            ->groupBy('class_session_id');
+        $packageNet = $ledgerBySession->map(fn (Collection $items) => (int) $items->sum('delta'));
+
+        return $rows->each(function ($l) use ($courseByPair, $packageNet, $ledgerBySession) {
+            $events = $courseByPair->get(((int) $l->StudentClassID) . ':' . ((int) $l->id), collect());
+            $l->course_events = $events->count();
+            $l->course_net = (int) $events->sum(static fn ($e): int => $e->event_type === 'deduct' ? 1 : ($e->event_type === 'reverse' ? -1 : 0));
+            $l->package_debit = ($packageNet[$l->id] ?? 0) < 0;
+            $l->had_package_events = $ledgerBySession->has($l->id);
+        })->filter(fn ($l) => (int) $l->course_net > 0
+            || $l->package_debit
+            || ((int) $l->course_events === 0
+                && !$l->had_package_events
+                && in_array(strtolower((string) $l->Status), ['attended', 'late'], true)
+                && trim((string) ($l->Note ?? '')) !== 'manual-match'))
             ->values();
     }
 

@@ -367,4 +367,62 @@ class PackageLedgerNetIdempotencyTest extends TestCase
         $this->assertSame(10, (int) $pkg->remaining_sessions);
         $this->assertSame(0, (int) $pkg->used_sessions);
     }
+
+    /** #6687 (Astra review): cancel-makeup must never silently cancel completed/late/absent sessions, while scheduled still cancels. */
+    public function test_cancel_makeup_preserves_completed_late_and_absent_sessions_while_cancelling_scheduled(): void
+    {
+        $director = User::create([
+            'LoginName' => 'dir-cm-' . uniqid() . '@test.com',
+            'Name' => '主任',
+            'PSW' => 'secret',
+            'type' => 'A',
+            'phone' => 900000001,
+        ]);
+        \App\Models\UserCampus::create(['CampusID' => 1, 'UserID' => $director->id, 'Admin' => 1, 'Approved' => 1]);
+        $token = bin2hex(random_bytes(16));
+        \App\Models\AuthToken::create(['user_id' => $director->id, 'token' => $token, 'expires_at' => now()->addDay()]);
+        $api = $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json']);
+
+        $student = $this->makeStudent();
+        $teacher = $this->makeTeacher();
+        $pkg = $this->makePackage($student->id, 'one_on_two', 10);
+        $sc = $this->makeMember($pkg, $student->id, $teacher->id, 'one_on_two');
+
+        foreach (['completed' => '2026-12-24', 'late' => '2026-12-25', 'absent' => '2026-12-26', 'scheduled' => '2026-12-27'] as $status => $date) {
+            $session = ClassSession::create([
+                'StudentClassID' => $sc->ID,
+                'SessionDate' => $date,
+                'StartTime' => '16:00:00',
+                'EndTime' => '18:00:00',
+                'Status' => $status,
+            ]);
+            if ($status === 'late') {
+                PackageDeductionService::deductUnderSlotRule($pkg->id, $sc->ID, $session->id, 'attended');
+            }
+            $schedule = \App\Models\Schedule::create([
+                'student_id' => $student->id,
+                'teacher_id' => $teacher->id,
+                'subject' => 'Math',
+                'day_of_week' => 4,
+                'start_time' => '16:00:00',
+                'end_time' => '18:00:00',
+                'duration_hours' => 2,
+                'class_type' => 'one_on_two',
+                'status' => 'scheduled',
+                'type' => 'extra',
+                'deduction' => 0,
+                'branch_id' => 1,
+                'schedule_date' => $date,
+                'student_course_id' => $sc->ID,
+            ]);
+
+            $api->postJson("/api/v1/schedules/{$schedule->id}/cancel-makeup")->assertOk();
+            $this->assertSame('cancelled', $schedule->fresh()->status);
+            $expectedSessionStatus = $status === 'scheduled' ? 'cancelled' : $status;
+            $this->assertSame($expectedSessionStatus, $session->fresh()->Status, "cancel-makeup on {$status} lesson");
+        }
+
+        $pkg->refresh();
+        $this->assertSame(9, (int) $pkg->remaining_sessions, 'protected late lesson debit stays intact');
+    }
 }
