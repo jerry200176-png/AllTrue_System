@@ -3,37 +3,77 @@
 namespace App\Services\Scheduling;
 
 use App\Models\ClassSession;
+use App\Models\CoursePackage;
 use App\Models\ScheduleAuditLog;
 use App\Models\StudentClass;
-use App\Services\ManualSessionBookingService;
-use App\Support\SessionStatus;
-use Illuminate\Database\Query\Builder;
-use Illuminate\Support\Facades\DB;
+use App\Services\SharedPackagePlanningService;
+use Illuminate\Support\Collection;
 
 /**
  * #6686: a lesson a person cancelled is released: it goes back to the contract unplanned, and only a person books it again.
  * The cancellation's audit row carries the mark (`source`), next to LessonNotHeld's own; LessonNotHeld::flag() answers
  * "do not refill" for both, so every automatic planner reads one flag. Cancellations without a mark (all older ones, and
  * those the system makes) keep being refilled.
+ * Whoever adds a lesson by hand calls take(), which writes on that same row which lesson took the place (`rebooked_by`).
+ * Nothing is worked out afterwards from notes or from the order of events.
  */
 final class ReleasedClassSession
 {
     public const SOURCE = 'released';
-    /** What StudentClassController::addSession() writes in the note of a lesson a person adds. */
-    private const ADDED_BY_HAND = ['系統加課', '系統補登加課'];
+    /** The place was taken for good: the lesson booked again went on leave, and its make-up lesson has the place now. */
+    private const SPENT = 'released_spent';
+    /** On the mark: the lesson that took the place. It holds only while that lesson is not cancelled. */
+    public const REBOOKED_BY = 'rebooked_by';
 
     /**
      * Marks the cancellation that was just saved. A cancelled leave is not marked: its make-up lesson already took its place.
      * Nor is one that leaves nothing to refill (a duplicate, or one lesson too many): holding a lesson back for it would
-     * plan one too few after a renewal.
+     * plan one too few after a renewal. Nor is a lesson that took the place of a release: that release is open again.
      */
     public static function mark(StudentClass $course, ClassSession $session): void
     {
         $audit = ScheduleAuditLog::query()->where('session_id', $session->getKey())->where('action_type', 'update')->latest('id')->first();
-        if ($audit === null || !$audit->recordsRestorableCancellation() || !self::wouldRefill($course)) {
+        if ($audit === null || !$audit->recordsNamedCancellation() || data_get($audit->getAttribute('new_data'), 'source') !== null) {
             return;
         }
-        $audit->update(['new_data' => ['source' => self::SOURCE] + (array) $audit->getAttribute('new_data')]);
+        $others = self::othersInGroupSlot($course, $session);
+        $marks = self::marks(self::releasedRows($course));
+        $own = $marks->filter(static fn (ScheduleAuditLog $mark): bool => self::rebookedBy($mark) === (int) $session->getKey());
+        if ($own->isNotEmpty() && $others !== []) {
+            self::write($own, [self::REBOOKED_BY => $others[0]]); // the other subjects still have the lesson
+        } elseif ($own->isNotEmpty() && !$audit->recordsRestorableCancellation()) {
+            self::write($own, ['source' => self::SPENT]);
+        }
+        $rebooked = $own->isNotEmpty()
+            || $marks->contains(static fn (ScheduleAuditLog $mark): bool => in_array(self::rebookedBy($mark), $others, true));
+        if (!$rebooked && $audit->recordsRestorableCancellation() && self::wouldRefill($course)) {
+            self::write([$audit], ['source' => self::SOURCE]);
+        }
+    }
+
+    /**
+     * Records that a lesson a person just added takes the place of the oldest open release of its contract or shared plan.
+     * Call it in the transaction that adds the lesson. In a group plan one date and time is one lesson: joining one that
+     * another subject already has takes no place, and a cancelled one is open only when no subject has it any more.
+     */
+    public static function take(StudentClass $course, ClassSession $lesson): void
+    {
+        if (self::othersInGroupSlot($course, $lesson) !== []) {
+            return;
+        }
+        $group = self::isGroupMember($course);
+        $oldest = self::releasedRows($course)->where('notHeld', true)->sortBy('releaseMark')
+            ->groupBy(static fn (ClassSession $row): string => $group ? implode(' ', self::slot($row)) : (string) $row->getKey())
+            ->first(static fn (Collection $rows): bool => self::othersInGroupSlot($course, $rows->firstOrFail()) === []);
+        if ($oldest !== null) {
+            self::write(self::marks($oldest), [self::REBOOKED_BY => (int) $lesson->getKey()]);
+        }
+    }
+
+    /** Whether a person still has a released lesson of this contract, or of its plan, to book. */
+    public static function awaitsBooking(StudentClass $course): bool
+    {
+        return self::releasedRows($course)->contains('notHeld', true);
     }
 
     private static function wouldRefill(StudentClass $course): bool
@@ -48,60 +88,70 @@ final class ReleasedClassSession
         return ($room ?? (int) $course->SessionCount - ContractScheduleQuota::purchasedRows($rows)->count()) > 0;
     }
 
-    /**
-     * The marked lessons a person has already booked again: each lesson added by hand after a cancellation, on the same
-     * contract or shared plan and still on the calendar, takes the place of one.
-     *
-     * @param array<int, int> $marks lesson id => id of the audit row that carries its mark
-     * @return list<int> lesson ids that hold nothing back any more
-     */
-    public static function rebooked(array $marks): array
+    /** @return Collection<int, ClassSession> released lessons of the contract or plan; $notHeld is true on those still open */
+    private static function releasedRows(StudentClass $course): Collection
     {
-        if ($marks === []) {
-            return [];
-        }
-        $lessons = static fn (): Builder => DB::table('ClassSession as cs')->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID');
-        // One contract, or one student's courses in the same plan.
-        $owner = static fn (object $row): string => (int) $row->PackageID > 0 ? "plan {$row->PackageID} {$row->StudentID}" : "course {$row->ID}";
-        $released = $lessons()->whereIn('cs.id', array_keys($marks))->get(['cs.id', 'sc.ID', 'sc.PackageID', 'sc.StudentID']);
-        $courses = $released->pluck('ID')->unique()->all();
-        $plans = $released->pluck('PackageID')->filter(static fn ($id): bool => (int) $id > 0)->unique()->all();
-        $added = $lessons()->join('schedule_audit_logs as log', 'log.session_id', '=', 'cs.id')
-            ->where(static fn (Builder $q) => $q->whereIn('sc.ID', $courses)
-                ->when($plans !== [], static fn (Builder $or) => $or->orWhereIn('sc.PackageID', $plans)))
-            ->where('cs.Status', '<>', SessionStatus::CANCELLED)
-            ->where('log.action_type', 'create')->where('log.id', '>', min($marks))
-            ->where(static function (Builder $q): void {
-                foreach (self::ADDED_BY_HAND as $note) {
-                    $q->orWhereRaw("JSON_UNQUOTE(JSON_EXTRACT(log.new_data, '$.Note')) LIKE ?", ["%{$note}%"]);
-                }
-                // Booked lesson by lesson, one at a time or as a plan's batch.
-                $q->orWhereRaw("JSON_UNQUOTE(JSON_EXTRACT(log.new_data, '$.source')) = ?", [ManualSessionBookingService::POLICY]);
-            })->orderBy('log.id')->get(['log.id as log', 'cs.id as lesson', 'sc.ID', 'sc.PackageID', 'sc.StudentID'])->unique('lesson');
-
-        $open = $released->sortBy(static fn (object $row): int => $marks[(int) $row->id])->values()->all();
-        $rebooked = [];
-        foreach ($added as $lesson) {
-            foreach ($open as $i => $row) {
-                if ($marks[(int) $row->id] < (int) $lesson->log && $owner($row) === $owner($lesson)) {
-                    $rebooked[] = (int) $row->id;
-                    unset($open[$i]);
-                    break;
-                }
-            }
-        }
-
-        return $rebooked;
+        return LessonNotHeld::cancelledRows(self::courseIds($course))
+            ->filter(static fn (ClassSession $row): bool => $row->releaseMark !== null)->values();
     }
 
-    /** Whether a person still has a released lesson of this contract, or of its plan, to book. */
-    public static function awaitsBooking(StudentClass $course): bool
+    /** @return list<int> the contract itself, or this student's courses in its plan */
+    private static function courseIds(StudentClass $course): array
     {
-        $courses = (int) $course->PackageID > 0
-            ? StudentClass::query()->where('PackageID', $course->PackageID)->where('StudentID', $course->StudentID)->pluck('ID')->all()
-            : [$course->getKey()];
+        return (int) $course->PackageID > 0
+            ? array_values(StudentClass::query()->where('PackageID', $course->PackageID)->where('StudentID', $course->StudentID)
+                ->pluck('ID')->map(static fn ($id): int => (int) $id)->all())
+            : [(int) $course->getKey()];
+    }
 
-        return LessonNotHeld::rowsOf(array_values(array_map('intval', $courses)))
-            ->contains(static fn (ClassSession $row): bool => $row->released);
+    /** @return list<int> in a group plan: the other subjects' lessons at the same date and time, cancelled and leave rows aside */
+    private static function othersInGroupSlot(StudentClass $course, ClassSession $lesson): array
+    {
+        if (!self::isGroupMember($course)) {
+            return [];
+        }
+        [$date, $start] = self::slot($lesson);
+
+        return array_values(ClassSession::query()->whereIn('StudentClassID', self::courseIds($course))->where('id', '<>', $lesson->getKey())
+            ->where('SessionDate', $date)->where('StartTime', 'like', $start . '%')
+            ->whereNotIn('Status', ContractScheduleQuota::excludedStatuses())
+            ->orderBy('id')->pluck('id')->map(static fn ($id): int => (int) $id)->all());
+    }
+
+    private static function isGroupMember(StudentClass $course): bool
+    {
+        return (int) $course->PackageID > 0 && in_array((string) CoursePackage::query()->whereKey($course->PackageID)->value('class_type'),
+            SharedPackagePlanningService::GROUP_CLASS_TYPES, true);
+    }
+
+    /** @return array{0: string, 1: string} the date and HH:MM, as LessonNotHeld::inPool() counts them */
+    private static function slot(ClassSession $row): array
+    {
+        return [substr((string) $row->SessionDate, 0, 10), substr((string) $row->StartTime, 0, 5)];
+    }
+
+    private static function rebookedBy(ScheduleAuditLog $mark): int
+    {
+        return (int) data_get($mark->getAttribute('new_data'), self::REBOOKED_BY);
+    }
+
+    /**
+     * @param Collection<int, ClassSession> $rows
+     * @return Collection<int, ScheduleAuditLog>
+     */
+    private static function marks(Collection $rows): Collection
+    {
+        return ScheduleAuditLog::query()->whereIn('id', $rows->pluck('releaseMark')->all())->get()->toBase();
+    }
+
+    /**
+     * @param iterable<ScheduleAuditLog> $marks
+     * @param array<string, int|string> $values
+     */
+    private static function write(iterable $marks, array $values): void
+    {
+        foreach ($marks as $mark) {
+            $mark->update(['new_data' => $values + (array) $mark->getAttribute('new_data')]);
+        }
     }
 }

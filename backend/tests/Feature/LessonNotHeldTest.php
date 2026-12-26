@@ -256,7 +256,7 @@ final class LessonNotHeldTest extends TestCase
         $this->restore($again);
         $this->write($again, null);
         $this->assertTrue($this->isMarked($again));
-        $this->assertEqualsCanonicalizing([$marked->id, $again->id], LessonNotHeld::rowsOf([(int) $course->ID])->reject->released->pluck('id')->all());
+        $this->assertEqualsCanonicalizing([$marked->id, $again->id], LessonNotHeld::rowsOf([(int) $course->ID])->reject->releaseMark->pluck('id')->all());
     }
 
     /** The preview only lists candidates: a write takes its token and a basis per lesson, and leaves every other row alone. */
@@ -537,7 +537,7 @@ final class LessonNotHeldTest extends TestCase
         $want = [$marked->id, $edited->id];
         $this->assertSame($want, array_column(array_values(array_filter($lessons, $this->isMarked(...))), 'id'));
         // The other cancelled ones are released (#6686): held back as well, under their own mark.
-        [$released, $notHeld] = LessonNotHeld::rowsOf([(int) $course->ID])->partition->released;
+        [$released, $notHeld] = LessonNotHeld::rowsOf([(int) $course->ID])->partition->releaseMark;
         $this->assertEqualsCanonicalizing($want, $notHeld->pluck('id')->all());
         $this->assertEqualsCanonicalizing([$ordinary->id, $lookalike->id, $recancelled->id], $released->pluck('id')->all());
     }
@@ -818,7 +818,7 @@ final class LessonNotHeldTest extends TestCase
         $row = ClassSession::findOrFail($lesson->id);
         LessonNotHeld::flag([$row]);
 
-        return $row->notHeld && !$row->released;
+        return $row->notHeld && $row->releaseMark === null;
     }
 
     /** The same cancelled row as an ordinary cancel would have left it. */

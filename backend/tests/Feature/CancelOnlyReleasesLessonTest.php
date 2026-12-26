@@ -186,7 +186,8 @@ final class CancelOnlyReleasesLessonTest extends TestCase
         [$course, $first] = $this->weekly(2);
         $this->cancel($first)->assertOk();
         $this->book($course, '2026-12-30');
-        $this->cancel(ClassSession::where('StudentClassID', $course->ID)->latest('id')->firstOrFail())->assertOk();
+        $again = ClassSession::where('StudentClassID', $course->ID)->latest('id')->firstOrFail();
+        $this->cancel($again)->assertOk();
 
         $this->reload();
         $this->assertSame(['01-08'], $this->planned($course));
@@ -356,6 +357,165 @@ final class CancelOnlyReleasesLessonTest extends TestCase
         $this->assertSame([$rest, $rest, $rest], $this->projected($course));
     }
 
+    /** Four bought, two with a row: cancel, book again, cancel that too. One lesson is released, not two. */
+    public function test_cancelling_the_rebooked_lesson_holds_one_lesson_when_others_are_unplanned(): void
+    {
+        [$course, $first] = $this->weekly(2);
+        $course->update(['StartDate' => '2027-01-01', 'SessionCount' => 4, 'RemainingSessions' => 4]);
+        DB::table('ClassSession')->where('StudentClassID', $course->ID)->update(['IsContractException' => 1]);
+        $this->cancel($first)->assertOk();
+        $this->book($course, '2027-01-05');
+        $this->cancel(ClassSession::where('StudentClassID', $course->ID)->latest('id')->firstOrFail())->assertOk();
+
+        $this->assertCount(1, $this->held($course));
+        $rest = ['2027-01-15', '2027-01-22'];
+        $this->assertSame([$rest, $rest, $rest], $this->projected($course));
+        $course->update(['StartDate' => '2026-12-11']); // running, so the roll-call page plans what is missing
+        $this->reload();
+        $this->assertCount(3, $this->planned($course));
+    }
+
+    /** Booked again on a weekly date: that date is one of the walk's own, so the later dates stay. */
+    public function test_a_new_booking_on_a_weekly_date_leaves_the_later_dates_drawn(): void
+    {
+        [$course, $first] = $this->weekly(2);
+        $course->update(['StartDate' => '2027-01-01', 'SessionCount' => 4, 'RemainingSessions' => 4]);
+        $this->cancel($first)->assertOk();
+        $this->book($course, '2027-01-15');
+        $rest = ['2027-01-22', '2027-01-29'];
+        $this->assertSame([$rest, $rest, $rest], $this->projected($course));
+    }
+
+    /** In a group plan a date and time is one lesson for all subjects, when it is cancelled and when it is booked again. */
+    public function test_a_group_slot_booked_again_for_two_subjects_takes_the_place_of_one_release(): void
+    {
+        [$plan, $members, $rows] = $this->groupPlan(4);
+        foreach ([...$rows['2027-01-01'], ...$rows['2027-01-08']] as $lesson) {
+            $this->cancel($lesson)->assertOk();
+        }
+        $this->assertSame(2, LessonNotHeld::inPool($plan));
+
+        // One subject joins a lesson the other already has: no new lesson, so no release is used up.
+        ClassSession::whereKey($rows['2027-01-22'][1]->id)->delete();
+        $this->book($members[1], '2027-01-22');
+        $this->assertSame(2, LessonNotHeld::inPool($plan));
+
+        foreach ($members as $course) {
+            $this->book($course, '2026-12-30');
+        }
+        $this->assertSame(1, LessonNotHeld::inPool($plan));
+        app(ContractSessionSchedule::class)->fillSharedPool($plan->fresh(), array_map(fn (StudentClass $c) => $c->fresh(), $members), 4);
+        $this->assertSame(['12-30', '01-15', '01-22'], $this->planned($members[0]));
+    }
+
+    /** With lessons still unplanned every cancelled row is marked, and a slot is still one lesson. */
+    public function test_a_group_slot_is_one_release_whatever_number_of_rows_is_marked(): void
+    {
+        [$plan, $members, $rows] = $this->groupPlan(6);
+        $cancelNewest = fn (StudentClass $course) => $this->cancel(ClassSession::where('StudentClassID', $course->ID)->latest('id')->firstOrFail())->assertOk();
+        foreach ([...$rows['2027-01-01'], ...$rows['2027-01-08']] as $lesson) {
+            $this->cancel($lesson)->assertOk();
+        }
+        $this->assertSame(2, LessonNotHeld::inPool($plan));
+        array_map(fn (StudentClass $course) => $this->book($course, '2026-12-30'), $members);
+        $this->assertSame(1, LessonNotHeld::inPool($plan));
+        array_map($cancelNewest, $members);
+        $this->assertSame(2, LessonNotHeld::inPool($plan), 'the new slot is released, the one it replaced is not again');
+
+        // A lesson booked while the slot still had one subject left is not that slot booked again.
+        $this->cancel($rows['2027-01-15'][0])->assertOk();
+        $this->book($members[0], '2026-12-29'); // takes the place of one of the two
+        $this->book($members[0], '2026-12-31'); // and of the other
+        $this->book($members[0], '2027-01-04'); // newly planned
+        $this->cancel($rows['2027-01-15'][1])->assertOk();
+        $this->assertSame(1, LessonNotHeld::inPool($plan));
+    }
+
+    /** The lesson booked again goes on leave and that leave is cancelled: its make-up lesson has the place, so nothing is open. */
+    public function test_a_cancelled_leave_on_the_rebooked_lesson_reopens_nothing(): void
+    {
+        [$course, $first] = $this->weekly(2);
+        $this->cancel($first)->assertOk();
+        $this->book($course, '2026-12-30');
+        $again = ClassSession::where('StudentClassID', $course->ID)->latest('id')->firstOrFail();
+        $this->http()->patchJson("/api/v1/class-sessions/{$again->id}", ['status' => 'leave'])->assertOk();
+        $planned = $this->planned($course);
+        $this->assertCount(2, $planned);
+        $this->cancel($again)->assertOk();
+
+        $this->reload();
+        $this->assertSame($planned, $this->planned($course));
+        $this->assertSame([], $this->held($course));
+    }
+
+    /** The link belongs to one cancellation: restored and cancelled again, the lesson is a new release beside its replacement. */
+    public function test_a_lesson_restored_and_cancelled_again_is_a_new_release(): void
+    {
+        [$course, $first] = $this->weekly(2);
+        $course->update(['SessionCount' => 4, 'RemainingSessions' => 4]);
+        $this->cancel($first)->assertOk();
+        $this->book($course, '2026-12-30');
+        $this->assertSame([], $this->held($course));
+        $audit = $this->http()->getJson("/api/v1/class-sessions/{$first->id}/recovery")->assertOk()->json('audit_id');
+        $this->http()->postJson("/api/v1/class-sessions/{$first->id}/restore", ['expected_audit_id' => $audit, 'reason' => '按錯'])->assertOk();
+        $this->cancel($first)->assertOk();
+        $this->assertSame([$first->id], $this->held($course));
+
+        // Its replacement goes too: that one is a release of its own now.
+        $again = ClassSession::where('StudentClassID', $course->ID)->whereDate('SessionDate', '2026-12-30')->firstOrFail();
+        $this->cancel($again)->assertOk();
+        $this->assertSame([$first->id, $again->id], $this->held($course));
+    }
+
+    /** Reviving a slot the system cancelled adds a lesson as well, so it takes the place of a release. */
+    public function test_reviving_a_slot_the_system_cancelled_takes_the_place_of_a_release(): void
+    {
+        [$course, $first, $second] = $this->weekly(3);
+        ClassSession::findOrFail($second->id)->update(['Status' => 'cancelled']); // no operator, no mark
+        $this->cancel($first)->assertOk();
+        $this->assertSame([$first->id], $this->held($course));
+        $this->book($course, '2027-01-08');
+        $this->assertSame('scheduled', $second->refresh()->Status);
+        $this->assertSame([], $this->held($course));
+    }
+
+    /** @return array<string, array{0: int}> */
+    public static function rebookedRows(): array
+    {
+        return ['the first subject first' => [0], 'the second subject first' => [1]];
+    }
+
+    /** A group lesson booked again is there until its last subject is cancelled; then the one release is open again. */
+    #[\PHPUnit\Framework\Attributes\DataProvider('rebookedRows')]
+    public function test_a_rebooked_group_slot_is_given_back_once_when_its_last_subject_is_cancelled(int $goesFirst): void
+    {
+        [$plan, $members, $rows] = $this->groupPlan(6); // two lessons not planned yet
+        foreach ($rows['2027-01-01'] as $lesson) {
+            $this->cancel($lesson)->assertOk();
+        }
+        array_map(fn (StudentClass $course) => $this->book($course, '2026-12-30'), $members);
+        $again = ClassSession::whereDate('SessionDate', '2026-12-30')->orderBy('id')->get()->all();
+        $this->assertCount(2, $again);
+        $this->assertSame(0, LessonNotHeld::inPool($plan));
+
+        $this->cancel($again[$goesFirst])->assertOk();
+        $this->assertSame(0, LessonNotHeld::inPool($plan), 'the other subject still has it');
+        $this->cancel($again[1 - $goesFirst])->assertOk();
+        $this->assertSame(1, LessonNotHeld::inPool($plan));
+    }
+
+    /** A group lesson one subject still has is not open yet, so a lesson booked meanwhile is a new one, with its own release later. */
+    public function test_a_booking_does_not_take_the_place_of_a_half_cancelled_group_slot(): void
+    {
+        [$plan, $members, $rows] = $this->groupPlan(6);
+        $this->cancel($rows['2027-01-01'][0])->assertOk();
+        $this->book($members[0], '2026-12-30');
+        $this->cancel($rows['2027-01-01'][1])->assertOk();
+        $this->assertSame(1, LessonNotHeld::inPool($plan));
+        $this->cancel(ClassSession::whereDate('SessionDate', '2026-12-30')->firstOrFail())->assertOk();
+        $this->assertSame(2, LessonNotHeld::inPool($plan));
+    }
+
     /** @return array<string, array{0: bool}> */
     public static function manualEntrances(): array
     {
@@ -436,6 +596,26 @@ final class CancelOnlyReleasesLessonTest extends TestCase
             $dates($this->http($this->teacherToken)->getJson('/api/v1/class-sessions/projection?start=2027-01-01&end=2027-01-31')
                 ->assertOk()->json("projected.by_class.{$course->ID}")),
         ];
+    }
+
+    /** @return array{0: CoursePackage, 1: list<StudentClass>, 2: array<string, list<ClassSession>>} two subjects, together on four Fridays */
+    private function groupPlan(int $total): array
+    {
+        $plan = CoursePackage::create(['student_id' => $this->student->id, 'campus_id' => $this->campus->id, 'name' => '團班方案', 'billing_mode' => 'count',
+            'total_sessions' => $total, 'used_sessions' => 0, 'remaining_sessions' => $total, 'rate' => 500, 'rate_unit' => 'session', 'class_type' => 'one_on_three',
+            'paid' => true, 'stop' => false, 'enabled' => true]);
+        $member = ['PackageID' => $plan->id, 'ClassType' => 'one_on_three', 'SessionCount' => $total, 'RemainingSessions' => $total, 'StartDate' => '2026-12-28'];
+        $members = [$this->course($member), $this->course($member + ['SubjectID' => 2])];
+        $rows = [];
+        foreach (['2027-01-01', '2027-01-08', '2027-01-15', '2027-01-22'] as $day) {
+            foreach ($members as $course) {
+                $rows[$day][] = (new ClassSession(['StudentClassID' => $course->ID, 'SessionDate' => $day, 'StartTime' => '20:00:00', 'EndTime' => '21:00:00',
+                    'Status' => 'scheduled']))->setAllowStudentOverlap();
+                end($rows[$day])->save();
+            }
+        }
+
+        return [$plan, $members, $rows];
     }
 
     private function http(?string $token = null): static

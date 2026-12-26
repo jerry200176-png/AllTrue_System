@@ -118,8 +118,12 @@ class ClassSessionIndexProjectionService
         // Contract-wide cancelled ClassSession dates (any date, one batched query) are skipped by the
         // count-mode walk, matching /student-classes/session-dates.
         $cancelledByClass = ContractSessionSchedule::cancelledDatesByClass(array_map('intval', $classIds));
-        // #6686: a cancelled lesson is not drawn again at the end.
-        $notRefilled = $includeTeacherCandidates ? LessonNotHeld::countByCourse(array_map('intval', $classIds), rebookedToo: true) : [];
+        // #6686: a cancelled lesson is not drawn again at the end. Such a contract may also have a lesson booked again on any
+        // date, so its lessons with a row come off the total first, as /student-classes/session-dates does.
+        $notRefilled = $includeTeacherCandidates ? LessonNotHeld::countByCourse(array_map('intval', $classIds)) : [];
+        $liveDates = $notRefilled === [] ? [] : ClassSession::query()->whereIn('StudentClassID', array_keys($notRefilled))
+            ->whereNotIn('Status', ['cancelled', 'leave'])->get(['StudentClassID', 'SessionDate'])->toBase()->groupBy('StudentClassID')
+            ->map(fn ($rows) => $rows->map(fn ($row) => substr((string) $row->SessionDate, 0, 10))->unique()->all())->all();
         $movedByClass = ContractSessionSchedule::movedAwayDatesByClass($classes, $scheduledByClass); // #6582: same rule as session-dates
 
         $reader = app(SessionProjectionReadService::class);
@@ -198,15 +202,20 @@ class ClassSessionIndexProjectionService
                     }
                 }
                 if ($daysOfWeek !== []) {
+                    $bought = max(0, (int) $class->SessionCount - ($notRefilled[(int) $classId] ?? 0));
                     $contractDates = ContractSessionSchedule::computeEffectiveSessionDates(
                         Carbon::parse($class->StartDate)->toDateString(),
-                        max(0, (int) $class->SessionCount - ($notRefilled[(int) $classId] ?? 0)),
+                        $bought,
                         $daysOfWeek,
                         $leaveByClass[$classId] ?? [],
                         $scheduledByClass[$classId] ?? [],
                         $cancelledByClass[(int) $classId] ?? [],
                         $movedByClass[$classId] ?? []
                     );
+                    if (isset($notRefilled[(int) $classId])) {
+                        $live = $liveDates[(int) $classId] ?? [];
+                        $contractDates = array_slice(array_diff($contractDates, $live), 0, max(0, $bought - count($live)));
+                    }
                     $effectiveDates = array_values(array_filter(
                         $contractDates,
                         fn ($date) => $date >= $rangeStart && $date <= $rangeEnd
