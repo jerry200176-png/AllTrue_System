@@ -945,11 +945,12 @@ class ClassSessionController extends Controller
             'note'       => 'nullable|string|max:500',
             'reason'     => 'nullable|string|max:255',
             // in-app #690: what the screen showed when the user confirmed; compared under the lesson's lock.
-            'expected' => 'sometimes|array:session_date,start_time,end_time,status',
+            'expected' => 'sometimes|required|array:session_date,start_time,end_time,status,student_class_id|min:1',
             'expected.session_date' => 'required_with:expected|date_format:Y-m-d',
-            'expected.start_time' => 'nullable|string|max:8',
-            'expected.end_time' => 'nullable|string|max:8',
+            'expected.start_time' => 'present_with:expected|nullable|string|max:8',
+            'expected.end_time' => 'present_with:expected|nullable|string|max:8',
             'expected.status' => 'required_with:expected|string|max:32',
+            'expected.student_class_id' => 'required_with:expected|integer|min:1',
         ]);
 
         $role = $request->attributes->get('auth_role');
@@ -1502,11 +1503,12 @@ class ClassSessionController extends Controller
         if (!is_array($seen)) {
             return;
         }
-        $hm = static fn ($time): string => substr((string) $time, 0, 5);
+        $hm = static fn ($time): string => substr(trim((string) $time), 0, 5);
         $same = substr((string) $locked->SessionDate, 0, 10) === $seen['session_date']
-            && (empty($seen['start_time']) || $hm($locked->StartTime) === $hm($seen['start_time']))
-            && (empty($seen['end_time']) || $hm($locked->EndTime) === $hm($seen['end_time']))
-            && strtolower(trim((string) ($locked->Status ?? 'scheduled'))) === strtolower(trim((string) $seen['status']));
+            && $hm($locked->StartTime) === $hm($seen['start_time'] ?? '')
+            && $hm($locked->EndTime) === $hm($seen['end_time'] ?? '')
+            && strtolower(trim((string) ($locked->Status ?? 'scheduled'))) === strtolower(trim((string) $seen['status']))
+            && (int) $locked->StudentClassID === (int) $seen['student_class_id'];
         if (!$same) {
             throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json([
                 'code' => 'lesson_changed_since_confirm', 'message' => '這堂課剛剛有變動，請重新整理後再點選一次。'], 409));

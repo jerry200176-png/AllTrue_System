@@ -2522,7 +2522,7 @@ const onCourseClick = (course, fullDateStr, fromCell = false) => {
   };
   syncRatePer2hFromModel();
   showModal.value = true;
-  void loadSessionRecovery(clickedSession?.id);
+  void loadSessionRecovery(historySessionId.value);
   void loadCourseEvalRecords(baseId);
 };
 
@@ -2756,13 +2756,13 @@ const goToParentMessagesFromSession = () => {
 const cancelConfirmedLesson = ref(null);
 const openCancelConfirm = () => {
   const row = cancelTargetSession.value;
-  cancelConfirmedLesson.value = lessonSnapshot(row);
+  cancelConfirmedLesson.value = lessonSnapshot(row, editingCourseId.value);
   cancelState.value = { show: !!row?.id, loading: false };
 };
 const doConfirmCancelSession = async () => {
   const row = cancelTargetSession.value;
   if (cancelState.value.loading) return;
-  if (!sameLessonAsConfirmed(row, cancelConfirmedLesson.value)) {
+  if (!sameLessonAsConfirmed(row, cancelConfirmedLesson.value, editingCourseId.value)) {
     cancelState.value = { show: false, loading: false };
     calendarToast.warning('這堂課剛剛有變動，請關閉視窗後重新點選。');
     return;
@@ -2771,11 +2771,12 @@ const doConfirmCancelSession = async () => {
   try {
     const session = JSON.parse(localStorage.getItem('alltrue_session') || '{}');
     const token = session?.access_token || '';
+    const { id: _confirmedId, ...expected } = cancelConfirmedLesson.value;
     const res = await trackedFetch(`/api/v1/class-sessions/${row.id}`, {
       method: 'PATCH',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
-      // The server refuses when the lesson is no longer what the confirm showed (retimed or marked by someone else meanwhile).
-      body: JSON.stringify({ status: 'cancelled', expected: { ...cancelConfirmedLesson.value, id: undefined } }),
+      // The server refuses when the lesson is no longer what the confirm showed (retimed, reassigned or marked meanwhile).
+      body: JSON.stringify({ status: 'cancelled', expected }),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));

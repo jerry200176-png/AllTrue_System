@@ -64,7 +64,7 @@ describe('CalendarSessionEditModal', () => {
     expect(target).toContain('historySessionId.value');
     expect(target).not.toContain('findSessionRowForCell(');
     const confirm = src.slice(src.indexOf('const doConfirmCancelSession'), src.indexOf('/api/v1/class-sessions/${row.id}'));
-    expect(confirm).toContain('sameLessonAsConfirmed(row, cancelConfirmedLesson.value)');
+    expect(confirm).toContain('sameLessonAsConfirmed(row, cancelConfirmedLesson.value, editingCourseId.value)');
     expect(src).toContain('@show-cancel-confirm="openCancelConfirm"');
     expect(src).toContain('historySessionId.value != null ? lessonStatusBadge(cancelTargetSession.value)');
   });

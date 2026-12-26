@@ -132,19 +132,30 @@ export function resolveClickedSessionRow(sessions, clickedId, dateYmd, startTime
     && String(r.session_date || r.SessionDate || '').slice(0, 10) === targetYmd) ?? null;
 }
 
-/** What the confirm showed about a lesson: enough to see it was moved, retimed or marked since. */
-export function lessonSnapshot(row) {
+/** What the confirm showed about a lesson: enough to see it was moved, retimed, reassigned or marked since. */
+export function lessonSnapshot(row, fallbackCourseId = null) {
   if (!row?.id) return null;
   const hm = (v) => String(v || '').slice(0, 5);
-  return { id: row.id, session_date: String(row.session_date || row.SessionDate || '').slice(0, 10),
-    start_time: hm(row.start_time || row.StartTime), end_time: hm(row.end_time || row.EndTime), status: String(row.status || 'scheduled').toLowerCase() };
+  const rawCourseId = row.student_class_id ?? row.StudentClassID ?? fallbackCourseId;
+  const courseId = rawCourseId != null && rawCourseId !== '' && Number.isFinite(Number(rawCourseId)) && Number(rawCourseId) > 0
+    ? Number(rawCourseId)
+    : null;
+  return {
+    id: row.id,
+    session_date: String(row.session_date || row.SessionDate || '').slice(0, 10),
+    start_time: hm(row.start_time || row.StartTime),
+    end_time: hm(row.end_time || row.EndTime),
+    status: String(row.status || 'scheduled').toLowerCase(),
+    ...(courseId != null ? { student_class_id: courseId } : {}),
+  };
 }
 
-/** The lesson shown in the confirm is still the one about to be written: same id, date, time and status. */
-export function sameLessonAsConfirmed(row, confirmed) {
-  const now = lessonSnapshot(row);
-  return !!now && !!confirmed?.id && String(now.id) === String(confirmed.id)
-    && ['session_date', 'start_time', 'end_time', 'status'].every((k) => now[k] === lessonSnapshot(confirmed)[k]);
+/** The lesson shown in the confirm is still the one about to be written: same id, contract, date, time and status. */
+export function sameLessonAsConfirmed(row, confirmed, fallbackCourseId = null) {
+  const now = lessonSnapshot(row, fallbackCourseId);
+  const prev = lessonSnapshot(confirmed, fallbackCourseId);
+  return !!now && !!prev?.id && String(now.id) === String(prev.id)
+    && ['session_date', 'start_time', 'end_time', 'status', 'student_class_id'].every((k) => now[k] === prev[k]);
 }
 
 /** in-app #690: names the lesson a cancel will hit, so a wrong target is visible before the click. */

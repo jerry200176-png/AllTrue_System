@@ -200,3 +200,6 @@ const overlapping = [
 assert.equal(resolveClickedSessionRow(overlapping, 72, '2026-12-26', '17:00', true).id, 72, 'two lessons at one time: the cell\'s own id decides');
 assert.equal(sameLessonAsConfirmed({ ...twoADay[1], start_time: '18:00', end_time: '20:00' }, lessonSnapshot(twoADay[1])), false, 'retimed on the same day since the confirm opened');
 assert.equal(sameLessonAsConfirmed({ ...twoADay[1], start_time: '17:00:00', end_time: '19:00:00' }, lessonSnapshot(twoADay[1])), true, 'seconds in the time are not a change');
+assert.equal(lessonSnapshot(twoADay[1], 88).student_class_id, 88, 'falls back to the editing contract id when row omits it');
+assert.equal(sameLessonAsConfirmed({ ...twoADay[1], student_class_id: 99 }, lessonSnapshot(twoADay[1], 88), 88), false, 'reassigned to another contract since the confirm opened');
+assert.equal(sameLessonAsConfirmed({ ...twoADay[1], start_time: '17:00' }, lessonSnapshot({ ...twoADay[1], start_time: '' }, 88), 88), false, 'blank start_time filled since the confirm opened');

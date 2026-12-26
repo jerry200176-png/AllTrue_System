@@ -69,7 +69,7 @@ it('does not load while closed or without a session', async () => {
 
 it('the calendar opens the history of the clicked occurrence, not the base slot (two lessons on one date)', () => {
   const page = readFileSync(resolve(__dirname, '../../../pages/SmartCalendar.vue'), 'utf8');
-  expect(page).toContain('  const clickedSession = findSessionRowForCell(course, fullDateStr);\n  historySessionId.value = clickedSession?.id ?? null;');
+  expect(page).toContain('  openedFromCell.value = fromCell === true;\n  historySessionId.value = openedFromCell.value ? (course.class_session_id || null) : (findSessionRowForCell(course, fullDateStr)?.id ?? null);');
   expect(page).toContain('@history="showModal = false; historyOpen = true"');
   const rows = [
     { id: 701, session_date: '2026-11-20', start_time: '10:00', status: 'scheduled' },
