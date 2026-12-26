@@ -88,11 +88,12 @@ final class HeldClassSessionOverlap
         return StudentClass::query()->whereKey($id)->first(['ID', 'StudentID', 'PackageID']);
     }
 
-    /** Every overlapping pair once, `mine` being the older lesson; one campus's students, or everyone. */
-    public function pairs(?int $campusId = null): Builder
+    /** Every overlapping pair once, `mine` being the older lesson; one campus's students, one older lesson, or everyone. */
+    public function pairs(?int $campusId = null, ?int $lessonId = null): Builder
     {
         $mine = DB::table('ClassSession as a')->join('StudentClass as ac', 'ac.ID', '=', 'a.StudentClassID')
             ->whereIn('a.Status', ClassSession::HELD_STATUSES)
+            ->when($lessonId !== null, static fn ($q) => $q->where('a.id', $lessonId))
             ->when($campusId !== null, static fn ($q) => $q->join('Student as s', 's.id', '=', 'ac.StudentID')->where('s.CampusID', $campusId))
             ->selectRaw('a.id AS lesson_id, a.StudentClassID AS student_class_id, ac.StudentID AS student_id, a.SessionDate AS lesson_date, '
                 . 'SUBSTRING(a.StartTime, 1, 5) AS start_hm, SUBSTRING(a.EndTime, 1, 5) AS end_hm, ' . self::groupPlanSql('ac.PackageID') . ' AS group_plan_id');

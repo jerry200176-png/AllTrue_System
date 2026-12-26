@@ -16,6 +16,7 @@ use App\Services\Scheduling\ContractScheduleCensus;
 use App\Services\Scheduling\ContractScheduleUsedUpCensus;
 use App\Services\Scheduling\ScheduleTeacherParityCensus;
 use App\Services\ScheduleGuardService;
+use App\Services\SharedPackagePlanningService;
 use App\Services\SubstituteScheduleService;
 use App\Support\AppClockSql;
 use App\Support\AttendanceStatus;
@@ -553,6 +554,91 @@ class VerifyBugReproductions extends Command
                 'label' => 'Pairs of held lessons of one student that overlap in time, on any contracts (same-start subjects of one group plan excluded)',
                 'issue' => '#6665', 'enforced' => false,
                 'census' => HeldClassSessionOverlap::class,
+            ],
+            [
+                // #6590 item 9: the future half of student_two_held_lessons_same_slot. One student booked into two scheduled
+                // lessons that overlap from today on (any contracts). Two subjects of one group plan that start together are one
+                // lesson (FR-003) and are not counted. Observe-only; a count of pairs.
+                'key' => 'student_two_scheduled_lessons_overlap',
+                'label' => 'Pairs of scheduled lessons from today on that one student has at overlapping times, on any contracts (same-start subjects of one group plan excluded)',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM ClassSession a
+                          JOIN StudentClass ac ON ac.ID = a.StudentClassID
+                          JOIN StudentClass bc ON bc.StudentID = ac.StudentID
+                          JOIN ClassSession b ON b.StudentClassID = bc.ID AND b.SessionDate = a.SessionDate AND b.id > a.id
+                          WHERE a.SessionDate >= CAST(:app_today AS DATE)
+                            AND LOWER(TRIM(COALESCE(a.Status, ''))) = 'scheduled'
+                            AND LOWER(TRIM(COALESCE(b.Status, ''))) = 'scheduled'
+                            AND SUBSTRING(b.StartTime, 1, 5) < SUBSTRING(a.EndTime, 1, 5)
+                            AND SUBSTRING(b.EndTime, 1, 5) > SUBSTRING(a.StartTime, 1, 5)
+                            AND NOT (COALESCE(ac.PackageID, 0) > 0
+                                     AND COALESCE(bc.PackageID, 0) = COALESCE(ac.PackageID, 0)
+                                     AND SUBSTRING(a.StartTime, 1, 5) = SUBSTRING(b.StartTime, 1, 5)
+                                     AND EXISTS (SELECT 1 FROM course_packages gp WHERE gp.id = ac.PackageID
+                                                 AND LOWER(TRIM(COALESCE(gp.class_type, ''))) IN ('" . implode("','", SharedPackagePlanningService::GROUP_CLASS_TYPES) . "')))",
+            ],
+            [
+                // #6590 item 8: shared count-package held lessons (on or after the 2026-04-15 package ledger launch)
+                // carrying no net package_session_ledger debit. Group packages debit once per (SessionDate, HH:MM) slot
+                // (FR-003), matching PackageDeductionService::slotNet (including ledger entries whose original member
+                // later left the package); non-group packages debit per lesson. Monthly and disabled packages are excluded.
+                // An attended or late lesson must be debited, except one a matched swipe made up on a day without a lesson
+                // (Note 'manual-match', PendingSwipeController::createSessionFromSwipe): that is self-study. A `completed` one
+                // may be left uncharged on purpose too (a matched swipe, or a lesson moved into the package; whether `completed`
+                // debits is an open billing decision). Both count only when the course ledger still carries their debit:
+                // charged on the course, missing on the package. That debit must be the lesson's own contract's
+                // (PackageDeductionService::chargedLessons); it is net minutes when every event records them, else the event count
+                // (a NULL means a whole lesson), so a part-lesson give-back mixed with NULL minutes is NOT covered.
+                'key' => 'package_under_debit',
+                'label' => 'Shared count-package attended/late (or course-debited completed) lessons/group slots since 2026-04-15 with no net package_session_ledger debit',
+                'issue' => '#6590', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM (
+                            SELECT
+                              p.id AS package_id,
+                              CASE WHEN LOWER(TRIM(COALESCE(p.class_type, ''))) IN ('one_on_two','one_on_three','one_on_many','tutoring')
+                                   THEN CONCAT('g:', cs.SessionDate, ' ', COALESCE(SUBSTRING(cs.StartTime, 1, 5), ''))
+                                   ELSE CONCAT('s:', cs.id)
+                              END AS charge_unit,
+                              CASE WHEN LOWER(TRIM(COALESCE(p.class_type, ''))) IN ('one_on_two','one_on_three','one_on_many','tutoring')
+                                   THEN 1 ELSE 0
+                              END AS is_group,
+                              cs.SessionDate AS session_date,
+                              COALESCE(SUBSTRING(cs.StartTime, 1, 5), '') AS start_hm,
+                              MIN(cs.id) AS sample_session_id
+                            FROM course_packages p
+                            JOIN StudentClass sc ON sc.PackageID = p.id
+                            JOIN ClassSession cs ON cs.StudentClassID = sc.ID
+                            WHERE COALESCE(p.enabled, 1) = 1
+                              AND LOWER(TRIM(COALESCE(NULLIF(p.billing_mode, ''), 'count'))) = 'count'
+                              AND cs.SessionDate >= '2026-04-15'
+                              AND ((LOWER(TRIM(COALESCE(cs.Status, ''))) IN ('attended', 'late') AND TRIM(COALESCE(cs.Note, '')) <> 'manual-match')
+                                   OR (LOWER(TRIM(COALESCE(cs.Status, ''))) IN ('attended', 'late', 'completed')
+                                       AND (SELECT IF(SUM(d.minutes IS NULL) = 0,
+                                                       SUM(CASE d.event_type WHEN 'deduct' THEN d.minutes WHEN 'reverse' THEN -d.minutes ELSE 0 END),
+                                                       SUM(CASE d.event_type WHEN 'deduct' THEN 1 WHEN 'reverse' THEN -1 ELSE 0 END))
+                                            FROM session_deduction_ledger d
+                                            WHERE d.class_session_id = cs.id AND d.student_class_id = cs.StudentClassID) > 0))
+                            GROUP BY p.id, charge_unit, is_group, cs.SessionDate, start_hm
+                          ) u
+                          WHERE (
+                            u.is_group = 0
+                            AND COALESCE((
+                              SELECT SUM(l.delta)
+                              FROM package_session_ledger l
+                              WHERE l.package_id = u.package_id
+                                AND l.class_session_id = u.sample_session_id
+                            ), 0) >= 0
+                          ) OR (
+                            u.is_group = 1
+                            AND COALESCE((
+                              SELECT SUM(l.delta)
+                              FROM package_session_ledger l
+                              JOIN ClassSession cs2 ON cs2.id = l.class_session_id
+                              WHERE l.package_id = u.package_id
+                                AND cs2.SessionDate = u.session_date
+                                AND COALESCE(SUBSTRING(cs2.StartTime, 1, 5), '') = u.start_hm
+                            ), 0) >= 0
+                          )",
             ],
         ];
     }

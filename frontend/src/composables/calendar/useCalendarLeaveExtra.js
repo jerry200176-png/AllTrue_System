@@ -19,6 +19,7 @@ export function useCalendarLeaveExtra({
   toastRef,
   onLeaveShiftSuccess,
   onLeaveCommitted,
+  onExtraCommitted,
 }) {
   const getStudentName = (sid) => {
     const s = allStudents.value.find((x) => x.id === sid);
@@ -440,6 +441,7 @@ export function useCalendarLeaveExtra({
       return;
     }
     const tuple = { ...extraTuple.value };
+    const submitted = extraForm.value;
     const requestKey = extraRequestKey.value;
     const generation = extraModalGeneration;
     const ownsRequest = () => showExtraModal.value && requestKey === extraRequestKey.value && generation === extraModalGeneration;
@@ -470,6 +472,7 @@ export function useCalendarLeaveExtra({
       return;
     }
 
+    onExtraCommitted?.(submitted, tuple);
     if (!ownsRequest()) { await loadCourses(); return; }
     showExtraModal.value = false;
     alert(body?.message || '加課建立完成，老師上課後需填寫評量表');

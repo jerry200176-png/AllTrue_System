@@ -92,6 +92,10 @@ Route::middleware(['super_admin', 'require_password_change'])->group(function ()
     // #6627: super_admin-only dry-run-by-default resolution for manual_review duplicate-session groups.
     Route::post('admin/duplicate-sessions/p2-review/{groupId}/manual-resolve', [AdminDuplicateSessionController::class, 'manualResolveP2Review']);
     Route::post('admin/duplicate-sessions/p2-review/{groupId}/manual-resolve/undo', [AdminDuplicateSessionController::class, 'undoManualResolveP2Review']);
+    // #6665: head-office corrections of held lessons, previews by default.
+    Route::post('admin/lessons/keep-one', [\App\Http\Controllers\ClassSessionHqCorrectionController::class, 'keepOne']);
+    Route::post('admin/lessons/{id}/move-from-waived', [\App\Http\Controllers\ClassSessionHqCorrectionController::class, 'moveFromWaived'])->whereNumber('id');
+    Route::post('admin/lessons/{id}/move-from-waived/undo', [\App\Http\Controllers\ClassSessionHqCorrectionController::class, 'undoMoveFromWaived'])->whereNumber('id');
 });
 
 // ── Duplicate Sessions P2 Review (director + super_admin) ──

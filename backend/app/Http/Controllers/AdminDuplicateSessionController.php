@@ -228,6 +228,15 @@ class AdminDuplicateSessionController extends Controller
             &$voidedSignInCount,
             &$affectedStudentClassIds
         ) {
+            // Reset out-parameters on every retry attempt after a deadlock (#6687).
+            $conflict = false;
+            $cancelledCount = 0;
+            $alreadyCancelledCount = 0;
+            $keptSessionIds = [];
+            $reversedCount = 0;
+            $voidedLearningRecordCount = 0;
+            $voidedSignInCount = 0;
+            $affectedStudentClassIds = [];
             // Two saves on one group must serialize: lock EVERY reviewed session (both sides) by primary key in
             // ascending id order before deciding, then re-derive the group. The pre-transaction read may be stale
             // (a concurrent save keeping the other side), so nothing below trusts it. Primary-key locks only:
@@ -323,7 +332,7 @@ class AdminDuplicateSessionController extends Controller
                 SessionDeductionService::recomputeCounters((int) $studentClassId);
                 DB::table('StudentClass')->where('ID', $studentClassId)->update(['Stop' => (int) $stops[$studentClassId]]);
             }
-        });
+        }, \App\Support\DeadlockRetry::ATTEMPTS);
 
         if ($conflict) {
             return response()->json(['message' => self::ALREADY_RESOLVED_MESSAGE], 409);

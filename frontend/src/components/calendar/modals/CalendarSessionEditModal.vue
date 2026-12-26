@@ -114,7 +114,7 @@
           </template>
         </div>
         <div v-if="!session.isTeacher && session.cancelState.show" class="cancel-session-confirm">
-          <p>確定取消這堂課？<br><small>取消後仍可從本視窗安全復原；系統會先檢查是否有新變更或衝堂。</small></p>
+          <p data-testid="calendar-cancel-target">確定取消 {{ session.cancelTargetLabel }} 這堂課？<br><small>取消後仍可從本視窗安全復原；系統會先檢查是否有新變更或衝堂。</small></p>
           <div class="cancel-session-confirm-btns">
             <button class="action-btn" style="background:var(--ds-canvas-soft);color:var(--ds-ink);" @click="$emit('dismiss-cancel-confirm')">不取消</button>
             <button class="action-btn cancel-session" :disabled="session.cancelState.loading" @click="$emit('confirm-cancel')">
@@ -322,6 +322,7 @@ const props = defineProps({
       isTeacher: false,
       featureSubstituteV2: false,
       canCancelSession: false,
+      cancelTargetLabel: '',
       cancelState: { show: false, loading: false },
       recovery: { loading: false, available: false, reason: '', submitting: false },
       editingException: false,

@@ -65,7 +65,10 @@
 | PATCH | `api/v1/admin/duplicate-sessions/p2-review/{groupId}` | `AdminDuplicateSessionController@patchP2Review` | role+campus |
 | POST | `api/v1/admin/duplicate-sessions/p2-review/{groupId}/manual-resolve` | `AdminDuplicateSessionController@manualResolveP2Review` | role |
 | POST | `api/v1/admin/duplicate-sessions/p2-review/{groupId}/manual-resolve/undo` | `AdminDuplicateSessionController@undoManualResolveP2Review` | role |
+| POST | `api/v1/admin/lessons/keep-one` | `ClassSessionHqCorrectionController@keepOne` | role |
 | POST | `api/v1/admin/lessons/mark-not-held` | `ClassSessionController@markNotHeld` | role+campus |
+| POST | `api/v1/admin/lessons/{id}/move-from-waived` | `ClassSessionHqCorrectionController@moveFromWaived` | role |
+| POST | `api/v1/admin/lessons/{id}/move-from-waived/undo` | `ClassSessionHqCorrectionController@undoMoveFromWaived` | role |
 | GET | `api/v1/admin/pop-inapp-agent-clients` | `PopInappApiClientController@index` | role |
 | POST | `api/v1/admin/pop-inapp-agent-clients` | `PopInappApiClientController@store` | role |
 | DELETE | `api/v1/admin/pop-inapp-agent-clients/{id}` | `PopInappApiClientController@destroy` | role |

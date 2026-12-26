@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Invoice;
 use App\Services\BusinessDigestService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
@@ -110,7 +111,7 @@ class OpsBusinessDigestTest extends TestCase
         $this->assertGreaterThanOrEqual(1, $m['retention']['no_upcoming_students']);
     }
 
-    public function test_unpaid_active_courses_excludes_tutoring_but_keeps_regular_control(): void
+    public function test_unpaid_bills_exclude_tutoring_but_keep_regular_control(): void
     {
         $studentId = 95011;
         DB::table('Student')->insert([
@@ -124,12 +125,15 @@ class OpsBusinessDigestTest extends TestCase
             'SessionCount' => 8, 'SessionDuration' => 60, 'RemainingSessions' => 8,
             'UsedSessions' => 0, 'Stop' => 0, 'ScheduleMode' => 'count',
         ];
-        DB::table('StudentClass')->insert($base + ['ClassType' => '  TUTORING  ']);
-        DB::table('StudentClass')->insert($base + ['ClassType' => 'one_on_one']);
+        foreach (['  TUTORING  ', 'one_on_one'] as $classType) {
+            $courseId = DB::table('StudentClass')->insertGetId($base + ['ClassType' => $classType]);
+            Invoice::create(['StudentID' => $studentId, 'StudentClassID' => $courseId, 'IssueDate' => now()->toDateString(),
+                'TotalAmount' => 8800, 'PaidAmount' => 0, 'Status' => 'unpaid', 'Note' => '']);
+        }
 
         $metrics = app(BusinessDigestService::class)->metrics(1);
 
-        $this->assertSame(1, $metrics['revenue']['unpaid_active_courses']);
+        $this->assertSame(1, $metrics['revenue']['unpaid_bills']);
     }
 
     public function test_stranded_projection_excludes_tutoring_but_keeps_regular_paid_control(): void

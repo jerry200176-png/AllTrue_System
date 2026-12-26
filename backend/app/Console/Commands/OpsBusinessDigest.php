@@ -38,7 +38,8 @@ class OpsBusinessDigest extends Command
         $this->table(['Signal', 'Value', 'Meaning'], [
             ['revenue_at_risk_sessions', $m['revenue']['stranded_sessions'], 'prepaid sessions owed, not scheduled ahead (#1062)'],
             ['revenue_at_risk_amount', $m['revenue']['stranded_amount'], 'estimated NT$ owed (Rate x remaining)'],
-            ['unpaid_active_courses', $m['revenue']['unpaid_active_courses'], 'active courses flagged unpaid / low-remaining'],
+            ['unpaid_bills', $m['revenue']['unpaid_bills'], 'same count as the 未繳 filter in 帳務中心 (#6679)'],
+            ['awaiting_confirmation_bills', $m['revenue']['awaiting_confirmation_bills'], 'reported paid, waiting for the director to confirm'],
             ['retention_risk_students', $m['retention']['no_upcoming_students'], 'active students with NO session in next 14 days'],
             ['  ├ dormant_prepaid_students', $m['retention']['dormant_prepaid_students'], 'of those: hold paid balance, not scheduled (#1152)'],
             ['  ├ dormant_recoverable_ntd', $m['retention']['dormant_prepaid_recoverable_ntd'], 'est NT$ recoverable if re-scheduled/retained'],

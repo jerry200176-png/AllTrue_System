@@ -773,7 +773,7 @@ const PAGES = [
     names: ['歐陽子安', '林宥辰'],
     allNames: false,
     rows: [],
-    touch: ['[data-guide="learning-header"] button', '.lr-group [data-slot="collapsible-group-toggle"]', '.lr-subject-show-all'],
+    touch: ['[data-guide="learning-header"] button', '.lr-group [data-slot="collapsible-group-toggle"]', '.lr-subject-show-all', '.lr-table-row [data-slot="button"]'],
     mock: async page => {
       await installApiMocks(page, 'normal', 'learning');
       const record = (id, student_id, student_name, Subject, Status, SessionDate) => ({
@@ -806,6 +806,15 @@ const PAGES = [
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
       await expect(group.locator('.lr-subject-header').first()).toBeVisible();
       await expect(group.locator('[data-slot="status-badge"]').first()).toBeVisible();
+      // The records inside a subject are one shared Table: semantic parts, a name that never breaks, 44px row actions, one badge per status cell.
+      const table = group.locator('[data-slot="table"]').first();
+      await expect(table).toBeVisible();
+      await expect(table.locator('thead th').first()).toBeAttached();
+      await expect(group.locator('.lr-table-row .lr-student-name').first()).toHaveCSS('white-space', 'nowrap');
+      for (const button of await group.locator('.lr-table-row [data-slot="button"]').all()) {
+        expect((await button.boundingBox()).height).toBeGreaterThanOrEqual(44);
+      }
+      await expect(group.locator('.lr-table-row').first().locator('.status-tag[data-slot="status-badge"]')).toHaveCount(1);
       await toggle.click();
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
       await expect(group.locator('.lr-subject-header').first()).toBeHidden();

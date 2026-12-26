@@ -687,7 +687,7 @@ assert.equal(
   assert.equal(String(lockedRows[0].teacher_id), '41', 'the assessment author keeps the lesson over a stray pin');
 }
 
-// #4907: the standalone-exception branch keeps the assessment author too.
+// #4907: the standalone-exception branch keeps the assessment author too, and preserves materialized class_session_id (#6685).
 {
   const rows = merge({
     courses: [],
@@ -698,4 +698,14 @@ assert.equal(
     exceptions: [{ id: 611, status: 'scheduled', schedule_date: '2026-05-10', student_course_id: 382, student_id: 1205, start_time: '15:00', end_time: '17:00', teacher_id: 99, original_schedule_id: 610 }],
   });
   assert.ok(rows.length >= 1 && rows.every((row) => String(row.teacher_id) === '41'), 'exception teacher must not relabel a locked lesson');
+  assert.equal(rows[0].class_session_id, 7001, 'standalone exception backed by a materialized session keeps its class_session_id');
+
+  const unmaterialized = merge({
+    courses: [],
+    allCourses: [baseCourse],
+    sessionDatesByCourseId: {},
+    exceptions: [{ id: 612, status: 'scheduled', schedule_date: '2026-05-10', student_course_id: 382, student_id: 1205, start_time: '15:00', end_time: '17:00', teacher_id: 99 }],
+  });
+  assert.equal(unmaterialized.length, 1);
+  assert.equal(unmaterialized[0].class_session_id, null, 'genuinely unmaterialized exception still has null class_session_id');
 }

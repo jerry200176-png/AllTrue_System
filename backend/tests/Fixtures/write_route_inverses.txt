@@ -56,7 +56,10 @@ POST api/v1/accounting/notes
 POST api/v1/admin/campuses
 POST api/v1/admin/duplicate-sessions/p2-review/{groupId}/manual-resolve => POST api/v1/admin/duplicate-sessions/p2-review/{groupId}/manual-resolve/undo (dedicated audit-bound undo restoring exact session status/note, Stop, and exact reversed ledger entries without touching historical voided artifacts)
 POST api/v1/admin/duplicate-sessions/p2-review/{groupId}/manual-resolve/undo => POST api/v1/admin/duplicate-sessions/p2-review/{groupId}/manual-resolve (re-resolve via fresh preview_token when eligible)
+POST api/v1/admin/lessons/keep-one => POST api/v1/admin/duplicate-sessions/p2-review/{groupId}/manual-resolve/undo (with the group_id and correlation_id it returned: lesson, sign-in, learning record, debits and counts as before)
 POST api/v1/admin/lessons/mark-not-held => POST api/v1/class-sessions/{id}/restore
+POST api/v1/admin/lessons/{id}/move-from-waived => POST api/v1/admin/lessons/{id}/move-from-waived/undo
+POST api/v1/admin/lessons/{id}/move-from-waived/undo => POST api/v1/admin/lessons/{id}/move-from-waived (move it again after a fresh preview)
 POST api/v1/admin/pop-inapp-agent-clients
 POST api/v1/admin/qa/parent-fixture
 POST api/v1/admin/qa/parent-fixture/session

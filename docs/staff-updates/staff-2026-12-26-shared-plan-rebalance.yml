@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-26-shared-plan-rebalance
+    published_at: "2026-12-26"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 共用方案續課後排得到課
+    summary: 某一科上過很多堂時，平均排課也會把剩下的堂數排給它。
+    items:
+      - category: fixed
+        text: 平均排課依各科每週時段輪流排，排到方案剩餘堂數為止。
+      - category: fixed
+        text: 增加方案總堂數時，不會再取消已經排好的課。
+    source_refs:
+      - "changelog:2026-12-26:shared-pool-member-row-cap"
