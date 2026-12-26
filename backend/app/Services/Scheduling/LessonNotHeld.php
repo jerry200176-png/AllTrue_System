@@ -118,12 +118,16 @@ final class LessonNotHeld
         }, $session];
     }
 
+    /**
+     * A debit counts as given back only by a reversal of the same contract and the same minutes (NULL = a whole lesson), so
+     * a partial reversal, or one booked on another contract, still refuses the lesson.
+     */
     private function isDeducted(int $id): bool
     {
-        $net = DB::table('session_deduction_ledger')->where('class_session_id', $id)
-            ->selectRaw("COALESCE(SUM(CASE WHEN event_type = 'deduct' THEN 1 ELSE -1 END), 0) as net")->value('net');
-
-        return (int) $net > 0 || (int) PackageSessionLedger::query()->where('class_session_id', $id)->sum('delta') < 0;
+        return DB::table('session_deduction_ledger')->where('class_session_id', $id)->groupBy('student_class_id', 'minutes')
+            ->havingRaw("SUM(CASE event_type WHEN 'deduct' THEN 1 WHEN 'reverse' THEN -1 ELSE 0 END) > 0")->select('student_class_id')->get()->isNotEmpty()
+            || PackageSessionLedger::query()->where('class_session_id', $id)->groupBy('package_id')
+                ->havingRaw('SUM(delta) < 0')->select('package_id')->get()->isNotEmpty();
     }
 
     private function isRestorable(int $courseId): bool

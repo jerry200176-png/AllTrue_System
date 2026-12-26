@@ -210,6 +210,24 @@ final class LessonNotHeldTest extends TestCase
         $this->write($debited, null);
     }
 
+    /** Only a reversal of the same contract and minutes gives a debit back; NULL minutes is a whole lesson. */
+    public function test_a_debit_that_was_only_partly_given_back_is_refused(): void
+    {
+        [$course, $renewal] = [$this->course(), $this->course()];
+        foreach ([[[120, 60], $course, true], [[null, 60], $course, true], [[null, null], $renewal, true], [[60, 60], $course, false], [[null, null], $course, false]]
+            as $i => [[$taken, $back], $reversedOn, $refused]) {
+            $lesson = $this->lesson($course, -20 - $i);
+            $this->debit($course, $lesson, 'deduct', $taken);
+            $this->debit($reversedOn, $lesson, 'reverse', $back);
+            $this->write($lesson, $refused ? LessonNotHeld::DEDUCTED : null);
+        }
+        // An event that is neither takes nothing off a debit.
+        $lesson = $this->lesson($course, -30);
+        $this->debit($course, $lesson, 'deduct');
+        $this->debit($course, $lesson, 'note');
+        $this->write($lesson, LessonNotHeld::DEDUCTED);
+    }
+
     public function test_the_wrong_day_status_or_contract_is_refused(): void
     {
         $course = $this->course();
@@ -398,10 +416,10 @@ final class LessonNotHeldTest extends TestCase
             'SessionDate' => $lesson->SessionDate, 'Status' => 'draft', 'Content' => '', 'VoidedAt' => $voidedAt, 'created_at' => now(), 'updated_at' => now()]);
     }
 
-    private function debit(StudentClass $course, ClassSession $lesson, string $event): void
+    private function debit(StudentClass $course, ClassSession $lesson, string $event, ?int $minutes = null): void
     {
         DB::table('session_deduction_ledger')->insert(['student_class_id' => $course->ID, 'class_session_id' => $lesson->id,
-            'event_type' => $event, 'source' => 'attendance', 'created_at' => now(), 'updated_at' => now()]);
+            'event_type' => $event, 'minutes' => $minutes, 'source' => 'attendance', 'created_at' => now(), 'updated_at' => now()]);
     }
 
     private function creditTransfer(StudentClass $source, StudentClass $target): void
