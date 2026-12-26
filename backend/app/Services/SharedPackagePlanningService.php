@@ -183,6 +183,28 @@ class SharedPackagePlanningService
         return !$joins && ($available ?? $this->manualAvailable($package, $this->summarize($package))) === 0;
     }
 
+    /**
+     * The lesson 補排 pulls to a new date and time, out of those it may move (latest first); null: it adds one, if there is room.
+     * In a group plan a subject's lesson gives its slot free only when no other subject has it. A full plan therefore moves
+     * only such a lesson, whatever else waits to be booked. A lesson that has already ended is recorded all the same.
+     *
+     * @param Collection<int, ClassSession> $movable
+     */
+    public function lessonToMove(StudentClass $course, Collection $movable, string $date, string $startTime, bool $awaitsBooking, bool $ended): ?ClassSession
+    {
+        $package = (int) $course->getAttribute('PackageID') > 0
+            ? CoursePackage::query()->whereKey($course->getAttribute('PackageID'))->where('student_id', (int) $course->getAttribute('StudentID'))->first() : null;
+        if ($package !== null && in_array((string) $package->class_type, self::GROUP_CLASS_TYPES, true)
+            && $this->isSharedPackage($package) && $this->overPlanIfAdded($package, $date, $startTime)) {
+            $alone = $movable->first(static fn (ClassSession $row): bool => !Scheduling\ReleasedClassSession::sharesGroupSlot($course, $row));
+            if ($alone !== null || !$ended) {
+                return $alone;
+            }
+        }
+
+        return $awaitsBooking ? null : $movable->first();
+    }
+
     public function summarize(CoursePackage $package, int $additionalPlanned = 0): array
     {
         return $this->summarizeMany(collect([$package]), [$package->getKey() => max(0, $additionalPlanned)])[(int) $package->getKey()];

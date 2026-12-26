@@ -4299,6 +4299,7 @@ class StudentClassController extends Controller
 
                 if ($isSessionMode && $movableSession) {
                     $movedFromDate = ContractSessionSchedule::normalizeDateString($movableSession->SessionDate);
+                    $movedFrom = clone $movableSession;
                     $classSession = $movableSession;
                     $classSession->SessionDate = $sessionDate;
                     $classSession->StartTime = $startTime;
@@ -4328,7 +4329,7 @@ class StudentClassController extends Controller
                 }
             }
 
-            if ($adds && $movedFromDate === null) ReleasedClassSession::take($studentClass, $classSession); // #6686
+            if ($adds) ReleasedClassSession::take($studentClass, $classSession, $movedFrom ?? null); // #6686
 
             // R84: ClassSessionObserver::updating() auto-recomputes this for the
             // $existing/$movableSession branches above (already-persisted rows).
@@ -4791,11 +4792,11 @@ class StudentClassController extends Controller
             // (made up, moved, or set off the fixed schedule) stays put, so a second 補排 cannot undo the first.
             // #6686: while a cancelled lesson waits to be booked again, 補排 adds that lesson instead of pulling another one here.
             $awaitsBooking = $studentClass && ReleasedClassSession::awaitsBooking($studentClass);
-            $movableSession = $awaitsBooking ? null : $movableQuery
-                ->orderBy('SessionDate', 'desc')
-                ->orderBy('StartTime', 'desc')
-                ->get()
-                ->first(fn (ClassSession $row) => $this->systemMayMoveSession($row));
+            $movable = $movableQuery->orderBy('SessionDate', 'desc')->orderBy('StartTime', 'desc')->get()
+                ->filter(fn (ClassSession $row) => $this->systemMayMoveSession($row));
+            $ended = $studentClass && Carbon::parse($sessionDate . ' ' . $startTime)->addMinutes(max(1, (int) $studentClass->getAttribute('SessionDuration')))->lte(Carbon::now());
+            $movableSession = $studentClass ? app(SharedPackagePlanningService::class)
+                ->lessonToMove($studentClass, $movable, $sessionDate, $startTime, $awaitsBooking, $ended) : $movable->first();
 
             $packageHasCapacity = true;
             $isSharedPackage = false;
@@ -4812,7 +4813,6 @@ class StudentClassController extends Controller
                     // Founder 2026-12-04: a new future lesson past what the shared plan has left waits for the renewal.
                     // A past lesson being recorded is judged in addSession, where it is marked taught.
                     // Only a lesson that has already ended is exempt here (a lesson still running is a planned one).
-                    $ended = Carbon::parse($sessionDate . ' ' . $startTime)->addMinutes(max(1, (int) $studentClass->getAttribute('SessionDuration')))->lte(Carbon::now());
                     $packageHasCapacity = $ended || !app(SharedPackagePlanningService::class)->overPlanIfAdded($package, $sessionDate, $startTime);
                 } elseif ($package) {
                     $memberIds = StudentClass::query()->where('PackageID', $packageId)->pluck('ID');

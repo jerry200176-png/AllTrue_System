@@ -588,14 +588,72 @@ final class CancelOnlyReleasesLessonTest extends TestCase
     /** The restored subject has its lesson, so in a full plan 補排 moves one as usual instead of answering "full" for the other's mark. */
     public function test_a_restored_group_lesson_leaves_nothing_to_book_again(): void
     {
-        [, $members, $rows] = $this->groupPlan(4);
+        [$plan, $members, $rows] = $this->groupPlan(4);
         foreach ($rows['2027-01-01'] as $lesson) {
             $this->cancel($lesson)->assertOk();
         }
         $this->restore($rows['2027-01-01'][0]);
         $this->assertCount(1, $this->held($members[1]));
         $this->book($members[0], '2026-12-30');
-        $this->assertSame(['12-30', '01-01', '01-08', '01-15'], $this->planned($members[0]));
+        // 01-01 is the only slot the subject has alone; its lesson moves, and the other subject's lessons stay.
+        $this->assertSame(['12-30', '01-08', '01-15', '01-22'], $this->planned($members[0]));
+        $this->assertSame(['01-08', '01-15', '01-22'], $this->planned($members[1]));
+        $this->assertCount(4, $this->groupSlots($members));
+        $this->assertSame(0, LessonNotHeld::inPool($plan->fresh()), 'the cancelled group lesson is the one on 12-30 now');
+    }
+
+    /** One subject's lesson frees its group slot only when no other subject has it: a full plan refuses, and changes nothing. */
+    public function test_a_full_group_plan_does_not_move_a_lesson_out_of_a_shared_slot(): void
+    {
+        [$plan, $members] = $this->groupPlan(4);
+        $before = ClassSession::orderBy('id')->get()->toArray();
+        $body = ['session_date' => '2026-12-30', 'start_time' => '20:00', 'duration_minutes' => 60];
+        $this->http()->postJson("/api/v1/student-classes/{$members[0]->ID}/add-session/check", $body)->assertOk()->assertJsonPath('error_code', 'SESSIONS_FULL');
+        $this->http()->postJson("/api/v1/student-classes/{$members[0]->ID}/add-session", $body)->assertStatus(409)->assertJsonPath('error_code', 'SESSIONS_FULL');
+        $this->assertSame($before, ClassSession::orderBy('id')->get()->toArray());
+
+        $plan->update(['total_sessions' => 5, 'remaining_sessions' => 5]);
+        $this->reload();
+        $this->book($members[0], '2026-12-30');
+        $this->assertCount(5, $this->groupSlots($members), 'one lesson left in the plan: allowed');
+    }
+
+    /** A lesson already taught is still recorded in a full plan: whether the plan has one left is judged as it is marked taught. */
+    public function test_a_taught_lesson_is_still_recorded_in_a_full_group_plan(): void
+    {
+        [, $members] = $this->groupPlan(4);
+        $this->book($members[0], '2026-12-24');
+        $this->assertSame('completed', ClassSession::where('StudentClassID', $members[0]->ID)->where('SessionDate', '2026-12-24')->value('Status'));
+    }
+
+    /** A full plan still lets a subject join a slot another subject already has: the plan has no more lessons than before. */
+    public function test_a_subject_joins_a_slot_of_a_full_group_plan(): void
+    {
+        [, $members, $rows] = $this->groupPlan(4);
+        $rows['2027-01-01'][0]->delete();
+        $this->book($members[0], '2027-01-01');
+        $this->assertCount(4, $this->groupSlots($members));
+        $this->assertContains('01-01', $this->planned($members[0]));
+        $this->assertSame(['01-01', '01-08', '01-15', '01-22'], $this->planned($members[1]));
+    }
+
+    /** The subject still cancelled has no lesson of its own to give up here; with one in a slot it has alone, that one moves. */
+    public function test_the_other_subject_of_a_restored_slot_moves_only_a_lesson_it_has_alone(): void
+    {
+        [, $members, $rows] = $this->groupPlan(4);
+        foreach ($rows['2027-01-01'] as $lesson) {
+            $this->cancel($lesson)->assertOk();
+        }
+        $this->restore($rows['2027-01-01'][0]);
+        $this->http()->postJson("/api/v1/student-classes/{$members[1]->ID}/add-session",
+            ['session_date' => '2026-12-30', 'start_time' => '20:00', 'duration_minutes' => 60])->assertStatus(409);
+        $this->assertSame(['01-08', '01-15', '01-22'], $this->planned($members[1]));
+
+        $rows['2027-01-15'][0]->delete();
+        $this->reload();
+        $this->book($members[1], '2026-12-30');
+        $this->assertSame(['12-30', '01-08', '01-22'], $this->planned($members[1]));
+        $this->assertCount(4, $this->groupSlots($members));
     }
 
     /** @return array<string, array{0: bool}> */
@@ -704,6 +762,16 @@ final class CancelOnlyReleasesLessonTest extends TestCase
         }
 
         return [$plan, $members, $rows];
+    }
+
+    /**
+     * @param list<StudentClass> $members
+     * @return list<string> the different dates and times on which any subject has a lesson
+     */
+    private function groupSlots(array $members): array
+    {
+        return array_values(ClassSession::whereIn('StudentClassID', array_column($members, 'ID'))->where('Status', 'scheduled')->get()
+            ->map(static fn (ClassSession $row): string => $row->SessionDate . ' ' . $row->StartTime)->unique()->all());
     }
 
     private function http(?string $token = null): static

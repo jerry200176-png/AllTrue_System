@@ -60,14 +60,17 @@ final class ReleasedClassSession
      * Records that a lesson a person just added takes the place of the oldest open release of its contract or shared plan.
      * Call it in the transaction that adds the lesson. In a group plan one date and time is one lesson: joining one that
      * another subject already has takes no place, and a cancelled one is open only when no subject has it any more.
+     * A lesson moved here ($movedFrom: as it was) is no new one. It can only take the place of the group slot it left empty,
+     * which another subject had cancelled: that group lesson is the one here now.
      */
-    public static function take(StudentClass $course, ClassSession $lesson): void
+    public static function take(StudentClass $course, ClassSession $lesson, ?ClassSession $movedFrom = null): void
     {
-        if (self::othersInGroupSlot($course, $lesson) !== []) {
+        $group = self::isGroupMember($course);
+        if (($movedFrom !== null && !$group) || self::othersInGroupSlot($course, $lesson) !== []) {
             return;
         }
-        $group = self::isGroupMember($course);
         $oldest = self::releasedRows($course)->where('notHeld', true)->sortBy('releaseMark')
+            ->filter(static fn (ClassSession $row): bool => $movedFrom === null || self::slot($row) === self::slot($movedFrom))
             ->groupBy(static fn (ClassSession $row): string => $group ? implode(' ', self::slot($row)) : (string) $row->getKey())
             ->first(static fn (Collection $rows): bool => self::othersInGroupSlot($course, $rows->firstOrFail()) === []);
         if ($oldest !== null) {
@@ -89,6 +92,12 @@ final class ReleasedClassSession
 
         return (int) $course->PackageID > 0 || (int) $course->SessionCount <= 0
             || ContractScheduleQuota::purchasedRows(ClassSession::query()->where('StudentClassID', $course->getKey())->get())->count() < (int) $course->SessionCount;
+    }
+
+    /** Whether another subject of the group plan has a lesson at this one's date and time too. */
+    public static function sharesGroupSlot(StudentClass $course, ClassSession $lesson): bool
+    {
+        return self::othersInGroupSlot($course, $lesson) !== [];
     }
 
     private static function wouldRefill(StudentClass $course): bool
