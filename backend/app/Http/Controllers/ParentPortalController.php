@@ -6,7 +6,7 @@ use App\Exceptions\SessionAlreadyStartedException;
 use App\Models\LearningRecord;
 use App\Models\LearningRecordFeedback;
 use App\Models\ParentSession;
-use App\Services\FeedbackRecordScope;
+use App\Services\LearningRecordFeedbackScope;
 use App\Services\ParentBinding\ParentBindingObservability;
 use App\Services\ParentBinding\LineSubjectAccessLock;
 use App\Services\ParentBinding\LineSubjectLockTimeoutException;
@@ -712,7 +712,7 @@ class ParentPortalController extends Controller
         $lrTotal      = 0;
         $lrHasMore    = false;
         if (!empty($classIds)) {
-            $lrQuery = LearningRecord::query()->whereIn('id', FeedbackRecordScope::approved()
+            $lrQuery = LearningRecord::query()->whereIn('id', LearningRecordFeedbackScope::approved()
                 ->whereIn('sc.ID', $classIds)->select('lr.id'));
             $lrTotal = $lrQuery->count();
             // In-app #625: by lesson date, not by when it was approved; a batch approval shuffled the parent's list.
@@ -726,7 +726,7 @@ class ParentPortalController extends Controller
 
             $sessionNumbers = LearningRecordController::batchSessionNumbers($recordsRaw);
             $feedbacks = LearningRecordFeedback::whereIn('learning_record_id', $recordsRaw->pluck('id'))
-                ->whereIn('id', FeedbackRecordScope::feedbackIds())
+                ->whereIn('id', LearningRecordFeedbackScope::feedbackIds())
                 ->get()
                 ->keyBy('learning_record_id');
             // 批次載入回覆串 + 員工姓名（避免 N+1），供家長端顯示老師/主任回覆與「有新回覆」紅點。
@@ -1313,7 +1313,7 @@ class ParentPortalController extends Controller
         $progressClassIds = $classes->pluck('ID')->filter()->values()->all();
         $unrepliedFeedbackCount = empty($progressClassIds)
             ? 0
-            : (int) FeedbackRecordScope::eligible()
+            : (int) LearningRecordFeedbackScope::eligible()
                 ->whereIn('sc.ID', $progressClassIds)
                 ->whereNull('lf.id')
                 ->count('lr.id');
@@ -1420,7 +1420,7 @@ class ParentPortalController extends Controller
         $windowStart = Carbon::now()->subDays(89)->startOfDay();
         $windowEnd = Carbon::now()->endOfDay();
 
-        $approvedBase = FeedbackRecordScope::eligible()
+        $approvedBase = LearningRecordFeedbackScope::eligible()
             ->where('sc.StudentID', $student->id)
             ->whereBetween('lr.ApprovedAt', [$windowStart, $windowEnd]);
 

@@ -201,7 +201,7 @@ class BranchHealthService
             return ['available' => false, 'unread_backlog' => 0];
         }
 
-        $unread = FeedbackRecordScope::unreadForDirector($branchId);
+        $unread = LearningRecordFeedbackScope::unreadForDirector($branchId);
 
         return ['available' => true, 'unread_backlog' => (int) $unread];
     }

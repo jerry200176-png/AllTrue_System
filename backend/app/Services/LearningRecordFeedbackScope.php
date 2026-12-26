@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\DB;
  * The unique feedback row per record makes the left join one-to-one.
  * Use this scope for display and actions, never for deletion or retention.
  */
-final class FeedbackRecordScope
+final class LearningRecordFeedbackScope
 {
     public static function approved(): Builder
     {

@@ -8,7 +8,7 @@ use App\Models\LearningRecordFeedbackReply;
 use App\Models\ParentSession;
 use App\Models\Student;
 use App\Models\StudentClass;
-use App\Services\FeedbackRecordScope;
+use App\Services\LearningRecordFeedbackScope;
 use App\Services\FeedbackPushNotifier;
 use App\Services\ParentBinding\ParentGuardianAccessService;
 use App\Services\ParentFeedbackAwaitingService;
@@ -238,7 +238,7 @@ class LearningRecordFeedbackController extends Controller
     {
         $role = (string) $request->attributes->get('auth_role');
         $query = LearningRecordFeedback::query()
-            ->whereIn('id', FeedbackRecordScope::feedbackIds())
+            ->whereIn('id', LearningRecordFeedbackScope::feedbackIds())
             ->with('learningRecord')
             ->orderBy('updated_at', 'desc');
 
@@ -296,7 +296,7 @@ class LearningRecordFeedbackController extends Controller
     public function unreadCount(Request $request)
     {
         $role = (string) $request->attributes->get('auth_role');
-        $query = LearningRecordFeedback::query()->whereIn('id', FeedbackRecordScope::feedbackIds());
+        $query = LearningRecordFeedback::query()->whereIn('id', LearningRecordFeedbackScope::feedbackIds());
 
         if ($role === 'teacher') {
             $teacherId = (int) $request->attributes->get('auth_teacher_id');
@@ -407,7 +407,7 @@ class LearningRecordFeedbackController extends Controller
             }
         }
 
-        $approvedQuery = FeedbackRecordScope::eligible()
+        $approvedQuery = LearningRecordFeedbackScope::eligible()
             ->whereNotNull('lr.ApprovedAt')
             ->whereBetween('lr.ApprovedAt', [$windowStart, $windowEnd]);
 
@@ -575,7 +575,7 @@ class LearningRecordFeedbackController extends Controller
 
         // Authorize the caller before reporting any ownership conflict. Read the
         // same row that we checked, including on an idempotent parent retry.
-        $current = FeedbackRecordScope::eligible()
+        $current = LearningRecordFeedbackScope::eligible()
             ->where('lr.id', $record->getKey())
             ->where('sc.StudentID', $ctx['student_id'])
             ->where('sc.ID', $ctx['student_class_id'])
@@ -634,7 +634,7 @@ class LearningRecordFeedbackController extends Controller
                 return response()->json(['message' => 'Forbidden'], 403);
             }
         }
-        if (!FeedbackRecordScope::eligible()->where('lf.id', $feedback->getKey())->exists()) {
+        if (!LearningRecordFeedbackScope::eligible()->where('lf.id', $feedback->getKey())->exists()) {
             return $this->feedbackConflict();
         }
 

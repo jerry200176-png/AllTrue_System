@@ -7,7 +7,7 @@ use App\Models\Campus;
 use App\Models\LearningRecord;
 use App\Models\ScheduleDiscrepancy;
 use App\Models\User;
-use App\Services\FeedbackRecordScope;
+use App\Services\LearningRecordFeedbackScope;
 use App\Services\StaffCapabilityAuthorizer;
 use App\Models\UserLoginActivity;
 use App\Models\UserCampus;
@@ -905,14 +905,14 @@ class AdoptionInsightsController extends Controller
     {
         // One lesson cohort for both counts. Editing a reply to an older
         // lesson can affect the inbox, never the current week's rate.
-        $totals = FeedbackRecordScope::eligible()
+        $totals = LearningRecordFeedbackScope::eligible()
             ->where('st.CampusID', $branchId)
             ->whereBetween('lr.SessionDate', [$from->toDateString(), $to->toDateString()])
             ->selectRaw('COUNT(*) as approved_count, COUNT(lf.id) as replied_count')
             ->first();
         $approvedCount = (int) $totals->approved_count;
         $repliedCount = (int) $totals->replied_count;
-        $unreadBacklog = FeedbackRecordScope::unreadForDirector($branchId);
+        $unreadBacklog = LearningRecordFeedbackScope::unreadForDirector($branchId);
 
         $replyRate = $approvedCount > 0 ? round(($repliedCount / $approvedCount) * 100, 1) : 0.0;
 
