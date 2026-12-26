@@ -7,7 +7,9 @@ use App\Models\LineParentMessage;
 use App\Models\Student;
 use App\Services\ParentBinding\ParentGuardianAccessService;
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
@@ -50,22 +52,27 @@ final class ParentMessageLog
 
         try {
             $lineUserId = (string) $event['source']['userId'];
-            // studentsForLineUser() can return children of other campuses; this channel may only know its own.
-            $studentIds = $this->access->studentsForLineUser($lineUserId)
-                ->filter(fn ($s) => (int) $s->CampusID === $campusId)
-                ->map(fn ($s) => (int) $s->id)->sort()->values()->all();
+            $studentIds = $this->studentIdsHere($lineUserId, $campusId);
+            $row = [
+                // Not bound here: the masked text only, nothing that points to a person.
+                'line_user_id' => $studentIds === [] ? null : $lineUserId,
+                'student_ids' => $studentIds,
+                'body' => self::mask($studentIds === [] ? $this->withoutStudentNames($body, $campusId) : $body),
+            ];
 
-            // The unique key makes a redelivery a no-op, and so does the empty row left by an unsend or a deleted student.
-            LineParentMessage::query()->createOrFirst(
-                ['campus_id' => $campusId, 'message_id' => $messageId],
-                [
-                    // Not bound here: the masked text only, nothing that points to a person.
-                    'line_user_id' => $studentIds === [] ? null : $lineUserId,
-                    'student_ids' => $studentIds,
-                    'body' => self::mask($studentIds === [] ? $this->withoutStudentNames($body, $campusId) : $body),
-                    'sent_at' => $sentAt,
-                ],
-            );
+            DB::transaction(function () use ($lineUserId, $campusId, $messageId, $studentIds, $row, $sentAt): void {
+                if ($studentIds !== []) {
+                    // Deleting a student takes this lock first, so it either waits and then empties this row, or it is
+                    // already done and the second look sees that. Then only the message id is kept.
+                    Student::query()->whereIn('id', $studentIds)->orderBy('id')->lockForUpdate()->get(['id']);
+                    if (array_diff($studentIds, $this->studentIdsHere($lineUserId, $campusId)) !== []) {
+                        $row = self::erased();
+                    }
+                }
+                LineParentMessage::query()->create($row + ['campus_id' => $campusId, 'message_id' => $messageId, 'sent_at' => $sentAt]);
+            });
+        } catch (UniqueConstraintViolationException) {
+            // A redelivery, or the empty row left by an unsend or a deleted student: what is there stays.
         } catch (\Throwable $e) {
             // The class only: a query error's message contains what the parent wrote.
             Log::error('line.parent_message.store_failed', ['campus_id' => $campusId, 'error_class' => $e::class]);
@@ -90,10 +97,8 @@ final class ParentMessageLog
             if (!Schema::hasTable('line_parent_messages')) {
                 return;
             }
-            // The unsend can arrive before the message. With the switch off nothing new is written, but a kept row is still emptied.
-            if ($this->capturing($campusId)) {
-                LineParentMessage::query()->createOrFirst($key, $empty + ['sent_at' => $this->eventTime($event)]);
-            }
+            // The unsend can arrive before the message, and the switch can be turned on in between: keep the id either way.
+            LineParentMessage::query()->createOrFirst($key, $empty + ['sent_at' => $this->eventTime($event)]);
             LineParentMessage::query()->where($key)->whereNull('erased_at')->update($empty);
         } catch (\Throwable $e) {
             Log::error('line.parent_message.unsend_failed', ['campus_id' => $campusId, 'error_class' => $e::class]);
@@ -109,6 +114,18 @@ final class ParentMessageLog
     public static function erased(): array
     {
         return ['line_user_id' => null, 'student_ids' => null, 'body' => null, 'erased_at' => now()];
+    }
+
+    /**
+     * studentsForLineUser() can return children of other campuses; this channel may only know its own.
+     *
+     * @return list<int>
+     */
+    private function studentIdsHere(string $lineUserId, int $campusId): array
+    {
+        return $this->access->studentsForLineUser($lineUserId)
+            ->filter(fn ($s) => (int) $s->CampusID === $campusId)
+            ->map(fn ($s) => (int) $s->id)->sort()->values()->all();
     }
 
     /** The campus switch, and only when the table is there (code is deployed before it migrates) and will be purged. */

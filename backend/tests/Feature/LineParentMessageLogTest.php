@@ -167,7 +167,8 @@ class LineParentMessageLogTest extends TestCase
         Log::spy();
         $this->deliver($this->campus, $this->event('還剩幾堂'), $this->unsend('1002'));
 
-        $this->assertSame(0, LineParentMessage::count());
+        $this->assertSame('1002', LineParentMessage::sole()->message_id);
+        $this->assertOnlyTheIdIsLeft();
         Log::shouldHaveReceived('error')->with('line.parent_message.switch_refused', ['campus_id' => (int) $this->campus->id]);
     }
 
@@ -269,8 +270,52 @@ class LineParentMessageLogTest extends TestCase
     {
         $this->deliver($this->campus, $this->event('傳錯了'));
         config(['feature_flags.values' => []]);
-        $this->deliver($this->campus, $this->unsend(), $this->unsend('never-kept'));
+        $this->deliver($this->campus, $this->unsend());
         $this->assertOnlyTheIdIsLeft();
+    }
+
+    public function test_an_unsend_received_while_the_switch_is_off_still_wins_after_it_is_turned_on(): void
+    {
+        $this->child($this->campus);
+        config(['feature_flags.values' => []]);
+        $this->deliver($this->campus, $this->unsend());
+        $this->assertOnlyTheIdIsLeft();
+
+        $this->switchOn($this->campus);
+        $this->deliver($this->campus, $this->event('傳錯了'), $this->event('傳錯了'));
+        $this->assertOnlyTheIdIsLeft();
+    }
+
+    public function test_a_student_deleted_while_the_message_is_being_stored_leaves_only_the_id(): void
+    {
+        $student = $this->child($this->campus);
+        $deleted = false;
+        // Runs the real deletion right after the webhook has read who the sender's children are.
+        DB::listen(function ($query) use ($student, &$deleted): void {
+            if (!$deleted && str_contains($query->sql, 'from `Student` where `id` in')) {
+                $deleted = true;
+                (new \ReflectionMethod(\App\Http\Controllers\StudentController::class, 'purgeStudentRecords'))
+                    ->invoke(app(\App\Http\Controllers\StudentController::class), (int) $student->id);
+            }
+        });
+        $this->deliver($this->campus, $this->event('孩子的事'));
+
+        $this->assertTrue($deleted);
+        $this->assertDatabaseMissing('Student', ['id' => $student->id]);
+        $this->assertOnlyTheIdIsLeft();
+    }
+
+    public function test_the_children_are_locked_before_the_message_is_written(): void
+    {
+        $this->child($this->campus);
+        DB::enableQueryLog();
+        $this->deliver($this->campus, $this->event('還剩幾堂'));
+
+        $sql = array_column(DB::getQueryLog(), 'query');
+        $lock = array_key_first(array_filter($sql, fn ($q) => str_contains($q, '`Student`') && str_ends_with($q, 'for update')));
+        $write = array_key_first(array_filter($sql, fn ($q) => str_starts_with($q, 'insert into `line_parent_messages`')));
+        $this->assertNotNull($lock);
+        $this->assertGreaterThan($lock, $write);
     }
 
     public function test_an_unsend_on_another_campus_leaves_this_campus_alone(): void
