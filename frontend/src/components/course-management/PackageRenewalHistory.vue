@@ -17,7 +17,7 @@
         </li>
       </ol>
       <span v-else class="tw:text-tpl-secondary">尚無分期紀錄</span>
-      <span class="tw:text-tpl-caption tw:text-tpl-secondary">分期紀錄前合計 {{ data.changes.at(-1)?.total_before ?? data.total_sessions }} 堂</span>
+      <span class="tw:text-tpl-body tw:text-tpl-secondary">分期紀錄前合計 {{ data.changes.at(-1)?.total_before ?? data.total_sessions }} 堂</span>
     </template>
     <div v-if="state.error" class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2">
       <span role="alert">{{ state.error }}</span>
