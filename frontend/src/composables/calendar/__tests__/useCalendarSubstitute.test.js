@@ -51,6 +51,20 @@ describe('useCalendarSubstitute', () => {
     expect(substituteForm.value.session_date).toBe('2026-06-11');
   });
 
+  it('6468: tells everything that was sent when a substitute is saved, also a new time', async () => {
+    localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'test-token' }));
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) })));
+    const onCommitted = vi.fn();
+    const sessionDatesByCourseId = ref({ 99: [{ id: 701, session_date: '2026-06-11', start_time: '16:00', status: 'scheduled' }] });
+    const { openSubstituteV2Modal, onSubstituteV2Submit, substituteV2Context } = useCalendarSubstitute(makeDeps({ sessionDatesByCourseId, onCommitted }));
+    openSubstituteV2Modal(8);
+    const moved = { new_date: '2026-06-12', new_start_time: '18:00', new_end_time: '20:00' };
+    await onSubstituteV2Submit({ substitute_teacher_id: 8, reason: null, ...moved });
+    expect(onCommitted.mock.calls).toEqual([[substituteV2Context.value, { substitute_teacher_id: 8, reason: null, ...moved }]]);
+    localStorage.clear();
+    vi.unstubAllGlobals();
+  });
+
   it('cross-teacher drag with a time change opens atomic substitute+reschedule', () => {
     const sessionDatesByCourseId = ref({
       99: [{ id: 701, session_date: '2026-06-11', start_time: '17:30', status: 'scheduled' }],

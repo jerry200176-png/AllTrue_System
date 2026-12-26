@@ -87,6 +87,16 @@ class AssistantSentenceTest extends TestCase
         }
     }
 
+    public function test_a_teacher_change_and_an_added_lesson_are_kept_with_their_outcome(): void
+    {
+        foreach (['substitute', 'add-lesson'] as $kind) {
+            $kept = $this->keep(['intent' => $kind, 'action' => $kind])->assertCreated()->json();
+            $this->end($kept, 'confirmed')->assertOk();
+            $row = AssistantSentence::findOrFail($kept['id']);
+            $this->assertSame([$kind, $kind, 'confirmed'], [$row->intent, $row->action, $row->outcome]);
+        }
+    }
+
     public function test_unclear_and_unjudged_sentences_are_counted_and_have_no_outcome(): void
     {
         foreach ([false, null] as $understood) {

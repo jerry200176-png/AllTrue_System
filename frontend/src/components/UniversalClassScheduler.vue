@@ -942,6 +942,10 @@ const props = defineProps({
   initialDaysOfWeek: { type: Array, default: () => [] },
   /** 打開時月曆預設顯示此日所在月份 YYYY-MM-DD */
   initialCalendarYmd: { type: String, default: '' },
+  /** 開課日 YYYY-MM-DD，第一堂從這天起排；沒給就是今天（#6468） */
+  initialCourseStartDate: { type: String, default: '' },
+  /** 主任在助理打的科目（form.subject 的值）；沒給就是數學（#6468） */
+  initialSubject: { type: String, default: '' },
   /** Legacy package creation is hidden from daily course creation unless explicitly enabled. */
   allowPackageMode: { type: Boolean, default: false },
   mode: { type: String, default: 'create' },
@@ -987,7 +991,7 @@ const seededStart = normalizeHalfHourTime(props.initialStartTime || '16:00');
 const form = reactive({
   student_id: props.initialStudentId ? Number(props.initialStudentId) : '',
   teacher_id: props.initialTeacherId ? Number(props.initialTeacherId) : '',
-  subject: 'Math',
+  subject: props.initialSubject || 'Math',
   class_type: 'one_on_one',
   trial_target_class_type: null,
   confirmed_dates: [],
@@ -1014,7 +1018,7 @@ const form = reactive({
   room_id: '',
   memo: '',
   paid_at: '',
-  course_start_date: toYmd(new Date()),
+  course_start_date: props.initialCourseStartDate || toYmd(new Date()),
   end_date: '',
 });
 

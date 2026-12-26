@@ -54,6 +54,15 @@ describe('useCalendarLeaveExtra', () => {
     expect(showLeaveModal.value).toBe(true);
   });
 
+  // #6468: the assistant checked a teacher for this long, so the add window must open with it.
+  it('opens the add window with the length it was given', () => {
+    const deps = baseDeps();
+    Object.assign(deps.modalForm.value, { action_date: '2026-12-30', start_time: '18:00', duration_hours: 1 });
+    const { openExtraLesson, extraForm } = useCalendarLeaveExtra(deps);
+    openExtraLesson();
+    expect(extraForm.value).toMatchObject({ schedule_date: '2026-12-30', start_time: '18:00', end_time: '19:00', duration_hours: 1 });
+  });
+
   // #6468: the assistant's record depends on this: told once the server has saved, never on a refusal.
   it.each([[true, 1], [false, 0]])('says the leave was saved only when it was (saved: %s)', async (ok, times) => {
     const cascade = { policy: 'KEEP_FUTURE_DATES_APPEND_TAIL', leave_session_date: '2026-06-10', future_dates_unchanged: true, moves: [], vacated: [], append: null, extended_end_date: null, next_billable_session: null };

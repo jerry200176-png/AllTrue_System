@@ -1,10 +1,11 @@
+import { isSlotSearch, isTeacherChange } from './assistantRequests.js';
 import { mentionsLesson } from './scheduleSentence.js';
 
 /**
  * #6468: what one sentence typed to the home-page assistant asks for. Rules only, no model.
  * `lesson` means the sentence is about one lesson: read the timetable, then parseScheduleSentence().
  */
-export const ASSISTANT_EXAMPLES = ['王小明 下週三 請假', '王小明 下週三 改 週五 18:00', '點名'];
+export const ASSISTANT_EXAMPLES = ['王小明 下週三 請假', '王小明 下週三 換老師', '找下週能排的時段'];
 
 const PAGES = [
   { word: /點名/, answer: '已打開點名。', open: { target: 'attendance' } },
@@ -17,14 +18,24 @@ export function readAssistantSentence(text) {
   const sentence = String(text ?? '').normalize('NFKC').trim();
   const { leave, move, day } = mentionsLesson(sentence);
   if (leave && !sentence.replace(LEAVE_ONLY, '')) return { kind: 'leave-list', answer: '家長請假都在這裡。' };
+  if (!leave && isTeacherChange(sentence)) return { kind: 'teacher' };
+  if (!leave && isSlotSearch(sentence)) return { kind: 'slots' };
   if (!leave && !(move && day)) {
     const pages = PAGES.filter(({ word }) => word.test(sentence));
-    if (pages.length > 1) return { kind: 'unknown', answer: `一次只能做一件事。例如：${ASSISTANT_EXAMPLES[2]}` };
+    if (pages.length > 1) return { kind: 'unknown', answer: `一次只能做一件事。例如：點名` };
     if (pages.length) return { kind: 'open', answer: pages[0].answer, open: pages[0].open };
   }
   if (leave || move || day) return { kind: 'lesson' };
   // It may be a student's name on its own; only the timetable can tell.
-  return { kind: 'unknown', maybeName: sentence.length > 1 && sentence.length <= 20, answer: `我會調課、請假、點名、開課表、開帳單。例如：${ASSISTANT_EXAMPLES[0]}` };
+  return { kind: 'unknown', maybeName: sentence.length > 1 && sentence.length <= 20, answer: `我會調課、請假、換老師、找時段、點名、開課表、開帳單。例如：${ASSISTANT_EXAMPLES[0]}` };
 }
 
-export const askWhatFor = (name) => `${name}要做什麼？例如：${name} 下週三 請假`;
+/** A sentence that opened nothing always ends in something to tap: its own example first, then the usual ones. */
+export function offer(message) {
+  const [, words, example = ''] = /^(.*?)(?:例如：(.*))?$/s.exec(message);
+  const mine = /請假|改|點名/.test(example) ? [example] : [];
+  const names = message.includes('「課表」') ? [...mine, '課表'] : [...new Set([...mine, ...ASSISTANT_EXAMPLES])].slice(0, 3);
+  return [example && !mine.length ? message : words, { choices: names.map((name) => ({ name, sentence: name })) }];
+}
+
+export const askWhatFor = (name) => [`${name}要做什麼？`, { choices: ['下週三 請假', '換老師', '找時段'].map((what) => ({ name: what, sentence: `${name} ${what}` })) }];

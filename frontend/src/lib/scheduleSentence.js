@@ -13,7 +13,8 @@ import { isLeaveStatus } from './sessionStatus.js';
  * A refusal carries `understood: true` when the words were clear and only the day or the timetable says no.
  */
 
-const TOKEN = /(?:(?<week>上上|上|這|本|下下|下)\s*個?\s*)?(?:週|周|星期|禮拜)\s*(?<dow>[一二三四五六日天])|(?<rel>大前天|前天|昨[天日晚]|今天|明天|後天)|(?<slash>\d+(?:\/\d+)+)|(?<month>\d{1,2})\s*月\s*(?<day>\d{1,2})\s*[日號]?|(?<part>上午|早上|中午|下午|傍晚|晚上)?\s*(?<hour>\d{1,2})\s*(?::\s*(?<minute>\d{2})|點\s*(?<past>半|\d{1,2}(?![\d/:月])\s*分?)?)|(?<leave>請假)|(?<move>(?:改期|改|調課|調|換|移)\s*[到至成為]?)/g;
+// 下週的星期五 and 下週五 denote one day. Keep the prefix on that day before whole-week parsing.
+const TOKEN = /(?:(?<week>上上|上|這|本|下下|下)\s*個?\s*(?:(?:週|周|星期|禮拜)\s*的?\s*)?)?(?:週|周|星期|禮拜)\s*(?<dow>[一二三四五六日天])|(?<rel>大前天|前天|昨[天日晚]|今天|明天|後天)|(?<slash>\d+(?:\/\d+)+)|(?<month>\d{1,2})\s*月\s*(?<day>\d{1,2})\s*[日號]?|(?<part>上午|早上|中午|下午|傍晚|晚上)?\s*(?<hour>\d{1,2})\s*(?::\s*(?<minute>\d{2})|點\s*(?<past>半|\d{1,2}(?![\d/:月])\s*分?)?)|(?<leave>請假)|(?<move>(?:改期|改|調課|調|換|移)\s*[到至成為]?)/g;
 const FILLER = /同學|學生|幫我|麻煩|謝謝|上課|時間|[請把將從要想的課那這堂節\s,、。.!]/g;
 const WEEKS = { 上上: -2, 上: -1, 這: 0, 本: 0, 下: 1, 下下: 2 };
 const DAYS = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 7, 天: 7 };
@@ -37,7 +38,7 @@ export function mentionsLesson(text) {
 }
 
 /** Names found in the sentence, longest first, so 王小明 is never read as 王小. */
-function takeNames(sentence, lessons) {
+function takeNames(sentence, lessons, gap = ' ') {
   const names = new Map();
   for (const lesson of lessons) {
     const key = plain(lesson.studentName).replace(/\s/g, '');
@@ -47,7 +48,7 @@ function takeNames(sentence, lessons) {
   let rest = sentence;
   for (const key of [...names.keys()].sort((a, b) => b.length - a.length)) {
     const pattern = [...key].map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*');
-    const without = rest.replace(new RegExp(pattern, 'g'), ' ');
+    const without = rest.replace(new RegExp(pattern, 'g'), gap);
     if (without !== rest) found.push({ key, name: names.get(key) });
     rest = without;
   }
@@ -259,3 +260,5 @@ export function parseScheduleSentence(text, sessions, today, passedFirst = true)
   if (newDate === oldDate && newStart === hm(lesson.startTime)) return cannot('新的時間和原本一樣。', example);
   return { ok: true, intent: 'reschedule', lesson, newDate, newStart };
 }
+
+export { FILLER, NOT_IN_A_NAME, TOKEN, closestNames, hm, letters, mondayOf, plain, readDay, readTime, takeNames }; // assistantRequests.js reads the same words
