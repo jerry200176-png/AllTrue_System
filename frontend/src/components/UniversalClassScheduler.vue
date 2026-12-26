@@ -873,7 +873,7 @@
 <script setup>
 import { useToast } from '../composables/useToast';
 import { computed, nextTick, onMounted, reactive, ref, useId, watch } from 'vue';
-import { captureRequestScope } from '../lib/requestScope.js';
+import { captureRequestScope, changedPageOwner, storedPageOwner } from '../lib/requestScope.js';
 import { X } from '@lucide/vue';
 import ConfirmDialog from './app-overlay/ConfirmDialog.vue';
 import AtNumberStepper from './design-system/AtNumberStepper.vue';
@@ -2261,6 +2261,8 @@ async function submitPackage() {
   }
 
   const current = captureRequestScope();
+  const owner = storedPageOwner();
+  const sameOperator = () => current() || (owner.id != null && !changedPageOwner(owner, storedPageOwner()));
   const revision = packageRevision;
   pkgConflict.value = '';
   pkgToast.show = false;
@@ -2301,7 +2303,11 @@ async function submitPackage() {
       payload.rate_unit = 'session';
     }
     const result = await createMultiSubjectPackage(payload);
-    if (!current() || Number(props.branchId) !== branchId || Number(pkgForm.student_id) !== payload.student_id) return;
+    if (!current() || revision !== packageRevision) {
+      // The old request succeeded. Don't dismiss or identify a different form.
+      if (sameOperator()) useToast().success('剛才送出的方案已建立。請先查看方案清單，避免重複建立。');
+      return;
+    }
     const memberCount = result?.members?.length ?? payload.subjects.length;
     if (isMonthly) {
       const scheduled = (result?.members_scheduled || []);
@@ -2316,7 +2322,10 @@ async function submitPackage() {
     }
     emit('success', result);
   } catch (err) {
-    if (!current() || revision !== packageRevision) return;
+    if (!current() || revision !== packageRevision) {
+      if (!err?.scheduleConflict && sameOperator()) useToast().warning('剛才的方案無法確認是否建立，請先查看方案清單再重試。');
+      return;
+    }
     if (err?.scheduleConflict) {
       pkgConflict.value = err.message;
       await nextTick();
@@ -3235,7 +3244,7 @@ async function submit() {
   background: var(--ds-danger-wash);
   color: var(--ds-danger-text);
   border: 1px solid var(--ds-danger);
-  border-radius: 8px;
+  border-radius: var(--ds-radius-lg);
   overflow-wrap: anywhere;
   line-height: 1.6;
 }

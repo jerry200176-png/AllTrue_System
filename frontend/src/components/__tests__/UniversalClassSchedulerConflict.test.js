@@ -2,6 +2,7 @@ import { mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 import UniversalClassScheduler from '../UniversalClassScheduler.vue';
+import { useToast } from '../../composables/useToast.js';
 import { invalidateRequestScope } from '../../lib/requestScope.js';
 
 const reply = (data, status = 409) => new Response(JSON.stringify(data), { status });
@@ -35,6 +36,8 @@ async function form(post) {
 
 afterEach(() => {
   wrapper?.unmount();
+  useToast().clear();
+  localStorage.removeItem('alltrue_session');
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -120,6 +123,32 @@ describe('shared package schedule conflict (#6663)', () => {
     expect(wrapper.find('[role=alert]').exists()).toBe(false);
   });
 
+  it('acknowledges an accepted request after the same director changes campuses, without touching the new form', async () => {
+    localStorage.setItem('alltrue_session', JSON.stringify({ user: { id: 9021, role: 'director' } }));
+    let finish;
+    const vm = await form(() => new Promise(resolve => { finish = resolve; }));
+    const sent = vm.submitPackage();
+    invalidateRequestScope();
+    await wrapper.setProps({ branchId: 18 });
+    finish(reply({ members: [{}, {}] }, 201));
+    await sent;
+    expect(wrapper.emitted('success')).toBeUndefined();
+    expect(useToast().toasts.at(-1)?.title).toContain('剛才送出的方案已建立');
+    expect(useToast().toasts.at(-1)?.title).not.toContain('測試兩科');
+  });
+
+  it('reports an uncertain result after editing, without repeating old details', async () => {
+    let finish;
+    const vm = await form(() => new Promise(resolve => { finish = resolve; }));
+    const sent = vm.submitPackage();
+    vm.pkgForm.name = '調整後的內容';
+    finish(reply({ message: '舊表單的內容' }, 500));
+    await sent;
+    expect(useToast().toasts.at(-1)?.title).toContain('先查');
+    expect(useToast().toasts.at(-1)?.title).not.toContain('舊表單');
+    expect(wrapper.emitted('success')).toBeUndefined();
+  });
+
   it('does not report another account’s completed submission as our own', async () => {
     let finish;
     const vm = await form(() => new Promise(resolve => { finish = resolve; }));
@@ -129,6 +158,7 @@ describe('shared package schedule conflict (#6663)', () => {
     await sent;
     expect(wrapper.emitted('success')).toBeUndefined();
     expect(wrapper.find('.pkg-toast').exists()).toBe(false);
+    expect(useToast().toasts).toHaveLength(0);
   });
 
   it.each([422, 409])('keeps unrelated errors on the existing path (%s)', async (status) => {
