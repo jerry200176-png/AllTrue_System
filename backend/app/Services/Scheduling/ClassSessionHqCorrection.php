@@ -71,7 +71,6 @@ final class ClassSessionHqCorrection
 
     /**
      * Puts back the counts of every contract and plan whose counts nothing else changed since the correction.
-     *
      * @param array<string, array<int, array<string, mixed>>> $before LessonBalance::stored() before the correction
      * @param array<string, array<int, array<string, mixed>>> $after stored() after it
      * @param array<string, array<int, array<string, mixed>>> $current stored() just before the undo

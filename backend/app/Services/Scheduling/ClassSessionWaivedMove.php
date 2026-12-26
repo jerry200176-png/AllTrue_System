@@ -15,9 +15,8 @@ use App\Support\DeadlockRetry;
 use Illuminate\Support\Facades\DB;
 
 /**
- * #6665 route A: head office moves a held lesson out of a 確認不收 contract to the student's other contract of the same
- * subject, and back. ClassSessionContractReassigner does the move; this class decides whether it may, keeps the basis in the
- * lesson's audit row and undoes exactly one move. The waived amount, bills and prices are never written.
+ * #6665 route A: head office moves a held lesson out of a 確認不收 contract to the student's other contract of the same subject,
+ * and back. ClassSessionContractReassigner does the move; this decides whether it may, and keeps the basis in the audit row.
  */
 final class ClassSessionWaivedMove
 {
@@ -41,6 +40,13 @@ final class ClassSessionWaivedMove
             // Any held lesson of the student in that slot, on whatever contract: which one counts is decided first (route B).
             if ($refusal === null && ($held = app(HeldClassSessionOverlap::class)->conflict($lesson)) !== null) {
                 $refusal = ['slot_already_held', '這位學生同一時段已有另一堂上過的課，請先決定留哪一堂，再搬這一堂', ['conflict_session_id' => $held->conflictSessionId]];
+            }
+            // A lesson in that slot whose debit is still open (cancelled without returning it) has charged the slot already.
+            $others = DB::table('ClassSession as cs')->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')->where('sc.StudentID', $from->getAttribute('StudentID'))
+                ->where('cs.SessionDate', $lesson->SessionDate)->where('cs.id', '<>', $lessonId)
+                ->whereRaw('SUBSTRING(cs.StartTime, 1, 5) < ? AND SUBSTRING(cs.EndTime, 1, 5) > ?', [substr($lesson->EndTime, 0, 5), substr($lesson->StartTime, 0, 5)])->pluck('cs.id')->all();
+            if ($refusal === null && ($open = array_keys(ClassSessionDeleteGuard::ledgerBearingSessionIds($others))) !== []) {
+                $refusal = ['slot_debit_unsettled', '同一時段有另一堂課的扣堂還沒退回，請先核對，避免重複扣堂', ['conflict_session_id' => $open[0]]];
             }
 
             return $this->write('move', $targetId, $lesson, $from, $to, $refusal, $dryRun, $token, $actorId, (string) $basis['basis_note'], $basis);
@@ -85,8 +91,7 @@ final class ClassSessionWaivedMove
     }
 
     /**
-     * Lesson, contracts, plans, student: the reassigner's order, so its own locks are already held. Locking reads only.
-     *
+     * Lesson, contracts, plans, student: the reassigner's order. Locking reads only.
      * @return array{0: ?ClassSession, 1: ?StudentClass, 2: ?StudentClass, 3: ?int} the lesson, its contract, the other contract, the student's campus
      */
     private function lock(int $lessonId, int $otherId): array
@@ -111,7 +116,6 @@ final class ClassSessionWaivedMove
 
     /**
      * The rules a move and its undo share. $open is the contract that is not the waived one.
-     *
      * @return array{0: string, 1: string}|null
      */
     private function refusal(ClassSession $lesson, StudentClass $from, ?StudentClass $to, ?StudentClass $open, ?int $campusId): ?array
@@ -137,7 +141,7 @@ final class ClassSessionWaivedMove
     }
 
     /**
-     * @param int $names what the token names besides the rows: the target contract, or the move to undo
+     * @param int $names bound into the token: the target contract, or the move to undo
      * @param array{0: string, 1: string, 2?: array<string, mixed>}|null $refusal
      * @param array<string, mixed> $sign what the audit row says besides the move itself
      * @return array{status: int, body: array<string, mixed>}

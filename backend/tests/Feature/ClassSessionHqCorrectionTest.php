@@ -402,6 +402,33 @@ final class ClassSessionHqCorrectionTest extends TestCase
         }
     }
 
+    /** A lesson cancelled without its debit returned has already charged that time; moving another one in would charge it twice. */
+    public function test_the_move_refuses_a_slot_with_an_unreturned_debit(): void
+    {
+        $token = $this->move()->json('preview_token');
+        $plain = $this->course($this->planTeacher);
+        $debitPlan = function (ClassSession $old): void {
+            PackageDeductionService::deductUnderSlotRule((int) $this->plan->id, (int) $old->StudentClassID, (int) $old->id);
+            PackageDeductionService::recomputeCounters((int) $this->plan->id);
+        };
+        $debitCourse = fn (ClassSession $old) => SessionDeductionService::deductForSession((int) $old->StudentClassID, (int) $old->id);
+        foreach ([[$this->member, '19:00:00', $debitPlan], [$this->member, '20:00:00', $debitPlan], [$this->member, '19:00:00', $debitCourse], [$plain, '19:00:00', $debitCourse]] as $i => [$course, $start, $debit]) {
+            DB::beginTransaction();
+            $old = $this->lesson($course, self::SECOND, $start);
+            $debit($old);
+            DB::table('ClassSession')->where('id', $old->id)->update(['Status' => 'cancelled']);
+            $before = $this->database();
+            $target = ['new_student_class_id' => $course->ID];
+            $this->assertSame('slot_debit_unsettled', $this->refusal($this->move(null, $target)), "case {$i}");
+            $this->move(null, $target + ['dry_run' => false, 'preview_token' => $token])->assertStatus(422);
+            $this->assertSame($before, $this->database());
+            // Once the old debit is returned, the move charges the slot once.
+            SessionDeductionService::reverseForSession((int) $course->ID, (int) $old->id);
+            $this->assertTrue($this->move(null, $target)->json('eligible'), "case {$i} reconciled");
+            DB::rollBack();
+        }
+    }
+
     /** Merging gives the other lesson's debit back, so the kept lesson must be charged to its plan, or the lesson counts nowhere. */
     public function test_keep_one_refuses_a_kept_lesson_its_plan_was_never_charged_for(): void
     {

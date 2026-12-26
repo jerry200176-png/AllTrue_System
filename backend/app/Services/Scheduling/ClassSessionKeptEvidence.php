@@ -46,7 +46,6 @@ final class ClassSessionKeptEvidence
 
     /**
      * What write() will change: only those columns, before and after.
-     *
      * @return list<array{table: string, id: int, action: string, before: array<string, mixed>, after: array<string, mixed>}>
      */
     public static function plan(object $keep, object $drop, StudentClass $keepCourse, int $actorId): array

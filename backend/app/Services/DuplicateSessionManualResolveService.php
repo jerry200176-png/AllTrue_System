@@ -27,10 +27,8 @@ final class DuplicateSessionManualResolveService
     private const GROUP_PACKAGE_TYPES = ['one_on_two', 'one_on_three', 'one_on_many', 'tutoring'];
 
     /**
-     * #6665 route B: two held lessons of one student that overlap (HeldClassSessionOverlap); head office names the one that was
-     * taught. The other is cancelled and its debit returned as in run(), its sign-in and learning record are kept
-     * (ClassSessionKeptEvidence), and undo() with the returned group_id and correlation_id puts everything back.
-     *
+     * #6665 route B: head office names which of two overlapping held lessons was taught. The other is cancelled and its debit
+     * returned as in run(), its records are kept (ClassSessionKeptEvidence), and undo() puts everything back.
      * @param array<string, mixed> $basis basis, basis_note, bug_report_id
      * @return array{status: int, body: array<string, mixed>}
      */
@@ -525,7 +523,6 @@ final class DuplicateSessionManualResolveService
 
     /**
      * keepOne()'s own rules, read under run()'s locks; run() still judges the dropped lesson's contract, plan and debits.
-     *
      * @param array{keep: int, drop: int, basis: array<string, mixed>} $pair
      * @param \Illuminate\Support\Collection<int, \stdClass> $rows both lessons, by id
      * @param \Illuminate\Support\Collection<int, StudentClass> $courses by contract id
