@@ -149,6 +149,8 @@ final class ParentIntentTest extends TestCase
             ['妹妹明天ㄅㄨˋ能上課'],                // Zhuyin ㄅㄨˋ
             ['禮拜四學校有活動無法出席'],
             ['明天请假一天'],                       // Simplified Chinese
+            ['今天不去。'],                         // short leave + Chinese period
+            ['今天不去了。'],                       // short leave + 了 + Chinese period
         ];
     }
 
@@ -211,6 +213,11 @@ final class ParentIntentTest extends TestCase
             ['孩子最近說在班上被排擠情緒低落'],
             ['小朋友壓力太大一直在哭不敢去上課'],
             ['孩子腸胃炎嘔吐剛去醫院'],
+            ['今天請假去看醫生'],
+            // Simplified Chinese handoff regressions
+            ['账单金额不对'],
+            ['老师态度很差我要投诉'],
+            ['孩子发烧送急诊今天请假'],
         ];
     }
 
@@ -284,6 +291,8 @@ final class ParentIntentTest extends TestCase
             ['小美說今天英文小考考了九十五分'],
             ['OK 沒問題'],
             ['謝謝老師花時間批改作業'],
+            ['小安今天作業未交，明天會補交'],
+            ['聯絡簿未交，明天帶去'],
         ];
     }
 
