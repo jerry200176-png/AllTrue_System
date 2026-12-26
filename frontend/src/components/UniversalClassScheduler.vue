@@ -934,6 +934,8 @@ const props = defineProps({
   initialDaysOfWeek: { type: Array, default: () => [] },
   /** 打開時月曆預設顯示此日所在月份 YYYY-MM-DD */
   initialCalendarYmd: { type: String, default: '' },
+  /** 開課日 YYYY-MM-DD，第一堂從這天起排；沒給就是今天（#6468） */
+  initialCourseStartDate: { type: String, default: '' },
   /** Legacy package creation is hidden from daily course creation unless explicitly enabled. */
   allowPackageMode: { type: Boolean, default: false },
   mode: { type: String, default: 'create' },
@@ -1004,7 +1006,7 @@ const form = reactive({
   room_id: '',
   memo: '',
   paid_at: '',
-  course_start_date: toYmd(new Date()),
+  course_start_date: props.initialCourseStartDate || toYmd(new Date()),
   end_date: '',
 });
 

@@ -58,6 +58,33 @@ describe('換老師 (#6468)', () => {
     expect(result.lesson.id).toBe(3);
   });
 
+  // Two parts are open: tapping the first never settles the second.
+  it.each([
+    ['張同學 下週 換林老師', ['張大同', '張小美'], 5], ['張大同 張小美 下週 換成林美玉 林志明老師', ['張大同', '張小美'], 5],
+    ['張大銅 下週 換林老師', ['張大同', '張小美'], 5],
+  ])('still asks which teacher after the student is tapped: %s', (text, students, id) => {
+    const who = change(text);
+    expect(who.choices.map(({ name }) => name)).toEqual(students);
+    for (const { sentence } of who.choices) {
+      const which = change(sentence);
+      expect([which.ok, which.message, which.choices.map(({ name }) => name)]).toEqual([false, '是哪一位老師？', ['林美玉', '林志明']]);
+    }
+    expect(change(change(who.choices[0].sentence).choices[1].sentence)).toMatchObject({ ok: true, lesson: { id }, newTeacherId: 13 });
+  });
+
+  it('keeps a teacher nobody knows as a question too', () => {
+    expect(change(change('張同學 下週 換吳老師').choices[0].sentence).message).toContain('找不到「吳老師」');
+  });
+
+  it('never picks one of two teachers with the same name, nor one of two students for the course page', () => {
+    const twins = { ...ctx, teachers: [...teachers, { id: 15, name: '陳大文' }] };
+    const result = parseTeacherChange('李華 明天 換陳大文老師', twins);
+    expect([result.ok, result.choices.map(({ name }) => name)]).toEqual([false, ['看誰有空']]);
+    expect(parseTeacherChange(result.choices[0].sentence, twins)).toMatchObject({ ok: true, newTeacherId: null });
+    expect(change('張同學 以後都換老師').choices).toEqual([{ name: '打開課程管理', open: { target: 'course-mgmt', studentId: undefined, studentName: '' } }]);
+    expect(change('張大同 以後都換老師').choices[0].open.studentId).toBe(3);
+  });
+
   it.each(['王小明 下週三 不要換老師', '王小明 下週三 沒有要換老師', '王小明 下週三 請假 換老師', '趙一 換老師'])('never opens a lesson for: %s', (text) => {
     expect(change(text).ok).toBe(false);
   });
@@ -87,6 +114,17 @@ describe('找時段 (#6468)', () => {
     const result = search(text);
     expect(result.message).toContain(words);
     expect(result.choices.map(({ name }) => name)).toEqual(names);
+  });
+
+  it('asks student, teacher and part of the day one by one, never the first of each', () => {
+    const who = search('張同學 下週一 下午或晚上 林老師 找時段');
+    expect(who.choices.map(({ name }) => name)).toEqual(['張大同', '張小美']);
+    const which = search(who.choices[0].sentence);
+    expect(which.choices.map(({ name }) => name)).toEqual(['林美玉', '林志明']);
+    const part = search(which.choices[1].sentence);
+    expect([part.message, part.choices.map(({ name }) => name)]).toEqual(['是哪個時段？', ['下午', '晚上']]);
+    expect(search(part.choices[1].sentence)).toMatchObject({ ok: true, name: '張大同', teachers: [{ id: 13 }], days: [{ date: '2026-12-28', from: '18:00', to: '21:30' }] });
+    expect(search('下週三 16:00 18:00 20:00 找時段').choices.map(({ name }) => name)).toEqual(['16:00', '18:00', '20:00']);
   });
 
   it('asks which contract when two are for the same subject, and keeps to the one tapped', () => {

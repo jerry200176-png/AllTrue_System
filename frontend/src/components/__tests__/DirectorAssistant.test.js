@@ -10,6 +10,7 @@ const lessons = () => reply({ api_kind: 'projection', completeness: 'full', data
 let reads;
 let kept; // what was recorded: [method, url, body]
 let projection;
+let teacherRows;
 let pilot;
 let view;
 
@@ -31,6 +32,7 @@ describe('DirectorAssistant (#6468)', () => {
     kept = [];
     pilot = () => reply({ enabled: true });
     projection = lessons;
+    teacherRows = [{ id: 21, name: '陳大文' }, { id: 22, name: '離職老師', status: 'inactive' }];
     vi.stubGlobal('fetch', vi.fn(async (url, options) => {
       if (url.startsWith('/api/v1/assistant-sentences')) {
         expect(options.headers.Authorization).toBe('Bearer test-token');
@@ -40,7 +42,7 @@ describe('DirectorAssistant (#6468)', () => {
       expect(options?.method ?? 'GET').toBe('GET'); // it never writes anything else
       reads.push(url);
       if (url.startsWith('/api/v1/teachers/availability')) return reply({ teachers: [{ teacher_id: 21, busy_slots: [] }] });
-      if (url.startsWith('/api/v1/teachers?')) return reply({ data: [{ id: 21, name: '陳大文' }, { id: 22, name: '離職老師', status: 'inactive' }] });
+      if (url.startsWith('/api/v1/teachers?')) return reply({ data: teacherRows });
       return url.includes('/schedule-chain') ? pilot(url) : projection(url);
     }));
   });
@@ -191,6 +193,19 @@ describe('DirectorAssistant (#6468)', () => {
     await send('王小明 下週三 換成陳老師');
     expect(view.emitted('navigate')[0][0]).toMatchObject({ target: 'calendar', date: '2026-12-30', action: { intent: 'substitute', sessionId: 7, newTeacherId: 21 } });
     expect(kept[0][2]).toMatchObject({ understood: true, action: 'substitute', intent: 'substitute', has_student: true });
+  });
+
+  it('asks which teacher after the student is tapped, and opens nothing before that', async () => {
+    projection = () => reply({ api_kind: 'projection', completeness: 'full', data: [{ ...row, student_name: '張大同' }, { ...row, id: 8, student_class_id: 80, student_id: 2, student_name: '張小美' }] });
+    teacherRows = [{ id: 21, name: '林美玉' }, { id: 23, name: '林志明' }];
+    await open();
+    const tap = async (name) => { await view.findAll('[role="log"] li')[0].findAll('button').find((button) => button.text() === name).trigger('click'); await flushPromises(); };
+    await send('張同學 下週三 換林老師');
+    await tap('張大同');
+    expect(log()).toContain('是哪一位老師？');
+    expect(view.emitted('navigate')).toBeUndefined();
+    await tap('林志明');
+    expect(view.emitted('navigate')[0][0].action).toMatchObject({ intent: 'substitute', sessionId: 7, newTeacherId: 23 });
   });
 
   it('lists free slots, and one tap opens the add window filled in', async () => {

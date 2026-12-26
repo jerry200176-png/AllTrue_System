@@ -259,8 +259,11 @@ for (const [today, wednesday] of [['2026-12-24', '2026-12-30'], ['2027-02-28', '
     const slots = assistant.getByRole('log').getByRole('button');
     await expect(slots).toHaveCount(5);
     await assistant.screenshot({ path: info.outputPath('slots.png') });
-    await slots.first().click();
+    const [, month, day] = /^(\d+)\/(\d+)/.exec(await slots.last().innerText());
+    await slots.last().click();
     await expect(page.getByPlaceholder('輸入學生姓名搜尋')).toBeVisible();
+    const chosen = `${today.slice(0, 4) * 1 + (Number(month) < Number(today.slice(5, 7)) ? 1 : 0)}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+    await expect(page.locator('.course-start-info')).toContainText(`開課日：${chosen}`); // the day that was tapped, not today
     await expect(page.getByText('通知對象目前不在這份課表')).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('new-course.png') });
 

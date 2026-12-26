@@ -62,7 +62,14 @@ function read(text, { sessions, teachers, today }) {
   if (typed && !UNSAFE.test(wanted)) rest = rest.replace(typed[1], ' ');
   const matches = named.found.length ? teachers.filter(({ name }) => named.found.some(({ key }) => key === letters(name)))
     : wanted ? teachers.filter(({ name }) => called(wanted, name)) : [];
-  return { all, today, names, subject, when, matches, wanted, name: names[0] || '', unread: letters(rest.replace(NOISE, ' ').replace(FILLER, '')) };
+  // `name` and `teacher` are set only when one fits. `typed` is what the next sentence repeats: the one that fits, else the words as they were typed.
+  const name = names.length === 1 ? names[0] : '';
+  const teacher = matches.length === 1 ? matches[0] : null;
+  const words = {
+    name: name || (nick && names.length ? `${nick[1]}同學` : names.join(' ')),
+    teacher: teacher?.name || (named.found.length ? named.found.map((one) => one.name).join(' ') : wanted.replace(UNSAFE, '') === wanted ? wanted : ''),
+  };
+  return { all, today, names, subject, when, matches, wanted, name, teacher, typed: words, unread: letters(rest.replace(NOISE, ' ').replace(FILLER, '')) };
 }
 
 /** What sentenceShape cannot see of these two requests: 「王同學」, 「下週」, 「晚上」. Closed values and booleans only, like there. */
@@ -78,8 +85,8 @@ export function requestShape(text, ctx) {
   };
 }
 
-/** The same request as one clean sentence, with one part settled. */
-function sentenceFor(r, ending, { name = r.name, when = said(r).join(' '), subject = r.subject, teacher = r.matches[0]?.name || '' } = {}) {
+/** The same request as one clean sentence, with one part settled. Every button's sentence is made here; a part that is still open stays as typed, so it is asked next. */
+function sentenceFor(r, ending, { name = r.typed.name, when = said(r).join(' '), subject = r.subject, teacher = r.typed.teacher } = {}) {
   const who = teacher && `${teacher}${teacher.endsWith('老師') ? '' : '老師'}`;
   return [name, when, subject, ...(ending === '換老師' ? [who ? `換成${who}` : ending] : [who, ending])].filter(Boolean).join(' ');
 }
@@ -97,8 +104,11 @@ function askWho(r, ending) {
   if (r.name && new Set(r.all.filter(({ studentName }) => studentName === r.name).map(({ studentId }) => studentId)).size > 1) {
     return no(`有兩位以上的學生叫${r.name}。請打「課表」，直接點那堂課。`, [], true);
   }
-  if (r.matches.length > 1) return no('是哪一位老師？', pick(r.matches.map(({ name }) => name), 'teacher'), true);
-  if (r.wanted && !r.matches.length) return no(`本分校找不到「${r.wanted}老師」。`, [{ name: '看誰有空', sentence: sentenceFor(r, ending) }], true);
+  const anyone = [{ name: '看誰有空', sentence: sentenceFor(r, ending, { teacher: '' }) }];
+  const teacherNames = unique(r.matches.map(({ name }) => name));
+  if (teacherNames.length > 1) return no('是哪一位老師？', pick(teacherNames, 'teacher'), true);
+  if (r.matches.length > 1) return no(`有兩位以上的老師叫${teacherNames[0]}，要在課表上選。`, anyone, true);
+  if (r.wanted && !r.matches.length) return no(`本分校找不到「${r.wanted}老師」。`, anyone, true);
   return null;
 }
 
@@ -123,7 +133,11 @@ function readWhen(r, ending) {
     if (error === 'half') return no(`「${raw}」是上午還是下午？`, swap(raw, [`上午${raw}`, `下午${raw}`]));
     if (error) return no(`「${raw}」不能排課，只能選 08:00 到 22:30 的整點或半點。`);
   }
-  const part = PARTS[r.when.find(({ type }) => type === 'part')?.raw] || [];
+  const parts = unique(r.when.filter(({ type }) => type === 'part').map(({ raw }) => raw));
+  const only = (kind, raws) => raws.map((raw) => ({ name: raw, sentence: sentenceFor(r, ending, { when: unique(r.when.filter((x) => x.type !== kind || x.raw === raw).map((x) => x.raw)).join(' ') }) }));
+  if (times.length > 2) return no('一次只能找一個時間，是哪一個？', only('time', unique(times.map(({ raw }) => raw))), true);
+  if (!times.length && parts.length > 1) return no('是哪個時段？', only('part', parts), true);
+  const part = PARTS[parts[0]] || [];
   return { dates, from: times[0]?.value || part[0], to: times.length ? times[1]?.value : part[1] };
 }
 
@@ -132,9 +146,10 @@ export function parseTeacherChange(text, ctx) {
   const ending = '換老師';
   const r = read(text, ctx);
   if (/[每都]|以後|之後|固定|長期/.test(text)) {
+    const ids = unique(r.all.filter(({ studentName }) => studentName === r.name).map(({ studentId }) => studentId));
     return no('這裡一次只換一堂課的老師。以後都要換，請到課程管理改。', [
-      { name: '打開課程管理', open: { target: 'course-mgmt', studentId: r.all.find(({ studentName }) => studentName === r.name)?.studentId, studentName: r.name } },
-      ...(r.names.length === 1 ? [{ name: '只換一堂', sentence: sentenceFor(r, ending, { when: '' }) }] : []),
+      { name: '打開課程管理', open: { target: 'course-mgmt', studentId: ids.length === 1 ? ids[0] : undefined, studentName: r.name } },
+      ...(r.name ? [{ name: '只換一堂', sentence: sentenceFor(r, ending, { when: '' }) }] : []),
     ], true);
   }
   const ask = askWho(r, ending) || readWhen(r, ending);
@@ -154,7 +169,7 @@ export function parseTeacherChange(text, ctx) {
     return same ? no(`${heard}有兩堂同時間的課。請打「課表」，直接點那堂課。`, [], true) : no(`${heard || '沒寫是哪位學生，'}要換哪一堂？`, pick(hits), true);
   }
   const [lesson] = hits;
-  const [teacher] = r.matches;
+  const { teacher } = r;
   if (teacher && Number(teacher.id) === Number(lesson.teacherId)) {
     return no(`${lesson.studentName} ${spokenDate(lesson.date)}本來就是${teacher.name}上課。`, [{ name: '換別的老師', sentence: sentenceFor(r, ending, { teacher: '' }) }], true);
   }

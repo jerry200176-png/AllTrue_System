@@ -448,6 +448,7 @@
       :initial-start-time="modalForm.start_time"
       :initial-days-of-week="modalForm.days_of_week || []"
       :initial-calendar-ymd="modalForm.action_date || modalForm.first_class_date || ''"
+      :initial-course-start-date="modalForm.course_start_date || ''"
       mode="create"
       @cancel="showModal = false"
       @success="handleUniversalSchedulerSuccess"
@@ -2868,7 +2869,7 @@ const { committed: sentenceCommitted } = useScheduleSentence({
   findSessionRow: findSessionRowForCell, selectLesson: onCourseClick, openLeaveModal, openRescheduleModal, rescheduleForm, onRescheduleNewStartChange,
   showLeaveModal, leaveForm, showRescheduleModal, modalForm, openSubstituteV2Modal, showSubstituteV2Modal, substituteV2Context,
   openExtraLesson, showExtraModal, extraForm, peopleLoaded: computed(() => teachersLoaded.value && allStudents.value.length > 0),
-  openNewCourse: ({ dow, newDate, newStart, newTeacherId }) => { onSlotClick(dow, 0, newDate, newTeacherId); modalForm.value.start_time = newStart; } });
+  openNewCourse: ({ dow, newDate, newStart, newTeacherId }) => { onSlotClick(dow, 0, newDate, newTeacherId); Object.assign(modalForm.value, { start_time: newStart, course_start_date: newDate }); } });
 
 // ===== Right-click context menu =====
 const onCourseRightClick = (course, date, event) => {
