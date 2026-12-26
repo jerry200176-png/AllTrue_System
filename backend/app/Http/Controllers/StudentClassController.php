@@ -4256,7 +4256,7 @@ class StudentClassController extends Controller
             }
 
             $existing = $conflict['_existing_session'];
-            $adds = !$existing || $existing->Status === SessionStatus::CANCELLED; // not an edit; a move happens only when nothing is released
+            $adds = !$existing || $existing->Status === SessionStatus::CANCELLED; // not an edit
 
             if (!$existing) {
                 $teacherConflicts = $this->teacherCapacityConflictsForSession(
@@ -4328,7 +4328,7 @@ class StudentClassController extends Controller
                 }
             }
 
-            if ($adds) ReleasedClassSession::take($studentClass, $classSession); // #6686
+            if ($adds && $movedFromDate === null) ReleasedClassSession::take($studentClass, $classSession); // #6686
 
             // R84: ClassSessionObserver::updating() auto-recomputes this for the
             // $existing/$movableSession branches above (already-persisted rows).

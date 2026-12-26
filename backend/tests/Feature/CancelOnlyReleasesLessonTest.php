@@ -516,6 +516,39 @@ final class CancelOnlyReleasesLessonTest extends TestCase
         $this->assertSame(2, LessonNotHeld::inPool($plan));
     }
 
+    /** The contract was reduced after the cancel: its live lessons fill it, so 補排 moves one and never adds one too many. */
+    public function test_a_release_gives_no_room_beyond_a_reduced_contract(): void
+    {
+        [$course, $first] = $this->weekly(2);
+        $this->cancel($first)->assertOk();
+        $course->update(['SessionCount' => 1, 'RemainingSessions' => 1]);
+        $this->book($course, '2026-12-30');
+        $this->assertSame(['12-30'], $this->planned($course));
+        $this->assertSame([$first->id], $this->held($course), 'a move takes no place');
+    }
+
+    /** The lesson booked again is marked not held: that mark holds the one lesson back, and a restore gives it back. */
+    public function test_a_rebooked_lesson_marked_not_held_holds_one_lesson(): void
+    {
+        [$course, $first] = $this->weekly(2);
+        $course->update(['SessionCount' => 4, 'RemainingSessions' => 4]);
+        DB::table('ClassSession')->where('StudentClassID', $course->ID)->update(['IsContractException' => 1]);
+        $this->cancel($first)->assertOk();
+        $this->book($course, '2026-12-26');
+        $again = ClassSession::where('StudentClassID', $course->ID)->latest('id')->firstOrFail();
+        Carbon::setTestNow(Carbon::parse('2026-12-28 09:00:00', 'Asia/Taipei'));
+        $ask = ['class_session_ids' => [$again->id], 'reason' => '停課'];
+        $token = $this->http()->postJson('/api/v1/admin/lessons/mark-not-held', $ask)->assertOk()->json('preview_token');
+        $this->http()->postJson('/api/v1/admin/lessons/mark-not-held', $ask + ['dry_run' => false, 'preview_token' => $token,
+            'confirmations' => [['class_session_id' => $again->id, 'basis' => 'director_statement', 'basis_note' => '主任確認']]])
+            ->assertOk()->assertJsonPath('data.0.after.status', 'cancelled');
+        $this->assertSame([$again->id], $this->held($course));
+
+        $audit = $this->http()->getJson("/api/v1/class-sessions/{$again->id}/recovery")->assertOk()->json('audit_id');
+        $this->http()->postJson("/api/v1/class-sessions/{$again->id}/restore", ['expected_audit_id' => $audit, 'reason' => '按錯'])->assertOk();
+        $this->assertSame([], $this->held($course));
+    }
+
     /** @return array<string, array{0: bool}> */
     public static function manualEntrances(): array
     {

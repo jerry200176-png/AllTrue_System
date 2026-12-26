@@ -20,7 +20,7 @@ use Illuminate\Support\Collection;
 final class ReleasedClassSession
 {
     public const SOURCE = 'released';
-    /** The place was taken for good: the lesson booked again went on leave, and its make-up lesson has the place now. */
+    /** The place was taken for good: the lesson booked again went on leave (its make-up lesson has the place) or was not held (its own mark has it). */
     private const SPENT = 'released_spent';
     /** On the mark: the lesson that took the place. It holds only while that lesson is not cancelled. */
     public const REBOOKED_BY = 'rebooked_by';
@@ -38,17 +38,22 @@ final class ReleasedClassSession
         }
         $others = self::othersInGroupSlot($course, $session);
         $marks = self::marks(self::releasedRows($course));
-        $own = $marks->filter(static fn (ScheduleAuditLog $mark): bool => self::rebookedBy($mark) === (int) $session->getKey());
-        if ($own->isNotEmpty() && $others !== []) {
-            self::write($own, [self::REBOOKED_BY => $others[0]]); // the other subjects still have the lesson
-        } elseif ($own->isNotEmpty() && !$audit->recordsRestorableCancellation()) {
-            self::write($own, ['source' => self::SPENT]);
+        $own = self::replacedBy($marks, $session);
+        if ($others !== [] || !$audit->recordsRestorableCancellation()) {
+            self::settle($own, $others);
         }
         $rebooked = $own->isNotEmpty()
             || $marks->contains(static fn (ScheduleAuditLog $mark): bool => in_array(self::rebookedBy($mark), $others, true));
         if (!$rebooked && $audit->recordsRestorableCancellation() && self::wouldRefill($course)) {
             self::write([$audit], ['source' => self::SOURCE]);
         }
+    }
+
+    /** The lesson was just cancelled as not held, with a mark of its own: a release whose place it took is not open again beside it. */
+    public static function replacementNotHeld(ClassSession $session): void
+    {
+        $course = StudentClass::query()->whereKey($session->StudentClassID)->firstOrFail();
+        self::settle(self::replacedBy(self::marks(self::releasedRows($course)), $session), self::othersInGroupSlot($course, $session));
     }
 
     /**
@@ -70,10 +75,18 @@ final class ReleasedClassSession
         }
     }
 
-    /** Whether a person still has a released lesson of this contract, or of its plan, to book. */
+    /**
+     * Whether a person still has a released lesson of this contract, or of its plan, to book. A contract that was reduced
+     * since, so that its lessons (leave aside) fill it, has none; a plan's own budget is checked where the lesson is added.
+     */
     public static function awaitsBooking(StudentClass $course): bool
     {
-        return self::releasedRows($course)->contains('notHeld', true);
+        if (!self::releasedRows($course)->contains('notHeld', true)) {
+            return false;
+        }
+
+        return (int) $course->PackageID > 0 || (int) $course->SessionCount <= 0
+            || ContractScheduleQuota::purchasedRows(ClassSession::query()->where('StudentClassID', $course->getKey())->get())->count() < (int) $course->SessionCount;
     }
 
     private static function wouldRefill(StudentClass $course): bool
@@ -128,6 +141,26 @@ final class ReleasedClassSession
     private static function slot(ClassSession $row): array
     {
         return [substr((string) $row->SessionDate, 0, 10), substr((string) $row->StartTime, 0, 5)];
+    }
+
+    /**
+     * @param Collection<int, ScheduleAuditLog> $marks
+     * @return Collection<int, ScheduleAuditLog> those whose place this lesson took
+     */
+    private static function replacedBy(Collection $marks, ClassSession $lesson): Collection
+    {
+        return $marks->filter(static fn (ScheduleAuditLog $mark): bool => self::rebookedBy($mark) === (int) $lesson->getKey());
+    }
+
+    /**
+     * The lesson that took these places is gone, and they stay taken: by another subject's lesson in the same slot, or for good.
+     *
+     * @param Collection<int, ScheduleAuditLog> $marks
+     * @param list<int> $others
+     */
+    private static function settle(Collection $marks, array $others): void
+    {
+        self::write($marks, $others !== [] ? [self::REBOOKED_BY => $others[0]] : ['source' => self::SPENT]);
     }
 
     private static function rebookedBy(ScheduleAuditLog $mark): int

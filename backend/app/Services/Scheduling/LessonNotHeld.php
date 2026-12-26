@@ -275,6 +275,7 @@ final class LessonNotHeld
         }
         $audit->update(['description' => "標記未上課 #{$session->getKey()}：{$evidence['reason']}",
             'new_data' => (array) $audit->getAttribute('new_data') + ['source' => self::SOURCE] + $evidence]);
+        ReleasedClassSession::replacementNotHeld($session); // #6686
     }
 
     /**
