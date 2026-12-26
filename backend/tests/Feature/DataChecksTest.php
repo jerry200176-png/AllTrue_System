@@ -222,6 +222,10 @@ final class DataChecksTest extends TestCase
         yield 'paid bill of another contract' => ['contract', true];
         yield 'paid bill of another student' => ['student', true];
         yield 'contract marked paid' => ['flag', false];
+        yield 'two monthly bills with no month' => ['no month', true];
+        yield 'two monthly bills with the same invalid month' => ['bad month', true];
+        yield 'a count bill cannot replace a monthly one' => ['mixed modes', true];
+        yield 'two count bills kept after the course became monthly' => ['issued as count', false];
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('voidBillCases')]
@@ -230,6 +234,12 @@ final class DataChecksTest extends TestCase
         $course = $this->course(['ScheduleMode' => 'date', 'Paid' => $case === 'flag' ? 1 : 0]);
         $bill = ['StudentID' => $this->student->id, 'StudentClassID' => $course->ID, 'IssueDate' => '2026-12-01', 'DueDate' => '2026-12-31',
             'PaidAmount' => 0, 'TotalAmount' => 6000, 'Status' => 'unpaid', 'billing_period' => '2026-11'];
+        $bill = match ($case) {
+            'no month', 'mixed modes' => ['billing_period' => null],
+            'bad month' => ['billing_period' => '2026-13'],
+            'issued as count' => ['billing_period' => null, 'ScheduleModeAtIssue' => 'count'],
+            default => [],
+        } + $bill;
         $void = Invoice::create(['Status' => 'void'] + $bill);
         DB::table('payment_reports')->insert(['StudentID' => $this->student->id, 'StudentClassID' => $course->ID, 'InvoiceID' => $void->id,
             'reported_by_name' => 'p', 'payment_date' => '2026-12-01', 'payment_method' => 'cash', 'reported_amount' => 6000, 'status' => 'confirmed',
@@ -240,6 +250,7 @@ final class DataChecksTest extends TestCase
                 'zero' => ['Status' => 'paid', 'TotalAmount' => 0],
                 'estimate' => ['Status' => 'estimate'],
                 'void' => ['Status' => 'void'],
+                'mixed modes' => ['ScheduleModeAtIssue' => 'count'],
                 'month' => ['billing_period' => '2026-10'],
                 'contract' => ['StudentClassID' => $this->course(['ScheduleMode' => 'date'])->ID],
                 'student' => ['StudentID' => $this->student((int) $this->campus->id)->id],

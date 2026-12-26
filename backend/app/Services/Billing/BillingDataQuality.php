@@ -124,6 +124,8 @@ final class BillingDataQuality
         $link = PaidFlagInvoiceMismatch::linkSql();
         // The mode the bill was issued under; a course later converted keeps its old bills as they were (#934).
         $monthly = "COALESCE(i.ScheduleModeAtIssue, sc.ScheduleMode) = 'date'";
+        $month = '^[0-9]{4}-(0[1-9]|1[0-2])$';
+        $issuedMonthly = static fn (string $t): string => "(COALESCE({$t}.ScheduleModeAtIssue, sc.ScheduleMode, 'count') = 'date')";
         return [
             // An old 「0 元」 登記: not payment evidence (#3991). A refunded bill is NT$0 too, but money moved on it.
             'zero_paid_bill' => [$bill, "i.Status = 'paid' AND i.TotalAmount = 0 AND i.zero_amount_reason IS NULL"
@@ -135,7 +137,7 @@ final class BillingDataQuality
             // The nightly G-009 predicate, per campus.
             'paid_flag_vs_bill' => [$contract, PaidFlagInvoiceMismatch::whereSql(), [], $contractCols],
             'monthly_bill_without_month' => [$monthlyBill, "{$monthly} AND COALESCE(i.Status, '') <> 'void'"
-                . " AND (i.billing_period IS NULL OR i.billing_period NOT REGEXP '^[0-9]{4}-(0[1-9]|1[0-2])$')", [], $billCols . ', i.billing_period'],
+                . " AND (i.billing_period IS NULL OR i.billing_period NOT REGEXP '{$month}')", [], $billCols . ', i.billing_period'],
             // Root cause A of the rework: a bill issued before its period was over, still unpaid.
             'advance_monthly_bill' => [$monthlyBill, "{$monthly} AND i.Status = 'unpaid'"
                 . ' AND EXISTS (SELECT 1 FROM InvoiceItem ii WHERE ii.InvoiceID = i.id AND ii.PeriodEnd >= ?)', [$today],
@@ -147,11 +149,13 @@ final class BillingDataQuality
             'receipt_payment_missing' => [$report, "r.status = 'confirmed'"
                 . ' AND NOT EXISTS (SELECT 1 FROM Payment p WHERE p.id = r.payment_id)', [], $reportCols],
             // Left out once settled some other way (#6627): the student's own contract is marked paid, or another live bill
-            // on it for the same month (no month on both = a count contract) is covered by its Payment rows.
+            // on it, issued under the same mode, is covered by its Payment rows. Two monthly bills must name the same valid
+            // month: a missing one proves nothing. Count bills carry none.
             'receipt_on_void_bill' => [$report, "r.status = 'confirmed'"
                 . " AND EXISTS (SELECT 1 FROM Invoice v WHERE v.id = r.InvoiceID AND v.Status = 'void'"
                 . ' AND NOT EXISTS (SELECT 1 FROM StudentClass sc WHERE sc.ID = COALESCE(v.StudentClassID, r.StudentClassID) AND sc.StudentID = r.StudentID'
                 . " AND (sc.Paid = 1 OR EXISTS (SELECT 1 FROM Invoice i WHERE {$link} AND i.StudentID = r.StudentID AND i.billing_period <=> v.billing_period"
+                . " AND {$issuedMonthly('i')} = {$issuedMonthly('v')} AND (NOT {$issuedMonthly('v')} OR v.billing_period REGEXP '{$month}')"
                 . " AND COALESCE(i.Status, '') <> 'estimate' AND i.TotalAmount <= " . Invoice::netPaidSql('i') . '))))', [], $reportCols],
             'items_not_total' => [$bill, "COALESCE(i.Status, '') <> 'void'"
                 . ' AND EXISTS (SELECT 1 FROM InvoiceItem ii WHERE ii.InvoiceID = i.id)'
