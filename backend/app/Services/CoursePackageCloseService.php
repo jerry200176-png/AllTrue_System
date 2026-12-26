@@ -34,9 +34,15 @@ final class CoursePackageCloseService
      * @param list<int>|null $campusIds null = super_admin (every campus); empty array = no campus access
      * @return array{status: int, body: array<string, mixed>}
      */
-    public function run(int $packageId, ?array $campusIds, int $actorId, string $reason, bool $dryRun): array
-    {
-        return DB::transaction(function () use ($packageId, $campusIds, $actorId, $reason, $dryRun): array {
+    public function run(
+        int $packageId,
+        ?array $campusIds,
+        int $actorId,
+        string $reason,
+        bool $dryRun,
+        ?string $previewToken = null,
+    ): array {
+        return DB::transaction(function () use ($packageId, $campusIds, $actorId, $reason, $dryRun, $previewToken): array {
             $pkg = CoursePackage::query()->whereKey($packageId)->lockForUpdate()->first();
             if (!$pkg instanceof CoursePackage) {
                 return ['status' => 404, 'body' => ['message' => '找不到方案']];
@@ -115,6 +121,7 @@ final class CoursePackageCloseService
                     ->whereIn('StudentClassID', $ownMemberIds)
                     ->whereDate('SessionDate', '>=', $today)
                     ->whereRaw("LOWER(TRIM(COALESCE(Status, ''))) NOT IN ('cancelled', 'voided')")
+                    ->sharedLock()
                     ->count();
                 if ($futureCount > 0) {
                     $addRefusal('has_future_sessions', "仍有 {$futureCount} 堂未來排課，請先處理後再結束", ['count' => $futureCount]);
@@ -123,6 +130,7 @@ final class CoursePackageCloseService
                 $nowStr = now()->format('Y-m-d H:i:s');
                 $pastUnrecordedIds = ContractSessionSchedule::pastUnrecordedQuery()
                     ->whereIn('cs.StudentClassID', $ownMemberIds)
+                    ->sharedLock()
                     ->pluck('cs.id')
                     ->map(static fn ($id): int => (int) $id)
                     ->all();
@@ -131,6 +139,7 @@ final class CoursePackageCloseService
                 $endedUnmarkedIds = ClassSession::query()
                     ->whereIn('StudentClassID', $ownMemberIds)
                     ->endedUnmarked($nowStr)
+                    ->sharedLock()
                     ->pluck('id')
                     ->map(static fn ($id): int => (int) $id)
                     ->all();
@@ -138,6 +147,7 @@ final class CoursePackageCloseService
                     ->whereIn('StudentClassID', $ownMemberIds)
                     ->whereDate('SessionDate', '<', $today)
                     ->whereRaw("LOWER(TRIM(COALESCE(Status, ''))) IN ('rescheduled', 'leave_requested')")
+                    ->sharedLock()
                     ->pluck('id')
                     ->map(static fn ($id): int => (int) $id)
                     ->all();
@@ -215,6 +225,20 @@ final class CoursePackageCloseService
                 ];
             }
 
+            $expectedToken = $this->computePreviewToken($pkg, (int) $studentCampus, $balance, $ownMembers, $memberPayloads, $ownMemberIds);
+            if (!$dryRun && ($previewToken === null || !hash_equals($expectedToken, $previewToken))) {
+                return [
+                    'status' => 409,
+                    'body' => [
+                        'dry_run' => false,
+                        'eligible' => false,
+                        'code' => 'stale_preview',
+                        'message' => '方案狀態已於預覽後變動或缺少預覽憑證，請重新預覽後再確認',
+                        'preview_token' => $expectedToken,
+                    ],
+                ];
+            }
+
             if (!$dryRun) {
                 if ($packageWillChange) {
                     $pkg->stop = true;
@@ -270,11 +294,77 @@ final class CoursePackageCloseService
                     'dry_run' => $dryRun,
                     'eligible' => true,
                     'refusals' => [],
+                    'preview_token' => $expectedToken,
                     'package' => ['before' => $packageBefore, 'after' => $packageAfter],
                     'members' => $memberPayloads,
                 ],
             ];
         }, DeadlockRetry::ATTEMPTS);
+    }
+
+    /**
+     * Bind confirm execution to exact locked package, member, session, and ledger state observed during preview.
+     *
+     * @param  array{purchased: int, used: int, remaining: int, overused: int}|null  $balance
+     * @param  \Illuminate\Support\Collection<int, StudentClass>  $ownMembers
+     * @param  list<array<string, mixed>>  $memberPayloads
+     * @param  list<int>  $ownMemberIds
+     */
+    private function computePreviewToken(
+        CoursePackage $pkg,
+        int $studentCampusId,
+        ?array $balance,
+        $ownMembers,
+        array $memberPayloads,
+        array $ownMemberIds,
+    ): string {
+        $ledgerStats = DB::table('package_session_ledger')
+            ->where('package_id', $pkg->id)
+            ->sharedLock()
+            ->selectRaw('COUNT(*) as cnt, COALESCE(MAX(id), 0) as max_id, COALESCE(SUM(delta), 0) as net')
+            ->first();
+        $sessionStats = $ownMemberIds !== []
+            ? DB::table('ClassSession')
+                ->whereIn('StudentClassID', $ownMemberIds)
+                ->sharedLock()
+                ->selectRaw('COUNT(*) as cnt, COALESCE(MAX(id), 0) as max_id')
+                ->first()
+            : null;
+
+        $payload = [
+            'pkg' => [
+                'id' => (int) $pkg->id,
+                'student_id' => (int) $pkg->student_id,
+                'campus_id' => (int) $pkg->campus_id,
+                'student_campus_id' => $studentCampusId,
+                'stop' => (bool) $pkg->stop,
+                'closed_reason' => $pkg->closed_reason,
+                'paid' => (bool) $pkg->paid,
+                'total_sessions' => (int) $pkg->total_sessions,
+            ],
+            'balance' => $balance,
+            'ledger' => [
+                'cnt' => (int) ($ledgerStats->cnt ?? 0),
+                'max_id' => (int) ($ledgerStats->max_id ?? 0),
+                'net' => (int) ($ledgerStats->net ?? 0),
+            ],
+            'sessions' => [
+                'cnt' => (int) ($sessionStats->cnt ?? 0),
+                'max_id' => (int) ($sessionStats->max_id ?? 0),
+            ],
+            'members' => $ownMembers->map(static fn (StudentClass $m): array => [
+                'id' => (int) $m->ID,
+                'stop' => (int) $m->Stop,
+                'closed_reason' => $m->closed_reason,
+                'paid' => (bool) ($m->Paid ?? false),
+                'charge' => (float) ($m->Charge ?? 0),
+            ])->values()->all(),
+            'plan' => $memberPayloads,
+        ];
+
+        $key = (string) (config('app.key') ?: 'alltrue-course-package-close-preview-v1');
+
+        return hash_hmac('sha256', json_encode($payload, JSON_THROW_ON_ERROR), $key);
     }
 
     /** True when any ledger entry on this package references another student's contract or lesson. */
@@ -290,6 +380,7 @@ final class CoursePackageCloseService
                 $q->where(static fn ($w) => $w->whereNotNull('sc.StudentID')->where('sc.StudentID', '<>', $studentId))
                     ->orWhere(static fn ($w) => $w->whereNotNull('lsc.StudentID')->where('lsc.StudentID', '<>', $studentId));
             })
+            ->sharedLock()
             ->exists();
     }
 }

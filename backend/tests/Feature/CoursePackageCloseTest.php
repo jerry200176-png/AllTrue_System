@@ -60,13 +60,24 @@ final class CoursePackageCloseTest extends TestCase
                 ],
             ]);
         $this->assertCount(2, $preview->json('members'));
+        $token = $preview->json('preview_token');
+        $this->assertIsString($token);
+        $this->assertSame(64, strlen($token));
         $this->assertFalse((bool) $pkg->fresh()->stop);
         $this->assertSame(0, (int) $math->fresh()->Stop);
         $this->assertSame(0, (int) $sci->fresh()->Stop);
 
-        // 2. Explicit dry_run: false closes package + both members without touching Charge/Rate/counters/EndDate.
+        $beforeLedgerCount = PackageSessionLedger::where('package_id', $pkg->id)->count();
+        $beforeLedgerNet = (int) PackageSessionLedger::where('package_id', $pkg->id)->sum('delta');
+        $beforeSessionCount = ClassSession::whereIn('StudentClassID', [$math->ID, $sci->ID])->count();
+
+        // 2. Explicit dry_run: false with preview_token closes package + both members without touching Charge/Rate/counters/EndDate.
         $this->withToken($this->directorToken)
-            ->postJson("/api/v1/course-packages/{$pkg->id}/close", ['dry_run' => false, 'reason' => '堂數已用完結案'])
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close", [
+                'dry_run' => false,
+                'reason' => '堂數已用完結案',
+                'preview_token' => $token,
+            ])
             ->assertOk()
             ->assertJson(['dry_run' => false, 'eligible' => true, 'refusals' => []]);
 
@@ -123,6 +134,40 @@ final class CoursePackageCloseTest extends TestCase
                 ->assertOk();
             $this->assertSame([0, null], [(int) $member->fresh()->Stop, $member->fresh()->closed_reason]);
         }
+
+        // Row-parity check: ledger & sessions completely untouched across close + reopen round trip.
+        $this->assertSame($beforeLedgerCount, PackageSessionLedger::where('package_id', $pkg->id)->count());
+        $this->assertSame($beforeLedgerNet, (int) PackageSessionLedger::where('package_id', $pkg->id)->sum('delta'));
+        $this->assertSame($beforeSessionCount, ClassSession::whereIn('StudentClassID', [$math->ID, $sci->ID])->count());
+    }
+
+    public function test_requires_fresh_preview_token_and_rejects_stale_preview_with_409(): void
+    {
+        [$pkg, $math] = $this->exhaustedPlan(4);
+        $preview = $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close")
+            ->assertOk();
+        $token = (string) $preview->json('preview_token');
+
+        // Missing preview_token is rejected with 409 stale_preview and mutates nothing.
+        $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close", ['dry_run' => false])
+            ->assertStatus(409)
+            ->assertJson(['code' => 'stale_preview']);
+        $this->assertFalse((bool) $pkg->fresh()->stop);
+        $this->assertSame(0, (int) $math->fresh()->Stop);
+
+        // Changing package state after preview invalidates the token (409 stale_preview).
+        $pkg->update(['paid' => false]);
+        $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close", [
+                'dry_run' => false,
+                'preview_token' => $token,
+            ])
+            ->assertStatus(409)
+            ->assertJson(['code' => 'stale_preview']);
+        $this->assertFalse((bool) $pkg->fresh()->stop);
+        $this->assertSame(0, (int) $math->fresh()->Stop);
     }
 
     public function test_finishes_closing_members_when_package_flag_already_stopped_and_preserves_terminal_member_reasons(): void
@@ -131,8 +176,14 @@ final class CoursePackageCloseTest extends TestCase
         $pkg->update(['stop' => true, 'closed_reason' => null]);
         $alreadySettled->update(['Stop' => 1, 'closed_reason' => 'settled']);
 
+        $preview = $this->withToken($this->directorToken)
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close")
+            ->assertOk();
         $res = $this->withToken($this->directorToken)
-            ->postJson("/api/v1/course-packages/{$pkg->id}/close", ['dry_run' => false])
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close", [
+                'dry_run' => false,
+                'preview_token' => $preview->json('preview_token'),
+            ])
             ->assertOk()
             ->assertJson(['eligible' => true]);
 
@@ -162,7 +213,11 @@ final class CoursePackageCloseTest extends TestCase
         }
 
         $this->withToken($this->directorToken)
-            ->postJson("/api/v1/course-packages/{$pkg->id}/close", ['dry_run' => false, 'reason' => '堂數用完但待收尾款'])
+            ->postJson("/api/v1/course-packages/{$pkg->id}/close", [
+                'dry_run' => false,
+                'reason' => '堂數用完但待收尾款',
+                'preview_token' => $preview->json('preview_token'),
+            ])
             ->assertOk()
             ->assertJson(['eligible' => true]);
 

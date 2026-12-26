@@ -22,6 +22,7 @@ final class CoursePackageCloseController extends Controller
         $input = $request->validate([
             'dry_run' => ['sometimes', 'required', 'boolean'],
             'reason' => ['nullable', 'string', 'max:200'],
+            'preview_token' => ['nullable', 'string', 'size:64'],
         ]);
 
         // Only an explicit false writes.
@@ -31,8 +32,9 @@ final class CoursePackageCloseController extends Controller
             : array_values(array_map('intval', (array) $request->attributes->get('auth_campus_ids', [])));
         $actorId = (int) ($request->attributes->get('auth_user')->id ?? 0);
         $reason = trim((string) ($input['reason'] ?? ''));
+        $previewToken = is_string($input['preview_token'] ?? null) ? $input['preview_token'] : null;
 
-        $result = $closer->run($id, $campusIds, $actorId, $reason, $dryRun);
+        $result = $closer->run($id, $campusIds, $actorId, $reason, $dryRun, $previewToken);
 
         return response()->json($result['body'], $result['status']);
     }
