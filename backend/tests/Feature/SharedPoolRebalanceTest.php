@@ -102,4 +102,110 @@ class SharedPoolRebalanceTest extends TestCase
         $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
             ->postJson("/api/v1/course-packages/{$pkgId}/rebalance")->assertStatus(403);
     }
+
+    /** #6673 (in-app #688): a member whose own historical rows >= total_sessions must still get its share of remaining pool lessons. */
+    public function test_rebalance_fills_member_whose_historical_rows_exceed_package_total_sessions(): void
+    {
+        $user = User::create(['LoginName' => 'dir-6673-' . uniqid() . '@test.com', 'Name' => '主任', 'PSW' => 'x', 'type' => 'A', 'phone' => 900000003]);
+        UserCampus::create(['CampusID' => 1, 'UserID' => $user->id, 'Admin' => 1, 'Approved' => 1]);
+        $token = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $user->id, 'token' => $token, 'expires_at' => now()->addDay()]);
+        $teacher = User::create(['LoginName' => 't-6673-' . uniqid() . '@test.com', 'Name' => '老師', 'PSW' => 'x', 'type' => 'T', 'phone' => 911000003]);
+        $student = Student::create(['name' => '續課共用生', 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        DB::table('Subject')->insertOrIgnore([
+            ['id' => 1, 'Subject_Name' => 'Math', 'School_id' => 1, 'Grade_no' => 1],
+            ['id' => 2, 'Subject_Name' => 'English', 'School_id' => 1, 'Grade_no' => 1],
+        ]);
+        $api = $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json']);
+        $nextMon = Carbon::today()->addDays(7)->startOfWeek();
+        $pastStart = $nextMon->copy()->subWeeks(10)->toDateString();
+
+        $pkgId = $api->postJson('/api/v1/course-packages/create-multi-subject', [
+            'student_id' => $student->id, 'branch_id' => 1, 'name' => '共用方案12堂', 'total_sessions' => 12, 'rate' => 500,
+            'subjects' => [
+                ['subject_id' => 1, 'teacher_id' => $teacher->id, 'duration_hours' => 1, 'start_date' => $nextMon->toDateString(),
+                    'day_time_slots' => [['weekday' => 1, 'start_time' => '16:00'], ['weekday' => 5, 'start_time' => '16:00']]],
+                ['subject_id' => 2, 'teacher_id' => $teacher->id, 'duration_hours' => 1, 'start_date' => $nextMon->toDateString(),
+                    'day_time_slots' => [['weekday' => 3, 'start_time' => '16:00']]],
+            ],
+        ])->assertStatus(201)->json('package_id');
+        [$math, $english] = StudentClass::where('PackageID', $pkgId)->orderBy('ID')->get()->all();
+
+        // Wipe generated future rows and simulate scheme 135:
+        // - Package total = 12, ledger used = 6 -> remaining = 6.
+        // - Math has 14 historical held rows (>= total 12!) and 0 future rows.
+        // - English has 6 future scheduled rows (hogging all remaining).
+        ClassSession::whereIn('StudentClassID', [$math->ID, $english->ID])->delete();
+        $math->forceFill(['StartDate' => $pastStart])->save();
+        $english->forceFill(['StartDate' => $pastStart])->save();
+
+        for ($i = 0; $i < 14; $i++) {
+            $d = $nextMon->copy()->subWeeks(10)->addDays($i * 4)->toDateString();
+            $sid = ClassSession::create(['StudentClassID' => $math->ID, 'SessionDate' => $d,
+                'StartTime' => '16:00:00', 'EndTime' => '17:00:00', 'Status' => $i < 8 ? 'attended' : 'completed'])->id;
+            if ($i < 4) {
+                DB::table('package_session_ledger')->insert(['package_id' => $pkgId, 'student_class_id' => $math->ID,
+                    'class_session_id' => $sid, 'delta' => -1, 'reason' => 'attendance', 'created_at' => now(), 'updated_at' => now()]);
+            }
+        }
+        for ($i = 0; $i < 2; $i++) {
+            $d = $nextMon->copy()->subWeeks(4)->addWeeks($i)->toDateString();
+            $sid = ClassSession::create(['StudentClassID' => $english->ID, 'SessionDate' => $d,
+                'StartTime' => '16:00:00', 'EndTime' => '17:00:00', 'Status' => 'attended'])->id;
+            DB::table('package_session_ledger')->insert(['package_id' => $pkgId, 'student_class_id' => $english->ID,
+                'class_session_id' => $sid, 'delta' => -1, 'reason' => 'attendance', 'created_at' => now(), 'updated_at' => now()]);
+        }
+        for ($i = 0; $i < 6; $i++) {
+            ClassSession::create(['StudentClassID' => $english->ID, 'SessionDate' => $nextMon->copy()->addDays(2)->addWeeks($i)->toDateString(),
+                'StartTime' => '16:00:00', 'EndTime' => '17:00:00', 'Status' => 'scheduled']);
+        }
+        DB::table('course_packages')->where('id', $pkgId)->update(['used_sessions' => 6, 'remaining_sessions' => 6]);
+
+        $preview = $api->postJson("/api/v1/course-packages/{$pkgId}/rebalance", ['dry_run' => true])->assertOk();
+        $preview->assertJsonPath('remaining_sessions', 6)
+            ->assertJsonPath('planned_after', 6)
+            ->assertJsonPath('shortfall_reason', null);
+        // 2:1 weekly cadence across 6 remaining slots -> Math 4, English 2.
+        $this->assertSame([[0, 4], [6, 2]], collect($preview->json('subjects'))->map(fn ($s) => [$s['before'], $s['after']])->all());
+
+        $api->postJson("/api/v1/course-packages/{$pkgId}/rebalance")->assertOk()->assertJsonPath('planned_after', 6);
+        $future = fn (StudentClass $c) => ClassSession::where('StudentClassID', $c->ID)->where('Status', 'scheduled')->count();
+        $this->assertSame([4, 2], [$future($math), $future($english)]);
+
+        // Also verify extendSessionsIfNeeded directly on Math when pool gets 3 more remaining sessions (15 total, 14+4=18 rows >= 15).
+        DB::table('course_packages')->where('id', $pkgId)->update(['total_sessions' => 15, 'remaining_sessions' => 9]);
+        StudentClass::whereIn('ID', [$math->ID, $english->ID])->update(['SessionCount' => 15, 'PackageTotalSessions' => 15]);
+        app(\App\Services\Scheduling\ContractSessionSchedule::class)->extendSessionsIfNeeded($math->fresh(), 15);
+        $this->assertSame(7, $future($math), 'extendSessionsIfNeeded fills up to pool unplanned remainder (3), not blocked by member row count');
+        app(\App\Services\Scheduling\ContractSessionSchedule::class)->extendSessionsIfNeeded($math->fresh(), 15);
+        $this->assertSame(7, $future($math), 'idempotent once pool unplanned remainder reaches 0');
+    }
+
+    /** #6673: rebalance explains in plain director-readable language when LessonNotHeld reduces planned_after below remaining_sessions. */
+    public function test_rebalance_explains_shortfall_when_not_held_lessons_reduce_budget(): void
+    {
+        [$api, $pkgId, $math, $english] = $this->lopsidedPool();
+        $past = ClassSession::create([
+            'StudentClassID' => $math->ID,
+            'SessionDate' => Carbon::yesterday()->toDateString(),
+            'StartTime' => '10:00:00',
+            'EndTime' => '11:00:00',
+            'Status' => 'cancelled',
+        ]);
+        \App\Models\ScheduleAuditLog::create([
+            'user_id' => 1,
+            'action' => 'cancel',
+            'target_type' => 'ClassSession',
+            'target_id' => $past->id,
+            'student_class_id' => $math->ID,
+            'source' => 'not_held',
+            'reason' => '未上課不補課',
+        ]);
+
+        $preview = $api->postJson("/api/v1/course-packages/{$pkgId}/rebalance", ['dry_run' => true])->assertOk();
+        $preview->assertJsonPath('remaining_sessions', 10)
+            ->assertJsonPath('planned_after', 9)
+            ->assertJsonPath('not_held_sessions', 1);
+        $this->assertStringContainsString('未上課不補課', (string) $preview->json('shortfall_reason'));
+    }
 }

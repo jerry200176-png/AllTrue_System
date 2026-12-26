@@ -723,13 +723,24 @@ class ContractSessionSchedule
             }
         }
 
-        if ($currentCount >= $newCount
+        $poolUnplanned = $futureCap === null ? self::sharedPoolUnplanned($studentClass) : null;
+        $sharedPoolCap = is_array($futureCap) ? count($futureCap) : $poolUnplanned;
+        if ($futureCap === null && $poolUnplanned !== null) {
+            $futureCap = $poolUnplanned;
+        }
+
+        // #6673: a shared count-package member's future fill follows the pool's remaining budget, not the member's own
+        // historical row count (which can already exceed total_sessions after renewals or pre-ledger rows).
+        $quotaShortfall = $sharedPoolCap !== null
+            ? max(0, $newCount - $currentCount, $sharedPoolCap)
+            : max(0, $newCount - $currentCount);
+
+        if ($quotaShortfall === 0
             && ($attendanceBookings !== null || $preview || $hasLockedQuotaSession || $hasLockedQuotaOutsideContract || !$hasScheduledOutsideContract)) {
             return [];
         }
 
         $newSessions = [];
-        $quotaShortfall = max(0, $newCount - $currentCount);
         // In-app #619 (#5803): a course that already has lessons never gets an ended slot filled in. An empty weekly
         // slot in its past is a lesson that was moved or skipped, not one that was taught; filling it as `completed`
         // used up bought lessons nobody took. Only a course with no rows yet (created with a past start date) backfills.
@@ -757,7 +768,7 @@ class ContractSessionSchedule
 
         // With the ended gaps skipped, the contract dates may hold fewer free slots than were bought: the rest goes on the tail.
         $missing = $quotaShortfall - count($newSessions);
-        if ($currentCount < $newCount && (empty($newSessions) || ($hasHistory && $missing > 0))) {
+        if ($quotaShortfall > 0 && (empty($newSessions) || ($hasHistory && $missing > 0))) {
             // No contract gap was found; append after the last row as the legacy extension path.
             // The first item in buildSessionsForCount is intentionally allowed to be the
             // supplied start date (that is required for a course's首堂日).  That behaviour
@@ -801,8 +812,7 @@ class ContractSessionSchedule
                 $newSessions = array_slice($newSessions, 0, $quotaShortfall);
             }
         }
-        // Shared pool: auto-fill never pre-plans past what was bought; a director can still add by hand.
-        $futureCap ??= self::sharedPoolUnplanned($studentClass);
+        // Shared pool: $futureCap was already resolved to the pool's unplanned remainder above; a director can still add by hand.
         // A standalone contract: usage without a lesson row (a sign-in only) is missing from the row count above (#6576).
         if ($futureCap === null && $newSessions !== []) {
             $room ??= ContractScheduleQuota::roomForNewLessons([$studentClass], $existingSessions, $newCount)[$classId] ?? null;
@@ -964,8 +974,11 @@ class ContractSessionSchedule
                 continue;
             }
             $startFrom = self::normalizeDateString($member->StartDate ?? null) ?: Carbon::today()->toDateString();
-            // Longer than $count so a member whose contract dates are taken still offers the next weekly dates.
-            $sequence = self::buildSessionsForCount($classId, $startFrom, $count + count($taken), $slots, max(30, (int) ($member->SessionDuration ?? 120)));
+            // Existing members never backfill ended dates (#5803), so start from max(StartDate, today) to ensure a
+            // long-running renewed member with many past rows still yields enough future weekly slots (#6673).
+            $candidateStart = $taken === [] ? $startFrom : ($startFrom > $today ? $startFrom : $today);
+            $candidateCount = $taken === [] ? ($count + count($taken)) : (max($count, $budget) + count($taken));
+            $sequence = self::buildSessionsForCount($classId, $candidateStart, $candidateCount, $slots, max(30, (int) ($member->SessionDuration ?? 120)));
             // #4757: extendSessionsIfNeeded() backfills a new member's contract dates that already ended as completed
             // lessons, whatever the pool says. They use bought lessons too, so they come out of the budget first.
             // ponytail: only a member with no lessons yet (package create); a later raise appends after its last lesson.
@@ -1023,14 +1036,14 @@ class ContractSessionSchedule
             $classId = (int) $member->ID;
             // The selected slots themselves, not a count: a member with a moved lesson would fill different dates (#4730).
             $this->extendSessionsIfNeeded($member, $count, null, $picked = $share[$classId] ?? []);
-            // That walks only the first $count contract dates; a selected slot past them (a member missing rows) is added here.
+            // That walks only the first $count contract dates; any remaining selected slot (e.g. a renewed/pre-ledger
+            // member whose own historical rows already exceed $count, #6673) is materialized here. $picked is already
+            // bounded by the pool's remaining budget, so never clip it against the member's own historical row count.
             $have = [];
-            $room = $count; // never past the member's own count, as extendSessionsIfNeeded keeps it
-            foreach (ClassSession::where('StudentClassID', $classId)->get(['SessionDate', 'StartTime', 'Status']) as $row) {
+            foreach (ClassSession::where('StudentClassID', $classId)->get(['SessionDate', 'StartTime']) as $row) {
                 $have[self::normalizeDateString($row->SessionDate) . '|' . substr((string) $row->StartTime, 0, 5)] = true;
-                $room -= in_array(strtolower((string) $row->Status), ContractScheduleQuota::excludedStatuses(), true) ? 0 : 1;
             }
-            foreach (array_slice(array_keys(array_diff_key($picked, $have)), 0, max(0, $room)) as $key) {
+            foreach (array_keys(array_diff_key($picked, $have)) as $key) {
                 app(ClassSessionMaterializationService::class)->upsertSlot(['Status' => 'scheduled'] + $rowsByKey[$classId][$key]);
             }
         }
