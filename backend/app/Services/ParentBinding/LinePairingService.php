@@ -2,6 +2,7 @@
 
 namespace App\Services\ParentBinding;
 
+use App\Helpers\FeatureFlag;
 use App\Models\PairingCredential;
 use App\Models\Student;
 use Illuminate\Support\Facades\Cache;
@@ -18,6 +19,23 @@ class LinePairingService
     public const FLAG = 'parent_binding_pairing';
     public const TTL_HOURS = [24, 72, 168];
     public const ACTIVE_CAP = 4;
+
+    /** UI hints only. The existing director endpoint rechecks authorization, campus and flag on issuance. */
+    public static function canOffer(Student $student): bool
+    {
+        return (int) $student->CampusID > 0 && (bool) $student->enable
+            && FeatureFlag::enabled(self::FLAG, (int) $student->CampusID);
+    }
+
+    /** @return array{line_pairing_student?: array{id: int, branch_id: int}} */
+    public static function slipEntry(Student $student, int $bound): array
+    {
+        if ($bound !== 0 || !self::canOffer($student)) {
+            return [];
+        }
+
+        return ['line_pairing_student' => ['id' => (int) $student->getKey(), 'branch_id' => (int) $student->CampusID]];
+    }
 
     private const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 
@@ -37,7 +55,11 @@ class LinePairingService
     {
         return DB::transaction(function () use ($student, $campusId, $actorId, $ttlHours) {
             // The student row lock serialises concurrent issues so the cap cannot be beaten by a race.
-            Student::whereKey($student->getKey())->lockForUpdate()->first();
+            // A director can work at both campuses. A stale screen is not permission to issue at the new one.
+            $current = Student::whereKey($student->getKey())->lockForUpdate()->first();
+            if (!$current || !$current->enable || (int) $current->CampusID !== $campusId) {
+                abort(409, 'Student changed. Reload before issuing a pairing code.');
+            }
             if ($this->active((int) $student->getKey(), $campusId)->count() >= self::ACTIVE_CAP) {
                 return null;
             }

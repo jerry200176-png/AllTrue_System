@@ -162,6 +162,14 @@
                 <span v-if="student.notes" class="tw:inline-flex tw:cursor-help tw:text-tpl-secondary" role="img" :aria-label="`備註：${student.notes}`" :title="student.notes"><StickyNote class="tw:size-4" :stroke-width="2" /></span>
                 <StatusBadge v-if="student.status && student.status !== 'active'" :tone="student.status === 'paused' ? 'warning' : 'neutral'" data-testid="student-status-badge">{{ studentStatusLabel(student.status) }}</StatusBadge>
               </div>
+              <LineBindingEntry
+                v-if="isDirectorRole(userRole)"
+                class="tw:mt-1"
+                :bound="typeof student.line_bound === 'boolean' ? student.line_bound : null"
+                :can-issue="student.can_issue_pairing_code === true && Number(student.branch_id) === Number(branchId)"
+                :name="student.name"
+                @issue="openPairing(student)"
+              />
               <span :class="[dataTable.sub, dataTable.phoneOnly]">{{ [getGradeLabel(student.grade), student.school].filter(Boolean).join('・') || '—' }}</span>
             </td>
             <td :class="[dataTable.cell, dataTable.stackCell, 'tw:lg:min-w-32 tw:max-md:hidden! tw:md:max-lg:col-start-2 tw:md:max-lg:row-start-2']">
@@ -177,7 +185,6 @@
               <span :class="dataTable.stackLabel">RFID</span>
               <span v-if="student.rfid" class="tw:whitespace-nowrap tw:tabular-nums">{{ student.rfid }}</span>
               <span v-else class="tw:whitespace-nowrap tw:text-tpl-secondary">未綁定</span>
-              <span v-if="student.line_bound" :class="dataTable.sub">LINE</span>
             </td>
             <td :class="[dataTable.cell, dataTable.stackCell, 'tw:max-md:col-span-3 tw:max-md:col-start-2 tw:max-md:row-start-2 tw:md:max-lg:col-span-4 tw:md:max-lg:col-start-2 tw:md:max-lg:row-start-3']">
               <div v-if="getStudentCourses(student.id).length > 0" class="tw:flex tw:flex-wrap tw:gap-1.5">
@@ -690,20 +697,17 @@
                   <span :class="dataTable.sub">{{ lineBindingDisplay(b).date }}</span>
                 </li>
               </ul>
-              <button v-if="canIssuePairingCode" type="button" :class="rowAction.secondary" data-testid="line-pairing-open" @click="pairingStudent = students.find((s) => s.id === editingStudentId)">產生綁定 QR</button>
+              <button v-if="canIssuePairingCode" type="button" :class="rowAction.secondary" data-testid="line-pairing-open" @click="openPairing(students.find((s) => s.id === editingStudentId))">產生綁定 QR</button>
               <button type="button" :class="rowAction.secondary" @click="goToBindingManagement(students.find((s) => s.id === editingStudentId))">前往家長 LINE 綁定</button>
             </section>
 
             <section v-if="editingStudentId && multiGuardianEnabled" class="tw:grid tw:gap-3">
               <h3 class="tw:m-0 tw:text-tpl-body tw:font-semibold">家長／監護人</h3>
-              <p :class="['tw:m-0', dataTable.sub]">主要聯絡人的姓名與手機即為本學生家長資訊來源；請在此維護，勿再另填一組家長欄位。</p>
               <p v-if="guardiansLoading" :class="['tw:m-0', dataTable.sub]" role="status">載入中…</p>
-              <p v-else-if="!hasContactGuardian" :class="['tw:m-0', dataTable.sub]">
-                尚無監護人紀錄
-                <span v-if="studentForm.parent_name || studentForm.parent_phone">
-                  （既有家長：{{ studentForm.parent_name || '—' }}／{{ studentForm.parent_phone || '—' }}，請新增為監護人）
-                </span>
+              <p v-else-if="!hasContactGuardian && (studentForm.parent_name || studentForm.parent_phone)" :class="['tw:m-0', dataTable.sub]">
+                已帶入原有家長資料，請確認後新增。勾選主要聯絡人會更新學生的家長資料。
               </p>
+              <p v-else :class="['tw:m-0', dataTable.sub]">填手機即可新增。設為主要聯絡人會更新學生的家長資料，LINE 收件需另外綁定。</p>
               <ul v-if="guardians.length" class="tw:m-0 tw:grid tw:list-none tw:divide-y tw:divide-border tw:p-0">
                 <li v-for="g in guardians" :key="g.id" class="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:py-2">
                   <span class="tw:text-tpl-body tw:font-medium tw:wrap-anywhere">{{ g.display_name || (g.source === 'pairing_qr' ? 'LINE 掃碼綁定' : '未命名') }} · {{ guardianRoleLabel(g.role) }}{{ g.is_primary ? ' · 主要聯絡人' : '' }}</span>
@@ -711,31 +715,39 @@
                   <button type="button" :class="rowAction.dangerWrap" @click="removeGuardian(g.id)">解除</button>
                 </li>
               </ul>
-              <div class="tw:grid tw:gap-3 tw:sm:grid-cols-2">
-                <div class="tw:grid tw:gap-1.5">
-                  <Label for="student-guardian-name">監護人姓名</Label>
-                  <Input id="student-guardian-name" v-model="guardianForm.display_name" :class="STUDENT_EDITOR_INPUT" placeholder="姓名" />
-                </div>
+              <fieldset :disabled="guardianSaving || guardiansLoading" class="tw:m-0 tw:grid tw:min-w-0 tw:gap-2 tw:border-0 tw:p-0">
+                <legend class="tw:sr-only">新增監護人</legend>
                 <div class="tw:grid tw:gap-1.5">
                   <Label for="student-guardian-phone">監護人手機</Label>
-                  <Input id="student-guardian-phone" v-model="guardianForm.phone" :class="STUDENT_EDITOR_INPUT" placeholder="手機" />
+                  <Input id="student-guardian-phone" v-model="guardianForm.phone" :class="STUDENT_EDITOR_INPUT" type="tel" inputmode="tel" autocomplete="off" placeholder="輸入家長手機" @keydown.enter.prevent />
                 </div>
-                <div class="tw:grid tw:gap-1.5">
-                  <Label for="student-guardian-role">關係</Label>
-                  <select id="student-guardian-role" v-model="guardianForm.role" :class="STUDENT_EDITOR_SELECT">
-                    <option value="father">爸爸</option>
-                    <option value="mother">媽媽</option>
-                    <option value="guardian">監護人</option>
-                    <option value="other">其他</option>
-                  </select>
+                <details :key="editingStudentId" :open="!!guardianForm.display_name || guardianForm.role !== 'guardian'">
+                  <summary class="tw:min-h-11 tw:cursor-pointer tw:py-2 tw:text-tpl-body">姓名與關係（選填）</summary>
+                  <div class="tw:grid tw:gap-3 tw:sm:grid-cols-2">
+                    <div class="tw:grid tw:gap-1.5">
+                      <Label for="student-guardian-name">監護人姓名</Label>
+                      <Input id="student-guardian-name" v-model="guardianForm.display_name" :class="STUDENT_EDITOR_INPUT" placeholder="姓名（選填）" />
+                    </div>
+                    <div class="tw:grid tw:gap-1.5">
+                      <Label for="student-guardian-role">關係</Label>
+                      <select id="student-guardian-role" v-model="guardianForm.role" :class="STUDENT_EDITOR_SELECT">
+                        <option value="father">爸爸</option>
+                        <option value="mother">媽媽</option>
+                        <option value="guardian">監護人</option>
+                        <option value="other">其他</option>
+                      </select>
+                    </div>
+                  </div>
+                </details>
+                <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2">
+                  <label for="student-guardian-primary" class="tw:flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:gap-2 tw:self-end tw:text-tpl-body">
+                    <input id="student-guardian-primary" type="checkbox" v-model="guardianForm.is_primary" class="tw:size-4 tw:accent-primary" /> 設為主要聯絡人
+                  </label>
+                  <button type="button" :class="rowAction.secondary" data-testid="guardian-add" :disabled="!String(guardianForm.phone || '').trim()" @click="addGuardian">
+                    {{ guardianSaving ? '新增中…' : '新增監護人' }}
+                  </button>
                 </div>
-                <label for="student-guardian-primary" class="tw:flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:gap-2 tw:self-end tw:text-tpl-body">
-                  <input id="student-guardian-primary" type="checkbox" v-model="guardianForm.is_primary" class="tw:size-4 tw:accent-primary" /> 設為主要聯絡人
-                </label>
-              </div>
-              <div>
-                <button type="button" :class="rowAction.secondary" @click="addGuardian">新增</button>
-              </div>
+              </fieldset>
               <p v-if="guardianError" :class="['tw:m-0 tw:text-tpl-caption', toneText.danger]" role="alert">{{ guardianError }}</p>
             </section>
 
@@ -1076,12 +1088,14 @@
   </div>
   <div v-if="toastVisible && studentsPageActive" class="toast-notification tw:fixed tw:bottom-24 tw:left-1/2 tw:z-[var(--ds-z-toast)] tw:max-w-[calc(100vw-2rem)] tw:-translate-x-1/2 tw:rounded-full tw:bg-foreground tw:px-6 tw:py-2.5 tw:text-center tw:text-tpl-caption tw:text-background tw:shadow-tpl-card tw:md:bottom-8" role="status">{{ toastMsg }}</div>
   <ConfirmDialogHost />
-  <LinePairingDialog :student="pairingStudent" @close="pairingStudent = null; fetchLineBindings(editingStudentId)" />
+  <LinePairingDialog :student="pairingStudent" @close="closePairing" />
 </template>
 
 <script setup>
 import { ymdInTaipei } from '@/lib/sessionDates.js';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
+import { isDirectorRole } from '../lib/roleCapabilities.js';
+import LineBindingEntry from '../components/LineBindingEntry.vue';
 import LinePairingDialog from '../components/LinePairingDialog.vue';
 import { useScopedConfirm } from '../composables/useConfirmDialog';
 import { ref, onMounted, onActivated, onDeactivated, onUnmounted, watch, computed, nextTick } from 'vue';
@@ -1309,6 +1323,21 @@ const studentForm = ref({ name: '', grade: 'J1', phone: '', school: '', parent_n
 const lineBindings = ref([]);
 const canIssuePairingCode = ref(false);
 const pairingStudent = ref(null);
+function openPairing(student) {
+  if (pairingStudent.value || !isDirectorRole(props.userRole) || !student?.branch_id || Number(student.branch_id) !== Number(props.branchId)) return;
+  pairingStudent.value = { id: student.id, name: student.name, branch_id: student.branch_id, campus_name: currentBranchName.value };
+}
+function closePairing() {
+  const student = pairingStudent.value;
+  pairingStudent.value = null;
+  if (!student || !studentsPageActive.value || Number(student.branch_id) !== Number(props.branchId)) return;
+  void loadStudents({ quiet: true });
+  if (studentEditorOpen.value && student.id === editingStudentId.value) {
+    void fetchLineBindings(student.id);
+    void fetchGuardians(student.id, { prefill: false });
+  }
+}
+watch(() => props.userRole, () => { pairingStudent.value = null; canIssuePairingCode.value = false; });
 const lineBindingsLoading = ref(false);
 // null until the server confirms which contact editor owns these fields.
 const multiGuardianEnabled = ref(null);
@@ -1319,10 +1348,11 @@ const guardians = ref([]);
 const hasContactGuardian = computed(() => guardians.value.some((g) => g.source !== 'pairing_qr'));
 const guardiansLoading = ref(false);
 const guardianError = ref('');
+const guardianSaving = ref(false);
 const emptyGuardianForm = () => ({
   display_name: '',
   phone: '',
-  role: 'father',
+  role: 'guardian',
   is_primary: false,
 });
 const guardianForm = ref(emptyGuardianForm());
@@ -2471,6 +2501,7 @@ const resetStudentEditor = () => {
   canIssuePairingCode.value = false;
   lineBindingsLoading.value = false;
   guardiansLoading.value = false;
+  guardianSaving.value = false;
   guardianForm.value = emptyGuardianForm();
 };
 const openAddStudent = () => {
@@ -2539,7 +2570,7 @@ onUnmounted(registerPageDiagnostics('students', () => {
 }));
 
 // The editor is portalled. Hide it during KeepAlive deactivation, preserving the draft.
-onDeactivated(() => { studentsPageActive.value = false; showSessionsModal.value = false; });
+onDeactivated(() => { pairingStudent.value = null; studentsPageActive.value = false; showSessionsModal.value = false; });
 let studentsActivatedOnce = false;
 onActivated(() => {
   studentsPageActive.value = true;
@@ -2585,7 +2616,7 @@ const sessionAuthHeaders = () => {
   };
 };
 
-const fetchGuardians = async (studentId) => {
+const fetchGuardians = async (studentId, { prefill = true } = {}) => {
   const form = studentForm.value;
   if (!studentId || !ownsStudentForm(form)) return;
   guardiansLoading.value = true;
@@ -2605,7 +2636,7 @@ const fetchGuardians = async (studentId) => {
     multiGuardianEnabled.value = true;
     guardians.value = json.guardians || [];
     // Prefill add form from legacy parent_* when no guardians yet (compat import path).
-    if (!hasContactGuardian.value && (studentForm.value.parent_name || studentForm.value.parent_phone)) {
+    if (prefill && !hasContactGuardian.value && (studentForm.value.parent_name || studentForm.value.parent_phone)) {
       guardianForm.value = {
         display_name: studentForm.value.parent_name || '',
         phone: studentForm.value.parent_phone || '',
@@ -2625,21 +2656,22 @@ const fetchGuardians = async (studentId) => {
 
 const addGuardian = async () => {
   const form = studentForm.value;
-  if (!ownsStudentForm(form)) return;
+  if (!ownsStudentForm(form) || guardianSaving.value) return;
   const studentId = editingStudentId.value;
   const st = students.value.find(s => s.id === studentId);
   const laravelId = st?._laravelId ?? st?.id;
   if (!laravelId) return;
   guardianError.value = '';
+  guardianSaving.value = true;
   try {
     const headers = sessionAuthHeaders();
-    if (!headers) return;
+    if (!headers) { guardianError.value = '請重新登入後再試。'; return; }
     const res = await trackedFetch(`/api/v1/students/${laravelId}/guardians`, {
       method: 'POST',
       headers,
       body: JSON.stringify({
         display_name: guardianForm.value.display_name || null,
-        phone: guardianForm.value.phone || null,
+        phone: String(guardianForm.value.phone || '').trim() || null,
         role: guardianForm.value.role,
         is_primary: !!guardianForm.value.is_primary,
       }),
@@ -2647,13 +2679,15 @@ const addGuardian = async () => {
     const json = await res.json().catch(() => ({}));
     if (!ownsStudentForm(form)) return;
     if (!res.ok) {
-      guardianError.value = json.message || '新增監護人失敗';
+      guardianError.value = res.status === 422 ? '請確認監護人手機與資料是否正確。' : json.message || '新增監護人失敗';
       return;
     }
     guardianForm.value = emptyGuardianForm();
     await fetchGuardians(laravelId);
   } catch (e) {
     if (ownsStudentForm(form)) guardianError.value = e?.message || '新增監護人失敗';
+  } finally {
+    if (ownsStudentForm(form)) guardianSaving.value = false;
   }
 };
 
@@ -3975,6 +4009,7 @@ const importStudents = async (event) => {
 
 watch(() => props.branchId, (branch, previous) => {
   if (Number(branch) !== Number(previous)) {
+    pairingStudent.value = null;
     // A same-campus refresh can keep its rows. A new campus never inherits them, even on failure.
     students.value = [];
     studentsLoaded.value = false;

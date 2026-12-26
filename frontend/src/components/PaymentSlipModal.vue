@@ -7,12 +7,20 @@
       @open-auto-focus="focusPanel"
       @close-auto-focus="giveFocusBack"
     >
-      <DialogHeader class="tw:p-6 tw:pr-14 tw:pb-4 tw:text-left">
+      <DialogHeader class="tw:p-4 tw:pr-12 tw:pb-3 tw:text-left tw:sm:p-6 tw:sm:pr-14 tw:sm:pb-4">
         <DialogTitle class="tw:text-tpl-list tw:font-bold tw:text-balance">繳費單預覽</DialogTitle>
         <DialogDescription class="tw:sr-only">下載的圖片與這裡看到的完全一樣</DialogDescription>
+        <LineBindingEntry
+          v-if="raw && !error && !loading"
+          :name="raw.student_name || '學生'"
+          :bound="lineBound"
+          :can-issue="canIssuePairing"
+          :disabled="sending || exporting"
+          @issue="openPairing"
+        />
       </DialogHeader>
 
-      <div class="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:gap-4 tw:overflow-y-auto tw:px-6 tw:pb-4 tw:text-tpl-body">
+      <div class="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:gap-4 tw:overflow-y-auto tw:px-4 tw:pb-4 tw:text-tpl-body tw:sm:px-6">
         <div v-if="loading" class="tw:flex tw:flex-col tw:gap-3" data-testid="slip-loading" role="status" aria-label="載入中">
           <Skeleton class="tw:h-16 tw:w-full tw:rounded-2xl" />
           <Skeleton class="tw:h-40 tw:w-full tw:rounded-2xl" />
@@ -25,6 +33,7 @@
         </Alert>
 
         <template v-else-if="doc">
+          <p class="tw:m-0 tw:text-tpl-body tw:text-tpl-secondary tw:sm:hidden">左右滑動可查看完整繳費單</p>
           <div class="slip-preview-wrap tw:flex tw:shrink-0 tw:justify-start tw:overflow-x-auto tw:rounded-2xl tw:bg-muted tw:p-4">
             <!-- What you see here is exactly the exported PNG. -->
             <BillingDocument ref="docRef" :doc="doc" />
@@ -37,14 +46,14 @@
       </Alert>
 
       <Alert v-if="notBound && doc" tone="warning" class="tw:mx-6 tw:mb-4 tw:w-auto" data-testid="slip-not-bound">
-        <p class="tw:m-0 tw:text-tpl-body">這位學生的家長還沒綁定本校 LINE，所以還不能直接傳。請先用「複製文字」或「下載圖片」傳給家長。</p>
+        <p class="tw:m-0 tw:text-tpl-body">家長還沒綁定本校 LINE。{{ canIssuePairing ? '請先按「產生綁定 QR」。' : '請先複製文字或下載圖片給家長。' }}</p>
       </Alert>
 
       <Alert v-if="sentNotice && doc" tone="success" class="tw:mx-6 tw:mb-4 tw:w-auto" data-testid="slip-sent-notice">
         <p class="tw:m-0 tw:text-tpl-body">{{ sentNotice }}</p>
       </Alert>
 
-      <DialogFooter v-if="doc && !loading && !error" class="slip-actions tw:border-t tw:bg-background tw:p-4 tw:sm:px-6">
+      <DialogFooter v-if="doc && !loading && !error" class="slip-actions tw:max-md:grid tw:max-md:grid-cols-2 tw:max-md:[&>button]:px-1 tw:max-md:[&>button]:whitespace-normal tw:border-t tw:bg-background tw:p-4 tw:sm:px-6">
         <!-- #6573: always here. No bill yet goes out by its course; no bound parent is said on press, not hidden. -->
         <Button type="button" variant="outline" :class="control.row" data-testid="slip-send-line" :disabled="sending || exporting" @click="sendToParents">
           <Send aria-hidden="true" class="tw:size-4" />
@@ -57,19 +66,22 @@
         </Button>
         <Button type="button" variant="outline" :class="control.row" :disabled="copying || exporting" @click="copyToClipboard">
           <Copy aria-hidden="true" class="tw:size-4" />
-          {{ copying ? '已複製' : '複製到剪貼簿' }}
+          {{ copying ? '已複製' : '複製圖片' }}
         </Button>
         <Button type="button" :class="control.row" data-testid="slip-download" :disabled="exporting" @click="downloadPng">
           <Download aria-hidden="true" class="tw:size-4" />
           下載圖片
         </Button>
       </DialogFooter>
+      <LinePairingDialog v-if="pairingStudent" :student="pairingStudent" @close="closePairing" />
     </DialogContent>
   </Dialog>
 </template>
 
 <script setup>
-import { ref, computed, watch, nextTick } from 'vue';
+import { ref, computed, watch, nextTick, onBeforeUnmount, onDeactivated } from 'vue';
+import LineBindingEntry from './LineBindingEntry.vue';
+import LinePairingDialog from './LinePairingDialog.vue';
 import { Copy, Download, FileText, Send } from '@lucide/vue';
 import BillingDocument from './BillingDocument.vue';
 import { Alert } from '@/components/ui/alert';
@@ -108,6 +120,25 @@ const actionError = ref('');
 const sending = ref(false);
 const sentNotice = ref('');
 const notBound = ref(false);
+const pairingStudent = ref(null);
+const lineBound = computed(() => {
+  const count = raw.value?.parent_line_bound;
+  return Number.isSafeInteger(count) && count >= 0 ? count > 0 : null;
+});
+const canIssuePairing = computed(() => {
+  const entry = raw.value?.line_pairing_student;
+  return lineBound.value === false && [entry?.id, entry?.branch_id].every((n) => Number.isSafeInteger(n) && n > 0);
+});
+function openPairing() {
+  if (!props.show || !canIssuePairing.value || sending.value || exporting.value || pairingStudent.value) return;
+  const { line_pairing_student: entry, student_name: name, campus_name } = raw.value;
+  pairingStudent.value = { id: entry.id, branch_id: entry.branch_id, name, campus_name };
+}
+function closePairing() {
+  if (!pairingStudent.value) return;
+  pairingStudent.value = null;
+  if (props.show) void load();
+}
 let returnFocusEl = null;
 let panelEl = null;
 watch(() => props.show, (visible) => {
@@ -154,8 +185,13 @@ async function warmUp() {
 // A warm-up still running for the previous bill must not free the buttons of the one now loading (#6537).
 let loadSeq = 0;
 async function load() {
-  if (!props.invoiceId && !props.studentClassId) return;
   const seq = ++loadSeq;
+  if (!props.invoiceId && !props.studentClassId) {
+    raw.value = null;
+    loading.value = exporting.value = false;
+    error.value = '找不到繳費單。';
+    return;
+  }
   loading.value = true;
   error.value = '';
   actionError.value = '';
@@ -179,10 +215,20 @@ async function load() {
   } finally {
     if (seq === loadSeq) exporting.value = false;
     // The retry button unmounts while loading; keep keyboard focus inside the dialog.
-    if (props.show) nextTick(() => panelEl?.focus?.());
+    if (seq === loadSeq && props.show) nextTick(() => { if (seq === loadSeq) panelEl?.focus?.(); });
   }
 }
-watch(() => props.show, (v) => { if (v) load(); }, { immediate: true });
+function clearPairing() {
+  pairingStudent.value = null;
+  ++loadSeq;
+}
+onBeforeUnmount(clearPairing);
+onDeactivated(clearPairing);
+watch([() => props.show, () => props.invoiceId, () => props.studentClassId], ([visible]) => {
+  clearPairing();
+  raw.value = null;
+  if (visible) void load();
+}, { immediate: true });
 
 async function downloadPng() {
   if (!docRef.value) return;
@@ -215,7 +261,7 @@ async function sendToParents() {
   // The bill on screen now. If the dialog moves to another bill while we ask, draw or send, stop: the picture of one
   // student's slip must never go out under another bill's id, and a late reply must not be shown on the next bill.
   const slip = raw.value;
-  if (!slip || sending.value) return;
+  if (!slip || sending.value || pairingStudent.value) return;
   // The server counted the parents who can receive it when it built the slip: say why before asking or drawing.
   notBound.value = slip.parent_line_bound === 0;
   if (notBound.value) return;

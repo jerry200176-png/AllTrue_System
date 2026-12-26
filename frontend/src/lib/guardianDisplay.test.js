@@ -7,6 +7,8 @@ assert.equal(guardianRoleLabel('mother'), '媽媽');
 assert.equal(guardianRoleLabel('grandpa'), 'grandpa');
 assert.deepEqual(lineBindingDisplay({ bound_at: '2026-09-03T06:41:27.000000Z' }), { label: '已綁定 LINE', date: '綁定日 2026/09/03' });
 assert.equal(lineBindingDisplay({}).date, '');
+assert.equal(lineBindingDisplay({ can_receive_slip: false }).label, '無法接收本校繳費單');
+assert.equal(lineBindingDisplay({ can_receive_slip: true }).label, '已綁定 LINE');
 
 const src = readFileSync(new URL('../pages/StudentsList.vue', import.meta.url), 'utf8');
 assert.doesNotMatch(src, /\{\{ b\.line_user_id_masked \}\}/);

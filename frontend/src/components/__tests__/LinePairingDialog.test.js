@@ -53,6 +53,80 @@ describe('LinePairingDialog (PB-05, in-app #416)', () => {
     expect(document.querySelectorAll('[data-testid^="line-pairing-revoke-"]')).toHaveLength(4);
   });
 
+  const fresh = (id) => json(201, { id, url: URL_ + id, expires_at: '2099-01-01T01:00:00+08:00' });
+  const listed = (...ids) => json(200, { codes: ids.map((id) => ({ id, expires_at: '2099-01-01T01:00:00+08:00' })) });
+  const settle = async () => { await flushPromises(); await flushPromises(); };
+
+  it('ignores a stale issue after closing and reopening even for the same student', async () => {
+    let finish;
+    net.mockReturnValueOnce(new Promise((r) => { finish = r; })).mockResolvedValueOnce(fresh(12)).mockResolvedValueOnce(listed(12));
+    await open();
+    await w.setProps({ student: null });
+    await w.setProps({ student: { id: 5, branch_id: 7, name: '學生甲' } });
+    await settle();
+    expect(JSON.parse(net.mock.calls[1][1].body)).toEqual({ expected_campus_id: 7 });
+    expect(net.mock.calls[2][0]).toMatch(/\/5\/line-pairing-codes\?expected_campus_id=7$/);
+    finish(fresh(1));
+    await settle();
+    expect(drawn).toEqual([URL_ + 12]);
+    expect(net).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not list or revoke another student’s codes after a slow list', async () => {
+    let finish;
+    net.mockResolvedValueOnce(fresh(2)).mockReturnValueOnce(new Promise((r) => { finish = r; }))
+      .mockResolvedValueOnce(fresh(5)).mockResolvedValueOnce(listed(5, 6));
+    await open();
+    await w.setProps({ student: { id: 9, name: '學生乙', branch_id: 3 } });
+    await settle();
+    finish(listed(2, 3));
+    await settle();
+    expect(q('line-pairing-revoke-3')).toBeNull();
+    net.mockResolvedValueOnce(json(503, {})).mockResolvedValueOnce(json(409, {}));
+    q('line-pairing-revoke-6').click();
+    await settle();
+    expect(net.mock.calls[4][0]).toBe('/api/v1/students/9/line-pairing-codes/6?expected_campus_id=3');
+    expect(q('line-pairing-dialog').textContent).toContain('無法確認是否作廢');
+    q('line-pairing-revoke-6').click();
+    await settle();
+    expect(q('line-pairing-qr')).toBeNull();
+    expect(q('line-pairing-error').textContent).toContain('分校或權限已變更');
+  });
+
+  it('requires an explicit retry after revocation at the cap and tolerates a list failure', async () => {
+    net.mockResolvedValueOnce(json(422, { code: 'ACTIVE_CREDENTIAL_CAP' })).mockResolvedValueOnce(listed(1, 2, 3, 4))
+      .mockResolvedValueOnce(json(200, {})).mockResolvedValueOnce(listed(1, 2, 3))
+      .mockResolvedValueOnce(fresh(9)).mockRejectedValueOnce(new Error('offline'));
+    Object.assign(navigator, { clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } });
+    await open();
+    const revoke = q('line-pairing-revoke-4');
+    revoke.click(); revoke.click();
+    await settle();
+    expect(net).toHaveBeenCalledTimes(4);
+    const retry = q('line-pairing-retry');
+    retry.click(); retry.click();
+    await settle();
+    expect(net).toHaveBeenCalledTimes(6);
+    expect(q('line-pairing-qr')).not.toBeNull();
+    expect(q('line-pairing-dialog').textContent).toContain('暫時無法載入');
+    q('line-pairing-copy').click();
+    await settle();
+    expect(q('line-pairing-dialog').textContent).toContain('無法複製連結');
+    q('line-pairing-refresh').click();
+    expect(w.emitted('close')).toHaveLength(1);
+  });
+
+  it('blocks malformed links and clears a code if the campus changes during the list request', async () => {
+    net.mockResolvedValueOnce(json(201, { id: 1, url: 'https://example.invalid/', expires_at: '2099-01-01' }))
+      .mockResolvedValueOnce(fresh(7)).mockResolvedValueOnce(json(409, {}));
+    await open();
+    expect(drawn).toHaveLength(0);
+    await w.setProps({ student: { id: 6, name: '學生乙' } });
+    await settle();
+    expect(q('line-pairing-error').textContent).toContain('分校或權限已變更');
+    expect(q('line-pairing-qr')).toBeNull();
+  });
+
   it('the student editor shows the entry only when the server says the campus may issue codes', () => {
     const page = readFileSync('src/pages/StudentsList.vue', 'utf8');
     expect(page).toContain('<button v-if="canIssuePairingCode"');

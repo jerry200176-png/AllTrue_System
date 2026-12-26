@@ -8,5 +8,6 @@ export const guardianRoleLabel = (role) => GUARDIAN_ROLE_LABELS[role] || role ||
 export function lineBindingDisplay(binding) {
   const d = binding?.bound_at ? new Date(binding.bound_at) : null;
   const date = d && !Number.isNaN(d.getTime()) ? formatLocalDate(d).replace(/-/g, '/') : '';
-  return { label: '已綁定 LINE', date: date ? `綁定日 ${date}` : '' };
+  const label = binding?.can_receive_slip === false ? '無法接收本校繳費單' : '已綁定 LINE';
+  return { label, date: date ? `綁定日 ${date}` : '' };
 }

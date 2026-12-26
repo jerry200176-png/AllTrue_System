@@ -1274,7 +1274,8 @@ class AlertController extends Controller
         ] + FeeCharge::slipBlock((int) $student->id, (int) $student->CampusID, $billingPeriod); // #439: beside tuition, never in it
 
         // #6573: the picture is drawn from this payload; a send must come back with the same snapshot.
-        return response()->json($payload + ['send_snapshot' => BillingController::slipSnapshot($payload)]);
+        return response()->json($payload + ['send_snapshot' => BillingController::slipSnapshot($payload)]
+            + \App\Services\ParentBinding\LinePairingService::slipEntry($student, $payload['parent_line_bound']));
     }
 
     /**

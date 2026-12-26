@@ -1102,6 +1102,17 @@ test.describe('UI foundation — real Vue page evidence', () => {
     await expect(dialog.getByRole('heading', { name: '家長／監護人', exact: true, level: 3 })).toBeVisible();
     await expect(dialog.getByText('合成主要聯絡人 · 媽媽 · 主要聯絡人', { exact: true })).toBeVisible();
     await expect(dialog.getByLabel('家長姓名', { exact: true })).toHaveCount(0);
+    const add = dialog.getByTestId('guardian-add');
+    await expect(add).toBeDisabled();
+    if (process.env.UI_FOUNDATION_SHOT_DIR) {
+      await add.scrollIntoViewIfNeeded();
+      await dialog.screenshot({ path: process.env.UI_FOUNDATION_SHOT_DIR + '/line-guardian.png', animations: 'disabled' });
+    }
+    await expect(dialog.getByLabel('監護人姓名', { exact: true })).toBeHidden();
+    await dialog.getByLabel('監護人手機', { exact: true }).fill('0900000000');
+    await expect(add).toBeEnabled();
+    await dialog.getByText('姓名與關係（選填）', { exact: true }).click();
+    await expect(dialog.getByLabel('關係', { exact: true })).toHaveValue('guardian');
     await expect(dialog.getByLabel('監護人姓名', { exact: true })).toBeVisible();
     await expect(dialog.getByLabel('監護人手機', { exact: true })).toBeVisible();
     await expect(dialog.getByLabel('關係', { exact: true })).toBeVisible();

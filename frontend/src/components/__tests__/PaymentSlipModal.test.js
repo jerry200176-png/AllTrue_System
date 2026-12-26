@@ -49,6 +49,45 @@ describe('PaymentSlipModal', () => {
     expect(click).toHaveBeenCalled();
   });
 
+  it.each([
+    [{ invoiceId: 1623 }, INVOICE, '/api/v1/invoices/1623/slip-data'],
+    [{ studentClassId: 9 }, TUITION, '/api/v1/alerts/tuition-slip/9'],
+  ])('keeps the staff QR outside the document and refreshes without sending for %o', async (target, data, url) => {
+    global.fetch.mockResolvedValueOnce(ok({ ...data, parent_line_bound: 0, line_pairing_student: { id: 81, branch_id: 2 } }))
+      .mockResolvedValueOnce(ok({ ...data, parent_line_bound: 1 }));
+    const wrapper = portalMount(PaymentSlipModal, {
+      props: { show: true, ...target },
+      global: { stubs: { LinePairingDialog: { props: ['student'], emits: ['close'], template: '<button data-testid="test-finish" @click="$emit(\'close\')">{{ student.id }}</button>' } } },
+    });
+    await flushPromises();
+    expect(wrapper.find('.slip').text()).not.toContain('綁定');
+    expect(wrapper.find('[data-testid="line-binding-state"]').text()).toBe('LINE 未綁定');
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    await wrapper.find('[data-testid="line-binding-issue"]').trigger('click');
+    expect(wrapper.find('[data-testid="test-finish"]').text()).toBe('81');
+    await wrapper.find('[data-testid="test-finish"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="line-binding-state"]').text()).toBe('LINE 已綁定');
+    expect(wrapper.find('[data-testid="line-binding-issue"]').exists()).toBe(false);
+    expect(global.fetch.mock.calls.map(([input]) => input)).toEqual([url, url]);
+    expect(askConfirm).not.toHaveBeenCalled();
+  });
+
+  it('switching between two open invoices cannot carry over the late first student or a stale code', async () => {
+    let finish;
+    global.fetch.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValueOnce(ok({ ...INVOICE, student_name: '新學生', parent_line_bound: 0, line_pairing_student: { id: 9 } }));
+    const wrapper = portalMount(PaymentSlipModal, { props: { show: true, invoiceId: 5 } });
+    await flushPromises();
+    await wrapper.setProps({ invoiceId: 1623 });
+    await flushPromises();
+    finish(ok({ ...INVOICE, parent_line_bound: 0, line_pairing_student: { id: 8, branch_id: 7 } }));
+    await flushPromises();
+    expect(wrapper.text()).toContain('新學生');
+    expect(wrapper.find('[data-testid="line-binding-issue"]').exists()).toBe(false);
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+  });
+
   it('#6425: an issued bill can be sent to parents; the server reply is shown, and its refusal too', async () => {
     global.fetch.mockResolvedValueOnce(ok(INVOICE));
     const wrapper = portalMount(PaymentSlipModal, { props: { show: true, invoiceId: 1623 } });
