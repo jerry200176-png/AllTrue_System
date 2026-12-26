@@ -8,8 +8,10 @@ use App\Support\SchedulerEvidence;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -977,5 +979,61 @@ class VerifyBugReproductionsTest extends TestCase
 
         $row = $this->condition('pool_lesson_taught_by_other_subject_teacher');
         $this->assertSame([1, false], [$row['count'], $row['enforced']]);
+    }
+
+    /** #6590 item 5: distinct lessons carrying more than one live student sign-in row (observe-only). */
+    public function test_session_signed_in_twice_counts_only_lessons_with_multiple_live_student_sign_ins(): void
+    {
+        $this->assertSame('testing', app()->environment());
+        $this->assertStringContainsString('test', strtolower(DB::connection()->getDatabaseName()));
+        // Legacy production StudentSingIn lacks the test-schema unique index on ClassSessionID (#804 / #4937).
+        while (DB::connection()->transactionLevel() > 0) {
+            DB::rollBack();
+        }
+        try {
+            Schema::table('StudentSingIn', fn ($table) => $table->dropUnique(['ClassSessionID']));
+
+            $sc = $this->course();
+            $studentId = (int) DB::table('StudentClass')->where('ID', $sc)->value('StudentID');
+            $signIn = static function (?int $sessionId, array $overrides = []) use ($sc, $studentId): void {
+                DB::table('StudentSingIn')->insert(array_merge([
+                    'StudentID' => $studentId,
+                    'StudentClassID' => $sc,
+                    'ClassSessionID' => $sessionId,
+                    'TeacherID' => 1,
+                    'SignInDT' => '2026-12-20 14:00:00',
+                    'Status' => 'present',
+                    'PersonType' => 'student',
+                    'SessionDeducted' => true,
+                    'VoidedAt' => null,
+                ], $overrides));
+            };
+
+            // 1. Clean: single live student sign-in + one voided retry + one non-student row -> NOT counted.
+            $clean = $this->classSession($sc, 'attended', '2026-12-20');
+            $signIn($clean);
+            $signIn($clean, ['VoidedAt' => '2026-12-20 14:05:00']);
+            $signIn($clean, ['PersonType' => 'teacher']);
+
+            // 2. Standalone sign-ins without ClassSessionID -> NOT counted.
+            $signIn(null);
+            $signIn(null);
+
+            $this->assertSame(0, $this->condition('session_signed_in_twice')['count']);
+
+            // 3. Duplicate live student sign-ins (including legacy 'S' and empty PersonType) count as 1 distinct lesson.
+            $dup = $this->classSession($sc, 'attended', '2026-12-21');
+            $signIn($dup);
+            $signIn($dup, ['SignInDT' => '2026-12-21 14:01:00', 'PersonType' => 'S']);
+            $signIn($dup, ['SignInDT' => '2026-12-21 14:02:00', 'PersonType' => '']);
+
+            $row = $this->condition('session_signed_in_twice');
+            $this->assertSame([1, false, 'OPEN'], [$row['count'], $row['enforced'], $row['state']]);
+        } finally {
+            $this->artisan('migrate:fresh', $this->migrateFreshUsing());
+            $this->app[\Illuminate\Contracts\Console\Kernel::class]->setArtisan(null);
+            RefreshDatabaseState::$migrated = true;
+            $this->beginDatabaseTransaction();
+        }
     }
 }
