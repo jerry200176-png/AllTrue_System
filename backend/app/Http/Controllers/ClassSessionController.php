@@ -32,6 +32,7 @@ use App\Services\SessionDeductionService;
 use App\Services\SessionProjectionReadService;
 use App\Services\SubstituteService;
 use App\Services\Scheduling\ClassSessionContractReassigner;
+use App\Services\Scheduling\LessonNotHeld;
 use App\Services\Scheduling\PoolLessonAttendance;
 use App\Services\Scheduling\MonthlyClassSessionPlan;
 use App\Support\TeacherProfileDirectory;
@@ -1171,17 +1172,11 @@ class ClassSessionController extends Controller
 
                 // --- Generic safe transitions ---
                 if ($newStatus === 'cancelled') {
-                    $this->voidAttendanceArtifacts(
-                        $session,
-                        $authUserId,
-                        $reason ?: CourseLeaveCascadeService::VOID_REASON_CANCELLED
-                    );
-                }
-                $session->Status = $newStatus;
-                $this->applyTimeAndNoteUpdates($session, $data);
-                $session->save();
-                if ($newStatus === 'cancelled') {
-                    $this->cancelLinkedScheduleExceptions($session);
+                    $this->cancelLesson($session, $authUserId, $reason ?: CourseLeaveCascadeService::VOID_REASON_CANCELLED, $data);
+                } else {
+                    $session->Status = $newStatus;
+                    $this->applyTimeAndNoteUpdates($session, $data);
+                    $session->save();
                 }
 
                 SessionDeductionService::syncCounters($studentClass);
@@ -1204,6 +1199,37 @@ class ClassSessionController extends Controller
         } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
             return $e->getResponse(); // rolled back
         }
+    }
+
+    /** #6627: past lessons that were not held. A preview unless dry_run is false; LessonNotHeld has the rules. */
+    public function markNotHeld(Request $request, LessonNotHeld $lessons)
+    {
+        $input = $request->validate([
+            'class_session_ids' => ['required', 'array', 'min:1', 'max:200'],
+            'class_session_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
+            'reason' => ['required', 'string', 'max:200'],
+            'dry_run' => ['sometimes', 'required', 'boolean'],
+        ]);
+        // Only an explicit false writes.
+        $dryRun = !in_array($input['dry_run'] ?? true, [false, 0, '0'], true);
+        $campusIds = $request->attributes->get('auth_role') === 'super_admin' ? null
+            : array_values(array_map('intval', (array) $request->attributes->get('auth_campus_ids', [])));
+        $reason = trim((string) $input['reason']);
+        $actorId = (int) ($request->attributes->get('auth_user')->id ?? 0);
+        $rows = $lessons->run(array_values(array_map('intval', $input['class_session_ids'])), $campusIds, $reason, $dryRun,
+            fn (ClassSession $session) => $this->cancelLesson($session, $actorId, $reason));
+
+        return response()->json(['dry_run' => $dryRun, 'data' => $rows]);
+    }
+
+    /** One lesson becomes cancelled. A make-up lesson and the counters are the caller's decision. */
+    private function cancelLesson(ClassSession $session, int $authUserId, string $reason, array $data = []): void
+    {
+        $this->voidAttendanceArtifacts($session, $authUserId, $reason);
+        $session->Status = 'cancelled';
+        $this->applyTimeAndNoteUpdates($session, $data);
+        $session->save();
+        $this->cancelLinkedScheduleExceptions($session);
     }
 
     public function recovery(Request $request, int $id)

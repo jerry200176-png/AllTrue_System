@@ -1,0 +1,341 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AuthToken;
+use App\Models\Campus;
+use App\Models\ClassSession;
+use App\Models\CoursePackage;
+use App\Models\PackageSessionLedger;
+use App\Models\ScheduleAuditLog;
+use App\Models\Student;
+use App\Models\StudentClass;
+use App\Models\User;
+use App\Models\UserCampus;
+use App\Services\Scheduling\LessonNotHeld;
+use Carbon\Carbon;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Testing\TestResponse;
+use Tests\TestCase;
+
+/** #6627: POST admin/lessons/mark-not-held cancels past unmarked lessons with no make-up lesson and no counter change. */
+final class LessonNotHeldTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private Campus $campus;
+    private Student $student;
+    private string $director;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Carbon::setTestNow(Carbon::parse('2026-12-25 09:00:00', 'Asia/Taipei'));
+        $this->campus = Campus::factory()->create();
+        $this->student = $this->student((int) $this->campus->id);
+        $this->director = $this->token('A', (int) $this->campus->id);
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    public function test_only_an_explicit_false_writes(): void
+    {
+        $lesson = $this->lesson($this->course(), -3);
+        $before = $this->state();
+        $want = ['class_session_id' => $lesson->id, 'eligible' => true, 'refusal' => null, 'before' => ['status' => 'scheduled'], 'after' => ['status' => 'cancelled']];
+
+        foreach ([[], ['dry_run' => true], ['dry_run' => 1]] as $flag) {
+            $this->mark([$lesson->id], $flag)->assertOk()->assertExactJson(['dry_run' => true, 'data' => [$want]]);
+        }
+        foreach ([null, '', 'no'] as $bad) {
+            $this->mark([$lesson->id], ['dry_run' => $bad])->assertStatus(422);
+        }
+        $this->assertSame($before, $this->state());
+
+        $this->mark([$lesson->id], ['dry_run' => false])->assertOk()->assertExactJson(['dry_run' => false, 'data' => [$want]]);
+        $this->assertSame('cancelled', $this->statusOf($lesson));
+    }
+
+    public function test_an_open_count_contract_gets_no_make_up_lesson_and_keeps_its_numbers(): void
+    {
+        // The ordinary cancel of the same lesson does add one at the tail, so the comparison below is a real one.
+        [$ordinary, $past] = $this->runningContract();
+        $rows = ClassSession::where('StudentClassID', $ordinary->ID)->count();
+        $this->flushHeaders()->withToken($this->director)->patchJson("/api/v1/class-sessions/{$past->id}", ['status' => 'cancelled'])->assertOk();
+        $this->assertSame($rows + 1, ClassSession::where('StudentClassID', $ordinary->ID)->count());
+
+        // Stored numbers that a recount would change: they must stay exactly as they are.
+        [$course, $lesson] = $this->runningContract(['UsedSessions' => 3, 'RemainingSessions' => 4, 'EndDate' => '2027-01-08']);
+        $contract = $this->contract($course);
+        $lessons = ClassSession::where('StudentClassID', $course->ID)->pluck('Status', 'id')->all();
+        $bills = DB::table('Invoice')->count();
+
+        $this->write($lesson, null);
+        $this->assertSame([$lesson->id => 'cancelled'] + $lessons, ClassSession::where('StudentClassID', $course->ID)->pluck('Status', 'id')->all());
+        $this->assertSame($contract, $this->contract($course));
+        $this->assertSame($bills, DB::table('Invoice')->count());
+    }
+
+    public function test_restore_brings_back_each_one_on_an_open_and_a_stopped_contract(): void
+    {
+        foreach ([[], ['Stop' => 1, 'closed_reason' => 'settled_pending']] as $overrides) {
+            $lesson = $this->lesson($this->course($overrides), -3);
+            $this->write($lesson, null);
+
+            $audit = ScheduleAuditLog::where('session_id', $lesson->id)->latest('id')->firstOrFail();
+            $this->assertSame(['update', 'scheduled', 'cancelled', (int) $this->campus->id],
+                [$audit->action_type, $audit->old_data['Status'], $audit->new_data['Status'], (int) $audit->branch_id]);
+            $this->assertStringContainsString('當天停課', (string) $audit->description);
+            $this->assertNotNull($audit->operator_id);
+
+            $http = $this->flushHeaders()->withToken($this->director);
+            $found = $http->getJson("/api/v1/class-sessions/{$lesson->id}/recovery")->assertOk()->assertJson(['available' => true, 'previous_status' => 'scheduled']);
+            $http->postJson("/api/v1/class-sessions/{$lesson->id}/restore", ['expected_audit_id' => $found->json('audit_id'), 'reason' => '標錯'])->assertOk();
+            $this->assertSame('scheduled', $this->statusOf($lesson));
+        }
+    }
+
+    public function test_a_lesson_with_any_evidence_is_refused(): void
+    {
+        $course = $this->course();
+        $signedIn = $this->lesson($course, -2);
+        $this->signIn($course, $signedIn, ['Status' => 'present', 'SessionDeducted' => 0]);
+        $this->write($signedIn, LessonNotHeld::SIGN_IN);
+        DB::table('StudentSingIn')->where('ClassSessionID', $signedIn->id)->update(['Status' => 'absent']);
+        $this->write($signedIn, LessonNotHeld::SIGN_IN);
+        DB::table('StudentSingIn')->where('ClassSessionID', $signedIn->id)->update(['VoidedAt' => now()]);
+        $this->write($signedIn, null);
+
+        foreach ([null, now()] as $i => $voidedAt) {
+            $written = $this->lesson($course, -4 - $i);
+            $this->learningRecord($course, $written, (int) $this->student->id, $voidedAt);
+            $this->write($written, LessonNotHeld::LEARNING_RECORD);
+        }
+
+        $debited = $this->lesson($course, -7);
+        $this->debit($course, $debited, 'deduct');
+        $this->write($debited, LessonNotHeld::DEDUCTED);
+        $this->debit($course, $debited, 'reverse');
+        $this->write($debited, null);
+    }
+
+    public function test_the_wrong_day_status_or_contract_is_refused(): void
+    {
+        $course = $this->course();
+        $this->write($this->lesson($course, 0), LessonNotHeld::NOT_PAST);
+        $this->write($this->lesson($course, 5), LessonNotHeld::NOT_PAST);
+        foreach (['completed', 'leave', 'cancelled'] as $i => $status) {
+            $this->write($this->lesson($course, -10 - $i, $status), LessonNotHeld::NOT_SCHEDULED);
+        }
+
+        $locked = $this->course();
+        $lesson = $this->lesson($locked, -3);
+        DB::table('StudentClass')->where('ID', $locked->ID)->update(['settlement_locked_at' => now()]);
+        $this->write($lesson, LessonNotHeld::LOCKED);
+    }
+
+    /** Its credit went to another contract: restore would refuse the lesson, so the cancel is refused first. */
+    public function test_a_lesson_that_restore_could_not_bring_back_is_refused(): void
+    {
+        $source = $this->course();
+        $lesson = $this->lesson($source, -3);
+        DB::table('StudentClass')->where('ID', $source->ID)->update(['UsedSessions' => 8]);
+        $this->mark([$lesson->id])->assertJsonPath('data.0.refusal', null);
+        $this->creditTransfer($source, $this->course());
+        $this->write($lesson, LessonNotHeld::NOT_RESTORABLE);
+    }
+
+    public function test_another_campus_lesson_reads_like_one_that_does_not_exist(): void
+    {
+        $other = $this->student((int) Campus::factory()->create()->id);
+        $theirs = $this->lesson($this->course(['StudentID' => $other->id]), -3);
+        $own = $this->lesson($this->course(), -3);
+
+        $rows = $this->mark([$theirs->id, 987654, $own->id], ['dry_run' => false])->assertOk()->json('data');
+        $hidden = ['eligible' => false, 'refusal' => LessonNotHeld::NOT_FOUND, 'before' => ['status' => null], 'after' => ['status' => null]];
+        $this->assertSame([['class_session_id' => $theirs->id] + $hidden, ['class_session_id' => 987654] + $hidden], array_slice($rows, 0, 2));
+        $this->assertTrue($rows[2]['eligible']);
+        $this->assertSame(['scheduled', 'cancelled'], [$this->statusOf($theirs), $this->statusOf($own)]);
+
+        // The student's current campus decides: after a transfer the former campus no longer reaches the lesson.
+        $moved = $this->lesson($this->course(), -8);
+        Student::whereKey($this->student->id)->update(['CampusID' => $other->CampusID]);
+        $this->write($moved, LessonNotHeld::NOT_FOUND);
+        $this->mark([$theirs->id, $moved->id], ['dry_run' => false], $this->token('S'))->assertOk();
+        $this->assertSame(['cancelled', 'cancelled'], [$this->statusOf($theirs), $this->statusOf($moved)]);
+    }
+
+    /** Their sign-in on our lesson: the answer is the same whatever happens to it, so it tells nothing about them. */
+    public function test_a_lesson_linked_to_another_students_record_has_one_answer(): void
+    {
+        $other = $this->student((int) Campus::factory()->create()->id);
+        $theirs = $this->course(['StudentID' => $other->id]);
+        $lesson = $this->lesson($this->course(), -3);
+        $this->signIn($theirs, $lesson);
+        $this->write($lesson, LessonNotHeld::LINKED);
+        DB::table('StudentSingIn')->where('ClassSessionID', $lesson->id)->update(['VoidedAt' => now()]);
+        $this->write($lesson, LessonNotHeld::LINKED);
+    }
+
+    public function test_a_shared_plan_member_leaves_the_plan_balance_alone(): void
+    {
+        $plan = CoursePackage::create(['student_id' => $this->student->id, 'campus_id' => $this->campus->id, 'name' => '共用方案',
+            'billing_mode' => CoursePackage::BILLING_MODE_SESSION, 'total_sessions' => 10, 'remaining_sessions' => 9, 'used_sessions' => 1,
+            'rate' => 500, 'rate_unit' => 'session', 'class_type' => 'one_on_one', 'paid' => true, 'stop' => false, 'enabled' => true]);
+        [$member, $lesson] = $this->runningContract(['PackageID' => $plan->id]);
+        $this->course(['PackageID' => $plan->id, 'SubjectID' => 2]);
+        $debited = $this->lesson($member, -9);
+        PackageSessionLedger::create(['package_id' => $plan->id, 'student_class_id' => $member->ID, 'class_session_id' => $debited->id, 'delta' => -1, 'reason' => 'attendance']);
+        $numbers = fn (): array => [CoursePackage::findOrFail($plan->id)->only(['total_sessions', 'remaining_sessions', 'used_sessions']),
+            PackageSessionLedger::where('package_id', $plan->id)->count(), $this->contract($member), ClassSession::where('StudentClassID', $member->ID)->count()];
+        $before = $numbers();
+
+        $this->write($lesson, null);
+        $this->write($debited, LessonNotHeld::DEDUCTED);
+        $this->assertSame($before, $numbers());
+    }
+
+    public function test_one_lesson_that_fails_to_save_does_not_hide_the_others(): void
+    {
+        $course = $this->course();
+        [$first, $broken, $last] = [$this->lesson($course, -5), $this->lesson($course, -4), $this->lesson($course, -3)];
+        ScheduleAuditLog::creating(static function (ScheduleAuditLog $log) use ($broken): void {
+            if ((int) $log->session_id === $broken->id) {
+                throw new \RuntimeException('synthetic failure');
+            }
+        });
+
+        $rows = $this->mark([$first->id, $broken->id, $last->id], ['dry_run' => false])->assertOk()->json('data');
+        $this->assertSame([null, LessonNotHeld::FAILED, null], array_column($rows, 'refusal'));
+        $this->assertSame([false, ['status' => 'scheduled']], [$rows[1]['eligible'], $rows[1]['after']]);
+        $this->assertSame(['cancelled', 'scheduled', 'cancelled'], array_map($this->statusOf(...), [$first, $broken, $last]));
+    }
+
+    public function test_access_and_input(): void
+    {
+        $lesson = $this->lesson($this->course(), -3);
+        $this->postJson('/api/v1/admin/lessons/mark-not-held', ['class_session_ids' => [$lesson->id], 'reason' => 'x'])->assertUnauthorized();
+        $this->mark([$lesson->id], ['dry_run' => false], $this->token('T', (int) $this->campus->id))->assertForbidden();
+        foreach ([['reason' => null], ['reason' => '   '], ['reason' => str_repeat('a', 201)], ['class_session_ids' => []], ['class_session_ids' => range(1, 201)],
+            ['class_session_ids' => [$lesson->id, $lesson->id]], ['class_session_ids' => ['x']]] as $bad) {
+            $this->mark([$lesson->id], $bad + ['dry_run' => false])->assertStatus(422);
+        }
+        $this->assertSame('scheduled', $this->statusOf($lesson));
+    }
+
+    /** @param list<int> $ids */
+    private function mark(array $ids, array $body = [], ?string $token = null): TestResponse
+    {
+        return $this->flushHeaders()->withToken($token ?? $this->director)
+            ->postJson('/api/v1/admin/lessons/mark-not-held', $body + ['class_session_ids' => $ids, 'reason' => '當天停課']);
+    }
+
+    /** The preview and the write give the same answer, and the lesson changes only when it is eligible. */
+    private function write(ClassSession $lesson, ?string $refusal): void
+    {
+        $before = $this->statusOf($lesson);
+        $preview = $this->mark([$lesson->id])->assertOk()->json('data');
+        $this->assertSame([$refusal, $refusal === null], [$preview[0]['refusal'], $preview[0]['eligible']]);
+        $this->assertSame($before, $this->statusOf($lesson));
+        $this->assertSame($preview, $this->mark([$lesson->id], ['dry_run' => false])->assertOk()->json('data'));
+        $this->assertSame($refusal === null ? 'cancelled' : $before, $this->statusOf($lesson));
+    }
+
+    private function statusOf(ClassSession $lesson): string
+    {
+        return (string) DB::table('ClassSession')->where('id', $lesson->id)->value('Status');
+    }
+
+    /** @return array<string, mixed> */
+    private function contract(StudentClass $course): array
+    {
+        return (array) DB::table('StudentClass')->where('ID', $course->ID)->first(['UsedSessions', 'RemainingSessions', 'SessionCount', 'Charge', 'Paid', 'Stop', 'EndDate']);
+    }
+
+    /** @return list<mixed> */
+    private function state(): array
+    {
+        return array_map(static fn (string $table): string => (string) json_encode(DB::table($table)->get()),
+            ['ClassSession', 'StudentClass', 'schedule_audit_logs', 'session_deduction_ledger', 'StudentSingIn', 'LearningRecord']);
+    }
+
+    /** A weekly contract with one unmarked past lesson and lessons still planned, where a cancel normally adds a tail. */
+    private function runningContract(array $overrides = []): array
+    {
+        $course = $this->course($overrides + ['SessionCount' => 4, 'RemainingSessions' => 4, 'week' => 5, 'time' => '23:00']);
+        $past = $this->lesson($course, -7);
+        foreach ([7, 14, 21] as $day) {
+            $this->lesson($course, $day);
+        }
+
+        return [$course, $past];
+    }
+
+    private function course(array $overrides = []): StudentClass
+    {
+        return StudentClass::create($overrides + [
+            'StudentID' => $this->student->id, 'GradeID' => 1, 'SubjectID' => 1, 'TeacherID' => 1, 'by1' => 1, 'Period' => 1,
+            'StartDate' => '2026-01-01', 'TotalHours' => 8, 'Charge' => 500, 'Pay' => 0, 'Paid' => 0, 'Rate' => 500, 'MDate' => now(), 'Stop' => 0,
+            'ScheduleMode' => 'count', 'SessionCount' => 8, 'SessionDuration' => 60, 'UsedSessions' => 0, 'RemainingSessions' => 8, 'ClassType' => 'one_on_one',
+        ]);
+    }
+
+    private function lesson(StudentClass $course, int $days, string $status = 'scheduled'): ClassSession
+    {
+        // Several contracts of one student share a slot here; only the overlap guard cares.
+        $lesson = (new ClassSession(['StudentClassID' => $course->ID, 'SessionDate' => Carbon::today()->addDays($days)->toDateString(),
+            'StartTime' => '23:00:00', 'EndTime' => '23:50:00', 'Status' => $status]))->setAllowStudentOverlap();
+        $lesson->save();
+
+        return $lesson;
+    }
+
+    private function signIn(StudentClass $course, ClassSession $lesson, array $overrides = []): void
+    {
+        DB::table('StudentSingIn')->insert($overrides + ['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID, 'TeacherID' => 1,
+            'ClassSessionID' => $lesson->id, 'SignInDT' => now(), 'SessionDeducted' => 1, 'Status' => 'present', 'MDT' => now()]);
+    }
+
+    private function learningRecord(StudentClass $course, ClassSession $lesson, int $studentId, ?Carbon $voidedAt): void
+    {
+        DB::table('LearningRecord')->insert(['StudentID' => $studentId, 'StudentClassID' => $course->ID, 'TeacherID' => 1, 'ClassSessionID' => $lesson->id,
+            'SessionDate' => $lesson->SessionDate, 'Status' => 'draft', 'Content' => '', 'VoidedAt' => $voidedAt, 'created_at' => now(), 'updated_at' => now()]);
+    }
+
+    private function debit(StudentClass $course, ClassSession $lesson, string $event): void
+    {
+        DB::table('session_deduction_ledger')->insert(['student_class_id' => $course->ID, 'class_session_id' => $lesson->id,
+            'event_type' => $event, 'source' => 'attendance', 'created_at' => now(), 'updated_at' => now()]);
+    }
+
+    private function creditTransfer(StudentClass $source, StudentClass $target): void
+    {
+        DB::table('contract_subject_credit_transfers')->insert(array_fill_keys(['source_invoice_id', 'target_invoice_id', 'transfer_out_payment_id',
+            'transfer_in_payment_id', 'created_by', 'amount', 'unit_price'], 1) + array_fill_keys(['source_before', 'source_after', 'target_after'], '{}') + [
+            'operation_key' => 'synthetic', 'request_fingerprint' => 'synthetic', 'campus_id' => $this->campus->id, 'student_id' => $this->student->id,
+            'source_student_class_id' => $source->ID, 'template_student_class_id' => $target->ID, 'target_student_class_id' => $target->ID,
+            'sessions' => 1, 'lesson_minutes' => 60, 'reason' => 'synthetic', 'created_at' => now(), 'updated_at' => now()]);
+    }
+
+    private function student(int $campusId): Student
+    {
+        return Student::create(['name' => '合成學生', 'CampusID' => $campusId, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+    }
+
+    private function token(string $type, ?int $campusId = null): string
+    {
+        $user = User::create(['LoginName' => 'not-held-' . uniqid() . '@test.com', 'Name' => 'Q', 'PSW' => 'secret', 'type' => $type, 'phone' => 912000003]);
+        if ($campusId !== null) {
+            UserCampus::create(['CampusID' => $campusId, 'UserID' => $user->id, 'Admin' => $type === 'A' ? 1 : 0, 'Approved' => 1]);
+        }
+        $raw = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $user->id, 'token' => $raw, 'expires_at' => now()->addYear()]);
+
+        return $raw;
+    }
+}
