@@ -309,6 +309,7 @@ class StudentClassStartDateCorrectionTest extends TestCase
     public function test_undo_is_refused_when_anything_it_checks_changed_since(): void
     {
         $first = fn (StudentClass $c) => DB::table('ClassSession')->where('StudentClassID', $c->ID)->orderBy('SessionDate')->limit(1);
+        $between = fn (StudentClass $c) => DB::table('ClassSession')->where('StudentClassID', $c->ID)->where('SessionDate', '2026-09-27');
         $contract = fn (StudentClass $c) => DB::table('StudentClass')->where('ID', $c->ID);
         $changes = [
             'start_date_nothing_to_undo' => [fn ($c) => $contract($c)->update(['StartDate' => '2026-09-01'])],
@@ -320,6 +321,11 @@ class StudentClassStartDateCorrectionTest extends TestCase
                 fn ($c) => $contract($c)->update(['PackageID' => $this->package($c)->id]),
                 fn ($c) => DB::table('Student')->where('id', $c->StudentID)->update(['CampusID' => 2]),
                 fn ($c) => $first($c)->update(['Status' => 'leave']),
+                // Lessons between the two dates: the undo would leave them before the start date.
+                fn ($c) => $this->lesson($c->ID, '2026-09-29', 'scheduled'),
+                fn ($c) => $this->lesson($c->ID, '2026-09-29', 'cancelled'),
+                fn ($c) => $between($c)->update(['StudentClassID' => $this->course((int) $c->StudentID)->ID]),
+                fn ($c) => $between($c)->update(['StartTime' => '22:00']),
                 fn ($c) => DB::table('session_deduction_ledger')->where('student_class_id', $c->ID)->delete(),
             ],
         ];
@@ -332,6 +338,82 @@ class StudentClassStartDateCorrectionTest extends TestCase
                 $this->undo($course, ['dry_run' => false, 'correction_id' => $id, 'current_start_date' => self::FIRST])->assertStatus(409)->assertJson(['code' => $code]);
                 $this->assertSame($before, $this->contract($course));
             }
+        }
+    }
+
+    public function test_a_lesson_added_after_the_undo_preview_stops_the_undo(): void
+    {
+        $course = $this->courseWithHistory();
+        $id = $this->correct($course, self::FIRST, ['dry_run' => false])->assertOk()->json('correction_id');
+        $this->undo($course)->assertOk()->assertJson(['lessons_before_new_start' => 2, 'correction_id' => $id]);
+        $this->lesson($course->ID, '2026-09-29', 'scheduled');
+        $contract = $this->contract($course);
+
+        $this->undo($course, ['dry_run' => false, 'correction_id' => $id, 'current_start_date' => self::FIRST])
+            ->assertStatus(409)->assertJson(['code' => 'changed_since_correction']);
+        $this->assertSame($contract, $this->contract($course));
+
+        // A later lesson, on or after both dates, is not affected by the undo and does not stop it.
+        $other = $this->courseWithHistory();
+        $id = $this->correct($other, self::FIRST, ['dry_run' => false])->assertOk()->json('correction_id');
+        $this->lesson($other->ID, self::OLD, 'attended');
+        $this->undo($other, ['dry_run' => false, 'correction_id' => $id, 'current_start_date' => self::FIRST])->assertOk();
+    }
+
+    public function test_a_date_edited_away_and_back_is_no_longer_the_corrections_date(): void
+    {
+        $token = $this->token(1);
+        $viaEdit = function (StudentClass $c, string $date) use ($token): void { // the normal course edit
+            $this->putJson("/api/v1/student-classes/{$c->ID}", ['StudentID' => $c->StudentID, 'StartDate' => $date], ['Authorization' => 'Bearer ' . $token])->assertOk();
+        };
+        $viaModel = fn (StudentClass $c, string $date) => StudentClass::findOrFail($c->ID)->update(['StartDate' => $date]);
+        foreach ([$viaEdit, $viaModel] as $write) {
+            $course = $this->courseWithHistory();
+            $id = $this->correct($course, self::FIRST, ['dry_run' => false])->assertOk()->json('correction_id');
+            foreach (['2026-09-19', self::FIRST] as $date) {
+                $write($course, $date);
+                $this->assertStringStartsWith($date, (string) $this->contract($course)['StartDate']);
+            }
+            $this->assertSame(2, DB::table('security_audit_events')->where('event_type', 'student_class.start_date_correction_superseded')
+                ->where('subject_ref', SecurityAuditEvent::ref('student_class', $course->ID))->count());
+
+            $this->undo($course, ['dry_run' => false, 'correction_id' => $id, 'current_start_date' => self::FIRST])
+                ->assertStatus(409)->assertJson(['code' => 'start_date_nothing_to_undo']);
+        }
+
+        // A contract that was never corrected records nothing, and neither does saving another column or the same date.
+        $plain = $this->courseWithHistory();
+        $viaModel($plain, '2026-10-01');
+        $corrected = $this->courseWithHistory();
+        $this->correct($corrected, self::FIRST, ['dry_run' => false])->assertOk();
+        StudentClass::findOrFail($corrected->ID)->update(['Memo' => 'x', 'StartDate' => self::FIRST]);
+        $this->assertSame(4, DB::table('security_audit_events')->where('event_type', 'student_class.start_date_correction_superseded')->count());
+    }
+
+    public function test_two_corrections_are_undone_in_reverse_order(): void
+    {
+        $course = $this->courseWithHistory();
+        $contract = $this->contract($course);
+        $first = $this->correct($course, self::FIRST, ['dry_run' => false])->assertOk()->json('correction_id');
+        $second = $this->correct($course, '2026-09-13', ['dry_run' => false])->assertOk()->json('correction_id');
+
+        $this->undo($course, ['dry_run' => false, 'correction_id' => $first, 'current_start_date' => '2026-09-13'])->assertStatus(409);
+        $this->undo($course, ['dry_run' => false, 'correction_id' => $second, 'current_start_date' => '2026-09-13'])->assertOk();
+        $this->undo($course, ['dry_run' => false, 'correction_id' => $first, 'current_start_date' => self::FIRST])->assertOk();
+        $this->assertSame($contract, $this->contract($course));
+    }
+
+    public function test_a_plan_of_another_student_or_campus_is_refused(): void
+    {
+        foreach (['student_id' => 999999, 'campus_id' => 2] as $column => $value) {
+            $course = $this->courseWithHistory();
+            $package = $this->package($course);
+            DB::table('StudentClass')->where('ID', $course->ID)->update(['PackageID' => $package->id]);
+            $id = $this->correct($course, self::FIRST, ['dry_run' => false])->assertOk()->json('correction_id');
+            DB::table('course_packages')->where('id', $package->id)->update([$column => $value]);
+            $this->assertRefused($course, '2026-09-19', 409, 'start_date_package_mismatch');
+            $this->undo($course, ['dry_run' => false, 'correction_id' => $id, 'current_start_date' => self::FIRST])
+                ->assertStatus(409)->assertJson(['code' => 'start_date_package_mismatch']);
         }
     }
 

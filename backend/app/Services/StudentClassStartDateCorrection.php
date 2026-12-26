@@ -23,6 +23,9 @@ use Illuminate\Support\Str;
 final class StudentClassStartDateCorrection
 {
     private const EVENT = 'student_class.start_date_correction';
+    private const UNDONE = self::EVENT . '_undone';
+    /** Another writer changed the start date of a contract that has a correction. */
+    private const SUPERSEDED = self::EVENT . '_superseded';
 
     private const SETTLED = [409, 'start_date_settlement_locked', '這份合約已結清鎖定，不能改開始日。'];
 
@@ -61,7 +64,7 @@ final class StudentClassStartDateCorrection
                 return [422, 'start_date_missing', '這份合約原本沒有開始日，不能用這個方式更正。'];
             }
             $held = $this->firstHeldLesson($locked);
-            $state = $this->state($locked, $held, $context['campus_id']);
+            $state = $this->state($locked, $held, $context['campus_id'], $old);
             $body = $this->body($locked, $dryRun, $old, $new);
             $token = hash('sha256', (string) json_encode([$state, $old, $new, $body['lessons_before_new_start']]));
             $outdated = [409, 'changed_since_preview', '寫入前要先預覽；這份合約在預覽之後可能已有變動，請重新預覽。'];
@@ -99,7 +102,7 @@ final class StudentClassStartDateCorrection
             if ($locked->isUsageSettlementLocked()) {
                 return self::SETTLED;
             }
-            $state = $this->state($locked, $this->firstHeldLesson($locked), $context['campus_id']);
+            $state = $this->state($locked, $this->firstHeldLesson($locked), $context['campus_id'], $found['previous']);
             if (!hash_equals($found['state'], $state)) {
                 return [409, 'changed_since_correction', '這份合約在更正之後已有變動，不能直接還原。'];
             }
@@ -107,7 +110,7 @@ final class StudentClassStartDateCorrection
                 return [409, 'start_date_correction_mismatch', '指定的更正紀錄或目前開始日不符，請重新預覽。'];
             }
             if (!$dryRun) {
-                $this->write($locked, $old, $found['previous'], $data['reason'], self::EVENT . '_undone', $context, $state, $found['id']);
+                $this->write($locked, $old, $found['previous'], $data['reason'], self::UNDONE, $context, $state, $found['id']);
             }
 
             return $this->body($locked, $dryRun, $old, $found['previous']) + ['correction_id' => $found['id']];
@@ -115,7 +118,7 @@ final class StudentClassStartDateCorrection
     }
 
     /**
-     * Lock the student, then the contract, and check the caller's campus against the locked student: a transfer committed
+     * Lock the student, the contract, then its shared plan (before any plain read), and check the caller's campus against the locked student: a transfer committed
      * after the controller's check must not let the old campus write. A list from $work is a refusal: [status, code, message].
      *
      * @param list<int>|null $campusIds
@@ -139,7 +142,14 @@ final class StudentClassStartDateCorrection
                 'subject_type' => 'student_class', 'subject_id' => $locked->getKey(),
                 'campus_id' => (int) $student->getAttribute('CampusID') ?: null,
             ];
-            $result = $work($locked, ContractSessionSchedule::normalizeDateString($locked->getAttribute('StartDate')), $dryRun, $context);
+            $packageId = (int) $locked->getAttribute('PackageID');
+            $package = $packageId > 0 ? CoursePackage::query()->whereKey($packageId)->lockForUpdate()->first() : null;
+            $locked->setRelation('coursePackage', $package);
+            $foreign = $packageId > 0 && ($package === null || (int) $package->student_id !== (int) $student->getKey()
+                || (int) $package->campus_id !== (int) $student->getAttribute('CampusID'));
+            $result = $foreign
+                ? [409, 'start_date_package_mismatch', '這份合約連到的共用方案不屬於這位學生目前的分校，請先更正方案。']
+                : $work($locked, ContractSessionSchedule::normalizeDateString($locked->getAttribute('StartDate')), $dryRun, $context);
             if (!array_is_list($result)) {
                 return ['status' => 200, 'body' => $result];
             }
@@ -179,16 +189,44 @@ final class StudentClassStartDateCorrection
         ];
     }
 
-    /** @return array{id: string, previous: string, state: string}|null the latest correction, not undone yet, whose new date is the contract's current one */
+    /**
+     * Called when a contract is saved with another StartDate (this service writes with a query update, so never for its
+     * own). On a contract that was corrected it leaves a record: a date edited away and back is not the correction's date.
+     */
+    public static function noteOtherWriter(StudentClass $course): void
+    {
+        $old = ContractSessionSchedule::normalizeDateString($course->getRawOriginal('StartDate'));
+        $new = ContractSessionSchedule::normalizeDateString($course->getAttribute('StartDate'));
+        if ($old === $new || !self::events($course)->where('event_type', self::EVENT)->exists()) {
+            return;
+        }
+        SecurityAuditEvent::append(self::SUPERSEDED, 'success', ['subject_type' => 'student_class', 'subject_id' => $course->getKey()],
+            ['previous_start_date' => (string) $old, 'new_start_date' => (string) $new], required: true);
+    }
+
+    private static function events(StudentClass $course): \Illuminate\Database\Query\Builder
+    {
+        return DB::table('security_audit_events')->whereIn('event_type', [self::EVENT, self::UNDONE, self::SUPERSEDED])
+            ->where('subject_ref', SecurityAuditEvent::ref('student_class', $course->getKey()));
+    }
+
+    /**
+     * The correction the contract's current date comes from: the latest recorded change that is not an undone correction.
+     *
+     * @return array{id: string, previous: string, state: string}|null null when that is another writer's change or another date
+     */
     private function correctionThatWrote(StudentClass $course, string $current): ?array
     {
-        $rows = DB::table('security_audit_events')->whereIn('event_type', [self::EVENT, self::EVENT . '_undone'])
-            ->where('subject_ref', SecurityAuditEvent::ref('student_class', $course->getKey()))->orderByDesc('id')->get(['event_type', 'correlation_id', 'metadata']);
-        $undone = $rows->where('event_type', self::EVENT . '_undone')->pluck('correlation_id')->all();
-        foreach ($rows->where('event_type', self::EVENT)->whereNotIn('correlation_id', $undone) as $row) {
-            $meta = json_decode((string) $row->metadata, true) ?: [];
-            if (($meta['new_start_date'] ?? null) === $current && isset($meta['previous_start_date'])) {
-                return ['id' => (string) $row->correlation_id, 'previous' => (string) $meta['previous_start_date'], 'state' => (string) ($meta['state_hash'] ?? '')];
+        $undone = [];
+        foreach (self::events($course)->orderByDesc('id')->get(['event_type', 'correlation_id', 'metadata']) as $row) {
+            if ($row->event_type === self::UNDONE) {
+                $undone[] = $row->correlation_id;
+            } elseif (!in_array($row->correlation_id, $undone, true)) {
+                $meta = json_decode((string) $row->metadata, true) ?: [];
+
+                return $row->event_type === self::EVENT && ($meta['new_start_date'] ?? null) === $current && isset($meta['previous_start_date'])
+                    ? ['id' => (string) $row->correlation_id, 'previous' => (string) $meta['previous_start_date'], 'state' => (string) ($meta['state_hash'] ?? '')]
+                    : null;
             }
         }
 
@@ -231,18 +269,25 @@ final class StudentClassStartDateCorrection
 
     private function packageMode(StudentClass $course): ?string
     {
-        $mode = CoursePackage::query()->whereKey((int) $course->getAttribute('PackageID'))->value('billing_mode');
+        $package = $course->coursePackage; // the row locked() read under lock
 
-        return $mode === null ? null : strtolower(trim((string) $mode));
+        return $package === null ? null : strtolower(trim((string) $package->billing_mode));
     }
 
-    /** Everything a correction checks except the start date itself. Any change to it, by anyone, outdates a preview and stops an undo. */
-    private function state(StudentClass $course, ?\stdClass $held, ?int $campusId): string
+    /**
+     * Everything a correction depends on except the start date itself; any change to it, by anyone, outdates a preview and
+     * stops an undo. $before is the later of the two dates: every lesson dated before it (cancelled ones too) is on the side
+     * the correction or its undo moves, so a lesson added, moved, reassigned or changed there counts. They are read with a
+     * lock, so none can be added before the write.
+     */
+    private function state(StudentClass $course, ?\stdClass $held, ?int $campusId, string $before): string
     {
         $contract = array_map(fn (string $column) => (string) $course->getRawOriginal($column),
             ['ID', 'StudentID', 'EndDate', 'ScheduleMode', 'Stop', 'closed_reason', 'settlement_locked_at', 'PackageID']);
+        $span = DB::table('ClassSession')->where('StudentClassID', $course->getKey())->where('SessionDate', '<', $before)
+            ->orderBy('id')->lockForUpdate()->get(['id', 'SessionDate', 'StartTime', 'EndTime', 'Status', 'SubjectID']);
 
-        return hash('sha256', (string) json_encode([$contract, $campusId, $this->packageMode($course), $held]));
+        return hash('sha256', (string) json_encode([$contract, $campusId, $this->packageMode($course), $held, $span]));
     }
 
     /**
