@@ -205,6 +205,8 @@ export function parseScheduleSentence(text, sessions, today, passedFirst = true)
   const range = sentenceRange(today);
   const oldDate = readDay(oldDay, { monday: range.start, today });
   if (!oldDate) return refuse(`「${oldDay.raw}」不是正確的日期。`, `${name} 12/30 請假`);
+  const newDate = newDay ? readDay(newDay, { monday: mondayOf(oldDate), today }) : oldDate;
+  if (!newDate) return refuse(`「${newDay.raw}」不是正確的日期。`, `${name} 下週三 改 12/30 18:00`);
   if (oldDay.dow && !oldDay.week && oldDate < today) {
     const day = dayLabel(dayOfWeekFromDate(oldDate));
     return cannot(`這${day}已經過了，請寫下${day}或日期。`, leaving ? `${name} 下${day} 請假` : `${name} 下${day} 改 週五 18:00`);
@@ -227,8 +229,6 @@ export function parseScheduleSentence(text, sessions, today, passedFirst = true)
   if (isLeaveStatus(lesson.status)) return { ok: false, understood: true, message: `${name} ${spokenDate(oldDate)}已經請假了。` };
   if (leaving) return { ok: true, intent: 'leave', lesson };
 
-  const newDate = newDay ? readDay(newDay, { monday: mondayOf(oldDate), today }) : oldDate;
-  if (!newDate) return refuse(`「${newDay.raw}」不是正確的日期。`, `${name} 下週三 改 12/30 18:00`);
   if (newDate < today) return cannot(`${spokenDate(newDate)}已經過了，請寫今天以後的日期。`, `${name} 下週三 改 下週五 18:00`);
   const newStart = newTime ? newTime.value : hm(lesson.startTime);
   if (newDate === oldDate && newStart === hm(lesson.startTime)) return cannot('新的時間和原本一樣。', example);

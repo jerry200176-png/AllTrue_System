@@ -143,6 +143,14 @@ describe('parseScheduleSentence (#6468)', () => {
     expect(parse(text).understood === true).toBe(understood);
   });
 
+  it('a wrong new date is not understood, whether or not there is a lesson to move', () => {
+    for (const day of ['下週三', '下週四']) {
+      const result = parse(`王小明 ${day} 改 2/30 18:00`);
+      expect(result.message).toContain('「2/30」不是正確的日期');
+      expect(result.understood).toBeUndefined();
+    }
+  });
+
   it('today and later days are not over', () => {
     expect(parse('李華 今天 19:00 請假')).toMatchObject({ ok: true, lesson: { id: 5 } });
     expect(parse('王小明 後天 請假')).toMatchObject({ ok: true, lesson: { id: 2 } });

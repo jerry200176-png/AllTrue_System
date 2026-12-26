@@ -19,6 +19,7 @@ export function useScheduleSentence({
   showLeaveModal, leaveForm, showRescheduleModal,
 }) {
   let waiting = null; // the action being placed
+  let pending = false; // it has neither opened a dialog nor said why not
   let timer = null;
   let staleFetch = null; // what the kept-alive page already had when the action arrived
   let opened = null; // the dialog this opened: { wanted, form, show, closed }
@@ -40,14 +41,21 @@ export function useScheduleSentence({
     wanted.report?.(asAsked ? 'confirmed' : 'changed');
   };
 
+  /** Left, replaced or cleared before it was placed. Says nothing on screen. */
+  const abandon = () => {
+    clearTimeout(timer);
+    if (pending) waiting.report?.('not_opened');
+    pending = false;
+  };
   const finish = (message) => {
     clearTimeout(timer);
+    pending = false;
     if (message) action.value?.report?.('not_opened');
     clearAction();
     if (message) tell(message);
   };
-  onScopeDispose(() => clearTimeout(timer));
-  if (getCurrentInstance()) onDeactivated(() => clearTimeout(timer)); // they left the calendar: say nothing later
+  onScopeDispose(abandon);
+  if (getCurrentInstance()) onDeactivated(abandon); // a kept-alive page does not see App drop the action
 
   const openFromSentence = (wanted, lesson) => {
     const { intent, date, newDate, newStart, report } = wanted;
@@ -70,20 +78,21 @@ export function useScheduleSentence({
   watch([action, branchId, calendarLoading, lastCalendarFetch, filteredCourses, () => dateOfDow(1)], () => {
     const wanted = action.value;
     if (!wanted) {
+      abandon();
       waiting = null;
-      clearTimeout(timer);
       return;
+    }
+    if (waiting !== wanted) {
+      abandon();
+      waiting = wanted;
+      pending = true;
+      staleFetch = lastCalendarFetch.value;
+      filterTeacherId.value = ''; // a teacher filter left on would hide the lesson
+      timer = setTimeout(() => finish('課表讀不到，什麼都沒有改，請再試一次。'), WAIT_MS);
     }
     if (!wanted.isCurrent() || Number(branchId.value) !== wanted.branchId) {
       finish('分校剛換過，沒有打開那堂課，請回首頁再打一次。');
       return;
-    }
-    if (waiting !== wanted) {
-      waiting = wanted;
-      staleFetch = lastCalendarFetch.value;
-      filterTeacherId.value = ''; // a teacher filter left on would hide the lesson
-      clearTimeout(timer);
-      timer = setTimeout(() => finish('課表讀不到，什麼都沒有改，請再試一次。'), WAIT_MS);
     }
     const day = DAYS.find((dow) => dateOfDow(dow) === wanted.date);
     // Never open from the rows a kept-alive page already had: wait for the refresh on return.

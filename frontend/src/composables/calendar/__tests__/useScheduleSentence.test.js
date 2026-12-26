@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { effectScope, nextTick, ref, shallowRef } from 'vue';
+import { createApp, effectScope, h, KeepAlive, nextTick, ref, shallowRef } from 'vue';
 import { addDays } from '../../../lib/calendarDateUtils.js';
 import { useScheduleSentence, WAIT_MS } from '../useScheduleSentence.js';
 
@@ -157,6 +157,32 @@ describe('useScheduleSentence (#6468)', () => {
       show.value = false;
       committed(form.value);
       expect(report.mock.calls).toEqual([['cancelled'], ['confirmed']]);
+    });
+
+    it.each([
+      ['the calendar is closed', () => scope.stop()],
+      ['the action is dropped', ({ deps }) => { deps.action.value = null; }],
+      ['another sentence takes its place', ({ deps }) => { deps.action.value = { ...move }; }],
+    ])('%s while the timetable loads: nothing was opened, and nothing is said', async (_name, leave) => {
+      const made = await begin('leave', { loading: true });
+      leave(made);
+      await nextTick();
+      scope.stop();
+      expect(made.report.mock.calls).toEqual([['not_opened']]);
+      expect(made.deps.tell).not.toHaveBeenCalled();
+    });
+
+    it('leaving a kept-alive calendar while it loads counts as not opened at once', async () => {
+      const report = vi.fn();
+      const shown = ref(true);
+      const Calendar = { setup: () => { setup({ action: { ...move, report }, loading: true }); return () => null; } };
+      const app = createApp({ render: () => h(KeepAlive, null, { default: () => (shown.value ? h(Calendar) : null) }) });
+      app.mount(document.createElement('div'));
+      shown.value = false;
+      await nextTick();
+      expect(report.mock.calls).toEqual([['not_opened']]);
+      app.unmount();
+      expect(report).toHaveBeenCalledTimes(1);
     });
 
     it.each([['the lesson is not there', { cards: [] }], ['the card click refuses it', { opens: false }]])('%s: nothing was opened', async (_name, options) => {
