@@ -72,8 +72,8 @@ class LeaveCascadeSingleAuthorityTest extends TestCase
 
         $this->assertBillableCountIs($courseId, 8, 'after leave via leave-by-session');
 
-        // Cancel one more scheduled session directly (attended-adjacent path also
-        // routes through the same tryExtendOnLeave -> appendTailAfterLeave chain).
+        // Cancel one more scheduled session directly: it routes through the same
+        // appendTailAfterLeave authority, which books nothing for a cancel (#6686).
         $third = ClassSession::where('StudentClassID', $courseId)
             ->where('Status', 'scheduled')
             ->orderBy('SessionDate')->first();
@@ -84,7 +84,7 @@ class LeaveCascadeSingleAuthorityTest extends TestCase
             'status' => 'cancelled',
         ])->assertOk();
 
-        $this->assertBillableCountIs($courseId, 8, 'after cancel via PATCH class-sessions');
+        $this->assertBillableCountIs($courseId, 7, 'after cancel via PATCH class-sessions');
 
         // Every auto-appended tail row must carry the single authoritative
         // service's provenance-tagged note — never the old bare literal that
@@ -97,7 +97,7 @@ class LeaveCascadeSingleAuthorityTest extends TestCase
         $taggedAppendCount = ClassSession::where('StudentClassID', $courseId)
             ->where('Note', 'like', '%' . CourseLeaveCascadeService::NOTE_AUTO_EXTENDED . ':ld=%')
             ->count();
-        $this->assertSame(3, $taggedAppendCount, 'all three compensating sessions must be tagged by the single authoritative writer');
+        $this->assertSame(2, $taggedAppendCount, 'both leave sessions must be tagged by the single authoritative writer');
     }
 
     public function test_paused_course_does_not_auto_extend_via_patch_endpoint(): void

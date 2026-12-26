@@ -1,0 +1,414 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AuthToken;
+use App\Models\Campus;
+use App\Models\ClassSession;
+use App\Models\CoursePackage;
+use App\Models\ScheduleAuditLog;
+use App\Models\Student;
+use App\Models\StudentClass;
+use App\Models\User;
+use App\Models\UserCampus;
+use App\Services\ForwardSessionGenerator;
+use App\Services\Scheduling\ContractSessionSchedule;
+use App\Services\Scheduling\LessonNotHeld;
+use Carbon\Carbon;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Testing\TestResponse;
+use Tests\TestCase;
+
+/** #6686 (in-app #691): cancelling a lesson only cancels it; leave still defers. Nothing books the lesson again but a person. */
+final class CancelOnlyReleasesLessonTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private Campus $campus;
+    private Student $student;
+    private User $teacher;
+    private string $director;
+    private string $teacherToken;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Carbon::setTestNow(Carbon::parse('2026-12-25 09:00:00', 'Asia/Taipei')); // Friday
+        $this->campus = Campus::factory()->create();
+        $this->student = Student::create(['name' => '合成學生', 'CampusID' => $this->campus->id, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        [, $this->director] = $this->user('A');
+        [$this->teacher, $this->teacherToken] = $this->user('T');
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    /** The reported case: two bought, cancel one, and again. Main booked a new last lesson each time. */
+    public function test_a_cancel_books_nothing_then_or_when_the_roll_call_page_loads(): void
+    {
+        [$course, $first, $second] = $this->weekly(2);
+        $before = $this->numbers($course);
+
+        foreach ([[$first, ['01-08']], [$second, []]] as [$lesson, $left]) {
+            $message = (string) $this->cancel($lesson)->assertOk()->json('message');
+            $this->assertSame('已取消這堂課。系統不會自動補排。', $message);
+            $this->assertSame($left, $this->planned($course));
+            $this->reload();
+            $this->assertSame($left, $this->planned($course));
+        }
+        $this->assertSame(2, ClassSession::where('StudentClassID', $course->ID)->count(), 'no row was added at all');
+        $this->assertSame($before, $this->numbers($course), 'counters, money and end date stay');
+    }
+
+    /** Without its mark the same row is one cancelled before this change: the roll-call page refills it, as it does today. */
+    public function test_an_old_cancellation_without_a_mark_is_still_refilled(): void
+    {
+        [$course, $first] = $this->weekly(2);
+        $this->cancel($first)->assertOk();
+        $this->assertSame(1, DB::table('schedule_audit_logs')->where('session_id', $first->id)->where('new_data->source', 'released')
+            ->update(['new_data' => DB::raw("JSON_REMOVE(new_data, '$.source')")]));
+
+        $this->reload();
+        $this->assertCount(2, $this->planned($course));
+    }
+
+    public function test_a_repeated_cancel_does_nothing_twice(): void
+    {
+        [$course, $first] = $this->weekly(2);
+        $this->cancel($first)->assertOk();
+        $rows = ClassSession::orderBy('id')->get(['id', 'Status', 'SessionDate'])->toJson();
+
+        foreach ([1, 2] as $_) {
+            $this->assertStringNotContainsString('cancelled', (string) $this->cancel($first)->assertOk()->json('message'));
+            $this->reload();
+        }
+        $this->assertSame($rows, ClassSession::orderBy('id')->get(['id', 'Status', 'SessionDate'])->toJson());
+        $this->assertSame(1, ScheduleAuditLog::where('session_id', $first->id)->where('new_data->source', 'released')->count());
+    }
+
+    /** Both leave entry points add exactly one lesson, also on a contract that has a released one: that one stays out. */
+    public function test_leave_still_defers_one_lesson(): void
+    {
+        [$course, $first, $second, $third, $fourth] = $this->weekly(4);
+        $this->cancel($first)->assertOk();
+        $this->http()->patchJson("/api/v1/class-sessions/{$second->id}", ['status' => 'leave'])->assertOk();
+        $this->assertSame(['01-15', '01-22', '01-29'], $this->planned($course));
+        $this->http()->postJson('/api/v1/schedules/leave-by-session', ['class_session_id' => $third->id])->assertOk();
+        $this->reload();
+        $this->assertSame(['01-22', '01-29', '02-05'], $this->planned($course));
+
+        // Cancelling the leave itself releases nothing: its own make-up lesson already took the place.
+        $this->cancel($second)->assertOk();
+        $this->reload();
+        $this->assertSame(['01-22', '01-29', '02-05'], $this->planned($course));
+        $this->assertSame([$first->id], $this->held($course));
+        $this->assertSame('scheduled', $fourth->refresh()->Status);
+    }
+
+    public function test_marking_not_held_still_books_nothing(): void
+    {
+        [$course] = $this->weekly(2);
+        $past = $this->lesson($course, '2026-12-18');
+        $course->update(['SessionCount' => 3, 'RemainingSessions' => 3]);
+        $ask = ['class_session_ids' => [$past->id], 'reason' => '停課'];
+        $token = $this->http()->postJson('/api/v1/admin/lessons/mark-not-held', $ask)->assertOk()->json('preview_token');
+        $this->http()->postJson('/api/v1/admin/lessons/mark-not-held', $ask + ['dry_run' => false, 'preview_token' => $token,
+            'confirmations' => [['class_session_id' => $past->id, 'basis' => 'director_statement', 'basis_note' => '主任確認']]])
+            ->assertOk()->assertJsonPath('data.0.after.status', 'cancelled');
+
+        $this->reload();
+        $this->assertSame(['01-01', '01-08'], $this->planned($course));
+        $this->assertSame('not_held', ScheduleAuditLog::where('session_id', $past->id)->latest('id')->firstOrFail()->new_data['source']);
+    }
+
+    /** A taught lesson goes back with its debit; the message says so without a status code. */
+    public function test_cancelling_a_taught_lesson_gives_the_debit_back_and_books_nothing(): void
+    {
+        [$course] = $this->weekly(2);
+        $past = $this->lesson($course, '2026-12-18');
+        $course->update(['SessionCount' => 3, 'RemainingSessions' => 3]);
+        $this->http()->patchJson("/api/v1/class-sessions/{$past->id}", ['status' => 'attended'])->assertOk();
+        $this->assertSame([1, 2], [(int) $course->refresh()->UsedSessions, (int) $course->RemainingSessions]);
+
+        $this->cancel($past)->assertOk()->assertJsonPath('message', '已取消這堂課，並完成堂數沖回。系統不會自動補排。');
+        $this->reload();
+        $this->assertSame([0, 3], [(int) $course->refresh()->UsedSessions, (int) $course->RemainingSessions]);
+        $this->assertSame(['01-01', '01-08'], $this->planned($course));
+    }
+
+    public function test_a_status_that_cannot_be_cancelled_is_refused_in_plain_words(): void
+    {
+        [, $first] = $this->weekly(1);
+        DB::table('ClassSession')->where('id', $first->id)->update(['Status' => 'excused']);
+
+        $this->cancel($first)->assertStatus(422)->assertJsonPath('message', '這堂課目前的狀態不能取消，請重新整理後再確認。');
+    }
+
+    public function test_restore_brings_the_lesson_back_and_ends_the_mark(): void
+    {
+        [$course, $first] = $this->weekly(2);
+        $this->cancel($first)->assertOk();
+        $this->assertSame([$first->id], $this->held($course));
+        $audit = $this->http()->getJson("/api/v1/class-sessions/{$first->id}/recovery")->assertOk()->assertJsonPath('available', true)->json('audit_id');
+        $this->http()->postJson("/api/v1/class-sessions/{$first->id}/restore", ['expected_audit_id' => $audit, 'reason' => '按錯'])->assertOk();
+
+        $this->reload();
+        $this->assertSame(['01-01', '01-08'], $this->planned($course));
+        $this->assertSame([], $this->held($course));
+    }
+
+    /** 補排 adds the released lesson (it used to pull the last planned one here), and a later purchase then plans all it bought. */
+    public function test_a_person_books_the_lesson_again_by_hand(): void
+    {
+        [$course, $first] = $this->weekly(3);
+        $this->cancel($first)->assertOk();
+        $this->book($course, '2026-12-30');
+        $this->assertSame(['12-30', '01-08', '01-15'], $this->planned($course));
+        $this->assertSame([], $this->held($course));
+
+        // Nothing waits any more, so the next 補排 moves the last planned lesson, as before.
+        $this->book($course, '2026-12-31');
+        $this->assertSame(['12-30', '12-31', '01-08'], $this->planned($course));
+
+        $this->http()->putJson("/api/v1/student-classes/{$course->ID}", ['sessions_purchased' => 5])->assertOk();
+        $this->assertCount(5, $this->planned($course));
+        $this->reload();
+        $this->assertCount(5, $this->planned($course));
+    }
+
+    /** The lesson booked again is cancelled too: one lesson is open, as after the first cancel, and it stays open. */
+    public function test_cancelling_the_rebooked_lesson_releases_it_again(): void
+    {
+        [$course, $first] = $this->weekly(2);
+        $this->cancel($first)->assertOk();
+        $this->book($course, '2026-12-30');
+        $this->cancel(ClassSession::where('StudentClassID', $course->ID)->latest('id')->firstOrFail())->assertOk();
+
+        $this->reload();
+        $this->assertSame(['01-08'], $this->planned($course));
+        $this->assertSame([$first->id], $this->held($course), 'the first release holds the place again');
+    }
+
+    /** Each booking takes the place of one earlier release only: not of a later one, nor of another contract's. */
+    public function test_a_booking_uses_up_only_an_earlier_release_of_its_own_contract(): void
+    {
+        [$course, $first, $second] = $this->weekly(2);
+        $course->update(['SessionCount' => 3, 'RemainingSessions' => 3]);
+        DB::table('ClassSession')->where('StudentClassID', $course->ID)->update(['IsContractException' => 1]); // nothing to pull here
+        $this->cancel($first)->assertOk();
+        $this->book($course, '2026-12-30');
+        $this->book($course, '2026-12-31');
+        $this->cancel($second)->assertOk();
+        $this->assertSame([$second->id], $this->held($course));
+
+        $this->student = Student::create(['name' => '合成學生二', 'CampusID' => $this->campus->id, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        [$other, $theirs] = $this->weekly(2);
+        $this->book($course, '2027-01-02');
+        $this->cancel($theirs)->assertOk();
+        $course->update(['SessionCount' => 4, 'RemainingSessions' => 4]);
+        DB::table('ClassSession')->where('StudentClassID', $course->ID)->update(['IsContractException' => 1]);
+        $this->book($course, '2027-01-03'); // newly bought: nothing of this contract waits any more
+        // The roll-call page reads both contracts in one batch.
+        $this->reload();
+        $this->assertSame(['01-08'], $this->planned($other));
+        $this->assertSame([$theirs->id], LessonNotHeld::rowsOf([(int) $course->ID, (int) $other->ID])->pluck('id')->all());
+    }
+
+    /** The leave row and its make-up lesson make the contract look full, but the cancelled lesson is still owed. */
+    public function test_a_released_lesson_can_be_booked_on_a_contract_with_a_leave(): void
+    {
+        [$course, $first, $second] = $this->weekly(3);
+        $this->http()->patchJson("/api/v1/class-sessions/{$first->id}", ['status' => 'leave'])->assertOk();
+        $this->cancel($second)->assertOk();
+        $this->assertSame(['01-15', '01-22'], $this->planned($course));
+
+        $this->book($course, '2026-12-30');
+        $this->assertSame(['12-30', '01-15', '01-22'], $this->planned($course));
+    }
+
+    /** A leave has its make-up lesson, so cancelling the leave releases nothing, also when the contract is not fully planned yet. */
+    public function test_a_cancelled_leave_is_not_a_release(): void
+    {
+        [$course, $first] = $this->weekly(2);
+        $course->update(['SessionCount' => 3, 'RemainingSessions' => 3]);
+        $this->http()->patchJson("/api/v1/class-sessions/{$first->id}", ['status' => 'leave'])->assertOk();
+        $this->cancel($first)->assertOk();
+        $this->assertSame([], $this->held($course));
+        $this->reload();
+        $this->assertCount(3, $this->planned($course));
+    }
+
+    /** A lesson added by hand before the cancel is not the released one booked again. */
+    public function test_an_earlier_hand_booked_lesson_does_not_use_up_the_release(): void
+    {
+        [$course, $first] = $this->weekly(2);
+        $course->update(['SessionCount' => 3, 'RemainingSessions' => 3]);
+        DB::table('ClassSession')->where('StudentClassID', $course->ID)->update(['IsContractException' => 1]); // nothing to pull here
+        $this->book($course, '2026-12-30');
+        $this->assertCount(3, $this->planned($course));
+
+        $this->cancel($first)->assertOk();
+        $this->assertSame([$first->id], $this->held($course));
+        $this->reload();
+        $this->assertCount(2, $this->planned($course));
+    }
+
+    /** One lesson too many: cancelling it leaves nothing to refill, so a later purchase is planned in full. */
+    public function test_cancelling_a_surplus_lesson_holds_nothing_back(): void
+    {
+        [$course, $first] = $this->weekly(3);
+        $course->update(['SessionCount' => 2, 'RemainingSessions' => 2]);
+        $this->cancel($first)->assertOk();
+        $this->assertSame([], $this->held($course));
+        $this->reload();
+        $this->assertSame(['01-08', '01-15'], $this->planned($course));
+    }
+
+    /** The nightly forward generator books lessons for a contract that has none coming. */
+    public function test_the_forward_generator_skips_a_released_lesson(): void
+    {
+        [$course, $coming] = $this->weekly(1);
+        $course->update(['SessionCount' => 3, 'RemainingSessions' => 3]);
+        foreach (['2026-12-11', '2026-12-18'] as $day) {
+            $this->http()->patchJson("/api/v1/class-sessions/{$this->lesson($course, $day)->id}", ['status' => 'attended'])->assertOk();
+        }
+        $slots = fn (): array => app(ForwardSessionGenerator::class)->planCourse((int) $course->ID)['slots'];
+
+        $this->cancel($coming)->assertOk();
+        $this->assertSame([], $slots());
+        DB::table('schedule_audit_logs')->where('session_id', $coming->id)->update(['new_data' => DB::raw("JSON_REMOVE(new_data, '$.source')")]);
+        $this->assertCount(1, $slots(), 'without the mark it books one');
+    }
+
+    /** Shared plan: the cancelled lesson of one subject is planned for neither subject, until a person books it on either. */
+    public function test_a_shared_plan_does_not_plan_a_members_cancelled_lesson_back(): void
+    {
+        $plan = CoursePackage::create(['student_id' => $this->student->id, 'campus_id' => $this->campus->id, 'name' => '共用方案', 'billing_mode' => 'count',
+            'total_sessions' => 4, 'used_sessions' => 0, 'remaining_sessions' => 4, 'rate' => 500, 'rate_unit' => 'session', 'class_type' => 'one_on_one',
+            'paid' => true, 'stop' => false, 'enabled' => true]);
+        $member = ['PackageID' => $plan->id, 'SessionCount' => 4, 'RemainingSessions' => 4, 'StartDate' => '2026-12-28'];
+        $math = $this->course($member);
+        $english = $this->course($member + ['SubjectID' => 2, 'week' => 3]);
+        $lessons = [$this->lesson($math, '2027-01-01'), $this->lesson($math, '2027-01-08')];
+        $this->lesson($english, '2026-12-30');
+        $this->lesson($english, '2027-01-06');
+        $total = fn (): int => count($this->planned($math)) + count($this->planned($english));
+        $fill = function () use ($plan, $math, $english): void {
+            $this->reload();
+            app(ContractSessionSchedule::class)->fillSharedPool($plan->fresh(), [$math->fresh(), $english->fresh()], 4);
+            foreach ([$math, $english] as $member) {
+                app(ContractSessionSchedule::class)->extendSessionsIfNeeded($member->fresh(), 4);
+            }
+        };
+
+        $this->cancel($lessons[0])->assertOk();
+        $fill();
+        $this->assertSame(3, $total());
+        $said = $this->http()->postJson("/api/v1/course-packages/{$plan->id}/rebalance", ['dry_run' => true])->assertOk()->assertJsonPath('planned_after', 3);
+        $this->assertStringContainsString('已由人取消', (string) $said->json('shortfall_reason'));
+
+        $this->book($english, '2026-12-31');
+        $this->assertSame(4, $total());
+        $this->assertSame([], $this->held($math));
+        $fill();
+        $this->assertSame(4, $total());
+
+        // Unmarked, as an older cancellation: the plan fills it again.
+        $this->cancel($lessons[1])->assertOk();
+        DB::table('schedule_audit_logs')->where('session_id', $lessons[1]->id)->update(['new_data' => DB::raw("JSON_REMOVE(new_data, '$.source')")]);
+        $fill();
+        $this->assertSame(4, $total());
+    }
+
+    /** Resuming a paused contract is a later automatic plan too. */
+    public function test_a_lesson_cancelled_while_paused_stays_released(): void
+    {
+        [$course, $first] = $this->weekly(2);
+        $course->update(['Stop' => 1]);
+        $this->cancel($first)->assertOk();
+        $course->update(['Stop' => 0]);
+
+        $this->reload();
+        $this->assertSame(['01-08'], $this->planned($course));
+    }
+
+    private function cancel(ClassSession $lesson): TestResponse
+    {
+        return $this->http()->patchJson("/api/v1/class-sessions/{$lesson->id}", ['status' => 'cancelled']);
+    }
+
+    private function book(StudentClass $course, string $date): void
+    {
+        $this->http()->postJson("/api/v1/student-classes/{$course->ID}/add-session", ['session_date' => $date, 'start_time' => '20:00', 'duration_minutes' => 60])
+            ->assertSuccessful();
+    }
+
+    /** The teacher's roll-call page, twice, and the director's list: the reads that refill a contract. */
+    private function reload(): void
+    {
+        foreach ([$this->teacherToken, $this->teacherToken, $this->director] as $token) {
+            $this->http($token)->getJson('/api/v1/class-sessions?start=2026-12-25&end=2026-12-25&per_page=100')->assertOk();
+        }
+    }
+
+    private function http(?string $token = null): static
+    {
+        return $this->flushHeaders()->withToken($token ?? $this->director);
+    }
+
+    /** @return list<string> the scheduled lessons, "m-d" */
+    private function planned(StudentClass $course): array
+    {
+        return ClassSession::where('StudentClassID', $course->ID)->where('Status', 'scheduled')->orderBy('SessionDate')->pluck('SessionDate')
+            ->map(static fn ($date): string => substr((string) $date, 5, 5))->all();
+    }
+
+    /** @return list<int> the lessons automatic planning holds back */
+    private function held(StudentClass $course): array
+    {
+        return LessonNotHeld::rowsOf([(int) $course->ID])->pluck('id')->all();
+    }
+
+    /** @return array<string, mixed> */
+    private function numbers(StudentClass $course): array
+    {
+        return $course->refresh()->only(['UsedSessions', 'RemainingSessions', 'SessionCount', 'Charge', 'Paid', 'Stop', 'EndDate']);
+    }
+
+    /** @return array<int, StudentClass|ClassSession> a Friday contract and its lessons from 2027-01-01 on, all bought ones planned */
+    private function weekly(int $count): array
+    {
+        $course = $this->course(['SessionCount' => $count, 'RemainingSessions' => $count]);
+
+        return [$course, ...array_map(fn (int $i): ClassSession => $this->lesson($course, Carbon::parse('2027-01-01')->addWeeks($i)->toDateString()), range(0, $count - 1))];
+    }
+
+    private function course(array $overrides = []): StudentClass
+    {
+        return StudentClass::create($overrides + [
+            'StudentID' => $this->student->id, 'GradeID' => 1, 'SubjectID' => 1, 'TeacherID' => $this->teacher->id, 'by1' => 1, 'Period' => 1,
+            'StartDate' => '2026-12-11', 'TotalHours' => 8, 'Charge' => 500, 'Pay' => 0, 'Paid' => 0, 'Rate' => 500, 'MDate' => now(), 'Stop' => 0,
+            'ScheduleMode' => 'count', 'SessionDuration' => 60, 'UsedSessions' => 0, 'ClassType' => 'one_on_one', 'week' => 5, 'time' => '20:00',
+        ]);
+    }
+
+    private function lesson(StudentClass $course, string $date): ClassSession
+    {
+        return ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => $date, 'StartTime' => '20:00:00', 'EndTime' => '21:00:00', 'Status' => 'scheduled']);
+    }
+
+    /** @return array{0: User, 1: string} */
+    private function user(string $type): array
+    {
+        $user = User::create(['LoginName' => 'release-' . uniqid() . '@test.com', 'Name' => 'Q', 'PSW' => 'secret', 'type' => $type, 'phone' => 912000003]);
+        UserCampus::create(['CampusID' => $this->campus->id, 'UserID' => $user->id, 'Admin' => $type === 'A' ? 1 : 0, 'Approved' => 1]);
+        $raw = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $user->id, 'token' => $raw, 'expires_at' => now()->addYear()]);
+
+        return [$user, $raw];
+    }
+}

@@ -43,6 +43,7 @@ use App\Services\Scheduling\ClassSessionContractReassigner;
 use App\Services\Scheduling\ContractTeacherChangeCascade;
 use App\Services\Scheduling\DeductionBasis;
 use App\Services\Scheduling\LessonEntitlementCoverageCalculator;
+use App\Services\Scheduling\ReleasedClassSession;
 use App\Services\FrontendSubjectIdResolver;
 use App\Services\InvoiceAmountReconciliationService;
 use App\Services\LearningRecordResurrectionPolicy;
@@ -4782,7 +4783,9 @@ class StudentClassController extends Controller
             }
             // #6442: only a lesson nobody placed by hand may be pulled here. One a person already placed
             // (made up, moved, or set off the fixed schedule) stays put, so a second 補排 cannot undo the first.
-            $movableSession = $movableQuery
+            // #6686: while a cancelled lesson waits to be booked again, 補排 adds that lesson instead of pulling another one here.
+            $awaitsBooking = $studentClass && ReleasedClassSession::awaitsBooking($studentClass);
+            $movableSession = $awaitsBooking ? null : $movableQuery
                 ->orderBy('SessionDate', 'desc')
                 ->orderBy('StartTime', 'desc')
                 ->get()
@@ -4831,6 +4834,7 @@ class StudentClassController extends Controller
                 }
                 if ($sessionCount > 0
                     && $activeSessionCount >= $sessionCount
+                    && !$awaitsBooking // that count includes leave rows, so it can read full while a cancelled lesson is still owed
                     && !($studentClass && $packageId > 0)
                 ) {
                     return [

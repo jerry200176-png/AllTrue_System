@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-26-cancel-only
+    published_at: "2026-12-26"
+    audiences:
+      - director
+    importance: major
+    title: 取消課不再自動補一堂
+    summary: 取消就只是取消，那一堂回到還沒排的堂數。要順延請按請假。
+    items:
+      - category: fixed
+        text: 取消一堂課後，系統不會再自動在最後補一堂，之後也不會長回來。
+      - category: action_required
+        text: 以前用取消來順延的分校，請改按「請假」，系統才會往後補一堂。
+      - category: improved
+        text: 取消的那一堂要再上，可以用加課排新的時間，或復原原本那一堂。
+    source_refs:
+      - "changelog:2026-12-26:cancel-only"

@@ -278,9 +278,10 @@ final class LessonNotHeld
     }
 
     /**
-     * Sets ClassSession::$notHeld on every row with one query: true when it is cancelled and the last status change on
-     * record is the one sign() marked. A restore, or an ordinary cancel after it, is a later change and ends the mark; an
-     * edit of the note or the time is not one.
+     * Sets ClassSession::$notHeld on every row: true when automatic planning must not refill it, that is when it is
+     * cancelled and the last status change on record carries the mark of sign() or, until a person books it again, of
+     * ReleasedClassSession (then ClassSession::$released is true too). A restore, or an ordinary cancel after it, is a
+     * later change and ends the mark; an edit of the note or the time is not one.
      *
      * @param iterable<ClassSession> $sessions read with id and Status
      */
@@ -301,16 +302,20 @@ final class LessonNotHeld
         $lastChange = DB::table('schedule_audit_logs')->whereIn('session_id', array_keys($unknown))->where('action_type', 'update')
             ->whereRaw($status('old_data') . ' <> ' . $status('new_data'))->groupBy('session_id')->selectRaw('MAX(id) as id');
         $marked = DB::table('schedule_audit_logs as log')->joinSub($lastChange, 'last', 'last.id', '=', 'log.id')
-            ->whereRaw("JSON_UNQUOTE(JSON_EXTRACT(log.new_data, '$.source')) = ?", [self::SOURCE])
-            ->whereRaw($status('log.new_data') . ' = ?', [SessionStatus::CANCELLED])->pluck('log.session_id')->flip();
+            ->whereRaw("JSON_UNQUOTE(JSON_EXTRACT(log.new_data, '$.source')) IN (?, ?)", [self::SOURCE, ReleasedClassSession::SOURCE])
+            ->whereRaw($status('log.new_data') . ' = ?', [SessionStatus::CANCELLED])
+            ->selectRaw("log.session_id, log.id, JSON_UNQUOTE(JSON_EXTRACT(log.new_data, '$.source')) as source")->get()->keyBy('session_id');
+        $released = $marked->where('source', ReleasedClassSession::SOURCE)->map(static fn (object $log): int => (int) $log->id)->all();
+        $rebooked = array_flip(ReleasedClassSession::rebooked($released));
         foreach ($unknown as $id => $session) {
-            $session->notHeld = $marked->has($id);
+            $session->notHeld = $marked->has($id) && !isset($rebooked[$id]);
+            $session->released = $session->notHeld && isset($released[$id]);
         }
     }
 
     /**
      * @param list<int> $courseIds
-     * @return Collection<int, ClassSession> the lessons of these contracts that are marked not held
+     * @return Collection<int, ClassSession> the lessons of these contracts that automatic planning must not refill
      */
     public static function rowsOf(array $courseIds): Collection
     {

@@ -51,8 +51,11 @@ class ClassSession extends Model
 
     public const PAUSED_PROJECTION_CANCEL_NOTE = 'projected-paused-cancelled';
 
-    /** #6627, transient, set by LessonNotHeld::flag(): cancelled as "not held, no make-up lesson". Null = not looked up. */
+    /** #6627, transient, set by LessonNotHeld::flag(): cancelled, and automatic planning must not refill it. Null = not looked up. */
     public ?bool $notHeld = null;
+
+    /** #6686, transient, set with $notHeld: the reason is that a person cancelled it (ReleasedClassSession). */
+    public bool $released = false;
 
     protected $table = 'ClassSession';
 
