@@ -6,7 +6,7 @@ updates:
       - super_admin
     importance: digest
     title: 多科輪排前先看各科堂數
-    summary: 到課程管理的「堂次」選「各科輪流排」，先確認各科能排入幾堂。
+    summary: 到課程管理的「堂次」選「各科輪流排」，預覽各科依日期輪流排出的堂數。
     items:
       - category: improved
         text: 預覽會列出各科調整前後的堂數，排不滿時也會說明原因。
