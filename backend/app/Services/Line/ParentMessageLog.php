@@ -91,12 +91,12 @@ final class ParentMessageLog
             return;
         }
         $key = ['campus_id' => $campusId, 'message_id' => $messageId];
-        $empty = self::erased();
 
         try {
             if (!Schema::hasTable('line_parent_messages')) {
                 return;
             }
+            $empty = self::erased();
             // The unsend can arrive before the message, and the switch can be turned on in between: keep the id either way.
             LineParentMessage::query()->createOrFirst($key, $empty + ['sent_at' => $this->eventTime($event)]);
             LineParentMessage::query()->where($key)->whereNull('erased_at')->update($empty);
@@ -114,6 +114,13 @@ final class ParentMessageLog
     public static function erased(): array
     {
         return ['line_user_id' => null, 'student_ids' => null, 'body' => null, 'erased_at' => now()];
+    }
+
+    /** @return list<int> the children the message was about that its writer may still ask about: bindings are read again */
+    public function stillBound(LineParentMessage $message): array
+    {
+        return $message->line_user_id === null ? []
+            : array_values(array_intersect($message->student_ids ?? [], $this->studentIdsHere($message->line_user_id, $message->campus_id)));
     }
 
     /**
