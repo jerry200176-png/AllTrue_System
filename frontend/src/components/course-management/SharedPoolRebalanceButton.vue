@@ -41,10 +41,9 @@ async function run() {
       return;
     }
     const lines = preview.subjects.map(s => `${s.subject}　${s.before} → ${s.after} 堂`).join('\n');
-    const gap = preview.remaining_sessions - preview.planned_after;
     const reason = typeof preview.shortfall_reason === 'string' ? preview.shortfall_reason.trim() : '';
-    const warning = gap > 0 ? `尚有 ${gap} 堂未排入。${reason || '請先核對各科時段。'}\n`
-      : gap < 0 ? `預排超出剩餘 ${-gap} 堂，請先核對已保留的課。\n` : '';
+    const warning = preview.planned_after < preview.remaining_sessions ? `尚有堂數未排入。${reason || '請先核對各科時段。'}\n`
+      : preview.planned_after > preview.remaining_sessions ? `預排超出方案剩餘堂數，請先核對已保留的課。\n` : '';
     const ok = await scope.ask({
       title: '預覽各科排課',
       message: `方案剩餘 ${preview.remaining_sessions} 堂，重排後預計上課 ${preview.planned_after} 堂。\n${lines}\n${warning}依各科開課日與上課時段先後排課，不必均分。今天、已點名、已調課和逐堂手動安排的課會保留。\n取消就不變更課表。`,

@@ -36,7 +36,8 @@ describe('多科按時段排課 #6671', () => {
     await start({ ...preview, remaining_sessions: 8, planned_after: 3, shortfall_reason: '部分科目為手動排課。', subjects: [
       { subject: '數學', before: 0, after: 0 }, { subject: '英文', before: 8, after: 3 },
     ] });
-    expect(confirmState.value.message).toContain('尚有 5 堂未排入。部分科目為手動排課。');
+    expect(confirmState.value.message).toContain('方案剩餘 8 堂，重排後預計上課 3 堂。');
+    expect(confirmState.value.message).toContain('尚有堂數未排入。部分科目為手動排課。');
     expect(confirmState.value.message).toContain('數學　0 → 0 堂');
     settleConfirm(false);
     await flushPromises();

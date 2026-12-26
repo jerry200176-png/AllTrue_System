@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-26-weekly-pool-preview
+    published_at: "2026-12-26"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 共用方案可分科看每週堂數
+    summary: 各科可選不同的上課星期。建立前可看每週堂數，開課日與固定星期不同時會提醒您確認。
+    items:
+      - category: improved
+        text: 要調整每週堂數，請核對各科上課時段。共用方案不用跨科轉用。
+      - category: improved
+        text: 在「查看上課日期」選「預覽各科排課」，確認每科重排前後的堂數，再決定是否重排。取消預覽會保留原課表。
+    source_refs:
+      - "changelog:2026-12-26:weekly-pool-preview"
