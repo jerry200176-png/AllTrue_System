@@ -4328,9 +4328,7 @@ class StudentClassController extends Controller
                 }
             }
 
-            if ($adds) {
-                ReleasedClassSession::take($studentClass, $classSession); // #6686
-            }
+            if ($adds) ReleasedClassSession::take($studentClass, $classSession); // #6686
 
             // R84: ClassSessionObserver::updating() auto-recomputes this for the
             // $existing/$movableSession branches above (already-persisted rows).
