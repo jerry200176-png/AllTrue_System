@@ -268,7 +268,7 @@ final class ParentIntent
         $hits = [];
         foreach (self::STRONG_RULES as $intent => $rules) {
             $strong = self::matchRuleSet($normalized, $rules);
-            $weak = self::matchRuleSet($normalized, self::WEAK_RULES[$intent] ?? []);
+            $weak = self::matchRuleSet($normalized, self::WEAK_RULES[$intent]);
             if ($strong !== [] || $weak !== []) {
                 $hits[$intent] = ['strong' => $strong, 'weak' => $weak];
             }
@@ -293,7 +293,7 @@ final class ParentIntent
                 return $weakCmp;
             }
 
-            return (self::INTENT_PRIORITY[$a] ?? 99) <=> (self::INTENT_PRIORITY[$b] ?? 99);
+            return self::INTENT_PRIORITY[$a] <=> self::INTENT_PRIORITY[$b];
         });
 
         $topIntent = $ranked[0];
