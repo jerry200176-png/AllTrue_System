@@ -263,7 +263,8 @@ final class DuplicateSessionManualResolveService
 
                 $correlationId = (string) Str::uuid();
                 $restorePayload = json_encode(['v' => 1, 'group_id' => $groupId, 'date' => $date, 'time' => $time, 'student_id' => $studentId, 'campus_id' => $studentCampusId, 'keep_sc_id' => $keepScId, 'sessions' => $restoreSessions]
-                    + ($pair === null ? [] : ['keep_id' => $pair['keep'], 'keep_state' => ClassSessionHqCorrection::chargeState($pair['keep']), 'evidence' => $evidence, 'counters' => ['before' => $countersBefore, 'after' => $stored()]]), JSON_THROW_ON_ERROR);
+                    + ($pair === null ? [] : ['keep_id' => $pair['keep'], 'keep_package_id' => (int) $lockedCourses->get($keepScId)?->PackageID,
+                        'waived' => $lockedCourses->filter(static fn (StudentClass $c): bool => $c->isWaived())->keys()->all(), 'keep_state' => ClassSessionHqCorrection::chargeState($pair['keep']), 'evidence' => $evidence, 'counters' => ['before' => $countersBefore, 'after' => $stored()]]), JSON_THROW_ON_ERROR);
 
                 SecurityAuditEvent::append('duplicate_session.manual_review_resolved', 'success', [
                     'correlation_id' => $correlationId, 'actor_type' => 'user', 'actor_id' => $actorId > 0 ? $actorId : null,
@@ -314,7 +315,7 @@ final class DuplicateSessionManualResolveService
             $scIds = collect($sessionSpecs)->pluck('student_class_id')->push((int) ($snapshot['keep_sc_id'] ?? 0))->map(static fn ($v): int => (int) $v)->filter(static fn (int $v): bool => $v > 0)->unique()->sort()->values()->all();
             $sessionIds = collect($sessionSpecs)->pluck('session_id')->map(static fn ($v): int => (int) $v)->unique()->sort()->values()->all();
             $pkgIds = collect($sessionSpecs)->flatMap(static fn (array $s): array => array_merge([(int) ($s['package_id'] ?? 0)], array_map(static fn (array $r): int => (int) ($r['package_id'] ?? 0), (array) ($s['package_reversals'] ?? []))))
-                ->filter(static fn (int $v): bool => $v > 0)->unique()->sort()->values()->all();
+                ->push((int) ($snapshot['keep_package_id'] ?? 0))->filter(static fn (int $v): bool => $v > 0)->unique()->sort()->values()->all();
 
             $lockedCourses = StudentClass::query()->whereIn('ID', $scIds)->orderBy('ID')->lockForUpdate()->get()->keyBy('ID');
             $lockedSessions = ClassSession::query()->whereIn('id', $sessionIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
@@ -329,7 +330,15 @@ final class DuplicateSessionManualResolveService
                 $addRefusal('campus_mismatch', '學生目前分校與處理當時不一致，無法自動復原');
             }
 
+            // keepOne(): a contract may be 確認不收 now only if it was so when the lesson was merged.
+            $locked = static fn (StudentClass $c): bool => $c->isUsageSettlementLocked() && !($c->isWaived() && in_array((int) $c->getKey(), $snapshot['waived'] ?? [], true));
             if ($isPair) {
+                $kept = $lockedCourses->get((int) $snapshot['keep_sc_id']);
+                $keptPlanId = (int) $kept?->PackageID;
+                if ($kept === null || (int) $kept->StudentID !== $studentId || $locked($kept) || $keptPlanId !== (int) $snapshot['keep_package_id']
+                    || ($keptPlanId > 0 && $lockedPackages->get($keptPlanId)?->isOwnedBy($studentId, $studentCampusId) !== true)) {
+                    $addRefusal('kept_contract_changed', '留下的那堂所屬合約或方案，在處理後換了學生、分校、方案或已結清，無法自動復原');
+                }
                 $campusIds = [$studentCampusId, ...array_values($lockedCourses->map(static fn (StudentClass $c): int => $c->teachingCampusId())->all())];
                 if (ClassSessionHqCorrection::monthLocked([...$sessionIds, (int) $snapshot['keep_id']], $campusIds, $date)) {
                     $addRefusal('month_locked', '這個月的薪資或帳務已結算，不能再改');
@@ -352,7 +361,7 @@ final class DuplicateSessionManualResolveService
                 if (strtolower((string) $session->Status) !== 'cancelled') {
                     $addRefusal('session_status_changed', "堂次 #{$sid} 目前已非取消狀態，無法自動復原", ['class_session_id' => $sid]);
                 }
-                if ($course->isUsageSettlementLocked() && !($isPair && $course->isWaived())) {
+                if ($locked($course)) {
                     $addRefusal('contract_settlement_locked', "合約 #{$scId} 已鎖定結算狀態，無法自動復原", ['student_class_id' => $scId]);
                 }
                 if (!$this->isRestorable($scId)) {

@@ -318,6 +318,52 @@ final class ClassSessionHqCorrectionTest extends TestCase
         $this->assertSame($before, $this->database());
     }
 
+    /** The waived contract had no plan when the lesson left it; moving the lesson back would debit whatever plan it is linked to now. */
+    public function test_the_move_undo_refuses_when_the_waived_contract_joined_a_plan(): void
+    {
+        $a = $this->confirmMove();
+        [$other] = $this->plan();
+        DB::table('StudentClass')->where('ID', $this->waived->ID)->update(['PackageID' => $other->id]);
+        $before = $this->database();
+        $this->assertSame('source_not_waived', $this->refusal($this->undoA($a, false)));
+        $this->undoA($a)->assertStatus(422);
+        $this->assertSame($before, $this->database());
+    }
+
+    /** The undo takes the sign-in off the kept lesson, so that contract and its plan must still be what they were. */
+    public function test_the_keep_one_undo_refuses_when_a_contract_or_its_plan_changed(): void
+    {
+        $b = $this->confirmKeepOne();
+        $other = Student::create(['name' => '合成學生二', 'CampusID' => $this->campus->id, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        $plan = fn (array $change) => fn () => DB::table('course_packages')->where('id', $this->plan->id)->update($change);
+        $contract = fn (array $change) => fn () => DB::table('StudentClass')->where('ID', $this->member->ID)->update($change);
+        $changes = [
+            $contract(['PackageID' => null]), fn () => $contract(['PackageID' => $this->plan()[0]->id])(), $contract(['StudentID' => $other->id]),
+            $contract(['closed_reason' => 'usage_settled']), $contract(['closed_reason' => 'refunded']), $contract(['closed_reason' => 'waived']),
+            $plan(['student_id' => $other->id]), $plan(['campus_id' => $this->campus->id + 1]),
+        ];
+        foreach ($changes as $i => $change) {
+            DB::beginTransaction();
+            $change();
+            $before = $this->database();
+            $this->assertSame('kept_contract_changed', $this->refusal($this->undoB($b, false)), "change {$i}");
+            $this->undoB($b)->assertStatus(422);
+            $this->assertSame($before, $this->database());
+            DB::rollBack();
+        }
+        $this->undoB($b)->assertOk();
+    }
+
+    /** Only a contract that was 確認不收 at the time may be written to while it is. */
+    public function test_the_keep_one_undo_refuses_a_dropped_contract_waived_since(): void
+    {
+        DB::table('StudentClass')->where('ID', $this->waived->ID)->update(['closed_reason' => null, 'settlement_snapshot' => null]);
+        ClassSession::resetSettlementLockCache();
+        $b = $this->confirmKeepOne();
+        DB::table('StudentClass')->where('ID', $this->waived->ID)->update(['closed_reason' => 'waived']);
+        $this->assertSame('contract_settlement_locked', $this->refusal($this->undoB($b, false)));
+    }
+
     /** The sign-in moves under the teacher of that day; a substitute assigned after the preview needs a new preview. */
     public function test_a_teacher_change_after_the_preview_makes_the_token_stale(): void
     {

@@ -102,8 +102,7 @@ final class ClassSessionContractReassigner
                 return ['error' => $error];
             }
 
-            // The shared plan the lesson enters, else the one it leaves.
-            $plan = static fn (): ?array => app(LessonBalance::class)->forPlans([$newPkgId ?: $oldPkgId])[$newPkgId ?: $oldPkgId] ?? null;
+            $plan = static fn (): ?array => app(LessonBalance::class)->forPlans([$newPkgId ?: $oldPkgId])[$newPkgId ?: $oldPkgId] ?? null; // entered, else left
             $before = ['old' => self::summary($old), 'new' => self::summary($new), 'plan' => $plan()];
             $stops = [$oldId => $old->getAttribute('Stop'), $newId => $new->getAttribute('Stop')];
             // Determine authoritative charge state before reversing anything (preserve uncharged `completed` lessons and

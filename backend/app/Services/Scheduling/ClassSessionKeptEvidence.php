@@ -25,7 +25,6 @@ final class ClassSessionKeptEvidence
         $signIns = self::live('StudentSingIn', (int) $drop->id);
         $moves = $signIns !== [] && self::live('StudentSingIn', (int) $keep->id) === [];
         $status = $moves ? AttendanceStatus::sessionStatus((string) $signIns[0]['Status']) : '';
-        $kept = strtolower((string) $keep->Status);
 
         return match (true) {
             self::live('LearningRecord', (int) $drop->id) !== [] && self::live('LearningRecord', (int) $keep->id) === []
@@ -33,7 +32,7 @@ final class ClassSessionKeptEvidence
             $moves && StudentSignIn::query()->where('ClassSessionID', $keep->id)->sharedLock()->exists()
                 => ['kept_lesson_sign_in_voided', '要留下的那堂點名曾被作廢，請先替那堂補點名'],
             $moves && count($signIns) > 1 => ['multiple_sign_ins', '要併掉的那堂有多筆點名，請先核對留下正確的一筆'],
-            $moves && $kept !== $status && !($status === 'attended' && $kept === 'completed')
+            $moves && !in_array(strtolower((string) $keep->Status), $status === 'attended' ? ['attended', 'completed'] : [$status], true)
                 => ['sign_in_status_differs', '點名狀態和要留下的那堂不一致，請先把那堂改成相同狀態'],
             default => null,
         };
@@ -78,13 +77,8 @@ final class ClassSessionKeptEvidence
     /** @param list<array<string, mixed>> $plan */
     public static function unchangedSince(array $plan): bool
     {
-        foreach ($plan as $row) {
-            if ((array) DB::table($row['table'])->where('id', $row['id'])->sharedLock()->first(array_keys($row['after'])) != $row['after']) {
-                return false;
-            }
-        }
-
-        return true;
+        return collect($plan)->every(static fn (array $row): bool => (array) DB::table($row['table'])->where('id', $row['id'])->sharedLock()
+            ->first(array_keys($row['after'])) == $row['after']);
     }
 
     /**

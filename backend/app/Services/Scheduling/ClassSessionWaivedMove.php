@@ -70,7 +70,7 @@ final class ClassSessionWaivedMove
                     => ['already_undone_or_moved', '這次搬課已經還原，或這堂課後來又搬過，不能再還原這一次'],
                 (int) $from->getAttribute('PackageID') !== (int) $moved['plan_id'] || ClassSessionHqCorrection::chargeState($lessonId) !== $moved['charge_state']
                     => ['changed_since_move', '這堂課的時間、狀態、點名、扣堂或所屬方案在搬課後有變動，不能直接還原'],
-                $to === null || !$to->isWaived() => ['source_not_waived', '原本的合約已不是「確認不收」，請用一般的「改到其他合約」'],
+                $to === null || !$to->isWaived() || (int) $to->getAttribute('PackageID') > 0 => ['source_not_waived', '原本的合約已不是「確認不收」，或已併入方案，不能直接還原'],
                 default => $this->refusal($lesson, $from, $to, $from, $campusId),
             };
             $current = $this->counters($from, $to);
@@ -161,11 +161,8 @@ final class ClassSessionWaivedMove
         }
         $moved = app(ClassSessionContractReassigner::class)->reassign($lessonId, (int) $to->getKey(), $reason, $actorId, $dryRun,
             waived: $back ? ClassSessionContractReassigner::BACK_TO_WAIVED : ClassSessionContractReassigner::OUT_OF_WAIVED);
-        if (isset($moved['locked'])) {
-            return $refused('assessment_teacher_locked', '這堂的評量是另一位老師寫的，不能搬到這位老師的合約');
-        }
-        if (isset($moved['error'])) {
-            return $refused('move_refused', $moved['error']);
+        if (isset($moved['locked']) || isset($moved['error'])) {
+            return isset($moved['error']) ? $refused('move_refused', $moved['error']) : $refused('assessment_teacher_locked', '這堂的評量是另一位老師寫的，不能搬到這位老師的合約');
         }
         $body = ['dry_run' => $dryRun, 'eligible' => true, 'refusals' => [], 'class_session_id' => $lessonId] + $moved;
         if ($dryRun) {
