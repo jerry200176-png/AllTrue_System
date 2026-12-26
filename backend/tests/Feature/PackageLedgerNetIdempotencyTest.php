@@ -324,4 +324,47 @@ class PackageLedgerNetIdempotencyTest extends TestCase
         $this->assertSame(10, (int) $pkg->remaining_sessions);
         $this->assertSame(0, (int) $pkg->used_sessions);
     }
+
+    /** Codex P1 on #6687: A (package-only) -> B (normal) -> C (normal); reverting A then B while C stays attended keeps the slot debited on C. */
+    public function test_group_slot_handoff_chains_from_package_only_carrier_through_normal_heir_to_remaining_sibling(): void
+    {
+        $student = $this->makeStudent();
+        $pkg = $this->makePackage($student->id, 'one_on_three', 10);
+        $scA = $this->makeMember($pkg, $student->id, $this->makeTeacher()->id, 'one_on_three');
+        $scB = $this->makeMember($pkg, $student->id, $this->makeTeacher()->id, 'one_on_three');
+        $scC = $this->makeMember($pkg, $student->id, $this->makeTeacher()->id, 'one_on_three');
+        $sessionA = $this->makeSession($scA->ID, '2026-12-23');
+        $sessionB = $this->makeSession($scB->ID, '2026-12-23');
+        $sessionC = $this->makeSession($scC->ID, '2026-12-23');
+
+        PackageDeductionService::deductUnderSlotRule($pkg->id, $scA->ID, $sessionA->id, 'attended');
+        SessionDeductionService::deductForSession($scB->ID, $sessionB->id, 'attendance');
+        SessionDeductionService::deductForSession($scC->ID, $sessionC->id, 'attendance');
+
+        // 1. Revert package-only carrier A -> hands debit to B.
+        $this->assertTrue(SessionDeductionService::reverseForSession($scA->ID, $sessionA->id, 'status_adjust'));
+        $sessionA->update(['Status' => 'cancelled']);
+        $pkg->refresh();
+        $this->assertSame(0, $this->sessionNet($pkg->id, $sessionA->id));
+        $this->assertSame(-1, $this->sessionNet($pkg->id, $sessionB->id));
+        $this->assertSame(0, $this->sessionNet($pkg->id, $sessionC->id));
+        $this->assertSame(9, (int) $pkg->remaining_sessions);
+
+        // 2. Revert normal-ledger heir B while C stays attended -> hands debit to C (slot never drops to 0).
+        $this->assertTrue(SessionDeductionService::reverseForSession($scB->ID, $sessionB->id, 'status_adjust'));
+        $sessionB->update(['Status' => 'cancelled']);
+        $pkg->refresh();
+        $this->assertSame(0, $this->sessionNet($pkg->id, $sessionA->id));
+        $this->assertSame(0, $this->sessionNet($pkg->id, $sessionB->id));
+        $this->assertSame(-1, $this->sessionNet($pkg->id, $sessionC->id));
+        $this->assertSame(9, (int) $pkg->remaining_sessions);
+
+        // 3. Revert last remaining sibling C -> credit finally returns to the pool.
+        $this->assertTrue(SessionDeductionService::reverseForSession($scC->ID, $sessionC->id, 'status_adjust'));
+        $sessionC->update(['Status' => 'cancelled']);
+        $pkg->refresh();
+        $this->assertSame(0, $this->sessionNet($pkg->id, $sessionC->id));
+        $this->assertSame(10, (int) $pkg->remaining_sessions);
+        $this->assertSame(0, (int) $pkg->used_sessions);
+    }
 }
