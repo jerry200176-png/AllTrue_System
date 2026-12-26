@@ -14,6 +14,7 @@ use App\Services\ParentBinding\GuardianSyncService;
 use App\Services\ParentBinding\LinePairingService;
 use App\Support\Utf8mb3SearchSanitizer;
 use Illuminate\Http\Request;
+use App\Support\DeadlockRetry;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -320,23 +321,24 @@ class StudentController extends Controller
         $out = [];
         foreach ($studentIds as $studentId) {
             $studentId = (int) $studentId;
-            $classIds = DB::table('StudentClass')->where('StudentID', $studentId)->pluck('ID')->map(fn ($id) => (int) $id)->all();
+            $classIds = DB::table('StudentClass')->where('StudentID', $studentId)->orderBy('ID')->lockForUpdate()->pluck('ID')->map(fn ($id) => (int) $id)->all();
             $byStudentOrClass = fn ($q, string $studentCol, string $classCol) => $q->where($studentCol, $studentId)
                 ->when($classIds !== [], fn ($w) => $w->orWhereIn($classCol, $classIds));
-            $history = DB::table('Invoice')->where(fn ($q) => $byStudentOrClass($q, 'StudentID', 'StudentClassID'))->exists()
-                || DB::table('payment_reports')->where(fn ($q) => $byStudentOrClass($q, 'StudentID', 'StudentClassID'))->exists()
+            $history = DB::table('Invoice')->where(fn ($q) => $byStudentOrClass($q, 'StudentID', 'StudentClassID'))->lockForUpdate()->exists()
+                || DB::table('payment_reports')->where(fn ($q) => $byStudentOrClass($q, 'StudentID', 'StudentClassID'))->lockForUpdate()->exists()
                 || ($classIds !== [] && DB::table('StudentClass')->whereIn('ID', $classIds)->where(fn ($q) => $q->where('Paid', 1)
-                    ->orWhere('Pay', '>', 0)->orWhereNotNull('PayDate')->orWhere('PackageID', '>', 0))->exists())
-                || ($classIds !== [] && DB::table('InvoiceItem')->whereIn('StudentClassID', $classIds)->exists())
-                || DB::table('course_packages')->where('student_id', $studentId)->exists()
+                    ->orWhere('Pay', '>', 0)->orWhereNotNull('PayDate')->orWhere('PackageID', '>', 0))->lockForUpdate()->exists())
+                || ($classIds !== [] && DB::table('InvoiceItem')->whereIn('StudentClassID', $classIds)->lockForUpdate()->exists())
+                || DB::table('course_packages')->where('student_id', $studentId)->lockForUpdate()->exists()
                 // Attendance / ledger history is authoritative too; same rule as contract delete.
                 || StudentClass::hasOperationalHistory($classIds)
+                || StudentClass::hasProtectedFeedback($classIds, $studentId)
                 // Student-level history that has no contract id (self-study sign-ins, dunning, continuity groups).
-                || DB::table('StudentSingIn')->where('StudentID', $studentId)->exists()
-                || DB::table('dunning_events')->where('student_id', $studentId)->exists()
-                || DB::table('course_contract_groups')->where('student_id', $studentId)->exists()
+                || DB::table('StudentSingIn')->where('StudentID', $studentId)->lockForUpdate()->exists()
+                || DB::table('dunning_events')->where('student_id', $studentId)->lockForUpdate()->exists()
+                || DB::table('course_contract_groups')->where('student_id', $studentId)->lockForUpdate()->exists()
                 // Pass-through fees (代收, #439), voided ones included: the row is the only record of who was charged.
-                || DB::table('fee_charges')->where('student_id', $studentId)->exists();
+                || DB::table('fee_charges')->where('student_id', $studentId)->lockForUpdate()->exists();
             if ($history) {
                 $out[] = $studentId;
             }
@@ -396,8 +398,12 @@ class StudentController extends Controller
         }
 
         DB::transaction(function () use ($studentId, &$deleted, $tableExists) {
+            $deleted = array_fill_keys(array_keys($deleted), 0);
             // Student row first (same order as invoice creation) so a concurrent invoice cannot orphan (#3593).
-            DB::table('Student')->where('id', $studentId)->lockForUpdate()->first(['id']);
+            $owner = Student::query()->whereKey($studentId)->lockForUpdate()->first();
+            if (!$owner || $this->denyOutsideCampus($owner)) {
+                abort(403, 'Forbidden');
+            }
             // A 確認不收 contract keeps its void invoices and audit trail; purging the student would strand them.
             if ($tableExists['StudentClass'] && DB::table('StudentClass')->where('StudentID', $studentId)
                 ->where('closed_reason', 'waived')->lockForUpdate()->exists()) {
@@ -413,7 +419,7 @@ class StudentController extends Controller
             if ($tableExists['StudentClass']) {
                 $studentClassIds = DB::table('StudentClass')
                     ->where('StudentID', $studentId)
-                    ->pluck('ID')
+                    ->orderBy('ID')->lockForUpdate()->pluck('ID')
                     ->map(fn ($id) => (int) $id)
                     ->all();
             }
@@ -422,7 +428,7 @@ class StudentController extends Controller
             if ($tableExists['LearningRecord'] && !empty($studentClassIds)) {
                 $learningRecordIds = DB::table('LearningRecord')
                     ->whereIn('StudentClassID', $studentClassIds)
-                    ->pluck('id')
+                    ->orderBy('id')->lockForUpdate()->pluck('id')
                     ->map(fn ($id) => (int) $id)
                     ->all();
             }
@@ -575,7 +581,7 @@ class StudentController extends Controller
                     ->where('id', $studentId)
                     ->delete();
             }
-        });
+        }, DeadlockRetry::ATTEMPTS);
 
         return $deleted;
     }
@@ -656,7 +662,12 @@ class StudentController extends Controller
         // All-or-nothing: preflight under lock and purge every student in one transaction, so a 確認不收
         // contract (here or waived concurrently) aborts the whole batch before anything is deleted.
         $refusal = DB::transaction(function () use ($foundIds, &$deletedTotals) {
-            DB::table('Student')->whereIn('id', $foundIds)->orderBy('id')->lockForUpdate()->get(['id']); // #3593 lock order
+            // Re-read the whole batch in lock order before the first purge, including on retry.
+            $deletedTotals = array_fill_keys(array_keys($deletedTotals), 0);
+            $owners = Student::query()->whereIn('id', $foundIds)->orderBy('id')->lockForUpdate()->get(['id', 'CampusID']);
+            if ($owners->count() !== count($foundIds) || $owners->contains(fn ($owner) => $this->denyOutsideCampus($owner) !== null)) {
+                return response()->json(['message' => 'Forbidden'], 403);
+            }
             $waivedStudentIds = DB::table('StudentClass')->whereIn('StudentID', $foundIds)->orderBy('ID')->lockForUpdate()
                 ->get(['StudentID', 'closed_reason'])->where('closed_reason', 'waived')->pluck('StudentID')
                 ->map(fn ($id) => (int) $id)->unique()->values()->all();
@@ -674,7 +685,7 @@ class StudentController extends Controller
             }
 
             return null;
-        });
+        }, DeadlockRetry::ATTEMPTS);
         if ($refusal !== null) {
             return $refusal;
         }
