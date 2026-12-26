@@ -104,11 +104,9 @@ final class ParentMessageInbox
     /** Answered some other way, or needs no answer. */
     public function close(LineParentMessage $message, int $actorId): void
     {
-        $closed = LineParentMessage::query()->whereKey($message->id)->whereNull('handled_at')
+        $this->assertOpen($message);
+        LineParentMessage::query()->whereKey($message->id)->whereNull('handled_at')
             ->update(['handled_at' => now(), 'handled_by' => $actorId, 'handled_as' => LineParentMessage::CLOSED]);
-        if ($closed === 0) {
-            $this->assertOpen($message->refresh());
-        }
     }
 
     private function push(LineParentMessage $message, StudentLineBinding $binding, string $token, string $text, int $actorId): void
@@ -150,12 +148,7 @@ final class ParentMessageInbox
     /** Only the account that wrote it, and only while it is still bound to one of those children at this campus. */
     private function recipient(LineParentMessage $message): ?StudentLineBinding
     {
-        if ($message->line_user_id === null) {
-            return null;
-        }
-        $still = array_intersect($message->student_ids ?? [], $this->messages->studentIdsHere($message->line_user_id, $message->campus_id));
-
-        return StudentLineBinding::query()->verified()->where('campus_id', $message->campus_id)->where('line_user_id', $message->line_user_id)
-            ->whereIn('student_id', $still)->orderBy('student_id')->orderBy('id')->first();
+        return $message->line_user_id === null ? null : StudentLineBinding::query()->verified()->where('campus_id', $message->campus_id)->where('line_user_id', $message->line_user_id)
+            ->whereIn('student_id', $this->messages->stillBound($message))->orderBy('student_id')->orderBy('id')->first();
     }
 }

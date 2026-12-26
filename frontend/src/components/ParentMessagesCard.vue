@@ -9,7 +9,7 @@
     <p v-if="notice" role="status" class="tw:m-0 tw:text-tpl-body tw:font-semibold">{{ notice }}</p>
     <ul class="tw:m-0 tw:grid tw:list-none tw:gap-4 tw:p-0">
       <li v-for="item in items" :key="item.id" class="tw:grid tw:min-w-0 tw:gap-2 tw:border-t tw:border-border tw:pt-4 tw:text-tpl-body tw:[overflow-wrap:anywhere]">
-        <p class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary tw:tabular-nums">{{ item.students.join('、') || '未綁定的家長' }}・{{ sentAt(item.sent_at) }}</p>
+        <p class="tw:m-0 tw:text-tpl-secondary tw:tabular-nums">{{ item.students.join('、') || '未綁定的家長' }}・{{ sentAt(item.sent_at) }}</p>
         <p class="tw:m-0 tw:font-semibold tw:whitespace-pre-line">{{ item.body }}</p>
         <p v-if="item.reason" class="tw:m-0">{{ item.reason }}</p>
         <Textarea

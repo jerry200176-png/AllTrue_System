@@ -118,12 +118,19 @@ final class ParentMessageLog
             + (Schema::hasColumn('line_parent_messages', 'reply_body') ? ['reply_body' => null] : []);
     }
 
+    /** @return list<int> the children the message was about that its writer may still ask about: bindings are read again */
+    public function stillBound(LineParentMessage $message): array
+    {
+        return $message->line_user_id === null ? []
+            : array_values(array_intersect($message->student_ids ?? [], $this->studentIdsHere($message->line_user_id, $message->campus_id)));
+    }
+
     /**
      * studentsForLineUser() can return children of other campuses; this channel may only know its own.
      *
      * @return list<int>
      */
-    public function studentIdsHere(string $lineUserId, int $campusId): array
+    private function studentIdsHere(string $lineUserId, int $campusId): array
     {
         return $this->access->studentsForLineUser($lineUserId)
             ->filter(fn ($s) => (int) $s->CampusID === $campusId)

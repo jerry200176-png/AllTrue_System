@@ -15,23 +15,22 @@ class ParentMessageController extends Controller
     public function index(Request $request): JsonResponse
     {
         $campusId = $this->campus($request);
-        $enabled = $this->inbox->enabled($campusId);
 
-        return response()->json(['enabled' => $enabled] + ($enabled ? $this->inbox->open($campusId) : ['total' => 0, 'items' => []]));
+        return response()->json($this->inbox->enabled($campusId) ? ['enabled' => true] + $this->inbox->open($campusId) : ['enabled' => false, 'total' => 0, 'items' => []]);
     }
 
     public function reply(Request $request, int $id): JsonResponse
     {
         $message = $this->message($request, $id);
         $data = $request->validate(['text' => 'required|string|max:1000', 'draft' => 'present|nullable|string|max:5000']);
-        $this->inbox->reply($message, $data['text'], $data['draft'], $this->actorId($request));
+        $this->inbox->reply($message, $data['text'], $data['draft'], (int) $request->attributes->get('auth_user')->id);
 
         return response()->json(['ok' => true]);
     }
 
     public function close(Request $request, int $id): JsonResponse
     {
-        $this->inbox->close($this->message($request, $id), $this->actorId($request));
+        $this->inbox->close($this->message($request, $id), (int) $request->attributes->get('auth_user')->id);
 
         return response()->json(['ok' => true]);
     }
@@ -52,10 +51,5 @@ class ParentMessageController extends Controller
         abort_unless($this->inbox->enabled($campusId), 404, '這個分校還沒有開啟家長訊息。');
 
         return LineParentMessage::query()->where('campus_id', $campusId)->findOrFail($id);
-    }
-
-    private function actorId(Request $request): int
-    {
-        return (int) ($request->attributes->get('auth_user')->id ?? 0);
     }
 }

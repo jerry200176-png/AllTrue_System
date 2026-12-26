@@ -62,9 +62,7 @@ final class ParentReplyDraft
             'state' => 'human', 'intent' => $intent, 'reason' => $reason, 'text' => null, 'student_ids' => $ids,
         ];
 
-        // The binding is read again: a parent unlinked since then gets nothing about the child.
-        $allowed = $message->line_user_id === null ? []
-            : array_values(array_intersect($message->student_ids ?? [], $this->messages->studentIdsHere($message->line_user_id, $message->campus_id)));
+        $allowed = $this->messages->stillBound($message);
         if (in_array(ParentIntent::HANDOFF_TAG, $matched, true)) {
             return $human('這類事情請您親自回覆', $allowed);
         }
@@ -76,7 +74,7 @@ final class ParentReplyDraft
         }
 
         $students = $this->meant(Student::query()->whereIn('id', $allowed)->orderBy('id')->get(['id', 'name'])->toBase(), $body);
-        $ids = $students->map(fn (Student $s): int => (int) $s->getKey())->values()->all();
+        $ids = $students->map(self::id(...))->all();
         [$text, $reason] = match ($intent) {
             ParentIntent::INTENT_SCHEDULE => $this->schedule($students, $message),
             ParentIntent::INTENT_ATTENDANCE => $this->arrival($students, $message, $body),
@@ -202,8 +200,7 @@ final class ParentReplyDraft
         if (preg_match(self::NOT_AMOUNT, $body) === 1) {
             return [null, '問的是匯款或收據，請您親自回覆'];
         }
-        $ids = $students->map(fn (Student $s): int => (int) $s->getKey())->all();
-        if (PaymentReport::query()->whereIn('StudentID', $ids)->where('status', 'pending')->exists()) {
+        if (PaymentReport::query()->whereIn('StudentID', $students->map(self::id(...))->all())->where('status', 'pending')->exists()) {
             return [null, '有一筆繳費回報還沒核對，請先看帳務中心'];
         }
         $lines = [];
@@ -303,12 +300,8 @@ final class ParentReplyDraft
     /** The calendar's own rows for this child, wherever the lesson is taught. @return array<int, object> */
     private function rows(Student $student, int $campusId, Carbon $from, Carbon $to): array
     {
-        $courseIds = $this->courses($student)->pluck('ID')->all();
-        if ($courseIds === []) {
-            return [];
-        }
         $scope = Request::create('/', 'GET', [
-            'branch_id' => $campusId, 'student_id' => $student->getKey(), 'student_class_ids' => $courseIds,
+            'branch_id' => $campusId, 'student_id' => $student->getKey(), 'student_class_ids' => $this->courses($student)->pluck('ID')->all(),
             'start' => $from->toDateString(), 'end' => $to->toDateString(), 'exclude_history_future' => true,
         ]);
         $scope->attributes->set('auth_role', 'director');
@@ -323,6 +316,11 @@ final class ParentReplyDraft
 
         return '．' . $date->format('n/j') . '（' . self::WEEKDAYS[$date->dayOfWeek] . "）{$row->start_time}–{$row->end_time} {$row->subject_name}"
             . ($row->status === 'leave_requested' ? '（請假處理中）' : '');
+    }
+
+    private static function id(Student $student): int
+    {
+        return (int) $student->getKey();
     }
 
     private static function name(Student $student): string
