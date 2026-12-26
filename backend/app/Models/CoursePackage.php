@@ -109,4 +109,10 @@ class CoursePackage extends Model
     {
         return (bool) ($this->paid ?? false);
     }
+
+    /** A plan of this student in the student's own current campus. A course linked to any other plan must not read or change it. */
+    public function isOwnedBy(int $studentId, ?int $currentCampusId): bool
+    {
+        return $currentCampusId !== null && (int) $this->student_id === $studentId && (int) $this->campus_id === $currentCampusId;
+    }
 }

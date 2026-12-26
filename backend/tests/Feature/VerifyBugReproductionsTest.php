@@ -135,6 +135,22 @@ class VerifyBugReproductionsTest extends TestCase
         $this->assertFalse($result['enforced']);
     }
 
+    public function test_6590_taught_session_over_five_hours_counts_only_taught_long_lessons(): void
+    {
+        $key = 'taught_session_over_five_hours';
+        $row = ['StudentClassID' => $this->course(), 'SessionDate' => '2026-12-01'];
+        DB::table('ClassSession')->insert($row + ['StartTime' => '10:00', 'EndTime' => '15:00', 'Status' => 'attended']); // exactly 5h is fine
+        DB::table('ClassSession')->insert($row + ['StartTime' => '10:00', 'EndTime' => '09:00', 'Status' => 'attended']); // other check's case
+        DB::table('ClassSession')->insert($row + ['StartTime' => '10:00', 'EndTime' => '16:00', 'Status' => 'scheduled']); // not taught
+        $this->assertSame(0, $this->condition($key)['count']);
+
+        DB::table('ClassSession')->insert($row + ['StartTime' => '09:00:00', 'EndTime' => '15:30:00', 'Status' => 'completed']);
+        DB::table('ClassSession')->insert($row + ['StartTime' => '08:00', 'EndTime' => '20:00', 'Status' => 'late']);
+        $result = $this->condition($key);
+        $this->assertSame(2, $result['count']);
+        $this->assertFalse($result['enforced']);
+    }
+
     public function test_6576_used_up_contract_with_future_lesson_counts_open_standalone_count_contracts_only(): void
     {
         $key = 'used_up_contract_with_future_lesson';
@@ -349,6 +365,77 @@ class VerifyBugReproductionsTest extends TestCase
         $result = $this->condition($key);
         $this->assertSame(3, $result['count'], 'overpaid, negative and lone void-method row count; a void bill and a legacy void pair are not');
         $this->assertFalse($result['enforced']);
+    }
+
+    public function test_6590_count_bill_total_vs_contract_charge_flags_only_single_live_header_only_underpaid_mismatches(): void
+    {
+        $key = 'count_bill_total_vs_contract_charge';
+        $bill = function (int $sc, float $total, string $status = 'unpaid', float $cachedPaid = 0, ?int $studentId = null): int {
+            return DB::table('Invoice')->insertGetId([
+                'StudentID' => $studentId ?? (int) DB::table('StudentClass')->where('ID', $sc)->value('StudentID'),
+                'StudentClassID' => $sc, 'IssueDate' => '2026-12-01', 'TotalAmount' => $total,
+                'PaidAmount' => $cachedPaid, 'Status' => $status, 'ScheduleModeAtIssue' => 'count',
+                'Note' => '', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        };
+        $pay = fn (int $inv, float $amount, string $method = 'cash') => DB::table('Payment')->insert([
+            'InvoiceID' => $inv, 'Amount' => $amount, 'Method' => $method, 'PaidAt' => now(),
+            'Note' => '', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        // 1. Clean: matching amount, fully paid mismatch, monthly, package, tutoring, waived, refunded, void/cancelled/estimate.
+        $bill($this->course(['Charge' => 8000]), 8000);
+        $paidMismatch = $bill($this->course(['Charge' => 8000]), 9600, 'paid', 9600);
+        $pay($paidMismatch, 9600);
+        $bill($this->course(['Charge' => 8000, 'ScheduleMode' => 'date']), 9600);
+        $bill($this->course(['Charge' => 8000, 'PackageID' => $this->package()]), 9600);
+        $bill($this->course(['Charge' => 8000, 'ClassType' => 'tutoring']), 9600);
+        $bill($this->course(['Charge' => 8000, 'closed_reason' => 'waived']), 9600);
+        $bill($this->course(['Charge' => 8000, 'closed_reason' => 'refunded']), 9600);
+        $bill($this->course(['Charge' => 8000]), 9600, 'void');
+        $bill($this->course(['Charge' => 8000]), 9600, 'cancelled');
+        $bill($this->course(['Charge' => 8000]), 9600, 'estimate');
+        $bill($this->course(['Charge' => 0]), 9600);
+        $bill($this->course(['Charge' => 8000]), 0);
+
+        // 2. Clean: invoice has line items, or SAME student has a second live bill (header or line item).
+        $withLines = $bill($this->course(['Charge' => 8000]), 9600);
+        DB::table('InvoiceItem')->insert(['InvoiceID' => $withLines, 'StudentClassID' => null, 'Description' => 'line', 'Amount' => 9600, 'created_at' => now(), 'updated_at' => now()]);
+        $splitHeader = $this->course(['Charge' => 8000]);
+        $bill($splitHeader, 4000);
+        $bill($splitHeader, 4000);
+        $splitByLine = $this->course(['Charge' => 8000]);
+        $sameStudentId = (int) DB::table('StudentClass')->where('ID', $splitByLine)->value('StudentID');
+        $bill($splitByLine, 4000);
+        $sameStudentOtherBill = $bill($this->course(['StudentID' => $sameStudentId, 'Charge' => 5000]), 5000);
+        DB::table('InvoiceItem')->insert(['InvoiceID' => $sameStudentOtherBill, 'StudentClassID' => $splitByLine, 'Description' => 'shared', 'Amount' => 4000, 'created_at' => now(), 'updated_at' => now()]);
+        // Foreign student's mislinked header bill on our course must NOT fabricate a mismatch for our course.
+        $foreignStudentCourse = $this->course(['Charge' => 5000]);
+        $foreignStudentId = (int) DB::table('StudentClass')->where('ID', $foreignStudentCourse)->value('StudentID');
+        $bill($this->course(['Charge' => 8000]), 9600, 'unpaid', 0, $foreignStudentId);
+        $this->assertSame(0, $this->condition($key)['count'], 'non-qualifying bills, same-student multi-bill courses, and foreign-owner headers must not count');
+
+        // 3. Flagged: higher unpaid, lower partial, reversed payment (despite cached paid status), 1 live + 1 voided sibling,
+        //    and real mismatches that a foreign student's mislinked header or line bill must NOT suppress.
+        $bill($this->course(['Charge' => 8000]), 9600);
+        $lower = $bill($this->course(['Charge' => 8000]), 6000, 'partial', 2000);
+        $pay($lower, 2000);
+        $reversed = $bill($this->course(['Charge' => 8000]), 9600, 'paid', 9600);
+        $pay($reversed, 9600);
+        $pay($reversed, -9600);
+        $withVoidSibling = $this->course(['Charge' => 8000]);
+        $bill($withVoidSibling, 8000, 'void');
+        $bill($withVoidSibling, 9000, 'unpaid');
+        $withForeignHeader = $this->course(['Charge' => 8000]);
+        $bill($withForeignHeader, 9000, 'unpaid');
+        $bill($withForeignHeader, 8000, 'unpaid', 0, $foreignStudentId);
+        $withForeignLine = $this->course(['Charge' => 8000]);
+        $bill($withForeignLine, 4000, 'unpaid');
+        $foreignLineBill = $bill($foreignStudentCourse, 5000, 'unpaid');
+        DB::table('InvoiceItem')->insert(['InvoiceID' => $foreignLineBill, 'StudentClassID' => $withForeignLine, 'Description' => 'foreign-line', 'Amount' => 4000, 'created_at' => now(), 'updated_at' => now()]);
+
+        $result = $this->condition($key);
+        $this->assertSame([6, false, 'OPEN'], [$result['count'], $result['enforced'], $result['state']]);
     }
 
     public function test_6590_taught_session_without_sign_in_ignores_voided_recent_and_untaught(): void
