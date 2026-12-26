@@ -162,7 +162,7 @@ class ParentReplyDraftTest extends TestCase
         $this->assertSame('draft', $this->draft('這期繳了嗎')['state']);
 
         $report = PaymentReport::create(['StudentID' => $this->child->id, 'StudentClassID' => $course->ID, 'InvoiceID' => $bill->id,
-            'reported_amount' => 4000, 'reported_by_name' => '合成家長', 'report_token_hash' => str_repeat('0', 64), 'payment_method' => 'transfer', 'payment_date' => '2027-01-05', 'status' => 'pending']);
+            'reported_amount' => 4000, 'reported_by_name' => '合成家長', 'report_token_hash' => str_repeat('0', 64), 'token_expires_at' => now(), 'payment_method' => 'transfer', 'payment_date' => '2027-01-05', 'status' => 'pending']);
         $this->assertHuman('這期繳了嗎', '還沒核對');
         $report->delete();
 
