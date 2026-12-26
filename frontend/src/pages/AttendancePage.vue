@@ -226,11 +226,41 @@
     <div v-if="fetchError" class="att-msg error" role="alert" aria-live="assertive" style="margin-bottom:12px">{{ fetchError }}</div>
 
     <!-- Unified Check-in Panel -->
-    <SectionCard title="今日待點名堂次" :count="pendingSessions.length || null" data-guide="attendance-pending-list" tabindex="-1" class="tw:overflow-visible tw:has-[.searchable-select.open]:relative tw:has-[.searchable-select.open]:z-10 tw:px-4 tw:pb-5 tw:md:px-5 tw:[&>header]:px-0">
-      <p class="tw:mb-3 tw:text-tpl-caption tw:text-tpl-secondary">
-        {{ isTeacher
-          ? '你今天尚未點名的堂次。點名後立即核課並扣堂。'
-          : '這份清單含今天尚未開始的課。點名後到班/遲到會自動扣堂。' }}
+    <SectionCard :title="searchingToday ? '今日課堂' : '今日待點名堂次'" :count="searchingToday ? matchesToday : pendingSessions.length || null" data-guide="attendance-pending-list" tabindex="-1" class="tw:overflow-visible tw:has-[.searchable-select.open]:relative tw:has-[.searchable-select.open]:z-10 tw:px-4 tw:pb-5 tw:md:px-5 tw:[&>header]:px-0">
+      <template v-if="findToday || pendingSessions.length || reviewSessions.length || sessionStatusRows.length" #actions>
+        <Button
+          ref="findTodayButton" type="button" variant="outline" :class="control.row"
+          :aria-expanded="findToday" :aria-controls="findToday ? 'att-find-today' : undefined" @click="toggleTodaySearch"
+        >
+          <Search aria-hidden="true" />{{ findToday ? '收起' : '找課' }}
+        </Button>
+      </template>
+      <div id="att-find-today" v-if="findToday" class="tw:mb-3 tw:grid tw:min-w-0 tw:gap-2">
+        <Input
+          ref="findTodayField" v-model="todayQuery" type="search" autocomplete="off" maxlength="64"
+          class="tw:h-12 tw:min-w-0 tw:text-tpl-body tw:md:text-tpl-body"
+          aria-label="搜尋今日課堂" placeholder="學生、科目、老師或時段"
+          @keydown.esc="!$event.isComposing && toggleTodaySearch()"
+        />
+        <div v-if="searchingToday && !pendingLoading" role="status" class="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:tabular-nums">
+          <template v-if="matchesToday">
+            <strong>待點名 {{ visiblePending.length }}</strong>
+            <span>待核對 {{ visibleReview.length }}</span>
+            <span>已標記 {{ visibleMarked.length }}</span>
+          </template>
+          <template v-else-if="!pendingLoadError">
+            <strong>今日清單查無符合的課</strong>
+            <Button type="button" variant="outline" :class="control.row" @click="fetchPendingSessions">
+              <RefreshCw aria-hidden="true" />重新讀取課表
+            </Button>
+          </template>
+        </div>
+      </div>
+      <p class="tw:mb-3 tw:text-tpl-caption tw:text-tpl-secondary" role="status">
+        <template v-if="visiblePending.some(row => !canMarkPresent(row))">遲到、請假和缺席請逐堂送出。「全部到班」會略過這些課。</template>
+        <template v-else>{{ isTeacher
+          ? '你今天尚未點名的堂次。只有到班和遲到會扣堂。'
+          : '這份清單含今天尚未開始的課。點名後到班/遲到會自動扣堂。' }}</template>
       </p>
       <template v-if="pendingLoadError">
         <div v-if="!isTeacher" class="tw:grid tw:justify-items-start tw:gap-2">
@@ -240,7 +270,7 @@
       </template>
       <div v-if="!isTeacher && !branchId" class="att-empty enterprise-empty">請先選擇分校</div>
       <div v-else-if="pendingLoading" class="att-empty enterprise-empty enterprise-loading" role="status" aria-live="polite">載入中…</div>
-      <div v-else-if="!pendingLoadError && !reviewSessions.length && pendingSessions.length === 0" class="tw:my-2 tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3 tw:rounded-2xl tw:bg-muted tw:p-4" role="status" data-test="attendance-next-action">
+      <div v-else-if="!searchingToday && !pendingLoadError && !reviewSessions.length && pendingSessions.length === 0" class="tw:my-2 tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3 tw:rounded-2xl tw:bg-muted tw:p-4" role="status" data-test="attendance-next-action">
         <template v-if="makeupHint">
           <strong>{{ makeupHint }}</strong>
           <Button v-if="!isTeacher" type="button" :class="control.row" @click="focusMakeupList">查看待補點名<ArrowRight aria-hidden="true" /></Button>
@@ -258,18 +288,18 @@
           </Button>
         </template>
       </div>
-      <template v-else-if="pendingSessions.length">
+      <template v-else-if="visiblePending.length">
         <SelectionBar class="att-batch-bar tw:mb-3 tw:rounded-xl" label="待點名堂次勾選">
           <label class="tw:inline-flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:gap-2">
             <input type="checkbox" :checked="selection.all" :indeterminate.prop="selection.mixed" :disabled="selection.empty" @change="selection.toggleAll($event.target.checked)" />
-            全選
+            {{ searchingToday ? '全選結果' : '全選' }}
           </label>
           <span class="tw:ml-2 tw:text-tpl-caption tw:text-tpl-secondary" role="status">{{ selection.count ? `已選 ${selection.count} 堂` : '' }}</span>
           <template #actions>
             <Button ref="queueBatchButton" v-if="selection.count > 0" type="button" :class="control.row" v-bind="batchButtonAttrs" @click="submitSelectedSessions">
               {{ batchButtonLabel || `全部到班（${selection.count}）` }}
             </Button>
-            <span v-if="selection.count > 0" class="tw:text-tpl-caption tw:text-tpl-secondary">
+            <span v-if="selection.count > 0 && !searchingToday" class="tw:text-tpl-caption tw:text-tpl-secondary">
               或逐列選擇其他狀態
             </span>
           </template>
@@ -290,11 +320,12 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="s in pendingSessions" :key="s.class_session_id" :class="{ 'att-row-selected': selection.has(s.class_session_id) }">
+              <tr v-for="s in visiblePending" :key="s.class_session_id" :class="{ 'att-row-selected': selection.has(s.class_session_id) }">
                 <td>
                   <input
                     type="checkbox"
                     :checked="selection.has(s.class_session_id)"
+                    :disabled="!canMarkPresent(s)"
                     :aria-label="'選取' + (s.student_name || '未命名學生') + ' ' + s.start_time + '–' + s.end_time + (s.subject_name ? ' ' + s.subject_name : '') + ' 的點名堂次'"
                     @change="selection.toggle(s.class_session_id)"
                   />
@@ -311,16 +342,13 @@
                 <td>{{ s.subject_name || '—' }}</td>
                 <td>{{ s.teacher_name || '—' }}</td>
                 <td>
-                  <div role="group" :aria-label="(s.student_name || '學生') + '點名狀態'" class="tw:flex tw:flex-wrap tw:gap-1">
-                    <Button
-                      v-for="opt in statusOptions" :key="opt.value"
-                      type="button"
-                      :aria-pressed="isStatusChosen(s.class_session_id, opt.value)"
-                      :variant="isStatusChosen(s.class_session_id, opt.value) ? 'default' : 'outline'"
-                      class="tw:h-11 tw:min-w-11 tw:px-2 tw:text-tpl-caption"
-                      @click="setStatus(s.class_session_id, opt.value)"
-                    >{{ opt.label }}</Button>
-                  </div>
+                  <PendingAttendanceStatus
+                    class="tw:flex tw:flex-wrap tw:gap-1"
+                    :student="s.student_name"
+                    :options="statusOptions"
+                    :selected="pendingMarkTouched[s.class_session_id] ? pendingMarkStatus[s.class_session_id] : undefined"
+                    @choose="setStatus(s.class_session_id, $event)"
+                  />
                 </td>
                 <td style="text-align:right">
                   <div class="tw:flex tw:flex-row tw:flex-nowrap tw:justify-end tw:gap-1">
@@ -353,7 +381,7 @@
         <!-- Mobile cards (hidden on desktop) -->
         <div class="att-mobile-only att-cards tw:flex-col tw:gap-3" :class="{ 'tw:pb-20': selection.count > 0 }">
           <div
-            v-for="s in pendingSessions" :key="'m-' + s.class_session_id"
+            v-for="s in visiblePending" :key="'m-' + s.class_session_id"
             class="att-card tw:min-w-0 tw:rounded-lg tw:border tw:p-3"
             :class="selection.has(s.class_session_id) ? 'tw:border-primary tw:bg-primary/5' : 'tw:border-border tw:bg-card'"
           >
@@ -361,6 +389,7 @@
               <input
                 type="checkbox"
                 :checked="selection.has(s.class_session_id)"
+                :disabled="!canMarkPresent(s)"
                 :aria-label="'選取' + (s.student_name || '未命名學生') + ' ' + s.start_time + '–' + s.end_time + (s.subject_name ? ' ' + s.subject_name : '') + ' 的點名堂次'"
                 @change="selection.toggle(s.class_session_id)"
                 class="tw:mt-1 tw:size-5 tw:shrink-0 tw:accent-primary"
@@ -382,16 +411,13 @@
               </span>
             </label>
             <div class="tw:mt-3 tw:grid tw:gap-2">
-              <div role="group" :aria-label="(s.student_name || '學生') + '點名狀態'" class="tw:grid tw:grid-cols-4 tw:gap-2">
-                <Button
-                  v-for="opt in statusOptions" :key="opt.value"
-                  type="button"
-                  :aria-pressed="isStatusChosen(s.class_session_id, opt.value)"
-                  :variant="isStatusChosen(s.class_session_id, opt.value) ? 'default' : 'outline'"
-                  class="tw:h-11 tw:min-w-11 tw:px-2 tw:text-tpl-caption"
-                  @click="setStatus(s.class_session_id, opt.value)"
-                >{{ opt.label }}</Button>
-              </div>
+              <PendingAttendanceStatus
+                class="tw:grid tw:grid-cols-4 tw:gap-2"
+                :student="s.student_name"
+                :options="statusOptions"
+                :selected="pendingMarkTouched[s.class_session_id] ? pendingMarkStatus[s.class_session_id] : undefined"
+                @choose="setStatus(s.class_session_id, $event)"
+              />
               <div class="tw:flex tw:flex-wrap tw:justify-end tw:gap-2">
                 <Button
                   :class="control.row"
@@ -418,11 +444,11 @@
 
       </template>
 
-      <section v-if="!pendingLoading && reviewSessions.length" data-test="subject-review" class="tw:my-3 tw:grid tw:gap-2 tw:rounded-xl tw:border tw:p-4" aria-labelledby="att-review-title">
+      <section v-if="!pendingLoading && visibleReview.length" data-test="subject-review" class="tw:my-3 tw:grid tw:gap-2 tw:rounded-xl tw:border tw:p-4" aria-labelledby="att-review-title">
         <h3 id="att-review-title" class="tw:font-semibold">科目待核對</h3>
         <p>{{ isTeacher ? '請主任核對當天的課程，確認後再點名。' : '請核對調課後的科目與老師，確認後再點名。' }}</p>
         <ul class="tw:m-0 tw:list-none tw:divide-y tw:divide-border tw:p-0">
-          <li v-for="s in reviewSessions" :key="s.class_session_id" class="tw:flex tw:flex-wrap tw:gap-x-3 tw:py-2">
+          <li v-for="s in visibleReview" :key="s.class_session_id" class="tw:flex tw:flex-wrap tw:gap-x-3 tw:py-2">
             <span class="tw:tabular-nums">{{ s.start_time }}–{{ s.end_time }}</span>
             <strong class="tw:wrap-anywhere">{{ s.student_name }}</strong>
             <span class="tw:wrap-anywhere">{{ s.subject_name }} · {{ s.teacher_name }}</span>
@@ -430,11 +456,11 @@
         </ul>
       </section>
 
-      <section v-if="!pendingLoading && sessionStatusRows.length" aria-labelledby="att-marked-title" class="tw:mt-4 tw:border-t tw:border-border tw:pt-4">
+      <section v-if="!pendingLoading && visibleMarked.length" aria-labelledby="att-marked-title" class="tw:mt-4 tw:border-t tw:border-border tw:pt-4">
         <h3 id="att-marked-title" class="tw:text-tpl-body tw:font-semibold">今日已標記狀態堂次</h3>
         <p class="tw:mt-1 tw:text-tpl-caption tw:text-tpl-secondary">這些堂次已有課表狀態，但沒有出現在待點名清單中，可用來和課表／評量核對。</p>
         <ul class="tw:mt-2 tw:list-none tw:divide-y tw:divide-border tw:p-0">
-          <li v-for="s in sessionStatusRows" :key="s.class_session_id" class="tw:grid tw:min-w-0 tw:grid-cols-[minmax(0,1fr)_auto] tw:items-start tw:gap-x-3 tw:gap-y-1 tw:py-3 tw:md:grid-cols-[minmax(0,1fr)_auto_auto]">
+          <li v-for="s in visibleMarked" :key="s.class_session_id" class="tw:grid tw:min-w-0 tw:grid-cols-[minmax(0,1fr)_auto] tw:items-start tw:gap-x-3 tw:gap-y-1 tw:py-3 tw:md:grid-cols-[minmax(0,1fr)_auto_auto]">
             <span class="tw:min-w-0 tw:text-tpl-body tw:font-semibold tw:wrap-anywhere">{{ s.student_name || '—' }}</span>
             <StatusBadge class="tw:col-start-2 tw:row-start-1 tw:justify-self-end tw:md:col-start-3" :tone="markedStatusTone[s.status_label] || 'neutral'">{{ s.status_label }}</StatusBadge>
             <span class="tw:col-span-full tw:text-tpl-caption tw:tabular-nums tw:md:col-span-1 tw:md:col-start-2 tw:md:row-start-1">{{ s.start_time }}–{{ s.end_time }}</span>
@@ -653,7 +679,7 @@
 
     <!-- Sticky batch bar (mobile) -->
     <div
-      v-if="(isTeacher || branchId) && !pendingLoading && pendingSessions.length && selection.count > 0"
+      v-if="(isTeacher || branchId) && !pendingLoading && visiblePending.length && selection.count > 0"
       role="group" aria-label="已選堂次操作"
       class="att-sticky-batch att-mobile-only tw:fixed tw:inset-x-0 tw:bottom-[calc(56px+env(safe-area-inset-bottom,0px))] tw:z-50 tw:transform-gpu tw:items-center tw:justify-between tw:gap-2 tw:border-t tw:border-border tw:bg-card tw:px-5 tw:py-3 tw:text-tpl-body tw:font-semibold"
     >
@@ -1086,12 +1112,13 @@ import ReportDiscrepancyModal from '../components/ReportDiscrepancyModal.vue';
 import TeacherAdjustModal from '../components/TeacherAdjustModal.vue';
 import TeacherMonthlyAttendance from '../components/TeacherMonthlyAttendance.vue';
 import TeacherCorrectionRequests from '../components/TeacherCorrectionRequests.vue';
-import { ArrowRight, CircleCheck, Flag, RefreshCw, Trash2 } from 'lucide-vue-next';
+import { ArrowRight, CircleCheck, Flag, RefreshCw, Search, Trash2 } from 'lucide-vue-next';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { Label } from '../components/ui/label';
 import { Input } from '../components/ui/input';
 import { Skeleton } from '../components/ui/skeleton';
 import { Textarea } from '../components/ui/textarea';
+import PendingAttendanceStatus from '../components/PendingAttendanceStatus.vue';
 import { Button } from '../components/ui/button';
 import { ConfirmDialog } from '../components/app-overlay';
 import { PageHeader, SectionCard, SelectionBar, StatusBadge, StatStrip, StatItem } from '../components/ui/page';
@@ -1099,6 +1126,7 @@ import AttendanceDisclosureSummary from '../components/AttendanceDisclosureSumma
 import { control, dataTable, pageShell, surface } from '../components/ui/page/tones.js';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/tabs';
 import { useTimeoutFn } from '@vueuse/core';
+import { findAttendanceLessons } from '../lib/findAttendanceLessons';
 import { useSelection } from '../composables/useSelection';
 import { fetchMyDiscrepancies, STATUS_LABELS as DISCREPANCY_STATUS_LABELS } from '../lib/scheduleDiscrepanciesApi';
 import { classifyAttendanceSessionRows, matchesAttendanceReceipt } from '../lib/sessionConsistency';
@@ -1595,13 +1623,13 @@ const statusOptions = [
   { value: 'present', label: '到班', short: '到' },
   { value: 'late', label: '遲到', short: '遲' },
   { value: 'leave', label: '請假', short: '假' },
-  { value: 'absent', label: '缺席', short: '缺' },
 ];
 
-// issue 765 完整出缺席狀態（鏡像後端 AttendanceStatus registry）。快捷按鈕用上方 4 個主狀態；
+// issue 765 完整出缺席狀態（鏡像後端 AttendanceStatus registry）。快捷按鈕只列常用狀態，缺席保留在「更多點名狀態」；
 // 補登/詳細選單提供全部，含試聽 / 輔導 / 值班 / 補課 / 停課。
 const allStatusOptions = [
   ...statusOptions,
+  { value: 'absent', label: '缺席', short: '缺' },
   { value: 'trial', label: '試聽有到' },
   { value: 'trial_absent', label: '試聽未到' },
   { value: 'tutoring', label: '輔導有到' },
@@ -1641,7 +1669,28 @@ const todaySessionTotal = ref(0);
 const fetchError = ref('');
 
 // Batch selection
-const selection = useSelection(pendingSessions, { key: 'class_session_id' });
+const findToday = ref(false);
+const findTodayButton = ref(null);
+const findTodayField = ref(null);
+const todayQuery = ref('');
+const searchingToday = computed(() => !!todayQuery.value.trim());
+const visiblePending = computed(() => findAttendanceLessons(pendingSessions.value, todayQuery.value));
+const visibleReview = computed(() => findAttendanceLessons(reviewSessions.value, todayQuery.value));
+const visibleMarked = computed(() => findAttendanceLessons(sessionStatusRows.value, todayQuery.value));
+const matchesToday = computed(() => visiblePending.value.length + visibleReview.value.length + visibleMarked.value.length);
+
+async function toggleTodaySearch() {
+  findToday.value = !findToday.value;
+  todayQuery.value = '';
+  await nextTick();
+  (findToday.value ? findTodayField : findTodayButton).value?.$el?.focus();
+}
+
+// Batch actions must never submit a hidden student. Dropped selections are not restored on clear.
+function canMarkPresent(row) {
+  return (pendingMarkStatus.value[row.class_session_id] ?? 'present') === 'present';
+}
+const selection = useSelection(visiblePending, { key: 'class_session_id', canSelect: canMarkPresent });
 const batchResults = ref([]);
 let attendanceScope = 0;
 
@@ -2028,9 +2077,6 @@ const filteredRecords = computed(() => {
 
 // 預設「到班」只用於送出，未點選前畫面不顯示為已記錄（避免像已完成）。
 const pendingMarkTouched = ref({});
-function isStatusChosen(sessionId, value) {
-  return !!pendingMarkTouched.value[sessionId] && pendingMarkStatus.value[sessionId] === value;
-}
 
 function setStatus(sessionId, status) {
   pendingMarkStatus.value = { ...pendingMarkStatus.value, [sessionId]: status };
@@ -2038,6 +2084,7 @@ function setStatus(sessionId, status) {
 }
 
 function focusPendingList() {
+  todayQuery.value = '';
   const list = document.querySelector('[data-guide="attendance-pending-list"]');
   list?.focus({ preventScroll: true });
   list?.scrollIntoView({ block: 'start' });
@@ -2172,6 +2219,9 @@ const fetchPendingSessions = async () => {
     const next = {};
     pending.forEach(r => { next[r.class_session_id] = pendingMarkStatus.value[r.class_session_id] || 'present'; });
     pendingMarkStatus.value = next;
+    pendingMarkTouched.value = Object.fromEntries(
+      Object.entries(pendingMarkTouched.value).filter(([id]) => Object.hasOwn(next, id)),
+    );
   } catch {
     if (request !== pendingRequest) return;
     pendingLoadError.value = failureMessage;
@@ -3211,12 +3261,15 @@ watch([() => props.branchId, () => props.userRole, () => props.userId], () => {
   feedbackTimeout.stop();
   batchFeedback.value = '';
   submittedSessions.value = new Set();
+  findToday.value = false;
+  todayQuery.value = '';
   selection.clear();
   records.value = [];
   pendingSessions.value = [];
   sessionStatusRows.value = [];
   reviewSessions.value = [];
   pendingMarkStatus.value = {};
+  pendingMarkTouched.value = {};
   pendingMarkMsg.value = '';
   batchResults.value = [];
   dirForm.value.studentId = '';

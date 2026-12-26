@@ -1,0 +1,18 @@
+updates:
+  - id: staff-2026-12-26-attendance-find-today
+    published_at: "2026-12-26"
+    audiences:
+      - teacher
+      - director
+    importance: digest
+    title: 點名時可以直接找課
+    summary: 在「今日待點名堂次」按「找課」，就能查到今天待點名、待核對和已標記的課。
+    items:
+      - category: added
+        text: 輸入學生、老師、科目或時段，例如「數學 17～19」。沒找到可按「重新讀取課表」。
+      - category: improved
+        text: 搜尋時只會全選畫面上的待點名堂次。收起搜尋後，先前藏起來的堂次也不會自動勾回。
+      - category: improved
+        text: 缺席改從「⋯」選取，仍需確認。「全部到班」會略過已選遲到、請假或缺席的課。
+    source_refs:
+      - "changelog:2026-12-26:attendance-find-today"
