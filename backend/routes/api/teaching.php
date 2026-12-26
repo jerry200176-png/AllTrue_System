@@ -76,6 +76,8 @@ Route::middleware(['role:director,teacher', 'require_campus', 'require_password_
     Route::post('course-packages/create-multi-subject', [\App\Http\Controllers\CoursePackageController::class, 'createMultiSubject'])->middleware('role:director');
     Route::get('course-packages/{id}', [\App\Http\Controllers\CoursePackageController::class, 'show']);
     Route::put('course-packages/{id}', [\App\Http\Controllers\CoursePackageController::class, 'update'])->middleware('role:director');
+    Route::post('course-packages/{id}/close', [\App\Http\Controllers\CoursePackageCloseController::class, 'close'])->whereNumber('id')->middleware('role:director');
+    Route::post('course-packages/{id}/close/undo', [\App\Http\Controllers\CoursePackageCloseController::class, 'undo'])->whereNumber('id')->middleware('role:director');
     Route::post('course-packages/{id}/recompute', [\App\Http\Controllers\CoursePackageController::class, 'recompute'])->middleware('role:director');
     Route::post('course-packages/{id}/rebalance', [\App\Http\Controllers\CoursePackageController::class, 'rebalance'])->middleware('role:director');
     Route::post('course-packages/{id}/rebuild-ledger', [\App\Http\Controllers\CoursePackageController::class, 'rebuildLedger'])->middleware('role:director');

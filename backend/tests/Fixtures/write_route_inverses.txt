@@ -119,6 +119,8 @@ POST api/v1/course-contract-groups
 POST api/v1/course-contract-groups/{id}/members
 POST api/v1/course-packages/create-multi-subject
 POST api/v1/course-packages/{id}/bind-courses
+POST api/v1/course-packages/{id}/close => POST api/v1/course-packages/{id}/close/undo (dedicated audited undo restoring exact pre-close package/member Stop and closed_reason without touching sessions or EndDate)
+POST api/v1/course-packages/{id}/close/undo => POST api/v1/course-packages/{id}/close (re-close via fresh preview_token when eligible)
 POST api/v1/course-packages/{id}/manual-sessions/batch => PATCH api/v1/class-sessions/{id} (cancel each newly planned lesson with status cancelled)
 POST api/v1/course-packages/{id}/manual-sessions/batch-check => none: previews concrete dates and writes no lessons or ledger entries
 POST api/v1/course-packages/{id}/month-bill => POST api/v1/invoices/{invoice}/void (the unpaid package month bill is voided like any bill; a second call before that returns the same bill)
