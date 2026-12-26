@@ -51,6 +51,7 @@
 | Method | URI | Action | Auth |
 |--------|-----|--------|------|
 | GET | `api/v1/admin/ai-activity` | `AiActivityController@index` | role |
+| GET | `api/v1/admin/assistant-model-usage` | `ScheduleSentenceController@usage` | role |
 | GET | `api/v1/admin/billing-data-quality` | `BillingDataQualityController@index` | role |
 | GET | `api/v1/admin/branch-health` | `BranchHealthController@index` | role |
 | GET | `api/v1/admin/bug-reports` | `BugReportController@index` | role |
@@ -771,6 +772,12 @@
 | Method | URI | Action | Auth |
 |--------|-----|--------|------|
 | POST | `api/v1/schedule-import/preview` | `ScheduleImportController@preview` | role+campus |
+
+## /api/v1/schedule-sentence
+
+| Method | URI | Action | Auth |
+|--------|-----|--------|------|
+| POST | `api/v1/schedule-sentence/parse` | `ScheduleSentenceController@parse` | role+campus |
 
 ## /api/v1/schedules
 
