@@ -76,12 +76,15 @@ describe('LinePairingDialog (PB-05, in-app #416)', () => {
     expect(w.emitted('close')).toHaveLength(1);
   });
 
-  it('drops an older response before drawing and never reads codes with the next account', async () => {
-    let finish;
-    net.mockReturnValueOnce(new Promise((r) => { finish = r; }));
+  it.each([
+    ['switched account', () => login(2)],
+    ['restored account with an invalidated request', invalidateRequestScope],
+  ])('drops the old response before drawing or listing codes (%s)', async (_, changeAccount) => {
+    const { promise, resolve } = Promise.withResolvers();
+    net.mockReturnValueOnce(promise);
     await open();
-    login(2); // storage event has not reached this tab
-    finish(fresh(17));
+    changeAccount();
+    resolve(fresh(17));
     await settle();
     expect(drawn).toHaveLength(0);
     expect(net).toHaveBeenCalledTimes(1);
@@ -126,24 +129,12 @@ describe('LinePairingDialog (PB-05, in-app #416)', () => {
     expect(w.emitted('close')).toHaveLength(1);
   });
 
-  it('drops a response even if the first account returned before delivery', async () => {
-    let finish;
-    net.mockReturnValueOnce(new Promise((r) => { finish = r; }));
-    await open();
-    invalidateRequestScope();
-    finish(fresh(21));
-    await settle();
-    expect(drawn).toHaveLength(0);
-    expect(net).toHaveBeenCalledTimes(1);
-  });
-
   it('never sends an absent or mismatched in-memory access token', async () => {
     session.mockResolvedValueOnce({ data: { session: { access_token: 'stale-token' } } });
     await open();
     expect(net).not.toHaveBeenCalled();
     expect(w.emitted('close')).toHaveLength(1);
   });
-
 
   it('ignores a stale issue after closing and reopening even for the same student', async () => {
     let finish;

@@ -125,12 +125,16 @@ class StudentGuardianStaffApiTest extends TestCase
         $this->assertSame(1, StudentGuardian::where('student_id', $first->id)->count());
     }
 
-    public function test_retry_after_a_lost_response_preserves_the_first_automatic_primary_and_cannot_reactivate_a_revocation(): void
+    private function guardianEndpoint(): array
     {
         config(['perfflags.multi_guardian_enabled' => true]);
         $student = $this->student();
-        $headers = ['Authorization' => 'Bearer '.$this->directorToken()];
-        $path = "/api/v1/students/{$student->id}/guardians";
+        return [$student, ['Authorization' => 'Bearer '.$this->directorToken()], "/api/v1/students/{$student->id}/guardians"];
+    }
+
+    public function test_retry_after_a_lost_response_preserves_the_first_automatic_primary_and_cannot_reactivate_a_revocation(): void
+    {
+        [$student, $headers, $path] = $this->guardianEndpoint();
         $input = ['phone' => '0912333002', 'role' => 'guardian', 'is_primary' => false];
         $created = $this->postJson($path, $input, $headers)->assertCreated()->assertJsonPath('is_primary', true);
         $id = $created->json('id');
@@ -153,11 +157,8 @@ class StudentGuardianStaffApiTest extends TestCase
     public function test_a_readd_prompt_is_bound_to_the_latest_removal_even_within_the_same_second(): void
     {
         $this->freezeTime();
-        config(['perfflags.multi_guardian_enabled' => true]);
-        $student = $this->student();
+        [$student, $headers, $path] = $this->guardianEndpoint();
         $other = $this->student();
-        $headers = ['Authorization' => 'Bearer '.$this->directorToken()];
-        $path = "/api/v1/students/{$student->id}/guardians";
         $input = ['phone' => '0912333005', 'role' => 'mother'];
         $id = $this->postJson($path, $input, $headers)->assertCreated()->json('id');
         $this->deleteJson($path.'/'.$id, [], $headers)->assertOk();
@@ -190,7 +191,8 @@ class StudentGuardianStaffApiTest extends TestCase
         $path = "/api/v1/students/{$other->id}/guardians";
         $input = ['phone' => '0912333070', 'is_primary' => true];
         $this->postJson("/api/v1/students/{$first->id}/guardians", $input + ['display_name' => '校內稱呼'], $a)->assertCreated();
-        $this->postJson("/api/v1/students/{$local->id}/guardians", $input, $a)->assertCreated()->assertJsonPath('display_name', '校內稱呼');
+        $localPath = "/api/v1/students/{$local->id}/guardians";
+        $localLink = $this->postJson($localPath, $input, $a)->assertCreated()->assertJsonPath('display_name', '校內稱呼')->json();
         $this->postJson($path, $input, $b)->assertCreated()->assertJsonPath('display_name', null);
         $this->postJson($path, $input, $b)->assertOk()->assertJsonPath('display_name', null);
         $id = $this->getJson($path, $b)->assertOk()->assertJsonPath('guardians.0.display_name', null)->json('guardians.0.id');
@@ -201,15 +203,30 @@ class StudentGuardianStaffApiTest extends TestCase
         $this->assertSame('校內稱呼', $first->fresh()->parent_name);
         $this->assertSame($input['phone'], $other->fresh()->parent_phone);
         $this->assertSame(1, StudentGuardian::query()->whereIn('student_id', [$first->id, $other->id])->distinct()->count('guardian_id'));
+
+        $destination = $this->student(['CampusID' => 2]);
+        $newContact = ['phone' => '0912333072', 'display_name' => '乙校稱呼'];
+        $destinationId = $this->postJson("/api/v1/students/{$destination->id}/guardians", $newContact, $b)
+            ->assertCreated()->json('guardian_id');
+        $updatePath = $localPath.'/'.$localLink['id'];
+        $this->putJson($updatePath, ['phone' => $newContact['phone'], 'display_name' => '跨校改名'], $a)
+            ->assertUnprocessable()->assertJsonValidationErrors('display_name');
+        $this->assertDatabaseHas('student_guardians', ['id' => $localLink['id'], 'guardian_id' => $localLink['guardian_id']]);
+        $this->assertSame($input['phone'], $local->fresh()->parent_phone);
+        $this->putJson($updatePath, ['phone' => $newContact['phone']], $a)
+            ->assertOk()->assertJsonPath('guardian_id', $destinationId)->assertJsonPath('display_name', null);
+        $this->assertDatabaseHas('guardians', ['id' => $destinationId] + $newContact);
+        $this->assertDatabaseHas('student_guardians', ['id' => $id, 'guardian_id' => $localLink['guardian_id']]);
+        $this->assertSame('校內稱呼', $first->fresh()->parent_name);
+        $this->assertSame($newContact['display_name'], $destination->fresh()->parent_name);
+        $this->assertSame($newContact['phone'], $local->fresh()->parent_phone);
+        $this->assertNull($local->fresh()->parent_name);
     }
 
     public function test_relationship_changes_retire_an_earlier_confirmation_in_the_same_second(): void
     {
         $this->freezeTime();
-        config(['perfflags.multi_guardian_enabled' => true]);
-        $student = $this->student();
-        $headers = ['Authorization' => 'Bearer '.$this->directorToken()];
-        $path = "/api/v1/students/{$student->id}/guardians";
+        [$student, $headers, $path] = $this->guardianEndpoint();
         $input = ['phone' => '0912333071'];
         $id = $this->postJson($path, $input, $headers)->assertCreated()->json('id');
         $this->deleteJson($path.'/'.$id, [], $headers)->assertOk();
@@ -224,10 +241,7 @@ class StudentGuardianStaffApiTest extends TestCase
 
     public function test_a_phone_add_cannot_present_a_relationship_from_a_different_campus_as_current(): void
     {
-        config(['perfflags.multi_guardian_enabled' => true]);
-        $student = $this->student();
-        $headers = ['Authorization' => 'Bearer '.$this->directorToken()];
-        $path = "/api/v1/students/{$student->id}/guardians";
+        [$student, $headers, $path] = $this->guardianEndpoint();
         $input = ['phone' => '0912333007'];
         $id = $this->postJson($path, $input, $headers)->assertCreated()->json('id');
         StudentGuardian::whereKey($id)->update(['campus_id' => 2]);
@@ -237,10 +251,7 @@ class StudentGuardianStaffApiTest extends TestCase
 
     public function test_retyping_another_existing_contact_as_primary_cannot_demote_the_current_primary(): void
     {
-        config(['perfflags.multi_guardian_enabled' => true]);
-        $student = $this->student();
-        $headers = ['Authorization' => 'Bearer '.$this->directorToken()];
-        $path = "/api/v1/students/{$student->id}/guardians";
+        [$student, $headers, $path] = $this->guardianEndpoint();
         $main = $this->postJson($path, ['phone' => '0912333003'], $headers)->assertCreated()->json('id');
         $next = $this->postJson($path, ['phone' => '0912333004', 'role' => 'mother'], $headers)->assertCreated()->json('id');
         $this->postJson($path, ['phone' => '0912333004', 'is_primary' => true, 'role' => 'other'], $headers)

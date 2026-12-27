@@ -264,7 +264,7 @@ final class GuardianSyncService
             $targetGuardian = $currentGuardian;
 
             if (!$currentGuardian) {
-                $targetGuardian = $this->findOrCreateGuardian($name, $phone !== '' ? $phone : null, $normalized, $lineUserId);
+                $targetGuardian = $this->findOrCreateGuardian(null, $phone !== '' ? $phone : null, $normalized, $lineUserId);
             } else {
                 $currentNormalized = Guardian::normalizePhone(trim((string) ($currentGuardian->phone ?? '')));
                 $currentLineUserId = trim((string) ($currentGuardian->line_user_id ?? ''));
@@ -282,18 +282,11 @@ final class GuardianSyncService
                         ->exists();
 
                     if ($isShared) {
-                        $targetGuardian = $this->findOrCreateGuardian($name, $phone !== '' ? $phone : null, $normalized, $lineUserId);
+                        $targetGuardian = $this->findOrCreateGuardian(null, $phone !== '' ? $phone : null, $normalized, $lineUserId);
                     }
                 }
 
                 if ($targetGuardian && (int) $targetGuardian->getKey() === (int) $currentGuardian->getKey()) {
-                    if ($name !== null && self::outsideCampus($student, $currentGuardian)) {
-                        if ($name !== self::localContactName($student, $currentGuardian)) {
-                            throw \Illuminate\Validation\ValidationException::withMessages(['display_name' => '此聯絡人跨分校共用，請保留原稱呼。']);
-                        }
-                    } elseif ($name !== null) {
-                        $currentGuardian->display_name = $name;
-                    }
                     if ($phone !== '') {
                         $currentGuardian->phone = $phone;
                         $currentGuardian->phone_normalized = $normalized;
@@ -305,9 +298,20 @@ final class GuardianSyncService
                         }
                         $currentGuardian->line_user_id = $lineUserId;
                     }
-                    $currentGuardian->save();
                     $targetGuardian = $currentGuardian;
                 }
+            }
+
+            // Resolve the final identity before checking the name, including on a phone change.
+            if ($name !== null && self::outsideCampus($student, $targetGuardian)) {
+                if ($name !== self::localContactName($student, $targetGuardian)) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['display_name' => '此聯絡人跨分校共用，請保留原稱呼。']);
+                }
+            } elseif ($name !== null) {
+                $targetGuardian->display_name = $name;
+            }
+            if ($targetGuardian->isDirty()) {
+                $targetGuardian->save();
             }
 
             $targetActualLineId = trim((string) ($targetGuardian->line_user_id ?? ''));

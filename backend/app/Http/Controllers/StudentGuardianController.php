@@ -74,9 +74,7 @@ class StudentGuardianController extends Controller
         ] : null;
 
         try {
-            $link = app(GuardianSyncService::class)->upsertRelationship(
-                $student, $data, StudentGuardian::SOURCE_STAFF, $phoneAdd
-            );
+            $link = app(GuardianSyncService::class)->upsertRelationship($student, $data, phoneAdd: $phoneAdd);
         } catch (\DomainException $e) {
             return response()->json(['message' => $e->getMessage()], 409);
         } catch (\InvalidArgumentException $e) {

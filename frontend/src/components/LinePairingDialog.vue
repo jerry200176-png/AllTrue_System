@@ -32,7 +32,8 @@
 // PB-05 (#1441, in-app #416): staff show a one-time QR; the parent scans it and presses send in LINE.
 // Opening the dialog issues one code. The link is shown once (the server keeps only a hash), so earlier
 // unused codes are listed without their QR and can only be revoked.
-import { computed, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onDeactivated, ref, watch } from 'vue';
+import { useEventListener } from '@vueuse/core';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { control } from '@/components/ui/page';
@@ -77,20 +78,10 @@ function closeStale() {
   clear();
   emit('close');
 }
-function checkSession() {
-  if (active) current(active);
-}
-onMounted(() => {
-  window.addEventListener('storage', checkSession);
-  window.addEventListener('focus', checkSession);
-  document.addEventListener('visibilitychange', checkSession);
-});
-onBeforeUnmount(() => {
-  clear();
-  window.removeEventListener('storage', checkSession);
-  window.removeEventListener('focus', checkSession);
-  document.removeEventListener('visibilitychange', checkSession);
-});
+const checkSession = () => current(active);
+useEventListener(window, ['storage', 'focus'], checkSession);
+useEventListener(document, 'visibilitychange', checkSession);
+onBeforeUnmount(clear);
 onDeactivated(clear);
 watch([() => props.student?.id, () => props.student?.branch_id], ([id, campus]) => {
   clear();
@@ -102,10 +93,7 @@ watch([() => props.student?.id, () => props.student?.branch_id], ([id, campus]) 
   const inScope = captureRequestScope();
   const session = readStoredSession();
   const originalToken = session?.access_token;
-  if (!getSessionUserId(session) || !originalToken) {
-    closeStale();
-    return;
-  }
+  if (!getSessionUserId(session) || !originalToken) return closeStale();
   active = {
     owns: () => inScope() && originalToken === readStoredSession()?.access_token,
     url: `/api/v1/students/${Number(id)}/line-pairing-codes`,
@@ -119,10 +107,7 @@ async function request(ctx, url, init) {
   if (!current(ctx)) return null;
   const token = await getAccessToken();
   if (!current(ctx)) return null;
-  if (!token || token !== readStoredSession()?.access_token) {
-    closeStale();
-    return null;
-  }
+  if (!token || token !== readStoredSession()?.access_token) return closeStale();
   return authedFetch(url, init, token);
 }
 

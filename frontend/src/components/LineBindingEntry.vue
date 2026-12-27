@@ -5,13 +5,10 @@
     </StatusBadge>
     <button
       v-if="bound === false && canIssue"
-      type="button"
-      :class="rowAction.secondary"
+      type="button" :class="rowAction.secondary" :disabled="disabled"
       :aria-label="`為${name}產生 LINE 綁定 QR`"
       data-testid="line-binding-issue"
-      :disabled="disabled"
-      @keydown.stop
-      @click.stop="$emit('issue')"
+      @keydown.stop @click.stop="$emit('issue')"
     >產生綁定 QR</button>
   </div>
 </template>
