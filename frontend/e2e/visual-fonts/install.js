@@ -1,6 +1,6 @@
 // @ts-check
-// The visual suite uses the same font families as src/styles.css. Load only in
-// that suite; the other Playwright projects do not install the font packages.
+// Reuse the app font families offline in the visual suite and attendance fixtures.
+// Direct Playwright callers can prepare these with npm run pretest:e2e:ui-foundation.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 

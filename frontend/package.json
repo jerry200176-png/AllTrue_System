@@ -62,6 +62,7 @@
     "pretest:e2e:calendar-course-local": "npm run sync-release-notes",
     "test:director-acceptance-privacy": "node --test e2e/fixtures/directorPrivacy.test.js",
     "test:director-acceptance-helpers": "node --test e2e/fixtures/directorExportGuard.test.js e2e/fixtures/directorCalendarAcceptance.test.js && python3 ../scripts/tests/test_student_bill_xlsx_acceptance.py",
+    "pretest:e2e:ui-foundation": "npm ci --prefix e2e/visual-fonts --ignore-scripts --prefer-offline --no-audit --no-fund",
     "test:e2e:ui-foundation": "playwright test -c playwright.ui-foundation.config.js",
     "test:iphone-portrait": "ALLTRUE_IPHONE_PORTRAIT=1 playwright test --config=playwright.ui-foundation.config.js ui-foundation-layout-guard.spec.js --grep @iphone-17",
     "test:visual": "bash ../scripts/visual-docker.sh",

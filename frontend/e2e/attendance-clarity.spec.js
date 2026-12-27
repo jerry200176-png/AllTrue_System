@@ -1,6 +1,7 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
 import { ymdInTaipei } from '../src/lib/sessionDates.js';
+import { installVisualFonts } from './visual-fonts/install.js';
 import { isFontCdn } from './fixtures/fontCdn.js';
 import path from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
@@ -448,6 +449,9 @@ test('returning to a campus refreshes its month after an earlier confirmation su
 });
 
 test.describe('Attendance clarity — real Director workflow', () => {
+  // The same approved pixels must render when the font CDN is slow or unavailable.
+  test.beforeEach(installVisualFonts);
+
   // Each case mounts its own fixture. Retry a failed case without repeating the entire suite.
   test.skip(beforeOnly, 'Separate baseline capture below; assertions remain mandatory after the change.');
 
