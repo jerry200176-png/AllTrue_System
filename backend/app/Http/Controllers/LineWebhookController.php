@@ -16,6 +16,8 @@ use App\Services\ParentBinding\LineSiblingLinkUnavailable;
 use App\Support\ParentBinding\ParentBindingCodes;
 use App\Support\LineNotifySettings;
 use App\Support\StudentContactPhone;
+use Illuminate\Database\DeadlockException;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -271,7 +273,11 @@ class LineWebhookController extends Controller
             try {
                 $bound = $bound->concat($writer->bindSiblings((int) $student->id, (int) $campus->id, $lineUserId, $phone, 'line_webhook',
                     fn () => $writer->unboundSiblings((int) $campus->id, $lineUserId, $phone)));
-            } catch (LineSiblingLinkUnavailable | \Illuminate\Database\DeadlockException $e) {
+            } catch (LineSiblingLinkUnavailable | DeadlockException | QueryException $e) {
+                // At the outermost transaction boundary Laravel rethrows MySQL's original query exception.
+                if ($e instanceof QueryException && (int) ($e->errorInfo[1] ?? 0) !== 1213) {
+                    throw $e;
+                }
                 // Rolled back together; the named child is bound and still gets its reply.
                 Log::warning('line.sibling_bind.unavailable', ['campus_id' => (int) $campus->id, 'error_class' => $e::class]);
             } catch (LineSubjectLockTimeoutException $e) {

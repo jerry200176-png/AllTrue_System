@@ -14,6 +14,7 @@ use App\Services\ParentBinding\LinePairingService;
 use App\Services\ParentBinding\ParentGuardianAccessService;
 use Database\Factories\CampusFactory;
 use Database\Factories\StudentFactory;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Artisan;
@@ -508,6 +509,51 @@ class LineSiblingBindingTest extends TestCase
 
         $this->assertStringContainsString('手足甲 的帳號已連結至', $this->lastReply());
         $this->assertStringNotContainsString('手足乙', $this->lastReply());
+    }
+
+    #[DataProvider('outerQueryFailures')]
+    public function test_only_a_deadlock_outside_a_nested_transaction_still_replies(string $state, int $errno): void
+    {
+        $named = $this->student('手足甲');
+        $sibling = $this->student('手足乙');
+        $pdo = new \PDOException('Synthetic database error');
+        $pdo->errorInfo = [$state, $errno, 'Synthetic database error'];
+        $error = new QueryException('mysql', 'select siblings', [], $pdo);
+        // The first candidate read runs before the family transaction. Throw the raw QueryException
+        // here so the surrounding RefreshDatabase transaction cannot turn it into a DeadlockException.
+        $original = Student::getEventDispatcher();
+        Student::setEventDispatcher(clone $original);
+        $this->withoutExceptionHandling();
+        try {
+            Student::retrieved(static function (Student $student) use ($sibling, $error) {
+                if ($student->is($sibling)) {
+                    throw $error;
+                }
+            });
+            try {
+                $this->send('綁定 手足甲 ' . self::PHONE);
+                $this->assertSame(1213, $errno, 'An unrelated query error must reach the exception handler');
+                $this->assertStringContainsString('手足甲 的帳號已連結至', $this->lastReply());
+                $this->assertStringNotContainsString('手足乙', $this->lastReply());
+            } catch (QueryException $actual) {
+                $this->assertNotSame(1213, $errno, 'The named child must still get its reply after a deadlock');
+                $this->assertSame($error, $actual);
+                Http::assertNothingSent();
+            }
+        } finally {
+            Student::setEventDispatcher($original);
+        }
+        $this->assertBoundExactly($named);
+        $this->assertSame(0, StudentGuardian::where('student_id', $sibling->id)->count());
+    }
+
+    public static function outerQueryFailures(): array
+    {
+        return [
+            'InnoDB deadlock' => ['40001', 1213],
+            'duplicate key' => ['23000', 1062],
+            'lock wait timeout' => ['HY000', 1205],
+        ];
     }
 
     public function test_same_campus_rolls_back_the_whole_extension_if_one_guardian_link_fails(): void
