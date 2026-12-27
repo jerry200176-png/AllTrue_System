@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-27-waived-move-cancelled-debit
+    published_at: "2026-12-27"
+    audiences:
+      - super_admin
+    importance: digest
+    title: 移課前會提醒核對已取消的課
+    summary: 從「確認不收」移課時，如果移入的合約當天有已取消卻還在扣堂的課，系統會先暫停移課。
+    items:
+      - category: fixed
+        text: 先核對提示的那一堂，再重新預覽，避免同一堂換了時間又扣一次。
+    source_refs:
+      - "changelog:2026-12-27:waived-move-cancelled-debit"
