@@ -1,5 +1,5 @@
 import { getSubjectLabel } from './constants.js';
-import { TOKEN, letters, plain, sentenceShape } from './scheduleSentence.js';
+import { TOKEN, letters, plain, takeNames } from './scheduleSentence.js';
 
 /**
  * #6468: the second reading. When the rules cannot read a sentence, the server may ask a model (docs/REF_ASSISTANT_MODEL.md),
@@ -44,7 +44,8 @@ export function proposedSentence(asked, result, names, lessons) {
   const days = typed.filter((token) => token.dow || token.rel || token.slash || token.month).length;
   const times = typed.filter((token) => token.hour).length;
   if ([result.date, result.new_date].filter(Boolean).length < days || [result.time, result.new_time].filter(Boolean).length < times) return '';
-  if (!student && sentenceShape(asked, lessons).has_student) return '';
+  const named = takeNames(plain(asked), lessons).found.map(({ name }) => name);
+  if (named.length > 1 || (named.length && named[0] !== student)) return '';
 
   const lesson = join(student, day(result.date), result.time);
   const who = teacher && (teacher.endsWith('老師') ? teacher : `${teacher}老師`);

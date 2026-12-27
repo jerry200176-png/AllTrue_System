@@ -39,6 +39,8 @@ describe('assistantModel (#6468)', () => {
     ['a second day that was typed', '王小明 下週三 下週五 休息', { intent: 'leave', student: 0, date: '2026-12-30' }],
     ['a time that was typed', '王小明 下週三 挪到 週五 6點', { intent: 'reschedule', student: 0, date: '2026-12-30', new_date: '2027-01-01' }],
     ['the student who was typed', '王小明 下週三 頂一下', { intent: 'substitute', date: '2026-12-30' }],
+    ['the second student who was typed', '王小明和李華下週三要休息', { intent: 'leave', student: 0, date: '2026-12-30' }],
+    ['the student who was typed, for another one', '李華下週三要休息', { intent: 'leave', student: 0, date: '2026-12-30' }],
     ['a place that is not in the list', '下週三 休息', { intent: 'leave', student: 9, date: '2026-12-30' }],
     ['the same words again', '王小明 12/30 請假', { intent: 'leave', student: 0, date: '2026-12-30' }],
   ])('offers nothing rather than lose %s', (_name, asked, fields) => {
