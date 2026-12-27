@@ -1172,6 +1172,8 @@
       :course-id="siblingTransferCourse?.id"
       :own-student-id="siblingTransferCourse?.student_id ?? siblingTransferCourse?.StudentID"
       :branch-id="props.branchId"
+      :subjects="subjectOptions"
+      :teachers="teachers"
       @close="siblingTransferCourse = null"
       @done="onSiblingTransferDone"
     />

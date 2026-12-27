@@ -9,7 +9,7 @@ import SiblingTransferModal from '../SiblingTransferModal.vue';
 // In-app #412: 轉給手足. The server computes the amount; the dialog previews, then confirms with one key.
 const students = [{ id: 1, name: '本人' }, { id: 2, name: '手足甲' }, { id: 3, name: '手足乙' }];
 const isStudentList = (url) => String(url).startsWith('/api/v1/students?');
-const plan = { remaining_sessions: 4, moved_sessions: 4, paid_amount: 12000, amount: 6000, source_keeps_amount: 6000, family_link: true };
+const plan = { remaining_sessions: 4, moved_sessions: 4, paid_amount: 12000, amount: 6000, source_keeps_amount: 6000, family_link: true, preview_token: 'a'.repeat(64) };
 const reply = (ok, json) => ({ ok, json: async () => json });
 const open = async (props = {}) => {
   const wrapper = mount(SiblingTransferModal, { attachTo: document.body, props: { show: false, courseId: 10, ownStudentId: 1, branchId: 7, confirmDelayMs: 0, ...props } });
@@ -108,6 +108,28 @@ describe('SiblingTransferModal', () => {
     expect(w.emitted('done')[0][0].transfer.id).toBe(5);
   });
 
+  it('keeps subject and teacher unless picked, sends the picked ones and shows what will be created', async () => {
+    const lesson = { ...plan, subject_name: '數學', teacher_name: '乙師' };
+    queue(reply(true, { preview: true, plan }), reply(true, { preview: true, plan: lesson }), reply(true, { replayed: false, transfer: { id: 7 } }));
+    const w = await open({ subjects: [{ value: 'English', label: '英文' }, { id: 31, value: 'Math', label: '數學' }], teachers: [{ id: 8, username: '乙師' }] });
+    expect(w.findAll('#sib-subject option').map((o) => o.text())).toEqual(['和原本一樣', '數學']); // no id = cannot be sent
+    await fill(w);
+    await button(w, '下一步：看金額').trigger('click');
+    await flushPromises();
+    expect(sent(0)).not.toHaveProperty('target_subject_id');
+    expect(sent(0)).not.toHaveProperty('target_teacher_id');
+
+    await w.find('#sib-subject').setValue('31');
+    await w.find('#sib-teacher').setValue('8');
+    expect(w.find('[data-testid="sibling-preview"]').exists()).toBe(false); // the old preview no longer describes the request
+    await button(w, '下一步：看金額').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-testid="sibling-preview-lesson"]').text()).toBe('手足的新合約：數學／乙師');
+    await button(w, '確認轉給手足').trigger('click');
+    await flushPromises();
+    expect(sent(2)).toMatchObject({ target_subject_id: 31, target_teacher_id: 8, preview: false });
+  });
+
   it('keeps confirm disabled for a moment after the amounts appear, so a fast double tap cannot confirm them unread', async () => {
     queue(reply(true, { preview: true, plan }));
     const w = await open({ confirmDelayMs: 40 });
@@ -122,6 +144,74 @@ describe('SiblingTransferModal', () => {
     await flushPromises();
     expect(button(w, '確認轉給手足').attributes('disabled')).toBeUndefined();
   });
+
+  it('keeps Tab in the dialog while waiting, then focuses the amounts and handles Esc', async () => {
+    let respond;
+    queue(new Promise((resolve) => { respond = resolve; }));
+    const w = await open();
+    await fill(w);
+    const next = button(w, '下一步：看金額');
+    const panel = w.get('[role="dialog"]').element;
+    next.element.focus();
+    await next.trigger('click');
+    expect(next.attributes('disabled')).toBeDefined();
+    expect(document.activeElement).toBe(panel);
+    for (const shiftKey of [false, true]) {
+      const tab = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+      document.activeElement.dispatchEvent(tab);
+      expect(tab.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(panel);
+    }
+    respond(reply(true, { preview: true, plan }));
+    await flushPromises();
+    const preview = w.get('[data-testid="sibling-preview"]').element;
+    expect(document.activeElement).toBe(preview);
+    preview.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(w.emitted('close')).toHaveLength(1);
+  });
+
+  it('leaves focus on the dialog when a preview fails', async () => {
+    queue(reply(false, { message: '只能轉讓給同一分校的學生。' }));
+    const w = await open();
+    await fill(w);
+    button(w, '下一步：看金額').element.focus();
+    await button(w, '下一步：看金額').trigger('click');
+    await flushPromises();
+    expect(document.activeElement).toBe(w.get('[role="dialog"]').element);
+  });
+
+  it.each(['same opening', 'course changed', 'closed', 'reopened'])(
+    'leaves focus in the other dialog when a preview returns (%s)',
+    async (context) => {
+      let respond;
+      queue(new Promise((resolve) => { respond = resolve; }));
+      const opener = document.createElement('button');
+      document.body.append(opener);
+      opener.focus();
+      const w = await open();
+      await fill(w);
+      const next = button(w, '下一步：看金額');
+      next.element.focus();
+      await next.trigger('click');
+      if (context === 'course changed') await w.setProps({ courseId: 11 });
+      if (context === 'reopened') {
+        await w.setProps({ show: false });
+        await w.setProps({ show: true });
+      }
+      const otherDialog = document.createElement('div');
+      otherDialog.setAttribute('role', 'dialog');
+      const otherButton = document.createElement('button');
+      otherDialog.append(otherButton);
+      document.body.append(otherDialog);
+      otherButton.focus();
+      if (context === 'closed') await w.setProps({ show: false });
+      expect(document.activeElement).toBe(otherButton);
+      respond(reply(true, { preview: true, plan }));
+      await flushPromises();
+      expect(w.find('[data-testid="sibling-preview"]').exists()).toBe(context === 'same opening');
+      expect(document.activeElement).toBe(otherButton);
+    },
+  );
 
   it('an old wait cannot unlock a newer preview, and a preview without amounts is refused', async () => {
     queue(reply(true, { preview: true, plan }));
@@ -162,6 +252,22 @@ describe('SiblingTransferModal', () => {
     await flushPromises();
     expect(w.emitted('done')).toBeUndefined();
     expect(w.get('[role="alert"]').text()).toContain('沒有收到轉讓結果');
+  });
+
+  it('confirms with the token of the preview shown, and a stale preview has to be looked at again', async () => {
+    queue(reply(true, { preview: true, plan }), reply(false, { message: '請重新看一次金額。', code: 'sibling_transfer_preview_stale' }));
+    const w = await open();
+    await fill(w);
+    await button(w, '下一步：看金額').trigger('click');
+    await flushPromises();
+    expect(sent(0)).not.toHaveProperty('preview_token');
+    await button(w, '確認轉給手足').trigger('click');
+    await flushPromises();
+    expect(sent(1).preview_token).toBe(plan.preview_token);
+    expect(w.emitted('done')).toBeUndefined();
+    expect(w.get('[role="alert"]').text()).toBe('請重新看一次金額。');
+    expect(button(w, '確認轉給手足')).toBeUndefined();
+    expect(button(w, '下一步：看金額')).toBeDefined();
   });
 
   it('asks for an explicit confirmation when the two students share no family record', async () => {
