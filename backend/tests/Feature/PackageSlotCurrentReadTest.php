@@ -9,6 +9,7 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
 use App\Models\UserCampus;
+use App\Services\PackageDeductionService;
 use App\Services\SessionDeductionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -159,6 +160,152 @@ class PackageSlotCurrentReadTest extends TestCase
         $this->assertSame(0, DB::table('package_session_ledger')->where('class_session_id', $secondLesson)->count());
         $this->assertSame(9, (int) DB::table('course_packages')->where('id', $pkg)->value('remaining_sessions'),
             'the counter is recomputed from current rows, not the snapshot');
+    }
+
+    /** #4470: B carried no debit at 16:00 and acquires one at 18:00 after C's snapshot. */
+    public function test_a_retimed_sibling_already_pays_for_the_new_slot_on_the_last_lesson(): void
+    {
+        $pkg = $this->makePackage();
+        DB::table('course_packages')->where('id', $pkg)->update(['total_sessions' => 2, 'remaining_sessions' => 2]);
+        [$a, $b, $c] = [$this->makeMember($pkg), $this->makeMember($pkg), $this->makeMember($pkg)];
+        $first = $this->attendanceLesson($a, '16:00');
+        $moving = $this->attendanceLesson($b, '16:00');
+        $last = $this->attendanceLesson($c, '18:00', 'scheduled');
+        $this->assertTrue(SessionDeductionService::deductForSession($a, $first));
+        $this->assertTrue(SessionDeductionService::deductForSession($b, $moving));
+        $this->assertSame(1, DB::table('package_session_ledger')->where('package_id', $pkg)->count());
+
+        $this->afterSiblingMoved($moving, function () use ($pkg, $last, $c): void {
+            $this->assertNull(app(\App\Services\SharedPackagePlanningService::class)->usedUpRefusal($pkg, $last));
+            $this->assertFalse(PackageDeductionService::isKnownLesson($pkg, $last, '19:00'));
+            $this->assertTrue(SessionDeductionService::deductForSession($c, $last));
+        });
+
+        $this->assertSame(-2, (int) DB::table('package_session_ledger')->where('package_id', $pkg)->sum('delta'));
+        $this->assertSame(-1, (int) DB::table('package_session_ledger')->where('class_session_id', $moving)->sum('delta'));
+        $this->assertSame(0, DB::table('package_session_ledger')->where('class_session_id', $last)->count());
+        $this->assertSame(1, DB::table('session_deduction_ledger')->where('class_session_id', $last)->count());
+        $this->assertSame(0, (int) CoursePackage::findOrFail($pkg)->remaining_sessions);
+    }
+
+    /** No new ledger row: the only charged lesson moved away, so 16:00 needs its own debit. */
+    public function test_a_departed_carrier_no_longer_covers_attendance_at_the_old_time(): void
+    {
+        $pkg = $this->makePackage();
+        [$a, $b] = [$this->makeMember($pkg), $this->makeMember($pkg)];
+        $moving = $this->attendanceLesson($a, '16:00');
+        $last = $this->attendanceLesson($b, '16:00', 'scheduled');
+        $this->assertTrue(SessionDeductionService::deductForSession($a, $moving));
+
+        $this->afterSiblingMoved($moving, function () use ($pkg, $last, $b): void {
+            $this->assertFalse(PackageDeductionService::isKnownLesson($pkg, $last));
+            $this->assertTrue(PackageDeductionService::isKnownLesson($pkg, $last, '18:00'));
+            $this->assertTrue(SessionDeductionService::deductForSession($b, $last));
+        });
+
+        $this->assertSame(-1, (int) DB::table('package_session_ledger')->where('class_session_id', $last)->sum('delta'));
+        $this->assertSame(8, (int) CoursePackage::findOrFail($pkg)->remaining_sessions);
+    }
+
+    private function attendanceLesson(int $courseId, string $time, string $status = 'attended'): int
+    {
+        return (int) DB::table('ClassSession')->insertGetId([
+            'StudentClassID' => $courseId, 'SessionDate' => '2026-04-16', 'Status' => $status,
+            'StartTime' => $time, 'EndTime' => $time === '16:00' ? '18:00' : '20:00',
+        ]);
+    }
+
+    private function afterSiblingMoved(int $moving, callable $attend): void
+    {
+        $reader = DB::connection('package_current');
+        $reader->statement('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        $time = fn () => $reader->table('ClassSession')->where('id', $moving)->value('StartTimeHM');
+        $reader->beginTransaction();
+        try {
+            $this->assertSame('16:00', $time());
+            DB::transaction(static function () use ($moving): void {
+                PackageDeductionService::lockForRetime($moving);
+                DB::table('ClassSession')->where('id', $moving)->update(['StartTime' => '18:00', 'EndTime' => '20:00']);
+                PackageDeductionService::reslotRetimedSession($moving, '16:00', 'attended');
+            });
+            $this->assertSame('18:00', DB::table('ClassSession')->where('id', $moving)->value('StartTimeHM'));
+            $this->assertSame('16:00', $time());
+            DB::setDefaultConnection('package_current');
+            $attend();
+            $reader->commit();
+        } finally {
+            DB::setDefaultConnection($this->originalConnection);
+            $reader->rollBack();
+        }
+    }
+
+    public function test_a_busy_sibling_retries_the_whole_transaction_without_waiting_under_the_package_lock(): void
+    {
+        $pkg = $this->makePackage();
+        [$a, $b] = [$this->makeMember($pkg), $this->makeMember($pkg)];
+        $first = $this->attendanceLesson($a, '16:00');
+        $other = $this->attendanceLesson($b, '16:00');
+        $this->assertTrue(SessionDeductionService::deductForSession($a, $first));
+
+        $locker = DB::connection('package_current');
+        $locker->beginTransaction();
+        $tries = 0;
+        DB::statement('SET SESSION innodb_lock_wait_timeout = 2');
+        try {
+            $locker->table('ClassSession')->where('id', $first)->lockForUpdate()->first();
+            DB::transaction(function () use (&$tries, $locker, $b, $other, $pkg): void {
+                if (++$tries === 2) {
+                    $this->assertSame(0, DB::table('session_deduction_ledger')->where('class_session_id', $other)->count());
+                    $this->assertSame(-1, (int) DB::table('package_session_ledger')->where('package_id', $pkg)->sum('delta'));
+                    $locker->commit();
+                }
+                try {
+                    $this->assertTrue(SessionDeductionService::deductForSession($b, $other));
+                } catch (\Throwable $e) {
+                    $this->assertTrue(\App\Support\DeadlockRetry::causedBy($e));
+                    $this->assertSame(40001, $e->getCode());
+                    throw $e;
+                }
+            }, \App\Support\DeadlockRetry::ATTEMPTS);
+        } finally {
+            $locker->rollBack();
+        }
+
+        $this->assertSame(2, $tries);
+        $this->assertSame(1, DB::table('session_deduction_ledger')->where('class_session_id', $other)->count());
+        $this->assertSame(-1, (int) DB::table('package_session_ledger')->where('package_id', $pkg)->sum('delta'));
+        $this->assertSame(9, (int) CoursePackage::findOrFail($pkg)->remaining_sessions);
+    }
+
+    public function test_when_the_lesson_stays_locked_no_partial_debit_or_counter_change_survives(): void
+    {
+        $pkg = $this->makePackage();
+        [$a, $b] = [$this->makeMember($pkg), $this->makeMember($pkg)];
+        $first = $this->attendanceLesson($a, '16:00');
+        $other = $this->attendanceLesson($b, '16:00');
+        $this->assertTrue(SessionDeductionService::deductForSession($a, $first));
+        $locker = DB::connection('package_current');
+        $locker->beginTransaction();
+        DB::statement('SET SESSION innodb_lock_wait_timeout = 2');
+        try {
+            $locker->table('ClassSession')->where('id', $first)->lockForUpdate()->first();
+            SessionDeductionService::deductForSession($b, $other);
+            $this->fail('A busy sibling must not be skipped or read from an older snapshot.');
+        } catch (\PDOException $e) {
+            $this->assertSame(40001, $e->getCode());
+            $cause = $e;
+            while (!$cause instanceof \Illuminate\Database\QueryException && $cause->getPrevious()) {
+                $cause = $cause->getPrevious();
+            }
+            $this->assertInstanceOf(\Illuminate\Database\QueryException::class, $cause);
+            $this->assertStringContainsString('nowait', strtolower($cause->getSql()));
+        } finally {
+            $locker->rollBack();
+        }
+        $this->assertSame(0, DB::transactionLevel());
+        $this->assertSame(0, DB::table('session_deduction_ledger')->where('class_session_id', $other)->count());
+        $this->assertSame(-1, (int) DB::table('package_session_ledger')->where('package_id', $pkg)->sum('delta'));
+        $this->assertSame(9, (int) CoursePackage::findOrFail($pkg)->remaining_sessions);
     }
 
     public function test_the_used_up_notice_sees_a_debit_committed_after_the_callers_snapshot(): void

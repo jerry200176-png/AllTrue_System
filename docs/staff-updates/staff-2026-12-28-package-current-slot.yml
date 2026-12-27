@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-28-package-current-slot
+    published_at: "2026-12-28"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 團班改時間和點名
+    summary: 有人改上課時間、另一人同時點名時，系統會依最新時段核對共用堂數。
+    items:
+      - category: fixed
+        text: 同一方案的兩科都出席時，同一天同一時段只扣一堂，分開上課則各扣一堂。
+    source_refs:
+      - "changelog:2026-12-28:package-current-slot"
