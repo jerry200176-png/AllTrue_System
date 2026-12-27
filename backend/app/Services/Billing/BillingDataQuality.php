@@ -44,8 +44,11 @@ final class BillingDataQuality
                 $counts[(int) $row->campus_id][$key] = (int) $row->c;
             }
         }
-        $names = DB::table('Campus')->pluck('name', 'id');
-        // Every campus has a row: a zero is a verified zero, not a missing campus.
+        // Founder 2026-12-27: a campus that is switched off, or a test campus, is not on the scoreboard or in the totals.
+        $off = DB::table('Campus')->where('active', 0)->orWhere('is_test', 1)->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $counts = array_diff_key($counts, array_flip($off));
+        $names = DB::table('Campus')->whereNotIn('id', $off)->pluck('name', 'id');
+        // Every campus in use has a row: a zero is a verified zero, not a missing campus.
         $counts += array_fill_keys($names->keys()->map(fn ($id) => (int) $id)->all(), []);
         ksort($counts);
         $campuses = [];

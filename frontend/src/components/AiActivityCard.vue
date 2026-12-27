@@ -7,7 +7,7 @@
     <p v-if="loading" class="tw:mt-3 tw:mb-0 tw:text-tpl-body" role="status">載入中…</p>
     <p v-else-if="error" class="tw:mt-3 tw:mb-0 tw:text-tpl-body" role="alert" data-testid="aia-error">{{ error }}</p>
     <template v-else-if="report">
-      <p class="tw:mt-3 tw:mb-0 tw:text-tpl-body" data-testid="aia-reads">共記錄 {{ report.reads.total }} 次讀取，其中 {{ report.reads.refused }} 次未成功。</p>
+      <p class="tw:mt-3 tw:mb-0 tw:text-tpl-body" data-testid="aia-reads">{{ readsLine }}</p>
       <details v-if="failureReasons.length" class="tw:mt-2 tw:text-tpl-body">
         <summary class="tw:cursor-pointer">查看原因</summary>
         <ul class="tw:mt-2 tw:mb-0 tw:ps-5" aria-label="未成功的原因">
@@ -65,6 +65,17 @@ const reasons = [
   ['service_error', '服務讀取失敗', '若持續發生，請回報發生時間。'],
   ['unknown', '其他或原因未記錄', '現有紀錄無法判定原因。'],
 ];
+// Founder 2026-12-27 (「AI 讀取那麼多失敗」): most were the AI asking for something that is not there, not the system
+// failing. The first line says which is which; anything without a known reason counts as the system's.
+const GROUP = { invalid_request: 'asked_wrong', not_found: 'asked_wrong', access_denied: 'blocked', credential: 'blocked' };
+const failed = computed(() => {
+  const sums = { system: 0, asked_wrong: 0, blocked: 0 };
+  for (const [key, count] of Object.entries(report.value?.reads?.failure_counts || {})) sums[GROUP[key] || 'system'] += Number(count) || 0;
+  return sums;
+});
+const readsLine = computed(() => `共記錄 ${report.value.reads.total} 次讀取，` + (report.value.reads.failure_counts
+  ? `系統失敗 ${failed.value.system} 次；AI 自己問錯 ${failed.value.asked_wrong} 次；權限或憑證擋下 ${failed.value.blocked} 次。`
+  : `其中 ${report.value.reads.refused} 次未成功。`));
 const failureReasons = computed(() => reasons
   .map(([key, label, action]) => ({ key, label, action, count: report.value?.reads?.failure_counts?.[key] || 0 }))
   .filter(({ count }) => count > 0));

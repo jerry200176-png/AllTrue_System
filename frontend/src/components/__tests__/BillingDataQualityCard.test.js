@@ -29,6 +29,16 @@ describe('帳務資料品質', () => {
     expect(w.findAll('th').map((th) => th.text())).toEqual(['分校', '0 元卻標成已繳的帳單', '開立超過 60 天還沒收齊的帳單']);
   });
 
+  it('puts headquarters\' four campuses first, in their own order', async () => {
+    const row = campus_id => ({ campus_id, campus_name: '', counts: {} });
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ data: { ...REPORT, campuses: [2, 3, 9, 15, 16, 17, 25].map(row) } }) })));
+    const w = mount(BillingDataQualityCard, { props: { token: 't' } });
+    await flushPromises();
+    expect(w.findAll('[data-testid^="bdq-campus-"]').map(tr => tr.attributes('data-testid'))).toEqual(
+      [15, 17, 9, 16, 2, 3, 25].map(id => `bdq-campus-${id}`),
+    );
+  });
+
   it('says so when the request fails', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 403, json: async () => ({ message: 'Forbidden' }) })));
     const w = mount(BillingDataQualityCard, { props: { token: 't' } });

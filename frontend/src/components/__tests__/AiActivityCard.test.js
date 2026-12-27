@@ -31,12 +31,22 @@ describe('AI 做了什麼', () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ data: { ...REPORT, reads } }) })));
     const w = mount(AiActivityCard, { props: { token: 't' } });
     await flushPromises();
+    // unrecognized has no known reason, so it is the system's: never hidden as the AI's own mistake.
+    expect(w.get('[data-testid="aia-reads"]').text()).toBe('共記錄 3 次讀取，系統失敗 100 次；AI 自己問錯 0 次；權限或憑證擋下 2 次。');
     expect(w.get('details').element.open).toBe(false);
     expect(w.get('summary').text()).toBe('查看原因');
     expect(w.get('[aria-label="未成功的原因"]').findAll('li').map((li) => li.text())).toEqual([
       '權限攔截（2 次）。請使用已授權的查詢範圍。',
       '服務讀取失敗（1 次）。若持續發生，請回報發生時間。',
     ]);
+  });
+
+  it('tells the AI\'s own wrong questions apart from the system failing', async () => {
+    const reads = { ...REPORT.reads, total: 16411, failure_counts: { invalid_request: 141, not_found: 119, credential: 22 } };
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ data: { ...REPORT, reads } }) })));
+    const w = mount(AiActivityCard, { props: { token: 't' } });
+    await flushPromises();
+    expect(w.get('[data-testid="aia-reads"]').text()).toBe('共記錄 16411 次讀取，系統失敗 0 次；AI 自己問錯 260 次；權限或憑證擋下 22 次。');
   });
 
   it('says there were none, and shows a failed request', async () => {

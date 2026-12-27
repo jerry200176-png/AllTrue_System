@@ -67,8 +67,17 @@ final class BillingDataQualityTest extends TestCase
         DB::table('Campus')->insert(['id' => $clean, 'name' => '乾淨分校', 'LineNotifyID' => '', 'Client_ID' => '', 'Client_Secret' => '', 'LIFFID' => '',
             'LIFF_URL' => '', 'URL' => '', 'TelegramURL' => '', 'TeachLIFFID' => '', 'TeachLIFF_URL' => '']);
 
+        // Switched off, or a test campus: off the scoreboard and out of the totals, even with a problem bill.
+        foreach ([78 => ['active' => 0], 79 => ['is_test' => 1]] as $id => $flag) {
+            DB::table('Campus')->insert(['id' => $id, 'name' => '不在用', 'LineNotifyID' => '', 'Client_ID' => '', 'Client_Secret' => '', 'LIFFID' => '',
+                'LIFF_URL' => '', 'URL' => '', 'TelegramURL' => '', 'TeachLIFFID' => '', 'TeachLIFF_URL' => ''] + $flag);
+            $this->bill($this->course($id), ['TotalAmount' => 0, 'Status' => 'paid', 'IssueDate' => '2026-11-01']);
+        }
+
         $data = $this->withToken($this->token('S'))->getJson('/api/v1/admin/billing-data-quality')->assertOk()->json('data');
 
+        $this->assertSame([], array_values(array_intersect([78, 79], array_column($data['campuses'], 'campus_id'))));
+        $this->assertSame(1, $data['totals']['zero_paid_bill']);
         $this->assertSame(['zero_paid_bill', 'unpaid_over_60_days', 'ended_money_pending', 'paid_flag_vs_bill', 'monthly_bill_without_month', 'advance_monthly_bill',
             'bill_course_deleted', 'receipt_payment_missing', 'receipt_on_void_bill', 'items_not_total', 'sessions_over_contract', 'report_pending_14_days'],
             array_column($data['rules'], 'key'));

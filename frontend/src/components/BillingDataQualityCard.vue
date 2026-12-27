@@ -16,7 +16,7 @@
           </TableRow>
         </TableHeader>
         <TableBody>
-          <TableRow v-for="campus in report.campuses" :key="campus.campus_id" :data-testid="`bdq-campus-${campus.campus_id}`">
+          <TableRow v-for="campus in campuses" :key="campus.campus_id" :data-testid="`bdq-campus-${campus.campus_id}`">
             <TableCell>{{ campus.campus_name || `分校 ${campus.campus_id}` }}</TableCell>
             <TableCell v-for="rule in report.rules" :key="rule.key" class="tw:text-right tw:tabular-nums">{{ campus.counts[rule.key] || '—' }}</TableCell>
           </TableRow>
@@ -33,13 +33,17 @@
 <script setup>
 // 帳務中心重整 G2 (Founder 2026-11-16): the scoreboard that says whether each step of the rework worked.
 import { trackedFetch as fetch } from '../lib/loadingBar';
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
 const props = defineProps({ token: { type: String, required: true } });
 const report = ref(null);
 const loading = ref(true);
 const error = ref('');
+// Founder 2026-12-27: headquarters' own four campuses (大安、興隆、新店、木柵) come first; the rest keep the server's order.
+const HQ_FIRST = [15, 17, 9, 16];
+const rank = id => (HQ_FIRST.indexOf(id) + 1) || HQ_FIRST.length + 1;
+const campuses = computed(() => [...(report.value?.campuses || [])].sort((a, b) => rank(a.campus_id) - rank(b.campus_id)));
 
 onMounted(async () => {
   try {
