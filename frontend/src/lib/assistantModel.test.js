@@ -59,6 +59,29 @@ describe('assistantModel (#6468)', () => {
     expect(propose(asked, fields)).toBe('');
   });
 
+  it.each([
+    ['another day', '王小明下週三身體欠佳想休息', { intent: 'leave', student: 0, date: '2026-12-31' }],
+    ['another time', '王小明下週三那堂挪到隔天18:00', { intent: 'reschedule', student: 0, date: '2026-12-30', new_date: '2026-12-31', new_time: '19:00' }],
+    ['the two days swapped', '王小明下週三那堂挪到隔天18:00', { intent: 'reschedule', student: 0, date: '2026-12-31', new_date: '2026-12-30', new_time: '18:00' }],
+    ['the new time as the old one', '王小明下週三那堂挪到隔天18:00', { intent: 'reschedule', student: 0, date: '2026-12-30', time: '18:00', new_date: '2026-12-31' }],
+    ['a day nobody typed', '王小明最近想休息', { intent: 'leave', student: 0, date: '2026-12-30' }],
+    ['a time nobody typed', '王小明下週三想休息', { intent: 'leave', student: 0, date: '2026-12-30', time: '16:00' }],
+    ['an hour for half a day', '王小明下週三下午想休息', { intent: 'leave', student: 0, date: '2026-12-30', time: '16:00' }],
+    ['a time that may be morning or evening', '王小明下週三6點想休息', { intent: 'leave', student: 0, date: '2026-12-30', time: '18:00' }],
+    ['another year', '王小明2027/12/30想休息', { intent: 'leave', student: 0, date: '2026-12-30' }],
+    ['next year', '王小明明年12/30想休息', { intent: 'leave', student: 0, date: '2026-12-30' }],
+  ])('offers nothing when the model answers with %s', (_name, asked, fields) => {
+    expect(propose(asked, fields)).toBe('');
+  });
+
+  it.each([
+    ['王小明 1/1 想休息', { intent: 'leave', date: '2027-01-01' }, '王小明 1/1 請假'],
+    ['王小明明天晚上六點半那堂想休息', { intent: 'leave', date: '2026-12-25', time: '18:30' }, '王小明 12/25 18:30 請假'],
+    ['王小明下週三16:00那堂挪到週五18:00', { intent: 'reschedule', date: '2026-12-30', time: '16:00', new_date: '2027-01-01', new_time: '18:00' }, '王小明 12/30 16:00 改 1/1 18:00'],
+  ])('keeps the right days and times: %s', (asked, fields, sentence) => {
+    expect(propose(asked, { student: 0, ...fields })).toBe(sentence);
+  });
+
   // The rules are run on every sentence, so a wrong button here is one the director could really tap (12/27 review of 1f10d503b).
   const TWO_DAYS = [
     { ...LESSONS[0], teacherName: '林老師' },
@@ -70,17 +93,8 @@ describe('assistantModel (#6468)', () => {
   const offer = (asked, fields, lessons = TWO_DAYS) => proposedSentence(asked, read({ student: 0, ...fields }), TWO_NAMES, lessons, TODAY);
 
   it.each([
-    ['another day', '王小明下週三身體欠佳想休息', { intent: 'leave', date: '2026-12-31' }],
-    ['another time', '王小明下週三那堂挪到隔天18:00', { intent: 'reschedule', date: '2026-12-30', new_date: '2026-12-31', new_time: '19:00' }],
-    ['the two days swapped', '王小明下週三那堂挪到隔天18:00', { intent: 'reschedule', date: '2026-12-31', new_date: '2026-12-30', new_time: '18:00' }],
-    ['the new time as the old one', '王小明下週三那堂挪到隔天18:00', { intent: 'reschedule', date: '2026-12-30', time: '18:00', new_date: '2026-12-31' }],
     ['the two times swapped', '王小明下週三16:00那堂挪到18:00', { intent: 'reschedule', date: '2026-12-30', time: '18:00', new_time: '16:00' }],
-    ['a day nobody typed', '王小明最近想休息', { intent: 'leave', date: '2026-12-30' }],
-    ['a time nobody typed', '王小明下週三想休息', { intent: 'leave', date: '2026-12-30', time: '16:00' }],
-    ['a time that may be morning or evening', '王小明下週三6點想休息', { intent: 'leave', date: '2026-12-30', time: '18:00' }],
-    ['another year', '王小明2027/12/30想休息', { intent: 'leave', date: '2027-12-30' }],
     ['the right day of the wrong year', '王小明12/30想休息', { intent: 'leave', date: '2027-12-30' }],
-    ['next year', '王小明明年12/30想休息', { intent: 'leave', date: '2026-12-30' }],
     ['a day the rules only half read', '王小明大後天想休息', { intent: 'leave', date: '2026-12-26' }],
     ['a student nobody typed', '下週三那堂想休息', { intent: 'leave', date: '2026-12-30' }],
     ['a teacher nobody typed', '王小明下週三找人頂一下', { intent: 'substitute', teacher: 0, date: '2026-12-30' }],
@@ -105,18 +119,10 @@ describe('assistantModel (#6468)', () => {
 
   it.each([
     ['王小明下週三那堂挪到隔天18:00', { intent: 'reschedule', date: '2026-12-30', new_date: '2026-12-31', new_time: '18:00' }, '王小明 12/30 改 12/31 18:00'],
-    ['王小明下週三16:00那堂挪到週五18:00', { intent: 'reschedule', date: '2026-12-30', time: '16:00', new_date: '2027-01-01', new_time: '18:00' }, '王小明 12/30 16:00 改 1/1 18:00'],
     ['挪到下週五18:00，王小明下週三那堂', { intent: 'reschedule', date: '2026-12-30', new_date: '2027-01-01', new_time: '18:00' }, '王小明 12/30 改 1/1 18:00'],
   ])('keeps the right lesson and the right new time: %s', (asked, fields, sentence) => {
     expect(offer(asked, fields)).toBe(sentence);
     expect(parseScheduleSentence(sentence, TWO_DAYS, TODAY)).toMatchObject({ ok: true, lesson: { id: 7 }, newDate: fields.new_date, newStart: '18:00' });
-  });
-
-  it.each([
-    ['王小明 1/1 想休息', { date: '2027-01-01' }, '王小明 1/1 請假'],
-    ['王小明明天晚上六點半那堂想休息', { date: '2026-12-25', time: '18:30' }, '王小明 12/25 18:30 請假'],
-  ])('keeps the right day and time: %s', (asked, fields, sentence) => {
-    expect(offer(asked, { intent: 'leave', ...fields })).toBe(sentence);
   });
 
   // Whatever the model answers, a button only ever says the one true reading.
