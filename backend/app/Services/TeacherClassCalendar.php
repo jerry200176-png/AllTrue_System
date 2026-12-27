@@ -208,6 +208,19 @@ class TeacherClassCalendar
             ->keyBy('id');
     }
 
+    /** The latest non-extra decision owns the minute. Only an unfilled booking needs repair. */
+    public static function missingDatedBookings(): \Illuminate\Database\Query\Builder
+    {
+        return self::latestDatedDecisions()
+            ->leftJoin('schedules as a', 'a.id', '=', 'd.original_schedule_id')
+            ->where('d.status', 'scheduled')
+            ->where(fn ($q) => $q->whereNull('a.schedule_date')->orWhereColumn('a.schedule_date', 'd.schedule_date'))
+            ->whereNotNull('d.end_time')
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('ClassSession as held')
+                ->whereColumn('held.StudentClassID', 'd.student_course_id')->whereColumn('held.SessionDate', 'd.schedule_date')
+                ->whereRaw('LEFT(held.StartTime, 5) = LEFT(d.start_time, 5)'));
+    }
+
     /** Latest non-extra decision per course, date and minute. Consumers select the statuses they need. */
     public static function latestDatedDecisions(): \Illuminate\Database\Query\Builder
     {
@@ -221,19 +234,6 @@ class TeacherClassCalendar
                 ->whereRaw('LEFT(newer.start_time, 5) = LEFT(d.start_time, 5)')
                 ->whereColumn('newer.id', '>', 'd.id')->where('newer.status', '!=', Schedule::STATUS_SUPERSEDED)
                 ->where(fn ($type) => $type->whereNull('newer.type')->orWhere('newer.type', '!=', 'extra')));
-    }
-
-    /** The latest non-extra decision owns the minute. Only an unfilled booking needs repair. */
-    public static function missingDatedBookings(): \Illuminate\Database\Query\Builder
-    {
-        return self::latestDatedDecisions()
-            ->leftJoin('schedules as a', 'a.id', '=', 'd.original_schedule_id')
-            ->where('d.status', 'scheduled')
-            ->where(fn ($q) => $q->whereNull('a.schedule_date')->orWhereColumn('a.schedule_date', 'd.schedule_date'))
-            ->whereNotNull('d.end_time')
-            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('ClassSession as held')
-                ->whereColumn('held.StudentClassID', 'd.student_course_id')->whereColumn('held.SessionDate', 'd.schedule_date')
-                ->whereRaw('LEFT(held.StartTime, 5) = LEFT(d.start_time, 5)'));
     }
 
     /**
