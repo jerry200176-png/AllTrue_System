@@ -279,11 +279,8 @@ final class LessonNotHeld
     }
 
     /**
-     * Sets ClassSession::$notHeld on every row: true when automatic planning must not refill it, that is when it is
-     * cancelled and the last status change on record carries the mark of sign() or of ReleasedClassSession, unless the
-     * lesson that mark names in its place is still there. ClassSession::$releaseMark names that second mark either way.
-     * A restore, or an ordinary cancel after it, is a later change and ends the mark; an edit of the note or the time is not one.
-     *
+     * The last status change must still mark the cancellation. Live replacements spend a release,
+     * but the releaseMark stays on the original so cancelling the replacement can reopen it.
      * @param iterable<ClassSession> $sessions read with id and Status
      */
     public static function flag(iterable $sessions): void
@@ -308,7 +305,7 @@ final class LessonNotHeld
             ->selectRaw("log.session_id, log.id, JSON_UNQUOTE(JSON_EXTRACT(log.new_data, '$.source')) as source")
             ->selectRaw("JSON_UNQUOTE(JSON_EXTRACT(log.new_data, '$." . ReleasedClassSession::REBOOKED_BY . "')) as rebooked_by")
             ->get()->keyBy('session_id');
-        $links = $marked->pluck('rebooked_by')->filter()->unique()->values()->all();
+        $links = $marked->pluck('rebooked_by')->filter()->unique()->all();
         $live = $links === [] ? collect() : DB::table('ClassSession')->whereIn('id', $links)
             ->where('Status', '<>', SessionStatus::CANCELLED)->pluck('id')->flip();
         foreach ($unknown as $id => $session) {
@@ -320,7 +317,7 @@ final class LessonNotHeld
 
     /**
      * @param list<int> $courseIds
-     * @return Collection<int, ClassSession> the lessons of these contracts that automatic planning must not refill
+     * @return Collection<int, ClassSession> the lessons of these contracts that are marked not held
      */
     public static function rowsOf(array $courseIds): Collection
     {
@@ -328,11 +325,8 @@ final class LessonNotHeld
     }
 
     /**
-     * For the calendars that draw the bought lessons without a row: how many of them must not be drawn.
-     *
      * @param list<int> $courseIds
-     * @return array<int, int> contract id => lessons, 0 when all its released ones were booked again; a contract without
-     *         any mark is absent
+     * @return array<int, int> Retain zeroes for rebooked courses; projections still need the live dates.
      */
     public static function countByCourse(array $courseIds): array
     {

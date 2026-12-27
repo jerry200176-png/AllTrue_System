@@ -1544,14 +1544,11 @@ class ScheduleController extends Controller
         // Lock the lesson first and use the active row when an old cancellation shares the start time.
         $current = ClassSession::where('StudentClassID', $courseId)->whereDate('SessionDate', $sessionDate)
             ->where('StartTime', $startTime)->where('Status', '<>', 'cancelled')->lockForUpdate()->first();
-        if ($current) {
-            return;
-        }
+        if ($current) return;
         $course = StudentClass::query()->whereKey($courseId)->lockForUpdate()->firstOrFail();
-        $plan = $booking ? CancelledLessonCapacity::lockPlan($course) : null;
         if ($booking) {
             $target = new ClassSession(['StudentClassID' => $courseId, 'SessionDate' => $sessionDate, 'StartTime' => $startTime]);
-            CancelledLessonCapacity::guard($course, $target, $plan, true);
+            CancelledLessonCapacity::guard($course, $target, CancelledLessonCapacity::lockPlan($course), true);
         }
         $result = app(ClassSessionMaterializationService::class)->upsertSlot([
             'StudentClassID' => $courseId,

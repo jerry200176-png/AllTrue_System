@@ -43,6 +43,7 @@ use App\Services\Scheduling\ClassSessionContractReassigner;
 use App\Services\Scheduling\ContractTeacherChangeCascade;
 use App\Services\Scheduling\DeductionBasis;
 use App\Services\Scheduling\LessonEntitlementCoverageCalculator;
+use App\Services\Scheduling\CancelledLessonCapacity;
 use App\Services\Scheduling\LessonNotHeld;
 use App\Services\Scheduling\ReleasedClassSession;
 use App\Services\FrontendSubjectIdResolver;
@@ -4165,11 +4166,11 @@ class StudentClassController extends Controller
             $selectedTeacher,
             $note
         ) {
-            // Match calendar writes and approval: lock this exact slot, then course, then package.
+            CancelledLessonCapacity::lockStudentForWrite((int) $studentClass->StudentID);
             // Keep the locking read for empty slots too. A retry must reload every row (#3593, #4939).
             $classId = (int) $studentClass->getKey();
             $lockedSlots = $this->addSessionSlot($classId, $sessionDate, $startTime)->lockForUpdate()->get();
-            $studentClass = StudentClass::query()->whereKey($classId)->lockForUpdate()->first();
+            $studentClass = StudentClass::query()->whereKey($classId)->where('StudentID', $studentClass->StudentID)->lockForUpdate()->first();
             if (!$studentClass) {
                 return response()->json(['message' => '找不到此課程，可能已被刪除'], 404);
             }
@@ -4422,11 +4423,7 @@ class StudentClassController extends Controller
         }, DeadlockRetry::ATTEMPTS); // #4939: a deadlocked add-session re-runs instead of a 500
     }
 
-    /**
-     * When the lesson ends (the end sent, else the length sent, else the course's own for that weekday), for the check and the save alike.
-     *
-     * @return array{0: string, 1: bool, 2: ?\Illuminate\Http\JsonResponse} end time, whether it is over, refusal
-     */
+    /** @return array{string, bool, ?\Illuminate\Http\JsonResponse} Same end time, past flag and refusal for preview and save. */
     private function addSessionEnd(StudentClass $course, string $date, string $startTime, array $data): array
     {
         $start = Carbon::parse($date . ' ' . $startTime);
@@ -4886,7 +4883,8 @@ class StudentClassController extends Controller
     {
         $note = (string) $row->Note;
 
-        return !$row->IsContractException && !str_contains($note, '系統調整堂次') && !str_contains($note, '系統加課');
+        return !$row->IsContractException && !in_array($note, ['逐堂手動排課', 'auto-materialized-from-schedule'], true)
+            && !str_contains($note, '系統調整堂次') && !str_contains($note, '系統加課');
     }
 
     /**

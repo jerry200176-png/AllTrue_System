@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\ClassSession;
+use App\Models\CoursePackage;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -26,19 +27,33 @@ final class CancelledLessonConcurrencyTest extends TestCase
         return [
             ['calendar', 'attendance'], ['calendar', 'convert'],
             ['attendance', 'calendar'], ['convert', 'calendar'],
+            ['add', 'calendar'], ['manual', 'calendar'], ['add', 'attendance'], ['manual', 'convert'],
+            ['add', 'convert', true], ['manual', 'attendance', true],
         ];
     }
 
     #[DataProvider('contenders')]
-    public function test_only_one_request_can_use_the_last_place(string $first, string $second): void
+    public function test_only_one_request_can_use_the_last_place(string $first, string $second, bool $shared = false): void
     {
         $timeout = (int) DB::selectOne('SELECT @@innodb_lock_wait_timeout AS t')->t;
         try {
             $this->raceAssertMysqlRr();
             [$course, $lesson] = $this->weekly(1);
+            $booking = $course;
+            if ($shared) {
+                $pool = CoursePackage::create(['student_id' => $course->StudentID, 'campus_id' => $this->campus->id, 'name' => 'Shared',
+                    'class_type' => 'one_on_one', 'billing_mode' => 'count', 'total_sessions' => 1, 'remaining_sessions' => 1,
+                    'used_sessions' => 0, 'rate' => 500, 'rate_unit' => 'session', 'paid' => true, 'stop' => false, 'enabled' => true]);
+                $course->update(['PackageID' => $pool->id]);
+                $booking = $this->course(['PackageID' => $pool->id, 'SubjectID' => 2, 'SessionCount' => 1, 'RemainingSessions' => 1]);
+            }
             $this->cancel($lesson)->assertOk();
             $sign = $this->studySign((int) $course->StudentID);
+            $studentCourse = "/api/v1/student-classes/{$booking->ID}";
+            $slot = ['session_date' => '2027-01-04', 'start_time' => '15:00'];
             $requests = [
+                'add' => [$studentCourse.'/add-session', $slot + ['duration_minutes' => 60]],
+                'manual' => [$studentCourse.'/manual-sessions', $slot],
                 'calendar' => ['/api/v1/schedules', [
                     'student_id' => $course->StudentID, 'teacher_id' => $course->TeacherID, 'student_course_id' => $course->ID,
                     'subject' => 'Math', 'day_of_week' => 7, 'start_time' => '15:00', 'end_time' => '16:00',
@@ -65,12 +80,14 @@ final class CancelledLessonConcurrencyTest extends TestCase
             touch($pause['release']);
             $winner = $this->raceFinish($a);
             $loser = $this->raceFinish($b);
+            if (isset($pool)) $this->assertSame(1, $pool->refresh()->computeRemainingFromLedger());
             $this->assertSame($first === 'convert' ? 200 : 201, $winner['status']);
             $this->assertSame(409, $loser['status']);
             $this->assertSame('booking_quota_full', $loser['code']);
-            $this->assertSame(1, ClassSession::where('StudentClassID', $course->ID)->where('Status', '!=', 'cancelled')->count());
+            $this->assertSame(1, ClassSession::whereIn('StudentClassID', [$course->ID, $booking->ID])->where('Status', '!=', 'cancelled')->count());
             $this->assertSame($first === 'calendar' ? 1 : 0, DB::table('schedules')->where('student_course_id', $course->ID)->count());
-            $this->assertSame($first === 'calendar' ? 1 : 0, (int) $course->refresh()->RemainingSessions);
+            $this->assertSame(in_array($first, ['attendance', 'convert'], true) ? 0 : 1, (int) $course->refresh()->RemainingSessions);
+            if (isset($pool)) $this->assertSame(1, $pool->refresh()->computeRemainingFromLedger());
             $this->assertSame($first === 'convert', (bool) $sign->refresh()->SessionDeducted);
         } finally {
             if (isset($pause)) touch($pause['release']);

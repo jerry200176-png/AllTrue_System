@@ -1065,6 +1065,9 @@ class ClassSessionController extends Controller
 
         try {
             $change = function (StudentClass $studentClass) use ($session, $currentStatus, $newStatus, $data, $authUserId, $role, $campusIds) {
+                if ($currentStatus === 'cancelled' && $newStatus === 'scheduled') {
+                    CancelledLessonCapacity::lockStudentForWrite((int) $studentClass->StudentID);
+                }
                 $session = ClassSession::where('id', $session->id)->lockForUpdate()->first();
                 self::assertAsConfirmed($session, $data);
                 // Every rule above read the status before this lock; a cancel or a mark that committed since then wins (#6627).
@@ -1078,7 +1081,7 @@ class ClassSessionController extends Controller
                     if ((int) $session->StudentClassID !== (int) $studentClass->getKey()) {
                         return response()->json(['message' => '堂次已改掛，請重新整理後再確認。'], 409);
                     }
-                    $studentClass = StudentClass::query()->whereKey($studentClass->getKey())->lockForUpdate()->firstOrFail();
+                    $studentClass = StudentClass::query()->whereKey($studentClass->getKey())->where('StudentID', $studentClass->StudentID)->lockForUpdate()->firstOrFail();
                     $currentCampus = (int) Student::whereKey($studentClass->StudentID)->sharedLock()->value('CampusID');
                     if ($role !== 'super_admin' && !in_array($currentCampus, $campusIds, true)) {
                         return response()->json(['message' => 'Forbidden'], 403);
@@ -1318,9 +1321,11 @@ class ClassSessionController extends Controller
         if ($found instanceof \Symfony\Component\HttpFoundation\Response) {
             return $found;
         }
-        return DB::transaction(function () use ($id, $data, $reason, $request) {
+        $owner = (int) $found[1]->StudentID;
+        return DB::transaction(function () use ($id, $data, $reason, $request, $owner) {
+            CancelledLessonCapacity::lockStudentForWrite($owner);
             $session = ClassSession::query()->where('id', $id)->lockForUpdate()->first();
-            $studentClass = $session ? StudentClass::whereKey($session->StudentClassID)->lockForUpdate()->first() : null;
+            $studentClass = $session ? StudentClass::whereKey($session->StudentClassID)->where('StudentID', $owner)->lockForUpdate()->first() : null;
             if (!$studentClass) {
                 return response()->json(['message' => '找不到對應課程'], 404);
             }
