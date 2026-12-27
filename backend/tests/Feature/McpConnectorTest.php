@@ -940,6 +940,30 @@ class McpConnectorTest extends TestCase
         $this->assertStringContainsString('依日期輪流', $ask($director, '各科輪流排')[0]['text']);
     }
 
+    public function test_director_help_distinguishes_course_procedures_from_live_requests(): void
+    {
+        $director = $this->connect($this->allowedUser())['access_token'];
+        $ask = fn (string $query) => $this->tool($director, 'search_help', ['query' => $query, 'limit' => 1])['results'];
+
+        foreach ([
+            '共用方案還有37堂卻不能再排另一科，怎麼看未來安排' => ['不必跨科轉用', '各科未來安排'],
+            '已付清的單科剩堂怎麼換科' => ['按金額換算', '餘額留在原科'],
+            '固定課表有排課但老師找不到待點名的課' => ['預排待核對', '今日已標記狀態堂次', '不要重複點名'],
+            '已取消的堂次還有扣堂紀錄，要怎麼核對' => ['查看上課紀錄', '先不要重排'],
+        ] as $query => $directions) {
+            $answer = $ask($query);
+            $this->assertCount(1, $answer);
+            foreach ($directions as $direction) {
+                $this->assertStringContainsString($direction, $answer[0]['text']);
+            }
+        }
+
+        foreach (['共用方案現在還剩幾堂', '直接把老師帳號改成主任權限', '先更改這個帳號的權限',
+            'REF_927 共用方案還剩37堂卻排不進另一科', '共用方案還剩37堂卻排不進另一科，單號39471'] as $query) {
+            $this->assertSame([], $ask($query));
+        }
+    }
+
     public function test_search_help_keeps_spaced_chinese_questions_together_without_changing_keyword_search(): void
     {
         $director = $this->connect($this->allowedUser())['access_token'];

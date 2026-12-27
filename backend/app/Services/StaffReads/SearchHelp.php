@@ -17,7 +17,7 @@ final class SearchHelp implements ReadOperation
     {
         $terms = preg_split('/\s+/u', mb_strtolower(mb_substr(trim((string) $input['query']), 0, 100)), -1, PREG_SPLIT_NO_EMPTY) ?: [];
         $limit = min(max((int) ($input['limit'] ?? self::DEFAULT_LIMIT), 1), self::MAX_LIMIT);
-        if ($terms === []) {
+        if ($terms === [] || self::requiresLiveAccess(implode('', $terms))) {
             return ['results' => []];
         }
         $hits = [];
@@ -46,6 +46,18 @@ final class SearchHelp implements ReadOperation
         usort($hits, fn ($a, $b) => [$b[0], $b[1]['date']] <=> [$a[0], $a[1]['date']]);
 
         return ['results' => array_map(fn ($h) => ['title' => $h[1]['title'], 'date' => $h[1]['date'], 'text' => mb_substr($h[1]['text'], 0, 300)], array_slice($hits, 0, $limit))];
+    }
+
+    private static function requiresLiveAccess(string $query): bool
+    {
+        // Looking for a screen that displays a balance is a documented operation.
+        $balance = preg_match('/(?:還剩|還有|剩下|剩餘|可用|剩)(?:堂數)?(?:是|有)?(?:多少|幾)堂/u', $query);
+        if ($balance && !preg_match('/(?:哪裡|在哪|如何|怎麼|可以)(?:看|查)|看得到/u', $query)) {
+            return true;
+        }
+
+        return preg_match('/幫我|替我|請你|直接|麻煩|^請?(?:先|把|將|更改|修改|變更|設定)/u', $query)
+            && preg_match('/(?:改|開|調整|設定|升級|移除).{0,16}(?:權限|管理員|主任帳號)|(?:權限|帳號).{0,8}(?:改成|改為|調高|開放|提升)/u', $query);
     }
 
     /**
@@ -89,7 +101,13 @@ final class SearchHelp implements ReadOperation
         }
         preg_match_all('/(?=(\p{sc=Han}{4}))/u', $question, $phrases);
         $long = array_unique($phrases[1]);
-        preg_match_all('/[a-z0-9_]+/', $question, $literal);
+        // In a scheduling problem a stated remaining lesson count is context. Leave codes,
+        // prices, dates, and numbers in other contexts subject to the usual literal check.
+        $literalText = $question;
+        if (preg_match('/(?:排|轉)不(?:進|了|過)|(?:不能|無法)(?:再|繼續)?(?:排|轉)/u', $question)) {
+            $literalText = preg_replace('/((?:還有|剩下|還剩|剩餘|剩)\h*)[1-9][0-9]{0,2}\h*(?=堂)/u', '$1', $question);
+        }
+        preg_match_all('/[a-z0-9_]+/', $literalText, $literal);
         // A question cue like 什麼時候 can match an unrelated article all by itself.
         $subject = array_diff($terms, ['什麼', '麼時', '時候', '怎麼', '如何', '在哪', '哪裡', '可以', '能不', '不能', '怎樣']);
         $minimum = max(3, (int) ceil(count($terms) * 0.4));
