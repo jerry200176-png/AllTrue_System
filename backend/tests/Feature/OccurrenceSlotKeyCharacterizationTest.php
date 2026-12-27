@@ -373,6 +373,99 @@ class OccurrenceSlotKeyCharacterizationTest extends TestCase
         $this->assertSame('planned_covered', $this->previewStates($ctx['course'])[$key]);
     }
 
+    public function test_ct5_receiver_move_to_next_week_does_not_rebook_the_source_series(): void
+    {
+        $ctx = $this->seedSeries();
+        $original = $ctx['course'];
+        $other = $this->makeCourse($ctx['student'], $ctx['teacher']);
+        $lesson = $ctx['tue'];
+        $this->api($ctx['token'])->postJson("/api/v1/class-sessions/{$lesson->id}/reassign-contract", [
+            'new_student_class_id' => $other, 'reason' => 'ct5 before move',
+        ])->assertOk();
+        $this->reschedule($ctx['token'], $other, self::TUE, '2026-07-21')->assertOk();
+        $source = $this->previewStates($original);
+        $this->assertSame('planned_covered', $source['2026-07-21|16:30'], 'the new owner moved this lesson, not the next occurrence');
+        $this->assertSame('exists', $source[self::TUE.'|16:30']);
+        $this->assertSame('exists', $this->previewStates($other)['2026-07-21|16:30']);
+        $this->reschedule($ctx['token'], $other, '2026-07-21', '2026-07-28')->assertOk();
+        $source = $this->previewStates($original);
+        $this->assertSame('exists', $source[self::TUE.'|16:30']);
+        $this->assertSame('planned_covered', $source['2026-07-21|16:30']);
+        $this->assertSame('planned_covered', $source['2026-07-28|16:30']);
+        DB::table('ClassSession')->where('id', $lesson->id)->update(['Status' => 'cancelled']);
+        $this->assertSame('planned_covered', $this->previewStates($original)[self::TUE.'|16:30']);
+    }
+
+    public function test_ct5_receiver_moves_after_a_weekly_rebuild_keep_the_actual_transfer_minute(): void
+    {
+        $ctx = $this->seedSeries();
+        $original = $ctx['course'];
+        $other = $this->makeCourse($ctx['student'], $ctx['teacher']);
+        $lesson = $ctx['tue'];
+        DB::table('StudentClass')->where('ID', $original)->update(['week1' => 3, 'time1' => '16:30:00']);
+        DB::table('ClassSession')->where('id', $lesson->id)->update([
+            'SessionDate' => self::WED, 'OriginalSessionDate' => '2026-07-28', 'OriginalStartTimeHM' => '16:30',
+        ]);
+        $this->api($ctx['token'])->postJson("/api/v1/class-sessions/{$lesson->id}/reassign-contract", [
+            'new_student_class_id' => $other, 'reason' => 'ct5 changed before transfer',
+        ])->assertOk();
+        $this->reschedule($ctx['token'], $other, self::WED, '2026-07-21')->assertOk();
+        $source = $this->previewStates($original);
+        $this->assertSame('exists', $source[self::WED.'|16:30'], 'preserve the handoff, not the birth or current day');
+        $this->assertSame('planned_covered', $source['2026-07-28|16:30']);
+        $this->assertSame('planned_covered', $source['2026-07-21|16:30']);
+    }
+
+    public function test_ct5_moves_by_three_owners_do_not_spend_the_last_owners_week_on_the_first_course(): void
+    {
+        $ctx = $this->seedSeries();
+        $original = $ctx['course'];
+        $middle = $this->makeCourse($ctx['student'], $ctx['teacher']);
+        $other = $this->makeCourse($ctx['student'], $ctx['teacher']);
+        $lesson = $ctx['tue'];
+        DB::table('StudentClass')->where('ID', $original)->update(['week1' => 3, 'time1' => '16:30:00']);
+        DB::table('ClassSession')->where('id', $lesson->id)->update([
+            'SessionDate' => self::WED, 'OriginalSessionDate' => '2026-07-28', 'OriginalStartTimeHM' => '16:30',
+        ]);
+        $this->reschedule($ctx['token'], $original, self::WED, self::THU)->assertOk();
+        $move = fn (int $dest) => $this->api($ctx['token'])->postJson("/api/v1/class-sessions/{$lesson->id}/reassign-contract", [
+            'new_student_class_id' => $dest, 'reason' => 'ct5 after move',
+        ])->assertOk();
+        $move($middle);
+        $this->reschedule($ctx['token'], $middle, self::THU, '2026-07-17')->assertOk();
+        $move($other);
+        $this->reschedule($ctx['token'], $other, '2026-07-17', '2026-07-21')->assertOk();
+        $source = $this->previewStates($original);
+        $this->assertSame('exists', $source[self::WED.'|16:30']);
+        $this->assertSame('planned_covered', $source['2026-07-21|16:30']);
+        $this->assertSame('planned_covered', $source['2026-07-28|16:30']);
+        $this->assertSame('exists', $this->previewStates($other)['2026-07-21|16:30']);
+    }
+
+
+    public function test_ct5_an_intermediate_owners_booking_uses_its_own_transfer_time(): void
+    {
+        $ctx = $this->seedSeries();
+        $middle = $this->makeCourse($ctx['student'], $ctx['teacher']);
+        $last = $this->makeCourse($ctx['student'], $ctx['teacher']);
+        $id = $ctx['tue']->id;
+        $move = fn (int $dest) => $this->api($ctx['token'])->postJson("/api/v1/class-sessions/{$id}/reassign-contract", [
+            'new_student_class_id' => $dest, 'reason' => 'ct5 successive switches',
+        ])->assertOk();
+        $move($middle);
+        Carbon::setTestNow(now()->addHour());
+        $this->reschedule($ctx['token'], $middle, self::TUE, self::WED)->assertOk();
+        Carbon::setTestNow(now()->addHour());
+        $move($last);
+        Carbon::setTestNow(now()->addHour());
+        $this->reschedule($ctx['token'], $last, self::WED, '2026-07-21')->assertOk();
+        $this->assertSame('exists', $this->previewStates($middle)[self::TUE.'|16:30'], 'a later handoff cannot erase the middle course decision');
+        foreach ([$ctx['course'], $middle] as $owner) {
+            $this->assertSame('planned_covered', $this->previewStates($owner)['2026-07-21|16:30']);
+        }
+    }
+
+
     public function test_ct5_consecutive_transfers_keep_a_move_on_its_own_series_only(): void
     {
         $ctx = $this->seedSeries();

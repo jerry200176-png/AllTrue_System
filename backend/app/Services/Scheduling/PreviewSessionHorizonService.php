@@ -277,7 +277,7 @@ final class PreviewSessionHorizonService
             ->where(fn ($q) => $q->whereBetween('SessionDate', $range)->orWhereBetween('OriginalSessionDate', $range))
             ->get(['id', 'SessionDate', 'StartTime', 'OriginalSessionDate', 'OriginalStartTimeHM']);
         [$incoming, $outgoing] = $this->transfers($studentClassId);
-        [$keys, $linked] = $this->linkedOrigins($studentClassId, $range, array_keys($outgoing));
+        [$keys, $linked] = $this->linkedOrigins($studentClassId, $range, $outgoing);
         foreach ($rows as $r) {
             $keys[self::minute($r->SessionDate, $r->StartTime)] = true;
             // An incoming lesson's birth slot belongs to the source, not the receiving contract.
@@ -327,7 +327,7 @@ final class PreviewSessionHorizonService
      * A rescheduled marker by itself could be a stale decision. Never count a makeup as a series lesson.
      *
      * @param  array{string,string}  $range
-     * @param  list<int>  $outgoing
+     * @param  array<int,object>  $outgoing
      * @return array{array<string,true>,array<int,true>} reserved minutes and lessons with a linked decision
      */
     private function linkedOrigins(int $course, array $range, array $outgoing): array
@@ -337,19 +337,34 @@ final class PreviewSessionHorizonService
             ->get(['id', 'schedule_date', 'start_time', 'original_schedule_id'])->keyBy('id');
         if ($anchors->isEmpty()) return [[], []];
 
-        $destinations = TeacherClassCalendar::latestDatedDecisions()
+        $moves = TeacherClassCalendar::latestDatedDecisions()
             ->where('d.student_course_id', $course)
-            ->whereIn('d.status', ['scheduled', 'leave'])->whereNotNull('d.original_schedule_id')
+            ->whereIn('d.status', ['scheduled', 'leave'])->whereNotNull('d.original_schedule_id');
+        $destinations = (clone $moves)
             ->join('ClassSession as cs', function ($join) {
                 $join->on('cs.SessionDate', '=', 'd.schedule_date')
                     ->whereRaw('SUBSTRING(cs.StartTime,1,5) = SUBSTRING(d.start_time,1,5)');
             })
-            // The decision remains with its source when the exact lesson changes owner.
             // Do not restrict this lookup to the visible range. Both dates can be outside it.
-            ->where(fn ($q) => $q->where('cs.StudentClassID', $course)->orWhereIn('cs.id', $outgoing))
+            ->where('cs.StudentClassID', $course)
             ->where(self::liveLesson(...))
             ->get(['d.original_schedule_id', 'd.created_at as assigned', 'cs.id as session_id',
                 'cs.created_at as lesson_created', 'cs.OriginalSessionDate', 'cs.OriginalStartTimeHM']);
+        if ($outgoing) {
+            // Join to the exact minute *at handoff*. A later lesson moved by a receiving
+            // contract can now be on a different day or outside this preview altogether.
+            $byMinute = $moves->get(['d.original_schedule_id', 'd.created_at', 'd.schedule_date', 'd.start_time'])
+                ->keyBy(fn ($move) => self::minute($move->schedule_date, $move->start_time));
+            foreach ($outgoing as $exit) {
+                $move = $byMinute->get(self::minute($exit->SessionDate, $exit->StartTime));
+                if (!$move || ($exit->handed_at && $move->created_at > $exit->handed_at)) continue;
+                $destinations->push((object) [
+                    'session_id' => $exit->id, 'lesson_created' => $exit->lesson_created, 'assigned' => $move->created_at,
+                    'original_schedule_id' => $move->original_schedule_id, 'OriginalSessionDate' => $exit->OriginalSessionDate,
+                    'OriginalStartTimeHM' => $exit->OriginalStartTimeHM,
+                ]);
+            }
+        }
         $keys = [];
         $linked = [];
         foreach ($destinations as $dest) {
@@ -406,9 +421,11 @@ final class PreviewSessionHorizonService
             ->where(self::liveLesson(...))
             ->orderBy('a.id')
             ->get(['cs.id', 'cs.StudentClassID', 'cs.SessionDate', 'cs.StartTime', 'cs.OriginalSessionDate', 'cs.OriginalStartTimeHM',
+                'cs.created_at as lesson_created', 'a.created_at as handed_at',
                 'a.old_student_class_id', 'a.new_student_class_id', 'src.StudentID as from_student', 'dest.StudentID as to_student']);
         $incoming = [];
         $outgoing = [];
+        $trails = [];
         foreach ($rows->groupBy('id') as $chain) {
             $row = $chain->first();
             $id = (int) $row->id;
@@ -424,14 +441,62 @@ final class PreviewSessionHorizonService
                 $owner = (int) $step->new_student_class_id;
             }
             if ($owner !== $current) continue;
-            if ($current !== $course) {
-                $outgoing[$id] = $row;
-            } elseif ($origin === $course) {
-                unset($incoming[$id]);
-            }
+            if ($current === $course && $origin === $course) unset($incoming[$id]);
+            // A may move its lesson, switch to B, then B may move it before
+            // switching to C. Bound each decision by that owner's own handoff.
+            $exit = $chain->firstWhere('old_student_class_id', $course);
+            if (!$exit) continue;
+            $outgoing[$id] = clone $row;
+            $outgoing[$id]->handed_at = $exit->handed_at;
+            $trails[$id] = $chain->reverse()->values()->all();
         }
 
+        $this->recoverHandoffs($course, $trails, $outgoing);
+
         return [$incoming, $outgoing];
+    }
+
+    /**
+     * Reassigning a contract leaves the date untouched. Undo only audited changes
+     * on the receiving owners, walking back from the live minute by session ID.
+     * Read just the slot fields in one batch. No notes or operator details.
+     *
+     * @param  array<int,list<object>>  $trails  newest owner first
+     * @param  array<int,object>  $outgoing
+     */
+    private function recoverHandoffs(int $course, array $trails, array $outgoing): void
+    {
+        if (!$trails) return;
+        $events = DB::table('schedule_audit_logs')->whereIn('session_id', array_keys($trails))
+            ->where('action_type', 'update')->orderByDesc('id')
+            ->get(['session_id', 'created_at',
+                'old_data->StudentClassID as old_course', 'new_data->StudentClassID as new_course',
+                'old_data->SessionDate as old_date', 'new_data->SessionDate as new_date',
+                'old_data->StartTime as old_time', 'new_data->StartTime as new_time'])
+            ->groupBy('session_id');
+        foreach ($trails as $id => $steps) {
+            $exit = $outgoing[$id];
+            $index = 0;
+            foreach ($events->get($id, []) as $event) {
+                if (!$event->new_date || !$event->new_time || (int) $event->old_course !== (int) $event->new_course
+                    || !preg_match('/^\d{4}-\d{2}-\d{2}$/D', (string) $event->old_date)
+                    || !preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/D', (string) $event->old_time)) continue;
+                $before = self::minute($event->old_date, $event->old_time);
+                $after = self::minute($event->new_date, $event->new_time);
+                if ($before === $after) continue;
+                if ($after !== self::minute($exit->SessionDate, $exit->StartTime)) break;
+                // Some owners never changed the date. Skip only those legs. Never
+                // walk back across the source's own move (resolved by linkedOrigins).
+                while (isset($steps[$index]) && (int) $steps[$index]->new_student_class_id !== (int) $event->new_course) {
+                    if ((int) $steps[$index]->old_student_class_id === $course) break 2;
+                    $index++;
+                }
+                $leg = $steps[$index] ?? null;
+                if (!$leg || ($leg->handed_at && $event->created_at < $leg->handed_at)) break;
+                $exit->SessionDate = $event->old_date;
+                $exit->StartTime = $event->old_time;
+            }
+        }
     }
 
     private function loadPackageRemaining(int $packageId): int
