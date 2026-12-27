@@ -4,7 +4,7 @@ updates:
     audiences:
       - director
     importance: major
-    title: 自己改不了的特殊狀況，回報給總部幫你改
+    title: 改不了的狀況，回報總部幫你改
     summary: 已入帳要改金額、某幾堂實際上課時間不同、舊系統資料要搬進來，請用「意見與建議」回報，總部會直接幫你改好。
     items:
       - category: added
