@@ -1784,12 +1784,11 @@ function applyDeepLinkFromUrl() {
     }
     const authorizedPages = authorizedNavigationPages();
     const linkedPage = deepLinkTargetPage(window.location.search);
-    // A moved page asks for the page it moved to, with its tab set now: a staff-mode switch below rewrites the URL to it.
-    const requestedPage = retiredPageTarget(linkedPage);
+    const requestedPage = navigationTarget(linkedPage);
     if (requestedPage && !authorizedPages.has(requestedPage)) {
       const ctx = routeContextSwitch(requestedPage);
       if (ctx.action === 'switch') {
-        void autoSwitchForPage(requestedPage, ctx.context);
+        void autoSwitchForPage(linkedPage, ctx.context);
         return;
       }
     }
@@ -1846,6 +1845,10 @@ function clearCalendarNavigationContext() {
 }
 
 // A moved page (當月學收 → 帳務中心 > 月對帳表): its menu tab, old ?app_page= links and bookmarks open the new place.
+function navigationTarget(page) {
+  return MOVED_PAGES[page]?.page ?? page;
+}
+
 function retiredPageTarget(page) {
   const moved = MOVED_PAGES[page];
   if (!moved) return page;
@@ -2066,16 +2069,16 @@ const pageScroll = new Map();
 const pageCacheRevision = ref(0);
 
 function setActivePage(page, { history = 'push', preserveInboxContext = false } = {}) {
-  page = retiredPageTarget(page);
   if (page === 'truefit') {
     openTrueFitWorkspace();
     return;
   }
-  const routeCtx = routeContextSwitch(page);
+  const routeCtx = routeContextSwitch(navigationTarget(page));
   if (routeCtx.action === 'switch') {
     void autoSwitchForPage(page, routeCtx.context);
     return;
   }
+  page = retiredPageTarget(page);
   closeSidebarMore(false);
   closeMoreMenu(false);
   dashboardReturnContext.value = null;
@@ -2218,7 +2221,9 @@ async function switchStaffMode(nextMode, { page = null } = {}) {
     userProfile.value = { ...userProfile.value, role: normalized };
   }
   const home = normalized === 'teacher' ? 'teacher-home' : 'director';
-  active.value = page && authorizedNavigationPages().has(page) ? page : home;
+  // The synchronous role watcher discarded the previous visit. Resolve only the
+  // authorized shortcut's static tab now, before the URL loses its original page.
+  active.value = page && authorizedNavigationPages().has(navigationTarget(page)) ? retiredPageTarget(page) : home;
   // URL must match the new context before /me reload re-reads it, or the deep-link
   // handler would see a page from the old mode and switch straight back.
   syncAppPageUrl(active.value, {
