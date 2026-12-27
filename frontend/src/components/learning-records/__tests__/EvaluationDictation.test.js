@@ -81,6 +81,12 @@ describe('EvaluationDictation', () => {
     }
   });
 
+  it('does not ask a test browser: the headless one crashes the page on that question', async () => {
+    vi.stubGlobal('navigator', { webdriver: true });
+    expect((await open()).listen().exists()).toBe(false);
+    expect(OnDevice.available).not.toHaveBeenCalled();
+  });
+
   it('waits for the last words before it fills the form', async () => {
     const { w, listen, fill } = await open();
     await listen().trigger('click');
