@@ -228,6 +228,69 @@ class VerifyBugReproductionsTest extends TestCase
         }
     }
 
+    public function test_past_unmarked_unknown_sign_in_owner_cannot_clear_the_lesson(): void
+    {
+        $course = $this->course();
+        $id = $this->classSession($course, 'scheduled', now()->subDay()->toDateString());
+        \App\Models\StudentSignIn::create([
+            'StudentID' => 0, 'StudentClassID' => null, 'ClassSessionID' => $id,
+            'SignInDT' => now()->subDay(), 'SignOutDT' => now()->subDay()->addHours(2), 'Status' => 'leave', 'SessionDeducted' => false,
+        ]);
+        $key = 'past_unmarked_lesson';
+        $row = $this->condition($key);
+        $this->assertSame('INCOMPLETE', $row['state']);
+        $this->assertSame(1, $row['unevaluated']);
+        $this->assertSame(0, $row['count']);
+
+        DB::table('StudentSingIn')->where('ClassSessionID', $id)->update(['VoidedAt' => now()]);
+        $this->assertSame(1, $this->condition($key)['count']);
+    }
+
+    public function test_past_unmarked_missing_course_or_missing_debit_owner_is_counted_once_per_lesson(): void
+    {
+        $course = $this->course(['Stop' => 1]);
+        $day = now()->subDays(4)->toDateString();
+        $id = $this->classSession($course, 'scheduled', $day);
+        $missing = $course + 100000;
+        $this->assertFalse(DB::table('StudentClass')->where('ID', $missing)->exists());
+        \Illuminate\Support\Facades\Schema::withoutForeignKeyConstraints(function () use ($id, $missing, $day): void {
+            $this->classSession($missing, 'scheduled', $day);
+            $this->classSession($missing, 'scheduled', now()->toDateString());
+            $this->classSession($missing, 'cancelled', now()->subDays(6)->toDateString());
+            DB::table('session_deduction_ledger')->insert([
+                'student_class_id' => $missing, 'class_session_id' => $id, 'event_type' => 'deduct',
+                'source' => 'attendance', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        });
+        $key = 'past_unmarked_lesson';
+        $row = $this->condition($key);
+        $this->assertSame(2, $row['unevaluated']);
+        $this->assertSame('INCOMPLETE', $row['state']);
+        $this->assertSame(0, $row['count']);
+        $this->assertSame($row, $this->condition($key));
+    }
+
+    public function test_past_unmarked_same_student_other_contract_cannot_mask_a_lesson_or_inflate_uncertainty(): void
+    {
+        $course = $this->course();
+        $owner = DB::table('StudentClass')->where('ID', $course)->value('StudentID');
+        $other = $this->course(['StudentID' => $owner]);
+        $id = $this->classSession($course, 'scheduled', now()->subDays(2)->toDateString());
+        $this->classSession($course, 'scheduled', now()->subDay()->toDateString());
+        \App\Models\StudentSignIn::create([
+            'StudentID' => $owner, 'StudentClassID' => $other, 'ClassSessionID' => $id,
+            'SignInDT' => now()->subDays(2), 'SignOutDT' => now()->subDays(2)->addHours(2), 'Status' => 'leave', 'SessionDeducted' => false,
+        ]);
+        DB::table('session_deduction_ledger')->insert([
+            'student_class_id' => $other, 'class_session_id' => $id, 'event_type' => 'deduct',
+            'source' => 'attendance', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $row = $this->condition('past_unmarked_lesson');
+        $this->assertSame(1, $row['unevaluated']);
+        $this->assertSame(1, $row['count']);
+        $this->assertSame(1, $row['detail']['active']);
+    }
+
     public function test_past_unmarked_failed_read_is_incomplete_and_does_not_disclose_diagnostics(): void
     {
         $this->app->bind(\App\Services\Scheduling\PastUnmarkedLessonCensus::class, static function () {
