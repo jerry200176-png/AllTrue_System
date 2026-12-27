@@ -159,9 +159,60 @@ class NightlyBugCountsHealthTest extends TestCase
         return $this->withToken($token)->getJson('/api/v1/health/detailed');
     }
 
+    /** @param array<string,mixed> $changes */
+    private function reminderResult(CarbonImmutable $at, array $changes = [], string $status = 'success', ?string $stamp = null): void
+    {
+        $row = $changes + [
+            'key' => 'closed_course_in_reminders', 'state' => 'OPEN-CLEARED', 'enforced' => false,
+            'count' => 0, 'unevaluated' => 0, 'census_error' => 0,
+            'detail' => ['student_id' => self::PRIVATE_TEXT, 'unpaid' => 1234],
+        ];
+        file_put_contents(SchedulerEvidence::outputPath(self::JOB, $at), json_encode([
+            'as_of' => $stamp ?? $at->subSecond()->toIso8601String(), 'regressed' => 0, 'conditions' => [$row],
+        ]));
+        SchedulerEvidence::recordCompletion(self::JOB, $status, $at);
+    }
+
+    public function test_reminder_week_preserves_gaps_partial_counts_and_repeated_observations_without_details(): void
+    {
+        $last = $this->ranAt;
+        $zero = ['count' => 0, 'complete' => true];
+        $partial = ['count' => null, 'complete' => false];
+        $this->reminderResult($last->subDays(7), ['count' => 7, 'state' => 'OPEN']);
+        $this->reminderResult($last->subDays(6));
+        // No run five days ago. Never fill the gap from an older observation.
+        $this->reminderResult($last->subDays(4), ['state' => 'INCOMPLETE', 'census_error' => 1]);
+        $this->reminderResult($last->subDays(3), ['state' => 'INCOMPLETE', 'unevaluated' => 1]);
+        $this->reminderResult($last->subDays(2), ['state' => 'OPEN', 'count' => 2, 'truncated' => true]);
+        foreach ([$last->subDay(), $last] as $at) {
+            $this->reminderResult($at, ['state' => 'OPEN', 'count' => 2]);
+        }
+        $two = ['count' => 2, 'complete' => true];
+        $this->assertSame([
+            $zero, null, $partial, $partial, ['count' => 2, 'complete' => false], $two, $two,
+        ], NightlyBugCounts::closedCourseWeek($last->utc()));
+    }
+
+    public function test_reminder_week_rejects_inconsistent_dates_and_discarded_or_unreadable_results(): void
+    {
+        $at = $this->ranAt;
+        $this->reminderResult($at->subDays(6), ['key' => 'package_over_debit']);
+        $this->reminderResult($at->subDays(5), [], 'success', $at->subDays(6)->toIso8601String());
+        $this->reminderResult($at->subDays(4), [], 'timed_out');
+        $this->reminderResult($at->subDays(3), ['enforced' => true]);
+        $this->reminderResult($at->subDays(2), ['count' => '0']);
+        $this->reminderResult($at->subDay());
+        file_put_contents(SchedulerEvidence::ledgerPath($at->subDay()), "bad json\n", FILE_APPEND);
+        $this->reminderResult($at);
+        $this->assertSame(array_fill(0, 7, null), NightlyBugCounts::closedCourseWeek($at->subSecond()));
+        SchedulerEvidence::recordCompletion(self::JOB, 'failed', $at->addMinute());
+        $this->assertSame(array_fill(0, 7, null), NightlyBugCounts::closedCourseWeek($at->addHour()));
+    }
+
     private function cleanArtifacts(): void
     {
-        foreach ([$this->ranAt, $this->ranAt->addDay()] as $day) {
+        for ($i = -7; $i <= 1; $i++) {
+            $day = $this->ranAt->addDays($i);
             @unlink(SchedulerEvidence::ledgerPath($day));
             @unlink(SchedulerEvidence::outputPath(self::JOB, $day));
         }

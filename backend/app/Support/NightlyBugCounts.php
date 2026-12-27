@@ -38,25 +38,104 @@ final class NightlyBugCounts
         return ['status' => 'unavailable'];
     }
 
+    /**
+     * #6187: seven Taipei dates ending on the snapshot day, oldest first.
+     * null = no trustworthy observation. Partial counts are lower bounds.
+     * Never run the census or expose its per-record diagnostic data.
+     *
+     * @return list<array{count:int|null,complete:bool}|null>
+     */
+    public static function closedCourseWeek(CarbonImmutable $at): array
+    {
+        $now = $at->setTimezone(SchedulerEvidence::TIMEZONE);
+        $days = [];
+        for ($back = 6; $back >= 0; $back--) {
+            try {
+                $days[] = self::reminderDay($now->subDays($back), $now);
+            } catch (\Throwable) {
+                $days[] = null;
+            }
+        }
+
+        return $days;
+    }
+
+    /** @return array{count:int|null,complete:bool}|null */
+    private static function reminderDay(CarbonImmutable $day, CarbonImmutable $now): ?array
+    {
+        $finished = self::completedAt($day, successfulOnly: true);
+        if (!is_string($finished) || $finished > $now->toIso8601String()) {
+            return null;
+        }
+        $output = SchedulerEvidence::validatedBugOutput(SchedulerEvidence::outputPath(self::JOB, $day), self::MAX_BYTES, true);
+        if ($output === null) {
+            return null;
+        }
+        $result = json_decode($output, true);
+        $stamp = $result['as_of'] ?? null;
+        if (!self::onDate($stamp, $day) || $stamp > $finished) {
+            return null;
+        }
+        foreach ($result['conditions'] as $row) {
+            if ($row['key'] !== 'closed_course_in_reminders') {
+                continue;
+            }
+            if (($row['enforced'] ?? null) !== false || !isset($row['census_error'], $row['unevaluated'])) {
+                return null;
+            }
+            $complete = $row['census_error'] === 0 && $row['unevaluated'] === 0 && !($row['truncated'] ?? false);
+            $count = $row['count'];
+            if ($row['state'] !== ($count > 0 ? 'OPEN' : ($complete ? 'OPEN-CLEARED' : 'INCOMPLETE'))) {
+                return null;
+            }
+
+            return ['count' => $complete || $count > 0 ? $count : null, 'complete' => $complete];
+        }
+
+        return null;
+    }
+
+    private static function onDate(mixed $stamp, CarbonImmutable $day): bool
+    {
+        return is_string($stamp) && str_starts_with($stamp, $day->toDateString())
+            && preg_match('/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\+08:00$/D', $stamp) === 1;
+    }
+
     /** Completion time of the day's last run; null = no run recorded, false = the ledger cannot be trusted. */
-    private static function completedAt(CarbonImmutable $day): string|false|null
+    private static function completedAt(CarbonImmutable $day, bool $successfulOnly = false): string|false|null
     {
         $path = SchedulerEvidence::ledgerPath($day);
         if (!is_file($path)) {
             return null;
         }
-        $lines = @file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-        if ($lines === false) {
-            return false;
+        if ($successfulOnly) {
+            $raw = is_link($path) ? false : @file_get_contents($path, false, null, 0, self::MAX_BYTES + 1);
+            if ($raw === false || strlen($raw) > self::MAX_BYTES) {
+                return false;
+            }
+            $lines = explode("\n", $raw);
+        } else {
+            $lines = @file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+            if ($lines === false) {
+                return false;
+            }
         }
         $found = null;
         foreach ($lines as $line) {
+            if ($line === '' || $line === "\r") {
+                continue;
+            }
             $entry = json_decode($line, true);
             if (!is_array($entry)) {
                 return false;
             }
             if (($entry['job_key'] ?? $entry['job'] ?? null) === self::JOB) {
                 $found = $entry['completed_at'] ?? false;
+                if ($successfulOnly && (!self::onDate($found, $day)
+                    || ($entry['status'] ?? null) !== 'succeeded'
+                    || ($entry['output_file'] ?? null) !== basename(SchedulerEvidence::outputPath(self::JOB, $day)))) {
+                    $found = false;
+                }
             }
         }
         if ($found === null) {
