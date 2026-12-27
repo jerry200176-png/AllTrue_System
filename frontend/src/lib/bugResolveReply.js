@@ -42,8 +42,9 @@ export function missingResolveReplyPhrases(text, serverOutcomes) {
 }
 
 // Match BugReportService::asksForRetest, using the server's outcome labels.
-export const RESOLVE_RETEST = /(?:^|[，,。！？!?；;：:\r\n])[ \t　]*(?:(?:請[您你]?|麻煩[您你]|(?:但|也)?可以)[ \t　]*(?:先|再|協助|幫忙|親自|實際|有空時|重新登入後|(?:到|回到|在|前往)\p{Script=Han}{1,24}(?:頁面|畫面)後?|(?:回到|在)原(?:本的)?(?:畫面|頁面)後?)*(?:重試|再試|試一次|重測|實測|重新操作一次|重新整理(?:頁面)?|更新頁面|確認(?:一次\p{Script=Han}{1,24}是否(?:正確|正常|已修好|(?:已)?恢復正常)|(?:一次)?(?:是否(?:已)?(?:恢復正常|修好)|能否正常使用|已修好|(?=[，,。！？!?；;\s]|$))))|(?:重新整理(?:頁面)?|更新頁面)後(?:確認|重試|再試|試一次))/u;
-const RETEST_DELIVERY_STATUS = /(?:^|[，,。！？!?；;：:\r\n]|但(?:是)?|不過)[ \t　]*(?:(?:目前|現在|我們|這個問題|問題|課表|(?:本次)?(?:更新|修正|修復|功能))[ \t　]*)*(?:(?<unfixed>(?:尚未|仍未|還沒(?:有)?|未|沒有)(?:完成)?修(?:好|復|正|完)?(?![好復正完的]))|(?<undeployed>(?:尚未|仍未|還沒(?:有)?|未|沒有)(?:上線|部署)(?!的)|(?:等(?:待|到)?|待)(?:修正|更新|修復|新?版本|新版)?(?:上線|部署)後)|(?<logged>(?<onlyLogged>僅|只(?:是)?)?已(?:經|先)?記錄)|(?<fixed>已(?:經)?(?:修好|修復|修正))(?<alsoShipped>了?(?:並(?:已)?|且(?:已)?)?(?:上線|部署))?|(?<shipped>已(?:經)?(?:上線|部署)))/gu;
+export const RESOLVE_RETEST = /(?:^|[，,。！？!?；;：:\r\n])[ \t　]*(?:(?:請(?:[ \t　]*(?:[您你]|老師|主任|家長))?|麻煩[ \t　]*(?:[您你]|老師|主任|家長)|(?:但|也)?(?:[您你][ \t　]*(?:(?:現在|也)[ \t　]*)?)?可以)[ \t　]*(?:先|再|協助|幫忙|親自|實際|有空時|重新登入後|(?:到|回到|在|前往)\p{Script=Han}{1,24}(?:頁面|畫面)後?|(?:回到|在)原(?:本的)?(?:畫面|頁面)後?)*(?:重試|再試|試一次|重測|實測|重新操作一次|(?:重新整理(?:頁面)?|更新頁面)後(?:確認|重試|再試|試一次)|確認(?:一次\p{Script=Han}{1,24}是否(?:正確|正常|已修好|(?:已)?恢復正常)|(?:一次)?(?:是否(?:已)?(?:恢復正常|修好)|能否正常使用|已修好|(?=[，,。！？!?；;\s]|$))))|(?:重新整理(?:頁面)?|更新頁面)後(?:確認|重試|再試|試一次))/u;
+const RETEST_DELIVERY_STATUS = /(?:^|[，,。！？!?；;：:\r\n]|但(?:是)?|不過)[ \t　]*(?:(?:目前|現在|我們|這個問題|問題|課表|(?:本次)?(?:更新|修正|修復|功能))[ \t　]*)*(?:(?<unfixed>(?:尚未|仍未|還沒(?:有)?|未|沒有)(?:完成)?修(?:好|復|正|完)?(?![好復正完的])|(?:這個問題|問題)[ \t　]*(?:還在|仍在|(?:仍(?:然)?|依(?:然|舊))存在)(?=[，,。！？!?；;：:\s]|$))|(?<undeployed>(?:尚未|仍未|還沒(?:有)?|未|沒有)(?:上線|部署)(?!的)|(?:等(?:待|到)?|待)(?:修正|更新|修復|新?版本|新版)?(?:上線|部署)後)|(?<logged>(?<onlyLogged>僅|只(?:是)?)?已(?:經|先)?記錄)|(?<fixed>已(?:經)?(?:修好|修復|修正))(?<alsoShipped>了?(?:並(?:已)?|且(?:已)?)?(?:上線|部署))?|(?<shipped>已(?:經)?(?:上線|部署)))/gu;
+const RETEST_REPLY_RETRACTION = /(?:^|[，,。！？!?；;：:\r\n])(?:我們|我)?(?:剛才|剛剛)?(?:不小心)?(?:發錯|貼錯)(?:回報單|單|訊息|留言|回覆)[，,。；;：:\r\n]*(?:請(?:您|你|老師|主任|家長)?先?忽略|請勿理會)(?:(?:剛才|剛剛|上面|這則)的?(?:留言|訊息|回覆|邀請))?(?=[，,。！？!?；;：:\r\n]|$)/u;
 const RETEST_PROHIBITION = /(?:^|[，,。！？!?；;：:\r\n]|但(?:是)?|不過)[ \t　]*(?:(?:目前|現在|暫時|請[您你]?|麻煩[您你]|先|有空時|重新登入後|重新整理(?:頁面)?後|(?:到|回到|在|前往)\p{Script=Han}{1,24}(?:頁面|畫面)後?)[ \t　]*)*(?:勿|別(?!的|人)|不要|不用|不必|無須|無需|禁止|不能|不可|不可以|不需要)[^，,。！？!?；;：:\r\n]{0,24}(?:重試|再試|試一次|重測|實測|再測|重新整理|更新頁面|重新操作一次|再確認|確認一次)/u;
 // A hold cancels an earlier invitation even without a new test verb or a sentence-ending action.
 // Keep a test account/data reference and a completed notification distinct from that hold.
@@ -60,13 +61,22 @@ const RETEST_WITHDRAWAL = new RegExp(
     + '|' + RETEST_ACTION.source + /(?:的?(?:通知|邀請|要求|訊息|請求|指示|動作))?(?:請|暫時|先|已經|已){0,3}/u.source + RETEST_STOP.source + /(?:了|吧|喔)?(?=[，,。.!！?？、；;：:\s]|$)/u.source,
   'u',
 );
-const RETEST_OUTCOME_REFERENCE = /(?:[「『“"'‘【《\x5b\x60]|(?:按(?:下|一下)?|點(?:擊|選)?|選擇)(?:下方的?|下列的?)?)[ \t　]*/u;
+const RETEST_OUTCOME_CONTROL = /(?:按(?:下|一下)?|點(?:擊|選)?|選擇)(?:下方的?|下列的?)?/u;
+const RETEST_OUTCOME_QUOTE = /[「『“"'‘【《\x5b\x60]/u;
+const RETEST_OUTCOME_REFERENCE = '(?:' + RETEST_OUTCOME_QUOTE.source + '|' + RETEST_OUTCOME_CONTROL.source + ')[ \t　]*';
 
 function withoutOutcomeReferences(text, outcomes) {
-  const labels = [outcomes.confirm, outcomes.reopen]
-    .map((label) => label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-    .join('|');
-  return text.replace(new RegExp(RETEST_OUTCOME_REFERENCE.source + '(?:' + labels + ')', 'gu'), ' ');
+  const [confirm, reopen] = [outcomes.confirm, outcomes.reopen]
+    .map((label) => label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  // Preserve an explicit confirmation step linked directly to the refresh.
+  const refreshAndConfirm = new RegExp(
+    /((?:重新整理(?:頁面)?|更新頁面)後)[ \t　]*/u.source + RETEST_OUTCOME_CONTROL.source
+      + '[ \t　]*' + RETEST_OUTCOME_QUOTE.source + '?[ \t　]*' + confirm
+      + /(?=[」』”"'’】》\x5d\x60，,。！？!?；;：:\s]|$)/u.source,
+    'gu',
+  );
+  return text.replace(refreshAndConfirm, '$1確認')
+    .replace(new RegExp(RETEST_OUTCOME_REFERENCE + '(?:' + confirm + '|' + reopen + ')', 'gu'), ' ');
 }
 
 function hasRetestBlocker(instructions) {
@@ -74,7 +84,8 @@ function hasRetestBlocker(instructions) {
   if (RETEST_PROHIBITION.test(instructions)
     || RETEST_PAUSED.test(compact)
     || RETEST_WAIT.test(compact)
-    || RETEST_WITHDRAWAL.test(compact)) return true;
+    || RETEST_WITHDRAWAL.test(compact)
+    || RETEST_REPLY_RETRACTION.test(compact)) return true;
 
   // Follow the latest statement about each stage. A repair can be complete before it ships.
   let fixPending = false;

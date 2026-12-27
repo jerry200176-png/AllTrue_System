@@ -87,6 +87,8 @@ describe('resolve reply template (GitHub #3750)', () => {
   it('ignores button labels supplied by the running backend even when they contain retest words', () => {
     const labels = { confirm: '確認 (OK)', reopen: '重試？' };
     expect(resolveReplyAddition('請按「確認 (OK)」，不行請按「重試？」。', labels)).toBe('');
+    expect(isRetestInvitation('請重新整理後按「確認 (OK)」。', labels)).toBe(true);
+    expect(isRetestInvitation('請重新整理後按「重試？」。', labels)).toBe(false);
   });
 
   it('reports which outcome a reply is missing', () => {

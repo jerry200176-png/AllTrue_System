@@ -225,6 +225,8 @@ describe('staff resolution drafts', () => {
     '請待我們確認再操作。',
     '今天的聯絡窗口是教務處。',
     '正常請按「確認已修好」，仍有問題請按「問題仍存在」。',
+    '已修好並上線。功能已關閉，請重新整理頁面。正常請按「確認已修好」，仍有問題請按「問題仍存在」。',
+    '已修好並上線。請再試一次。更正：剛剛發錯單，請忽略。正常請按「確認已修好」，仍有問題請按「問題仍存在」。',
   ])('does not append an invitation to an ambiguous update: %s', async text => {
     await openForStaff();
     await page.get('#report-status-next').setValue('resolved');
@@ -249,7 +251,7 @@ describe('staff resolution drafts', () => {
     expect(submit().element.disabled).toBe(true);
     expect(addBugComment).not.toHaveBeenCalled();
 
-    const corrected = `已修好並上線。請到課表頁面再試一次。${outcomes}`;
+    const corrected = `已修好並上線。請主任有空時再試一次。${outcomes}`;
     await draft().setValue(corrected);
     expect(page.find('#report-comment-draft-hint').exists()).toBe(false);
     expect(submit().element.disabled).toBe(false);

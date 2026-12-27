@@ -113,7 +113,18 @@ test.describe('resolve reply preview', () => {
       await expect(reply).toHaveValue(body);
       await expect(complete).toHaveCount(0);
       await expect(send).toBeEnabled();
+      const choices = '正常請按「結果正確」，仍有問題請按「仍需處理」。';
+      for (const invitation of ['請老師再試一次。', '請主任有空時再試一次。', '您可以再試一次了。']) {
+        const text = '修正已上線。' + invitation + choices;
+        await reply.fill(text);
+        await expect(send).toBeEnabled();
+        await expect(complete).toHaveCount(0);
+        await expect(reply).toHaveValue(text);
+      }
       for (const text of [
+        '功能已關閉，請重新整理頁面。' + choices,
+        '請再試一次。抱歉，問題還在，我們繼續查。' + choices,
+        '請再試一次。更正：剛剛發錯單，請忽略。' + choices,
         '請暫停測試，等我通知。',
         '今天的聯絡窗口是教務處。',
         '等我們處理好再試。',
