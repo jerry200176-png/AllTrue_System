@@ -312,13 +312,105 @@ class BugReporterTimeoutTest extends TestCase
         foreach ($cases as $case) {
             [$name, $body, $asksForRetest] = $case;
             self::assertSame($asksForRetest, BugReportService::asksForRetest($body), $name);
-            $bug = $this->makeResolvedBug($admin->id, $reporter->id, $resolvedAt, true);
-            BugReportComment::query()->where('bug_report_id', $bug->id)->update(['body' => $body]);
+            $bug = $this->makeResolvedBug($admin->id, $reporter->id, $resolvedAt, true, $body);
             // A fifth flag distinguishes a valid historical draft from a proven delivery.
             if ($case[4] ?? $asksForRetest) $eligibleIds[] = $bug->id;
         }
 
         $this->assertEqualsCanonicalizing($eligibleIds, array_column(BugReportService::listEligibleForReporterTimeout(7), 'bug_id'));
+    }
+
+    public function test_6720_a_draft_starts_its_wait_when_published_and_a_noop_does_not_reset_it(): void
+    {
+        Carbon::setTestNow('2026-07-18 12:00:00');
+        [$admin, $reporter] = $this->seedUsers();
+        $bug = $this->makeResolvedBug($admin->id, $reporter->id, now()->subDays(8), true);
+        $body = '已修好並上線。請老師再試一次。正常請按確認已修好，否則按問題仍存在。';
+        $draft = Carbon::withTestNow(now()->subDays(7), fn () => BugReportService::addComment($bug->id, $admin->id, $body, true));
+        self::assertContains($bug->id, array_column(BugReportService::listEligibleForReporterTimeout(3), 'bug_id'));
+        $url = "/api/v1/bugs/{$bug->id}/comments/{$draft->id}/visibility";
+        $publishedAt = now();
+        $this->withToken($this->tokenFor($admin))->patchJson($url, ['is_internal_note' => false])->assertOk();
+        self::assertSame('not_eligible', BugReportService::closeByReporterTimeout($bug->id, $admin->id, false, 3)['code'] ?? null);
+        self::assertTrue($draft->fresh()->created_at->eq($draft->created_at));
+        self::assertSame([], BugReportService::getDetail($bug->id)['evidence']);
+        Carbon::setTestNow($publishedAt->copy()->addHours(72)->subSecond());
+        BugReportService::updateCommentVisibility($bug->id, $draft->id, false, $admin->id);
+        self::assertSame('not_eligible', BugReportService::closeByReporterTimeout($bug->id, $admin->id, false, 3)['code'] ?? null);
+        Carbon::setTestNow(now()->addSecond());
+        $eligible = collect(BugReportService::listEligibleForReporterTimeout(3))->keyBy('bug_id');
+        self::assertSame($publishedAt->toIso8601String(), $eligible->get($bug->id)['retest_requested_at'] ?? null);
+        $proof = $bug->evidence()->where('metadata->comment_id', $draft->id)->sole();
+        self::assertSame($admin->id, (int) $proof->verified_by);
+        self::assertStringNotContainsString($body, json_encode($proof->metadata, JSON_UNESCAPED_UNICODE));
+        self::assertSame('closed', BugReportService::closeByReporterTimeout($bug->id, $admin->id, false, 3)['action']);
+    }
+
+    public function test_6720_a_newly_visible_withdrawal_supersedes_a_higher_id_invitation_in_the_same_second(): void
+    {
+        Carbon::setTestNow('2026-07-18 12:00:00');
+        [$admin, $reporter] = $this->seedUsers();
+        $bug = $this->makeResolvedBug($admin->id, $reporter->id, now()->subDays(8), true);
+        $hold = Carbon::withTestNow(now()->subDays(15), fn () => BugReportService::addComment($bug->id, $admin->id, '先不要再試。', true));
+        BugReportService::addComment($bug->id, $admin->id, '請再試一次。');
+        BugReportService::updateCommentVisibility($bug->id, $hold->id, false, $admin->id);
+        Carbon::setTestNow(now()->addDays(4));
+        self::assertSame('not_eligible', BugReportService::closeByReporterTimeout($bug->id, $admin->id, false, 3)['code'] ?? null);
+        BugReportService::addComment($bug->id, $admin->id, '請老師再試一次。');
+        Carbon::setTestNow(now()->addDays(3));
+        self::assertSame('would_close', BugReportService::closeByReporterTimeout($bug->id, $admin->id, true, 3)['action']);
+        BugReportService::addComment($bug->id, $reporter->id, '還有問題');
+        self::assertSame('not_eligible', BugReportService::closeByReporterTimeout($bug->id, $admin->id, false, 3)['code'] ?? null);
+    }
+
+    public function test_6720_republishing_an_old_invitation_restarts_the_wait_then_a_same_second_withdrawal_stops_it(): void
+    {
+        Carbon::setTestNow('2026-07-18 12:00:00');
+        [$admin, $reporter] = $this->seedUsers();
+        $bug = $this->makeResolvedBug($admin->id, $reporter->id, now()->subDays(8), true);
+        $original = $bug->comments()->sole();
+        $hold = BugReportService::addComment($bug->id, $admin->id, '請先等通知。');
+        BugReportService::updateCommentVisibility($bug->id, $original->id, true, $admin->id);
+        BugReportService::updateCommentVisibility($bug->id, $original->id, false, $admin->id);
+        self::assertSame('not_eligible', BugReportService::closeByReporterTimeout($bug->id, $admin->id, true, 3)['code'] ?? null);
+        $at = now()->addDays(3);
+        self::assertContains($bug->id, array_column(BugReportService::listEligibleForReporterTimeout(3, $at), 'bug_id'));
+        foreach ([$original, $hold] as $protected) {
+            try { BugReportService::updateCommentVisibility($bug->id, $protected->id, true, $admin->id); self::fail('reply hidden'); }
+            catch (\DomainException $e) { self::assertSame('cannot_hide_reply_while_resolved', $e->getMessage()); }
+        }
+        BugReportService::addComment($bug->id, $admin->id, '請先等通知。');
+        self::assertNotContains($bug->id, array_column(BugReportService::listEligibleForReporterTimeout(3, $at), 'bug_id'));
+    }
+
+    public function test_6720_an_unproven_historical_invitation_cannot_inherit_an_older_deadline(): void
+    {
+        Carbon::setTestNow('2026-07-18 12:00:00');
+        [$admin, $reporter] = $this->seedUsers();
+        $bug = $this->makeResolvedBug($admin->id, $reporter->id, now()->subDays(8), true);
+        BugReportComment::create(['bug_report_id' => $bug->id, 'author_user_id' => $admin->id,
+            'body' => '請再試一次。', 'is_internal_note' => false, 'created_at' => now()->subDays(7)]);
+        self::assertSame('not_eligible', BugReportService::closeByReporterTimeout($bug->id, $admin->id, false, 3)['code'] ?? null);
+    }
+
+    public function test_6720_publication_proof_failure_rolls_back_creation_and_visibility_change(): void
+    {
+        [$admin, $reporter] = $this->seedUsers();
+        $bug = $this->makeResolvedBug($admin->id, $reporter->id, now()->subDays(8), true);
+        $draft = BugReportService::addComment($bug->id, $admin->id, '請再試一次。', true);
+        $event = 'eloquent.creating: ' . \App\Models\BugReportEvidence::class;
+        \Illuminate\Support\Facades\Event::listen($event, static fn () => throw new \RuntimeException('synthetic failure'));
+        try {
+            foreach ([fn () => BugReportService::addComment($bug->id, $admin->id, '請再試一次。'),
+                fn () => BugReportService::updateCommentVisibility($bug->id, $draft->id, false, $admin->id)] as $publish) {
+                try { $publish(); self::fail('missing publication proof'); }
+                catch (\RuntimeException $e) { self::assertSame('synthetic failure', $e->getMessage()); }
+            }
+        } finally {
+            \Illuminate\Support\Facades\Event::forget($event);
+        }
+        self::assertTrue($draft->fresh()->is_internal_note);
+        self::assertSame(2, $bug->comments()->count());
     }
 
     public function test_legacy_draft_does_not_backdate_delivery_or_identify_a_support_author(): void
@@ -424,12 +516,8 @@ class BugReporterTimeoutTest extends TestCase
         Carbon::setTestNow(Carbon::parse('2026-07-18 12:00:00'));
         [$admin, $reporter] = $this->seedUsers();
         $resolvedAt = Carbon::parse('2026-07-01 12:00:00');
-        $oldAsk = $this->makeResolvedBug($admin->id, $reporter->id, $resolvedAt, true);
-        BugReportComment::query()->where('bug_report_id', $oldAsk->id)
-            ->update(['created_at' => $resolvedAt->copy()->subDays(2)]);
-        $lateAsk = $this->makeResolvedBug($admin->id, $reporter->id, $resolvedAt, true);
-        BugReportComment::query()->where('bug_report_id', $lateAsk->id)
-            ->update(['created_at' => Carbon::parse('2026-07-17 12:00:00')]);
+        $oldAsk = $this->makeResolvedBug($admin->id, $reporter->id, $resolvedAt, true, askedAt: $resolvedAt->copy()->subDays(2));
+        $lateAsk = $this->makeResolvedBug($admin->id, $reporter->id, $resolvedAt, true, askedAt: Carbon::parse('2026-07-17 12:00:00'));
 
         $ids = array_column(BugReportService::listEligibleForReporterTimeout(7), 'bug_id');
         $this->assertNotContains($oldAsk->id, $ids);
@@ -443,13 +531,7 @@ class BugReporterTimeoutTest extends TestCase
         [$admin, $reporter] = $this->seedUsers();
         $resolvedAt = Carbon::parse('2026-07-01 12:00:00');
         $bug = $this->makeResolvedBug($admin->id, $reporter->id, $resolvedAt, true);
-        BugReportComment::create([
-            'bug_report_id' => $bug->id,
-            'author_user_id' => $admin->id,
-            'body' => '請再試一次',
-            'is_internal_note' => false,
-            'created_at' => Carbon::parse('2026-07-16 12:00:00'),
-        ]);
+        $this->comment($bug, $admin->id, Carbon::parse('2026-07-16 12:00:00'), false, '請再試一次');
 
         $ids = array_column(BugReportService::listEligibleForReporterTimeout(7), 'bug_id');
         $this->assertNotContains($bug->id, $ids);
@@ -996,13 +1078,7 @@ class BugReporterTimeoutTest extends TestCase
 
     private function comment(BugReport $bug, int $authorId, Carbon $at, bool $internal = false, string $body = '訊息'): void
     {
-        BugReportComment::create([
-            'bug_report_id' => $bug->id,
-            'author_user_id' => $authorId,
-            'body' => $body,
-            'is_internal_note' => $internal,
-            'created_at' => $at,
-        ]);
+        Carbon::withTestNow($at, fn () => BugReportService::addComment($bug->id, $authorId, $body, $internal));
     }
 
     private function makeTriagedBug(int $adminId, int $reporterId, Carbon $askedAt, bool $publicAsk = true): BugReport
@@ -1046,7 +1122,7 @@ class BugReporterTimeoutTest extends TestCase
         return [$user, $reporter];
     }
 
-    private function makeResolvedBug(int $adminId, int $reporterId, Carbon $resolvedAt, bool $withEvidence): BugReport
+    private function makeResolvedBug(int $adminId, int $reporterId, Carbon $resolvedAt, bool $withEvidence, string $body = '請再試一次', ?Carbon $askedAt = null): BugReport
     {
         $bug = BugReport::create([
             'CampusID' => 1,
@@ -1056,13 +1132,7 @@ class BugReporterTimeoutTest extends TestCase
             'severity' => 'low',
             'status' => 'resolved',
         ]);
-        BugReportComment::create([
-            'bug_report_id' => $bug->id,
-            'author_user_id' => $adminId,
-            'body' => '請再試一次',
-            'is_internal_note' => false,
-            'created_at' => $resolvedAt,
-        ]);
+        $this->comment($bug, $adminId, $askedAt ?? $resolvedAt, false, $body);
         $note = $withEvidence
             ? '[resolution_evidence]{"production_revision":"662960e5","resolver_user_id":'.$adminId.',"resolved_at":"'.$resolvedAt->toIso8601String().'"}'
             : 'fixed in chat';
