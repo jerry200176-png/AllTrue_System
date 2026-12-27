@@ -490,6 +490,8 @@ final class PreviewSessionHorizonService
     {
         if (!$trails) return [];
         $unknown = [];
+        $candidates = [];
+        $candidateDates = [];
         $events = DB::table('schedule_audit_logs')->whereIn('session_id', array_keys($trails))
             ->where('action_type', 'update')->orderByDesc('id')
             ->get(['session_id', 'created_at',
@@ -502,6 +504,7 @@ final class PreviewSessionHorizonService
             $dates = [(string) $exit->SessionDate, (string) $exit->OriginalSessionDate];
             $broken = false;
             $index = 0;
+            $lastRewoundOwner = 0;
             foreach ($events->get($id, []) as $event) {
                 if ((int) $event->old_course !== (int) $event->new_course) continue;
                 if ($event->old_date === $event->new_date && $event->old_time === $event->new_time) continue;
@@ -528,18 +531,46 @@ final class PreviewSessionHorizonService
                 $exit->SessionDate = $event->old_date;
                 $exit->StartTime = $event->old_time;
                 $dates[] = (string) $event->old_date;
+                $lastRewoundOwner = $index;
             }
 
-            // A weekly rebuild can change weekdays independently of a transfer.
-            // When two weeks compete for the same weekday, the receiver's live
-            // week (or a partial rewind) cannot prove which week was handed off.
+            if ($broken) {
+                $unknown[$id] = $dates;
+                continue;
+            }
             $birth = $exit->OriginalSessionDate;
             $clock = $exit->OriginalStartTimeHM;
-            $competing = $birth && $clock
-                && self::minute($birth, $clock) !== self::minute($exit->SessionDate, $exit->StartTime)
-                && Carbon::parse($birth)->dayOfWeekIso === Carbon::parse($exit->SessionDate)->dayOfWeekIso
-                && in_array(Carbon::parse($birth)->dayOfWeekIso, $weekdays, true);
-            if ($broken || $competing) $unknown[$id] = $dates;
+            $minute = self::minute($exit->SessionDate, $exit->StartTime);
+            if (!$birth || !$clock || self::minute($birth, $clock) === $minute) continue;
+            $birthDay = Carbon::parse($birth)->dayOfWeekIso;
+            $exitDay = Carbon::parse($exit->SessionDate)->dayOfWeekIso;
+            if (!in_array($birthDay, $weekdays, true) || !in_array($exitDay, $weekdays, true)) continue;
+            if ($birthDay === $exitDay) {
+                $unknown[$id] = $dates;
+                continue;
+            }
+            // A weekly rebuild can change weekdays before handoff. Check whether a
+            // receiver moved TO the proposed handoff minute without a matching audit.
+            $candidateDates[$exit->SessionDate] = true;
+            foreach (array_slice($steps, $lastRewoundOwner, null, true) as $i => $step) {
+                $candidates[$step->new_student_class_id][$minute][] = [
+                    $id, $dates, $step->handed_at, $steps[$i - 1]->handed_at ?? null,
+                ];
+                if ((int) $step->old_student_class_id === $course) break;
+            }
+        }
+        if ($candidates) {
+            $arrivals = TeacherClassCalendar::latestDatedDecisions()
+                ->whereIn('d.student_course_id', array_keys($candidates))->whereIn('d.schedule_date', array_keys($candidateDates))
+                ->whereIn('d.status', ['scheduled', 'leave', 'rescheduled'])->whereNotNull('d.original_schedule_id')
+                ->get(['d.student_course_id', 'd.schedule_date', 'd.start_time', 'd.created_at']);
+            foreach ($arrivals as $move) {
+                $minute = self::minute($move->schedule_date, $move->start_time);
+                foreach ($candidates[$move->student_course_id][$minute] ?? [] as [$id, $dates, $from, $until]) {
+                    if ($move->created_at && (($from && $move->created_at < $from) || ($until && $move->created_at > $until))) continue;
+                    $unknown[$id] = $dates;
+                }
+            }
         }
 
         return $unknown;

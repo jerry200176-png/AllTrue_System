@@ -380,15 +380,20 @@ class OccurrenceSlotKeyCharacterizationTest extends TestCase
             'entry does not reach the current minute' => ['discontinuous'],
             'older update missing' => ['partial'],
             'invalid calendar day' => ['invalid'],
+            'missing update to another contract weekday' => ['missing', '2026-07-22'],
+            'older update to another contract weekday missing' => ['partial', '2026-07-22'],
         ];
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('incompleteTransferHistory')]
-    public function test_ct5_unproven_transfer_cannot_borrow_the_receivers_week(string $defect): void
+    public function test_ct5_unproven_transfer_cannot_borrow_the_receivers_week(string $defect, string $destination = '2026-07-21'): void
     {
         $ctx = $this->seedSeries();
         $original = $ctx['course'];
         $other = $this->makeCourse($ctx['student'], $ctx['teacher']);
+        if ($destination === '2026-07-22') {
+            DB::table('StudentClass')->whereIn('ID', [$original, $other])->update(['week1' => 3, 'time1' => '16:30:00']);
+        }
         $lesson = $ctx['tue'];
         DB::table('ClassSession')->where('id', $lesson->id)->update([
             'OriginalSessionDate' => self::TUE, 'OriginalStartTimeHM' => '16:30',
@@ -396,7 +401,10 @@ class OccurrenceSlotKeyCharacterizationTest extends TestCase
         $this->api($ctx['token'])->postJson("/api/v1/class-sessions/{$lesson->id}/reassign-contract", [
             'new_student_class_id' => $other, 'reason' => 'ct5 old incomplete transfer',
         ])->assertOk();
-        $this->reschedule($ctx['token'], $other, self::TUE, '2026-07-21')->assertOk();
+        $this->reschedule($ctx['token'], $other, self::TUE, $destination)->assertOk();
+        $source = $this->previewStates($original);
+        $this->assertSame('exists', $source[self::TUE.'|16:30']);
+        $this->assertSame('planned_covered', $source[$destination.'|16:30']);
         $audit = DB::table('schedule_audit_logs')->where('session_id', $lesson->id)->where('action_type', 'update');
         $this->assertGreaterThan(0, (clone $audit)->count());
         if ($defect === 'discontinuous') {
@@ -406,7 +414,7 @@ class OccurrenceSlotKeyCharacterizationTest extends TestCase
         } else {
             $audit->delete();
         }
-        $live = '2026-07-21';
+        $live = $destination;
         if ($defect === 'partial') {
             $this->reschedule($ctx['token'], $other, $live, '2026-07-28')->assertOk();
             $live = '2026-07-28';
