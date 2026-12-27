@@ -378,6 +378,84 @@ class ParentLearningRecordFeedbackTest extends TestCase
         }
     }
 
+    public static function mixedMoves(): array
+    {
+        return [['RT'], ['TR'], ['RTR'], ['TRTR'], ['RC'], ['CR'], ['RCR']];
+    }
+
+    // #6707: R = reassignment, T = session transfer, C = subject cutover. Only R writes the move log.
+    #[\PHPUnit\Framework\Attributes\DataProvider('mixedMoves')]
+    public function test_feedback_follows_mixed_moves_of_the_same_lesson(string $sequence): void
+    {
+        Http::fake();
+        $this->freezeTime();
+        $s = $this->record();
+        $parent = $this->bearer($this->parentToken($s['student_id']));
+        $director = $this->bearer($this->staffToken($this->user('A'), [$s['campus_id']]));
+        $url = $this->parentUrl($s);
+        $id = $this->putJson($url, ['content' => '原留言'], $parent)->assertOk()->json('feedback.id');
+        $source = $s['course_id'];
+        $replacement = null;
+        foreach (str_split($sequence) as $move) {
+            if ($sequence !== 'RTR') $this->travel(2)->seconds();
+            $course = DB::table('StudentClass')->where('ID', $source);
+            $course->update(['ScheduleMode' => 'count', 'rate_unit' => 'session', 'Charge' => 10000]);
+            if ($move === 'C') {
+                $source = $this->postJson("/api/v1/student-classes/{$source}/split-contract", [
+                    'subject' => 'Math', 'teacher_id' => $s['teacher_id'], 'reason' => '跨科轉課',
+                    'start_date' => now()->subDay()->toDateString(),
+                ], $director)->assertCreated()->json('new_course.id');
+                $replacement = $source;
+                $this->assertNotEquals($course->value('SubjectID'), DB::table('StudentClass')->where('ID', $source)->value('SubjectID'));
+                continue;
+            }
+            $target = $this->course($s['student_id'], $s['teacher_id']);
+            DB::table('StudentClass')->where('ID', $target)
+                ->update(['ScheduleMode' => 'count', 'SubjectID' => $course->value('SubjectID')]);
+            if ($move === 'R') {
+                $this->postJson("/api/v1/class-sessions/{$s['session_id']}/reassign-contract",
+                    ['new_student_class_id' => $target, 'reason' => '同生改掛'], $director)->assertOk();
+            } else {
+                $this->postJson("/api/v1/student-classes/{$source}/transfer-sessions",
+                    ['session_ids' => [$s['session_id']], 'target_student_class_id' => $target], $director)->assertOk();
+            }
+            $source = $target;
+        }
+
+        $this->getJson($url, $parent)->assertOk()->assertJsonPath('feedback.id', $id);
+        $this->postJson($url.'/reply', ['content' => '追問'], $parent)->assertOk();
+        $this->getJson('/api/v1/me/unread-feedback-count', $director)->assertOk()->assertJsonPath('count', 1);
+        $this->getJson('/api/v1/learning-record-feedbacks/analytics', $director)->assertOk()
+            ->assertJsonPath('data.summary.approved_records', 1)->assertJsonPath('data.summary.replied_records', 1);
+        $this->assertDatabaseHas('learning_record_feedback_replies', ['feedback_id' => $id, 'content' => '追問']);
+
+        if ($replacement !== null) {
+            DB::table('course_contract_group_members')->where('student_class_id', $replacement)->update(['unlinked_at' => now()]);
+            $this->getJson($url, $parent)->assertStatus(409);
+        } elseif (substr_count($sequence, 'R') === 2) {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            try {
+                $this->assertSame(1, \App\Services\LearningRecordFeedbackScope::unreadForDirector($s['campus_id']));
+                $this->assertCount(1, DB::getQueryLog());
+            } finally {
+                DB::disableQueryLog();
+                DB::flushQueryLog();
+            }
+
+            $first = DB::table('class_session_reassignments')->where('class_session_id', $s['session_id'])->orderBy('id')->first();
+            if ($sequence === 'TRTR') {
+                // Timestamps can arrive out of order. A later timestamp cannot hide a conflicting step.
+                DB::table('class_session_reassignments')->where('id', $first->id)->update(['created_at' => now()->addSecond()]);
+                $this->getJson($url, $parent)->assertOk();
+            }
+            DB::table('StudentClass')->where('ID', $first->new_student_class_id)
+                ->update(['teaching_campus_id' => CampusFactory::new()->create()->id]);
+            $this->getJson($url, $parent)->assertStatus(409);
+            $this->getJson('/api/v1/me/unread-feedback-count', $director)->assertOk()->assertJsonPath('count', 0);
+        }
+    }
+
     public function test_contract_changes_require_the_same_lesson_and_no_conflicting_evidence(): void
     {
         $record = $this->record();
@@ -432,19 +510,31 @@ class ParentLearningRecordFeedbackTest extends TestCase
         $denied();
         $assessment->update(['TeacherID' => $record['teacher_id']]);
 
-        // Both ends appear in the log, but there is no recorded path between them.
+        // A gap may be a same-subject transfer. Never bridge a conflicting owner or subject.
         $intermediate = $this->course($record['student_id'], $record['teacher_id']);
+        $gap = $this->course($record['student_id'], $record['teacher_id']);
         $move->update(['new_student_class_id' => $intermediate]);
         $nextMove = DB::table('class_session_reassignments')->insertGetId([
-            'class_session_id' => $record['session_id'], 'old_student_class_id' => $this->course($record['student_id'], $record['teacher_id']),
+            'class_session_id' => $record['session_id'], 'old_student_class_id' => $gap,
             'new_student_class_id' => $target, 'reason' => '堂次更正', 'created_at' => now(),
         ]);
-        $denied();
+        $this->getJson($url, $parent)->assertOk();
+        foreach ([$intermediate, $gap] as $courseId) {
+            $course = DB::table('StudentClass')->where('ID', $courseId);
+            foreach (['StudentID' => $other['student_id'], 'SubjectID' => 2, 'teaching_campus_id' => $other['campus_id']] as $key => $wrong) {
+                $original = $course->value($key);
+                $course->update([$key => $wrong]);
+                $denied();
+                $course->update([$key => $original]);
+            }
+        }
         DB::table('class_session_reassignments')->where('id', $nextMove)->update(['old_student_class_id' => $intermediate]);
         $this->getJson($url, $parent)->assertOk();
-        // A matching suffix must not hide an earlier move after feedback was submitted.
+        // A matching suffix must not hide a conflicting earlier move after submission.
         $feedback->update(['student_class_id' => $intermediate, 'created_at' => now()->subMinute()]);
+        $source->update(['StudentID' => $other['student_id']]);
         $denied();
+        $source->update(['StudentID' => $record['student_id']]);
         $feedback->update(['student_class_id' => $record['course_id']]);
         DB::table('StudentClass')->where('ID', $intermediate)->update(['StudentID' => $other['student_id']]);
         $denied();

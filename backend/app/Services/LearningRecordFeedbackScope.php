@@ -66,59 +66,75 @@ final class LearningRecordFeedbackScope
         // Prior history can end at the feedback's original contract before submission.
         // A later move, or a different last destination, must pass the full chain check.
         $transfer->whereRaw('COALESCE((
-                SELECT CASE WHEN previous_move.created_at <= lf.created_at AND previous_move.new_student_class_id = lf.student_class_id
+                SELECT CASE WHEN previous_move.created_at < lf.created_at AND previous_move.new_student_class_id = lf.student_class_id
                     THEN 1 ELSE 0 END
                 FROM class_session_reassignments AS previous_move WHERE previous_move.class_session_id = lesson.id
                 ORDER BY previous_move.id DESC LIMIT 1
             ), 1) = 1')
-            ->where(fn ($subject) => $subject->whereColumn('original.SubjectID', 'sc.SubjectID')
-                // A cutover to another subject links the replacement to the original contract group.
-                ->orWhereExists(fn ($group) => $group->selectRaw('1')->from('course_contract_groups as cg')
-                    ->join('course_contract_group_members as src', 'src.group_id', '=', 'cg.id')
-                    ->join('course_contract_group_members as dest', 'dest.group_id', '=', 'cg.id')
-                    ->whereColumn('cg.student_id', 'sc.StudentID')->whereColumn('cg.campus_id', 'st.CampusID')
-                    ->whereColumn('src.student_class_id', 'original.ID')->whereNull('src.unlinked_at')
-                    ->whereColumn('dest.student_class_id', 'sc.ID')->whereNull('dest.unlinked_at')
-                    ->where('dest.relation_type', 'replacement')->whereColumn('dest.effective_from', '<=', 'lesson.SessionDate')));
+            ->where(fn ($gap) => self::sameSubjectOrCutover($gap, 'original', 'sc'));
     }
 
-    /** Validate each recorded move. Contract teacher defaults can change after the lesson. */
+    /** Only a linked replacement can explain a subject change without a reassignment row. */
+    private static function sameSubjectOrCutover(Builder $gap, string $from, string $to): void
+    {
+        $gap->whereColumn("$from.SubjectID", "$to.SubjectID")
+            ->orWhereExists(fn ($group) => $group->selectRaw('1')->from('course_contract_groups as cg')
+                ->join('course_contract_group_members as src', 'src.group_id', '=', 'cg.id')
+                ->join('course_contract_group_members as dest', 'dest.group_id', '=', 'cg.id')
+                ->whereColumn('cg.student_id', 'sc.StudentID')->whereColumn('cg.campus_id', 'st.CampusID')
+                ->whereColumn('src.student_class_id', "$from.ID")->whereNull('src.unlinked_at')
+                ->whereColumn('dest.student_class_id', "$to.ID")->whereNull('dest.unlinked_at')
+                ->where('dest.relation_type', 'replacement')->whereColumn('dest.effective_from', '<=', 'lesson.SessionDate'));
+    }
+
+    /**
+     * Transfers may occur before, between or after recorded moves. Check both ends
+     * of every move, including the gaps between a destination and the next source.
+     */
     private static function reassignedCourse(): Builder
     {
         return DB::table('class_session_reassignments as origin')->selectRaw('1')
             ->whereColumn('origin.class_session_id', 'lesson.id')
-            ->whereColumn('origin.old_student_class_id', 'lf.student_class_id')
             ->whereColumn('origin.created_at', '>=', 'lf.created_at')
-            // An unrelated former owner cannot become the origin via a later visit to that contract.
-            // Timestamps have second precision, so earlier moves in the submission second may precede the feedback.
+            // Log IDs order the moves, even within a second. Never skip a conflicting prefix.
             ->whereNotExists(function ($earlier) {
                 $earlier->selectRaw('1')->from('class_session_reassignments as earlier')
                     ->whereColumn('earlier.class_session_id', 'lesson.id')
                     ->whereColumn('earlier.id', '<', 'origin.id')
-                    ->whereColumn('earlier.created_at', '>', 'lf.created_at');
+                    ->where(fn ($time) => $time->whereNull('earlier.created_at')
+                        ->orWhereColumn('earlier.created_at', '>=', 'lf.created_at'));
             })
             ->whereNotExists(function ($invalid) {
                 $invalid->selectRaw('1')->from('class_session_reassignments as step')
                     ->whereColumn('step.class_session_id', 'lesson.id')
                     ->whereColumn('step.id', '>=', 'origin.id')
-                    ->where(function ($q) {
-                        // Every destination is the next source, ending at the live lesson contract.
-                        $q->whereRaw('step.new_student_class_id <> COALESCE((
-                            SELECT next_move.old_student_class_id FROM class_session_reassignments AS next_move
-                            WHERE next_move.class_session_id = step.class_session_id AND next_move.id > step.id
-                            ORDER BY next_move.id LIMIT 1
-                        ), sc.ID)')
-                            ->orWhereNotExists(function ($owner) {
-                                $owner->selectRaw('1')->from('StudentClass as source_course')
-                                    ->join('StudentClass as target_course', 'target_course.ID', '=', 'step.new_student_class_id')
-                                    ->whereColumn('source_course.ID', 'step.old_student_class_id')
-                                    ->whereColumn('source_course.StudentID', 'sc.StudentID')
-                                    ->where(fn ($subject) => $subject->whereColumn('source_course.SubjectID', 'target_course.SubjectID')
-                                        ->orWhereExists(self::sameSharedPlan()))
-                                    ->whereRaw(StudentClass::teachingCampusSql('source_course').' = '.StudentClass::teachingCampusSql('sc'));
-                            });
-                    });
+                    ->whereNotExists(self::verifiedMove());
             });
+    }
+
+    private static function verifiedMove(): Builder
+    {
+        return DB::table('StudentClass as source_course')->selectRaw('1')
+            ->join('StudentClass as target_course', 'target_course.ID', '=', 'step.new_student_class_id')
+            ->join('StudentClass as following_course', fn ($join) => $join->whereRaw('following_course.ID = COALESCE((
+                SELECT next_move.old_student_class_id FROM class_session_reassignments AS next_move
+                WHERE next_move.class_session_id = step.class_session_id AND next_move.id > step.id
+                ORDER BY next_move.id LIMIT 1
+            ), sc.ID)'))
+            ->whereColumn('source_course.ID', 'step.old_student_class_id')
+            ->whereColumn('step.created_at', '>=', 'lf.created_at')
+            ->whereColumn('source_course.StudentID', 'sc.StudentID')
+            ->whereColumn('target_course.StudentID', 'sc.StudentID')
+            ->whereRaw(StudentClass::teachingCampusSql('source_course').' = '.StudentClass::teachingCampusSql('sc'))
+            ->whereRaw(StudentClass::teachingCampusSql('target_course').' = '.StudentClass::teachingCampusSql('sc'))
+            ->where(fn ($subject) => $subject->whereColumn('source_course.SubjectID', 'target_course.SubjectID')
+                ->orWhereExists(self::sameSharedPlan()))
+            ->where(fn ($start) => $start->whereColumn('step.id', '<>', 'origin.id')
+                ->orWhere(fn ($gap) => self::sameSubjectOrCutover($gap, 'original', 'source_course'))
+                // A shared-plan change may have just reached the feedback contract in this second.
+                ->orWhere(fn ($arrival) => $arrival->whereColumn('step.created_at', 'lf.created_at')
+                    ->whereColumn('target_course.ID', 'original.ID')))
+            ->where(fn ($gap) => self::sameSubjectOrCutover($gap, 'target_course', 'following_course'));
     }
 
     /** ClassSessionContractReassigner::poolPeers allows subject changes within one shared plan. */
