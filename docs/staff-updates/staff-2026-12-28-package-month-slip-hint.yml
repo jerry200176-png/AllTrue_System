@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-28-package-month-slip-hint
+    published_at: "2026-12-28"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 月結共用方案的繳費單
+    summary: 帳務中心會提示從同一列開整包帳單。
+    items:
+      - category: fixed
+        text: 在「要開帳單」找到已結束月份的共用方案，先按「開整包帳單」，核對金額後再確認。
+    source_refs:
+      - "changelog:2026-12-28:package-month-slip-hint"
