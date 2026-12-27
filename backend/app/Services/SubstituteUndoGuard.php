@@ -25,7 +25,9 @@ final class SubstituteUndoGuard
     public function lockCourse(StudentClass $expected, int $teacher): ?StudentClass
     {
         if (DB::transactionLevel() < 1) throw new \LogicException('Substitute undo requires a transaction.');
-        DB::table('User')->where('id', $teacher)->lockForUpdate()->get(['id']);
+        if ($teacher > 0) {
+            DB::table('User')->where('id', $teacher)->lockForUpdate()->get(['id']);
+        }
         if ($expected->room_id) {
             DB::table('rooms')->where('id', $expected->room_id)->lockForUpdate()->get(['id']);
         }
@@ -47,12 +49,14 @@ final class SubstituteUndoGuard
     {
         $student = (int) $course->StudentID;
         $teacher = (int) $course->TeacherID;
+        $receiptTeacher = filter_var($receipt['old_teacher_id'] ?? null, FILTER_VALIDATE_INT);
+        $newTeacher = (int) ($receipt['new_teacher_id'] ?? 0);
         $date = Carbon::parse($lesson->SessionDate)->toDateString();
         $start = substr((string) $lesson->StartTime, 0, 5);
         $end = substr((string) $lesson->EndTime, 0, 5);
         if ((int) DB::table('Student')->where('id', $student)->sharedLock()->value('CampusID') !== $campus
-            || (int) $lesson->StudentClassID !== (int) $course->ID || $teacher <= 0
-            || (int) ($receipt['old_teacher_id'] ?? 0) !== $teacher) {
+            || (int) $lesson->StudentClassID !== (int) $course->ID || $teacher < 0
+            || $receiptTeacher !== $teacher || ($teacher === 0 && $newTeacher <= 0)) {
             return false;
         }
 
@@ -67,7 +71,7 @@ final class SubstituteUndoGuard
         // or ANY undo capable of moving the lesson, must match the exact slot on its receipt.
         $exact = $versioned || ($receipt['operation_type'] ?? '') === 'substitute_with_reschedule';
         if ($exact && $assigned && (substr((string) $assigned->end_time, 0, 5) !== $end
-            || (int) $assigned->teacher_id !== (int) ($receipt['new_teacher_id'] ?? 0))) {
+            || (int) $assigned->teacher_id !== $newTeacher)) {
             return false;
         }
         if ($exact && (($receipt['session_date'] ?? null) !== $date
@@ -77,7 +81,7 @@ final class SubstituteUndoGuard
         }
         $effective = SubstituteScheduleService::teacherForOccurrence((int) $course->ID, $date, $teacher, $start, true);
         // A historical teacher-only receipt can already point back to the original assessment author.
-        if ($effective !== (int) ($receipt['new_teacher_id'] ?? 0) && ($hasRevision || $exact || $effective !== $teacher)) {
+        if ($effective !== $newTeacher && ($hasRevision || $exact || $teacher === 0 || $effective !== $teacher)) {
             return false;
         }
 
@@ -106,6 +110,6 @@ final class SubstituteUndoGuard
             'trial_target_class_type' => $course->trial_target_class_type, 'room_id' => $course->room_id ?: null,
             'branch_id' => $site, 'schedule_date' => $slot['date'],
             'start_time' => $slot['start'], 'end_time' => $slot['end'], 'exclude_student_id' => $student,
-        ], true);
+        ], true, allowUnassignedRoom: $restore !== null);
     }
 }

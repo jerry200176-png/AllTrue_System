@@ -274,13 +274,15 @@ class ScheduleGuardService
      * $lock is server-owned: atomic apply uses current reads inside its transaction; previews remain unlocked.
      *
      * @param  array<string, mixed>  $payload
+     * @param  bool  $allowUnassignedRoom  Check room capacity when moving an unassigned lesson.
      * @return array<int, array<string, mixed>>
      */
-    public function validateScheduleOccurrence(array $payload, bool $lock = false, array $coTeachers = []): array
+    public function validateScheduleOccurrence(array $payload, bool $lock = false, array $coTeachers = [], bool $allowUnassignedRoom = false): array
     {
         $teacherId = (int) ($payload['teacher_id'] ?? 0);
         $branchId = (int) ($payload['branch_id'] ?? 0);
-        if ($teacherId <= 0 || $branchId <= 0) {
+        $roomId = isset($payload['room_id']) && $payload['room_id'] ? (int) $payload['room_id'] : null;
+        if ($branchId <= 0 || ($teacherId <= 0 && (!$allowUnassignedRoom || !$roomId))) {
             return [];
         }
 
@@ -305,7 +307,6 @@ class ScheduleGuardService
         ];
 
         $classType = (string) ($payload['class_type'] ?? 'one_on_one');
-        $roomId = isset($payload['room_id']) && $payload['room_id'] ? (int) $payload['room_id'] : null;
         $excludeScheduleId = isset($payload['exclude_schedule_id']) && $payload['exclude_schedule_id']
             ? (int) $payload['exclude_schedule_id']
             : null;
@@ -321,7 +322,7 @@ class ScheduleGuardService
         // Serialize same-room writers on rooms(id) before per-teacher rows to prevent AB-BA deadlocks.
         if ($lock && $roomId) { $this->loadRoom($roomId, true); }
 
-        $entries = $this->buildTeacherDateOccupancyEntries(
+        $entries = $teacherId > 0 ? $this->buildTeacherDateOccupancyEntries(
             $teacherId,
             $branchId,
             $date,
@@ -333,7 +334,7 @@ class ScheduleGuardService
             $lock,
             false,
             $excludeTrialHoldId
-        );
+        ) : [];
         $overlaps = array_values(array_filter($entries, function ($entry) use ($startTime, $endTime) {
             return $this->timesOverlap($startTime, $endTime, (string) $entry['start_time'], (string) $entry['end_time']);
         }));
@@ -341,7 +342,11 @@ class ScheduleGuardService
         $conflicts = [];
 
         $partnerOnly = !empty($payload['partner_capacity_only']);
-        $teacherGroups = $partnerOnly ? $this->partnerOccupancyGroups($overlaps, $slot, $this->partnerCourseIds($overlaps, $branchId, $lock)) : [$overlaps];
+        $teacherGroups = match (true) {
+            $teacherId <= 0 => [],
+            $partnerOnly => $this->partnerOccupancyGroups($overlaps, $slot, $this->partnerCourseIds($overlaps, $branchId, $lock)),
+            default => [$overlaps],
+        };
         foreach ($teacherGroups as $group) {
             $teacherConflict = $this->buildTeacherCapacityConflict($classType, $slot, $group, $this->trialTargetFrom($payload));
             if ($teacherConflict) {
@@ -370,7 +375,7 @@ class ScheduleGuardService
                 break;
             }
         }
-        if ($cross = $this->crossCampusOccurrenceConflict($teacherId, $branchId, $date, $startTime, $endTime, $excludeScheduleId, $excludeStudentId, $excludeTrialHoldId)) {
+        if ($teacherId > 0 && ($cross = $this->crossCampusOccurrenceConflict($teacherId, $branchId, $date, $startTime, $endTime, $excludeScheduleId, $excludeStudentId, $excludeTrialHoldId))) {
             $conflicts[] = $cross;
         }
 

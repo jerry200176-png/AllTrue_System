@@ -382,7 +382,7 @@ class SubstituteController extends Controller
                     ], 409));
                 }
                 \App\Support\LearningRecordMutableOwnership::assertTeacherChangeAllowed((int) $session->id, $oldTeacherId); // #3824
-                // TD-076 B1: one writer restores the live row (and slot); none at the slot = legacy delete path below.
+                // TD-076 B1: one writer restores the live row (and slot); fall back to the legacy pair.
                 $rescheduled = null;
                 $scheduledRow = OccurrenceAssignmentService::handles($session, $campusId)
                     ? app(OccurrenceAssignmentService::class)->restoreContractTeacher(
@@ -394,17 +394,25 @@ class SubstituteController extends Controller
                 if (!$scheduledRow) {
                     $assigned = OccurrenceAssignmentService::lockSingleAssignment($locked);
                     if ($assigned && $assigned->original_schedule_id && (int) $assigned->teacher_id === $newTeacherId) {
-                        $rescheduled = Schedule::whereKey($assigned->original_schedule_id)
+                        $anchor = Schedule::whereKey($assigned->original_schedule_id)
                             ->where('student_course_id', $courseId)->where('schedule_date', $sessionDate)
-                            ->whereRaw('SUBSTRING(start_time,1,5) = ?', [$startTime])
+                            ->where('branch_id', $assigned->branch_id)
                             ->where('status', 'rescheduled')->lockForUpdate()->first();
-                        if (!$rescheduled || Schedule::where('original_schedule_id', $rescheduled->id)
+                        if (!$anchor || Schedule::where('original_schedule_id', $anchor->id)
                             ->where('id', '<>', $assigned->id)->lockForUpdate()->exists()) {
                             throw new \Illuminate\Http\Exceptions\HttpResponseException($this->substitutionChanged());
                         }
                         $scheduledRow = $assigned;
-                        $scheduledRow->delete();
-                        $rescheduled->delete();
+                        if ($this->hhmm($anchor->start_time) === $startTime) {
+                            $scheduledRow->delete();
+                            $anchor->delete();
+                            $rescheduled = $anchor;
+                        } elseif (!$shouldRestoreTime) {
+                            // A pure substitution reused the earlier move's target. Keep the move and restore its teacher.
+                            $scheduledRow->update(['teacher_id' => $oldTeacherId ?: null]);
+                        } else {
+                            throw new \Illuminate\Http\Exceptions\HttpResponseException($this->substitutionChanged());
+                        }
                     }
                 }
 
@@ -414,8 +422,12 @@ class SubstituteController extends Controller
                 if (Schema::hasColumn($lrTable, 'VoidedAt')) {
                     $lrRowQuery->whereNull('VoidedAt');
                 }
-                $lrRow = $lrRowQuery->first();
-                if ($lrRow && $oldTeacherId > 0) {
+                $lrRow = $lrRowQuery->lockForUpdate()->first();
+                $lrTeacher = (int) ($lrRow->TeacherID ?? 0);
+                if ($lrRow && $oldTeacherId === 0 && $lrTeacher > 0 && $lrTeacher !== $newTeacherId) {
+                    throw new \Illuminate\Http\Exceptions\HttpResponseException($this->substitutionChanged());
+                }
+                if ($lrRow && ($oldTeacherId > 0 || $lrTeacher === $newTeacherId)) {
                     $lrUpdate = [
                         'TeacherID' => $oldTeacherId,
                         'updated_at' => now(),
@@ -432,7 +444,7 @@ class SubstituteController extends Controller
                             LearningRecordTeacherChange::create([
                                 'learning_record_id' => (int) $lrRow->id,
                                 'old_teacher_id' => $newTeacherId > 0 ? $newTeacherId : null,
-                                'new_teacher_id' => $oldTeacherId > 0 ? $oldTeacherId : null,
+                                'new_teacher_id' => $oldTeacherId,
                                 'changed_by' => $currentOperatorId,
                                 'reason' => $shouldRestoreTime ? '代課+換時撤銷（Undo）' : '代課撤銷（Undo）',
                             ]);
@@ -441,7 +453,7 @@ class SubstituteController extends Controller
                         }
                     }
                 } elseif ($lrRow && $shouldRestoreTime) {
-                    // 沒有換老師的還原需求但仍需還原時間（理論上不會到此分支，但 defensive）
+                    // 未指派的評量仍需同步還原時間。
                     DB::table($lrTable)->where('id', (int) $lrRow->id)->update([
                         'SessionDate' => $origDate,
                         'StartTime' => $origStart,
