@@ -12,7 +12,7 @@ const isStudentList = (url) => String(url).startsWith('/api/v1/students?');
 const plan = { remaining_sessions: 4, moved_sessions: 4, paid_amount: 12000, amount: 6000, source_keeps_amount: 6000, family_link: true };
 const reply = (ok, json) => ({ ok, json: async () => json });
 const open = async (props = {}) => {
-  const wrapper = mount(SiblingTransferModal, { attachTo: document.body, props: { show: false, courseId: 10, ownStudentId: 1, branchId: 7, ...props } });
+  const wrapper = mount(SiblingTransferModal, { attachTo: document.body, props: { show: false, courseId: 10, ownStudentId: 1, branchId: 7, confirmDelayMs: 0, ...props } });
   await wrapper.setProps({ show: true });
   await flushPromises();
   return wrapper;
@@ -106,6 +106,21 @@ describe('SiblingTransferModal', () => {
     expect(sent(1).idempotency_key).toBe(sent(0).idempotency_key);
     expect(sent(1).idempotency_key.length).toBeGreaterThanOrEqual(8);
     expect(w.emitted('done')[0][0].transfer.id).toBe(5);
+  });
+
+  it('keeps confirm disabled for a moment after the amounts appear, so a fast double tap cannot confirm them unread', async () => {
+    queue(reply(true, { preview: true, plan }));
+    const w = await open({ confirmDelayMs: 40 });
+    await fill(w);
+    await button(w, '下一步：看金額').trigger('click');
+    await flushPromises();
+    expect(button(w, '確認轉給手足').attributes('disabled')).toBeDefined();
+    await button(w, '確認轉給手足').trigger('click');
+    await flushPromises();
+    expect(transferCalls()).toHaveLength(1); // only the preview went out
+    await new Promise((r) => setTimeout(r, 60));
+    await flushPromises();
+    expect(button(w, '確認轉給手足').attributes('disabled')).toBeUndefined();
   });
 
   it('asks for an explicit confirmation when the two students share no family record', async () => {

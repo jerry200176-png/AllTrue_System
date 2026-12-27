@@ -33,7 +33,7 @@
         <!-- One button, two steps: the first press shows the amounts, the second confirms. A disabled
              「確認」 next to a separate 「試算」 looked pressable and did nothing (director report 2026-12-27). -->
         <button v-if="!plan" class="primary" :disabled="busy || !canSubmit" @click="run(true)">下一步：看金額</button>
-        <button v-else class="primary" :disabled="busy || !canSubmit || (!plan.family_link && !form.acknowledge_no_family_link)" @click="run(false)">確認轉給手足</button>
+        <button v-else class="primary" :disabled="busy || !canSubmit || !confirmReady || (!plan.family_link && !form.acknowledge_no_family_link)" @click="run(false)">確認轉給手足</button>
       </div>
     </div>
   </div>
@@ -49,10 +49,13 @@ const props = defineProps({
   courseId: { type: [Number, String], default: null },
   ownStudentId: { type: [Number, String], default: null },
   branchId: { type: [Number, String], default: null },
+  confirmDelayMs: { type: Number, default: 1000 },
 });
 const emit = defineEmits(['close', 'done']);
 const form = reactive({ target_student_id: '', sessions: null, reason: '', acknowledge_no_family_link: false });
 const plan = ref(null);
+const confirmReady = ref(false);
+let readyTimer = null;
 const error = ref('');
 const busy = ref(false);
 const students = ref([]);
@@ -137,7 +140,13 @@ async function run(previewOnly) {
       error.value = payload?.message || '轉給手足失敗，請檢查欄位。';
       return;
     }
-    if (previewOnly) plan.value = payload.plan;
+    if (previewOnly) {
+      plan.value = payload.plan;
+      // The confirm button appears where 「看金額」 was: a fast double tap must not confirm amounts nobody read.
+      clearTimeout(readyTimer);
+      confirmReady.value = props.confirmDelayMs <= 0;
+      if (!confirmReady.value) readyTimer = setTimeout(() => { confirmReady.value = true; }, props.confirmDelayMs);
+    }
     else emit('done', payload);
   } catch {
     error.value = '連線失敗，請稍後再試。';
