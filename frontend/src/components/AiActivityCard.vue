@@ -65,22 +65,23 @@ const reasons = [
   ['service_error', '服務讀取失敗', '若持續發生，請回報發生時間。'],
   ['unknown', '其他或原因未記錄', '現有紀錄無法判定原因。'],
 ];
-// Founder 2026-12-27 (「AI 讀取那麼多失敗」): the first line says whose problem each failure was. Only service_error (5xx)
-// is the system's; a category this page does not know is 原因不明, never guessed to be the system or the AI.
-const PARTS = ['系統失敗', '查太頻繁被擋', '原因不明', 'AI 自己問錯', '權限或憑證擋下'];
-const PART_OF = { service_error: 0, rate_limited: 1, invalid_request: 3, not_found: 3, access_denied: 4, credential: 4 };
-// The counts are shown only when they add up to the failed total and that total fits in the reads.
+// Only service_error (5xx) represents a system failure. A 404 can cover multiple causes.
+const PARTS = ['系統失敗', '查太頻繁被擋', '原因不明', '查詢條件有誤', '查無可讀資料', '權限或憑證擋下'];
+const PART_OF = new Map([['service_error', 0], ['rate_limited', 1], ['invalid_request', 3], ['not_found', 4], ['access_denied', 5], ['credential', 5]]);
+const isReadCount = count => Number.isSafeInteger(count) && count >= 0;
+const hasValidFailureTotal = (total, refused) => isReadCount(total) && isReadCount(refused) && refused <= total;
 const counts = computed(() => {
-  const { total, refused, failure_counts: byReason } = report.value?.reads || {};
-  const values = Object.values(byReason || {});
-  const sound = refused <= total && values.every(n => Number.isInteger(n) && n >= 0) && values.reduce((a, b) => a + b, 0) === refused;
-  return sound ? byReason || {} : {};
+  const { total, refused, failure_counts: byReason } = report.value?.reads ?? {};
+  if (!hasValidFailureTotal(total, refused) || !byReason || typeof byReason !== 'object' || Array.isArray(byReason)) return {};
+  const values = Object.values(byReason);
+  return values.every(isReadCount) && values.reduce((a, b) => a + b, 0) === refused ? byReason : {};
 });
 const readsLine = computed(() => {
   const { total, refused } = report.value.reads;
-  if (!(refused <= total)) return `共記錄 ${total} 次讀取。`;
+  if (!isReadCount(total)) return '讀取次數無法確認。';
+  if (!hasValidFailureTotal(total, refused)) return `共記錄 ${total} 次讀取。`;
   const sums = PARTS.map(() => 0);
-  for (const [key, count] of Object.entries(counts.value)) sums[PART_OF[key] ?? 2] += count;
+  for (const [key, count] of Object.entries(counts.value)) sums[PART_OF.get(key) ?? 2] += count;
   const parts = PARTS.map((label, i) => `${label} ${sums[i]} 次`).filter((_, i) => sums[i] > 0);
   return `共記錄 ${total} 次讀取，其中 ${refused} 次未成功${parts.length ? `：${parts.join('、')}` : ''}。`;
 });
