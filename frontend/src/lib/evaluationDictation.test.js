@@ -63,7 +63,7 @@ assert.equal(splitDictation('授課進度 第一節。授課進度 第二節').f
 // Casual speech, no labels (#6726). All content is made up.
 const casual = [
   ['今天教了多項式乘法，他分配律不太會，回家寫講義第3頁。',
-    { Progress: '多項式乘法', StuckPoints: '分配律不太會', NextHomework: '講義第3頁' }, ''],
+    { Progress: '多項式乘法', StuckPoints: '他分配律不太會', NextHomework: '講義第3頁' }, ''],
   ['作業有寫完，小考考了85分，上課很專心', { HomeworkStatus: 'completed', QuizScore: '85', Performance: 'good' }, ''],
   ['功課有帶但是只寫一半，上課很專心', { HomeworkStatus: 'partial', Performance: 'good' }, ''],
   ['功課只寫一半；今天上課不專心', { HomeworkStatus: 'partial', Performance: 'bad' }, ''],
@@ -76,6 +76,13 @@ const casual = [
     { NextHomework: '習作第八頁', NextWeekTestScope: '第二章', NextCheck: '九九乘法' }, ''],
   ['搞不懂過去式，下次要驗收單字，下次考第一課', { StuckPoints: '搞不懂過去式', NextCheck: '單字', NextWeekTestScope: '第一課' }, ''],
   ['今天教了吉他和弦，其他和弦不熟', { Progress: '吉他和弦', StuckPoints: '其他和弦不熟' }, ''],
+  // A whole-clause answer keeps the teacher's own words: 他／我／學生 may be part of the subject.
+  ...['我國歷史不太熟', '他動詞不熟', '他律道德不熟', '學生自治不熟'].map(said => [said, { StuckPoints: said }, '']),
+  ['然後他需要多練習分數', { Remedy: '他需要多練習分數' }, ''],
+  ['今天教了加法下次考第二章，還沒確定', { Progress: '加法' }, '下次考第二章，還沒確定'],
+  ['下次考第二章，還沒確定，', {}, '下次考第二章，還沒確定'], // EvaluationDictation.vue adds the comma
+  ['下次考第二章，範圍還沒確定，很專心', { Performance: 'good' }, '下次考第二章，範圍還沒確定'],
+  ['下次考第二章，座位還沒確定', { NextWeekTestScope: '第二章' }, '座位還沒確定'],
   // An unrecognised clause goes back to the teacher, not into the field before it.
   ['卡在分配律，今天有點累，考了九十分，心情不錯', { StuckPoints: '分配律', QuizScore: '九十' }, '今天有點累；心情不錯'],
   // Labels and casual phrases in one paragraph; a label wins over a phrase inside it.
@@ -120,6 +127,9 @@ for (const [said, field, value] of [
 
 // Ambiguous: nothing is filled in.
 for (const said of [
+  '下次考第二章，還沒確定', '還沒確定，下次考第二章',
+  '下次考第二章。還沒確定', '下次考第二章，取消了', '暫定，下次考第二章', '下次考第二章，老師還沒公布',
+  '還沒確定，下次週考範圍第二章', '還沒確定，下次考試範圍：第二章',
   '今天上課有點吵', '沒有分心', '不太專心', '他不太會', '不太會分心', '沒帶', '作業有帶', '段考考了85分', '上次考了60分',
   '下次考試會進步', '下次考90分', '下次考慮換班', '下次考試加油', '下次考試是取消了', '下次考試是延期了', '作業是非題第三題', '下次檢查一下', '都不熟', '今天他還是不太會', '之前分配律不熟', '分配律沒有不熟', '教了三次還是不懂', '回家寫得很亂',
   // No pause, and not clear where to split.

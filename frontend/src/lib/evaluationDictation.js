@@ -37,6 +37,8 @@ const CHOICES = {
 // Casual speech with no label. Each row is tried on one whole clause (after OPENING is removed) and takes
 // that clause only. Third item: a choice to set, true = keep the whole clause, none = keep the capture.
 const OPENING = /^(?:然後|還有|但是|可是|不過|今天|這次|這堂課?|上課時?|課堂上|我們|老師|學生|孩子|同學|他們|[他她我也\s])+/;
+// All that may be dropped from a whole-clause answer: 「他」「我」「學生」 can begin the subject itself (他動詞, 我國歷史).
+const CONNECTIVE = /^(?:然後|還有|但是|可是|不過|\s)+/;
 const HOMEWORK = '^(?:上次|昨天|回家|的)*(?:作業|功課)(?:有帶(?:但是?|可是|不過)?|[他她都也])*';
 const NUMBER = '([\\d.]+|[零〇一二兩三四五六七八九十百]+)';
 const SPOKEN = [
@@ -71,11 +73,15 @@ const MIXED = new RegExp(`${NEXT}(?:(?:不(?:是|會|要)?|沒(?:有)?)?[週小]
 // A pending scope is not an assignment, even when it follows a complete chapter list.
 const PENDING_EXAM = /(?:沒(?:有)?|未|待|再|另行)\s*(?:確定|確認|決定|定案|訂定|排定|公布|公佈|宣布|通知)|(?:未|沒(?:有)?|待)定|還在(?:討論|確認|考慮)|暫時?不確定/;
 const UNCERTAIN_EXAM = /還是(?:第|[0-9一二三四五六七八九十])|不是(?!非)|並非|不(?:一定|會|用|要|再|考|包含|確定|清楚|知道)|沒(?:有)?考|取消|延期|延後|可能|也許|暫定|大概|好像|應該|或許|說不定/;
+const CLAUSE_END = /[，。．、；;,!！?？\r\n]/;
+// 「下次考第二章，還沒確定」: a pause (or the comma added after each heard sentence) must not detach the doubt.
+const DOUBT = `(?:但是?|可是|不過|因為|我|老師|學校|範圍|考試|目前|現在|都|也|還|[\\s])*(?:${PENDING_EXAM.source}|不太?(?:一定|確定|清楚|知道)|取消|延期|延後|暫定|可能|也許|大概|好像|應該|或許|說不定)[了喔的吧啦]?\\s*`;
+const DOUBT_AFTER = new RegExp(`^${CLAUSE_END.source}+${DOUBT}(?:$|${CLAUSE_END.source})`);
+const DOUBT_BEFORE = new RegExp(`(?:^|${CLAUSE_END.source})${DOUBT}${CLAUSE_END.source}+\\s*(?:${NEXT})?\\s*$`);
 const uncertainExam = (text) => PENDING_EXAM.test(text) || UNCERTAIN_EXAM.test(text);
 const QUESTION = /[?？嗎]|呢$|請問|可否|能否|是否|是不是|有沒有|要不要|能不能|可不可以|[什甚][麼么]|啥|哪(?!吒)|幾(?!何)/;
 const UNCERTAIN_EXAM_PREFIX = new RegExp(`(?:不是|並非|不會|不用|不能|不|沒(?:有)?|別)(?:知道|確定|決定|說|提到|宣布|公布)?\\s*(?:${NEXT})?\\s*$|(?:聽說|可能|也許)\\s*(?:${NEXT})?\\s*$`);
 const NEGATED_LABEL = /(?:不要|不可以|不能|不是|別|勿|並非|沒有)\s*(?:把|將|說|寫成|填成)?[\s，。．、；;,]*$/;
-const CLAUSE_END = /[，。．、；;,!！?？\r\n]/;
 
 // A "not" and the words that soften it.
 const SOFT_NOT = '[不沒](?:太|是|有|很|怎麼|夠|算|那麼)*';
@@ -107,14 +113,15 @@ function labelAt(text, i) {
 }
 
 function readClause(clause) {
-  const body = clause.replace(OPENING, '').replace(/[\s.:：]+$/, '');
+  const whole = clause.replace(CONNECTIVE, '').replace(/[\s.:：]+$/, '');
+  const body = whole.replace(OPENING, '');
   const found = [];
   for (const [field, pattern, keep] of SPOKEN) {
     const match = body.match(pattern);
     if (!match) continue;
     if (field === 'NextWeekTestScope' && (QUESTION.test(body) || uncertainExam(match[1]))) return null;
     if (match[1] && MIXED.test(match[1])) return null;
-    found.push({ field, value: typeof keep === 'string' ? keep : (keep ? body : match[1]).trim() });
+    found.push({ field, value: typeof keep === 'string' ? keep : (keep ? whole : match[1]).trim() });
   }
   return found.length && found.every(f => f.field === found[0].field) ? found[0] : null;
 }
@@ -158,7 +165,10 @@ function spokenAt(text, i) {
   if (ENDS_WITH_NOT.test(text.slice(Math.max(0, i - 20), i))) return null; // 20: enough for the longest one and its pause
   const end = nextBoundary(text, i + 1);
   if (/[?？]/.test(text[end] ?? '') || isQuestion(text.slice(i, end))) return null;
-  return splitBeforeExam(text, i, end) ?? readList(text, i, end);
+  const read = splitBeforeExam(text, i, end) ?? readList(text, i, end);
+  if (read?.field === 'NextWeekTestScope'
+    && (DOUBT_AFTER.test(text.slice(read.end)) || DOUBT_BEFORE.test(text.slice(Math.max(0, i - 48), i)))) return null;
+  return read;
 }
 
 // Under a label the teacher has already said where it goes, so 「多做幾題」 and 「前幾課」 are content there.
@@ -197,7 +207,7 @@ function findCues(text) {
         if (isQuestion(before, open?.field) || (label.field !== 'Comment' && /[?？]/.test(text[end] ?? ''))
           || isQuestion(clause, label.field)
           || (label.field === 'NextWeekTestScope' && (ENDS_WITH_NOT.test(prefix)
-            || UNCERTAIN_EXAM_PREFIX.test(prefix) || PENDING_EXAM.test(before) || uncertainExam(clause)))) label = null;
+            || UNCERTAIN_EXAM_PREFIX.test(prefix) || DOUBT_BEFORE.test(prefix) || PENDING_EXAM.test(before) || uncertainExam(clause)))) label = null;
       }
     }
     const spoken = clauseStart && !/\s/.test(text[i]) ? spokenAt(text, i) : null;
