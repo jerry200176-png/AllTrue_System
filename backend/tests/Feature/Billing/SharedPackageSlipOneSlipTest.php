@@ -5,6 +5,7 @@ namespace Tests\Feature\Billing;
 use App\Models\AuthToken;
 use App\Models\ClassSession;
 use App\Models\CoursePackage;
+use App\Models\PackageSessionLedger;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
@@ -229,5 +230,32 @@ class SharedPackageSlipOneSlipTest extends TestCase
         $this->withToken($token)->getJson("/api/v1/alerts/tuition-slip/{$first->ID}")
             ->assertOk()->assertJsonCount(1, 'sessions')
             ->assertJsonPath('sessions.0.student_class_id', $first->ID);
+    }
+
+    /** #6612: "剩 N 堂" on the slip is what the plan's ledger has left, whatever the member's column or the plan's cache says. */
+    public function test_a_member_slip_shows_the_lessons_the_plan_has_left(): void
+    {
+        [$members, $token] = $this->package();
+        [$first, $second] = $members;
+        $left = fn (StudentClass $course) => $this->withToken($token)->getJson("/api/v1/alerts/tuition-slip/{$course->ID}")->assertOk()->json('remaining_sessions');
+        $use = function (int $lessons) use ($first): void {
+            foreach (range(1, $lessons) as $ignored) {
+                PackageSessionLedger::create(['package_id' => $first->PackageID, 'student_class_id' => $first->ID, 'delta' => -1, 'reason' => 'attendance']);
+            }
+        };
+
+        $use(3); // both columns and the plan's cached 10 stay behind
+        DB::table('StudentClass')->where('ID', $first->ID)->update(['RemainingSessions' => 1]);
+        DB::table('StudentClass')->where('ID', $second->ID)->update(['RemainingSessions' => null]);
+        $this->assertSame([7, 7], [$left($first), $left($second)]);
+
+        $use(7);
+        $this->assertSame([0, 0], [$left($first), $left($second)], 'a plan that is really used up says 0');
+
+        // A course on its own keeps its column; not known stays null (the slip prints no count), never 0.
+        DB::table('StudentClass')->where('ID', $first->ID)->update(['PackageID' => null, 'Charge' => 16500, 'RemainingSessions' => 4]);
+        $this->assertSame(4, $left($first));
+        DB::table('StudentClass')->where('ID', $first->ID)->update(['RemainingSessions' => null]);
+        $this->assertNull($left($first));
     }
 }

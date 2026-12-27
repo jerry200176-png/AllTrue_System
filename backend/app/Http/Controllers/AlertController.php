@@ -13,6 +13,7 @@ use App\Models\StudentClass;
 use App\Services\Billing\ContractMoneyState;
 use App\Services\Billing\RecordGate;
 use App\Services\InvoiceAmountReconciliationService;
+use App\Services\LessonBalance;
 use App\Services\MonthlyBillingService;
 use App\Services\BillingPayableResolver;
 use Carbon\Carbon;
@@ -1100,7 +1101,9 @@ class AlertController extends Controller
 
         $campus = Campus::find((int) $student->CampusID);
         $subject = $this->subjectLabel($sc);
-        $remaining = max(0, (int) ($sc->RemainingSessions ?? 0));
+        // #6612: a shared-plan course says what its plan has left; null = not known, and the slip then prints no count.
+        $left = app(LessonBalance::class)->forCourses([$studentClassId])[$studentClassId]['remaining'] ?? null;
+        $remaining = $left === null ? null : max(0, $left);
         $mode = $sc->ScheduleMode ?? 'count';
         // The heading and the dates of a shared count slip must use the same eligible courses.
         // Do not expand a stale package link or turn a historical course into a current package slip.
