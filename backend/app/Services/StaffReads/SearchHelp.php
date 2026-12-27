@@ -60,8 +60,8 @@ final class SearchHelp implements ReadOperation
     {
         // Match a complete rule question with only a generic subject and a documented trigger.
         return preg_match('/\A(?:請問)?(?:學生|課程)?(?:還剩|剩餘|剩下|剩)(?:幾|多少)堂(?:時|的?時候)?'
-            .'(?:(?:才|就)算快上完|(?:要|該|需要)通知(?:家長)?續課'
-            .'|(?:才|就)?會(?:提醒續課|(?:跳出|顯示|出現)續課提醒))[嗎呢]?[？?。！!]*\z/u', $query) === 1;
+            .'(?:(?:才|就)?算快上完|(?:要|該|需要)(?:(?:通知|提醒)(?:家長)?(?:續課|繳費)|續課)'
+            .'|(?:才|就)?會(?:提醒(?:家長)?(?:續課|繳費)|(?:跳出|顯示|出現)續課提醒))[嗎呢]?[？?。！!]*\z/u', $query) === 1;
     }
 
     private static function requiresLiveAccess(string $query): bool
