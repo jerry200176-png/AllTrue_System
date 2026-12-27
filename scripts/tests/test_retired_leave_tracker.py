@@ -11,11 +11,11 @@ class RetiredLeaveTrackerTest(unittest.TestCase):
         if not path.exists():
             return  # Deleting the retired workflow is safe, too.
         workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-        self.assertEqual({"workflow_dispatch"}, set(workflow["on"]))
+        self.assertEqual({"name", "on", "permissions", "jobs"}, set(workflow))
+        self.assertEqual({"workflow_dispatch": ""}, workflow["on"])
         self.assertEqual({}, workflow["permissions"])
         self.assertEqual({"retired"}, set(workflow["jobs"]))
         job = workflow["jobs"]["retired"]
-        self.assertEqual("false", job["if"])
-        self.assertEqual({"if", "runs-on", "steps"}, set(job))
+        self.assertEqual({"runs-on", "steps"}, set(job))
         self.assertEqual("ubuntu-latest", job["runs-on"])
         self.assertEqual([{"run": "echo 'Campus review retired'"}], job["steps"])

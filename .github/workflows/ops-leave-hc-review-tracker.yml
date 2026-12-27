@@ -9,7 +9,6 @@ permissions: {}
 
 jobs:
   retired:
-    if: 'false'
     runs-on: ubuntu-latest
     steps:
       - run: echo 'Campus review retired'
