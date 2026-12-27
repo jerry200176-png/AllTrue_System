@@ -243,6 +243,88 @@ class ParentLearningRecordFeedbackTest extends TestCase
         }
     }
 
+    public function test_feedback_follows_successive_audited_contract_reassignments(): void
+    {
+        $record = $this->record();
+        $parent = $this->bearer($this->parentToken($record['student_id']));
+        $director = $this->bearer($this->staffToken($this->user('A'), [$record['campus_id']]));
+        $url = $this->parentUrl($record);
+        $id = $this->putJson($url, ['content' => '原留言'], $parent)->assertOk()->json('feedback.id');
+        $this->postJson($url.'/reply', ['content' => '原追問'], $parent)->assertOk();
+
+        for ($moves = 0; $moves <= 2; $moves++) {
+            $this->getJson($url, $parent)->assertOk()->assertJsonPath('feedback.id', $id)
+                ->assertJsonPath('feedback.content', '原留言')->assertJsonPath('feedback.replies.0.content', '原追問');
+            $this->getJson('/api/v1/me/unread-feedback-count', $director)->assertOk()->assertJsonPath('count', 1);
+            $this->getJson('/api/v1/learning-record-feedbacks/analytics', $director)->assertOk()
+                ->assertJsonPath('data.summary.approved_records', 1)->assertJsonPath('data.summary.replied_records', 1);
+
+            if ($moves < 2) {
+                $target = $this->course($record['student_id'], $record['teacher_id']);
+                $this->postJson("/api/v1/class-sessions/{$record['session_id']}/reassign-contract",
+                    ['new_student_class_id' => $target, 'reason' => '同生同科續約'], $director)->assertOk();
+            }
+        }
+        $this->postJson($url.'/reply', ['content' => '改掛後追問'], $parent)->assertOk();
+        $this->assertDatabaseHas('learning_record_feedback_replies', ['feedback_id' => $id, 'content' => '改掛後追問']);
+
+        // A campus transfer after a legitimate move still closes the thread to both campuses.
+        $newCampus = CampusFactory::new()->create();
+        DB::table('Student')->where('id', $record['student_id'])->update(['CampusID' => $newCampus->id]);
+        $this->getJson($url, $parent)->assertStatus(409)->assertJsonMissingPath('feedback');
+        $this->postJson($url.'/reply', ['content' => '轉校後追問'], $parent)->assertStatus(409);
+        $newDirector = $this->bearer($this->staffToken($this->user('A'), [$newCampus->id]));
+        foreach ([$director, $newDirector] as $staff) {
+            $this->getJson('/api/v1/me/unread-feedback-count', $staff)->assertOk()->assertJsonPath('count', 0);
+        }
+    }
+
+    public function test_contract_mismatch_requires_an_unbroken_history_for_this_students_lesson(): void
+    {
+        $record = $this->record();
+        $parent = $this->bearer($this->parentToken($record['student_id']));
+        $url = $this->parentUrl($record);
+        $this->putJson($url, ['content' => '原留言'], $parent)->assertOk();
+        $target = $this->course($record['student_id'], $record['teacher_id']);
+        DB::table('LearningRecord')->where('id', $record['record_id'])->update(['StudentClassID' => $target]);
+        DB::table('ClassSession')->where('id', $record['session_id'])->update(['StudentClassID' => $target]);
+
+        $denied = function () use ($url, $parent) {
+            $this->getJson($url, $parent)->assertStatus(409)->assertJsonMissingPath('feedback');
+            $this->postJson($url.'/reply', ['content' => '不可加入'], $parent)->assertStatus(409);
+        };
+        $denied();
+        $other = $this->record();
+        $audit = DB::table('class_session_reassignments')->insertGetId([
+            'class_session_id' => $other['session_id'], 'old_student_class_id' => $record['course_id'],
+            'new_student_class_id' => $target, 'reason' => '堂次更正', 'created_at' => now(),
+        ]);
+        $denied();
+        $move = DB::table('class_session_reassignments')->where('id', $audit);
+        $move->update(['class_session_id' => $record['session_id'], 'created_at' => now()->subDay()]);
+        $denied();
+        $move->update(['created_at' => now()]);
+        $this->getJson($url, $parent)->assertOk();
+        $source = DB::table('StudentClass')->where('ID', $record['course_id']);
+        foreach (['StudentID' => $other['student_id'], 'SubjectID' => 2,
+            'TeacherID' => $other['teacher_id'], 'teaching_campus_id' => $other['campus_id']] as $column => $different) {
+            $original = $source->value($column);
+            $source->update([$column => $different]);
+            $denied();
+            $source->update([$column => $original]);
+        }
+
+        // Both ends appear in the log, but there is no recorded path between them.
+        $intermediate = $this->course($record['student_id'], $record['teacher_id']);
+        $move->update(['new_student_class_id' => $intermediate]);
+        DB::table('class_session_reassignments')->insert([
+            'class_session_id' => $record['session_id'], 'old_student_class_id' => $this->course($record['student_id'], $record['teacher_id']),
+            'new_student_class_id' => $target, 'reason' => '堂次更正', 'created_at' => now(),
+        ]);
+        $denied();
+        $this->assertDatabaseCount('learning_record_feedback_replies', 0);
+    }
+
     public function test_repaired_snapshot_never_reassigns_a_different_familys_existing_thread(): void
     {
         $campus = CampusFactory::new()->create();
@@ -500,12 +582,7 @@ class ParentLearningRecordFeedbackTest extends TestCase
         $teacher = $o['teacher'] ?? $this->user('T');
         UserCampus::firstOrCreate(['CampusID' => $campus->id, 'UserID' => $teacher->id], ['Approved' => 1]);
         $student = StudentFactory::new()->create(['CampusID' => $campus->id]);
-        $sc = DB::table('StudentClass')->insertGetId([
-            'StudentID' => $student->id, 'TeacherID' => $teacher->id, 'GradeID' => 1, 'SubjectID' => 1,
-            'by1' => 1, 'Period' => 4, 'StartDate' => now()->subDays(30)->toDateString(),             'TotalHours' => 20, 'Charge' => 1000, 'Pay' => 500, 'Paid' => 0, 'Rate' => 1000,
-            'Stop' => 0, 'RemainingSessions' => 10, 'UsedSessions' => 0, 'SessionCount' => 10,
-            'SessionDuration' => 60, 'ClassType' => 'one_on_one',
-        ]);
+        $sc = $this->course($student->id, $teacher->id);
         $date = now()->subDay()->toDateString();
         $cs = DB::table('ClassSession')->insertGetId([
             'StudentClassID' => $sc, 'SessionDate' => $date, 'StartTime' => '14:00', 'EndTime' => '15:00', 'Status' => 'attended',
@@ -516,7 +593,18 @@ class ParentLearningRecordFeedbackTest extends TestCase
             'Content' => '課堂內容', 'Status' => $o['status'] ?? 'approved', 'ApprovedBy' => 1,
             'ApprovedAt' => now(), 'created_at' => now(), 'updated_at' => now(),
         ]);
-        return ['record_id' => $lr, 'student_id' => $student->id, 'teacher_id' => $teacher->id, 'teacher' => $teacher, 'campus_id' => $campus->id];
+        return ['record_id' => $lr, 'course_id' => $sc, 'session_id' => $cs, 'student_id' => $student->id, 'teacher_id' => $teacher->id, 'teacher' => $teacher, 'campus_id' => $campus->id];
+    }
+
+    private function course(int $studentId, int $teacherId): int
+    {
+        return DB::table('StudentClass')->insertGetId([
+            'StudentID' => $studentId, 'TeacherID' => $teacherId, 'GradeID' => 1, 'SubjectID' => 1,
+            'by1' => 1, 'Period' => 4, 'StartDate' => now()->subDays(30)->toDateString(),
+            'TotalHours' => 20, 'Charge' => 1000, 'Pay' => 500, 'Paid' => 0, 'Rate' => 1000,
+            'Stop' => 0, 'RemainingSessions' => 10, 'UsedSessions' => 0, 'SessionCount' => 10,
+            'SessionDuration' => 60, 'ClassType' => 'one_on_one',
+        ]);
     }
 
     private function user(string $type): User
