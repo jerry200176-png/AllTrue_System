@@ -17,6 +17,7 @@ use App\Services\Scheduling\ContractScheduleCensus;
 use App\Services\Scheduling\ContractScheduleUsedUpCensus;
 use App\Services\Scheduling\TeacherCapacityCensus;
 use App\Services\Scheduling\ScheduleTeacherParityCensus;
+use App\Services\Scheduling\PastUnmarkedLessonCensus;
 use App\Services\ScheduleGuardService;
 use App\Services\SharedPackagePlanningService;
 use App\Services\SubstituteScheduleService;
@@ -377,6 +378,12 @@ class VerifyBugReproductions extends Command
                                 AND i.billing_period = DATE_FORMAT(cs.SessionDate, '%Y-%m'))
                               OR EXISTS (SELECT 1 FROM InvoiceItem ii JOIN Invoice i ON i.id = ii.InvoiceID WHERE {$liveBill} AND {$ownLine}
                                 AND DATE(ii.PeriodStart) <= LAST_DAY(cs.SessionDate) AND DATE(ii.PeriodEnd) >= DATE_FORMAT(cs.SessionDate, '%Y-%m-01')))",
+            ],
+            [
+                'key' => 'past_unmarked_lesson',
+                'label' => 'Past scheduled lessons still awaiting reconciliation on active or stopped contracts',
+                'issue' => '#6590', 'enforced' => false,
+                'census' => PastUnmarkedLessonCensus::class,
             ],
             [
                 // in-app #619 (#5803): a raise of a package total or lesson count filled the empty past weekly slots of a course

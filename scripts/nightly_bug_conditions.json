@@ -21,6 +21,7 @@
     "monthly_lessons_without_bill": false,
     "lesson_before_start_unbilled": false,
     "lesson_uncovered_in_billed_month": false,
+    "past_unmarked_lesson": false,
     "backfilled_past_lesson_unmarked": false,
     "monthly_package_lessons_without_bill": false,
     "package_month_bill_line_vs_held_lessons": false,
