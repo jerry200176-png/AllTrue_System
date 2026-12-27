@@ -161,6 +161,9 @@ function spokenAt(text, i) {
   return splitBeforeExam(text, i, end) ?? readList(text, i, end);
 }
 
+// Under a label the teacher has already said where it goes, so 「多做幾題」 and 「前幾課」 are content there.
+// Only a clause that itself asks is held back; the exam scope and unlabelled speech keep the strict check.
+const ASKS = /[?？]|[嗎呢]$|^(?:請問|可否|能否|是否|是不是|[什甚][麼么]|啥|哪(?!吒)|幾[頁課章題]$)|第幾/;
 function isQuestion(value, field) {
   // An explicit parent-facing comment is prose. Its questions are part of the message.
   if (field === 'Comment') return false;
@@ -171,6 +174,7 @@ function isQuestion(value, field) {
   if (field === 'Progress' || field === 'StuckPoints') {
     content = content.replace(/^\s*[:：]?\s*為[什甚][麼么]/, '');
   }
+  if (field && field !== 'NextWeekTestScope') return ASKS.test(content.replace(EDGES, ''));
   return QUESTION.test(content);
 }
 

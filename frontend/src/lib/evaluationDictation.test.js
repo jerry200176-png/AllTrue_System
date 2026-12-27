@@ -107,6 +107,17 @@ for (const [said, fields, unmatched] of casual) {
   assert.deepEqual(splitDictation(said), { fields, unmatched }, said);
 }
 
+// Question words inside an ordinary labelled statement are content, not a question.
+for (const [said, field, value] of [
+  ['授課進度 複習前幾課的單字', 'Progress', '複習前幾課的單字'],
+  ['卡在哪裡 不知道什麼時候要變號', 'StuckPoints', '不知道什麼時候要變號'],
+  ['補強 多做幾題', 'Remedy', '多做幾題'],
+  ['本次作業範圍 講義最後幾題', 'NextHomework', '講義最後幾題'],
+  ['下次要驗收 看看有沒有背熟單字', 'NextCheck', '看看有沒有背熟單字'],
+]) {
+  assert.deepEqual(splitDictation(said), { fields: { [field]: value }, unmatched: '' }, said);
+}
+
 // Ambiguous: nothing is filled in.
 for (const said of [
   '今天上課有點吵', '沒有分心', '不太專心', '他不太會', '不太會分心', '沒帶', '作業有帶', '段考考了85分', '上次考了60分',
