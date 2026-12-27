@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { summarizePr, formatRow, markersOn, toRollup, run, redact, parseArgs, makeClient, clean, ADVISORY } from './pr-digest.mjs';
+import { summarizePr, formatRow, markersOn, toRollup, run, redact, parseArgs, makeClient, clean, ADVISORY, nextAction } from './pr-digest.mjs';
 
 const HEAD = 'a'.repeat(40);
 const OLD = 'b'.repeat(40);
 const OWNER = 'octo';
 const pr = (over = {}) => ({ number: 7, draft: false, mergeable_state: 'clean', head: { sha: HEAD }, labels: [{ name: 'queue' }, { name: 'bug' }], ...over });
 const cr = (name, conclusion, started = '2026-11-10T01:00:00Z', status = 'completed') => ({ name, conclusion, status, started_at: started });
-// Owner comments arrive through another vendor's connector, as a real review does (review-gate REVIEWER_APPS).
+const finalCheck = (conclusion, over = {}) => ({ ...cr('review/final-head', conclusion), head_sha: HEAD, app: { id: 15368 }, id: 1, ...over });
+// Owner markers are displayed as diagnostics, including when the published review is missing.
 const owner = (body) => ({ user: { login: OWNER }, unedited: true, performed_via_github_app: { slug: 'chatgpt-codex-connector' }, body, created_at: '2026-11-10T00:00:00Z', updated_at: '2026-11-10T00:00:00Z' });
 const base = (over = {}) => ({ pr: pr(), checkRuns: [], statuses: [], comments: [], behindBy: 0, threads: null, required: ['A', 'B'], owner: OWNER, ...over });
 
@@ -46,27 +47,38 @@ test('commit statuses satisfy a required context; advisory failure is listed apa
 });
 
 test('review/final-head state is reported and not treated as a required miss', () => {
-  const r = summarizePr(base({ checkRuns: [cr('A', 'success'), cr('B', 'success'), cr('review/final-head', null, '2026-11-10T01:00:00Z', 'in_progress')] }));
+  const r = summarizePr(base({ checkRuns: [cr('A', 'success'), cr('B', 'success'), finalCheck(null, { status: 'in_progress' })] }));
   assert.equal(r.finalHead, 'pending');
+  assert.equal(r.review, 'pending');
+  assert.equal(r.req.ok, 2);
   assert.equal(summarizePr(base()).finalHead, 'none');
 });
 
-test('owner marker on the exact head counts; marker on an older head does not', () => {
+test('the latest published review is bound to the head and reporting app', () => {
+  const pending = finalCheck(null, { id: 2, status: 'in_progress' });
+  const checkRuns = [pending, finalCheck('success'), finalCheck('success', { id: 3, head_sha: OLD }), finalCheck('success', { id: 4, app: { id: 100 } })];
+  const statuses = [{ context: 'review/final-head', state: 'success', created_at: '2026-11-11T01:00:00Z' }];
+  assert.equal(summarizePr(base({ checkRuns, statuses })).finalHead, 'pending');
+  assert.equal(summarizePr(base({ checkRuns: [finalCheck('success')], comments: null })).review, 'pass');
+  assert.equal(summarizePr(base({ checkRuns: [finalCheck('neutral')] })).review, 'fail');
+  assert.equal(summarizePr(base({ statuses })).review, '?');
+});
+
+test('owner marker hints identify the exact head without supplying a published verdict', () => {
   const mk = (sha) => `<!-- independent-review:v1 sha=${sha} verdict=pass -->`;
   const now = summarizePr(base({ comments: [owner(mk(HEAD))] }));
-  assert.equal(now.review, 'independent-review');
+  assert.equal(now.review, '?');
   assert.deepEqual(now.markers, ['review']);
   const old = summarizePr(base({ comments: [owner(mk(OLD))] }));
-  assert.match(old.review, /^no\(/);
   assert.deepEqual(old.markers, []);
   const stranger = summarizePr(base({ comments: [{ user: { login: 'someone' }, body: mk(HEAD) }] }));
-  assert.match(stranger.review, /^no\(/);
+  assert.deepEqual(stranger.markers, []);
   assert.deepEqual(markersOn([owner(`<!-- gate:qa-lead:v1 sha=${HEAD} verdict=fail --> <!-- gate:tech-lead:v1 sha=${OLD} verdict=pass -->`)], HEAD, OWNER), ['gate:qa-lead(fail)']);
 });
 
 test('unreadable comments never read as reviewed', () => {
   const r = summarizePr(base({ comments: null }));
-  assert.match(r.review, /unreadable/);
+  assert.equal(r.review, '?');
 });
 
 test('unknown thread count prints ?, known count prints a number', () => {
@@ -126,6 +138,26 @@ test('run: one line per PR, max-lines truncates, json is compact', async () => {
   assert.equal(rows.length, 1);
   assert.equal(rows[0].n, 7);
   assert.equal(j.stdout.includes('\n'), false);
+});
+
+test('run: route review from GitHub issue metadata and leave unreadable openers unknown', async () => {
+  const fallback = happy();
+  for (const [slug, opener, reviewer] of [
+    ['chatgpt-codex-connector', 'codex', 'meta-muse-ai'],
+    ['meta-muse-ai', 'meta-muse-ai', 'codex'],
+    ['claude', 'claude', 'codex'],
+    ['unrecognized-app', '?', null],
+    [null, '?', null],
+  ]) {
+    const api = { ...fallback, one: async (p) => {
+      if (p !== 'issues/7') return fallback.one(p);
+      if (slug === null) throw new Error('GET issues/7 -> HTTP 403');
+      return { performed_via_github_app: { slug } };
+    } };
+    const r = await run(['--json', '--pr', '7'], env, { api, requiredChecks: required });
+    assert.equal(r.code, 0);
+    assert.deepEqual(JSON.parse(r.stdout).rows.map((row) => [row.opener, row.reviewer]), [[opener, reviewer]]);
+  }
 });
 
 test('run: API error is non-zero and never renders as green', async () => {
@@ -214,7 +246,7 @@ test('text output ends with the advisory footer', async () => {
 // --- autoland wait reason (#5201): reuses land-queue decide(), REST cannot read thread resolution ---
 const green = [cr('A', 'success'), cr('B', 'success')];
 const al = (labels = ['autoland'], over = {}) => base({ pr: pr({ labels: labels.map((name) => ({ name })), ...over }) });
-const reviewed = [owner(`<!-- independent-review:v1 sha=${HEAD} verdict=pass -->`)];
+const reviewed = [...green, finalCheck('success')];
 
 test('autoland: no label, or already queued, shows no wait reason', () => {
   assert.equal(summarizePr(base({ checkRuns: green })).wait, null);
@@ -233,18 +265,67 @@ test('autoland: green checks without a review for this head -> wait:review', () 
   assert.equal(summarizePr({ ...al(), checkRuns: green }).wait, 'wait:review');
 });
 
+test('autoland: a Codex-authored PR waits while final-head review is pending, even with a clean Codex summary', () => {
+  const comments = [{ user: { login: 'chatgpt-codex-connector[bot]' }, updated_at: '2026-11-10T01:00:00Z',
+    body: `<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${HEAD}","status":"completed","has_unresolved_findings":false}} -->` }];
+  const r = summarizePr({ ...al(), authorApp: 'chatgpt-codex-connector', comments,
+    checkRuns: [...green, finalCheck(null, { status: 'in_progress' })] });
+  assert.equal(r.review, 'pending');
+  assert.match(formatRow(r), /fh:pending by:codex reviewer:meta-muse-ai .*wait:review/);
+});
+
 test('autoland: known unresolved threads -> wait:threads; conflict -> wait:conflict', () => {
   const conn = { pageInfo: { hasNextPage: false }, nodes: [{ isResolved: false, comments: { totalCount: 1 } }] };
-  assert.equal(summarizePr({ ...al(), checkRuns: green, comments: reviewed, threads: conn }).wait, 'wait:threads');
-  assert.equal(summarizePr({ ...al(['autoland'], { mergeable_state: 'dirty' }), checkRuns: green, comments: reviewed }).wait, 'wait:conflict');
+  assert.equal(summarizePr({ ...al(), checkRuns: reviewed, threads: conn }).wait, 'wait:threads');
+  assert.equal(summarizePr({ ...al(['autoland'], { mergeable_state: 'dirty' }), checkRuns: reviewed }).wait, 'wait:conflict');
 });
 
 test('autoland: all else green but thread state unreadable via REST -> wait:?', () => {
-  assert.equal(summarizePr({ ...al(), checkRuns: green, comments: reviewed }).wait, 'wait:?');
+  assert.equal(summarizePr({ ...al(), checkRuns: reviewed }).wait, 'wait:?');
 });
 
 test('autoland: one line per PR carries the reason', () => {
   const line = formatRow(summarizePr({ ...al(), checkRuns: green }));
   assert.equal(line.split('\n').length, 1);
   assert.match(line, / wait:review /);
+});
+
+test('triage groups each open number once, never downloads comments, diffs or full PRs', async () => {
+  const reads = [];
+  const api = {
+    all: async (path) => {
+      reads.push(path);
+      if (path.startsWith('pulls?')) return [pr(), pr(), pr({ number: 8 })];
+      assert.equal(path, 'commits/' + HEAD + '/check-runs?per_page=100');
+      return [finalCheck('success', { name: 'A' }), finalCheck('success', { name: 'B' }),
+        finalCheck('success', { head_sha: OLD }), finalCheck('success', { app: { id: 22 } })];
+    },
+    one: async (path) => {
+      reads.push(path);
+      assert.match(path, /^issues\/[78]$/);
+      return { number: Number(path.slice(-1)), state: 'open', labels: path === 'issues/8' ? [{ name: 'HOLD' }] : [],
+        performed_via_github_app: { slug: 'claude' } };
+    },
+  };
+  const report = await run(['--triage'], env, { api, requiredChecks: required });
+  assert.equal(report.code, 0);
+  assert.equal(reads.length, 5);
+  assert.match(report.stdout, /^hold \(1\) 8\nreview\/codex \(1\) 7\n/);
+  const j = await run(['--triage', '--json'], env, { api, requiredChecks: required });
+  assert.deepEqual(JSON.parse(j.stdout).rows.map((r) => [r.n, r.action]), [[7, 'review/codex'], [8, 'hold']]);
+  const bad = await run(['--triage'], env, { api: { ...api, one: async () => ({ state: 'closed' }) }, requiredChecks: required });
+  assert.equal(bad.code, 1);
+  assert.match(bad.stdout, /^unreadable \(2\) 7,8/);
+});
+
+test('triage never labels unknown, failing, held, draft or running PRs ready', () => {
+  const done = summarizePr(base({ checkRuns: [...green, finalCheck('success')] }));
+  assert.equal(nextAction(done), 'in-queue');
+  assert.equal(nextAction({ ...done, labels: [] }), 'verify');
+  assert.equal(nextAction({ ...done, draft: true }), 'hold');
+  assert.equal(nextAction({ ...done, threads: 1 }), 'fix');
+  assert.equal(nextAction({ ...done, mergeable: 'dirty' }), 'fix');
+  assert.equal(nextAction({ ...done, finalHead: 'none' }), 'review/unassigned');
+  assert.equal(nextAction(summarizePr(base())), 'checks');
+  assert.equal(nextAction(summarizePr(base({ checkRuns: [cr('B', 'failure')] }))), 'fix');
 });

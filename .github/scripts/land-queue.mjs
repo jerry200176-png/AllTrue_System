@@ -117,7 +117,29 @@ export function unresolvedCount(conn) {
 // unresolvedThreads > 0 rejects; anything but a known 0 (null/undefined = unknown) never merges.
 // behindBy keeps "head contains main" enforced here once the ruleset's strict policy is off
 // (GitHub then stops reporting BEHIND). Batch eligibility passes behindBy: 0 on purpose.
+// A hold is a stop signal, never a grant. Do not infer consent from issue prose.
+const HOLDS = new Set(['hold', 'needs-founder', 'status:blocked', 'do-not-touch']);
+export function queueHold(labels) {
+  if (!Array.isArray(labels) || labels.some((name) => typeof name !== 'string' || !name)) return 'labels-unknown';
+  return labels.some((name) => HOLDS.has(name.toLowerCase())) ? 'hold' : null;
+}
+
+export function queueSnapshot(p, intent, clear = queueClearance) {
+  const labels = p?.labels?.pageInfo?.hasNextPage === false && Array.isArray(p.labels.nodes)
+    ? p.labels.nodes.map((l) => l?.name) : null;
+  const valid = p?.state === 'OPEN' && p.isDraft === false && p.baseRefName === 'main' && p.isCrossRepository === false;
+  const queueBlock = queueHold(labels) || (!valid || !labels.includes(intent) ? 'intent-changed' : null);
+  // Existing batches may predate a hold or contain an already enrolled migration. Drop ineligible
+  // members before starting another CI run, as well as checking immediately before the write.
+  if (!queueBlock && intent === 'queue' && labels.includes('autoland') && clear(p.number, p.headRefOid, intent) !== true) {
+    return { labels, queueBlock: 'explicit-queue-required' };
+  }
+  return { labels, queueBlock };
+}
+
 export function decide(pr, required) {
+  const stop = pr.queueBlock || queueHold(pr.labels === undefined ? [] : pr.labels);
+  if (stop) return { action: 'wait', reason: stop };
   if (pr.mergeStateStatus === 'BEHIND' || (pr.behindBy > 0 && pr.mergeStateStatus !== 'DIRTY')) return { action: 'update' };
   if (pr.mergeStateStatus === 'DIRTY') return { action: 'reject', reason: 'conflict', text: 'conflict with main, please merge main and re-add `queue`' };
   const open = pr.unresolvedThreads;
@@ -171,6 +193,7 @@ export function canRetryStartup(run, sha) {
 export function queuedAtHead(current, sha) {
   return current?.head?.sha === sha && current.state === 'open' && current.draft === false
     && current.base?.ref === 'main' && Array.isArray(current.labels)
+    && !queueHold(current.labels.map((label) => label?.name))
     && current.labels.some((label) => label?.name === 'queue');
 }
 
@@ -249,11 +272,12 @@ export function batchVerdict(states, ageMs, ttlMs = 2 * 3600e3) {
 // Thread counts and review state read by load() can be stale by the time a PR is squashed (a reviewer may open a
 // thread or Codex may report findings in between). Re-read both immediately before every squash, serial or batch;
 // only a known 0 threads AND a passing final-head review of exactly `sha` squash. Returns whether it squashed.
-export function guardedSquash(n, sha, readThreads, readReviewOf, doSquash, log = console.log) {
+export function guardedSquash(n, sha, readThreads, readReviewOf, doSquash, log = console.log, checkIntent = queueClearance) {
   const open = readThreads(n);
   if (open !== 0) { log(`#${n}: review threads ${Number.isInteger(open) ? open + ' open' : 'unknown'} right before squash; not merging`); return false; }
   const review = readReviewOf(n, sha);
   if (review?.ok !== true) { log(`#${n}: no final-head review of ${sha} right before squash (${review?.why || 'unknown'}); not merging`); return false; }
+  if (checkIntent(n, sha, 'queue') !== true) { log('#' + n + ': queue consent changed or unreadable; not merging'); return false; }
   doSquash(n, sha);
   return true;
 }
@@ -265,6 +289,46 @@ let PINS = new Map(); // set by requiredChecks() from the live ruleset
 const gh = (...args) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 64 << 20 });
 const api = (path, ...extra) => JSON.parse(gh('api', `/repos/${REPO}/${path}`, ...extra) || 'null');
 const apiPages = (path) => JSON.parse(gh('api', `/repos/${REPO}/${path}`, '--paginate', '--slurp')).flat();
+
+// Final read immediately before a write. GitHub can pin the head for squash, but cannot atomically pin labels.
+// A broad autoland label is never sufficient for a schema/control-plane change. Require the normal explicit
+// queue path after the applicable review/owner decision. This helper cannot grant or emulate that approval.
+export function queueClearance(n, sha, intent, read = api, filesFor = apiPages) {
+  if (!Number.isSafeInteger(n) || n < 1 || !/^[0-9a-f]{40}$/.test(sha || '')) return false;
+  const live = () => {
+    const pr = read('pulls/' + n);
+    const repo = pr?.base?.repo?.id;
+    if (!Number.isSafeInteger(repo) || repo <= 0 || repo !== pr?.head?.repo?.id) return null;
+    if (intent === 'queue') return queuedAtHead(pr, sha) ? pr : null;
+    if (intent !== 'autoland' || pr.head.sha !== sha || pr.state !== 'open' || pr.draft !== false || pr.base.ref !== 'main') return null;
+    const labels = pr.labels?.map((l) => l?.name);
+    return !queueHold(labels) && labels.includes('autoland') && !labels.includes('queue') ? pr : null;
+  };
+  try {
+    const pr = live();
+    if (!pr) return false;
+    if (!pr.labels.some((l) => l.name === 'autoland')) return true;
+    const count = pr.changed_files;
+    if (!Number.isSafeInteger(count) || count < 1 || count > 300) return false;
+    const files = filesFor('pulls/' + n + '/files?per_page=100');
+    if (!Array.isArray(files) || files.length !== count) return false;
+    const paths = new Set();
+    for (const f of files) {
+      if (!['added', 'removed', 'modified', 'renamed', 'copied', 'changed'].includes(f?.status)
+        || typeof f.filename !== 'string' || !f.filename || paths.has(f.filename)) return false;
+      paths.add(f.filename);
+      if (['renamed', 'copied'].includes(f.status) || f.previous_filename !== undefined) {
+        if (typeof f.previous_filename !== 'string' || !f.previous_filename) return false;
+        paths.add(f.previous_filename);
+      }
+    }
+    const classifier = new URL('../../scripts/governance/pr_requires_security.py', import.meta.url).pathname;
+    const result = execFileSync('python3', [classifier, '--auto-queue'], {
+      input: JSON.stringify({ paths: [...paths] }), encoding: 'utf8', timeout: 10000,
+    }).trim();
+    return result === 'eligible' && live()?.changed_files === count;
+  } catch { return false; }
+}
 
 // strict: the ruleset still demands up-to-date branches. Batching only runs when it is off
 // (a batch merges PR heads that are behind main, which strict would refuse).
@@ -291,7 +355,8 @@ const CONTEXT_FIELDS = `${PAGE_INFO} nodes{
 }`;
 const Q = `query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){
   mergeStateStatus headRefName headRefOid authorAssociation
-  labels(first:50){nodes{name}}
+  number state isDraft baseRefName isCrossRepository
+  labels(first:100){nodes{name} pageInfo{hasNextPage}}
   commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){${CONTEXT_FIELDS}}}}}}
 }}}`;
 
@@ -369,9 +434,11 @@ function unresolvedThreads(n) {
   } catch (e) { console.log(`#${n}: review threads unknown (${e.message}); not merging`); return null; }
 }
 
-export function load(n) {
+export function load(n, intent = 'queue') {
   const [o, r] = REPO.split('/');
   const p = graphData(readGitHubGraph(Q, '-F', `o=${o}`, '-F', `r=${r}`, '-F', `n=${n}`)).repository.pullRequest;
+  const snapshot = queueSnapshot(p, intent);
+  if (snapshot.queueBlock) return { ...snapshot, sha: p.headRefOid };
   const commit = p.commits.nodes[0]?.commit;
   return {
     behindBy: api(`compare/main...${p.headRefOid}`).behind_by,
@@ -380,7 +447,7 @@ export function load(n) {
     sha: p.headRefOid,
     rollup: fromPinned(contextRuns(p.headRefOid, commit), PINS, REPO),
     authorAssociation: p.authorAssociation,
-    labels: (p.labels?.nodes || []).map((l) => l.name),
+    ...snapshot,
     unresolvedThreads: unresolvedThreads(n),
     review: readReview(n, p.headRefOid),
   };
@@ -576,9 +643,11 @@ function processQueue() {
   }
   for (const { number: n, labeledAt } of queue) {
     const pr = load(n);
+    if (pr.queueBlock) { console.log('#' + n + ' waiting: ' + pr.queueBlock); continue; }
     const d = serialDecision(pr, required, !strict && !batchSerial(pr, serialOnly(n, labeledAt)));
     console.log(`#${n} ${pr.mergeStateStatus} -> ${d.action}${d.reason ? ' (' + d.reason + ')' : ''}`);
     if (d.action === 'update') {
+      if (!queueClearance(n, pr.sha, 'queue')) continue;
       try {
         gh('api', '-X', 'PUT', `/repos/${REPO}/pulls/${n}/update-branch`, '-f', `expected_head_sha=${pr.sha}`);
       } catch (e) {
@@ -602,7 +671,7 @@ function processQueue() {
           readRun: () => api(endpoint),
           hasIntent: () => seen(n, marker(d.reason, key(id))),
           recordIntent: () => note(n, key(id), d.reason, `${d.text} (run ${id})`),
-          matchesCurrentHead: () => queuedAtHead(api(`pulls/${n}`), pr.sha),
+          matchesCurrentHead: () => queueClearance(n, pr.sha, 'queue'),
           request: () => gh('api', '-X', 'POST', `/repos/${REPO}/${endpoint}/rerun-failed-jobs`),
         });
         if (result === 'head-moved') { headMoved = true; break; }

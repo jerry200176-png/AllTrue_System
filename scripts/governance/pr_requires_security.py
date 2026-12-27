@@ -13,7 +13,13 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.governance.autonomy_gate import _RISK_RE, _TIER_RE, commit_effective_class  # noqa: E402
+from scripts.governance.autonomy_gate import (  # noqa: E402
+    _MIGRATION_PREFIX,
+    _RISK_RE,
+    _TIER_RE,
+    commit_effective_class,
+    is_control_plane_path,
+)
 
 _BREAKS = re.compile("[\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
 
@@ -35,4 +41,13 @@ def requires_security(body: str, files: list[dict]) -> bool:
 
 if __name__ == "__main__":
     data = json.load(sys.stdin)
-    print("r3" if requires_security(str(data.get("body") or ""), data.get("files") or []) else "lower")
+    if sys.argv[1:] == ["--auto-queue"]:
+        # This opt-in filter can only stop the automatic label. All existing risk and activation gates still apply.
+        paths = data.get("paths")
+        eligible = isinstance(paths, list) and bool(paths) and all(
+            isinstance(path, str) and path and not is_control_plane_path(path)
+            and not path.replace("\\", "/").startswith(_MIGRATION_PREFIX) for path in paths
+        )
+        print("eligible" if eligible else "explicit")
+    else:
+        print("r3" if requires_security(str(data.get("body") or ""), data.get("files") or []) else "lower")

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { autolandDecision } from '../../.github/scripts/autoland.mjs';
+import { assessAutoQueue, autolandDecision } from '../../.github/scripts/autoland.mjs';
 
 const req = ['A'];
 const H = 'a'.repeat(40);
@@ -49,4 +49,35 @@ test('workflow: least privilege, default-branch checkout, no deployment or appro
   assert.match(wf, /cron: "\*\/10 \* \* \* \*"/);
   const js = fs.readFileSync(new URL('../../.github/scripts/autoland.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(js, /gh\('pr', 'merge'|--squash|deployments|\/approve/); // label only
+});
+
+test('autoland respects a hold from either live snapshot, including mixed-case legacy labels', () => {
+  for (const veto of ['hold', 'HOLD', 'needs-founder', 'status:blocked']) {
+    const labels = ['autoland', veto];
+    assert.equal(autolandDecision(meta({ labels }), pr(), req).action, 'wait');
+    assert.equal(autolandDecision(meta(), pr({ labels }), req).action, 'wait');
+  }
+});
+
+test('prefilter avoids duplicate review reads and rechecks the same head before adding queue', () => {
+  const listed = { number: 9, isDraft: false, baseRefName: 'main', isCrossRepository: false, labels: [{ name: 'autoland' }] };
+  const read = (n, intent) => {
+    assert.deepEqual([n, intent], [9, 'autoland']);
+    return pr({ labels: ['autoland'] });
+  };
+  for (const name of ['hold', 'do-not-touch', 'queue', 'status:blocked', 'needs-founder']) {
+    const p = { ...listed, labels: [...listed.labels, { name }] };
+    assert.equal(assessAutoQueue(p, req, () => assert.fail('unneeded read')).action, 'skip');
+  }
+  for (const result of [false, null, undefined, 'true', true]) {
+    const d = assessAutoQueue(listed, req, read, (...args) => {
+      assert.deepEqual(args, [9, H, 'autoland']);
+      return result;
+    });
+    assert.equal(d.action, result === true ? 'queue' : 'wait');
+  }
+  for (const labels of [[], ['hold', 'autoland'], ['queue', 'autoland']]) {
+    const d = assessAutoQueue(listed, req, () => pr({ labels }), () => assert.fail('ineligible'));
+    assert.notEqual(d.action, 'queue');
+  }
 });

@@ -40,9 +40,14 @@ Seen on 2026-11-07: 18 R3 FAIL rounds, most of them "a guard mutant survives / a
 5. **The sticky evidence is one record.** Codex keeps a single state comment per PR, so a late review of an older commit overwrites newer findings. Do not rely on it alone; also read `pulls/N/reviews` when a gate depends on findings of an earlier head.
 6. **Run it unset and set.** A test that reads the environment (`GITHUB_REPOSITORY`, `REPO`) passes with the variable unset, `x/y` and the real value.
 
-## Label `autoland` on every agent PR
+## Route each PR once
 
-Add `autoland` when you open the PR. `autoland.yml` adds `queue` once the same gates land-queue uses are green (required checks, Codex on the head, all threads replied to and resolved, the R3 marker when the tier needs it), and adds it again after land-queue drops a PR for unresolved threads or failed checks once they are fixed. It never merges, approves or touches environments. R3 still waits for the independent review marker: `autoland` queues only when the gate says it is reviewed.
+Run `node scripts/ci/pr-digest.mjs --triage` for the next-action groups. Use `--pr N` for the PR you take. The short view reads checks and issue metadata, skips comments and comparisons, and gives each number one group. `review/<app>` suggests a compatible connector from the verified opener. Check actual contributors and existing assignments first. `verify` still needs a current thread and policy check. Never approve your own work, including a shared branch. A prose review alone does not change `review/final-head`.
+
+- Use `autoland` for eligible changes. It reuses the queue checks, current review and resolved threads. Leave it off migrations and delivery or control-plane changes. For those paths, verify the applicable decision and reviewed version, remove `autoland` while held, then request `queue` explicitly. A queue label records merge intent only. It cannot grant permission to deploy.
+- To pause, apply `hold` before handing off. `needs-founder`, `status:blocked` and `do-not-touch` also stop the queue. Clear the stop once its owner confirms the prerequisite. To cancel, remove **both** enrollment labels while held. A plan, a message or green checks cannot authorize a release.
+- The queue reads the live PR again before every squash, including batches. GitHub pins the head at merge but cannot atomically pin labels. If a hold races a merge, check main and the pending release target immediately. Keep production review separate.
+- The first responder owns the current head until handoff. Record the PR number, head, remaining failure and next check time in the team ledger. A new head replaces the old assignment. Keep independent evidence for the exact version and skip duplicate reviews.
 
 ## Dependabot PRs
 
