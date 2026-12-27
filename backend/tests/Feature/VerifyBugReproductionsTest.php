@@ -73,6 +73,7 @@ class VerifyBugReproductionsTest extends TestCase
             $this->assertSame($decoded['regressed'], $job['observed_result']['regressed']);
             $this->assertSame(array_column($decoded['conditions'], 'key'), array_column($job['observed_result']['conditions'], 'key'));
             $this->assertSame('failed', $job['run_status']);
+            $this->assertSame([['active' => 0, 'stopped' => 0]], array_column($job['observed_result']['conditions'], 'unmarked_counts'));
             $this->assertFalse($summary['execution_healthy']);
             $this->assertFalse($job['zero_work']);
             $this->assertSame($raw, file_get_contents($output));
@@ -186,6 +187,46 @@ class VerifyBugReproductionsTest extends TestCase
         $this->assertSame(['census_error', 'active', 'stopped', 'mismatch_count', 'unevaluated', 'truncated'], array_keys($row['detail']));
     }
 
+
+    public function test_past_unmarked_scheduler_summary_keeps_valid_totals_only(): void
+    {
+        $date = CarbonImmutable::parse('2042-06-08 12:00:00', SchedulerEvidence::TIMEZONE);
+        $job = 'bugs-verify-reproductions';
+        $output = SchedulerEvidence::outputPath($job, $date);
+        $ledger = SchedulerEvidence::ledgerPath($date);
+        SchedulerEvidence::ensureDirectories();
+        @unlink($ledger);
+        try {
+            $active = $this->course();
+            $stopped = $this->course(['Stop' => 1]);
+            $this->classSession($active, 'scheduled', '2020-04-01');
+            $this->classSession($stopped, 'scheduled', '2020-04-02');
+            $this->classSession($stopped, 'scheduled', '2020-04-03');
+            $row = $this->condition('past_unmarked_lesson');
+            $this->assertSame(3, $row['count']);
+            $row['detail']['private_note'] = 'synthetic-private-diagnostic';
+            $bad = [
+                ['key' => 'package_over_debit'], ['count' => '3'], ['count' => 4], ['census_error' => 1],
+                ['truncated' => true], ['detail' => null], ['detail' => ['active' => 3]],
+                ['detail' => ['active' => '1', 'stopped' => 2]],
+                ['detail' => ['active' => -1, 'stopped' => 4]],
+                ['detail' => ['active' => 1, 'stopped' => 2, 'mismatch_count' => 9]],
+            ];
+            $payload = ['regressed' => 0, 'conditions' => [$row, ...array_map(
+                static fn (array $over) => array_replace($row, $over), $bad
+            )]];
+            file_put_contents($output, json_encode($payload, JSON_THROW_ON_ERROR));
+            SchedulerEvidence::recordCompletion($job, 'success', $date);
+            $result = SchedulerEvidence::summarize($date->toDateString(), $date)['jobs'][$job]['observed_result'];
+            $this->assertSame([['active' => 1, 'stopped' => 2]], array_column($result['conditions'], 'unmarked_counts'));
+            $this->assertSame(3, $result['conditions'][0]['count']);
+            $this->assertCount(1 + count($bad), $result['conditions']);
+            $this->assertStringNotContainsString('synthetic-private-diagnostic', json_encode($result, JSON_THROW_ON_ERROR));
+        } finally {
+            @unlink($output);
+            @unlink($ledger);
+        }
+    }
 
     public function test_past_unmarked_failed_read_is_incomplete_and_does_not_disclose_diagnostics(): void
     {

@@ -519,6 +519,30 @@ final class SchedulerEvidence
         return $output;
     }
 
+    /**
+     * Project only the two non-identifying totals, on both success and failure.
+     * A missing or invalid breakdown must never turn an unknown value into zero.
+     */
+    private static function unmarkedCounts(array $condition): array
+    {
+        $detail = $condition['detail'] ?? null;
+        if (($condition['key'] ?? null) !== 'past_unmarked_lesson' || !is_array($detail)
+            || !is_int($condition['count'] ?? null)
+            || ($condition['census_error'] ?? 0) !== 0 || ($condition['truncated'] ?? false) !== false
+            || ($detail['census_error'] ?? 0) !== 0 || ($detail['truncated'] ?? false) !== false
+            || (array_key_exists('mismatch_count', $detail) && $detail['mismatch_count'] !== $condition['count'])) {
+            return [];
+        }
+        $active = $detail['active'] ?? null;
+        $stopped = $detail['stopped'] ?? null;
+        if (!is_int($active) || $active < 0 || !is_int($stopped) || $stopped < 0
+            || $active + $stopped !== $condition['count']) {
+            return [];
+        }
+
+        return ['unmarked_counts' => ['active' => $active, 'stopped' => $stopped]];
+    }
+
     /** Ignore malformed optional details without losing the legacy total or changing run status. */
     private static function overlapCounts(array $condition): array
     {
@@ -750,7 +774,7 @@ final class SchedulerEvidence
                     'key' => $condition['key'] ?? 'unknown',
                     'count' => (int) ($condition['count'] ?? 0),
                     'state' => $condition['state'] ?? 'unknown',
-                ] + self::overlapCounts($condition)
+                ] + self::overlapCounts($condition) + self::unmarkedCounts($condition)
                     + (is_int($condition['unevaluated'] ?? null) ? ['unevaluated' => $condition['unevaluated']] : [])
                     + (is_int($condition['census_error'] ?? null) ? ['census_error' => $condition['census_error']] : [])
                     + (is_bool($condition['truncated'] ?? null) ? ['truncated' => $condition['truncated']] : []), $decoded['conditions']),
