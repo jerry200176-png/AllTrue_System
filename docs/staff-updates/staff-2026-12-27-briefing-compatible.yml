@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-27-briefing-compatible
+    published_at: "2026-12-27"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 舊連線也能讀早會總覽
+    summary: 已連線的主任 AI 讀取早會總覽時，未繳筆數沿用帳務中心的計算方式。
+    items:
+      - category: fixed
+        text: 修正部分舊連線因欄位變動而無法顯示總覽的問題。
+      - category: improved
+        text: 未繳按帳單計算，每筆只算一次。待確認入帳另列。
+    source_refs:
+      - "changelog:2026-12-27:briefing-compatible"

@@ -58,7 +58,9 @@ final class DirectorBriefingAndSlotsToolTest extends TestCase
         $this->assertGreaterThanOrEqual(1, $data['sessions_next_7d']);
         $this->assertSame(1, $data['unpaid_bills']);
         $this->assertSame(0, $data['awaiting_confirmation_bills']);
-        $this->assertArrayNotHasKey('unpaid_active_courses', $data);
+        // A connection may keep the pre-#6680 tools/list. Its required integer must still validate.
+        $this->assertSame($data['unpaid_bills'], $data['unpaid_active_courses']);
+        $this->assertStringContainsString('帳單筆數', $data['billing_count_note']);
         $this->assertStringEndsWith('/?app_page=attendance', $data['links']['attendance']);
         $this->assertStringEndsWith('/?app_page=calendar', $data['links']['calendar']);
         $this->assertStringEndsWith('/?app_page=tuition-collect', $data['links']['billing']);

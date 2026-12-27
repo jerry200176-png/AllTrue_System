@@ -109,6 +109,21 @@ class McpConnectorTest extends TestCase
         $this->assertSame(['whoami', 'search_help', 'my_reports', 'director_day', 'director_briefing', 'find_available_slots', 'student_snapshot', 'leave_and_makeup_list', 'billing_status_lookup', 'exam_study_plan'], array_column($list, 'name'));
         $this->assertSame(0, \Illuminate\Support\Facades\Artisan::call('mcp:catalog', ['--json' => true]));
         $this->assertSame($list, json_decode(\Illuminate\Support\Facades\Artisan::output(), true, 512, JSON_THROW_ON_ERROR));
+        // Clients can keep an earlier tools/list across releases (#6679). Today's schema validates
+        // against today's data even after a breaking removal. Exercise the shipped required keys too.
+        $published = [
+            'whoami' => 'role all_campuses campuses',
+            'search_help' => 'results',
+            'my_reports' => 'has_more reports',
+            'director_day' => 'branch_id date roll_call_total pending settled projected leave_requested rescheduled suspended ended_unmarked',
+            'director_briefing' => 'branch_id date today_roll_call sessions_next_7d unpaid_active_courses stranded_sessions trust_score trust_status critical_count warning_count action_items links unpaid_bills awaiting_confirmation_bills',
+            'find_available_slots' => 'branch_id date class_type requested_window truncated teachers calendar_link',
+            'student_snapshot' => 'branch_id truncated students links',
+            'leave_and_makeup_list' => 'branch_id from_date to_date counts truncated items links',
+            'billing_status_lookup' => 'branch_id billing_period counts totals truncated items billing_link',
+            'exam_study_plan' => 'branch_id as_of_date truncated students links',
+        ];
+        $this->assertSame([], array_diff(array_keys($published), array_column($list, 'name')));
         $cases = [
             'whoami' => [],
             'search_help' => ['query' => '各科輪流排', 'limit' => 1],
@@ -127,6 +142,12 @@ class McpConnectorTest extends TestCase
             $result = $this->postJson('/mcp', $this->rpc($name, $cases[$name]), $headers)->assertOk()->json('result');
             $this->assertFalse($result['isError']);
             $this->assertSame($result['structuredContent'], json_decode($result['content'][0]['text'], true, 512, JSON_THROW_ON_ERROR));
+            if (isset($published[$name])) {
+                $this->assertSame([], array_values(array_diff(
+                    explode(' ', $published[$name]),
+                    array_keys($result['structuredContent']),
+                )), "A cached $name output schema still requires these keys");
+            }
             $instance = json_decode($result['content'][0]['text']);
             $schema = json_decode(json_encode($tool['outputSchema'], JSON_THROW_ON_ERROR));
             $validator = new \JsonSchema\Validator();
