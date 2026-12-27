@@ -237,8 +237,19 @@ class StudentClass extends Model
             if ($reason === 'approved_review') {
                 // Lock pending rows too. A concurrent approval must finish first
                 // or find its target gone. Selecting only approved rows leaves a gap.
-                $reviews = $query->orderBy('id')->lockForUpdate()->get(['id', 'Status', 'VoidedAt']);
+                $reviews = $query->orderBy('id')->lockForUpdate()->get(['id', 'Status', 'VoidedAt', 'StudentID', 'StudentClassID']);
                 $foundHistory = $reviews->contains(fn ($row) => $row->VoidedAt === null && strtolower(trim((string) $row->Status)) === 'approved');
+                if (!$foundHistory && $reviews->isNotEmpty()) {
+                    // A mismatched draft belongs to neither purge until reconciled.
+                    $owners = DB::table('StudentClass')->whereIn('ID', $ids)->sharedLock()->pluck('StudentID', 'ID');
+                    if ($reviews->contains(fn ($row) => $row->VoidedAt === null && (int) $row->StudentID > 0
+                        && (int) $owners->get((int) $row->StudentClassID) !== (int) $row->StudentID)) {
+                        $found[] = 'review_owner';
+                        if ($first) {
+                            return $found;
+                        }
+                    }
+                }
             } else {
                 $foundHistory = $query->lockForUpdate()->exists();
             }

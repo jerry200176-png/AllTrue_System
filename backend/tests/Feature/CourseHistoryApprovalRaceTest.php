@@ -97,6 +97,39 @@ class CourseHistoryApprovalRaceTest extends TestCase
         }
     }
 
+    public function test_approved_record_snapshot_retains_a_student_without_any_contract(): void
+    {
+        [$owner, $direct, $course, $lesson, $review, , $headers] = $this->fixture();
+        DB::table('LearningRecord')->where('id', $review)->update(['StudentID' => $direct]);
+        $this->oldView($review);
+        DB::connection(self::PEER)->table('LearningRecord')->where('id', $review)->update(['Status' => 'approved']);
+        $this->assertSame('pending', DB::table('LearningRecord')->where('id', $review)->value('Status'));
+        $this->deleteJson("/api/v1/students/{$direct}", [], $headers)->assertStatus(422);
+        $this->deleteJson("/api/v1/students/{$owner}", [], $headers)->assertStatus(422);
+        $this->postJson('/api/v1/students/bulk-delete', ['student_ids' => [$direct]], $headers)
+            ->assertStatus(422)->assertJsonPath('paid_student_ids', [$direct]);
+        DB::commit();
+        $this->assertDatabaseHas('Student', ['id' => $direct]);
+        $this->assertDatabaseHas('Student', ['id' => $owner]);
+        $this->assertDatabaseHas('LearningRecord', ['id' => $review, 'StudentID' => $direct,
+            'StudentClassID' => $course, 'ClassSessionID' => $lesson, 'Status' => 'approved']);
+    }
+
+    public function test_a_foreign_draft_must_be_reconciled_but_a_voided_review_is_not_active_history(): void
+    {
+        [$owner, $direct, $course, , $review, , $headers] = $this->fixture();
+        DB::table('LearningRecord')->where('id', $review)->update(['StudentID' => $direct]);
+        $this->deleteJson("/api/v1/students/{$direct}", [], $headers)->assertStatus(422);
+        $this->deleteJson("/api/v1/students/{$owner}", [], $headers)->assertStatus(422);
+        $this->deleteJson("/api/v1/student-classes/{$course}", [], $headers)->assertStatus(422)
+            ->assertJsonPath('reasons', ['review_owner']);
+        $this->postJson('/api/v1/students/bulk-delete', ['student_ids' => [$direct, $owner]], $headers)->assertStatus(422);
+        $this->assertDatabaseHas('LearningRecord', ['id' => $review, 'Status' => 'pending', 'StudentID' => $direct]);
+        DB::table('LearningRecord')->where('id', $review)->update(['Status' => 'approved', 'VoidedAt' => now()]);
+        $this->deleteJson("/api/v1/students/{$direct}", [], $headers)->assertOk();
+        $this->assertDatabaseHas('LearningRecord', ['id' => $review, 'StudentClassID' => $course]);
+    }
+
     public function test_approval_after_snapshot_blocks_course_single_and_batch_deletion(): void
     {
         [$student, $plain, $course, $lesson, $review, $teacher, $headers] = $this->fixture();

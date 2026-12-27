@@ -311,12 +311,53 @@ class StudentController extends Controller
     }
 
     /**
+     * A legacy review can name a student even when its course points elsewhere.
+     * StudentID is not indexed on older installs. Discover IDs once per locked
+     * batch without locking every family's rows. Do not filter on status here:
+     * approval can have completed after the first consistent read.
+     *
+     * @return array<int,list<int>>
+     */
+    private function directReviewIds(array $studentIds): array
+    {
+        $ids = [];
+        foreach (DB::table('LearningRecord')->whereIn('StudentID', $studentIds)->get(['id', 'StudentID']) as $row) {
+            $ids[(int) $row->StudentID][] = (int) $row->id;
+        }
+
+        return $ids;
+    }
+
+    /** @param list<int> $ids */
+    private function protectedStudentReview(int $studentId, array $ids, array $courseIds): bool
+    {
+        sort($ids, SORT_NUMERIC);
+        foreach (array_chunk($ids, 100) as $batch) {
+            $rows = DB::table('LearningRecord')->whereIn('id', $batch)->orderBy('id')->lockForUpdate()
+                ->get(['StudentID', 'StudentClassID', 'Status', 'VoidedAt']);
+            foreach ($rows as $row) {
+                if ((int) $row->StudentID !== $studentId || $row->VoidedAt !== null) {
+                    continue;
+                }
+                // A conflicting draft cannot be purged with its named student;
+                // leaving it behind would let it be approved with a dangling ID.
+                if (strtolower(trim((string) $row->Status)) === 'approved'
+                    || !in_array((int) $row->StudentClassID, $courseIds, true)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Students with ANY billing history may not be purged: invoices (any status, anchored to the student or to one
      * of the student's contracts), payment reports, contracts carrying payment state (Paid/Pay/PayDate) or a package,
      * or a contract billed as a line on another invoice. Only students with no billing record at all (e.g. created
      * by mistake) are erasable; everything else must be closed through accounting. One rule instead of chasing shapes.
      */
-    private function studentIdsWithCollectedMoney(array $studentIds): array
+    private function studentIdsWithCollectedMoney(array $studentIds, array $directReviews): array
     {
         $out = [];
         foreach ($studentIds as $studentId) {
@@ -332,6 +373,7 @@ class StudentController extends Controller
                 || DB::table('course_packages')->where('student_id', $studentId)->lockForUpdate()->exists()
                 // Attendance / ledger history is authoritative too; same rule as contract delete.
                 || StudentClass::hasOperationalHistory($classIds)
+                || $this->protectedStudentReview($studentId, $directReviews[$studentId] ?? [], $classIds)
                 || StudentClass::hasProtectedFeedback($classIds, $studentId)
                 // Student-level history that has no contract id (self-study sign-ins, dunning, continuity groups).
                 || DB::table('StudentSingIn')->where('StudentID', $studentId)->lockForUpdate()->exists()
@@ -347,7 +389,7 @@ class StudentController extends Controller
         return $out;
     }
 
-    private function purgeStudentRecords(int $studentId): array
+    private function purgeStudentRecords(int $studentId, ?array $directReviews = null): array
     {
         $deleted = [
             'StudentClass' => 0,
@@ -397,7 +439,7 @@ class StudentController extends Controller
             }
         }
 
-        DB::transaction(function () use ($studentId, &$deleted, $tableExists) {
+        DB::transaction(function () use ($studentId, &$deleted, $tableExists, $directReviews) {
             $deleted = array_fill_keys(array_keys($deleted), 0);
             // Student row first (same order as invoice creation) so a concurrent invoice cannot orphan (#3593).
             $owner = Student::query()->whereKey($studentId)->lockForUpdate()->first();
@@ -412,7 +454,7 @@ class StudentController extends Controller
             // Lock the student's contracts, then invoices (payment flows use the same order) before the money check.
             DB::table('StudentClass')->where('StudentID', $studentId)->orderBy('ID')->lockForUpdate()->get(['ID']);
             DB::table('Invoice')->where('StudentID', $studentId)->orderBy('id')->lockForUpdate()->get(['id']);
-            if ($this->studentIdsWithCollectedMoney([$studentId]) !== []) {
+            if ($this->studentIdsWithCollectedMoney([$studentId], $directReviews ?? $this->directReviewIds([$studentId])) !== []) {
                 abort(422, '這位學生有課務或帳務紀錄，請改用「停用」保留紀錄。');
             }
             $studentClassIds = [];
@@ -674,11 +716,12 @@ class StudentController extends Controller
             if ($waivedStudentIds !== []) {
                 return response()->json(['message' => '部分學生有已確認不收的合約，不能刪除', 'waived_student_ids' => $waivedStudentIds], 422);
             }
-            if ($moneyStudentIds = $this->studentIdsWithCollectedMoney($foundIds)) {
+            $directReviews = $this->directReviewIds($foundIds);
+            if ($moneyStudentIds = $this->studentIdsWithCollectedMoney($foundIds, $directReviews)) {
                 return response()->json(['message' => '部分學生有課務或帳務紀錄，這批學生都已保留。請改用「停用」。', 'paid_student_ids' => $moneyStudentIds], 422);
             }
             foreach ($foundIds as $studentId) {
-                $deleted = $this->purgeStudentRecords((int) $studentId);
+                $deleted = $this->purgeStudentRecords((int) $studentId, $directReviews);
                 foreach ($deleted as $table => $count) {
                     $deletedTotals[$table] += (int) $count;
                 }

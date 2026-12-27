@@ -5428,7 +5428,7 @@ class StudentClassController extends Controller
                     'class_session_reassignments' => '堂次改課', 'student_class_pricing_amendments' => '調價', 'dunning_events' => '繳費提醒',
                     'course_contract_group_members' => '合約群組', 'bug_report_contract_links' => '回報問題', 'contract_sibling_transfers' => '兄弟姊妹轉帳',
                     'package_session_ledger' => '共用堂數', 'contract_subject_credit_transfers' => '科目轉堂',
-                    'sign_in' => '點名', 'approved_review' => '已核准評量', 'family_feedback' => '家長回饋', 'held_session' => '上課或請假'];
+                    'sign_in' => '點名', 'approved_review' => '已核准評量', 'review_owner' => '評量歸屬待核對', 'family_feedback' => '家長回饋', 'held_session' => '上課或請假'];
                 $list = implode('、', array_map(fn ($r) => $words[$r] ?? '其他', $reasons));
 
                 return response()->json([
