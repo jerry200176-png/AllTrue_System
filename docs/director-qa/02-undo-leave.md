@@ -11,7 +11,7 @@ evidence:
   - "frontend/src/pages/AttendancePage.vue:776-795"
   - "frontend/src/pages/AttendancePage.vue:2646-2680"
   - "frontend/src/components/course-management/SessionEditModal.vue:22-60"
-  - "frontend/src/lib/leaveUndo.js:1-59"
+  - "frontend/src/lib/leaveUndo.js:1-58"
   - "backend/app/Http/Controllers/ScheduleController.php:790-890"
   - "backend/app/Services/CourseLeaveCascadeService.php:1143-1215"
 verified_at: "2026-12-27"
