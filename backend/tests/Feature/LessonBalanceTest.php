@@ -145,7 +145,7 @@ class LessonBalanceTest extends TestCase
         $this->assertSame(['total_sessions_sold' => 5, 'total_sessions_remaining' => 4, 'total_sessions_used' => 1], $this->revenue());
     }
 
-    public function test_the_export_route_shows_plan_figures_only_for_the_callers_campuses(): void
+    public function test_the_export_route_exports_only_the_callers_campuses(): void
     {
         [$package, $math] = $this->sharedPlan(20, debits: 6);
         $director = new Request();
@@ -155,12 +155,12 @@ class LessonBalanceTest extends TestCase
         $noCampus = new Request();
         $noCampus->attributes->add(['auth_role' => 'director', 'auth_campus_ids' => []]);
 
-        foreach ([[$this->director(), 14, $package->id], [$director, 19, null], [$noCampus, 19, null], [$superAdmin, 14, $package->id]] as [$actor, $remaining, $planId]) {
+        foreach ([[$this->director(), 14, $package->id], [$director, null, null], [$noCampus, null, null], [$superAdmin, 14, $package->id]] as [$actor, $remaining, $planId]) {
             Excel::fake();
             app(ExportController::class)->studentClasses($actor);
             Excel::assertDownloaded('student_classes.xlsx', function (StudentClassesExport $export) use ($math, $remaining, $planId): bool {
-                $row = $this->exportRows($export)[$math->ID];
-                $this->assertSame([$remaining, $planId], [$row['remaining_sessions'], $row['package_id']]);
+                $row = $this->exportRows($export)[$math->ID] ?? null;
+                $this->assertSame([$remaining, $planId], [$row['remaining_sessions'] ?? null, $row['package_id'] ?? null]);
 
                 return true;
             });

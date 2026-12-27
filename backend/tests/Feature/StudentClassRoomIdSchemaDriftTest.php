@@ -64,7 +64,7 @@ class StudentClassRoomIdSchemaDriftTest extends TestCase
             'SessionCount'      => 5,
         ]);
 
-        $export = new StudentClassesExport();
+        $export = new StudentClassesExport(null);
 
         // 明確欄位 SELECT 含已移除欄位時這裡會丟 QueryException（匯出 500 的回歸）
         $collection = $export->collection();

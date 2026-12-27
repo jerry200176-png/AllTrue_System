@@ -12,10 +12,10 @@ use Maatwebsite\Excel\Concerns\WithHeadings;
 class StudentClassesExport implements FromCollection, WithHeadings
 {
     /**
-     * @param int[]|null $planCampusIds campuses whose shared-plan figures the caller may read; null = every campus
-     * (super_admin). The rows themselves are not limited by this.
+     * @param int[]|null $campusIds campuses whose students' courses are exported; null = every campus (super_admin),
+     * empty = none.
      */
-    public function __construct(private ?array $planCampusIds = [])
+    public function __construct(private ?array $campusIds = [])
     {
     }
 
@@ -23,7 +23,9 @@ class StudentClassesExport implements FromCollection, WithHeadings
     {
         // #6612: the lesson balance is not a column to copy; a shared-plan member shows its plan's. package_id tells which
         // rows share one plan, so the same balance is not added up once per subject.
-        $rows = StudentClass::query()->get([
+        $rows = StudentClass::query()
+            ->when($this->campusIds !== null, fn ($q) => $q->whereIn('StudentID', Student::query()->whereIn('CampusID', $this->campusIds)->select('id')))
+            ->get([
             'ID',
             'StudentID',
             'GradeID',
@@ -64,12 +66,7 @@ class StudentClassesExport implements FromCollection, WithHeadings
             'Stop',
             'PackageID',
         ]);
-        // Outside those campuses a course shows only its own stored counter, as before, never a plan's figure or id.
-        $students = $this->planCampusIds === null ? null
-            : Student::query()->whereIn('CampusID', $this->planCampusIds)->pluck('id')->flip();
-        [$inScope, $outside] = $rows->partition(static fn (StudentClass $row): bool => $students === null || $students->has((int) $row->StudentID));
-        $balances = app(LessonBalance::class)->forCourses($inScope->modelKeys())
-            + app(LessonBalance::class)->forContracts($outside->modelKeys());
+        $balances = app(LessonBalance::class)->forCourses($rows->modelKeys());
 
         return $rows->each(static function (StudentClass $row) use ($balances): void {
             $balance = $balances[(int) $row->ID] ?? null;
