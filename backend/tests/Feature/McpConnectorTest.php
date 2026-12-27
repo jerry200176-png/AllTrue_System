@@ -837,7 +837,7 @@ class McpConnectorTest extends TestCase
         $access = $this->connect($me)['access_token'];
 
         foreach (['my_reports', 'whoami', 'search_help'] as $tool) {
-            $this->postJson('/mcp', $this->rpc($tool, $tool === 'search_help' ? ['query' => 'x'] : []), $this->bearer($access))
+            $this->postJson('/mcp', $this->rpc($tool, $tool === 'search_help' ? ['query' => '還剩幾堂會提醒續課'] : []), $this->bearer($access))
                 ->assertStatus(403)->assertJsonPath('message', 'No campus assigned. Contact administrator.');
         }
 
@@ -940,6 +940,11 @@ class McpConnectorTest extends TestCase
         $teacherCard = $ask($teacher, '老師在哪裡核對預排課？');
         $this->assertStringContainsString('點名頁', $teacherCard[0]['text']);
         $this->assertNotContains($directorCard[0]['title'], array_column($ask($teacher, '預排課會算進點名進度嗎？'), 'title'));
+        $renewalThreshold = $ask($director, '學生剩幾堂時會跳出續課提醒');
+        $this->assertCount(1, $renewalThreshold);
+        $this->assertStringContainsString('剩 2 堂以下', $renewalThreshold[0]['text']);
+        $this->assertStringContainsString('系統不會自動通知家長', $renewalThreshold[0]['text']);
+        $this->assertSame([], $ask($teacher, '學生剩幾堂時會跳出續課提醒'));
         $this->assertSame([], $ask($director, '今天還有幾堂沒點名？'));
         $this->assertSame([], $ask($director, '請問學校營養午餐怎麼退費？'));
         $this->assertSame([], $ask($director, '預排課能不能寄放腳踏車？'));
@@ -976,11 +981,30 @@ class McpConnectorTest extends TestCase
     {
         return [
             ['怎麼找還剩幾堂就快上完的學生', ['怎麼找出快上完的學生，提前通知繳費？']],
+            ['剩餘幾堂才算快上完', ['怎麼找出快上完的學生，提前通知繳費？']],
+            ['剩幾堂要通知續課', ['怎麼找出快上完的學生，提前通知繳費？']],
+            ['還剩幾堂會提醒續課', ['怎麼找出快上完的學生，提前通知繳費？']],
+            ['學生剩幾堂時會跳出續課提醒', ['怎麼找出快上完的學生，提前通知繳費？']],
+            ['請問 課程剩下多少堂時會顯示續課提醒？', ['怎麼找出快上完的學生，提前通知繳費？']],
             ['合約還有幾堂沒上要怎麼結案', ['課上完了怎麼結案？不續報怎麼結案？']],
             ['單科剩幾堂可以轉給另一科', ['一科買的堂數可以給另一科用嗎？']],
             ['提醒要續課但另一份合約還有幾堂，為什麼', ['提醒要續課，但同科目還有剩堂，為什麼？']],
             ['家長端會不會顯示還剩幾堂', ['家長端看得到孩子上了幾堂、哪幾天嗎？']],
             ['小明的剩餘堂數多少', [null]],
+            ['小明堂數還有嗎', [null]],
+            ['共用方案堂數還有嗎', [null]],
+            ['小明堂數還剩多少？', [null]],
+            ['多科共用方案堂數有沒有？', [null]],
+            ['小明剩幾堂會提醒續課', [null]],
+            ['學生現在剩幾堂會提醒續課', [null]],
+            ['共用方案剩幾堂，剩幾堂會提醒續課', [null]],
+            ['剩幾堂會提醒續課？也幫我查小明堂數還有嗎？', [null]],
+            ['剩幾堂會提醒續課？順便查小明現在還剩幾堂', [null]],
+            ['小明堂數還有嗎？在哪查續課提醒', [null]],
+            ['小明堂數還有嗎，在哪查續課提醒', [null]],
+            ['小明現在還剩幾堂，怎麼提醒續課', [null]],
+            ['剩幾堂才算快上完？可以查一下小明還剩幾堂嗎？', [null]],
+            ['今天還剩幾堂沒上，會提醒續課嗎？', [null]],
             ['共用方案剩餘堂數是多少', [null]],
             ['共用方案還有剩堂嗎', [null]],
             ['小明的多科共用方案還有剩堂嗎', [null]],

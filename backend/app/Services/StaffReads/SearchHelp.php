@@ -13,20 +13,27 @@ final class SearchHelp implements ReadOperation
     private const CATALOG_CACHE = 'mcp.staff-updates.parsed-v1';
     private const DEFAULT_LIMIT = 5;
     private const MAX_LIMIT = 10;
+    private const RENEWAL_THRESHOLD_TITLE = '怎麼找出快上完的學生，提前通知繳費？';
 
     public function read(Request $actor, array $input): array
     {
         $terms = preg_split('/\s+/u', mb_strtolower(mb_substr(trim((string) $input['query']), 0, 100)), -1, PREG_SPLIT_NO_EMPTY) ?: [];
         $limit = min(max((int) ($input['limit'] ?? self::DEFAULT_LIMIT), 1), self::MAX_LIMIT);
-        if ($terms === [] || self::requiresLiveAccess(implode('', $terms))) {
+        $query = implode('', $terms);
+        $renewalThreshold = self::isRenewalThresholdQuestion($query);
+        if ($terms === [] || (!$renewalThreshold && self::requiresLiveAccess($query))) {
             return ['results' => []];
+        }
+        if ($renewalThreshold) {
+            $terms = [self::RENEWAL_THRESHOLD_TITLE];
         }
         $hits = [];
         $visible = [];
         $allMatched = false;
         $role = (string) $actor->attributes->get('auth_role');
         foreach ($this->notes() as $note) {
-            if (!self::visibleTo($note['audiences'], $role)) {
+            if (!self::visibleTo($note['audiences'], $role)
+                || ($renewalThreshold && $note['title'] !== self::RENEWAL_THRESHOLD_TITLE)) {
                 continue;
             }
             $visible[] = $note;
@@ -49,19 +56,39 @@ final class SearchHelp implements ReadOperation
         return ['results' => array_map(fn ($h) => ['title' => $h[1]['title'], 'date' => $h[1]['date'], 'text' => mb_substr($h[1]['text'], 0, 300)], array_slice($hits, 0, $limit))];
     }
 
+    private static function isRenewalThresholdQuestion(string $query): bool
+    {
+        // Match a complete rule question with only a generic subject and a documented trigger.
+        return preg_match('/\A(?:請問)?(?:學生|課程)?(?:還剩|剩餘|剩下|剩)(?:幾|多少)堂(?:時|的?時候)?'
+            .'(?:(?:才|就)算快上完|(?:要|該|需要)通知(?:家長)?續課'
+            .'|(?:才|就)?會(?:提醒續課|(?:跳出|顯示|出現)續課提醒))[嗎呢]?[？?。！!]*\z/u', $query) === 1;
+    }
+
     private static function requiresLiveAccess(string $query): bool
     {
-        // A quantity can be the requested answer or context for a documented procedure.
-        $balance = preg_match('/(?:還剩|還有|剩下|剩餘|可用|剩)(?:的?堂數(?:是|有|為)?(?:多少|幾)|(?:是|有)?(?:多少|幾)堂)/u', $query);
-        // A yes/no question about remaining lessons needs the same live data as a count.
-        $lessons = '(?:(?:剩(?:餘|下)?|可用)的?)?堂(?:數)?(?:可用)?';
-        $availability = preg_match('/(?:(?:有|還剩(?:下)?)'.$lessons.'[嗎呢？?]|(?:有沒有|是否還?有)'.$lessons.'[嗎呢]?)[？?。]*$/u', $query);
-        if (($balance || $availability) && !preg_match('/怎麼|如何|為什麼|為何|看得到|(?:哪裡|在哪|會不會|是否|可以|可否|能不能|能否)(?:看|查|顯示|轉|換)/u', $query)) {
-            return true;
+        // Separate independent questions while keeping a trailing 為什麼 with its context.
+        $sentences = preg_split('/(?<=[？?。！!；;])|(?<=[嗎呢]|幾堂|多少堂|堂數多少)[，,](?!為什麼|為何)/u', $query, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        foreach ($sentences as $sentence) {
+            if (self::asksForLiveLessonBalance($sentence)) {
+                return true;
+            }
         }
 
         return preg_match('/幫我|替我|請你|直接|麻煩|^請?(?:先|把|將|更改|修改|變更|設定)/u', $query)
             && preg_match('/(?:改|開|調整|設定|升級|移除).{0,16}(?:權限|管理員|主任帳號)|(?:權限|帳號).{0,8}(?:改成|改為|調高|開放|提升)/u', $query);
+    }
+
+    private static function asksForLiveLessonBalance(string $sentence): bool
+    {
+        // A quantity can be the requested answer or context for a documented procedure.
+        $balance = preg_match('/(?:還剩|還有|剩下|剩餘|可用|剩)(?:的?堂數(?:是|有|為)?(?:多少|幾)|(?:是|有)?(?:多少|幾)堂)/u', $sentence);
+        // A yes/no question about remaining lessons needs the same live data as a count.
+        $lessons = '(?:(?:剩(?:餘|下)?|可用)的?)?堂(?:數)?(?:可用)?';
+        $availability = preg_match('/(?:(?:有|還剩(?:下)?)'.$lessons.'[嗎呢？?]|(?:有沒有|是否還?有)'.$lessons.'[嗎呢]?'
+            .'|'.$lessons.'(?:(?:還有|還剩(?:下)?)(?:[嗎呢？?]|多少)|(?:還)?有沒有[嗎呢]?))[？?。！!；;]*$/u', $sentence);
+
+        return ($balance || $availability)
+            && !preg_match('/怎麼|如何|為什麼|為何|看得到|(?:哪裡|在哪|會不會|是否|可以|可否|能不能|能否)(?:看|查|顯示|轉|換)/u', $sentence);
     }
 
     /**
