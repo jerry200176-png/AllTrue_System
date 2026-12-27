@@ -81,7 +81,6 @@ const EXACT = {
 const PATTERNS = [
   [/^Forbidden\b/i, '沒有權限執行此操作'],
   [/^Unauthorized\b/i, '請重新登入'],
-  [/^Unauthenticated\b/i, '請重新登入'],
   [/\bSQLSTATE\b|QueryException|Integrity constraint/i, '系統忙碌，請稍後再試或聯絡總部'],
   [/^Request failed \(\d+\)$/i, '操作失敗，請稍後再試'],
 ];
