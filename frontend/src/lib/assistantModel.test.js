@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest';
+import { mayAskModel, modelNames, proposedSentence } from './assistantModel.js';
+import { parseTeacherChange } from './assistantRequests.js';
+import { parseScheduleSentence } from './scheduleSentence.js';
+
+const TODAY = '2026-12-24';
+const LESSONS = [
+  { id: 7, studentClassId: 70, studentId: 1, studentName: '王小明', subject: 'Math', date: '2026-12-30', startTime: '16:00', endTime: '18:00', status: 'scheduled' },
+  { id: 8, studentClassId: 80, studentId: 2, studentName: '李華', subject: 'Math', date: '2026-12-30', startTime: '16:00', endTime: '18:00', status: 'scheduled' },
+];
+const TEACHERS = [{ id: 21, name: '陳大文' }];
+const NAMES = modelNames(LESSONS, TEACHERS);
+const read = (fields) => ({ intent: 'not_understood', student: null, teacher: null, subject: null, date: null, time: null, new_date: null, new_time: null, confident: false, ...fields });
+const propose = (asked, fields) => proposedSentence(asked, read(fields), NAMES, LESSONS);
+
+describe('assistantModel (#6468)', () => {
+  it('lists each student once, and two students with one name twice', () => {
+    expect(NAMES).toEqual({ students: ['王小明', '李華'], teachers: ['陳大文'], subjects: ['數學'] });
+    expect(modelNames([...LESSONS, LESSONS[0], { ...LESSONS[0], studentId: 3 }], []).students).toEqual(['王小明', '李華', '王小明']);
+  });
+
+  it('proposes a leave and a move the rules can read', () => {
+    const leave = propose('王小明下週三感冒來不了', { intent: 'leave', student: 0, date: '2026-12-30' });
+    expect(leave).toBe('王小明 12/30 請假');
+    expect(parseScheduleSentence(leave, LESSONS, TODAY)).toMatchObject({ ok: true, intent: 'leave', lesson: { id: 7 } });
+    const move = propose('王小明下週三那堂挪到隔天18:00', { intent: 'reschedule', student: 0, date: '2026-12-30', new_date: '2026-12-31', new_time: '18:00' });
+    expect(parseScheduleSentence(move, LESSONS, TODAY)).toMatchObject({ ok: true, lesson: { id: 7 }, newDate: '2026-12-31', newStart: '18:00' });
+  });
+
+  it('proposes a teacher change the rules can read', () => {
+    const change = propose('下週三王小明麻煩陳大文頂一下', { intent: 'substitute', student: 0, teacher: 0, date: '2026-12-30' });
+    expect(change).toBe('王小明 12/30 換成陳大文老師');
+    expect(parseTeacherChange(change, { sessions: LESSONS, teachers: TEACHERS, today: TODAY })).toMatchObject({ ok: true, lesson: { id: 7 }, newTeacherId: 21 });
+  });
+
+  it.each([
+    ['an answer with no request', '天氣真好', {}],
+    ['a leave without its day', '王小明最近要休息', { intent: 'leave', student: 0 }],
+    ['a second day that was typed', '王小明 下週三 下週五 休息', { intent: 'leave', student: 0, date: '2026-12-30' }],
+    ['a time that was typed', '王小明 下週三 挪到 週五 6點', { intent: 'reschedule', student: 0, date: '2026-12-30', new_date: '2027-01-01' }],
+    ['the student who was typed', '王小明 下週三 頂一下', { intent: 'substitute', date: '2026-12-30' }],
+    ['a place that is not in the list', '下週三 休息', { intent: 'leave', student: 9, date: '2026-12-30' }],
+    ['the same words again', '王小明 12/30 請假', { intent: 'leave', student: 0, date: '2026-12-30' }],
+  ])('offers nothing rather than lose %s', (_name, asked, fields) => {
+    expect(propose(asked, fields)).toBe('');
+  });
+
+  it.each(['王小明 不來了', '王小明 每週三 休息', '取消 王小明 下週三', '王小明 以後 休息', '長'.repeat(201)])('is not asked about: %s', (text) => {
+    expect(mayAskModel(text)).toBe(false);
+  });
+
+  it('is asked about a polite question', () => {
+    expect(mayAskModel('可不可以幫王小明下週三休息')).toBe(true);
+  });
+});
