@@ -555,7 +555,7 @@
               </div>
               <div v-if="replyHasPlaceholder || replyRetestBlocked || replyAddition" id="report-comment-draft-hint" class="tw:text-tpl-caption tw:text-tpl-secondary" role="status">
                 <template v-if="replyHasPlaceholder">請先把「{{ RESOLVE_REPLY_PLACEHOLDER }}」改成實際修了什麼，再送出。</template>
-                <template v-else-if="replyRetestBlocked">請確認修正已上線，並在留言中告訴對方現在可以重試。若只回報進度，請清除「更新狀態」的選擇。</template>
+                <template v-else-if="replyRetestBlocked">請確認修正已上線，並依範本告訴對方現在可以重試。若只回報進度，請清除「更新狀態」的選擇。</template>
                 <template v-else>驗收說明還缺「{{ replyAddition }}」可先補到草稿，確認後再送出。</template>
               </div>
             </div>
@@ -734,11 +734,11 @@ const replyHasPlaceholder = computed(() => !commentIsInternal.value && hasResolv
 const commentRequests = ref(new Set());
 const commentPending = computed(() => commentRequests.value.has(activeBug.value?.id));
 const isPublicResolveDraft = computed(() => newStatus.value === 'resolved' && !commentIsInternal.value);
-const replyRetestBlocked = computed(() => isPublicResolveDraft.value
-  && Boolean(newComment.value.trim()) && !isRetestInvitation(newComment.value, detail.value?.resolve_reply_outcomes));
-const replyAddition = computed(() => isPublicResolveDraft.value && !replyRetestBlocked.value
+const replyAddition = computed(() => isPublicResolveDraft.value
   ? resolveReplyAddition(newComment.value, detail.value?.resolve_reply_outcomes)
   : '');
+const replyRetestBlocked = computed(() => isPublicResolveDraft.value && !replyAddition.value
+  && Boolean(newComment.value.trim()) && !isRetestInvitation(newComment.value, detail.value?.resolve_reply_outcomes));
 const canPostComment = computed(() => Boolean(newComment.value.trim())
   && !replyHasPlaceholder.value && !replyRetestBlocked.value && !replyAddition.value && !commentPending.value);
 function completeReply() {

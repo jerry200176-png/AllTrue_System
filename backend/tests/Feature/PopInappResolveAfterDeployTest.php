@@ -148,6 +148,34 @@ final class PopInappResolveAfterDeployTest extends TestCase
             (int) BugReportComment::query()->where('bug_report_id', $bug)->value('author_user_id')]);
     }
 
+    public function test_legacy_template_waits_for_verified_public_delivery_on_this_resolution(): void
+    {
+        $bug = $this->bug('in_progress');
+        $body = '已修好並上線：修正課表。請重新整理頁面後確認；若已正常，請按「確認已修好」；若仍有問題，請按「問題仍存在」並簡述，我們會再追。'
+            . "\n\n詳情：" . $this->issueUrl();
+        $id = $this->drafted($bug, $this->params($bug, ['public_reply' => $body]));
+        $this->service->approve($id, 'inapp-human-review', 'user:' . $this->admin, 'super_admin', $this->deployed, $this->admin);
+        self::assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
+        self::assertSame($body, BugReportService::getDetail($bug)['comments'][0]['body']);
+
+        $checked = now()->addMinute();
+        $verify = DB::table('pop_execution_records')->where('operation_id', $id)->where('phase', 'verify');
+        $verify->update(['created_at' => $checked]);
+        Carbon::setTestNow($checked->copy()->addHours(72)->subSecond());
+        self::assertSame('not_eligible', BugReportService::closeByReporterTimeout($bug, $this->admin, false, 3)['code']);
+        Carbon::setTestNow(now()->addSecond());
+        $eligible = collect(BugReportService::listEligibleForReporterTimeout(3))->keyBy('bug_id');
+        self::assertSame($checked->toIso8601String(), $eligible->get($bug)['retest_requested_at'] ?? null);
+
+        $verify->update(['result' => 'verification_failed']);
+        self::assertSame('not_eligible', BugReportService::closeByReporterTimeout($bug, $this->admin, false, 3)['code']);
+        $verify->update(['result' => 'succeeded']);
+        BugReportService::addComment($bug, $this->admin, '請先不要再試。');
+        Carbon::setTestNow(now()->addDays(8));
+        self::assertSame('not_eligible', BugReportService::closeByReporterTimeout($bug, $this->admin, false, 3)['code']);
+        self::assertSame('resolved', BugReport::findOrFail($bug)->status);
+    }
+
     public static function resolveReplyDrafts(): iterable
     {
         $buttons = '沒問題請按「確認已修好」，還是不對請按「問題仍存在」。';

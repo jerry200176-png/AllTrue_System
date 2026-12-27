@@ -197,6 +197,27 @@ const draft = () => page.get('#report-comment-draft');
 const submit = () => page.get('.comment-form button:not(#report-comment-complete)');
 
 describe('staff resolution drafts', () => {
+  it('keeps the exact legacy editor draft intact and rejects a misleading outcome', async () => {
+    await openForStaff();
+    await page.get('#report-status-next').setValue('resolved');
+    const body = '已修好並上線：修正課表。請重新整理頁面後確認；若已正常，請按「確認已修好」；若仍有問題，請按「問題仍存在」並簡述，我們會再追。';
+    await draft().setValue(body.replace('若已正常', '若未正常'));
+    expect(submit().element.disabled).toBe(true);
+    expect(page.find('#report-comment-complete').exists()).toBe(false);
+    for (const partial of [body.split('；若已正常')[0], body.split('；若仍有問題')[0]]) {
+      await draft().setValue(partial);
+      expect(submit().element.disabled).toBe(true);
+      await page.get('#report-comment-complete').trigger('click');
+      expect(draft().element.value).toBe(body);
+      expect(submit().element.disabled).toBe(false);
+      expect(page.find('#report-comment-complete').exists()).toBe(false);
+    }
+    expect(addBugComment).not.toHaveBeenCalled();
+    await submit().trigger('click');
+    await flushPromises();
+    expect(addBugComment.mock.calls).toEqual([[2, body, false]]);
+  });
+
   it('keeps the issue footer last and submits the completed public draft only on request', async () => {
     await openForStaff();
     const text = '已修好並上線。請再試一次。';
@@ -259,6 +280,7 @@ describe('staff resolution drafts', () => {
     await draft().setValue(text);
     expect(page.find('#report-comment-complete').exists()).toBe(false);
     expect(submit().element.disabled).toBe(true);
+    expect(page.get('#report-comment-draft-hint').text()).toContain('依範本告訴對方現在可以重試');
     expect(page.get('#report-comment-draft-hint').text()).not.toContain('請再試一次');
     expect(draft().element.value).toBe(text);
     await page.get('#report-status-next').setValue('');

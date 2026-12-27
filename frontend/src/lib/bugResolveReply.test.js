@@ -60,7 +60,7 @@ describe('resolve reply template (GitHub #3750)', () => {
     const clientPattern = String(RESOLVE_RETEST).replaceAll('Script=Han', 'Han');
     expect(serverPattern).toBe(clientPattern);
     const clientSource = readFileSync(resolve(__dirname, 'bugResolveReply.js'), 'utf8');
-    for (const name of ['RETEST_ACTION_END', 'RETEST_CHOICE', 'RETEST_FOLLOWUP']) {
+    for (const name of ['RETEST_ACTION_END', 'RETEST_CHOICE', 'RETEST_FOLLOWUP', 'LEGACY_RETEST_START']) {
       const pattern = clientSource.split('const ' + name + ' = ')[1].split('\n')[0].slice(0, -1);
       expect(retestSource).toContain("const " + name + " = '" + pattern + "';");
     }
@@ -113,6 +113,16 @@ describe('resolve reply template (GitHub #3750)', () => {
       expect(resolveReplyAddition(withoutButtons, RESOLVE_REPLY_OUTCOMES)).toBe('');
     }
     expect(resolveReplyAddition(body, RESOLVE_REPLY_OUTCOMES)).toBe('');
+  });
+
+  it('validates the former editor with the actual server buttons, including regex punctuation', () => {
+    const labels = { confirm: '已驗收 (OK)', reopen: '重開 +' };
+    const body = '已修好並上線：修正課表。請重新整理頁面後確認；若已正常，請按「已驗收 (OK)」；若仍有問題，請按「重開 +」並簡述，我們會再追。';
+    expect(isRetestInvitation(body, labels)).toBe(true);
+    expect(isRetestInvitation(body, SERVER)).toBe(false);
+    expect(isRetestInvitation(body, undefined)).toBe(false);
+    expect(isRetestInvitation(body.replace('重開 +', '重開  '), labels)).toBe(false);
+    expect(isRetestInvitation(body.replace('修正課表', '修正課表但功能已關閉'), labels)).toBe(false);
   });
 
   it('ignores button labels supplied by the running backend even when they contain retest words', () => {

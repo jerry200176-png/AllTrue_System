@@ -309,14 +309,38 @@ class BugReporterTimeoutTest extends TestCase
         $resolvedAt = now()->subDays(15);
         $cases = json_decode(file_get_contents(__DIR__ . '/../Fixtures/inapp_retest_replies.json'), true, flags: JSON_THROW_ON_ERROR);
         $eligibleIds = [];
-        foreach ($cases as [$name, $body, $asksForRetest]) {
+        foreach ($cases as $case) {
+            [$name, $body, $asksForRetest] = $case;
             self::assertSame($asksForRetest, BugReportService::asksForRetest($body), $name);
             $bug = $this->makeResolvedBug($admin->id, $reporter->id, $resolvedAt, true);
             BugReportComment::query()->where('bug_report_id', $bug->id)->update(['body' => $body]);
-            if ($asksForRetest) $eligibleIds[] = $bug->id;
+            // A fifth flag distinguishes a valid historical draft from a proven delivery.
+            if ($case[4] ?? $asksForRetest) $eligibleIds[] = $bug->id;
         }
 
         $this->assertEqualsCanonicalizing($eligibleIds, array_column(BugReportService::listEligibleForReporterTimeout(7), 'bug_id'));
+    }
+
+    public function test_legacy_draft_does_not_backdate_delivery_or_identify_a_support_author(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-07-18 12:00:00'));
+        [$admin, $reporter] = $this->seedUsers();
+        $body = '已修好並上線：修正課表。請重新整理頁面後確認；若已正常，請按「確認已修好」；若仍有問題，請按「問題仍存在」並簡述，我們會再追。';
+        $at = now()->subDays(15);
+        $bug = $this->makeResolvedBug($admin->id, $reporter->id, $at, true);
+        $comment = $bug->comments()->sole();
+        $comment->update(['body' => $body, 'is_internal_note' => true]);
+        self::assertSame([], BugReportService::getDetail($bug->id)['comments']);
+        self::assertSame('not_eligible', BugReportService::closeByReporterTimeout($bug->id, $admin->id, false, 3)['code']);
+        BugReportService::updateCommentVisibility($bug->id, $comment->id, false);
+        self::assertSame($body, BugReportService::getDetail($bug->id)['comments'][0]['body']);
+        self::assertSame('not_eligible', BugReportService::closeByReporterTimeout($bug->id, $admin->id, false, 3)['code']);
+
+        $own = $this->makeResolvedBug($admin->id, $admin->id, $at, true);
+        $own->comments()->sole()->update(['body' => $body]);
+        self::assertSame('not_eligible', BugReportService::closeByReporterTimeout($own->id, $admin->id, false, 7, true)['code']);
+        self::assertSame('resolved', $bug->fresh()->status);
+        self::assertSame('resolved', $own->fresh()->status);
     }
 
     /** Text and an issue link never prove a self-attributed comment came from support. */

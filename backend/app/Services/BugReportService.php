@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Operations\Inapp\InappRetestReply;
 use App\Operations\Inapp\InappStandingPolicy;
 use App\Operations\Inapp\InappSupportCommentOrigin;
+use App\Operations\Inapp\LegacyRetestDelivery;
 use App\Operations\Inapp\NativeInappCommentOrigin;
 use Carbon\Carbon;
 use Illuminate\Http\UploadedFile;
@@ -1142,6 +1143,7 @@ class BugReportService
             $ownReplies = !$ownResolveReply || (int) $resolveLog->changed_by !== $rawReporterId ? collect()
                 : $public->filter(static fn (BugReportComment $comment): bool => (int) $comment->author_user_id === $rawReporterId
                     && abs($comment->created_at->getTimestamp() - $resolvedAt->getTimestamp()) <= 2
+                    && !InappRetestReply::usesLegacyFormat((string) $comment->getAttribute('body'))
                     && self::asksForRetest((string) $comment->getAttribute('body')));
             $ownReplyId = $ownReplies->count() === 1 ? (int) $ownReplies->first()->id : null;
             $ownReply = static fn (BugReportComment $comment): bool => $ownReplyId !== null && (int) $comment->id === $ownReplyId;
@@ -1154,26 +1156,29 @@ class BugReportService
             }
 
             $support = InappSupportCommentOrigin::ids($bug, $public);
-            $retestRequest = null;
+            $retestRequestedAt = null;
             foreach ($public as $comment) {
                 if ((int) $comment->author_user_id === $rawReporterId && !isset($support[$comment->id]) && !$ownReply($comment)) {
                     continue;
                 }
                 // The latest public support message supersedes every earlier invitation.
                 // An unclassified update must not silently keep an old deadline alive.
-                if (self::asksForRetest((string) $comment->getAttribute('body'))) {
-                    $retestRequest = $comment;
+                $body = (string) $comment->getAttribute('body');
+                if (self::asksForRetest($body)) {
+                    $retestRequestedAt = InappRetestReply::usesLegacyFormat($body)
+                        ? LegacyRetestDelivery::verifiedAt($bug, $comment, $resolveLog)
+                        : $comment->created_at;
                 }
                 break;
             }
-            if (!$retestRequest || $retestRequest->created_at->gt($cutoff)) {
+            if (!$retestRequestedAt || $retestRequestedAt->gt($cutoff)) {
                 continue;
             }
 
             $out[] = [
                 'bug_id' => $bugId,
                 'resolved_at' => $resolvedAt->toIso8601String(),
-                'retest_requested_at' => $retestRequest->created_at->toIso8601String(),
+                'retest_requested_at' => $retestRequestedAt->toIso8601String(),
                 'days_resolved' => (int) $resolvedAt->diffInDays($now, true),
             ];
         }
