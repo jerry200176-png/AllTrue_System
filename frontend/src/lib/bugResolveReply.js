@@ -44,7 +44,17 @@ export function missingResolveReplyPhrases(text, serverOutcomes) {
 // Match BugReportService::asksForRetest, using the server's outcome labels.
 export const RESOLVE_RETEST = /(?:^|[，,。！？!?；;：:\r\n])[ \t　]*(?:(?:請[您你]?|麻煩[您你]|(?:但|也)?可以)[ \t　]*(?:先|再|協助|幫忙|親自|實際|有空時|重新登入後|(?:到|回到|在|前往)\p{Script=Han}{1,24}(?:頁面|畫面)後?|(?:回到|在)原(?:本的)?(?:畫面|頁面)後?)*(?:重試|再試|試一次|重測|實測|重新操作一次|重新整理(?:頁面)?|更新頁面|確認(?:一次\p{Script=Han}{1,24}是否(?:正確|正常|已修好|(?:已)?恢復正常)|(?:一次)?(?:是否(?:已)?(?:恢復正常|修好)|能否正常使用|已修好|(?=[，,。！？!?；;\s]|$))))|(?:重新整理(?:頁面)?|更新頁面)後(?:確認|重試|再試|試一次))/u;
 const RETEST_DELIVERY_STATUS = /(?:^|[，,。！？!?；;：:\r\n]|但(?:是)?|不過)[ \t　]*(?:(?:目前|現在|我們|這個問題|問題|課表|(?:本次)?(?:更新|修正|修復|功能))[ \t　]*)*(?:(?<unfixed>(?:尚未|仍未|還沒(?:有)?|未|沒有)(?:完成)?修(?:好|復|正|完)?(?![好復正完的]))|(?<undeployed>(?:尚未|仍未|還沒(?:有)?|未|沒有)(?:上線|部署)(?!的)|(?:等(?:待|到)?|待)(?:修正|更新|修復|新?版本|新版)?(?:上線|部署)後)|(?<logged>(?<onlyLogged>僅|只(?:是)?)?已(?:經|先)?記錄)|(?<fixed>已(?:經)?(?:修好|修復|修正))(?<alsoShipped>了?(?:並(?:已)?|且(?:已)?)?(?:上線|部署))?|(?<shipped>已(?:經)?(?:上線|部署)))/gu;
-const RETEST_PROHIBITION = /(?:^|[，,。！？!?；;：:\r\n]|但(?:是)?|不過)[ \t　]*(?:(?:目前|現在|暫時|請[您你]?|麻煩[您你]|先|有空時|重新登入後|重新整理(?:頁面)?後|(?:到|回到|在|前往)\p{Script=Han}{1,24}(?:頁面|畫面)後?)[ \t　]*)*(?:勿|不要|不用|不必|無須|無需|禁止|不能|不可|不可以|不需要)[^，,。！？!?；;：:\r\n]{0,24}(?:重試|再試|試一次|重測|實測|重新操作一次|再確認|確認一次)/u;
+const RETEST_PROHIBITION = /(?:^|[，,。！？!?；;：:\r\n]|但(?:是)?|不過)[ \t　]*(?:(?:目前|現在|暫時|請[您你]?|麻煩[您你]|先|有空時|重新登入後|重新整理(?:頁面)?後|(?:到|回到|在|前往)\p{Script=Han}{1,24}(?:頁面|畫面)後?)[ \t　]*)*(?:勿|別(?!的|人)|不要|不用|不必|無須|無需|禁止|不能|不可|不可以|不需要)[^，,。！？!?；;：:\r\n]{0,24}(?:重試|再試|試一次|重測|實測|再測|重新整理|更新頁面|重新操作一次|再確認|確認一次)/u;
+const RETEST_ACTION = /(?:重試|再試(?:一次)?|試一次|重測|實測|再測(?:一次)?|重新測試|重新操作(?:一次)?|重新整理(?:頁面)?|更新頁面|再確認(?:一次)?|確認一次|測試|驗收|操作)/u;
+const RETEST_STOP = /(?:暫停|暫緩|先停|停止|中止|取消|撤回|撤銷|收回|作廢)/u;
+// The pause must refer to the test itself. Cancelling a course or testing a cancel button is different.
+const RETEST_WITHDRAWAL = new RegExp(
+  '(?:' + RETEST_STOP.source + '|先別|請別|請勿|不要|不用)'
+    + /(?:(?:上次|先前|上回|這次|本次|剛才|剛剛|原先|原本|之前)的?)?(?:請[您你]?|再|重新|繼續|進行){0,3}/u.source + RETEST_ACTION.source
+    + /(?=一下|一次|邀請|要求|動作|通知|看看|了|[，,。.!！?？、；;：:\s]|$)/u.source
+    + '|' + RETEST_ACTION.source + /(?:的?(?:通知|邀請|要求|訊息|請求|指示|動作))?(?:請|暫時|先|已經|已){0,3}/u.source + RETEST_STOP.source + /(?:了|吧|喔)?(?=[，,。.!！?？、；;：:\s]|$)/u.source,
+  'u',
+);
 const RETEST_OUTCOME_REFERENCE = /(?:[「『“"'‘【《\x5b\x60]|(?:按(?:下|一下)?|點(?:擊|選)?|選擇)(?:下方的?|下列的?)?)[ \t　]*/u;
 
 function withoutOutcomeReferences(text, outcomes) {
@@ -55,7 +65,8 @@ function withoutOutcomeReferences(text, outcomes) {
 }
 
 function hasRetestBlocker(instructions) {
-  if (RETEST_PROHIBITION.test(instructions)) return true;
+  if (RETEST_PROHIBITION.test(instructions)
+    || RETEST_WITHDRAWAL.test(instructions.replace(/[ \t　]/gu, ''))) return true;
 
   // Follow the latest statement about each stage. A repair can be complete before it ships.
   let fixPending = false;

@@ -433,13 +433,23 @@ class BugReporterTimeoutTest extends TestCase
         Carbon::setTestNow();
     }
 
-    public function test_withdrawn_retest_cannot_close_and_a_new_invitation_restarts_the_wait(): void
+    public static function withdrawnInvitations(): iterable
+    {
+        yield 'not deployed' => ['修正尚未上線，請勿重試。'];
+        $cases = json_decode(file_get_contents(__DIR__ . '/../Fixtures/inapp_retest_replies.json'), true, flags: JSON_THROW_ON_ERROR);
+        foreach ($cases as $case) {
+            if ($case[3] ?? false) yield $case[0] => [$case[1]];
+        }
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('withdrawnInvitations')]
+    public function test_withdrawn_retest_cannot_close_and_a_new_invitation_restarts_the_wait(string $withdrawal): void
     {
         $now = Carbon::parse('2026-07-18 12:00:00');
         Carbon::setTestNow($now);
         [$admin, $reporter] = $this->seedUsers();
         $bug = $this->makeResolvedBug($admin->id, $reporter->id, $now->copy()->subDays(20), true);
-        $this->comment($bug, $admin->id, $now->copy()->subDays(15), false, '修正尚未上線，請勿重試。');
+        $this->comment($bug, $admin->id, $now->copy()->subDays(15), false, $withdrawal);
 
         $this->assertNotContains($bug->id, array_column(BugReportService::listEligibleForReporterTimeout(3), 'bug_id'));
         $this->assertSame('not_eligible', BugReportService::closeByReporterTimeout($bug->id, $admin->id, false, 7)['code']);

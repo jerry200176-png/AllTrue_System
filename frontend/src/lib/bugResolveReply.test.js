@@ -74,6 +74,10 @@ describe('resolve reply template (GitHub #3750)', () => {
 
   it.each(retestCases)('previews the missing retest instruction for %s', (_name, body, asksForRetest, blocked = false) => {
     expect(hasResolveReplyRetestBlocker(body, RESOLVE_REPLY_OUTCOMES)).toBe(blocked);
+    if (blocked) {
+      const withoutButtons = body.split('正常請按')[0];
+      expect(resolveReplyAddition(withoutButtons, RESOLVE_REPLY_OUTCOMES)).toBe('');
+    }
     const addition = resolveReplyAddition(body, RESOLVE_REPLY_OUTCOMES);
     expect(addition).toBe(asksForRetest || blocked ? '' : '請再試一次。');
     expect(resolveReplyAddition(body + addition, RESOLVE_REPLY_OUTCOMES)).toBe('');

@@ -555,7 +555,7 @@
               </div>
               <div v-if="replyHasPlaceholder || replyRetestBlocked || replyAddition" id="report-comment-draft-hint" class="tw:text-tpl-caption tw:text-tpl-secondary" role="status">
                 <template v-if="replyHasPlaceholder">請先把「{{ RESOLVE_REPLY_PLACEHOLDER }}」改成實際修了什麼，再送出。</template>
-                <template v-else-if="replyRetestBlocked">請確認修正已上線，再改寫回覆，讓回報者知道怎麼重試。</template>
+                <template v-else-if="replyRetestBlocked">請確認修正已上線，且現在可以重試。若只是回報進度，請維持原狀態。</template>
                 <template v-else>驗收說明還缺「{{ replyAddition }}」可先補到草稿，確認後再送出。</template>
               </div>
             </div>

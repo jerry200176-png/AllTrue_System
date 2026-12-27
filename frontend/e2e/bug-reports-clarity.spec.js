@@ -109,6 +109,15 @@ test.describe('resolve reply preview', () => {
       await expect(reply).toHaveValue(body);
       await expect(complete).toHaveCount(0);
       await expect(send).toBeEnabled();
+      for (const text of ['請暫停測試，等我通知。', body + '請先別重試。', body + '原先的重試先取消。']) {
+        await reply.fill(text);
+        await expect(send).toBeDisabled();
+        await expect(complete).toHaveCount(0);
+        await expect(reply).toHaveAccessibleDescription(/現在可以重試/);
+        await expect(reply).toHaveValue(text);
+      }
+      await reply.fill(body);
+      await expect(send).toBeEnabled();
       expect(posted).toEqual([]);
       try {
         await send.evaluate((button) => { button.click(); button.click(); });
