@@ -123,6 +123,27 @@ describe('SiblingTransferModal', () => {
     expect(button(w, '確認轉給手足').attributes('disabled')).toBeUndefined();
   });
 
+  it('an old wait cannot unlock a newer preview, and a preview without amounts is refused', async () => {
+    queue(reply(true, { preview: true, plan }));
+    queue(reply(true, { preview: true, plan }));
+    queue(reply(true, { preview: true, plan: { moved_sessions: 4 } }));
+    const w = await open({ confirmDelayMs: 80 });
+    await fill(w);
+    await button(w, '下一步：看金額').trigger('click');
+    await flushPromises();
+    await new Promise((r) => setTimeout(r, 50));
+    await w.find('#sib-target').setValue('3'); // drops the preview and its timer
+    await button(w, '下一步：看金額').trigger('click');
+    await flushPromises();
+    await new Promise((r) => setTimeout(r, 45)); // the first timer would have fired by now
+    expect(button(w, '確認轉給手足').attributes('disabled')).toBeDefined();
+    await w.find('#sib-target').setValue('2');
+    await button(w, '下一步：看金額').trigger('click');
+    await flushPromises();
+    expect(w.find('[data-testid="sibling-preview"]').exists()).toBe(false);
+    expect(w.get('[role="alert"]').text()).toBe('試算結果不完整，請再試一次。');
+  });
+
   it('asks for an explicit confirmation when the two students share no family record', async () => {
     queue(reply(true, { preview: true, plan: { ...plan, family_link: false } }));
     queue(reply(true, { replayed: false, transfer: { id: 6 } }));

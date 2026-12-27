@@ -40,7 +40,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { authedFetch } from '../../lib/authedFetch';
 import { trapTab } from '../../lib/focusTrap.js';
 
@@ -56,6 +56,9 @@ const form = reactive({ target_student_id: '', sessions: null, reason: '', ackno
 const plan = ref(null);
 const confirmReady = ref(false);
 let readyTimer = null;
+// Bumped whenever a shown or pending preview stops being valid, so a late reply or an old timer cannot unlock confirm.
+let previewSeq = 0;
+const dropPreview = () => { previewSeq += 1; clearTimeout(readyTimer); confirmReady.value = false; plan.value = null; form.acknowledge_no_family_link = false; };
 const error = ref('');
 const busy = ref(false);
 const students = ref([]);
@@ -94,6 +97,7 @@ async function loadStudents() {
 }
 
 watch(() => props.show, async (v) => {
+  dropPreview();
   if (!v) {
     // Give focus back to whatever opened the dialog (the ⋯ menu or the drawer), unless it is gone.
     if (opener?.isConnected) opener.focus();
@@ -114,7 +118,8 @@ const onKeydown = (e) => {
   else if (e.key === 'Escape' && !busy.value) emit('close');
 };
 // Any input change invalidates a previous preview.
-watch(() => [form.target_student_id, form.sessions], () => { plan.value = null; form.acknowledge_no_family_link = false; });
+watch(() => [form.target_student_id, form.sessions, props.courseId, props.branchId], dropPreview);
+onBeforeUnmount(dropPreview);
 
 const body = (preview) => ({
   target_student_id: Number(form.target_student_id),
@@ -128,6 +133,7 @@ const body = (preview) => ({
 async function run(previewOnly) {
   busy.value = true;
   error.value = '';
+  const seq = previewSeq;
   try {
     const res = await authedFetch(`/api/v1/student-classes/${props.courseId}/sibling-transfer`, {
       method: 'POST',
@@ -141,7 +147,13 @@ async function run(previewOnly) {
       return;
     }
     if (previewOnly) {
-      plan.value = payload.plan;
+      if (seq !== previewSeq) return; // the inputs changed while this preview was on its way
+      const p = payload?.plan;
+      if (!p || ![p.moved_sessions, p.amount, p.source_keeps_amount, p.paid_amount].every(Number.isFinite)) {
+        error.value = '試算結果不完整，請再試一次。';
+        return;
+      }
+      plan.value = p;
       // The confirm button appears where 「看金額」 was: a fast double tap must not confirm amounts nobody read.
       clearTimeout(readyTimer);
       confirmReady.value = props.confirmDelayMs <= 0;
