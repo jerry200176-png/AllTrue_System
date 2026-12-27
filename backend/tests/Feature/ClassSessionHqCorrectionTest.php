@@ -444,6 +444,48 @@ final class ClassSessionHqCorrectionTest extends TestCase
         $this->move(null, $body)->assertOk()->assertJsonPath('eligible', true);
     }
 
+    public function test_cancelled_targets_legacy_deducted_sign_in_blocks_preview_and_confirmation(): void
+    {
+        $plain = $this->course($this->planTeacher);
+        $courseId = (int) $plain->ID;
+        $body = ['new_student_class_id' => $courseId];
+        $token = $this->move(null, $body)->assertOk()->assertJsonPath('eligible', true)->json('preview_token');
+        $cancelled = $this->lesson($plain, self::SECOND, '09:00:00');
+        DB::table('ClassSession')->where('id', $cancelled->id)->update(['Status' => 'cancelled']);
+        $this->signIn($cancelled, $this->planTeacher);
+        $this->assertDatabaseMissing('session_deduction_ledger', ['class_session_id' => $cancelled->id]);
+        $this->assertDatabaseMissing('package_session_ledger', ['class_session_id' => $cancelled->id]);
+        $this->assertSame([$courseId => 1], SessionDeductionService::batchExpectedUsedSessions([$courseId]));
+        $before = $this->database();
+
+        $preview = $this->move(null, $body)->assertOk()->assertJsonPath('eligible', false);
+        $this->assertSame('cancelled_target_debit_unsettled', $this->refusal($preview));
+        $preview->assertJsonPath('refusals.0.conflict_session_id', (int) $cancelled->id);
+        $this->move(null, $body + ['dry_run' => false, 'preview_token' => $token])->assertStatus(422)
+            ->assertJsonPath('refusals.0.code', 'cancelled_target_debit_unsettled')
+            ->assertJsonPath('refusals.0.conflict_session_id', (int) $cancelled->id);
+        $this->assertSame($before, $this->database());
+        $this->assertDatabaseMissing('class_session_reassignments', ['class_session_id' => $this->second->id]);
+    }
+
+    public function test_cancelled_targets_voided_or_non_deducted_sign_ins_allow_the_move(): void
+    {
+        $plain = $this->course($this->planTeacher);
+        foreach (['09:00:00' => ['VoidedAt' => now()], '13:00:00' => ['SessionDeducted' => false]] as $start => $updates) {
+            $cancelled = $this->lesson($plain, self::SECOND, $start);
+            DB::table('ClassSession')->where('id', $cancelled->id)->update(['Status' => 'cancelled']);
+            $signInId = $this->signIn($cancelled, $this->planTeacher);
+            DB::table('StudentSingIn')->where('id', $signInId)->update($updates);
+        }
+
+        $courseId = (int) $plain->ID;
+        $body = ['new_student_class_id' => $courseId];
+        $token = $this->move(null, $body)->assertOk()->assertJsonPath('eligible', true)->json('preview_token');
+        $this->move(null, $body + ['dry_run' => false, 'preview_token' => $token])->assertOk();
+        $this->assertSame($courseId, (int) $this->second->fresh()->StudentClassID);
+        $this->assertSame(1, (int) $plain->fresh()->UsedSessions);
+    }
+
     public function test_the_move_checks_cancelled_debits_on_the_target_only_without_treating_the_day_as_one_lesson(): void
     {
         $plain = $this->course($this->planTeacher);

@@ -8,6 +8,7 @@ use App\Models\CoursePackage;
 use App\Models\ScheduleAuditLog;
 use App\Models\Student;
 use App\Models\StudentClass;
+use App\Models\StudentSignIn;
 use App\Services\HeldClassSessionOverlap;
 use App\Services\LessonBalance;
 use App\Services\SessionDeductionMismatches;
@@ -121,8 +122,14 @@ final class ClassSessionWaivedMove
         $plan = DB::table('package_session_ledger')->whereIn('class_session_id', $ids)
             ->groupBy('class_session_id', 'package_id')->havingRaw('SUM(delta) <> 0')
             ->orderBy('class_session_id')->sharedLock()->value('class_session_id');
+        if ($plan !== null) return (int) $plan;
 
-        return $plan === null ? null : (int) $plan;
+        // Active deducted sign-ins can still count toward usage even with no outstanding ledger debit.
+        $signIn = StudentSignIn::query()->active()->whereIn('ClassSessionID', $ids)
+            ->where('StudentClassID', $target->getKey())->where('SessionDeducted', true)
+            ->orderBy('ClassSessionID')->sharedLock()->value('ClassSessionID');
+
+        return $signIn === null ? null : (int) $signIn;
     }
 
     /**
