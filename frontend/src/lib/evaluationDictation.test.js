@@ -211,6 +211,22 @@ for (const [label, body] of [
 ]) {
   assert.deepEqual(splitDictation(label + '：' + body), { fields: { Comment: body }, unmatched: '' });
 }
+for (const pending of [
+  '還沒確定', '沒有確定', '還沒有確認', '還沒決定', '沒定案', '尚未確定', '尚未公布', '未確認', '待確認', '還在討論',
+]) {
+  for (const phrase of ['下次考試', '下次考第二章', '下次考第二章、第三章都', '下次週考範圍：第二章', '下次考試範圍：第二章']) {
+    const input = phrase + pending;
+    assert.deepEqual(splitDictation(input), { fields: {}, unmatched: input }, input);
+  }
+}
+assert.deepEqual(splitDictation('今天教了加法，下次考試還沒確定'), {
+  fields: { Progress: '加法' }, unmatched: '下次考試還沒確定',
+});
+for (const label of ['下次考試範圍', '下週考試範圍', '下周考試範圍']) {
+  assert.deepEqual(splitDictation(label + '：第二章'), { fields: { NextWeekTestScope: '第二章' }, unmatched: '' });
+}
+assert.equal(splitDictation('下次考英文不定詞').fields.NextWeekTestScope, '英文不定詞');
+assert.equal(splitDictation('評語：時間還沒確定').fields.Comment, '時間還沒確定');
 for (const question of [
   '下次考第二章、第三章都還沒決定',
   '下次考第二章、第三章都不考',
