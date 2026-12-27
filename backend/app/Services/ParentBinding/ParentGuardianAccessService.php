@@ -88,13 +88,14 @@ final class ParentGuardianAccessService
      * #3944 follow-up: the one parent-token lookup for every parent endpoint. An unexpired session is live only while
      * its LINE subject (if any) may still reach the anchor student; a revoked or suspended link expires it at once.
      */
-    public function liveSession(?string $token): ?ParentSession
+    public function liveSession(?string $token, bool $lock = false): ?ParentSession
     {
         $token = trim((string) $token);
         if ($token === '') {
             return null;
         }
-        $session = ParentSession::query()->where('TokenHash', hash('sha256', $token))->where('ExpiresAt', '>', now())->first();
+        $query = ParentSession::query()->where('TokenHash', hash('sha256', $token))->where('ExpiresAt', '>', now());
+        $session = ($lock ? $query->lockForUpdate() : $query)->first();
 
         return $session && !$this->anchorRevoked($session) ? $session : null;
     }

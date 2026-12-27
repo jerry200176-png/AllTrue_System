@@ -13,6 +13,7 @@ use App\Services\FeedbackPushNotifier;
 use App\Services\ParentBinding\ParentGuardianAccessService;
 use App\Services\ParentFeedbackAwaitingService;
 use App\Services\StudentIdentityService;
+use App\Support\DeadlockRetry;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -20,6 +21,11 @@ use Illuminate\Support\Facades\DB;
 class LearningRecordFeedbackController extends Controller
 {
     public function parentShow(Request $request, LearningRecord $learningRecord)
+    {
+        return DB::transaction(fn () => $this->parentShowLocked($request, $learningRecord), DeadlockRetry::ATTEMPTS);
+    }
+
+    private function parentShowLocked(Request $request, LearningRecord $learningRecord)
     {
         $session = $this->resolveParentSession($request);
         if (!$session) return response()->json(['message' => 'Unauthorized'], 401);
@@ -40,6 +46,11 @@ class LearningRecordFeedbackController extends Controller
      * 家長追問：在既有回饋上追加一則家長回覆，並 touch feedback 讓員工重新未讀。
      */
     public function parentReply(Request $request, LearningRecord $learningRecord)
+    {
+        return DB::transaction(fn () => $this->parentReplyLocked($request, $learningRecord), DeadlockRetry::ATTEMPTS);
+    }
+
+    private function parentReplyLocked(Request $request, LearningRecord $learningRecord)
     {
         $session = $this->resolveParentSession($request);
         if (!$session) return response()->json(['message' => 'Unauthorized'], 401);
@@ -74,7 +85,7 @@ class LearningRecordFeedbackController extends Controller
                 'awaiting_dismissed_by' => null,
             ]);
 
-        app(FeedbackPushNotifier::class)->notifyParentReplied($feedback);
+        DB::afterCommit(fn () => app(FeedbackPushNotifier::class)->notifyParentReplied($feedback));
 
         return response()->json([
             'reply' => $this->formatReply($reply),
@@ -88,8 +99,13 @@ class LearningRecordFeedbackController extends Controller
      */
     public function staffReply(Request $request, LearningRecordFeedback $feedback)
     {
-        $auth = $this->authorizeStaffFeedback($request, $feedback);
-        if ($auth !== true) return $auth;
+        return DB::transaction(fn () => $this->staffReplyLocked($request, $feedback), DeadlockRetry::ATTEMPTS);
+    }
+
+    private function staffReplyLocked(Request $request, LearningRecordFeedback $feedback)
+    {
+        $feedback = $this->lockedStaffFeedback($request, $feedback);
+        if (!$feedback instanceof LearningRecordFeedback) return $feedback;
 
         $content = trim((string) $request->input('content', ''));
         if ($content === '' || mb_strlen($content) > 1000) {
@@ -111,7 +127,7 @@ class LearningRecordFeedbackController extends Controller
         $readCol = $replierRole === 'teacher' ? 'last_read_by_teacher_at' : 'last_read_by_director_at';
         DB::table($feedback->getTable())->where('id', $feedback->id)->update([$readCol => now()]);
 
-        app(FeedbackPushNotifier::class)->notifyStaffReplied($feedback);
+        DB::afterCommit(fn () => app(FeedbackPushNotifier::class)->notifyStaffReplied($feedback));
 
         return response()->json([
             'reply' => $this->formatReply($reply),
@@ -125,9 +141,14 @@ class LearningRecordFeedbackController extends Controller
      */
     public function dismissAwaiting(Request $request, LearningRecordFeedback $feedback)
     {
-        $auth = $this->authorizeStaffFeedback($request, $feedback);
-        if ($auth !== true) {
-            return $auth;
+        return DB::transaction(fn () => $this->dismissAwaitingLocked($request, $feedback), DeadlockRetry::ATTEMPTS);
+    }
+
+    private function dismissAwaitingLocked(Request $request, LearningRecordFeedback $feedback)
+    {
+        $feedback = $this->lockedStaffFeedback($request, $feedback);
+        if (!$feedback instanceof LearningRecordFeedback) {
+            return $feedback;
         }
 
         $authUser = $request->attributes->get('auth_user');
@@ -142,7 +163,7 @@ class LearningRecordFeedbackController extends Controller
         ]);
 
         $feedback = $feedback->fresh();
-        app(FeedbackPushNotifier::class)->resolveStaffNotification($feedback);
+        DB::afterCommit(fn () => app(FeedbackPushNotifier::class)->resolveStaffNotification($feedback));
 
         return response()->json([
             'message' => '已標記不需回覆',
@@ -156,13 +177,23 @@ class LearningRecordFeedbackController extends Controller
      */
     public function replies(Request $request, LearningRecordFeedback $feedback)
     {
-        $auth = $this->authorizeStaffFeedback($request, $feedback);
-        if ($auth !== true) return $auth;
+        return DB::transaction(fn () => $this->repliesLocked($request, $feedback), DeadlockRetry::ATTEMPTS);
+    }
+
+    private function repliesLocked(Request $request, LearningRecordFeedback $feedback)
+    {
+        $feedback = $this->lockedStaffFeedback($request, $feedback);
+        if (!$feedback instanceof LearningRecordFeedback) return $feedback;
 
         return response()->json(['data' => $this->serializeReplies($feedback)]);
     }
 
     public function parentUpsert(Request $request, LearningRecord $learningRecord)
+    {
+        return DB::transaction(fn () => $this->parentUpsertLocked($request, $learningRecord), DeadlockRetry::ATTEMPTS);
+    }
+
+    private function parentUpsertLocked(Request $request, LearningRecord $learningRecord)
     {
         $session = $this->resolveParentSession($request);
         if (!$session) return response()->json(['message' => 'Unauthorized'], 401);
@@ -224,7 +255,7 @@ class LearningRecordFeedbackController extends Controller
             $feedback = $existing->fresh();
         }
 
-        app(FeedbackPushNotifier::class)->notifyParentSubmitted($feedback);
+        DB::afterCommit(fn () => app(FeedbackPushNotifier::class)->notifyParentSubmitted($feedback));
 
         return response()->json([
             'feedback' => $this->formatParentFeedback($feedback),
@@ -284,8 +315,13 @@ class LearningRecordFeedbackController extends Controller
 
     public function markRead(Request $request, LearningRecordFeedback $feedback)
     {
-        $auth = $this->authorizeStaffFeedback($request, $feedback);
-        if ($auth !== true) return $auth;
+        return DB::transaction(fn () => $this->markReadLocked($request, $feedback), DeadlockRetry::ATTEMPTS);
+    }
+
+    private function markReadLocked(Request $request, LearningRecordFeedback $feedback)
+    {
+        $feedback = $this->lockedStaffFeedback($request, $feedback);
+        if (!$feedback instanceof LearningRecordFeedback) return $feedback;
         $column = $request->attributes->get('auth_role') === 'teacher'
             ? 'last_read_by_teacher_at' : 'last_read_by_director_at';
         DB::table($feedback->getTable())->where('id', $feedback->id)->update([$column => now()]);
@@ -550,7 +586,7 @@ class LearningRecordFeedbackController extends Controller
 
     private function resolveParentSession(Request $request): ?ParentSession
     {
-        return app(ParentGuardianAccessService::class)->liveSession($request->bearerToken());
+        return app(ParentGuardianAccessService::class)->liveSession($request->bearerToken(), lock: true);
     }
 
     private function authorizeParentRecord(ParentSession $session, LearningRecord $record, bool $requireActions = false)
@@ -582,7 +618,7 @@ class LearningRecordFeedbackController extends Controller
             ->where('st.CampusID', $ctx['campus_id'])
             ->where('lr.TeacherID', $ctx['teacher_id'])
             ->where('lr.ClassSessionID', $record->ClassSessionID)
-            ->first(['lf.*']);
+            ->lockForUpdate()->first(['lf.*']);
         if (!$current) {
             return $this->feedbackConflict();
         }
@@ -598,12 +634,12 @@ class LearningRecordFeedbackController extends Controller
 
     private function recordContext(LearningRecord $record): ?array
     {
-        $class = StudentClass::find($record->StudentClassID);
+        $class = StudentClass::query()->whereKey($record->StudentClassID)->sharedLock()->first();
         if (!$class) return null;
         $studentId = (int) $class->StudentID;
         $snapshot = (int) $record->StudentID;
         if ($studentId <= 0 || ($snapshot !== 0 && $snapshot !== $studentId)) return null;
-        $student = Student::find($studentId);
+        $student = Student::query()->whereKey($studentId)->sharedLock()->first();
         if (!$student) return null;
 
         return [
@@ -619,33 +655,42 @@ class LearningRecordFeedbackController extends Controller
      * 員工端回覆/讀取的分校與師別授權，鏡像 markRead 的隔離邏輯。
      * teacher 僅限自己 teacher_id；director 限 campus_id ∈ auth_campus_ids；super_admin 全部。
      *
-     * @return true|\Illuminate\Http\JsonResponse
+     * @return LearningRecordFeedback|\Illuminate\Http\JsonResponse
      */
-    private function authorizeStaffFeedback(Request $request, LearningRecordFeedback $feedback)
+    private function lockedStaffFeedback(Request $request, LearningRecordFeedback $feedback)
     {
+        // Bind the actor and every owner to one current version. A route-bound
+        // object may have been loaded before a merge, change of campus or void.
+        $current = LearningRecordFeedbackScope::eligible()
+            ->where('lf.id', $feedback->getKey())
+            ->where('lf.learning_record_id', $feedback->learning_record_id)
+            ->where('lf.student_id', $feedback->student_id)
+            ->where('lf.student_class_id', $feedback->student_class_id)
+            ->where('lf.class_session_id', $feedback->class_session_id)
+            ->where('lf.teacher_id', $feedback->teacher_id)
+            ->where('lf.campus_id', $feedback->campus_id);
         $role = (string) $request->attributes->get('auth_role');
         if ($role === 'teacher') {
             $teacherId = (int) $request->attributes->get('auth_teacher_id');
             if ($teacherId <= 0) return response()->json(['message' => 'Teacher not linked'], 403);
             if ($teacherId !== (int) $feedback->teacher_id) return response()->json(['message' => 'Forbidden'], 403);
+            $current->where('lr.TeacherID', $teacherId);
         } elseif ($role !== 'super_admin') {
             $campusIds = array_map('intval', $request->attributes->get('auth_campus_ids', []));
             if (!in_array((int) $feedback->campus_id, $campusIds, true)) {
                 return response()->json(['message' => 'Forbidden'], 403);
             }
+            $current->whereIn('st.CampusID', $campusIds);
         }
-        if (!LearningRecordFeedbackScope::eligible()->where('lf.id', $feedback->getKey())->exists()) {
-            return $this->feedbackConflict();
-        }
+        $row = $current->lockForUpdate()->first(['lf.*']);
 
-        return true;
+        return $row ? (new LearningRecordFeedback())->newFromBuilder((array) $row) : $this->feedbackConflict();
     }
 
     private function serializeReplies(LearningRecordFeedback $f): array
     {
         return LearningRecordFeedbackReply::where('feedback_id', $f->id)
-            ->orderBy('id')
-            ->get()
+            ->sharedLock()->get()->sortBy('id')->values()
             ->map(fn ($r) => $this->formatReply($r))
             ->all();
     }

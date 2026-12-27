@@ -336,6 +336,103 @@ class ParentLearningRecordFeedbackTest extends TestCase
             ->assertJsonPath('count', 2);
     }
 
+    public function test_staff_actions_recheck_the_current_teacher_and_campus_of_a_bound_thread(): void
+    {
+        $s = $this->record();
+        $this->submit($s, '請協助');
+        $thread = \App\Models\LearningRecordFeedback::query()->sole();
+        $controller = app(\App\Http\Controllers\LearningRecordFeedbackController::class);
+        $other = $this->user('T');
+        $campus = CampusFactory::new()->create();
+        $this->mock(\App\Services\FeedbackPushNotifier::class, function ($mock) {
+            $mock->shouldNotReceive('notifyStaffReplied', 'resolveStaffNotification');
+        });
+
+        foreach (['teacher', 'director'] as $role) {
+            if ($role === 'teacher') {
+                DB::table('LearningRecord')->where('id', $s['record_id'])->update(['TeacherID' => $other->id]);
+                DB::table('learning_record_feedbacks')->where('id', $thread->id)->update(['teacher_id' => $other->id]);
+            } else {
+                $thread = $thread->fresh();
+                DB::table('Student')->where('id', $s['student_id'])->update(['CampusID' => $campus->id]);
+                DB::table('learning_record_feedbacks')->where('id', $thread->id)->update(['campus_id' => $campus->id]);
+            }
+            $before = (array) DB::table('learning_record_feedbacks')->first();
+            $request = \Illuminate\Http\Request::create('/', 'POST', ['content' => '收到']);
+            $request->attributes->add(['auth_role' => $role, 'auth_teacher_id' => $s['teacher_id'],
+                'auth_campus_ids' => [$s['campus_id']], 'auth_user' => $s['teacher']]);
+            foreach (['replies', 'staffReply', 'markRead', 'dismissAwaiting'] as $action) {
+                $response = $controller->$action($request, $thread);
+                $this->assertContains($response->getStatusCode(), [403, 409], $role.' '.$action);
+                $this->assertArrayNotHasKey('data', $response->getData(true));
+            }
+            $this->assertSame($before, (array) DB::table('learning_record_feedbacks')->first());
+            $this->assertDatabaseCount('learning_record_feedback_replies', 0);
+        }
+    }
+
+    public function test_parent_edit_reply_and_read_require_the_same_current_approved_record(): void
+    {
+        $s = $this->record();
+        $this->submit($s, '原始內容');
+        $record = \App\Models\LearningRecord::query()->findOrFail($s['record_id']);
+        $actor = \Illuminate\Http\Request::create('/', 'POST', ['content' => '修改']);
+        $actor->headers->set('Authorization', 'Bearer '.$this->parentToken($s['student_id']));
+        DB::table('LearningRecord')->where('id', $s['record_id'])->update(['VoidedAt' => now()]);
+        $before = DB::table('learning_record_feedbacks')->first();
+        $controller = app(\App\Http\Controllers\LearningRecordFeedbackController::class);
+        foreach (['parentUpsert', 'parentReply', 'parentShow'] as $action) {
+            $this->assertSame(409, $controller->$action($actor, $record)->getStatusCode(), $action);
+        }
+        $this->assertEquals($before, DB::table('learning_record_feedbacks')->first());
+        $this->assertDatabaseCount('learning_record_feedback_replies', 0);
+    }
+
+    public function test_parent_reply_and_read_mark_are_atomic_and_do_not_notify_on_rollback(): void
+    {
+        $s = $this->record();
+        $this->submit($s, '原始內容');
+        $before = DB::table('learning_record_feedbacks')->first();
+        $this->mock(\App\Services\FeedbackPushNotifier::class, function ($mock) {
+            $mock->shouldNotReceive('notifyParentReplied');
+        });
+        $headers = $this->bearer($this->parentToken($s['student_id']));
+        $interrupted = false;
+        DB::connection()->beforeExecuting(function ($sql) use (&$interrupted) {
+            if (!$interrupted && preg_match('/^update .learning_record_feedbacks. /i', $sql)) {
+                $interrupted = true;
+                throw new \RuntimeException('Simulated read mark failure');
+            }
+        });
+        $this->withoutExceptionHandling();
+        try {
+            $this->postJson($this->parentUrl($s).'/reply', ['content' => '再補充'], $headers);
+            $this->fail('Read mark must not be skipped');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('Simulated read mark failure', $e->getMessage());
+        }
+        $this->assertTrue($interrupted);
+        $this->assertEquals($before, DB::table('learning_record_feedbacks')->first());
+        $this->assertDatabaseCount('learning_record_feedback_replies', 0);
+    }
+
+    public function test_notifications_wait_for_a_successful_commit_and_repeated_form_is_silent(): void
+    {
+        $s = $this->record();
+        $headers = $this->bearer($this->parentToken($s['student_id']));
+        $depth = DB::transactionLevel();
+        $this->mock(\App\Services\FeedbackPushNotifier::class, function ($mock) use ($depth) {
+            $mock->shouldReceive('notifyParentSubmitted')->once()->andReturnUsing(function ($thread) use ($depth) {
+                $this->assertSame($depth, DB::transactionLevel());
+                $this->assertDatabaseHas('learning_record_feedbacks', ['id' => $thread->id, 'content' => '再複習']);
+            });
+        });
+        $this->putJson($this->parentUrl($s), ['content' => '再複習'], $headers)->assertOk()->assertJsonPath('idempotent', false);
+        $this->putJson($this->parentUrl($s), ['content' => '再複習'], $headers)->assertOk()->assertJsonPath('idempotent', true);
+        $this->assertDatabaseCount('learning_record_feedbacks', 1);
+        $this->assertDatabaseCount('learning_record_feedback_replies', 0);
+    }
+
     private function submit(array $s, string $content): void
     {
         $this->putJson($this->parentUrl($s), ['content' => $content], $this->bearer($this->parentToken($s['student_id'])))->assertOk();
