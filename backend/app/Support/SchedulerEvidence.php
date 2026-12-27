@@ -41,6 +41,7 @@ final class SchedulerEvidence
         'seat_held_by_finished_contract',
         'monthly_period_billed_twice', 'monthly_lessons_without_bill',
         'lesson_before_start_unbilled', 'lesson_uncovered_in_billed_month',
+        'past_unmarked_lesson',
         'backfilled_past_lesson_unmarked',
         'monthly_package_lessons_without_bill',
         'package_month_bill_line_vs_held_lessons',

@@ -86,7 +86,7 @@ class VerifyBugReproductionsTest extends TestCase
     {
         $campus = Campus::factory()->create();
         $student = Student::create([
-            'name' => '重現閘測試生', 'CampusID' => $campus->id, 'ClassID' => 1,
+            'name' => '重現閘測試生', 'CampusID' => $campus->getKey(), 'ClassID' => 1,
             'enable' => 1, 'MDT' => now(), 'Notify_Token' => '',
         ]);
         $scId = DB::table('StudentClass')->insertGetId([
@@ -111,13 +111,103 @@ class VerifyBugReproductionsTest extends TestCase
 
     // ---- #4659 root-cause-layer invariants: each flags a seeded bad state, passes a clean one, honours its baseline. ----
 
-    /** @return array<string,mixed> condition row from the command's JSON output */
+    /**
+     * @return array<string,mixed> condition row from the command's JSON output
+     * @phpstan-impure Runs the command again after every fixture change.
+     */
     private function condition(string $key): array
     {
         Artisan::call('bugs:verify-reproductions', ['--json' => true]);
         $json = json_decode(Artisan::output(), true);
 
         return collect($json['conditions'])->firstWhere('key', $key);
+    }
+
+    #[DataProvider('taipeiInstants')]
+    public function test_past_unmarked_counts_only_unresolved_earlier_dates_and_separates_stopped_courses(string $instant): void
+    {
+        Carbon::setTestNow(Carbon::parse($instant, 'Asia/Taipei'));
+        $yesterday = now()->subDay()->toDateString();
+        $course = $this->course();
+        $closed = $this->course(['Stop' => 1]);
+        $pending = $this->classSession($course, 'scheduled', $yesterday);
+        $old = $this->classSession($closed, 'scheduled', now()->subMonth()->toDateString());
+        $this->classSession($course, 'scheduled', now()->toDateString());
+        $this->classSession($course, 'scheduled', now()->addDay()->toDateString());
+        foreach (['cancelled', 'attended', 'completed', 'leave'] as $ix => $status) {
+            $this->classSession($course, $status, now()->subDays(3 + $ix)->toDateString());
+        }
+        $key = 'past_unmarked_lesson';
+        $row = $this->condition($key);
+        $this->assertFalse($row['enforced']);
+        $this->assertSame(2, $row['count']);
+        $this->assertSame('OPEN', $row['state']);
+        $this->assertSame(1, $row['detail']['active']);
+        $this->assertSame(1, $row['detail']['stopped']);
+        $this->assertSame(0, $row['unevaluated']);
+        $this->assertSame($row, $this->condition($key));
+        $this->assertSame('scheduled', DB::table('ClassSession')->where('id', $pending)->value('Status'));
+
+        \App\Models\StudentSignIn::create([
+            'StudentID' => DB::table('StudentClass')->where('ID', $course)->value('StudentID'),
+            'StudentClassID' => $course, 'ClassSessionID' => $pending,
+            'SignInDT' => $yesterday.' 10:00:00', 'SignOutDT' => $yesterday.' 12:00:00', 'Status' => 'leave', 'SessionDeducted' => false,
+        ]);
+        $this->assertSame(1, $this->condition($key)['count'], 'an approved leave resolves the mark without a debit');
+        DB::table('StudentSingIn')->where('ClassSessionID', $pending)->update(['VoidedAt' => now()]);
+        $this->assertSame(2, $this->condition($key)['count'], 'voiding the only evidence places the lesson back in review');
+        DB::table('StudentSingIn')->where('ClassSessionID', $pending)->update([
+            'VoidedAt' => null, 'Status' => 'attended', 'SessionDeducted' => true,
+        ]);
+        $post = fn (string $event) => DB::table('session_deduction_ledger')->insert([
+            'student_class_id' => $closed, 'class_session_id' => $old, 'event_type' => $event, 'source' => 'attendance',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $post('deduct');
+        $this->assertSame('OPEN-CLEARED', $this->condition($key)['state']);
+        $post('reverse');
+        $this->assertSame(1, $this->condition($key)['detail']['stopped']);
+    }
+
+    public function test_other_students_evidence_never_establishes_a_clean_or_actionable_unmarked_count(): void
+    {
+        $mine = $this->course();
+        $other = $this->course();
+        $id = $this->classSession($mine, 'scheduled', now()->subDays(3)->toDateString());
+        \App\Models\StudentSignIn::create([
+            'StudentID' => DB::table('StudentClass')->where('ID', $other)->value('StudentID'),
+            'StudentClassID' => $other, 'ClassSessionID' => $id,
+            'SignInDT' => now()->subDays(3), 'Status' => 'attended', 'SessionDeducted' => false,
+        ]);
+        $row = $this->condition('past_unmarked_lesson');
+        $this->assertSame('INCOMPLETE', $row['state']);
+        $this->assertSame(1, $row['unevaluated']);
+        $this->assertSame(0, $row['count']);
+        $this->assertSame(['census_error', 'active', 'stopped', 'mismatch_count', 'unevaluated', 'truncated'], array_keys($row['detail']));
+    }
+
+
+    public function test_past_unmarked_failed_read_is_incomplete_and_does_not_disclose_diagnostics(): void
+    {
+        $this->app->bind(\App\Services\Scheduling\PastUnmarkedLessonCensus::class, static function () {
+            throw new \RuntimeException('synthetic-private-diagnostic');
+        });
+        $row = $this->condition('past_unmarked_lesson');
+        $this->assertSame(1, $row['census_error']);
+        $this->assertSame('INCOMPLETE', $row['state']);
+        $this->assertStringNotContainsString('synthetic-private-diagnostic', Artisan::output());
+    }
+
+    public function test_past_unmarked_orphaned_campus_requires_review_not_a_false_zero(): void
+    {
+        $course = $this->course();
+        DB::table('Student')->where('id', DB::table('StudentClass')->where('ID', $course)->value('StudentID'))
+            ->update(['CampusID' => 0]);
+        $this->classSession($course, 'scheduled', now()->subDay()->toDateString());
+        $row = $this->condition('past_unmarked_lesson');
+        $this->assertSame(1, $row['unevaluated']);
+        $this->assertSame('INCOMPLETE', $row['state']);
+        $this->assertSame(0, $row['count']);
     }
 
     public function test_6590_taught_session_end_not_after_start_counts_only_taught_lessons_with_bad_times(): void
@@ -488,7 +578,7 @@ class VerifyBugReproductionsTest extends TestCase
     {
         static $n = 0;
         $student = Student::create([
-            'name' => 'inv' . ++$n, 'CampusID' => Campus::factory()->create()->id, 'ClassID' => 1,
+            'name' => 'inv' . ++$n, 'CampusID' => Campus::factory()->create()->getKey(), 'ClassID' => 1,
             'enable' => 1, 'MDT' => now(), 'Notify_Token' => '',
         ]);
 
@@ -899,6 +989,7 @@ class VerifyBugReproductionsTest extends TestCase
                 'StudentID' => 1, 'StudentClassID' => $this->course(['Paid' => 1]), 'IssueDate' => '2026-10-01', 'TotalAmount' => 1000,
                 'PaidAmount' => 0, 'Status' => 'unpaid', 'created_at' => now(), 'updated_at' => now(),
             ]),
+            default => $this->fail('Missing violation fixture for '.$key),
         };
     }
 
