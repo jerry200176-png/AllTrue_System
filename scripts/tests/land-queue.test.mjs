@@ -3,7 +3,6 @@ import test from 'node:test';
 import { toRollup } from '../ci/pr-digest.mjs';
 import { BATCH_BASE_MESSAGE, BATCH_MAX, batchSerial, guardedSquash, isBatchBase, TRUSTED_AUTHORS, contextRuns, fromPinned, kickChecksIfMissing, lateBatchMember, readCheckPages, rollupFor, suiteRuns, memberOf, staleReason, batchVerdict, canRetryStartup, checkStates, decide, marker, memberMessage, neutral, orderQueue, parseMember, planBatch, queuedAtHead, queueClearance, queueSnapshot, retryStartup, serialDecision, unresolvedCount, waitingNotice } from '../../.github/scripts/land-queue.mjs';
 import { CODEX_LOGIN, REVIEW_CHECK, automaticMerge, carryChecks, carryRepo, sharedCarryRepo, trivialRebase, withCarryRepo, classifyScope, decodeEntities, gateMarker, onlyMainMerged, patchId, reviewGate, reviewMarker, bindEdits, sameDiff, samePatchFor, verdictText } from '../../.github/scripts/review-gate.mjs';
-import './claude-review.test.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
