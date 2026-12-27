@@ -39,15 +39,20 @@ final class ReleasedClassSession
     private static function settleReplacement(StudentClass $course, ClassSession $session, bool $restorable): bool
     {
         $members = self::courseIds($course);
-        $others = self::isGroupMember($course) ? self::otherLessons($members, $session) : [];
-        $marks = self::marks(self::releasedRows($members));
+        $group = self::isGroupMember($course);
+        $others = $group ? self::otherLessons($members, $session) : [];
+        $released = self::releasedRows($members);
+        $marks = self::marks($released);
         $holder = static fn (ScheduleAuditLog $mark): int => (int) data_get($mark->new_data, self::REBOOKED_BY);
         $own = $marks->filter(static fn (ScheduleAuditLog $mark): bool => $holder($mark) === (int) $session->getKey());
         if ($own->isNotEmpty()) {
             if ($others !== [] || !$restorable) {
                 self::write($own, $others !== [] ? [self::REBOOKED_BY => $others[0]] : ['source' => self::SPENT]);
+                return true;
             }
-            return true;
+            // A restored sibling takes the original slot. Preserve the vacancy on this cancellation instead.
+            return !$group || $released->whereIn('releaseMark', $own->pluck('id'))
+                ->contains(static fn (ClassSession $original): bool => self::otherLessons($members, $original) === []);
         }
         return $marks->contains(static fn (ScheduleAuditLog $mark): bool => in_array($holder($mark), $others, true));
     }
@@ -56,15 +61,14 @@ final class ReleasedClassSession
     public static function take(StudentClass $course, ClassSession $lesson, ?ClassSession $movedFrom = null): void
     {
         $group = self::isGroupMember($course);
-        if (!$group && $movedFrom !== null) {
-            return;
-        }
         $members = self::courseIds($course);
-        if ($group && self::otherLessons($members, $lesson) !== []) {
-            return;
-        }
+        if ($group ? self::otherLessons($members, $lesson) !== [] : $movedFrom !== null) return;
         $origin = $movedFrom !== null ? self::slot($movedFrom) : null;
-        $oldest = self::releasedRows($members)->where('notHeld', true)->sortBy('releaseMark')
+        $open = self::releasedRows($members)->where('notHeld', true);
+        // Rejoining the original group slot already covers its matching release.
+        if ($group && $lesson->Status === 'cancelled'
+            && $open->contains(static fn (ClassSession $row): bool => self::slot($row) === self::slot($lesson))) return;
+        $oldest = $open->sortBy('releaseMark')
             ->filter(static fn (ClassSession $row): bool => $origin === null || self::slot($row) === $origin)
             ->groupBy(static fn (ClassSession $row): string => $group ? implode(' ', self::slot($row)) : (string) $row->getKey())
             ->first(static fn (Collection $rows): bool => !$group || self::otherLessons($members, $rows->firstOrFail()) === []);
@@ -77,17 +81,12 @@ final class ReleasedClassSession
     {
         $members = self::courseIds($course);
         $open = self::releasedRows($members)->where('notHeld', true);
-        if ($open->isEmpty()) {
-            return false;
+        if ($open->isEmpty()) return false;
+        if (self::isGroupMember($course)) {
+            return $open->contains(static fn (ClassSession $row): bool =>
+                (int) $row->StudentClassID === (int) $course->getKey() || self::otherLessons($members, $row) === []);
         }
-        $hasOwnRelease = $open->contains(static fn (ClassSession $row): bool => (int) $row->StudentClassID === (int) $course->getKey());
-        if (!$hasOwnRelease && self::isGroupMember($course)
-            && $open->every(static fn (ClassSession $row): bool => self::otherLessons($members, $row) !== [])) {
-            return false;
-        }
-        if ((int) $course->PackageID > 0 || (int) $course->SessionCount <= 0) {
-            return true;
-        }
+        if ((int) $course->PackageID > 0 || (int) $course->SessionCount <= 0) return true;
         $rows = ClassSession::query()->where('StudentClassID', $course->getKey())->get();
         return ContractScheduleQuota::purchasedRows($rows)->count() < (int) $course->SessionCount;
     }
@@ -100,9 +99,7 @@ final class ReleasedClassSession
     private static function wouldRefill(StudentClass $course): bool
     {
         $pool = ContractSessionSchedule::sharedPoolUnplanned($course);
-        if ($pool !== null) {
-            return $pool > 0;
-        }
+        if ($pool !== null) return $pool > 0;
         $rows = ClassSession::query()->where('StudentClassID', $course->getKey())->get();
         $room = ContractScheduleQuota::roomForNewLessons([$course], $rows)[(int) $course->getKey()] ?? null;
 
@@ -118,9 +115,7 @@ final class ReleasedClassSession
     /** Include stopped subjects, but only those of this student in this plan. */
     private static function courseIds(StudentClass $course): array
     {
-        if ((int) $course->PackageID <= 0) {
-            return [(int) $course->getKey()];
-        }
+        if ((int) $course->PackageID <= 0) return [(int) $course->getKey()];
         return StudentClass::query()->where('PackageID', $course->PackageID)->where('StudentID', $course->StudentID)
             ->pluck('ID')->map(static fn ($id): int => (int) $id)->all();
     }

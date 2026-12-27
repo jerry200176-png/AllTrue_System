@@ -29,9 +29,7 @@ trait CancelledLessonFixtures
     {
         parent::setUp();
         Carbon::setTestNow(Carbon::parse('2026-12-25 09:00:00', 'Asia/Taipei')); // Friday
-        $campus = Campus::factory()->create();
-        $this->assertInstanceOf(Campus::class, $campus);
-        $this->campus = $campus;
+        $this->campus = Campus::factory()->createOne();
         $this->student = Student::create(['name' => '合成學生', 'CampusID' => $this->campus->id, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
         [$this->operator, $this->director] = $this->user('A');
         [$this->teacher, $this->teacherToken] = $this->user('T');
@@ -142,10 +140,13 @@ trait CancelledLessonFixtures
         return (int) $id;
     }
 
-    private function restore(ClassSession $lesson, int $audit): TestResponse
+    private function restore(ClassSession $lesson, ?int $audit = null, bool $patchStatus = false, array $times = []): TestResponse
     {
+        if ($patchStatus) {
+            return $this->http()->patchJson("/api/v1/class-sessions/{$lesson->id}", ['status' => 'scheduled'] + $times);
+        }
         return $this->http()->postJson("/api/v1/class-sessions/{$lesson->id}/restore", [
-            'expected_audit_id' => $audit,
+            'expected_audit_id' => $audit ?? $this->auditId($lesson),
             'reason' => '恢復誤取消的原時段',
         ]);
     }

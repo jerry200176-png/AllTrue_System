@@ -46,7 +46,7 @@ final class CancelledLessonCapacity
     /** Count before inserting. Once saved, a new group slot could look like an existing one. */
     public static function fitsAttendance(StudentClass $course, ?CoursePackage $plan, string $date, string $time): bool
     {
-        return self::allows($course, new ClassSession(['SessionDate' => $date, 'StartTime' => $time]), $plan, true);
+        return self::allows($course, new ClassSession(['SessionDate' => $date, 'StartTime' => $time]), $plan);
     }
 
     /** Check only newly taught lessons, after the ordinary subject and paid-balance checks. */
@@ -67,16 +67,20 @@ final class CancelledLessonCapacity
     /** Both the recovery and status routes must check the final time, not just the original group slot. */
     public static function guard(StudentClass $course, ClassSession $lesson, ?CoursePackage $plan, bool $booking = false): void
     {
-        if (!self::allows($course, $lesson, $plan, $booking)) {
+        if (!self::allows($course, $lesson, $plan)) {
             throw new HttpResponseException(response()->json([
                 'code' => $booking ? 'booking_quota_full' : 'restore_quota_full',
                 'message' => $booking ? '堂數已排滿，請先確認已排課程。若要換時間，請用調課。'
                     : '復原後會超過可排堂數，請先核對已排的課，再決定是否復原。',
             ], 409));
         }
+        if (!$booking) {
+            LessonNotHeld::flag([$lesson]);
+            if (!$lesson->notHeld) ReleasedClassSession::take($course, $lesson);
+        }
     }
 
-    private static function allows(StudentClass $course, ClassSession $lesson, ?CoursePackage $plan, bool $booking): bool
+    private static function allows(StudentClass $course, ClassSession $lesson, ?CoursePackage $plan): bool
     {
         // Only scheduled rows enter here. Past unmarked lessons also reserve a place (#5243).
         if ($plan !== null) {
@@ -89,15 +93,11 @@ final class CancelledLessonCapacity
             return true;
         }
 
-        // Exclude this cancellation's own hold, never the lesson that replaced it.
+        // Booking and restoring may spend a manual release. Never spend a not-held reservation.
         $others = ClassSession::query()->where('StudentClassID', $course->getKey())
             ->when($lesson->exists, static fn ($q) => $q->whereKeyNot($lesson->getKey()))->get();
-        if ($booking) {
-            // Manual bookings can fill a released slot. A vacancy must never count as a second credit.
-            LessonNotHeld::flag($others);
-            $others = $others->whereNull('releaseMark');
-        }
-        $room = ContractScheduleQuota::roomForNewLessons([$course], $others);
+        LessonNotHeld::flag($others);
+        $room = ContractScheduleQuota::roomForNewLessons([$course], $others->whereNull('releaseMark'));
 
         return ($room[(int) $course->getKey()] ?? 0) > 0;
     }

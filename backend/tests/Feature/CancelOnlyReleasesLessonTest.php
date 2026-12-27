@@ -5,13 +5,11 @@ namespace Tests\Feature;
 use App\Models\ClassSession;
 use App\Models\CoursePackage;
 use App\Models\ScheduleAuditLog;
-use App\Models\Student;
 use App\Models\StudentClass;
 use App\Services\Scheduling\ContractSessionSchedule;
 use App\Services\Scheduling\LessonNotHeld;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Support\CancelledLessonFixtures;
 use Tests\TestCase;
@@ -28,9 +26,7 @@ final class CancelOnlyReleasesLessonTest extends TestCase
         [$course, $first, $second] = $this->weekly(2);
         $before = $this->numbers($course);
         foreach ([[$first, ['01-08']], [$second, []]] as [$lesson, $dates]) {
-            if ($paused) {
-                $course->update(['Stop' => 1]);
-            }
+            $course->update(['Stop' => (int) $paused]);
             $this->cancel($lesson)->assertOk()->assertJsonPath('message', '已取消這堂課。系統不會自動補排。');
             $this->assertSame($dates, $this->planned($course));
             $snapshot = ClassSession::orderBy('id')->get(['id', 'Status', 'SessionDate'])->toArray();
@@ -51,7 +47,7 @@ final class CancelOnlyReleasesLessonTest extends TestCase
     {
         [$course, $first, $second, $third, $fourth] = $this->weekly(4);
         $this->cancelLessons($first);
-        $this->setLessonStatus($second, 'leave')->assertOk();
+        $this->http()->patchJson("/api/v1/class-sessions/{$second->id}", ['status' => 'leave'])->assertOk();
         $this->assertSame(['01-15', '01-22', '01-29'], $this->planned($course));
         $this->http()->postJson('/api/v1/schedules/leave-by-session', ['class_session_id' => $third->id])->assertOk();
         $this->reload();
@@ -117,26 +113,42 @@ final class CancelOnlyReleasesLessonTest extends TestCase
     #[TestWith(['one_on_three', [0, 1], 6, 0])]
     #[TestWith(['one_on_one', [], 8, null])]
     #[TestWith(['one_on_one', [0], 9, 2])]
-    public function test_a_restored_group_slot_holds_nothing_back(string $classType, array $restored, int $planned, ?int $releasedAgain): void
+    public function test_restored_subjects_count_toward_the_plan(string $classType, array $restored, int $planned, ?int $releasedAgain): void
     {
         $isGroup = $classType !== 'one_on_one';
         [$plan, $members, $rows] = $this->groupPlan($isGroup ? 6 : 10);
         $plan->update(['class_type' => $classType]);
-        $this->cancelLessons(...$rows['2027-01-01']);
+        $slot = $rows['2027-01-01'];
+        $this->cancelLessons(...$slot);
         foreach ($restored as $i) {
-            $lesson = $rows['2027-01-01'][$i];
-            $this->restore($lesson, $this->auditId($lesson))->assertOk();
+            $this->restore($slot[$i])->assertOk();
         }
-
         $this->fillPool($plan, $members, 10);
-        $lessons = ClassSession::whereIn('StudentClassID', array_column($members, 'ID'))->where('Status', 'scheduled')->get();
-        $slots = $lessons->map(static fn (ClassSession $row): string => $row->SessionDate . $row->StartTime);
-        $this->assertCount($planned, $isGroup ? $slots->unique() : $slots);
-
+        $this->assertCount($planned, $isGroup ? $this->groupSlots($members) : [...$this->planned($members[0]), ...$this->planned($members[1])]);
         if ($restored !== []) {
-            $this->cancelLessons($rows['2027-01-01'][$restored[0]]);
-            $this->assertSame($releasedAgain, LessonNotHeld::inPool($plan->fresh()), 'cancelled again');
+            $this->cancelLessons($slot[$restored[0]]);
+            $this->assertSame($releasedAgain, LessonNotHeld::inPool($plan->fresh()));
         }
+    }
+
+    public function test_cancelling_a_group_replacement_after_one_subject_is_restored_keeps_its_place_free(): void
+    {
+        [$plan, $members, $rows] = $this->groupPlan(5);
+        [$first, $second] = $rows['2027-01-01'];
+        $this->cancelLessons($first, $second);
+        $this->book($members[0], '2026-12-30');
+        $replacement = ClassSession::whereDate('SessionDate', '2026-12-30')->sole();
+        $this->restore($first)->assertOk();
+        $this->assertSame('cancelled', $second->refresh()->Status);
+        $this->assertDatabaseHas('schedule_audit_logs', ['session_id' => $second->id, 'new_data->rebooked_by' => $replacement->id]);
+        $this->assertCount(5, $this->groupSlots($members));
+        $this->cancelLessons($replacement);
+        $this->assertSame(1, LessonNotHeld::inPool($plan->fresh()));
+        $this->reload();
+        $this->fillPool($plan, $members, 5);
+        $this->assertSame(['01-01', '01-08', '01-15', '01-22'], $this->planned($members[0]));
+        $this->assertSame(['01-08', '01-15', '01-22'], $this->planned($members[1]));
+        $this->assertCount(4, $this->groupSlots($members));
     }
 
     #[TestWith([['duration_minutes' => 120], false])]
@@ -175,21 +187,10 @@ final class CancelOnlyReleasesLessonTest extends TestCase
         app(ContractSessionSchedule::class)->fillSharedPool($plan->fresh(), $members, $count);
     }
 
-    private function addSession(StudentClass $course, string $date, bool $check = false): TestResponse
-    {
-        $url = "/api/v1/student-classes/{$course->ID}/add-session";
-        return $this->http()->postJson($check ? "$url/check" : $url, [
-            'session_date' => $date, 'start_time' => '20:00', 'duration_minutes' => 60,
-        ]);
-    }
-
-    private function setLessonStatus(ClassSession $lesson, string $status): TestResponse
-    {
-        return $this->http()->patchJson("/api/v1/class-sessions/{$lesson->id}", compact('status'));
-    }
-
     private function book(StudentClass $course, string $date): void
     {
-        $this->addSession($course, $date)->assertSuccessful();
+        $this->http()->postJson("/api/v1/student-classes/{$course->ID}/add-session", [
+            'session_date' => $date, 'start_time' => '20:00', 'duration_minutes' => 60,
+        ])->assertCreated();
     }
 }
